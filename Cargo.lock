@@ -801,6 +801,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-copper"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-drc"
 version = "0.1.0"
 dependencies = [
