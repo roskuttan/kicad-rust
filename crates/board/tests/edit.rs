@@ -221,3 +221,32 @@ fn an_edit_sees_what_it_did() {
         assert_eq!(b.next_undo(), None);
     }
 }
+
+#[test]
+fn what_follows_from_a_change_is_undone_with_it() {
+    let mut b = board(NAMED);
+    let before = text(&b);
+    let t = [b.tracks[0].node];
+    let new = b.edit("One", |e| {
+        e.translate(&t, pt(1, 0))?;
+        e.add("(via (at 1 2) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"A\"))")
+    });
+    let new = [new.unwrap()];
+    b.edit_along("Two", |e| {
+        e.translate(&t, pt(0, 5))?;
+        e.translate(&new, pt(7, 0))
+    })
+    .unwrap();
+    let after = text(&b);
+    for _ in 0..2 {
+        assert_eq!(b.undo().as_deref(), Some("One"));
+        assert_eq!((text(&b), b.next_undo()), (before.clone(), None));
+        assert_eq!(b.redo().as_deref(), Some("One"));
+        assert_eq!(text(&b), after);
+        assert_eq!(b.vias.last().unwrap().position, pt(1_000_007, 2_000_000));
+    }
+    // With nothing to belong to, it is a change of its own.
+    b.undo();
+    b.edit_along("Three", |e| e.translate(&t, pt(9, 0))).unwrap();
+    assert_eq!((b.next_undo(), b.next_redo()), (Some("Three"), None));
+}

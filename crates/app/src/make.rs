@@ -32,6 +32,8 @@ pub struct Doubt {
     pub text: String,
     /// What it is about.
     nodes: Vec<NodeId>,
+    /// Filling the copper areas puts it right.
+    pub can_fill: bool,
 }
 
 /// A finished file that is not written yet.
@@ -107,41 +109,48 @@ fn bad_areas(board: &Board) -> [Vec<NodeId>; 2] {
     [empty, touching]
 }
 
-fn doubts(board: &Board) -> Vec<Doubt> {
+/// `old` if the copper areas may have been filled before the last change.
+fn doubts(board: &Board, old: bool) -> Vec<Doubt> {
     let mut out = Vec::new();
-    let mut add = |text: String, nodes: Vec<NodeId>| out.push(Doubt { text, nodes });
+    let mut add = |text: String, nodes: Vec<NodeId>, can_fill: bool| {
+        out.push(Doubt { text, nodes, can_fill })
+    };
     let edge = board_area(board, CURVES);
     if let Some(fault) = edge.faults.first() {
         let what = match fault.kind {
             FaultKind::Open => "The board's outline is not closed",
             _ => "Lines of the board's outline cross each other",
         };
-        add(what.to_owned(), fault.drawings.iter().flatten().copied().collect());
+        add(what.to_owned(), fault.drawings.iter().flatten().copied().collect(), false);
     } else if edge.area.is_empty() {
-        add("The board has no outline yet".to_owned(), Vec::new());
+        add("The board has no outline yet".to_owned(), Vec::new(), false);
     }
     let loose = Loose::of(board).lines;
     if let Some(first) = loose.first() {
         let n = count(loose.len(), "connection is", "connections are");
-        add(format!("{n} missing"), first.ends.map(|e| e.node).to_vec());
+        add(format!("{n} missing"), first.ends.map(|e| e.node).to_vec(), false);
     }
     let [empty, touching] = bad_areas(board);
+    if old && empty.is_empty() && touching.is_empty() {
+        let text = "The copper areas may be older than the last changes";
+        add(text.to_owned(), Vec::new(), true);
+    }
     if !empty.is_empty() {
         let n = count(empty.len(), "copper area is", "copper areas are");
-        add(format!("{n} not filled, so that copper will be missing"), empty);
+        add(format!("{n} not filled, so that copper will be missing"), empty, true);
     }
     if !touching.is_empty() {
         let n = count(touching.len(), "place", "places");
-        add(format!("Copper areas touch another net in {n}. Fill them again"), touching);
+        add(format!("Copper areas touch another net in {n}"), touching, true);
     }
     out
 }
 
-fn order(board: &Board, name: &str) -> Order {
+fn order(board: &Board, name: &str, old: bool) -> Order {
     let stamp = &Stamp::now();
     let job = Job { board, name, stamp };
     let (doubts, (plots, holes)) = rayon::join(
-        || doubts(board),
+        || doubts(board, old),
         || {
             let plots = || ecad_fab::gerbers(&job, &GerberOptions::to_make());
             rayon::join(plots, || ecad_fab::excellon(&job, &ExcellonOptions::default()))
@@ -193,28 +202,29 @@ impl Order {
 }
 
 impl App {
-    /// Opens the page, and works out in the background what belongs on it.
+    /// Opens the page.
     pub(crate) fn make_files(&mut self) {
         let Some(doc) = self.doc.as_ref().filter(|d| !d.is_schematic()) else { return };
         let folder = doc.path.parent().map_or(PathBuf::new(), |p| p.join(FOLDER));
+        self.palette = None;
+        self.making =
+            Some(Making { folder, order: None, looking: None, writing: None, written: false });
+    }
+
+    /// Works out in the background what belongs on the page, once the copper is as it will be.
+    fn look_at_order(&self) -> Option<Receiver<Order>> {
+        let doc = self.doc.as_ref().filter(|d| !d.filling.is_busy())?;
         let name = doc.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let (send, looking) = channel();
-        let (wake, board) = (self.wake.clone(), doc.board.clone());
+        let (wake, board, old) = (self.wake.clone(), doc.board.clone(), doc.filling.is_old());
         self.compute.pool.spawn(move || {
-            let found = order(&board, &name);
+            let found = order(&board, &name, old);
             drop(board);
             if send.send(found).is_ok() {
                 wake();
             }
         });
-        self.palette = None;
-        self.making = Some(Making {
-            folder,
-            order: None,
-            looking: Some(looking),
-            writing: None,
-            written: false,
-        });
+        Some(looking)
     }
 
     /// What does not look finished, once it was looked for.
@@ -252,6 +262,9 @@ impl App {
 
     pub(crate) fn show_making(&mut self, window: Area) {
         let Some(mut making) = self.making.take() else { return };
+        if making.order.is_none() && making.looking.is_none() {
+            making.looking = self.look_at_order();
+        }
         match making.looking.as_ref().map(Receiver::try_recv) {
             Some(Ok(order)) => (making.order, making.looking) = (Some(order), None),
             Some(Err(TryRecvError::Disconnected)) => {
@@ -291,11 +304,14 @@ impl App {
         let (body, quiet) = (text(theme::BODY, theme::TEXT), text(theme::BODY, theme::QUIET));
         let small = text(theme::SMALL, theme::QUIET);
         self.ui.text(rest.cut_top(22.0), Side::Left, "Files for the board house", head);
-        let facts = order.map_or("Looking at the board…".to_owned(), |o| o.facts(self.unit));
+        let is_filling = making.looking.is_none();
+        let wait =
+            if is_filling { "Filling the copper areas…" } else { "Looking at the board…" };
+        let facts = order.map_or(wait.to_owned(), |o| o.facts(self.unit));
         self.ui.text(rest.cut_top(22.0), Side::Left, &facts, quiet);
         rest.cut_top(14.0);
 
-        let mut show = None;
+        let (mut show, mut fill) = (None, false);
         for (i, d) in doubts.iter().enumerate() {
             let mut row = rest.cut_top(ROW);
             let dot = row.cut_left(18.0);
@@ -305,6 +321,10 @@ impl App {
                 if self.ui.button(&format!("show doubt {i}"), place, "Show", false) {
                     show = Some(d.nodes.clone());
                 }
+            }
+            if d.can_fill && !making.written {
+                let place = row.cut_right(60.0).inset(0.0, 1.0);
+                fill |= self.ui.button(&format!("fill {i}"), place, "Fill", false);
             }
             self.ui.text(row, Side::Left, &d.text, body);
         }
@@ -363,6 +383,10 @@ impl App {
             let targets = self.doc.as_ref().map(|d| d.targets_of(&nodes));
             self.select(targets.unwrap_or_default());
             return self.zoom_to_selection();
+        }
+        if fill {
+            making.order = None;
+            self.fill_copper();
         }
         if !close {
             self.making = Some(making);
