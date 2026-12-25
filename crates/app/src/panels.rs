@@ -52,6 +52,7 @@ impl App {
             || self.palette.is_some()
             || self.chooser.is_some()
             || self.prefs_open
+            || self.making.is_some()
             || self.question.is_some()
             || self.menu.is_some();
         if self.is_at_start() {
@@ -87,6 +88,7 @@ impl App {
         self.show_review(window);
         self.show_chooser(window);
         self.show_prefs(window);
+        self.show_making(window);
         self.search(window);
         self.ask(window);
         if self.file_over {
