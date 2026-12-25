@@ -1,5 +1,6 @@
 //! The app itself, without a window: takes events, gives frames.
 
+use crate::arrival::{self, Arrival};
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::document::{Document, Goal, Preset, Target, is_zone};
 use crate::drawing::{Drawing, Habits, Tool};
@@ -29,6 +30,7 @@ use crate::ui::{Area, Ui};
 use crate::update::Review;
 use ecad_board::{Board, Layer, NetId};
 use ecad_compute::{Choice, Compute};
+use ecad_formats::Imported;
 use ecad_geom::{Pt, Rect, pt, round};
 use ecad_render::{Paint, View};
 use ecad_scene::Surface;
@@ -266,7 +268,7 @@ pub(crate) enum Drag {
 
 struct Loading {
     path: PathBuf,
-    result: Receiver<Result<Document, String>>,
+    result: Receiver<Result<(Document, Option<Imported>), String>>,
     since: f64,
     /// Keep the view, layers and selection of the open board.
     again: bool,
@@ -318,6 +320,7 @@ pub struct App {
     pub review: Option<Review>,
     pub(crate) making: Option<Making>,
     pub(crate) tidying: Option<Tidying>,
+    pub(crate) arrival: Option<Arrival>,
     pub(crate) numbering: Option<Numbering>,
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
@@ -393,6 +396,7 @@ impl App {
             review: None,
             making: None,
             tidying: None,
+            arrival: None,
             numbering: None,
             made: None,
             chooser: None,
@@ -444,13 +448,14 @@ impl App {
         self.prefs = prefs;
     }
 
+    /// Opens a project or a file of one. A design of another program becomes a project first.
     pub fn open(&mut self, path: PathBuf) {
         let path = file_of(path);
         let again = self.doc.as_ref().is_some_and(|d| d.path == path);
         let (send, result) = channel();
-        let (wake, file) = (self.wake.clone(), path.clone());
+        let (wake, file, home) = (self.wake.clone(), path.clone(), self.home.clone());
         std::thread::spawn(move || {
-            if send.send(Document::open(&file)).is_ok() {
+            if send.send(arrival::open(&file, home.as_deref())).is_ok() {
                 wake();
             }
         });
@@ -477,7 +482,12 @@ impl App {
         };
         let Some(loading) = self.loading.take() else { return };
         match result {
-            Ok(doc) => self.show(doc, loading.again),
+            Ok((doc, imported)) => {
+                self.show(doc, loading.again);
+                if let Some(new) = imported {
+                    self.arrive(new);
+                }
+            }
             Err(e) => {
                 let name = loading.path.file_name().unwrap_or_default().to_string_lossy();
                 self.recent.retain(|p| *p != loading.path);
@@ -976,6 +986,7 @@ impl App {
             || self.menu.is_some()
             || self.review.is_some()
             || self.making.is_some()
+            || self.arrival.is_some()
             || self.numbering.is_some()
             || self.prefs_open
             || self.chooser.is_some()
@@ -1017,7 +1028,7 @@ impl App {
     fn key(&mut self, key: Key) {
         let mods = self.ui.input.mods;
         let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
-        if asks || self.numbering.is_some() || self.prefs_open {
+        if asks || self.arrival.is_some() || self.numbering.is_some() || self.prefs_open {
             self.ui.input.keys.push(key);
             return;
         }

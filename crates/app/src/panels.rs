@@ -54,6 +54,7 @@ impl App {
             || self.chooser.is_some()
             || self.prefs_open
             || self.making.is_some()
+            || self.arrival.is_some()
             || self.numbering.is_some()
             || self.question.is_some()
             || self.menu.is_some();
@@ -88,6 +89,7 @@ impl App {
         self.show_chooser(window);
         self.show_prefs(window);
         self.show_making(window);
+        self.show_arrival(window);
         self.show_numbering(window);
         self.search(window);
         self.ask(window);
