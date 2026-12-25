@@ -287,7 +287,7 @@ impl<'a> Maker<'a> {
         let image = picture(&data).and_then(|(data, natural)| {
             let scale = (f64::from(w) / natural.x).min(f64::from(h) / natural.y);
             let middle = super::look::step(at + pt(w / 2, h / 2));
-            (scale > 0.0).then(|| Image { at: middle, scale, data })
+            (scale > 0.0).then_some(Image { at: middle, scale, data })
         });
         match image {
             Some(i) => {

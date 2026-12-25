@@ -229,7 +229,7 @@ impl Drawn {
 /// What a flag is.
 pub enum Flag {
     /// It names a net with a drawing of its own.
-    Power(Drawn),
+    Power(Box<Drawn>),
     /// It names a net like a label.
     Port { name: String, at: Pt, way: Way, style: TextStyle },
     /// It shows a value in a simulation.
@@ -281,11 +281,11 @@ pub fn flag(line: &str, origin: Origin) -> Flag {
         name_size: length(0.0),
         number_size: length(0.0),
     };
-    Flag::Power(Drawn {
+    Flag::Power(Box::new(Drawn {
         name,
         value: Words { text, visible: label.text(6) != "0" },
         prefix: "#PWR".to_owned(),
         body: Body { pins: vec![pin], figures: drawn, texts: Vec::new() },
         ..Drawn::new(head.text(5), at, turn)
-    })
+    }))
 }

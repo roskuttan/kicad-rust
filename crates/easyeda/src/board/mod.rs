@@ -13,7 +13,7 @@ use crate::record::{Group, Origin, Record, find, pairs};
 use ecad_geom::{Geometry, Pt};
 use ecad_import::board::*;
 use ecad_import::{Level, Models, Report, Rules};
-use layers::{Layers, number};
+use layers::Layers;
 use std::collections::{BTreeMap, HashMap};
 pub use text::content;
 

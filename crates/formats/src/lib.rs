@@ -283,6 +283,37 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// Every design of a file becomes a project, the others in folders of the first one.
+    #[test]
+    fn several_designs_in_a_file() {
+        let board = |title: &str, holes: &str| {
+            format!(r#"{{"head": {{"docType": "3"}}, "title": "{title}", "shape": [{holes}]}}"#)
+        };
+        let hole = |x: i32| format!(r#""HOLE~{x}~10~3~h{x}~0""#);
+        let few = board("Few", &hole(5));
+        let many = board("Many", &[hole(10), hole(50)].join(", "));
+        let folder = std::env::temp_dir().join(format!("ecad-several-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("Both.json");
+        fs::write(&file, format!("[{few}, {many}]")).unwrap();
+        assert!(is_design(&file));
+        let done = import(&file, Goal::Beside(None)).unwrap().unwrap();
+        assert_eq!(done.source, "EasyEDA");
+        let holes = |file: &str| {
+            let text = fs::read_to_string(done.folder.join(file)).unwrap();
+            text.matches("(footprint ").count()
+        };
+        assert_eq!((holes("Both.kicad_pcb"), holes("Many/Many.kicad_pcb")), (1, 2));
+        let notes = fs::read_to_string(done.folder.join(NOTES)).unwrap();
+        assert!(notes.contains("in folders of this one: Many"), "{notes}");
+        assert!(done.folder.join("Many").join(NOTES).exists());
+        assert!(done.folder.join("Many/Many.kicad_pro").exists());
+
+        fs::write(&file, r#"{"shape": 5, "docType": "3"}"#).unwrap();
+        assert!(!is_design(&file) && import(&file, Goal::Beside(None)).unwrap().is_none());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     fn other_files_are_not_designs() {
         let folder = std::env::temp_dir().join(format!("ecad-formats-{}", std::process::id()));

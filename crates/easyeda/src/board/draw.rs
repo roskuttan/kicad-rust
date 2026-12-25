@@ -4,7 +4,7 @@ use super::Converter;
 use super::layers::number;
 use crate::path::{Path, area};
 use crate::record::{Origin, Record, number as read_number};
-use ecad_geom::{Angle, Arc, Fill, Geometry, Nm, Pt, pt};
+use ecad_geom::{Angle, Fill, Geometry, Nm, Pt, pt};
 use ecad_import::board::{Drawing, Layer};
 use ecad_import::{Level, geometry_bounds, outline};
 use ecad_poly::PolySet;
@@ -233,6 +233,6 @@ mod tests {
         );
         assert!(matches!(lines(&r, zero)[..], [Geometry::Circle { radius: 5_399_989, .. }]));
         let r = Record::new("ARC~1~3~~M 4049.5 3456 A 70 70 0 1 0 3985 3456~~g~0");
-        assert!(matches!(lines(&r, zero)[..], [Geometry::Arc(Arc { .. })]));
+        assert!(matches!(lines(&r, zero)[..], [Geometry::Arc(_)]));
     }
 }

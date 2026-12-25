@@ -3,7 +3,7 @@ use crate::model::*;
 use crate::netlist::natural_order;
 use crate::Project;
 use crate::read::ReadError;
-use ecad_geom::{Pt, pt};
+use ecad_geom::Pt;
 use ecad_project::{Frame, has_variable};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};

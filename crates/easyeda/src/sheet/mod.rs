@@ -57,7 +57,7 @@ impl<'a> Sheet<'a> {
                 }
                 "F" => match part::flag(line, doc.origin) {
                     Flag::Power(p) if p.name.is_empty() => {}
-                    Flag::Power(p) => out.power.push(p),
+                    Flag::Power(p) => out.power.push(*p),
                     Flag::Port { name, .. } if name.is_empty() => {}
                     Flag::Port { name, at, way, style } => {
                         out.ports.push(Port { name, at, way, style });
