@@ -197,7 +197,7 @@ pub(crate) fn draw_figure(
 }
 
 /// Dots that run along a line.
-fn flow(ui: &mut Ui, points: &[[f32; 2]], color: Color, time: f64) {
+pub(crate) fn flow(ui: &mut Ui, points: &[[f32; 2]], color: Color, time: f64) {
     let far = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
     let length: f32 = points.windows(2).map(|p| far(p[0], p[1])).sum();
     let mut at = (time * SPEED as f64).rem_euclid(DOTS as f64) as f32;

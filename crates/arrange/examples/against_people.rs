@@ -17,8 +17,8 @@ use ecad_roles::Roles;
 
 fn show(name: &str, r: &Report) {
     println!(
-        "  {name:<7} wires {:8.0}  length {:7.0}  crossings {:6.0}  vias {:5.0}  missing {:6.0}  bonds {:7.0}  overlaps {:3}  outside {:2}",
-        r.wires, r.length, r.crossings, r.vias, r.overflow, r.pulls, r.overlaps, r.outside
+        "  {name:<7} wires {:8.0}  length {:7.0}  fast {:5.0}  crossings {:6.0}  vias {:5.0}  missing {:6.0}  bonds {:7.0}  overlaps {:3}  outside {:2}",
+        r.wires, r.length, r.fast, r.crossings, r.vias, r.overflow, r.pulls, r.overlaps, r.outside
     );
 }
 

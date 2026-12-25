@@ -228,13 +228,22 @@ impl App {
     pub(crate) fn finding_count(&mut self, rest: &mut Area) {
         let found = self.checks.found.as_ref().filter(|_| self.on_schematic());
         let Some(found) = found else { return };
-        let (words, color) = match (count(found, Severity::Error), found.len()) {
-            (_, 0) => ("No mistakes".to_owned(), theme::WARNING),
+        // Open pins are counted at the step for the schematic already.
+        let is_open = |f: &&Finding| f.kind == Kind::PinNotConnected;
+        let open = found.iter().filter(is_open).count();
+        if found.len() == open && !self.checks.open {
+            return;
+        }
+        let errors = count(found, Severity::Error);
+        let open_errors = found.iter().filter(is_open);
+        let open_errors = open_errors.filter(|f| f.severity == Severity::Error).count();
+        let (words, color) = match (errors - open_errors, found.len() - open) {
+            (_, 0) => ("No other mistakes".to_owned(), theme::QUIET),
             (0, n) => (format!("{n} to look at"), theme::WARNING),
             (1, _) => ("1 mistake".to_owned(), theme::ERROR),
             (n, _) => (format!("{n} mistakes"), theme::ERROR),
         };
-        let is_good = found.is_empty();
+        let is_good = found.len() == open;
         let style = text(theme::SMALL, theme::TEXT);
         let place = rest.cut_left(self.ui.width(&words, style) + 38.0);
         let r = self.ui.sense(id("findings"), place);

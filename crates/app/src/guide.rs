@@ -6,7 +6,7 @@ use ecad_advice::Advisor;
 use ecad_board::Board;
 use ecad_geom::{Pt, Rect};
 use ecad_guide::{
-    Act, Change, Course, Do, Goal as Aim, Lesson, Next, Path, Shape, Stage, State, Task, Tip,
+    Act, Change, Course, Do, Gap, Goal as Aim, Lesson, Next, Path, Shape, Stage, State, Task, Tip,
 };
 use ecad_rules::Rules;
 use ecad_scene::Source;
@@ -99,10 +99,10 @@ impl Guide {
         step.tips.iter().position(same).or(first)
     }
 
-    fn take(&mut self, Found { path, done, advice, .. }: Found) {
+    fn take(&mut self, Found { path, done, gap, advice, .. }: Found) {
         self.advice = advice;
         if let Some(run) = &mut self.run {
-            run.done = done;
+            (run.done, run.gap) = (done, gap);
         }
         // Once a step is done, the card goes on to the next one.
         if let (Some(stage), Some(old)) = (self.stage, &self.path) {
@@ -121,6 +121,8 @@ pub struct Run {
     pub course: &'static Course,
     /// For each task whether the design shows that it is done.
     pub done: Vec<bool>,
+    /// The wire that is missing next.
+    pub gap: Option<Gap>,
 }
 
 impl Run {
@@ -128,6 +130,13 @@ impl Run {
     pub fn task(&self) -> Option<(usize, &'static Task)> {
         let i = self.done.iter().position(|d| !d)?;
         Some((i, self.course.tasks.get(i)?))
+    }
+
+    /// The tasks that this path leads to.
+    pub(crate) fn tasks(&self, path: Option<&Path>) -> Vec<usize> {
+        let all = self.course.tasks.iter().enumerate();
+        let own = all.filter(|(_, t)| path.is_none_or(|p| !Course::is_beside(t, p)));
+        own.map(|(i, _)| i).collect()
     }
 
     /// The step of the path that the task is about, if it is one that the path leads through.
@@ -142,6 +151,7 @@ impl Run {
 struct Found {
     path: Path,
     done: Vec<bool>,
+    gap: Option<Gap>,
     advice: Advice,
     /// The advice is about an older state, and more is to come.
     is_early: bool,
@@ -224,7 +234,8 @@ fn look(
     let path = path.advised(Stage::Tracks, advice.tracks.clone());
     let path = if made { path.made() } else { path };
     let done = course.map_or(Vec::new(), |c| c.done(schematic, &path));
-    Found { path, done, advice, is_early }
+    let gap = course.zip(schematic).and_then(|(c, (design, nets))| c.gap(design, nets, &path));
+    Found { path, done, gap, advice, is_early }
 }
 
 impl App {
@@ -506,7 +517,8 @@ impl App {
             Act::UpdateBoard => ("Update the board", Command::Update),
             Act::RouteAll => ("Route all", Command::Route),
             Act::Make => ("Make the files", Command::Make),
-            Act::Tip(_) | Act::PlaceAll | Act::Check => return None,
+            Act::PlaceAll => ("Place all parts", Command::Arrange),
+            Act::Tip(_) | Act::Check => return None,
         })
     }
 }

@@ -19,11 +19,12 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `compute` | How much of the computer heavy work may use |
 | `connect` | What touches what, the nets that copper takes from pads and zones, and connections that are still missing |
 | `fill` | Pours the copper of zones, with the same points as KiCad |
+| `drc` | Finds what breaks the design rules of a board, with KiCad's words and numbers |
 | `route` | Lays and drags tracks and vias that go around others or push them aside, like KiCad's router |
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
-| `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part. New boards get an outline, connectors at its edge and holes in its corners |
+| `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part. New boards get an outline, connectors at its edge and holes in its corners. The names of the parts go where they can be read |
 | `guide` | What a design still needs and why: open points as tips, short [lessons](crates/guide/lessons/en), and courses that build a real board |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
@@ -56,6 +57,7 @@ cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- route board.kicad_pcb -o routed.kicad_pcb
 cargo run --release -p ecad-cli -- fill board.kicad_pcb
+cargo run --release -p ecad-cli -- drc board.kicad_pcb
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
 cargo run --release -p ecad-cli -- script main.kicad_sch add-sensor.kern
 cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language model (MCP), also main.kicad_sch

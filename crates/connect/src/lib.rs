@@ -47,6 +47,11 @@ impl<'a> Conductor<'a> {
         let span = depths.fold((u32::MAX, 0), |s, d| (s.0.min(d), s.1.max(d)));
         Conductor { item, net, fixed, layers: item.layers(board), span, bounds: Rect::EMPTY }
     }
+
+    /// Its first copper layer, counted from the front.
+    pub fn first_layer(&self) -> u32 {
+        self.span.0
+    }
 }
 
 /// One connected piece of a zone's copper on one layer.

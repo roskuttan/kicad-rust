@@ -13,7 +13,7 @@ mod on_page;
 mod path;
 mod tip;
 
-pub use course::{Course, Do, Goal, Task, course, courses};
+pub use course::{Course, Do, Gap, Goal, Task, course, courses};
 pub use figure::{Figure, Mark as Drawn, Pencil, Side};
 pub use lesson::{Block, Lesson, lesson, lessons};
 pub use on_page::is_open_pin;

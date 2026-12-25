@@ -11,6 +11,7 @@ name = "ecad-app"
 path = "src/main.rs"
 
 [dependencies]
+ecad-arrange.workspace = true
 ecad-autoroute.workspace = true
 ecad-advice.workspace = true
 ecad-board.workspace = true
@@ -27,6 +28,7 @@ ecad-library.workspace = true
 ecad-neat.workspace = true
 ecad-project.workspace = true
 ecad-render.workspace = true
+ecad-roles.workspace = true
 ecad-render3d.workspace = true
 ecad-route.workspace = true
 ecad-rules.workspace = true

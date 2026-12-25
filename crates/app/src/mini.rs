@@ -69,7 +69,7 @@ impl Mini {
         Mini::new(bounds, &all, None, 0.0016)
     }
 
-    fn of_board(board: &Board) -> Option<Mini> {
+    pub(crate) fn of_board(board: &Board) -> Option<Mini> {
         if board.footprints.is_empty() && board.tracks.is_empty() {
             return None;
         }

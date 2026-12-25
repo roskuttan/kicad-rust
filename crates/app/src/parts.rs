@@ -278,8 +278,14 @@ impl Slot {
 }
 
 impl Shelves {
+    /// The footprints, once they have been read.
+    pub(crate) fn footprint_shelf(&mut self) -> Option<Arc<Shelf>> {
+        self.arrive();
+        self.footprints.ready.clone()
+    }
+
     /// Starts to read the libraries for a project, if that is not done yet.
-    fn want(&mut self, folder: &Path, footprints: bool, compute: &Compute, wake: &Wake) {
+    pub(crate) fn want(&mut self, folder: &Path, footprints: bool, compute: &Compute, wake: &Wake) {
         if self.folder != folder {
             *self = Shelves { folder: folder.to_owned(), ..Shelves::default() };
         }

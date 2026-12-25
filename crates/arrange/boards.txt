@@ -1,0 +1,13 @@
+# Finished boards in KiCad's source, as paths from its root. For `cargo run --example routed`.
+demos/pic_programmer/pic_programmer.kicad_pcb
+demos/complex_hierarchy/complex_hierarchy.kicad_pcb
+demos/ecc83/ecc83-pp.kicad_pcb
+demos/interf_u/interf_u.kicad_pcb
+demos/sonde xilinx/sonde xilinx.kicad_pcb
+demos/royalblue54L_feather/RoyalBlue54L-Feather.kicad_pcb
+demos/stickhub/StickHub.kicad_pcb
+demos/cm5_minima/CM5_MINIMA_3.kicad_pcb
+demos/multichannel/multichannel_mixer.kicad_pcb
+demos/openair-max/One-Air-Max.kicad_pcb
+demos/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb
+demos/tiny_tapeout/tinytapeout-demo.kicad_pcb
