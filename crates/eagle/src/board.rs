@@ -2,8 +2,9 @@
 
 use crate::draw;
 use crate::layers::{Layers, number};
-use crate::package::{THIN, Table, place, variable, zones_of};
+use crate::package::{Packages, THIN, Table, place, variable, zones_of};
 use crate::rules::DesignRules;
+use crate::sheet::field_name;
 use crate::values::{net, placeholder, text};
 use crate::xml::Node;
 use ecad_geom::{Angle, Fill, Geometry, Nm, Pt, pt};
@@ -15,14 +16,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub struct Converted {
     pub board: Board,
     pub rules: DesignRules,
-    pub classes: Vec<NetClass>,
-    /// Distances between two classes: their numbers and the length.
-    pub between: Vec<(usize, usize, Nm)>,
+    pub classes: Classes,
     /// Texts can name these.
     pub values: BTreeMap<String, String>,
-    /// Names of the elements, for each footprint. Empty for holes. Schematics will need them.
-    #[allow(dead_code)]
+    /// Names of the elements, for each footprint. Empty for holes.
     pub elements: Vec<String>,
+    pub packages: Packages,
     pub report: Report,
 }
 
@@ -33,19 +32,19 @@ struct Converter<'a> {
     report: Report,
     /// The nets of pads, by the names of the element and of the pad.
     pads: HashMap<(&'a str, &'a str), Net>,
-    classes: Vec<NetClass>,
-    /// Class of a net, by the class's number in the file.
-    class_numbers: Vec<(String, usize)>,
+    classes: Classes,
     values: BTreeMap<String, String>,
     elements: Vec<String>,
 }
 
-/// Reads a board. `drawing` is all that is in the file.
-pub fn convert(drawing: &Node) -> Option<Converted> {
+/// Reads a board. `drawing` is all that is in the file, `schematic` the same for its schematic,
+/// which can have more packages.
+pub fn convert(drawing: &Node, schematic: Option<&Node>) -> Option<Converted> {
     let node = drawing.child("board")?;
     let mut report = Report::default();
     let rules = DesignRules::read(Some(node));
-    let layers = Layers::read(drawing, &rules, &mut report);
+    let all: Vec<&Node> = [drawing].into_iter().chain(schematic).collect();
+    let layers = Layers::read(&all, &rules, &mut report);
     let mut board = Board {
         layers: layers.defs(&mut report),
         stackup: rules.stackup(&layers),
@@ -67,33 +66,46 @@ pub fn convert(drawing: &Node) -> Option<Converted> {
         sides,
         report,
         pads: HashMap::new(),
-        classes: Vec::new(),
-        class_numbers: Vec::new(),
+        classes: Classes::read(node),
         values: BTreeMap::new(),
         elements: Vec::new(),
     };
     for a in node.list("attributes", "attribute") {
         c.values.insert(a.str("name").to_uppercase(), text(a.str("value")));
     }
-    let between = c.read_classes(node);
     c.read_signals(node);
-    c.read_elements(node);
+    let mut packages = Packages::default();
+    packages.add(node, &c.table, &mut c.report);
+    if let Some(s) = schematic.and_then(|d| d.child("schematic")) {
+        packages.add(s, &c.table, &mut c.report);
+    }
+    c.read_elements(node, &packages);
     c.read_plain(node);
     c.tell_leftovers(node);
     let Converter { board, report, classes, values, elements, .. } = c;
-    Some(Converted { board, rules, classes, between, values, elements, report })
+    Some(Converted { board, rules, classes, values, elements, packages, report })
 }
 
-impl<'a> Converter<'a> {
-    fn read_classes(&mut self, node: &Node) -> Vec<(usize, usize, Nm)> {
-        let mut between = Vec::new();
+/// Net classes.
+#[derive(Default)]
+pub struct Classes {
+    pub all: Vec<NetClass>,
+    /// Which one each number in the file means.
+    pub numbers: Vec<(String, usize)>,
+    /// Distances between two classes.
+    pub between: Vec<(usize, usize, Nm)>,
+}
+
+impl Classes {
+    pub fn read(node: &Node) -> Classes {
+        let mut c = Classes::default();
         let mut wanted = Vec::new();
         for n in node.list("classes", "class") {
             let number = n.str("number").to_owned();
             let length = |k: &str| n.length(k).filter(|v| *v > 0);
-            let at = self.classes.len();
-            self.class_numbers.push((number, at));
-            self.classes.push(NetClass {
+            let at = c.all.len();
+            c.numbers.push((number, at));
+            c.all.push(NetClass {
                 name: match n.str("name") {
                     "" => format!("Class {}", n.str("number")),
                     name => name.to_owned(),
@@ -109,13 +121,15 @@ impl<'a> Converter<'a> {
             }
         }
         for (a, other, v) in wanted {
-            if let Some((_, b)) = self.class_numbers.iter().find(|(n, _)| *n == other) {
-                between.push((a, *b, v));
+            if let Some((_, b)) = c.numbers.iter().find(|(n, _)| *n == other) {
+                c.between.push((a, *b, v));
             }
         }
-        between
+        c
     }
+}
 
+impl<'a> Converter<'a> {
     fn read_signals(&mut self, node: &'a Node) {
         let mut airwires = HashSet::new();
         for s in node.list("signals", "signal") {
@@ -128,8 +142,8 @@ impl<'a> Converter<'a> {
             }
             let id = self.board.net(&unique);
             let class = s.get("class").unwrap_or("0");
-            if let Some((_, c)) = self.class_numbers.iter().find(|(n, _)| n == class) {
-                self.classes[*c].nets.push(unique);
+            if let Some((_, c)) = self.classes.numbers.iter().find(|(n, _)| n == class) {
+                self.classes.all[*c].nets.push(unique);
             }
             for n in &s.children {
                 match n.name.as_str() {
@@ -269,33 +283,10 @@ impl<'a> Converter<'a> {
         }
     }
 
-    fn read_elements(&mut self, node: &'a Node) {
-        // The library, its place on the web and the package.
-        let mut packages: HashMap<(&str, &str, &str), Footprint> = HashMap::new();
-        let mut names = HashSet::new();
-        for library in node.list("libraries", "library") {
-            for p in library.list("packages", "package") {
-                let mut f = self.table.footprint(p, &mut self.report);
-                f.library = library.str("name").to_owned();
-                // Libraries can have several versions of a package.
-                let own = f.name.clone();
-                let mut i = 1;
-                while !names.insert(f.name.to_lowercase()) {
-                    i += 1;
-                    f.name = format!("{own}_{i}");
-                }
-                if own != f.name && f.fields[1].text.text == own {
-                    f.fields[1].text.text.clone_from(&f.name);
-                }
-                let key = (library.str("name"), library.str("urn"), p.str("name"));
-                packages.insert(key, f);
-            }
-        }
+    fn read_elements(&mut self, node: &'a Node, packages: &Packages) {
         for e in node.list("elements", "element") {
             let (library, package) = (e.str("library"), e.str("package"));
-            let exact = packages.get(&(library, e.str("library_urn"), package));
-            let near = || packages.iter().find(|(k, _)| (k.0, k.2) == (library, package));
-            let Some(template) = exact.or_else(|| near().map(|(_, f)| f)) else {
+            let Some(template) = packages.find(library, e.str("library_urn"), package) else {
                 let text = "Parts whose package is not in the file";
                 self.report.item(Level::Lost, text, e.str("name"));
                 continue;
@@ -304,7 +295,7 @@ impl<'a> Converter<'a> {
             self.board.footprints.push(f);
             self.elements.push(e.str("name").to_owned());
         }
-        self.board.templates = packages.into_values().collect();
+        self.board.templates = packages.footprints().cloned().collect();
     }
 
     fn element(&mut self, e: &Node, template: &Footprint) -> Footprint {
@@ -340,8 +331,8 @@ impl<'a> Converter<'a> {
 
     /// A value of an element, which can also be written on the board.
     fn attribute(&mut self, a: &Node, f: &mut Footprint) {
-        let name = a.str("name");
-        let upper = name.to_uppercase();
+        let name = &field_name(a.str("name"));
+        let upper = a.str("name").to_uppercase();
         let at = match upper.as_str() {
             "NAME" => 0,
             "VALUE" => 1,
@@ -351,7 +342,7 @@ impl<'a> Converter<'a> {
                 at.unwrap_or_else(|| {
                     let mut hidden = Text::hidden("", f.back);
                     hidden.angle = f.angle;
-                    f.fields.push(Field { name: name.to_owned(), text: hidden });
+                    f.fields.push(Field { name: name.clone(), text: hidden });
                     f.fields.len() - 1
                 })
             }
@@ -378,7 +369,7 @@ impl<'a> Converter<'a> {
         let variable = match at {
             0 => "REFERENCE".to_owned(),
             1 => "VALUE".to_owned(),
-            _ => name.to_owned(),
+            _ => name.clone(),
         };
         t.text = match display {
             "name" => name.to_owned(),

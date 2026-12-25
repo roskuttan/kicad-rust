@@ -1,7 +1,7 @@
 //! Blocks as the elements they are in newer files.
 
 use super::blocks::{Block, kind};
-use super::rules;
+use super::{rules, sheets};
 use crate::xml::Node;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -11,7 +11,7 @@ fn mm(v: impl Into<f64>) -> f64 {
     v.into() / 1e4
 }
 
-fn yes(v: bool) -> &'static str {
+pub fn yes(v: bool) -> &'static str {
     if v { "yes" } else { "no" }
 }
 
@@ -23,7 +23,7 @@ fn rot(b: &Block, at: usize, mirror: bool, spin: bool) -> String {
 }
 
 impl Node {
-    fn at_xy(self, b: &Block) -> Node {
+    pub fn at_xy(self, b: &Block) -> Node {
         self.with("x", mm(b.i32(4))).with("y", mm(b.i32(8)))
     }
 
@@ -99,7 +99,7 @@ fn text(name: &str, b: &Block) -> Node {
 }
 
 /// Most of what is drawn, which is the same everywhere.
-fn drawn(all: &[Block]) -> Vec<Node> {
+pub fn drawn(all: &[Block]) -> Vec<Node> {
     let mut out: Vec<Node> = Vec::new();
     for b in all {
         let node = match b.kind() {
@@ -130,6 +130,7 @@ fn drawn(all: &[Block]) -> Vec<Node> {
             kind::PIN => pin(b),
             kind::VIA => via(b),
             kind::JUNCTION => Node::new("junction").at_xy(b),
+            kind::LABEL => text("label", b),
             _ => continue,
         };
         out.push(node);
@@ -233,11 +234,15 @@ pub fn drawing(b: &Block, rest: &[u8]) -> Node {
     let mut layers = Node::new("layers");
     for c in b.all() {
         match c.kind() {
-            kind::LAYER => layers
-                .children
-                .push(Node::new("layer").with("number", c.byte(3)).with("name", c.text(0))),
+            kind::LAYER => layers.children.push(
+                Node::new("layer")
+                    .with("number", c.byte(3))
+                    .with("name", c.text(0))
+                    .with("visible", yes(c.bit(2, 0x0c))),
+            ),
             kind::BOARD => out.children.push(board(c, rest)),
-            kind::LIBRARY => out.children.push(library(c, 0)),
+            kind::SCHEMA => out.children.push(sheets::schematic(c, rest)),
+            kind::LIBRARY => out.children.push(sheets::library(c, 0)),
             _ => {}
         }
     }
@@ -247,10 +252,10 @@ pub fn drawing(b: &Block, rest: &[u8]) -> Node {
 
 /// Names that are missing or that are there already get a number.
 #[derive(Default)]
-struct Names(HashMap<String, usize>);
+pub struct Names(HashMap<String, usize>);
 
 impl Names {
-    fn unique(&mut self, name: &str, instead: &str) -> String {
+    pub fn unique(&mut self, name: &str, instead: &str) -> String {
         let name = if name.is_empty() { instead } else { name };
         let count = self.0.entry(name.to_owned()).or_default();
         *count += 1;
@@ -258,7 +263,7 @@ impl Names {
     }
 }
 
-fn packages(b: &Block) -> Node {
+pub fn packages(b: &Block) -> Node {
     let mut out = Node::new("packages");
     let mut names = Names::default();
     for p in b.all().filter(|p| p.kind() == kind::PACKAGE) {
@@ -271,16 +276,6 @@ fn packages(b: &Block) -> Node {
         out.children.push(n);
     }
     out
-}
-
-/// A library of a file. Two of them can have the same name, so each has a number.
-fn library(b: &Block, number: usize) -> Node {
-    let parts: Vec<&Block> = b.all().collect();
-    let name = parts.iter().map(|p| p.texts.last().map_or("", String::as_str));
-    let name = name.clone().find(|n| !n.is_empty()).unwrap_or("library").to_owned();
-    let mut n = Node::new("library").with("name", name).with("urn", number);
-    n.children.extend(parts.iter().filter(|p| p.kind() == kind::PACKAGES).map(|p| packages(p)));
-    n
 }
 
 fn board(b: &Block, rest: &[u8]) -> Node {
@@ -317,7 +312,7 @@ fn board(b: &Block, rest: &[u8]) -> Node {
 }
 
 /// The one with a number, which counts from 1.
-fn numbered(all: &[Node], number: u16) -> Option<&Node> {
+pub fn numbered(all: &[Node], number: u16) -> Option<&Node> {
     all.get((number as usize).checked_sub(1)?)
 }
 
@@ -336,12 +331,20 @@ fn element(b: &Block, libraries: &Node) -> Node {
         .with("package", package.map_or("", |p| p.str("name")))
         .with("rot", rot(b, 16, b.bit(17, 0x10), b.bit(17, 0x40)))
         .with("smashed", yes(smashed));
+    n.children = attributes(b);
+    n
+}
+
+/// The values of a part, and where they are shown.
+pub fn attributes(b: &Block) -> Vec<Node> {
+    let mut all = Vec::new();
     let mut long = None;
     for c in b.all().collect::<Vec<_>>().iter().rev() {
         let written = long.take().unwrap_or(c.text(0));
         let (name, value) = match c.kind() {
-            kind::NAME => ("NAME", None),
+            kind::NAME | kind::PART_NAME => ("NAME", None),
             kind::VALUE => ("VALUE", None),
+            kind::GATE_NAME => ("GATE", None),
             // Its name and its value are one text.
             kind::ATTRIBUTE => match written.split_once('!') {
                 Some((name, value)) => (name, Some(value)),
@@ -358,9 +361,10 @@ fn element(b: &Block, libraries: &Node) -> Node {
         if let Some(value) = value {
             a = a.with("value", value);
         }
-        n.children.insert(0, a);
+        all.push(a);
     }
-    n
+    all.reverse();
+    all
 }
 
 /// The pad a signal reaches, which is written as numbers.

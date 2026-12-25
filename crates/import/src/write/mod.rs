@@ -76,6 +76,8 @@ impl Import {
         }
         if let Some(b) = &self.board {
             out.add(format!("{name}.kicad_pcb"), board::write(b));
+        }
+        if let Some(b) = self.board.as_ref().or(self.footprints.as_ref()) {
             let footprints = board::library(b);
             let mut table = String::from("(fp_lib_table\n  (version 7)\n");
             let mut last = "";

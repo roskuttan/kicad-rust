@@ -246,6 +246,8 @@ pub struct Symbol {
     pub numbers_hidden: bool,
     pub name_offset: Option<Nm>,
     pub units: u32,
+    /// Units that are not called A, B, C and so on.
+    pub unit_names: Vec<(u32, String)>,
     /// Names of its bodies, if there are several.
     pub styles: Vec<String>,
     pub items: Vec<SymbolItem>,
