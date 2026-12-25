@@ -76,7 +76,7 @@ impl<'s, 'a> Check<'_, 's, 'a> {
 
     fn thing(&mut self, one: &'s Thing<'a>) {
         let sheet = self.sheet;
-        let near = || sheet.near(one, self.reach);
+        let near = || sheet.near(one, self.reach).filter(|t| self.site().matter(one.item, t.item));
         let touches = |t: &&Thing<'a>| {
             let hole = || t.pad().and_then(|_| t.hole(self.site(), self.layer()));
             one.shape.touches(&t.shape, self.reach) || hole().is_some_and(|h| one.shape.touches(&h, self.reach))

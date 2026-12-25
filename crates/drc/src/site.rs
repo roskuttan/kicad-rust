@@ -1,6 +1,7 @@
 //! What the checks read about a board, worked out once.
 
 use crate::Kind;
+use crate::live::Moves;
 use crate::report::Report;
 use crate::sheet::{Sheet, Thing, is_drawn};
 use ecad_board::{Board, Layer, LayerSet, NetId, PadStack, Track, ViaKind};
@@ -39,6 +40,8 @@ pub(crate) struct Site<'a> {
     pub components: Option<&'a [Component]>,
     /// Findings that the project ignores are wanted, too.
     pub everything: bool,
+    /// Set if only what moved is of interest.
+    pub moves: Option<&'a Moves>,
     /// How many findings there are besides those that the checks give.
     pub left_out: AtomicUsize,
     /// What the board's outline surrounds, and whether the outline is good.
@@ -75,6 +78,7 @@ impl<'a> Site<'a> {
             sheets,
             components,
             everything,
+            moves: None,
             left_out: AtomicUsize::new(0),
             board_area: OnceLock::new(),
             prints: (0..Layer::COUNT).map(|_| OnceLock::new()).collect(),
@@ -131,6 +135,11 @@ impl<'a> Site<'a> {
             Given::Warning => Severity::Warning,
             _ => Severity::Error,
         }
+    }
+
+    /// Whether it is of interest how close two things are.
+    pub fn matter(&self, a: Item, b: Item) -> bool {
+        self.moves.is_none_or(|m| m.matter([a.node(), b.node()]))
     }
 
     pub fn wants(&self, kind: Kind) -> bool {

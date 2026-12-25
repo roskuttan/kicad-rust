@@ -70,6 +70,9 @@ impl<'a> Sides<'a> {
         let reach = site.rules.worst(rule).unwrap_or(0).max(0);
         let near = self.tree.find(&bounds.grown(reach)).into_iter().filter_map(|side| {
             let one = &self.all[side];
+            if !site.matter(one.item, item) {
+                return None;
+            }
             hit(&one.shape, reach)?;
             let limit = site.check.eval(rule, one.item, Some(item), None)?;
             if is_ignored(&limit) || limit.min() < 0 {

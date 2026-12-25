@@ -3,6 +3,7 @@
 use crate::app::{App, Changed, Command};
 use crate::camera::Point;
 use crate::change::{Editable, middle, nearest};
+use crate::clashes::{Clashes, Load, Stand};
 use crate::document::{Document, Target};
 use crate::facts::Unit;
 use crate::follow::{Followers, Way};
@@ -17,6 +18,7 @@ use ecad_scene::{Scene, Source, Surface};
 use ecad_schematic::EditAll;
 use ecad_sexpr::NodeId;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// Seconds that the pointer rests before the nets are looked at.
 pub(crate) const REST: f64 = 0.06;
@@ -33,7 +35,7 @@ pub(crate) enum Step {
 }
 
 impl Step {
-    fn apply(self, e: &mut Edit, nodes: &[NodeId], about: Pt) -> Result<(), EditError> {
+    pub fn apply(self, e: &mut Edit, nodes: &[NodeId], about: Pt) -> Result<(), EditError> {
         match self {
             Step::Turn(n) => e.rotate(nodes, about, Angle(90.0 * n as f64)),
             Step::Flip => e.flip(nodes, about),
@@ -90,7 +92,7 @@ pub(crate) struct Moving {
     /// Everything that is not shown in its place meanwhile, in order.
     pub items: Vec<u32>,
     /// Tracks that stay joined to what moves.
-    followers: Followers,
+    followers: Arc<Followers>,
     /// The point that is kept on the grid, and that they are turned around.
     anchor: Pt,
     /// Where the pointer took hold. `None` until it is over the board.
@@ -109,6 +111,8 @@ pub(crate) struct Moving {
     look_at: f64,
     route: Route,
     pub pulls: Pulls,
+    /// On a board, what would be too close. Set once things have left their place.
+    pub clashes: Option<Clashes>,
     pub title: String,
 }
 
@@ -144,7 +148,8 @@ impl Moving {
                 pulls: Pulls::default(),
                 targets: found.targets.iter().copied().collect(),
                 found,
-                followers: Followers::default(),
+                followers: Arc::default(),
+                clashes: None,
                 title,
             };
         }
@@ -174,7 +179,8 @@ impl Moving {
             pulls: Pulls::of(doc, &targets, &followers, false),
             targets: targets.into_iter().collect(),
             found,
-            followers,
+            followers: Arc::new(followers),
+            clashes: None,
             title,
         }
     }
@@ -209,6 +215,15 @@ impl Moving {
 
     fn way(&self) -> Way<'_> {
         Way { steps: &self.steps, about: self.anchor, by: self.by }
+    }
+
+    pub fn stand(&self) -> Stand {
+        Stand { by: self.by, steps: self.steps.clone() }
+    }
+
+    pub fn load(&self) -> Load {
+        let (nodes, followers) = (self.nodes.clone(), self.followers.clone());
+        Load { nodes, followers, about: self.anchor, copy: self.copy }
     }
 
     /// The place that follows the pointer.
@@ -497,13 +512,7 @@ impl App {
             if let Some(copies) = &copies {
                 e.number_copies(copies)?;
             }
-            let nodes = copies.as_deref().unwrap_or(&m.nodes);
-            for step in &m.steps {
-                step.apply(e, nodes, m.anchor)?;
-            }
-            if m.by != pt(0, 0) {
-                e.translate(nodes, m.by)?;
-            }
+            m.way().apply(e, copies.as_deref().unwrap_or(&m.nodes))?;
             Ok(copies)
         });
     }
@@ -750,9 +759,9 @@ impl App {
         self.trial().map(|t| &t.scene)
     }
 
-    /// What the change that is tried out would do to the nets.
+    /// What the change that is tried out would do to the nets, or what is in its way on a board.
     pub fn move_warning(&self) -> Option<String> {
-        self.trial()?.rewired.words(false)
+        self.trial().map_or_else(|| self.clash_warning(), |t| t.rewired.words(false))
     }
 
     /// What is said about the move in the status line.

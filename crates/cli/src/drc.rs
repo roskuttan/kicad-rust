@@ -1,5 +1,6 @@
 use ecad_board::Board;
 use ecad_drc::{Decisions, Finding, Kind, Severity};
+use ecad_geom::{Angle, Pt, Transform};
 use ecad_schematic::{Audience, Component, Design, Nets};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -9,7 +10,7 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
     let (mut errors_only, mut all, mut as_json, mut with_schematic) = (false, false, false, true);
     let (variant, options) = crate::variants::taken(options)?;
     let mut options = options.into_iter().peekable();
-    let (mut choices, mut why) = (Vec::new(), "");
+    let (mut choices, mut why, mut moves) = (Vec::new(), "", Vec::new());
     while let Some(option) = options.next() {
         match option {
             "--errors" => errors_only = true,
@@ -17,6 +18,15 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
             "--json" => as_json = true,
             "--no-schematic" => with_schematic = false,
             "--why" => why = options.next().ok_or("--why needs a reason")?,
+            "--move" => {
+                let name = options.next().ok_or("--move needs the name of a part")?;
+                let numbers = std::iter::from_fn(|| options.next_if(|o| o.parse::<f64>().is_ok()));
+                let numbers: Vec<f64> = numbers.flat_map(str::parse).collect();
+                let ([x, y] | [x, y, _]) = numbers[..] else {
+                    return Err("--move needs a part, X and Y, and an angle if it is to be turned".into());
+                };
+                moves.push((name, ecad_geom::pt(nm(x), nm(y)), numbers.get(2).copied()));
+            }
             "--accept" | "--object" | "--hide" | "--show" => {
                 let names = std::iter::from_fn(|| options.next_if(|o| !o.starts_with("--")));
                 let names: Vec<&str> = names.collect();
@@ -30,6 +40,19 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
     }
     if !why.is_empty() && !choices.iter().any(|c| c.0 == "--accept") {
         return Err("--why is the reason for --accept".into());
+    }
+    if !moves.is_empty() {
+        let found = moved(crate::variants::board(board.as_ref(), variant)?, &moves)?;
+        let found: Vec<_> = found.iter().filter(|f| !errors_only || f.severity == Severity::Error).collect();
+        if as_json {
+            let list: Vec<Value> = found.iter().map(|f| to_json(f)).collect();
+            println!("{}", serde_json::to_string_pretty(&json!({ "findings": list }))?);
+        } else {
+            found.iter().for_each(|f| print(f));
+        }
+        let errors = found.iter().filter(|f| f.severity == Severity::Error).count();
+        eprintln!("{errors} errors, {} others with what would move. The file was not changed", found.len() - errors);
+        return Ok(if errors == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE });
     }
     let schematic = Path::new(board).with_extension("kicad_sch");
     let has_schematic = with_schematic && schematic.exists();
@@ -86,6 +109,27 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
     eprintln!("{errors} errors, {others} others, {accepted} accepted, in {done} of {kinds} kinds of checks");
     let is_good = errors == 0 && checked.left_out == 0 && checked.rule_error.is_none();
     Ok(if is_good { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+/// What would be in the way of parts if they were at other places, and maybe turned.
+fn moved(
+    board: Board,
+    moves: &[(&str, Pt, Option<f64>)],
+) -> Result<Vec<Finding<Kind>>, Box<dyn std::error::Error>> {
+    let find = |&(name, to, angle): &(&str, Pt, Option<f64>)| {
+        let part = board.footprint(name).ok_or_else(|| format!("there is no part {name} on this board"))?;
+        let Transform { translate: from, rotate, .. } = part.transform;
+        Ok::<_, String>((part.node, from, to - from, angle.map(|a| Angle(a - rotate.0))))
+    };
+    let ways = moves.iter().map(find).collect::<Result<Vec<_>, _>>()?;
+    let nodes: Vec<_> = ways.iter().map(|w| w.0).collect();
+    let found = ecad_drc::Live::new(board, &nodes, &[]).check(|e| {
+        ways.iter().try_for_each(|&(node, from, by, turn)| {
+            turn.map_or(Ok(()), |a| e.rotate(&[node], from, a))?;
+            e.translate(&[node], by)
+        })
+    })?;
+    Ok(found)
 }
 
 /// Saves with the project what someone decided about findings, or whole kinds of them.
@@ -153,6 +197,10 @@ fn wanted_by(schematic: &Path) -> Result<Vec<Component>, Box<dyn std::error::Err
 
 fn mm(v: i32) -> f64 {
     v as f64 / 1e6
+}
+
+fn nm(mm: f64) -> i32 {
+    (mm * 1e6).round() as i32
 }
 
 /// Findings about whole signals have hundreds of items. The JSON form has them all.

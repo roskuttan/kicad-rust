@@ -14,6 +14,7 @@ mod bring;
 pub mod camera;
 pub mod change;
 pub mod checks;
+mod clashes;
 mod clip;
 mod create;
 mod decided;
