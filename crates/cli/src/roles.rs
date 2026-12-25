@@ -4,18 +4,23 @@ use ecad_schematic::Design;
 use std::path::Path;
 use std::process::ExitCode;
 
+/// What the schematic of a board says, or the one next to it. A board without one is fine too.
+pub fn drawn(board: &str, schematic: Option<&str>) -> Result<Drawn, Box<dyn std::error::Error>> {
+    let beside = Path::new(board).with_extension("kicad_sch");
+    match schematic.map(Path::new).or(Some(&beside).filter(|p| p.exists()).map(|p| p.as_path())) {
+        Some(p) => Ok(Drawn::of(&Design::load(p)?)),
+        None => Ok(Drawn::default()),
+    }
+}
+
 pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
-    let path = Path::new(board);
-    let board = Board::open(path)?;
-    let schematic = match options {
-        [] => Some(path.with_extension("kicad_sch")).filter(|p| p.exists()),
-        ["--no-schematic"] => None,
-        [schematic] => Some(schematic.into()),
+    let path = board;
+    let board = Board::open(Path::new(path))?;
+    let drawn = match options {
+        [] => drawn(path, None)?,
+        ["--no-schematic"] => Drawn::default(),
+        [schematic] => drawn(path, Some(schematic))?,
         _ => return Err("expected a schematic".into()),
-    };
-    let drawn = match schematic {
-        Some(p) => Drawn::of(&Design::load(&p)?),
-        None => Drawn::default(),
     };
     let roles = Roles::with_hints(&board, &drawn);
     let mut parts: Vec<_> = roles.parts.iter().map(|p| (format!("{:?}", p.kind), &p.reference)).collect();

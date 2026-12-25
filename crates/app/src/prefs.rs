@@ -181,7 +181,7 @@ impl App {
     }
 
     /// Words next to each other, one of which is chosen.
-    fn one_of<T: Copy + PartialEq>(
+    pub(crate) fn one_of<T: Copy + PartialEq>(
         &mut self,
         name: &str,
         mut area: Area,

@@ -1,0 +1,164 @@
+//! Finds good places for the parts of a board, without any setup and without a language model.
+//!
+//! [`arrange`] reads from the board what belongs together ([`ecad_roles`]), searches many layouts at
+//! once, and gives the best few. In each of them parts keep out of each other's way and on the board
+//! as long as there is room. [`adapt`] makes the others follow after parts were moved by hand, and
+//! [`place_near`] finds the free place for one part that is nearest to a point.
+//!
+//! ```no_run
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut board = ecad_board::Board::open("board.kicad_pcb".as_ref())?;
+//! let roles = ecad_roles::Roles::of(&board);
+//! let found = ecad_arrange::arrange(&board, roles, &Default::default(), &|_| true);
+//! if let Some(best) = found.first() {
+//!     board.edit("Place parts", |e| best.apply(e))?;
+//! }
+//! # Ok(())
+//! # }
+//! ```
+
+pub mod anneal;
+pub mod cover;
+pub mod measure;
+pub mod moves;
+pub mod problem;
+pub mod proposal;
+pub mod random;
+pub mod region;
+pub mod spot;
+pub mod state;
+pub mod tidy;
+
+pub use measure::Report;
+pub use proposal::{PartMove, Proposal, old_tracks};
+
+use anneal::{Found, Plan, Start, search};
+use ecad_board::Board;
+use ecad_geom::{Angle, Pt};
+use ecad_roles::Roles;
+use ecad_sexpr::NodeId;
+use moves::Moves;
+use problem::{Place, Problem};
+use rayon::prelude::*;
+use state::State;
+use std::collections::HashSet;
+
+/// What may move, and how long to search. The defaults are meant to be right for all boards.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// Only these parts move. Otherwise all do that are not locked, except for connectors, switches,
+    /// batteries, holes and the like that are on the board already.
+    pub only: Option<HashSet<NodeId>>,
+    /// These stay where they are.
+    pub stay: HashSet<NodeId>,
+    /// Also move connectors, switches and batteries that are on the board already.
+    pub move_connectors: bool,
+    /// Parts may go to the other side of the board.
+    pub both_sides: bool,
+    /// How long to search, compared with the usual time.
+    pub effort: f64,
+    /// How many different layouts to give.
+    pub count: usize,
+    /// Another number finds other layouts. The same one finds the same again.
+    pub seed: u64,
+    /// Leaves parts at the angle they have, to measure a finished board. Otherwise parts that lie
+    /// aslant are put straight when they move.
+    pub keep_angles: bool,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            only: None,
+            stay: HashSet::new(),
+            move_connectors: false,
+            both_sides: false,
+            effort: 1.0,
+            count: 3,
+            seed: 1,
+            keep_angles: false,
+        }
+    }
+}
+
+/// Is asked now and then with the progress from 0 to 1, and ends the search with `false`.
+pub type Progress<'a> = &'a (dyn Fn(f64) -> bool + Sync);
+
+/// Layouts worked on at once for each one that is wanted, and changes tried for each part in them.
+const LINES: usize = 5;
+const TRIES: f64 = 2000.0;
+/// Changes tried for each part to put it in line with others.
+const TIDY_TRIES: f64 = 800.0;
+
+/// Finds places for all parts that may move. Gives the best layouts, the best one first. Empty if
+/// nothing may move, or if the search was ended early.
+pub fn arrange(board: &Board, roles: Roles, options: &Options, goes_on: Progress) -> Vec<Proposal> {
+    let problem = Problem::new(board, roles, options);
+    find(&problem, options, Start::Anywhere, goes_on)
+}
+
+/// Makes the other parts follow after some were moved by hand. Those in `moved` stay where they are
+/// now, and the others move only as far as it pays.
+pub fn adapt(board: &Board, roles: Roles, moved: &[NodeId], options: &Options, goes_on: Progress) -> Option<Proposal> {
+    let mut options = Options { count: 1, ..options.clone() };
+    options.stay.extend(moved);
+    let mut problem = Problem::new(board, roles, &options);
+    problem.staying = 0.3;
+    let places = problem.parts.iter().map(|p| p.start).collect();
+    find(&problem, &options, Start::From(places), goes_on).pop()
+}
+
+/// The free place for a part where one of its pads is nearest to a point, on the side of the board
+/// that it is on. `pad` is a place in the footprint's list of pads. The angle is the part's new one.
+pub fn place_near(board: &Board, roles: Roles, part: NodeId, pad: usize, target: Pt) -> Option<(Pt, Angle)> {
+    let options = Options { only: Some(HashSet::from([part])), ..Options::default() };
+    let problem = Problem::new(board, roles, &options);
+    let i = problem.parts.iter().position(|p| p.node == part && !p.is_fixed)?;
+    let pin = problem.parts[i].pads.iter().position(|&p| p as usize == pad)?;
+    let mut state = State::new(&problem, problem.parts.iter().map(|p| p.start).collect());
+    let place = spot::spot_near(&mut state, i, pin, target, false)?;
+    Some((place.at, problem.parts[i].angle_at(place)))
+}
+
+fn find(problem: &Problem, options: &Options, start: Start, goes_on: Progress) -> Vec<Proposal> {
+    let moves = Moves::new(problem, options.both_sides);
+    let parts = moves.movable.len() as f64;
+    if moves.movable.is_empty() {
+        return Vec::new();
+    }
+    let islands = options.count.max(1);
+    let tries = (TRIES * parts * options.effort).max(1000.0) as u64;
+    let plan = |island: usize| Plan {
+        seed: options.seed.wrapping_mul(7919).wrapping_add(island as u64),
+        starts: LINES,
+        tries,
+    };
+    // The islands do not mix, so their best layouts differ.
+    let best = |island: usize| {
+        let found = search(problem, &moves, &plan(island), &start, &|p| goes_on(p * 0.95))?;
+        let tries = (TIDY_TRIES * parts * options.effort.min(2.0)) as u64;
+        Some(tidy::tidy(problem, &moves, &found[0], tries, plan(island).seed))
+    };
+    let found: Option<Vec<Found>> = (0..islands).into_par_iter().map(best).collect();
+    let Some(mut found) = found.filter(|_| goes_on(1.0)) else { return Vec::new() };
+    found.sort_by(Found::compare);
+    let mut different: Vec<Found> = Vec::new();
+    for f in found {
+        if different.iter().all(|d| differ(problem, &d.places, &f.places)) {
+            different.push(f);
+        }
+    }
+    different.iter().map(|f| Proposal::new(problem, &f.places)).collect()
+}
+
+/// Whether two layouts are worth showing both: a fifth of the parts are elsewhere.
+fn differ(problem: &Problem, a: &[Place], b: &[Place]) -> bool {
+    let (w, h) = problem.region.bounds.size();
+    let far = w.max(h) as f64 / 20.0;
+    let is_elsewhere = |i: &usize| a[*i].at.distance(b[*i].at) > far;
+    let movable = problem.parts.iter().filter(|p| !p.is_fixed).count();
+    (0..a.len()).filter(is_elsewhere).count() * 5 > movable
+}
+
+#[cfg(test)]
+mod tests;
