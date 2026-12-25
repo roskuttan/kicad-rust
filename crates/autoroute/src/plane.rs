@@ -4,7 +4,8 @@
 //! thinner than the zone allows. That is where a track of the zone's least width and clearance
 //! fits, so the maps for tracks answer it.
 
-use crate::grid::{BLOCKED, FREE, Grid, Maps, USE_BITS};
+use crate::grid::{BLOCKED, FREE, Grid, Maps, SQUARE, USE_BITS};
+use crate::own::Own;
 use crate::task::{Plane, Task};
 use crate::solid::{Part, Solid};
 use ecad_connect::Groups;
@@ -203,7 +204,12 @@ pub struct Islands {
     pub joined: Vec<(u32, u32)>,
     /// Pieces that stay even if no pin is on them.
     pub kept: Vec<bool>,
+    /// For each square of the grid, layer by layer, the piece in it, or one of these.
+    squares: Vec<u32>,
 }
+
+const NO_PIECE: u32 = u32::MAX;
+const SOME_PIECES: u32 = u32::MAX - 1;
 
 #[derive(Clone, Copy, Debug)]
 struct Run {
@@ -213,27 +219,29 @@ struct Run {
 }
 
 impl Islands {
-    /// The net itself must not be counted in the maps.
-    pub fn find(maps: &Maps, net: u32, sheets: &[Sheet]) -> Islands {
+    /// `own` says where the net itself is counted in the maps, if it is.
+    pub fn find(maps: &Maps, net: u32, sheets: &[Sheet], own: Option<&Own>) -> Islands {
         let grid = &maps.grid;
         let mut layers: Vec<Option<(usize, Vec<Vec<Run>>)>> = vec![None; grid.layers];
         let mut count = 0;
         for layer in 0..grid.layers {
-            let own: Vec<&Sheet> = sheets.iter().filter(|s| s.layer == layer).collect();
-            let Some(first) = own.iter().map(|s| s.rows.first).min() else { continue };
-            let end = own.iter().map(|s| s.rows.first + s.rows.rows.len()).max().unwrap_or(first);
+            let here: Vec<&Sheet> = sheets.iter().filter(|s| s.layer == layer).collect();
+            let Some(first) = here.iter().map(|s| s.rows.first).min() else { continue };
+            let end = here.iter().map(|s| s.rows.first + s.rows.rows.len()).max().unwrap_or(first);
             let row = |y: usize| {
                 let mut runs: Vec<Run> = Vec::new();
-                for s in &own {
+                for s in &here {
                     let Some(row) = y.checked_sub(s.rows.first).and_then(|r| s.rows.rows.get(r)) else { continue };
                     let start = layer * grid.sheet + y * grid.columns;
                     let cells = &maps.tracks[s.map].cells[start..start + grid.columns];
+                    let bits = own.map_or(0, |o| o.of_tracks(s.map)) + start;
                     for &(from, to) in row {
                         let mut open = None;
                         for x in from..to {
                             let cell = cells[x as usize];
                             let owner = cell & BLOCKED;
-                            let is_free = (owner == FREE || owner == net) && cell >> USE_BITS == 0;
+                            let others = || own.map_or(cell >> USE_BITS, |o| o.others(cell, bits + x as usize));
+                            let is_free = (owner == FREE || owner == net) && others() == 0;
                             match (is_free, open) {
                                 (true, None) => open = Some(x),
                                 (false, Some(f)) => {
@@ -287,14 +295,27 @@ impl Islands {
             r.island = *name;
             sizes[*name as usize] += (r.to - r.from) as u32;
         }
-        let mut islands = Islands { layers, kept: vec![false; sizes.len()], sizes, joined: Vec::new() };
+        let mut squares = vec![NO_PIECE; grid.layers * grid.square_rows * grid.square_columns];
+        for (layer, rows) in layers.iter().enumerate() {
+            let Some((first, rows)) = rows else { continue };
+            for (y, row) in rows.iter().enumerate() {
+                let line = (layer * grid.square_rows + (first + y) / SQUARE) * grid.square_columns;
+                for r in row {
+                    for s in &mut squares[line + r.from as usize / SQUARE..=line + (r.to as usize - 1) / SQUARE] {
+                        *s = if *s == NO_PIECE || *s == r.island { r.island } else { SOME_PIECES };
+                    }
+                }
+            }
+        }
+        let mut islands = Islands { layers, kept: vec![false; sizes.len()], sizes, joined: Vec::new(), squares };
         for s in sheets {
             let cells = &maps.tracks[s.map].cells[s.layer * grid.sheet..];
             for spoke in &s.spokes {
                 let free = |&n: &u32| {
                     let cell = cells[n as usize];
                     let owner = cell & BLOCKED;
-                    (owner == FREE || owner == net) && cell >> USE_BITS == 0
+                    let bit = |o: &Own| o.of_tracks(s.map) + s.layer * grid.sheet + n as usize;
+                    (owner == FREE || owner == net) && own.map_or(cell >> USE_BITS, |o| o.others(cell, bit(o))) == 0
                 };
                 let end = *spoke.nodes.last().unwrap() as usize;
                 if let Some(island) = islands.at(s.layer, end % grid.columns, end / grid.columns)
@@ -320,6 +341,25 @@ impl Islands {
         let row = rows.get(y.checked_sub(*first)?)?;
         let i = row.partition_point(|r| r.to as usize <= x);
         row.get(i).filter(|r| r.from as usize <= x).map(|r| r.island)
+    }
+
+    /// Whether some of the pieces that are wanted have a point in a square.
+    pub fn is_in_square(&self, grid: &Grid, i: usize, wanted: &[bool]) -> bool {
+        match self.squares[i] {
+            NO_PIECE => false,
+            SOME_PIECES => {
+                let mut found = false;
+                grid.in_square(i, |cell| found |= self.at_cell(grid, cell).is_some_and(|k| wanted[k as usize]));
+                found
+            }
+            piece => wanted[piece as usize],
+        }
+    }
+
+    /// The piece at a cell that counts through the layers.
+    pub fn at_cell(&self, grid: &Grid, cell: usize) -> Option<u32> {
+        let i = cell % grid.sheet;
+        self.at(cell / grid.sheet, i % grid.columns, i / grid.columns)
     }
 
     /// The points of the pieces that are wanted, as layer, row, first column and the one after the last.

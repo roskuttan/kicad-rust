@@ -1,7 +1,8 @@
 //! Finds the cheapest way for one connection through the grid.
 
-use crate::grid::{BLOCKED, FREE, Maps, STEP_BITS, STEPS, USE_BITS};
+use crate::grid::{BLOCKED, FREE, Maps, STEP_BITS, STEPS};
 use crate::guide::Guide;
+use crate::own::Own;
 use crate::plane::Islands;
 
 /// What things cost, in steps of the grid.
@@ -24,7 +25,8 @@ pub struct Port {
     pub cost: f32,
 }
 
-/// The part of the grid to look at: first column and row, and the ones after the last.
+/// The part of the grid to look at: first column and row, and the ones after the last. It starts
+/// with a whole [`SQUARE`](crate::grid::SQUARE).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Window {
     pub x0: usize,
@@ -114,30 +116,53 @@ impl Heap {
     }
 }
 
-/// The factor for a track of a net through a cell, or infinity.
-#[inline]
-pub fn factor(cell: u32, net: u32, conflict: f32) -> f32 {
-    let owner = cell & BLOCKED;
-    if owner != FREE && owner != net {
-        return f32::INFINITY;
+/// The cells of a map as one net sees them, to which its own copper is no obstacle.
+#[derive(Clone, Copy)]
+struct View<'a> {
+    cells: &'a [u32],
+    own: &'a Own,
+    /// Where the bits of the map start in `own`.
+    bits: usize,
+    net: u32,
+    conflict: f32,
+}
+
+impl<'a> View<'a> {
+    fn of_tracks(q: &Query<'a>, map: u16) -> View<'a> {
+        let (own, bits) = (q.own, q.own.of_tracks(map as usize));
+        View { cells: &q.maps.tracks[map as usize].cells, own, bits, net: q.net, conflict: q.costs.conflict }
     }
-    let others = cell >> USE_BITS;
-    if others == 0 { 1.0 } else { 1.0 + conflict * others as f32 }
+
+    /// The factor for a track of the net through a cell, or infinity.
+    #[inline]
+    fn factor(&self, i: usize) -> f32 {
+        let cell = self.cells[i];
+        let owner = cell & BLOCKED;
+        if owner != FREE && owner != self.net {
+            return f32::INFINITY;
+        }
+        let others = self.own.others(cell, self.bits + i);
+        if others == 0 { 1.0 } else { 1.0 + self.conflict * others as f32 }
+    }
+
+    /// Whether something that does not move is in the way of a step between two cells that are free.
+    #[inline]
+    fn is_shut(&self, here: usize, there: usize, d: usize) -> bool {
+        self.cells[if d < 4 { here } else { there }] & 1 << (STEP_BITS + (d as u32 & 3)) != 0
+    }
 }
 
 /// The factor for a step of a net between two neighbours, and whether the track has to be thin.
 /// `d` is the direction in [`STEPS`], and the nodes count through all layers.
 #[inline]
-fn step_factor(cells: (&[u32], &[u32]), net: u32, costs: &Costs, here: usize, there: usize, d: usize) -> (f32, bool) {
-    let step = 1u32 << (STEP_BITS + (d as u32 & 3));
-    let wall = if d < 4 { here } else { there };
+fn step_factor((wide, neck): (View<'_>, View<'_>), thinner: f32, here: usize, there: usize, d: usize) -> (f32, bool) {
     let mut f = f32::INFINITY;
     // Where it comes from there may only have been room for a thin track.
-    if cells.0[wall] & step == 0 {
-        f = factor(cells.0[there], net, costs.conflict).max(factor(cells.0[here], net, costs.conflict));
+    if !wide.is_shut(here, there, d) {
+        f = wide.factor(there).max(wide.factor(here));
     }
-    if f > costs.neck && cells.1[wall] & step == 0 {
-        let thin = costs.neck * factor(cells.1[there], net, costs.conflict);
+    if f > thinner && !neck.is_shut(here, there, d) {
+        let thin = thinner * neck.factor(there);
         if thin < f {
             return (thin, true);
         }
@@ -145,27 +170,9 @@ fn step_factor(cells: (&[u32], &[u32]), net: u32, costs: &Costs, here: usize, th
     (f, false)
 }
 
-/// For each step of a way, whether the track has to be thin there. Its own net must not be counted
-/// in the maps.
-pub fn thin_steps(maps: &Maps, net: u32, costs: &Costs, nodes: &[u32]) -> Vec<bool> {
-    let grid = &maps.grid;
-    let (wide, neck) = maps.of_net[net as usize];
-    let cells = (&maps.tracks[wide as usize].cells[..], &maps.tracks[neck as usize].cells[..]);
-    let thin = nodes.windows(2).map(|w| {
-        let (a, b) = (w[0] as usize, w[1] as usize);
-        if a / grid.sheet != b / grid.sheet {
-            return false;
-        }
-        let place = |i: usize| ((i % grid.sheet % grid.columns) as i32, (i % grid.sheet / grid.columns) as i32);
-        let ((ax, ay), (bx, by)) = (place(a), place(b));
-        let d = STEPS.iter().position(|&s| s == (bx - ax, by - ay));
-        d.is_some_and(|d| step_factor(cells, net, costs, a, b, d).1)
-    });
-    thin.collect()
-}
-
 pub struct Query<'a> {
     pub maps: &'a Maps,
+    pub own: &'a Own,
     pub net: u32,
     pub class: usize,
     pub costs: &'a Costs,
@@ -175,11 +182,40 @@ pub struct Query<'a> {
     /// Own vias. Others must not be too close to them.
     pub vias: &'a [u32],
     pub via_distance: f64,
-    /// The copper of planes, and which pieces of it are an end.
-    pub islands: Option<(&'a Islands, &'a [bool])>,
+    pub planes: Option<Planes<'a>>,
+}
+
+/// The copper of a net's planes, and which pieces of it are a start or an end.
+#[derive(Clone, Copy)]
+pub struct Planes<'a> {
+    pub islands: &'a Islands,
+    pub starts: &'a [bool],
+    pub ends: &'a [bool],
 }
 
 impl Query<'_> {
+    fn views(&self) -> (View<'_>, View<'_>) {
+        let (wide, neck) = self.maps.of_net[self.net as usize];
+        (View::of_tracks(self, wide), View::of_tracks(self, neck))
+    }
+
+    /// For each step of a way, whether the track has to be thin there.
+    pub fn thin_steps(&self, nodes: &[u32]) -> Vec<bool> {
+        let grid = &self.maps.grid;
+        let views = self.views();
+        let thin = nodes.windows(2).map(|w| {
+            let (a, b) = (w[0] as usize, w[1] as usize);
+            if a / grid.sheet != b / grid.sheet {
+                return false;
+            }
+            let place = |i: usize| ((i % grid.sheet % grid.columns) as i32, (i % grid.sheet / grid.columns) as i32);
+            let ((ax, ay), (bx, by)) = (place(a), place(b));
+            let d = STEPS.iter().position(|&s| s == (bx - ax, by - ay));
+            d.is_some_and(|d| step_factor(views, self.costs.neck, a, b, d).1)
+        });
+        thin.collect()
+    }
+
     pub fn run(&self, s: &mut Scratch) -> Option<Way> {
         let mut guide = std::mem::take(&mut s.guide);
         let way = guide.find(self).then(|| self.search(s, &guide, true).or_else(|| self.search(s, &guide, false)));
@@ -231,11 +267,21 @@ impl Query<'_> {
             }
         }
 
-        let (wide, neck) = maps.of_net[self.net as usize];
-        let (wide, neck) = (&maps.tracks[wide as usize].cells[..], &maps.tracks[neck as usize].cells[..]);
+        if let Some(planes) = &self.planes {
+            for &square in &guide.on_planes {
+                grid.in_square(square as usize, |cell| {
+                    let is_start = planes.islands.at_cell(grid, cell).is_some_and(|k| planes.starts[k as usize]);
+                    if let Some(i) = local(cell as u32).filter(|_| is_start) {
+                        s.nodes[i] = Node { cost: 0.0, mark: round << 7 | START };
+                        s.heap.push((guess(i / (w * h), i % w, i / w % h), i as u32));
+                    }
+                });
+            }
+        }
+
+        let (wide, neck) = self.views();
         let via_map = maps.via_of[self.class] as usize;
-        let via_cells = &maps.vias[via_map].cells[..];
-        let conflict = self.costs.conflict;
+        let vias = View { cells: &maps.vias[via_map].cells, bits: self.own.of_vias(), ..wide };
         const DONE: u32 = 1 << 6;
         let mut best = (f32::INFINITY, u32::MAX);
         while let Some((total, i)) = s.heap.pop() {
@@ -257,8 +303,8 @@ impl Query<'_> {
             }
             let (layer, lx, ly) = (i / (w * h), i % w, i / w % h);
             let (x, y) = (lx + x0, ly + y0);
-            if let Some((islands, ends)) = self.islands
-                && islands.at(layer, x, y).is_some_and(|i| ends[i as usize])
+            if let Some(planes) = &self.planes
+                && planes.islands.at(layer, x, y).is_some_and(|i| planes.ends[i as usize])
                 && node.cost < best.0
             {
                 best = (node.cost, i as u32);
@@ -286,7 +332,7 @@ impl Query<'_> {
                     continue;
                 }
                 let there = (here as i64 + dy as i64 * grid.columns as i64 + dx as i64) as usize;
-                let (f, _) = step_factor((wide, neck), self.net, self.costs, here, there, d);
+                let (f, _) = step_factor((wide, neck), self.costs.neck, here, there, d);
                 if f == f32::INFINITY {
                     continue;
                 }
@@ -302,7 +348,7 @@ impl Query<'_> {
             // Vias next to each other on the same way make no sense.
             if how < VIA {
                 let at = y * grid.columns + x;
-                let f = factor(via_cells[at], self.net, conflict);
+                let f = vias.factor(at);
                 if f == f32::INFINITY || !self.keeps_from_own_vias(via_map, at) {
                     continue;
                 }
@@ -315,7 +361,7 @@ impl Query<'_> {
                         continue;
                     }
                     let there = l * grid.sheet + at;
-                    let owner = neck[there] & BLOCKED;
+                    let owner = neck.cells[there] & BLOCKED;
                     if owner != FREE && owner != self.net {
                         continue;
                     }
