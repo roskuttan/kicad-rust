@@ -531,9 +531,11 @@ dependencies = [
  "ecad-guide",
  "ecad-library",
  "ecad-render",
+ "ecad-render3d",
  "ecad-scene",
  "ecad-schematic",
  "ecad-sexpr",
+ "ecad-space",
  "ecad-update",
  "png",
  "pollster 0.4.0",
@@ -739,6 +741,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "ecad-board",
+ "ecad-compute",
  "ecad-geom",
  "ecad-library",
  "ecad-render",
@@ -904,6 +907,7 @@ dependencies = [
  "bytemuck",
  "earcut",
  "ecad-board",
+ "ecad-compute",
  "ecad-geom",
  "ecad-library",
  "ecad-poly",
@@ -911,7 +915,6 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-solid",
- "rayon",
  "serde_json",
 ]
 

@@ -40,6 +40,7 @@ pub mod search;
 pub mod settings;
 mod shelf;
 mod sketch;
+pub mod space;
 mod spots;
 pub mod text;
 pub mod theme;

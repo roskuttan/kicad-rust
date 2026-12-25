@@ -10,5 +10,6 @@ mod prefs;
 mod project;
 mod schematic;
 mod sketch;
+mod space;
 mod typing;
 mod update;

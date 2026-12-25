@@ -112,6 +112,7 @@ impl Shell {
         });
         let mut app = App::new([config.width, config.height], window.scale_factor(), wake);
         app.recent = recent::load();
+        app.depth.folder = crate::space::models_folder();
         app.set_prefs(prefs::load());
         app.kept = Kept::load();
         app.home = crate::welcome::home();

@@ -17,6 +17,7 @@ use crate::project::{Half, LoadingHalf, file_of};
 use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
 use crate::settings::Setting;
+use crate::space::InSpace;
 use crate::text::Letters;
 use crate::theme;
 use crate::ui::{Area, Ui};
@@ -35,7 +36,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 const REACH: f64 = 4.0;
 /// How far the pointer may move during a click, in points.
 const STEADY: f64 = 4.0;
-const DOUBLE_CLICK: f64 = 0.35;
+pub(crate) const DOUBLE_CLICK: f64 = 0.35;
 /// Zoom of one notch of a mouse wheel.
 const NOTCH: f64 = 1.25;
 const PAGE_GRID: f64 = 1.27e6;
@@ -134,6 +135,7 @@ commands! {
     Back "Show back layers" "2",
     Copper "Show all copper" "3",
     Default "Show the default layers" "4",
+    Space "Show the board in 3D, or flat again" "Alt 3",
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
     Update "Update the board from the schematic" "F8",
@@ -177,6 +179,7 @@ impl Command {
             Command::Swap => "Mirror left to right",
             Command::Flip => "Mirror top to bottom",
             Command::Follow => "Take wires along, or leave them",
+            Command::Space => "Show the board in 3D",
             _ => self.name(),
         }
     }
@@ -189,6 +192,12 @@ impl Command {
                 || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
                 || matches!(self, ZoomToSelection | Guide);
         !looks
+    }
+
+    /// Whether it is for the flat board only.
+    fn is_flat(self) -> bool {
+        use Command::*;
+        self.tool().is_some() || matches!(self, Move | Duplicate | SelectNet | NextLoose | Loose)
     }
 
     fn tool(self) -> Option<Tool> {
@@ -217,6 +226,10 @@ impl Command {
 pub(crate) enum Drag {
     /// Moves the board. Holds the pointer's last place.
     Pan {
+        last: Point,
+    },
+    /// Turns the board in 3D.
+    Orbit {
         last: Point,
     },
     /// Not yet known whether this will be a click or a box.
@@ -259,6 +272,8 @@ impl Changed {
 pub struct App {
     pub ui: Ui,
     pub camera: Camera,
+    /// The view in 3D, whether it is shown or not.
+    pub depth: InSpace,
     pub doc: Option<Document>,
     /// Where one looked last on the sheets of a schematic, by their paths.
     views: HashMap<String, Pose>,
@@ -307,7 +322,7 @@ pub struct App {
     pub palette_pointer: Option<[f32; 2]>,
     /// The button that the pointer rests on, which says what it does.
     pub(crate) tip: Option<(Area, Command)>,
-    space: bool,
+    pub(crate) space: bool,
     pub(crate) last_click: Option<(f64, Point)>,
     pub(crate) changed: Changed,
     /// The last title given to the window.
@@ -330,6 +345,7 @@ impl App {
         App {
             ui,
             camera: Camera::new(size.map(f64::from)),
+            depth: InSpace::default(),
             doc: None,
             views: HashMap::new(),
             palette: None,
@@ -441,6 +457,7 @@ impl App {
                 self.camera.flip();
             }
         }
+        self.depth.forget(!again);
         self.at_start = false;
         self.requests.push(Request::Recent);
         self.recent.retain(|p| *p != doc.path);
@@ -481,7 +498,7 @@ impl App {
         let k = self.ui.scale as f64;
         let bar = (2.0 * theme::MARGIN + crate::panels::BAR) as f64;
         let side = if self.panels { (crate::panels::SIDE + theme::MARGIN) as f64 } else { 0.0 };
-        let tools = if self.panels { 46.0 + theme::MARGIN } else { 0.0 };
+        let tools = if self.panels && !self.in_space() { 46.0 + theme::MARGIN } else { 0.0 };
         [tools as f64 * k, bar * k, side * k, 40.0 * k]
     }
 
@@ -589,6 +606,9 @@ impl App {
 
     /// Whether some of this is on screen, and not too small to make out.
     pub(crate) fn sees(&self, area: Rect) -> bool {
+        if self.in_space() {
+            return self.sees_in_space(area);
+        }
         let [left, top, right, bottom] = self.insets();
         let [w, h] = self.camera.size();
         let corner = |p: Pt| self.camera.to_screen([p.x as f64, p.y as f64]);
@@ -600,6 +620,9 @@ impl App {
     }
 
     pub(crate) fn zoom_to_selection(&mut self) {
+        if self.in_space() {
+            return self.look_at_selection();
+        }
         let Some(doc) = &self.doc else { return };
         let area = doc.bounds_of(&doc.selection);
         if area.is_empty() {
@@ -616,6 +639,9 @@ impl App {
     pub fn run(&mut self, command: Command) {
         if !command.fits(self.doc.as_ref()) {
             return;
+        }
+        if command.is_flat() {
+            self.leave_space();
         }
         let turns = matches!(command, Command::Turn | Command::TurnBack | Command::Swap);
         if self.moving.is_some() && command.edits() && !turns {
@@ -660,6 +686,7 @@ impl App {
             Command::Label | Command::Unused | Command::Text => {}
             Command::Outline | Command::Zone | Command::Line | Command::Arc => {}
             Command::Rectangle | Command::Circle | Command::Polygon | Command::BoardText => {}
+            Command::Fit if self.in_space() => self.fit_space(),
             Command::Fit => {
                 let area = self.doc.as_ref().map_or(Rect::EMPTY, Document::outline);
                 self.camera.fly(area, self.insets(), 1.0);
@@ -668,16 +695,22 @@ impl App {
             Command::Footprint => self.choose_footprint(),
             Command::Fields => self.place_fields(),
             Command::Flip if self.on_schematic() => self.turn_or_flip(Step::Over),
+            Command::Flip if self.in_space() => self.flip_space(),
             Command::Flip => self.flip(),
             Command::SelectNet => self.select_net(),
             Command::OpenSheet => self.open_selected_sheet(),
             Command::SheetAbove => self.show_sheet_above(),
             Command::NextSheet => self.step_sheet(1),
             Command::PreviousSheet => self.step_sheet(-1),
+            Command::Front | Command::Back | Command::Default if self.in_space() => {
+                self.look_from(command);
+            }
+            Command::Copper if self.in_space() => {}
             Command::Front => self.show_layers(Preset::Front),
             Command::Back => self.show_layers(Preset::Back),
             Command::Copper => self.show_layers(Preset::Copper),
             Command::Default => self.show_layers(Preset::Default),
+            Command::Space => self.enter_or_leave_space(),
             Command::Units => {
                 self.set_prefs(Prefs { unit: self.unit.next(), ..self.prefs });
                 self.requests.push(Request::Prefs);
@@ -746,6 +779,7 @@ impl App {
                 self.pass(0.0);
             }
         }
+        self.advance_space(dt as f32);
         let before = self.moved_by();
         self.pass(dt as f32);
         if self.moved_by() != before {
@@ -776,21 +810,34 @@ impl App {
                 if self.over_ui() {
                     self.ui.input.scroll += notches as f32 * 60.0;
                 } else if let Some(p) = self.pointer {
-                    self.camera.zoom(NOTCH.powf(notches), p);
+                    if self.in_space() {
+                        self.zoom_space(NOTCH.ln() * notches, p);
+                    } else {
+                        self.camera.zoom(NOTCH.powf(notches), p);
+                    }
                 }
             }
             Event::Scroll(by) => {
                 if self.over_ui() {
                     self.ui.input.scroll += by[1] as f32 / k;
                 } else if let Some(p) = self.pointer.filter(|_| self.ui.input.mods.command) {
+                    if self.in_space() {
+                        return self.zoom_space(by[1] * 0.005 / k as f64, p);
+                    }
                     self.camera.zoom_now((by[1] * 0.005 / k as f64).exp(), p);
+                } else if self.in_space() {
+                    self.scroll_space(by);
                 } else {
                     self.camera.pan(by);
                 }
             }
             Event::Pinch(factor) => {
                 if let Some(p) = self.pointer.filter(|_| !self.over_ui()) {
-                    self.camera.zoom_now(factor, p);
+                    if self.in_space() {
+                        self.zoom_space(factor.ln(), p);
+                    } else {
+                        self.camera.zoom_now(factor, p);
+                    }
                 }
             }
             Event::Key(key) => {
@@ -969,6 +1016,7 @@ impl App {
             (_, Key::Letter('n')) => Command::SelectNet,
             (_, Key::Letter('u')) => Command::Units,
             (_, Key::Letter('z')) => Command::ZoomToSelection,
+            (_, Key::Letter('3')) if mods.alt => Command::Space,
             (_, Key::Letter('1')) => Command::Front,
             (_, Key::Letter('2')) => Command::Back,
             (_, Key::Letter('3')) => Command::Copper,
@@ -1026,6 +1074,14 @@ impl App {
         let window = Area::new(0.0, 0.0, w, h);
         self.ui.letters.begin();
         self.ui.begin(window, dt);
+        if self.in_space() {
+            self.interface(window);
+            // The interface may have gone back to the flat board.
+            if self.in_space() {
+                self.space_canvas(STEADY * k as f64);
+            }
+            return self.ui.end();
+        }
         self.labels();
         self.loose_lines();
         self.draw_mark();
@@ -1331,6 +1387,11 @@ impl App {
                 (hovered, 1.0),
             ];
         }
+        let space = self.draw_space(stage);
+        let goes_on = space.as_ref().is_some_and(|s| s.1);
+        if space.is_some() {
+            parts = Default::default();
+        }
         // The lines of a schematic would fade away from afar.
         let thinnest = if self.on_schematic() { self.ui.scale } else { 0.0 };
         let sample = self.sample_view().and_then(|(view, corner)| {
@@ -1340,7 +1401,8 @@ impl App {
         let frame = Frame {
             sample,
             view: View { thinnest, ..self.camera.view() },
-            grid: self.grid(),
+            grid: self.grid().filter(|_| space.is_none()),
+            space: space.map(|s| s.0),
             parts,
             moved: self.moving.as_ref().map_or(pt(0, 0), Moving::offset),
             quads: &self.ui.quads,
@@ -1348,6 +1410,7 @@ impl App {
         };
         let blurred = stage.draw(output, frame);
         blurred
+            || goes_on
             || self.camera.moving()
             || self.ui.moving
             || self.ui.letters.is_full()
@@ -1358,8 +1421,8 @@ impl App {
     /// When something on screen will change on its own, in seconds from now.
     pub fn next_change(&self) -> Option<f64> {
         let notice = self.notice.as_ref().map(|n| (n.until - self.now).max(0.0));
-        let timed = notice.into_iter().chain(self.time_to_look()).chain(self.time_to_follow());
-        timed.reduce(f64::min)
+        let own = self.time_to_look().into_iter().chain(self.time_to_refine());
+        notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }
 

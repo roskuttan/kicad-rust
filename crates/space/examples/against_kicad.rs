@@ -3,6 +3,7 @@
 //!
 //! `cargo run --release -p ecad-space --example against_kicad -- BOARD.kicad_pcb BOARD.glb ...`
 
+use ecad_compute::{Choice, Compute};
 use ecad_library::Places;
 use ecad_space::{Finder, Place, Shelf, Space};
 use serde_json::Value;
@@ -21,7 +22,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let board = ecad_board::Board::parse(std::fs::read_to_string(path)?)?;
         let folder = Path::new(path).parent().unwrap_or(Path::new("."));
         let space = Space::new(&board, &mut Finder::new(Places::of_user(folder)));
-        let mut shelf = Shelf::new(std::env::var_os("ECAD_MODELS").map(Into::into), || {});
+        let compute = Compute::new(Choice::default());
+        let mut shelf = Shelf::new(std::env::var_os("ECAD_MODELS").map(Into::into), compute, || {});
         shelf.fetch(&board, &space);
         shelf.finish();
 
