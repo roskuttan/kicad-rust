@@ -225,6 +225,26 @@ fn libraries_of_eagle_become_parts() {
     assert!(folder.libraries().footprint("My_Parts:SLIM").is_ok());
 }
 
+/// Nothing is lost when two libraries have other parts of the same names.
+#[test]
+fn libraries_with_the_same_names_are_both_kept() {
+    let folder = Folder::new("same-names");
+    let mut found = Found::default();
+    let other = EAGLE.replace("x=\"-1\" y=\"0\" dx=\"1\"", "x=\"-1.5\" y=\"0\" dx=\"1\"");
+    found.add("sensors.lbr", EAGLE.as_bytes());
+    found.add("others.lbr", other.as_bytes());
+    found.add("copy.lbr", EAGLE.as_bytes());
+    let added = Store::at(&folder.0).add(&found, Same::KeepBoth).unwrap();
+    let mut names: Vec<_> = added.iter().map(|a| (&*a.name, a.footprint.as_deref())).collect();
+    names.sort();
+    let all = [
+        ("My_Parts:GAUGE-S", Some("My_Parts:SLIM")),
+        ("My_Parts:GAUGE-S_2", Some("My_Parts:SLIM_2")),
+        ("My_Parts:GAUGE-W", Some("My_Parts:WIDE")),
+    ];
+    assert_eq!(names, all);
+}
+
 #[test]
 fn files_of_kicad_in_a_zip_win_over_those_of_others() {
     let own = [
@@ -248,4 +268,46 @@ fn files_of_kicad_in_a_zip_win_over_those_of_others() {
     // Another download has nothing to do with that one.
     found.add("other.zip", &pack(&[symbols]));
     assert!(found.symbols.keys().eq(["ABC", "Res"]));
+}
+
+#[test]
+fn a_library_of_easyeda_pro_is_one_file() {
+    let line = |kind: &str, id: &str, values: &str| {
+        format!("{{\"type\":\"{kind}\",\"id\":\"{id}\"}}||{values}|\n")
+    };
+    let head = |kind: &str, id: &str, about: &str| {
+        let document = format!("{{\"docType\":\"{kind}\",\"uuid\":\"{id}\"}}");
+        line("DOCHEAD", "", &document) + &line("META", "META", about)
+    };
+    let pad = |number: u32, x: i32| {
+        let shape = r#""defaultPad":{"padType":"RECT","width":30,"height":30}"#;
+        let place = format!(r#""layerId":1,"num":"{number}","centerX":{x},"centerY":0"#);
+        line("PAD", &format!("e{number}"), &format!("{{{place},{shape}}}"))
+    };
+    let parts = [
+        head("DEVICE", "d", r#"{"title":"RC0603","attributes":{"Symbol":"s","Footprint":"f"}}"#),
+        head("SYMBOL", "s", r#"{"title":"R","docType":2}"#),
+        line("PART", "R.1", "{}"),
+        line("PIN", "p", r#"{"x":0,"y":0,"length":10,"rotation":0}"#),
+        line("ATTR", "n", r#"{"parentId":"p","key":"NUMBER","value":"1"}"#),
+        head("FOOTPRINT", "f", r#"{"title":"R0603"}"#),
+        pad(1, -30),
+        pad(2, 30),
+    ];
+    let library = zip(&[("device2.json", "{}"), ("Mine.elibu", &parts.concat())]);
+    let mut found = Found::default();
+    found.add("Mine.elibz2", &library);
+    let parts = found.parts();
+    assert_eq!((parts.len(), parts[0].footprint.as_deref()), (1, Some("R0603")));
+    assert_eq!(parts[0].symbol.as_deref(), Some("RC0603"));
+    // The same in a zip with something else.
+    let mut outer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let files = [("Read me.txt", b"Hello".to_vec()), ("Parts/Mine.elibz2", library)];
+    for (name, content) in files {
+        outer.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        outer.write_all(&content).unwrap();
+    }
+    let mut again = Found::default();
+    again.add("all.zip", &outer.finish().unwrap().into_inner());
+    assert!(again.symbols.keys().eq(["RC0603"]) && again.footprints.keys().eq(["R0603"]));
 }

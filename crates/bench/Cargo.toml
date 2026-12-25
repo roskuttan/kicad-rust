@@ -11,11 +11,16 @@ workspace = true
 
 [dependencies]
 ecad-board.workspace = true
+ecad-copper.workspace = true
+ecad-geom.workspace = true
+ecad-heat.workspace = true
 ecad-intent.workspace = true
+ecad-library.workspace = true
 ecad-roles.workspace = true
 ecad-schematic.workspace = true
 ecad-sim.workspace = true
 ecad-spice.workspace = true
+rayon.workspace = true
 
 [dev-dependencies]
 ecad-rules.workspace = true

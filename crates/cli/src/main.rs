@@ -29,6 +29,7 @@ mod bench;
 mod simulate;
 mod tidy;
 mod trace;
+mod track;
 mod update;
 mod variants;
 mod widths;
@@ -41,7 +42,12 @@ ecad: tools for KiCad boards and schematics
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
   ecad info PATH...             what is on a board, or what we cannot read on many
   ecad import FILE [FOLDER]     make a project of a design from another program: Altium, Eagle,
-                                or EasyEDA (the .json files it exports, or a zip of them)
+                                or EasyEDA (.epro, .epro2, or the .json files that EasyEDA Standard
+                                exports, or a zip of them)
+  ecad import OLD [FOLDER]      a folder or a zip: all designs in it and below become projects, and
+                                its libraries become your own, for every project
+      --no-parts                only the designs
+      --parts-to FOLDER         keep the libraries there
   ecad convert FILE...          make files of today from .sch and .lib files of KiCad 5 and older
       --replace                 even if there are such files already
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
@@ -64,7 +70,8 @@ ecad: tools for KiCad boards and schematics
                                 a model get one that is common for their kind
       --supply VIN=12           a voltage that you know better
       --load +3V3=0.5           a current that something outside takes, or a part: U1=80m
-      --around 40               the temperature around the board
+      --around 40  --wind 1     the temperature around the board, and moving air in m/s
+      --picture WARM.png        a picture of how warm both sides get
       --all  --netlist          list every part and its model; write the netlist for SPICE
   ecad erc SCHEMATIC            find electrical mistakes
       --errors                  leave out warnings
@@ -127,9 +134,14 @@ ecad: tools for KiCad boards and schematics
       --about TEXT  --like NAME  --rename NEW  --delete
       The commands draw, erc, drc, simulate and fab take --variant NAME.
   ecad fill BOARD [-o FILE]     pour the copper of all zones anew
-  ecad drc BOARD                find what breaks the design rules; not all checks are there yet
-      --errors                  leave out warnings
-      --all  --json             add what the project ignores; print for programs
+  ecad drc BOARD                find what breaks the design rules, and what differs from the
+                                schematic next to it
+      --errors  --no-schematic  leave out warnings, or the schematic
+      --all  --json             add what the project hides and what was accepted; print for programs
+      --accept NAME... --why REASON  --object NAME...
+                                decide that findings are fine, or that they are not after all;
+                                NAME is in brackets behind each, or a kind for all of that kind
+      --hide KIND...  --show KIND...  decide which kinds matter in this project
   ecad fab BOARD FOLDER         Gerbers, drill files, part positions and test points for making a
                                 board
       --drill-origin            measure from the board's drill and place origin
@@ -145,6 +157,16 @@ ecad: tools for KiCad boards and schematics
       --again                   take the old tracks off first, but for locked ones
       --seconds NUMBER          stop then, with what is good so far
       --cores NUMBER            use only so many processor cores
+  ecad track BOARD FROM TO...   lay a track between pads and points such as U1.3 and 120.5,80, and
+                                push others aside; \"via\" after a point changes sides there, or
+                                goes to the layer that follows, as in 120.5,80 via In2.Cu
+      --pair  --single          both lines of a differential pair, or only one; if left out, both
+                                where they start next to each other
+      --width MM  --gap MM      other sizes than the signal or current needs
+      --one-width               don't get narrower at pads that are smaller than the track
+      --layer NAME              where to start if the first pad goes through the board
+      --around                  don't push anything
+      -o FILE  --try            save it there, or nothing
   ecad intent BOARD             what each net carries: USB, clocks, supplies and their currents
   ecad widths BOARD [--gap MM]  the layer stack, and track widths for usual impedances
   ecad script FILE SCRIPT       read and change a board or a schematic with a script; \"-\" reads
@@ -166,8 +188,7 @@ fn main() -> ExitCode {
         ["roundtrip", "-v", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, true),
         ["roundtrip", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, false),
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
-        ["import", file] => import::run(file, None),
-        ["import", file, folder] => import::run(file, Some(folder)),
+        ["import", words @ ..] if !words.is_empty() => import::run(words),
         ["convert", files @ ..] if !files.is_empty() => convert::run(files),
         ["netlist", schematic] => netlist::run(schematic),
         ["simulate", board, options @ ..] if board.ends_with(".kicad_pcb") => bench::run(board, options),
@@ -187,6 +208,7 @@ fn main() -> ExitCode {
         ["advice", board] => advice::run(board),
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["route", board, options @ ..] => route::run(board, options),
+        ["track", board, words @ ..] => track::run(board, words),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),
         ["script", "--guide"] => {

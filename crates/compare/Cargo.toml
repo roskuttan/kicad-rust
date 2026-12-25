@@ -13,6 +13,7 @@ ecad-connect.workspace = true
 ecad-drc.workspace = true
 ecad-fill.workspace = true
 ecad-geom.workspace = true
+ecad-library.workspace = true
 ecad-poly.workspace = true
 ecad-scene.workspace = true
 ecad-project.workspace = true
@@ -23,6 +24,7 @@ ecad-sexpr.workspace = true
 ecad-simulate.workspace = true
 ecad-render.workspace = true
 rayon.workspace = true
+serde_json = "1"
 png = "0.18"
 resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
 

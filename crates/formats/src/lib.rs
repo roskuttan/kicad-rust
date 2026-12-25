@@ -4,11 +4,13 @@ use ecad_altium::Compound;
 use ecad_board::Board;
 pub use ecad_import::{Import, Level, Note, Report};
 use ecad_schematic::Design;
-pub use library::{Library, read_library};
+pub use kind::{Files, Kind, kind};
+pub use library::{Library, is_archive, read_library};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod kind;
 mod library;
 
 /// A design that became a project.
@@ -26,6 +28,7 @@ pub struct Imported {
 /// The endings of files we may know, for choosing them. Others can be opened too.
 pub const ENDINGS: &[&str] = &[
     "PrjPcb", "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc", "brd", "sch", "json", "zip",
+    "epro", "epro2", "epcb", "esch",
 ];
 
 /// The report, in the folder of the project.
@@ -35,10 +38,15 @@ const NOTES: &str = "import-notes.txt";
 /// brings the whole project along.
 pub fn read(path: &Path) -> io::Result<Option<Import>> {
     let data = fs::read(path)?;
-    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let name = title(path);
     let folder = path.parent().unwrap_or(Path::new(""));
     let files = |other: &str| fs::read(find(folder, other)?).ok();
     if let Some(design) = ecad_eagle::import(&name, &data, &files) {
+        return Ok(Some(design));
+    }
+    if let Some((title, _, other)) = twin(path, &data)
+        && let Some(design) = ecad_easyeda::import_pair(&title, &data, &other)
+    {
         return Ok(Some(design));
     }
     if let Some(design) = ecad_easyeda::import(&name, &data) {
@@ -68,6 +76,58 @@ pub fn is_design(path: &Path) -> bool {
     let ending = path.extension().unwrap_or_default().to_ascii_lowercase();
     (ending == "json" || ending == "zip")
         && fs::read(path).is_ok_and(|data| ecad_easyeda::has_design(&data))
+}
+
+/// EasyEDA exports the schematic and the board of a design as `SCH_Name_2023-09-02.json` and
+/// `PCB_PCB_Name_2023-09-02.json`. The name of the design, and the path and content of the other
+/// file if it is next to this one.
+fn twin(path: &Path, data: &[u8]) -> Option<(String, PathBuf, Vec<u8>)> {
+    let (kind, title, date) = exported(path)?;
+    let all = fs::read_dir(path.parent()?).ok()?.filter_map(|f| Some(f.ok()?.path()));
+    let fits = |p: PathBuf| {
+        let (other, name, day) = exported(&p)?;
+        (other != kind && name == title).then_some((day == date, day, p))
+    };
+    // Of several, the one of the same day, or the newest.
+    let mut others: Vec<_> = all.filter_map(fits).collect();
+    others.sort();
+    others.into_iter().rev().find_map(|(_, _, p)| {
+        let other = fs::read(&p).ok().filter(|o| ecad_easyeda::is_pair(data, o))?;
+        Some((title.clone(), p, other))
+    })
+}
+
+/// What a design is called: like its file, without what EasyEDA adds to the names.
+pub fn title(path: &Path) -> String {
+    if let Some((_, title, _)) = exported(path) {
+        return title;
+    }
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let own = stem.strip_prefix("ProProject_").map(|t| without_date(t).0);
+    own.filter(|t| !t.is_empty()).unwrap_or(&stem).to_owned()
+}
+
+/// `Name_2023-09-02` without the day, and the day.
+fn without_date(name: &str) -> (&str, &str) {
+    let is_date = |d: &str| {
+        let fits =
+            |(i, b): (usize, u8)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() };
+        d.len() == 10 && d.bytes().enumerate().all(fits)
+    };
+    name.rsplit_once('_').filter(|(_, d)| is_date(d)).unwrap_or((name, ""))
+}
+
+/// Whether an exported file is a board or a schematic, with the name of the design and the day.
+fn exported(path: &Path) -> Option<(&'static str, String, String)> {
+    path.extension().filter(|e| e.eq_ignore_ascii_case("json"))?;
+    let stem = path.file_stem()?.to_str()?;
+    let kind = ["PCB", "SCH"].into_iter().find(|k| stem.starts_with(&format!("{k}_")))?;
+    let mut title = stem;
+    while let Some(rest) = title.strip_prefix("PCB_").or_else(|| title.strip_prefix("SCH_")) {
+        title = rest;
+    }
+    let (title, date) = without_date(title);
+    (!title.is_empty()).then(|| (kind, title.to_owned(), date.to_owned()))
 }
 
 /// The project a file belongs to: one next to it or in the folder above that names it.
@@ -218,7 +278,7 @@ fn pour(path: &Path) -> io::Result<()> {
 }
 
 /// A folder that is not there yet.
-fn free_folder(place: &Path, name: &str) -> PathBuf {
+pub fn free_folder(place: &Path, name: &str) -> PathBuf {
     let folder = |i: u32| match i {
         1 => place.join(name),
         _ => place.join(format!("{name} {i}")),

@@ -1,10 +1,11 @@
 //! Looks through files for parts.
 
 use crate::old;
+use crate::store::set_field;
 use ecad_formats::Library;
 use ecad_library::SymbolLibrary;
-use ecad_sexpr::Doc;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use ecad_sexpr::{Doc, Style};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Cursor, Read};
 use std::path::Path;
 
@@ -106,7 +107,7 @@ impl Found {
         if self.size > MOST_IN_ALL {
             return self.leave(file, TOO_LARGE);
         }
-        if bytes.starts_with(b"PK\x03\x04") {
+        if bytes.starts_with(b"PK\x03\x04") && !ecad_formats::is_archive(bytes) {
             return self.add_zip(file, bytes, depth);
         }
         let plain = file.rsplit(['/', '\\']).next().unwrap_or(file);
@@ -148,7 +149,8 @@ impl Found {
                 self.leave(file, "Holds no part. It may be a model for simulation");
             }
             "mod" => self.leave(file, "A footprint in the format of KiCad before version 4"),
-            "schlib" | "pcblib" | "intlib" | "lbr" | "asc" | "dra" | "psm" | "olb" | "pad" => {
+            "schlib" | "pcblib" | "intlib" | "lbr" | "asc" | "dra" | "psm" | "olb" | "pad"
+            | "elibz" | "elibz2" | "epro" | "epro2" | "esym" | "efoo" => {
                 match ecad_formats::read_library(plain, bytes) {
                     Some(library) => {
                         self.foreign.push((file.to_owned(), library));
@@ -160,7 +162,7 @@ impl Found {
                 }
             }
             // Many programs write such files, and those of others are of no interest.
-            "json" => {
+            "json" | "zip" => {
                 if let Some(library) = ecad_formats::read_library(plain, bytes) {
                     self.foreign.push((file.to_owned(), library));
                     if !self.is_in_zip {
@@ -179,24 +181,53 @@ impl Found {
     fn take_foreign(&mut self) {
         let [has_symbols, has_footprints] = std::mem::take(&mut self.own).map(|n| n > 0);
         for (file, library) in std::mem::take(&mut self.foreign) {
-            let symbols = library.symbols.into_iter().filter(|_| !has_symbols);
+            let symbols: Vec<_> = library.symbols.into_iter().filter(|_| !has_symbols).collect();
             let footprints = library.footprints.into_iter().filter(|_| !has_footprints);
-            let mut is_used = false;
-            for (name, doc) in symbols {
-                is_used = true;
-                self.symbols.entry(name).or_insert(doc);
+            let footprints: Vec<_> = footprints.collect();
+            if symbols.is_empty() && footprints.is_empty() {
+                continue;
             }
-            for (name, doc) in footprints {
-                is_used = true;
-                self.footprints.entry(name).or_insert(doc);
+            // Other parts can have the same names. They get numbers, and what names them follows.
+            let mut models = Vec::new();
+            for (name, model) in library.models {
+                let new = free_name(&self.models, &name, |old| *old == model);
+                self.models.entry(new.clone()).or_insert(model);
+                models.extend((new != name).then_some((name, new)));
             }
-            if is_used {
-                for (name, model) in library.models {
-                    self.models.entry(name).or_insert(model);
+            let mut renamed = HashMap::new();
+            for (name, mut doc) in footprints {
+                for (old, new) in &models {
+                    name_model(&mut doc, old, new);
                 }
-                self.notes
-                    .extend(library.report.notes.iter().map(|n| format!("{file}: {}", n.line())));
+                let new = free_name(&self.footprints, &name, |old| is_same(old, &doc));
+                self.footprints.entry(new.clone()).or_insert(doc);
+                if new != name {
+                    renamed.insert(name, new);
+                }
             }
+            for (name, mut doc) in symbols {
+                if let Some(new) = field(&doc, "Footprint").and_then(|f| renamed.get(&f)) {
+                    set_field(&mut doc, "Footprint", new);
+                }
+                let new = free_name(&self.symbols, &name, |old| is_same(old, &doc));
+                self.symbols.entry(new).or_insert(doc);
+            }
+            self.notes.extend(library.report.notes.iter().map(|n| format!("{file}: {}", n.line())));
+        }
+    }
+
+    /// The symbols that name a footprint which is not here, with that name.
+    pub fn without_footprint(&self) -> impl Iterator<Item = (&str, String)> {
+        self.symbols.iter().filter_map(|(name, doc)| {
+            let wanted = field(doc, "Footprint").filter(|f| !f.trim().is_empty())?;
+            self.footprint_of(name, doc).is_none().then_some((name.as_str(), wanted))
+        })
+    }
+
+    /// Ties a symbol to a footprint of another library, `Library:Name`.
+    pub fn tie(&mut self, symbol: &str, footprint: &str) {
+        if let Some(doc) = self.symbols.get_mut(symbol) {
+            set_field(doc, "Footprint", footprint);
         }
     }
 
@@ -323,6 +354,9 @@ impl Found {
         let wanted = field(symbol, "Footprint").unwrap_or_default();
         let plain = wanted.rsplit(':').next().unwrap_or("").trim();
         let same = |wanted: &str| {
+            if self.footprints.contains_key(wanted) {
+                return Some(wanted.to_owned());
+            }
             let key = squeezed(wanted);
             self.footprints.keys().find(|n| !key.is_empty() && squeezed(n) == key).cloned()
         };
@@ -365,9 +399,33 @@ impl Found {
     /// The best file for this model: a body with exact faces rather than a mesh.
     pub(crate) fn model(&self, wanted: &str) -> Option<String> {
         let plain = wanted.rsplit(['/', '\\', ':']).next()?;
+        if self.models.contains_key(plain) && !plain.to_lowercase().ends_with("wrl") {
+            return Some(plain.to_owned());
+        }
         let key = squeezed(stem(plain));
         let fits = self.models.keys().filter(|m| !key.is_empty() && squeezed(stem(m)) == key);
         fits.min_by_key(|m| m.to_lowercase().ends_with("wrl")).cloned()
+    }
+}
+
+/// This name, or the first one with a number that is free or has the same.
+fn free_name<T>(there: &BTreeMap<String, T>, name: &str, is_it: impl Fn(&T) -> bool) -> String {
+    let (stem, ending) = name.split_at(stem(name).len());
+    let names = (2..).map(|n| format!("{stem}_{n}{ending}"));
+    let mut names = std::iter::once(name.to_owned()).chain(names);
+    names.find(|n| there.get(n).is_none_or(&is_it)).expect("some number is free")
+}
+
+fn is_same(a: &Doc, b: &Doc) -> bool {
+    a.write(Style::Normal) == b.write(Style::Normal)
+}
+
+fn name_model(footprint: &mut Doc, old: &str, new: &str) {
+    let models: Vec<_> = footprint.find_all(footprint.root(), "model").collect();
+    for name in models.into_iter().filter_map(|m| footprint.arg(m, 0)).collect::<Vec<_>>() {
+        if footprint.text(name) == old {
+            footprint.set_str(name, new);
+        }
     }
 }
 
@@ -407,6 +465,12 @@ fn is_of_use(name: &str) -> bool {
         "lbr",
         "olb",
         "json",
+        "elibz",
+        "elibz2",
+        "epro",
+        "epro2",
+        "esym",
+        "efoo",
     ];
     !is_shadow && KNOWN.contains(&ending.as_str())
 }

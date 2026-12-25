@@ -6,13 +6,14 @@ use crate::hash::FastSet;
 use crate::item::{Item, Kinds, LOCKED, Layers, Net, Origin};
 use crate::lay::Lay;
 use crate::load::load;
+use crate::neck::{Legs, Necked};
 use crate::pair::{N, P};
 use crate::pick::Spot;
 use crate::place::Placer;
 use crate::place_pair::{PairPlacer, Start};
 use crate::places::{CopperLayers, Place};
 use crate::seg::{distance_sq, seg};
-use crate::settings::{Settings, Sizes};
+use crate::settings::{Mode, Settings, Sizes};
 use crate::world::{ItemId, NodeId, ROOT, Search, World};
 use ecad_board::{Layer, NetId, PadKind, Track, ViaKind};
 use ecad_geom::{Nm, Pt, Rect};
@@ -102,8 +103,8 @@ pub struct Router<'a> {
     pub(crate) action: Action,
     pub(crate) wish: Wish,
     /// Where the track goes on after the via at its end.
-    next_layer: Option<i16>,
-    last: Spot,
+    pub(crate) next_layer: Option<i16>,
+    pub(crate) last: Spot,
     /// What can only be moved by hand.
     locked: FastSet<Origin>,
     /// Something locked that is being dragged.
@@ -230,7 +231,7 @@ impl<'a> Router<'a> {
         if p.layer() == layer {
             self.set_via(false);
         } else if p.is_placing_via() || !p.set_layer(&mut self.world, layer) {
-            p.set_via(true);
+            p.set_via(&mut self.world, true);
             self.next_layer = Some(layer);
         }
         self.renew_sizes();
@@ -242,7 +243,7 @@ impl<'a> Router<'a> {
         let Some(layer) = self.layers.number(layer) else { return };
         let Action::Route(p) = &mut self.action else { return };
         if p.layer() != layer {
-            p.set_via(true);
+            p.set_via(&mut self.world, true);
             self.next_layer = Some(layer);
             self.renew_sizes();
             self.go_to(self.last);
@@ -257,7 +258,7 @@ impl<'a> Router<'a> {
     /// Starts diagonally instead of straight, or the other way round.
     pub fn flip(&mut self) {
         if let Action::Route(p) = &mut self.action {
-            p.flip();
+            p.flip(&mut self.world);
             self.go_to(self.last);
         }
     }
@@ -315,7 +316,7 @@ impl<'a> Router<'a> {
     }
 
     /// Whether the track is complete, so that only [`Router::finish`] is left.
-    pub(crate) fn is_done(&self) -> bool {
+    pub fn is_done(&self) -> bool {
         matches!(&self.action, Action::Route(p) if p.is_done())
     }
 
@@ -456,8 +457,17 @@ impl<'a> Router<'a> {
         let mut placer =
             Placer::new(&mut self.world, self.settings.clone(), sizes, at, item, layer);
         placer.set_view(self.view);
-        self.action = Action::Route(Box::new(placer));
+        self.action = Action::Route(self.with_necks(placer));
         Ok(())
+    }
+
+    /// KiCad's router has no necks, and what may violate rules has no need for them.
+    fn with_necks(&mut self, lay: impl Legs + 'static) -> Box<dyn Lay> {
+        if self.settings.like_kicad {
+            return Box::new(lay);
+        }
+        let narrows = self.settings.necks && self.settings.mode != Mode::MarkObstacles;
+        Box::new(Necked::new(&mut self.world, lay, narrows))
     }
 
     pub(crate) fn begin_pair(
@@ -475,10 +485,10 @@ impl<'a> Router<'a> {
             }
         }
         let (ends, ids) = self.world.ends_at(ROOT, at, id).ok_or(Refusal::NoOtherHalf)?;
-        let (settings, start) = (self.settings.clone(), Start { ends, ids });
+        let (settings, start) = (self.settings.clone(), Start { ends, ids: ids.to_vec() });
         let mut placer = PairPlacer::new(&mut self.world, settings, sizes, at, start, layer);
         placer.set_view(self.view);
-        self.action = Action::Route(Box::new(placer));
+        self.action = Action::Route(self.with_necks(placer));
         Ok(())
     }
 
@@ -513,7 +523,7 @@ impl<'a> Router<'a> {
     pub(crate) fn set_via(&mut self, with_via: bool) {
         self.next_layer = None;
         if let Action::Route(p) = &mut self.action {
-            p.set_via(with_via);
+            p.set_via(&mut self.world, with_via);
         }
     }
 

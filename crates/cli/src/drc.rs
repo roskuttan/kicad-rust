@@ -1,27 +1,59 @@
-use ecad_drc::{Finding, Kind, Severity};
+use ecad_board::Board;
+use ecad_drc::{Decisions, Finding, Kind, Severity};
+use ecad_schematic::{Audience, Component, Design, Nets};
 use serde_json::{Value, json};
+use std::path::Path;
 use std::process::ExitCode;
 
 pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
-    let (mut errors_only, mut all, mut as_json) = (false, false, false);
+    let (mut errors_only, mut all, mut as_json, mut with_schematic) = (false, false, false, true);
     let (variant, options) = crate::variants::taken(options)?;
-    for option in options {
+    let mut options = options.into_iter().peekable();
+    let (mut choices, mut why) = (Vec::new(), "");
+    while let Some(option) = options.next() {
         match option {
             "--errors" => errors_only = true,
             "--all" => all = true,
             "--json" => as_json = true,
+            "--no-schematic" => with_schematic = false,
+            "--why" => why = options.next().ok_or("--why needs a reason")?,
+            "--accept" | "--object" | "--hide" | "--show" => {
+                let names = std::iter::from_fn(|| options.next_if(|o| !o.starts_with("--")));
+                let names: Vec<&str> = names.collect();
+                if names.is_empty() {
+                    return Err(format!("{option} needs a name, as `ecad drc` tells it in brackets").into());
+                }
+                choices.push((option, names));
+            }
             other => return Err(format!("unknown option {other}").into()),
         }
     }
-    let checked = ecad_drc::check(crate::variants::board(board.as_ref(), variant)?, all);
+    if !why.is_empty() && !choices.iter().any(|c| c.0 == "--accept") {
+        return Err("--why is the reason for --accept".into());
+    }
+    let schematic = Path::new(board).with_extension("kicad_sch");
+    let has_schematic = with_schematic && schematic.exists();
+    let components = if has_schematic { Some(wanted_by(&schematic)?) } else { None };
+    let board = crate::variants::board(board.as_ref(), variant)?;
+    // What someone wants to hear of again may be hidden still.
+    let everything = all || choices.iter().any(|c| c.0 == "--object");
+    let checked = ecad_drc::check_against(board.clone(), components.as_deref(), everything);
     let mut found = checked.findings;
-    found.retain(|f| !errors_only || f.severity == Severity::Error);
-    let missing: Vec<Kind> = ecad_drc::unchecked().collect();
+    if !choices.is_empty() {
+        return decide(&board, &found, &choices, why);
+    }
+    let accepted = found.iter().filter(|f| f.excluded.is_some()).count();
+    found.retain(|f| (all || f.excluded.is_none()) && (!errors_only || f.severity == Severity::Error));
+    let of_schematic = ecad_drc::PARITY.iter().copied().filter(|_| !has_schematic);
+    let missing: Vec<Kind> = ecad_drc::unchecked().chain(of_schematic).collect();
     if as_json {
         let report = json!({
             "findings": found.iter().map(to_json).collect::<Vec<_>>(),
             "left_out": checked.left_out,
+            "accepted": accepted,
+            "hidden": checked.hidden.iter().map(|k| k.key()).collect::<Vec<_>>(),
             "rule_error": checked.rule_error.as_ref().map(ToString::to_string),
+            "schematic": has_schematic.then(|| schematic.display().to_string()),
             "not_checked": missing.iter().map(|k| k.key()).collect::<Vec<_>>(),
         });
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -35,33 +67,121 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
         eprintln!("{} more things are too close to each other than listed here", checked.left_out);
     }
     // Nobody should take a board for good that was only half checked.
-    let names: Vec<&str> = missing.iter().map(|k| k.title()).collect();
-    eprintln!("Not checked yet: {}", names.join(", "));
-    let errors = found.iter().filter(|f| f.severity == Severity::Error).count();
-    let (done, others) = (ecad_drc::kinds().count(), found.len() - errors);
-    eprintln!("{errors} errors, {others} others in {done} of {} kinds of checks", Kind::ALL.len());
+    if with_schematic && !has_schematic {
+        eprintln!("There is no {}, so the board was not compared with its schematic", schematic.display());
+    }
+    let names: Vec<&str> = ecad_drc::unchecked().map(Kind::title).collect();
+    if !names.is_empty() {
+        eprintln!("Not checked yet: {}", names.join(", "));
+    }
+    if !checked.hidden.is_empty() {
+        let names: Vec<&str> = checked.hidden.iter().map(|k| k.key()).collect();
+        eprintln!("Hidden in this project: {}", names.join(", "));
+    }
+    let is_open = |f: &&Finding<Kind>| f.excluded.is_none();
+    let errors = found.iter().filter(is_open).filter(|f| f.severity == Severity::Error).count();
+    let others = found.iter().filter(is_open).count() - errors;
+    let done = Kind::ALL.len() - missing.len();
+    let kinds = Kind::ALL.len();
+    eprintln!("{errors} errors, {others} others, {accepted} accepted, in {done} of {kinds} kinds of checks");
     let is_good = errors == 0 && checked.left_out == 0 && checked.rule_error.is_none();
     Ok(if is_good { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+/// Saves with the project what someone decided about findings, or whole kinds of them.
+fn decide(board: &Board, found: &[Finding<Kind>], choices: &[(&str, Vec<&str>)], why: &str) -> crate::Outcome {
+    let mut decisions = Decisions::of(board);
+    let mut done = Vec::new();
+    for (choice, names) in choices {
+        for name in names {
+            let kind = Kind::parse(name);
+            if matches!(*choice, "--hide" | "--show") {
+                let kind = kind.ok_or_else(|| format!("there is no kind of finding called {name}"))?;
+                let usual = match ecad_drc::usual(kind) {
+                    Severity::Ignore => Severity::Warning,
+                    usual => usual,
+                };
+                let was_hidden = decisions.severity(kind) == Severity::Ignore;
+                let what = match (*choice, was_hidden) {
+                    ("--hide", _) => {
+                        decisions.set_severity(kind, Severity::Ignore);
+                        "Hidden in this project"
+                    }
+                    (_, true) => {
+                        decisions.set_severity(kind, usual);
+                        "Checked again"
+                    }
+                    _ => "Was not hidden",
+                };
+                done.push(format!("{what}: {}", kind.title()));
+                continue;
+            }
+            let is_meant = |f: &&Finding<Kind>| match kind {
+                Some(k) => f.kind == k,
+                None => ecad_drc::code(f).eq_ignore_ascii_case(name),
+            };
+            let meant: Vec<_> = found.iter().filter(is_meant).collect();
+            let first = *meant.first().ok_or_else(|| format!("nothing is called {name} on this board"))?;
+            // Two names can be the same by chance. Nobody should accept what they did not see.
+            if kind.is_none() && meant.iter().any(|f| !ecad_drc::is_same(f, first)) {
+                return Err(format!("several findings are called {name}. Decide in the app about them").into());
+            }
+            for f in meant {
+                match *choice {
+                    "--accept" => decisions.exclude(f, why),
+                    _ => decisions.include(f),
+                }
+                let what = if *choice == "--accept" { "Accepted" } else { "Back in the list" };
+                done.push(format!("{what}: {} at {}, {}", f.message, mm(f.at.x), mm(f.at.y)));
+            }
+        }
+    }
+    decisions.save(board)?;
+    done.iter().for_each(|d| println!("{d}"));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// What a schematic asks the board to have.
+fn wanted_by(schematic: &Path) -> Result<Vec<Component>, Box<dyn std::error::Error>> {
+    let design = Design::load(schematic);
+    let design = design.map_err(|e| {
+        let name = schematic.display();
+        format!("{name} cannot be read: {e}. `--no-schematic` checks the board alone")
+    })?;
+    Ok(design.components(&Nets::new(&design), Audience::Board))
 }
 
 fn mm(v: i32) -> f64 {
     v as f64 / 1e6
 }
 
+/// Findings about whole signals have hundreds of items. The JSON form has them all.
+const MOST_ITEMS: usize = 6;
+
 fn print(f: &Finding<Kind>) {
     let layer = f.layer.as_ref().map_or(String::new(), |l| format!(" on {l}"));
     let (x, y) = (mm(f.at.x), mm(f.at.y));
-    println!("{} at {x}, {y}{layer}: {} [{}]", f.severity.name(), f.message, f.kind.key());
-    for i in &f.items {
+    let (kind, code) = (f.kind.key(), ecad_drc::code(f));
+    println!("{} at {x}, {y}{layer}: {} [{kind} {code}]", f.severity.name(), f.message);
+    if let Some(why) = &f.excluded {
+        println!("    accepted{}{why}", if why.is_empty() { "" } else { ": " });
+    }
+    for i in f.items.iter().take(MOST_ITEMS) {
         println!("    {} at {}, {}", i.name, mm(i.at.x), mm(i.at.y));
+    }
+    f.details.iter().for_each(|d| println!("    {d}"));
+    if f.items.len() > MOST_ITEMS {
+        println!("    and {} more", f.items.len() - MOST_ITEMS);
     }
 }
 
 fn to_json(f: &Finding<Kind>) -> Value {
     let at = |p: ecad_geom::Pt| json!({ "x": mm(p.x), "y": mm(p.y) });
     let items = f.items.iter().map(|i| json!({ "name": i.name, "uuid": i.uuid, "at": at(i.at) }));
+    let path = f.path.iter().map(|p| at(*p)).collect::<Vec<_>>();
     json!({
         "kind": f.kind.key(),
+        "code": ecad_drc::code(f),
         "severity": f.severity.name(),
         "message": f.message,
         "layer": f.layer,
@@ -70,5 +190,8 @@ fn to_json(f: &Finding<Kind>) -> Value {
         "rule": f.rule,
         "wanted": f.wanted.map(mm),
         "actual": f.actual.map(mm),
+        "path": path,
+        "details": f.details,
+        "excluded": f.excluded,
     })
 }

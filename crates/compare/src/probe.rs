@@ -1,6 +1,7 @@
 //! Asks a KiCad with `crates/compare/kicad-probe.patch` for its answers, and counts which of ours
 //! are the same.
 
+use ecad_schematic::Design;
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -77,6 +78,19 @@ pub fn run(files: &[PathBuf], compare: impl Fn(&Path) -> Result<Tallies, Failure
     if good == files.len() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
+/// Copies all pages of the schematic of a board, if it has one.
+fn copy_schematic(board: &Path, to: &Path) -> Result<bool, Failure> {
+    let top = std::path::absolute(board.with_extension("kicad_sch"))?;
+    let Ok(design) = Design::load(&top) else { return Ok(false) };
+    for (page, _) in &design.pages {
+        let below = page.strip_prefix(top.parent().unwrap_or(Path::new(""))).unwrap_or(page);
+        let copy = to.join(below);
+        std::fs::create_dir_all(copy.parent().unwrap_or(to))?;
+        std::fs::copy(page, copy)?;
+    }
+    Ok(true)
+}
+
 /// What KiCad writes about a board. `probe` is the variable that tells it what to write, and
 /// `inputs` are files it needs, by the variables that name them.
 pub fn ask(file: &Path, saved: Option<&Path>, probe: &str, inputs: &[(&str, &str)]) -> Result<String, Failure> {
@@ -95,9 +109,18 @@ pub fn ask(file: &Path, saved: Option<&Path>, probe: &str, inputs: &[(&str, &str
             std::fs::copy(&from, work.join(from.file_name().unwrap_or_default()))?;
         }
     }
+    // The libraries stay where they are.
+    if let Ok(table) = std::fs::read_to_string(file.with_file_name("fp-lib-table")) {
+        let folder = std::path::absolute(file)?.parent().map_or(String::new(), |f| f.display().to_string());
+        let table = table.replace("${KIPRJMOD}", &folder).replace("$(KIPRJMOD)", &folder);
+        std::fs::write(work.join("fp-lib-table"), table)?;
+    }
     let out = work.join("answers.txt");
     let mut command = crate::kicad();
-    command.args(["pcb", "drc", "-o"]).arg(work.join("report.rpt"));
+    command.args(["pcb", "drc", "--severity-all", "--all-track-errors", "-o"]).arg(work.join("report.rpt"));
+    if probe == "ECAD_DRC" && copy_schematic(file, &work)? {
+        command.arg("--schematic-parity");
+    }
     command.arg(work.join(file.file_name().unwrap_or_default())).env(probe, &out);
     for (name, content) in inputs {
         if std::env::var_os(name).is_none() {

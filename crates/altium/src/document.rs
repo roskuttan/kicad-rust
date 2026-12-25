@@ -122,6 +122,20 @@ impl<'a> Streams<'a> {
 }
 
 impl Document {
+    /// Only the parts of a board. `None` if the file is not one.
+    pub fn components(file: &Compound) -> Option<Vec<Props>> {
+        let mut r = Streams::find(file)?.data("Components6");
+        let mut out = Vec::new();
+        while r.left() >= 4 {
+            let part = Props::parse(r.part().bytes_left());
+            if r.failed {
+                break;
+            }
+            out.push(part);
+        }
+        Some(out)
+    }
+
     pub fn read(file: &Compound) -> Option<(Document, Dialect)> {
         let streams = Streams::find(file)?;
         let mut d = Document::default();

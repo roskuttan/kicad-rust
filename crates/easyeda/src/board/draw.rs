@@ -11,7 +11,7 @@ use ecad_poly::PolySet;
 use serde_json::Value;
 
 /// The width of lines that have none, and of the outlines of bodies.
-const THIN: Nm = 100_000;
+pub const THIN: Nm = 100_000;
 
 /// The lines of a `TRACK` or an `ARC`.
 pub fn lines(r: &Record, origin: Origin) -> Vec<Geometry> {
@@ -25,14 +25,17 @@ pub fn lines(r: &Record, origin: Origin) -> Vec<Geometry> {
             .collect();
     }
     let width = r.length(1).unwrap_or(0);
-    let mut all = Path::read(r.text(4)).lines(origin);
-    // Whole circles are drawn as arcs that nearly come round.
+    whole_circle(Path::read(r.text(4)).lines(origin), width)
+}
+
+/// Whole circles are drawn as arcs that nearly come round.
+pub fn whole_circle(all: Vec<Geometry>, width: Nm) -> Vec<Geometry> {
     if let [Geometry::Arc(a)] = all[..]
         && a.start.distance(a.end) <= f64::from(width.max(THIN)) / 2.0
         && let Some(c) = a.circle()
         && a.mid.distance(a.start) > c.radius
     {
-        all = vec![Geometry::Circle { center: c.center.round(), radius: c.radius.round() as Nm }];
+        return vec![Geometry::Circle { center: c.center.round(), radius: c.radius.round() as Nm }];
     }
     all
 }
@@ -43,25 +46,25 @@ pub fn solid(area: &PolySet, layer: Layer) -> impl Iterator<Item = Drawing> {
 }
 
 /// The outlines of an area as thin lines.
-fn rims(area: &PolySet, layer: Layer) -> impl Iterator<Item = Drawing> {
+pub fn rims(area: &PolySet, layer: Layer) -> impl Iterator<Item = Drawing> {
     let chain = |r: &Vec<Pt>| ecad_geom::Chain::from_points(r.clone());
     area.rings().map(move |r| Drawing::line(Geometry::Polygon(chain(r)), THIN, layer))
 }
 
-/// Boards are smaller than this.
-const FAR: Nm = 1_500_000_000;
+/// Whether something lies where a board can be. Some files have lines that lie metres away, by
+/// mistake.
+pub fn is_near(g: &Geometry) -> bool {
+    const FAR: Nm = 1_500_000_000;
+    let b = geometry_bounds(g);
+    [b.min.x, b.min.y, b.max.x, b.max.y].iter().all(|v| (-FAR..=FAR).contains(v))
+}
 
 impl<'a> Converter<'a> {
     /// A line of the file as drawings, in places of the board. `line` is the whole of it.
     pub fn draw(&mut self, r: &Record<'a>, line: &'a str) -> Vec<Drawing> {
         let mut all = self.shapes(r, line);
-        // Some files have lines that lie metres away, by mistake.
-        let near = |d: &Drawing| {
-            let b = geometry_bounds(&d.geometry);
-            [b.min.x, b.min.y, b.max.x, b.max.y].iter().all(|v| (-FAR..=FAR).contains(v))
-        };
         let count = all.len();
-        all.retain(near);
+        all.retain(|d| is_near(&d.geometry));
         if all.len() < count {
             let text = "Lines that lie more than a metre away from the board";
             self.report.item(Level::Lost, text, r.kind());

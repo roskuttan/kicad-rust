@@ -77,6 +77,11 @@ impl<'a> Sheet<'a> {
         Sheet { layer, tree: Tree::new(&boxes), things, pours }
     }
 
+    /// The things that may touch something with these bounds.
+    pub fn within(&self, bounds: &Rect) -> impl Iterator<Item = &Thing<'a>> {
+        self.tree.find(bounds).into_iter().map(|i| &self.things[i])
+    }
+
     /// The things whose bounds are closer than `reach` to a point.
     pub fn at(&self, p: Pt, reach: Nm) -> impl Iterator<Item = &Thing<'a>> {
         self.tree.find(&Rect::of([p]).grown(reach)).into_iter().map(|i| &self.things[i])

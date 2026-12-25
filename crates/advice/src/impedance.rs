@@ -47,6 +47,25 @@ pub enum Reason {
     Amps { amps: f64, degrees: f64 },
 }
 
+impl Reason {
+    /// In a few words. `name` gives the names of layers.
+    pub fn says(&self, name: impl Fn(Layer) -> String) -> String {
+        match self {
+            Reason::Class => "From the net class".to_owned(),
+            Reason::Profile => "From the impedance table of the board".to_owned(),
+            Reason::Rule(name) => format!("From the rule {name}"),
+            Reason::Ohms { ohms, bus, over } => {
+                let over = over.map_or(String::new(), |l| format!(" over {}", name(l)));
+                match *bus {
+                    "signal" => format!("{ohms} Ω{over}"),
+                    bus => format!("{ohms} Ω for {bus}{over}"),
+                }
+            }
+            Reason::Amps { amps, degrees } => format!("{amps} A warm it by {degrees} °C"),
+        }
+    }
+}
+
 /// A place along a path.
 struct Step {
     length: f64,

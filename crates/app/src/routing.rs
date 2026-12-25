@@ -1,7 +1,6 @@
 //! The tool that lays tracks, and drags them. The router itself works beside the window, see
 //! `lane.rs`.
 
-use crate::advice::why;
 use crate::app::{App, DOUBLE_CLICK, STEADY};
 use crate::camera::Point;
 use crate::document::{Document, Target};
@@ -52,18 +51,20 @@ pub(crate) struct Ways {
     pub wish: Wish,
     /// Lay both lines of a pair together.
     pub pairs: bool,
+    /// Make tracks narrower at small pads.
+    pub necks: bool,
 }
 
 impl Default for Ways {
     fn default() -> Ways {
-        Ways { mode: Mode::Shove, wish: Wish::default(), pairs: true }
+        Ways { mode: Mode::Shove, wish: Wish::default(), pairs: true, necks: true }
     }
 }
 
 impl Ways {
     fn settings(&self) -> Settings {
         let allow_violations = self.mode == Mode::MarkObstacles;
-        Settings { mode: self.mode, allow_violations, ..Settings::default() }
+        Settings { mode: self.mode, allow_violations, necks: self.necks, ..Settings::default() }
     }
 
     fn lines(&self) -> Lines {
@@ -595,6 +596,12 @@ impl App {
         }
     }
 
+    /// Makes tracks narrower at small pads from now on, or keeps their width.
+    pub fn use_necks(&mut self, on: bool) {
+        self.habits.ways.necks = on;
+        self.use_ways();
+    }
+
     /// Lays both lines of pairs together from now on, or each by itself.
     fn use_pairs(&mut self, both: bool) {
         self.habits.ways.pairs = both;
@@ -767,7 +774,7 @@ impl App {
         let via = if via.0 > 0 { format!("{} / {}", short(via.0), size(via.1)) } else { size(0) };
 
         let needs = self.needed_sizes().filter(|n| n.sizing.reason != Reason::Class);
-        let needs = needs.map(|n| (n.width, n.sizing.width, why(&n.sizing.reason, doc)));
+        let needs = needs.map(|n| (n.width, n.sizing.reason.says(|l| doc.layer_name(l))));
         let mut rest = area;
         let head = rest.cut_top(62.0).inset(theme::PADDING, 0.0);
         let kind = Area { y: head.y + 10.0, h: 18.0, ..head };
@@ -822,8 +829,8 @@ impl App {
                 resize = Some((label, Some(true)));
             }
             // Why it is so wide, or how wide it should be.
-            if let Some((used, needed, why)) = needs.as_ref().filter(|_| label == "Width") {
-                let line = match width == *needed || (!is_chosen && used == needed) {
+            if let Some((needed, why)) = needs.as_ref().filter(|_| label == "Width") {
+                let line = match width == *needed || !is_chosen {
                     true => why.clone(),
                     false => format!("{}: {why}", unit.length(*needed as f64)),
                 };
@@ -860,6 +867,15 @@ impl App {
                 if self.ui.button(label, place, label, ways.pairs == both) && ways.pairs != both {
                     self.use_pairs(both);
                 }
+            }
+        }
+        self.ui.text(caption(&mut rest), Side::Left, "At pads smaller than the track", quiet);
+        let mut row = rest.cut_top(theme::BUTTON).inset(theme::PADDING - 2.0, 0.0);
+        let w = row.w / 2.0;
+        for (necks, label) in [(true, "Get narrower"), (false, "Keep the width")] {
+            let place = row.cut_left(w).inset(2.0, 0.0);
+            if self.ui.button(label, place, label, ways.necks == necks) && ways.necks != necks {
+                self.use_necks(necks);
             }
         }
         self.ui.text(caption(&mut rest), Side::Left, "What is in the way", quiet);

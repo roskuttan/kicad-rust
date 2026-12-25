@@ -8,6 +8,7 @@ use ecad_connect::Network;
 use ecad_finding::{Finding, Severity};
 use ecad_geom::{Nm, Pt, Rect, pt, round};
 use ecad_rules::{Checker, Item, Limit, Rules, Setup};
+use ecad_schematic::Component;
 use ecad_shape::closed::board_outline;
 use ecad_shape::item::Outlines;
 use ecad_shape::{Area, Machining, Shape};
@@ -27,13 +28,15 @@ pub(crate) struct Site<'a> {
     pub rules: &'a Rules,
     pub check: &'a Checker<'a>,
     pub setup: &'a Setup,
-    pub network: Network<'a>,
+    pub network: &'a Network<'a>,
     /// The copper layers that the board has.
     pub copper: LayerSet,
     /// Tracks and vias in the order of the file.
     pub tracks: Vec<Item<'a>>,
-    /// The copper layers from front to back.
+    /// The copper layers by their numbers: the front, the back, then the inner ones.
     pub sheets: Vec<Sheet<'a>>,
+    /// What the schematic asks for, if it is known.
+    pub components: Option<&'a [Component]>,
     /// Findings that the project ignores are wanted, too.
     pub everything: bool,
     /// How many findings there are besides those that the checks give.
@@ -44,16 +47,22 @@ pub(crate) struct Site<'a> {
 }
 
 impl<'a> Site<'a> {
-    pub fn new(outlines: &'a Outlines<'a>, check: &'a Checker<'a>, everything: bool) -> Site<'a> {
+    pub fn new(
+        network: &'a Network<'a>,
+        check: &'a Checker<'a>,
+        components: Option<&'a [Component]>,
+        everything: bool,
+    ) -> Site<'a> {
+        let outlines = network.contacts.outlines;
         let board = outlines.board;
         let rules = check.rules;
         let mut tracks: Vec<Item> = board.tracks.iter().map(Item::Track).collect();
         tracks.extend(board.vias.iter().map(Item::Via));
         tracks.sort_by_key(|t| t.node());
         let enabled: LayerSet = board.layers.iter().map(|l| l.layer).collect();
-        let (copper, network) = (enabled & LayerSet::ALL_COPPER, Network::new(outlines));
+        let copper = enabled & LayerSet::ALL_COPPER;
         let layers: Vec<Layer> = copper.iter().collect();
-        let sheets = layers.into_par_iter().map(|l| Sheet::new(outlines, &network, l)).collect();
+        let sheets = layers.into_par_iter().map(|l| Sheet::new(outlines, network, l)).collect();
         Site {
             board,
             outlines,
@@ -64,6 +73,7 @@ impl<'a> Site<'a> {
             copper,
             tracks,
             sheets,
+            components,
             everything,
             left_out: AtomicUsize::new(0),
             board_area: OnceLock::new(),

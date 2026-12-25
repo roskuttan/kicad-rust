@@ -14,6 +14,8 @@ const EFFICIENCY: f64 = 0.88;
 /// What a linear regulator needs over itself, where it isn't known.
 const DROP: f64 = 0.25;
 
+const RESTS: &str = "a charger, taken as at rest, so that the battery feeds the board";
+
 /// One output of a regulator.
 #[derive(Clone, Debug)]
 pub(crate) struct Output {
@@ -112,7 +114,7 @@ pub(crate) fn outputs(v: &View, rails: &Rails, part: u32) -> Vec<Output> {
             for far in v.pads(r.part).filter(|&far| v.net(far) != switching) {
                 let net = v.net(far);
                 if net != NetId::NONE && v.roles.kind(net) != NetKind::Ground {
-                    add(End::Net(net), net, true, true);
+                    add(End::Pad(far), net, true, true);
                 }
             }
         }
@@ -271,19 +273,17 @@ impl Builder<'_> {
         let part = o.part;
         let about = v.about(part);
         let known = known::regulator(&v.names(part));
-        let Some(&input) = o.inputs.first() else {
-            self.say(part, Grade::Out, "which pin its power comes in at isn't known");
-            return true;
-        };
         // Whether it does something else as well, for which it takes current.
         let is_chip =
             self.elements.iter().any(|e| e.part == part && matches!(e.does, Does::Load { .. }));
+        let Some(&input) = o.inputs.first() else {
+            if !is_chip {
+                self.say(part, Grade::Out, "which pin its power comes in at isn't known");
+            }
+            return true;
+        };
         if known.is_some_and(|k| k.way == Way::Charger) {
-            self.say(
-                part,
-                Grade::Guess,
-                "a charger, taken as at rest, so that the battery feeds the board",
-            );
+            self.charger(part);
             let battery = v.by_net(part, |r| is_called(&v.pin(r), &["BAT", "VBAT", "BATT"]));
             if let Some(&battery) = battery.first().and_then(|pads| pads.first())
                 && rails.of(v.net(battery)) != rails.of(o.sense)
@@ -374,10 +374,12 @@ impl Builder<'_> {
             }
             None => ecad_intent::regulator_amps(v.footprint(part)).is_some_and(|amps| amps > 1.5),
         };
-        let is_linear = !o.has_coil && !is_module && taken.is_none_or(|t| t.abs() > volts.abs());
+        let is_known = known.is_some_and(|k| matches!(k.way, Way::Linear | Way::Adjust));
+        let is_linear =
+            !o.has_coil && !is_module && (is_known || taken.is_none_or(|t| t.abs() > volts.abs()));
         let does = if is_linear {
             let drop = known.and_then(|k| k.drop).unwrap_or(DROP);
-            Does::Linear { volts, drop }
+            Does::Linear { volts, drop, ohms: known.and_then(|k| k.ohms).unwrap_or(0.0) }
         } else {
             let is_up = o.is_up || taken.is_some_and(|t| t < volts);
             Does::Switching { volts, efficiency: EFFICIENCY, is_up }
@@ -393,6 +395,38 @@ impl Builder<'_> {
             self.say(part, grade, format!("{way}, makes {} V, {why}", crate::three(volts)));
         }
         true
+    }
+
+    /// Something that fills a battery. It only does so when [`crate::Bench::charging`] asks.
+    pub fn charger(&mut self, part: u32) {
+        let v = self.view;
+        let pad = |names: &[&str]| v.pads(part).find(|&r| is_called(&v.pin(r), names));
+        let input = pad(&["VCC", "VIN", "IN", "VDD"]).filter(|&r| v.kind(r) != NetKind::Ground);
+        let battery = pad(&["BAT", "VBAT", "BATT"]);
+        // A resistor sets the current.
+        let gain = known::regulator(&v.names(part)).and_then(|k| k.feedback);
+        let set = pad(&["PROG", "ISET", "IPROG"]).map(|r| v.net(r)).and_then(|net| {
+            self.elements.iter().find_map(|e| match e.does {
+                Does::Resistor { ohms } => {
+                    let ends = [e.ends[0].net(&v)?, e.ends[1].net(&v)?];
+                    let is_low = |n: &NetId| v.roles.kind(*n) == NetKind::Ground;
+                    (ends.contains(&net) && ends.iter().any(is_low)).then_some(ohms)
+                }
+                _ => None,
+            })
+        });
+        let (Some(input), Some(battery), Some(gain), Some(ohms)) = (input, battery, gain, set)
+        else {
+            return self.say(part, Grade::Guess, RESTS);
+        };
+        let amps = gain / ohms;
+        self.add(
+            part,
+            Does::Charger { amps },
+            [End::Pad(input), End::Pad(battery), v.ground(part)],
+        );
+        let amps = crate::amps(amps);
+        self.say(part, Grade::Known, format!("charges with {amps}, set by its resistor"));
     }
 
     /// Passes on the highest of its inputs.

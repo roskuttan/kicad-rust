@@ -345,9 +345,13 @@ fn a_fast_track_gets_its_width_by_itself() {
     p.clicks(10.0, 10.0);
     p.clicks(50.0, 10.0);
     p.waits_for_advice();
-    let width = |p: &Person| p.doc().board.tracks[0].width;
+    let widths = |p: &Person| p.doc().board.tracks.iter().map(|t| t.width).collect::<Vec<_>>();
+    let width = |p: &Person| widths(p).into_iter().max().unwrap();
     assert!((210_000..=350_000).contains(&width(&p)), "{}", width(&p));
     let needed = width(&p);
+    // It is as narrow as the pads there.
+    let sides = widths(&p);
+    assert_eq!((sides[0], *sides.last().unwrap()), (200_000, 200_000), "{sides:?}");
     // What the person has chosen counts more.
     p.app.run(Command::Undo);
     p.clicks(10.0, 10.0);
@@ -355,6 +359,13 @@ fn a_fast_track_gets_its_width_by_itself() {
     p.clicks(50.0, 10.0);
     p.waits_for_advice();
     assert!(width(&p) > needed, "{needed}");
+    // Also that it keeps its width.
+    p.app.run(Command::Undo);
+    p.app.use_necks(false);
+    p.clicks(10.0, 10.0);
+    p.clicks(50.0, 10.0);
+    p.waits_for_advice();
+    assert!(widths(&p).iter().all(|&w| w == width(&p)), "{:?}", widths(&p));
 }
 
 #[test]
@@ -445,6 +456,29 @@ fn a_pair_changes_sides_with_two_vias() {
         let back = board.tracks.iter().filter(|t| t.net.0 == net && t.layer == Layer::B_CU);
         assert!(back.count() > 0, "{net}");
     }
+}
+
+#[test]
+fn a_click_on_a_pad_finds_the_way_around_corners() {
+    let wall = |[a, b, c, d]: [i32; 4], id: usize| {
+        format!(
+            "(segment (start {a} {b}) (end {c} {d}) (width 0.25) (locked yes) (layer \"F.Cu\") (net 3) (uuid \"w{id}\"))\n"
+        )
+    };
+    let walls = [[27, 6, 27, 14], [27, 6, 35, 6], [27, 14, 35, 14], [35, 6, 35, 9]];
+    let walls: String = walls.into_iter().zip(1..).map(|(w, id)| wall(w, id)).collect();
+    let text = BOARD.replace("  (via", &(walls + "  (via"));
+    let mut p = Person::at(Document::new("board.kicad_pcb".into(), Board::parse(&text).unwrap()));
+    p.presses(Key::Letter('w'));
+    p.clicks(10.0, 10.0);
+    p.points(30.0, 10.0);
+    p.waits_for_the_router();
+    assert!(p.app.laid().is_some());
+    p.clicks(30.0, 10.0);
+    p.waits_for_the_router();
+    let new = tracks(&p, 1);
+    assert!(ends_at(&new, mm(10.0, 10.0)) && ends_at(&new, mm(30.0, 10.0)), "{new:?}");
+    assert!(p.app.laid().is_none());
 }
 
 #[test]

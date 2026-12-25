@@ -1,10 +1,12 @@
 //! What a person should look at.
 
+use crate::cell::LEAST;
 use crate::element::{Curve, Does};
 use crate::heat::resistor_watts;
-use crate::{Bench, Grade, State, Work, amps, three};
-use ecad_board::NetId;
-use ecad_roles::Kind;
+use crate::{Bench, Grade, Losses, Mostly, Reached, State, Work, amps, three};
+use ecad_board::{Layer, NetId};
+use ecad_heat::{Body, Warmth};
+use ecad_roles::{Kind, NetKind};
 
 /// Something that looks wrong, or close to it.
 #[derive(Clone, PartialEq, Debug)]
@@ -17,12 +19,77 @@ pub struct Note {
     pub text: String,
 }
 
+/// The part of a supply that may get lost in the copper.
+const SPARE: f64 = 0.03;
+
 /// From here on a part is too hot, in °C.
 const HOT: f64 = 110.0;
+/// Parts with less power than this, in watts, are only as warm as others make them.
+const OWN: f64 = 0.01;
+/// From here on a board itself is too hot, in °C. Plain ones are made for 105 to 130.
+const HOT_BOARD: f64 = 100.0;
 
 impl Bench<'_> {
+    /// What the copper takes too much of, or doesn't reach. `most` belongs to `losses`.
+    pub fn copper_notes(&self, most: &State, losses: &Losses) -> Vec<Note> {
+        let view = self.view();
+        let mut out = Vec::new();
+        for w in losses.ways.iter().filter(|w| !w.apart.is_empty()) {
+            let names: Vec<String> = w.apart.iter().take(5).map(|&p| view.name(p)).collect();
+            let more = if w.apart.len() > names.len() { " and others" } else { "" };
+            let text = format!(
+                "No copper joins {} to {}{more} on {}, so what is lost there is missing.",
+                view.name(w.from),
+                names.join(", "),
+                view.net_name(w.net)
+            );
+            out.push(Note { part: Some(w.from), net: Some(w.net), is_bad: true, text });
+        }
+        for w in losses.ways.iter().filter(|w| view.roles.kind(w.net) != NetKind::Ground) {
+            let volts = most.volts[w.net.0 as usize];
+            // One note for each net, about the part that is worst off.
+            let is_much = |r: &&Reached| volts.abs() > 0.5 && r.volts.abs() > SPARE * volts.abs();
+            let Some(worst) = w.to.first().filter(is_much) else {
+                continue;
+            };
+            let place = match w.mostly {
+                Mostly::Tracks { layer, width } => {
+                    format!("tracks of {} mm on {}", three(width), layer.name())
+                }
+                Mostly::Vias => "vias".to_owned(),
+                Mostly::Areas => "areas".to_owned(),
+            };
+            let text = format!(
+                "Only {} V of the {} V of {} arrive at {}. The rest is lost in the copper, mostly in {place}.",
+                three(volts + worst.volts),
+                three(volts),
+                view.net_name(w.net),
+                view.name(worst.part),
+            );
+            out.push(Note { part: Some(worst.part), net: Some(w.net), is_bad: false, text });
+        }
+        out
+    }
+
+    /// Whether the board itself gets too hot, and by which part. `most` belongs to `warmth`.
+    pub fn warm_note(&self, most: &State, body: &Body, warmth: &Warmth) -> Option<Note> {
+        let sides = [Layer::F_CU, Layer::B_CU].map(|l| warmth.warmest(body, l));
+        let hottest = sides.into_iter().flatten().map(|s| s.1).fold(0.0, f64::max);
+        let own = (0..most.watts.len() as u32).filter(|&p| most.watts[p as usize] > OWN);
+        let by = own.max_by(|&a, &b| self.celsius(most, a).total_cmp(&self.celsius(most, b)))?;
+        let air = if self.wind > 0.0 { "" } else { ", without moving air or a heat sink" };
+        let text = format!(
+            "The board itself gets up to {hottest:.0} °C when all chips take their most without \
+             pause{air}. {} is the warmest, from {}.",
+            self.view().name(by),
+            watts(most.watts[by as usize])
+        );
+        (hottest > HOT_BOARD).then_some(Note { part: Some(by), net: None, is_bad: false, text })
+    }
+
     /// Compares what was found with what parts can take. The worst first.
-    pub fn notes(&self, normal: &State, most: &State) -> Vec<Note> {
+    /// `charging` is the state with the chargers at work, if there are any.
+    pub fn notes(&self, normal: &State, most: &State, charging: Option<&State>) -> Vec<Note> {
         let view = self.view();
         let mut out: Vec<Note> = Vec::new();
         for c in &self.conflicts {
@@ -58,7 +125,7 @@ impl Bench<'_> {
             for s in self.supplies(state) {
                 let Some(wanted) = s.wanted.filter(|w| w.abs() > 0.5) else { continue };
                 let part = s.volts / wanted;
-                if part < 0.93 && !s.from.is_empty() {
+                if part < LEAST && !s.from.is_empty() {
                     let name = view.net_name(s.net);
                     let text = format!(
                         "{name} has only {} V instead of {} V",
@@ -88,6 +155,7 @@ impl Bench<'_> {
                         add(Some(part), None, text);
                     }
                 } else if celsius > HOT
+                    && watts > OWN
                     && !is_load
                     && self.parts[part as usize].grade != Grade::Guess
                 {
@@ -139,6 +207,27 @@ impl Bench<'_> {
                     _ => {}
                 }
             }
+        }
+        // Chargers get slower instead of too hot, which takes time.
+        for part in 0..self.parts.len() as u32 {
+            let does_charge =
+                |e: &crate::Element| e.part == part && matches!(e.does, Does::Charger { .. });
+            let Some(state) = charging.filter(|_| self.elements.iter().any(does_charge)) else {
+                continue;
+            };
+            let celsius = self.celsius(state, part);
+            if celsius > HOT {
+                let text = format!(
+                    "{} would get about {celsius:.0} °C warm while it charges, from {}. Most chargers \
+                     then charge slower instead.",
+                    view.name(part),
+                    self::watts(state.watts[part as usize])
+                );
+                out.push(Note { part: Some(part), net: None, is_bad: false, text });
+            }
+        }
+        for f in self.fades(most).unwrap_or_default() {
+            out.push(self.note_of(&f));
         }
         out
     }

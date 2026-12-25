@@ -1,7 +1,8 @@
 //! With `--nets`, compares the nets of schematics instead, and with `--pages` their pictures. See
 //! `nets.rs` and `pages.rs`. With `--spice`, compares netlists for a simulation, see `spice.rs`.
 //! With `--rules`, compares design rules, with `--fills` the copper of zones and what it connects,
-//! and with `--drc` what the design rule check finds. See `rules.rs`, `fills.rs` and `drc.rs`.
+//! and with `--drc` what the design rule check finds. See `rules.rs`, `fills.rs` and `drc.rs`,
+//! and `libraries.rs` for how KiCad gets the libraries for it.
 //!
 //! With `--page-frames`, compares the frames and title blocks around boards.
 //!
@@ -16,6 +17,7 @@
 mod drc;
 mod fills;
 mod frame;
+mod libraries;
 mod nets;
 mod pages;
 mod probe;
@@ -50,6 +52,7 @@ fn main() -> ExitCode {
     let (mut nets, mut saved, mut pages, mut frames) = (false, false, false, false);
     let (mut with_rules, mut with_fills, mut with_drc, mut answers) = (false, false, false, None);
     let (mut with_spice, mut page_frames) = (false, false);
+    let mut libraries = None;
     let mut boards = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -64,12 +67,16 @@ fn main() -> ExitCode {
             "--rules" => with_rules = true,
             "--fills" => with_fills = true,
             "--drc" => with_drc = true,
+            "--libraries" => libraries = args.next().map(PathBuf::from),
             "--pages" => pages = true,
             "--frames" => (pages, frames) = (true, true),
             _ if with_rules || with_fills || with_drc => probe::find(Path::new(&a), &mut boards),
             _ if nets || pages || with_spice => nets::find(Path::new(&a), &mut boards),
             _ => find(Path::new(&a), &mut boards),
         }
+    }
+    if let Some(out) = libraries {
+        return libraries::run(&out, &boards);
     }
     if nets {
         return nets::run(&boards, newest, saved);

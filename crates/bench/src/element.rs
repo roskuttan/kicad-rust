@@ -1,12 +1,14 @@
 //! What the circuit consists of, and how it is written for the simulator.
 
+use crate::cell::FULL;
 use crate::view::View;
 use ecad_board::NetId;
 use ecad_roles::{NetKind, PadRef};
+use std::collections::HashMap;
 use std::fmt::Write;
 
 /// Where a terminal of an element is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum End {
     Pad(PadRef),
     /// On a net, but not at a pad of the part.
@@ -23,8 +25,18 @@ impl End {
         }
     }
 
+    /// How much the voltage at this pad differs from that of its net, if it has a node of its own.
+    pub(crate) fn drop(self, view: &View, drops: &HashMap<PadRef, f64>) -> Option<f64> {
+        let End::Pad(r) = self else { return None };
+        self.net(view)?;
+        drops.get(&r).copied().filter(|v| v.abs() > 1e-7)
+    }
+
     /// All grounds are one node: they are joined somewhere, if only inside of a chip.
-    pub(crate) fn node(self, view: &View) -> String {
+    pub(crate) fn node(self, view: &View, drops: &HashMap<PadRef, f64>) -> String {
+        if let (Some(_), End::Pad(r)) = (self.drop(view, drops), self) {
+            return format!("d{}x{}", r.part, r.pad);
+        }
         match (self.net(view), self) {
             (Some(net), _) if view.roles.kind(net) == NetKind::Ground => "0".to_owned(),
             (Some(net), _) => format!("n{}", net.0),
@@ -66,16 +78,19 @@ pub enum Does {
     Field { is_n: bool, starts: f64, ohms: f64 },
     /// Supply, ground. Takes this current at this voltage.
     Load { normal: f64, most: f64, volts: f64 },
-    /// Input, output, ground, and where it looks at its output.
-    Linear { volts: f64, drop: f64 },
+    /// Input, output, ground, and where it looks at its output. `ohms`: what it resists when it is
+    /// wide open.
+    Linear { volts: f64, drop: f64, ohms: f64 },
     /// The same. `is_up`: whether it can make more than its input has.
     Switching { volts: f64, efficiency: f64, is_up: bool },
+    /// Input, battery, ground. Fills the battery with this current, if it is allowed to.
+    Charger { amps: f64 },
     /// Plus, minus, output, both supplies.
     Amplifier,
     /// Plus, minus, output, both supplies. The output only pulls down.
     Comparator,
-    /// Plus, minus.
-    Source { volts: f64 },
+    /// Plus, minus. `ohms`: what is inside of it, with its cable.
+    Source { volts: f64, ohms: f64 },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -93,20 +108,18 @@ pub(crate) type Terminals = Vec<(String, usize)>;
 const HOLDS: f64 = 0.001;
 /// How strongly a regulator acts on what is missing behind its coil.
 const LOOKS: f64 = 100.0;
-/// The resistance of a source of power with its cable, in ohms.
-const INSIDE: f64 = 0.01;
 
 impl Element {
-    /// Writes the element for the simulator. `i` tells it from the others. Gives the terminals
+    /// Writes the element for the simulator, at the nodes `n`. `i` tells it from the others. Gives the terminals
     /// whose currents flow into each of its ends.
     pub(crate) fn write(
         &self,
         i: usize,
         is_most: bool,
-        view: &View,
+        is_charging: bool,
+        n: &[String],
         out: &mut String,
     ) -> Vec<Terminals> {
-        let n: Vec<String> = self.ends.iter().map(|e| e.node(view)).collect();
         let at = |device: &str, terminal: usize| vec![(format!("{device}{i}"), terminal)];
         let two = |device: &str| vec![at(device, 0), at(device, 1)];
         match self.does {
@@ -122,6 +135,16 @@ impl Element {
                 let _ =
                     writeln!(out, "L{i} {} x{i} {henries:e}\nR{i} x{i} {} {ohms:e}", n[0], n[1]);
                 vec![at("l", 0), at("r", 1)]
+            }
+            // A curve as steep as that of a real diode would be hard to solve.
+            Does::Diode(Curve::Ideal) => {
+                let _ = writeln!(
+                    out,
+                    "B{i} {a} {b} I=10*(v({a},{b})+sqrt(v({a},{b})*v({a},{b})+1e-8))",
+                    a = n[0],
+                    b = n[1]
+                );
+                two("b")
             }
             Does::Diode(curve) => {
                 let _ = writeln!(
@@ -167,9 +190,9 @@ impl Element {
                 );
                 two("b")
             }
-            Does::Linear { volts, drop } => {
+            Does::Linear { volts, drop, ohms } => {
                 // One for a negative voltage is the same, seen from the other side.
-                let [input, output, g, _] = &n[..] else { return Vec::new() };
+                let [input, output, g, _] = n else { return Vec::new() };
                 let (sign, over) = if volts < 0.0 {
                     ("-", format!("v({g},{input})"))
                 } else {
@@ -177,7 +200,7 @@ impl Element {
                 };
                 let _ = writeln!(
                     out,
-                    "B{i} x{i} {g} V={sign}max(0,min({:e},{over}-{drop}))\n\
+                    "B{i} x{i} {g} V={sign}max(0,min({:e},{over}-{drop}-{ohms:e}*{sign}i(V{i})))\n\
                      R{i} x{i} y{i} {HOLDS}\nV{i} y{i} {output} 0\n\
                      Bi{i} {input} {g} I={sign}max(0,{sign}i(V{i}))",
                     volts.abs()
@@ -185,7 +208,7 @@ impl Element {
                 vec![at("bi", 0), at("v", 1), Vec::new(), Vec::new()]
             }
             Does::Switching { volts, efficiency, is_up } => {
-                let [input, output, g, sense] = &n[..] else { return Vec::new() };
+                let [input, output, g, sense] = n else { return Vec::new() };
                 // It looks at the voltage behind its coil, and makes a bit more to get that right.
                 let set = match input == sense || output == sense {
                     true => format!("{volts:e}"),
@@ -203,8 +226,22 @@ impl Element {
                 );
                 vec![at("bi", 0), at("v", 1), Vec::new(), Vec::new()]
             }
+            Does::Charger { amps } => {
+                if !is_charging {
+                    return vec![Vec::new(); 3];
+                }
+                // Less when the battery is nearly full, or its supply is too low.
+                let _ = writeln!(
+                    out,
+                    "B{i} {a} {b} I={amps:e}*max(0,tanh(10*v({a},{b})))*max(0,tanh(20*({FULL}-v({b},{g}))))",
+                    a = n[0],
+                    b = n[1],
+                    g = n[2]
+                );
+                vec![at("b", 0), at("b", 1), Vec::new()]
+            }
             Does::Amplifier => {
-                let [plus, minus, output, high, low] = &n[..] else { return Vec::new() };
+                let [plus, minus, output, high, low] = n else { return Vec::new() };
                 let _ = writeln!(
                     out,
                     "B{i} x{i} 0 V=(v({high})+v({low}))/2+0.49*v({high},{low})*tanh(1e4*v({plus},{minus}))\n\
@@ -214,15 +251,15 @@ impl Element {
                 vec![Vec::new(), Vec::new(), at("r", 1), at("bh", 0), at("bl", 1)]
             }
             Does::Comparator => {
-                let [plus, minus, output, _, low] = &n[..] else { return Vec::new() };
+                let [plus, minus, output, _, low] = n else { return Vec::new() };
                 let _ = writeln!(
                     out,
                     "B{i} {output} {low} I=v({output},{low})/40*(1+tanh(1e4*v({minus},{plus})))"
                 );
                 vec![Vec::new(), Vec::new(), at("b", 0), Vec::new(), at("b", 1)]
             }
-            Does::Source { volts } => {
-                let _ = writeln!(out, "V{i} x{i} {} {volts:e}\nR{i} {} x{i} {INSIDE}", n[1], n[0]);
+            Does::Source { volts, ohms } => {
+                let _ = writeln!(out, "V{i} x{i} {} {volts:e}\nR{i} {} x{i} {ohms}", n[1], n[0]);
                 vec![at("r", 0), at("v", 1)]
             }
         }
@@ -234,7 +271,8 @@ impl Curve {
         match self {
             Curve::Silicon => "Is=4e-9 N=1.8 Rs=0.05".to_owned(),
             Curve::Schottky => "Is=1e-6 N=1.05 Rs=0.05".to_owned(),
-            Curve::Ideal => "Is=1e-6 N=0.05 Rs=0.05".to_owned(),
+            // Written as a formula instead.
+            Curve::Ideal => String::new(),
             Curve::Light(volts) => {
                 // Two times the voltage of heat, and 5 ohms.
                 let start = 0.01 / ((volts - 0.05) / 0.0517).exp();

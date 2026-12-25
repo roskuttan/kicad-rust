@@ -13,6 +13,8 @@ pub struct Rules {
     pub part_classes: Vec<(String, Vec<String>)>,
     /// Weakest first, as KiCad wants them.
     pub custom: Vec<Rule>,
+    /// The lengths of nets leave out the way through vias.
+    pub flat_lengths: bool,
     /// For people who read the file, such as rules that cannot be said here. Each has some lines.
     pub remarks: Vec<Vec<String>>,
 }

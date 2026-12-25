@@ -4,9 +4,9 @@ use super::Converter;
 use super::layers::number;
 use crate::path::{Path, area};
 use crate::record::Record;
-use ecad_geom::Nm;
-use ecad_import::Level;
+use ecad_geom::{Chain, Nm};
 use ecad_import::board::*;
+use ecad_import::{Level, Report};
 use ecad_poly::{Corners, PolySet};
 use std::collections::HashSet;
 
@@ -16,7 +16,10 @@ const THINNEST: Nm = 30_000;
 /// Poured copper is this much too near to round things, as the file has few digits.
 const ROUNDING: Nm = 4_000;
 
-const NO_COPPER: Keepout =
+/// The order in which each zone was poured.
+pub type Pours = Vec<(i64, usize)>;
+
+pub const NO_COPPER: Keepout =
     Keepout { tracks: false, vias: false, pads: false, copper: true, footprints: false };
 
 /// The copper of an area as it was poured: outlines with their holes, all as paths. `None` if the
@@ -71,38 +74,13 @@ impl<'a> Converter<'a> {
         }
     }
 
-    /// Poured areas of a net without anything else have no copper, and are there to keep that of
-    /// others away.
-    pub fn empty_zones(&mut self) {
-        let b = &mut self.board;
-        let pads = b.footprints.iter().flat_map(|f| f.pads.iter().map(|p| p.net));
-        let tracks = b.tracks.iter().map(|t| t.net).chain(b.vias.iter().map(|v| v.net));
-        let used: HashSet<Net> = pads.chain(tracks).collect();
-        for z in b.zones.iter_mut().filter(|z| z.empty && !used.contains(&z.net)) {
-            z.keepout = Some(NO_COPPER);
-            let text = "Copper areas of nets without pads only keep other copper away. They are now areas where no copper is poured";
-            let net = b.nets.get(z.net).map_or("", |n| n.as_str());
-            self.report.item(Level::Changed, text, net);
-            (z.net, z.priority) = (0, 0);
-        }
-    }
-
-    /// Of zones that overlap, the one that was poured first has the copper.
-    pub fn rank_zones(&mut self) {
-        let mut pours = std::mem::take(&mut self.pours);
-        pours.sort_unstable();
-        for (rank, (_, zone)) in pours.iter().rev().enumerate() {
-            self.board.zones[*zone].priority = rank as u32;
-        }
-    }
-
     /// A region that is more than a drawing. Says whether it is one.
     pub fn region(&mut self, r: &Record<'a>) -> bool {
         let layer: u32 = r.text(1).parse().unwrap_or(0);
         let kind = r.text(4).to_ascii_lowercase();
         let Some(on) = self.layers.get(layer).filter(|l| l.is_copper()) else { return false };
-        let teardrop = r.text(6) == "1" && layer != number::MULTI;
-        if kind == "npth" || (kind != "cutout" && !teardrop) {
+        let is_teardrop = r.text(6) == "1" && layer != number::MULTI;
+        if kind == "npth" || (kind != "cutout" && !is_teardrop) {
             return false;
         }
         let path = Path::read(r.text(3));
@@ -110,26 +88,53 @@ impl<'a> Converter<'a> {
         if outline.is_empty() {
             return true;
         }
-        let zone = Zone::new(outline, LayerSet::of(&[on]));
-        if kind == "cutout" {
-            self.board.zones.push(Zone { keepout: Some(NO_COPPER), ..zone });
-            return true;
-        }
-        let mut own = path.area(self.origin);
-        own.fracture();
-        let net = self.net(r.text(2));
-        self.board.zones.push(Zone {
-            name: "$teardrop_padvia$".to_owned(),
-            net,
-            teardrop: true,
-            connect: Connect::Solid,
-            clearance: 0,
-            min_thickness: 0,
-            priority: u32::MAX,
-            islands: Islands::Keep,
-            fills: own.polygons.into_iter().map(|p| (on, p.outline)).collect(),
-            ..zone
-        });
+        let zone = if kind == "cutout" {
+            let zone = Zone::new(outline, LayerSet::of(&[on]));
+            Zone { keepout: Some(NO_COPPER), ..zone }
+        } else {
+            teardrop(outline, path.area(self.origin), on, self.net(r.text(2)))
+        };
+        self.board.zones.push(zone);
         true
+    }
+}
+
+/// A smooth end of a track, as KiCad has them.
+pub fn teardrop(outline: Vec<Chain>, mut area: PolySet, layer: Layer, net: Net) -> Zone {
+    area.fracture();
+    Zone {
+        name: "$teardrop_padvia$".to_owned(),
+        net,
+        teardrop: true,
+        connect: Connect::Solid,
+        clearance: 0,
+        min_thickness: 0,
+        priority: u32::MAX,
+        islands: Islands::Keep,
+        fills: area.polygons.into_iter().map(|p| (layer, p.outline)).collect(),
+        ..Zone::new(outline, LayerSet::of(&[layer]))
+    }
+}
+
+/// Poured areas of a net without anything else have no copper, and are there to keep that of
+/// others away.
+pub fn empty(b: &mut Board, report: &mut Report) {
+    let pads = b.footprints.iter().flat_map(|f| f.pads.iter().map(|p| p.net));
+    let tracks = b.tracks.iter().map(|t| t.net).chain(b.vias.iter().map(|v| v.net));
+    let used: HashSet<Net> = pads.chain(tracks).collect();
+    for z in b.zones.iter_mut().filter(|z| z.empty && !used.contains(&z.net)) {
+        z.keepout = Some(NO_COPPER);
+        let text = "Copper areas of nets without pads only keep other copper away. They are now areas where no copper is poured";
+        let net = b.nets.get(z.net).map_or("", |n| n.as_str());
+        report.item(Level::Changed, text, net);
+        (z.net, z.priority) = (0, 0);
+    }
+}
+
+/// Of zones that overlap, the one that was poured first has the copper.
+pub fn rank(b: &mut Board, mut pours: Pours) {
+    pours.sort_unstable();
+    for (rank, (_, zone)) in pours.iter().rev().enumerate() {
+        b.zones[*zone].priority = rank as u32;
     }
 }

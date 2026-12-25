@@ -294,8 +294,13 @@ impl Hand<'_> {
                 if is_new && is_at_start && !self.router.is_placing_via() {
                     return Ok(None);
                 }
+                // A click on something to connect to is enough, even if the way there has more
+                // corners than the track takes by itself.
+                let is_led = spot.item.is_some() && self.router.lead_to(spot, double);
                 // If it cannot go on from the last click, it ends there.
-                if self.router.fix(spot, double) || double && !is_new {
+                let is_end =
+                    if is_led { self.router.is_done() } else { self.router.fix(spot, double) };
+                if is_end || double && !is_new {
                     return Ok(self.end());
                 }
                 self.clicks += 1;

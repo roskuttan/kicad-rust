@@ -12,6 +12,11 @@ pub trait Lay: Debug + Send {
     /// at all.
     fn go_to(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool;
 
+    /// The same with all corners that it needs to get there. False if it does not get there.
+    fn lead(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
+        self.go_to(world, to, target) && self.is_ok()
+    }
+
     /// Keeps what there is. True if that is the end, false if it goes on from there or can't be
     /// kept.
     fn fix(&mut self, world: &mut World, target: Option<ItemId>, finish: bool) -> bool;
@@ -26,10 +31,10 @@ pub trait Lay: Debug + Send {
     fn set_layer(&mut self, world: &mut World, layer: i16) -> bool;
 
     /// Ends with a via, or not.
-    fn set_via(&mut self, with_via: bool);
+    fn set_via(&mut self, world: &mut World, with_via: bool);
 
     /// Starts diagonally instead of straight, or the other way round.
-    fn flip(&mut self);
+    fn flip(&mut self, world: &mut World);
 
     /// Lets it run in one direction only.
     fn set_one_side(&mut self, _on: bool) {}

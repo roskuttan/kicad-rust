@@ -7,6 +7,7 @@ use crate::arrival::{self, Arrival};
 use crate::asked::Asked;
 use crate::auto::Auto;
 use crate::blocks::Blocks;
+use crate::bring::Bringing;
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::checks::Checks;
 use crate::document::{Document, Goal, Preset, Target, is_zone};
@@ -90,6 +91,8 @@ pub enum Request {
     ChooseScript(Option<PathBuf>),
     /// Wants files with parts, each as `Event::File`.
     ChooseParts,
+    /// Wants a folder with designs of another program, as `Event::File`.
+    ChooseFolder,
     /// Wants a file for a script, as `Event::SaveScript`. With a folder and a name to start with.
     NameScript(Option<PathBuf>, String),
     /// `App::scripts` is to be written down.
@@ -144,6 +147,7 @@ commands! {
     Pointer "Select and move" "Esc",
     Part "Place a part" "A",
     AddParts "Add downloaded parts…" "",
+    Bring "Bring over a folder from another program…" "",
     Print "Print or export a PDF" "Ctrl P",
     MakePart "Make a part from its datasheet…" "",
     Power "Place a power symbol" "P",
@@ -215,9 +219,8 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Window | Start | Search | Units | Preferences | AddParts | MakePart => {
-                true
-            }
+            New | Open | Window | Start | Search | Units | Preferences => true,
+            AddParts | Bring | MakePart => true,
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
@@ -265,7 +268,7 @@ impl Command {
             New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-            || matches!(self, What | AddParts | MakePart | Guide | Script | Check)
+            || matches!(self, What | AddParts | Bring | MakePart | Guide | Script | Check)
             || matches!(self, Route | Arrange | Look | Signal | Print);
         !looks
     }
@@ -281,7 +284,7 @@ impl Command {
             || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
             || matches!(
                 self,
-                Look | What | Preferences | AddParts | MakePart | Signal | Variants | Print
+                Look | What | Preferences | AddParts | Bring | MakePart | Signal | Variants | Print
             )
     }
 
@@ -397,6 +400,7 @@ pub struct App {
     pub(crate) layouts: Layouts,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
+    pub(crate) bringing: Option<Bringing>,
     pub(crate) new_part: NewPart,
     /// Where the user's own parts are, if not in the usual folder.
     pub own_parts: Option<PathBuf>,
@@ -505,6 +509,7 @@ impl App {
             layouts: Layouts::default(),
             arrival: None,
             adding: Adding::default(),
+            bringing: None,
             new_part: NewPart::default(),
             own_parts: None,
             saving: None,
@@ -974,6 +979,7 @@ impl App {
             Command::What => self.ask_what(),
             Command::Guide => self.guide_or_not(),
             Command::AddParts => self.choose_part_files(),
+            Command::Bring => self.requests.push(Request::ChooseFolder),
             Command::MakePart => self.make_part(),
             Command::Script => self.script_or_not(),
             Command::Reload => {
@@ -1075,6 +1081,7 @@ impl App {
         self.look_around();
         self.look_at_checks();
         self.look_at_new_parts();
+        self.look_at_bringing();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
             self.notice = None;
         }
@@ -1166,6 +1173,9 @@ impl App {
                 if path.extension().is_some_and(|e| e == "kern") {
                     return self.open_script(&path);
                 }
+                if path.is_dir() || ecad_migrate::is_packed(&path) {
+                    return self.bring(path);
+                }
                 if add_parts::is_part(&path) {
                     return self.adding.push(path);
                 }
@@ -1199,6 +1209,7 @@ impl App {
             || self.making.is_some()
             || self.printing.is_some()
             || self.arrival.is_some()
+            || self.bringing.is_some()
             || self.adding.is_open()
             || self.new_part.open
             || self.numbering.is_some()
@@ -1259,7 +1270,8 @@ impl App {
             || self.review.is_some()
             || self.making.is_some()
             || self.printing.is_some();
-        let is_alone = asks || self.prefs_open || self.adding.is_open() || self.is_at_start();
+        let is_window = self.prefs_open || self.adding.is_open() || self.bringing.is_some();
+        let is_alone = asks || is_window || self.is_at_start();
         if key == Key::F6 {
             self.ui.focus_next(mods.shift);
             return true;
@@ -1290,6 +1302,7 @@ impl App {
             || self.printing.is_some();
         if asks
             || self.adding.is_open()
+            || self.bringing.is_some()
             || self.arrival.is_some()
             || self.followed.is_some()
             || self.numbering.is_some()
@@ -1495,6 +1508,7 @@ impl App {
         }
         self.labels();
         self.loose_lines();
+        self.measured_way();
         self.cross_out();
         self.draw_mark();
         self.draw_hand();
@@ -1850,6 +1864,7 @@ impl App {
             || self.ui.moving
             || self.ui.letters.is_full()
             || self.loading.is_some()
+            || self.is_bringing()
             || self.loading_other.as_ref().is_some_and(|l| l.then.is_some())
     }
 

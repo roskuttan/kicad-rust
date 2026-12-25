@@ -4,6 +4,7 @@ mod board;
 mod document;
 mod library;
 mod path;
+mod pro;
 mod record;
 mod sheet;
 #[cfg(test)]
@@ -14,6 +15,7 @@ use document::{Document, File, Kind};
 use ecad_import::schematic::Power;
 use ecad_import::{Board, Import, Level, PageNames, Place, Schematic, Severity, join};
 pub use library::import_library;
+pub use pro::is_archive;
 use sheet::Setting;
 use std::collections::{HashMap, HashSet};
 
@@ -22,6 +24,9 @@ const PROGRAM: &str = "EasyEDA";
 /// A design: a schematic, a board, or a whole project as an archive. `None` if the file is not one
 /// of EasyEDA.
 pub fn import(name: &str, data: &[u8]) -> Option<Import> {
+    if let Some(out) = pro::import(name, data) {
+        return Some(out);
+    }
     let file = File::read(data)?;
     let all = designs(&file);
     let (first, others) = all.split_first()?;
@@ -41,8 +46,35 @@ pub fn import(name: &str, data: &[u8]) -> Option<Import> {
 
 /// Whether a file holds a design, and not only parts of a library.
 pub fn has_design(data: &[u8]) -> bool {
-    File::read(data)
-        .is_some_and(|f| f.documents.iter().any(|d| matches!(d.kind, Kind::Board | Kind::Sheet)))
+    let has = |f: File| f.documents.iter().any(|d| matches!(d.kind, Kind::Board | Kind::Sheet));
+    pro::has_design(data) || File::read(data).is_some_and(has)
+}
+
+/// A design whose schematic and board are in two files, which is how EasyEDA exports them. `None`
+/// if they are not of one design, by the names of their parts.
+pub fn import_pair(name: &str, data: &[u8], other: &[u8]) -> Option<Import> {
+    let file = pair(data, other)?;
+    Some(read_design(name, designs(&file).first()?))
+}
+
+/// Whether two files are schematic and board of one design.
+pub fn is_pair(data: &[u8], other: &[u8]) -> bool {
+    pair(data, other).is_some()
+}
+
+fn pair(data: &[u8], other: &[u8]) -> Option<File> {
+    let (mut file, other) = (File::read(data)?, File::read(other)?);
+    let last = file.documents.iter().map(|d| d.group).max().unwrap_or(0);
+    file.documents.extend(other.documents.into_iter().map(|mut d| {
+        d.group += last + 1;
+        d
+    }));
+    let boards: Vec<HashSet<String>> = file.all(Kind::Board).map(Document::designators).collect();
+    let [board] = &boards[..] else { return None };
+    let sheets: HashSet<usize> = file.all(Kind::Sheet).map(|d| d.group).collect();
+    let drawn: HashSet<String> = file.all(Kind::Sheet).flat_map(Document::designators).collect();
+    let shared = board.intersection(&drawn).count();
+    (sheets.len() == 1 && shared > 0 && shared * 2 >= board.len()).then_some(file)
 }
 
 /// A schematic and its board, or one of them.

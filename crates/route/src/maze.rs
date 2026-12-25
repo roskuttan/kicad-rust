@@ -35,12 +35,24 @@ pub struct Path {
 
 /// The ways between places next to each other are smooth: they turn by 45 degrees at most.
 const SMOOTH: u8 = Turn::Obtuse as u8 | Turn::Straight as u8;
-/// How many places a side may have.
-const MOST: Nm = 160;
 /// How far from a port the grid is joined, in steps.
 const REACH: i32 = 2;
 const DIRS: usize = 8;
 const NOWHERE: u32 = u32::MAX;
+
+/// What the grid is like.
+#[derive(Clone, Copy, Debug)]
+pub struct Fineness {
+    /// Its steps are not finer than this.
+    pub finest: Nm,
+    /// A side has at most so many steps.
+    pub most: Nm,
+    /// It covers at least so much around the places that it is for, or half of the way between
+    /// them if that is more.
+    pub margin: Nm,
+    /// Turns are at least so far apart.
+    pub run: Nm,
+}
 
 pub struct Maze<'a> {
     world: &'a World<'a>,
@@ -68,17 +80,16 @@ struct Link {
 }
 
 impl<'a> Maze<'a> {
-    /// The grid covers all of these places and some room around them. Its steps are not finer
-    /// than `finest`, and turns are at least `run` apart.
+    /// The grid covers all of these places and some room around them.
     pub fn new(
         world: &'a World<'a>,
         node: NodeId,
         search: Search<'a>,
         line: &'a Line,
         places: impl Iterator<Item = Pt>,
-        finest: Nm,
-        run: Nm,
+        fineness: Fineness,
     ) -> Maze<'a> {
+        let run = fineness.run;
         let mut places = places.peekable();
         let first = places.peek().copied().unwrap_or(pt(0, 0));
         let area = places.fold(Rect { min: first, max: first }, |r, p| Rect {
@@ -86,9 +97,9 @@ impl<'a> Maze<'a> {
             max: pt(r.max.x.max(p.x), r.max.y.max(p.y)),
         });
         let size = area.max - area.min;
-        let margin = (size.x.max(size.y) / 2).max(8 * line.width);
+        let margin = (size.x.max(size.y) / 2).max(fineness.margin);
         let size = pt(size.x + 2 * margin, size.y + 2 * margin);
-        let step = finest.max(size.x.max(size.y) / MOST).max(1);
+        let step = fineness.finest.max(size.x.max(size.y) / fineness.most).max(1);
         // The first place is on the grid, so that narrow ways straight ahead are not missed.
         let before = |from: Nm, first: Nm| first - (first - from + margin) / step * step;
         let origin = pt(before(area.min.x, first.x), before(area.min.y, first.y));
@@ -198,12 +209,8 @@ impl<'a> Maze<'a> {
     /// The best way from one of the starts to one of the ends. If there is none, the one that
     /// ends as near as possible to `to`.
     pub fn find(&self, starts: &[Port], ends: &[Port], to: Pt) -> Option<Path> {
-        let turn_cost = self.line.width as i64 / 2;
-        let mut from = Vec::new();
-        let open = starts.iter().enumerate().filter(|(_, p)| p.cost < i64::MAX);
-        open.for_each(|(i, p)| self.links(i, p, turn_cost, &mut from));
-        let mut into = Vec::new();
-        ends.iter().enumerate().for_each(|(i, p)| self.links(i, p, turn_cost, &mut into));
+        let turn_cost = self.turn_cost();
+        let (from, mut into) = (self.links_from(starts), self.links_from(ends));
         into.sort_by_key(|link| link.cell);
         let mut is_near_end = vec![false; self.blocked.len()];
         into.iter().for_each(|link| is_near_end[link.cell] = true);
@@ -222,30 +229,12 @@ impl<'a> Maze<'a> {
             // The diagonal is a little shorter than it is, so this is never too long.
             (x.max(y) + x.min(y) * 41 / 100) as u32
         };
-        let count = self.blocked.len() * DIRS;
-        let mut best = vec![u32::MAX; count];
-        // The state before, or the link that leads there.
-        let mut before = vec![NOWHERE; count];
-        let mut open = BinaryHeap::new();
-        for (i, link) in from.iter().enumerate() {
-            // A port right on the grid may have no direction yet.
-            for dir in (0..DIRS).filter(|&d| link.dir.number().is_none_or(|own| own == d)) {
-                let state = link.cell * DIRS + dir;
-                if link.cost < best[state] {
-                    best[state] = link.cost;
-                    before[state] = (count + i) as u32;
-                    open.push(Reverse((link.cost + left(link.cell), link.cost, state)));
-                }
-            }
-        }
+        let mut flood = Flood::new(self, &from, &left);
         let mut nearest: Option<(i64, usize)> = None;
         let mut found: Option<(u32, usize, usize)> = None;
-        while let Some(Reverse((sum, cost, state))) = open.pop() {
+        while let Some((sum, cost, state)) = flood.next() {
             if found.is_some_and(|f| f.0 <= sum) {
                 break;
-            }
-            if cost > best[state] {
-                continue;
             }
             let (cell, dir) = (state / DIRS, state % DIRS);
             let here = self.place(cell);
@@ -271,49 +260,153 @@ impl<'a> Maze<'a> {
                     }
                 }
             }
-            let (x, y) = (cell as i32 % self.across, cell as i32 / self.across);
-            let link = from.get((before[state] as usize).wrapping_sub(count));
-            let has_turned = link.is_some_and(|link| link.chain.sides() > 1);
-            for turn in [0, 1, DIRS - 1].into_iter().take(if has_turned { 1 } else { 3 }) {
-                let next = (dir + turn) % DIRS;
-                let is_diagonal = next % 2 == 1;
-                let v = Dir::numbered(next).vector();
-                // After a turn it goes straight on for a while.
-                let steps = if turn == 0 { 1 } else { self.runs[is_diagonal as usize] };
-                let cell =
-                    |i: i32| self.cell(x + i * v.x, y + i * v.y).filter(|&c| !self.blocked[c]);
-                let Some(there) = (1..=steps).map(cell).try_fold(0, |_, c| c) else { continue };
-                let step = self.step as i64;
-                let long = steps as i64 * if is_diagonal { step * 1415 / 1000 } else { step };
-                let cost = cost + (long + if turn == 0 { 0 } else { turn_cost }) as u32;
-                let to = there * DIRS + next;
-                if cost < best[to] {
-                    best[to] = cost;
-                    before[to] = state as u32;
-                    open.push(Reverse((cost + left(there), cost, to)));
-                }
-            }
+            flood.go_on(cost, state);
         }
-        let (mut state, last) = match found {
+        let (state, last) = match found {
             Some((_, state, link)) => (state, Some(&into[link])),
             None => (nearest?.1, None),
         };
-        let mut points = vec![self.place(state / DIRS)];
-        let first = loop {
-            let last = before[state] as usize;
-            if last >= count {
-                break &from[last - count];
-            }
-            state = last;
-            points.push(self.place(state / DIRS));
-        };
-        let mut chain = first.chain.clone();
-        points.into_iter().rev().for_each(|p| chain.push(p));
+        let (start, mut chain) = flood.way_to(state);
         if let Some(last) = last {
             chain.append(&last.chain.reversed());
         }
         chain.simplify(0);
-        Some(Path { start: first.port, end: last.map(|l| l.port), chain })
+        Some(Path { start, end: last.map(|l| l.port), chain })
+    }
+
+    /// Whether the line can be at a place and go straight on for a while.
+    fn has_room(&self, cell: usize, dir: usize, run: Nm) -> bool {
+        let v = Dir::numbered(dir).vector();
+        let (x, y) = (cell as i32 % self.across, cell as i32 / self.across);
+        let run = if dir % 2 == 1 { run * 10 / 14 } else { run };
+        let cell = |i: i32| self.cell(x + i * v.x, y + i * v.y);
+        (0..=run / self.step + 1).all(|i| cell(i).is_some_and(|cell| !self.blocked[cell]))
+    }
+
+    /// The first place straight on from the one that the grid is for where the line has room.
+    pub fn first_room(&self, from: Pt, dir: Dir, run: Nm) -> Option<Pt> {
+        let (number, v, off) = (dir.number()?, dir.vector(), from - self.origin);
+        let (x, y) = (off.x / self.step, off.y / self.step);
+        let mut cells = (0..).map_while(|i| self.cell(x + i * v.x, y + i * v.y));
+        cells.find(|&cell| self.has_room(cell, number, run)).map(|cell| self.place(cell))
+    }
+
+    /// The shortest ways from the ports to where a wider line has room too, and can go straight on
+    /// for a while: one for each direction. `wide` is the same grid for that line. None is much
+    /// longer than the first one.
+    pub fn exits(&self, starts: &[Port], wide: &Maze, run: Nm) -> Vec<Path> {
+        const LONGER: u32 = 3;
+        let from = self.links_from(starts);
+        let mut flood = Flood::new(self, &from, &|_| 0);
+        let mut found = Vec::new();
+        let mut is_known = [false; DIRS];
+        let mut most = u32::MAX;
+        while let Some((_, cost, state)) = flood.next().filter(|f| f.1 <= most) {
+            let (cell, dir) = (state / DIRS, state % DIRS);
+            if !is_known[dir] && wide.has_room(cell, dir, run) {
+                is_known[dir] = true;
+                most = most.min(cost.saturating_mul(LONGER));
+                let (start, mut chain) = flood.way_to(state);
+                chain.simplify(0);
+                found.push(Path { start, end: None, chain });
+            }
+            flood.go_on(cost, state);
+        }
+        found
+    }
+
+    fn turn_cost(&self) -> i64 {
+        self.line.width as i64 / 2
+    }
+
+    fn links_from(&self, ports: &[Port]) -> Vec<Link> {
+        let mut from = Vec::new();
+        let open = ports.iter().enumerate().filter(|(_, p)| p.cost < i64::MAX);
+        open.for_each(|(i, p)| self.links(i, p, self.turn_cost(), &mut from));
+        from
+    }
+}
+
+/// All places that a line can get to from some ports, the nearest first. A state is a place with
+/// the direction in which the line gets there.
+struct Flood<'a> {
+    maze: &'a Maze<'a>,
+    from: &'a [Link],
+    /// How far it is from a place to the goal, at least.
+    left: &'a dyn Fn(usize) -> u32,
+    best: Vec<u32>,
+    /// The state before, or the link that leads there.
+    before: Vec<u32>,
+    /// With the least length of the whole way, and the cost so far.
+    open: BinaryHeap<Reverse<(u32, u32, usize)>>,
+}
+
+impl<'a> Flood<'a> {
+    fn new(maze: &'a Maze<'a>, from: &'a [Link], left: &'a dyn Fn(usize) -> u32) -> Flood<'a> {
+        let count = maze.blocked.len() * DIRS;
+        let (best, before) = (vec![u32::MAX; count], vec![NOWHERE; count]);
+        let mut flood = Flood { maze, from, left, best, before, open: BinaryHeap::new() };
+        for (i, link) in from.iter().enumerate() {
+            // A port right on the grid may have no direction yet.
+            for dir in (0..DIRS).filter(|&d| link.dir.number().is_none_or(|own| own == d)) {
+                flood.offer(link.cell * DIRS + dir, link.cost, (count + i) as u32);
+            }
+        }
+        flood
+    }
+
+    fn offer(&mut self, state: usize, cost: u32, before: u32) {
+        if cost < self.best[state] {
+            self.best[state] = cost;
+            self.before[state] = before;
+            self.open.push(Reverse((cost + (self.left)(state / DIRS), cost, state)));
+        }
+    }
+
+    fn next(&mut self) -> Option<(u32, u32, usize)> {
+        while let Some(Reverse(next)) = self.open.pop() {
+            if next.1 <= self.best[next.2] {
+                return Some(next);
+            }
+        }
+        None
+    }
+
+    fn go_on(&mut self, cost: u32, state: usize) {
+        let maze = self.maze;
+        let (cell, dir) = (state / DIRS, state % DIRS);
+        let (x, y) = (cell as i32 % maze.across, cell as i32 / maze.across);
+        let link = self.from.get((self.before[state] as usize).wrapping_sub(self.best.len()));
+        let has_turned = link.is_some_and(|link| link.chain.sides() > 1);
+        for turn in [0, 1, DIRS - 1].into_iter().take(if has_turned { 1 } else { 3 }) {
+            let next = (dir + turn) % DIRS;
+            let is_diagonal = next % 2 == 1;
+            let v = Dir::numbered(next).vector();
+            // After a turn it goes straight on for a while.
+            let steps = if turn == 0 { 1 } else { maze.runs[is_diagonal as usize] };
+            let cell = |i: i32| maze.cell(x + i * v.x, y + i * v.y).filter(|&c| !maze.blocked[c]);
+            let Some(there) = (1..=steps).map(cell).try_fold(0, |_, c| c) else { continue };
+            let step = maze.step as i64;
+            let long = steps as i64 * if is_diagonal { step * 1415 / 1000 } else { step };
+            let more = long + if turn == 0 { 0 } else { maze.turn_cost() };
+            self.offer(there * DIRS + next, cost + more as u32, state as u32);
+        }
+    }
+
+    /// The port that the way to a state starts from, and that way.
+    fn way_to(&self, mut state: usize) -> (usize, Chain) {
+        let mut points = vec![self.maze.place(state / DIRS)];
+        let first = loop {
+            let last = self.before[state] as usize;
+            if last >= self.best.len() {
+                break &self.from[last - self.best.len()];
+            }
+            state = last;
+            points.push(self.maze.place(state / DIRS));
+        };
+        let mut chain = first.chain.clone();
+        points.into_iter().rev().for_each(|p| chain.push(p));
+        (first.port, chain)
     }
 }
 
@@ -355,7 +448,8 @@ mod tests {
         let end = Port { at: pt(10 * MM, 0), dir: east.opposite(), cost: 0 };
         let places = [start.at, end.at].into_iter();
         let search = Search::any(Kinds::ANY);
-        let maze = Maze::new(&world, ROOT, search, &line, places, MM / 20, MM / 4);
+        let fineness = Fineness { finest: MM / 20, most: 160, margin: 2 * MM, run: MM / 4 };
+        let maze = Maze::new(&world, ROOT, search, &line, places, fineness);
         let path = maze.find(&[start], &[end], end.at).unwrap();
         assert!(maze.is_free(&path.chain), "{:?}", path.chain);
         path

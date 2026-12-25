@@ -28,6 +28,9 @@ pub fn write(import: &Import, name: &str) -> String {
         limits.insert(k.to_owned(), json!(0.0));
     }
     limits.insert("min_resolved_spokes".to_owned(), json!(1));
+    if import.rules.flat_lengths {
+        limits.insert("use_height_for_length_calcs".to_owned(), json!(false));
+    }
 
     let class = |c: &NetClass, priority: usize| {
         let mut json = json!({ "name": c.name, "priority": priority });
