@@ -1,5 +1,6 @@
 mod advice;
 mod around;
+mod block;
 mod arrange;
 mod convert;
 mod draw;
@@ -64,6 +65,14 @@ ecad: tools for KiCad boards and schematics
                             which pins of two chips belong together, such as I2C or USB
       --add                     also connect them
   ecad mistakes SCHEMATIC       swapped lines, missing pull-ups and levels that are too high
+  ecad block SCHEMATIC make NAME PART...
+                            give parts a page of their own, with a box and pins in their place
+  ecad block SCHEMATIC again NAME
+                            use a block once more
+  ecad block SCHEMATIC keep NAME [--replace]
+                            keep a block for other projects
+  ecad block SCHEMATIC put NAME
+                            add a block that was kept; `ecad block list` shows them
   ecad trace SCHEMATIC NET PAGE.kicad_sch
                             draw one signal through all sheets on a page of its own
   ecad place SCHEMATIC LIBRARY:NAME [X Y]
@@ -161,6 +170,7 @@ fn main() -> ExitCode {
         ["tidy", schematic, options @ ..] => tidy::run(schematic, options),
         ["around", schematic, words @ ..] => around::run(schematic, words),
         ["join", schematic, a, b, words @ ..] => join::run(schematic, a, b, words),
+        ["block", words @ ..] => block::run(words),
         ["mistakes", schematic] => mistakes::run(schematic),
         ["trace", schematic, net, page] => trace::run(schematic, net, page),
         ["serve", file] => serve::run(file),
