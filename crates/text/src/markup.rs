@@ -35,10 +35,7 @@ pub fn parse(s: &str) -> Vec<Event<'_>> {
         }
         if b[i] == b'{' && !open.is_empty() {
             // `{slash}` and the like stay as they are, brace included.
-            let name = b[i + 1..]
-                .iter()
-                .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
-                .count();
+            let name = b[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
             let is_name = name > 0 && !b[i + 1].is_ascii_digit();
             if is_name && b.get(i + 1 + name) == Some(&b'}') {
                 i += name + 2;
@@ -87,29 +84,13 @@ mod tests {
     #[test]
     fn finds_pairs() {
         assert_eq!(parse("a"), [Text("a")]);
-        assert_eq!(
-            parse("~{RST}/x"),
-            [Open(Overbar), Text("RST"), Close, Text("/x")]
-        );
+        assert_eq!(parse("~{RST}/x"), [Open(Overbar), Text("RST"), Close, Text("/x")]);
         assert_eq!(
             parse("~{a_{b}}"),
-            [
-                Open(Overbar),
-                Text("a"),
-                Open(Subscript),
-                Text("b"),
-                Close,
-                Close
-            ]
+            [Open(Overbar), Text("a"), Open(Subscript), Text("b"), Close, Close]
         );
-        assert_eq!(
-            parse("~{a^{b}"),
-            [Text("~{a"), Open(Superscript), Text("b"), Close]
-        );
-        assert_eq!(
-            parse("~{a{slash}b}"),
-            [Open(Overbar), Text("a{slash}b"), Close]
-        );
+        assert_eq!(parse("~{a^{b}"), [Text("~{a"), Open(Superscript), Text("b"), Close]);
+        assert_eq!(parse("~{a{slash}b}"), [Open(Overbar), Text("a{slash}b"), Close]);
         assert_eq!(parse("{a} }"), [Text("{a} }")]);
     }
 

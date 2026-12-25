@@ -61,21 +61,14 @@ pub(crate) fn body(g: &Geometry, ends: &Ends, pen: Nm) -> Option<Geometry> {
             };
             (from + to < length).then(|| {
                 let mid = along((from + length - to) / 2.0);
-                Geometry::Arc(Arc {
-                    start: along(from),
-                    mid,
-                    end: along(length - to),
-                })
+                Geometry::Arc(Arc { start: along(from), mid, end: along(length - to) })
             })
         }
         Geometry::Bezier(p) => {
             let curve = Curve(p.map(Pt::vec));
             let length = curve.length(1.0);
             (from + to < length).then(|| {
-                let part = curve.part(
-                    curve.at_length(from, length),
-                    curve.at_length(length - to, length),
-                );
+                let part = curve.part(curve.at_length(from, length), curve.at_length(length - to, length));
                 Geometry::Bezier(part.map(Vec2::round))
             })
         }
@@ -97,13 +90,7 @@ fn tips(g: &Geometry, ends: &Ends, pen: Nm) -> Option<[(Pt, Vec2); 2]> {
                 (arc.end, along(c.start_angle + c.sweep)),
             ]
         }
-        Geometry::Ellipse {
-            center,
-            major,
-            minor,
-            rotation,
-            arc: Some((from, to)),
-        } => {
+        Geometry::Ellipse { center, major, minor, rotation, arc: Some((from, to)) } => {
             let at = |a: f64| {
                 let (s, c) = a.to_radians().sin_cos();
                 let turn = |v: Vec2| v.rotated(-*rotation);
@@ -141,9 +128,7 @@ impl Sink {
         if ends.iter().all(Option::is_none) {
             return;
         }
-        let Some(tips) = tips(g, ends, pen) else {
-            return;
-        };
+        let Some(tips) = tips(g, ends, pen) else { return };
         for (end, (tip, out)) in ends.iter().zip(tips) {
             if let Some(end) = end {
                 self.line_end(s, end, tip, out, pen);
@@ -160,32 +145,19 @@ impl Sink {
                 vec![Vec2::new(-l, -w), Vec2::new(0.0, 0.0), Vec2::new(-l, w)]
             }
             EndShape::Square => {
-                vec![
-                    Vec2::new(half, w),
-                    Vec2::new(half, -w),
-                    Vec2::new(-half, -w),
-                    Vec2::new(-half, w),
-                ]
+                vec![Vec2::new(half, w), Vec2::new(half, -w), Vec2::new(-half, -w), Vec2::new(-half, w)]
             }
             EndShape::Circle => {
                 let n = circle_segments(half.max(w), TOLERANCE);
                 let at = |i| (TAU * i as f64 / n as f64).sin_cos();
-                (0..n)
-                    .map(|i| Vec2::new(half * at(i).1, w * at(i).0))
-                    .collect()
+                (0..n).map(|i| Vec2::new(half * at(i).1, w * at(i).0)).collect()
             }
         };
         let length = out.length();
-        let u = if length > 0.0 {
-            out.scaled(1.0 / length)
-        } else {
-            Vec2::new(1.0, 0.0)
-        };
+        let u = if length > 0.0 { out.scaled(1.0 / length) } else { Vec2::new(1.0, 0.0) };
         let side = Vec2::new(-u.y, u.x);
-        let points: Vec<Pt> = points
-            .iter()
-            .map(|p| (tip.vec() + u.scaled(p.x) + side.scaled(p.y)).round())
-            .collect();
+        let points: Vec<Pt> =
+            points.iter().map(|p| (tip.vec() + u.scaled(p.x) + side.scaled(p.y)).round()).collect();
         if e.shape == EndShape::OpenArrow {
             return self.polyline(s, points, if e.pen > 0 { e.pen } else { pen });
         }
@@ -221,10 +193,7 @@ impl Curve {
 
     /// Length from the start up to `t`.
     fn length(&self, t: f64) -> f64 {
-        bezier(self.cut(t).0)
-            .windows(2)
-            .map(|w| w[0].distance(w[1]))
-            .sum()
+        bezier(self.cut(t).0).windows(2).map(|w| w[0].distance(w[1])).sum()
     }
 
     fn at_length(&self, wanted: f64, whole: f64) -> f64 {
@@ -252,46 +221,26 @@ mod tests {
     use super::*;
     use ecad_geom::pt;
 
-    const ARROW: LineEnd = LineEnd {
-        shape: EndShape::Arrow,
-        length: 1000,
-        width: 0,
-        pen: 0,
-    };
+    const ARROW: LineEnd = LineEnd { shape: EndShape::Arrow, length: 1000, width: 0, pen: 0 };
 
     #[test]
     fn a_line_stops_behind_its_arrow() {
         let line = Geometry::Line(pt(0, 0), pt(10_000, 0));
         let cut = body(&line, &[None, Some(ARROW)], 100);
         assert_eq!(cut, Some(Geometry::Line(pt(0, 0), pt(9000, 0))));
-        assert_eq!(
-            body(
-                &Geometry::Line(pt(0, 0), pt(900, 0)),
-                &[None, Some(ARROW)],
-                100
-            ),
-            None
-        );
+        assert_eq!(body(&Geometry::Line(pt(0, 0), pt(900, 0)), &[None, Some(ARROW)], 100), None);
     }
 
     #[test]
     fn an_open_arrow_leaves_the_line_whole() {
         let line = Geometry::Line(pt(0, 0), pt(10_000, 0));
-        let open = LineEnd {
-            shape: EndShape::OpenArrow,
-            ..ARROW
-        };
+        let open = LineEnd { shape: EndShape::OpenArrow, ..ARROW };
         assert_eq!(body(&line, &[Some(open), None], 100), Some(line));
     }
 
     #[test]
     fn a_curve_is_cut_by_length() {
-        let p = [
-            pt(0, 0),
-            pt(0, 1_000_000),
-            pt(1_000_000, 1_000_000),
-            pt(1_000_000, 0),
-        ];
+        let p = [pt(0, 0), pt(0, 1_000_000), pt(1_000_000, 1_000_000), pt(1_000_000, 0)];
         let curve = Curve(p.map(Pt::vec));
         let whole = curve.length(1.0);
         let t = curve.at_length(whole / 4.0, whole);

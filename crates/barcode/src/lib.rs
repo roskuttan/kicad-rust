@@ -53,15 +53,12 @@ pub fn encode(kind: Kind, text: &str) -> Option<Pattern> {
         }
         Kind::MicroQr(level) => {
             let fits = |v| {
-                qrcode::QrCode::with_version(text, qrcode::Version::Micro(v), self::level(level))
-                    .ok()
+                qrcode::QrCode::with_version(text, qrcode::Version::Micro(v), self::level(level)).ok()
             };
             (1..=4).find_map(fits).map(from_qr)
         }
         Kind::DataMatrix => {
-            let code = datamatrix::DataMatrix::encode_str(text, datamatrix::SymbolList::default())
-                .ok()?
-                .bitmap();
+            let code = datamatrix::DataMatrix::encode_str(text, datamatrix::SymbolList::default()).ok()?.bitmap();
             let width = code.width();
             let mut dark = vec![false; width * code.height()];
             code.pixels().for_each(|(x, y)| dark[y * width + x] = true);
@@ -91,14 +88,7 @@ fn utf8_qr(text: &str, version: i16, level: qrcode::EcLevel) -> Option<qrcode::Q
 
 fn from_qr(code: qrcode::QrCode) -> Pattern {
     let width = code.width();
-    Pattern {
-        width,
-        dark: code
-            .into_colors()
-            .iter()
-            .map(|&c| c == qrcode::Color::Dark)
-            .collect(),
-    }
+    Pattern { width, dark: code.into_colors().iter().map(|&c| c == qrcode::Color::Dark).collect() }
 }
 
 impl Pattern {
@@ -125,10 +115,7 @@ impl Pattern {
                 // The same run as in the row above makes that block longer.
                 let above = open.iter().position(|b| b.x == (start, x));
                 let from = above.map_or(y, |i| open.swap_remove(i).y.0);
-                now.push(Block {
-                    x: (start, x),
-                    y: (from, y + 1),
-                });
+                now.push(Block { x: (start, x), y: (from, y + 1) });
             }
             done.append(&mut open);
             open = now;
@@ -164,16 +151,8 @@ mod tests {
 
     #[test]
     fn micro_codes_are_small_and_limited() {
-        assert_eq!(
-            encode(Kind::MicroQr(Correction::Low), "12345")
-                .unwrap()
-                .width,
-            11
-        );
-        assert_eq!(
-            encode(Kind::MicroQr(Correction::Low), &"x".repeat(50)),
-            None
-        );
+        assert_eq!(encode(Kind::MicroQr(Correction::Low), "12345").unwrap().width, 11);
+        assert_eq!(encode(Kind::MicroQr(Correction::Low), &"x".repeat(50)), None);
     }
 
     #[test]

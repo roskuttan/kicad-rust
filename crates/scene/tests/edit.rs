@@ -33,9 +33,7 @@ impl Weight {
     /// Mean distance from the centre.
     fn size(&self) -> f64 {
         let c = self.center();
-        (self.spread / self.area - c.x * c.x - c.y * c.y)
-            .max(0.0)
-            .sqrt()
+        (self.spread / self.area - c.x * c.x - c.y * c.y).max(0.0).sqrt()
     }
 }
 
@@ -47,16 +45,12 @@ fn weights(board: &Board, scene: &Scene) -> Weights {
         let mut add = |item: u32, area: f64, c: Vec2, own: f64| {
             let source = scene.items[item as usize].source;
             let key = format!("{:?} {:?}", node(board, source), sheet.surface);
-            let entry = out
-                .entry(key)
-                .or_insert((source, sheet.surface, Weight::default()));
+            let entry = out.entry(key).or_insert((source, sheet.surface, Weight::default()));
             entry.2.add(area, c, own);
         };
         for b in &sheet.bars {
-            let (l, w) = (
-                2.0 * (b.along[0] as f64).hypot(b.along[1] as f64),
-                2.0 * b.across as f64,
-            );
+            let (l, w) =
+                (2.0 * (b.along[0] as f64).hypot(b.along[1] as f64), 2.0 * b.across as f64);
             let c = pt(b.center[0], b.center[1]).vec();
             add(b.item, l * w, c, l * w * (l * l + w * w) / 12.0);
         }
@@ -64,10 +58,7 @@ fn weights(board: &Board, scene: &Scene) -> Weights {
             let v = [t[0], t[1], t[2]].map(|i| sheet.vertices[i as usize]);
             let p = v.map(|v| pt(v.at[0], v.at[1]).vec());
             let area = (p[1] - p[0]).cross(p[2] - p[0]).abs() / 2.0;
-            let c = Vec2::new(
-                (p[0].x + p[1].x + p[2].x) / 3.0,
-                (p[0].y + p[1].y + p[2].y) / 3.0,
-            );
+            let c = Vec2::new((p[0].x + p[1].x + p[2].x) / 3.0, (p[0].y + p[1].y + p[2].y) / 3.0);
             let sides = p.iter().map(|&q| (q - c).dot(q - c)).sum::<f64>();
             add(v[0].item, area, c, area * sides / 12.0);
         }
@@ -94,17 +85,15 @@ fn node(b: &Board, s: Source) -> NodeId {
         }
         Source::FootprintText { footprint, text } => b.footprints[i(footprint)].texts[i(text)].node,
         Source::FootprintZone { footprint, zone } => b.footprints[i(footprint)].zones[i(zone)].node,
-        Source::FootprintTextBox {
-            footprint,
-            text_box,
-        } => b.footprints[i(footprint)].text_boxes[i(text_box)].text.node,
+        Source::FootprintTextBox { footprint, text_box } => {
+            b.footprints[i(footprint)].text_boxes[i(text_box)].text.node
+        }
         Source::FootprintTable { footprint, table } => {
             b.footprints[i(footprint)].tables[i(table)].node
         }
-        Source::FootprintDimension {
-            footprint,
-            dimension,
-        } => b.footprints[i(footprint)].dimensions[i(dimension)].node,
+        Source::FootprintDimension { footprint, dimension } => {
+            b.footprints[i(footprint)].dimensions[i(dimension)].node
+        }
         Source::FootprintBarcode { footprint, barcode } => {
             b.footprints[i(footprint)].barcodes[i(barcode)].text.node
         }
@@ -132,11 +121,7 @@ fn slack(b: &Board, s: Source, w: &Weight, turned: bool) -> (f64, f64) {
         // their text again.
         Source::FootprintText { footprint, text } => {
             let t = &b.footprints[footprint as usize].texts[text as usize];
-            if t.keep_upright || both_sides(t) {
-                (w.size() * 8.0 + mm, 0.01)
-            } else {
-                exact
-            }
+            if t.keep_upright || both_sides(t) { (w.size() * 8.0 + mm, 0.01) } else { exact }
         }
         Source::Dimension(_) | Source::FootprintDimension { .. } => (5.0 * mm, 0.2),
         Source::Shape(n) if hatched(&b.shapes[n as usize]) => (mm, 0.2),
@@ -174,9 +159,7 @@ fn items(b: &Board) -> Vec<NodeId> {
         "image",
     ];
     let doc = &b.doc;
-    doc.args(doc.root())
-        .filter(|&n| doc.head(n).is_some_and(|h| !settings.contains(&h)))
-        .collect()
+    doc.args(doc.root()).filter(|&n| doc.head(n).is_some_and(|h| !settings.contains(&h))).collect()
 }
 
 /// The board as text that does not depend on where nodes are.
@@ -216,11 +199,8 @@ fn shape_of(b: &Board) -> String {
 }
 
 fn first_difference(a: &str, b: &str) -> Option<String> {
-    let i = a
-        .bytes()
-        .zip(b.bytes())
-        .position(|(x, y)| x != y)
-        .or((a.len() != b.len()).then_some(0))?;
+    let i =
+        a.bytes().zip(b.bytes()).position(|(x, y)| x != y).or((a.len() != b.len()).then_some(0))?;
     let cut = |s: &str| {
         String::from_utf8_lossy(&s.as_bytes()[i.saturating_sub(150)..(i + 60).min(s.len())])
             .into_owned()
@@ -241,10 +221,7 @@ struct Move {
 const MOVES: &[Move] = &[
     Move {
         name: "translate",
-        run: |b, n, _| {
-            b.edit("Move", |e| e.translate(n, pt(1_234_567, -7_654_321)))
-                .unwrap()
-        },
+        run: |b, n, _| b.edit("Move", |e| e.translate(n, pt(1_234_567, -7_654_321))).unwrap(),
         map: |p| Vec2::new(p.x + 1_234_567.0, p.y - 7_654_321.0),
         flips: false,
         order: 0,
@@ -289,10 +266,7 @@ fn check(name: &str, text: &str) -> Vec<String> {
     let scene = build(&b);
     let before = weights(&b, &scene);
     let center = scene.bounds;
-    let center = pt(
-        (center.min.x / 2) + center.max.x / 2,
-        center.min.y / 2 + center.max.y / 2,
-    );
+    let center = pt((center.min.x / 2) + center.max.x / 2, center.min.y / 2 + center.max.y / 2);
     let nodes = items(&b);
     for m in MOVES {
         let mut say = |what: String| problems.push(format!("{name}: {}: {what}", m.name));

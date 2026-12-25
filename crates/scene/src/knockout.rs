@@ -13,29 +13,19 @@ use i_overlay::i_float::int::point::IntPoint;
 pub(crate) type Ring = Vec<IntPoint<i64>>;
 
 pub(crate) fn ring(points: impl IntoIterator<Item = Pt>) -> Ring {
-    points
-        .into_iter()
-        .map(|p| IntPoint::new(p.x as i64, p.y as i64))
-        .collect()
+    points.into_iter().map(|p| IntPoint::new(p.x as i64, p.y as i64)).collect()
 }
 
 /// The letters as filled outlines. Each group is one shape with its holes.
 pub(crate) fn letters(t: &Text, text: &str) -> Vec<Vec<Ring>> {
     if !t.drawn.is_empty() {
-        return t
-            .drawn
-            .iter()
-            .map(|l| l.iter().map(|c| ring(c.flat(TOLERANCE))).collect())
-            .collect();
+        return t.drawn.iter().map(|l| l.iter().map(|c| ring(c.flat(TOLERANCE))).collect()).collect();
     }
     let style = crate::text::style(t);
     let pen = style.pen as f64;
     let mut out = Vec::new();
     // KiCad places cut out letters by the width in the file, not by the one it draws with.
-    let place = ecad_text::Style {
-        pen: t.thickness.unwrap_or(0),
-        ..style
-    };
+    let place = ecad_text::Style { pen: t.thickness.unwrap_or(0), ..style };
     ecad_text::layout(text, t.position, &place, |stroke| {
         let ends = stroke.windows(2).map(|w| (w[0], w[1]));
         let dot = (stroke.len() == 1).then(|| (stroke[0], stroke[0]));
@@ -51,9 +41,7 @@ fn capsule(a: Vec2, b: Vec2, width: f64) -> Vec<Pt> {
     if length == 0.0 {
         let n = circle_segments(r, TOLERANCE);
         let at = |i| std::f64::consts::TAU * i as f64 / n as f64;
-        return (0..n)
-            .map(|i| (a + Vec2::new(at(i).cos(), at(i).sin()).scaled(r)).round())
-            .collect();
+        return (0..n).map(|i| (a + Vec2::new(at(i).cos(), at(i).sin()).scaled(r)).round()).collect();
     }
     let along = d.scaled(r / length);
     let side = Vec2::new(-along.y, along.x);
@@ -69,11 +57,7 @@ impl Sink {
         let angle = crate::text::drawn_angle(t);
         let back = |p: &IntPoint<i64>| (pt(p.x as i32, p.y as i32) - t.position).rotated(-angle);
         let mut area = Rect::EMPTY;
-        letters
-            .iter()
-            .flatten()
-            .flatten()
-            .for_each(|p| area.add(back(p)));
+        letters.iter().flatten().flatten().for_each(|p| area.add(back(p)));
         if area.is_empty() {
             return;
         }
@@ -94,19 +78,9 @@ impl Sink {
         for letter in &letters {
             // This makes all outlines run one way and all holes the other.
             let mut one = Overlay::<i64>::new(64);
-            letter
-                .iter()
-                .for_each(|r| one.add_contour(r, ShapeType::Subject));
-            let rule = if letter.len() == 1 {
-                FillRule::NonZero
-            } else {
-                FillRule::EvenOdd
-            };
-            for r in one
-                .overlay(OverlayRule::Subject, rule)
-                .into_iter()
-                .flatten()
-            {
+            letter.iter().for_each(|r| one.add_contour(r, ShapeType::Subject));
+            let rule = if letter.len() == 1 { FillRule::NonZero } else { FillRule::EvenOdd };
+            for r in one.overlay(OverlayRule::Subject, rule).into_iter().flatten() {
                 o.add_contour(&r, ShapeType::Clip);
             }
         }

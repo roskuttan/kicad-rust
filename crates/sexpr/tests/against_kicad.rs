@@ -9,10 +9,7 @@ fn prettify(src: &str, style: Style) -> String {
     let s = src.as_bytes();
     let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | b'\r');
     let word = |i: usize| -> &str {
-        let n = s[i + 1..]
-            .iter()
-            .take_while(|c| c.is_ascii_alphabetic())
-            .count();
+        let n = s[i + 1..].iter().take_while(|c| c.is_ascii_alphabetic()).count();
         &src[i + 1..i + 1 + n]
     };
     let mut out: Vec<u8> = Vec::with_capacity(s.len());
@@ -60,10 +57,8 @@ fn prettify(src: &str, style: Style) -> String {
             if c == b'(' && !quote {
                 let is_xy = s[i + 1..].starts_with(b"xy ");
                 let is_short = style == Style::CompactText
-                    && [
-                        "font", "stroke", "fill", "teardrop", "offset", "rotate", "scale",
-                    ]
-                    .contains(&word(i));
+                    && ["font", "stroke", "fill", "teardrop", "offset", "rotate", "scale"]
+                        .contains(&word(i));
                 let is_lib = style == Style::LibraryTable && word(i) == "lib";
                 if out.is_empty() || out.ends_with(b"\n") {
                     out.push(b'(');
@@ -161,10 +156,7 @@ fn check(src: &str, name: &str) {
     for style in [Style::Normal, Style::CompactText, Style::LibraryTable] {
         let ours = doc.write(style);
         let ours = &ours[doc.comments().iter().map(|c| c.len() + 1).sum::<usize>()..];
-        assert!(
-            ours == prettify(&flat, style),
-            "{name}: {style:?} layout differs from KiCad's"
-        );
+        assert!(ours == prettify(&flat, style), "{name}: {style:?} layout differs from KiCad's");
     }
 }
 
@@ -172,24 +164,12 @@ fn check(src: &str, name: &str) {
 fn layout_quirks() {
     let long = "word ".repeat(30);
     check(&format!("(a {long}(b {long}) c {long})"), "wrapping");
-    check(
-        &format!("(a (font {long}(size 1 1) {long}) d)"),
-        "wrapping in a short form",
-    );
-    check(
-        &format!("(pts {})", "(xy 100.123456 200.123456) ".repeat(40)),
-        "points",
-    );
+    check(&format!("(a (font {long}(size 1 1) {long}) d)"), "wrapping in a short form");
+    check(&format!("(pts {})", "(xy 100.123456 200.123456) ".repeat(40)), "points");
     check("(xy 1 2)", "point at the root");
     check("(font (size 1))", "short form at the root");
-    check(
-        "(a (xy) (xy 1) (xy\"q\") (fonts 1) (font_x 2) ((b)) ())",
-        "near misses",
-    );
-    check(
-        "(sym_lib_table (version 7) (lib (name \"a\") (type \"b\")) (lib (name \"c\")))",
-        "table",
-    );
+    check("(a (xy) (xy 1) (xy\"q\") (fonts 1) (font_x 2) ((b)) ())", "near misses");
+    check("(sym_lib_table (version 7) (lib (name \"a\") (type \"b\")) (lib (name \"c\")))", "table");
 }
 
 #[test]
@@ -208,20 +188,10 @@ fn every_kicad_sample_file() {
                 continue;
             }
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            if ![
-                "kicad_pcb",
-                "kicad_sch",
-                "kicad_mod",
-                "kicad_sym",
-                "kicad_wks",
-            ]
-            .contains(&ext)
-            {
+            if !["kicad_pcb", "kicad_sch", "kicad_mod", "kicad_sym", "kicad_wks"].contains(&ext) {
                 continue;
             }
-            let Ok(src) = std::fs::read_to_string(&path) else {
-                continue;
-            };
+            let Ok(src) = std::fs::read_to_string(&path) else { continue };
             if Doc::parse(src.as_str()).is_ok() {
                 check(&src, &path.display().to_string());
                 count += 1;

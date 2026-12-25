@@ -134,22 +134,12 @@ pub struct Footprint {
 impl Board {
     /// Finds a footprint by its id or its reference.
     pub fn footprint(&self, name: &str) -> Option<&Footprint> {
-        let by_id = self
-            .footprints
-            .iter()
-            .find(|f| self.doc_id(f.node) == Some(name));
-        by_id.or_else(|| {
-            self.footprints
-                .iter()
-                .find(|f| f.reference().eq_ignore_ascii_case(name))
-        })
+        let by_id = self.footprints.iter().find(|f| self.doc_id(f.node) == Some(name));
+        by_id.or_else(|| self.footprints.iter().find(|f| f.reference().eq_ignore_ascii_case(name)))
     }
 
     fn doc_id(&self, node: NodeId) -> Option<&str> {
-        let id = self
-            .doc
-            .find(node, "uuid")
-            .or_else(|| self.doc.find(node, "tstamp"))?;
+        let id = self.doc.find(node, "uuid").or_else(|| self.doc.find(node, "tstamp"))?;
         Some(self.doc.raw(self.doc.arg(id, 0)?).trim_matches('"'))
     }
 }
@@ -217,11 +207,7 @@ pub struct Drill {
 #[derive(Clone, Debug)]
 pub enum PadStack {
     Same(PadCopper),
-    FrontInnerBack {
-        front: PadCopper,
-        inner: PadCopper,
-        back: PadCopper,
-    },
+    FrontInnerBack { front: PadCopper, inner: PadCopper, back: PadCopper },
     /// The first entry is the front layer's and stands in for layers that are not listed.
     Custom(Vec<(Layer, PadCopper)>),
 }
@@ -263,22 +249,11 @@ pub enum PadShape {
     Rect,
     Oval,
     /// How much longer one side is than the other.
-    Trapezoid {
-        delta: Pt,
-    },
-    RoundRect {
-        radius_ratio: f64,
-    },
-    ChamferedRect {
-        radius_ratio: f64,
-        chamfer_ratio: f64,
-        corners: Corners,
-    },
+    Trapezoid { delta: Pt },
+    RoundRect { radius_ratio: f64 },
+    ChamferedRect { radius_ratio: f64, chamfer_ratio: f64, corners: Corners },
     /// Drawings joined with a small round or square pad, in the pad's own coordinates.
-    Custom {
-        round_anchor: bool,
-        shapes: Vec<Shape>,
-    },
+    Custom { round_anchor: bool, shapes: Vec<Shape> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -314,11 +289,7 @@ pub struct Track {
 
 impl Track {
     pub fn arc(&self) -> Option<Arc> {
-        self.mid.map(|mid| Arc {
-            start: self.start,
-            mid,
-            end: self.end,
-        })
+        self.mid.map(|mid| Arc { start: self.start, mid, end: self.end })
     }
 }
 
@@ -373,10 +344,7 @@ impl Via {
     }
 
     pub fn size_on(&self, layer: Layer) -> Nm {
-        self.sizes
-            .iter()
-            .find(|(set, _)| set.contains(layer))
-            .map_or(self.size, |(_, s)| *s)
+        self.sizes.iter().find(|(set, _)| set.contains(layer)).map_or(self.size, |(_, s)| *s)
     }
 
     pub fn layers(&self) -> LayerSet {
@@ -470,27 +438,13 @@ pub struct Target {
 pub enum Geometry {
     Line(Pt, Pt),
     /// Opposite corners, and a corner radius. `angle` turns it around the first corner.
-    Rect {
-        a: Pt,
-        b: Pt,
-        radius: Nm,
-        angle: Angle,
-    },
-    Circle {
-        center: Pt,
-        radius: Nm,
-    },
+    Rect { a: Pt, b: Pt, radius: Nm, angle: Angle },
+    Circle { center: Pt, radius: Nm },
     Arc(Arc),
     Polygon(Chain),
     Bezier([Pt; 4]),
     /// `arc` gives start and end angles when it is not a whole ellipse.
-    Ellipse {
-        center: Pt,
-        major: Nm,
-        minor: Nm,
-        rotation: Angle,
-        arc: Option<(Angle, Angle)>,
-    },
+    Ellipse { center: Pt, major: Nm, minor: Nm, rotation: Angle, arc: Option<(Angle, Angle)> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

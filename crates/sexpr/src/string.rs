@@ -13,10 +13,7 @@ pub fn is_atom(s: &str) -> bool {
 
 /// Escapes a value the way KiCad's `OUTPUTFORMATTER::Quotes` does.
 pub fn escape(value: &str) -> Cow<'_, str> {
-    if !value
-        .bytes()
-        .any(|b| matches!(b, b'\n' | b'\r' | b'\\' | b'"'))
-    {
+    if !value.bytes().any(|b| matches!(b, b'\n' | b'\r' | b'\\' | b'"')) {
         return Cow::Borrowed(value);
     }
     let mut out = String::with_capacity(value.len() + 8);
@@ -82,10 +79,9 @@ pub fn unescape(raw: &str) -> Cow<'_, str> {
             }
         }
     }
-    Cow::Owned(
-        String::from_utf8(out)
-            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
-    )
+    Cow::Owned(String::from_utf8(out).unwrap_or_else(|e| {
+        String::from_utf8_lossy(e.as_bytes()).into_owned()
+    }))
 }
 
 #[cfg(test)]
@@ -94,15 +90,7 @@ mod tests {
 
     #[test]
     fn escapes_round_trip() {
-        for s in [
-            "",
-            "plain",
-            "a\"b",
-            "back\\slash",
-            "two\nlines\r",
-            "\\\"",
-            "µ Ω",
-        ] {
+        for s in ["", "plain", "a\"b", "back\\slash", "two\nlines\r", "\\\"", "µ Ω"] {
             assert_eq!(unescape(&escape(s)), s);
         }
     }

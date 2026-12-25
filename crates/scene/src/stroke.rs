@@ -28,12 +28,7 @@ pub(crate) struct Look {
 pub(crate) fn path(g: &Geometry) -> (Vec<Pt>, bool) {
     match g {
         Geometry::Line(a, b) => (vec![*a, *b], false),
-        Geometry::Rect {
-            a,
-            b,
-            radius,
-            angle,
-        } => (rect(*a, *b, *radius, *angle), true),
+        Geometry::Rect { a, b, radius, angle } => (rect(*a, *b, *radius, *angle), true),
         Geometry::Circle { center, radius } => {
             let n = circle_segments(*radius as f64, TOLERANCE);
             let at = |i: u32| {
@@ -45,13 +40,7 @@ pub(crate) fn path(g: &Geometry) -> (Vec<Pt>, bool) {
         Geometry::Arc(arc) => (arc.points(TOLERANCE), false),
         Geometry::Polygon(c) => (c.flat(TOLERANCE), true),
         Geometry::Bezier(p) => (bezier(p.map(Pt::vec)), false),
-        Geometry::Ellipse {
-            center,
-            major,
-            minor,
-            rotation,
-            arc,
-        } => {
+        Geometry::Ellipse { center, major, minor, rotation, arc } => {
             let (major, minor) = (*major as f64, *minor as f64);
             let (from, to) = match arc {
                 Some((from, to)) => {
@@ -77,24 +66,15 @@ pub(crate) fn path(g: &Geometry) -> (Vec<Pt>, bool) {
 /// Corners turned by `angle` around `a`.
 fn rect(a: Pt, b: Pt, radius: Nm, angle: Angle) -> Vec<Pt> {
     let (w, h) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
-    let (lo, hi) = (
-        Vec2::new(w.min(0.0), h.min(0.0)),
-        Vec2::new(w.max(0.0), h.max(0.0)),
-    );
-    let r = (radius as f64)
-        .min((hi.x - lo.x) / 2.0)
-        .min((hi.y - lo.y) / 2.0)
-        .max(0.0);
+    let (lo, hi) = (Vec2::new(w.min(0.0), h.min(0.0)), Vec2::new(w.max(0.0), h.max(0.0)));
+    let r = (radius as f64).min((hi.x - lo.x) / 2.0).min((hi.y - lo.y) / 2.0).max(0.0);
     let corners = [
         (Vec2::new(lo.x, lo.y), r),
         (Vec2::new(hi.x, lo.y), r),
         (Vec2::new(hi.x, hi.y), r),
         (Vec2::new(lo.x, hi.y), r),
     ];
-    rounded(&corners)
-        .into_iter()
-        .map(|p| (p.rotated(angle) + a.vec()).round())
-        .collect()
+    rounded(&corners).into_iter().map(|p| (p.rotated(angle) + a.vec()).round()).collect()
 }
 
 /// A convex outline with some of its corners cut round.
@@ -113,14 +93,9 @@ pub(crate) fn rounded(corners: &[(Vec2, f64)]) -> Vec<Vec2> {
         let half = (back.dot(ahead).clamp(-1.0, 1.0)).acos() / 2.0;
         let reach = r / half.tan();
         let center = p + unit(back + ahead).scaled(r / half.sin());
-        let (from, to) = (
-            p + back.scaled(reach) - center,
-            p + ahead.scaled(reach) - center,
-        );
+        let (from, to) = (p + back.scaled(reach) - center, p + ahead.scaled(reach) - center);
         let sweep = from.cross(to).atan2(from.dot(to));
-        let steps = (circle_segments(r, TOLERANCE) as f64 * sweep.abs() / TAU)
-            .ceil()
-            .max(1.0);
+        let steps = (circle_segments(r, TOLERANCE) as f64 * sweep.abs() / TAU).ceil().max(1.0);
         for k in 0..=steps as u32 {
             let (s, c) = (sweep * k as f64 / steps).sin_cos();
             out.push(center + Vec2::new(from.x * c - from.y * s, from.x * s + from.y * c));
@@ -131,9 +106,7 @@ pub(crate) fn rounded(corners: &[(Vec2, f64)]) -> Vec<Vec2> {
 
 pub(crate) fn bezier(p: [Vec2; 4]) -> Vec<Pt> {
     // How far the curve bends away from evenly spaced points on a line.
-    let bend = (p[0] - p[1].scaled(2.0) + p[2])
-        .length()
-        .max((p[1] - p[2].scaled(2.0) + p[3]).length());
+    let bend = (p[0] - p[1].scaled(2.0) + p[2]).length().max((p[1] - p[2].scaled(2.0) + p[3]).length());
     let n = ((0.75 * bend / TOLERANCE).sqrt().ceil() as u32).clamp(1, 4096);
     let at = |i: u32| {
         let t = i as f64 / n as f64;
@@ -150,13 +123,7 @@ pub(crate) fn bezier(p: [Vec2; 4]) -> Vec<Pt> {
 impl Sink {
     /// Draws outline and fill.
     pub fn drawing(&mut self, s: Surface, g: &Geometry, look: Look) {
-        let Look {
-            width,
-            style,
-            fill,
-            dashes,
-            grow,
-        } = look;
+        let Look { width, style, fill, dashes, grow } = look;
         let pen = (width + 2 * grow) as f64;
         if let Geometry::Circle { center, radius } = g
             && fill == Fill::Solid
@@ -184,10 +151,7 @@ impl Sink {
             return self.polyline(s, points, pen as Nm);
         }
         // Straight edges each start their own dash, curves carry it on.
-        let smooth = !matches!(
-            g,
-            Geometry::Line(..) | Geometry::Rect { .. } | Geometry::Polygon(_)
-        );
+        let smooth = !matches!(g, Geometry::Line(..) | Geometry::Rect { .. } | Geometry::Polygon(_));
         let (mut step, mut left) = (0, pattern[0]);
         for w in points.windows(2) {
             if !smooth {
@@ -225,18 +189,7 @@ impl Sink {
         for &slope in slopes {
             // Lines y = slope * x + c.
             let c = |p: Pt| p.y as f64 - slope * p.x as f64;
-            let ends = [
-                box_.min,
-                box_.max,
-                Pt {
-                    x: box_.min.x,
-                    y: box_.max.y,
-                },
-                Pt {
-                    x: box_.max.x,
-                    y: box_.min.y,
-                },
-            ];
+            let ends = [box_.min, box_.max, Pt { x: box_.min.x, y: box_.max.y }, Pt { x: box_.max.x, y: box_.min.y }];
             let lo = ends.iter().map(|&p| c(p)).fold(f64::MAX, f64::min);
             let hi = ends.iter().map(|&p| c(p)).fold(f64::MIN, f64::max);
             if (hi - lo) / pitch > 20_000.0 {

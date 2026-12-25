@@ -57,9 +57,7 @@ impl Reader<'_> {
             }
         };
         let layer = self.layer(node).unwrap_or(Layer::DWGS);
-        let content = doc
-            .find(node, "text")
-            .map_or(String::new(), |n| self.text(n, 0));
+        let content = doc.find(node, "text").map_or(String::new(), |n| self.text(n, 0));
         let mut text = plain_text(node, content, layer);
         text.h_align = HAlign::Center;
         text.visible = !self.flag(node, "hide");
@@ -72,14 +70,10 @@ impl Reader<'_> {
             text,
             position,
             angle: Angle(self.number(at, 2).unwrap_or(0.0)),
-            size: doc
-                .find(node, "size")
-                .map_or(pt(40 * MM, 40 * MM), |n| self.point(n)),
+            size: doc.find(node, "size").map_or(pt(40 * MM, 40 * MM), |n| self.point(n)),
             layer,
             knockout: self.flag(node, "knockout"),
-            margin: doc
-                .find(node, "margins")
-                .map_or(Pt::default(), |n| self.point(n)),
+            margin: doc.find(node, "margins").map_or(Pt::default(), |n| self.point(n)),
             locked: self.flag(node, "locked"),
         })
     }
@@ -88,21 +82,12 @@ impl Reader<'_> {
     pub fn text_box(&mut self, node: NodeId, fp: Option<&Transform>) -> Option<TextBox> {
         let doc = self.doc;
         let mut args = doc.args(node).skip_while(|&a| doc.raw(a) == "locked");
-        let content = args
-            .next()
-            .map_or(String::new(), |a| doc.text(a).into_owned());
-        let angle = doc
-            .find(node, "angle")
-            .and_then(|n| self.number(n, 0))
-            .unwrap_or(0.0);
+        let content = args.next().map_or(String::new(), |a| doc.text(a).into_owned());
+        let angle = doc.find(node, "angle").and_then(|n| self.number(n, 0)).unwrap_or(0.0);
         let angle = (Angle(angle) + fp.map_or(Angle::ZERO, |fp| fp.rotate)).normalized();
         let layer = self.layer(node).unwrap_or(Layer::F_SILK);
         let knockout = self.flag(node, "knockout");
-        let mut text = Text {
-            angle,
-            knockout,
-            ..plain_text(node, content, layer)
-        };
+        let mut text = Text { angle, knockout, ..plain_text(node, content, layer) };
         // Unlike other text it does not stretch with its footprint.
         self.text_style(node, None, &mut text);
 
@@ -140,59 +125,36 @@ impl Reader<'_> {
         let [left, top, right, bottom] = margins;
 
         text.position = anchor(&text, &corners, margins);
-        let sideways = if angle.0 % 180.0 == 0.0 {
-            left + right
-        } else {
-            top + bottom
-        };
+        let sideways = if angle.0 % 180.0 == 0.0 { left + right } else { top + bottom };
         Some(TextBox {
             column: corners[0].distance(corners[1]) as Nm - sideways,
             text,
             corners,
-            border: border.then_some(Stroke {
-                width: width.unwrap_or(0).max(0),
-                style,
-            }),
+            border: border.then_some(Stroke { width: width.unwrap_or(0).max(0), style }),
             locked: self.flag(node, "locked"),
         })
     }
 
     pub fn table(&mut self, node: NodeId, fp: Option<&Transform>) -> Option<Table> {
         let doc = self.doc;
-        let columns = doc
-            .find(node, "column_count")
-            .and_then(|n| self.word(n, 0).parse().ok())?;
+        let columns = doc.find(node, "column_count").and_then(|n| self.word(n, 0).parse().ok())?;
         let mut cells = Vec::new();
-        for c in doc
-            .find(node, "cells")
-            .into_iter()
-            .flat_map(|c| doc.find_all(c, "table_cell"))
-        {
+        for c in doc.find(node, "cells").into_iter().flat_map(|c| doc.find_all(c, "table_cell")) {
             let span = doc.find(c, "span");
             let span = |i| span.and_then(|s| self.word(s, i).parse().ok()).unwrap_or(1);
             let span = (span(0), span(1));
-            cells.push(Cell {
-                content: self.text_box(c, fp)?,
-                span,
-            });
+            cells.push(Cell { content: self.text_box(c, fp)?, span });
         }
         if columns == 0 || cells.is_empty() || cells.len() % columns != 0 {
-            self.warn(
-                node,
-                format!("{} cells do not fill {columns} columns", cells.len()),
-            );
+            self.warn(node, format!("{} cells do not fill {columns} columns", cells.len()));
             return None;
         }
         let mut lines = |part: &str| {
             let n = doc.find(node, part);
             let (width, style) = n.map_or((None, LineStyle::Solid), |n| self.stroke(n));
-            let stroke = width
-                .filter(|&w| w >= 0)
-                .map(|width| Stroke { width, style });
+            let stroke = width.filter(|&w| w >= 0).map(|width| Stroke { width, style });
             move |r: &Reader, name| {
-                let off = n
-                    .and_then(|n| doc.find(n, name))
-                    .is_some_and(|f| r.word(f, 0) == "no");
+                let off = n.and_then(|n| doc.find(n, name)).is_some_and(|f| r.word(f, 0) == "no");
                 stroke.filter(|_| !off)
             }
         };
@@ -265,8 +227,7 @@ impl Reader<'_> {
         (d.start, d.end) = (start, end);
         let height = self.length(node, "height").unwrap_or(0);
         let int = |r: &Self, n: NodeId, name| {
-            doc.find(n, name)
-                .and_then(|n| r.word(n, 0).parse::<i32>().ok())
+            doc.find(n, name).and_then(|n| r.word(n, 0).parse::<i32>().ok())
         };
         d.kind = match self.word(kind, 0) {
             "aligned" => DimensionKind::Aligned { height },
@@ -278,9 +239,7 @@ impl Reader<'_> {
                 d.format.units_style = UnitsStyle::None;
                 d.format.instead = Some("Leader".into());
                 d.align_text = false;
-                DimensionKind::Leader {
-                    frame: TextFrame::None,
-                }
+                DimensionKind::Leader { frame: TextFrame::None }
             }
             "radial" => {
                 d.format.units_style = UnitsStyle::None;
@@ -319,13 +278,11 @@ impl Reader<'_> {
             }
             f.precision = match int(self, n, "precision").unwrap_or(4) {
                 // From 6 on it means a sensible number for the unit, plus or minus some.
-                p if p >= 6 => {
-                    p - match f.units {
-                        Units::Mils => 7,
-                        Units::Mm => 5,
-                        _ => 4,
-                    }
-                }
+                p if p >= 6 => p - match f.units {
+                    Units::Mils => 7,
+                    Units::Mm => 5,
+                    _ => 4,
+                },
                 p => p,
             }
             .clamp(0, 9) as usize;
@@ -335,12 +292,8 @@ impl Reader<'_> {
             d.line_width = self.length(n, "thickness").unwrap_or(d.line_width);
             d.arrow_length = self.length(n, "arrow_length").unwrap_or(d.arrow_length);
             d.extension_offset = self.length(n, "extension_offset").unwrap_or(0);
-            d.extension_height = self
-                .length(n, "extension_height")
-                .unwrap_or(d.extension_height);
-            d.inward = doc
-                .find(n, "arrow_direction")
-                .is_some_and(|a| self.word(a, 0) == "inward");
+            d.extension_height = self.length(n, "extension_height").unwrap_or(d.extension_height);
+            d.inward = doc.find(n, "arrow_direction").is_some_and(|a| self.word(a, 0) == "inward");
             d.text_place = match int(self, n, "text_position_mode").unwrap_or(0) {
                 0 => TextPlace::Outside,
                 1 => TextPlace::Inline,
@@ -376,13 +329,7 @@ impl Reader<'_> {
         let up = (bar.1 - d.start).vec();
         let along = (bar.0 - bar.1).vec();
         let height = up.length() as Nm;
-        d.kind = DimensionKind::Aligned {
-            height: if up.cross(along) > 0.0 {
-                -height
-            } else {
-                height
-            },
-        };
+        d.kind = DimensionKind::Aligned { height: if up.cross(along) > 0.0 { -height } else { height } };
         d.line_width = self.length(node, "width").unwrap_or(d.line_width);
         d.format.units = units_of(&d.text.text);
         Some(d)
@@ -392,11 +339,7 @@ impl Reader<'_> {
 /// The unit a value such as `12,5 mm` was written with.
 fn units_of(text: &str) -> Units {
     let number = |c: char| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+');
-    let unit = text
-        .trim()
-        .trim_start_matches(number)
-        .trim_start()
-        .to_lowercase();
+    let unit = text.trim().trim_start_matches(number).trim_start().to_lowercase();
     let unit: String = unit.chars().take(2).collect();
     match unit.as_str() {
         "in" | "\"" => Units::Inch,
@@ -413,15 +356,9 @@ fn upright_box(start: Pt, end: Pt, angle: Angle, fp: Option<&Transform>) -> [Pt;
     if let Some(fp) = fp {
         let middle = pt((start.x + end.x) / 2, (start.y + end.y) / 2);
         let half = |a: Nm, b: Nm, scale: f64| round(((b - a).abs() / 2) as f64 * scale).abs();
-        let half = pt(
-            half(start.x, end.x, fp.scale.0),
-            half(start.y, end.y, fp.scale.1),
-        );
+        let half = pt(half(start.x, end.x, fp.scale.0), half(start.y, end.y, fp.scale.1));
         let middle = fp.apply(middle);
-        r = Rect {
-            min: middle - half,
-            max: middle + half,
-        };
+        r = Rect { min: middle - half, max: middle + half };
     }
     let center = pt((r.min.x + r.max.x) / 2, (r.min.y + r.max.y) / 2);
     [r.min, pt(r.max.x, r.min.y), r.max, pt(r.min.x, r.max.y)]

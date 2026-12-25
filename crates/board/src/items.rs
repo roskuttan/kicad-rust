@@ -115,10 +115,7 @@ impl Board {
     pub(crate) fn refresh(&mut self, changed: &HashSet<NodeId>) {
         let mut old = Items::take_from(self);
         let mut items = Items::default();
-        let (names, nets) = (
-            std::mem::take(&mut self.names),
-            std::mem::take(&mut self.nets),
-        );
+        let (names, nets) = (std::mem::take(&mut self.names), std::mem::take(&mut self.nets));
         let mut r = Reader::resume(&self.doc, self.version, names, nets);
         for n in self.doc.args(self.doc.root()) {
             let Some(head) = self.doc.head(n) else {

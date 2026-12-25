@@ -4,13 +4,8 @@ use rayon::prelude::*;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-const EXTENSIONS: &[&str] = &[
-    "kicad_pcb",
-    "kicad_sch",
-    "kicad_mod",
-    "kicad_sym",
-    "kicad_wks",
-];
+const EXTENSIONS: &[&str] =
+    &["kicad_pcb", "kicad_sch", "kicad_mod", "kicad_sym", "kicad_wks"];
 
 enum Verdict {
     /// Our output is the file, byte for byte.
@@ -88,9 +83,5 @@ pub fn run(paths: &[&str], verbose: bool) -> crate::Outcome {
         bytes as f64 / 1e6,
         bytes as f64 / 1e6 / time.as_secs_f64().max(1e-9)
     );
-    Ok(if changed == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+    Ok(if changed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

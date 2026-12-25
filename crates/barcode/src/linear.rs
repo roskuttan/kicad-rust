@@ -4,50 +4,13 @@ use crate::Pattern;
 
 /// Widths of bars and gaps by [`ALPHABET`], then the start and stop sign.
 const CODE_39: [&str; 44] = [
-    "111221211",
-    "211211112",
-    "112211112",
-    "212211111",
-    "111221112",
-    "211221111",
-    "112221111",
-    "111211212",
-    "211211211",
-    "112211211",
-    "211112112",
-    "112112112",
-    "212112111",
-    "111122112",
-    "211122111",
-    "112122111",
-    "111112212",
-    "211112211",
-    "112112211",
-    "111122211",
-    "211111122",
-    "112111122",
-    "212111121",
-    "111121122",
-    "211121121",
-    "112121121",
-    "111111222",
-    "211111221",
-    "112111221",
-    "111121221",
-    "221111112",
-    "122111112",
-    "222111111",
-    "121121112",
-    "221121111",
-    "122121111",
-    "121111212",
-    "221111211",
-    "122111211",
-    "121212111",
-    "121211121",
-    "121112121",
-    "111212121",
-    "121121211",
+    "111221211", "211211112", "112211112", "212211111", "111221112", "211221111", "112221111",
+    "111211212", "211211211", "112211211", "211112112", "112112112", "212112111", "111122112",
+    "211122111", "112122111", "111112212", "211112211", "112112211", "111122211", "211111122",
+    "112111122", "212111121", "111121122", "211121121", "112121121", "111111222", "211111221",
+    "112111221", "111121221", "221111112", "122111112", "222111111", "121121112", "221121111",
+    "122121111", "121111212", "221111211", "122111211", "121212111", "121211121", "121112121",
+    "111212121", "121121211",
 ];
 
 /// Widths of bars and gaps by value. 103 to 105 start in set A, B or C.
@@ -75,10 +38,7 @@ fn bars<'a>(widths: impl IntoIterator<Item = &'a str>) -> Pattern {
     for (i, w) in widths.into_iter().flat_map(str::bytes).enumerate() {
         dark.extend(std::iter::repeat_n(i % 2 == 0, (w - b'0') as usize));
     }
-    Pattern {
-        width: dark.len(),
-        dark,
-    }
+    Pattern { width: dark.len(), dark }
 }
 
 pub fn code_39(text: &str) -> Option<Pattern> {
@@ -110,12 +70,7 @@ pub fn code_128(text: &str) -> Option<Pattern> {
         return None;
     }
     let values = values(text.as_bytes());
-    let sum = values
-        .iter()
-        .enumerate()
-        .map(|(i, &v)| i.max(1) * v as usize)
-        .sum::<usize>()
-        % 103;
+    let sum = values.iter().enumerate().map(|(i, &v)| i.max(1) * v as usize).sum::<usize>() % 103;
     let signs = values.iter().map(|&v| CODE_128[v as usize]);
     Some(bars(signs.chain([CODE_128[sum], "2331112"])))
 }
@@ -123,8 +78,7 @@ pub fn code_128(text: &str) -> Option<Pattern> {
 /// The shortest row of values for `text`, start sign included.
 fn values(text: &[u8]) -> Vec<u8> {
     let sets = [Set::C, Set::B, Set::A];
-    let pair =
-        |i: usize| text[i].is_ascii_digit() && text.get(i + 1).is_some_and(u8::is_ascii_digit);
+    let pair = |i: usize| text[i].is_ascii_digit() && text.get(i + 1).is_some_and(u8::is_ascii_digit);
     let shifted = |set, c: u8| (set == Set::A && c >= 96) || (set == Set::B && c < 32);
     // From the end backwards, for each set the text before may have been written in.
     let mut best: Vec<[Step; 3]> = vec![[(0, Set::B); 3]; text.len() + 1];
@@ -135,15 +89,11 @@ fn values(text: &[u8]) -> Vec<u8> {
                 match set {
                     Set::C if pair(i) => Some(change + 1 + best[i + 2][set as usize].0),
                     Set::C => None,
-                    _ => Some(
-                        change + 1 + shifted(set, text[i]) as usize + best[i + 1][set as usize].0,
-                    ),
+                    _ => Some(change + 1 + shifted(set, text[i]) as usize + best[i + 1][set as usize].0),
                 }
             };
             let options = sets.iter().filter_map(|&s| Some((cost(s)?, s)));
-            best[i][from as usize] = options
-                .min_by_key(|&(n, _)| n)
-                .expect("set B takes everything");
+            best[i][from as usize] = options.min_by_key(|&(n, _)| n).expect("set B takes everything");
         }
     }
     // Any set can start, so the first change is free.

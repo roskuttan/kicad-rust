@@ -51,17 +51,8 @@ impl Arc {
         let start_angle = at(a);
         let to_mid = (at(m) - start_angle).rem_euclid(TAU);
         let to_end = (at(b) - start_angle).rem_euclid(TAU);
-        let sweep = if to_mid <= to_end {
-            to_end
-        } else {
-            to_end - TAU
-        };
-        Some(Circle {
-            center,
-            radius,
-            start_angle,
-            sweep,
-        })
+        let sweep = if to_mid <= to_end { to_end } else { to_end - TAU };
+        Some(Circle { center, radius, start_angle, sweep })
     }
 
     /// Points along the arc, ends included, never further than `tolerance` nm from the true arc.
@@ -87,11 +78,7 @@ impl Arc {
         if let Some(c) = self.circle() {
             for quarter in 0..4 {
                 let a = quarter as f64 * TAU / 4.0;
-                let from_start = if c.sweep >= 0.0 {
-                    a - c.start_angle
-                } else {
-                    c.start_angle - a
-                };
+                let from_start = if c.sweep >= 0.0 { a - c.start_angle } else { c.start_angle - a };
                 if from_start.rem_euclid(TAU) <= c.sweep.abs() {
                     r.add((c.center + Vec2::new(a.cos(), a.sin()).scaled(c.radius)).round());
                 }

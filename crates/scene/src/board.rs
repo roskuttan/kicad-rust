@@ -2,9 +2,9 @@ use crate::flash::{Ends, Ring};
 use crate::pad::{mask_growth, paste_growth};
 use crate::sink::Sink;
 use crate::stroke::{Dashes, Look};
+use crate::{dimension, ending};
 use crate::text::shown;
 use crate::{Scene, Source, Surface, TOLERANCE};
-use crate::{dimension, ending};
 use ecad_board::*;
 use ecad_geom::{Pt, pt};
 
@@ -13,18 +13,12 @@ const PASTES: LayerSet = LayerSet::of(&[Layer::F_PASTE, Layer::B_PASTE]);
 
 /// Builds everything that is drawn on the board.
 pub fn build(board: &Board) -> Scene {
-    let enabled = board
-        .layers
-        .iter()
-        .fold(LayerSet::EMPTY, |set, l| set | LayerSet::of(&[l.layer]));
+    let enabled = board.layers.iter().fold(LayerSet::EMPTY, |set, l| set | LayerSet::of(&[l.layer]));
     let b = Builder {
         board,
         enabled,
         ends: Ends::new(board),
-        dashes: Dashes {
-            dash: board.dash_ratio,
-            gap: board.gap_ratio,
-        },
+        dashes: Dashes { dash: board.dash_ratio, gap: board.gap_ratio },
         mask: board.margins.mask.unwrap_or(0),
     };
     let mut sink = Sink::new();
@@ -91,90 +85,37 @@ impl Builder<'_> {
         for (f, fp) in board.footprints.iter().enumerate() {
             let footprint = f as u32;
             for (i, z) in fp.zones.iter().enumerate() {
-                sink.begin(
-                    Source::FootprintZone {
-                        footprint,
-                        zone: i as u32,
-                    },
-                    z.net,
-                );
+                sink.begin(Source::FootprintZone { footprint, zone: i as u32 }, z.net);
                 self.zone(sink, z);
             }
             for (i, s) in fp.shapes.iter().enumerate() {
-                sink.begin(
-                    Source::FootprintShape {
-                        footprint,
-                        shape: i as u32,
-                    },
-                    s.net,
-                );
+                sink.begin(Source::FootprintShape { footprint, shape: i as u32 }, s.net);
                 self.shape(sink, s);
             }
             for (i, p) in fp.pads.iter().enumerate() {
-                sink.begin(
-                    Source::Pad {
-                        footprint,
-                        pad: i as u32,
-                    },
-                    p.net,
-                );
-                self.pad(
-                    sink,
-                    footprint,
-                    p,
-                    &p.margins.or(fp.margins).or(board.margins),
-                );
+                sink.begin(Source::Pad { footprint, pad: i as u32 }, p.net);
+                self.pad(sink, footprint, p, &p.margins.or(fp.margins).or(board.margins));
             }
             for (i, t) in fp.texts.iter().enumerate() {
                 if t.visible {
-                    sink.begin(
-                        Source::FootprintText {
-                            footprint,
-                            text: i as u32,
-                        },
-                        NetId::NONE,
-                    );
+                    sink.begin(Source::FootprintText { footprint, text: i as u32 }, NetId::NONE);
                     self.text(sink, t, Some(fp));
                 }
             }
             for (i, b) in fp.text_boxes.iter().enumerate() {
-                sink.begin(
-                    Source::FootprintTextBox {
-                        footprint,
-                        text_box: i as u32,
-                    },
-                    NetId::NONE,
-                );
+                sink.begin(Source::FootprintTextBox { footprint, text_box: i as u32 }, NetId::NONE);
                 self.text_box(sink, b, Some(fp));
             }
             for (i, t) in fp.tables.iter().enumerate() {
-                sink.begin(
-                    Source::FootprintTable {
-                        footprint,
-                        table: i as u32,
-                    },
-                    NetId::NONE,
-                );
+                sink.begin(Source::FootprintTable { footprint, table: i as u32 }, NetId::NONE);
                 self.table(sink, t, Some(fp));
             }
             for (i, b) in fp.barcodes.iter().enumerate() {
-                sink.begin(
-                    Source::FootprintBarcode {
-                        footprint,
-                        barcode: i as u32,
-                    },
-                    NetId::NONE,
-                );
+                sink.begin(Source::FootprintBarcode { footprint, barcode: i as u32 }, NetId::NONE);
                 self.barcode(sink, b, Some(fp));
             }
             for (i, d) in fp.dimensions.iter().enumerate() {
-                sink.begin(
-                    Source::FootprintDimension {
-                        footprint,
-                        dimension: i as u32,
-                    },
-                    NetId::NONE,
-                );
+                sink.begin(Source::FootprintDimension { footprint, dimension: i as u32 }, NetId::NONE);
                 self.dimension(sink, d, Some(fp));
             }
         }
@@ -205,15 +146,8 @@ impl Builder<'_> {
         };
         draw(t.layer, t.width);
         if t.mask_opening {
-            let mask = if t.layer == Layer::B_CU {
-                Layer::B_MASK
-            } else {
-                Layer::F_MASK
-            };
-            draw(
-                mask,
-                (t.width + 2 * t.mask_margin.unwrap_or(self.mask)).max(0),
-            );
+            let mask = if t.layer == Layer::B_CU { Layer::B_MASK } else { Layer::F_MASK };
+            draw(mask, (t.width + 2 * t.mask_margin.unwrap_or(self.mask)).max(0));
         }
     }
 
@@ -308,10 +242,7 @@ impl Builder<'_> {
 
     fn shape(&self, sink: &mut Sink, s: &Shape) {
         for l in self.on(s.layers) {
-            let mut look = Look {
-                fill: s.fill,
-                ..self.look(s.width, s.style)
-            };
+            let mut look = Look { fill: s.fill, ..self.look(s.width, s.style) };
             if MASKS.contains(l) && s.layers.iter().any(|l| l.is_copper()) {
                 look.grow = s.mask_margin.unwrap_or(self.mask);
                 if s.fill != Fill::None {
@@ -328,13 +259,7 @@ impl Builder<'_> {
     }
 
     fn look(&self, width: i32, style: LineStyle) -> Look {
-        Look {
-            width,
-            style,
-            fill: Fill::None,
-            dashes: self.dashes,
-            grow: 0,
-        }
+        Look { width, style, fill: Fill::None, dashes: self.dashes, grow: 0 }
     }
 
     fn barcode(&self, sink: &mut Sink, b: &Barcode, fp: Option<&Footprint>) {
@@ -351,16 +276,9 @@ impl Builder<'_> {
         let s = Surface::Layer(t.layer);
         let half = t.size / 2;
         let radius = if t.diagonal { half } else { t.size / 3 };
-        let ring = Geometry::Circle {
-            center: t.position,
-            radius,
-        };
+        let ring = Geometry::Circle { center: t.position, radius };
         sink.drawing(s, &ring, self.look(t.width, LineStyle::Solid));
-        let arms = if t.diagonal {
-            [pt(half, half), pt(half, -half)]
-        } else {
-            [pt(half, 0), pt(0, half)]
-        };
+        let arms = if t.diagonal { [pt(half, half), pt(half, -half)] } else { [pt(half, 0), pt(0, half)] };
         for arm in arms {
             let (a, b) = (t.position - arm, t.position + arm);
             sink.line(s, a.vec(), b.vec(), t.width as f64);
@@ -394,25 +312,13 @@ impl Builder<'_> {
         }
         if let Some(stroke) = b.border {
             let [a, .., d] = b.corners;
-            self.edges(
-                sink,
-                s,
-                b.corners.windows(2).map(|w| (w[0], w[1])).chain([(d, a)]),
-                stroke,
-            );
+            self.edges(sink, s, b.corners.windows(2).map(|w| (w[0], w[1])).chain([(d, a)]), stroke);
         }
     }
 
     fn table(&self, sink: &mut Sink, t: &Table, fp: Option<&Footprint>) {
         for c in &t.cells {
-            self.text_box(
-                sink,
-                &TextBox {
-                    border: None,
-                    ..c.content.clone()
-                },
-                fp,
-            );
+            self.text_box(sink, &TextBox { border: None, ..c.content.clone() }, fp);
         }
         if !self.enabled.contains(t.layer) {
             return;
@@ -424,14 +330,10 @@ impl Builder<'_> {
             let [_, b, c1, d] = c.content.corners;
             let header = t.header.filter(|_| row == 0);
             if c.span.0 > 0 && column + c.span.0 < t.columns {
-                header
-                    .or(t.column_lines)
-                    .inspect(|&stroke| self.edges(sink, s, [(b, c1)], stroke));
+                header.or(t.column_lines).inspect(|&stroke| self.edges(sink, s, [(b, c1)], stroke));
             }
             if c.span.1 > 0 && row + c.span.1 < rows {
-                header
-                    .or(t.row_lines)
-                    .inspect(|&stroke| self.edges(sink, s, [(c1, d)], stroke));
+                header.or(t.row_lines).inspect(|&stroke| self.edges(sink, s, [(c1, d)], stroke));
             }
         }
         if let Some(stroke) = t.outline {
@@ -443,13 +345,7 @@ impl Builder<'_> {
         }
     }
 
-    fn edges(
-        &self,
-        sink: &mut Sink,
-        s: Surface,
-        edges: impl IntoIterator<Item = (Pt, Pt)>,
-        stroke: Stroke,
-    ) {
+    fn edges(&self, sink: &mut Sink, s: Surface, edges: impl IntoIterator<Item = (Pt, Pt)>, stroke: Stroke) {
         for (a, b) in edges {
             let line = Geometry::Line(a, b);
             sink.drawing(s, &line, self.look(stroke.width, stroke.style));

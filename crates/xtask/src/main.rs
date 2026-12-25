@@ -7,12 +7,7 @@ use std::path::Path;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["stroke-font", kicad] => stroke_font(Path::new(kicad)),
         _ => Err("usage: xtask stroke-font KICAD_SOURCE".into()),
     }
@@ -22,10 +17,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// original: two letters per point, relative to 'R'.
 fn stroke_font(kicad: &Path) -> Result<(), Box<dyn Error>> {
     let source = std::fs::read_to_string(kicad.join("common/newstroke_font.cpp"))?;
-    let table = source
-        .split_once("newstroke_font[] =")
-        .ok_or("glyph table not found")?
-        .1;
+    let table = source.split_once("newstroke_font[] =").ok_or("glyph table not found")?.1;
     let mut out = String::new();
     let mut count = 0;
     for line in table.lines() {
@@ -33,15 +25,10 @@ fn stroke_font(kicad: &Path) -> Result<(), Box<dyn Error>> {
         if line.starts_with("};") {
             break;
         }
-        let Some(rest) = line.strip_prefix('"') else {
-            continue;
-        };
+        let Some(rest) = line.strip_prefix('"') else { continue };
         let mut chars = rest.chars();
         loop {
-            match chars
-                .next()
-                .ok_or_else(|| format!("unterminated glyph: {line}"))?
-            {
+            match chars.next().ok_or_else(|| format!("unterminated glyph: {line}"))? {
                 '"' => break,
                 '\\' => out.push(chars.next().ok_or("dangling escape")?),
                 c => out.push(c),

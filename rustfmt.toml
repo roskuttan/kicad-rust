@@ -1,0 +1,3 @@
+# The code is laid out by hand where that reads better, so do not format whole files you did not
+# write.
+use_small_heuristics = "Max"

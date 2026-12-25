@@ -20,19 +20,10 @@ fn one(path: &std::path::Path) -> crate::Outcome {
     let took = start.elapsed();
     let pads: usize = b.footprints.iter().map(|f| f.pads.len()).sum();
     let copper = b.layers.iter().filter(|l| l.layer.is_copper()).count();
-    println!(
-        "{} (format {}, read in {took:.1?})",
-        path.display(),
-        b.version
-    );
+    println!("{} (format {}, read in {took:.1?})", path.display(), b.version);
     println!("  {copper} copper layers, {} nets", b.nets.len() - 1);
     println!("  {} footprints, {pads} pads", b.footprints.len());
-    println!(
-        "  {} tracks, {} vias, {} zones",
-        b.tracks.len(),
-        b.vias.len(),
-        b.zones.len()
-    );
+    println!("  {} tracks, {} vias, {} zones", b.tracks.len(), b.vias.len(), b.zones.len());
     println!("  {} drawings, {} texts", b.shapes.len(), b.texts.len());
     for (kind, n) in count_others(&b) {
         println!("  not interpreted yet: {n} x {kind}");
@@ -45,10 +36,7 @@ fn one(path: &std::path::Path) -> crate::Outcome {
 
 fn count_others(b: &Board) -> BTreeMap<String, usize> {
     let mut m = BTreeMap::new();
-    let inner = b
-        .footprints
-        .iter()
-        .flat_map(|f| f.others.iter().map(|o| format!("footprint/{}", o.0)));
+    let inner = b.footprints.iter().flat_map(|f| f.others.iter().map(|o| format!("footprint/{}", o.0)));
     for k in b.others.iter().map(|o| o.0.clone()).chain(inner) {
         *m.entry(k).or_default() += 1;
     }
@@ -74,10 +62,8 @@ fn many(files: &[std::path::PathBuf]) -> crate::Outcome {
             Err(e) => println!("cannot read {}: {e}", files[i].display()),
             Ok((o, w)) => {
                 read += 1;
-                o.into_iter()
-                    .for_each(|(k, n)| *others.entry(k).or_default() += n);
-                w.into_iter()
-                    .for_each(|m| warnings.entry(m).or_insert((0, i)).0 += 1);
+                o.into_iter().for_each(|(k, n)| *others.entry(k).or_default() += n);
+                w.into_iter().for_each(|m| warnings.entry(m).or_insert((0, i)).0 += 1);
             }
         }
     }

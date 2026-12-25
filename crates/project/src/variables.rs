@@ -17,9 +17,7 @@ pub fn expand(text: &str, depth: u32, lookup: &dyn Fn(&str, u32) -> Option<Strin
     while let Some(start) = next_opening(rest) {
         let is_formula = rest[start..].starts_with('@');
         let inside = &rest[start + 2..];
-        let Some(end) = closing_brace(inside) else {
-            break;
-        };
+        let Some(end) = closing_brace(inside) else { break };
         // `\\${NAME}` stands for itself.
         if let Some(before) = rest[..start].strip_suffix('\\') {
             out.push_str(before);

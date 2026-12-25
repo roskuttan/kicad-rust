@@ -1,8 +1,6 @@
 //! Works out what a dimension looks like. Follows `PCB_DIMENSION_BASE` and its kinds.
 
-use ecad_board::{
-    Dimension, DimensionFormat, DimensionKind, Text, TextFrame, TextPlace, Units, UnitsStyle,
-};
+use ecad_board::{Dimension, DimensionFormat, DimensionKind, Text, TextFrame, TextPlace, Units, UnitsStyle};
 use ecad_geom::{Angle, Nm, Pt, Rect, pt, round};
 
 const HALF_ARROW: f64 = 27.5;
@@ -19,11 +17,7 @@ pub struct Drawing {
 impl Drawing {
     /// `resolve` fills in names such as `${TITLE}` in a text.
     pub fn new(d: &Dimension, resolve: impl Fn(&str) -> String) -> Drawing {
-        let mut out = Drawing {
-            text: d.text.clone(),
-            lines: Vec::new(),
-            circle: None,
-        };
+        let mut out = Drawing { text: d.text.clone(), lines: Vec::new(), circle: None };
         match d.kind {
             DimensionKind::Aligned { height } => out.aligned(d, height, None, &resolve),
             DimensionKind::Orthogonal { height, vertical } => {
@@ -42,13 +36,7 @@ impl Drawing {
     }
 
     /// `vertical` is set for a dimension that measures along one axis only.
-    fn aligned(
-        &mut self,
-        d: &Dimension,
-        height: Nm,
-        vertical: Option<bool>,
-        resolve: &dyn Fn(&str) -> String,
-    ) {
+    fn aligned(&mut self, d: &Dimension, height: Nm, vertical: Option<bool>, resolve: &dyn Fn(&str) -> String) {
         let span = d.end - d.start;
         let up = match vertical {
             Some(false) => pt(0, height),
@@ -105,11 +93,7 @@ impl Drawing {
         let frame = frame(t, grow);
         self.cut_line(&frame, bar_start, bar_end);
 
-        let (from, to, tail) = if d.inward {
-            (180.0, 0.0, 2 * d.arrow_length)
-        } else {
-            (0.0, 180.0, 0)
-        };
+        let (from, to, tail) = if d.inward { (180.0, 0.0, 2 * d.arrow_length) } else { (0.0, 180.0, 0) };
         let along = direction(if vertical.is_none() { span } else { bar });
         self.arrow(bar_start, along + Angle(from), d.arrow_length, tail);
         self.arrow(bar_end, along + Angle(to), d.arrow_length, tail);
@@ -135,8 +119,7 @@ impl Drawing {
         self.arrow(start, direction(first), d.arrow_length, 0);
         match style {
             TextFrame::Rect if has_text => {
-                self.lines
-                    .extend((0..4).map(|i| (frame[i], frame[(i + 1) % 4])));
+                self.lines.extend((0..4).map(|i| (frame[i], frame[(i + 1) % 4])));
             }
             TextFrame::Circle if has_text => self.circle = Some((middle, radius as Nm)),
             _ => {}
@@ -205,27 +188,17 @@ fn readable(a: Angle) -> Angle {
 
 fn resized(v: Pt, length: Nm) -> Pt {
     let now = v.vec().length();
-    if now == 0.0 {
-        Pt::default()
-    } else {
-        v.vec().scaled(length as f64 / now).round()
-    }
+    if now == 0.0 { Pt::default() } else { v.vec().scaled(length as f64 / now).round() }
 }
 
 fn center(r: Rect) -> Pt {
-    pt(
-        r.min.x + (r.max.x - r.min.x) / 2,
-        r.min.y + (r.max.y - r.min.y) / 2,
-    )
+    pt(r.min.x + (r.max.x - r.min.x) / 2, r.min.y + (r.max.y - r.min.y) / 2)
 }
 
 fn grown_bounds(t: &Text, up: Nm) -> Rect {
     let r = ecad_text::bounds(&t.text, t.position, &crate::text::style(t));
     let by = pt(t.size.x / 2, up);
-    Rect {
-        min: r.min - by,
-        max: r.max + by,
-    }
+    Rect { min: r.min - by, max: r.max + by }
 }
 
 /// The room around the text that lines stay out of.
@@ -266,17 +239,9 @@ fn first_hit_circle(middle: Pt, radius: f64, a: Pt, b: Pt) -> Option<Pt> {
     if a == b || from.length() <= radius {
         return None;
     }
-    let (qa, half_b, c) = (
-        along.dot(along),
-        from.dot(along),
-        from.dot(from) - radius * radius,
-    );
+    let (qa, half_b, c) = (along.dot(along), from.dot(along), from.dot(from) - radius * radius);
     let root = half_b * half_b - qa * c;
-    let t = if root < 0.0 {
-        1.0
-    } else {
-        (-half_b - root.sqrt()) / qa
-    };
+    let t = if root < 0.0 { 1.0 } else { (-half_b - root.sqrt()) / qa };
     let t = if (0.0..1.0).contains(&t) { t } else { 1.0 };
     Some((a.vec() + along.scaled(t)).round())
 }
@@ -313,3 +278,4 @@ fn words(f: &DimensionFormat, measured: Nm) -> String {
     };
     format!("{}{value}{unit}{}", f.prefix, f.suffix)
 }
+

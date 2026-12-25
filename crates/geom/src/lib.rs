@@ -34,10 +34,7 @@ pub const fn pt(x: Nm, y: Nm) -> Pt {
 
 impl Pt {
     pub fn vec(self) -> Vec2 {
-        Vec2 {
-            x: self.x as f64,
-            y: self.y as f64,
-        }
+        Vec2 { x: self.x as f64, y: self.y as f64 }
     }
 
     pub fn distance(self, other: Pt) -> f64 {
@@ -197,11 +194,7 @@ pub struct Transform {
 
 impl Default for Transform {
     fn default() -> Self {
-        Transform {
-            translate: Pt::default(),
-            rotate: Angle::ZERO,
-            scale: (1.0, 1.0),
-        }
+        Transform { translate: Pt::default(), rotate: Angle::ZERO, scale: (1.0, 1.0) }
     }
 }
 
@@ -249,10 +242,7 @@ impl Default for Rect {
 }
 
 impl Rect {
-    pub const EMPTY: Rect = Rect {
-        min: pt(Nm::MAX, Nm::MAX),
-        max: pt(Nm::MIN, Nm::MIN),
-    };
+    pub const EMPTY: Rect = Rect { min: pt(Nm::MAX, Nm::MAX), max: pt(Nm::MIN, Nm::MIN) };
 
     pub fn of(points: impl IntoIterator<Item = Pt>) -> Rect {
         let mut r = Rect::EMPTY;
@@ -280,10 +270,7 @@ impl Rect {
         if self.is_empty() {
             return self;
         }
-        Rect {
-            min: self.min - pt(by, by),
-            max: self.max + pt(by, by),
-        }
+        Rect { min: self.min - pt(by, by), max: self.max + pt(by, by) }
     }
 
     pub fn contains(&self, p: Pt) -> bool {
@@ -291,10 +278,7 @@ impl Rect {
     }
 
     pub fn touches(&self, o: &Rect) -> bool {
-        self.min.x <= o.max.x
-            && o.min.x <= self.max.x
-            && self.min.y <= o.max.y
-            && o.min.y <= self.max.y
+        self.min.x <= o.max.x && o.min.x <= self.max.x && self.min.y <= o.max.y && o.min.y <= self.max.y
     }
 
     /// Width and height. These do not fit [`Nm`] for the largest rectangles.
@@ -302,9 +286,6 @@ impl Rect {
         if self.is_empty() {
             return (0, 0);
         }
-        (
-            self.max.x as i64 - self.min.x as i64,
-            self.max.y as i64 - self.min.y as i64,
-        )
+        (self.max.x as i64 - self.min.x as i64, self.max.y as i64 - self.min.y as i64)
     }
 }
