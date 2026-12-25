@@ -199,6 +199,62 @@ fn page() -> Page {
     Page::parse(PAGE).unwrap()
 }
 
+/// Whether a pin of a part that moves ends up on a pin or wire of others.
+fn lands_on_something(p: &Page, part: NodeId, by: Pt) -> bool {
+    let points = p.connection_points();
+    let on = |[a, b]: [Pt; 2], p: Pt| {
+        let (d, e) = (b - a, p - a);
+        d.x as i64 * e.y as i64 == d.y as i64 * e.x as i64
+            && (a.x.min(b.x)..=a.x.max(b.x)).contains(&p.x)
+            && (a.y.min(b.y)..=a.y.max(b.y)).contains(&p.y)
+    };
+    points[&part].iter().any(|&from| {
+        let to = from + by;
+        let others = points.iter().filter(|(n, _)| **n != part);
+        let lines = p.lines.iter().map(|l| [l.from, l.to]).filter(|&l| !on(l, from));
+        others.flat_map(|(_, all)| all).any(|&p| p == to) || lines.into_iter().any(|l| on(l, to))
+    })
+}
+
+/// Drags every part by whole grid steps, which puts new corners where other wires are.
+#[test]
+#[ignore = "for lists of schematics"]
+fn drags_on_the_grid() {
+    let list = std::env::var("ECAD_SCHEMATICS").unwrap();
+    let (mut tried, mut changed, mut time) = (0, 0, std::time::Duration::ZERO);
+    for path in std::fs::read_to_string(list).unwrap().lines() {
+        let Ok(mut d) = Design::load(Path::new(path)) else { continue };
+        let before = nets(&d);
+        for page in 0..d.pages.len() {
+            let parts: Vec<NodeId> = d.pages[page].1.symbols.iter().map(|s| s.node).collect();
+            for (i, n) in parts.into_iter().enumerate() {
+                let by = [(1, 1), (0, 2), (7, 12), (-2, 0), (-3, -2), (0, -5)][i % 6];
+                let by = pt(by.0 * 50 * MIL, by.1 * 50 * MIL);
+                if lands_on_something(&d.pages[page].1, n, by) {
+                    continue;
+                }
+                let start = std::time::Instant::now();
+                d.edit(page, "Drag", |e| e.drag(&[n], by).and_then(|_| e.tidy())).unwrap();
+                time = time.max(start.elapsed());
+                tried += 1;
+                if nets(&d) != before {
+                    changed += 1;
+                    if std::env::var("ECAD_SAY").is_ok() {
+                        let s = d.pages[page].1.symbols.iter().find(|s| s.node == n).unwrap();
+                        let name = s.field("Reference").unwrap_or("").to_owned();
+                        println!(
+                            "{path}: page {page}: {name} by {by:?}: {}",
+                            difference(&before, &nets(&d))
+                        );
+                    }
+                }
+                d.undo();
+            }
+        }
+    }
+    println!("{changed} of {tried} drags change nets, the slowest took {time:?}");
+}
+
 #[test]
 fn a_straight_wire_stays_straight() {
     let mut p = Page::parse(
@@ -336,4 +392,52 @@ fn wires_are_tidied() {
     assert_eq!(shape(&mut page(&cross)).1, []);
     let cross = [wire("0 0", "20 0"), wire("10 -10", "10 10"), dot];
     assert_eq!(shape(&mut page(&cross)).1, [(10, 0)]);
+}
+
+/// A sheet with four pins side by side, whose wires end at pins of another sheet or in labels.
+#[test]
+fn wires_side_by_side_stay_apart() {
+    let pin = |name: &str, y: i32, x: i32| {
+        format!("(pin \"{name}\" input (at {x} {y} 0) (uuid \"{name}{x}\"))")
+    };
+    let sheet = |x: i32, pins: String| {
+        format!(
+            "(sheet (at {x} 0) (size 20 50) (uuid \"s{x}\")
+              (property \"Sheetname\" \"S\") (property \"Sheetfile\" \"s.kicad_sch\") {pins})"
+        )
+    };
+    let rows = [10, 12, 14, 16];
+    let names = ["a", "b", "c", "d"];
+    let all = |x: i32| (0..4).map(|i| pin(names[i], rows[i], x)).collect::<String>();
+    let wires = |to: i32| {
+        let wire = |y| format!("(wire (pts (xy 20 {y}) (xy {to} {y})) (uuid \"w{y}\"))");
+        rows.map(wire).concat()
+    };
+    let labels = rows.map(|y| format!("(label \"L{y}\" (at 30 {y} 0) (uuid \"l{y}\"))")).concat();
+    let mm = |x: i32, y: i32| pt(x * 1_000_000, y * 1_000_000);
+    let drag = |parts: &str| {
+        let head = "(kicad_sch (version 20260710) (uuid \"p\")";
+        let mut p = Page::parse(format!("{head} {parts})")).unwrap();
+        let first = p.sheets[0].node;
+        p.edit("Drag", |e| e.drag(&[first], mm(0, 2)).and_then(|_| e.tidy())).unwrap();
+        p
+    };
+
+    // Each wire has its corners behind those of the one before, and none touch.
+    let p = drag(&(sheet(0, all(20)) + &sheet(40, all(40)) + &wires(40)));
+    assert_eq!((p.lines.len(), p.junctions.len()), (11, 0));
+    let mut corners: Vec<(i32, i32)> = p
+        .lines
+        .iter()
+        .filter(|l| l.from.x == l.to.x)
+        .map(|l| (l.from.y.min(l.to.y), l.from.x))
+        .collect();
+    corners.sort();
+    assert!(corners.windows(2).all(|w| w[0].1 < w[1].1), "{corners:?}");
+
+    // Labels on short wires go along, and the wires stay as they are.
+    let p = drag(&(sheet(0, all(20)) + &wires(30) + &labels));
+    let lines: Vec<_> = p.lines.iter().map(|l| (l.from, l.to)).collect();
+    assert_eq!(lines, rows.map(|y| (mm(20, y + 2), mm(30, y + 2))));
+    assert_eq!(p.labels.iter().map(|l| l.at).collect::<Vec<_>>(), rows.map(|y| mm(30, y + 2)));
 }

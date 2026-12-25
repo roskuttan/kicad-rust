@@ -1,5 +1,6 @@
 //! Moves items together with the wires at their ends.
 
+use crate::bends::{Nets, Taken};
 use crate::design::PlacedPin;
 use crate::edit::Edit;
 use crate::model::*;
@@ -23,8 +24,22 @@ struct Wire {
 impl Wire {
     /// Whether `p` is on the wire, but not at an end.
     fn passes(&self, p: Pt) -> bool {
-        on_segment(self.ends, p) && !self.ends.contains(&p)
+        on_inside(self.ends, p)
     }
+
+    /// The end that moves, if the other one does not.
+    fn one_moved(&self) -> Option<usize> {
+        match self.moved {
+            [true, false] => Some(0),
+            [false, true] => Some(1),
+            _ => None,
+        }
+    }
+}
+
+/// Whether `p` is on a line, but not at an end.
+fn on_inside(line: [Pt; 2], p: Pt) -> bool {
+    on_segment(line, p) && !line.contains(&p)
 }
 
 pub(crate) fn on_segment([a, b]: [Pt; 2], p: Pt) -> bool {
@@ -73,7 +88,8 @@ impl Page {
 
 impl Edit<'_> {
     /// Moves items and keeps what they are connected to connected. Wires follow, and straight
-    /// ones stay straight: they push the corner at their other end along, or get a new corner.
+    /// ones stay straight: they push the corner at their other end along, or get new corners
+    /// where they touch no other net. Short wires from a pin to a label go along whole.
     pub fn drag(&mut self, nodes: &[NodeId], by: Pt) -> Result<(), EditError> {
         self.page.read(false);
         let found = self.find(nodes)?;
@@ -119,11 +135,11 @@ impl Edit<'_> {
         }
         // Pins and bus entries hold a place. Labels, junctions and crosses go with the wires.
         let mut held: HashSet<Pt> = HashSet::new();
+        let mut pins: HashSet<Pt> = moving_pins.keys().copied().collect();
         let holders = page.symbols.iter().map(|s| s.node).chain(page.sheets.iter().map(|s| s.node));
         for n in holders.chain(page.bus_entries.iter().map(|e| e.node)) {
-            if !moving.contains(&n) {
-                held.extend(points.get(&n).into_iter().flatten());
-            }
+            let to = if moving.contains(&n) { &mut pins } else { &mut held };
+            to.extend(points.get(&n).into_iter().flatten());
         }
         for pin in moving_pins.keys() {
             held.remove(pin);
@@ -143,13 +159,16 @@ impl Edit<'_> {
         let target = |p: Pt| moving_pins.get(&p).copied().unwrap_or(p + by);
         let mut shifts: Vec<(NodeId, Pt)> = Vec::new();
         let mut added: Vec<(Option<NodeId>, [Pt; 2])> = Vec::new();
+        let mut kept: Vec<(Option<NodeId>, [Pt; 2])> = Vec::new();
         let going: Vec<([Pt; 2], NodeId)> = page
             .lines
             .iter()
             .filter(|l| moving.contains(&l.node))
             .map(|l| ([l.from, l.to], l.node))
             .collect();
-        for &p in &from {
+        let mut from_in_order: Vec<Pt> = from.iter().copied().collect();
+        from_in_order.sort_unstable_by_key(|p| (p.y * by.y.signum(), p.x * by.x.signum()));
+        for p in from_in_order {
             for &(i, e) in ends_at.get(&p).into_iter().flatten() {
                 wires[i].new[e] = target(p);
                 wires[i].moved[e] = true;
@@ -158,14 +177,12 @@ impl Edit<'_> {
             let has_dot = page.junctions.iter().any(|j| j.at == p && !moving.contains(&j.node));
             let stays = held.contains(&p) || (has_dot && crossing.is_some());
             if stays {
-                let (a, b) = (p, target(p));
                 // A new wire looks like the one it goes on from.
                 let model = crossing
                     .or_else(|| ends_at.get(&p).map(|e| &wires[e[0].0]))
                     .map(|w| w.node)
                     .or_else(|| going.iter().find(|(l, _)| on_segment(*l, p)).map(|(_, n)| *n));
-                let corner = pt(b.x, a.y);
-                added.extend([[a, corner], [corner, b]].map(|ends| (model, ends)));
+                kept.push((model, [p, target(p)]));
             }
             loose.retain(|&(n, at)| {
                 let goes = at == p && !stays;
@@ -176,13 +193,106 @@ impl Edit<'_> {
             });
         }
 
-        for i in 0..wires.len() {
-            let w = &wires[i];
-            let e = match w.moved {
-                [true, false] => 0,
-                [false, true] => 1,
-                _ => continue,
+        // A wire from a pin to a free end goes along whole, with its labels. So does a corner
+        // between two wires that both go along.
+        let is_free = |w: &Wire| {
+            !held.iter().any(|&p| on_segment(w.ends, p)) && !ends_at.keys().any(|&p| w.passes(p))
+        };
+        let mut whole: Vec<(Vec<usize>, Pt)> = Vec::new();
+        for (i, w) in wires.iter().enumerate() {
+            let Some(e) = w.one_moved() else { continue };
+            let (start, fixed, by) = (w.ends[e], w.ends[1 - e], w.new[e] - w.ends[e]);
+            let crossed = || page.lines.iter().any(|l| on_inside([l.from, l.to], fixed));
+            if start == fixed || from.contains(&fixed) || !is_free(w) || crossed() {
+                continue;
+            }
+            match ends_at[&fixed][..] {
+                [_] if pins.contains(&start) => whole.push((vec![i], by)),
+                [(a, _), (b, be)] if a == i => {
+                    let o = &wires[b];
+                    let same = o.one_moved() == Some(1 - be)
+                        && o.new[1 - be] - o.ends[1 - be] == by
+                        && is_free(o);
+                    if same {
+                        whole.push((vec![a, b], by));
+                    }
+                }
+                _ => {}
+            }
+        }
+        // They have to bend if they would come to lie on something that stays.
+        loop {
+            let lines = || whole.iter().flat_map(|(all, _)| all).map(|&i| &wires[i]);
+            let go: HashSet<Pt> = lines().flat_map(|w| w.ends).collect();
+            let stay: Vec<Pt> =
+                ends_at.keys().filter(|p| !from.contains(p)).chain(&held).copied().collect();
+            let blocked = |w: &Wire, by: Pt| {
+                let new = w.ends.map(|p| p + by);
+                stay.iter().any(|&p| !go.contains(&p) && on_segment(new, p))
             };
+            let before = whole.len();
+            let clear: Vec<bool> = whole
+                .iter()
+                .map(|(all, by)| !all.iter().any(|&i| blocked(&wires[i], *by)))
+                .collect();
+            let mut clear = clear.into_iter();
+            whole.retain(|_| clear.next().unwrap());
+            if whole.len() == before {
+                break;
+            }
+        }
+        for (i, by) in whole.into_iter().flat_map(|(all, by)| all.into_iter().map(move |i| (i, by)))
+        {
+            let line = wires[i].ends;
+            wires[i].new = line.map(|p| p + by);
+            wires[i].moved = [true; 2];
+            let going = loose.extract_if(.., |(_, at)| on_segment(line, *at));
+            shifts.extend(going.map(|(n, _)| (n, by)));
+        }
+
+        // What has its place already, so that the wires with new corners can keep away from it.
+        let places = held.iter().chain(&from).copied().chain(loose.iter().map(|(_, p)| *p));
+        let lines: Vec<[Pt; 2]> = page.lines.iter().map(|l| [l.from, l.to]).collect();
+        let bends = |w: &Wire| {
+            let Some(e) = w.one_moved() else { return false };
+            let ([a, b], end) = (w.ends, w.new[e]);
+            (a.y == b.y && end.y != a.y) || (a.x == b.x && end.x != a.x)
+        };
+        let mut order: Vec<usize> = (0..wires.len()).filter(|&i| bends(&wires[i])).collect();
+        // The first ones have their corner closest to what moves, the others behind them.
+        order.sort_by_key(|&i| {
+            let ([a, b], by) = (wires[i].ends, by);
+            if a.y == b.y { a.y * by.y.signum() } else { a.x * by.x.signum() }
+        });
+        let mut taken = Taken::default();
+        let mut nets = match order.is_empty() && kept.is_empty() {
+            true => Nets::new(&[], [].into_iter()),
+            false => Nets::new(&lines, places),
+        };
+        if !order.is_empty() || !kept.is_empty() {
+            for &[a, b] in going.iter().map(|(l, _)| l) {
+                taken.line(nets.of(a), [a + by, b + by]);
+            }
+            for w in wires.iter().filter(|w| !bends(w)) {
+                taken.line(nets.of(w.ends[0]), w.new);
+            }
+            for &p in &held {
+                taken.place(nets.of(p), p);
+            }
+            for &p in &pins {
+                taken.place(nets.of(p), target(p));
+            }
+            for &(_, at) in &loose {
+                if !order.iter().any(|&i| on_segment(wires[i].ends, at)) {
+                    taken.place(nets.of(at), at);
+                }
+            }
+        }
+
+        for &i in &order {
+            let w = &wires[i];
+            // Another wire may have pushed this one already.
+            let Some(e) = w.one_moved() else { continue };
             let (start, end, fixed) = (w.ends[e], w.new[e], w.ends[1 - e]);
             let level = start.y == fixed.y;
             let upright = start.x == fixed.x;
@@ -194,6 +304,7 @@ impl Edit<'_> {
             if across == Pt::default() {
                 continue;
             }
+            let net = nets.of(start);
             // The whole wire can go along if all that hangs on it is one that runs across.
             let at_corner: Vec<(usize, usize)> =
                 ends_at[&fixed].iter().copied().filter(|&(k, _)| k != i).collect();
@@ -203,34 +314,74 @@ impl Edit<'_> {
                 && !ends_at.keys().any(|&p| w.passes(p))
                 && !wires.iter().any(|o| o.passes(fixed));
             let push = match at_corner[..] {
-                [(k, ke)] if free && wires[k].is_bus == w.is_bus && !wires[k].moved[ke] => {
+                [(k, ke)]
+                    if free
+                        && wires[k].is_bus == w.is_bus
+                        && !wires[k].moved[ke]
+                        && !order.contains(&k) =>
+                {
                     let far = wires[k].ends[1 - ke];
                     let runs_across = if level { far.x == fixed.x } else { far.y == fixed.y };
-                    (runs_across && far != fixed).then_some((k, ke))
+                    let to = fixed + across;
+                    let new = [to, wires[k].new[1 - ke]];
+                    let clear = taken.is_free(net, &[end, to, new[1]])
+                        && !ends_at.keys().any(|&p| wires[k].passes(p) && !on_segment(new, p));
+                    (runs_across && far != fixed && clear).then_some((k, ke))
                 }
                 _ => None,
             };
             if let Some((k, ke)) = push {
-                let line = w.ends;
-                wires[i].new[1 - e] = fixed + across;
+                let (line, to) = (w.ends, fixed + across);
+                wires[i].new[1 - e] = to;
                 wires[i].moved[1 - e] = true;
-                wires[k].new[ke] = fixed + across;
+                wires[k].new[ke] = to;
                 wires[k].moved[ke] = true;
+                taken.line(net, wires[i].new);
+                taken.line(net, wires[k].new);
                 loose.retain(|&(n, at)| {
-                    let goes = on_segment(line, at);
-                    if goes {
-                        shifts.push((n, across));
-                    }
-                    !goes
+                    let lost = || on_segment(wires[k].ends, at) && !on_segment(wires[k].new, at);
+                    let by = match on_segment(line, at) {
+                        true => across,
+                        false if lost() => to - at,
+                        false => return true,
+                    };
+                    taken.place(net, at + by);
+                    shifts.push((n, by));
+                    false
                 });
             } else {
-                let corner = if level { pt(end.x, fixed.y) } else { pt(fixed.x, end.y) };
+                // Wires that end on this one do not move, but labels can.
+                let line = w.ends;
                 let node = w.node;
-                if corner != fixed {
-                    wires[i].new[e] = corner;
-                    added.push((Some(node), [corner, end]));
+                let stay: Vec<Pt> =
+                    ends_at.keys().chain(&held).copied().filter(|&p| w.passes(p)).collect();
+                let on = |way: &[Pt], p: Pt| way.windows(2).any(|w| on_segment([w[0], w[1]], p));
+                let place = |way: &[Pt], at: Pt| match on(way, at) {
+                    true => at,
+                    false if on(way, at + across) => at + across,
+                    false => end,
+                };
+                let labels: Vec<(NodeId, Pt)> =
+                    loose.extract_if(.., |(_, at)| on_segment(line, *at)).collect();
+                let way = taken.way(net, [fixed, end], level, false, |taken, way| {
+                    stay.iter().all(|&p| on(way, p))
+                        && labels.iter().all(|&(_, at)| taken.is_free(net, &[place(way, at); 2]))
+                });
+                wires[i].new[e] = way[1];
+                added.extend(way.windows(2).skip(1).map(|w| (Some(node), [w[0], w[1]])));
+                for (n, at) in labels {
+                    let to = place(&way, at);
+                    taken.place(net, to);
+                    match to == at {
+                        true => loose.push((n, at)),
+                        false => shifts.push((n, to - at)),
+                    }
                 }
             }
+        }
+        for (model, [a, b]) in kept {
+            let way = taken.way(nets.of(a), [a, b], true, true, |_, _| true);
+            added.extend(way.windows(2).map(|w| (model, [w[0], w[1]])));
         }
 
         let motion = Motion::slide(by);
