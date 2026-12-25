@@ -208,6 +208,18 @@ impl Mesh {
             }
         }
 
+        // What is close together gets numbers that are close, which makes solving faster.
+        let block = 1 << LEVELS;
+        let mut order: Vec<u32> = (0..squares.len() as u32).collect();
+        order.sort_by_cached_key(|&n| {
+            let s = squares[n as usize];
+            (s.y / block, s.x / block, s.y, s.x)
+        });
+        let mut number = vec![0; squares.len()];
+        order.iter().zip(0..).for_each(|(&n, new)| number[n as usize] = new);
+        squares = order.iter().map(|&n| squares[n as usize]).collect();
+        owner.iter_mut().filter(|n| **n != NONE).for_each(|n| *n = number[*n as usize]);
+
         let mut links = Vec::with_capacity(2 * squares.len());
         for (i, s) in squares.iter().enumerate() {
             let (x, y, side) = (s.x as usize, s.y as usize, s.side as usize);

@@ -22,7 +22,7 @@ const FINEST: Nm = 40_000;
 /// The least number of squares across a track.
 const ACROSS: f64 = 2.5;
 /// Each step along an edge takes about so many squares.
-const PER_EDGE: f64 = 2.5;
+const PER_EDGE: f64 = 4.0;
 /// A net gets larger squares rather than more than this.
 const MOST: f64 = 600_000.0;
 /// The most of the smallest squares that fit into the box around the copper of a layer.
@@ -141,10 +141,11 @@ impl<'a> Picture<'a> {
         Picture { board, stack, outlines: Outlines::without_rules(board, ERROR) }
     }
 
-    /// Whether areas of the net were never filled, so that their copper is missing.
+    /// Whether the net has areas on a board where none was ever filled, so that copper is missing.
     pub fn is_unfilled(&self, net: NetId) -> bool {
         let mut zones = self.board.zones.iter().filter(|z| z.net == net && z.keepout.is_none());
-        zones.any(|z| z.layers.iter().any(Layer::is_copper) && z.fills.is_empty())
+        zones.any(|z| z.layers.iter().any(Layer::is_copper))
+            && self.board.zones.iter().all(|z| z.fills.is_empty())
     }
 
     /// The copper of a net on a layer, and how wide its narrowest track is.

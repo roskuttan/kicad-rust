@@ -4,6 +4,8 @@
 //! hang together strongly are one (Y. Notay, An aggregation-based algebraic multigrid method,
 //! 2010). The time grows with the number of nodes only.
 
+use rayon::prelude::*;
+
 /// Conductances between numbered nodes, and from nodes to a common ground.
 #[derive(Clone, Default, Debug)]
 pub struct Web {
@@ -84,23 +86,53 @@ impl Web {
 
     /// The currents that these voltages make.
     fn currents(&self, volts: &[f64], out: &mut [f64]) {
-        for (i, out) in out.iter_mut().enumerate() {
-            let around: f64 = self.links(i).map(|(n, g)| g * volts[n]).sum();
-            *out = self.sum[i] * volts[i] - around;
-        }
+        out.par_chunks_mut(BLOCK).enumerate().for_each(|(block, out)| {
+            for (i, out) in (block * BLOCK..).zip(out) {
+                let around: f64 = self.links(i).map(|(n, g)| g * volts[n]).sum();
+                *out = self.sum[i] * volts[i] - around;
+            }
+        });
     }
 
-    /// Sets each node to what its neighbours want, one after the other.
-    fn relax(&self, rest: &[f64], volts: &mut [f64], is_backwards: bool) {
-        let mut one = |i: usize| {
-            let around: f64 = self.links(i).map(|(n, g)| g * volts[n]).sum();
-            volts[i] = (rest[i] + around) / self.sum[i];
-        };
-        if is_backwards {
-            (0..self.len()).rev().for_each(&mut one);
-        } else {
-            (0..self.len()).for_each(&mut one);
-        }
+    /// Sets each node to what its neighbours want, one after the other in each block. All voltages
+    /// are zero before.
+    fn relax(&self, rest: &[f64], volts: &mut [f64]) {
+        volts.par_chunks_mut(BLOCK).enumerate().for_each(|(block, volts)| {
+            let first = block * BLOCK;
+            for i in 0..volts.len() {
+                let (mut around, mut outside) = (0.0, 0.0);
+                for (n, g) in self.links(first + i) {
+                    match n.checked_sub(first).filter(|n| *n < volts.len()) {
+                        Some(n) => around += if n < i { g * volts[n] } else { 0.0 },
+                        None => outside += g,
+                    }
+                }
+                // What other blocks do at the same time must not add up to too much.
+                volts[i] = (rest[first + i] + around) / (self.sum[first + i] + outside);
+            }
+        });
+    }
+
+    /// The same backwards, from any voltages.
+    fn relax_back(&self, rest: &[f64], volts: &mut [f64]) {
+        let before = volts.to_vec();
+        volts.par_chunks_mut(BLOCK).enumerate().for_each(|(block, volts)| {
+            let first = block * BLOCK;
+            for i in (0..volts.len()).rev() {
+                let (mut around, mut outside) = (0.0, 0.0);
+                for (n, g) in self.links(first + i) {
+                    match n.checked_sub(first).filter(|n| *n < volts.len()) {
+                        Some(n) => around += g * volts[n],
+                        None => {
+                            around += g * before[n];
+                            outside += g;
+                        }
+                    }
+                }
+                let own = self.sum[first + i];
+                volts[i] = (rest[first + i] + around + outside * volts[i]) / (own + outside);
+            }
+        });
     }
 
     /// Puts nodes together with those that they hang on most, two at a time, if they fit well enough.
@@ -244,14 +276,20 @@ pub struct Solver {
     last: Small,
 }
 
+/// Work is shared in blocks of so many nodes. Their size doesn't depend on the computer, so that
+/// results don't either.
+const BLOCK: usize = 32_768;
+
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
+    let parts = a.par_chunks(BLOCK).zip(b.par_chunks(BLOCK));
+    let parts: Vec<f64> = parts.map(|(a, b)| a.iter().zip(b).map(|(a, b)| a * b).sum()).collect();
+    parts.iter().sum()
 }
 
 fn add(to: &mut [f64], factor: f64, what: &[f64]) {
-    for (t, w) in to.iter_mut().zip(what) {
-        *t += factor * w;
-    }
+    to.par_chunks_mut(BLOCK).zip(what.par_chunks(BLOCK)).for_each(|(to, what)| {
+        to.iter_mut().zip(what).for_each(|(t, w)| *t += factor * w);
+    });
 }
 
 impl Solver {
@@ -286,7 +324,7 @@ impl Solver {
             return self.last.solve(rest, volts);
         };
         volts.fill(0.0);
-        web.relax(rest, volts, false);
+        web.relax(rest, volts);
         let mut left = vec![0.0; web.len()];
         web.currents(volts, &mut left);
         let count = self.levels.get(level + 1).map_or(self.last.count, |l| l.0.len());
@@ -298,7 +336,7 @@ impl Solver {
         for (v, &g) in volts.iter_mut().zip(group).filter(|v| *v.1 != ALONE) {
             *v += coarse[g as usize];
         }
-        web.relax(rest, volts, true);
+        web.relax_back(rest, volts);
     }
 
     /// Solves a coarser web well enough: two steps of conjugate gradients.

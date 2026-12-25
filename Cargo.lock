@@ -669,6 +669,8 @@ name = "ecad-bench"
 version = "0.1.0"
 dependencies = [
  "ecad-board",
+ "ecad-copper",
+ "ecad-geom",
  "ecad-intent",
  "ecad-library",
  "ecad-roles",
@@ -676,6 +678,7 @@ dependencies = [
  "ecad-schematic",
  "ecad-sim",
  "ecad-spice",
+ "rayon",
 ]
 
 [[package]]
