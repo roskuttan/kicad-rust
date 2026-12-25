@@ -212,6 +212,8 @@ pub struct Task {
     pub thickness: Vec<f64>,
     /// Layers that are meant for planes only.
     pub plane_layers: u32,
+    /// How much worse a step on each of them is.
+    pub prices: Vec<f32>,
     pub classes: Vec<Class>,
     /// By the numbers of two classes.
     pub between: Vec<Vec<Gap>>,
@@ -539,6 +541,7 @@ impl Task {
         let mut task = Task {
             thickness: r.layers.iter().map(|&l| stack.thickness(l)).collect(),
             plane_layers: r.mask(plane_layers),
+            prices: Vec::new(),
             hole_gap: (rules.settings.setup.hole_to_hole as f64).max(LEAST_GAP),
             hole_to_copper: (rules.settings.setup.hole_clearance as f64).max(LEAST_GAP),
             layers: r.layers,
@@ -564,6 +567,7 @@ impl Task {
                 task.nets[p.nets[a] as usize].partner = Some(Partner { net: p.nets[b], track: p.clearance, pad: p.pad_clearance });
             }
         }
+        task.prices = crate::layers::prices(&task, &roles);
         task.find_necks();
         task.find_power(board, &roles, &intent);
         task.find_widths();

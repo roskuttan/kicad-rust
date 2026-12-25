@@ -142,13 +142,15 @@ impl<'a> Router<'a> {
         let world = World::new(task);
         let entries: Vec<Entry> = (0..task.pins.len()).into_par_iter().map(|p| entry(task, &maps, &world, p)).collect();
         let layers = (0..task.layers.len()).map(|l| {
-            let c = if task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 };
+            let c = task.prices[l];
             // Tracks across one layer and down the next are less in each other's way.
             const OTHER_WAY: f32 = 1.2;
             let diagonal = c * (1.0 + OTHER_WAY) / 2.0;
             if l % 2 == 0 { [c, c * OTHER_WAY, diagonal] } else { [c * OTHER_WAY, c, diagonal] }
         });
-        let costs = Costs { via: (2.0 * MM / step) as f32, layers: layers.collect(), conflict: 0.5 };
+        /// So much further tracks go for one via less, in millimetres.
+        const VIA: f64 = 3.0;
+        let costs = Costs { via: (VIA * MM / step) as f32, layers: layers.collect(), conflict: 0.5 };
         let threads = rayon::current_num_threads() + 1;
         let mut maps = maps;
         let mut sheets = sheets(task, &maps);
@@ -320,7 +322,7 @@ impl<'a> Router<'a> {
 
     fn price_planes(&mut self) {
         for (l, costs) in self.costs.layers.iter_mut().enumerate() {
-            *costs = [if self.task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 }; 3];
+            *costs = [self.task.prices[l]; 3];
         }
     }
 
