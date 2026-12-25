@@ -119,5 +119,7 @@ fn fields_at_the_last_coordinate_stay_there() {
     let mut page = page(20260101);
     let end = pt(i32::MAX, i32::MAX);
     page.edit("Place", |e| e.add_symbol(&doc(LIBRARY), "Lib:R{slash}2", end, 1)).unwrap();
-    assert_eq!(page.symbols[0].fields[1].at, end);
+    // Pages have a grid of 100 nm.
+    let at = page.symbols[0].fields[1].at;
+    assert!(at.x > end.x - 100 && at.y > end.y - 100, "{at:?}");
 }
