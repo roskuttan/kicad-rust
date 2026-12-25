@@ -306,7 +306,7 @@ impl<'a> Tidy<'a> {
 
     /// Moves things by a few micrometres to where they fit. Gives the faults that are left.
     pub fn mend(&mut self) -> Vec<Fault> {
-        for _ in 0..4 {
+        for _ in 0..8 {
             let faults = self.faults();
             if faults.is_empty() {
                 break;
@@ -322,6 +322,7 @@ impl<'a> Tidy<'a> {
                         let Some(&[a, b]) = self.strands[i].points.get(side..side + 2) else { continue };
                         let last = self.strands[i].points.len() - 2;
                         self.push_side(i, side, f.missing)
+                            || self.bend(i, side, f.missing)
                             || side == 0 && self.move_joint(f.piece.net, a, f.missing)
                             || side == last && self.move_joint(f.piece.net, b, f.missing)
                     }
@@ -374,6 +375,28 @@ impl<'a> Tidy<'a> {
         }
         self.put(i);
         is_better
+    }
+
+    /// Leads a side of a track around something round that it is a bit too close to. Each time the
+    /// fault gets about four times smaller.
+    fn bend(&mut self, i: usize, side: usize, missing: f64) -> bool {
+        self.lift(i);
+        let s = &self.strands[i];
+        let (a, b) = (s.points[side], s.points[side + 1]);
+        let mut found = None;
+        if let Some((at, away)) = self.world.worst_place(&track_piece(s, a, b))
+            && (at - a).length().min((at - b).length()) > 1_000.0
+        {
+            found = [1.02, 1.5].iter().map(|more| at + away.scaled(missing * more + 50.0)).find(|&at| {
+                let off = |a: Vec2, b: Vec2| self.world.missing(&track_piece(s, a, b), true);
+                off(a, at).max(off(at, b)) < missing * 0.6
+            });
+        }
+        if let Some(at) = found {
+            self.strands[i].points.insert(side + 1, at);
+        }
+        self.put(i);
+        found.is_some()
     }
 
     /// Moves a place where tracks of a net end, and the via there.

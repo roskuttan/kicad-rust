@@ -29,6 +29,8 @@ pub const STEPS: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-
 
 /// Shifts are kept in this many nanometres.
 const SHIFT_UNIT: f64 = 4.0;
+/// How much closer than allowed a step may lead past a corner, at most.
+const MOST_CUT: f64 = 10_000.0;
 /// Rows that are worked on together.
 const BAND: usize = 64;
 
@@ -529,6 +531,9 @@ fn draw_walls(grid: &Grid, shift: &[[i16; 2]], walls: &[Wall<'_>], maps: Vec<&mu
                             let new = if old == FREE || old == net { net } else { BLOCKED };
                             *cell = *cell & !BLOCKED | new;
                         } else if with_steps && d < reach + grid.step {
+                            // A step between two points at the same distance to a corner cuts it a
+                            // bit. The exact tracks go around it.
+                            let cut = (grid.step * grid.step / (4.0 * reach)).min(MOST_CUT);
                             for (bit, (dx, dy)) in STEPS[..4].iter().enumerate() {
                                 let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                                 if nx < 0 || nx as usize >= grid.columns || ny as usize >= grid.rows {
@@ -536,7 +541,7 @@ fn draw_walls(grid: &Grid, shift: &[[i16; 2]], walls: &[Wall<'_>], maps: Vec<&mu
                                 }
                                 let n = ny as usize * grid.columns + nx as usize;
                                 let q = shifted(grid.point(n), shift[n]);
-                                if solid.distance(q, reach) >= reach && solid.distance_to_line(p, q, reach) < reach {
+                                if solid.distance(q, reach) >= reach && solid.distance_to_line(p, q, reach) < reach - cut {
                                     *cell |= 1 << (STEP_BITS + bit as u32);
                                 }
                             }
