@@ -75,7 +75,12 @@ impl Default for InSpace {
             leaving: false,
             camera: Camera::default(),
             motion: Motion::Still,
-            show: Show { accent: [r, g, b], ..Show::default() },
+            show: Show {
+                accent: [r, g, b],
+                // The same greys as around it: the ground, a little lighter behind the board.
+                background: [[0.172, 0.172, 0.165], [0.071, 0.071, 0.067]],
+                ..Show::default()
+            },
             folder: None,
             space: None,
             finder: None,

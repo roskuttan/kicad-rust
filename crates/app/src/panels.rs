@@ -320,6 +320,11 @@ impl App {
         } else if self.guide.is_open() && self.guide.run().is_some() {
             self.tasks(rest);
         } else if sheets.is_some() {
+            if self.on_schematic() && rest.h > 2.0 * App::FIRST_PARTS {
+                let first = rest.cut_top(App::FIRST_PARTS);
+                self.first_parts(first);
+                self.ui.fill(rest.cut_top(1.0), 0.0, theme::GROUND);
+            }
             self.parts_list(rest);
         }
     }
@@ -508,6 +513,9 @@ impl App {
 
         let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
         let under = self.moving_note().or_else(|| self.drawing_note());
+        // Whoever points with the arrow keys has no button to click.
+        let by_key = self.hand.is_some();
+        let under = under.map(|n| if by_key { n.replace("Click", "Enter") } else { n });
         let under = under.or_else(|| self.work_note()).or_else(hovered);
         let lines = [(self.move_warning(), theme::WARNING), (under, theme::TEXT)];
         let mut room = rest.inset(14.0, 0.0);
