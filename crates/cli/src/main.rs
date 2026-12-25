@@ -50,6 +50,7 @@ ecad: tools for KiCad boards and schematics
       --page N                  only this page of a schematic
       --layers F.Cu,Edge.Cuts   these layers on one page, the last on top; --back: from behind
       --black  --scale NUMBER   without colours; larger or smaller
+      --no-frame                boards without the page frame and title block
   ecad netlist SCHEMATIC        what connects to what, under KiCad's net names
   ecad simulate SCHEMATIC       simulate what the schematic or its workbook asks for
       --run \".tran 1u 10m\"     or an analysis of your own: .op, .dc, .ac or .tran

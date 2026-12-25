@@ -1,6 +1,7 @@
 //! Finds what applies to actual items. Follows KiCad's `DRC_ENGINE`: the last rule that fits wins,
 //! wishes of single pads and footprints come first, and those of zones last.
 
+use std::borrow::Cow;
 use crate::context::Context;
 use crate::dru::{self, RuleError};
 use crate::expr::{Expr, Units};
@@ -170,6 +171,15 @@ impl Rules {
     pub fn worst(&self, kind: Kind) -> Option<Nm> {
         let min = |e: &Entry| self.all[e.rule].constraints[e.constraint].range.min;
         self.by_kind[kind as usize].iter().filter_map(min).max().filter(|&m| m > 0)
+    }
+
+    /// All minimums that rules of a kind ask for, from small to large.
+    pub fn minimums(&self, kind: Kind) -> Vec<Nm> {
+        let min = |e: &Entry| self.all[e.rule].constraints[e.constraint].range.min;
+        let mut all: Vec<Nm> = self.by_kind[kind as usize].iter().filter_map(min).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
     }
 
     /// The name that people gave a layer, else its own.
@@ -825,7 +835,7 @@ fn variable(board: &Board, name: &str) -> Option<String> {
         "VARIANT" | "VARIANT_DESC" => Some(String::new()),
         _ => find(&board.title_block)
             .or_else(|| matches!(name, "TITLE" | "ISSUE_DATE" | "REVISION" | "COMPANY").then(String::new))
-            .or_else(|| board.project.variable(name).map(str::to_owned))
+            .or_else(|| board.project.variable(name).map(Cow::into_owned))
             .or_else(|| find(&board.properties)),
     }
 }

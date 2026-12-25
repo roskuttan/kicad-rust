@@ -207,6 +207,11 @@ impl<'r> Limit<'r> {
         }
     }
 
+    /// The answer of a rule that sets no value.
+    pub fn of(kind: Kind, rule: &'r Rule) -> Limit<'r> {
+        Limit { rule: Some(rule), ..Limit::new(kind) }
+    }
+
     /// How reports name the source of the answer.
     pub fn title(&self) -> String {
         self.rule.map_or_else(|| self.from.clone(), Rule::title)

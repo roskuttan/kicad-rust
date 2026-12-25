@@ -7,7 +7,7 @@ use ecad_geom::{Angle, Nm, Pt, pt, round};
 use ecad_poly::angle::{cos, rotated, sin};
 use ecad_poly::{PolySet, Ring, Segment, edges, length, resized, ring_contains};
 use ecad_rules::{Item, Kind};
-use ecad_sexpr::NodeId;
+use ecad_shape::item::{copper_node, own_spokes};
 use ecad_shape::{Tree, crossing};
 
 /// The point of a spoke that must lie in the copper of the zone.
@@ -53,7 +53,7 @@ impl<'a> Site<'a> {
             match item {
                 Item::Pad(f, p) => {
                     let copper = p.stack.on(layer);
-                    let own = self.own_spokes(p, layer);
+                    let own = own_spokes(self.board, p, layer);
                     let center = ecad_shape::item::pad_center(p, copper);
                     if !own.is_empty() {
                         out.extend(self.drawn_spokes(plot, p, copper, gap, width, &own));
@@ -111,7 +111,7 @@ impl<'a> Site<'a> {
     /// The direction of the first spoke.
     fn spoke_angle(&self, p: &Pad, layer: Layer) -> f64 {
         let doc = &self.board.doc;
-        let node = self.copper_node(p, layer);
+        let node = copper_node(self.board, p, layer);
         let given = node.and_then(|n| doc.find(n, "thermal_bridge_angle"));
         if let Some(angle) = given.and_then(|a| doc.raw(doc.arg(a, 0)?).parse().ok()) {
             return angle;
@@ -126,34 +126,6 @@ impl<'a> Site<'a> {
         }
     }
 
-    /// The part of the file that describes a pad's copper on a layer.
-    fn copper_node(&self, p: &Pad, layer: Layer) -> Option<NodeId> {
-        let doc = &self.board.doc;
-        if layer == Layer::F_CU {
-            return Some(p.node);
-        }
-        let Some(stack) = doc.find(p.node, "padstack") else { return Some(p.node) };
-        let is_layer = |name: &str| name == layer.name() || name == "Inner" && !layer.is_outer_copper();
-        doc.find_all(stack, "layer").find(|&n| doc.arg(n, 0).is_some_and(|a| is_layer(&doc.text(a))))
-    }
-
-    /// The spokes that are drawn in a custom pad.
-    fn own_spokes(&self, p: &Pad, layer: Layer) -> Vec<Segment> {
-        let doc = &self.board.doc;
-        if !matches!(p.stack.on(layer).shape, PadShape::Custom { .. }) {
-            return Vec::new();
-        }
-        let Some(parts) = self.copper_node(p, layer).and_then(|n| doc.find(n, "primitives")) else {
-            return Vec::new();
-        };
-        let point = |n: NodeId, name| {
-            let at = doc.find(n, name)?;
-            let number = |i| ecad_geom::parse_mm(doc.raw(doc.arg(at, i)?));
-            Some(pt(number(0)?, number(1)?))
-        };
-        let lines = doc.find_all(parts, "gr_vector");
-        lines.filter_map(|n| Some(Segment { a: point(n, "start")?, b: point(n, "end")? })).collect()
-    }
 
     fn drawn_spokes(
         &self,

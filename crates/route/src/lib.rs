@@ -46,6 +46,6 @@ pub use changes::{Added, Changes, Copper};
 pub use dir::CornerMode;
 pub use pick::{Grid, Pointer, Spot};
 pub use places::Place;
-pub use router::{Refusal, Router, Wish};
+pub use router::{Refusal, Router, Starts, Wish};
 pub use settings::{Mode, Settings, Sizes, Tidying};
 pub use world::ItemId;

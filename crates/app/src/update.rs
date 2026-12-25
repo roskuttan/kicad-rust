@@ -50,8 +50,10 @@ impl Row {
 impl Document {
     /// A new board for the schematic at this path. Its file is only written when it is saved.
     pub fn blank_board(schematic: &Path) -> Document {
-        let board = Board::blank();
-        let mut doc = Document::new(schematic.with_extension("kicad_pcb"), board);
+        let path = schematic.with_extension("kicad_pcb");
+        // With the rules of the project, which widths and clearances follow from the start.
+        let board = Board::open_as(&path, BLANK).unwrap_or_else(|_| Board::blank());
+        let mut doc = Document::new(path, board);
         doc.versions = Versions::unsaved();
         doc
     }

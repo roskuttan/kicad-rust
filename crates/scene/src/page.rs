@@ -48,7 +48,7 @@ pub fn page_words(design: &Design, classes: &Classes, sheet: usize) -> Vec<Word>
 
 pub(crate) struct Drawer<'a> {
     /// Collects the texts if it is there.
-    words: Option<Vec<Word>>,
+    pub(crate) words: Option<Vec<Word>>,
     pub sink: Sink,
     pub design: &'a Design,
     classes: Option<&'a Classes>,
@@ -191,6 +191,30 @@ pub(crate) fn style(l: &Line) -> Style {
     }
 }
 
+/// Draws a text, and adds it to `words`.
+pub(crate) fn put_text(sink: &mut Sink, words: Option<&mut Vec<Word>>, s: Surface, l: &Line, thinnest: Nm) {
+    let style = style(l);
+    if let Some(words) = words {
+        let lines = ecad_text::lines(l.text, l.at, &style).into_iter();
+        words.extend(lines.filter(|l| !l.text.trim().is_empty()).map(|line| Word {
+            text: line.text,
+            at: line.start,
+            angle: style.angle,
+            width: line.width,
+            height: style.size.y,
+        }));
+    }
+    let pen = l.pen.max(thinnest) as f64;
+    ecad_text::layout(l.text, l.at, &style, |stroke| {
+        if let [p] = stroke {
+            sink.disc(s, *p, pen);
+        }
+        for w in stroke.windows(2) {
+            sink.line(s, w[0], w[1], pen);
+        }
+    });
+}
+
 fn swap_h(a: HAlign) -> HAlign {
     match a {
         HAlign::Left => HAlign::Right,
@@ -329,26 +353,7 @@ impl<'a> Drawer<'a> {
     }
 
     pub fn text(&mut self, s: Surface, l: &Line) {
-        if let Some(words) = &mut self.words {
-            let style = style(l);
-            let lines = ecad_text::lines(l.text, l.at, &style).into_iter();
-            words.extend(lines.filter(|l| !l.text.trim().is_empty()).map(|line| Word {
-                text: line.text,
-                at: line.start,
-                angle: style.angle,
-                width: line.width,
-                height: style.size.y,
-            }));
-        }
-        let (sink, pen) = (&mut self.sink, l.pen.max(THINNEST) as f64);
-        ecad_text::layout(l.text, l.at, &style(l), |stroke| {
-            if let [p] = stroke {
-                sink.disc(s, *p, pen);
-            }
-            for w in stroke.windows(2) {
-                sink.line(s, w[0], w[1], pen);
-            }
-        });
+        put_text(&mut self.sink, self.words.as_mut(), s, l, THINNEST);
     }
 
     /// Text with its own alignment.

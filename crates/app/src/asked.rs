@@ -150,7 +150,7 @@ fn about(command: Command) -> Option<&'static str> {
         Value => "value",
         Footprint | Usual => "footprint",
         Update | Switch => "update",
-        Track | Route | NextLoose | Loose => "tracks",
+        Track | Pair | Route | NextLoose | Loose => "tracks",
         Zone | Fill => "ground-plane",
         Outline => "edge",
         Arrange => "placement",

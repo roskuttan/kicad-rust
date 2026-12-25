@@ -30,6 +30,10 @@ pub fn files(board: &Board, name: &str) -> Vec<Output> {
         about: "Copper, mask, silkscreen, outline and holes",
         bytes: ecad_fab::zip(&archive, stamp),
     }];
+    if let Some(bytes) = ecad_paper::drill_map(board, name) {
+        let about = "Where the holes are, and how many of each size";
+        files.push(Output { name: format!("{name}-drill-map.pdf"), about, bytes });
+    }
     let test = ecad_fab::test_points(&job, Default::default());
     files.push(Output {
         name: test.name,

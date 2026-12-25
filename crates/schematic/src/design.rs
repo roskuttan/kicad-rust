@@ -4,7 +4,7 @@ use crate::netlist::natural_order;
 use crate::Project;
 use crate::read::ReadError;
 use ecad_geom::{Pt, pt};
-use ecad_project::Frame;
+use ecad_project::{Frame, has_variable};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -450,6 +450,8 @@ impl Design {
     }
 
     fn place_parts(&mut self) {
+        // Values must not look at parts that may be gone.
+        self.parts.clear();
         let top = self.sheets.iter().find(|s| s.parent.is_none()).map_or(0, |s| s.page);
         let root = &self.pages[top].1;
         let old: HashMap<&str, &SymbolInstance> = if self.page_with_references().is_some() {
@@ -459,6 +461,8 @@ impl Design {
         };
         let mut parts: Vec<Part> = Vec::new();
         let mut ranges = Vec::new();
+        // Values that may name another part, which has to be there first.
+        let mut late = Vec::new();
         for i in 0..self.sheets.len() {
             let first = parts.len();
             let path = &self.sheets[i].path;
@@ -489,19 +493,24 @@ impl Design {
                         None if given.is_empty() => s.field("Value").unwrap_or(""),
                         None => given,
                     };
-                    self.symbol_value(s, value, i)
+                    value.to_owned()
                 };
                 let differs = new.filter(|_| !self.variant.is_empty()).and_then(|n| {
                     n.variants.iter().find(|d| d.variant == self.variant)
                 });
                 let own = differs.map(|d| Box::new(self.varied(i, s, d)));
+                let plain_value = own.is_some().then(|| value(s));
+                let value = value(own.as_deref().unwrap_or(s));
+                if [Some(&value), plain_value.as_ref()].into_iter().flatten().any(|v| has_variable(v)) {
+                    late.push(parts.len());
+                }
                 parts.push(Part {
                     sheet: i,
                     symbol: k,
                     reference: reference.to_owned(),
                     unit: instance.map_or(s.unit, |i| i.unit),
-                    value: value(own.as_deref().unwrap_or(s)),
-                    plain_value: own.is_some().then(|| value(s)),
+                    value,
+                    plain_value,
                     own,
                 });
             }
@@ -511,6 +520,14 @@ impl Design {
             sheet.parts = range;
         }
         self.parts = parts;
+        for i in late {
+            let part = &self.parts[i];
+            let own = &self.page(part.sheet).symbols[part.symbol];
+            let value = self.symbol_value(self.symbol(part), &part.value, part.sheet);
+            let plain = part.plain_value.as_ref().map(|v| self.symbol_value(own, v, part.sheet));
+            self.parts[i].value = value;
+            self.parts[i].plain_value = plain;
+        }
     }
 }
 

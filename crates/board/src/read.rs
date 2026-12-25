@@ -155,7 +155,7 @@ impl Board {
             dash_ratio: 12.0,
             gap_ratio: 3.0,
             pattern_offsets: Vec::new(),
-            paper: String::new(),
+            paper: ecad_project::Paper::default(),
             title: String::new(),
             title_block: Vec::new(),
             path: PathBuf::new(),
@@ -205,7 +205,7 @@ impl Board {
                         board.thickness = t;
                     }
                 }
-                "paper" | "page" => board.paper = r.text(n, 0),
+                "paper" | "page" => board.paper = ecad_project::Paper::read(&board.doc, n),
                 "title_block" => {
                     board.title = r.doc.find(n, "title").map_or(String::new(), |t| r.text(t, 0));
                     board.title_block = r.title_block(n);

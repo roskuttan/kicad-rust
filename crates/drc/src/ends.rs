@@ -3,8 +3,9 @@
 use crate::Kind;
 use crate::describe::place;
 use crate::site::{Site, halfway};
+use crate::thermal::lonely_pieces;
 use ecad_board::{Layer, NetId, Pour, Track, Via};
-use ecad_connect::{Part, is_real_pad};
+use ecad_connect::Part;
 use ecad_finding::Finding;
 use ecad_geom::{Nm, Pt, round};
 use ecad_rules::{self as rules, Item};
@@ -165,21 +166,9 @@ pub(crate) fn drilled_away(site: &Site) -> Vec<Finding<Kind>> {
 
 /// Pieces of zones that no pad is connected to.
 pub(crate) fn islands(site: &Site) -> Vec<Finding<Kind>> {
-    let network = &site.network;
-    let has_pad = |c: &Vec<Part>| {
-        c.iter().any(|p| match p {
-            Part::Item(i) => is_real_pad(site.board, &network.contacts.items[*i as usize]),
-            Part::Piece(_) => false,
-        })
-    };
-    let lonely: Vec<Vec<Part>> = network.clusters().into_iter().filter(|c| !has_pad(c)).collect();
-    let pieces: Vec<u32> = lonely
-        .iter()
-        .flatten()
-        .filter_map(|p| if let Part::Piece(i) = p { Some(*i) } else { None })
-        .collect();
+    let pieces = lonely_pieces(site);
     site.each(&pieces, |report, &i| {
-        let piece = &network.pieces[i as usize];
+        let piece = &site.network.pieces[i as usize];
         let zone = &site.board.zones[piece.zone];
         let is_plain = zone.keepout.is_none() && zone.teardrop.is_none() && !matches!(zone.pour, Pour::Thieving(_));
         if is_plain && zone.net != NetId::NONE {

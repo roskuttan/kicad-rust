@@ -1,13 +1,16 @@
 use crate::Variant;
 use crate::{NetClasses, NumberRules};
 use serde_json::Value;
+use std::borrow::Cow;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What schematics and boards need to know from the `.kicad_pro` file next to them.
 #[derive(Debug, Clone)]
 pub struct Project {
     pub name: String,
+    /// Where it is, if it has been saved.
+    pub folder: PathBuf,
     pub variables: Vec<(String, String)>,
     /// `None` if the pages keep the aliases themselves, as before KiCad 10.
     pub bus_aliases: Option<Vec<BusAlias>>,
@@ -153,6 +156,7 @@ impl Project {
     pub fn empty(name: &str) -> Project {
         Project {
             name: name.to_owned(),
+            folder: PathBuf::new(),
             variables: Vec::new(),
             bus_aliases: None,
             top_sheets: Vec::new(),
@@ -182,6 +186,7 @@ impl Project {
     pub fn beside(page: &Path) -> Project {
         let name = page.file_stem().unwrap_or_default().to_string_lossy();
         let mut project = Project::empty(&name);
+        project.folder = page.parent().unwrap_or(Path::new("")).to_owned();
         if let Some(json) = settings_beside(page) {
             project.take(&json);
         }
@@ -202,11 +207,14 @@ impl Project {
     }
 
     /// The value of a text variable that belongs to the project.
-    pub fn variable(&self, name: &str) -> Option<&str> {
+    pub fn variable(&self, name: &str) -> Option<Cow<'_, str>> {
         if name == "PROJECTNAME" {
-            return Some(&self.name);
+            return Some(Cow::Borrowed(&self.name));
         }
-        self.variables.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        if let Some(value) = crate::now::variable(name, &self.folder) {
+            return Some(Cow::Owned(value));
+        }
+        self.variables.iter().find(|(k, _)| k == name).map(|(_, v)| Cow::Borrowed(v.as_str()))
     }
 
     fn take(&mut self, json: &Value) {

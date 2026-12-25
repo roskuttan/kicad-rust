@@ -111,6 +111,9 @@ pub trait Rules {
     fn pair(&self, _net: Net) -> Option<[Net; 2]> {
         None
     }
+
+    /// Makes these nets pairs, too, unless they are in one already.
+    fn add_pairs(&mut self, _pairs: &[[Net; 2]]) {}
 }
 
 /// Which things may be reported as in the way.

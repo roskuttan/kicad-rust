@@ -19,7 +19,7 @@ const PAGE: &str = r#"(kicad_sch (version 20250610) (generator "test") (uuid "to
     (property "Note" "") (property private "Mine" "x"))
   (symbol (lib_id "T:Q") (at 101.6 50.8 0) (unit 2) (uuid "c")
     (property "Reference" "U1") (property "Value" "TWIN") (property "Footprint" "SO:SO-8")
-    (property "Note" "${REFERENCE} is fast"))
+    (property "Note" "${REFERENCE} is faster than ${U2:FOOTPRINT_NAME}, ${U2:EXCLUDE_FROM_BOM}"))
   (symbol (lib_id "T:Q") (at 101.6 101.6 0) (unit 1) (in_bom no) (uuid "d")
     (property "Reference" "U2") (property "Value" "TWIN") (property "Footprint" "SO:SO-8")))"#;
 
@@ -40,7 +40,7 @@ fn the_units_of_a_package_are_one_component() {
     assert_eq!(all.iter().map(|c| c.reference.as_str()).collect::<Vec<_>>(), ["U1", "U2"]);
     let c = &all[0];
     assert_eq!(c.footprint, "SO:SO-8");
-    assert_eq!(c.fields[0], ("Note".to_owned(), "U1 is fast".to_owned()));
+    assert_eq!(c.fields[0], ("Note".to_owned(), "U1B is faster than SO-8, Excluded from BOM".to_owned()));
     assert!(!c.fields.iter().any(|(name, _)| name == "Mine"));
     assert_eq!(c.ids, ["c", "b"]);
     assert_eq!(c.filters, ["SO*8*", "DIP*"]);
