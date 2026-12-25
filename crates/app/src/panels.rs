@@ -15,6 +15,7 @@ pub const SIDE: f32 = 264.0;
 /// Between copper and the other layers.
 const GAP: f32 = 9.0;
 const FACT: f32 = 24.0;
+const ACTIONS: f32 = 40.0;
 const SEARCH: f32 = 560.0;
 const RESULT: f32 = 38.0;
 
@@ -53,7 +54,7 @@ impl Palette {
 
 impl App {
     pub(crate) fn interface(&mut self, window: Area) {
-        self.ui.blocked = self.palette.is_some();
+        self.ui.blocked = self.palette.is_some() || self.question.is_some();
         if self.doc.is_some() {
             self.bar();
             if self.panels {
@@ -63,10 +64,14 @@ impl App {
         } else {
             self.start(window);
         }
+        if let Some((under, command)) = self.tip.take() {
+            self.hint(under, command, window);
+        }
         self.progress_note(window);
         self.notices(window);
         self.ui.blocked = false;
         self.search(window);
+        self.ask(window);
         if self.file_over {
             let area = window.inset(6.0, 6.0);
             self.ui.frame(area, 12.0, theme::ACCENT.fade(0.08), theme::ACCENT);
@@ -76,10 +81,12 @@ impl App {
     }
 
     fn bar(&mut self) {
-        let Some(name) = self.doc.as_ref().map(Document::name) else { return };
+        let Some(doc) = &self.doc else { return };
+        let (name, unsaved) = (doc.name(), doc.is_unsaved());
+        let (undo, redo) = (doc.board.next_undo().is_some(), doc.board.next_redo().is_some());
         let title = text(theme::BODY, theme::TEXT).semibold();
         let name_width = self.ui.width(&name, title).min(240.0);
-        let (search, buttons) = (220.0, 3.0 * 36.0);
+        let (search, buttons) = (220.0, 6.0 * 36.0);
         let width = 44.0 + name_width + 16.0 + search + 8.0 + buttons + 2.0;
         let area = Area::new(theme::MARGIN, theme::MARGIN, width, BAR);
         self.ui.panel(area);
@@ -89,6 +96,10 @@ impl App {
         }
         row.cut_left(4.0);
         self.ui.text(row.cut_left(name_width + 1.0), Side::Left, &name, title);
+        if unsaved {
+            let dot = Area::new(row.x + 4.0, row.y + row.h / 2.0 - 3.0, 6.0, 6.0);
+            self.ui.fill(dot, 3.0, theme::ACCENT);
+        }
         row.cut_left(15.0);
 
         let field = row.cut_left(search);
@@ -108,29 +119,63 @@ impl App {
         row.cut_left(8.0);
 
         let flipped = self.camera.flipped();
-        for (name, icon, on, command) in [
-            ("flip", Icon::Flip, flipped, Command::Flip),
-            ("fit", Icon::Fit, false, Command::Fit),
-            ("panels", Icon::Panels, false, Command::Panels),
-        ] {
+        self.tools(
+            row,
+            &[
+                (Icon::Save, unsaved, unsaved, Command::Save),
+                (Icon::Undo, undo, false, Command::Undo),
+                (Icon::Redo, redo, false, Command::Redo),
+                (Icon::Flip, true, flipped, Command::Flip),
+                (Icon::Fit, true, false, Command::Fit),
+                (Icon::Panels, true, false, Command::Panels),
+            ],
+        );
+    }
+
+    /// Buttons in a row: icon, whether it can be used, whether it is lit, and what it does.
+    fn tools(&mut self, mut row: Area, tools: &[(Icon, bool, bool, Command)]) {
+        for &(icon, usable, lit, command) in tools {
             let place = row.cut_left(34.0);
             row.cut_left(2.0);
-            if self.ui.icon_button(name, place, icon, on) {
+            if !usable {
+                self.ui.icon(place, icon, 17.0, theme::FAINT.fade(0.55));
+            } else if self.ui.icon_button(command.name(), place, icon, lit) {
                 self.run(command);
             }
             if self.ui.hovers(place) {
-                self.hint(place, command);
+                self.tip = Some((place, command));
             }
         }
     }
 
+    /// What can be done with the selection.
+    fn actions(&mut self, row: Area) {
+        let Some(doc) = &self.doc else { return };
+        let only_nets = doc.selection.iter().all(|t| matches!(t, Target::Net(_)));
+        let locked = matches!(*doc.selection.as_slice(), [t] if doc.is_locked(t));
+        let free = !only_nets && !locked;
+        self.tools(
+            row.inset(theme::PADDING - 7.0, 3.0),
+            &[
+                (Icon::Move, free, self.moving.is_some(), Command::Move),
+                (Icon::Turn, free, false, Command::Turn),
+                (Icon::Flip, free, false, Command::Swap),
+                (Icon::Copy, free, false, Command::Duplicate),
+                (Icon::Lock, !only_nets, locked, Command::Lock),
+                (Icon::Delete, !locked, false, Command::Delete),
+            ],
+        );
+    }
+
     /// Says what a button does, below it.
-    fn hint(&mut self, under: Area, command: Command) {
+    fn hint(&mut self, under: Area, command: Command, window: Area) {
         let (name, keys) = (command.name(), command.keys());
         let (main, side) = (text(theme::SMALL, theme::TEXT), text(theme::SMALL, theme::FAINT));
         let (a, b) = (self.ui.width(name, main), self.ui.width(keys, side));
-        let x = (under.x + under.w / 2.0 - (a + b + 32.0) / 2.0).max(theme::MARGIN);
-        let area = Area::new(x, under.bottom() + 12.0, a + b + 32.0, 26.0);
+        let w = a + b + 32.0;
+        let most = window.w - theme::MARGIN - w;
+        let x = (under.x + under.w / 2.0 - w / 2.0).min(most).max(theme::MARGIN);
+        let area = Area::new(x, under.bottom() + 12.0, w, 26.0);
         self.ui.frame(area, theme::SMALL_RADIUS, theme::HOVER, theme::PANEL_EDGE);
         let inner = area.inset(10.0, 0.0);
         self.ui.text(inner, Side::Left, name, main);
@@ -241,7 +286,7 @@ impl App {
         let Some(doc) = &self.doc else { return };
         if let [target] = *doc.selection.as_slice() {
             let facts = doc.facts(target, self.unit);
-            let mut wanted = 62.0 + facts.rows.len() as f32 * FACT + 12.0;
+            let mut wanted = 62.0 + ACTIONS + facts.rows.len() as f32 * FACT + 12.0;
             if !facts.links.is_empty() {
                 wanted += 34.0 + facts.links.len() as f32 * theme::ROW;
             }
@@ -262,6 +307,7 @@ impl App {
             ) {
                 self.select(Vec::new());
             }
+            self.actions(rest.cut_top(ACTIONS));
             for (name, value) in &facts.rows {
                 let row = rest.cut_top(FACT).inset(theme::PADDING, 0.0);
                 let used = self.ui.text(row, Side::Left, name, text(theme::BODY, theme::QUIET));
@@ -324,12 +370,13 @@ impl App {
                     .into_iter()
                     .filter(|r| r.1 > 0)
                     .collect();
-            let area = Area { h: 48.0 + rows.len() as f32 * FACT + 10.0, ..area };
+            let area = Area { h: 48.0 + ACTIONS + rows.len() as f32 * FACT + 10.0, ..area };
             self.ui.panel(area);
             let mut rest = area;
             let head = rest.cut_top(48.0).inset(theme::PADDING, 0.0);
             let style = text(theme::TITLE, theme::TEXT).semibold();
             self.ui.text(head, Side::Left, &format!("{count} selected"), style);
+            self.actions(rest.cut_top(ACTIONS));
             for (name, n) in rows {
                 let row = rest.cut_top(FACT).inset(theme::PADDING, 0.0);
                 self.ui.text(row, Side::Left, name, text(theme::BODY, theme::QUIET));
@@ -359,10 +406,11 @@ impl App {
         let grid = format!("Grid {}", unit.length(self.grid_step()));
         self.ui.text(row, Side::Right, &grid, text(theme::SMALL, theme::QUIET));
 
-        let under = self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
+        let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
+        let under = self.moving_note().or_else(hovered);
         if let Some(under) = under.filter(|s| !s.is_empty()) {
             let style = text(theme::SMALL, theme::TEXT);
-            let width = (self.ui.width(&under, style) + 24.0).min(420.0);
+            let width = (self.ui.width(&under, style) + 24.0).min(560.0);
             let place = Area::new(area.right() + 8.0, area.y, width, 28.0);
             self.ui.panel(place);
             self.ui.text(place.inset(theme::PADDING, 0.0), Side::Left, &under, style);

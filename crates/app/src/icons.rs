@@ -5,19 +5,53 @@ use zeno::{Cap, Join, Mask, Stroke, Transform};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
     Close,
+    Copy,
+    Delete,
     Eye,
     EyeOff,
     Fit,
     Flip,
     Folder,
+    Lock,
+    Move,
     Panels,
+    Redo,
+    Save,
     Search,
+    Turn,
+    Undo,
 }
 
 impl Icon {
     fn path(self) -> &'static str {
         match self {
             Icon::Close => "M6 6 L18 18 M18 6 L6 18",
+            Icon::Copy => "M9 9 L20 9 L20 20 L9 20 Z M5.5 15 L4 15 L4 4 L15 4 L15 5.5",
+            Icon::Delete => {
+                "M4 6.5 L20 6.5 M9 6.5 L9 4 L15 4 L15 6.5 M6 6.5 L7 20 L17 20 L18 6.5 \
+                 M10 10.5 L10 16 M14 10.5 L14 16"
+            }
+            Icon::Lock => {
+                "M5.5 11 L18.5 11 L18.5 20 L5.5 20 Z M8 11 L8 8 C8 5.6 9.7 4 12 4 \
+                 C14.3 4 16 5.6 16 8 L16 11"
+            }
+            Icon::Move => {
+                "M12 3.5 L12 20.5 M3.5 12 L20.5 12 M9.5 6 L12 3.5 L14.5 6 M9.5 18 L12 20.5 L14.5 18 \
+                 M6 9.5 L3.5 12 L6 14.5 M18 9.5 L20.5 12 L18 14.5"
+            }
+            Icon::Redo => {
+                "M15.5 4.5 L20 9 L15.5 13.5 M20 9 L9.5 9 C6.5 9 4 11.2 4 14.2 C4 17.2 6.5 19.5 9.5 19.5 L13 19.5"
+            }
+            Icon::Undo => {
+                "M8.5 4.5 L4 9 L8.5 13.5 M4 9 L14.5 9 C17.5 9 20 11.2 20 14.2 C20 17.2 17.5 19.5 14.5 19.5 L11 19.5"
+            }
+            Icon::Save => {
+                "M4 4 L16 4 L20 8 L20 20 L4 20 Z M8 4 L8 9 L15 9 L15 4 M7.5 20 L7.5 14 L16.5 14 L16.5 20"
+            }
+            Icon::Turn => {
+                "M4.5 4.5 L4.5 9.5 L9.5 9.5 M4.8 9.3 C6 6.4 8.8 4.5 12 4.5 C16.1 4.5 19.5 7.9 19.5 12 \
+                 C19.5 16.1 16.1 19.5 12 19.5 C8.8 19.5 6.1 17.6 5 14.8"
+            }
             Icon::Eye => {
                 "M2.5 12 C5 7.2 8.2 5 12 5 C15.8 5 19 7.2 21.5 12 C19 16.8 15.8 19 12 19 \
                  C8.2 19 5 16.8 2.5 12 Z M15 12 C15 13.66 13.66 15 12 15 C10.34 15 9 13.66 9 12 \
@@ -67,7 +101,10 @@ mod tests {
     #[test]
     fn every_icon_draws_inside_its_square() {
         use Icon::*;
-        for icon in [Close, Eye, EyeOff, Fit, Flip, Folder, Panels, Search] {
+        for icon in [
+            Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels, Redo, Save,
+            Search, Turn, Undo,
+        ] {
             assert!(zeno::validate_svg(icon.path()).is_ok(), "{icon:?}");
             let p = icon.pixels(24);
             assert!(p.iter().any(|&v| v > 200), "{icon:?} is empty");

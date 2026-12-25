@@ -3,6 +3,7 @@
 use crate::app::{App, Request, Wake};
 use crate::gpu::Stage;
 use crate::input::{self, Event, Key};
+use crate::question::Next;
 use crate::recent;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -58,6 +59,8 @@ struct Open {
     /// Events since the last frame.
     events: Vec<Event>,
     choosing: bool,
+    /// The app is done, and nothing would be lost.
+    closing: bool,
 }
 
 impl Shell {
@@ -103,7 +106,16 @@ impl Shell {
         if let Some(file) = &self.file {
             app.open(file.clone());
         }
-        Ok(Open { window, surface, config, stage, app, events: Vec::new(), choosing: false })
+        Ok(Open {
+            window,
+            surface,
+            config,
+            stage,
+            app,
+            events: Vec::new(),
+            choosing: false,
+            closing: false,
+        })
     }
 }
 
@@ -111,6 +123,14 @@ impl Open {
     fn frame(&mut self, now: f64, proxy: &EventLoopProxy<Call>) -> Option<f64> {
         use wgpu::CurrentSurfaceTexture as Got;
         self.app.update(self.events.drain(..), now);
+        for r in std::mem::take(&mut self.app.requests) {
+            match r {
+                Request::Title(name) => self.window.set_title(&name),
+                Request::Recent => recent::save(&self.app.recent),
+                Request::ChooseFile => self.choose(proxy),
+                Request::Close => self.closing = true,
+            }
+        }
         let texture = match self.surface.get_current_texture() {
             Got::Success(t) | Got::Suboptimal(t) => t,
             Got::Outdated | Got::Lost => {
@@ -132,15 +152,6 @@ impl Open {
             input::Cursor::Cross => CursorIcon::Crosshair,
             input::Cursor::Text => CursorIcon::Text,
         });
-        for r in std::mem::take(&mut self.app.requests) {
-            match r {
-                Request::Title(name) => {
-                    self.window.set_title(&name);
-                    recent::save(&self.app.recent);
-                }
-                Request::ChooseFile => self.choose(proxy),
-            }
-        }
         if more {
             self.window.request_redraw();
         }
@@ -221,10 +232,19 @@ impl ApplicationHandler<Call> for Shell {
     fn window_event(&mut self, on: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(open) = &mut self.open else { return };
         match event {
-            WindowEvent::CloseRequested => return on.exit(),
+            WindowEvent::CloseRequested => {
+                open.app.leave(Next::Close);
+                // Without a question the window closes at once, even if it is hidden.
+                if open.app.requests.contains(&Request::Close) {
+                    return on.exit();
+                }
+            }
             WindowEvent::RedrawRequested => {
                 let now = self.started.elapsed().as_secs_f64();
                 let next = open.frame(now, &self.proxy);
+                if open.closing {
+                    return on.exit();
+                }
                 on.set_control_flow(match next {
                     Some(s) => ControlFlow::WaitUntil(Instant::now() + Duration::from_secs_f64(s)),
                     None => ControlFlow::Wait,

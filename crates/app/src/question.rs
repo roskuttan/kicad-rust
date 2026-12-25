@@ -1,0 +1,142 @@
+//! Questions that must be answered before work could get lost.
+
+use crate::app::{App, Request};
+use crate::input::Key;
+use crate::theme::{self, Color};
+use crate::ui::{Area, Side, id, text};
+use std::path::PathBuf;
+
+/// What was asked for, and waits for the answer.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Next {
+    Close,
+    Open(PathBuf),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Question {
+    /// The board has changes that are not in its file.
+    Unsaved(Next),
+    /// Another program has written the file.
+    ChangedElsewhere(Option<Next>),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Answer {
+    Save,
+    Leave,
+    Cancel,
+}
+
+impl App {
+    /// Leaves the board, but asks first if changes would be lost.
+    pub fn leave(&mut self, next: Next) {
+        self.cancel_move();
+        self.palette = None;
+        if self.doc.as_ref().is_some_and(|d| d.is_unsaved()) {
+            self.question = Some(Question::Unsaved(next));
+        } else {
+            self.go_on(next);
+        }
+    }
+
+    fn go_on(&mut self, next: Next) {
+        match next {
+            Next::Close => self.requests.push(Request::Close),
+            Next::Open(path) => self.open(path),
+        }
+    }
+
+    pub(crate) fn save(&mut self, next: Option<Next>) {
+        if self.doc.as_ref().is_some_and(|d| d.changed_elsewhere()) {
+            self.question = Some(Question::ChangedElsewhere(next));
+        } else {
+            self.write(next);
+        }
+    }
+
+    fn write(&mut self, next: Option<Next>) {
+        let Some(doc) = &mut self.doc else { return };
+        match doc.save() {
+            Ok(()) => {
+                self.retitle();
+                self.tell("Saved".to_owned(), false);
+                if let Some(next) = next {
+                    self.go_on(next);
+                }
+            }
+            Err(e) => self.tell(format!("Could not save: {e}"), true),
+        }
+    }
+
+    pub(crate) fn ask(&mut self, window: Area) {
+        let Some(question) = self.question.clone() else { return };
+        self.ui.covered = true;
+        self.ui.fill(window, 0.0, Color::hex(0).fade(0.45));
+        let name = self.doc.as_ref().map(|d| d.name()).unwrap_or_default();
+        let (title, note, choices): (_, _, &[(&str, Answer)]) = match question {
+            Question::Unsaved(_) => (
+                format!("Save the changes to {name}?"),
+                "Without saving they are lost.",
+                &[
+                    ("Save", Answer::Save),
+                    ("Don't save", Answer::Leave),
+                    ("Cancel", Answer::Cancel),
+                ],
+            ),
+            Question::ChangedElsewhere(_) => (
+                format!("{name} was changed by another program"),
+                "Saving replaces what that program wrote.",
+                &[("Save anyway", Answer::Save), ("Cancel", Answer::Cancel)],
+            ),
+        };
+        let head = text(theme::TITLE, theme::TEXT).semibold();
+        let w = (self.ui.width(&title, head) + 48.0).max(380.0).min(window.w - 24.0);
+        let h = 146.0;
+        let area = Area::new((window.w - w) / 2.0, (window.h - h) * 0.4, w, h);
+        self.ui.panel(area);
+        let mut rest = area.inset(24.0, 20.0);
+        self.ui.text(rest.cut_top(22.0), Side::Left, &title, head);
+        let quiet = text(theme::BODY, theme::QUIET);
+        self.ui.text(rest.cut_top(26.0), Side::Left, note, quiet);
+        rest.cut_top(24.0);
+        let mut row = rest.cut_top(34.0);
+
+        let mut answer = None;
+        for key in std::mem::take(&mut self.ui.input.keys) {
+            answer = match key {
+                Key::Enter => Some(Answer::Save),
+                Key::Escape => Some(Answer::Cancel),
+                _ => answer,
+            };
+        }
+        for (i, (label, choice)) in choices.iter().enumerate() {
+            let style = text(theme::BODY, theme::ON_ACCENT).semibold();
+            let place = row.cut_right(self.ui.width(label, style) + 32.0);
+            row.cut_right(8.0);
+            let clicked = if i == 0 {
+                let r = self.ui.sense(id("main answer"), place);
+                let lit = self.ui.glide(id("main answer lit"), r.hovered as u8 as f32);
+                let back = theme::ACCENT.mix(theme::TEXT, lit * 0.35);
+                self.ui.fill(place, theme::SMALL_RADIUS, back);
+                self.ui.text(place, Side::Center, label, style);
+                r.clicked
+            } else {
+                self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
+                self.ui.button(label, place, label, false)
+            };
+            if clicked {
+                answer = Some(*choice);
+            }
+        }
+        let Some(answer) = answer else { return };
+        self.question = None;
+        match (answer, question) {
+            (Answer::Cancel, _) => {}
+            (Answer::Leave, Question::Unsaved(next)) => self.go_on(next),
+            (Answer::Leave, Question::ChangedElsewhere(_)) => {}
+            (Answer::Save, Question::Unsaved(next)) => self.save(Some(next)),
+            (Answer::Save, Question::ChangedElsewhere(next)) => self.write(next),
+        }
+    }
+}

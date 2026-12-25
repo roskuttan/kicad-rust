@@ -1,0 +1,291 @@
+//! Changes to the open board, taking them back, and saving.
+
+use crate::document::{Document, Target, footprint_of};
+use ecad_board::{Board, Edit, EditError, NetId};
+use ecad_geom::{Pt, Rect, pt};
+use ecad_scene::Source;
+use ecad_sexpr::{Doc, Kind, NodeId, Style};
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::Path;
+use std::time::SystemTime;
+
+/// Which state of the board is on screen, and which one is in the file.
+#[derive(Default)]
+pub(crate) struct Versions {
+    now: usize,
+    /// `None` if undo and redo no longer lead there.
+    saved: Saved,
+    pub stamp: Option<Stamp>,
+}
+
+enum Saved {
+    At(usize),
+    Lost,
+}
+
+impl Default for Saved {
+    fn default() -> Saved {
+        Saved::At(0)
+    }
+}
+
+/// Tells whether a file is still the one that was read or written.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Stamp {
+    changed: Option<SystemTime>,
+    size: u64,
+}
+
+impl Stamp {
+    pub fn of(path: &Path) -> Option<Stamp> {
+        let m = std::fs::metadata(path).ok()?;
+        Some(Stamp { changed: m.modified().ok(), size: m.len() })
+    }
+}
+
+/// Something selected, by a name that outlives a change.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kept {
+    Node(NodeId),
+    Net(NetId),
+}
+
+/// What can be moved, turned and deleted, taken from a selection.
+#[derive(Default, Debug)]
+pub struct Editable {
+    /// Whole parts stand in for their pads.
+    pub targets: Vec<Target>,
+    pub nodes: Vec<NodeId>,
+    /// Left out because they are locked.
+    pub locked: usize,
+}
+
+impl Document {
+    /// Makes one change that can be undone. `f` gives what is selected afterwards, or `None` to
+    /// keep the selection.
+    pub fn change(
+        &mut self,
+        label: &str,
+        f: impl FnOnce(&mut Edit) -> Result<Option<Vec<NodeId>>, EditError>,
+    ) -> Result<(), EditError> {
+        let kept = self.kept();
+        let chosen = self.board.edit(label, f)?;
+        if matches!(self.versions.saved, Saved::At(v) if v > self.versions.now) {
+            self.versions.saved = Saved::Lost;
+        }
+        self.versions.now += 1;
+        self.redraw();
+        self.selection =
+            self.found(&chosen.map_or(kept, |c| c.into_iter().map(Kept::Node).collect()));
+        Ok(())
+    }
+
+    /// Takes the last change back and gives its name.
+    pub fn undo(&mut self) -> Option<String> {
+        let label = self.step(Board::undo)?;
+        self.versions.now = self.versions.now.saturating_sub(1);
+        Some(label)
+    }
+
+    pub fn redo(&mut self) -> Option<String> {
+        let label = self.step(Board::redo)?;
+        self.versions.now += 1;
+        Some(label)
+    }
+
+    fn step(&mut self, f: impl FnOnce(&mut Board) -> Option<String>) -> Option<String> {
+        let kept = self.kept();
+        let label = f(&mut self.board)?;
+        self.redraw();
+        self.selection = self.found(&kept);
+        Some(label)
+    }
+
+    pub fn is_unsaved(&self) -> bool {
+        !matches!(self.versions.saved, Saved::At(v) if v == self.versions.now)
+    }
+
+    /// Whether another program has written the file since it was read or saved here.
+    pub fn changed_elsewhere(&self) -> bool {
+        let now = Stamp::of(&self.path);
+        now.is_some() && self.versions.stamp.is_some() && now != self.versions.stamp
+    }
+
+    /// Writes the board to its file. If that fails, the file stays as it was.
+    pub fn save(&mut self) -> std::io::Result<()> {
+        // A link stays a link: what it leads to is written.
+        let path = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
+        write(&path, self.board.doc.write(Style::Normal).as_bytes())?;
+        self.versions.stamp = Stamp::of(&path);
+        self.versions.saved = Saved::At(self.versions.now);
+        Ok(())
+    }
+
+    fn kept(&self) -> Vec<Kept> {
+        let kept = |t: &Target| match *t {
+            Target::Net(n) => Kept::Net(n),
+            _ => Kept::Node(self.node(*t)),
+        };
+        self.selection.iter().map(kept).collect()
+    }
+
+    /// Those of these things that are still there.
+    fn found(&self, kept: &[Kept]) -> Vec<Target> {
+        let wanted: HashSet<Kept> = kept.iter().copied().collect();
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let has = |n: NodeId| wanted.contains(&Kept::Node(n));
+        let nets = kept.iter().filter_map(|k| match k {
+            Kept::Net(n) if !self.net_items(*n).is_empty() => Some(Target::Net(*n)),
+            _ => None,
+        });
+        let parts = (0u32..).zip(&self.board.footprints).filter(|(_, f)| has(f.node));
+        let items = (0u32..).zip(&self.scene.items);
+        let items = items.filter(|(_, i)| has(node_of(&self.board, i.source)));
+        nets.chain(parts.map(|(f, _)| Target::Footprint(f)))
+            .chain(items.map(|(i, _)| Target::Item(i)))
+            .collect()
+    }
+
+    fn node(&self, t: Target) -> NodeId {
+        match t {
+            Target::Item(i) => node_of(&self.board, self.item(i).source),
+            Target::Footprint(f) => self.board.footprints[f as usize].node,
+            Target::Net(_) => self.board.doc.root(),
+        }
+    }
+
+    pub fn is_locked(&self, t: Target) -> bool {
+        !matches!(t, Target::Net(_)) && is_locked(&self.board.doc, self.node(t))
+    }
+
+    /// What of these can be edited. Pads count as their part, and nets are left out.
+    pub fn editable(&self, targets: &[Target], also_locked: bool) -> Editable {
+        let mut out = Editable::default();
+        let mut seen = HashSet::new();
+        for &t in targets {
+            let whole = match t {
+                Target::Net(_) => continue,
+                Target::Item(i) => footprint_of(self.item(i).source).map_or(t, Target::Footprint),
+                Target::Footprint(_) => t,
+            };
+            if !seen.insert(whole) {
+                continue;
+            }
+            if !also_locked && self.is_locked(whole) {
+                out.locked += 1;
+            } else {
+                out.targets.push(whole);
+                out.nodes.push(self.node(whole));
+            }
+        }
+        out
+    }
+
+    /// The tracks and vias of the selected nets that are not locked.
+    pub fn routes(&self, targets: &[Target]) -> Vec<NodeId> {
+        let nets = targets.iter().filter_map(|t| match t {
+            Target::Net(n) => Some(*n),
+            _ => None,
+        });
+        nets.flat_map(|n| self.net_items(n))
+            .filter(|&&i| matches!(self.item(i).source, Source::Track(_) | Source::Via(_)))
+            .map(|&i| self.node(Target::Item(i)))
+            .filter(|&n| !is_locked(&self.board.doc, n))
+            .collect()
+    }
+
+    /// The point of something that should lie on the grid. For tracks, the end nearer to `near`.
+    pub fn anchor(&self, t: Target, near: Pt) -> Pt {
+        let b = &self.board;
+        let nearer = |x: Pt, y: Pt| if x.distance(near) <= y.distance(near) { x } else { y };
+        match t {
+            Target::Footprint(f) => b.footprints[f as usize].transform.translate,
+            Target::Item(i) => match self.item(i).source {
+                Source::Track(i) => {
+                    let t = &b.tracks[i as usize];
+                    nearer(t.start, t.end)
+                }
+                Source::Via(i) => b.vias[i as usize].position,
+                Source::Text(i) => b.texts[i as usize].position,
+                Source::Target(i) => b.targets[i as usize].position,
+                Source::Barcode(i) => b.barcodes[i as usize].position,
+                Source::Shape(i) => match b.shapes[i as usize].geometry {
+                    ecad_board::Geometry::Line(x, y) => nearer(x, y),
+                    ecad_board::Geometry::Circle { center, .. } => center,
+                    ecad_board::Geometry::Rect { a, .. } => a,
+                    _ => middle(self.bounds_of(&[t])),
+                },
+                _ => middle(self.bounds_of(&[t])),
+            },
+            Target::Net(_) => middle(self.bounds_of(&[t])),
+        }
+    }
+}
+
+pub(crate) fn middle(r: Rect) -> Pt {
+    let mid = |a: i32, b: i32| ((a as i64 + b as i64) / 2) as i32;
+    pt(mid(r.min.x, r.max.x), mid(r.min.y, r.max.y))
+}
+
+fn is_locked(doc: &Doc, node: NodeId) -> bool {
+    doc.args(node).any(|a| match doc.kind(a) {
+        Kind::Atom => doc.raw(a) == "locked",
+        Kind::List => {
+            doc.head(a) == Some("locked") && doc.arg(a, 0).is_none_or(|v| doc.raw(v) != "no")
+        }
+        Kind::Str => false,
+    })
+}
+
+fn node_of(b: &Board, s: Source) -> NodeId {
+    let part = |f: u32| &b.footprints[f as usize];
+    match s {
+        Source::Zone(i) => b.zones[i as usize].node,
+        Source::Track(i) => b.tracks[i as usize].node,
+        Source::Via(i) => b.vias[i as usize].node,
+        Source::Shape(i) => b.shapes[i as usize].node,
+        Source::Text(i) => b.texts[i as usize].node,
+        Source::TextBox(i) => b.text_boxes[i as usize].text.node,
+        Source::Table(i) => b.tables[i as usize].node,
+        Source::Dimension(i) => b.dimensions[i as usize].node,
+        Source::Target(i) => b.targets[i as usize].node,
+        Source::Barcode(i) => b.barcodes[i as usize].text.node,
+        Source::Pad { footprint, pad } => part(footprint).pads[pad as usize].node,
+        Source::FootprintShape { footprint, shape } => part(footprint).shapes[shape as usize].node,
+        Source::FootprintText { footprint, text } => part(footprint).texts[text as usize].node,
+        Source::FootprintZone { footprint, zone } => part(footprint).zones[zone as usize].node,
+        Source::FootprintTextBox { footprint, text_box } => {
+            part(footprint).text_boxes[text_box as usize].text.node
+        }
+        Source::FootprintTable { footprint, table } => part(footprint).tables[table as usize].node,
+        Source::FootprintDimension { footprint, dimension } => {
+            part(footprint).dimensions[dimension as usize].node
+        }
+        Source::FootprintBarcode { footprint, barcode } => {
+            part(footprint).barcodes[barcode as usize].text.node
+        }
+    }
+}
+
+/// Replaces a file in one step, so that a failure half way leaves the old one.
+fn write(path: &Path, text: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let new = path.with_file_name(format!(".{name}.{}.new", std::process::id()));
+    let put = || {
+        let mut file = std::fs::File::create(&new)?;
+        file.write_all(text)?;
+        file.sync_all()?;
+        if let Ok(m) = std::fs::metadata(path) {
+            std::fs::set_permissions(&new, m.permissions())?;
+        }
+        std::fs::rename(&new, path)
+    };
+    let done = put();
+    if done.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    done
+}

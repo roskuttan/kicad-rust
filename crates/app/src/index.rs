@@ -14,6 +14,7 @@ struct Tree {
     levels: Vec<Vec<Rect>>,
 }
 
+#[derive(Default)]
 pub struct Index {
     trees: Vec<(Surface, Tree)>,
     /// The box around each item, over all layers.
@@ -30,18 +31,33 @@ pub struct Hit {
 
 impl Index {
     pub fn new(scene: &Scene) -> Index {
-        let trees = scene.sheets.par_iter().map(|s| (s.surface, Tree::new(s))).collect();
-        let mut boxes = vec![Rect::EMPTY; scene.items.len()];
-        for s in &scene.sheets {
-            for b in &s.bars {
-                let at = &mut boxes[b.item as usize];
-                *at = at.union(b.bounds());
-            }
-            for v in &s.vertices {
-                boxes[v.item as usize].add(pt(v.at[0], v.at[1]));
-            }
-        }
-        Index { trees, boxes }
+        Index::again(scene, &[], Index::default())
+    }
+
+    /// Like [`Index::new`], but keeps what still fits of the index made for `sheets`.
+    pub fn again(scene: &Scene, sheets: &[Sheet], mut before: Index) -> Index {
+        let same: Vec<bool> = scene
+            .sheets
+            .par_iter()
+            .map(|s| sheets.iter().any(|o| o.surface == s.surface && same_shapes(o, s)))
+            .collect();
+        let mut kept = |on: Surface| {
+            let at = before.trees.iter().position(|(s, _)| *s == on)?;
+            Some(before.trees.swap_remove(at).1)
+        };
+        let kept: Vec<Option<Tree>> = scene
+            .sheets
+            .iter()
+            .zip(same)
+            .map(|(s, same)| if same { kept(s.surface) } else { None })
+            .collect();
+        let trees = scene
+            .sheets
+            .par_iter()
+            .zip(kept)
+            .map(|(s, tree)| (s.surface, tree.unwrap_or_else(|| Tree::new(s))))
+            .collect();
+        Index { trees, boxes: item_boxes(scene) }
     }
 
     fn tree(&self, surface: Surface) -> Option<&Tree> {
@@ -81,13 +97,46 @@ impl Index {
     }
 }
 
+/// The box around each item. Shapes are in the order of their items, so that each part of the
+/// items can be done on its own.
+fn item_boxes(scene: &Scene) -> Vec<Rect> {
+    const PART: usize = 4096;
+    let mut boxes = vec![Rect::EMPTY; scene.items.len()];
+    boxes.par_chunks_mut(PART).enumerate().for_each(|(i, part)| {
+        let first = i * PART;
+        let end = first + part.len();
+        for s in &scene.sheets {
+            let from = s.bars.partition_point(|b| (b.item as usize) < first);
+            for b in s.bars[from..].iter().take_while(|b| (b.item as usize) < end) {
+                let at = &mut part[b.item as usize - first];
+                *at = at.union(b.bounds());
+            }
+            let from = s.vertices.partition_point(|v| (v.item as usize) < first);
+            for v in s.vertices[from..].iter().take_while(|v| (v.item as usize) < end) {
+                part[v.item as usize - first].add(pt(v.at[0], v.at[1]));
+            }
+        }
+    });
+    boxes
+}
+
+/// Whether two sheets have the same shapes in the same order, whatever items they belong to.
+fn same_shapes(a: &Sheet, b: &Sheet) -> bool {
+    let bar = |x: &Bar, y: &Bar| Bar { item: 0, ..*x } == Bar { item: 0, ..*y };
+    a.bars.len() == b.bars.len()
+        && a.vertices.len() == b.vertices.len()
+        && a.indices == b.indices
+        && a.bars.iter().zip(&b.bars).all(|(x, y)| bar(x, y))
+        && a.vertices.iter().zip(&b.vertices).all(|(x, y)| x.at == y.at)
+}
+
 impl Tree {
     fn new(sheet: &Sheet) -> Tree {
         let boxes: Vec<Rect> = sheet
             .bars
-            .iter()
+            .par_iter()
             .map(Bar::bounds)
-            .chain(sheet.indices.chunks_exact(3).map(|t| {
+            .chain(sheet.indices.par_chunks_exact(3).map(|t| {
                 Rect::of(t.iter().map(|&i| {
                     let [x, y] = sheet.vertices[i as usize].at;
                     pt(x, y)
@@ -96,7 +145,7 @@ impl Tree {
             .collect();
         let all = boxes.iter().fold(Rect::EMPTY, |a, b| a.union(*b));
         let mut order: Vec<(u32, u32)> =
-            boxes.iter().enumerate().map(|(i, b)| (curve(b, &all), i as u32)).collect();
+            boxes.par_iter().enumerate().map(|(i, b)| (curve(b, &all), i as u32)).collect();
         order.par_sort_unstable();
         let shapes: Vec<u32> = order.into_iter().map(|(_, i)| i).collect();
         let mut levels = vec![shapes.iter().map(|&i| boxes[i as usize]).collect::<Vec<_>>()];

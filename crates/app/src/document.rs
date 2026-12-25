@@ -1,10 +1,11 @@
-//! An open board with everything the window needs to show it and find things on it.
+//! An first(false)..first(true)pen board with everything the window needs to show it and find things on it.
 
+use crate::change::{Stamp, Versions};
 use crate::index::{Hit, Index};
 use ecad_board::{Board, Layer, NetId, PadKind, ReadError};
 use ecad_geom::{Pt, Rect};
 use ecad_render::{Paint, look};
-use ecad_scene::{Item, Scene, Sheet, Source, Surface};
+use ecad_scene::{Item, Memory, Scene, Sheet, Source, Surface};
 use ecad_sexpr::markup::unescape;
 use rayon::prelude::*;
 use std::collections::HashSet;
@@ -83,6 +84,9 @@ pub struct Document {
     pub first_track: u32,
     /// As people read them. Files write some characters as `{slash}` and the like.
     net_names: Vec<String>,
+    pub(crate) versions: Versions,
+    /// Makes drawing the board again fast.
+    memory: Memory,
 }
 
 const FRONT: [Layer; 6] = [
@@ -102,15 +106,26 @@ const BACK: [Layer; 6] = [
     Layer::B_COURTYARD,
 ];
 
-impl Document {
-    pub fn open(path: &Path) -> Result<Document, ReadError> {
-        let board = Board::open(path)?;
-        Ok(Document::new(path.to_owned(), board))
-    }
+/// What follows from the board alone.
+struct Drawn {
+    scene: Scene,
+    index: Index,
+    parts: Vec<Range<u32>>,
+    bodies: Vec<Rect>,
+    nets: Vec<Vec<u32>>,
+    wide_pads: Vec<Nameable>,
+    wide_tracks: Vec<Nameable>,
+    first_track: u32,
+}
 
-    pub fn new(path: PathBuf, board: Board) -> Document {
-        let scene = ecad_scene::build(&board);
-        let index = Index::new(&scene);
+impl Drawn {
+    /// Goes faster with what is left of the time before a change.
+    fn new(board: &Board, memory: &mut Memory, before: Option<(&Scene, Index)>) -> Drawn {
+        let scene = ecad_scene::build_again(board, memory);
+        let index = match before {
+            Some((old, index)) => Index::again(&scene, &old.sheets, index),
+            None => Index::new(&scene),
+        };
         let mut parts = vec![0..0; board.footprints.len()];
         let mut nets = vec![Vec::new(); board.nets.len()];
         for (i, item) in scene.items.iter().enumerate() {
@@ -133,9 +148,25 @@ impl Document {
                 .fold(Rect::EMPTY, |r, i| r.union(index.boxes[i as usize]))
         });
         let bodies = bodies.collect();
-        let (wide_pads, wide_tracks) = nameable(&board);
+        let (wide_pads, wide_tracks) = nameable(board);
         let first_track = scene.items.iter().position(|i| i.source == Source::Track(0));
         let first_track = first_track.unwrap_or(0) as u32;
+        Drawn { scene, index, parts, bodies, nets, wide_pads, wide_tracks, first_track }
+    }
+}
+
+impl Document {
+    pub fn open(path: &Path) -> Result<Document, ReadError> {
+        let stamp = Stamp::of(path);
+        let mut doc = Document::new(path.to_owned(), Board::open(path)?);
+        doc.versions.stamp = stamp;
+        Ok(doc)
+    }
+
+    pub fn new(path: PathBuf, board: Board) -> Document {
+        let mut memory = Memory::default();
+        let Drawn { scene, index, parts, bodies, nets, wide_pads, wide_tracks, first_track } =
+            Drawn::new(&board, &mut memory, None);
         let net_names = board.nets.iter().map(|n| unescape(n)).collect();
         let layers = rows(&board, &scene);
         Document {
@@ -154,7 +185,41 @@ impl Document {
             wide_tracks,
             first_track,
             net_names,
+            versions: Versions::default(),
+            memory,
         }
+    }
+
+    /// Brings everything up to date after the board has changed. Lets go of the selection, as
+    /// items may have other numbers now.
+    pub(crate) fn redraw(&mut self) {
+        let before = Some((&self.scene, std::mem::take(&mut self.index)));
+        let Drawn { scene, index, parts, bodies, nets, wide_pads, wide_tracks, first_track } =
+            Drawn::new(&self.board, &mut self.memory, before);
+        self.net_names = self.board.nets.iter().map(|n| unescape(n)).collect();
+        let layers = rows(&self.board, &scene);
+        let before = std::mem::replace(&mut self.layers, layers);
+        self.keep_look(&before, self.active);
+        self.scene = scene;
+        self.index = index;
+        self.parts = parts;
+        self.bodies = bodies;
+        self.nets = nets;
+        self.wide_pads = wide_pads;
+        self.wide_tracks = wide_tracks;
+        self.first_track = first_track;
+        self.selection.clear();
+        self.hover = None;
+    }
+
+    /// Shows the same layers as before.
+    pub fn keep_look(&mut self, before: &[LayerRow], active: Option<Surface>) {
+        for r in &mut self.layers {
+            if let Some(o) = before.iter().find(|o| o.surface == r.surface) {
+                r.visible = o.visible;
+            }
+        }
+        self.active = active.filter(|s| self.layers.iter().any(|r| r.surface == *s));
     }
 
     /// The file's name without its ending.
@@ -418,6 +483,22 @@ impl Document {
         Scene { sheets, items: Vec::new(), bounds: Rect::EMPTY, bad_outlines: Vec::new() }
     }
 
+    /// Shows `f` the board as it looks without some items.
+    pub(crate) fn with_hidden(&mut self, items: &[u32], f: impl FnOnce(&Scene)) {
+        let mut others: Vec<Option<Sheet>> =
+            self.scene.sheets.par_iter().map(|s| without(s, items)).collect();
+        let swap = |sheets: &mut [Sheet], others: &mut [Option<Sheet>]| {
+            for (s, o) in sheets.iter_mut().zip(others) {
+                if let Some(o) = o {
+                    std::mem::swap(s, o);
+                }
+            }
+        };
+        swap(&mut self.scene.sheets, &mut others);
+        f(&self.scene);
+        swap(&mut self.scene.sheets, &mut others);
+    }
+
     /// What lights up under the pointer. A zone would light up half the board, so it does not.
     pub fn lit(&self) -> Option<Target> {
         self.hover.filter(|t| match *t {
@@ -505,28 +586,70 @@ pub fn footprint_of(s: Source) -> Option<u32> {
     }
 }
 
+/// The triangles of an item, which lie next to each other.
+fn triangles_of(s: &Sheet, item: u32) -> Range<usize> {
+    let owner = |triangle: usize| s.vertices[s.indices[triangle * 3] as usize].item;
+    // The first triangle of this item, or of the next one.
+    let first = |next: bool| {
+        let (mut low, mut high) = (0, s.indices.len() / 3);
+        while low < high {
+            let mid = (low + high) / 2;
+            if owner(mid) > item || (owner(mid) == item && !next) {
+                high = mid
+            } else {
+                low = mid + 1
+            }
+        }
+        low
+    };
+    first(false)..first(true)
+}
+
+/// A sheet without some items, or `None` if it has none of them.
+fn without(s: &Sheet, items: &[u32]) -> Option<Sheet> {
+    let bars_of = |item: u32| {
+        s.bars.partition_point(|b| b.item < item)..s.bars.partition_point(|b| b.item <= item)
+    };
+    let bars: Vec<Range<usize>> = items.iter().map(|&i| bars_of(i)).collect();
+    let triangles: Vec<Range<usize>> =
+        items.iter().map(|&i| triangles_of(s, i)).map(|t| t.start * 3..t.end * 3).collect();
+    if bars.iter().chain(&triangles).all(Range::is_empty) {
+        return None;
+    }
+    // Vertices that no triangle uses do no harm.
+    Some(Sheet {
+        surface: s.surface,
+        bars: gaps(&s.bars, &bars),
+        vertices: s.vertices.clone(),
+        indices: gaps(&s.indices, &triangles),
+    })
+}
+
+/// Everything but these pieces, which are in order.
+fn gaps<T: Copy>(all: &[T], cut: &[Range<usize>]) -> Vec<T> {
+    let mut out = Vec::with_capacity(all.len());
+    let mut from = 0;
+    for r in cut {
+        out.extend_from_slice(&all[from..r.start.max(from)]);
+        from = from.max(r.end);
+    }
+    out.extend_from_slice(&all[from..]);
+    out
+}
+
 /// Shapes lie in a sheet in the order of their items, so each item is one piece of it.
 fn extract(s: &Sheet, items: &[u32]) -> Sheet {
     let mut out =
         Sheet { surface: s.surface, bars: Vec::new(), vertices: Vec::new(), indices: Vec::new() };
-    let owner = |triangle: usize| s.vertices[s.indices[triangle * 3] as usize].item;
-    let triangles = s.indices.len() / 3;
     for &item in items {
         let from = s.bars.partition_point(|b| b.item < item);
         out.bars.extend(s.bars[from..].iter().take_while(|b| b.item == item));
         let from = s.vertices.partition_point(|v| v.item < item);
         let base = out.vertices.len();
         out.vertices.extend(s.vertices[from..].iter().take_while(|v| v.item == item));
-        let (mut low, mut high) = (0, triangles);
-        while low < high {
-            let mid = (low + high) / 2;
-            if owner(mid) < item { low = mid + 1 } else { high = mid }
-        }
-        while low < triangles && owner(low) == item {
-            let t = &s.indices[low * 3..low * 3 + 3];
-            out.indices.extend(t.iter().map(|&i| (i as usize - from + base) as u32));
-            low += 1;
-        }
+        let triangles = triangles_of(s, item);
+        let corners = &s.indices[triangles.start * 3..triangles.end * 3];
+        out.indices.extend(corners.iter().map(|&i| (i as usize - from + base) as u32));
     }
     out
 }
