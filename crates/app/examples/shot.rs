@@ -45,7 +45,10 @@ fn main() -> Outcome<()> {
         texture_binding_view_dimension: None,
     });
     let stage = Stage::new(device, queue, texture.format());
-    let app = App::new(size, scale, Arc::new(|| {}));
+    let mut app = App::new(size, scale, Arc::new(|| {}));
+    // Where courses put their projects.
+    app.home = std::env::var_os("ECAD_HOME").map(Into::into);
+    app.recent = ecad_app::recent::load();
     let mut run = Run { app, stage, texture, size, now: 0.0, took: 0.0 };
     if board != "-" {
         let from = Instant::now();

@@ -3,6 +3,27 @@ short: A timer chip, a capacitor that fills and empties, and a lamp that blinks 
 minutes: 45
 level: 2
 
+```figure 132x88
+box board 4,4 124,80 6
+line copper 3 44,30 28,30 28,14 104,14 104,30
+line copper 3 78,30 104,30
+line back 3 78,54 104,54 104,66
+line copper 3 44,54 24,54 24,70 90,70
+flow warning 78,54 104,54 104,66
+frame silk 42,22 38,42 3
+box metal 38,27 10,6 1
+box metal 38,39 10,6 1
+box metal 38,51 10,6 1
+box metal 74,27 10,6 1
+box metal 74,39 10,6 1
+box metal 74,51 10,6 1
+text center silk 61,43 555
+dot error 104,68 9
+dot warning 104,68 4.5
+dot metal 20,42 8
+dot board 20,42 5
+```
+
 ## Put down the timer chip
 goal: part Timer:*555*
 do: place NE555P

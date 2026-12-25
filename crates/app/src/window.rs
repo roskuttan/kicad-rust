@@ -3,6 +3,7 @@
 use crate::app::{App, Request, Wake};
 use crate::gpu::Stage;
 use crate::input::{self, Event, Key};
+use crate::kept::Kept;
 use crate::prefs::{self, Card};
 use crate::question::Next;
 use crate::recent;
@@ -112,6 +113,8 @@ impl Shell {
         let mut app = App::new([config.width, config.height], window.scale_factor(), wake);
         app.recent = recent::load();
         app.set_prefs(prefs::load());
+        app.kept = Kept::load();
+        app.home = crate::welcome::home();
         if let Some(file) = &self.file {
             app.open(file.clone());
         }
@@ -155,6 +158,7 @@ impl Open {
                 Request::Recent => recent::save(&self.app.recent),
                 Request::Prefs => prefs::save(&self.app.prefs),
                 Request::FindCards => self.find_cards(proxy),
+                Request::Keep => self.app.kept.save(),
                 Request::ChooseFile => self.choose(proxy),
                 Request::NameProject => self.name_project(proxy),
                 Request::Close => self.closing = true,
