@@ -107,12 +107,13 @@ fn upstream(ways: &[(u32, u32, bool)], rail: u32) -> Vec<u32> {
     out
 }
 
-/// How much a pad looks like the place where power comes in, up to 9.
-fn rank(v: &View, r: PadRef) -> u32 {
-    let part = v.part(r.part);
-    let text = format!("{} {}", v.about(r.part), part.reference.to_uppercase());
+/// How much a part looks like the place where power comes in, up to 6. From 3 on there probably is a
+/// cable at it.
+pub(crate) fn looks(v: &View, part: u32) -> u32 {
+    let own = v.part(part);
+    let text = format!("{} {}", v.about(part), own.reference.to_uppercase());
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    let own = match part.kind {
+    match own.kind {
         Kind::Battery => 6,
         _ if has(&[
             "USB_C",
@@ -135,15 +136,19 @@ fn rank(v: &View, r: PadRef) -> u32 {
         {
             5
         }
-        _ if v.by_number(r.part).len() <= 3 => 3,
+        _ if v.by_number(part).len() <= 3 => 3,
         _ if has(&["USB", "BUS_"]) => 3,
         _ => 1,
-    };
+    }
+}
+
+/// How much a pad looks like that place, up to 9.
+fn rank(v: &View, r: PadRef) -> u32 {
     let name = v.net_name(v.net(r)).to_uppercase();
     let is_input = ["VIN", "VBUS", "BAT", "EXT", "DCIN", "_IN", "SOLAR", "RAW"]
         .iter()
         .any(|w| name.contains(w));
-    own + if is_input { 2 } else { 0 }
+    looks(v, r.part) + if is_input { 2 } else { 0 }
 }
 
 /// The voltage of a cell and how many are in a row, as holders have it in their names: `2xAA`,

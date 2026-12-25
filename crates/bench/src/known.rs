@@ -106,6 +106,27 @@ static REGULATORS: Table<Regulator> = LazyLock::new(|| {
     entries(include_str!("regulators.txt")).filter_map(read).collect()
 });
 
+/// What a regulator is made for, and how fast it is.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub struct Limits {
+    /// The highest voltage at its input.
+    pub volts: Option<f64>,
+    /// How long it takes to come up, in seconds.
+    pub start: Option<f64>,
+    /// Up to this frequency it follows a change of its load, in hertz.
+    pub speed: Option<f64>,
+}
+
+static LIMITS: Table<Limits> = LazyLock::new(|| {
+    let read = |words: Vec<&'static str>| {
+        let [name, volts, start, speed] = words[..] else { return None };
+        let number = |text: &str, unit: f64| text.parse::<f64>().ok().map(|v| v * unit);
+        let speed = number(speed, 1e3);
+        Some((name, Limits { volts: number(volts, 1.0), start: number(start, 1e-3), speed }))
+    };
+    entries(include_str!("limits.txt")).filter_map(read).collect()
+});
+
 /// The entry with the longest name that a word of the text starts with. Names of makers in front of
 /// the type, as in `SN74LVC1G14`, are looked behind as well.
 fn find<T: Copy>(table: &HashMap<&'static str, T>, text: &str) -> Option<T> {
@@ -127,6 +148,10 @@ pub fn chip(name: &str) -> Option<Chip> {
 
 pub fn regulator(name: &str) -> Option<Regulator> {
     find(&REGULATORS, name)
+}
+
+pub fn limits(name: &str) -> Limits {
+    find(&LIMITS, name).unwrap_or_default()
 }
 
 /// The voltage that the name of a fixed regulator ends with: `AMS1117-3.3`, `7805`, `TLV1117LV33`,

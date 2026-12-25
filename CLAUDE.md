@@ -65,7 +65,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Design checks | Teardrops made anew before a refill; then refill of only some zones |
 | Autorouter | Pairs and equal lengths (in work), supplies planned wide, ground under fast tracks, 12-layer boards, graphics card, blind vias |
 | Router | Length tuning in the window (in work), several tracks side by side |
-| Simulation | Behaviour over time with plots in the window, lost voltage in colours, interference, digital parts |
+| Simulation | Plots of a board over time in the window (in work), lost voltage in colours, interference, digital parts |
 | Importers | Allegro (in work), OrCAD and PADS, then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
 | Window | Kept blocks in the part chooser, fewer clicks |

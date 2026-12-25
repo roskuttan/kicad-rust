@@ -2,7 +2,7 @@
 
 use crate::copper::Losses;
 use crate::state::State;
-use crate::{Bench, Copper, Grade, Note, Settings, Work};
+use crate::{Bench, Copper, Grade, Note, Settings, Story, Work};
 use ecad_board::{Board, Layer, NetId};
 use ecad_heat::{Body, Map, Warmth};
 use ecad_intent::Intent;
@@ -27,6 +27,8 @@ pub struct Runs {
     /// What is lost in the copper, and how warm the board gets. Both belong to `most`.
     pub losses: Losses,
     pub warmth: Warmth,
+    /// From being plugged in on, or why that can't be told.
+    pub story: Result<Story, String>,
 }
 
 /// A part that makes heat.
@@ -62,7 +64,8 @@ impl Bench<'_> {
         if let Some(state) = &mut charging {
             self.warm(body, state, None);
         }
-        Ok(Runs { normal, most, charging, losses, warmth })
+        let story = self.story(&normal, &most);
+        Ok(Runs { normal, most, charging, losses, warmth, story })
     }
 
     /// The parts that make heat, the warmest first.
@@ -86,6 +89,7 @@ impl Bench<'_> {
         let mut notes = self.notes(&runs.normal, &runs.most, runs.charging.as_ref());
         notes.extend(self.copper_notes(&runs.most, &runs.losses));
         notes.extend(self.warm_note(&runs.most, body, &runs.warmth));
+        notes.extend(runs.story.iter().flat_map(|story| self.story_notes(story)));
         notes
     }
 
@@ -164,6 +168,8 @@ pub struct Report {
     pub scale: (f64, f64),
     /// Watts that warm the board.
     pub watts: f64,
+    /// From being plugged in on, if that can be told.
+    pub story: Option<Story>,
     /// Parts whose model is a guess, and those that have none.
     pub guessed: Vec<u32>,
     pub left_out: Vec<u32>,
@@ -219,6 +225,7 @@ impl Report {
             maps: runs.warmth.maps(&body, scale.0, scale.1),
             scale,
             watts: runs.warmth.watts,
+            story: runs.story.ok(),
             guessed: of(Grade::Guess),
             left_out: of(Grade::Out),
             programs: bench.programs(),

@@ -74,7 +74,10 @@ ecad: tools for KiCad boards and schematics
       --load +3V3=0.5           a current that something outside takes, or a part: U1=80m
       --around 40  --wind 1     the temperature around the board, and moving air in m/s
       --picture WARM.png        a picture of how warm both sides get
+      --table FILE.csv          save how all supplies come up when the board is plugged in, and what
+                                happens to them when all chips take their most at once
       --all  --netlist          list every part and its model; write the netlist for SPICE
+      --netlist --over-time     that of the board when it is plugged in
   ecad erc SCHEMATIC            find electrical mistakes
       --errors                  leave out warnings
       --all  --json             add what the project excluded; print for programs
