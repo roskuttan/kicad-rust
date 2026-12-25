@@ -1,6 +1,6 @@
 //! Copper areas, and areas that forbid something.
 
-use super::Converter;
+use super::{Converter, code};
 use super::draw::{self, ERROR};
 use super::layers::class;
 use crate::allegro::blocks::{Area, Block, Key};
@@ -11,6 +11,9 @@ use ecad_poly::PolySet;
 use std::collections::HashMap;
 
 pub const ROUTE_KEEPIN: &str = "Route keepin";
+
+/// How much smaller areas without copper are made, so that they do not touch it.
+const ROOM: Nm = 10_000;
 
 /// Nothing thinner than this is poured, if an area is poured again.
 const THINNEST: Nm = 100_000;
@@ -236,7 +239,9 @@ impl Converter<'_> {
 
     pub fn void_areas(&mut self) {
         for (layer, mut all) in std::mem::take(&mut self.voids) {
+            // Copper ends where they begin.
             all.simplify();
+            all.inflate(-ROOM, ecad_poly::Corners::ChamferAcute, ERROR as Nm);
             for p in &all.polygons {
                 self.board.zones.push(Zone {
                     name: "Plane void".to_owned(),
@@ -251,8 +256,17 @@ impl Converter<'_> {
     pub fn keepout(&mut self, key: Key, b: &Block) -> Vec<Zone> {
         let Some((on, outline)) = draw::shape(self.file, key, b) else { return Vec::new() };
         let none = Keepout { copper: false, ..NO_COPPER };
+        let fields = match b {
+            Block::Area(a) => a.fields,
+            Block::Rect(r) => r.fields,
+            _ => 0,
+        };
+        let allows = |code: u16| self.file.fields(fields, key).any(|f| f.code == code);
         let (name, keepout) = match on.class {
-            class::ROUTE_KEEPOUT => ("", Keepout { tracks: true, copper: true, ..none }),
+            class::ROUTE_KEEPOUT => {
+                let (tracks, vias) = (!allows(code::TRACKS_ALLOWED), !allows(code::VIAS_ALLOWED));
+                ("", Keepout { tracks, vias, copper: true, ..none })
+            }
             class::VIA_KEEPOUT => ("", Keepout { vias: true, ..none }),
             class::PACKAGE_KEEPOUT => ("", Keepout { footprints: true, ..none }),
             class::ROUTE_KEEPIN => (ROUTE_KEEPIN, none),

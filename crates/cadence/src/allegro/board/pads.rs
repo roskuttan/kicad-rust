@@ -10,6 +10,7 @@ use ecad_import::Level;
 use ecad_import::board::*;
 use ecad_import::outline::solid;
 use ecad_poly::PolySet;
+use std::collections::{HashMap, HashSet};
 
 /// What a padstack has besides copper: solder mask and paste, on both sides.
 #[derive(Clone, Copy, Debug)]
@@ -323,6 +324,36 @@ impl Converter<'_> {
             },
         );
         out
+    }
+
+    /// What laser vias need: a layer that was pressed on, and copper inside if one lies on
+    /// another.
+    pub fn laser_vias(&mut self) {
+        let mut at: HashMap<Pt, Vec<usize>> = HashMap::new();
+        for (i, v) in self.board.vias.iter().enumerate().filter(|(_, v)| v.micro) {
+            at.entry(v.position).or_default().push(i);
+        }
+        let mut filled = 0;
+        for i in at.into_values().filter(|all| all.len() > 1).flatten() {
+            self.board.vias[i].filled = true;
+            filled += 1;
+        }
+        if filled > 0 {
+            let text = "Laser vias on top of each other are now marked as filled with copper, as they have to be";
+            self.report.item(Level::Info, text, format!("{filled} of them"));
+        }
+        let gaps: HashSet<Layer> =
+            self.board.vias.iter().filter(|v| v.micro).map(|v| v.top).collect();
+        let mut above = None;
+        for l in &mut self.board.stackup {
+            match &l.kind {
+                StackKind::Copper(layer) => above = Some(*layer),
+                StackKind::Core if above.is_some_and(|a| gaps.contains(&a)) => {
+                    l.kind = StackKind::Prepreg;
+                }
+                _ => {}
+            }
+        }
     }
 
     fn unconnected(&self, at: usize) -> Unconnected {

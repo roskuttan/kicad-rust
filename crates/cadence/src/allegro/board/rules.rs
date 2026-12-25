@@ -31,6 +31,8 @@ enum Thing {
     Through,
     Smd,
     Via,
+    /// A via that is neither blind nor buried, on boards that have some of those, too.
+    OnlyThrough,
     Track,
     Area,
     Blind,
@@ -44,6 +46,10 @@ impl Thing {
             Through => format!("{o}.Type == 'Pad' && {o}.Pad_Type == 'Through-hole'"),
             Smd => format!("{o}.Type == 'Pad' && {o}.Pad_Type == 'SMD'"),
             Via => format!("{o}.Type == 'Via'"),
+            OnlyThrough => {
+                let not = format!("!{o}.isBlindBuriedVia() && !{o}.isMicroVia()");
+                format!("{o}.Type == 'Via' && {not}")
+            }
             Track => format!("{o}.Type == 'Track'"),
             Area => format!("{o}.Type == 'Zone'"),
             Blind => format!("({o}.isBlindBuriedVia() || {o}.isMicroVia())"),
@@ -237,7 +243,7 @@ impl<'a> Converter<'a> {
         let mut sets = Sets {
             old: usize::from(version < V172),
             unit,
-            layers: self.layers.copper_layers(),
+            layers: (0..self.layers.copper_len()).filter_map(|i| self.layers.copper(i)).collect(),
             widths: Vec::new(),
             distances: Vec::new(),
             holes_apart: if version >= V175 { 75 } else { HOLE_TO_HOLE },
@@ -318,7 +324,17 @@ impl<'a> Converter<'a> {
 
     pub fn rules(&mut self) -> Rules {
         let file = self.file;
-        let unit = |n: i32| file.length(n.into());
+        // In metric boards, those who think in mils draw 0.05 mm where the rule says 2 mil.
+        let is_metric = file.length(1_000.into()) % 127 != 0;
+        let rounded = std::cell::Cell::new(false);
+        let unit = |n: i32| {
+            let v = file.length(n.into());
+            if !is_metric || v <= 0 || v % 12_700 != 0 || v % 5_000 == 0 {
+                return v;
+            }
+            rounded.set(true);
+            v / 12_700 * 12_500
+        };
         let sets = self.sets(&unit);
         let mut out = Rules { flat_lengths: true, ..Rules::default() };
         if sets.layers.is_empty() {
@@ -415,9 +431,12 @@ impl<'a> Converter<'a> {
         let mut names: HashSet<String> = HashSet::from(["default".to_owned()]);
         let mut by_distances: BTreeMap<Distances, Vec<String>> = BTreeMap::new();
         let mut by_widths: BTreeMap<Widths, Vec<String>> = BTreeMap::new();
-        let used: Vec<usize> =
-            (0..sets.layers.len()).filter(|i| !self.layers.is_plane(*i)).collect();
-        let used = if used.is_empty() { (0..sets.layers.len()).collect() } else { used };
+        let used: Vec<usize> = (0..sets.layers.len()).collect();
+        // Nobody sets widths for planes.
+        let on: HashSet<Layer> = self.board.tracks.iter().map(|t| t.layer).collect();
+        let has_tracks = |i: &usize| !self.layers.is_plane(*i) || on.contains(&sets.layers[*i]);
+        let tracked: Vec<usize> = used.iter().copied().filter(has_tracks).collect();
+        let tracked = if tracked.is_empty() { used.clone() } else { tracked };
         nets.entry(usual.clone()).or_default();
         let mut all: Vec<_> = nets.into_iter().collect();
         all.sort_by_key(|(key, _)| *key != usual);
@@ -449,7 +468,7 @@ impl<'a> Converter<'a> {
         for (by, classes) in &by_widths {
             let title = by.set.map_or("", |i| &sets.widths[i].1);
             let who = Who::classes(if title.is_empty() { &classes[0] } else { title }, classes);
-            width_rules(&sets, by, &used, &who, true, &mut out.custom, &mut lowest);
+            width_rules(&sets, by, &tracked, &who, true, &mut out.custom, &mut lowest);
         }
         self.distance_rules(&sets, &by_distances, &base, &used, &mut out.custom, &mut lowest);
         self.pair_rules(&sets, &pairs, &by_widths, &out.classes, &mut out.custom);
@@ -460,10 +479,14 @@ impl<'a> Converter<'a> {
                 self.report.item(Level::Lost, text, file.string(t.name));
             }
         }
-        self.region_rules(&sets, &used, &mut out.custom, &mut lowest);
+        self.region_rules(&sets, [&used, &tracked], &mut out.custom, &mut lowest);
         self.own_pads(&mut out.custom, &sets, &usual.0, &used);
         let holes: Vec<Nm> =
             used.iter().flat_map(|l| HOLES.map(|at| sets.distance(&usual.0, at, *l))).collect();
+        if rounded.get() {
+            let text = "This board is metric but some of its rules are in mils. They now count 1 mil as 0.025 mm, as the tracks do";
+            self.report.add(Level::Info, text);
+        }
         let hole = holes.iter().copied().min().unwrap_or(0);
         // Less than a hundredth of a millimetre is rounding.
         let edge = self.edge_clearance() / 10_000 * 10_000;
@@ -544,7 +567,8 @@ impl<'a> Converter<'a> {
             |v: &ecad_import::board::Via| !(through.contains(v.top) && through.contains(v.bottom));
         let blind = self.board.vias.iter().any(is_blind);
         let pairs = PAIRS.iter().filter(|p| blind || (p.0 != Blind && p.1 != Blind));
-        pairs.map(|p| (p.0, p.1, p.2)).collect()
+        let exact = |t: Thing| if t == Via && blind { OnlyThrough } else { t };
+        pairs.map(|p| (exact(p.0), exact(p.1), p.2)).collect()
     }
 
     /// The distance that most things of a set have.
@@ -700,7 +724,7 @@ impl<'a> Converter<'a> {
     fn region_rules(
         &mut self,
         sets: &Sets,
-        used: &[usize],
+        [used, tracked]: [&[usize]; 2],
         out: &mut Vec<Rule>,
         lowest: &mut Lowest,
     ) {
@@ -718,7 +742,7 @@ impl<'a> Converter<'a> {
             let (distances, widths) = self.said(sets, t.fields, key);
             let who = Who::region(name);
             if widths != Widths::default() {
-                width_rules(sets, &widths, used, &who, false, out, lowest);
+                width_rules(sets, &widths, tracked, &who, false, out, lowest);
             }
             let kinds = self.kinds();
             let kinds: Vec<_> = kinds

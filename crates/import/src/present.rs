@@ -1,9 +1,18 @@
-//! How close things on a board are to each other already.
+//! Rules that allow what is on a board already.
 
 use crate::board::{Board, Footprint, Layer, PadKind};
 use crate::outline::{ERROR, filled};
 use ecad_geom::{Geometry, Nm, Pt, Rect};
 use ecad_poly::{PolySet, Segment, edges};
+
+/// How differently two programs may measure curves, and what the results are rounded down to.
+const SLACK: f64 = 4_000.0;
+const ROUND: Nm = 5_000;
+
+/// What is allowed so that `found` is.
+fn allowed(found: f64) -> Nm {
+    (found - SLACK).max(0.0) as Nm / ROUND * ROUND
+}
 
 /// An area on a copper layer. Holes are on all of them.
 struct Spot {
@@ -52,14 +61,13 @@ fn closer(a: &Spot, b: &Spot, least: f64) -> Option<f64> {
 }
 
 impl Board {
-    /// The smallest distance between pads of different nets in the same footprint, if it is less
-    /// than `below`. Those that touch do not count.
+    /// A rule for the smallest distance between pads of different nets in the same footprint, if
+    /// it is less than `below`. Those that touch do not count.
     pub fn closest_own_pads(&self, below: Nm) -> Option<Nm> {
         self.closest(below, |f| (spots(f, true, false), None))
     }
 
-    /// The smallest distance of holes without copper to pads of the same footprint, if it is less
-    /// than `below`.
+    /// The same for holes without copper and pads of the same footprint.
     pub fn closest_own_hole(&self, below: Nm) -> Option<Nm> {
         self.closest(below, |f| (spots(f, true, false), Some(spots(f, true, true))))
     }
@@ -92,7 +100,7 @@ impl Board {
                 }
             }
         }
-        (least < f64::from(below)).then_some(least as Nm)
+        (least < f64::from(below)).then(|| allowed(least))
     }
 
     /// The lines around the board and its cut-outs.
@@ -115,7 +123,7 @@ impl Board {
         .collect()
     }
 
-    /// The smallest distance of pads to the edge of the board, if it is less than `below`.
+    /// The same for pads and the edge of the board.
     pub fn closest_pad_to_edge(&self, below: Nm) -> Option<Nm> {
         let edge = self.edge();
         let mut least = f64::from(below);
@@ -138,7 +146,7 @@ impl Board {
                 }
             }
         }
-        (least < f64::from(below)).then_some(least as Nm)
+        (least < f64::from(below)).then(|| allowed(least))
     }
 }
 
@@ -160,11 +168,11 @@ mod tests {
         f.pads = vec![pad(0, 1), pad(mm + 200_000, 2), pad(4 * mm, 2), pad(mm + 100_000, 1)];
         b.footprints.push(f);
         // The second and the last pad overlap.
-        assert_eq!(b.closest_own_pads(mm), Some(200_000));
+        assert_eq!(b.closest_own_pads(mm), Some(195_000));
         assert_eq!(b.closest_own_pads(100_000), None);
         assert_eq!(b.closest_own_hole(mm), None);
         let line = Geometry::Line(pt(15 * mm, 0), pt(15 * mm, 20 * mm));
         b.drawings.push(Drawing::line(line, 100_000, Layer::EDGE));
-        assert_eq!(b.closest_pad_to_edge(mm), Some(500_000));
+        assert_eq!(b.closest_pad_to_edge(mm), Some(495_000));
     }
 }

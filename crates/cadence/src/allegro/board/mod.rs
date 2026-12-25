@@ -31,6 +31,9 @@ mod code {
     pub const LOWEST: u16 = 0x10f;
     pub const HEIGHT: u16 = 0x110;
     pub const NOT_FITTED: u16 = 0x113;
+    /// What an area that forbids copper leaves alone.
+    pub const VIAS_ALLOWED: u16 = 0x153;
+    pub const TRACKS_ALLOWED: u16 = 0x25b;
     pub const MODEL: u16 = 0x345;
     pub const MODEL_PLACE: u16 = 0x346;
     /// Properties that people made themselves come from here on.
@@ -86,6 +89,7 @@ pub fn convert(file: &File) -> Converted {
     // What belongs to parts comes first, so that it does not lie on the board as well.
     c.parts();
     c.tracks();
+    c.laser_vias();
     c.drawings();
     c.planes();
     c.void_areas();
