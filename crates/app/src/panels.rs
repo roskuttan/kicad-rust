@@ -50,6 +50,7 @@ impl App {
     pub(crate) fn interface(&mut self, window: Area) {
         self.ui.blocked = self.review.is_some()
             || self.palette.is_some()
+            || self.chooser.is_some()
             || self.question.is_some()
             || self.menu.is_some();
         if self.doc.is_some() {
@@ -76,6 +77,7 @@ impl App {
         self.ask_for_words(window);
         self.choose_from_menu(window);
         self.show_review(window);
+        self.show_chooser(window);
         self.search(window);
         self.ask(window);
         if self.file_over {

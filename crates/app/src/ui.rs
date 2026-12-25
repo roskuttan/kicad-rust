@@ -354,6 +354,32 @@ impl Ui {
         run.width / k
     }
 
+    /// Writes text in as many lines as it needs, `step` apart, but not below the area. Gives the
+    /// height that was used.
+    pub fn paragraph(&mut self, area: Area, text: &str, step: f32, style: TextStyle) -> f32 {
+        let mut rest = area;
+        let mut line = String::new();
+        let mut words = text.split_whitespace().peekable();
+        while let Some(word) = words.next() {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+            let is_last = rest.h < 2.0 * step;
+            let fits =
+                |ui: &mut Ui, next: &str| ui.width(&format!("{line} {next}"), style) <= area.w;
+            let goes_on = words.peek().is_some_and(|next| is_last || fits(self, next));
+            if !goes_on {
+                self.text(rest.cut_top(step), Side::Left, &line, style);
+                line.clear();
+                if is_last {
+                    break;
+                }
+            }
+        }
+        rest.y - area.y
+    }
+
     /// Text that is being typed, with its caret. Takes the pointer to put the caret and to pick.
     pub fn typed(&mut self, id: Id, area: Area, line: &mut Line, height: f32, style: TextStyle) {
         let r = self.sense(id, area);

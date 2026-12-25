@@ -2,7 +2,7 @@
 //!
 //! `shot BOARD WIDTH HEIGHT SCALE STEP...` where a step is one of
 //! `at X Y`, `press`, `release`, `click`, `middle`, `wheel N`, `key NAME`, `type TEXT`,
-//! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `save FILE`, `time`, and `took` for the step before
+//! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `sleep SECONDS` for work in the background, `save FILE`, `time`, and `took` for the step before
 //! it. Places are in points.
 
 use ecad_app::app::App;
@@ -80,6 +80,10 @@ fn main() -> Outcome<()> {
             "alt" => run.send(Event::Mods(Mods { alt: true, ..Mods::default() })),
             "type" => run.send(Event::Text(next()?.to_owned())),
             "key" => run.send(Event::Key(key(next()?)?)),
+            "sleep" => {
+                std::thread::sleep(std::time::Duration::from_secs_f64(next()?.parse()?));
+                run.settle(0.1);
+            }
             "wait" => run.settle(next()?.parse()?),
             "save" => run.save(next()?)?,
             "time" => run.time(),

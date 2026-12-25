@@ -4,11 +4,12 @@ use crate::camera::{Camera, Insets, Point, Pose};
 use crate::document::{Document, Goal, Preset, Target, is_zone};
 use crate::drawing::{Drawing, Habits, Tool};
 use crate::facts::Unit;
-use crate::gpu::{Frame, Grid, Part, Stage};
+use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::moving::{Moving, Step};
 use crate::pages::is_fill;
 use crate::panels::Palette;
+use crate::parts::{Chooser, Shelves};
 use crate::project::{Half, LoadingHalf, file_of};
 use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
@@ -88,6 +89,8 @@ commands! {
     Delete "Delete" "Del",
     Lock "Lock or unlock" "L",
     Pointer "Select and move" "Esc",
+    Part "Place a part" "A",
+    Power "Place a power symbol" "P",
     Wire "Draw a wire" "W",
     Bus "Draw a bus" "B",
     Label "Name a net with a label" "L",
@@ -125,7 +128,9 @@ impl Command {
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
             Lock | Front | Back | Copper | Default => doc.is_some_and(|d| !d.is_schematic()),
-            Pointer | Wire | Bus | Label | Unused | Text => doc.is_some_and(Document::is_schematic),
+            Part | Power | Pointer | Wire | Bus | Label | Unused | Text => {
+                doc.is_some_and(Document::is_schematic)
+            }
             _ => doc.is_some(),
         }
     }
@@ -155,6 +160,8 @@ impl Command {
 
     fn tool(self) -> Option<Tool> {
         Some(match self {
+            Command::Part => Tool::Part,
+            Command::Power => Tool::Power,
             Command::Wire => Tool::Wire,
             Command::Bus => Tool::Bus,
             Command::Label => Tool::Label,
@@ -217,6 +224,8 @@ pub struct App {
     pub palette: Option<Palette>,
     pub question: Option<Question>,
     pub review: Option<Review>,
+    pub(crate) chooser: Option<Chooser>,
+    pub(crate) shelves: Shelves,
     /// The schematic was changed since the board was updated from it.
     pub(crate) behind: bool,
     pub(crate) moving: Option<Moving>,
@@ -268,6 +277,8 @@ impl App {
             palette: None,
             question: None,
             review: None,
+            chooser: None,
+            shelves: Shelves::default(),
             behind: false,
             moving: None,
             drawing: None,
@@ -562,7 +573,9 @@ impl App {
             Command::Pointer => {
                 self.drop_tool();
             }
-            Command::Wire | Command::Bus | Command::Label | Command::Unused | Command::Text => {}
+            // These are tools, see above.
+            Command::Part | Command::Power | Command::Wire | Command::Bus => {}
+            Command::Label | Command::Unused | Command::Text => {}
             Command::Fit => {
                 let area = self.doc.as_ref().map_or(Rect::EMPTY, Document::outline);
                 self.camera.fly(area, self.insets(), 1.0);
@@ -584,6 +597,7 @@ impl App {
             Command::Update => self.review_update(),
             Command::Panels => self.panels = !self.panels,
             Command::Reload => {
+                self.shelves.forget();
                 if let Some(path) = self.doc.as_ref().map(|d| d.path.clone()) {
                     self.leave(Next::Open(path));
                 }
@@ -725,11 +739,15 @@ impl App {
             || self.question.is_some()
             || self.menu.is_some()
             || self.review.is_some()
+            || self.chooser.is_some()
     }
 
     /// Whether letters are typed into something, and are not commands.
     fn takes_text(&self) -> bool {
-        self.palette.is_some() || self.typing.is_some() || self.asks_for_words()
+        self.palette.is_some()
+            || self.chooser.is_some()
+            || self.typing.is_some()
+            || self.asks_for_words()
     }
 
     /// Copies what is picked in the open field, takes it out, or puts something in.
@@ -739,7 +757,9 @@ impl App {
         }
         let typing = self.typing.as_mut().map(|t| &mut t.line);
         let words = self.drawing.as_mut().and_then(Drawing::line);
-        let Some(line) = self.palette.as_mut().map(|p| p.query_mut()).or(typing).or(words) else {
+        let query = self.palette.as_mut().map(|p| p.query_mut());
+        let query = query.or(self.chooser.as_mut().map(|c| c.query_mut()));
+        let Some(line) = query.or(typing).or(words) else {
             return;
         };
         let picked = line.text()[line.picked()].to_owned();
@@ -761,6 +781,9 @@ impl App {
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
         if self.takes_text() && mods.command && clipboard {
             return self.use_clipboard(key);
+        }
+        if self.chooser.is_some() {
+            return self.ui.input.keys.push(key);
         }
         if self.palette.is_none()
             && (self.typing.is_some() || self.menu.is_some() || self.asks_for_words())
@@ -809,6 +832,8 @@ impl App {
             (_, Key::Letter('l')) => Command::Lock,
             (_, Key::Letter('t')) if self.on_schematic() && self.moving.is_none() => Command::Text,
             (_, Key::Letter('t')) => Command::Follow,
+            (_, Key::Letter('a')) => Command::Part,
+            (_, Key::Letter('p')) => Command::Power,
             (_, Key::Letter('w')) => Command::Wire,
             (_, Key::Letter('b')) => Command::Bus,
             (_, Key::Letter('x')) => Command::Unused,
@@ -1095,6 +1120,10 @@ impl App {
     pub fn draw(&mut self, stage: &mut Stage, output: &wgpu::TextureView) -> bool {
         let changed = std::mem::take(&mut self.changed);
         let mut parts: [(Vec<Paint>, f32); 3] = Default::default();
+        if let Some(c) = self.chooser.as_mut().filter(|c| c.fresh) {
+            c.fresh = false;
+            stage.set(Part::Sample, c.sample().map(|s| &s.scene));
+        }
         if changed.board
             && let Some(doc) = &mut self.doc
         {
@@ -1159,7 +1188,12 @@ impl App {
         }
         // The lines of a schematic would fade away from afar.
         let thinnest = if self.on_schematic() { self.ui.scale } else { 0.0 };
+        let sample = self.sample_view().and_then(|(view, corner)| {
+            let paints = self.chooser.as_ref()?.sample()?.paints.clone();
+            Some(Sample { view, corner, paints })
+        });
         let frame = Frame {
+            sample,
             view: View { thinnest, ..self.camera.view() },
             grid: self.grid(),
             parts,

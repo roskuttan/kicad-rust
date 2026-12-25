@@ -23,6 +23,8 @@ pub enum Icon {
     Lock,
     Move,
     Panels,
+    Part,
+    Power,
     Redo,
     Save,
     Search,
@@ -95,6 +97,10 @@ impl Icon {
                 "M4 5 L20 5 C20.6 5 21 5.4 21 6 L21 18 C21 18.6 20.6 19 20 19 L4 19 \
                  C3.4 19 3 18.6 3 18 L3 6 C3 5.4 3.4 5 4 5 Z M15 5 L15 19"
             }
+            Icon::Part => {
+                "M7 5 L17 5 L17 19 L7 19 Z M3 9 L7 9 M3 15 L7 15 M17 9 L21 9 M17 15 L21 15"
+            }
+            Icon::Power => "M12 3.5 L12 12 M4 12 L20 12 M7.5 16 L16.5 16 M10.5 20 L13.5 20",
             Icon::Search => {
                 "M17 11 C17 14.3 14.3 17 11 17 C7.7 17 5 14.3 5 11 C5 7.7 7.7 5 11 5 \
                  C14.3 5 17 7.7 17 11 Z M15.4 15.4 L20 20"
@@ -125,8 +131,8 @@ mod tests {
     fn every_icon_draws_inside_its_square() {
         use Icon::*;
         for icon in [
-            Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels, Redo, Save,
-            Search, Turn, Undo, Check, Update, Bus, Label, Pointer, Text, Unused, Wire,
+            Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels, Part, Power,
+            Redo, Save, Search, Turn, Undo, Check, Update, Bus, Label, Pointer, Text, Unused, Wire,
         ] {
             assert!(zeno::validate_svg(icon.path()).is_ok(), "{icon:?}");
             let p = icon.pixels(24);
