@@ -1,6 +1,7 @@
 //! Choosing parts from the libraries and putting them on a page.
 
 use crate::person::Person;
+use ecad_app::app::Command;
 use ecad_app::input::Key;
 use std::path::Path;
 use std::time::Duration;
@@ -126,4 +127,34 @@ fn power_jumps_to_a_pin_and_names_its_net() {
     assert_eq!((symbol.at.x, symbol.at.y), (45_720_000, 50_800_000));
     assert!(p.parts().contains(&"#PWR01 EARTHX".to_owned()), "{:?}", p.parts());
     assert!(pages.nets.all.iter().any(|n| n.name == "EARTHX"));
+}
+
+#[test]
+fn a_footprint_is_chosen_for_the_selected_parts() {
+    let (mut p, dir) = Person::with_schematic("footprints");
+    let folder = dir.join("Shapes.pretty");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, pads) in [("Zigzag_Two", 2), ("Zigzag_Three", 3)] {
+        let pad = |i: i32| format!(r#"(pad "{i}" smd rect (at {i} 0) (size 1 1) (layers "F.Cu"))"#);
+        let pads: String = (1..=pads).map(pad).collect();
+        let text = format!(r#"(footprint "{name}" (version 20240108) (layer "F.Cu") {pads})"#);
+        std::fs::write(folder.join(format!("{name}.kicad_mod")), text).unwrap();
+    }
+    let table = r#"(fp_lib_table (version 7)
+  (lib (name "Shapes")(type "KiCad")(uri "${KIPRJMOD}/Shapes.pretty")(options "")(descr "")))"#;
+    std::fs::write(dir.join("fp-lib-table"), table).unwrap();
+
+    p.clicks(50.8, 50.8);
+    p.app.run(Command::Footprint);
+    while p.app.is_reading_libraries() {
+        std::thread::sleep(Duration::from_millis(2));
+        p.wait(0.01);
+    }
+    // R1 has two pins, so what has two pads comes first.
+    p.types("zigzag");
+    assert_eq!(p.app.offered_parts(), ["Shapes:Zigzag_Two", "Shapes:Zigzag_Three"]);
+    p.presses(Key::Enter);
+    let page = p.doc().pages.as_ref().unwrap().page();
+    assert_eq!(page.symbols[0].field("Footprint"), Some("Shapes:Zigzag_Two"));
+    assert_eq!(p.has(), ["Part  R1"]);
 }

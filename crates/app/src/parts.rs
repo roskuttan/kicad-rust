@@ -1,7 +1,8 @@
-//! Putting parts on a page: the window to choose one, and the part that hangs on the pointer.
+//! Putting parts on a page: the window to choose a symbol or a footprint, and the part that
+//! hangs on the pointer.
 
-use crate::app::App;
-use crate::document::Document;
+use crate::app::{App, Wake};
+use crate::document::{Document, Target};
 use crate::drawing::{Drawing, Tool, only_named};
 use crate::icons::Icon;
 use crate::input::Key;
@@ -9,7 +10,9 @@ use crate::joins::Rewired;
 use crate::line::Line;
 use crate::moving::Step;
 use crate::page_change::free_name;
-use crate::shelf::{self, Hit, Known, Place, Sample, Shelf};
+use crate::pages::Owner;
+use crate::settings::Setting;
+use crate::shelf::{self, Fit, Hit, Known, Place, Sample, Shelf};
 use crate::spots::Spot;
 use crate::theme::{self, Color};
 use crate::trial::Attempt;
@@ -26,10 +29,17 @@ use std::sync::mpsc::{Receiver, channel};
 
 const ROW: f32 = 42.0;
 
-/// The window to choose a part.
+/// What the window lets one choose.
+enum Kind {
+    Part,
+    Power,
+    /// A footprint for what is selected.
+    Footprint(Fit),
+}
+
+/// The window to choose something from the libraries.
 pub(crate) struct Chooser {
-    /// Only power symbols are offered.
-    power: bool,
+    kind: Kind,
     query: Line,
     used: Vec<Known>,
     found: Vec<Hit>,
@@ -44,10 +54,17 @@ pub(crate) struct Chooser {
     pointer: Option<[f32; 2]>,
 }
 
-/// Symbols of the libraries, or the promise of them.
+/// What the libraries have, once it was asked for.
 #[derive(Default)]
 pub(crate) struct Shelves {
     folder: PathBuf,
+    symbols: Slot,
+    footprints: Slot,
+}
+
+/// Something that is there, or still being read.
+#[derive(Default)]
+struct Slot {
     ready: Option<Arc<Shelf>>,
     coming: Option<Receiver<Shelf>>,
 }
@@ -56,6 +73,7 @@ pub(crate) struct Shelves {
 pub(crate) struct Held {
     sample: Arc<Sample>,
     value: Option<String>,
+    footprint: Option<String>,
     unit: u32,
     steps: Vec<Step>,
     /// The reference on each sheet that shows the page.
@@ -68,13 +86,14 @@ struct NewSymbol {
     at: Pt,
     unit: u32,
     value: Option<String>,
+    footprint: Option<String>,
     steps: Vec<Step>,
     names: Vec<(String, String)>,
 }
 
 impl Attempt for NewSymbol {
     fn apply(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError> {
-        let Symbol { doc, id, .. } = &self.symbol.symbol;
+        let Some(Symbol { doc, id, .. }) = &self.symbol.symbol else { return Ok(Vec::new()) };
         let node = e.add_symbol(doc, id, self.at, self.unit)?;
         let mut turn = Turn::NONE;
         for step in &self.steps {
@@ -97,6 +116,9 @@ impl Attempt for NewSymbol {
         }
         if let Some(value) = &self.value {
             e.set_field(node, "Value", value)?;
+        }
+        if let Some(footprint) = &self.footprint {
+            e.set_field(node, "Footprint", footprint)?;
         }
         for (path, name) in &self.names {
             // Files before KiCad 7 have no place for this. There it stays `R?`.
@@ -142,8 +164,8 @@ fn open_wire(e: &mut Edit, a: Pt, b: Pt) -> Result<(), EditError> {
 }
 
 impl Held {
-    fn new(sample: Arc<Sample>, value: Option<String>) -> Held {
-        Held { sample, value, unit: 1, steps: Vec::new(), names: Vec::new() }
+    fn new(sample: Arc<Sample>, value: Option<String>, footprint: Option<String>) -> Held {
+        Held { sample, value, footprint, unit: 1, steps: Vec::new(), names: Vec::new() }
     }
 
     pub fn at(&self, at: Pt) -> Box<dyn Attempt> {
@@ -152,6 +174,7 @@ impl Held {
             at,
             unit: self.unit,
             value: self.value.clone(),
+            footprint: self.footprint.clone(),
             steps: self.steps.clone(),
             names: self.names.clone(),
         })
@@ -215,29 +238,22 @@ fn free_names(design: &Design, page: usize, reference: &str) -> Vec<(String, Str
     names
 }
 
-impl Shelves {
-    /// Starts to read the libraries for a project, if that is not done yet.
-    fn want(&mut self, folder: &Path, wake: &crate::app::Wake) {
-        if self.folder == folder && (self.ready.is_some() || self.coming.is_some()) {
+impl Slot {
+    fn want(&mut self, wake: &Wake, read: impl FnOnce() -> Shelf + Send + 'static) {
+        if self.ready.is_some() || self.coming.is_some() {
             return;
         }
-        self.folder = folder.to_owned();
         let (send, coming) = channel();
-        let (folder, wake) = (folder.to_owned(), wake.clone());
+        let wake = wake.clone();
         std::thread::spawn(move || {
-            if send.send(Shelf::read(&folder)).is_ok() {
+            if send.send(read()).is_ok() {
                 wake();
             }
         });
-        (self.ready, self.coming) = (None, Some(coming));
+        self.coming = Some(coming);
     }
 
-    /// Reads everything again next time.
-    pub fn forget(&mut self) {
-        *self = Shelves::default();
-    }
-
-    /// Gives `true` when the symbols have just come.
+    /// Gives `true` when it has just come.
     fn arrive(&mut self) -> bool {
         let Some(shelf) = self.coming.as_ref().and_then(|c| c.try_recv().ok()) else {
             return false;
@@ -245,9 +261,40 @@ impl Shelves {
         (self.ready, self.coming) = (Some(Arc::new(shelf)), None);
         true
     }
+}
 
-    fn shelf(&self) -> Arc<Shelf> {
-        self.ready.clone().unwrap_or_default()
+impl Shelves {
+    /// Starts to read the libraries for a project, if that is not done yet.
+    fn want(&mut self, folder: &Path, footprints: bool, wake: &Wake) {
+        if self.folder != folder {
+            *self = Shelves { folder: folder.to_owned(), ..Shelves::default() };
+        }
+        let folder = folder.to_owned();
+        match footprints {
+            true => self.footprints.want(wake, move || Shelf::read_footprints(&folder)),
+            false => self.symbols.want(wake, move || Shelf::read(&folder)),
+        }
+        self.arrive();
+    }
+
+    /// Reads everything again next time.
+    pub fn forget(&mut self) {
+        *self = Shelves::default();
+    }
+
+    fn arrive(&mut self) -> bool {
+        self.symbols.arrive() | self.footprints.arrive()
+    }
+
+    fn slot(&self, kind: &Kind) -> &Slot {
+        match kind {
+            Kind::Footprint(_) => &self.footprints,
+            _ => &self.symbols,
+        }
+    }
+
+    fn shelf(&self, kind: &Kind) -> Arc<Shelf> {
+        self.slot(kind).ready.clone().unwrap_or_default()
     }
 }
 
@@ -261,12 +308,16 @@ impl Chooser {
     }
 
     fn search(&mut self, shelf: &Shelf) {
-        self.found = shelf.find(&self.used, self.query.text(), self.power);
+        let query = self.query.text();
+        self.found = match &self.kind {
+            Kind::Footprint(fit) => shelf.find_footprints(&self.used, query, fit),
+            kind => shelf.find(&self.used, query, matches!(kind, Kind::Power)),
+        };
         self.chosen = 0;
     }
 
     /// Has the chosen one pictured in the background.
-    fn picture(&mut self, shelf: &Arc<Shelf>, doc: Option<&Document>, wake: &crate::app::Wake) {
+    fn picture(&mut self, shelf: &Arc<Shelf>, doc: Option<&Document>, wake: &Wake) {
         if let Some((at, answer)) = &self.asked
             && let Ok(sample) = answer.try_recv()
         {
@@ -281,12 +332,16 @@ impl Chooser {
         }
         let known = shelf.known(&self.used, at).clone();
         // What is on a page is quickly taken from there.
-        let here = matches!(at, Place::Used(_)).then(|| shelf.symbol(&known, design_of(doc)));
+        let is_symbol = !matches!(self.kind, Kind::Footprint(_));
+        let here = is_symbol && matches!(at, Place::Used(_));
+        let here = here.then(|| shelf.symbol(&known, design_of(doc)));
         let (send, answer) = channel();
         let (shelf, wake) = (shelf.clone(), wake.clone());
         rayon::spawn(move || {
-            let symbol = here.unwrap_or_else(|| shelf.symbol(&known, None));
-            let sample = symbol.and_then(|s| Sample::new(s, known.info));
+            let sample = match here {
+                Some(symbol) => symbol.and_then(|s| Sample::symbol(s, known.info)),
+                None => shelf.sample(&known),
+            };
             if send.send(sample).is_ok() {
                 wake();
             }
@@ -306,7 +361,7 @@ impl Chooser {
         }
         let known = shelf.known(&self.used, hit.at);
         let symbol = shelf.symbol(known, design_of(doc))?;
-        Sample::new(symbol, known.info.clone()).map(Arc::new)
+        Sample::symbol(symbol, known.info.clone()).map(Arc::new)
     }
 }
 
@@ -320,11 +375,45 @@ impl App {
         self.drop_tool();
         let Some(doc) = &self.doc else { return };
         let folder = doc.path.parent().map(Path::to_owned).unwrap_or_default();
-        self.shelves.want(&folder, &self.wake);
-        self.shelves.arrive();
+        self.shelves.want(&folder, false, &self.wake);
         let used = design_of(Some(doc)).map(shelf::used).unwrap_or_default();
+        self.choose(if power { Kind::Power } else { Kind::Part }, used);
+    }
+
+    /// Opens the window to choose a footprint for the selected parts.
+    pub(crate) fn choose_footprint(&mut self) {
+        self.cancel_move();
+        let Some(doc) = &self.doc else { return };
+        let Some(pages) = &doc.pages else { return };
+        let owner = |t: &Target| match *t {
+            Target::Part(p) => Some(p),
+            Target::Item(i) => doc.part_of(i),
+            Target::Net(_) => None,
+        };
+        let symbol = |p: u32| match pages.owner(p) {
+            Owner::Symbol(i) => Some((p, pages.page().symbols[i as usize].node)),
+            _ => None,
+        };
+        let parts: Vec<(u32, NodeId)> =
+            doc.selection.iter().filter_map(owner).filter_map(symbol).collect();
+        if parts.is_empty() {
+            return self.tell("Select a part first".to_owned(), false);
+        }
+        let nodes: Vec<NodeId> = parts.iter().map(|p| p.1).collect();
+        let fit = Fit::new(&pages.design, pages.design.sheets[pages.sheet].page, &nodes);
+        let counts = shelf::footprints(&pages.design, None);
+        let folder = doc.path.parent().map(Path::to_owned).unwrap_or_default();
+        self.shelves.want(&folder, true, &self.wake);
+        self.drop_tool();
+        self.select(parts.into_iter().map(|p| Target::Part(p.0)).collect());
+        let kind = Kind::Footprint(fit);
+        let used = self.shelves.shelf(&kind).named(&counts);
+        self.choose(kind, used);
+    }
+
+    fn choose(&mut self, kind: Kind, used: Vec<Known>) {
         let mut chooser = Chooser {
-            power,
+            kind,
             query: Line::default(),
             used,
             found: Vec::new(),
@@ -335,20 +424,20 @@ impl App {
             frame: Area::default(),
             pointer: None,
         };
-        chooser.search(&self.shelves.shelf());
+        chooser.search(&self.shelves.shelf(&chooser.kind));
         self.chooser = Some(chooser);
         self.hover(None);
     }
 
     /// Whether the libraries are still being read.
     pub fn is_reading_libraries(&self) -> bool {
-        self.shelves.coming.is_some()
+        self.shelves.symbols.coming.is_some() || self.shelves.footprints.coming.is_some()
     }
 
     /// The names of what the window to choose a part offers, with their values.
     pub fn offered_parts(&self) -> Vec<String> {
         let Some(c) = &self.chooser else { return Vec::new() };
-        let shelf = self.shelves.shelf();
+        let shelf = self.shelves.shelf(&c.kind);
         let name = |h: &Hit| {
             let id = &shelf.known(&c.used, h.at).id;
             h.value.as_ref().map_or(id.clone(), |v| format!("{id} {v}"))
@@ -358,14 +447,21 @@ impl App {
 
     /// Hangs a part on the pointer.
     fn hold(&mut self, chooser: &mut Chooser, hit: &Hit) {
-        let taken = chooser.take(&self.shelves.shelf(), self.doc.as_ref(), hit);
+        let shelf = self.shelves.shelf(&chooser.kind);
+        let known = shelf.known(&chooser.used, hit.at);
+        // A part like others in the design gets the footprint that they have.
+        let footprint = matches!(hit.at, Place::Used(_)).then(|| known.info.footprint.clone());
+        let footprint = footprint.filter(|f| !f.is_empty());
+        let taken = chooser.take(&shelf, self.doc.as_ref(), hit);
         match taken {
             Err(e) => self.tell(format!("This part cannot be used: {e}"), true),
             Ok(sample) => {
                 self.select(Vec::new());
                 self.drag = None;
-                let tool = if chooser.power { Tool::Power } else { Tool::Part };
-                self.drawing = Some(Drawing::holding(tool, Held::new(sample, hit.value.clone())));
+                let tool =
+                    if matches!(chooser.kind, Kind::Power) { Tool::Power } else { Tool::Part };
+                self.drawing =
+                    Some(Drawing::holding(tool, Held::new(sample, hit.value.clone(), footprint)));
                 if let Some(p) = self.pointer {
                     self.draw_to(p);
                 }
@@ -399,13 +495,19 @@ impl App {
         let Some(mut c) = self.chooser.take() else { return };
         if self.shelves.arrive() {
             let chosen = c.found.get(c.chosen).map(|h| h.at);
-            c.search(&self.shelves.shelf());
+            let shelf = self.shelves.shelf(&c.kind);
+            if let (Kind::Footprint(_), Some(doc)) = (&c.kind, design_of(self.doc.as_ref())) {
+                c.used = shelf.named(&shelf::footprints(doc, None));
+            }
+            c.search(&shelf);
+            // It may have been missing only until now.
+            (c.pictured, c.asked, c.fresh) = (None, None, true);
             // What the design has keeps its place.
             if let Some(Place::Used(_)) = chosen {
                 c.chosen = c.found.iter().position(|h| Some(h.at) == chosen).unwrap_or(0);
             }
         }
-        let shelf = self.shelves.shelf();
+        let shelf = self.shelves.shelf(&c.kind);
         self.ui.covered = true;
         self.ui.fill(window, 0.0, Color::hex(0).fade(0.35));
         let (mut go, mut close) = (None, false);
@@ -443,14 +545,16 @@ impl App {
         self.ui.panel(area);
         let mut rest = area;
         let mut field = rest.cut_top(52.0);
-        let icon = if c.power { Icon::Power } else { Icon::Part };
+        let (icon, hint) = match c.kind {
+            Kind::Part => {
+                (Icon::Part, "Find a part by name, use or value, such as LM358, op amp or 10k")
+            }
+            Kind::Power => (Icon::Power, "Find a power symbol, such as GND or +3V3"),
+            Kind::Footprint(_) => (Icon::Part, "Find a footprint, such as 0603 or SOIC-8"),
+        };
         self.ui.icon(field.cut_left(48.0), icon, 18.0, theme::QUIET);
         field.cut_right(16.0);
         if c.query.text().is_empty() {
-            let hint = match c.power {
-                true => "Find a power symbol, such as GND or +3V3",
-                false => "Find a part by name, use or value, such as LM358, op amp or 10k",
-            };
             self.ui.text(field, Side::Left, hint, text(16.0, theme::FAINT));
         }
         let style = text(16.0, theme::TEXT);
@@ -464,7 +568,7 @@ impl App {
             let place = Area { h: ROW, ..list };
             let what = match self.is_reading_libraries() {
                 true => "Reading the libraries",
-                false if shelf.symbols.is_empty() => "No symbol libraries on this computer",
+                false if shelf.all.is_empty() => "No libraries on this computer",
                 false => "Nothing found",
             };
             self.ui.text(place, Side::Center, what, text(theme::BODY, theme::QUIET));
@@ -519,7 +623,12 @@ impl App {
             close = true;
         }
         if let Some(hit) = go {
-            self.hold(&mut c, &hit);
+            if let Kind::Footprint(_) = c.kind {
+                let id = shelf.known(&c.used, hit.at).id.clone();
+                self.set(&Setting::Field("Footprint".to_owned()), &id);
+            } else {
+                self.hold(&mut c, &hit);
+            }
         } else if !close {
             self.chooser = Some(c);
         }
@@ -558,10 +667,11 @@ impl App {
             (n, 1) => n.to_string(),
             (n, units) => format!("{n} in {units} units, placed one after the other"),
         };
+        let count = if matches!(c.kind, Kind::Footprint(_)) { "Pads" } else { "Pins" };
         let shown = |s: &str| (!s.is_empty()).then(|| s.to_owned());
         let library = known.id.split_once(':').map(|(l, _)| l.to_owned());
         for (label, value) in [
-            ("Pins", (!info.is_power).then_some(pins)),
+            (count, (!info.is_power).then_some(pins)),
             ("Library", library),
             ("Footprint", shown(&info.footprint)),
             ("Datasheet", shown(&info.datasheet)),
@@ -575,9 +685,9 @@ impl App {
             self.ui.text(row.cut_left(70.0), Side::Left, label, name);
             self.ui.text(row, Side::Left, &value, text(theme::SMALL, theme::TEXT));
         }
-        if shelf.symbols.is_empty() && !self.is_reading_libraries() {
-            let words = "KiCad's symbol libraries were not found on this computer, so only the \
-                         parts that this design has are listed.";
+        if shelf.all.is_empty() && !self.is_reading_libraries() {
+            let words = "KiCad's libraries were not found on this computer, so only the \
+                         ones that this design has are listed.";
             rest.cut_top(8.0);
             self.ui.paragraph(rest, words, 16.0, text(theme::SMALL, theme::WARNING));
         }
@@ -592,8 +702,9 @@ impl App {
         let size = [(c.frame.w * k) as u32, (c.frame.h * k) as u32];
         let mut view = View::fit(sample.bounds, size[0], size[1]);
         // Small ones do not fill it.
-        view.scale = view.scale.min(12e-6 * k as f64);
-        view.thinnest = k;
+        let most = if sample.symbol.is_some() { 12e-6 } else { 60e-6 };
+        view.scale = view.scale.min(most * k as f64);
+        view.thinnest = if sample.symbol.is_some() { k } else { 0.0 };
         Some((view, corner))
     }
 }
