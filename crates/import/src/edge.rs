@@ -641,13 +641,18 @@ impl Board {
                 None => Piece::around(&d.geometry),
             })
             .collect();
+        // Of the many drawings of a board, only few are on its edge.
+        let edge: Vec<usize> = (0..sides.len()).filter(|i| !sides[*i].is_empty()).collect();
         let meets = |i: usize| {
-            let rest = sides.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, s)| s);
+            let rest = edge.iter().filter(|j| **j != i).flat_map(|j| &sides[*j]);
             rest.chain(others).any(|o| sides[i].iter().any(|s| s.meets(o)))
         };
-        let open: Vec<usize> = (0..sides.len())
-            .filter(|i| Piece::of(&self.drawings[*i].geometry, None).is_none() && meets(*i))
-            .collect();
+        let is_closed = |i: usize| Piece::of(&self.drawings[i].geometry, None).is_none();
+        let open: BTreeSet<usize> =
+            edge.iter().copied().filter(|i| is_closed(*i) && meets(*i)).collect();
+        if open.is_empty() {
+            return;
+        }
         let mut new = Vec::new();
         for (i, d) in std::mem::take(&mut self.drawings).into_iter().enumerate() {
             if open.contains(&i) {

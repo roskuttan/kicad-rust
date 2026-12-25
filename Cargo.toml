@@ -58,6 +58,7 @@ ecad-advice = { path = "crates/advice" }
 ecad-script = { path = "crates/script" }
 ecad-import = { path = "crates/import" }
 ecad-altium = { path = "crates/altium" }
+ecad-cadence = { path = "crates/cadence" }
 ecad-eagle = { path = "crates/eagle" }
 ecad-easyeda = { path = "crates/easyeda" }
 ecad-formats = { path = "crates/formats" }

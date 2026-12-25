@@ -1,0 +1,19 @@
+[package]
+name = "ecad-cadence"
+description = "Reads boards and libraries of Allegro and OrCAD"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-geom.workspace = true
+ecad-import.workspace = true
+ecad-poly.workspace = true
+flate2 = "1"
+
+[dev-dependencies]
+ecad-board.workspace = true
+
+[lints]
+workspace = true

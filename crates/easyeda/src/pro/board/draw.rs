@@ -239,6 +239,7 @@ impl Converter<'_> {
             };
             let text = Text { thickness: Some(width), ..Text::new("", over_a, l) };
             self.board.dimensions.push(Dimension {
+                group: None,
                 kind: DimensionKind::Aligned { height: height.round() as Nm },
                 start: a,
                 end: b,
