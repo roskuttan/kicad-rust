@@ -6,10 +6,12 @@ mod chains;
 mod clearance;
 mod courtyards;
 mod creepage;
+mod decisions;
 mod describe;
 mod disallow;
 mod edge;
 mod ends;
+mod exclusion;
 mod given;
 mod holes;
 mod kind;
@@ -38,6 +40,7 @@ mod texts;
 mod thermal;
 mod variables;
 
+pub use decisions::{Decisions, usual};
 pub use describe::{name, place};
 pub use ecad_finding::{Finding, Involved, Severity};
 pub use kind::Kind;
@@ -151,8 +154,10 @@ fn silk(site: &Site) -> Vec<Finding<Kind>> {
 /// What is wrong with a board.
 #[derive(Debug, Default)]
 pub struct Checked {
-    /// By kind, then from left to right.
+    /// By kind, then from left to right. Those that someone decided to keep are marked.
     pub findings: Vec<Finding<Kind>>,
+    /// The kinds that this project does not want to hear of, and others usually do.
+    pub hidden: Vec<Kind>,
     /// How many more there are. A rule can find more than anyone wants to read.
     pub left_out: usize,
     /// Why the board's rule file was not used.
@@ -191,6 +196,8 @@ pub fn check_against(mut board: Board, components: Option<&[Component]>, everyth
     let mut findings: Vec<_> = wanted.flat_map_iter(|c| c.1(&site)).collect();
     let ids = |f: &Finding<Kind>| f.items.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>();
     findings.sort_by_cached_key(|f| (f.kind, f.at.x, f.at.y, f.layer.clone(), ids(f), f.message.clone()));
+    let decisions = Decisions::of(&board);
+    findings.iter_mut().for_each(|f| decisions.mark(f));
     let left_out = site.left_out.load(Relaxed);
-    Checked { findings, left_out, rule_error: rules.error }
+    Checked { findings, hidden: decisions.hidden().collect(), left_out, rule_error: rules.error }
 }

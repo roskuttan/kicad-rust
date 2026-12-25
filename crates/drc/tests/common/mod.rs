@@ -17,6 +17,7 @@ pub fn board(name: &str, rules: &str, items: &str) -> Board {
     board
 }
 
+#[allow(dead_code)] // Some tests look at the whole answer.
 /// What is found on it.
 pub fn findings(name: &str, rules: &str, items: &str, wanted: &[Kind]) -> Vec<Finding<Kind>> {
     let checked = check(board(name, rules, items), true);
@@ -24,6 +25,7 @@ pub fn findings(name: &str, rules: &str, items: &str, wanted: &[Kind]) -> Vec<Fi
     checked.findings.into_iter().filter(|f| wanted.contains(&f.kind)).collect()
 }
 
+#[allow(dead_code)]
 pub fn messages(found: &[Finding<Kind>]) -> Vec<&str> {
     found.iter().map(|f| &f.message[..]).collect()
 }
