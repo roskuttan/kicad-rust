@@ -694,6 +694,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-render3d"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "ecad-board",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-render",
+ "ecad-scene",
+ "ecad-solid",
+ "ecad-space",
+ "glam",
+ "png",
+ "pollster 0.4.0",
+ "wgpu",
+]
+
+[[package]]
 name = "ecad-roles"
 version = "0.1.0"
 dependencies = [
@@ -818,6 +836,7 @@ dependencies = [
  "ecad-shape",
  "ecad-solid",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
@@ -1128,6 +1147,15 @@ dependencies = [
  "khronos_api",
  "log",
  "xml-rs",
+]
+
+[[package]]
+name = "glam"
+version = "0.30.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9"
+dependencies = [
+ "bytemuck",
 ]
 
 [[package]]

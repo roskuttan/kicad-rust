@@ -23,6 +23,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
 | `script` | Scripts that read and change boards and schematics, in [PartScript](https://github.com/roskuttan/PartScript). The guides for [boards](crates/script/GUIDE.md) and [schematics](crates/script/SHEET_GUIDE.md) are also for language models |
 | `space` | The board as a body in space, and where the models of its parts stand |
+| `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
 | `cli` | The `ecad` command |
