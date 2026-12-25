@@ -2,16 +2,22 @@
 
 use std::path::PathBuf;
 
-fn file() -> Option<PathBuf> {
+/// Where the app keeps something of its own. Linux has a folder for each kind of thing, named by
+/// a variable or else at a usual place.
+pub(crate) fn own_file(name: &str, variable: &str, usual: &str) -> Option<PathBuf> {
     let dir = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let base = if cfg!(windows) {
         dir("APPDATA")?
     } else if cfg!(target_os = "macos") {
         dir("HOME")?.join("Library/Application Support")
     } else {
-        dir("XDG_STATE_HOME").or_else(|| Some(dir("HOME")?.join(".local/state")))?
+        dir(variable).or_else(|| Some(dir("HOME")?.join(usual)))?
     };
-    Some(base.join("ecad").join("recent"))
+    Some(base.join("ecad").join(name))
+}
+
+fn file() -> Option<PathBuf> {
+    own_file("recent", "XDG_STATE_HOME", ".local/state")
 }
 
 /// Those that still exist, the newest first.

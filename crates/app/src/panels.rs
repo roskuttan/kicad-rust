@@ -51,6 +51,7 @@ impl App {
         self.ui.blocked = self.review.is_some()
             || self.palette.is_some()
             || self.chooser.is_some()
+            || self.prefs_open
             || self.question.is_some()
             || self.menu.is_some();
         if self.doc.is_some() {
@@ -78,6 +79,7 @@ impl App {
         self.choose_from_menu(window);
         self.show_review(window);
         self.show_chooser(window);
+        self.show_prefs(window);
         self.search(window);
         self.ask(window);
         if self.file_over {

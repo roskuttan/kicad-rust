@@ -5,6 +5,7 @@ mod drawing;
 mod loose;
 mod parts;
 mod person;
+mod prefs;
 mod project;
 mod schematic;
 mod sketch;

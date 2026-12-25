@@ -524,6 +524,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "ecad-board",
+ "ecad-compute",
  "ecad-connect",
  "ecad-edit",
  "ecad-geom",
@@ -599,6 +600,13 @@ dependencies = [
  "png",
  "rayon",
  "resvg",
+]
+
+[[package]]
+name = "ecad-compute"
+version = "0.1.0"
+dependencies = [
+ "rayon",
 ]
 
 [[package]]
