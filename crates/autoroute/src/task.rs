@@ -1,6 +1,7 @@
 //! What there is to route, taken from the board itself: pins, obstacles, and the sizes and
 //! clearances that the design rules ask for.
 
+use crate::pairs::{self, Gate, Pair};
 use crate::solid::{Outline, Part, Solid};
 use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadCopper, PadKind, PadShape, Track, Via, Zone};
 use ecad_connect::Contacts;
@@ -14,7 +15,7 @@ use ecad_shape::{Shape, closed};
 use ecad_sexpr::NodeId;
 use ecad_signal::Stack;
 use ecad_signal::current::Bar;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// KiCad lets things be this much closer than the rules say, so rounding does not matter.
@@ -23,6 +24,8 @@ pub const SLACK: f64 = 300.0;
 const LEAST_GAP: f64 = 1_000.0;
 /// No track is made thinner than this, even if the board's rules know no limit.
 const THINNEST: Nm = 100_000;
+/// How much worse a thin track is that has no current to carry.
+const NARROW: f32 = 1.5;
 
 /// Nets for which the rules say the same.
 #[derive(Clone, Debug)]
@@ -47,13 +50,23 @@ pub struct ViaSize {
 #[derive(Clone, Debug, Default)]
 pub struct Net {
     pub class: usize,
+    /// The width of its tracks where there is room.
+    pub width: f64,
     /// The width near pins that are too close to others for the full width.
     pub neck: f64,
+    /// How much worse a track is that is thinner than wanted.
+    pub narrow: f32,
     pub pins: Vec<u32>,
     /// The planes that carry this net.
     pub planes: Vec<u32>,
     /// Of supplies and grounds.
     pub power: Option<Power>,
+    /// The other net of its pair, and how close their tracks may come.
+    pub partner: Option<Partner>,
+    /// The number of the pair, for a net that stands for both of its lines.
+    pub of_pair: Option<usize>,
+    /// Layers that it must not use.
+    pub barred: u32,
 }
 
 /// What is known about the current in a net.
@@ -63,6 +76,8 @@ pub struct Power {
     pub amps: Option<f64>,
     /// The pins where it comes from.
     pub feeds: Vec<u32>,
+    /// The pins that take little of it, such as those of capacitors.
+    pub idle: Vec<u32>,
 }
 
 /// Something to connect: a pad, or copper that is already there.
@@ -83,6 +98,8 @@ pub struct Pin {
     pub group: u32,
     /// How planes join it. Where nothing is said, copper that touches is connected.
     pub joints: Vec<Joint>,
+    /// The places where a pair of lines can start, for the pins of such pairs.
+    pub gates: Vec<Gate>,
 }
 
 /// The part of a pad that is far enough from its edges: a line in long ones, a dot in small round or
@@ -137,6 +154,14 @@ impl Pin {
 pub struct Gap {
     pub track: f64,
     pub via: f64,
+}
+
+/// The other net of a pair, and how far tracks have to stay away from its tracks and pads.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Partner {
+    pub net: u32,
+    pub track: f64,
+    pub pad: f64,
 }
 
 /// Something that does not move and is in the way of other nets.
@@ -205,6 +230,7 @@ pub struct Task {
     pub no_planes: Vec<(u32, Solid)>,
     pub area: Outline,
     pub bounds: Rect,
+    pub pairs: Vec<Pair>,
 }
 
 struct Reader<'a> {
@@ -246,6 +272,7 @@ impl<'a> Reader<'a> {
         let class = self.checker.rules.net_class(net);
         let size = |s: Size, or: Nm| class.get(s).unwrap_or(or);
         let board = self.board;
+        let is_ruled = self.checker.rules.has_custom(Kind::TrackWidth);
         // One width for all layers, so it has to be good enough for each.
         let track = |&layer: &Layer| planned_track(board, Pt::default(), size(Size::TrackWidth, 200_000), layer, net);
         let widths = self.layers.iter().map(|l| {
@@ -253,7 +280,9 @@ impl<'a> Reader<'a> {
             let limit = self.checker.eval(Kind::TrackWidth, Item::Track(&track), None, Some(*l));
             let thinnest = limit.as_ref().map_or(0, Limit::min).max(THINNEST);
             let widest = limit.as_ref().and_then(|l| l.range.max).unwrap_or(Nm::MAX);
-            (wanted(limit, track.width).max(thinnest), thinnest, widest)
+            // Nets of pairs have another width, which is not that of the class.
+            let width = if is_ruled { wanted(limit, track.width) } else { track.width.min(widest) };
+            (width.max(thinnest), thinnest, widest)
         });
         let worst = widths.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2)));
         let (width, thinnest, widest) = worst.unwrap_or((200_000, THINNEST, Nm::MAX));
@@ -464,7 +493,7 @@ impl Task {
                 _ => None,
             };
             let node = if let Item::Pad(_, p) = c.item { Some(p.node) } else { None };
-            pins.push(Pin { net: c.net.0, node, copper, center, width, is_pad, middle, group: groups.of(i) as u32, joints });
+            pins.push(Pin { net: c.net.0, node, copper, center, width, is_pad, middle, group: groups.of(i) as u32, joints, gates: Vec::new() });
         }
         merge_classes(&mut r, &mut nets);
 
@@ -524,18 +553,31 @@ impl Task {
             no_planes,
             area,
             bounds,
+            pairs: Vec::new(),
         };
+        let roles = Roles::of(board);
+        let intent = Intent::of(board, &roles, rules);
+        let with_planes = task.planes.iter().fold(task.plane_layers, |l, p| l | p.layers);
+        task.pairs = pairs::find(board, &intent, &r.checker, &task.layers, stack, with_planes);
+        for p in &task.pairs {
+            for (a, b) in [(0, 1), (1, 0)] {
+                task.nets[p.nets[a] as usize].partner = Some(Partner { net: p.nets[b], track: p.clearance, pad: p.pad_clearance });
+            }
+        }
         task.find_necks();
-        task.find_power(board, rules);
+        task.find_power(board, &roles, &intent);
+        task.find_widths();
         task
     }
 
     /// Finds out what supplies and grounds carry.
-    fn find_power(&mut self, board: &Board, rules: &Rules) {
-        let roles = Roles::of(board);
-        let intent = Intent::of(board, &roles, rules);
+    fn find_power(&mut self, board: &Board, roles: &Roles, intent: &Intent) {
         let known = self.pins.iter().enumerate().filter_map(|(i, p)| Some((p.node?, i as u32)));
         let known: HashMap<NodeId, u32> = known.collect();
+        use ecad_roles::Kind::*;
+        let is_idle = |k| matches!(k, Capacitor | Resistor | Protection | Led | TestPoint | MountingHole);
+        let idle = roles.parts.iter().zip(&board.footprints).filter(|p| is_idle(p.0.kind));
+        let idle: HashSet<NodeId> = idle.flat_map(|p| p.1.pads.iter().map(|d| d.node)).collect();
         let node = |r: &ecad_roles::PadRef| board.footprints[r.part as usize].pads[r.pad as usize].node;
         for (net, it) in self.nets.iter_mut().zip(&intent.nets) {
             if it.amps.is_none() && !matches!(it.kind, NetKind::Supply | NetKind::Ground) {
@@ -544,7 +586,33 @@ impl Task {
             let amps = it.amps.as_ref().map(|a| a.amps);
             let most = it.feeds.iter().max_by(|a, b| a.amps.total_cmp(&b.amps));
             let feeds = most.iter().flat_map(|f| &f.pads).filter_map(|r| known.get(&node(r)).copied());
-            net.power = Some(Power { amps, feeds: feeds.collect() });
+            let is_idle = |p: &&u32| self.pins[**p as usize].node.is_some_and(|n| idle.contains(&n));
+            let idle = net.pins.iter().filter(is_idle).copied().collect();
+            net.power = Some(Power { amps, feeds: feeds.collect(), idle });
+        }
+    }
+
+    /// Plans supplies that carry much wider than the rest.
+    fn find_widths(&mut self) {
+        const WIDTHS: [f64; 8] = [0.3e6, 0.4e6, 0.5e6, 0.6e6, 0.8e6, 1.0e6, 1.2e6, 1.5e6];
+        /// At most so many times the usual width.
+        const MOST: f64 = 8.0;
+        /// How much worse a thin track is for them.
+        const TOO_THIN: f32 = 3.0;
+        // Each width needs more memory and time, which large boards do not have.
+        const LARGE: f64 = 30e6;
+        let (step, size) = (self.grid_step(), self.bounds.size());
+        let points = size.0 as f64 * size.1 as f64 * self.layers.len() as f64 / (step * step);
+        for n in 0..self.nets.len() {
+            let Some(class) = self.classes.get(self.nets[n].class) else { continue };
+            let net = &self.nets[n];
+            let amps = net.power.as_ref().and_then(|p| p.amps).unwrap_or(0.0);
+            let needed = self.width_for(amps, 0).min(class.widest).min(MOST * class.width);
+            let wide = WIDTHS.into_iter().rfind(|w| *w <= needed).filter(|w| *w > 1.3 * class.width && points < LARGE);
+            let usual = class.width;
+            let net = &mut self.nets[n];
+            net.width = wide.unwrap_or(usual);
+            net.narrow = if wide.is_some() { TOO_THIN } else { NARROW };
         }
     }
 

@@ -100,7 +100,7 @@ impl Tidy<'_> {
             let ends = |s: &Strand, last: bool| s.points.get(if last { s.points.len().wrapping_sub(1) } else { 0 }) == Some(&joint.at);
             let (s, t) = (&self.strands[a], &self.strands[b]);
             let is_same = a != b && s.layer == t.layer && s.half == t.half && ends(s, a_last) && ends(t, b_last);
-            if !is_same || !joint.vias.is_empty() || self.is_on_pin(s.net, s.layer, joint.at) {
+            if !is_same || !joint.vias.is_empty() || self.is_on_pin(s.net, s.layer, joint.at) || self.is_plane_end(s.net, joint.at) {
                 continue;
             }
             let mut points = s.points.clone();
@@ -143,8 +143,7 @@ impl Tidy<'_> {
         let layers: BTreeSet<usize> = joint.ends.iter().map(|e| self.strands[e.0].layer).collect();
         let mut pins: Vec<(usize, u32)> = layers.iter().flat_map(|&l| self.pins_at(net, l, joint.at).map(move |p| (l, p))).collect();
         pins.dedup_by_key(|p| p.1);
-        if pins.is_empty() && joint.vias.is_empty() && joint.ends.len() == 1 {
-            // It ends in a plane.
+        if pins.is_empty() && joint.vias.is_empty() && (joint.ends.len() == 1 || self.is_plane_end(net, joint.at)) {
             return false;
         }
         let middles: Vec<_> = pins.iter().filter_map(|&(_, p)| self.task.pins[p as usize].middle).collect();
