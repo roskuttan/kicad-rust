@@ -1,6 +1,7 @@
 //! Makes tracks out of the steps on the grid: straight and diagonal, as short as they get, and
 //! with the exact clearance to everything else.
 
+use crate::current::Planes;
 use crate::real::Seen;
 use crate::route::{NetRoute, Router, Wire};
 use crate::task::{SLACK, Task};
@@ -176,7 +177,10 @@ fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     tidy.change(router, &nets, open, board, "polished", &|t, nets, area| t.polish(nets, area));
     let power: Vec<u32> = nets.into_iter().filter(|&n| router.task.nets[n as usize].power.is_some()).collect();
     let open = count_open(router);
-    tidy.change(router, &power, open, board, "widened", &|t, nets, area| t.widen(nets, area));
+    let planes = Planes::new(router, &power);
+    tidy.change(router, &power, open, board, "widened", &|t, nets, area| t.widen(&planes, nets, area));
+    let open = count_open(router);
+    tidy.change(router, &power, open, board, "given more vias", &|t, nets, area| t.strengthen(&planes, nets, area));
     tidy
 }
 
@@ -305,7 +309,7 @@ impl<'a> Tidy<'a> {
             vias.get(&(at as u32)).map_or_else(|| router.maps.place(i as usize / sheet, at), |v| v.1)
         };
         let is_joint = |i: u32| count[&i] > 1 || vias.contains_key(&(i % sheet as u32));
-        let half = |thin: bool| if thin { n.neck } else { class.width } / 2.0;
+        let half = |thin: bool| if thin { n.neck } else { n.width } / 2.0;
         for (wire, w) in wires.iter().enumerate() {
             let layer_of = |i: usize| w.nodes[i] as usize / sheet;
             let last = w.nodes.len() - 1;

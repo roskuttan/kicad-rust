@@ -92,6 +92,8 @@ pub struct Maps {
     pub vias: Vec<ViaMap>,
     /// For each net, the maps of its full and its least width.
     pub of_net: Vec<(u16, u16)>,
+    /// How much worse a thin track is, for each net.
+    pub narrow: Vec<f32>,
     /// For each plane, the map that says where its copper is.
     pub plane_maps: Vec<u16>,
     /// For each class, the maps of its usual and its small via.
@@ -170,6 +172,12 @@ impl Grid {
         Rough { least: least.min(MOST_COUNTED) as u8, across: sum(columns), down: sum(rows) }
     }
 
+    /// The point of a layer that is closest to a place.
+    pub fn nearest(&self, p: Vec2) -> usize {
+        let [x, y, ..] = self.around(&Rect::of([p.round()]), -0.5 * self.step);
+        y * self.columns + x
+    }
+
     /// The columns and rows near a box, as far as they are on the grid.
     pub fn around(&self, b: &Rect, by: f64) -> [usize; 4] {
         let place = |v: f64, corner: f64, up: f64, count: usize| {
@@ -227,8 +235,7 @@ impl Maps {
             i as u16
         };
         let of_net = task.nets.iter().map(|n| {
-            let width = task.classes.get(n.class).map_or(0.0, |c| c.width);
-            if n.pins.len() < 2 { (0, 0) } else { (map_of(n.class, width, None, 0), map_of(n.class, n.neck, None, n.pins.len())) }
+            if n.pins.len() < 2 { (0, 0) } else { (map_of(n.class, n.width, None, 0), map_of(n.class, n.neck, None, n.pins.len())) }
         });
         let of_net = of_net.collect();
         let planes = task.planes.iter().map(|p| map_of(task.nets[p.net as usize].class, p.min_width + PLANE_ROUNDING, Some(p.clearance), 0));
@@ -256,6 +263,7 @@ impl Maps {
             tracks,
             vias,
             of_net,
+            narrow: task.nets.iter().map(|n| n.narrow).collect(),
             plane_maps,
             via_of,
             squares_of: Vec::new(),

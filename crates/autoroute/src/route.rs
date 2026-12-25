@@ -134,7 +134,7 @@ impl<'a> Router<'a> {
             let diagonal = c * (1.0 + OTHER_WAY) / 2.0;
             if l % 2 == 0 { [c, c * OTHER_WAY, diagonal] } else { [c * OTHER_WAY, c, diagonal] }
         });
-        let costs = Costs { via: (2.0 * MM / step) as f32, layers: layers.collect(), neck: 1.5, conflict: 0.5 };
+        let costs = Costs { via: (2.0 * MM / step) as f32, layers: layers.collect(), conflict: 0.5 };
         let threads = rayon::current_num_threads() + 1;
         let mut maps = maps;
         let mut sheets = sheets(task, &maps);
@@ -222,7 +222,7 @@ impl<'a> Router<'a> {
                         return self.costs.via * if thin { crate::search::SMALL_VIA } else { 1.0 } * (1.0 + self.maps.history[self.maps.history_at(self.maps.grid.layers, ax, ay)]);
                     }
                     let long = (ax as f32 - bx as f32).hypot(ay as f32 - by as f32);
-                    long * self.costs.layers[layer][0] * if thin { self.costs.neck } else { 1.0 } * (1.0 + self.maps.history[self.maps.history_at(layer, bx, by)])
+                    long * self.costs.layers[layer][0] * if thin { self.maps.narrow[net as usize] } else { 1.0 } * (1.0 + self.maps.history[self.maps.history_at(layer, bx, by)])
                 });
                 w.cost = steps.sum();
             }
@@ -953,8 +953,7 @@ impl<'a> Router<'a> {
         // They were not all right at their points before.
         let is_moved = |v: &&&PlacedVia| (v.at - grid.point(v.cell as usize)).length() > 0.8 * grid.step;
         let moved = vias.iter().filter(is_moved).map(|v| {
-            let [x, y, ..] = grid.around(&ecad_geom::Rect::of([v.at.round()]), -0.5 * grid.step);
-            (v.cell, (y * grid.columns + x) as u32)
+            (v.cell, grid.nearest(v.at) as u32)
         });
         self.routes[net as usize].moved = moved.filter(|m| m.0 != m.1).collect();
         let old = std::mem::replace(&mut self.routes[net as usize].spans, spans);
@@ -962,13 +961,18 @@ impl<'a> Router<'a> {
         self.maps.count(&self.routes[net as usize].spans, true);
     }
 
-    /// The connections of a net that are open where its copper is now.
-    pub fn open(&mut self, net: u32) -> Vec<Open> {
-        let route = &self.routes[net as usize];
-        let spans = route.spans.clone();
+    /// The pieces of a net's planes where all copper is now.
+    pub fn islands_now(&mut self, net: u32) -> Option<Islands> {
+        let spans = self.routes[net as usize].spans.clone();
         self.maps.count(&spans, false);
         let islands = self.islands(net, None);
         self.maps.count(&spans, true);
+        islands
+    }
+
+    /// The connections of a net that are open where its copper is now.
+    pub fn open(&mut self, net: u32) -> Vec<Open> {
+        let islands = self.islands_now(net);
         let route = &self.routes[net as usize];
         let pins = &self.task.nets[net as usize].pins;
         let mut parts = Joined::new(self, pins, islands.as_ref());

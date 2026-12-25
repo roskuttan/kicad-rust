@@ -11,8 +11,6 @@ pub struct Costs {
     pub via: f32,
     /// For each layer, a step across, down, and diagonally.
     pub layers: Vec<[f32; 3]>,
-    /// How much worse a track is that is thinner than wanted.
-    pub neck: f32,
     /// How much worse each net in the way makes a point. Infinite if nets must not be crossed.
     pub conflict: f32,
 }
@@ -249,7 +247,7 @@ impl Query<'_> {
             let place = |i: usize| ((i % grid.sheet % grid.columns) as i32, (i % grid.sheet / grid.columns) as i32);
             let ((ax, ay), (bx, by)) = (place(a), place(b));
             let d = STEPS.iter().position(|&s| s == (bx - ax, by - ay));
-            d.is_some_and(|d| step_factor(views, self.costs.neck, a, b, d).1)
+            d.is_some_and(|d| step_factor(views, self.maps.narrow[self.net as usize], a, b, d).1)
         });
         thin.collect()
     }
@@ -400,7 +398,7 @@ impl Query<'_> {
                     continue;
                 }
                 let there = (here as i64 + dy as i64 * grid.columns as i64 + dx as i64) as usize;
-                let (f, _) = step_factor((wide, neck), self.costs.neck, here, there, d);
+                let (f, _) = step_factor((wide, neck), self.maps.narrow[self.net as usize], here, there, d);
                 if f == f32::INFINITY {
                     continue;
                 }
