@@ -463,6 +463,25 @@ impl Maps {
             };
             cells.iter_mut().for_each(|c| *c = c.wrapping_add(one));
         }
+        self.look_again(spans);
+    }
+
+    /// Closes points for good, for all nets.
+    pub fn block(&mut self, spans: &[Span]) {
+        for s in spans {
+            let (map, row) = (s.map as usize, s.row as usize * self.grid.columns);
+            let tracks = self.tracks.len() * self.grid.layers;
+            let (cells, start) = match map.checked_sub(tracks) {
+                None => (&mut self.tracks[map / self.grid.layers].cells, map % self.grid.layers * self.grid.sheet + row),
+                Some(via) => (&mut self.vias[via].cells, row),
+            };
+            cells[start + s.from as usize..start + s.to as usize].iter_mut().for_each(|c| *c |= BLOCKED);
+        }
+        self.look_again(spans);
+    }
+
+    /// Finds out anew what is in squares.
+    fn look_again(&mut self, spans: &[Span]) {
         // The squares that they are in, each once.
         let tracks = self.tracks.len() * self.grid.layers;
         let matters = |s: &&Span| s.map as usize >= tracks || self.tracks[s.map as usize / self.grid.layers].floor.is_none();

@@ -1,37 +1,40 @@
 //! Makes tracks out of the steps on the grid: straight and diagonal, as short as they get, and
 //! with the exact clearance to everything else.
 
+use crate::real::Seen;
 use crate::route::{NetRoute, Router, Wire};
 use crate::task::{SLACK, Task};
 use crate::world::{Handle, Piece, World};
 use ecad_connect::Gap;
-use ecad_geom::{Angle, Vec2};
-use std::collections::{BTreeMap, HashMap};
+use ecad_geom::{Angle, Nm, Pt, Rect, Vec2};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A track with corners, between places that do not move.
 #[derive(Clone, Debug)]
 pub struct Strand {
     pub net: u32,
     /// The wire of the net that it belongs to.
-    wire: usize,
+    pub(crate) wire: usize,
     pub layer: usize,
     pub half: f64,
     pub points: Vec<Vec2>,
-    handles: Vec<Handle>,
+    pub(crate) handles: Vec<Handle>,
 }
 
 #[derive(Clone, Debug)]
 pub struct PlacedVia {
     pub net: u32,
+    /// Its point on a layer of the grid.
+    pub cell: u32,
     pub at: Vec2,
     pub half: f64,
     pub drill: f64,
     pub is_small: bool,
-    handle: Option<Handle>,
+    pub(crate) handle: Option<Handle>,
 }
 
 pub struct Tidy<'a> {
-    task: &'a Task,
+    pub(crate) task: &'a Task,
     pub world: World<'a>,
     pub strands: Vec<Strand>,
     pub vias: Vec<PlacedVia>,
@@ -56,13 +59,13 @@ pub enum What {
     Via(usize),
 }
 
-fn is_octilinear(d: Vec2) -> bool {
+pub(crate) fn is_octilinear(d: Vec2) -> bool {
     let (x, y) = (d.x.abs(), d.y.abs());
     x < NEARLY || y < NEARLY || (x - y).abs() < NEARLY
 }
 
 /// What a corner is worth in length, by how far it turns.
-fn corner(a: Vec2, b: Vec2, c: Vec2, half: f64) -> f64 {
+pub(crate) fn corner(a: Vec2, b: Vec2, c: Vec2, half: f64) -> f64 {
     let (d, e) = (b - a, c - b);
     let long = d.length() * e.length();
     if long == 0.0 {
@@ -92,7 +95,7 @@ fn cost(points: &[Vec2], half: f64) -> f64 {
 }
 
 /// Two ways of going from one point to another with at most one corner.
-fn elbows(a: Vec2, b: Vec2) -> [Vec2; 2] {
+pub(crate) fn elbows(a: Vec2, b: Vec2) -> [Vec2; 2] {
     let d = b - a;
     let diagonal = d.x.abs().min(d.y.abs());
     let step = Vec2::new(diagonal * d.x.signum(), diagonal * d.y.signum());
@@ -101,10 +104,10 @@ fn elbows(a: Vec2, b: Vec2) -> [Vec2; 2] {
 
 /// Makes the final tracks of a routed board. `look` tells which connections are really open with some
 /// tracks, and lets the router learn why. Gives them for the final tracks, too, if it was asked.
-pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<'a>) -> Vec<Gap>) -> (Tidy<'a>, Option<Vec<Gap>>) {
+pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<'a>) -> Seen) -> (Tidy<'a>, Option<Vec<Gap>>) {
     const TRIES: usize = 6;
     let expected = router.routes.iter().map(|r| r.missing as usize).sum();
-    let mut best: Option<(Vec<Gap>, Vec<NetRoute>, Tidy<'a>)> = None;
+    let mut best: Option<(Seen, Vec<NetRoute>, Tidy<'a>)> = None;
     for _ in 0..TRIES {
         let tidy = finished(router);
         if router.is_stopped() {
@@ -113,11 +116,11 @@ pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<
                 Some(_) => break,
             }
         }
-        let gaps = look(router, &tidy);
-        router.say(|| format!("{} connections are really open, {expected} were expected", gaps.len()));
-        let open = gaps.len();
-        if best.as_ref().is_none_or(|b| open < b.0.len()) {
-            best = Some((gaps, router.routes.clone(), tidy));
+        let seen = look(router, &tidy);
+        let open = seen.gaps.len();
+        router.say(|| format!("{open} connections are really open, {expected} were expected"));
+        if best.as_ref().is_none_or(|b| open < b.0.gaps.len()) {
+            best = Some((seen, router.routes.clone(), tidy));
         }
         if open <= expected {
             break;
@@ -128,9 +131,11 @@ pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<
         router.mend(&nets);
         router.rescue(&nets);
     }
-    let (gaps, routes, tidy) = best.unwrap();
+    let (seen, routes, mut tidy) = best.unwrap();
     router.restore(routes);
-    (tidy, Some(gaps))
+    let count = seen.bridges.into_iter().filter(|&b| tidy.bridge(b)).count();
+    router.say(|| format!("{count} more bridges between pads and planes"));
+    (tidy, Some(seen.gaps))
 }
 
 fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
@@ -165,6 +170,13 @@ fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
         lost.iter().for_each(|&n| tidy.tell(router, n));
     }
     guard(router, &mut tidy);
+    let nets: Vec<u32> = router.nets();
+    let open = count_open(router);
+    let board = router.task.bounds.grown(1_000_000);
+    tidy.change(router, &nets, open, board, "polished", &|t, nets, area| t.polish(nets, area));
+    let power: Vec<u32> = nets.into_iter().filter(|&n| router.task.nets[n as usize].power.is_some()).collect();
+    let open = count_open(router);
+    tidy.change(router, &power, open, board, "widened", &|t, nets, area| t.widen(nets, area));
     tidy
 }
 
@@ -227,19 +239,34 @@ impl<'a> Tidy<'a> {
         }
     }
 
+    /// Adds a track to a plane if it fits.
+    fn bridge(&mut self, p: Piece) -> bool {
+        if !self.world.fits(&p) {
+            return false;
+        }
+        let layer = p.layers.trailing_zeros() as usize;
+        self.strands.push(Strand { net: p.net, wire: usize::MAX, layer, half: p.half, points: vec![p.a, p.b], handles: Vec::new() });
+        self.put(self.strands.len() - 1);
+        true
+    }
+
     /// Takes a net from the grid again.
     pub fn renew(&mut self, router: &Router<'a>, net: u32) {
+        self.take_off(|n| n == net);
+        self.add(router, net);
+    }
+
+    fn take_off(&mut self, nets: impl Fn(u32) -> bool) {
         for i in 0..self.strands.len() {
-            if self.strands[i].net == net {
+            if nets(self.strands[i].net) {
                 self.lift(i);
             }
         }
-        self.strands.retain(|s| s.net != net);
-        for v in self.vias.iter_mut().filter(|v| v.net == net) {
+        self.strands.retain(|s| !nets(s.net));
+        for v in self.vias.iter_mut().filter(|v| nets(v.net)) {
             v.handle.take().into_iter().for_each(|h| self.world.remove(h));
         }
-        self.vias.retain(|v| v.net != net);
-        self.add(router, net);
+        self.vias.retain(|v| !nets(v.net));
     }
 
     /// Tells the router where the copper of a net is now.
@@ -268,9 +295,9 @@ impl<'a> Tidy<'a> {
                 }
             }
         }
-        self.vias.extend(vias.values().map(|&(is_small, at)| {
+        self.vias.extend(vias.iter().map(|(&cell, &(is_small, at))| {
             let size = class.small_via.filter(|_| is_small).unwrap_or(class.via);
-            PlacedVia { net, at, half: size.width / 2.0, drill: size.drill, is_small, handle: None }
+            PlacedVia { net, cell, at, half: size.width / 2.0, drill: size.drill, is_small, handle: None }
         }));
         // A track that ends on a via or runs over one goes to its middle.
         let place = |i: u32| {
@@ -339,11 +366,14 @@ impl<'a> Tidy<'a> {
         self.run(|n| nets.contains(&n));
         nets.iter().for_each(|&n| self.tell(router, n));
         // Tracks that moved may have cut planes in other places than before.
+        let mut open = usize::MAX;
         for _ in 0..5 {
             router.mend(with_planes);
-            if with_planes.iter().all(|&n| router.open(n).is_empty()) {
+            let now = count_open(router);
+            if now <= allowed || now >= open {
                 break;
             }
+            open = now;
         }
         with_planes.iter().for_each(|&n| self.renew(router, n));
         self.mend();
@@ -360,6 +390,55 @@ impl<'a> Tidy<'a> {
             let (a, b) = nets.split_at(nets.len() / 2);
             self.shorten_nets(router, a, with_planes, allowed);
             self.shorten_nets(router, b, with_planes, allowed);
+        }
+    }
+
+    /// Changes the tracks of nets inside of an area, but not those that would cut planes in two that
+    /// way.
+    fn change(&mut self, router: &mut Router<'a>, nets: &[u32], allowed: usize, area: Rect, how: &str, what: &dyn Fn(&mut Self, &BTreeSet<u32>, Rect)) {
+        const SMALL: i64 = 1_000_000;
+        if router.is_stopped() {
+            return;
+        }
+        let set: BTreeSet<u32> = nets.iter().copied().collect();
+        let strands: Vec<Strand> = self.strands.iter().filter(|s| set.contains(&s.net)).cloned().collect();
+        let vias: Vec<PlacedVia> = self.vias.iter().filter(|v| set.contains(&v.net)).cloned().collect();
+        what(self, &set, area);
+        nets.iter().for_each(|&n| self.tell(router, n));
+        let open = count_open(router);
+        router.say(|| format!("{} nets {how}: {open} open, {allowed} before", nets.len()));
+        if open <= allowed {
+            return;
+        }
+        self.take_off(|n| set.contains(&n));
+        for mut s in strands {
+            s.handles = add_pieces(&mut self.world, &s);
+            self.strands.push(s);
+        }
+        for mut v in vias {
+            v.handle = Some(self.world.add(via_piece(self.task, &v)));
+            self.vias.push(v);
+        }
+        nets.iter().for_each(|&n| self.tell(router, n));
+        if nets.len() > 1 {
+            let (a, b) = nets.split_at(nets.len() / 2);
+            self.change(router, a, allowed, area, how, what);
+            self.change(router, b, allowed, area, how, what);
+            return;
+        }
+        // All of the net but for the place where it goes wrong.
+        let points = self.strands.iter().filter(|s| s.net == nets[0]).flat_map(|s| s.points.iter().map(|p| p.round()));
+        let Rect { min, max } = Rect::of(points.filter(|p| area.contains(*p)));
+        let (wide, high) = (max.x as i64 - min.x as i64, max.y as i64 - min.y as i64);
+        if wide.max(high) > SMALL {
+            let half = |a: Nm, b: Nm| ((a as i64 + b as i64) / 2) as Nm;
+            let (end, start) = if wide > high {
+                (Pt { x: half(min.x, max.x), ..max }, Pt { x: half(min.x, max.x) + 1, ..min })
+            } else {
+                (Pt { y: half(min.y, max.y), ..max }, Pt { y: half(min.y, max.y) + 1, ..min })
+            };
+            self.change(router, nets, allowed, Rect { min, max: end }, how, what);
+            self.change(router, nets, allowed, Rect { min: start, max }, how, what);
         }
     }
 
@@ -421,13 +500,13 @@ impl<'a> Tidy<'a> {
         self.faults()
     }
 
-    fn lift(&mut self, i: usize) {
+    pub(crate) fn lift(&mut self, i: usize) {
         for h in std::mem::take(&mut self.strands[i].handles) {
             self.world.remove(h);
         }
     }
 
-    fn put(&mut self, i: usize) {
+    pub(crate) fn put(&mut self, i: usize) {
         self.strands[i].handles = add_pieces(&mut self.world, &self.strands[i]);
     }
 
@@ -551,7 +630,7 @@ impl<'a> Tidy<'a> {
         changed
     }
 
-    fn fits(&self, s: &Strand, points: &[Vec2]) -> bool {
+    pub(crate) fn fits(&self, s: &Strand, points: &[Vec2]) -> bool {
         points.windows(2).all(|w| w[0] == w[1] || self.world.fits(&track_piece(s, w[0], w[1])))
     }
 
@@ -672,11 +751,11 @@ impl<'a> Tidy<'a> {
     }
 }
 
-fn track_piece(s: &Strand, a: Vec2, b: Vec2) -> Piece {
+pub(crate) fn track_piece(s: &Strand, a: Vec2, b: Vec2) -> Piece {
     Piece { net: s.net, layers: 1 << s.layer, a, b, half: s.half, drill: 0.0 }
 }
 
-fn via_piece(task: &Task, v: &PlacedVia) -> Piece {
+pub(crate) fn via_piece(task: &Task, v: &PlacedVia) -> Piece {
     let layers = (1u32 << task.layers.len()) - 1;
     Piece { net: v.net, layers, a: v.at, b: v.at, half: v.half, drill: v.drill }
 }
