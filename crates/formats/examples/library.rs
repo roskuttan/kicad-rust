@@ -5,9 +5,9 @@ fn main() {
     let folder = std::path::PathBuf::from(args.next().expect("a folder"));
     for path in args {
         let data = std::fs::read(&path).expect("a file");
-        let library = ecad_altium::import_library(&data).expect("a library");
         let name = std::path::Path::new(&path).file_name().unwrap().to_string_lossy().into_owned();
-        let (symbols, footprints) = (library.symbol_docs(), library.footprint_docs());
+        let library = ecad_formats::read_library(&name, &data).expect("a library");
+        let (symbols, footprints) = (library.symbols, library.footprints);
         println!("== {path}: {} symbols, {} footprints", symbols.len(), footprints.len());
         print!("{}", library.report);
         let folder = folder.join(name);
@@ -21,7 +21,7 @@ fn main() {
             let file = folder.join("lib.pretty").join(safe(name) + ".kicad_mod");
             std::fs::write(file, doc.write(Default::default())).expect("written");
         }
-        for (name, content) in library.models.into_files() {
+        for (name, content) in library.models {
             println!("model {name}: {} bytes", content.len());
             std::fs::write(folder.join(name), content).expect("written");
         }

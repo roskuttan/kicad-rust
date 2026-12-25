@@ -7,6 +7,7 @@ mod rules;
 mod sheets;
 
 pub use blocks::kind::DRAWING as START;
+pub use convert::Names;
 
 use crate::xml::Node;
 

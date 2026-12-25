@@ -1,6 +1,6 @@
 //! A small design with two sheets, supply pins, a bus, a module that is used twice, and variants.
 
-use ecad_import::schematic::{LabelKind, Page, Way};
+use ecad_import::schematic::{LabelKind, Page, Power, SymbolThing, Way};
 use ecad_import::{Import, Schematic};
 use std::collections::BTreeMap;
 
@@ -224,4 +224,42 @@ fn a_board_with_its_schematic() {
     let alone = crate::import("a", sheets.as_bytes(), &|_| None).unwrap();
     let wide = alone.rules.classes.iter().find(|c| c.name == "Wide").unwrap();
     assert_eq!((wide.nets.len(), wide.track_width), (1, Some(1_000_000)));
+}
+
+#[test]
+fn a_library() {
+    let own = LIBRARY.replace("<libraries>", "").replace("</libraries>", "");
+    let own = own.replace(
+        r#"<technology name="LS"/>"#,
+        r#"<technology name="LS"><attribute name="MPN" value="SN74LS00"/></technology>"#,
+    );
+    let text = format!(
+        r#"<?xml version="1.0"?><eagle version="9.6.2"><drawing><layers><layer number="1" name="Top"/>
+        <layer number="16" name="Bottom"/></layers>{own}</drawing></eagle>"#
+    );
+    let library = crate::import_library(text.as_bytes()).expect("a library");
+    let field = |name: &str, field: &str| {
+        let s = library.symbols.iter().find(|s| s.name == name).expect(name);
+        let f = s.fields.iter().find(|f| f.name == field);
+        f.map_or("none", |f| f.value.as_str()).to_owned()
+    };
+    let names: Vec<&str> = library.symbols.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["R0603", "74HC00D", "74LS00D", "GND"]);
+    assert_eq!([field("R0603", "Reference"), field("R0603", "Footprint")], ["R", "R"]);
+    assert_eq!([field("74LS00D", "Value"), field("74LS00D", "Footprint")], ["74LS00D", "IC"]);
+    assert_eq!([field("74HC00D", "MPN"), field("74LS00D", "MPN")], ["none", "SN74LS00"]);
+    assert_ne!(library.symbols[3].power, Power::No);
+    // Two pads on a short pin: only one number shows, the other pin lies under it.
+    let pins = library.symbols[1].items.iter().filter_map(|i| match &i.thing {
+        SymbolThing::Pin(p) => Some((p.number.as_str(), p.hidden)),
+        _ => None,
+    });
+    let pins: Vec<_> = pins.collect();
+    assert_eq!(pins, [("1", false), ("2", false), ("5", true), ("4", false), ("3", false)]);
+    let footprints: Vec<String> = library.footprint_docs().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(footprints, ["IC", "R"]);
+    // A library is no design, and a design no library.
+    assert!(crate::import("a", text.as_bytes(), &|_| None).is_none());
+    let board = r#"<eagle version="9"><drawing><board/></drawing></eagle>"#;
+    assert!(crate::import_library(board.as_bytes()).is_none());
 }

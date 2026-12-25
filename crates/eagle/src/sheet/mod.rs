@@ -23,7 +23,7 @@ use page::Maker;
 use scope::{Bus, Common, Scope};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use symbol::Libraries;
-pub use symbol::field_name;
+pub use symbol::{Device, Setting, build, field_name, supply_name};
 
 /// The name of a footprint, by its library, the place of that on the web, and the package.
 pub type FootprintNames<'a> = &'a dyn Fn(&str, &str, &str) -> Option<String>;

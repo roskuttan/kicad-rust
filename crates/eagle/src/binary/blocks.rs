@@ -185,12 +185,12 @@ impl Reader<'_> {
         self.at += SIZE;
         *left -= 1;
         let mut block = Block { bytes, ..Block::default() };
-        for (at, length) in texts(bytes[0], self.old) {
+        for (i, (at, length)) in texts(bytes[0], self.old).iter().enumerate() {
             let own = &bytes[*at..*at + *length];
             let end = own.iter().position(|b| *b == 0).unwrap_or(*length);
             // The mark stays until the long texts are known.
             let own = if own[0] == ELSEWHERE { &own[..1] } else { &own[..end] };
-            block.texts.push(letters(own));
+            block.texts.push(content(bytes[0], i, own));
         }
         if self.old && matches!(bytes[0], PAD | SMD) {
             // Newer ones have the turn and flags where the name is here.
@@ -232,12 +232,21 @@ pub fn letters(bytes: &[u8]) -> String {
     }
 }
 
+/// A text of a block by its number in there.
+fn content(kind: u8, i: usize, bytes: &[u8]) -> String {
+    match (kind, i) {
+        // Not really a text: here each byte becomes a letter.
+        (VARIANT, 0) => bytes.iter().map(|b| *b as char).collect(),
+        _ => letters(bytes),
+    }
+}
+
 /// Puts the long texts in their places. They come in the order of the blocks, but those of the
 /// same block from last to first.
-fn place_texts(b: &mut Block, long: &mut impl Iterator<Item = String>) {
-    let mark = (ELSEWHERE as char).to_string();
-    for t in b.texts.iter_mut().rev().filter(|t| **t == mark) {
-        *t = long.next().unwrap_or_default();
+fn place_texts<'a>(b: &mut Block, long: &mut impl Iterator<Item = &'a [u8]>) {
+    let (kind, mark) = (b.kind(), (ELSEWHERE as char).to_string());
+    for (i, t) in b.texts.iter_mut().enumerate().rev().filter(|(_, t)| **t == mark) {
+        *t = content(kind, i, long.next().unwrap_or_default());
     }
     b.parts.iter_mut().flatten().for_each(|b| place_texts(b, long));
 }
@@ -255,7 +264,7 @@ pub fn read(data: &[u8]) -> Option<(Block, &[u8])> {
         && let Some((length, after)) = after.split_first_chunk::<4>()
     {
         let (own, after) = after.split_at((u32::from_le_bytes(*length) as usize).min(after.len()));
-        let mut long = own.split(|b| *b == 0).map(letters);
+        let mut long = own.split(|b| *b == 0);
         place_texts(&mut drawing, &mut long);
         // A checksum follows.
         rest = after.get(4..).unwrap_or_default();

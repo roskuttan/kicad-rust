@@ -328,8 +328,8 @@ impl<'a> Builder<'a, '_> {
             numbers: pads.clone(),
         });
         let plain = |p: &String| !p.contains(['-', ',', '[', ']']);
-        if pads.len() > 1 && pads.iter().all(plain) {
-            let number = format!("[{}]", pads.join(","));
+        let number = format!("[{}]", pads.join(","));
+        if pads.len() > 1 && pads.iter().all(plain) && pin.has_room_for(&number) {
             self.add(unit, SymbolThing::Pin(Pin { number, ..pin }));
             return;
         }

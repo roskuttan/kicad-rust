@@ -376,26 +376,30 @@ impl Packages {
     /// Adds the packages in the libraries of a board or a schematic that are not there yet.
     pub fn add(&mut self, node: &Node, table: &Table, report: &mut Report) {
         for library in node.list("libraries", "library") {
-            for p in library.list("packages", "package") {
-                let key = [library.str("name"), library.str("urn"), p.str("name")];
-                let key = key.map(str::to_owned).into();
-                if self.all.contains_key(&key) {
-                    continue;
-                }
-                let mut f = table.footprint(p, report);
-                f.library = library.str("name").to_owned();
-                // Libraries can have several versions of a package.
-                let own = f.name.clone();
-                let mut i = 1;
-                while !self.names.insert(f.name.to_lowercase()) {
-                    i += 1;
-                    f.name = format!("{own}_{i}");
-                }
-                if own != f.name && f.fields[1].text.text == own {
-                    f.fields[1].text.text.clone_from(&f.name);
-                }
-                self.all.insert(key, f);
+            self.add_library(library, table, report);
+        }
+    }
+
+    pub fn add_library(&mut self, library: &Node, table: &Table, report: &mut Report) {
+        for p in library.list("packages", "package") {
+            let key = [library.str("name"), library.str("urn"), p.str("name")];
+            let key = key.map(str::to_owned).into();
+            if self.all.contains_key(&key) {
+                continue;
             }
+            let mut f = table.footprint(p, report);
+            f.library = library.str("name").to_owned();
+            // Libraries can have several versions of a package.
+            let own = f.name.clone();
+            let mut i = 1;
+            while !self.names.insert(f.name.to_lowercase()) {
+                i += 1;
+                f.name = format!("{own}_{i}");
+            }
+            if own != f.name && f.fields[1].text.text == own {
+                f.fields[1].text.text.clone_from(&f.name);
+            }
+            self.all.insert(key, f);
         }
     }
 
