@@ -8,6 +8,7 @@ use ecad_connect::Network;
 use ecad_finding::{Finding, Severity};
 use ecad_geom::{Nm, Pt, Rect, pt, round};
 use ecad_rules::{Checker, Item, Limit, Rules, Setup};
+use ecad_schematic::Component;
 use ecad_shape::closed::board_outline;
 use ecad_shape::item::Outlines;
 use ecad_shape::{Area, Machining, Shape};
@@ -34,6 +35,8 @@ pub(crate) struct Site<'a> {
     pub tracks: Vec<Item<'a>>,
     /// The copper layers by their numbers: the front, the back, then the inner ones.
     pub sheets: Vec<Sheet<'a>>,
+    /// What the schematic asks for, if it is known.
+    pub components: Option<&'a [Component]>,
     /// Findings that the project ignores are wanted, too.
     pub everything: bool,
     /// How many findings there are besides those that the checks give.
@@ -44,7 +47,12 @@ pub(crate) struct Site<'a> {
 }
 
 impl<'a> Site<'a> {
-    pub fn new(network: &'a Network<'a>, check: &'a Checker<'a>, everything: bool) -> Site<'a> {
+    pub fn new(
+        network: &'a Network<'a>,
+        check: &'a Checker<'a>,
+        components: Option<&'a [Component]>,
+        everything: bool,
+    ) -> Site<'a> {
         let outlines = network.contacts.outlines;
         let board = outlines.board;
         let rules = check.rules;
@@ -65,6 +73,7 @@ impl<'a> Site<'a> {
             copper,
             tracks,
             sheets,
+            components,
             everything,
             left_out: AtomicUsize::new(0),
             board_area: OnceLock::new(),
