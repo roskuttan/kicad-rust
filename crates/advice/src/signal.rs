@@ -22,7 +22,7 @@ const CLOCK_FLAW: f64 = 0.05;
 /// The usual delay, where it need not be exact, in picoseconds per millimetre.
 pub(crate) const DELAY: f64 = 6.0;
 /// The impedance of most tracks, where it need not be exact.
-const OHMS: f64 = 50.0;
+pub(crate) const OHMS: f64 = 50.0;
 
 /// The copper of a net that is looked at.
 #[derive(Clone, Copy)]
@@ -110,7 +110,7 @@ impl Advisor {
     }
 
     /// The part of a signal that may be lost at one place of its return path.
-    fn bearable(&self, net: NetId) -> f64 {
+    pub(crate) fn bearable(&self, net: NetId) -> f64 {
         let is_clock = matches!(self.intent.net(net).bus, Bus::Clock | Bus::ClockPair);
         if is_clock { CLOCK_FLAW } else { FLAW }
     }

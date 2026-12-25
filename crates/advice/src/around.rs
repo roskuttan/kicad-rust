@@ -111,6 +111,22 @@ fn beside_at(picture: &Picture, layer: usize, run: &Run, at: f64, reach: f64) ->
     })
 }
 
+/// How far aside ground still helps, in millimetres.
+const ASIDE: f64 = 2.0;
+
+/// Whether an area of ground or supply is over, under or beside a place of a track.
+pub fn has_ground(picture: &Picture, layer: usize, run: &Run, at: f64) -> bool {
+    let Some((p, along)) = at_place(&run.points, at) else { return true };
+    let aside = |d: f64| {
+        let d = d * f64::from(MM);
+        pt(p.x - (along.1 * d) as Nm, p.y + (along.0 * d) as Nm)
+    };
+    let places = [p, aside(ASIDE), aside(-ASIDE)];
+    let mut others = picture.sheets.iter().enumerate().filter(|(i, _)| *i != layer);
+    others.any(|(_, s)| places.iter().any(|&p| s.net_at(p).is_some()))
+        || beside_at(picture, layer, run, at, ASIDE).iter().any(Option::is_some)
+}
+
 /// A place on a path, some millimetres from its start, and the direction there.
 pub fn at_place(points: &[Pt], at: f64) -> Option<(Pt, (f64, f64))> {
     let mut done = 0.0;
