@@ -120,6 +120,43 @@ fn dragged_track_pushes_others() {
 }
 
 #[test]
+fn vias_stay_on_their_pads() {
+    // The pad is on the front, and the track passes on the back.
+    for like_kicad in [false, true] {
+        let mut board = Board::new();
+        for x in [0.0, 20.0] {
+            board.pad(1, x, 0.0);
+        }
+        board.track(1, &[(0.0, 0.0), (20.0, 0.0)]);
+        let shape = Shape::Circle { center: at(10.0, 2.0), radius: MM / 2 };
+        board.world.add(ROOT, Item::solid(at(10.0, 2.0), shape, Net::new(2), Layers::one(1)));
+        let spot = at(10.0, 1.9);
+        let via = Item::via(
+            spot,
+            Layers::new(0, 1),
+            6 * MM / 10,
+            3 * MM / 10,
+            Net::new(2),
+            ViaKind::Through,
+        );
+        board.world.add(ROOT, via);
+        board.world.tidy();
+        let settings = Settings { mode: Mode::Shove, like_kicad, ..Settings::default() };
+        let held = board.tracks[0];
+        let mut dragger =
+            Dragger::new(&mut board.world, settings, at(6.0, 0.0), held, false).unwrap();
+        for step in 1..25 {
+            dragger.go_to(&mut board.world, at(6.0, step as f64 / 10.0));
+        }
+        let node = dragger.node();
+        board.check(node);
+        let vias = board.world.in_net(node, Net::new(2), Kinds::VIA);
+        let at_end = board.world.item(vias[0]).pos;
+        assert_eq!((at_end - at(10.0, 2.0)).vec().length() > (MM / 2) as f64, like_kicad);
+    }
+}
+
+#[test]
 fn new_track_goes_around_or_pushes() {
     for mode in [Mode::WalkAround, Mode::Shove] {
         let mut board = Board::new();

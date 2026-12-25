@@ -113,7 +113,9 @@ struct Sums {
 
 /// `ROUTE_BOARDS` is a list of files. `ROUTE_GROUPS=5` drags up to five tracks side by side
 /// instead of pairs, `ROUTE_DRAGS` tells how many drags per board, `ROUTE_AROUND` turns pushing
-/// off, and `ROUTE_CHECK` runs the design checks after each.
+/// off, and `ROUTE_CHECK` runs the design checks after each. `ROUTE_SINGLE` drags one line of
+/// each pair, as KiCad does. `ROUTE_SHOW` lists the drags, and `ROUTE_ONLY="X Y"` with
+/// `ROUTE_FAR=MM` repeats one of them.
 #[test]
 #[ignore = "needs boards"]
 fn drags_what_belongs_together() {

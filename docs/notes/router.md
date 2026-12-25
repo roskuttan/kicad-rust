@@ -2,12 +2,13 @@
 
 ## State
 - Done: single tracks and vias. Marks obstacles, walks around, shoves, tidies, drags sides, corners, arcs and vias; snapping; result as one board edit. Differential pairs, with vias.
-- In the window: single tracks (W; V via, F bend, Shift W width, M or mouse drags) and pairs (B one line or both, Alt W only pairs), with the width that `ecad-advice` finds and its tips.
-- As a command: `ecad track BOARD J1.1 U2.5` (`crates/cli/src/track.rs`), with points and vias on the way.
+- Both lines of a pair, or several tracks and vias, are dragged together (`bundle.rs`).
+- In the window: single tracks (W; V via, F bend, Shift W width, M or mouse drags) and pairs (B one line or both, Alt W only pairs), with the width that `ecad-advice` finds and its tips. Dragging one of several selected tracks drags all of them, and one line of a pair brings the other (B: only one).
+- As a command: `ecad track BOARD J1.1 U2.5` (`crates/cli/src/track.rs`), with points and vias on the way, and `ecad drag BOARD 120.5,80 by 0,2 --with 122,80` (`drag.rs`).
 - Tracks and pairs that are wider than a pad get narrower there (`neck.rs`).
-- Next, in this order: dragging pairs and several tracks; length tuning as trombone and sawtooth; several tracks side by side; parts that push tracks aside; BGA fanout.
-- Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027, done), several tracks side by side (#2186), dragging pairs (#2005), pushing while parts are placed or dragged (#5291, #4214), dragging several tracks (#15766), BGA fanout (#9568).
-- Not done: filling areas again after a track; tracks that get narrower in the middle, such as between two pins.
+- Next, in this order: length tuning as trombone and sawtooth; several tracks side by side; parts that push tracks aside; BGA fanout.
+- Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027, done), several tracks side by side (#2186), dragging pairs (#2005, done), pushing while parts are placed or dragged (#5291, #4214), dragging several tracks (#15766, done), BGA fanout (#9568).
+- Not done: filling areas again after a track in the window; new teardrops after a drag; tracks that get narrower in the middle, such as between two pins; vias that are pushed out of the area of their net; tuning the length of a pair's line again after a drag.
 
 ## Pairs
 - The two lines are led as one wide line, by a search on a fine grid (`maze.rs`), then split (`wide.rs`). Shapes at the start and the end are "gates" (`gates.rs`). KiCad's way (`pair_tidy.rs`, `mate.rs`) is only used with `Settings::like_kicad`.
@@ -27,6 +28,20 @@
 - Tracks between two pads on one layer were taken off 13 demo boards of KiCad and laid again (`crates/route/tests/again.rs`): 926 of 1016 without this, 1001 with it, at most 30 ms each on average, the slowest 1.4 s. What is left is mostly between the balls of BGAs, where the way is hardly wider than the track.
 - The same for 277 tracks of 9 boards, but wider than they were drawn (`ROUTE_WIDER=4`). Twice as wide, 230 fit with necks and 217 without; four times as wide, 148 and 71, in 64 ms on average, the slowest 0.7 s. The design checks (`ROUTE_CHECK=1`) found nothing too close or too narrow in any of them.
 - With necks one search looks at all of them at both ends (`Necked::lead_between`), so it also chooses the best two.
+
+## Dragging together
+- KiCad's `MULTI_DRAGGER` was not taken, as it only drags straight lines side by side. `Bundle` (`bundle.rs`) tries three things for each place of the pointer, and takes the first that fits:
+  1. All move by the same distance (`slide.rs`). It weighs many ways to join what moved to what stays, and keeps the lines beside each other also in the parts that lead there. Lines that leave a row of pads turn one after another.
+  2. The *ribbon* (`ribbon.rs`): lines that run side by side are led as one wide line around things, and then split. So a pair bends around a pad as one. Things of a line's own net may touch only that line.
+  3. If there is no ribbon, each line goes around things by itself, and around those before it.
+- In shove mode the lines then go to `Shove` as heads that can't change. Vias at their fixed ends are locked. Otherwise the shove moved those vias off the lines.
+- If nothing fits, it goes as near as possible: five halvings, and later moves of the pointer behind the same wall don't look again. A move takes about 80 ms at most (`PATIENCE`).
+- A way only counts if what the pointer holds came nearer to the pointer (`follows`). Without that, walking around gave the old line back as the shortest way, and the numbers looked much better than they were. So measure the distance from the pointer, not what `go_to` returns.
+- *Pins*: where a line passes over a pad, via or track of its net without ending there, it stays connected. From there on it can't change (`Held::pin`).
+- Things that were too close before a drag may stay so, but not touch (`too_close`).
+- Tracks with arcs are dragged by their corners, and rounded again after that (`bent.rs`). An arc that turns by a lot is stiff; what is on one can't be dragged together with others, and the window then moves it without the router.
+- A pushed via does not leave the pad that it sits in. KiCad pushes it out if it is not in the middle of the pad.
+- `crates/route/tests/drags.rs` drags random tracks of whole boards and checks the result; its header names the settings.
 
 ## The tool in the window
 - `crates/app/src/routing.rs` is the tool, `lane.rs` the router on its own thread, `advice.rs` asks `ecad-advice`, one job at a time. The lane keeps asks that are not answered, so nothing is lost if its thread has just ended; steps that are out of date are skipped; a frame waits up to 4 ms for the answer.

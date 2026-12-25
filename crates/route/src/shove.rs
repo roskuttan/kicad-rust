@@ -813,6 +813,9 @@ impl Shove {
         while world.joint_of(self.current, to, via).is_some() {
             to += resized(by, 2);
         }
+        if !settings.like_kicad && !is_dragged && self.leaves_pad(world, via, to) {
+            return Outcome::GoAround;
+        }
         let mut lines: Vec<(Line, Line)> = Vec::new();
         for &link in joint.links.iter().filter(|&&l| world.kind(l).any_of(Kinds::TRACK)) {
             let (mut old, side) = self.line_of(world, link);
@@ -861,6 +864,15 @@ impl Shove {
             }
         }
         Outcome::Done
+    }
+
+    /// Whether a via is on a pad, which connects it, and would not be there any more.
+    fn leaves_pad(&self, world: &World, via: &Item, to: Pt) -> bool {
+        world.at_point(self.current, via.pos).into_iter().any(|id| {
+            let item = world.item(id);
+            let is_pad = !id.is_hole() && item.kind == Kinds::SOLID && item.net == via.net;
+            is_pad && !item.shape_on(item.layers.start).contains(to)
+        })
     }
 
     fn meet_via(
