@@ -1,19 +1,29 @@
 //! Advice about signals, power and noise, worked out from the board itself: from its layer stack,
 //! its copper and what its nets are for.
 //!
-//! [`Advisor::new`] looks at a board once. Then [`Advisor::board`] gives tips for all that is on
-//! it, [`Advisor::drawn`] for tracks that are just being drawn, and [`Advisor::sizes`] says how
-//! wide a new track should be. Everything is calculated, nothing is guessed by a model, and what
-//! hardly matters is left out: a flaw has to throw back a tenth of the signal to be worth a word.
+//! [`Advisor::new`] looks at a board once. Then [`Advisor::places`] and [`Advisor::tracks`] give tips
+//! for all that is on it, [`Advisor::drawn`] for tracks that are just being drawn, and
+//! [`Advisor::sizes`] says how wide a new track should be. Everything is calculated, nothing is
+//! guessed by a model, and what hardly matters is left out: a flaw has to throw back a tenth of the
+//! signal to be worth a word.
 
 mod around;
+mod bare;
+mod copper;
+mod crystal;
+mod flow;
 mod impedance;
+mod noise;
 mod picture;
+mod power;
 mod room;
 mod route;
+mod ruled;
 mod run;
 mod sheet;
+mod shift;
 mod signal;
+mod supply;
 mod text;
 
 pub use impedance::{Reason, Sizing};
@@ -27,8 +37,9 @@ use ecad_rules::Rules;
 use ecad_signal::{Known, Lines, Stack};
 use picture::{Hole, Picture, Piece};
 use room::Room;
+use ruled::Ruled;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// How far apart two points are, in millimetres.
 fn mm(a: Pt, b: Pt) -> f64 {
@@ -48,7 +59,9 @@ pub struct Advisor {
     ends: Vec<Vec<route::End>>,
     /// Widths and gaps that the board's settings give for nets and layers.
     profiles: HashMap<(NetId, Layer), (Nm, Nm)>,
+    ruled: HashMap<(NetId, Layer), Ruled>,
     least_width: Nm,
+    loud: OnceLock<noise::Loud>,
 }
 
 impl Advisor {
@@ -73,19 +86,29 @@ impl Advisor {
             room: Room::of(board, rules, inside),
             ends: route::ends(board, &roles),
             profiles: profiles(board, rules),
+            ruled: ruled::of(board, rules, &intent),
             names: board.nets.clone(),
             least_width: rules.settings.setup.track_width.max(75_000),
+            loud: OnceLock::new(),
             intent,
             roles,
             picture,
         }
     }
 
-    /// Tips for all that is on the board. Uses the threads of the pool it is called in.
-    pub fn board(&self) -> Vec<Tip> {
-        let mut tips = Vec::new();
+    /// Tips for all tracks. `board` is the one that this was made for. Uses the threads of the pool
+    /// it is called in.
+    pub fn tracks(&self, board: &Board) -> Vec<Tip> {
+        let mut tips = self.supplies(board);
         tips.extend(self.stack());
+        let bare = self.bare(board);
         self.signals(&mut tips);
+        // Ground changes all impedances, so it comes first.
+        if bare.as_ref().is_some_and(|t| t.fix.is_some()) {
+            tips.retain(|t| t.key != "impedance");
+        }
+        tips.extend(bare);
+        tips.extend(self.weak_signals());
         tips
     }
 
@@ -120,6 +143,8 @@ impl Advisor {
         }
         let mut tips = Vec::new();
         for own in &nets {
+            tips.extend(self.noise_of(own.net, &own.tracks));
+            tips.extend(self.bare_of(own.net, &own.tracks));
             let it = self.intent.net(own.net);
             if !it.bus.is_fast() {
                 continue;
@@ -160,8 +185,7 @@ impl Advisor {
 
     /// The name of a net as people know it, without the sheets it is on.
     fn name(&self, net: NetId) -> String {
-        let name = ecad_sexpr::markup::unescape(&self.names[net.0 as usize]);
-        name.rsplit('/').next().unwrap_or("").to_owned()
+        text::net(&ecad_sexpr::markup::unescape(&self.names[net.0 as usize]))
     }
 }
 

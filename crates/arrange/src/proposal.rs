@@ -1,10 +1,12 @@
 //! A finished layout, as others need it: where each part goes and why, and how good it is.
 
+use crate::labels;
 use crate::measure::{Report, measure};
 use crate::problem::{Part, Place, Problem};
 use crate::state::State;
 use ecad_board::{Board, Edit, EditError, NetId};
 use ecad_geom::{Angle, Nm, Pt, Rect, format_mm, pt};
+use ecad_intent::Bus;
 use ecad_roles::{BondKind, Kind};
 use ecad_sexpr::NodeId;
 use std::collections::HashSet;
@@ -92,7 +94,8 @@ impl Proposal {
         Proposal { moves, outline, notches: notches.filter(is_on_edge).collect(), report, no_room }
     }
 
-    /// Moves the parts of the board that this was made from, and draws its edge if there is none.
+    /// Moves the parts of the board that this was made from, puts their names where they can be read,
+    /// and draws its edge if there is none.
     pub fn apply(&self, e: &mut Edit) -> Result<(), EditError> {
         if let Some(r) = &self.outline {
             let (kind, lines) = match self.notches.is_empty() {
@@ -122,7 +125,9 @@ impl Proposal {
                 e.translate(&node, pt(m.to.x - m.from.x, m.to.y - m.from.y))?;
             }
         }
-        Ok(())
+        let changed = self.moves.iter().filter(|m| m.is_change()).map(|m| m.node).collect();
+        let labels = labels::labels(e.refresh(), &changed);
+        labels::apply(&labels, e)
     }
 }
 
@@ -201,24 +206,36 @@ fn reason(problem: &Problem, state: &State, i: usize) -> String {
             BondKind::Protection => format!("close to {at}, because it must catch surges right where they come in"),
         };
     }
-    let mut shared: Vec<(usize, usize)> = Vec::new();
+    // The parts it is connected to, by how many nets, and the fastest of those.
+    let mut shared: Vec<(usize, usize, Bus)> = Vec::new();
     for pin in own.first_pin as usize..own.first_pin as usize + own.pads.len() {
         let Some(net) = problem.layout.pins[pin].net else { continue };
+        let bus = problem.buses[net as usize];
         let mut others: Vec<usize> = problem.pins_of[net as usize].iter().map(|&p| problem.owner[p as usize].0 as usize).collect();
         others.sort_unstable();
         others.dedup();
         for other in others.into_iter().filter(|&o| o != i) {
             match shared.iter_mut().find(|s| s.0 == other) {
-                Some(s) => s.1 += 1,
-                None => shared.push((other, 1)),
+                Some(s) => {
+                    s.1 += 1;
+                    if bus.needs().edge < s.2.needs().edge {
+                        s.2 = bus;
+                    }
+                }
+                None => shared.push((other, 1, bus)),
             }
         }
     }
     let near = |o: usize| state.middle(i).distance(state.middle(o));
-    let best = shared.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(near(b.0).total_cmp(&near(a.0))));
+    let best = shared.into_iter().max_by(|a, b| a.2.is_fast().cmp(&b.2.is_fast()).then(a.1.cmp(&b.1)).then(near(b.0).total_cmp(&near(a.0))));
     match best {
-        Some((other, 1)) => format!("near {}, to keep their connection short", problem.parts[other].reference),
-        Some((other, count)) => format!("near {}, to keep their {count} connections short", problem.parts[other].reference),
+        Some((other, _, bus)) if bus.is_fast() => {
+            let what = bus.needs().name;
+            let what = if what.ends_with("line") || what.ends_with("node") { what.into() } else { format!("{what} signals") };
+            format!("near {}, to keep the {what} between them short", problem.parts[other].reference)
+        }
+        Some((other, 1, _)) => format!("near {}, to keep their connection short", problem.parts[other].reference),
+        Some((other, count, _)) => format!("near {}, to keep their {count} connections short", problem.parts[other].reference),
         None => "where there is room, because it has no signals".into(),
     }
 }

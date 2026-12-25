@@ -7,6 +7,7 @@ use crate::kept::Kept;
 use crate::prefs::{self, Card};
 use crate::question::Next;
 use crate::recent;
+use crate::rescue::Rescue;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -120,6 +121,8 @@ impl Shell {
             app.scripts.load(file);
         }
         app.home = crate::welcome::home();
+        app.rescue = recent::own_file("unsaved", "XDG_STATE_HOME", ".local/state")
+            .and_then(|folder| Rescue::new(&folder).ok());
         if let Some(file) = &self.file {
             app.open(file.clone());
         }
@@ -155,6 +158,12 @@ fn card_of(adapter: &wgpu::Adapter, draws: bool) -> Card {
 }
 
 /// Opens a folder in the file manager of the system.
+fn open_another() -> std::io::Result<()> {
+    let mut child = std::process::Command::new(std::env::current_exe()?).spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 fn show_folder(folder: &Path) -> std::io::Result<()> {
     let program = if cfg!(windows) {
         "explorer"
@@ -205,6 +214,11 @@ impl Open {
                 Request::KeepScripts => self.app.scripts.keep(),
                 Request::NameProject => self.name_project(proxy),
                 Request::Close => self.closing = true,
+                Request::Window => {
+                    if let Err(e) = open_another() {
+                        self.app.tell(format!("No other window can be opened: {e}"), true);
+                    }
+                }
                 Request::Copy(text) => {
                     if let Some(clipboard) = self.clipboard() {
                         let _ = clipboard.set_text(text);
@@ -267,12 +281,16 @@ impl Open {
             return;
         }
         self.choosing = true;
+        let ours = ["kicad_pro", "kicad_pcb", "kicad_sch", "pro", "sch"].map(str::to_owned);
+        // Some systems tell large and small letters apart.
+        let others = ecad_formats::ENDINGS
+            .iter()
+            .flat_map(|e| [(*e).to_owned(), e.to_lowercase(), e.to_uppercase()]);
+        let all: Vec<String> = ours.iter().cloned().chain(others).collect();
         let mut dialog = rfd::AsyncFileDialog::new()
-            .set_title("Open a board or schematic")
-            .add_filter(
-                "KiCad project, board or schematic",
-                &["kicad_pro", "kicad_pcb", "kicad_sch"],
-            )
+            .set_title("Open a design")
+            .add_filter("Designs of KiCad and other programs", &all)
+            .add_filter("KiCad project, board or schematic", &ours)
             .set_parent(&self.window);
         if let Some(dir) = self.app.doc.as_ref().and_then(|d| d.path.parent()) {
             dialog = dialog.set_directory(dir);
@@ -364,6 +382,11 @@ impl ApplicationHandler<Call> for Shell {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         if let Some(open) = &mut self.open {
             open.app.scripts.keep();
+            if open.closing
+                && let Some(rescue) = open.app.rescue.take()
+            {
+                rescue.end();
+            }
         }
     }
 

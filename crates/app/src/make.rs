@@ -10,6 +10,7 @@ use crate::ui::{Area, Side, text};
 use ecad_board::{Board, LayerSet, NetId};
 use ecad_connect::pieces;
 use ecad_fab::{ExcellonOptions, GerberOptions, Job, PlaceOptions, Stamp};
+use ecad_guide::{Stage, State};
 use ecad_rules::Item;
 use ecad_sexpr::NodeId;
 use ecad_shape::closed::{FaultKind, board_area};
@@ -126,11 +127,16 @@ fn doubts(board: &Board, old: bool) -> Vec<Doubt> {
         add("The board has no outline yet".to_owned(), Vec::new(), false);
     }
     let loose = Loose::of(board).lines;
+    let [empty, touching] = bad_areas(board);
+    let (broken, places) = crate::checks::broken_rules(board, &touching);
+    if broken > 0 {
+        let n = count(broken, "place breaks", "places break");
+        add(format!("{n} the rules of this board. F7 lists them"), places, false);
+    }
     if let Some(first) = loose.first() {
         let n = count(loose.len(), "connection is", "connections are");
         add(format!("{n} missing"), first.ends.map(|e| e.node).to_vec(), false);
     }
-    let [empty, touching] = bad_areas(board);
     if old && empty.is_empty() && touching.is_empty() {
         let text = "The copper areas may be older than the last changes";
         add(text.to_owned(), Vec::new(), true);
@@ -227,6 +233,18 @@ impl App {
         Some(looking)
     }
 
+    /// The board alone cannot tell that the schematic has more parts.
+    fn not_on_board(&self) -> Option<Doubt> {
+        let step = self.guide.path()?.step(Stage::Parts);
+        let left = step.total.saturating_sub(step.done);
+        let text = count(left, "part of the schematic is", "parts of the schematic are");
+        (step.state == State::Open && left > 0).then(|| Doubt {
+            text: format!("{text} not on the board"),
+            nodes: Vec::new(),
+            can_fill: false,
+        })
+    }
+
     /// What does not look finished, once it was looked for.
     pub fn doubts(&self) -> Option<&[Doubt]> {
         Some(&self.making.as_ref()?.order.as_ref()?.doubts)
@@ -266,7 +284,10 @@ impl App {
             making.looking = self.look_at_order();
         }
         match making.looking.as_ref().map(Receiver::try_recv) {
-            Some(Ok(order)) => (making.order, making.looking) = (Some(order), None),
+            Some(Ok(mut order)) => {
+                order.doubts.extend(self.not_on_board());
+                (making.order, making.looking) = (Some(order), None);
+            }
             Some(Err(TryRecvError::Disconnected)) => {
                 return self.tell("The files could not be made".to_owned(), true);
             }
@@ -352,7 +373,7 @@ impl App {
         let words = if making.written { "They are in" } else { "They go to" };
         let words = format!("{words} the folder “{FOLDER}” next to the board");
         self.ui.text(place, Side::Left, &words, small);
-        let words = "Distances between copper are not checked yet";
+        let words = "Some kinds of mistakes are not checked yet. F7 lists which";
         self.ui.text(rest.cut_top(24.0), Side::Left, words, text(theme::SMALL, theme::FAINT));
 
         rest.cut_top(20.0);

@@ -2,16 +2,19 @@
 
 use crate::app::{App, Command, Request};
 use crate::document::{Document, Goal, Target};
+use ecad_advice::Advisor;
 use ecad_board::Board;
 use ecad_geom::{Pt, Rect};
 use ecad_guide::{
-    Act, Change, Course, Do, Goal as Aim, Lesson, Next, Path, Shape, Stage, State, Task, Tip,
+    Act, Change, Course, Do, Gap, Goal as Aim, Lesson, Next, Path, Shape, Stage, State, Task, Tip,
 };
+use ecad_rules::Rules;
 use ecad_scene::Source;
 use ecad_schematic::{Design, Nets};
+use ecad_shape::Places;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// How long a design has to stay as it is before it is looked at again, in seconds.
 const REST: f64 = 0.3;
@@ -25,6 +28,11 @@ pub struct Guide {
     /// When to look at the design again.
     due: Option<f64>,
     asked: Option<Receiver<Found>>,
+    /// The board was checked, and the path does not know of it yet.
+    pub is_checked: bool,
+    known: Known,
+    /// The advice as it was the last time.
+    advice: Advice,
     /// The card with the next thing to do is open.
     pub shown: bool,
     /// The step that the card is about. Without one it goes along with the design.
@@ -46,6 +54,11 @@ pub struct Guide {
 impl Guide {
     pub fn path(&self) -> Option<&Path> {
         self.path.as_ref()
+    }
+
+    /// What was worked out about the layers of the board, for advice about a track.
+    pub(crate) fn advisor(&self) -> Option<Arc<Advisor>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Whether the design has changed since the path was worked out.
@@ -88,9 +101,10 @@ impl Guide {
         step.tips.iter().position(same).or(first)
     }
 
-    fn take(&mut self, Found { path, done }: Found) {
+    fn take(&mut self, Found { path, done, gap, advice, .. }: Found) {
+        self.advice = advice;
         if let Some(run) = &mut self.run {
-            run.done = done;
+            (run.done, run.gap) = (done, gap);
         }
         // Once a step is done, the card goes on to the next one.
         if let (Some(stage), Some(old)) = (self.stage, &self.path) {
@@ -109,6 +123,8 @@ pub struct Run {
     pub course: &'static Course,
     /// For each task whether the design shows that it is done.
     pub done: Vec<bool>,
+    /// The wire that is missing next.
+    pub gap: Option<Gap>,
 }
 
 impl Run {
@@ -116,6 +132,13 @@ impl Run {
     pub fn task(&self) -> Option<(usize, &'static Task)> {
         let i = self.done.iter().position(|d| !d)?;
         Some((i, self.course.tasks.get(i)?))
+    }
+
+    /// The tasks that this path leads to.
+    pub(crate) fn tasks(&self, path: Option<&Path>) -> Vec<usize> {
+        let all = self.course.tasks.iter().enumerate();
+        let own = all.filter(|(_, t)| path.is_none_or(|p| !Course::is_beside(t, p)));
+        own.map(|(i, _)| i).collect()
     }
 
     /// The step of the path that the task is about, if it is one that the path leads through.
@@ -130,7 +153,55 @@ impl Run {
 struct Found {
     path: Path,
     done: Vec<bool>,
+    gap: Option<Gap>,
+    advice: Advice,
+    /// The advice is about an older state, and more is to come.
+    is_early: bool,
 }
+
+/// What was worked out about the layers of the board, to be quicker the next time.
+type Known = Arc<Mutex<Option<Arc<Advisor>>>>;
+
+/// Tips that are calculated from the board.
+#[derive(Clone, Default)]
+struct Advice {
+    places: Vec<Tip>,
+    tracks: Vec<Tip>,
+}
+
+impl Advice {
+    fn of(board: &Board, known: &Known) -> Advice {
+        if board.footprints.is_empty() {
+            return Advice::default();
+        }
+        let rules = Rules::load(board, &Places::new(board));
+        let known = || known.lock().unwrap_or_else(PoisonError::into_inner);
+        let old = known().clone();
+        let new = Arc::new(match old {
+            Some(old) => old.again(board, &rules),
+            None => Advisor::new(board, &rules),
+        });
+        *known() = Some(new.clone());
+        Advice { places: new.places(board), tracks: new.tracks(board) }
+    }
+
+    fn without(mut self, tip: &Tip) -> Advice {
+        for tips in [&mut self.places, &mut self.tracks] {
+            tips.retain(|t| (t.key, &t.title) != (tip.key, &tip.title));
+        }
+        self
+    }
+}
+
+/// Where the advice comes from.
+enum From {
+    Anew(Known),
+    /// As it was, because working it out can take a while.
+    Kept(Advice),
+}
+
+/// What a check of the board has found: a tip for each kind, and in how many places.
+pub(crate) type Checked = (Vec<Tip>, usize);
 
 /// A project as it was at one moment.
 struct Snapshot {
@@ -139,12 +210,16 @@ struct Snapshot {
     course: Option<&'static Course>,
     /// The files of this board are there.
     made: bool,
+    known: Known,
+    /// The advice of the last time.
+    advice: Advice,
+    checked: Option<Checked>,
 }
 
 impl Snapshot {
-    fn look(&self) -> Found {
+    fn look(&self, advice: From) -> Found {
         let schematic = self.schematic.as_ref().map(|(d, n)| (d, &**n));
-        look(schematic, self.board.as_deref(), self.course, self.made)
+        look(schematic, self.board.as_deref(), self.course, self.made, self.checked.clone(), advice)
     }
 }
 
@@ -153,11 +228,26 @@ fn look(
     board: Option<&Board>,
     course: Option<&Course>,
     made: bool,
+    checked: Option<Checked>,
+    advice: From,
 ) -> Found {
-    let path = Path::of(schematic, board).unchecked();
+    let is_early = matches!(advice, From::Kept(_));
+    let advice = match advice {
+        From::Kept(advice) => advice,
+        From::Anew(known) => board.map_or(Advice::default(), |b| Advice::of(b, &known)),
+    };
+    let path = Path::of(schematic, board);
+    let path = match checked {
+        Some((tips, places)) => path.checked(tips, places),
+        // That comes as soon as the board is seen.
+        None => path,
+    };
+    let path = path.advised(Stage::Placement, advice.places.clone());
+    let path = path.advised(Stage::Tracks, advice.tracks.clone());
     let path = if made { path.made() } else { path };
     let done = course.map_or(Vec::new(), |c| c.done(schematic, &path));
-    Found { path, done }
+    let gap = course.zip(schematic).and_then(|(c, (design, nets))| c.gap(design, nets, &path));
+    Found { path, done, gap, advice, is_early }
 }
 
 impl App {
@@ -173,6 +263,7 @@ impl App {
         self.guide.run = self.course_of(new);
         let g = &mut self.guide;
         (g.path, g.stage, g.chosen) = (None, None, None);
+        g.advice = Advice::default();
         g.shown = g.greets.take().is_some_and(|p| p == new) || g.run.is_some();
         self.unsettle();
         self.guide.due = Some(self.now);
@@ -183,7 +274,9 @@ impl App {
         if let Some(asked) = &self.guide.asked {
             match asked.try_recv() {
                 Ok(found) => {
-                    self.guide.asked = None;
+                    if !found.is_early {
+                        self.guide.asked = None;
+                    }
                     self.guide.take(found);
                 }
                 Err(TryRecvError::Disconnected) => self.guide.asked = None,
@@ -191,10 +284,13 @@ impl App {
             }
         }
         let is_time = self.guide.due.is_some_and(|due| due <= self.now);
-        if !is_time || self.loading_other.is_some() || self.doc.is_none() {
+        // The advice still holds after a check, so only the rest is worked out again.
+        let is_idle = self.guide.due.is_none() && self.guide.asked.is_none();
+        let is_checked = is_idle && self.guide.is_checked;
+        if !(is_time || is_checked) || self.loading_other.is_some() || self.doc.is_none() {
             return;
         }
-        self.guide.due = None;
+        (self.guide.due, self.guide.is_checked) = (None, false);
         let schematic = self.halves().find_map(|d| d.pages.as_ref());
         let board = self.halves().find(|d| !d.is_schematic());
         let now = Snapshot {
@@ -202,11 +298,25 @@ impl App {
             board: board.map(|d| d.board.clone()),
             course: self.guide.run.as_ref().map(|r| r.course),
             made: self.has_made_files(),
+            known: self.guide.known.clone(),
+            advice: self.guide.advice.clone(),
+            checked: self.mistakes(),
         };
         let (send, asked) = channel();
         let wake = self.wake.clone();
+        let pool = self.compute.pool.clone();
         std::thread::spawn(move || {
-            if send.send(now.look()).is_ok() {
+            // Advice can take seconds on large boards, the rest is quick.
+            let early = now.look(From::Kept(now.advice.clone()));
+            if send.send(early).is_err() {
+                return;
+            }
+            wake();
+            if is_checked {
+                return;
+            }
+            let whole = pool.install(|| now.look(From::Anew(now.known.clone())));
+            if send.send(whole).is_ok() {
                 wake();
             }
         });
@@ -224,14 +334,26 @@ impl App {
         if !self.guide.is_behind() {
             return;
         }
+        // Only its own tips are worth waiting for the advice. The rest gets it later.
+        if matches!(self.guide.at(), Some(Stage::Placement | Stage::Tracks)) {
+            self.look_now(From::Anew(self.guide.known.clone()));
+        } else {
+            self.look_now(From::Kept(self.guide.advice.clone()));
+        }
+    }
+
+    fn look_now(&mut self, advice: From) {
+        let is_early = matches!(advice, From::Kept(_));
+        (self.guide.due, self.guide.asked) = (is_early.then_some(self.now), None);
         let new = {
             let schematic = self.halves().find_map(|d| d.pages.as_ref());
             let board = self.halves().find(|d| !d.is_schematic());
             let schematic = schematic.map(|p| (&p.design, &*p.nets));
+            let board = board.map(|d| &*d.board);
             let course = self.guide.run.as_ref().map(|r| r.course);
-            look(schematic, board.map(|d| &*d.board), course, self.has_made_files())
+            let (made, checked) = (self.has_made_files(), self.mistakes());
+            self.compute.pool.install(|| look(schematic, board, course, made, checked, advice))
         };
-        (self.guide.due, self.guide.asked) = (None, None);
         self.guide.take(new);
     }
 
@@ -315,7 +437,7 @@ impl App {
         self.catch_up();
         let Some(tip) = self.guide.tip().and_then(|i| self.tip_at(i)).cloned() else { return };
         let same = self.guide.chosen.as_ref().is_some_and(|c| c.0 == tip.key && c.1 == tip.title);
-        let Some(fix) = tip.fix.filter(|_| same) else { return };
+        let Some(fix) = tip.fix.clone().filter(|_| same) else { return };
         match fix.change {
             Change::Board(f) if !self.on_schematic() => {
                 self.change(&fix.label, |e| f(e).map(|()| None));
@@ -329,7 +451,9 @@ impl App {
             Change::Board(_) => {}
         }
         self.guide.chosen = None;
-        self.catch_up();
+        // The rest of the advice still holds, and is looked at again in the background.
+        let advice = self.guide.advice.clone().without(&tip);
+        self.look_now(From::Kept(advice));
         // On to the next one like it.
         let next = self.tip_at(i).map(|t| (t.key, t.title.clone()));
         self.guide.chosen = next;
@@ -410,9 +534,11 @@ impl App {
         Some(match act {
             Act::PlacePart => ("Place a part", Command::Part),
             Act::UpdateBoard => ("Update the board", Command::Update),
-            Act::RouteAll => ("Next connection", Command::NextLoose),
+            Act::RouteAll => ("Route all", Command::Route),
             Act::Make => ("Make the files", Command::Make),
-            Act::Tip(_) | Act::PlaceAll | Act::Check => return None,
+            Act::PlaceAll => ("Place all parts", Command::Arrange),
+            Act::Check => ("Show the list", Command::Check),
+            Act::Tip(_) => return None,
         })
     }
 }

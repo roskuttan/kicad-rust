@@ -55,6 +55,47 @@ impl Person {
 }
 
 #[test]
+fn a_size_gives_the_footprint_and_the_order_number() {
+    let (mut p, dir) = Person::with_schematic("size");
+    library(&dir);
+    p.chooses('a', "4k7 0603 1%");
+    let first = p.app.offered_parts().into_iter().next();
+    // The design has a resistor already.
+    assert_eq!(first.as_deref(), Some("R 4k7"));
+    assert!(p.app.offered_parts().iter().all(|n| !n.contains("Heater") && !n.contains("Photo")));
+    p.presses(Key::Enter);
+    p.clicks(63.5, 120.65);
+    let page = p.doc().pages.as_ref().unwrap().page();
+    let new = page.symbols.last().unwrap();
+    assert_eq!(new.field("Value"), Some("4k7"));
+    assert_eq!(new.field("Footprint"), Some("Resistor_SMD:R_0603_1608Metric"));
+    assert_eq!(new.field("MPN"), Some("RC0603FR-074K7L"));
+    assert_eq!(new.field("Tolerance"), Some("1%"));
+}
+
+/// KiCad's library gives this chip with 16 pins a package with 14.
+#[test]
+fn pins_without_a_pad_are_told() {
+    let (mut p, _) = Person::with_schematic("pads");
+    for (name, pins) in [("MC3486N", &["15", "16"][..]), ("NE555P", &[])] {
+        p.chooses('a', name);
+        for _ in 0..200 {
+            if p.app.pins_without_pad().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            p.wait(0.05);
+        }
+        assert_eq!(
+            p.app.pins_without_pad().as_deref(),
+            Some(&pins.iter().map(|p| p.to_string()).collect::<Vec<_>>()[..]),
+            "{name}"
+        );
+        p.presses(Key::Escape);
+    }
+}
+
+#[test]
 fn a_part_is_found_by_its_use_and_put_into_a_wire() {
     let (mut p, dir) = Person::with_schematic("place");
     library(&dir);

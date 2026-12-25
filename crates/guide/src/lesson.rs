@@ -34,7 +34,8 @@ macro_rules! texts {
 const TEXTS: &[(&str, &str)] = texts! {
     "schematic" "net" "open-pin" "reference" "value" "led" "power" "ground" "outputs"
     "footprint" "update" "edge" "layers" "placement" "courtyard"
-    "tracks" "via" "ground-plane" "decoupling" "mask" "silkscreen" "checks" "files"
+    "tracks" "current" "via" "ground-plane" "decoupling" "crystal" "return-path" "impedance" "pairs" "noise"
+    "mask" "silkscreen" "checks" "files"
 };
 
 static LESSONS: LazyLock<Vec<Lesson>> = LazyLock::new(|| {

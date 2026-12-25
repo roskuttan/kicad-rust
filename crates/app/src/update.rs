@@ -98,6 +98,11 @@ impl Document {
 }
 
 impl Review {
+    /// Whether all that can be done is done, with nothing to look at.
+    fn is_plain(&self) -> bool {
+        self.rows.iter().all(|r| r.weight == Weight::Change)
+    }
+
     fn look(&mut self, board: &mut Document) -> Result<(), EditError> {
         let all = (&self.components, &self.libraries, &self.options);
         self.report = ecad_update::preview(Arc::make_mut(&mut board.board), all.0, all.1, all.2)?;
@@ -263,6 +268,7 @@ impl App {
         }
         let Some((board, schematic)) = self.board_and_schematic() else { return };
         let folder: PathBuf = board.path.parent().map(Path::to_owned).unwrap_or_default();
+        let is_new = board.board.footprints.is_empty();
         let mut review = Review {
             report: Report::default(),
             options: Options::default(),
@@ -275,6 +281,11 @@ impl App {
             Ok(()) if review.report.is_empty() && review.rows.is_empty() => {
                 self.behind = false;
                 self.tell("The board matches the schematic".to_owned(), false);
+            }
+            // On an empty board there is nothing to lose, so there is nothing to ask.
+            Ok(()) if is_new && review.is_plain() => {
+                self.review = Some(review);
+                self.update_board();
             }
             Ok(()) => self.review = Some(review),
         }
@@ -305,8 +316,11 @@ impl App {
         }
         let words = match report.added.len() {
             0 => "The board is up to date".to_owned(),
-            1 => "The new part is selected. Press M to place it".to_owned(),
-            n => format!("The {n} new parts are selected. Press M to place them"),
+            1 => "The new part is selected. M picks it up".to_owned(),
+            n => {
+                let keys = self.keys_for(Command::Arrange);
+                format!("The {n} new parts are selected. {keys} finds places for them")
+            }
         };
         self.tell(words, false);
     }

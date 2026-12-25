@@ -7,6 +7,7 @@ pub enum Icon {
     After,
     Arc,
     Before,
+    Below,
     Bus,
     Circle,
     Line,
@@ -19,6 +20,7 @@ pub enum Icon {
     Label,
     Pointer,
     Text,
+    Track,
     Unused,
     Wire,
     Close,
@@ -40,6 +42,7 @@ pub enum Icon {
     Search,
     Turn,
     Undo,
+    What,
 }
 
 impl Icon {
@@ -47,10 +50,16 @@ impl Icon {
         match self {
             Icon::After => "M9.5 6 L15.5 12 L9.5 18",
             Icon::Before => "M14.5 6 L8.5 12 L14.5 18",
+            Icon::Below => "M6 9.5 L12 15.5 L18 9.5",
             Icon::Arc => "M4 19 C4 10.7 10.7 4 19 4",
             Icon::Circle => {
                 "M20 12 C20 16.4 16.4 20 12 20 C7.6 20 4 16.4 4 12 C4 7.6 7.6 4 12 4 \
                  C16.4 4 20 7.6 20 12 Z"
+            }
+            Icon::What => {
+                "M20 12 C20 16.4 16.4 20 12 20 C7.6 20 4 16.4 4 12 C4 7.6 7.6 4 12 4 \
+                 C16.4 4 20 7.6 20 12 Z M9.6 9.8 C9.6 8.4 10.6 7.6 12 7.6 C13.4 7.6 14.4 8.5 \
+                 14.4 9.7 C14.4 11.4 12 11.6 12 13.4 M12 16.2 L12 16.3"
             }
             Icon::Line => "M4.5 19.5 L19.5 4.5",
             Icon::Outline => {
@@ -73,6 +82,11 @@ impl Icon {
             Icon::Label => "M3.5 7 L15 7 L20.5 12 L15 17 L3.5 17 Z M8 12 L13 12",
             Icon::Pointer => "M6 4 L18.5 12.5 L12.6 13.6 L9.5 19 Z",
             Icon::Text => "M5 7.5 L5 5 L19 5 L19 7.5 M12 5 L12 19 M9.5 19 L14.5 19",
+            Icon::Track => {
+                "M8 6 C8 7.4 6.9 8.5 5.5 8.5 C4.1 8.5 3 7.4 3 6 C3 4.6 4.1 3.5 5.5 3.5 \
+                 C6.9 3.5 8 4.6 8 6 Z M21 18 C21 19.4 19.9 20.5 18.5 20.5 C17.1 20.5 16 19.4 16 18 \
+                 C16 16.6 17.1 15.5 18.5 15.5 C19.9 15.5 21 16.6 21 18 Z M8 6 L11 6 L16.7 16.2"
+            }
             Icon::Unused => "M3.5 12 L11 12 M11 7 L20 17 M20 7 L11 17",
             Icon::Wire => {
                 "M7 18 C7 19.1 6.1 20 5 20 C3.9 20 3 19.1 3 18 C3 16.9 3.9 16 5 16 C6.1 16 7 16.9 7 18 Z \
@@ -165,7 +179,7 @@ mod tests {
         for icon in [
             After, Before, Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels,
             Part, Power, Redo, Save, Search, Turn, Undo, Check, Update, Bus, Label, Pointer, Text,
-            Unused, Wire,
+            Track, Unused, Wire,
         ] {
             assert!(zeno::validate_svg(icon.path()).is_ok(), "{icon:?}");
             let p = icon.pixels(24);

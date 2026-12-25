@@ -16,6 +16,8 @@ pub struct Places {
     pub installed: PathBuf,
     /// More names, `KICAD10_FOOTPRINT_DIR` for example. Those of the environment are asked first.
     pub variables: HashMap<String, String>,
+    /// The folder with the parts that the user added. Empty if there is none.
+    pub own: PathBuf,
     /// Whether the libraries that are part of the program are there too.
     pub built_in: bool,
 }
@@ -35,6 +37,7 @@ impl Places {
             variables: variables.into_iter().flatten().filter_map(text).collect(),
             installed: installed_folder().unwrap_or_default(),
             settings,
+            own: own_folder().unwrap_or_default(),
             built_in: true,
         }
     }
@@ -100,6 +103,19 @@ fn old_variable(text: &str) -> Option<(&str, &str, &str)> {
 fn versioned(name: &str) -> Option<&str> {
     let (number, what) = name.strip_prefix("KICAD")?.split_once('_')?;
     (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(what)
+}
+
+/// The folder where the program keeps the parts that the user added.
+pub fn own_folder() -> Option<PathBuf> {
+    let env = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let base = if cfg!(windows) {
+        env("APPDATA")?
+    } else if cfg!(target_os = "macos") {
+        env("HOME")?.join("Library/Application Support")
+    } else {
+        env("XDG_DATA_HOME").or_else(|| Some(env("HOME")?.join(".local/share")))?
+    };
+    Some(base.join("ecad").join("parts"))
 }
 
 /// The settings of the newest KiCad that has some.

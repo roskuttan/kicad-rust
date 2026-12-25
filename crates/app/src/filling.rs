@@ -116,7 +116,7 @@ impl App {
     }
 
     /// Whether new copper would get in the way now.
-    fn has_hands_full(&self) -> bool {
+    pub(crate) fn has_hands_full(&self) -> bool {
         let draws = self.drawing.as_ref().is_some_and(|d| d.is_busy() || d.is_held());
         draws
             || self.moving.is_some()
@@ -125,6 +125,12 @@ impl App {
             || self.menu.is_some()
             || self.review.is_some()
             || self.question.is_some()
+    }
+
+    /// Whether new copper for the board that is shown will be there soon.
+    pub(crate) fn copper_is_coming(&self) -> bool {
+        let doc = self.doc.as_ref().filter(|d| !d.is_schematic());
+        doc.is_some_and(|d| d.filling.is_busy()) && !self.has_hands_full()
     }
 
     /// Finds new copper in the background, and takes over what was found.

@@ -38,6 +38,14 @@ pub struct Piece {
 }
 
 impl Piece {
+    /// The place on its middle line that is nearest to a point.
+    pub fn nearest(&self, p: Pt) -> Pt {
+        let (dx, dy) = (f64::from(self.b.x - self.a.x), f64::from(self.b.y - self.a.y));
+        let along = f64::from(p.x - self.a.x) * dx + f64::from(p.y - self.a.y) * dy;
+        let t = along / (dx * dx + dy * dy).max(1.0);
+        crate::sheet::between(self.a, self.b, t.clamp(0.0, 1.0))
+    }
+
     /// From its middle line to a point, in nanometres.
     pub fn distance(&self, p: Pt) -> f64 {
         crate::sheet::distance_to_line(p, self.a, self.b)

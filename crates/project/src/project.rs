@@ -166,6 +166,13 @@ impl Project {
         }
     }
 
+    /// Reads the content of a `.kicad_pro` file. `None` if it is broken.
+    pub fn parse(name: &str, content: &[u8]) -> Option<Project> {
+        let mut project = Project::empty(name);
+        project.take(&serde_json::from_slice(content).ok()?);
+        Some(project)
+    }
+
     /// Reads the project of a schematic or board. Without one, or if it is broken, defaults apply.
     pub fn beside(page: &Path) -> Project {
         let name = page.file_stem().unwrap_or_default().to_string_lossy();

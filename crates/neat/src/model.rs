@@ -357,10 +357,7 @@ impl Model {
         let joint_at = |p: Pt| {
             let ends = |l: &&ecad_schematic::Line| l.from == p || l.to == p;
             let passes = |l: &&ecad_schematic::Line| on([l.from, l.to], p);
-            let at = wires
-                .iter()
-                .position(|l| ends(&l))
-                .or_else(|| wires.iter().position(|l| passes(&l)));
+            let at = wires.iter().position(ends).or_else(|| wires.iter().position(passes));
             at.map(|w| of_wire[w])
         };
         let buses: Vec<[Pt; 2]> =
@@ -525,7 +522,7 @@ fn is_hair(off: Pt) -> bool {
 /// new ones leave it open.
 fn one_pen(a: &Pen, b: &Pen) -> Option<Pen> {
     let look = |p: &Pen| (p.width.unwrap_or(0), p.style.unwrap_or(LineStyle::Solid), p.color);
-    (look(a) == look(b)).then(|| if a.style.is_some() { a.clone() } else { b.clone() })
+    (look(a) == look(b)).then(|| if a.style.is_some() { *a } else { *b })
 }
 
 pub fn moved(r: Rect, by: Pt) -> Rect {

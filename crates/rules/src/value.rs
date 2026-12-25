@@ -176,6 +176,11 @@ impl LayerNames {
         LayerNames((0..Layer::COUNT).filter_map(Layer::from_index).map(names).collect())
     }
 
+    /// The name for people.
+    pub fn of(&self, layer: Layer) -> &str {
+        &self.0[layer.index()][1]
+    }
+
     pub fn fits(&self, layer: Layer, pattern: &str) -> bool {
         self.0[layer.index()].iter().any(|name| matches(pattern, name))
     }

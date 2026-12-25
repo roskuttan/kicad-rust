@@ -32,8 +32,8 @@ pub fn number(value: &str) -> Option<f64> {
 fn prefix(c: char) -> Option<f64> {
     Some(match c {
         'f' => 1e-15,
-        'p' => 1e-12,
-        'n' => 1e-9,
+        'p' | 'P' => 1e-12,
+        'n' | 'N' => 1e-9,
         'u' | 'µ' | 'μ' | 'U' => 1e-6,
         'm' => 1e-3,
         'R' | 'r' => 1.0,
@@ -68,6 +68,7 @@ mod tests {
         is("470", 470.0);
         is("0R", 0.0);
         is("6800pF", 6.8e-9);
+        is("100NF_16V", 1e-7);
         assert_eq!(number("DNP"), None);
         assert_eq!(farads("0"), None);
     }

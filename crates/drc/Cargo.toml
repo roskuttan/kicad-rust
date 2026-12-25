@@ -1,0 +1,22 @@
+[package]
+name = "ecad-drc"
+description = "Design rule checks for boards"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-board.workspace = true
+ecad-connect.workspace = true
+ecad-finding.workspace = true
+ecad-geom.workspace = true
+ecad-poly.workspace = true
+ecad-rules.workspace = true
+ecad-scene.workspace = true
+ecad-sexpr.workspace = true
+ecad-shape.workspace = true
+rayon.workspace = true
+
+[lints]
+workspace = true

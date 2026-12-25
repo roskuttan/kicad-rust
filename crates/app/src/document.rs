@@ -5,6 +5,7 @@ use crate::filling::Filling;
 use crate::index::{Hit, Index};
 use crate::loose::{Loose, Search};
 use crate::pages::{Pages, is_fill};
+use crate::project::new_name;
 use ecad_board::{Board, Layer, NetId, PadKind};
 use ecad_geom::{Pt, Rect};
 use ecad_render::{Paint, look};
@@ -100,6 +101,8 @@ pub struct Document {
     pub wide_tracks: Vec<Nameable>,
     /// Item of the first track. The others follow in order.
     pub first_track: u32,
+    /// The item of the first via.
+    pub first_via: u32,
     /// As people read them. Files write some characters as `{slash}` and the like.
     net_names: Vec<String>,
     /// Also lists the layers that nothing is on, to draw on them.
@@ -113,6 +116,7 @@ pub struct Document {
     pub loose: Option<Loose>,
     pub(crate) search: Search,
     pub(crate) filling: Filling,
+    pub(crate) laid: crate::clip::Laid,
 }
 
 const FRONT: [Layer; 6] = [
@@ -203,10 +207,18 @@ impl Drawn {
 impl Document {
     /// Says in words what is wrong if it cannot.
     pub fn open(path: &Path) -> Result<Document, String> {
-        if path.extension().is_some_and(|e| e == "kicad_sch") {
+        let is_old = ecad_schematic::is_old(path);
+        if is_old || path.extension().is_some_and(|e| e == "kicad_sch") {
             let design = Design::load(path).map_err(|e| e.to_string())?;
-            let mut doc = Document::schematic(path.to_owned(), design);
-            doc.versions.page_stamps = doc.page_stamps();
+            let pages = design.pages.len();
+            let mut doc = Document::schematic(new_name(path), design);
+            if is_old {
+                // Nothing is on disk yet, so the first time all of it is written.
+                doc.touched.extend(0..pages);
+                doc.versions.page_stamps = vec![None; pages];
+            } else {
+                doc.versions.page_stamps = doc.page_stamps();
+            }
             return Ok(doc);
         }
         let stamp = Stamp::of(path);
@@ -249,6 +261,7 @@ impl Document {
             wide_pads: Vec::new(),
             wide_tracks: Vec::new(),
             first_track: 0,
+            first_via: 0,
             net_names: Vec::new(),
             all_layers: false,
             versions: Versions::default(),
@@ -257,6 +270,7 @@ impl Document {
             loose: None,
             search: Search::Due,
             filling: Filling::default(),
+            laid: Default::default(),
         };
         doc.redraw();
         doc
@@ -309,8 +323,8 @@ impl Document {
         let Drawn { scene, index, parts, bodies, nets } =
             Drawn::new(&self.board, self.pages.as_mut(), &mut self.memory, before);
         (self.wide_pads, self.wide_tracks) = nameable(&self.board);
-        let first_track = scene.items.iter().position(|i| i.source == Source::Track(0));
-        self.first_track = first_track.unwrap_or(0) as u32;
+        let first = |s: Source| scene.items.iter().position(|i| i.source == s).unwrap_or(0) as u32;
+        (self.first_track, self.first_via) = (first(Source::Track(0)), first(Source::Via(0)));
         self.net_names = match &self.pages {
             Some(p) => p.net_names(),
             None => self.board.nets.iter().map(|n| unescape(n)).collect(),
@@ -402,7 +416,7 @@ impl Document {
             return all;
         }
         let middle = crate::change::middle(all);
-        let half = ecad_geom::pt(60_000_000, 42_000_000);
+        let half = ecad_geom::pt(42_000_000, 29_000_000);
         Rect::of([middle - half, middle + half])
     }
 

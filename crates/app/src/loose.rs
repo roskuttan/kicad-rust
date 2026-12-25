@@ -60,6 +60,11 @@ impl Loose {
         !self.nets.is_empty()
     }
 
+    /// All that a net connects.
+    pub(crate) fn places_of(&self, net: NetId) -> &[Anchor] {
+        self.nets.get(&net).map_or(&[], Vec::as_slice)
+    }
+
     /// How many connections a net still needs.
     pub fn count_of(&self, net: NetId) -> usize {
         self.lines.iter().filter(|l| l.net == net).count()
@@ -271,7 +276,16 @@ impl App {
             let nets = self.focus();
             let quiet =
                 theme::QUIET.fade(if marked.is_empty() && nets.is_empty() { 0.75 } else { 0.4 });
-            let is_still = |l: &&Line| pulls.is_none_or(|p| !p.touched.contains(&l.net));
+            // A track that is being laid takes the lines from its start along.
+            let goal = self.track_goal();
+            let is_there = |l: &Line| match goal {
+                Some((net, group, _)) => l.net != net || l.ends.iter().all(|e| e.group != group),
+                None => true,
+            };
+            let to = goal.and_then(|g| g.2);
+            lines.extend(to.map(|l| (l, 1.25, self.ui.light.fade(0.85))));
+            let is_still =
+                |l: &&Line| is_there(l) && pulls.is_none_or(|p| !p.touched.contains(&l.net));
             for l in loose.lines.iter().filter(is_still) {
                 let bright =
                     nets.contains(&l.net) || l.ends.iter().any(|e| marked.contains(&e.node));
@@ -306,8 +320,18 @@ impl App {
 }
 
 impl Document {
+    /// The ends of the open connection that was gone to, as long as they are selected.
+    pub(crate) fn shown_ends(&self) -> Option<[Pt; 2]> {
+        let loose = self.loose.as_ref()?;
+        let line = loose.lines.get(loose.shown?)?;
+        let ends = line.ends.map(|e| self.item_at(e.node));
+        let is_shown = |t: &Target| ends.contains(&Some(*t));
+        let shown = !self.selection.is_empty() && self.selection.iter().all(is_shown);
+        shown.then(|| line.ends.map(|e| e.at))
+    }
+
     /// What was drawn for a pad, track or via.
-    fn item_at(&self, node: NodeId) -> Option<Target> {
+    pub(crate) fn item_at(&self, node: NodeId) -> Option<Target> {
         let mut items = (0u32..).zip(&self.scene.items);
         let is_it = |(i, item): &(u32, &ecad_scene::Item)| {
             let conducts =

@@ -122,3 +122,16 @@ fn close_mask_openings_are_joined() {
     assert_eq!((bars, x.clone().min(), x.max()), (3, Some(9_500_000), Some(11_700_000)));
     assert!(shapes(0.45).1.iter().any(|v| v.at[0] == 13_100_000));
 }
+
+/// Older files leave out the dot, and there is no wire that it could belong to.
+#[test]
+fn pins_that_meet_without_a_wire_get_a_dot() {
+    let library = "(lib_symbols (symbol \"L:P\" (symbol \"P_1_1\" (pin passive line (at 0 0 0) \
+                   (length 2.54) (name \"A\") (number \"1\")))))";
+    let part = |i: u32| format!("(symbol (lib_id \"L:P\") (at 50.8 50.8 {}) (uuid \"{i}\"))", i * 90);
+    let parts = [0, 1, 2].map(part).concat();
+    let page = format!("(kicad_sch (version 20230121) (uuid \"a\") (paper \"A4\") {library} {parts})");
+    let scene = draw("meeting", &page, "{}");
+    let dots = |s: &&ecad_scene::Sheet| matches!(s.surface, Surface::Ink(Ink::Junction, _));
+    assert_eq!(scene.sheets.iter().filter(dots).count(), 1);
+}

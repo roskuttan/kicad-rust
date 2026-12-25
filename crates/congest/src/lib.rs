@@ -34,6 +34,8 @@ pub struct Net {
     pub pitch: Nm,
     /// It has a plane or a fill, so its pins need a via at most, and no track.
     pub plane: bool,
+    /// How much more a millimetre of it counts than one of other nets, in percent.
+    pub extra: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -90,6 +92,8 @@ pub struct Score {
     pub changes: u32,
     /// All expected vias.
     pub vias: f64,
+    /// What tracks of nets that should be short count more, in millimetres.
+    pub extra: f64,
     /// Everything as millimetres of track. Less is better.
     pub total: f64,
 }
@@ -102,6 +106,7 @@ const VIAS_PER_CROSSING: f64 = 0.35;
 struct Totals {
     /// In micrometres.
     length: i64,
+    extra: i64,
     changes: i64,
 }
 
@@ -216,8 +221,9 @@ impl Estimate {
         let crossings = self.load.crossings();
         let changes = self.sum.changes as u32;
         let vias = changes as f64 + VIAS_PER_CROSSING * crossings;
-        let total = length + self.weights.via * vias + self.weights.overflow * overflow;
-        Score { length, overflow, crossings, changes, vias, total }
+        let extra = self.sum.extra as f64 / 1000.0;
+        let total = length + extra + self.weights.via * vias + self.weights.overflow * overflow;
+        Score { length, overflow, crossings, changes, vias, extra, total }
     }
 
     /// Moves pins and says what the board is like then. Follow with [`Estimate::keep`] or
@@ -329,7 +335,7 @@ impl Estimate {
         let order = &self.order[start..start + count];
         self.new.resize(count, 0);
         self.tree.build(order.iter().map(|&p| &self.pins[p as usize]), &mut self.new);
-        let pitch = self.nets[net].pitch;
+        let (pitch, extra) = (self.nets[net].pitch, i64::from(self.nets[net].extra));
         let (mut length, mut changes) = (0, 0);
         for i in 1..count {
             let (old, new, own) = (self.parents[start + i], self.new[i], order[i] as usize);
@@ -349,6 +355,8 @@ impl Estimate {
         self.parents[start..start + count].copy_from_slice(&self.new);
         self.states[net].length += length;
         self.sum.length += length;
+        // From the whole length, so that the sum does not depend on the way there.
+        self.sum.extra += (state.length + length) * extra / 100 - state.length * extra / 100;
         self.sum.changes += changes;
     }
 }

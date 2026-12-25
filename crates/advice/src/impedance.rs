@@ -5,7 +5,7 @@ use crate::Advisor;
 use crate::around;
 use crate::picture::Piece;
 use crate::signal::{DELAY, FLAW, Net, Path};
-use crate::text::{number, size};
+use crate::text::{capital, number, size};
 use ecad_board::{Layer, NetId};
 use ecad_geom::{MM, Nm, Rect};
 use ecad_guide::{Basis, Fix, Level, Mark, Tip};
@@ -17,9 +17,11 @@ use ecad_signal::Place;
 use ecad_signal::current::Bar;
 
 /// How much warmer than the board a supply track may get, in degrees.
-const WARMING: f64 = 10.0;
+pub(crate) const WARMING: f64 = 10.0;
 /// The widest track worth proposing.
 const WIDEST: Nm = 3 * MM;
+/// The widest gap of a pair. Some classes have millimetres there so that nobody takes it.
+const FARTHEST: Nm = MM;
 
 /// The sizes to draw a track with.
 #[derive(Clone, PartialEq, Debug)]
@@ -37,6 +39,8 @@ pub enum Reason {
     Class,
     /// The board has sizes for this impedance and layer in its settings.
     Profile,
+    /// A rule with this name asks for it.
+    Rule(String),
     /// They give this impedance over the ground or supply on `over`.
     Ohms { ohms: f64, bus: &'static str, over: Option<Layer> },
     /// The supply can give this current, which warms such a track by so many degrees.
@@ -59,7 +63,29 @@ impl Advisor {
     /// Works before anything is poured: then the layer next to it counts as ground. The first
     /// question about a layer can take a tenth of a second, the next ones are remembered.
     pub fn sizes(&self, net: NetId, layer: Layer) -> Sizing {
-        let class = self.room.sizes(net);
+        let Some(ruled) = self.ruled.get(&(net, layer)) else {
+            return self.sizes_without(None, net, layer);
+        };
+        let mut sizing = match ruled.width.best {
+            Some(width) => {
+                let gap = ruled.gap.best.unwrap_or(self.room.sizes(net).pair_gap);
+                let gap = self.intent.net(net).partner.map(|_| gap);
+                Sizing { width, gap, reason: Reason::Rule(ruled.name.clone()) }
+            }
+            None => self.sizes_without(ruled.gap.best, net, layer),
+        };
+        let width = ruled.width.clamp(sizing.width);
+        let gap = sizing.gap.map(|g| ruled.gap.clamp(g));
+        if (width, gap) != (sizing.width, sizing.gap) {
+            sizing = Sizing { width, gap, reason: Reason::Rule(ruled.name.clone()) };
+        }
+        sizing
+    }
+
+    /// The sizes without regard to rules about widths, for a pair with this gap.
+    fn sizes_without(&self, gap: Option<Nm>, net: NetId, layer: Layer) -> Sizing {
+        let mut class = *self.room.sizes(net);
+        class.pair_gap = gap.unwrap_or(class.pair_gap);
         let it = self.intent.net(net);
         let is_pair = it.partner.is_some();
         let (width, gap) =
@@ -68,7 +94,7 @@ impl Advisor {
         if let Some(&(width, gap)) = self.profiles.get(&(net, layer)) {
             return Sizing { width, gap: is_pair.then_some(gap), reason: Reason::Profile };
         }
-        if it.kind == NetKind::Supply {
+        if it.kind == NetKind::Supply || it.amps.is_some() {
             let Some(amps) = &it.amps else { return plain };
             let bar = Bar {
                 width: 1.0,
@@ -96,14 +122,15 @@ impl Advisor {
         }
         // Lines far wider than the gap between them hardly couple, and lines at the least width
         // need a wider gap.
-        for gap in [class.pair_gap, class.clearance] {
+        let is_near = |gap: &Nm| *gap <= FARTHEST;
+        for gap in [class.pair_gap, class.clearance].into_iter().filter(is_near) {
             let width = self.lines.pair_width_for(&place, ohms, gap, range.clone());
             if let Some(width) = width.filter(|&w| w <= 4 * gap.max(MM / 5)) {
                 return Sizing { width, gap: Some(gap), reason };
             }
         }
         let narrow = self.least_width;
-        let gap = self.lines.pair_gap_for(&place, ohms, narrow, class.clearance..=MM);
+        let gap = self.lines.pair_gap_for(&place, ohms, narrow, class.clearance..=FARTHEST);
         gap.map_or(plain, |gap| Sizing { width: narrow, gap: Some(gap), reason })
     }
 
@@ -138,7 +165,7 @@ impl Advisor {
     }
 
     /// The impedance along the tracks of a net, one place after the other.
-    fn steps(&self, net: &Net<'_>, paths: &[Path]) -> Option<Vec<Step>> {
+    fn steps(&self, net: &Net<'_>, paths: &[Path], wanted: f64) -> Option<Vec<Step>> {
         let mut along = Vec::new();
         let pieces = net.partner.map_or(&[][..], |p| p.pieces);
         let boxes: Vec<Rect> = pieces.iter().map(|p| Rect::of([p.a, p.b])).collect();
@@ -148,6 +175,8 @@ impl Advisor {
             let count = (path.run.length / 0.5).ceil().clamp(1.0, 400.0) as usize;
             let length = path.run.length / count as f64;
             let width = path.run.width;
+            let ruled = self.ruled.get(&(net.net, path.run.layer));
+            let ruled = ruled.filter(|r| r.width.is_met_by(width));
             // Farther apart, the two hardly see each other.
             let most = 3 * width.max(MM / 5);
             for i in 0..count {
@@ -162,7 +191,12 @@ impl Advisor {
                     true
                 });
                 let gap = gap.filter(|&g| g > 0 && g < most);
-                let ohms = self.ohms(&place, width, gap, net.partner.is_some())?;
+                let follows_rule = ruled
+                    .is_some_and(|r| gap.map_or(net.partner.is_none(), |g| r.gap.is_met_by(g)));
+                let ohms = match follows_rule {
+                    true => wanted,
+                    false => self.ohms(&place, width, gap, net.partner.is_some())?,
+                };
                 along.push(Step { length, ohms, gap, path: number });
             }
         }
@@ -180,7 +214,7 @@ impl Advisor {
             return None;
         }
         let ohms = &wanted.ohms;
-        let steps = self.steps(net, paths)?;
+        let steps = self.steps(net, paths, ohms.ohms)?;
         // Pins and fan-outs always have short breaks of a few millimetres.
         let window = (it.bus.needs().edge / (2.0 * DELAY)).max(5.0);
         let along: Vec<(f64, f64)> = steps.iter().map(|s| (s.length, s.ohms)).collect();
@@ -192,17 +226,10 @@ impl Advisor {
         }
         let whose = match &wanted.source {
             Source::Class(name) => format!("The net class {name}"),
-            Source::Bus(bus) => bus.needs().name.to_owned(),
+            Source::Bus(bus) => capital(bus.needs().name),
         };
-        let what = match net.partner {
-            Some(p) => format!("{} and {}", self.name(net.net), self.name(p.net)),
-            None => self.name(net.net),
-        };
-        let mut says = format!(
-            "{whose} wants {} to {} Ω for {what}.",
-            number(ohms.from, 0),
-            number(ohms.to, 0)
-        );
+        let mut says =
+            format!("{whose} wants {} to {} Ω.", number(ohms.from, 0), number(ohms.to, 0));
         let better = self.better(net, paths, &steps, wanted, worst.at);
         let sizes = better.as_ref().map(|b| (b.width, b.gap)).or_else(|| {
             let s = self.sizes(net.net, paths[steps[worst.at].path].run.layer);
@@ -219,7 +246,12 @@ impl Advisor {
                 None => format!(" On {layer}, a track {} wide has it.", size(width)),
             };
         }
-        let title = format!("{} Ω instead of {} Ω", number(worst.ohms, 0), number(ohms.ohms, 0));
+        let who = match net.partner {
+            Some(p) => format!("{} and {} have", self.name(net.net), self.name(p.net)),
+            None => format!("{} has", self.name(net.net)),
+        };
+        let [is, wanted] = [worst.ohms, ohms.ohms].map(|v| number(v, 0));
+        let title = format!("{who} {is} Ω instead of {wanted} Ω");
         let run = &paths[steps[worst.at].path].run;
         let tip = Tip::new("impedance", Level::Advice, title).says(says).basis(Basis::Calculated);
         let tip = tip.lesson(if net.partner.is_some() { "pairs" } else { "impedance" });
@@ -303,7 +335,7 @@ struct Better {
 }
 
 /// Rounds in even ratios, so that what is about the same is calculated once.
-fn snap(length: Nm, ratio: f64) -> Nm {
+pub(crate) fn snap(length: Nm, ratio: f64) -> Nm {
     let unit = 10_000.0;
     let steps = (f64::from(length.max(10_000)) / unit).ln() / ratio.ln();
     (unit * ratio.powf(steps.round()) / 1000.0).round() as Nm * 1000

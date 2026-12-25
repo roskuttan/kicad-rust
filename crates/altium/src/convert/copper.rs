@@ -93,13 +93,25 @@ impl Converter<'_> {
         let net = self.net(h.net);
         for l in self.layers_of(h.layer, "Lines") {
             let here = self.placed(owner, g);
-            if l.is_copper() && owner != Owner::Board {
-                self.loosen(owner, l, net, outline::stroke(&here, width));
-            } else {
-                let mut d = Drawing::line(here, width, l);
-                (d.locked, d.net) = (h.locked(), if l.is_copper() { net } else { 0 });
-                self.draw(owner, d);
-            }
+            let area = || outline::stroke(&here, width);
+            self.draw_or_join(h, owner, net, area, Drawing::line(here.clone(), width, l));
+        }
+        self.line_openings(h, owner, g, width, openings);
+    }
+
+    /// The openings of the solder mask and the paste stencil over a line.
+    fn line_openings(
+        &mut self,
+        h: &Head,
+        owner: Owner,
+        g: &Geometry,
+        width: Nm,
+        openings: (Option<Nm>, Option<Nm>),
+    ) {
+        if openings == (None, None) {
+            return;
+        }
+        for l in self.layers_of(h.layer, "Lines") {
             for (opening, target) in open_layers(l, openings) {
                 let width = width as i64 + 2 * opening as i64;
                 if width > 0 {
@@ -110,9 +122,25 @@ impl Converter<'_> {
         }
     }
 
-    fn loosen(&mut self, owner: Owner, layer: Layer, net: Net, area: PolySet) {
-        if let Owner::Part(part) = owner {
-            self.loose.push(Loose { part, layer, net, area });
+    /// Copper of parts waits until all pads are known, which it may be a piece of.
+    fn draw_or_join(
+        &mut self,
+        h: &Head,
+        owner: Owner,
+        net: Net,
+        area: impl FnOnce() -> PolySet,
+        mut drawing: Drawing,
+    ) {
+        let copper = drawing.layers.iter().find(|l| l.is_copper());
+        drawing.locked = h.locked();
+        match (owner, copper) {
+            (Owner::Part(part), Some(layer)) => {
+                self.loose.push(Loose { part, layer, net, area: area(), drawing })
+            }
+            (_, copper) => {
+                drawing.net = if copper.is_some() { net } else { 0 };
+                self.draw(owner, drawing);
+            }
         }
     }
 
@@ -125,7 +153,8 @@ impl Converter<'_> {
                 Role::Nothing => {}
                 Role::Poured(p) => self.pour(p, &a.head, outline::stroke(&g, a.width)),
                 Role::Keepout(f) => {
-                    self.keepout(&a.head, owner, f, outline::stroke(&g, a.width.max(1)))
+                    self.keepout(&a.head, owner, f, outline::stroke(&g, a.width.max(1)));
+                    self.line_openings(&a.head, owner, &g, a.width, self.openings("ARC", i));
                 }
                 Role::Plain => {
                     let openings = self.openings("ARC", i);
@@ -160,7 +189,8 @@ impl Converter<'_> {
                 Role::Nothing => {}
                 Role::Poured(p) => self.pour(p, &t.head, outline::stroke(&g, t.width)),
                 Role::Keepout(f) => {
-                    self.keepout(&t.head, owner, f, outline::stroke(&g, t.width.max(1)))
+                    self.keepout(&t.head, owner, f, outline::stroke(&g, t.width.max(1)));
+                    self.line_openings(&t.head, owner, &g, t.width, self.openings("TRACK", i));
                 }
                 Role::Plain => {
                     let openings = self.openings("TRACK", i);
@@ -249,13 +279,8 @@ impl Converter<'_> {
         let net = self.net(h.net);
         for l in self.layers_of(h.layer, what) {
             let here = self.placed(owner, &g);
-            if l.is_copper() && owner != Owner::Board {
-                self.loosen(owner, l, net, outline::filled(&here));
-            } else {
-                let mut d = Drawing::filled(here.clone(), l);
-                (d.locked, d.net) = (h.locked(), if l.is_copper() { net } else { 0 });
-                self.draw(owner, d);
-            }
+            let area = || outline::filled(&here);
+            self.draw_or_join(h, owner, net, area, Drawing::filled(here.clone(), l));
             for (opening, target) in open_layers(l, openings) {
                 for g in grown(&here, opening) {
                     self.draw(owner, Drawing::filled(g, target));
@@ -453,10 +478,14 @@ impl Converter<'_> {
                 capped: false,
                 unconnected: Unconnected::Keep,
             };
-            match self.owner(v.head.component) {
-                Owner::Part(part) if top == Layer::F_CU && bottom == Layer::B_CU => {
-                    self.loose_vias.push((part, via))
-                }
+            let through = top == Layer::F_CU && bottom == Layer::B_CU;
+            let owner = self.owner(v.head.component);
+            if doc.library && !through {
+                let text = "Vias in footprints that did not go through the whole board do so now";
+                self.report.item(Level::Changed, text, self.part_name(owner));
+            }
+            match owner {
+                Owner::Part(part) if through || doc.library => self.loose_vias.push((part, via)),
                 _ => self.board.vias.push(via),
             }
         }
@@ -476,7 +505,10 @@ impl Converter<'_> {
             ..Default::default()
         };
         let Some(r) = self.rules.about("SolderMaskExpansion", &subject, &self.classes) else {
-            return (Some(self.board.mask_margin), Some(self.board.mask_margin));
+            // Not from the hole, whatever the via says, as that is about its own margin.
+            let ring = if v.mask_from_hole { (v.diameter - v.hole) / 2 } else { 0 };
+            let margin = Some(self.board.mask_margin + ring);
+            return (margin, margin);
         };
         let mut grow = r.props.length("EXPANSION").unwrap_or(self.board.mask_margin);
         if r.props.yes("SOLDERMASKFROMHOLE") != v.mask_from_hole {

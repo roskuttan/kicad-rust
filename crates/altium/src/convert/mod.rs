@@ -18,9 +18,10 @@ use crate::records::PadLayer;
 use crate::rules::RuleBook;
 use crate::scope::Classes;
 use ecad_geom::{Angle, Nm, Pt};
-use ecad_import::board::{Board, Layer, Net, Via};
+use ecad_import::board::{Board, Layer, LayerSet, Net, Via};
 use ecad_import::{Level, Models, Report};
 use ecad_poly::PolySet;
+pub use parts::reference;
 pub use rules::{Called, design_rules};
 use std::collections::HashMap;
 
@@ -39,6 +40,10 @@ pub struct Converted {
     /// For each part of the board: the ids of its sheet and symbol in the schematic.
     pub links: Vec<PartLink>,
     pub models: Models,
+    /// Footprints that became several: the name in the file and ours.
+    pub variants: Vec<(String, String)>,
+    /// The numbers of the nets after the schematic gave them their names.
+    pub new_nets: Vec<Net>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -93,7 +98,11 @@ enum Owner {
 pub fn convert(doc: &Document) -> Converted {
     let mut report = Report::default();
     let has_edge = doc.board.has("VX2");
-    let layers = Layers::read(&doc.board, has_edge, &mut report);
+    let layers = if doc.library {
+        Layers::read_library(&doc.board, &mut report)
+    } else {
+        Layers::read(&doc.board, has_edge, &mut report)
+    };
     let mut c = Converter {
         doc,
         rules: RuleBook::read(&doc.rules),
@@ -151,7 +160,7 @@ pub fn convert(doc: &Document) -> Converted {
     c.read_regions();
     c.read_texts();
     c.join_copper();
-    let edge = c.read_edge();
+    let edge = if doc.library { None } else { c.read_edge() };
     c.read_planes(edge.as_ref());
     c.finish_zones();
     c.finish_keepouts();
@@ -169,6 +178,8 @@ pub fn convert(doc: &Document) -> Converted {
         variables: c.variables,
         links: c.links,
         models: c.models,
+        variants: Vec::new(),
+        new_nets: Vec::new(),
     }
 }
 
@@ -227,6 +238,8 @@ impl Converter<'_> {
     fn layers_of(&mut self, number: u32, what: &str) -> Vec<Layer> {
         match self.layers.place(number) {
             Place::One(l) => vec![l],
+            // How many the board will have is not known in a library.
+            Place::Multi if self.doc.library => LayerSet::ALL_COPPER.iter().collect(),
             Place::Multi => self.layers.copper().iter().collect(),
             Place::Off => {
                 let text = "Drawings on mechanical layers that are switched off were left out";

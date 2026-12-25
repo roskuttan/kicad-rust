@@ -2,7 +2,7 @@ use crate::problem::Problem;
 use crate::random::Random;
 use crate::state::State;
 use crate::*;
-use ecad_geom::{MM, pt};
+use ecad_geom::{MM, Rect, pt};
 
 /// A chip with its capacitors, crystal and LED in a heap on one corner of the board, lying at odd
 /// angles, and a connector and a locked hole where they belong.
@@ -286,4 +286,30 @@ fn a_connector_in_a_notch_opens_the_edge() {
     let (w, h) = best.outline.unwrap().size();
     let missing = (w * h) as f64 - closed.area.area().abs();
     assert!((missing / 1e12 - 24.0).abs() < 0.1, "{missing}");
+}
+
+#[test]
+fn names_stand_beside_their_parts() {
+    let mut board = board();
+    let best = arrange(&board, Roles::of(&board), &Options::default(), &|_| true).remove(0);
+    board.edit("Place", |e| best.apply(e)).unwrap();
+    let mut boxes: Vec<Rect> = Vec::new();
+    for f in &board.footprints {
+        let pads: Vec<Rect> = f.pads.iter().map(|p| Rect::of([p.position]).grown(MM / 4)).collect();
+        let t = f.texts.iter().find(|t| t.field.as_deref() == Some("Reference")).unwrap();
+        if ["J1", "R9"].contains(&t.text.as_str()) {
+            continue;
+        }
+        assert!([0.0, 90.0].contains(&t.angle.normalized().0), "{} {:?}", t.text, t.angle);
+        let ink = ecad_shape::item::text(t, &t.text, 10_000).bounds();
+        assert!(!pads.iter().any(|p| p.touches(&ink)), "{} is on a pad", t.text);
+        let room = pads.iter().fold(Rect::EMPTY, |a, b| a.union(*b));
+        assert!(room.grown(5 * MM / 2).touches(&ink), "{} is too far away", t.text);
+        assert!(!boxes.iter().any(|b| b.touches(&ink)), "{} is on another name", t.text);
+        boxes.push(ink);
+    }
+    // They were found once, so there is nothing left to do.
+    let all = board.footprints.iter().map(|f| f.node).collect();
+    let again = labels::labels(&board, &all);
+    assert!(again.len() < 5, "{again:?}");
 }

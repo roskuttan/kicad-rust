@@ -115,12 +115,7 @@ pub fn finish(
         key(a) == key(b) && a.message == b.message && ids(a) == ids(b)
     });
     for f in &mut all {
-        let is_it = |e: &&crate::settings::Exclusion| {
-            let at = ((f.at.x / 100) as i64, (f.at.y / 100) as i64);
-            let same = |(id, item): (&String, &Involved)| full_uuid(id) == item.uuid;
-            e.key == f.kind.key() && e.at == at && e.items.iter().zip(&f.items).all(same)
-        };
-        f.excluded = settings.excluded.iter().find(is_it).map(|e| e.comment.clone());
+        f.excluded = settings.excluded(design, f).map(str::to_owned);
     }
     all
 }

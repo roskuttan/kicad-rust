@@ -27,7 +27,7 @@ pub mod task;
 pub mod tidy;
 pub mod world;
 
-use ecad_board::{Board, EditError, Layer, NetId};
+use ecad_board::{Board, Edit, EditError, Layer, NetId};
 use ecad_compute::{Compute, Watch};
 use ecad_geom::{Nm, Pt, format_mm};
 use ecad_rules::Rules;
@@ -113,31 +113,40 @@ pub struct NewVia {
 
 /// Takes all tracks and vias off a board that are not locked.
 pub fn strip(board: &mut Board) -> Result<(), EditError> {
+    let nodes = loose_copper(board);
+    board.edit("Remove tracks", |e| e.delete(&nodes))
+}
+
+/// The tracks and vias of a board that are not locked.
+pub fn loose_copper(board: &Board) -> Vec<NodeId> {
     let tracks = board.tracks.iter().filter(|t| !t.locked).map(|t| t.node);
     let vias = board.vias.iter().filter(|v| !v.locked).map(|v| v.node);
-    let nodes: Vec<NodeId> = tracks.chain(vias).collect();
-    board.edit("Remove tracks", |e| e.delete(&nodes))
+    tracks.chain(vias).collect()
 }
 
 impl Copper {
     pub fn add_to(&self, board: &mut Board) -> Result<(), EditError> {
         let names = board.nets.clone();
-        board.edit("Route", |e| {
-            for t in &self.tracks {
-                let at = |p: Pt| format!("{} {}", format_mm(p.x), format_mm(p.y));
-                let (width, layer) = (format_mm(t.width), t.layer.name());
-                let text = format!("(segment (start {}) (end {}) (width {width}) (layer \"{layer}\"))", at(t.a), at(t.b));
-                let node = e.add(&text)?;
-                e.set_net(node, &names[t.net.0 as usize])?;
-            }
-            for v in &self.vias {
-                let (x, y, size, drill) = (format_mm(v.at.x), format_mm(v.at.y), format_mm(v.width), format_mm(v.drill));
-                let text = format!("(via (at {x} {y}) (size {size}) (drill {drill}) (layers \"F.Cu\" \"B.Cu\"))");
-                let node = e.add(&text)?;
-                e.set_net(node, &names[v.net.0 as usize])?;
-            }
-            Ok(())
-        })
+        board.edit("Route", |e| self.store(e, &names))
+    }
+
+    /// Adds the copper as a part of a larger change. `names` are the nets of the board that was
+    /// routed.
+    pub fn store(&self, e: &mut Edit, names: &[String]) -> Result<(), EditError> {
+        for t in &self.tracks {
+            let at = |p: Pt| format!("{} {}", format_mm(p.x), format_mm(p.y));
+            let (width, layer) = (format_mm(t.width), t.layer.name());
+            let text = format!("(segment (start {}) (end {}) (width {width}) (layer \"{layer}\"))", at(t.a), at(t.b));
+            let node = e.add(&text)?;
+            e.set_net(node, &names[t.net.0 as usize])?;
+        }
+        for v in &self.vias {
+            let (x, y, size, drill) = (format_mm(v.at.x), format_mm(v.at.y), format_mm(v.width), format_mm(v.drill));
+            let text = format!("(via (at {x} {y}) (size {size}) (drill {drill}) (layers \"F.Cu\" \"B.Cu\"))");
+            let node = e.add(&text)?;
+            e.set_net(node, &names[v.net.0 as usize])?;
+        }
+        Ok(())
     }
 
     /// Millimetres of track.

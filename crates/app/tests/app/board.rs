@@ -331,7 +331,7 @@ fn copies_follow_the_pointer_and_are_selected() {
     p.command('d');
     p.clicks(10.0, 15.0);
     assert_eq!(p.doc().board.footprints.len(), 3);
-    assert_eq!(p.has(), ["Part on the front  R1"]);
+    assert_eq!(p.has(), ["Part on the front  R3"], "a copy has a name of its own");
     let [Target::Part(new)] = p.doc().selection[..] else { panic!("one part is selected") };
     assert_eq!(p.part(new as usize), [10.0, 15.0]);
     p.command('z');
@@ -361,14 +361,14 @@ fn delete_takes_parts_and_the_tracks_of_a_net() {
 fn locked_things_stay() {
     let mut p = Person::new();
     p.clicks(10.0, 10.0);
-    p.presses(Key::Letter('l'));
+    p.app.run(Command::Lock);
     p.wait(1.0);
     p.drags([10.0, 10.0], [15.0, 15.0]);
     p.clicks(10.0, 10.0);
     p.presses(Key::Letter('r'));
     p.presses(Key::Delete);
     assert_eq!((p.part(0), p.doc().board.footprints.len()), ([10.0, 10.0], 2));
-    p.presses(Key::Letter('l'));
+    p.app.run(Command::Lock);
     p.presses(Key::Delete);
     assert_eq!(p.doc().board.footprints.len(), 1);
 }
@@ -392,6 +392,11 @@ fn unsaved_work_is_not_lost() {
     assert!(p.app.question.is_none() && p.app.requests.is_empty());
     p.app.leave(Next::Close);
     p.presses(Key::Enter);
+    // The copper of the last change goes into the file, too.
+    while !p.app.requests.contains(&Request::Close) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        p.wait(0.01);
+    }
     assert!(p.app.requests.contains(&Request::Close));
     assert_eq!(std::fs::read_to_string(&file).expect("it was saved"), p.text());
 
@@ -434,6 +439,10 @@ fn a_board_that_cannot_be_saved_says_so() {
     p.clicks(10.0, 10.0);
     p.presses(Key::Letter('r'));
     p.command('s');
+    while p.app.notice.is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        p.wait(0.01);
+    }
     assert!(p.app.notice.as_ref().is_some_and(|n| n.error));
     assert!(p.doc().is_unsaved());
 }
@@ -506,7 +515,8 @@ fn a_track_pulled_off_its_pads_stays_joined() {
     p.clicks(20.0, 10.0);
     p.wait(1.0);
     p.drags([20.0, 10.0], [20.0, 12.0]);
+    p.waits_for_the_router();
     let joined =
-        [[[12.0, 10.0], [12.0, 12.0]], [[12.0, 12.0], [28.0, 12.0]], [[28.0, 10.0], [28.0, 12.0]]];
+        [[[12.0, 10.0], [14.0, 12.0]], [[14.0, 12.0], [26.0, 12.0]], [[26.0, 12.0], [28.0, 10.0]]];
     assert_eq!(p.tracks(Layer::F_CU), joined);
 }

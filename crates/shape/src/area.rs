@@ -110,9 +110,11 @@ impl Area {
         }
     }
 
-    pub(crate) fn hit(&self, other: &Shape, clearance: Nm) -> Option<Hit> {
+    /// Where another shape is closest, if it touches or is closer than `clearance`.
+    pub fn hit(&self, other: &Shape, clearance: Nm) -> Option<Hit> {
         let less = |half: Nm, hit: Option<Hit>| hit.map(|h| h.less(half));
         match other {
+            Shape::Group(parts) => crate::nearest(parts.iter().map(|p| self.hit(p, clearance))),
             Shape::Track { line, width } => {
                 less(width / 2, self.hit_line(line, clearance + width / 2))
             }

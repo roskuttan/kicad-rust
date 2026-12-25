@@ -5,6 +5,8 @@ const HELP: &str = "\
 ecad-app: opens a KiCad project, board or schematic in a window
 
   ecad-app [FILE.kicad_pro | FILE.kicad_pcb | FILE.kicad_sch]
+
+A design of another program, such as FILE.PcbDoc, becomes a KiCad project in a new folder first.
 ";
 
 fn main() -> ExitCode {

@@ -101,12 +101,15 @@ impl Step {
             n => format!("{n} {many}"),
         };
         match (self.state, self.stage) {
+            (State::Ahead | State::Done, Stage::Check) if left > 0 => format!("{left} to look at"),
             (State::Missing | State::Ahead, _) => String::new(),
+            // It holds nothing up, but there is something to read.
+            (State::Done, _) if !self.tips.is_empty() => of(self.tips.len(), "tip", "tips"),
             (State::Done, Stage::Schematic) => "complete".to_owned(),
             (State::Done, Stage::Parts) => "all on the board".to_owned(),
             (State::Done, Stage::Placement) => "all in place".to_owned(),
             (State::Done, Stage::Tracks) => "all connected".to_owned(),
-            (State::Done, Stage::Check) => "no problems".to_owned(),
+            (State::Done, Stage::Check) => "nothing found".to_owned(),
             (State::Done, Stage::Make) => "files ready".to_owned(),
             (State::Open, Stage::Schematic) if self.total == 0 => "empty".to_owned(),
             (State::Open, Stage::Schematic) if left > 0 => of(left, "pin open", "pins open"),
@@ -114,6 +117,7 @@ impl Step {
             (State::Open, Stage::Parts | Stage::Placement) if left > 0 => {
                 format!("{left} to go")
             }
+            (State::Open, Stage::Check) if left > 0 => of(left, "mistake", "mistakes"),
             (State::Open, _) if self.problems() > 0 => of(self.problems(), "problem", "problems"),
             (State::Open, Stage::Check) => "not run yet".to_owned(),
             (State::Open, _) => String::new(),
@@ -183,12 +187,17 @@ impl Path {
         Path { steps }
     }
 
-    /// Takes in what a full check of the board has found.
-    pub fn checked(mut self, found: Vec<Tip>) -> Path {
+    /// Takes in what a full check of the board has found: one tip for each kind, and how many
+    /// places there are to look at, or only those of mistakes if there are any.
+    pub fn checked(mut self, found: Vec<Tip>, places: usize) -> Path {
         let ready = self.steps[Stage::Check as usize].state != State::Ahead;
         let check = &mut self.steps[Stage::Check as usize];
-        check.tips = found;
-        check.state = if ready && check.problems() == 0 { State::Done } else { State::Open };
+        (check.tips, check.total) = (found, places);
+        check.state = match (check.problems(), ready) {
+            (1.., _) => State::Open,
+            (0, true) => State::Done,
+            (0, false) => State::Ahead,
+        };
         let make = if check.state == State::Done { State::Open } else { State::Ahead };
         self.steps[Stage::Make as usize].state = make;
         self
@@ -201,6 +210,15 @@ impl Path {
         if ready {
             self.steps[Stage::Make as usize].state = State::Open;
         }
+        self
+    }
+
+    /// Takes in advice about a step. It never holds anything up.
+    pub fn advised(mut self, stage: Stage, mut tips: Vec<Tip>) -> Path {
+        for tip in &mut tips {
+            tip.lesson = tip.lesson.filter(|l| crate::lesson(l).is_some());
+        }
+        self.steps[stage as usize].tips.extend(tips);
         self
     }
 

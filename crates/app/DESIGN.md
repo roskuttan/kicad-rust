@@ -79,3 +79,25 @@ itself but what flows in the drawings of lessons.
 - An empty place says how to fill it.
 - One or two short sentences. Leave out what one sees anyway, and titles over things that speak for
   themselves.
+
+## Start screen
+One column with what one can begin, the rest are drawings: boards one worked on, drawn from their
+files (`mini.rs`), and courses in the same form. Words only name them.
+
+## Schematic pages
+Green is what carries current: wires, junctions, and the names of nets. Symbols, pins and frames
+are plain, values are sand, extra fields recede. Coral marks what is global or left open on
+purpose.
+
+## Keys
+Whatever `Ui::sense` is asked about can be reached with Tab and the arrows, and pressed with Enter
+or Space. The one that has the keys gets a light ring. On a board or page the keys belong to the
+tools, so F6 goes to the panels and Escape comes back.
+
+Nothing needs a mouse. The arrow keys move what is selected, or else a cross that stands in for the
+pointer (`hand.rs`): one step of the grid, ten with Shift, and with Ctrl to the next pin or pad.
+Enter clicks there. A new tool that follows `App::pointer` gets this for free.
+
+`?` says what is under the pointer, or what is selected, or what a button does, and pressed again it
+opens the lesson. The words are in `explain.rs`: first what such a thing is, then what this one does
+here. A new kind of thing needs a sentence there, and a new command its lesson in `asked.rs`.

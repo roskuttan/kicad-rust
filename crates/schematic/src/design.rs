@@ -20,7 +20,12 @@ pub struct Design {
     pub sheets: Vec<Sheet>,
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
+    /// The file is one of KiCad 5 or older. All pages have the paths that they should be saved
+    /// at, and none is there yet.
+    pub is_converted: bool,
     tops: Vec<Top>,
+    /// Pages that are not read from their files. Only while loading.
+    known: Vec<(PathBuf, Page)>,
     /// Which pages each change was made on, for undo and redo.
     pub(crate) undo: Vec<Vec<usize>>,
     pub(crate) redo: Vec<Vec<usize>>,
@@ -81,6 +86,8 @@ pub struct PlacedPin<'a> {
 pub enum LoadError {
     Io(PathBuf, std::io::Error),
     Read(PathBuf, ReadError),
+    /// A schematic of KiCad 5 or older.
+    Old(ecad_legacy::Failure),
 }
 
 impl fmt::Display for LoadError {
@@ -88,6 +95,7 @@ impl fmt::Display for LoadError {
         match self {
             LoadError::Io(p, e) => write!(f, "{}: {e}", p.display()),
             LoadError::Read(p, e) => write!(f, "{}: {e}", p.display()),
+            LoadError::Old(e) => write!(f, "{e}"),
         }
     }
 }
@@ -100,18 +108,25 @@ fn load(path: &Path) -> Result<Page, LoadError> {
     Page::parse(text).map_err(|e| LoadError::Read(path.to_owned(), e))
 }
 
+/// By its name, whether a file is a schematic of KiCad 5 or older.
+pub fn is_old(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sch"))
+}
+
 const NO_UUID: &str = "00000000-0000-0000-0000-000000000000";
 
 impl Design {
-    fn empty(path: &Path) -> Design {
+    fn empty(project: Project) -> Design {
         Design {
-            project: Project::beside(path),
+            project,
             frame: Frame::empty(),
             pages: Vec::new(),
             sheets: Vec::new(),
             parts: Vec::new(),
             warnings: Vec::new(),
+            is_converted: false,
             tops: Vec::new(),
+            known: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -120,7 +135,7 @@ impl Design {
     /// A schematic whose only top page is this one. Nothing is read from or written to `path`,
     /// except for the project that may be next to it.
     pub fn new(path: &Path, page: Page) -> Design {
-        let mut d = Design::empty(path);
+        let mut d = Design::empty(Project::beside(path));
         d.pages.push((path.to_owned(), page));
         d.tops.push(Top { page: 0, name: "Root".to_owned(), uuid: String::new(), several: false });
         d.arrange();
@@ -129,9 +144,37 @@ impl Design {
         d
     }
 
-    /// Reads the schematic at `path`, its project, and every page below it.
+    /// Reads the schematic at `path`, its project, and every page below it. It may be a `.sch`
+    /// file of KiCad 5 or older, see [`Design::is_converted`].
     pub fn load(path: &Path) -> Result<Design, LoadError> {
-        let mut d = Design::empty(path);
+        if is_old(path) {
+            let mut known = Vec::new();
+            for (path, text) in ecad_legacy::schematic(path).map_err(LoadError::Old)? {
+                let page = Page::parse(text).map_err(|e| LoadError::Read(path.clone(), e))?;
+                known.push((path, page));
+            }
+            // The first is the root.
+            let root = known[0].0.clone();
+            let mut design = Design::load_with(&root, known)?;
+            design.is_converted = true;
+            return Ok(design);
+        }
+        Design::load_with(path, Vec::new())
+    }
+
+    /// The same, but with these pages in place of what is in their files.
+    pub fn load_with(path: &Path, known: Vec<(PathBuf, Page)>) -> Result<Design, LoadError> {
+        Design::assemble(Project::beside(path), path, known)
+    }
+
+    /// The same, but for files that may not be there yet, not even that of the project.
+    pub fn assemble(
+        project: Project,
+        path: &Path,
+        known: Vec<(PathBuf, Page)>,
+    ) -> Result<Design, LoadError> {
+        let mut d = Design::empty(project);
+        d.known = known;
         let folder = path.parent().unwrap_or(Path::new("")).to_owned();
         let file = path.file_name().unwrap_or_default();
         // The other top pages only belong to it if the project knows this page at all.
@@ -140,7 +183,7 @@ impl Design {
         if tops.len() > 1 && named.is_some() {
             for top in tops {
                 let path = folder.join(&top.file);
-                if path.exists() {
+                if path.exists() || d.known.iter().any(|(known, _)| *known == path) {
                     d.add_top(&path, &top.name, &top.uuid, true)?;
                 }
             }
@@ -151,6 +194,7 @@ impl Design {
         d.arrange();
         let docs: Vec<_> = d.tops.iter().map(|t| &d.pages[t.page].1.doc).collect();
         d.frame = Frame::load(&d.project.page_frame, &folder, &d.project, &docs);
+        d.known.clear();
         Ok(d)
     }
 
@@ -266,7 +310,10 @@ impl Design {
         if let Some(i) = self.pages.iter().position(|(p, _)| *p == path) {
             return Ok(i);
         }
-        let page = load(&path)?;
+        let page = match self.known.iter().position(|(p, _)| *p == path) {
+            Some(i) => self.known.swap_remove(i).1,
+            None => load(&path)?,
+        };
         self.pages.push((path, page));
         Ok(self.pages.len() - 1)
     }

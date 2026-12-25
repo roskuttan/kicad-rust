@@ -3,6 +3,7 @@ use crate::pack::{built_in, tight};
 use crate::{Libraries, Library, LibraryError, Scope};
 use ecad_sexpr::markup::unescape;
 use ecad_sexpr::{Doc, NodeId, Style};
+use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -74,15 +75,94 @@ impl Library {
         }
         let path = self.place()?;
         let failed = |e| LibraryError::File(path.to_owned(), e);
-        let mut paths = vec![path.to_owned()];
-        if path.is_dir() {
-            let all = std::fs::read_dir(path).map_err(failed)?;
-            let all = all.filter_map(|f| Some(f.ok()?.path()));
-            paths = all.filter(|p| p.extension().is_some_and(|e| e == "kicad_sym")).collect();
-            paths.sort();
-        }
+        let paths =
+            if path.is_dir() { files_in(path).map_err(failed)? } else { vec![path.to_owned()] };
         SymbolLibrary::open(&self.name, &paths)
     }
+}
+
+fn read(path: &Path) -> Result<String, LibraryError> {
+    let bytes = std::fs::read(path).map_err(|e| LibraryError::File(path.to_owned(), e))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The text of a `.lib` file of KiCad 5 or older as that of a `.kicad_sym` file. These have the
+/// descriptions in a `.dcm` file beside them.
+pub fn converted(path: &Path) -> Result<String, LibraryError> {
+    let notes = read(&path.with_extension("dcm")).ok();
+    let old = ecad_legacy::Library::parse(&read(path)?, notes.as_deref());
+    Ok(old.map_err(|e| LibraryError::Old(path.to_owned(), e))?.write())
+}
+
+/// The files of a library that is a folder.
+fn files_in(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let all = std::fs::read_dir(folder)?.filter_map(|f| Some(f.ok()?.path()));
+    let mut paths: Vec<_> =
+        all.filter(|p| p.extension().is_some_and(|e| e == "kicad_sym")).collect();
+    paths.sort();
+    Ok(paths)
+}
+
+/// What a chooser shows of a library that is a folder. Such libraries can be very large, so this
+/// does not hold all their files at once.
+fn infos_in_folder(
+    library: &str,
+    folder: &Path,
+) -> Result<Vec<(String, SymbolInfo)>, LibraryError> {
+    /// The symbols of a file that are complete, and the file itself if there are others.
+    type Read = (Vec<(String, Option<SymbolInfo>)>, bool);
+    let paths = files_in(folder).map_err(|e| LibraryError::File(folder.to_owned(), e))?;
+    let read = |path: &PathBuf| -> Result<Read, LibraryError> {
+        let file = SymbolLibrary::open(library, std::slice::from_ref(path))?;
+        let names = file.names().map(|name| (name.to_owned(), file.info(name).ok()));
+        let all: Vec<_> = names.collect();
+        let lacks = all.iter().any(|(_, info)| info.is_none());
+        Ok((all, lacks))
+    };
+    let read: Vec<Read> = paths.par_iter().map(read).collect::<Result<_, _>>()?;
+    let at: HashMap<&str, usize> = read
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (all, _))| all.iter().map(move |(name, _)| (name.as_str(), i)))
+        .collect();
+    // Those that are based on symbols in other files, with these.
+    let mut few = SymbolLibrary::empty(library);
+    let mut taken: HashSet<usize> = HashSet::new();
+    let mut next: Vec<usize> = (0..read.len()).filter(|&i| read[i].1).collect();
+    while let Some(i) = next.pop() {
+        if !taken.insert(i) {
+            continue;
+        }
+        let first = few.symbols.len();
+        few.add(&paths[i])?;
+        let bases = (first..few.symbols.len()).filter_map(|s| few.based_on(s));
+        next.extend(bases.filter_map(|b| at.get(b.as_str()).copied()));
+    }
+    let all = read.into_iter().flat_map(|(all, _)| all);
+    let info = |(name, info): (String, Option<SymbolInfo>)| {
+        let info = info.or_else(|| few.info(&name).ok())?;
+        Some((name, info))
+    };
+    Ok(all.filter_map(info).collect())
+}
+
+/// A symbol of a library that is a folder, read with only the files that it needs. `None` if the
+/// files are not called like their symbols.
+fn symbol_in_folder(library: &str, folder: &Path, name: &str) -> Option<Symbol> {
+    let mut few = SymbolLibrary::empty(library);
+    let mut wanted = name.to_owned();
+    while few.find(&wanted).is_none() {
+        // A name from a file could lead elsewhere.
+        if wanted.contains(['/', '\\']) {
+            return None;
+        }
+        few.add(&folder.join(format!("{wanted}.kicad_sym"))).ok()?;
+        match few.based_on(few.find(&wanted)?) {
+            Some(base) => wanted = base,
+            None => break,
+        }
+    }
+    few.symbol(name).ok()
 }
 
 /// Only a name for messages.
@@ -126,7 +206,14 @@ impl Library {
     pub fn symbol(&self, name: &str) -> Result<Symbol, LibraryError> {
         match self.scope {
             Scope::BuiltIn => built_in_symbol(self, name),
-            _ => self.read_symbols()?.symbol(name),
+            _ => {
+                let folder = self.place()?;
+                let single = folder.is_dir().then(|| symbol_in_folder(&self.name, folder, name));
+                match single.flatten() {
+                    Some(symbol) => Ok(symbol),
+                    None => self.read_symbols()?.symbol(name),
+                }
+            }
         }
     }
 
@@ -136,6 +223,10 @@ impl Library {
         if self.scope == Scope::BuiltIn {
             let library = packed(&built_in().symbols, self)?;
             return Ok(library.parts.iter().map(|p| (p.name.clone(), p.info.clone())).collect());
+        }
+        let place = self.place()?;
+        if place.is_dir() {
+            return infos_in_folder(&self.name, place);
         }
         let library = self.read_symbols()?;
         let info = |name: &str| Some((name.to_owned(), library.info(name).ok()?));
@@ -167,9 +258,17 @@ impl SymbolLibrary {
         Ok(library)
     }
 
+    /// Reads the text of a file as a library called `name`. `path` is only for messages.
+    pub fn parse(name: &str, path: &Path, text: String) -> Result<SymbolLibrary, LibraryError> {
+        let mut library = SymbolLibrary::empty(name);
+        library.add_text(path, text)?;
+        Ok(library)
+    }
+
     fn add(&mut self, path: &Path) -> Result<(), LibraryError> {
-        let bytes = std::fs::read(path).map_err(|e| LibraryError::File(path.to_owned(), e))?;
-        self.add_text(path, String::from_utf8_lossy(&bytes).into_owned())
+        let is_old = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lib"));
+        let text = if is_old { converted(path)? } else { read(path)? };
+        self.add_text(path, text)
     }
 
     fn add_text(&mut self, path: &Path, text: String) -> Result<(), LibraryError> {

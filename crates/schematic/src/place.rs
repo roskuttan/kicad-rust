@@ -12,7 +12,7 @@ use ecad_sexpr::{Doc, Kind, NodeId};
 use std::fmt::Write;
 
 /// Before this version, pins on a page had no ids.
-const PIN_IDS: u32 = 20210126;
+pub(crate) const PIN_IDS: u32 = 20210126;
 
 impl Edit<'_> {
     /// Adds a symbol from a library to the page, not turned. `source` is a library with this one
@@ -48,7 +48,7 @@ impl Edit<'_> {
 
     /// Makes sure that the page's own library has this symbol. Gives the name it has there, if
     /// that is not the usual one because the page has another symbol under that.
-    fn define(
+    pub(crate) fn define(
         &mut self,
         source: &Doc,
         lib_id: &str,
@@ -183,24 +183,8 @@ impl Edit<'_> {
             }
         }
 
-        let reference = quoted(&self.first_reference(definition));
-        let mut projects: Vec<&str> = Vec::new();
-        for (project, _) in self.uses {
-            if !projects.contains(&project.as_str()) {
-                projects.push(project);
-            }
-        }
-        if !projects.is_empty() {
-            s.push_str("(instances");
-            for project in projects {
-                let _ = write!(s, "(project {}", quoted(project));
-                for (_, path) in self.uses.iter().filter(|(p, _)| p == project) {
-                    let _ =
-                        write!(s, "(path {} (reference {reference}) (unit {unit}))", quoted(path));
-                }
-                s.push(')');
-            }
-            s.push(')');
+        if let Some(text) = self.instances_text(&self.first_reference(definition), unit) {
+            s.push_str(&text);
         }
         s.push(')');
         s

@@ -7,6 +7,7 @@
 mod area;
 mod bends;
 mod classes;
+mod clip;
 mod components;
 mod connection;
 mod convert;
@@ -14,8 +15,10 @@ mod design;
 mod drag;
 mod edit;
 mod edit_all;
+mod pairing;
 mod graphics;
 mod island;
+mod maze;
 mod junction;
 mod model;
 mod motion;
@@ -30,10 +33,11 @@ mod wiring;
 
 pub use classes::Classes;
 pub use components::{Audience, Component, Simulated, Terminal};
-pub use design::{Design, LoadError, Part, PlacedPin, Sheet};
+pub use design::{Design, is_old, LoadError, Part, PlacedPin, Sheet};
 pub use ecad_edit::EditError;
 pub use edit::Edit;
 pub use edit_all::EditAll;
+pub use pairing::Pairing;
 pub use graphics::{
     Drawing, DrawingKind, Figure, Margins, Note, NoteBox, Paint, Pen, Table, TextStyle,
 };

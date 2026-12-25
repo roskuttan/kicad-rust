@@ -1,6 +1,6 @@
 //! Changing what is selected: moving it with the pointer, turning, flipping and so on.
 
-use crate::app::{App, Command};
+use crate::app::{App, Changed, Command};
 use crate::camera::Point;
 use crate::change::{Editable, middle, nearest};
 use crate::document::{Document, Target};
@@ -211,6 +211,11 @@ impl Moving {
         Way { steps: &self.steps, about: self.anchor, by: self.by }
     }
 
+    /// The place that follows the pointer.
+    pub fn held_at(&self) -> Pt {
+        self.grab.unwrap_or(self.anchor) + self.by
+    }
+
     /// How far the shapes that are shown are from where they should be.
     pub fn offset(&self) -> Pt {
         if self.trial.is_some() { pt(0, 0) } else { self.by }
@@ -281,6 +286,12 @@ impl App {
             return;
         }
         let Some(found) = self.subject(copy) else { return };
+        if !copy
+            && self.take_tracks
+            && let Some(what) = self.one_copper(&found.targets)
+        {
+            return self.drag_copper(what, found.targets[0], held_at);
+        }
         let grab = held_at.or(self.pointer.filter(|_| !self.over_ui()));
         let grab = grab.map(|p| self.board_point(p));
         let Some(doc) = &self.doc else { return };
@@ -303,7 +314,7 @@ impl App {
         self.hover(None);
         moving.pull();
         self.moving = Some(moving);
-        self.changed.all();
+        self.changed = Changed { board: self.changed.board, ..Changed::ALL };
         self.drag = None;
         self.try_out();
     }
@@ -358,6 +369,16 @@ impl App {
     /// Whether tracks stay joined to what moves, from now on.
     pub(crate) fn follow_or_not(&mut self) {
         self.take_tracks = !self.take_tracks;
+        // A track goes on alone now, or goes back to the router.
+        let copper = self.moving.as_ref().filter(|m| !m.copy);
+        let copper = copper.is_some_and(|m| self.one_copper(&m.found.targets).is_some());
+        if copper || self.is_dragging_copper() {
+            let held = self.drawing.as_ref().is_some_and(|d| d.held);
+            let held = held || self.moving.as_ref().is_some_and(|m| m.held);
+            self.cancel_move();
+            self.drop_tool();
+            self.pick_up(false, self.pointer.filter(|_| held));
+        }
         if let (Some(m), Some(doc)) = (self.moving.take(), &self.doc) {
             let mut new = Moving::new(doc, m.found, m.copy, self.take_tracks);
             (new.anchor, new.grab, new.by, new.held) = (m.anchor, m.grab, m.by, m.held);
@@ -399,6 +420,18 @@ impl App {
         }
     }
 
+    /// Moves the selection by a little, in one go.
+    pub(crate) fn nudge(&mut self, by: Pt) {
+        let pointer = self.pointer.take();
+        self.pick_up(false, None);
+        self.pointer = pointer;
+        let Some(m) = &mut self.moving else { return };
+        m.by = by;
+        m.pull();
+        self.try_out();
+        self.put_down();
+    }
+
     /// The grid that things are put on: the visible one, but never too coarse to work with.
     pub(crate) fn snap_step(&self) -> f64 {
         if self.on_schematic() {
@@ -422,7 +455,8 @@ impl App {
         let Some(m) = self.moving.take() else { return false };
         self.changed.selection = true;
         self.changed.hover = true;
-        self.changed.board |= !m.copy || m.trial.is_some();
+        self.changed.board |= m.trial.is_some();
+        self.changed.hidden |= !m.copy;
         true
     }
 
@@ -449,6 +483,9 @@ impl App {
         self.change(label, |e| {
             m.followers.apply(e, &m.way())?;
             let copies = if m.copy { Some(e.duplicate(&m.nodes)?) } else { None };
+            if let Some(copies) = &copies {
+                e.number_copies(copies)?;
+            }
             let nodes = copies.as_deref().unwrap_or(&m.nodes);
             for step in &m.steps {
                 step.apply(e, nodes, m.anchor)?;

@@ -26,7 +26,11 @@ pub(crate) fn packed<'a>(
 impl Library {
     /// Where the library is, if it can be read.
     pub(crate) fn place(&self) -> Result<&Path, LibraryError> {
-        if self.kind != "KiCad" {
+        // `Legacy` is what tables say about symbol libraries of KiCad 5 and older.
+        let old = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lib"));
+        let known =
+            self.kind == "KiCad" || (self.kind == "Legacy" && self.path.as_deref().is_none_or(old));
+        if !known {
             return Err(LibraryError::Unsupported {
                 library: self.name.clone(),
                 kind: self.kind.clone(),

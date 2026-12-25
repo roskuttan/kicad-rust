@@ -26,6 +26,7 @@ ecad-poly = { path = "crates/poly" }
 ecad-fill = { path = "crates/fill" }
 ecad-shape = { path = "crates/shape" }
 ecad-solid = { path = "crates/solid" }
+ecad-models = { path = "crates/models" }
 ecad-space = { path = "crates/space" }
 ecad-render3d = { path = "crates/render3d" }
 ecad-compute = { path = "crates/compute" }
@@ -34,12 +35,15 @@ ecad-congest = { path = "crates/congest" }
 ecad-autoroute = { path = "crates/autoroute" }
 ecad-spice = { path = "crates/spice" }
 ecad-finding = { path = "crates/finding" }
+ecad-drc = { path = "crates/drc" }
+ecad-legacy = { path = "crates/legacy" }
 ecad-erc = { path = "crates/erc" }
 ecad-guide = { path = "crates/guide" }
 ecad-sim = { path = "crates/sim" }
 ecad-simulate = { path = "crates/simulate" }
 ecad-library = { path = "crates/library" }
 ecad-package = { path = "crates/package" }
+ecad-parts = { path = "crates/parts" }
 ecad-roles = { path = "crates/roles" }
 ecad-arrange = { path = "crates/arrange" }
 ecad-update = { path = "crates/update" }
@@ -52,6 +56,7 @@ ecad-altium = { path = "crates/altium" }
 ecad-formats = { path = "crates/formats" }
 ecad-neat = { path = "crates/neat" }
 ecad-trace = { path = "crates/trace" }
+ecad-helper = { path = "crates/helper" }
 # The language of the scripts, without its modelling kernel.
 kern-script = { git = "https://github.com/roskuttan/PartScript", rev = "313e1607e4995c9f13b70fe4b592a983b02d83c7" }
 memchr = "2"

@@ -10,6 +10,7 @@
 
 mod footprints;
 pub mod pack;
+pub mod passive;
 mod places;
 pub mod search;
 mod skim;
@@ -17,10 +18,10 @@ mod symbols;
 mod table;
 
 pub use footprints::Footprint;
-pub use places::Places;
+pub use places::{Places, own_folder};
 pub use skim::skim;
-pub use symbols::{Symbol, SymbolInfo, SymbolLibrary};
-pub use table::{Library, Scope};
+pub use symbols::{Symbol, SymbolInfo, SymbolLibrary, converted};
+pub use table::{Library, OWN_LIBRARY, Scope};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,8 @@ impl Libraries {
         let mut warnings = Vec::new();
         let mut read = |name| table::read_all(places, name, &mut warnings);
         let (mut footprints, mut symbols) = (read("fp-lib-table"), read("sym-lib-table"));
+        table::add_own(places, &mut footprints, "pretty");
+        table::add_own(places, &mut symbols, "kicad_symdir");
         if places.built_in {
             let pack = pack::built_in();
             table::add_built_in(places, &mut footprints, &pack.footprints);
@@ -87,6 +90,8 @@ pub enum LibraryError {
     },
     File(PathBuf, std::io::Error),
     Syntax(PathBuf, ecad_sexpr::Error),
+    /// A library of KiCad 5 or older that cannot be read.
+    Old(PathBuf, ecad_legacy::Error),
     /// The file holds something else.
     WrongFile(PathBuf),
 }
@@ -109,6 +114,7 @@ impl fmt::Display for LibraryError {
             }
             LibraryError::File(path, e) => write!(f, "{}: {e}", path.display()),
             LibraryError::Syntax(path, e) => write!(f, "{}: {e}", path.display()),
+            LibraryError::Old(path, e) => write!(f, "{}: {e}", path.display()),
             LibraryError::WrongFile(path) => write!(f, "{} is not a library file", path.display()),
         }
     }

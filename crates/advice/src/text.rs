@@ -16,14 +16,45 @@ pub fn size(length: Nm) -> String {
     format!("{} mm", number(f64::from(length) / f64::from(MM), 3))
 }
 
+/// With a large first letter, for the start of a sentence.
+pub fn capital(words: &str) -> String {
+    let mut all = words.chars();
+    all.next().map_or(String::new(), |c| c.to_uppercase().chain(all).collect())
+}
+
 /// Such as `1 track` or `3 tracks`.
 pub fn count(count: usize, what: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
+/// The name of a net without the sheets it is on. A net that is named after a pin, such as
+/// `Net-(U6-SW-Pad2)`, becomes `U6 SW`.
+pub fn net(name: &str) -> String {
+    let last = name.rsplit('/').next().unwrap_or("");
+    let pin = name.strip_prefix("Net-(").and_then(|n| n.strip_suffix(')'));
+    let Some((part, pin)) = pin.and_then(|p| p.split_once('-')) else { return last.to_owned() };
+    match pin.strip_prefix("Pad") {
+        Some(number) => format!("{part} pad {number}"),
+        None => format!("{part} {}", pin.split("-Pad").next().unwrap_or(pin)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_what_nets_are_called() {
+        for (name, short) in [
+            ("/USB/D+", "D+"),
+            ("GND", "GND"),
+            ("Net-(U6-SW)", "U6 SW"),
+            ("Net-(IC29-SW-Pad10)", "IC29 SW"),
+            ("Net-(C408-Pad1)", "C408 pad 1"),
+        ] {
+            assert_eq!(net(name), short);
+        }
+    }
 
     #[test]
     fn writes_short_numbers() {

@@ -1,8 +1,8 @@
-use ecad_schematic::{Design, NumberOrder, NumberRange, Renumber};
+use ecad_schematic::{NumberOrder, NumberRange, Renumber};
 use std::process::ExitCode;
 
 pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
-    let mut design = Design::load(schematic.as_ref())?;
+    let mut design = crate::convert::load_to_change(schematic.as_ref())?;
     let mut rules = design.project.numbers.clone();
     let (mut which, mut write) = (Renumber::New, true);
     let mut words = options.iter();

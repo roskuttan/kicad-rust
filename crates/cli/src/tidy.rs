@@ -1,6 +1,5 @@
 use crate::Outcome;
 use ecad_neat::FaultKind;
-use ecad_schematic::Design;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
@@ -12,7 +11,7 @@ pub fn run(top: &str, options: &[&str]) -> Outcome {
         ["--try"] => true,
         [other, ..] => return Err(format!("unknown option '{other}'").into()),
     };
-    let mut design = Design::load(Path::new(top)).map_err(|e| format!("{top}: {e}"))?;
+    let mut design = crate::convert::load_to_change(Path::new(top)).map_err(|e| format!("{top}: {e}"))?;
     let mut seen = BTreeSet::new();
     for sheet in 0..design.sheets.len() {
         let page = design.sheets[sheet].page;

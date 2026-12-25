@@ -4,82 +4,140 @@
 //! as `--rules` does.
 
 use crate::probe::{Failure, Tallies, ask, count};
-use ecad_board::Board;
-use ecad_connect::{Network, settle_nets};
-use ecad_geom::Pt;
-use ecad_rules::Item;
-use ecad_sexpr::NodeId;
-use ecad_shape::item::Outlines;
+use ecad_board::{Board, Layer, LayerSet};
+use ecad_drc::{Finding, Kind};
+use ecad_rules::{Item, NoShapes, Rules};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-/// The checks that are here already.
-const KINDS: [&str; 1] = ["unconnected_items"];
-
 pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     let theirs = ask(file, saved, "ECAD_DRC", &[])?;
-    let mut board = Board::open(file)?;
-    settle_nets(&mut board);
-    let ids = Ids::of(&board);
-    // How often we and KiCad found each thing.
-    let mut found: BTreeMap<(&str, String), (usize, usize)> = BTreeMap::new();
+    let board = Board::open(file)?;
+    let known = known_ids(&board);
+    let mut all = Tallies::new();
+    compare_names(&board, &known, &theirs, &mut all);
+    let zones = Item::all(&board).filter(|i| matches!(i, Item::Zone(..)));
+    let zones: HashSet<String> = zones.filter_map(|i| Some(i.id(&board)?.to_ascii_lowercase())).collect();
+    // Where we and KiCad found each thing.
+    let mut found: BTreeMap<(&str, String), [Vec<Spot>; 2]> = BTreeMap::new();
+    let mut add = |side: usize, kind: &'static str, at: [i32; 2], ids: &[&str], text: [&str; 3]| {
+        let [layer, rule, message] = text;
+        let count = ids.iter().filter(|i| zones.contains(**i)).count();
+        let (message, actual) = if count == 2 { without_actual(message) } else { (message.to_owned(), 0.0) };
+        // KiCad orders teardrops by where they lie in its memory.
+        let mut ids = ids.to_vec();
+        if count == 2 {
+            ids.sort_unstable();
+        }
+        let has_spot = message.contains(" clearance ") || message.contains("(nets ");
+        let place = if has_spot { String::new() } else { format!("{} {} ", at[0], at[1]) };
+        let what = format!("{layer} {place}{} {rule} {message}", names(&known, ids.iter().copied()));
+        found.entry((kind, what)).or_default()[side].push(Spot { at, actual, in_zone: count > 0 });
+    };
+    let ours = ecad_drc::check(board, true);
+    for f in &ours.findings {
+        let ids: Vec<&str> = f.items.iter().map(|i| i.uuid.as_str()).collect();
+        let layer = f.layer.as_deref().and_then(Layer::from_name).map_or(-1, |l| l.index() as i32);
+        let Finding { at, rule, message, .. } = f;
+        let text = [&*layer.to_string(), rule.as_deref().unwrap_or(""), message];
+        add(0, f.kind.key(), [at.x, at.y], &ids, text);
+    }
     for line in theirs.lines() {
         let f: Vec<&str> = line.split('\t').collect();
         let [kind, layer, x, y, items, rule, message] = f[..] else { continue };
-        if let Some(kind) = KINDS.into_iter().find(|k| *k == kind) {
-            let items: Vec<&str> = items.split(',').map(|i| ids.known(i)).collect();
-            let what = format!("{layer} {x} {y} {} {rule} {message}", items.join(","));
-            found.entry((kind, what)).or_default().1 += 1;
+        let at = [x, y].map(|v| v.parse().unwrap_or_default());
+        if let Some(kind) = ecad_drc::kinds().map(Kind::key).find(|k| *k == kind) {
+            add(1, kind, at, &items.split(',').collect::<Vec<_>>(), [layer, rule, message]);
         }
     }
-    let outlines = Outlines::without_rules(&board, 5000);
-    let network = Network::new(&outlines);
-    for gap in network.gaps() {
-        let items = gap.ends.map(|e| ids.of_node(network.node(e.part)));
-        let Pt { x, y } = gap.ends[0].at;
-        let what = format!("-1 {x} {y} {}  Missing connection between items", items.join(","));
-        found.entry(("unconnected_items", what)).or_default().0 += 1;
-    }
-    let mut all = Tallies::new();
-    for ((kind, what), (ours, theirs)) in found {
-        for i in 0..ours.max(theirs) {
-            let has = |n: usize| if i < n { "found" } else { "nothing" };
-            count(&mut all, kind, has(ours), has(theirs), || what.clone());
+    for ((kind, what), [ours, theirs]) in found {
+        for i in 0..ours.len().max(theirs.len()) {
+            let has = |spots: &[Spot]| if i < spots.len() { "found" } else { "nothing" };
+            count(&mut all, kind, has(&ours), has(&theirs), || what.clone());
+        }
+        if let ([own], [other]) = (&ours[..], &theirs[..]) {
+            compare_spots(&what, own, other, &mut all);
         }
     }
     Ok(all)
 }
 
-/// The names of a board's items. KiCad makes up names for items that have none in the file, or the
-/// same as another one, so these count as unknown.
-struct Ids {
-    of: HashMap<NodeId, String>,
-    known: HashSet<String>,
+/// Where a finding is.
+struct Spot {
+    at: [i32; 2],
+    /// How far zones are apart there.
+    actual: f64,
+    in_zone: bool,
 }
 
-impl Ids {
-    fn of(board: &Board) -> Ids {
-        let mut items: Vec<Item> = board.tracks.iter().map(Item::Track).collect();
-        items.extend(board.vias.iter().map(Item::Via));
-        items.extend(board.zones.iter().map(|z| Item::Zone(None, z)));
-        items.extend(board.shapes.iter().map(|s| Item::Shape(None, s)));
-        for f in &board.footprints {
-            items.push(Item::Footprint(f));
-            items.extend(f.pads.iter().map(|p| Item::Pad(f, p)));
+/// A message about two zones without the distance they have, and that distance. The other numbers
+/// lose the digits that they only have if the two look alike.
+fn without_actual(message: &str) -> (String, f64) {
+    let Some((start, rest)) = message.split_once("actual ") else { return (message.to_owned(), 0.0) };
+    let (number, end) = rest.split_once(' ').unwrap_or((rest, ""));
+    let short = |word: &str| word.parse::<f64>().map_or_else(|_| word.to_owned(), |n| n.to_string());
+    let start = start.split(' ').map(short).collect::<Vec<_>>().join(" ");
+    (format!("{start}actual {end}"), number.parse().unwrap_or(f64::NAN))
+}
+
+/// Of two zones KiCad tells the first place where they are too close, we the closest one. Zones
+/// often keep the same distance all around something, so markers near them can be anywhere there.
+fn compare_spots(what: &str, ours: &Spot, theirs: &Spot, all: &mut Tallies) {
+    if ours.actual > theirs.actual {
+        count(all, "zone gaps", &ours.actual.to_string(), &theirs.actual.to_string(), || what.to_owned());
+    }
+    if ours.in_zone {
+        return;
+    }
+    let is_near = (0..2).all(|i| ours.at[i].abs_diff(theirs.at[i]) <= 2);
+    let at = if is_near { theirs.at } else { ours.at };
+    count(all, "markers", &format!("{at:?}"), &format!("{:?}", theirs.at), || what.to_owned());
+}
+
+/// The ids of a board's items. KiCad makes up ids for items that have none in the file, or the
+/// same as another one, so these do not count as known.
+fn known_ids(board: &Board) -> HashSet<String> {
+    let mut times: HashMap<String, usize> = HashMap::new();
+    for id in Item::all(board).filter_map(|i| i.id(board)) {
+        *times.entry(id.to_ascii_lowercase()).or_default() += 1;
+    }
+    times.into_iter().filter(|t| t.1 == 1).map(|t| t.0).collect()
+}
+
+/// Whether we and KiCad call the items of a board the same and say that they are at the same place.
+fn compare_names(board: &Board, known: &HashSet<String>, theirs: &str, all: &mut Tallies) {
+    let mut board = board.clone();
+    ecad_connect::settle_nets(&mut board);
+    let rules = Rules::load(&board, &NoShapes);
+    let enabled: LayerSet = board.layers.iter().map(|l| l.layer).collect();
+    let ours: HashMap<String, Item> =
+        Item::all(&board).filter_map(|i| Some((i.id(&board)?.to_ascii_lowercase(), i))).collect();
+    for line in theirs.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let ["item", id, x, y, name] = f[..] else { continue };
+        let Some(item) = ours.get(id).filter(|_| known.contains(id)) else { continue };
+        // KiCad makes fields with a number for a name out of hidden texts.
+        let is_field = matches!(item, Item::Text(Some(_), t) if t.field.is_none() && !t.visible);
+        // KiCad counts layers of zones that the board does not have.
+        let is_wide = matches!(item, Item::Zone(_, z) if z.layers.iter().any(|l| !enabled.contains(l)));
+        let is_other = matches!(item, Item::Other(..));
+        if !is_field && !is_wide && !is_other {
+            let own = ecad_drc::name(&board, &rules, *item).replace(['\t', '\n', '\r'], " ");
+            count(all, "names", &own, name, || id.to_owned());
         }
-        let name = |i: &Item| Some((i.node()?, i.id(board)?.to_ascii_lowercase()));
-        let of: HashMap<NodeId, String> = items.iter().filter_map(name).collect();
-        let mut times: HashMap<&String, usize> = HashMap::new();
-        of.values().for_each(|id| *times.entry(id).or_default() += 1);
-        let known = times.into_iter().filter(|t| t.1 == 1).map(|t| t.0.clone()).collect();
-        Ids { of, known }
+        // KiCad tells where areas of footprints are in the library.
+        if !is_other && !matches!(item, Item::Zone(Some(_), _)) {
+            let at = ecad_drc::place(*item);
+            count(all, "places", &format!("{} {}", at.x, at.y), &format!("{x} {y}"), || format!("{id} {name}"));
+        }
     }
+}
 
-    fn known<'a>(&'a self, id: &'a str) -> &'a str {
-        if self.known.contains(id) { id } else { "?" }
+/// What a finding is about. The order of made up ids means nothing.
+fn names<'a>(known: &HashSet<String>, ids: impl Iterator<Item = &'a str>) -> String {
+    let mut ids: Vec<&str> = ids.map(|i| if known.contains(i) { i } else { "?" }).collect();
+    if ids.contains(&"?") {
+        ids.sort_unstable();
     }
-
-    fn of_node(&self, node: Option<NodeId>) -> &str {
-        node.and_then(|n| self.of.get(&n)).map_or("?", |id| self.known(id))
-    }
+    ids.join(",")
 }

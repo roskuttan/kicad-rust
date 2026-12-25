@@ -20,8 +20,9 @@ use crate::ui::{Area, Side, id, text};
 use ecad_compute::Compute;
 use ecad_geom::{Pt, pt};
 use ecad_library::Symbol;
+use ecad_library::passive::Passive;
 use ecad_render::View;
-use ecad_schematic::{Design, Edit, EditAll, EditError, Mirror, Renumber, Turn};
+use ecad_schematic::{Design, Edit, EditAll, EditError, Mirror, Pairing, Renumber, Turn};
 use ecad_sexpr::NodeId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,6 +53,8 @@ pub(crate) struct Chooser {
     /// Where the picture is on screen, in points.
     pub frame: Area,
     pointer: Option<[f32; 2]>,
+    /// This one is taken without asking, once it is there.
+    wanted: Option<String>,
 }
 
 /// What the libraries have, once it was asked for.
@@ -74,6 +77,8 @@ pub(crate) struct Held {
     sample: Arc<Sample>,
     value: Option<String>,
     footprint: Option<String>,
+    /// More fields with their values.
+    fields: Vec<(String, String)>,
     unit: u32,
     steps: Vec<Step>,
     /// The reference on each sheet that shows the page.
@@ -87,6 +92,7 @@ struct NewSymbol {
     unit: u32,
     value: Option<String>,
     footprint: Option<String>,
+    fields: Vec<(String, String)>,
     steps: Vec<Step>,
     names: Vec<(String, String)>,
 }
@@ -119,6 +125,9 @@ impl Attempt for NewSymbol {
         }
         if let Some(footprint) = &self.footprint {
             e.set_field(node, "Footprint", footprint)?;
+        }
+        for (name, value) in &self.fields {
+            e.set_field(node, name, value)?;
         }
         for (path, name) in &self.names {
             // Files before KiCad 7 have no place for this. There it stays `R?`.
@@ -169,7 +178,8 @@ fn open_wire(e: &mut Edit, a: Pt, b: Pt) -> Result<(), EditError> {
 
 impl Held {
     fn new(sample: Arc<Sample>, value: Option<String>, footprint: Option<String>) -> Held {
-        Held { sample, value, footprint, unit: 1, steps: Vec::new(), names: Vec::new() }
+        let (fields, steps, names) = (Vec::new(), Vec::new(), Vec::new());
+        Held { sample, value, footprint, fields, unit: 1, steps, names }
     }
 
     pub fn at(&self, at: Pt) -> Box<dyn Attempt> {
@@ -179,9 +189,14 @@ impl Held {
             unit: self.unit,
             value: self.value.clone(),
             footprint: self.footprint.clone(),
+            fields: self.fields.clone(),
             steps: self.steps.clone(),
             names: self.names.clone(),
         })
+    }
+
+    pub fn id(&self) -> &str {
+        self.sample.symbol.as_ref().map_or("", |s| &s.id)
     }
 
     pub fn is_power(&self) -> bool {
@@ -269,8 +284,14 @@ impl Slot {
 }
 
 impl Shelves {
+    /// The footprints, once they have been read.
+    pub(crate) fn footprint_shelf(&mut self) -> Option<Arc<Shelf>> {
+        self.arrive();
+        self.footprints.ready.clone()
+    }
+
     /// Starts to read the libraries for a project, if that is not done yet.
-    fn want(&mut self, folder: &Path, footprints: bool, compute: &Compute, wake: &Wake) {
+    pub(crate) fn want(&mut self, folder: &Path, footprints: bool, compute: &Compute, wake: &Wake) {
         if self.folder != folder {
             *self = Shelves { folder: folder.to_owned(), ..Shelves::default() };
         }
@@ -312,6 +333,13 @@ impl Chooser {
         self.pictured.as_ref().and_then(|(_, s)| s.as_ref().ok()).map(|s| &**s)
     }
 
+    /// How the pins of the chosen one go with its footprint, once that is known.
+    fn fit(&self) -> Option<&Pairing> {
+        let at = self.found.get(self.chosen)?.at;
+        let (_, sample) = self.pictured.as_ref().filter(|p| p.0 == at)?;
+        sample.as_ref().ok()?.fit.as_ref().filter(|f| f.joined + f.pins.len() > 0)
+    }
+
     fn search(&mut self, shelf: &Shelf) {
         let query = self.query.text();
         self.found = match &self.kind {
@@ -342,6 +370,9 @@ impl Chooser {
             return;
         }
         let known = shelf.known(&self.used, at).clone();
+        let footprint =
+            self.found.get(self.chosen).and_then(|h| h.passive.as_ref()?.footprint.clone());
+        let footprint = footprint.unwrap_or_else(|| known.info.footprint.clone());
         // What is on a page is quickly taken from there.
         let is_symbol = !matches!(self.kind, Kind::Footprint(_));
         let here = is_symbol && matches!(at, Place::Used(_));
@@ -349,10 +380,15 @@ impl Chooser {
         let (send, answer) = channel();
         let (shelf, wake) = (shelf.clone(), wake.clone());
         compute.pool.spawn(move || {
-            let sample = match here {
+            let mut sample = match here {
                 Some(symbol) => symbol.and_then(|s| Sample::symbol(s, known.info)),
                 None => shelf.sample(&known),
             };
+            if let Ok(sample) = &mut sample
+                && let Some(symbol) = &sample.symbol
+            {
+                sample.fit = shelf.fit(symbol, &footprint);
+            }
             if send.send(sample).is_ok() {
                 wake();
             }
@@ -376,6 +412,32 @@ impl Chooser {
     }
 }
 
+/// What is written into the symbol.
+fn fields_of(passive: &Passive) -> Vec<(String, String)> {
+    let mut all: Vec<_> =
+        passive.fields.iter().map(|(name, value)| ((*name).to_owned(), value.clone())).collect();
+    if let Some(order) = &passive.order {
+        all.push(("Manufacturer".to_owned(), order.maker.to_owned()));
+        all.push(("MPN".to_owned(), order.number.clone()));
+        all.push(("Datasheet".to_owned(), order.datasheet.to_owned()));
+    }
+    all
+}
+
+/// Says which pins have no pad.
+fn lost_pins(pins: &[String]) -> String {
+    let shown = pins[..pins.len().min(4)].join(", ");
+    match pins.len() {
+        1 => format!("Pin {shown} has no pad in this footprint. Choose another footprint."),
+        n @ 2..=4 => {
+            format!("{n} pins have no pad in this footprint: {shown}. Choose another one.")
+        }
+        n => {
+            format!("{n} pins have no pad in this footprint: {shown} and more. Choose another one.")
+        }
+    }
+}
+
 fn design_of(doc: Option<&Document>) -> Option<&Design> {
     doc.and_then(|d| d.pages.as_ref()).map(|p| &p.design)
 }
@@ -389,6 +451,34 @@ impl App {
         self.shelves.want(&folder, false, &self.compute, &self.wake);
         let used = design_of(Some(doc)).map(shelf::used).unwrap_or_default();
         self.choose(if power { Kind::Power } else { Kind::Part }, used);
+    }
+
+    /// Hangs a part on the pointer as soon as the libraries have been read.
+    pub(crate) fn take_part(&mut self, id: &str) {
+        self.ui.unfocus();
+        self.choose_part(id.starts_with("power:"));
+        if let Some(c) = &mut self.chooser {
+            c.wanted = Some(id.to_owned());
+        }
+        self.take_wanted();
+    }
+
+    fn take_wanted(&mut self) {
+        let Some(id) = self.chooser.as_ref().and_then(|c| c.wanted.clone()) else { return };
+        let Some(mut c) = self.chooser.take() else { return };
+        let shelf = self.shelves.shelf(&c.kind);
+        let hit = c.found.iter().find(|h| shelf.known(&c.used, h.at).id == id).cloned();
+        match hit {
+            Some(hit) => self.hold(&mut c, &hit),
+            None if self.is_reading_libraries() => self.chooser = Some(c),
+            None => {
+                let name = id.split_once(':').map_or(&*id, |(_, name)| name);
+                c.wanted = None;
+                c.query.insert(name);
+                c.search(&shelf);
+                self.chooser = Some(c);
+            }
+        }
     }
 
     /// The same, looking for something already.
@@ -442,6 +532,7 @@ impl App {
             fresh: true,
             frame: Area::default(),
             pointer: None,
+            wanted: None,
         };
         chooser.search(&self.shelves.shelf(&chooser.kind));
         self.chooser = Some(chooser);
@@ -464,6 +555,12 @@ impl App {
         c.found.iter().map(name).collect()
     }
 
+    /// The pins of the chosen part that have no pad in its footprint. `None` while that is not
+    /// known, or if it names no footprint.
+    pub fn pins_without_pad(&self) -> Option<Vec<String>> {
+        Some(self.chooser.as_ref()?.fit()?.pins.clone())
+    }
+
     /// Hangs a part on the pointer.
     fn hold(&mut self, chooser: &mut Chooser, hit: &Hit) {
         let shelf = self.shelves.shelf(&chooser.kind);
@@ -479,8 +576,13 @@ impl App {
                 self.drag = None;
                 let tool =
                     if matches!(chooser.kind, Kind::Power) { Tool::Power } else { Tool::Part };
-                self.drawing =
-                    Some(Drawing::holding(tool, Held::new(sample, hit.value.clone(), footprint)));
+                let mut held = Held::new(sample, hit.value.clone(), footprint);
+                if let Some(p) = &hit.passive {
+                    held.footprint = p.footprint.clone().or(held.footprint);
+                    held.fields = fields_of(p);
+                }
+                self.drawing = Some(Drawing::holding(tool, held));
+                self.show_in_hand();
                 if let Some(p) = self.pointer {
                     self.draw_to(p);
                 }
@@ -528,6 +630,10 @@ impl App {
                 c.chosen = c.found.iter().position(|h| Some(h.at) == chosen).unwrap_or(0);
             }
         }
+        if c.wanted.is_some() {
+            self.chooser = Some(c);
+            return self.take_wanted();
+        }
         let shelf = self.shelves.shelf(&c.kind);
         self.ui.covered = true;
         self.ui.fill(window, 0.0, Color::hex(0).fade(0.35));
@@ -568,7 +674,7 @@ impl App {
         let mut field = rest.cut_top(52.0);
         let (icon, hint) = match c.kind {
             Kind::Part => {
-                (Icon::Part, "Find a part by name, use or value, such as LM358, op amp or 10k")
+                (Icon::Part, "Find a part by name, use or value, such as LM358, op amp or 10k 0603")
             }
             Kind::Power => (Icon::Power, "Find a power symbol, such as GND or +3V3"),
             Kind::Footprint(_) => (Icon::Part, "Find a footprint, such as 0603 or SOIC-8"),
@@ -629,7 +735,10 @@ impl App {
                 let wide = ui.text(first, Side::Left, &known.info.name, title);
                 if let Some(value) = &hit.value {
                     first.cut_left(wide + 8.0);
-                    ui.text(first, Side::Left, value, text(theme::BODY, ui.light).medium());
+                    let more = hit.passive.as_ref().map_or(String::new(), |p| p.summary());
+                    let value = format!("{value} {more}");
+                    let style = text(theme::BODY, ui.light).medium();
+                    ui.text(first, Side::Left, value.trim_end(), style);
                 }
                 let quiet = text(theme::SMALL, theme::QUIET);
                 ui.text(inner.cut_top(16.0), Side::Left, &known.info.description, quiet);
@@ -668,7 +777,8 @@ impl App {
         let Some(hit) = c.found.get(c.chosen) else { return };
         let known = shelf.known(&c.used, hit.at);
         match &c.pictured {
-            Some((_, Ok(_))) => c.frame = picture.inset(10.0, 10.0),
+            // Never the picture of another part under this name.
+            Some((at, Ok(_))) if *at == hit.at => c.frame = picture.inset(10.0, 10.0),
             Some((at, Err(e))) if *at == hit.at => {
                 let quiet = text(theme::SMALL, theme::QUIET);
                 self.ui.paragraph(picture.inset(16.0, 16.0), e, 16.0, quiet);
@@ -691,11 +801,22 @@ impl App {
         let count = if matches!(c.kind, Kind::Footprint(_)) { "Pads" } else { "Pins" };
         let shown = |s: &str| (!s.is_empty()).then(|| s.to_owned());
         let library = known.id.split_once(':').map(|(l, _)| l.to_owned());
+        let passive = hit.passive.as_deref();
+        let footprint = passive.and_then(|p| p.footprint.clone());
+        let order = passive.and_then(|p| p.order.as_ref());
+        let fit = c.fit();
+        let lost = fit.filter(|f| !f.pins.is_empty()).map(|f| lost_pins(&f.pins));
         for (label, value) in [
             (count, (!info.is_power).then_some(pins)),
             ("Library", library),
-            ("Footprint", shown(&info.footprint)),
-            ("Datasheet", shown(&info.datasheet)),
+            ("Source", shelf.source(known).map(str::to_owned)),
+            ("Footprint", footprint.or_else(|| shown(&info.footprint))),
+            (
+                "Checked",
+                fit.filter(|f| f.pins.is_empty()).map(|_| "Every pin has a pad".to_owned()),
+            ),
+            ("Order as", order.map(|o| format!("{} {}", o.maker, o.number))),
+            ("Datasheet", shown(order.map_or(&*info.datasheet, |o| o.datasheet))),
         ] {
             let Some(value) = value else { continue };
             let mut row = rest.cut_top(20.0);
@@ -705,6 +826,16 @@ impl App {
             let name = text(theme::SMALL, theme::FAINT);
             self.ui.text(row.cut_left(70.0), Side::Left, label, name);
             self.ui.text(row, Side::Left, &value, text(theme::SMALL, theme::TEXT));
+        }
+        if let Some(note) = &lost {
+            rest.cut_top(8.0);
+            let warning = text(theme::SMALL, theme::WARNING);
+            let used = self.ui.paragraph(rest, note, 16.0, warning);
+            rest.cut_top(used);
+        }
+        if let Some(note) = passive.and_then(|p| p.note.as_ref()) {
+            rest.cut_top(8.0);
+            self.ui.paragraph(rest, note, 16.0, text(theme::SMALL, theme::WARNING));
         }
         if shelf.all.is_empty() && !self.is_reading_libraries() {
             let words = "KiCad's libraries were not found on this computer, so only the \

@@ -1,0 +1,375 @@
+//! Laying tracks and dragging them.
+
+use crate::person::Person;
+use ecad_app::app::Command;
+use ecad_app::document::{Document, Target};
+use ecad_app::input::{Button, Event, Key, Mods};
+use ecad_app::origin::Origin;
+use ecad_board::{Board, Layer};
+use ecad_geom::{Pt, pt};
+use ecad_scene::Surface;
+
+/// Two pads of net A, two of net B, and a track of net C that runs between them.
+const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "test")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user)
+    (5 "F.SilkS" user) (25 "Edge.Cuts" user))
+  (net 0 "") (net 1 "A") (net 2 "B") (net 3 "C")
+  (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts") (uuid "edge"))
+  (footprint "R" (layer "F.Cu") (uuid "r1") (at 10 10)
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "A") (uuid "a1"))
+    (pad "2" smd rect (at 0 20) (size 1 1) (layers "F.Cu") (net 2 "B") (uuid "b1")))
+  (footprint "R" (layer "F.Cu") (uuid "r2") (at 30 10)
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "A") (uuid "a2"))
+    (pad "2" smd rect (at 0 20) (size 1 1) (layers "F.Cu") (net 2 "B") (uuid "b2")))
+  (segment (start 15 20) (end 25 20) (width 0.25) (layer "F.Cu") (net 3) (uuid "c1"))
+  (via (at 45 20) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 3) (uuid "v1")))"#;
+
+fn person() -> Person {
+    let mut p = Person::at(Document::new("board.kicad_pcb".into(), Board::parse(BOARD).unwrap()));
+    while p.app.is_looking_for_loose() {
+        p.wait(0.01);
+    }
+    p
+}
+
+fn mm(x: f64, y: f64) -> Pt {
+    pt((x * 1e6) as i32, (y * 1e6) as i32)
+}
+
+/// The ends of the tracks of a net, by its number.
+fn tracks(p: &Person, net: u32) -> Vec<[Pt; 2]> {
+    let all = p.doc().board.tracks.iter().filter(|t| t.net.0 == net);
+    all.map(|t| [t.start, t.end]).collect()
+}
+
+fn ends_at(tracks: &[[Pt; 2]], at: Pt) -> bool {
+    tracks.iter().flatten().any(|&p| p == at)
+}
+
+#[test]
+fn a_track_goes_from_pad_to_pad() {
+    let mut p = person();
+    p.points(10.1, 10.2);
+    p.presses(Key::Letter('w'));
+    p.waits_for_the_router();
+    assert_eq!(p.doc().active, Some(Surface::Layer(Layer::F_CU)));
+    p.points(20.0, 14.0);
+    p.waits_for_the_router();
+    let (head, pushed, hidden) = p.app.laid().unwrap();
+    assert!(head.sheets.iter().any(|s| !s.bars.is_empty()));
+    assert!(pushed.sheets.iter().all(|s| s.bars.is_empty()));
+    assert!(hidden.is_empty());
+    assert!(tracks(&p, 1).is_empty());
+    // It ends by itself at the other pad, and the tool is ready for the next one.
+    p.clicks(30.2, 10.1);
+    p.waits_for_the_router();
+    let new = tracks(&p, 1);
+    assert!(ends_at(&new, mm(10.0, 10.0)) && ends_at(&new, mm(30.0, 10.0)), "{new:?}");
+    assert!(p.app.laid().is_none());
+    p.presses(Key::Escape);
+    assert_eq!(p.doc().active, None);
+    p.app.run(Command::Undo);
+    assert!(tracks(&p, 1).is_empty());
+}
+
+#[test]
+fn others_move_aside_and_come_back() {
+    let mut p = person();
+    let before = tracks(&p, 3);
+    p.app.run(Command::Track);
+    p.clicks(10.0, 30.0);
+    p.points(20.0, 20.0);
+    p.waits_for_the_router();
+    let item = p.doc().first_track;
+    assert_eq!(p.app.laid().unwrap().2, [item]);
+    p.points(10.0, 25.0);
+    p.waits_for_the_router();
+    assert!(p.app.laid().unwrap().2.is_empty());
+    // Until something is kept, the board stays as it was.
+    p.points(20.0, 20.0);
+    p.waits_for_the_router();
+    p.presses(Key::Escape);
+    p.waits_for_the_router();
+    assert_eq!(tracks(&p, 3), before);
+    assert!(!p.app.doc.as_ref().unwrap().can_undo());
+    p.wait(1.0);
+    p.clicks(10.0, 30.0);
+    p.clicks(20.0, 20.0);
+    p.presses(Key::Escape);
+    p.waits_for_the_router();
+    assert_ne!(tracks(&p, 3), before);
+    let new = tracks(&p, 2);
+    assert!(ends_at(&new, mm(10.0, 30.0)) && ends_at(&new, mm(20.0, 20.0)), "{new:?}");
+    p.app.run(Command::Undo);
+    assert_eq!((tracks(&p, 3), tracks(&p, 2).len()), (before, 0));
+}
+
+#[test]
+fn a_via_changes_sides_and_the_view_with_it() {
+    let mut p = person();
+    p.app.run(Command::Track);
+    p.clicks(10.0, 10.0);
+    p.points(15.0, 10.0);
+    p.presses(Key::Letter('v'));
+    p.clicks(15.0, 10.0);
+    p.waits_for_the_router();
+    assert_eq!(p.doc().active, Some(Surface::Layer(Layer::B_CU)));
+    p.points(20.0, 10.0);
+    // The second one leads back.
+    p.presses(Key::Letter('v'));
+    p.clicks(20.0, 10.0);
+    p.clicks(30.0, 10.0);
+    p.waits_for_the_router();
+    let board = &p.doc().board;
+    let new: Vec<Pt> = board.vias.iter().filter(|v| v.net.0 == 1).map(|v| v.position).collect();
+    assert_eq!(new, [mm(15.0, 10.0), mm(20.0, 10.0)]);
+    let back: Vec<_> = board.tracks.iter().filter(|t| t.layer == Layer::B_CU).collect();
+    assert_eq!(back.len(), 1);
+    assert_eq!(p.doc().active, Some(Surface::Layer(Layer::F_CU)));
+}
+
+#[test]
+fn clicks_can_be_taken_back_one_by_one() {
+    let mut p = person();
+    p.app.run(Command::Track);
+    for (x, y) in [(10.0, 10.0), (12.0, 10.0), (12.0, 15.0)] {
+        p.clicks(x, y);
+        p.wait(1.0);
+    }
+    p.presses(Key::Backspace);
+    p.command('z');
+    p.waits_for_the_router();
+    // Both corners are gone, and the track still follows the pointer.
+    assert!(p.app.laid().is_some());
+    p.presses(Key::Backspace);
+    p.waits_for_the_router();
+    assert!(p.app.laid().is_none());
+    assert!(tracks(&p, 1).is_empty());
+}
+
+#[test]
+fn it_ends_at_the_last_click_if_it_cannot_go_on() {
+    let mut p = person();
+    p.app.run(Command::Track);
+    p.clicks(10.0, 10.0);
+    // A pad of another net, which does not move aside.
+    p.points(10.0, 30.0);
+    p.waits_for_the_router();
+    p.clicks(10.0, 30.0);
+    p.presses(Key::Enter);
+    p.waits_for_the_router();
+    assert!(p.app.laid().is_none());
+    assert!(!tracks(&p, 1).is_empty());
+}
+
+#[test]
+fn it_starts_at_the_open_connection_that_is_shown() {
+    let mut p = person();
+    p.points(55.0, 38.0);
+    p.presses(Key::Letter('j'));
+    let chosen = p.has();
+    p.wait(1.0);
+    p.presses(Key::Letter('w'));
+    p.waits_for_the_router();
+    let head = p.app.laid().expect("a track is begun").0;
+    assert!(head.sheets.iter().any(|s| !s.bars.is_empty()));
+    p.presses(Key::Enter);
+    p.waits_for_the_router();
+    let net = if chosen[0].contains('A') { 1 } else { 2 };
+    assert!(!tracks(&p, net).is_empty(), "{chosen:?}");
+}
+
+#[test]
+fn a_track_is_dragged_and_stays_selected() {
+    let mut p = person();
+    p.clicks(18.0, 20.0);
+    p.wait(1.0);
+    assert_eq!(p.doc().selection, [Target::Item(p.doc().first_track)]);
+    p.drags([18.0, 20.0], [18.0, 17.0]);
+    p.waits_for_the_router();
+    let new = tracks(&p, 3);
+    assert_eq!(new.len(), 3);
+    assert!(new.contains(&[mm(18.0, 17.0), mm(22.0, 17.0)]), "{new:?}");
+    assert!(ends_at(&new, mm(15.0, 20.0)) && ends_at(&new, mm(25.0, 20.0)), "{new:?}");
+    assert_eq!(p.doc().selection.len(), 1);
+    p.app.run(Command::Undo);
+
+    // With the key it follows until the next click.
+    p.clicks(45.0, 20.0);
+    p.presses(Key::Letter('m'));
+    p.points(48.0, 24.0);
+    p.waits_for_the_router();
+    assert_eq!(p.app.laid().unwrap().2, [p.doc().first_via]);
+    p.presses(Key::Escape);
+    p.waits_for_the_router();
+    assert_eq!(p.doc().board.vias[0].position, mm(45.0, 20.0));
+    p.points(45.0, 20.0);
+    p.presses(Key::Letter('m'));
+    p.clicks(48.0, 24.0);
+    p.waits_for_the_router();
+    assert_eq!(p.doc().board.vias[0].position, mm(48.0, 24.0));
+}
+
+#[test]
+fn without_the_router_a_track_moves_alone() {
+    let mut p = person();
+    p.clicks(18.0, 20.0);
+    p.presses(Key::Letter('t'));
+    p.wait(1.0);
+    p.drags([18.0, 20.0], [18.0, 10.0]);
+    assert_eq!(tracks(&p, 3), [[mm(15.0, 10.0), mm(25.0, 10.0)]]);
+}
+
+#[test]
+fn keys_of_other_tools_work() {
+    let mut p = person();
+    p.app.prefs.origin = Some(Origin::Altium);
+    p.points(10.0, 10.0);
+    p.presses(Key::Letter('p'));
+    p.presses(Key::Letter('t'));
+    p.points(20.0, 14.0);
+    p.waits_for_the_router();
+    let bars = |p: &Person| -> Vec<_> {
+        let head = p.app.laid().unwrap().0;
+        head.sheets.iter().flat_map(|s| &s.bars).map(|b| (b.center, b.along)).collect()
+    };
+    let before = bars(&p);
+    // It bends the other way, and goes on.
+    p.presses(Key::Space);
+    p.waits_for_the_router();
+    assert_ne!(bars(&p), before);
+}
+
+#[test]
+fn nothing_is_lost_when_something_else_comes() {
+    let mut p = person();
+    p.app.run(Command::Track);
+    p.clicks(10.0, 10.0);
+    p.clicks(12.0, 14.0);
+    p.points(20.0, 14.0);
+    p.presses(Key::Letter('d'));
+    let new = tracks(&p, 1);
+    assert!(ends_at(&new, mm(12.0, 14.0)), "{new:?}");
+}
+
+#[test]
+fn the_width_can_be_chosen_on_the_way() {
+    let mut p = person();
+    p.app.run(Command::Track);
+    p.clicks(10.0, 10.0);
+    p.points(12.0, 10.0);
+    p.waits_for_the_router();
+    let widths = |p: &Person| -> Vec<i32> {
+        p.doc().board.tracks.iter().filter(|t| t.net.0 == 1).map(|t| t.width).collect()
+    };
+    p.presses(Key::Letter('w'));
+    p.clicks(14.0, 10.0);
+    p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
+    p.presses(Key::Letter('w'));
+    p.presses(Key::Letter('w'));
+    p.does(Event::Mods(Mods::default()));
+    p.points(16.0, 10.0);
+    p.presses(Key::Enter);
+    p.waits_for_the_router();
+    let new = widths(&p);
+    assert!(new.len() == 2 && new[0] > new[1], "{new:?}");
+}
+
+#[test]
+fn a_track_can_be_pulled_like_a_line() {
+    let mut p = person();
+    p.app.run(Command::Track);
+    p.points(10.0, 10.0);
+    p.does(Event::Press(Button::Left));
+    p.points(20.0, 10.0);
+    p.points(30.0, 10.0);
+    p.does(Event::Release(Button::Left));
+    p.waits_for_the_router();
+    assert!(ends_at(&tracks(&p, 1), mm(30.0, 10.0)));
+}
+
+/// A clock over a layer of ground that has a slot, and a clock pair of 100 ohms.
+fn fast() -> Person {
+    let slot = "(xy 1 1) (xy 29 1) (xy 29 35) (xy 31 35) (xy 31 1) (xy 59 1) (xy 59 39) (xy 1 39)";
+    let chip = |name: &str, x: i32| {
+        format!(
+            r#"(footprint "Package_DFN:QFN-56" (layer "F.Cu") (uuid "{name}") (at {x} 10)
+  (property "Reference" "{name}" (at 0 0) (layer "F.SilkS")) (property "Value" "CHIP" (at 0 0) (layer "F.Fab"))
+  (pad "1" smd rect (at 0 0) (size 0.3 0.2) (layers "F.Cu") (net 1 "/USB_D+") (pinfunction "USB_D+") (uuid "{name}1"))
+  (pad "2" smd rect (at 0 0.6) (size 0.3 0.2) (layers "F.Cu") (net 2 "/USB_D-") (pinfunction "USB_D-") (uuid "{name}2"))
+  (pad "3" smd rect (at 0 10) (size 0.3 0.2) (layers "F.Cu") (net 3 "/CLK") (pinfunction "CLK") (uuid "{name}3"))
+  (pad "4" smd rect (at 0 15) (size 0.3 0.2) (layers "F.Cu") (net 4 "GND") (pinfunction "GND") (uuid "{name}4")))"#
+        )
+    };
+    let text = format!(
+        r#"(kicad_pcb (version 20240108) (generator "test")
+  (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+  (setup (stackup
+    (layer "F.Cu" (type "copper") (thickness 0.035))
+    (layer "dielectric 1" (type "prepreg") (thickness 0.2) (epsilon_r 4.3))
+    (layer "In1.Cu" (type "copper") (thickness 0.0175))
+    (layer "dielectric 2" (type "core") (thickness 1.1) (epsilon_r 4.4))
+    (layer "In2.Cu" (type "copper") (thickness 0.0175))
+    (layer "dielectric 3" (type "prepreg") (thickness 0.2) (epsilon_r 4.3))
+    (layer "B.Cu" (type "copper") (thickness 0.035))))
+  (net 0 "") (net 1 "/USB_D+") (net 2 "/USB_D-") (net 3 "/CLK") (net 4 "GND")
+  (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts") (uuid "edge"))
+  {} {}
+  (zone (net 4) (net_name "GND") (layer "In1.Cu") (uuid "z1") (fill yes) (polygon (pts {slot}))
+    (filled_polygon (layer "In1.Cu") (pts {slot}))))"#,
+        chip("U1", 10),
+        chip("U2", 50)
+    );
+    let board = Board::parse(&text).unwrap();
+    let mut p = Person::at(Document::new("board.kicad_pcb".into(), board));
+    while p.app.is_looking_for_loose() {
+        p.wait(0.01);
+    }
+    p
+}
+
+impl Person {
+    fn waits_for_advice(&mut self) {
+        while self.app.is_routing() || self.app.is_advising() {
+            self.wait(0.01);
+        }
+    }
+}
+
+#[test]
+fn a_fast_track_gets_its_width_by_itself() {
+    let mut p = fast();
+    p.app.run(Command::Track);
+    p.points(10.0, 10.0);
+    p.waits_for_advice();
+    p.clicks(10.0, 10.0);
+    p.clicks(50.0, 10.0);
+    p.waits_for_advice();
+    let width = |p: &Person| p.doc().board.tracks[0].width;
+    assert!((210_000..=350_000).contains(&width(&p)), "{}", width(&p));
+    let needed = width(&p);
+    // What the person has chosen counts more.
+    p.app.run(Command::Undo);
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('w'));
+    p.clicks(50.0, 10.0);
+    p.waits_for_advice();
+    assert!(width(&p) > needed, "{needed}");
+}
+
+#[test]
+fn it_says_what_is_wrong_while_a_track_is_laid() {
+    let mut p = fast();
+    p.app.run(Command::Track);
+    p.clicks(10.0, 20.0);
+    p.points(25.0, 20.0);
+    p.waits_for_advice();
+    assert!(p.app.track_tips().is_empty(), "{:?}", p.app.track_tips());
+    p.points(45.0, 20.0);
+    p.waits_for_advice();
+    let keys: Vec<_> = p.app.track_tips().iter().map(|t| t.key).collect();
+    assert_eq!(keys, ["plane-gap"]);
+    p.points(25.0, 20.0);
+    p.waits_for_advice();
+    assert!(p.app.track_tips().is_empty());
+}

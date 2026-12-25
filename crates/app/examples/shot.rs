@@ -3,10 +3,10 @@
 //! `shot BOARD WIDTH HEIGHT SCALE STEP...` where a step is one of
 //! `at X Y`, `press`, `release`, `click`, `middle`, `wheel N`, `key NAME`, `type TEXT`, `new FOLDER/NAME`,
 //! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `sleep SECONDS` for work in the background, `models` until all 3D models
-//! are read, `save FILE`, `time`, and `took` for the step before
+//! are read, `router` until the router is done, `save FILE`, `time`, and `took` for the step before
 //! it. Places are in points.
 
-use ecad_app::app::App;
+use ecad_app::app::{App, Request};
 use ecad_app::gpu::Stage;
 use ecad_app::input::{Button, Event, Key, Mods};
 use std::sync::Arc;
@@ -51,6 +51,9 @@ fn main() -> Outcome<()> {
     // Where courses put their projects.
     app.home = std::env::var_os("ECAD_HOME").map(Into::into);
     app.recent = ecad_app::recent::load();
+    if let Some(folder) = std::env::var_os("ECAD_UNSAVED") {
+        app.rescue = Some(ecad_app::rescue::Rescue::new(folder.as_ref())?);
+    }
     // Scripts that are kept in a file.
     if let Some(file) = std::env::var_os("ECAD_SCRIPTS") {
         app.scripts.load(file.into());
@@ -94,6 +97,14 @@ fn main() -> Outcome<()> {
                 std::thread::sleep(std::time::Duration::from_secs_f64(next()?.parse()?));
                 run.settle(0.1);
             }
+            // Until the router has answered.
+            "router" => {
+                let from = Instant::now();
+                while run.app.is_routing() || run.app.is_advising() {
+                    run.app.update([], run.now);
+                }
+                println!("router {:7.1} ms", from.elapsed().as_secs_f64() * 1e3);
+            }
             "models" => {
                 while run.app.depth.waiting() > 0 {
                     std::thread::sleep(std::time::Duration::from_millis(5));
@@ -121,6 +132,8 @@ fn key(name: &str) -> Outcome<Key> {
         ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,
         ("up", ..) => Key::Up,
+        ("left", ..) => Key::Left,
+        ("right", ..) => Key::Right,
         ("backspace", ..) => Key::Backspace,
         ("pageup", ..) => Key::PageUp,
         ("pagedown", ..) => Key::PageDown,
@@ -137,6 +150,23 @@ impl Run {
         let from = Instant::now();
         self.app.update([e], self.now);
         self.took = from.elapsed().as_secs_f64() * 1e3;
+        if let Some(file) = std::env::var_os("ECAD_CLIPBOARD") {
+            self.share(file.as_ref());
+        }
+    }
+
+    /// A file stands in for the clipboard.
+    fn share(&mut self, file: &std::path::Path) {
+        for r in std::mem::take(&mut self.app.requests) {
+            match r {
+                Request::Copy(text) => drop(std::fs::write(file, text)),
+                Request::Paste => {
+                    let text = std::fs::read_to_string(file).unwrap_or_default();
+                    self.app.update([Event::Paste(text)], self.now);
+                }
+                _ => {}
+            }
+        }
     }
 
     fn draw(&mut self) -> bool {

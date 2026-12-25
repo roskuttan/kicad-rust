@@ -8,7 +8,7 @@ fn main() {
         let data = std::fs::read(&path).expect("a file");
         let file = ecad_altium::Compound::read(&data).expect("a compound file");
         let name = std::path::Path::new(&path).file_stem().unwrap().to_string_lossy().into_owned();
-        let import = ecad_altium::import_board(&name, &file).expect("a board");
+        let import = ecad_altium::import_board(&name, &file, &|_| None).expect("a board");
         let board = import.board.as_ref().unwrap();
         println!(
             "== {path}: footprints {} tracks {} vias {} zones {} drawings {} texts {} rules {}, {:.2} s",

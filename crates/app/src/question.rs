@@ -20,6 +20,8 @@ pub enum Question {
     Unsaved(Next),
     /// Another program has written the file.
     ChangedElsewhere(Option<Next>),
+    /// The program ended before this was saved.
+    Lost,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -53,13 +55,28 @@ impl App {
         }
     }
 
+    /// Saves as soon as the copper that belongs to the last change is there.
     pub(crate) fn save(&mut self, next: Option<Next>) {
+        if self.copper_is_coming() {
+            self.saving = Some(next);
+            return;
+        }
         let written = |(i, d): (usize, &Document)| i == 0 || d.is_unsaved();
         let conflict = self.halves().enumerate().any(|h| written(h) && h.1.changed_elsewhere());
         if conflict {
             self.question = Some(Question::ChangedElsewhere(next));
         } else {
             self.write(next);
+        }
+    }
+
+    /// Goes on with saving that has waited.
+    pub(crate) fn save_at_last(&mut self) {
+        if self.saving.is_some()
+            && !self.copper_is_coming()
+            && let Some(next) = self.saving.take()
+        {
+            self.save(next);
         }
     }
 
@@ -84,7 +101,8 @@ impl App {
         self.ui.covered = true;
         self.ui.fill(window, 0.0, Color::hex(0).fade(0.45));
         let name = self.doc.as_ref().map(|d| d.name()).unwrap_or_default();
-        let (title, note, choices): (_, _, &[(&str, Answer)]) = match question {
+        let note;
+        let (title, note, choices): (_, &str, &[(&str, Answer)]) = match question {
             Question::Unsaved(_) => (
                 format!("Save the changes to {name}?"),
                 "Without saving they are lost.",
@@ -99,15 +117,34 @@ impl App {
                 "Saving replaces what that program wrote.",
                 &[("Save anyway", Answer::Save), ("Cancel", Answer::Cancel)],
             ),
+            Question::Lost => {
+                let Some(lost) = self.rescue.as_ref().and_then(|r| r.lost.first()) else {
+                    self.question = None;
+                    return;
+                };
+                note = format!("The program stopped {}, before you saved.", lost.age());
+                (
+                    format!("Bring back your changes to {}?", lost.name()),
+                    &note,
+                    &[
+                        ("Bring them back", Answer::Save),
+                        ("Throw away", Answer::Leave),
+                        ("Later", Answer::Cancel),
+                    ],
+                )
+            }
         };
         let head = text(theme::TITLE, theme::TEXT).semibold();
-        let w = (self.ui.width(&title, head) + 48.0).max(380.0).min(window.w - 24.0);
+        let quiet = text(theme::BODY, theme::QUIET);
+        let button = text(theme::BODY, theme::INK).semibold();
+        let row: f32 = choices.iter().map(|c| self.ui.width(c.0, button) + 40.0).sum();
+        let inside = self.ui.width(&title, head).max(self.ui.width(note, quiet)).max(row - 8.0);
+        let w = (inside + 49.0).max(380.0).min(window.w - 24.0);
         let h = 146.0;
         let area = Area::new((window.w - w) / 2.0, (window.h - h) * 0.4, w, h);
         self.ui.panel(area);
         let mut rest = area.inset(24.0, 20.0);
         self.ui.text(rest.cut_top(22.0), Side::Left, &title, head);
-        let quiet = text(theme::BODY, theme::QUIET);
         self.ui.text(rest.cut_top(26.0), Side::Left, note, quiet);
         rest.cut_top(24.0);
         let mut row = rest.cut_top(34.0);
@@ -121,14 +158,12 @@ impl App {
             };
         }
         for (i, (label, choice)) in choices.iter().enumerate() {
-            let style = text(theme::BODY, theme::INK).semibold();
-            let place = row.cut_right(self.ui.width(label, style) + 32.0);
+            let place = row.cut_right(self.ui.width(label, button) + 32.0);
             row.cut_right(8.0);
             let clicked = if i == 0 {
                 self.ui.main_button(label, place)
             } else {
-                self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
-                self.ui.button(label, place, label, false)
+                self.ui.side_button(label, place, label)
             };
             if clicked {
                 answer = Some(*choice);
@@ -137,6 +172,9 @@ impl App {
         let Some(answer) = answer else { return };
         self.question = None;
         match (answer, question) {
+            (Answer::Cancel, Question::Lost) => self.ask_later(),
+            (Answer::Leave, Question::Lost) => self.throw_away(),
+            (Answer::Save, Question::Lost) => self.bring_back(),
             (Answer::Cancel, _) => {}
             (Answer::Leave, Question::Unsaved(next)) => self.go_on(next),
             (Answer::Leave, Question::ChangedElsewhere(_)) => {}

@@ -22,7 +22,7 @@ const CLOCK_FLAW: f64 = 0.05;
 /// The usual delay, where it need not be exact, in picoseconds per millimetre.
 pub(crate) const DELAY: f64 = 6.0;
 /// The impedance of most tracks, where it need not be exact.
-const OHMS: f64 = 50.0;
+pub(crate) const OHMS: f64 = 50.0;
 
 /// The copper of a net that is looked at.
 #[derive(Clone, Copy)]
@@ -94,7 +94,7 @@ impl Advisor {
             let all = around::losses(&self.picture, &self.lines.stack, &path.run, &path.around);
             all.into_iter().filter_map(|loss| self.gap(&net, path, &loss))
         });
-        tips.extend(together("plane-gap", "ground-plane", losses.collect()));
+        tips.extend(together("plane-gap", "return-path", losses.collect()));
         let changes = net.vias.iter().filter_map(|via| self.change(&net, via, &paths));
         tips.extend(together("return-via", "return-path", changes.collect()));
         tips.extend(self.mismatch(&net, &paths));
@@ -110,7 +110,7 @@ impl Advisor {
     }
 
     /// The part of a signal that may be lost at one place of its return path.
-    fn bearable(&self, net: NetId) -> f64 {
+    pub(crate) fn bearable(&self, net: NetId) -> f64 {
         let is_clock = matches!(self.intent.net(net).bus, Bus::Clock | Bus::ClockPair);
         if is_clock { CLOCK_FLAW } else { FLAW }
     }
@@ -144,6 +144,7 @@ impl Advisor {
         }
         let (name, before, after) =
             (self.full_name(net.net), self.name(exit.net), self.name(entry.net));
+        let own = self.name(net.net);
         let far = number(aside, 0);
         let (title, says) = if exit.net == entry.net {
             let way = match loss.detour {
@@ -151,7 +152,7 @@ impl Advisor {
                 _ => format!("has to go {far} mm around here"),
             };
             (
-                format!("Crosses a gap in {before}"),
+                format!("{own} crosses a gap in {before}"),
                 format!(
                     "The return current of {name} {way}, which makes noise. Cross where {before} is whole, or close the gap."
                 ),
@@ -162,7 +163,7 @@ impl Advisor {
                 _ => format!("has to go {far} mm aside"),
             };
             (
-                "Crosses between two planes".to_owned(),
+                format!("{own} crosses between two planes"),
                 format!(
                     "The return current of {name} {way} from {before} to {after} here. Stay over one of them, or put a capacitor between them beside the track."
                 ),
@@ -242,7 +243,7 @@ impl Advisor {
             let says = format!(
                 "{name} changes from over {m} to over {n} here, and {far}. Put a capacitor between {m} and {n} within {near} mm, or stay near one of them."
             );
-            let title = "Return current cannot follow".to_owned();
+            let title = format!("The return current of {} cannot follow", self.name(net.net));
             return Some(Trouble {
                 part: worst.part,
                 at: via.at,
@@ -260,7 +261,7 @@ impl Advisor {
         };
         let place = self.room.for_via(worst.nets[0], via.at, worst.enough.min(3.0), fits);
         let fix = place.map(|at| self.add_via(worst.nets[0], at));
-        let title = format!("Needs a {m} via beside it");
+        let title = format!("{} needs a {m} via beside it", self.name(net.net));
         Some(Trouble {
             part: worst.part,
             at: via.at,
@@ -320,7 +321,7 @@ impl Advisor {
             number(needs.skew / DELAY, 1),
         );
         let nodes = |net: NetId| of(net).0.iter().map(|t| t.node);
-        let title = "One line of the pair is longer";
+        let title = format!("{} and {} are not equally long", self.name(p), self.name(n));
         let tip = Tip::new("pair-skew", Level::Advice, title).says(says).basis(Basis::Calculated);
         Some(tip.lesson("pairs").about(nodes(shorter).chain(nodes(longer))))
     }

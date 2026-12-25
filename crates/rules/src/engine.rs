@@ -161,6 +161,17 @@ impl Rules {
         f.pads.iter().filter(|p| tie_of(groups, p) == Some(own)).collect()
     }
 
+    /// The largest minimum that rules of a kind ask for. `None` if they ask for nothing.
+    pub fn worst(&self, kind: Kind) -> Option<Nm> {
+        let min = |e: &Entry| self.all[e.rule].constraints[e.constraint].range.min;
+        self.by_kind[kind as usize].iter().filter_map(min).max().filter(|&m| m > 0)
+    }
+
+    /// The name that people gave a layer, else its own.
+    pub fn layer_name(&self, layer: Layer) -> &str {
+        self.known.layer_names.of(layer)
+    }
+
     /// The largest distance that some rule, zone or pad asks for. Things further apart than this
     /// cannot be too close.
     pub fn worst_clearance(&self, board: &Board) -> Nm {
@@ -437,13 +448,15 @@ impl<'c, 'a> Question<'c, 'a> {
             Kind::Clearance | Kind::HoleClearance => {
                 let mut best = (0, String::new());
                 let items = [Some(self.cx.a), self.cx.b];
-                for (item, other_off_copper) in items.into_iter().zip([self.off_copper[1], self.off_copper[0]]) {
+                let others_off_copper = [self.off_copper[1], self.off_copper[0]];
+                for (i, (item, other_off_copper)) in items.into_iter().zip(others_off_copper).enumerate() {
                     let Some(Item::Pad(f, p)) = item.filter(|_| !other_off_copper) else { continue };
                     let of_footprint = || locals.footprint(f).and_then(|l| l.clearance);
                     let wish = p.clearance.map(|c| (c, "pad".to_owned()));
                     let wish = wish.or_else(|| Some((of_footprint()?, format!("footprint {}", f.reference()))));
+                    // Imported boards have wishes below zero. Of the second item, such a wish is ignored.
                     if let Some(wish) = wish
-                        && (wish.0 > best.0 || best.1.is_empty())
+                        && (i == 0 || wish.0 > best.0)
                     {
                         best = wish;
                     }
