@@ -165,7 +165,7 @@ impl Curves {
     }
 
     /// The drawings of a custom pad joined with its anchor, in the pad's own coordinates.
-    fn merged(self, copper: &PadCopper) -> PolySet {
+    pub fn merged(self, copper: &PadCopper) -> PolySet {
         let PadShape::Custom { round_anchor, shapes } = &copper.shape else { return PolySet::new() };
         let half = pt(copper.size.x / 2, copper.size.y / 2);
         let mut out = if *round_anchor {

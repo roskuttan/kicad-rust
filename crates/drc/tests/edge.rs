@@ -1,29 +1,9 @@
 //! The board's outline, what is too close to it, and silkscreen.
 
-use ecad_board::Board;
-use ecad_drc::{Finding, Kind, check};
-use std::path::Path;
+mod common;
 
-const LAYERS: &str = r#"(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user)
-    (5 "F.SilkS" user) (7 "B.SilkS" user) (25 "Edge.Cuts" user) (35 "F.Fab" user))"#;
-
-/// What is found on a board that has a file with these rules next to it.
-fn findings(name: &str, rules: &str, items: &str, wanted: &[Kind]) -> Vec<Finding<Kind>> {
-    let mut board = Board::parse(format!("(kicad_pcb (version 20260206) {LAYERS} {items})")).unwrap();
-    board.path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name).with_extension("kicad_pcb");
-    std::fs::write(board.path.with_extension("kicad_dru"), format!("(version 1) {rules}")).unwrap();
-    let checked = check(board, true);
-    assert!(checked.rule_error.is_none());
-    checked.findings.into_iter().filter(|f| wanted.contains(&f.kind)).collect()
-}
-
-fn messages(found: &[Finding<Kind>]) -> Vec<&str> {
-    found.iter().map(|f| &f.message[..]).collect()
-}
-
-fn at(found: &Finding<Kind>) -> (i32, i32) {
-    (found.at.x, found.at.y)
-}
+use common::{at, findings, messages};
+use ecad_drc::{Finding, Kind};
 
 fn line(id: &str, layer: &str, from: &str, to: &str) -> String {
     let pen = "(stroke (width 0.1) (type solid))";

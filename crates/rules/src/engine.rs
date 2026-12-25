@@ -161,6 +161,11 @@ impl Rules {
         f.pads.iter().filter(|p| tie_of(groups, p) == Some(own)).collect()
     }
 
+    /// The nets that a pad or drawing of a net tie joins on purpose.
+    pub fn joined_nets(&self, item: Item) -> &[NetId] {
+        item.node().and_then(|n| self.net_ties.get(&n)).map_or(&[], Vec::as_slice)
+    }
+
     /// The largest minimum that rules of a kind ask for. `None` if they ask for nothing.
     pub fn worst(&self, kind: Kind) -> Option<Nm> {
         let min = |e: &Entry| self.all[e.rule].constraints[e.constraint].range.min;
