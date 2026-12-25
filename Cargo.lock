@@ -706,6 +706,7 @@ dependencies = [
  "ecad-library",
  "ecad-neat",
  "ecad-package",
+ "ecad-paper",
  "ecad-parts",
  "ecad-render",
  "ecad-roles",
@@ -1014,6 +1015,16 @@ dependencies = [
  "ecad-library",
  "ecad-sexpr",
  "serde_yaml_ng",
+]
+
+[[package]]
+name = "ecad-paper"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-scene",
+ "flate2",
 ]
 
 [[package]]

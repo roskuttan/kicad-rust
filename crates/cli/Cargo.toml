@@ -34,6 +34,7 @@ ecad-schematic.workspace = true
 ecad-script.workspace = true
 ecad-neat.workspace = true
 ecad-package.workspace = true
+ecad-paper.workspace = true
 ecad-parts.workspace = true
 ecad-render.workspace = true
 ecad-intent.workspace = true

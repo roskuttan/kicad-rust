@@ -13,6 +13,7 @@ mod import;
 mod info;
 mod intent;
 mod make;
+mod print;
 mod join;
 mod mistakes;
 mod netlist;
@@ -44,6 +45,11 @@ ecad: tools for KiCad boards and schematics
       --replace                 even if there are such files already
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
       --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
+  ecad print FILE OUT.pdf       all pages of a schematic, or all layers of a board in true size
+      or OUT.svg                a file for each page or layer
+      --page N                  only this page of a schematic
+      --layers F.Cu,Edge.Cuts   these layers on one page, the last on top; --back: from behind
+      --black  --scale NUMBER   without colours; larger or smaller
   ecad netlist SCHEMATIC        what connects to what, under KiCad's net names
   ecad simulate SCHEMATIC       simulate what the schematic or its workbook asks for
       --run \".tran 1u 10m\"     or an analysis of your own: .op, .dc, .ac or .tran
@@ -161,6 +167,7 @@ fn main() -> ExitCode {
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["parts", what, words @ ..] => parts::run(what, words),
         ["variants", schematic, words @ ..] => variants::run(schematic, words),
+        ["print", file, out, options @ ..] => print::run(file, out, options),
         ["make", schematic, options @ ..] => make::run(schematic, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),

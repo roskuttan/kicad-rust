@@ -57,8 +57,34 @@ pub fn pen_width(size: Pt, thickness: Option<Nm>, bold: bool) -> Nm {
     pen.min(round(size.x.saturating_abs().min(size.y.saturating_abs()) as f64 * 0.25))
 }
 
-/// Calls `stroke` with each pen stroke of `text`. A stroke of one point is a dot.
-pub fn layout(text: &str, at: Pt, style: &Style, mut stroke: impl FnMut(&[Vec2])) {
+/// One line of a text in its place.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Run {
+    /// Without the marks for overbars and small letters.
+    pub text: String,
+    /// The left end of the baseline.
+    pub start: Vec2,
+    pub width: Nm,
+}
+
+/// The lines of a text that is not mirrored, where [`layout`] draws them.
+pub fn lines(text: &str, at: Pt, style: &Style) -> Vec<Run> {
+    let one = |(line, start): (&str, Pt)| {
+        let words = markup::parse(line).into_iter().filter_map(|e| match e {
+            Event::Text(t) => Some(t),
+            _ => None,
+        });
+        Run {
+            text: words.collect(),
+            start: (start - at).vec().rotated(style.angle) + at.vec(),
+            width: advance(line, style.size),
+        }
+    };
+    starts(text, at, style).into_iter().map(one).collect()
+}
+
+/// Each line and the left end of its baseline, before it is turned.
+fn starts<'a>(text: &'a str, at: Pt, style: &Style) -> Vec<(&'a str, Pt)> {
     let size = style.size;
     let pitch = (size.y as f64 * LINE_PITCH * style.line_spacing) as i32;
     // As in KiCad, a line break at the very end does not start another line.
@@ -74,7 +100,20 @@ pub fn layout(text: &str, at: Pt, style: &Style, mut stroke: impl FnMut(&[Vec2])
         Align::Center => offset.y = offset.y.saturating_sub(height / 2),
         Align::End => offset.y = offset.y.saturating_sub(height),
     }
+    let place = |(i, line): (usize, &'a str)| {
+        let x = match style.h_align {
+            Align::Start => offset.x,
+            Align::Center => -(advance(line, size) / 2),
+            Align::End => -(advance(line, size).saturating_add(offset.x)),
+        };
+        let y = offset.y.saturating_add(pitch.saturating_mul(i32::try_from(i).unwrap_or(i32::MAX)));
+        (line, at + pt(x, y))
+    };
+    lines.into_iter().enumerate().map(place).collect()
+}
 
+/// Calls `stroke` with each pen stroke of `text`. A stroke of one point is a dot.
+pub fn layout(text: &str, at: Pt, style: &Style, mut stroke: impl FnMut(&[Vec2])) {
     let mut buffer = Vec::new();
     let mut place = |points: &mut dyn Iterator<Item = Vec2>| {
         buffer.clear();
@@ -88,14 +127,8 @@ pub fn layout(text: &str, at: Pt, style: &Style, mut stroke: impl FnMut(&[Vec2])
             stroke(&buffer);
         }
     };
-    for (i, line) in lines.iter().enumerate() {
-        let x = match style.h_align {
-            Align::Start => offset.x,
-            Align::Center => -(advance(line, size) / 2),
-            Align::End => -(advance(line, size).saturating_add(offset.x)),
-        };
-        let y = offset.y.saturating_add(pitch.saturating_mul(i32::try_from(i).unwrap_or(i32::MAX)));
-        run(line, at + pt(x, y), size, style.italic, Some(&mut place), None);
+    for (line, start) in starts(text, at, style) {
+        run(line, start, style.size, style.italic, Some(&mut place), None);
     }
 }
 
