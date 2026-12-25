@@ -24,13 +24,13 @@ pub struct Added {
 
 /// How a net goes on somewhere else on the page.
 #[derive(Clone, PartialEq, Debug)]
-enum Tip {
+pub(crate) enum Tip {
     Power(String),
     Label(LabelKind, String),
 }
 
 #[derive(Clone, Debug)]
-enum Thing {
+pub(crate) enum Thing {
     Part { lib: String, at: Pt, quarters: u32, value: String, footprint: String },
     Tip { tip: Tip, at: Pt, out: Pt, ground: bool },
     Wire(Vec<Pt>),
@@ -278,7 +278,7 @@ fn power_name(design: &Design, nets: &Nets, net: usize) -> Option<String> {
 }
 
 /// The room that a tip takes at a point.
-fn tip_box(tip: &Tip, at: Pt, out: Pt) -> Rect {
+pub(crate) fn tip_box(tip: &Tip, at: Pt, out: Pt) -> Rect {
     match tip {
         Tip::Power(name) => {
             let half = (width(name) / 2).max(STEP);
@@ -829,10 +829,11 @@ fn joined(
 }
 
 /// What is going to be drawn on one page.
-struct Plan {
-    sheet: usize,
-    things: Vec<Thing>,
-    joins: Vec<Vec<(usize, usize)>>,
+pub(crate) struct Plan {
+    pub sheet: usize,
+    pub things: Vec<Thing>,
+    /// Pins, by part and place in its symbol, that the drawing connects.
+    pub joins: Vec<Vec<(usize, usize)>>,
 }
 
 /// Draws parts on the page of their chip and connects them, in one step that can be undone.
@@ -862,9 +863,21 @@ pub fn add(design: &mut Design, advice: &[Advice]) -> Result<Added, EditError> {
     if plans.is_empty() {
         return Ok(Added { parts: Vec::new(), left });
     }
+    let parts = carry_out(design, "Add parts around a chip", &nets, &plans)?;
+    Ok(Added { parts, left })
+}
+
+/// Draws the plans in one step and says which parts are new. If other nets than planned would
+/// change, nothing is drawn.
+pub(crate) fn carry_out(
+    design: &mut Design,
+    title: &str,
+    nets: &Nets,
+    plans: &[Plan],
+) -> Result<Vec<String>, EditError> {
     let old: BTreeSet<(usize, NodeId)> =
         design.parts.iter().map(|p| (p.sheet, design.symbol(p).node)).collect();
-    let mut before = joined(&nets, design, &old);
+    let mut before = joined(nets, design, &old);
     for join in plans.iter().flat_map(|p| &p.joins).filter(|j| j.len() > 1) {
         let item = |(part, pin): (usize, usize)| {
             let p = &design.parts[part];
@@ -879,7 +892,7 @@ pub fn add(design: &mut Design, advice: &[Advice]) -> Result<Added, EditError> {
         before = rest.into_iter().collect();
     }
     let pages: Vec<usize> = plans.iter().map(|p| design.sheets[p.sheet].page).collect();
-    let parts = design.edit_all("Add parts around a chip", |all| {
+    design.edit_all(title, |all| {
         let mut new = Vec::new();
         for (plan, page) in plans.iter().zip(&pages) {
             new.extend(apply(all, *page, &plan.things)?.into_iter().map(|n| (plan.sheet, n)));
@@ -889,13 +902,12 @@ pub fn add(design: &mut Design, advice: &[Advice]) -> Result<Added, EditError> {
         if joined(&nets, now, &old) != before {
             return Err(EditError::Unsupported(
                 now.pages[pages[0]].1.doc.root(),
-                "the new parts would join nets",
+                "this would join other nets",
             ));
         }
         let own = now.parts.iter().filter(|p| new.contains(&(p.sheet, now.symbol(p).node)));
         Ok(own.map(|p| p.reference.clone()).collect::<Vec<_>>())
-    })?;
-    Ok(Added { parts, left })
+    })
 }
 
 fn apply(all: &mut EditAll, page: usize, things: &[Thing]) -> Result<Vec<NodeId>, EditError> {
