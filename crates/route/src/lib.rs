@@ -43,6 +43,7 @@ mod slide;
 mod tests;
 mod trail;
 mod triangle;
+mod tune;
 mod via;
 mod walk;
 mod wide;
@@ -54,4 +55,7 @@ pub use pick::{Grid, Pointer, Spot};
 pub use places::Place;
 pub use router::{Refusal, Router, Starts, Wish};
 pub use settings::{Mode, Settings, Sizes, Tidying};
+pub use tune::{
+    Corners, Near, Pattern, Purpose, Reason, SavedShape, Shaped, Side, Task, Tuner, Tuning,
+};
 pub use world::ItemId;

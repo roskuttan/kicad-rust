@@ -1039,6 +1039,35 @@ impl<'a> World<'a> {
         World::sorted(found)
     }
 
+    /// Everything that can matter to a track in a box, and holes.
+    pub fn around(&self, node: NodeId, area: &Rect, layer: i16) -> Vec<ItemId> {
+        let (area, layers) = (area.grown(self.max_clearance), Layers::one(layer));
+        let own = self.node(node);
+        let mut found = Vec::new();
+        own.index.visit(&area, layers, |id| {
+            // The board's trees can still hold some that were removed.
+            if node != ROOT || self.owner(id) == Some(ROOT) {
+                found.push(id);
+            }
+            true
+        });
+        if node != ROOT {
+            self.node(ROOT).index.visit(&area, layers, |id| {
+                if self.owner(id) == Some(ROOT) && !own.hidden.contains(&id) {
+                    found.push(id);
+                }
+                true
+            });
+        }
+        found
+    }
+
+    /// How far a track of another net has to stay away from something. None if it may touch.
+    pub fn distance_for(&self, id: ItemId, track: &Thing) -> Option<Nm> {
+        let thing = self.thing(id);
+        self.effective_clearance(&thing, track, &Search::default())
+    }
+
     /// The first thing found in the way of a line, if any.
     pub fn line_hit(&self, node: NodeId, line: &Line, search: &Search) -> Option<Obstacle> {
         let tracks = line.chain.iter().map(|s| line.track(s));

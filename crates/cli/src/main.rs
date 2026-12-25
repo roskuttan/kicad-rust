@@ -31,6 +31,7 @@ mod simulate;
 mod tidy;
 mod trace;
 mod track;
+mod tune;
 mod update;
 mod variants;
 mod widths;
@@ -181,6 +182,16 @@ ecad: tools for KiCad boards and schematics
       --around                  don't push anything
       --far                     as far as there is room, if there is none at the end
       -o FILE  --try            save it there, or nothing
+  ecad tune BOARD [NET...]      make tracks as long as the rules of the board and its fast pairs
+                                need, or only those nets, all as long as the longest of them.
+                                Names may have * and ?, and leave out the sheet and bus, as in \"DQ?\"
+      --to MM                   this long, not as the longest
+      --shape NAME              accordion, trombone or sawtooth; if left out, what fits best
+      --height MM  --space MM   how far from the track, and between two legs of a shape
+      --chamfer                 cut corners, not round ones
+      --again                   take off the shapes that are there first, also good ones
+      --list                    only say how long they are
+      -o FILE  --try            save it there, or nothing
   ecad intent BOARD             what each net carries: USB, clocks, supplies and their currents
   ecad widths BOARD [--gap MM]  the layer stack, and track widths for usual impedances
   ecad script FILE SCRIPT       read and change a board or a schematic with a script; \"-\" reads
@@ -224,6 +235,7 @@ fn main() -> ExitCode {
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),
         ["drag", board, words @ ..] => drag::run(board, words),
+        ["tune", board, words @ ..] => tune::run(board, words),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),
         ["script", "--guide"] => {
