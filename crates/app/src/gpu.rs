@@ -6,6 +6,7 @@
 use crate::text::{ATLAS, Patch};
 use crate::ui::Quad;
 use bytemuck::{Pod, Zeroable};
+use ecad_geom::Pt;
 use ecad_render::{Model, Paint, Renderer, View, look};
 use ecad_scene::Scene;
 use std::mem::size_of;
@@ -44,6 +45,8 @@ pub struct Frame<'a> {
     pub grid: Option<Grid>,
     /// Layers and opacity of each [`Part`].
     pub parts: [(Vec<Paint>, f32); PARTS],
+    /// How far the selection is from its place on the board.
+    pub moved: Pt,
     pub quads: &'a [Quad],
     pub patches: Vec<Patch>,
 }
@@ -299,8 +302,15 @@ impl Stage {
         // Lets finished work report how long it took.
         let _ = self.device().poll(wgpu::PollType::Poll);
         let mut blurred = false;
+        let center = frame.view.center;
+        let center = Pt {
+            x: center.x.saturating_sub(frame.moved.x),
+            y: center.y.saturating_sub(frame.moved.y),
+        };
+        let moved = View { center, ..frame.view };
         for (i, (paints, opacity)) in frame.parts.iter().enumerate() {
-            blurred |= self.update(i, &frame.view, paints, *opacity);
+            let view = if i == Part::Selection as usize { &moved } else { &frame.view };
+            blurred |= self.update(i, view, paints, *opacity);
         }
         self.upload(&frame);
 

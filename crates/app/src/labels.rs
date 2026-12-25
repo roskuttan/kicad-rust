@@ -79,9 +79,15 @@ impl App {
         let (Some(doc), Some(top)) = (&self.doc, self.top_copper()) else { return };
         let (scale, seen) = (self.camera.scale(), self.seen());
         let selected: HashSet<Target> = doc.selection.iter().copied().collect();
+        let moving = self.moving.as_ref().filter(|m| !m.copy);
         let least = (SMALLEST * self.ui.scale) as f64 / scale;
         for n in doc.wide_pads.iter().take_while(|n| n.width as f64 >= least) {
-            if n.bounds.touches(&seen) {
+            let moves = moving.filter(|m| m.targets.contains(&Target::Footprint(n.index.0)));
+            if moves.is_some_and(|m| !m.steps.is_empty()) {
+                continue;
+            }
+            let by = moves.map_or(pt(0, 0), |m| m.by);
+            if moves.is_some() || n.bounds.touches(&seen) {
                 let fp = &doc.board.footprints[n.index.0 as usize];
                 let p = &fp.pads[n.index.1 as usize];
                 if !p.layers.contains(top) {
@@ -92,7 +98,7 @@ impl App {
                 if size[0].min(size[1]) < (SMALLEST * self.ui.scale) as f64 {
                     continue;
                 }
-                let at = p.position.vec() + copper.offset.vec().rotated(p.angle);
+                let at = (p.position + by).vec() + copper.offset.vec().rotated(p.angle);
                 if !seen.contains(at.round()) {
                     continue;
                 }

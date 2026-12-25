@@ -3,6 +3,7 @@
 use ecad_app::app::{App, Command, Request};
 use ecad_app::document::{Document, Target};
 use ecad_app::input::{Button, Event, Key, Mods};
+use ecad_app::question::{Next, Question};
 use ecad_board::{Board, Layer};
 use ecad_scene::{Source, Surface};
 use std::path::PathBuf;
@@ -254,4 +255,245 @@ fn tracks_follow_each_other_in_the_items() {
     for i in 0..d.board.tracks.len() as u32 {
         assert_eq!(d.item(d.first_track + i).source, Source::Track(i));
     }
+}
+
+fn mm(p: ecad_geom::Pt) -> [f64; 2] {
+    [p.x as f64 / 1e6, p.y as f64 / 1e6]
+}
+
+impl Person {
+    fn command(&mut self, letter: char) {
+        self.does(Event::Mods(Mods { command: true, ..Mods::default() }));
+        self.presses(Key::Letter(letter));
+        self.does(Event::Mods(Mods::default()));
+    }
+
+    fn part(&self, i: usize) -> [f64; 2] {
+        mm(self.doc().board.footprints[i].transform.translate)
+    }
+
+    fn text(&self) -> String {
+        self.doc().board.doc.write(ecad_sexpr::Style::Normal)
+    }
+
+    /// Puts the open board into a file of its own.
+    fn keeps_in_a_file(&mut self, name: &str) -> PathBuf {
+        let file =
+            std::env::temp_dir().join(format!("ecad-{name}-{}.kicad_pcb", std::process::id()));
+        if let Some(doc) = &mut self.app.doc {
+            doc.path = file.clone();
+        }
+        file
+    }
+}
+
+#[test]
+fn a_selected_part_can_be_dragged_and_lands_on_the_grid() {
+    let mut p = Person::new();
+    let before = p.text();
+    // Not selected yet, so this draws a box.
+    p.drags([10.0, 10.0], [10.0, 16.0]);
+    assert_eq!(p.part(0), [10.0, 10.0]);
+    p.clicks(10.0, 10.0);
+    p.wait(1.0);
+    p.drags([10.2, 10.1], [13.3, 14.0]);
+    assert_eq!(p.part(0), [13.0, 14.0]);
+    assert_eq!(p.has(), ["Part on the front  R1"]);
+    p.command('z');
+    assert_eq!(p.part(0), [10.0, 10.0]);
+    assert_eq!(p.text(), before);
+    p.command('y');
+    assert_eq!(p.part(0), [13.0, 14.0]);
+}
+
+#[test]
+fn dragging_a_pad_moves_its_part() {
+    let mut p = Person::new();
+    p.clicks(8.0, 10.0);
+    p.wait(1.0);
+    p.drags([8.0, 10.0], [8.0, 12.0]);
+    assert_eq!(p.part(0), [10.0, 12.0]);
+}
+
+#[test]
+fn a_move_can_be_turned_flipped_and_dropped() {
+    let mut p = Person::new();
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('m'));
+    p.points(10.0, 14.0);
+    p.presses(Key::Letter('r'));
+    p.presses(Key::Letter('f'));
+    assert_eq!(p.part(0), [10.0, 10.0], "nothing changes before it is put down");
+    p.presses(Key::Escape);
+    assert_eq!(p.doc().board.next_undo(), None);
+    assert_eq!(p.has(), ["Part on the front  R1"]);
+
+    p.points(10.0, 10.0);
+    p.presses(Key::Letter('m'));
+    p.presses(Key::Letter('r'));
+    p.presses(Key::Letter('f'));
+    p.clicks(10.0, 14.0);
+    let part = &p.doc().board.footprints[0];
+    assert_eq!((mm(part.transform.translate), part.side), ([10.0, 14.0], Layer::B_CU));
+    // A quarter turn puts pad 1 below, and flipping from left to right leaves it there.
+    assert_eq!(mm(part.pads[0].position), [10.0, 16.0]);
+    assert_eq!(p.has(), ["Part on the back  R1"]);
+}
+
+#[test]
+fn what_is_shown_while_moving_is_what_comes_out() {
+    let mut p = Person::new();
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('m'));
+    for key in ['r', 'f', 'r', 'r', 'f', 'r', 'f'] {
+        p.presses(Key::Letter(key));
+    }
+    p.points(15.0, 12.0);
+    let copper = |s: &ecad_scene::Scene, by: ecad_geom::Pt| {
+        let sheets =
+            s.sheets.iter().filter(|s| matches!(s.surface, Surface::Layer(l) if l.is_copper()));
+        let bars = sheets.flat_map(|s| s.bars.iter().map(|b| (s.surface, *b)));
+        let mut all: Vec<String> = bars
+            .map(|(on, b)| {
+                // Both ends of a bar are alike.
+                let along = b.along.map(|v| v.abs().round() as i64);
+                let at = [b.center[0] + by.x, b.center[1] + by.y];
+                format!("{on:?} {at:?} {along:?} {} {}", b.across, b.radius)
+            })
+            .collect();
+        all.sort();
+        all
+    };
+    let (scene, by) = p.app.in_motion().expect("the part moves");
+    let shown = copper(scene, by);
+    p.clicks(15.0, 12.0);
+    let put = copper(&p.doc().extract(&p.doc().selection), ecad_geom::pt(0, 0));
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown, put);
+}
+
+#[test]
+fn turning_works_without_moving() {
+    let mut p = Person::new();
+    p.clicks(10.0, 10.0);
+    for _ in 0..4 {
+        p.presses(Key::Letter('r'));
+    }
+    assert_eq!(mm(p.doc().board.footprints[0].pads[0].position), [8.0, 10.0]);
+    p.presses(Key::Letter('r'));
+    assert_eq!(mm(p.doc().board.footprints[0].pads[0].position), [10.0, 12.0]);
+}
+
+#[test]
+fn copies_follow_the_pointer_and_are_selected() {
+    let mut p = Person::new();
+    p.clicks(10.0, 10.0);
+    p.command('d');
+    p.clicks(10.0, 15.0);
+    assert_eq!(p.doc().board.footprints.len(), 3);
+    assert_eq!(p.has(), ["Part on the front  R1"]);
+    let [Target::Footprint(new)] = p.doc().selection[..] else { panic!("one part is selected") };
+    assert_eq!(p.part(new as usize), [10.0, 15.0]);
+    p.command('z');
+    assert_eq!(p.doc().board.footprints.len(), 2);
+    assert!(p.has().is_empty());
+}
+
+#[test]
+fn delete_takes_parts_and_the_tracks_of_a_net() {
+    let mut p = Person::new();
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Delete);
+    assert_eq!(p.doc().board.footprints.len(), 1);
+    assert!(p.has().is_empty());
+    p.clicks(20.0, 10.0);
+    p.presses(Key::Letter('n'));
+    assert_eq!(p.has(), ["Net  /power/VCC"]);
+    p.presses(Key::Delete);
+    assert_eq!(p.doc().board.tracks.len(), 1);
+    assert_eq!(p.doc().board.footprints[0].pads.len(), 2);
+    p.command('z');
+    p.command('z');
+    assert_eq!((p.doc().board.footprints.len(), p.doc().board.tracks.len()), (2, 2));
+}
+
+#[test]
+fn locked_things_stay() {
+    let mut p = Person::new();
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('l'));
+    p.wait(1.0);
+    p.drags([10.0, 10.0], [15.0, 15.0]);
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('r'));
+    p.presses(Key::Delete);
+    assert_eq!((p.part(0), p.doc().board.footprints.len()), ([10.0, 10.0], 2));
+    p.presses(Key::Letter('l'));
+    p.presses(Key::Delete);
+    assert_eq!(p.doc().board.footprints.len(), 1);
+}
+
+#[test]
+fn unsaved_work_is_not_lost() {
+    let mut p = Person::new();
+    let file = p.keeps_in_a_file("unsaved");
+    p.app.requests.clear();
+    p.app.leave(Next::Close);
+    assert_eq!(p.app.requests, [Request::Close], "without changes it closes at once");
+    p.app.requests.clear();
+
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('r'));
+    assert_eq!(p.app.requests, [Request::Title(format!("• {}", p.doc().name()))]);
+    p.app.requests.clear();
+    p.app.leave(Next::Close);
+    assert_eq!(p.app.question, Some(Question::Unsaved(Next::Close)));
+    p.presses(Key::Escape);
+    assert!(p.app.question.is_none() && p.app.requests.is_empty());
+    p.app.leave(Next::Close);
+    p.presses(Key::Enter);
+    assert!(p.app.requests.contains(&Request::Close));
+    assert_eq!(std::fs::read_to_string(&file).expect("it was saved"), p.text());
+
+    // Undo leads away from what is saved, and redo back to it.
+    p.command('z');
+    assert!(p.doc().is_unsaved());
+    p.command('y');
+    assert!(!p.doc().is_unsaved());
+    // After another change nothing leads back to it.
+    p.command('z');
+    p.presses(Key::Letter('f'));
+    assert!(p.doc().is_unsaved());
+    p.command('z');
+    assert!(p.doc().is_unsaved());
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn a_file_changed_by_another_program_is_not_overwritten_silently() {
+    let mut p = Person::new();
+    let file = p.keeps_in_a_file("elsewhere");
+    p.command('s');
+    std::fs::write(&file, "something else").expect("a file can be written");
+    p.command('s');
+    assert_eq!(p.app.question, Some(Question::ChangedElsewhere(None)));
+    p.presses(Key::Escape);
+    assert_eq!(std::fs::read_to_string(&file).expect("it is there"), "something else");
+    p.command('s');
+    p.presses(Key::Enter);
+    assert_eq!(std::fs::read_to_string(&file).expect("it is there"), p.text());
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn a_board_that_cannot_be_saved_says_so() {
+    let mut p = Person::new();
+    if let Some(doc) = &mut p.app.doc {
+        doc.path = PathBuf::from("/no/such/folder/a.kicad_pcb");
+    }
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('r'));
+    p.command('s');
+    assert!(p.app.notice.as_ref().is_some_and(|n| n.error));
+    assert!(p.doc().is_unsaved());
 }

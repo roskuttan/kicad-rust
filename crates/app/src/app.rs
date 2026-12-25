@@ -1,11 +1,13 @@
 //! The app itself, without a window: takes events, gives frames.
 
 use crate::camera::{Camera, Insets, Point};
-use crate::document::{Document, Preset, Target};
+use crate::document::{Document, Preset, Target, is_zone};
 use crate::facts::Unit;
 use crate::gpu::{Frame, Grid, Part, Stage};
 use crate::input::{Button, Cursor, Event, Key, Mods};
+use crate::moving::{Moving, Step};
 use crate::panels::Palette;
+use crate::question::{Next, Question};
 use crate::text::Letters;
 use crate::theme;
 use crate::ui::{Area, Ui};
@@ -35,6 +37,9 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub enum Request {
     ChooseFile,
     Title(String),
+    /// A board was opened, so the list of recent ones is new.
+    Recent,
+    Close,
 }
 
 macro_rules! commands {
@@ -59,9 +64,19 @@ macro_rules! commands {
 commands! {
     Open "Open board…" "Ctrl O",
     Search "Search" "Ctrl K",
+    Save "Save" "Ctrl S",
+    Undo "Undo" "Ctrl Z",
+    Redo "Redo" "Ctrl Shift Z",
+    Move "Move" "M",
+    Turn "Rotate" "R",
+    TurnBack "Rotate the other way" "Shift R",
+    Swap "Move to the other side" "F",
+    Duplicate "Duplicate" "Ctrl D",
+    Delete "Delete" "Del",
+    Lock "Lock or unlock" "L",
     Fit "Show the whole board" "Home",
     ZoomToSelection "Zoom to selection" "Z",
-    Flip "Flip the board over" "F",
+    Flip "Flip the board over" "Shift F",
     SelectNet "Select the whole net" "N",
     Front "Show front layers" "1",
     Back "Show back layers" "2",
@@ -76,10 +91,18 @@ impl Command {
     pub fn needs_board(self) -> bool {
         !matches!(self, Command::Open | Command::Search | Command::Units)
     }
+
+    /// Whether it changes the board or the selection, and so ends a move.
+    fn edits(self) -> bool {
+        use Command::*;
+        let looks = matches!(self, Open | Search | Fit | Flip | Front | Back | Copper | Default)
+            || matches!(self, Units | Panels);
+        !looks
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Drag {
+pub(crate) enum Drag {
     /// Moves the board. Holds the pointer's last place.
     Pan {
         last: Point,
@@ -109,10 +132,16 @@ pub struct Notice {
 
 /// Which parts of the picture need new shapes.
 #[derive(Default)]
-struct Changed {
-    board: bool,
-    selection: bool,
-    hover: bool,
+pub(crate) struct Changed {
+    pub board: bool,
+    pub selection: bool,
+    pub hover: bool,
+}
+
+impl Changed {
+    pub fn all(&mut self) {
+        *self = Changed { board: true, selection: true, hover: true };
+    }
 }
 
 pub struct App {
@@ -120,6 +149,8 @@ pub struct App {
     pub camera: Camera,
     pub doc: Option<Document>,
     pub palette: Option<Palette>,
+    pub question: Option<Question>,
+    pub(crate) moving: Option<Moving>,
     pub unit: Unit,
     pub panels: bool,
     pub notice: Option<Notice>,
@@ -130,11 +161,15 @@ pub struct App {
     loading: Option<Loading>,
     /// In pixels.
     pub pointer: Option<Point>,
-    drag: Option<Drag>,
+    pub(crate) drag: Option<Drag>,
     pub palette_pointer: Option<[f32; 2]>,
+    /// The button that the pointer rests on, which says what it does.
+    pub(crate) tip: Option<(Area, Command)>,
     space: bool,
     last_click: Option<(f64, Point)>,
-    changed: Changed,
+    pub(crate) changed: Changed,
+    /// The last title given to the window.
+    title: String,
     pub now: f64,
     wake: Wake,
 }
@@ -149,6 +184,8 @@ impl App {
             camera: Camera::new(size.map(f64::from)),
             doc: None,
             palette: None,
+            question: None,
+            moving: None,
             unit: Unit::default(),
             panels: true,
             notice: None,
@@ -159,9 +196,11 @@ impl App {
             pointer: None,
             drag: None,
             palette_pointer: None,
+            tip: None,
             space: false,
             last_click: None,
             changed: Changed::default(),
+            title: String::new(),
             now: 0.0,
             wake,
         }
@@ -210,16 +249,11 @@ impl App {
 
     pub fn show(&mut self, mut doc: Document, again: bool) {
         if let Some(old) = self.doc.as_ref().filter(|_| again) {
-            for r in &mut doc.layers {
-                if let Some(o) = old.layers.iter().find(|o| o.surface == r.surface) {
-                    r.visible = o.visible;
-                }
-            }
-            doc.active = old.active;
+            doc.keep_look(&old.layers, old.active);
         } else {
             self.camera.jump(doc.outline(), self.insets());
         }
-        self.requests.push(Request::Title(doc.name()));
+        self.requests.push(Request::Recent);
         self.recent.retain(|p| *p != doc.path);
         self.recent.insert(0, doc.path.clone());
         self.recent.truncate(8);
@@ -229,8 +263,18 @@ impl App {
             self.tell(format!("{unread} {s} of this file could not be read"), false);
         }
         self.doc = Some(doc);
-        self.drag = None;
-        self.changed = Changed { board: true, selection: true, hover: true };
+        self.moving = None;
+        self.after_change();
+    }
+
+    /// Names the window after the board, with a mark while there are unsaved changes.
+    pub(crate) fn retitle(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        let title = if doc.is_unsaved() { format!("• {}", doc.name()) } else { doc.name() };
+        if title != self.title {
+            self.title.clone_from(&title);
+            self.requests.push(Request::Title(title));
+        }
     }
 
     pub fn tell(&mut self, text: String, error: bool) {
@@ -246,6 +290,7 @@ impl App {
     }
 
     pub fn select(&mut self, targets: Vec<Target>) {
+        self.cancel_move();
         if let Some(doc) = &mut self.doc
             && doc.selection != targets
         {
@@ -296,9 +341,23 @@ impl App {
         if self.doc.is_none() && command.needs_board() {
             return;
         }
+        let turns = matches!(command, Command::Turn | Command::TurnBack | Command::Swap);
+        if self.moving.is_some() && command.edits() && !turns {
+            self.cancel_move();
+        }
         match command {
             Command::Open => self.requests.push(Request::ChooseFile),
             Command::Search => self.palette = Some(Palette::new(self.doc.as_ref())),
+            Command::Save => self.save(None),
+            Command::Undo => self.undo_or_redo(true),
+            Command::Redo => self.undo_or_redo(false),
+            Command::Move => self.pick_up(false, None),
+            Command::Duplicate => self.pick_up(true, None),
+            Command::Turn => self.turn_or_flip(Step::Turn(1)),
+            Command::TurnBack => self.turn_or_flip(Step::Turn(-1)),
+            Command::Swap => self.turn_or_flip(Step::Flip),
+            Command::Delete => self.delete(),
+            Command::Lock => self.lock_or_unlock(),
             Command::Fit => {
                 let area = self.doc.as_ref().map_or(Rect::EMPTY, Document::outline);
                 self.camera.fly(area, self.insets(), 1.0);
@@ -314,7 +373,7 @@ impl App {
             Command::Panels => self.panels = !self.panels,
             Command::Reload => {
                 if let Some(path) = self.doc.as_ref().map(|d| d.path.clone()) {
-                    self.open(path);
+                    self.leave(Next::Open(path));
                 }
             }
         }
@@ -420,22 +479,29 @@ impl App {
             Event::FileOver(over) => self.file_over = over,
             Event::File(path) => {
                 self.file_over = false;
-                self.open(path);
+                self.leave(Next::Open(path));
             }
             Event::LostFocus => {
                 self.space = false;
                 self.drag = None;
+                if self.moving.as_ref().is_some_and(|m| m.held) {
+                    self.cancel_move();
+                }
                 self.ui.input.mods = Mods::default();
             }
         }
     }
 
-    fn over_ui(&self) -> bool {
-        self.ui.covered || self.palette.is_some()
+    pub(crate) fn over_ui(&self) -> bool {
+        self.ui.covered || self.palette.is_some() || self.question.is_some()
     }
 
     fn key(&mut self, key: Key) {
         let mods = self.ui.input.mods;
+        if self.question.is_some() {
+            self.ui.input.keys.push(key);
+            return;
+        }
         if self.palette.is_some() {
             if mods.command && key == Key::Letter('k') {
                 self.palette = None;
@@ -448,7 +514,18 @@ impl App {
             (true, Key::Letter('o')) => Command::Open,
             (true, Key::Letter('k' | 'f' | 'p')) => Command::Search,
             (true, Key::Letter('r')) | (false, Key::F5) => Command::Reload,
+            (true, Key::Letter('s')) => Command::Save,
+            (true, Key::Letter('z')) if mods.shift => Command::Redo,
+            (true, Key::Letter('z')) => Command::Undo,
+            (true, Key::Letter('y')) => Command::Redo,
+            (true, Key::Letter('d')) => Command::Duplicate,
             (true, _) => return,
+            (_, Key::Letter('m')) => Command::Move,
+            (_, Key::Letter('r')) if mods.shift => Command::TurnBack,
+            (_, Key::Letter('r')) => Command::Turn,
+            (_, Key::Letter('l')) => Command::Lock,
+            (_, Key::Delete | Key::Backspace) => Command::Delete,
+            (_, Key::Letter('f')) if !mods.shift && self.has_selection() => Command::Swap,
             (_, Key::Letter('/')) => Command::Search,
             (_, Key::Letter('f')) => Command::Flip,
             (_, Key::Letter('n')) => Command::SelectNet,
@@ -465,7 +542,7 @@ impl App {
                 return;
             }
             (_, Key::Escape) => {
-                if self.drag.take().is_none() {
+                if !self.cancel_move() && self.drag.take().is_none() {
                     self.select(Vec::new());
                 }
                 return;
@@ -475,6 +552,10 @@ impl App {
             _ => return,
         };
         self.run(command);
+    }
+
+    fn has_selection(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| !d.selection.is_empty())
     }
 
     fn activate(&mut self, l: Layer) {
@@ -491,13 +572,14 @@ impl App {
         self.ui.letters.begin();
         self.ui.begin(window, dt);
         self.labels();
+        self.wires();
         self.selection_box();
         self.interface(window);
         self.canvas();
         self.ui.end();
     }
 
-    fn board_point(&self, p: Point) -> Pt {
+    pub(crate) fn board_point(&self, p: Point) -> Pt {
         let [x, y] = self.camera.to_board(p);
         pt(round(x), round(y))
     }
@@ -517,6 +599,10 @@ impl App {
         match pressed {
             Some(Button::Middle | Button::Right) if free => self.drag = Some(Drag::Pan { last: p }),
             Some(Button::Left) if free && self.space => self.drag = Some(Drag::Pan { last: p }),
+            Some(Button::Left) if free && self.moving.is_some() => {
+                self.follow(p);
+                self.put_down();
+            }
             Some(Button::Left) if free => self.drag = Some(Drag::Press { start: p }),
             _ => {}
         }
@@ -526,9 +612,20 @@ impl App {
                 self.drag = Some(Drag::Pan { last: p });
             }
             Some(Drag::Press { start }) if (p[0] - start[0]).hypot(p[1] - start[1]) > steady => {
-                self.drag = Some(Drag::Box { start });
+                if self.starts_move(start) {
+                    self.pick_up(false, Some(start));
+                } else {
+                    self.drag = Some(Drag::Box { start });
+                }
             }
             _ => {}
+        }
+        let held = self.moving.as_ref().map(|m| m.held);
+        if held == Some(true) || (held.is_some() && free) {
+            self.follow(p);
+        }
+        if held == Some(true) && released == Some(Button::Left) {
+            self.put_down();
         }
         if released.is_some() {
             match self.drag.take() {
@@ -539,11 +636,12 @@ impl App {
         }
         self.ui.cursor = match self.drag {
             Some(Drag::Pan { .. }) => Cursor::Grabbing,
+            _ if held.is_some() && free => Cursor::Grabbing,
             Some(Drag::Box { .. }) => Cursor::Cross,
             None if free && self.space => Cursor::Hand,
             _ => self.ui.cursor,
         };
-        if self.drag.is_none() && !self.camera.moving() {
+        if self.drag.is_none() && !self.camera.moving() && self.moving.is_none() {
             // While a list shows something, it decides what is lit.
             if free {
                 let first = self.pick(p).into_iter().next();
@@ -554,7 +652,20 @@ impl App {
         }
     }
 
-    fn pick(&self, p: Point) -> Vec<Target> {
+    /// Whether a drag from here moves the selection. Zones lie under almost everything, so they
+    /// only move on command.
+    fn starts_move(&self, start: Point) -> bool {
+        let Some(doc) = &self.doc else { return false };
+        if self.ui.input.mods.shift || doc.selection.is_empty() {
+            return false;
+        }
+        let selected = doc.editable(&doc.selection, true).targets;
+        let under = doc.editable(&self.pick(start), true).targets;
+        let is_zone = |t: &Target| matches!(*t, Target::Item(i) if is_zone(doc.item(i).source));
+        under.iter().any(|t| selected.contains(t) && !is_zone(t))
+    }
+
+    pub(crate) fn pick(&self, p: Point) -> Vec<Target> {
         let reach = REACH * self.ui.scale as f64 / self.camera.scale();
         let at = self.board_point(p);
         self.doc.as_ref().map_or(Vec::new(), |d| d.pick(at, reach, self.camera.flipped()))
@@ -652,13 +763,23 @@ impl App {
     pub fn draw(&mut self, stage: &mut Stage, output: &wgpu::TextureView) -> bool {
         let changed = std::mem::take(&mut self.changed);
         let mut parts: [(Vec<Paint>, f32); 3] = Default::default();
+        if changed.board
+            && let Some(doc) = &mut self.doc
+        {
+            match &self.moving {
+                Some(m) if !m.copy => {
+                    doc.with_hidden(&m.items, |s| stage.set(Part::Board, Some(s)));
+                }
+                _ => stage.set(Part::Board, Some(&doc.scene)),
+            }
+        }
         if let Some(doc) = &self.doc {
             let shapes = |targets: &[Target]| (!targets.is_empty()).then(|| doc.extract(targets));
-            if changed.board {
-                stage.set(Part::Board, Some(&doc.scene));
-            }
             if changed.selection {
-                stage.set(Part::Selection, shapes(&doc.selection).as_ref());
+                match &self.moving {
+                    Some(m) => stage.set(Part::Selection, Some(&m.shapes)),
+                    None => stage.set(Part::Selection, shapes(&doc.selection).as_ref()),
+                }
             }
             if changed.hover {
                 stage.set(Part::Hover, shapes(doc.lit().as_slice()).as_ref());
@@ -669,7 +790,14 @@ impl App {
                     let hole = !matches!(p.surface, Surface::Layer(_));
                     let [r, g, b, a] = p.color;
                     let up = |v: f32| v + (1.0 - v) * by;
-                    let color = if hole { [r, g, b, a] } else { [up(r), up(g), up(b), alpha] };
+                    // Holes only get light enough for dark letters across them.
+                    let color = if hole && alpha < 1.0 {
+                        [r, g, b, a]
+                    } else if hole {
+                        [0.62, 0.55, 0.55, 1.0]
+                    } else {
+                        [up(r), up(g), up(b), alpha]
+                    };
                     Paint { surface: p.surface, color }
                 };
                 paints.iter().map(light).collect()
@@ -688,6 +816,7 @@ impl App {
             view: self.camera.view(),
             grid: self.grid(),
             parts,
+            moved: self.moving.as_ref().map_or(pt(0, 0), |m| m.by),
             quads: &self.ui.quads,
             patches: std::mem::take(&mut self.ui.letters.patches),
         };

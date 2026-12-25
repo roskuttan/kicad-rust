@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod camera;
+pub mod change;
 pub mod document;
 pub mod facts;
 pub mod gpu;
@@ -10,8 +11,10 @@ pub mod icons;
 pub mod index;
 pub mod input;
 mod labels;
+mod moving;
 pub mod names;
 mod panels;
+pub mod question;
 pub mod recent;
 pub mod search;
 pub mod text;

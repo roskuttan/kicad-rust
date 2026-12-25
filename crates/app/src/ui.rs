@@ -416,6 +416,25 @@ impl Ui {
         }
     }
 
+    /// A straight line with round ends.
+    pub fn line(&mut self, a: [f32; 2], b: [f32; 2], width: f32, color: Color) {
+        let k = self.scale;
+        let (dx, dy) = ((b[0] - a[0]) * k, (b[1] - a[1]) * k);
+        let length = dx.hypot(dy);
+        let along = if length > 0.0 { [dx / length, dy / length] } else { [1.0, 0.0] };
+        let (w, h) = (length + width * k, width * k);
+        let middle = [(a[0] + b[0]) / 2.0 * k, (a[1] + b[1]) / 2.0 * k];
+        let clip = self.clip();
+        self.quads.push(Quad {
+            area: [middle[0] - w / 2.0, middle[1] - h / 2.0, w, h],
+            clip: [clip.x * k, clip.y * k, clip.right() * k, clip.bottom() * k],
+            form: [h / 2.0, 0.0, 0.0, 0.0],
+            turn: [along[0], along[1], 0.0, 0.0],
+            fill: color.0,
+            border: [0.0; 4],
+        });
+    }
+
     /// An icon in the middle of `area`.
     pub fn icon(&mut self, area: Area, icon: Icon, size: f32, color: Color) {
         let k = self.scale;

@@ -2,7 +2,8 @@
 //!
 //! `shot BOARD WIDTH HEIGHT SCALE STEP...` where a step is one of
 //! `at X Y`, `press`, `release`, `click`, `middle`, `wheel N`, `key NAME`, `type TEXT`,
-//! `ctrl`, `shift`, `up`, `wait SECONDS`, `save FILE`, `time`. Places are in points.
+//! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `save FILE`, `time`, and `took` for the step before
+//! it. Places are in points.
 
 use ecad_app::app::App;
 use ecad_app::gpu::Stage;
@@ -18,6 +19,8 @@ struct Run {
     texture: wgpu::Texture,
     size: [u32; 2],
     now: f64,
+    /// Milliseconds that the last event took.
+    took: f64,
 }
 
 fn main() -> Outcome<()> {
@@ -43,7 +46,7 @@ fn main() -> Outcome<()> {
     });
     let stage = Stage::new(device, queue, texture.format());
     let app = App::new(size, scale, Arc::new(|| {}));
-    let mut run = Run { app, stage, texture, size, now: 0.0 };
+    let mut run = Run { app, stage, texture, size, now: 0.0, took: 0.0 };
     if board != "-" {
         let from = Instant::now();
         run.app.open(board.into());
@@ -74,11 +77,13 @@ fn main() -> Outcome<()> {
             "ctrl" => run.send(Event::Mods(Mods { command: true, ..Mods::default() })),
             "shift" => run.send(Event::Mods(Mods { shift: true, ..Mods::default() })),
             "up" => run.send(Event::Mods(Mods::default())),
+            "alt" => run.send(Event::Mods(Mods { alt: true, ..Mods::default() })),
             "type" => run.send(Event::Text(next()?.to_owned())),
             "key" => run.send(Event::Key(key(next()?)?)),
             "wait" => run.settle(next()?.parse()?),
             "save" => run.save(next()?)?,
             "time" => run.time(),
+            "took" => run.took(),
             other => return Err(format!("unknown step '{other}'").into()),
         }
     }
@@ -92,6 +97,7 @@ fn key(name: &str) -> Outcome<Key> {
         ("enter", ..) => Key::Enter,
         ("tab", ..) => Key::Tab,
         ("home", ..) => Key::Home,
+        ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,
         ("pageup", ..) => Key::PageUp,
         ("pagedown", ..) => Key::PageDown,
@@ -103,7 +109,9 @@ fn key(name: &str) -> Outcome<Key> {
 impl Run {
     fn send(&mut self, e: Event) {
         self.now += 1.0 / 60.0;
+        let from = Instant::now();
         self.app.update([e], self.now);
+        self.took = from.elapsed().as_secs_f64() * 1e3;
     }
 
     fn draw(&mut self) -> bool {
@@ -121,6 +129,15 @@ impl Run {
             self.now += 1.0 / 60.0;
             self.app.update([], self.now);
         }
+    }
+
+    /// How long the last step took, and the frame after it.
+    fn took(&mut self) {
+        let from = Instant::now();
+        self.draw();
+        let sent = from.elapsed().as_secs_f64() * 1e3;
+        self.finish();
+        println!("step {:7.1} ms, sending the frame {sent:7.1} ms", self.took);
     }
 
     /// How long frames take while the pointer moves, and while the board moves.
