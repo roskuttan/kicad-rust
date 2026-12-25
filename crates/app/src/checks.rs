@@ -798,7 +798,10 @@ impl App {
                 None => ecad_drc::unchecked().map(OnBoard::title).collect(),
                 Some(_) => Vec::new(),
             };
-            let words = format!("{} kinds are not checked yet", missing.len());
+            let words = match missing.len() {
+                1 => "1 kind is not checked yet".to_owned(),
+                n => format!("{n} kinds are not checked yet"),
+            };
             if !missing.is_empty() && fold(ui, at, &mut y, &words, &mut shows_missing) {
                 for title in missing {
                     let mut row = Area::new(at.x, y, at.w, STEP).inset(14.0, 0.0);

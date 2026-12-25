@@ -49,6 +49,8 @@ impl Decisions {
         }
         let own = &json[OWN];
         all.excluded.iter_mut().for_each(|e| e.read_size(&own["accepted_sizes"]));
+        let each = |e: Exclusion| e.with_words(&own["accepted_words"]);
+        all.excluded = all.excluded.into_iter().flat_map(each).collect();
         let own = own["accepted"].as_array().into_iter().flatten();
         all.excluded.extend(own.filter_map(Exclusion::read_own));
         all
@@ -64,10 +66,15 @@ impl Decisions {
 
     /// Puts them into the content of a project file. All else there stays as it is.
     fn write(&self, json: &mut Value) {
-        let mut sizes = Map::new();
-        self.excluded.iter().for_each(|e| e.add_size(&mut sizes));
+        let [mut sizes, mut words] = [Map::new(), Map::new()];
+        for e in &self.excluded {
+            e.add_size(&mut sizes);
+            e.add_words(&mut words);
+        }
         let own: Vec<Value> = self.excluded.iter().filter_map(Exclusion::write_own).collect();
-        for (key, value) in [("accepted_sizes", Value::from(sizes)), ("accepted", own.into())] {
+        let parts = [("accepted_sizes", sizes.into()), ("accepted_words", words.into()), ("accepted", own.into())];
+        for (key, value) in parts {
+            let value: Value = value;
             let is_empty = value.as_object().is_none_or(Map::is_empty) && value.as_array().is_none_or(Vec::is_empty);
             if !is_empty || !json[OWN][key].is_null() {
                 object(&mut json[OWN])[key] = value;
@@ -82,8 +89,9 @@ impl Decisions {
             *version = BEFORE_KICAD_11.into();
         }
         let version = version.as_i64().unwrap_or(BEFORE_KICAD_11);
-        let excluded = self.excluded.iter().filter(|e| e.write_own().is_none());
-        let excluded = excluded.map(|e| e.write(version > BEFORE_KICAD_11));
+        let is_second = |i: usize| self.excluded[..i].iter().any(|e| e.has_same_mark(&self.excluded[i]));
+        let excluded = self.excluded.iter().enumerate().filter(|(i, e)| e.write_own().is_none() && !is_second(*i));
+        let excluded = excluded.map(|(_, e)| e.write(version > BEFORE_KICAD_11));
         settings["drc_exclusions"] = excluded.chain(self.unknown.iter().cloned()).collect();
         if self.changed.is_empty() {
             return;

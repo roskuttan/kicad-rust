@@ -61,13 +61,6 @@ impl Mark {
         self.items.is_empty() && self.at == Pt::default() && self.says.is_none()
     }
 
-    /// A short name for people to type, which stays the same as long as the finding does.
-    fn code(&self) -> String {
-        // The hash called FNV-1a. It has to be the same in all versions.
-        let add = |sum: u32, b: u8| (sum ^ u32::from(b)).wrapping_mul(0x0100_0193);
-        let says = self.says.iter().flat_map(|s| s.bytes());
-        format!("{:08x}", self.write_old().bytes().chain(says).fold(0x811c_9dc5, add))
-    }
 
     /// Whether this one, which a file has, is that of a finding, but for the place.
     fn has_same(&self, found: &Mark) -> bool {
@@ -238,14 +231,27 @@ fn name_of(kind: Kind) -> String {
     format!("DRCET_{}", known.unwrap_or_else(|| kind.key().to_uppercase()))
 }
 
-/// A short name for a finding, which stays the same as long as the finding does.
+/// What a finding says besides its kind. Two that differ in nothing else are different for us, not
+/// for KiCad: a footprint can have another value and also be on other nets than its symbol.
+fn words(f: &Finding<Kind>) -> Option<String> {
+    // Those have a size, and are the same as long as it does not get worse.
+    let has_size = f.actual.is_some() || f.message.contains("actual ");
+    let is_plain = f.message == f.kind.title() && f.details.is_empty();
+    let all = || std::iter::once(&f.message).chain(&f.details).map(String::as_str).collect::<Vec<_>>();
+    (!has_size && !is_plain).then(|| all().join("\n"))
+}
+
+/// A short name for a finding that people can type. It stays the same as long as the finding does.
 pub fn code(finding: &Finding<Kind>) -> String {
-    Mark::of(finding).code()
+    // The hash called FNV-1a. It has to be the same in all versions.
+    let add = |sum: u32, b: u8| (sum ^ u32::from(b)).wrapping_mul(0x0100_0193);
+    let all = Mark::of(finding).write_old() + &words(finding).unwrap_or_default();
+    format!("{:08x}", all.bytes().fold(0x811c_9dc5, add))
 }
 
 /// Whether two findings are the same for all that people decide.
 pub fn is_same(a: &Finding<Kind>, b: &Finding<Kind>) -> bool {
-    Mark::of(a) == Mark::of(b)
+    Mark::of(a) == Mark::of(b) && words(a) == words(b)
 }
 
 #[derive(Debug, Clone)]
@@ -255,6 +261,8 @@ pub(crate) struct Exclusion {
     /// How large the gap, or whatever else was too small or large, was then. KiCad does not keep
     /// this.
     pub actual: Option<Nm>,
+    /// What it said then. KiCad does not keep this either, so without it any words count.
+    words: Option<String>,
     /// What the file has, for those that come from one. It may hold more than we know.
     found: Option<Value>,
 }
@@ -262,7 +270,8 @@ pub(crate) struct Exclusion {
 impl Exclusion {
     pub fn new(finding: &Finding<Kind>, comment: &str) -> Exclusion {
         let actual = finding.wanted.and(finding.actual);
-        Exclusion { mark: Mark::of(finding), comment: comment.to_owned(), actual, found: None }
+        let words = words(finding);
+        Exclusion { mark: Mark::of(finding), comment: comment.to_owned(), actual, words, found: None }
     }
 
     /// Either `{"marker", "comment"}`, or `[MARK, COMMENT]`, or only the text of the mark.
@@ -276,7 +285,7 @@ impl Exclusion {
             return None;
         }
         let comment = comment.and_then(Value::as_str).unwrap_or("").to_owned();
-        Some(Exclusion { mark, comment, actual: None, found: Some(json.clone()) })
+        Some(Exclusion { mark, comment, actual: None, words: None, found: Some(json.clone()) })
     }
 
     /// From the own part of a project file, which [`Exclusion::write_own`] made.
@@ -286,7 +295,7 @@ impl Exclusion {
         let layer = has_layer(kind).then(|| Layer::F_CU.name());
         let mark = Mark { kind, at: Pt::default(), items: Vec::new(), layer, in_frame: false, says };
         let comment = json["comment"].as_str().unwrap_or("").to_owned();
-        Some(Exclusion { mark, comment, actual: None, found: None })
+        Some(Exclusion { mark, comment, actual: None, words: None, found: None })
     }
 
     /// For findings that KiCad cannot tell apart, so that it must not hear of them.
@@ -304,6 +313,26 @@ impl Exclusion {
         if let Some(actual) = self.actual {
             sizes.insert(self.mark.write_old(), actual.into());
         }
+    }
+
+    /// One for each of the words in the own part of a project file, which [`Exclusion::add_words`]
+    /// made. KiCad has only one for all of them.
+    pub fn with_words(self, all: &Value) -> Vec<Exclusion> {
+        let known = all[self.mark.write_old()].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let each: Vec<_> = known.map(|w| Exclusion { words: Some(w.to_owned()), ..self.clone() }).collect();
+        if each.is_empty() { vec![self] } else { each }
+    }
+
+    pub fn add_words(&self, all: &mut Map<String, Value>) {
+        if let Some(words) = self.words.as_ref().filter(|_| self.mark.says.is_none()) {
+            let list = all.entry(self.mark.write_old()).or_insert_with(|| json!([]));
+            list.as_array_mut().into_iter().for_each(|l| l.push(words.clone().into()));
+        }
+    }
+
+    /// Whether KiCad takes the two for one.
+    pub fn has_same_mark(&self, other: &Exclusion) -> bool {
+        self.mark == other.mark
     }
 
     /// As KiCad has it. `is_new` for files of KiCad 11.
@@ -331,7 +360,7 @@ impl Exclusion {
 
     pub fn fits(&self, finding: &Finding<Kind>) -> bool {
         let is_near = self.mark.says.is_some() || self.mark.is_near(finding.at);
-        is_near && self.mark.has_same(&Mark::of(finding))
+        is_near && self.mark.has_same(&Mark::of(finding)) && self.says_same(finding)
     }
 
     /// Whether it is about the same things, wherever they are too close to each other. KiCad may
@@ -345,7 +374,12 @@ impl Exclusion {
         // What is wrong with one thing alone can be so at several places, and one of them may be
         // fine. These two are only about looks and paper.
         let is_harmless = matches!(finding.kind, Kind::SilkOverCopper | Kind::MalformedCourtyard);
-        (found.items.len() > 1 || is_harmless && !found.items.is_empty()) && self.mark.has_same(&found)
+        let is_known = found.items.len() > 1 || is_harmless && !found.items.is_empty();
+        is_known && self.mark.has_same(&found) && self.says_same(finding)
+    }
+
+    fn says_same(&self, finding: &Finding<Kind>) -> bool {
+        self.words.is_none() || self.words == words(finding)
     }
 
     /// Whether it names an opening of the solder mask and the two things in it. These can be far

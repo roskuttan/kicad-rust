@@ -21,6 +21,7 @@ Rules, shapes and fills: `design-rules.md`.
 - They are in KiCad's own list, `board.design_settings.drc_exclusions`, in the form that fits the version of the file: texts up to KiCad 10, objects from KiCad 11 on (`exclusion.rs`). What we do not know stays as it is.
 - KiCad knows a finding by kind, exact place and items. We also know it if the same items are still near the accepted place (`near.rs`), as copper that is poured anew moves a little and KiCad has other places for some kinds. A mark that has its own finding never counts for a second one.
 - The size of a gap is kept in `ecad.accepted_sizes`, which KiCad leaves alone. If the gap gets worse, the finding is open again and says so.
+- What a finding said is kept in `ecad.accepted_words`, for those without a size. KiCad has one mark for all that is wrong with a part's settings, so there accepting another value also hides a missing one; here each is decided alone, and other words are another finding.
 - What KiCad could not tell apart is only in `ecad.accepted`: missing footprints and an outline without edges have neither items nor a place. In KiCad accepting one missing footprint would hide all of them.
 
 ## How they are checked against KiCad

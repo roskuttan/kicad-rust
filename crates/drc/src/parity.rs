@@ -174,7 +174,7 @@ fn text(site: &Site, f: &Footprint, t: &Text) -> String {
 /// Fields that each part and each footprint has, also if the file leaves them out.
 const ALWAYS_THERE: [&str; 2] = ["Datasheet", "Description"];
 
-/// The first field that differs gives the message, as in KiCad, and all of them the details.
+/// The first field that differs gives the message, as in KiCad, and the others the details.
 fn fields<'a>(report: &mut Report<'_, 'a>, c: &Wanted, f: &'a Footprint) {
     let of_board = |name: &str| f.texts.iter().find(|t| t.field.as_deref() == Some(name));
     // KiCad 6 and 7 have them without a place, and one under another name.
@@ -197,12 +197,11 @@ fn fields<'a>(report: &mut Report<'_, 'a>, c: &Wanted, f: &'a Footprint) {
             differ.push(format!("Field '{name}' differs (PCB: '{own}', Schematic: '{value}')"));
         }
     }
-    let Some(first) = differ.first().cloned() else { return };
+    let mut differ = differ.into_iter();
+    let Some(first) = differ.next() else { return };
     let at = f.transform.translate;
-    if let Some(finding) = told(report, Kind::FootprintSymbolFieldMismatch, at, first, &[Item::Footprint(f)])
-        && differ.len() > 1
-    {
-        finding.details = differ.into_iter().map(|d| d + ".").collect();
+    if let Some(finding) = told(report, Kind::FootprintSymbolFieldMismatch, at, first, &[Item::Footprint(f)]) {
+        finding.details = differ.map(|d| d + ".").collect();
     }
 }
 

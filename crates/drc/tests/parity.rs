@@ -1,7 +1,7 @@
 //! A board against its schematic.
 
 use common::{board, findings, messages};
-use ecad_drc::{Finding, Kind, PARITY, check_against};
+use ecad_drc::{Decisions, Finding, Kind, PARITY, check_against, code, is_same};
 use ecad_schematic::{Component, ComponentVariant, PinKind, Terminal};
 
 mod common;
@@ -127,11 +127,41 @@ fn all_fields_that_differ_are_listed() {
     let part = footprint("R1").replace("Any", "Other").replace(r#""~""#, r#""a.pdf""#);
     let found = found("fields", &part, &[component("R1")]);
     assert_eq!(messages(&found), ["Field 'Maker' differs (PCB: 'Other', Schematic: 'Any')"]);
-    let wanted = [
-        "Field 'Maker' differs (PCB: 'Other', Schematic: 'Any').",
-        "Field 'Datasheet' differs (PCB: 'a.pdf', Schematic: '').",
-    ];
-    assert_eq!(found[0].details, wanted);
+    assert_eq!(found[0].details, ["Field 'Datasheet' differs (PCB: 'a.pdf', Schematic: '')."]);
+}
+
+/// KiCad has one mark for all that is wrong with a part's settings.
+#[test]
+fn accepting_one_difference_does_not_hide_another() {
+    let look = |part: &str| {
+        let board = board("accepted", "", part);
+        let found = check_against(board.clone(), Some(&[component("R1")]), true).findings;
+        (board, found.into_iter().filter(|f| PARITY.contains(&f.kind)).collect::<Vec<_>>())
+    };
+    let part = footprint("R1").replace("(attr smd)", "(attr smd dnp)").replace("10k", "22k");
+    let (board, found) = look(&part);
+    let _ = std::fs::remove_file(board.path.with_extension("kicad_pro"));
+    let fine = |found: &[Finding<Kind>]| found.iter().map(|f| f.excluded.is_some()).collect::<Vec<_>>();
+    assert_eq!((found[0].at, found[0].items.clone()), (found[1].at, found[1].items.clone()));
+    assert!(code(&found[0]) != code(&found[1]) && !is_same(&found[0], &found[1]));
+    let mut decisions = Decisions::of(&board);
+    decisions.exclude(&found[0], "");
+    decisions.save(&board).unwrap();
+    assert_eq!(fine(&look(&part).1), [true, false]);
+
+    let mut decisions = Decisions::of(&board);
+    decisions.exclude(&found[1], "");
+    decisions.save(&board).unwrap();
+    assert_eq!(fine(&look(&part).1), [true, true]);
+    // Another value is another finding.
+    assert!(found[1].message.starts_with("Value (22k)"));
+    assert_eq!(fine(&look(&part.replace("22k", "33k")).1), [true, false]);
+    let saved = std::fs::read_to_string(board.path.with_extension("kicad_pro")).unwrap();
+    assert_eq!(saved.matches("footprint_symbol_mismatch|").count(), 2, "one for KiCad, one for the words: {saved}");
+    let mut decisions = Decisions::of(&board);
+    decisions.include(&found[0]);
+    decisions.save(&board).unwrap();
+    assert_eq!(fine(&look(&part).1), [false, true]);
 }
 
 #[test]
