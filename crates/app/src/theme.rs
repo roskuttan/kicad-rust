@@ -34,6 +34,7 @@ pub const FAINT: Color = Color::hex(0x667080);
 pub const ACCENT: Color = Color::hex(0x63E6BE);
 pub const ON_ACCENT: Color = Color::hex(0x0B1512);
 pub const ERROR: Color = Color::hex(0xFF7B72);
+pub const WARNING: Color = Color::hex(0xFFC46B);
 
 pub const MARGIN: f32 = 12.0;
 pub const PADDING: f32 = 12.0;

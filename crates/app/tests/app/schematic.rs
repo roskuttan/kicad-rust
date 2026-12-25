@@ -325,3 +325,22 @@ fn undo_goes_to_the_sheet_and_saving_writes_only_changed_pages() {
     p.presses(Key::Escape);
     assert_eq!(read(below), "(kicad_sch (version 20231120))");
 }
+
+#[test]
+fn a_move_that_joins_nets_says_so() {
+    let (mut p, _) = Person::with_schematic("joins");
+    p.clicks(50.8, 50.8);
+    p.points(50.8, 50.8);
+    p.presses(Key::Letter('m'));
+    p.points(50.8, 60.96);
+    p.wait(0.1);
+    assert_eq!(p.app.move_warning(), None);
+    // R1 comes to lie on the wire at the other end of R2.
+    p.points(91.44, 50.8);
+    p.wait(0.1);
+    let warning = p.app.move_warning().unwrap();
+    assert!(warning.starts_with("Joins /IN and "), "{warning}");
+    p.clicks(91.44, 50.8);
+    let said = p.app.notice.as_ref().unwrap().text.clone();
+    assert!(said.starts_with("Joined /IN and ") && said.ends_with("Ctrl Z takes it back"));
+}

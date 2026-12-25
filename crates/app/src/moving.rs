@@ -6,6 +6,7 @@ use crate::change::{Editable, middle, nearest};
 use crate::document::{Document, Target, footprint_of};
 use crate::facts::Unit;
 use crate::follow::{Followers, Way};
+use crate::joins::Joints;
 use crate::page_change::{Route, new_names};
 use crate::pages::{Owner, PAGE_GRID, What};
 use crate::theme;
@@ -19,6 +20,8 @@ use std::collections::{HashMap, HashSet};
 /// Pairs of points looked at for one line to the nearest thing on a net.
 const MOST_PAIRS: usize = 200_000;
 const MOST_WIRES: usize = 400;
+/// Seconds that the pointer rests before the nets are looked at.
+const REST: f64 = 0.06;
 
 /// A change around a fixed point, made before the move itself.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -104,6 +107,8 @@ pub(crate) struct Moving {
     pub shapes: Scene,
     /// On a schematic, how it looks with the things where the pointer is.
     pub trial: Option<Trial>,
+    /// When its effect on the nets is worked out, unless it changes before.
+    look_at: f64,
     route: Route,
     wires: Vec<Wire>,
     pub title: String,
@@ -119,8 +124,12 @@ impl Moving {
             let page = pages.design.sheets[pages.sheet].page;
             let names =
                 if copy { new_names(&pages.design, page, &found.nodes) } else { Vec::new() };
-            let route =
-                Route { nodes: found.nodes.clone(), copy, follow, names, ..Route::default() };
+            // Fields and drawings are joined to nothing.
+            let joins =
+                |n: &NodeId| !matches!(pages.what(*n), Some(What::Field(..) | What::Drawing(_)));
+            let wired = found.nodes.iter().any(joins);
+            let nodes = found.nodes.clone();
+            let route = Route { nodes, copy, follow, wired, names, ..Route::default() };
             return Moving {
                 nodes: Vec::new(),
                 items: Vec::new(),
@@ -132,6 +141,7 @@ impl Moving {
                 held: false,
                 shapes: doc.extract(&[]),
                 trial: None,
+                look_at: 0.0,
                 route,
                 wires: Vec::new(),
                 targets: found.targets.iter().copied().collect(),
@@ -161,6 +171,7 @@ impl Moving {
             held: false,
             shapes: doc.extract(&targets),
             trial: None,
+            look_at: 0.0,
             route: Route::default(),
             wires: wires(doc, &targets, &followers),
             targets: targets.into_iter().collect(),
@@ -295,11 +306,28 @@ impl App {
             return;
         }
         let tried = m.try_out(doc);
+        m.look_at = self.now + REST;
         self.changed.all();
         if let Err(e) = tried {
             self.cancel_move();
             self.tell(format!("This cannot be moved: {e}"), true);
         }
+    }
+
+    /// Works out what the move does to the nets once the pointer rests.
+    pub(crate) fn look_at_nets(&mut self) {
+        let Some(m) = self.moving.as_mut().filter(|m| m.look_at <= self.now) else { return };
+        let route = m.route();
+        if let Some(t) = m.trial.as_mut().filter(|t| t.stale) {
+            t.look(&route);
+            self.pass(0.0);
+        }
+    }
+
+    /// Seconds until then.
+    pub(crate) fn time_to_look(&self) -> Option<f64> {
+        let m = self.moving.as_ref().filter(|m| m.trial.as_ref().is_some_and(|t| t.stale))?;
+        Some((m.look_at - self.now).max(0.0))
     }
 
     /// Whether tracks stay joined to what moves, from now on.
@@ -389,10 +417,20 @@ impl App {
     fn put(&mut self, label: &str, m: Moving) {
         if self.on_schematic() {
             let route = m.route();
-            return self.change_page(label, &route.nodes, |e| {
+            let pages = |app: &App| app.doc.as_ref()?.pages.as_ref().map(Joints::of);
+            let before = pages(self);
+            self.change_page(label, |e| {
                 let new = route.apply(e)?;
                 Ok(route.copy.then_some(new))
             });
+            let now = self.doc.as_ref().and_then(|d| d.pages.as_ref());
+            if let (Some(before), Some(now), true) = (before, now, route.wired) {
+                let rewired = route.judge(before.compare(&now.design, &now.nets));
+                if let Some(words) = rewired.words(true) {
+                    self.tell(format!("{words}. Ctrl Z takes it back"), true);
+                }
+            }
+            return;
         }
         self.change(label, |e| {
             m.followers.apply(e, &m.way())?;
@@ -421,28 +459,14 @@ impl App {
         self.after_change();
     }
 
-    /// Changes something about these nodes of the page that is shown, and makes the wires neat.
+    /// Changes the page that is shown.
     fn change_page(
         &mut self,
         label: &str,
-        nodes: &[NodeId],
         f: impl FnOnce(&mut ecad_schematic::Edit) -> Result<Option<Vec<NodeId>>, EditError>,
     ) {
         let Some(doc) = &mut self.doc else { return };
-        // Fields and drawings are joined to nothing.
-        let joins = |n: &NodeId| {
-            let what = doc.pages.as_ref().and_then(|p| p.what(*n));
-            !matches!(what, Some(What::Field(..) | What::Drawing(_)))
-        };
-        let tidy = nodes.iter().any(joins);
-        let done = doc.change_page(label, |e| {
-            let chosen = f(e)?;
-            if tidy {
-                e.tidy()?;
-            }
-            Ok(chosen)
-        });
-        if let Err(e) = done {
+        if let Err(e) = doc.change_page(label, f) {
             self.tell(format!("{label} did not work: {e}"), true);
         }
         self.after_change();
@@ -507,7 +531,11 @@ impl App {
         if nodes.is_empty() {
             return self.tell("This net has no wires on this sheet".to_owned(), false);
         }
-        self.change_page("Delete", &nodes, |e| e.delete(&nodes).map(|()| None));
+        self.change_page("Delete", |e| {
+            e.delete(&nodes)?;
+            e.tidy()?;
+            Ok(None)
+        });
         if wires > 0 {
             self.tell("Deleted the wires of the net. Ctrl Z brings them back".to_owned(), false);
         }
@@ -608,6 +636,11 @@ impl App {
     /// The page as it would be if what moves were put down now.
     pub fn on_trial(&self) -> Option<&Scene> {
         self.moving.as_ref()?.trial.as_ref().map(|t| &t.scene)
+    }
+
+    /// What the move would do to the nets if it ended now.
+    pub fn move_warning(&self) -> Option<String> {
+        self.moving.as_ref()?.trial.as_ref()?.rewired.words(false)
     }
 
     /// What is said about the move in the status line.

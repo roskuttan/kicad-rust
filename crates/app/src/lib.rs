@@ -11,6 +11,7 @@ pub mod gpu;
 pub mod icons;
 pub mod index;
 pub mod input;
+mod joins;
 mod labels;
 mod moving;
 pub mod names;

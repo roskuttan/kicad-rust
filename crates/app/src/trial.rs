@@ -1,11 +1,12 @@
 //! Shows what a move on a schematic would lead to, by making it on a copy.
 
 use crate::document::only;
+use crate::joins::{Joints, Rewired};
 use crate::page_change::Route;
 use crate::pages::{Pages, What};
 use ecad_geom::pt;
 use ecad_scene::{Scene, Source};
-use ecad_schematic::EditError;
+use ecad_schematic::{EditError, Nets};
 use std::collections::HashSet;
 
 /// Names the change on the copy, to know it from those that were there before.
@@ -16,6 +17,11 @@ pub(crate) struct Trial {
     pub scene: Scene,
     /// Only what moves.
     pub lit: Scene,
+    before: Joints,
+    /// What it does to the nets, as last looked at.
+    pub rewired: Rewired,
+    /// Has not been looked at since the last try.
+    pub stale: bool,
 }
 
 impl Trial {
@@ -23,7 +29,9 @@ impl Trial {
         let mut pages = pages.clone();
         let scene = pages.draw();
         let lit = only(&scene, &[]);
-        let mut trial = Trial { pages, scene, lit };
+        let before = Joints::of(&pages);
+        let rewired = Rewired::default();
+        let mut trial = Trial { pages, scene, lit, before, rewired, stale: false };
         trial.show(route)?;
         Ok(trial)
     }
@@ -42,6 +50,10 @@ impl Trial {
             false => p.design.edit(page, NAME, |e| route.apply(e))?,
         };
         p.show_again(&path);
+        self.stale = !idle && route.wired;
+        if !self.stale {
+            self.rewired = Rewired::default();
+        }
         self.scene = p.draw();
         let nodes: HashSet<_> = nodes.into_iter().collect();
         let moves = |s: Source| match s {
@@ -58,5 +70,12 @@ impl Trial {
         let items: Vec<u32> = items.map(|(i, _)| i).collect();
         self.lit = only(&self.scene, &items);
         Ok(())
+    }
+
+    /// Works out what it does to the nets. This takes longer than all the rest.
+    pub fn look(&mut self, route: &Route) {
+        let design = &self.pages.design;
+        self.rewired = route.judge(self.before.compare(design, &Nets::new(design)));
+        self.stale = false;
     }
 }
