@@ -194,15 +194,8 @@ impl Advisor {
             Source::Class(name) => format!("The net class {name}"),
             Source::Bus(bus) => bus.needs().name.to_owned(),
         };
-        let what = match net.partner {
-            Some(p) => format!("{} and {}", self.name(net.net), self.name(p.net)),
-            None => self.name(net.net),
-        };
-        let mut says = format!(
-            "{whose} wants {} to {} Ω for {what}.",
-            number(ohms.from, 0),
-            number(ohms.to, 0)
-        );
+        let mut says =
+            format!("{whose} wants {} to {} Ω.", number(ohms.from, 0), number(ohms.to, 0));
         let better = self.better(net, paths, &steps, wanted, worst.at);
         let sizes = better.as_ref().map(|b| (b.width, b.gap)).or_else(|| {
             let s = self.sizes(net.net, paths[steps[worst.at].path].run.layer);
@@ -219,7 +212,12 @@ impl Advisor {
                 None => format!(" On {layer}, a track {} wide has it.", size(width)),
             };
         }
-        let title = format!("{} Ω instead of {} Ω", number(worst.ohms, 0), number(ohms.ohms, 0));
+        let who = match net.partner {
+            Some(p) => format!("{} and {} have", self.name(net.net), self.name(p.net)),
+            None => format!("{} has", self.name(net.net)),
+        };
+        let [is, wanted] = [worst.ohms, ohms.ohms].map(|v| number(v, 0));
+        let title = format!("{who} {is} Ω instead of {wanted} Ω");
         let run = &paths[steps[worst.at].path].run;
         let tip = Tip::new("impedance", Level::Advice, title).says(says).basis(Basis::Calculated);
         let tip = tip.lesson(if net.partner.is_some() { "pairs" } else { "impedance" });

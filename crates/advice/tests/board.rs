@@ -131,7 +131,7 @@ fn sees_a_gap_in_the_ground() {
     d.planes[0].2 = SLOT;
     let tip = only(&d.board());
     // The pair does not mind much, as its two currents meet at the brim.
-    assert_eq!((tip.key, &*tip.title), ("plane-gap", "Crosses a gap in GND"));
+    assert_eq!((tip.key, &*tip.title), ("plane-gap", "CLK crosses a gap in GND"));
     assert!(tip.says.contains("CLK (clock) has to go 14 mm around"), "{}", tip.says);
     // Up to the end of the slot.
     let at = tip.at.unwrap();
@@ -160,7 +160,7 @@ fn wants_a_way_for_the_return_current() {
     d.clock = "/DDR_A3";
     let board = d.board();
     let tip = only(&board);
-    assert_eq!((tip.key, &*tip.title), ("return-via", "Needs a GND via beside it"));
+    assert_eq!((tip.key, &*tip.title), ("return-via", "DDR_A3 needs a GND via beside it"));
     assert!(tip.says.contains("DDR_A3 (DDR memory) changes layers here"), "{}", tip.says);
     let better = fixed(&board, &tip);
     assert_eq!(better.vias.len(), board.vias.len() + 1);
@@ -178,11 +178,7 @@ fn compares_impedances() {
     let tip = only(&board);
     assert_eq!(tip.key, "impedance");
     assert!(tip.title.ends_with("Ω instead of 90 Ω"), "{}", tip.title);
-    assert!(
-        tip.says.starts_with("USB 2.0 wants 76 to 104 Ω for USB_D+ and USB_D-."),
-        "{}",
-        tip.says
-    );
+    assert!(tip.says.starts_with("USB 2.0 wants 76 to 104 Ω."), "{}", tip.says);
     let left = tips(&fixed(&board, &tip));
     assert!(left.is_empty(), "{left:#?}");
 }
