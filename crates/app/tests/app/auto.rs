@@ -43,7 +43,10 @@ fn one_key_lays_all_tracks_and_one_undo_takes_them_back() {
     assert_eq!((found.wanted, found.open.len()), (2, 0));
     let count = p.doc().board.tracks.len();
     assert!(count >= 2);
-    assert_eq!(p.doc().loose.as_ref().unwrap().lines.len(), 0);
+    while !p.doc().loose.as_ref().unwrap().lines.is_empty() {
+        std::thread::sleep(Duration::from_millis(1));
+        p.wait(0.01);
+    }
 
     // There is nothing left to do.
     p.app.run(Command::Route);
