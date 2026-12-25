@@ -117,7 +117,17 @@ impl Plot<'_> {
         let at = fp.transform.translate;
         self.writer.flash_part(at, MIDDLE, &middle, &details(job.board, fp));
 
-        if let Some(corners) = self.pads_box(fp) {
+        let yard = match fp.side {
+            Layer::B_CU => Layer::B_COURTYARD,
+            _ => Layer::F_COURTYARD,
+        };
+        let yard = ecad_shape::closed::courtyard(fp, yard);
+        if yard.is_good && !yard.area.is_empty() {
+            let outline = Meta { function: Function::Courtyard, owner };
+            for p in &yard.area.polygons {
+                self.writer.outline(Path::closed(&p.outline), LINE, &outline);
+            }
+        } else if let Some(corners) = self.pads_box(fp) {
             let outline = Meta { function: Function::PadsOutline, owner };
             self.writer.outline(Path::closed(&corners), LINE, &outline);
         }
