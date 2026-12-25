@@ -100,6 +100,7 @@ commands! {
     ZoomToSelection "Zoom to selection" "Z",
     Edit "Change the name or text" "E",
     Value "Change the value" "V",
+    Footprint "Choose a footprint" "Shift P",
     Flip "Flip the board over" "Shift F",
     SelectNet "Select the whole net" "N",
     OpenSheet "Open the selected sheet" "Enter",
@@ -128,7 +129,7 @@ impl Command {
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
             Lock | Front | Back | Copper | Default => doc.is_some_and(|d| !d.is_schematic()),
-            Part | Power | Pointer | Wire | Bus | Label | Unused | Text => {
+            Footprint | Part | Power | Pointer | Wire | Bus | Label | Unused | Text => {
                 doc.is_some_and(Document::is_schematic)
             }
             _ => doc.is_some(),
@@ -581,6 +582,7 @@ impl App {
                 self.camera.fly(area, self.insets(), 1.0);
             }
             Command::ZoomToSelection => self.zoom_to_selection(),
+            Command::Footprint => self.choose_footprint(),
             Command::Flip if self.on_schematic() => self.turn_or_flip(Step::Over),
             Command::Flip => self.flip(),
             Command::SelectNet => self.select_net(),
@@ -833,6 +835,7 @@ impl App {
             (_, Key::Letter('t')) if self.on_schematic() && self.moving.is_none() => Command::Text,
             (_, Key::Letter('t')) => Command::Follow,
             (_, Key::Letter('a')) => Command::Part,
+            (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) => Command::Power,
             (_, Key::Letter('w')) => Command::Wire,
             (_, Key::Letter('b')) => Command::Bus,

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 const ROW: f32 = 24.0;
 
 /// A board with two copper layers and nothing on it.
-const BLANK: &str = r#"(kicad_pcb
+pub(crate) const BLANK: &str = r#"(kicad_pcb
 	(version 20240108)
 	(generator "ecad")
 	(general (thickness 1.6) (legacy_teardrops no))
