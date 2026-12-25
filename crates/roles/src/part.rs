@@ -152,7 +152,7 @@ pub(crate) fn kind_of(f: &Footprint, has_names: bool) -> Kind {
         "J" | "P" | "CN" | "CON" | "CONN" | "X" | "USB" | "HDR" | "JST" | "PL" | "TB" | "SK" | "ANT" | "AE" => {
             Kind::Connector
         }
-        _ if contains(name, &["CONN", "HEADER", "JST", "USB_", "USB-", "RJ45", "MOLEX", "HIROSE"]) => {
+        _ if contains(name, &["CONN", "HEADER", "JST", "USB_", "USB-", "RJ45", "MOLEX", "HIROSE", "COMPUTE-MODULE", "SODIMM"]) => {
             Kind::Connector
         }
         _ if contains(name, &["LED"]) => Kind::Led,
