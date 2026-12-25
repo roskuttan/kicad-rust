@@ -1,0 +1,640 @@
+Makes KiCad's own test tool for its router, `qa_pns_regressions`, write down what the router did after
+every event of a log, for the tests of `ecad-route`. It also makes the router look at things in the
+order in which they were made. KiCad's own order depends on where memory was free, so two runs of it
+can give different tracks.
+For KiCad's master branch at ed28852a11f141b27b432cb493d12f3402d94b32: `git apply kicad-probe.patch`.
+
+A folder of cases has one folder for each board: `pns.kicad_pcb`, and logs with their settings as
+KiCad keeps them in `qa/data/pcbnew/pns_regressions`.
+
+    ROUTE_CASES=cases ROUTE_BOARDS=boards.txt cargo test -p ecad-route make_cases -- --ignored
+    qa/tools/pns/qa_pns_regressions --probe cases/list.txt
+    ROUTE_CASES=cases cargo test --release -p ecad-route
+
+diff --git a/pcbnew/router/pns_index.h b/pcbnew/router/pns_index.h
+index 0c944f0b..5263c935 100644
+--- a/pcbnew/router/pns_index.h
++++ b/pcbnew/router/pns_index.h
+@@ -25,6 +25,7 @@
+ #include <deque>
+ #include <list>
+ #include <map>
++#include <set>
+ #include <unordered_map>
+ #include <unordered_set>
+ 
+@@ -49,7 +50,7 @@ class INDEX
+ public:
+     typedef std::list<ITEM*>            NET_ITEMS_LIST;
+     typedef SHAPE_INDEX<ITEM*>          ITEM_SHAPE_INDEX;
+-    typedef std::unordered_set<ITEM*>   ITEM_SET;
++    typedef std::set<ITEM*>             ITEM_SET;
+ 
+     INDEX() : m_deferred( false ) {};
+ 
+@@ -176,7 +177,22 @@ int INDEX::querySingle( std::size_t aIndex, const SHAPE* aShape, int aMinDistanc
+         return 0;
+ 
+     LAYER_CONTEXT_SETTER layerContext( aVisitor, aIndex );
+-    return m_subIndices[aIndex]->Query( aShape, aMinDistance, aVisitor);
++    // Reference order: by creation instead of by place in the tree
++    std::vector<ITEM*> items;
++    auto collect = [&]( ITEM* aItem ) { items.push_back( aItem ); return true; };
++    m_subIndices[aIndex]->Query( aShape, aMinDistance, collect );
++    std::sort( items.begin(), items.end() );
++    int n = 0;
++
++    for( ITEM* item : items )
++    {
++        n++;
++
++        if( !aVisitor( item ) )
++            break;
++    }
++
++    return n;
+ }
+ 
+ template<class Visitor>
+diff --git a/pcbnew/router/pns_item.cpp b/pcbnew/router/pns_item.cpp
+index a09e3135..bbb3b53c 100644
+--- a/pcbnew/router/pns_item.cpp
++++ b/pcbnew/router/pns_item.cpp
+@@ -33,8 +33,19 @@
+ 
+ typedef VECTOR2I::extended_type ecoord;
+ 
++#include <sys/mman.h>
++
+ namespace PNS {
+ 
++void* ITEM::operator new( std::size_t aSize )
++{
++    static char* next = static_cast<char*>( mmap( nullptr, 1ull << 40, PROT_READ | PROT_WRITE,
++                                                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0 ) );
++    char* rv = next;
++    next += ( aSize + 15 ) & ~std::size_t( 15 );
++    return rv;
++}
++
+ // prune self-collisions, i.e. a via/pad annular ring with its own hole
+ static bool shouldWeConsiderHoleCollisions( const ITEM* aItem, const ITEM* aHead )
+ {
+diff --git a/pcbnew/router/pns_item.h b/pcbnew/router/pns_item.h
+index 66b3fb07..a2996150 100644
+--- a/pcbnew/router/pns_item.h
++++ b/pcbnew/router/pns_item.h
+@@ -113,6 +113,10 @@ public:
+         LINKED_ITEM_MASK_T = SOLID_T | SEGMENT_T | ARC_T | VIA_T | HOLE_T
+     };
+ 
++    // Addresses grow with creation, so every container ordered by address follows creation order
++    static void* operator new( std::size_t aSize );
++    static void  operator delete( void* ) {}
++
+     ITEM( PnsKind aKind )
+     {
+         m_net = nullptr;
+diff --git a/pcbnew/router/pns_node.h b/pcbnew/router/pns_node.h
+index 73f11d1c..98a1cf8e 100644
+--- a/pcbnew/router/pns_node.h
++++ b/pcbnew/router/pns_node.h
+@@ -555,13 +555,15 @@ public:
+         add( aItem, aAllowRedundant );
+     }
+ 
+-    const std::unordered_set<ITEM*>& GetOverrides() const
++    const std::set<ITEM*>& GetOverrides() const
+     {
+         return m_override;
+     }
+ 
+     VIA* FindViaByHandle ( const VIA_HANDLE& handle ) const;
+ 
++    INDEX* GetIndex() const { return m_index; }
++
+ private:
+     void add( ITEM* aItem, bool aAllowRedundant = false );
+ 
+@@ -629,7 +631,7 @@ private:
+     NODE*           m_root;             ///< root node of the whole hierarchy
+     std::set<NODE*> m_children;         ///< list of nodes branched from this one
+ 
+-    std::unordered_set<ITEM*> m_override;   ///< hash of root's items that have been changed
++    std::set<ITEM*> m_override;   ///< hash of root's items that have been changed
+                                             ///< in this node
+ 
+     int             m_maxClearance;     ///< worst case item-item clearance
+diff --git a/qa/tools/pns/CMakeLists.txt b/qa/tools/pns/CMakeLists.txt
+index 825e0344..f98a6a4b 100644
+--- a/qa/tools/pns/CMakeLists.txt
++++ b/qa/tools/pns/CMakeLists.txt
+@@ -82,6 +82,7 @@ add_executable( qa_pns_regressions
+   ../../qa_utils/utility_program.cpp
+   ../../qa_utils/mocks.cpp
+   qa_pns_regressions_main.cpp
++  pns_probe.cpp
+ )
+ 
+ 
+diff --git a/qa/tools/pns/pns_log_file.cpp b/qa/tools/pns/pns_log_file.cpp
+index 695b5ce3..cd1331c1 100644
+--- a/qa/tools/pns/pns_log_file.cpp
++++ b/qa/tools/pns/pns_log_file.cpp
+@@ -803,3 +803,17 @@ const std::optional<wxString> PNS_LOG_FILE::GetLogBoardHash( const wxString& log
+     return m_boardHash;
+ }
+ 
++
++bool PNS_LOG_FILE::Reload( const wxFileName& logFileName, REPORTER* aRpt )
++{
++    wxFileName fname_settings( logFileName );
++    fname_settings.SetExt( wxT( "settings" ) );
++    m_routerSettings.reset( new PNS::ROUTING_SETTINGS( nullptr, "" ) );
++    m_routerSettings->LoadFromRawFile( fname_settings.GetFullPath() );
++    m_events.clear();
++    m_commitState.m_addedItems.clear();
++    m_commitState.m_removedIds.clear();
++    m_commitState.m_heads.clear();
++    m_parsed_items.clear();
++    return loadJsonLog( logFileName.GetFullPath(), aRpt, false );
++}
+diff --git a/qa/tools/pns/pns_log_file.h b/qa/tools/pns/pns_log_file.h
+index 7f2ccb40..b90fecc3 100644
+--- a/qa/tools/pns/pns_log_file.h
++++ b/qa/tools/pns/pns_log_file.h
+@@ -70,6 +70,8 @@ public:
+ 
+     // Loads a P&S event log and the associated board file. These always go together.
+     bool Load( const wxFileName& logFileName, REPORTER* aRpt, const wxString boardFileName = wxT("") );
++    /// Load another log for the board that is already there
++    bool Reload( const wxFileName& logFileName, REPORTER* aRpt );
+     const std::optional<wxString> GetLogBoardHash( const wxString& logFileName );
+     
+     std::vector<BOARD_CONNECTED_ITEM*> ItemsById( const PNS::LOGGER::EVENT_ENTRY& evt );
+diff --git a/qa/tools/pns/pns_log_player.cpp b/qa/tools/pns/pns_log_player.cpp
+index 2317272a..7d1658a4 100644
+--- a/qa/tools/pns/pns_log_player.cpp
++++ b/qa/tools/pns/pns_log_player.cpp
+@@ -107,8 +107,13 @@ void PNS_LOG_PLAYER::ReplayLog( PNS_LOG_FILE* aLog, int aStartEventIndex, int aF
+ 
+     m_router->SetMode( aLog->GetMode() );
+ 
++    if( m_onReady )
++        m_onReady();
++
+     for( auto evt : aLog->Events() )
+     {
++        PROF_TIMER evtTimer;
++
+         if( eventIdx < aFrom || ( aTo >= 0 && eventIdx > aTo ) )
+             continue;
+ 
+@@ -270,6 +275,11 @@ void PNS_LOG_PLAYER::ReplayLog( PNS_LOG_FILE* aLog, int aStartEventIndex, int aF
+         default: break;
+         }
+ 
++        evtTimer.Stop();
++
++        if( m_onEvent )
++            m_onEvent( eventIdx - 1, evtTimer.msecs() );
++
+         PNS::NODE* node = nullptr;
+ 
+ #if 0
+diff --git a/qa/tools/pns/pns_log_player.h b/qa/tools/pns/pns_log_player.h
+index e849b69f..c67fe23f 100644
+--- a/qa/tools/pns/pns_log_player.h
++++ b/qa/tools/pns/pns_log_player.h
+@@ -19,6 +19,7 @@
+ #ifndef __PNS_LOG_PLAYER_H
+ #define __PNS_LOG_PLAYER_H
+ 
++#include <functional>
+ #include <map>
+ #include <pcbnew/board.h>
+ 
+@@ -105,6 +106,10 @@ public:
+     bool CompareResults( PNS_LOG_FILE* aLog, bool aSkipHeads = false );
+     const PNS_LOG_FILE::COMMIT_STATE GetRouterUpdatedItems();
+     void CreateRouter();
++    PNS::ROUTER* Router() { return m_router.get(); }
++
++    std::function<void( int, double )> m_onEvent; ///< called after each event, with its run time in ms
++    std::function<void()>              m_onReady; ///< called when the world is there
+ 
+ private:
+ 
+diff --git a/qa/tools/pns/pns_probe.cpp b/qa/tools/pns/pns_probe.cpp
+new file mode 100644
+index 00000000..4d0e03c7
+--- /dev/null
++++ b/qa/tools/pns/pns_probe.cpp
+@@ -0,0 +1,385 @@
++/*
++ * This program source code file is part of KiCad, a free EDA CAD application.
++ *
++ * Writes what the router did after every event of a list of logs, one JSON value per line.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License
++ * as published by the Free Software Foundation; either version 2
++ * of the License, or (at your option) any later version.
++ */
++
++#include <fstream>
++#include <iostream>
++#include <sstream>
++
++#include <sys/wait.h>
++#include <unistd.h>
++
++#include <wx/wfstream.h>
++
++#include <pcbnew_utils/board_test_utils.h>
++
++#include "pns_log_file.h"
++#include "pns_log_player.h"
++
++#include <router/pns_arc.h>
++#include <router/pns_debug_decorator.h>
++#include <router/pns_hole.h>
++#include <router/pns_index.h>
++#include <router/pns_line.h>
++#include <router/pns_node.h>
++#include <router/pns_segment.h>
++#include <router/pns_solid.h>
++#include <router/pns_via.h>
++
++#include <geometry/shape_circle.h>
++#include <geometry/shape_compound.h>
++#include <geometry/shape_rect.h>
++#include <geometry/shape_simple.h>
++
++using json = nlohmann::json;
++
++
++static json point( const VECTOR2I& p )
++{
++    return json::array( { p.x, p.y } );
++}
++
++
++static json chain( const SHAPE_LINE_CHAIN& c )
++{
++    json rv = json::array();
++
++    for( int i = 0; i < c.PointCount(); i++ )
++        rv.push_back( point( c.CPoint( i ) ) );
++
++    return rv;
++}
++
++
++static json shapeOf( const SHAPE* aShape )
++{
++    if( !aShape )
++        return json();
++
++    switch( aShape->Type() )
++    {
++    case SH_CIRCLE:
++    {
++        const SHAPE_CIRCLE* c = static_cast<const SHAPE_CIRCLE*>( aShape );
++        return json{ { "circle", { point( c->GetCenter() ), c->GetRadius() } } };
++    }
++    case SH_RECT:
++    {
++        const SHAPE_RECT* r = static_cast<const SHAPE_RECT*>( aShape );
++        return json{ { "rect", { point( r->GetPosition() ), point( r->GetSize() ), r->GetRadius() } } };
++    }
++    case SH_SEGMENT:
++    {
++        const SHAPE_SEGMENT* s = static_cast<const SHAPE_SEGMENT*>( aShape );
++        return json{ { "segment", { point( s->GetSeg().A ), point( s->GetSeg().B ), s->GetWidth() } } };
++    }
++    case SH_ARC:
++    {
++        const SHAPE_ARC* a = static_cast<const SHAPE_ARC*>( aShape );
++        return json{ { "arc", { point( a->GetP0() ), point( a->GetArcMid() ), point( a->GetP1() ), a->GetWidth() } } };
++    }
++    case SH_SIMPLE: return json{ { "simple", chain( static_cast<const SHAPE_SIMPLE*>( aShape )->Vertices() ) } };
++    case SH_LINE_CHAIN:
++    {
++        const SHAPE_LINE_CHAIN* c = static_cast<const SHAPE_LINE_CHAIN*>( aShape );
++        return json{ { "chain", { chain( *c ), c->IsClosed(), c->Width() } } };
++    }
++    case SH_COMPOUND:
++    {
++        json all = json::array();
++
++        for( const SHAPE* s : static_cast<const SHAPE_COMPOUND*>( aShape )->Shapes() )
++            all.push_back( shapeOf( s ) );
++
++        return json{ { "compound", all } };
++    }
++    default: return json{ { "other", (int) aShape->Type() } };
++    }
++}
++
++
++static json itemOf( const PNS::ITEM* aItem, PNS::ROUTER_IFACE* aIface )
++{
++    json rv;
++    rv["kind"] = aItem->KindStr();
++    rv["net"] = aIface->GetNetName( aItem->Net() ).utf8_string();
++    rv["layers"] = { aItem->Layers().Start(), aItem->Layers().End() };
++
++    if( aItem->Parent() )
++        rv["id"] = aItem->Parent()->m_Uuid.AsString().utf8_string();
++
++    if( aItem->Marker() )
++        rv["marker"] = aItem->Marker();
++
++    if( aItem->Rank() >= 0 )
++        rv["rank"] = aItem->Rank();
++
++    if( aItem->IsVirtual() )
++        rv["virtual"] = true;
++
++    switch( aItem->Kind() )
++    {
++    case PNS::ITEM::LINE_T:
++    {
++        const PNS::LINE* line = static_cast<const PNS::LINE*>( aItem );
++        rv["width"] = line->Width();
++        rv["points"] = chain( line->CLine() );
++
++        if( line->CLine().ArcCount() )
++            rv["arcs"] = line->CLine().ArcCount();
++
++        if( line->EndsWithVia() )
++            rv["via"] = itemOf( &line->Via(), aIface );
++
++        break;
++    }
++    case PNS::ITEM::VIA_T:
++        rv["shape"] = shapeOf( aItem->Shape( aItem->Layers().Start() ) );
++        rv["drill"] = static_cast<const PNS::VIA*>( aItem )->Drill();
++        break;
++    default: rv["shape"] = shapeOf( aItem->Shape( aItem->Layers().Start() ) ); break;
++    }
++
++    return rv;
++}
++
++
++static json worldOf( PNS::ROUTER* aRouter )
++{
++    json                all = json::array();
++    PNS::ROUTER_IFACE*  iface = aRouter->GetInterface();
++    PNS::NODE*          world = aRouter->GetWorld();
++
++    for( const PNS::ITEM* item : *world->GetIndex() )
++    {
++        json j = itemOf( item, iface );
++
++        if( !item->IsRoutable() )
++            j["routable"] = false;
++
++        if( item->IsFreePad() )
++            j["free"] = true;
++
++        if( item->IsCompoundShapePrimitive() )
++            j["part"] = true;
++
++        json anchors = json::array();
++
++        for( int i = 0; i < item->AnchorCount(); i++ )
++            anchors.push_back( point( item->Anchor( i ) ) );
++
++        j["anchors"] = anchors;
++        j["hull"] = chain( item->Hull( 200000, 250000, item->Layers().Start() ) );
++        all.push_back( j );
++    }
++
++    return json{ { "items", all }, { "maxClearance", world->GetMaxClearance() } };
++}
++
++
++static json stateOf( PNS::ROUTER* aRouter )
++{
++    std::vector<PNS::ITEM*> removed, added, heads;
++    aRouter->GetUpdatedItems( removed, added, heads );
++
++    PNS::ROUTER_IFACE* iface = aRouter->GetInterface();
++    json               gone = json::array(), fresh = json::array(), tips = json::array();
++    std::set<KIID>     ids;
++
++    for( PNS::ITEM* item : removed )
++    {
++        if( item->Parent() )
++            ids.insert( item->Parent()->m_Uuid );
++    }
++
++    for( const KIID& id : ids )
++        gone.push_back( id.AsString().utf8_string() );
++
++    for( PNS::ITEM* item : added )
++        fresh.push_back( itemOf( item, iface ) );
++
++    for( PNS::ITEM* item : heads )
++    {
++        tips.push_back( itemOf( item, iface ) );
++        delete item;
++    }
++
++    return json{ { "state", (int) aRouter->GetState() }, { "removed", gone }, { "added", fresh }, { "heads", tips } };
++}
++
++
++/// Prints what the router says while it works
++class TRACE : public PNS::DEBUG_DECORATOR
++{
++    static void at( const SRC_LOCATION_INFO& aLoc )
++    {
++        size_t slash = aLoc.fileName.rfind( '/' );
++        fprintf( stderr, "%s:%d %s ", aLoc.fileName.substr( slash + 1 ).c_str(), aLoc.line, aLoc.funcName.c_str() );
++    }
++
++    static void points( const SHAPE_LINE_CHAIN& aChain )
++    {
++        for( const VECTOR2I& p : aChain.CPoints() )
++            fprintf( stderr, " %d,%d", p.x, p.y );
++    }
++
++    static void shape( const SHAPE* aShape )
++    {
++        if( const SHAPE_LINE_CHAIN* c = dynamic_cast<const SHAPE_LINE_CHAIN*>( aShape ) )
++            points( *c );
++        else if( aShape )
++            fprintf( stderr, " %s", shapeOf( aShape ).dump().c_str() );
++    }
++
++public:
++    void Message( const wxString& msg, const SRC_LOCATION_INFO& aLoc ) override
++    {
++        at( aLoc );
++        fprintf( stderr, "%s\n", (const char*) msg.Strip( wxString::both ).utf8_str() );
++    }
++
++    void AddPoint( const VECTOR2I& aP, const KIGFX::COLOR4D&, int, const wxString& aName, const SRC_LOCATION_INFO& aLoc ) override
++    {
++        at( aLoc );
++        fprintf( stderr, "point %s %d,%d\n", (const char*) aName.utf8_str(), aP.x, aP.y );
++    }
++
++    void AddShape( const SHAPE* aShape, const KIGFX::COLOR4D&, int, const wxString& aName, const SRC_LOCATION_INFO& aLoc ) override
++    {
++        at( aLoc );
++        fprintf( stderr, "shape %s", (const char*) aName.utf8_str() );
++        shape( aShape );
++        fprintf( stderr, "\n" );
++    }
++
++    void AddItem( const PNS::ITEM* aItem, const KIGFX::COLOR4D&, int, const wxString& aName, const SRC_LOCATION_INFO& aLoc ) override
++    {
++        at( aLoc );
++        fprintf( stderr, "item %s %s", (const char*) aName.utf8_str(), aItem ? aItem->KindStr().c_str() : "null" );
++
++        if( const PNS::LINE* line = dynamic_cast<const PNS::LINE*>( aItem ) )
++            points( line->CLine() );
++        else if( aItem )
++            shape( aItem->Shape( aItem->Layers().Start() ) );
++
++        fprintf( stderr, "\n" );
++    }
++};
++
++
++/// Each line of the list: log file, board file, output file and "world" or "-", split by tabs
++int runProbe( const char* aList )
++{
++    std::ifstream                 list( aList );
++    std::string                   line, lastBoard;
++    std::unique_ptr<PNS_LOG_FILE> file;
++    REPORTER*                     reporter = &NULL_REPORTER::GetInstance();
++    int                           failed = 0;
++
++    while( std::getline( list, line ) )
++    {
++        std::vector<std::string> cells;
++        std::stringstream        row( line );
++        std::string              cell;
++
++        while( std::getline( row, cell, '\t' ) )
++            cells.push_back( cell );
++
++        if( cells.size() != 4 )
++            continue;
++
++        bool ok;
++
++        if( file && cells[1] == lastBoard )
++        {
++            ok = file->Reload( wxString::FromUTF8( cells[0] ), reporter );
++        }
++        else
++        {
++            file.reset( new PNS_LOG_FILE );
++            ok = file->Load( wxString::FromUTF8( cells[0] ), reporter, wxString::FromUTF8( cells[1] ) );
++            lastBoard = cells[1];
++        }
++
++        if( !ok )
++        {
++            std::cerr << "cannot load " << cells[0] << std::endl;
++            lastBoard.clear();
++            failed++;
++            continue;
++        }
++
++        // The router may crash, which must not end the other logs
++        pid_t child = fork();
++
++        if( child != 0 )
++        {
++            int status = 0;
++            waitpid( child, &status, 0 );
++
++            if( status != 0 )
++            {
++                std::cerr << "crashed: " << cells[0] << std::endl;
++                failed++;
++            }
++
++            continue;
++        }
++
++        std::ofstream  out( cells[2] );
++        PNS_LOG_PLAYER player;
++
++        TRACE  tracer;
++        size_t traced = cells[3].find( "trace=" );
++        int    traceAt = traced == std::string::npos ? -1 : std::atoi( cells[3].c_str() + traced + 6 );
++        auto   trace = [&]( int aDone )
++        {
++            tracer.SetDebugEnabled( aDone + 1 == traceAt );
++
++            if( traceAt >= 0 )
++                static_cast<PNS_KICAD_IFACE_BASE*>( player.Router()->GetInterface() )->SetDebugDecorator( &tracer );
++        };
++
++        player.m_onReady = [&]()
++        {
++            trace( -1 );
++
++            // The settings file loses the corner mode, because its limits are the wrong way around
++            size_t corner = cells[3].find( "corner=" );
++
++            if( corner != std::string::npos )
++            {
++                int mode = std::atoi( cells[3].c_str() + corner + 7 );
++                player.Router()->Settings().SetCornerMode( static_cast<DIRECTION_45::CORNER_MODE>( mode ) );
++            }
++
++            if( cells[3].find( "wide" ) != std::string::npos )
++                player.Router()->SetVisibleViewArea( BOX2I( VECTOR2I( -1000000000, -1000000000 ), VECTOR2L( 2000000000, 2000000000 ) ) );
++
++            if( cells[3].find( "world" ) != std::string::npos )
++                out << worldOf( player.Router() ).dump() << "\n";
++        };
++
++        player.m_onEvent = [&]( int aIndex, double aTime )
++        {
++            json state = stateOf( player.Router() );
++            state["event"] = aIndex;
++            state["ms"] = aTime;
++            out << state.dump() << "\n";
++            trace( aIndex );
++        };
++
++        player.ReplayLog( file.get(), 0 );
++        out.close();
++        _exit( 0 );
++    }
++
++    return failed;
++}
+diff --git a/qa/tools/pns/qa_pns_regressions_main.cpp b/qa/tools/pns/qa_pns_regressions_main.cpp
+index 6efe968f..8aefb20d 100644
+--- a/qa/tools/pns/qa_pns_regressions_main.cpp
++++ b/qa/tools/pns/qa_pns_regressions_main.cpp
+@@ -252,11 +252,17 @@ bool init_pns_test_suite( )
+ }
+ 
+ 
++int runProbe( const char* aList );
++
++
+ int main( int argc, char* argv[] )
+ {
+     wxApp::SetInstance( new wxAppConsole );
+     wxInitialize( argc, argv );
+ 
++    if( argc == 3 && wxString( argv[1] ).Cmp( wxT( "--probe" ) ) == 0 )
++        return runProbe( argv[2] );
++
+     for( int i = 1; i < argc; i++ )
+     {
+         if( wxString( argv[i] ).Cmp( wxT( "--update-golden" ) ) == 0 )

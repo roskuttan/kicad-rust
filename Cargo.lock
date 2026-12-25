@@ -747,6 +747,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-route"
+version = "0.1.0"
+dependencies = [
+ "earcut",
+ "ecad-board",
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-scene",
+ "ecad-sexpr",
+ "ecad-shape",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-rules"
 version = "0.1.0"
 dependencies = [
