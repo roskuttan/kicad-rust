@@ -521,8 +521,11 @@ impl Writer<'_> {
             self.out.word_of("body_style", &p.style.to_string());
         }
         self.out.yes("exclude_from_sim", false).yes("in_bom", !p.not_in_bom);
-        self.out.yes("on_board", !p.not_on_board).yes("dnp", p.not_fitted);
-        self.out.str_of("uuid", &id);
+        self.out.yes("on_board", !p.not_on_board);
+        if p.not_in_positions {
+            self.out.yes("in_pos_files", false);
+        }
+        self.out.yes("dnp", p.not_fitted).str_of("uuid", &id);
         for f in &p.fields {
             let (vertical, style) = f.style.before(p.turn, f.vertical);
             self.field(f, vertical, &style, false);
@@ -542,7 +545,7 @@ impl Writer<'_> {
         for u in uses {
             self.out.open("path").str(&u.path).str_of("reference", s.reference(p, &u.path));
             self.out.word_of("unit", &p.unit.to_string());
-            for v in &p.variants {
+            for v in p.variants.iter().filter(|v| v.path.as_ref().is_none_or(|p| *p == u.path)) {
                 self.out.open("variant").str_of("name", &v.name);
                 if v.not_fitted != p.not_fitted {
                     self.out.yes("dnp", v.not_fitted);

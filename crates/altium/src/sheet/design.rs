@@ -4,6 +4,7 @@ use super::file::{SheetFile, kind};
 use super::global;
 use super::harness::Harnesses;
 use super::page::{GRID, Job, Scope, frame_look, make, parameters, port_name, stem};
+use super::repeat::Repeat;
 use super::symbol::Symbols;
 use crate::names;
 use ecad_geom::pt;
@@ -37,7 +38,6 @@ pub enum Mode {
 }
 
 impl Mode {
-    #[allow(dead_code, reason = "for project files, which come next")]
     pub fn of(number: Option<i64>) -> Mode {
         match number {
             Some(1) => Mode::Flat,
@@ -68,6 +68,8 @@ pub struct Drawn {
     pub libraries: Vec<Vec<String>>,
     /// Values that texts name.
     pub variables: BTreeMap<String, String>,
+    /// Pages that only hold the boxes of a repeated circuit.
+    pub groups: HashSet<usize>,
 }
 
 /// Puts the sheets together. `values` are those of the project, by their names in upper case.
@@ -122,6 +124,17 @@ pub fn draw(
         let page = stand_in(name, sheets.len() + i, &out.schematic.pages);
         out.schematic.pages.push(page);
         out.libraries.push(Vec::new());
+    }
+    // Boxes for several circuits.
+    for i in 0..sheets.len() {
+        for b in 0..out.schematic.pages[i].sheets.len() {
+            let index = out.schematic.pages.len();
+            let sheet = &mut out.schematic.pages[i].sheets[b];
+            let Some(repeat) = Repeat::of(&sheet.name.value) else { continue };
+            let page = repeat.spread(sheet, index, format!("{} {}", sheets[i].name, repeat.name));
+            out.schematic.pages.push(page);
+            out.groups.insert(index);
+        }
     }
     // All pages have the same frame, so the first decides.
     if let Some(first) = links.tops.first() {

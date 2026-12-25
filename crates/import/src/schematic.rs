@@ -61,6 +61,7 @@ pub struct Part {
     pub fields: Vec<Field>,
     pub not_in_bom: bool,
     pub not_on_board: bool,
+    pub not_in_positions: bool,
     pub not_fitted: bool,
     /// References on pages that are used several times: the way there, from [`Schematic::uses`],
     /// and the reference.
@@ -84,6 +85,8 @@ impl Part {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PartVariant {
     pub name: String,
+    /// The use of the page it is about, from [`Schematic::uses`]. `None` for all.
+    pub path: Option<String>,
     pub not_fitted: bool,
     pub fields: Vec<(String, String)>,
 }
@@ -491,6 +494,18 @@ impl Schematic {
         for (i, s) in here.sheets.iter().enumerate() {
             self.add_use(s.page, format!("{path}/{}", here.sheet_id(s)), Some((index, i)), all);
         }
+    }
+
+    /// The page a path from [`Schematic::uses`] leads to.
+    pub fn page_at(&self, path: &str) -> Option<usize> {
+        let mut ids = path.split('/').skip(1);
+        let first = ids.next()?;
+        let mut page = *self.tops.iter().find(|t| self.pages[**t].id() == first)?;
+        for id in ids {
+            let here = &self.pages[page];
+            page = here.sheets.iter().find(|s| here.sheet_id(s) == id)?.page;
+        }
+        Some(page)
     }
 
     /// The reference of a part in one use of its page.
