@@ -1103,14 +1103,7 @@ impl<'a> Reader<'a> {
                 // KiCad 5 and older: the centre, the start and an angle, clockwise on screen.
                 (center, start, None) => {
                     let sweep = doc.find(node, "angle").and_then(|n| self.number(n, 0))?;
-                    let turned = |p: Pt, by: f64| (p - center).vec().rotated(Angle(-by)).round() + center;
-                    let end = turned(start, sweep);
-                    // KiCad finds the middle from the rounded ends, clockwise.
-                    let (from, to) = if sweep < 0.0 { (end, start) } else { (start, end) };
-                    let at = |p: Pt| ((p - center).y as f64).atan2((p - center).x as f64).to_degrees();
-                    let whole = (at(to) - at(from)).rem_euclid(360.0);
-                    let mid = turned(from, if whole == 0.0 { 180.0 } else { whole / 2.0 });
-                    Geometry::Arc(Arc { start, mid, end })
+                    Geometry::Arc(arc_around(center, start, sweep))
                 }
             },
             "poly" => {
@@ -1385,3 +1378,15 @@ fn place(g: Geometry, fp: &Transform) -> Geometry {
 }
 
 // Lengths above are written in nanometres for speed of reading. Keep them honest.
+
+/// An arc by its centre, where it starts, and how far it goes, clockwise on screen.
+pub(crate) fn arc_around(center: Pt, start: Pt, sweep: f64) -> Arc {
+    let turned = |p: Pt, by: f64| (p - center).vec().rotated(Angle(-by)).round() + center;
+    let end = turned(start, sweep);
+    // KiCad finds the middle from the rounded ends, clockwise.
+    let (from, to) = if sweep < 0.0 { (end, start) } else { (start, end) };
+    let at = |p: Pt| ((p - center).y as f64).atan2((p - center).x as f64).to_degrees();
+    let whole = (at(to) - at(from)).rem_euclid(360.0);
+    let mid = turned(from, if whole == 0.0 { 180.0 } else { whole / 2.0 });
+    Arc { start, mid, end }
+}

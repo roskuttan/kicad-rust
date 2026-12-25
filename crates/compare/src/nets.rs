@@ -207,6 +207,16 @@ fn parts(netlist: &str) -> Result<Parts, Box<dyn Error + Send + Sync>> {
             }
         }
     }
+    // What the pins of each component are called and are for.
+    let text = |n, head| {
+        let value = doc.find(n, head).and_then(|c| doc.arg(c, 0));
+        value.map_or(String::new(), |a| doc.text(a).into_owned())
+    };
+    let nets = doc.find(doc.root(), "nets").into_iter().flat_map(|n| doc.find_all(n, "net"));
+    for n in nets.flat_map(|n| doc.find_all(n, "node")) {
+        let pin = format!("pin {} {} {}", text(n, "pin"), text(n, "pinfunction"), text(n, "pintype"));
+        all.entry(text(n, "ref")).or_default().insert(pin);
+    }
     Ok(all)
 }
 

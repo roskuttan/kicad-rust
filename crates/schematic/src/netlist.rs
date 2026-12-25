@@ -23,10 +23,11 @@ impl Nets {
                 vec![w.field("code", &(i + 1).to_string()), w.field("name", &net.name)];
             for n in &net.nodes {
                 let mut node = vec![w.field("ref", &n.reference), w.field("pin", &n.pin)];
-                if !n.name.is_empty() {
-                    node.push(w.field("pinfunction", &n.name));
+                if !n.function.is_empty() {
+                    node.push(w.field("pinfunction", &n.function));
                 }
-                node.push(w.field("pintype", n.kind.name()));
+                let open = if n.no_connect { "+no_connect" } else { "" };
+                node.push(w.field("pintype", &format!("{}{open}", n.kind.name())));
                 list.push(w.list("node", node));
             }
             nets.push(w.list("net", list));

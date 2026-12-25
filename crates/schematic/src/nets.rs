@@ -34,7 +34,11 @@ pub struct Node {
     pub pin: String,
     /// The name of the pin.
     pub name: String,
+    /// The name and the number together, `EN_7`, which boards show on the pad.
+    pub function: String,
     pub kind: PinKind,
+    /// A cross on the page says that nothing else belongs on this net.
+    pub no_connect: bool,
 }
 
 type GroupId = usize;
@@ -848,21 +852,39 @@ fn link(list: &mut Vec<(ConnId, Vec<GroupId>)>, member: ConnId, id: GroupId) {
 
 /// The pads of a net. Symbols that are not on the board have none.
 fn nodes(design: &Design, items: &[(usize, Item)]) -> Vec<Node> {
-    let mut nodes = Vec::new();
+    let mut nodes: Vec<Node> = Vec::new();
+    // Whether all pins are of one symbol, at the same place and of the same name.
+    let (mut first, mut stacked) = (None, true);
     for &(_, item) in items {
         let Item::Pin { part, pin } = item else { continue };
         let part = &design.parts[part as usize];
         let symbol = design.symbol(part);
-        if part.reference.starts_with('#') || !symbol.on_board || !design.is_on_board(part.sheet) {
+        if !symbol.on_board || !design.is_on_board(part.sheet) {
             continue;
         }
         let Some(p) = design.pin(part, pin as usize) else { continue };
-        nodes.extend(stacked_numbers(&design.pad(part, &p.pin.number)).into_iter().map(|number| Node {
+        let place = (part.sheet, part.symbol, p.at, p.name);
+        stacked &= *first.get_or_insert(place) == place;
+        if part.reference.starts_with('#') {
+            continue;
+        }
+        let numbers = stacked_numbers(&design.pad(part, &p.pin.number));
+        let several = numbers.len() > 1;
+        nodes.extend(numbers.into_iter().map(|number| Node {
             reference: part.reference.clone(),
+            function: match p.name {
+                "" if several => number.clone(),
+                "" => String::new(),
+                name => format!("{name}_{number}"),
+            },
             pin: number,
             name: p.name.to_owned(),
             kind: p.kind,
+            no_connect: false,
         }));
+    }
+    if stacked && items.iter().any(|(_, i)| matches!(i, Item::NoConnect(_))) {
+        nodes.iter_mut().for_each(|n| n.no_connect = true);
     }
     nodes.sort_by(|a, b| (&a.reference, &a.pin).cmp(&(&b.reference, &b.pin)));
     nodes.dedup_by(|a, b| a.reference == b.reference && a.pin == b.pin);

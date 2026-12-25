@@ -136,3 +136,10 @@ fn the_ends_of_a_list_can_be_removed() {
     doc.remove_where(root, |_, _| true);
     assert!(doc.same_tokens(&Doc::parse("()").unwrap()));
 }
+
+#[test]
+fn a_bracket_that_kicad_forgot_is_put_back() {
+    let d = doc("(pad (teardrops (curved_edges no)filter_ratio 0.9) (enabled yes)) (uuid \"1\"))");
+    assert!(d.same_tokens(&doc("(pad (teardrops (curved_edges no) (filter_ratio 0.9) (enabled yes)) (uuid \"1\"))")));
+    assert!(d.trailing_text().is_none());
+}

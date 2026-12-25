@@ -18,6 +18,8 @@ ecad-geom.workspace = true
 ecad-scene.workspace = true
 ecad-schematic.workspace = true
 ecad-render.workspace = true
+ecad-library.workspace = true
+ecad-update.workspace = true
 png = "0.18"
 rayon.workspace = true
 

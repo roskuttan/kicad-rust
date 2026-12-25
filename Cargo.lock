@@ -537,10 +537,12 @@ dependencies = [
  "ecad-board",
  "ecad-fab",
  "ecad-geom",
+ "ecad-library",
  "ecad-render",
  "ecad-scene",
  "ecad-schematic",
  "ecad-sexpr",
+ "ecad-update",
  "png",
  "rayon",
 ]
@@ -608,6 +610,15 @@ dependencies = [
 [[package]]
 name = "ecad-geom"
 version = "0.1.0"
+
+[[package]]
+name = "ecad-library"
+version = "0.1.0"
+dependencies = [
+ "ecad-project",
+ "ecad-sexpr",
+ "serde_json",
+]
 
 [[package]]
 name = "ecad-poly"
@@ -708,6 +719,21 @@ version = "0.1.0"
 dependencies = [
  "ecad-geom",
  "memchr",
+]
+
+[[package]]
+name = "ecad-update"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-project",
+ "ecad-rules",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "ecad-shape",
 ]
 
 [[package]]

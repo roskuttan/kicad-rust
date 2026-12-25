@@ -23,7 +23,7 @@ impl Board {
         f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
         self.doc.record_changes();
-        let mut e = Edit { board: self, changed: HashSet::new() };
+        let mut e = Edit { board: self, changed: HashSet::new(), known: Known::default() };
         let result = f(&mut e);
         let items = std::mem::take(&mut e.changed);
         let mut nodes = self.doc.take_changes();
@@ -33,6 +33,18 @@ impl Board {
             self.refresh(&items);
             self.history.push(label.into(), nodes, items);
         }
+        result
+    }
+
+    /// Finds out what a change would do. The board stays as it is, whatever `f` does.
+    pub fn try_out<R>(
+        &mut self,
+        f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
+    ) -> Result<R, EditError> {
+        self.doc.record_changes();
+        let result = f(&mut Edit { board: self, changed: HashSet::new(), known: Known::default() });
+        let mut nodes = self.doc.take_changes();
+        self.doc.exchange(&mut nodes);
         result
     }
 
@@ -135,8 +147,23 @@ pub(crate) struct Found {
 /// still show the state from before the edit.
 pub struct Edit<'a> {
     pub(crate) board: &'a mut Board,
-    changed: HashSet<NodeId>,
+    pub(crate) changed: HashSet<NodeId>,
+    known: Known,
 }
+
+/// What an edit of many items would otherwise look up again for each of them.
+#[derive(Default)]
+struct Known {
+    /// How often an item was looked for in the whole file.
+    searches: u32,
+    /// The item that each item is, or is a part of.
+    items: HashMap<NodeId, NodeId>,
+    net_codes: HashMap<String, i64>,
+    last_net: Option<NodeId>,
+}
+
+/// From this many searches on it is faster to make a list.
+const FEW_SEARCHES: u32 = 4;
 
 impl Edit<'_> {
     pub fn board(&self) -> &Board {
@@ -184,6 +211,8 @@ impl Edit<'_> {
         let found = self.find(nodes)?;
         let gone: HashSet<NodeId> = found.iter().map(|f| f.node).collect();
         let doc = &mut self.board.doc;
+        self.known.items.clear();
+        self.known.searches = 0;
         let ids: HashSet<String> = gone.iter().filter_map(|&n| id(doc, n)).collect();
         let parents: HashSet<NodeId> = found.iter().filter_map(|f| f.footprint).collect();
         for &parent in &parents {
@@ -347,22 +376,26 @@ impl Edit<'_> {
     fn net_code(&mut self, net: &str) -> Result<i64, EditError> {
         let doc = &mut self.board.doc;
         let root = doc.root();
-        let mut last = None;
-        let mut highest = 0;
-        for n in doc.find_all(root, "net") {
-            let code = doc.arg(n, 0).and_then(|a| doc.raw(a).parse().ok()).unwrap_or(0);
-            if doc.arg(n, 1).is_some_and(|a| doc.text(a) == net) {
-                return Ok(code);
+        let codes = &mut self.known.net_codes;
+        if codes.is_empty() {
+            for n in doc.find_all(root, "net") {
+                let code = doc.arg(n, 0).and_then(|a| doc.raw(a).parse().ok()).unwrap_or(0);
+                let name = doc.arg(n, 1).map_or(String::new(), |a| doc.text(a).into_owned());
+                codes.entry(name).or_insert(code);
+                self.known.last_net = Some(n);
             }
-            highest = highest.max(code);
-            last = Some(n);
         }
-        let code = highest + 1;
+        if let Some(&code) = codes.get(net) {
+            return Ok(code);
+        }
+        let code = codes.values().max().unwrap_or(&0) + 1;
         let new = doc.new_from_text(&format!("(net {code} {})", quoted(net)))?;
-        match last {
+        match self.known.last_net {
             Some(last) => doc.insert_after(last, new),
             None => doc.append(root, new),
         }
+        codes.insert(net.to_owned(), code);
+        self.known.last_net = Some(new);
         self.changed.insert(new);
         Ok(code)
     }
@@ -380,11 +413,44 @@ impl Edit<'_> {
     // ---- help ------------------------------------------------------------------------------
 
     /// Notes that an item changes.
-    fn touch(&mut self, node: NodeId) -> Result<(), EditError> {
+    pub(crate) fn touch(&mut self, node: NodeId) -> Result<(), EditError> {
+        if let Some(&item) = self.known.items.get(&node) {
+            self.changed.insert(item);
+            return Ok(());
+        }
+        self.known.searches += 1;
+        if self.known.searches == FEW_SEARCHES {
+            let doc = &self.board.doc;
+            let is_item = |&n: &NodeId| !doc.head(n).is_none_or(is_setting);
+            let items: Vec<NodeId> = doc.args(doc.root()).filter(is_item).collect();
+            items.into_iter().for_each(|n| self.know(n));
+        }
         for f in self.locate(HashSet::from([node]))? {
-            self.changed.insert(f.footprint.unwrap_or(f.node));
+            let item = f.footprint.unwrap_or(f.node);
+            self.changed.insert(item);
+            // New items come after the list was made.
+            if self.known.searches >= FEW_SEARCHES {
+                self.know(item);
+            }
         }
         Ok(())
+    }
+
+    /// Notes an item of the board with its parts, so that nobody has to look for them.
+    pub(crate) fn know(&mut self, item: NodeId) {
+        let doc = &self.board.doc;
+        self.known.items.insert(item, item);
+        if matches!(doc.head(item), Some("footprint" | "module")) {
+            self.known.items.extend(doc.args(item).map(|part| (part, item)));
+        }
+    }
+
+    /// Forgets an item that leaves the board.
+    pub(crate) fn forget(&mut self, item: NodeId) {
+        self.known.items.remove(&item);
+        for part in self.board.doc.args(item) {
+            self.known.items.remove(&part);
+        }
     }
 
     /// The name of a layer in this file, which may be one of the user's own in old files.
@@ -405,6 +471,12 @@ impl Edit<'_> {
     }
 
     fn locate(&self, mut wanted: HashSet<NodeId>) -> Result<Vec<Found>, EditError> {
+        if wanted.len() == 1
+            && let Some(&node) = wanted.iter().next()
+            && let Some(&item) = self.known.items.get(&node)
+        {
+            return Ok(vec![Found { node, footprint: (item != node).then_some(item) }]);
+        }
         let doc = &self.board.doc;
         let mut found = Vec::with_capacity(wanted.len());
         for n in doc.args(doc.root()) {
