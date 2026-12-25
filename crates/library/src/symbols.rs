@@ -105,6 +105,8 @@ impl SymbolLibrary {
         }
         for n in doc.find_all(doc.root(), "symbol") {
             let name = doc.arg(n, 0).map_or(String::new(), |a| doc.text(a).into_owned());
+            // Some libraries that KiCad made to rescue old projects name themselves here too.
+            let name = name.split_once(':').map_or(name.as_str(), |(_, own)| own).to_owned();
             self.by_name.entry(name.clone()).or_insert(self.symbols.len());
             self.symbols.push((name, self.files.len(), n));
         }

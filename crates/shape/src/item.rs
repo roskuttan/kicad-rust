@@ -384,8 +384,12 @@ impl<'a> Outlines<'a> {
     /// layers, only the figures.
     fn drawn(&self, s: &ecad_board::Shape, pen: Nm) -> Shape {
         let filled = s.fill != Fill::None;
-        let body = ecad_scene::line_body(&s.geometry, &s.ends, pen);
-        let mut out = body.map_or_else(Vec::new, |g| drawing(&g, s.width, filled, self.max_error));
+        let mut out = if let Some(points) = cut_curve(s, pen, self.max_error) {
+            points.windows(2).map(|w| Shape::track(w[0], w[1], s.width)).collect()
+        } else {
+            let body = ecad_scene::line_body(&s.geometry, &s.ends, pen);
+            body.map_or_else(Vec::new, |g| drawing(&g, s.width, filled, self.max_error))
+        };
         for f in ecad_scene::line_figures(&s.geometry, &s.ends, pen) {
             if f.filled {
                 if f.pen > 0 {
@@ -526,6 +530,60 @@ impl<'a> Outlines<'a> {
         }
     }
 
+    /// The room that a zone leaves around a text or drawing, or around the lines of a drawing as if
+    /// they had no width. Only the letters of a cut out text are left free.
+    pub fn moat(&self, item: Item<'_>, layer: Layer, grow: Nm, thin: bool) -> PolySet {
+        let curves = Curves { max_error: self.max_error, fit: Fit::Outside };
+        match item {
+            Item::Text(_, t) if !t.visible => PolySet::new(),
+            Item::Text(f, t) if t.knockout => {
+                ink(t, &self.shown(t, f), Curves { fit: Fit::Inside, ..curves })
+            }
+            Item::Shape(_, s) => ended(s, if thin { 0 } else { s.width }, grow, curves),
+            Item::Barcode(f, b) => {
+                let shown = ecad_scene::shown(&b.text.text, self.board, f, &b.layer.name());
+                let mut bare = b.clone();
+                bare.text.visible = false;
+                let mut out = PolySet::new();
+                let (Some(symbol), Some(all)) = (BarcodeDrawing::new(&bare, &shown), BarcodeDrawing::new(b, &shown))
+                else {
+                    return out;
+                };
+                let (symbol, letters) = all.marks.split_at(symbol.marks.len());
+                for part in [symbol, letters].into_iter().filter(|p| !p.is_empty()) {
+                    // KiCad turns the upright box around marks that are turned already.
+                    let r = Rect::of(part.iter().flatten().copied()).grown(grow);
+                    let corners = [r.min, pt(r.max.x, r.min.y), r.max, pt(r.min.x, r.max.y)];
+                    out.push(corners.map(|p| turned(p - b.position, b.angle) + b.position).to_vec());
+                }
+                out
+            }
+            Item::Dimension(f, d) => {
+                let mut out = self.polygons(item, layer, grow, Fit::Outside);
+                let name = d.text.layer.name();
+                let words = DimensionDrawing::new(d, |t| ecad_scene::shown(t, self.board, f, &name)).text;
+                out.append(text_hull(&words, &text_area(&words, &words.text, curves), grow));
+                out
+            }
+            Item::Target(t) => {
+                let part = |n: f64| round(t.size as f64 / n);
+                let (reach, radius) = if t.diagonal { (part(1.5), part(2.0)) } else { (part(2.0), part(3.0)) };
+                let angle = Angle(if t.diagonal { 45.0 } else { 0.0 });
+                let width = if thin { 0 } else { t.width };
+                let line = |end: Pt| {
+                    let [a, b] = [-end, end].map(|p| turned(p, angle) + t.position);
+                    curves.drawing(&Geometry::Line(a, b), width, false, grow)
+                };
+                let mut out = line(pt(reach, 0));
+                out.append(line(pt(0, reach)));
+                let circle = Geometry::Circle { center: t.position, radius };
+                out.append(curves.drawing(&circle, width, false, grow));
+                out
+            }
+            _ => self.polygons(item, layer, grow, Fit::Outside),
+        }
+    }
+
     /// Everything of a footprint that is on a layer: its pads, drawings and visible texts.
     pub fn footprint(&self, f: &'a Footprint, layer: Layer, fit: Fit) -> PolySet {
         let curves = Curves { max_error: self.max_error, fit };
@@ -554,6 +612,40 @@ impl<'a> Outlines<'a> {
         let board = self.board;
         Item::all(board).filter(move |i| i.layers(board).contains(layer))
     }
+}
+
+/// The points of a curve that stops before the figures at its ends. `None` for anything else.
+/// KiCad cuts off the fractions of these points and rounds those of a whole curve.
+fn cut_curve(s: &ecad_board::Shape, pen: Nm, max_error: Nm) -> Option<Vec<Pt>> {
+    let Geometry::Bezier(p) = &s.geometry else { return None };
+    let part = ecad_scene::curve_body(p, &s.ends, pen);
+    if part == Some(p.map(Pt::vec)) {
+        return None;
+    }
+    let points = part.map_or_else(Vec::new, |part| ecad_poly::bezier(part, max_error));
+    Some(points.into_iter().map(|v| pt(v.x as Nm, v.y as Nm)).collect())
+}
+
+/// A drawing with the figures at its ends, drawn with a pen of some width and grown.
+fn ended(s: &ecad_board::Shape, pen: Nm, grow: Nm, curves: Curves) -> PolySet {
+    let mut out = PolySet::new();
+    if let Some(points) = cut_curve(s, pen, curves.max_error) {
+        points.windows(2).for_each(|w| out.append(curves.track(w[0], w[1], pen + 2 * grow)));
+    } else if let Some(g) = ecad_scene::line_body(&s.geometry, &s.ends, pen) {
+        out = curves.drawing(&g, pen, s.fill != Fill::None, grow);
+    }
+    for f in ecad_scene::line_figures(&s.geometry, &s.ends, pen) {
+        let width = f.pen + 2 * grow;
+        if !f.filled {
+            f.points.windows(2).for_each(|w| out.append(curves.track(w[0], w[1], width)));
+            continue;
+        }
+        out.append(curves.filled(f.points.clone(), 2 * grow));
+        if f.pen > 0 {
+            edges(&f.points).for_each(|e| out.append(curves.track(e.a, e.b, width)));
+        }
+    }
+    out
 }
 
 /// KiCad starts at the lower edge of the first row.

@@ -1,7 +1,6 @@
 //! Arrowheads and other figures at the ends of lines.
 
 use crate::sink::Sink;
-use crate::stroke::bezier;
 use crate::Surface;
 use ecad_board::{EndShape, Geometry, LineEnd};
 use ecad_geom::{Arc, Nm, Pt, Vec2, round};
@@ -66,16 +65,25 @@ pub fn body(g: &Geometry, ends: &Ends, pen: Nm) -> Option<Geometry> {
                 Geometry::Arc(Arc { start: along(from), mid, end: along(length - to) })
             })
         }
-        Geometry::Bezier(p) => {
-            let curve = Curve(p.map(Pt::vec));
-            let length = curve.length(1.0);
-            (from + to < length).then(|| {
-                let part = curve.part(curve.at_length(from, length), curve.at_length(length - to, length));
-                Geometry::Bezier(part.map(Vec2::round))
-            })
-        }
+        Geometry::Bezier(p) => Some(Geometry::Bezier(curve_body(p, ends, pen)?.map(Vec2::round))),
         _ => Some(g.clone()),
     }
+}
+
+/// The control points of a curve without the parts its ends stand on, before rounding. `None` if
+/// nothing is left.
+pub fn curve_body(p: &[Pt; 4], ends: &Ends, pen: Nm) -> Option<[Vec2; 4]> {
+    let [from, to] = [depth(&ends[0], pen), depth(&ends[1], pen)];
+    let curve = Curve(p.map(Pt::vec));
+    if from + to <= 0.0 || p[0] == p[3] {
+        return Some(curve.0);
+    }
+    let length = curve.length(1.0);
+    if from + to >= length {
+        return None;
+    }
+    let (first, last) = (curve.at_length(from, length), curve.at_length(length - to, length));
+    (last > first).then(|| curve.part(first, last))
 }
 
 /// Both end points, each with the direction pointing out of the line.
@@ -183,6 +191,18 @@ impl Sink {
     }
 }
 
+/// Points and weights of the sum that stands for a curve's length.
+const GAUSS: [(f64, f64); 8] = [
+    (0.0950125098376374, 0.1894506104550685),
+    (0.281_603_550_779_259, 0.1826034150449236),
+    (0.4580167776572274, 0.1691565193950025),
+    (0.6178762444026438, 0.1495959888165767),
+    (0.755_404_408_355_003, 0.1246289712555339),
+    (0.8656312023878318, 0.0951585116824928),
+    (0.9445750230732326, 0.0622535239386479),
+    (0.9894009349916499, 0.0271524594117541),
+];
+
 /// A cubic Bézier curve.
 struct Curve([Vec2; 4]);
 
@@ -206,9 +226,19 @@ impl Curve {
         first.cut(if to > 0.0 { from / to } else { 0.0 }).1
     }
 
+    fn speed(&self, t: f64) -> f64 {
+        let [a, b, c, d] = self.0;
+        let u = 1.0 - t;
+        ((b - a).scaled(3.0 * u * u) + (c - b).scaled(6.0 * u * t) + (d - c).scaled(3.0 * t * t)).length()
+    }
+
     /// Length from the start up to `t`.
     fn length(&self, t: f64) -> f64 {
-        bezier(self.cut(t).0).windows(2).map(|w| w[0].distance(w[1])).sum()
+        let half = t / 2.0;
+        let at = |(node, weight): &(f64, f64)| {
+            weight * (self.speed(half - half * node) + self.speed(half + half * node))
+        };
+        half * GAUSS.iter().map(at).sum::<f64>()
     }
 
     fn at_length(&self, wanted: f64, whole: f64) -> f64 {

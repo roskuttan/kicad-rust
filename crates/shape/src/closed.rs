@@ -451,6 +451,11 @@ fn crossing_inside(a: &Segment, b: &Segment) -> Option<Pt> {
 
 /// The board's area, from the drawings on `Edge.Cuts`.
 pub fn board_area(board: &Board, max_error: Nm) -> Closed {
+    board_area_or(board, max_error, || Rect::EMPTY)
+}
+
+/// The same, with a guess to take if the drawings are not closed.
+pub fn board_area_or(board: &Board, max_error: Nm, guess: impl FnOnce() -> Rect) -> Closed {
     let on_edge = |s: &&Shape| s.layers.contains(Layer::EDGE);
     let mut cut = PolySet::new();
     let mut used = HashSet::new();
@@ -466,11 +471,18 @@ pub fn board_area(board: &Board, max_error: Nm) -> Closed {
             used.insert(f.node);
         }
     }
-    let mut edge: Vec<&Shape> = board.shapes.iter().filter(on_edge).collect();
+    // Like in KiCad, footprints come first. The first drawing decides which way round an outline
+    // goes, and so which end counts where two drawings do not quite meet.
     let parts = board.footprints.iter().filter(|f| !used.contains(&f.node));
-    edge.extend(parts.flat_map(|f| f.shapes.iter().filter(on_edge)));
+    let mut edge: Vec<&Shape> = parts.flat_map(|f| f.shapes.iter().filter(on_edge)).collect();
+    edge.extend(board.shapes.iter().filter(on_edge));
     let mut out = close(&edge, max_error, EDGE_GAP, true);
     out.is_good &= !edge.is_empty();
+    if !out.is_good || out.area.is_empty() {
+        let r = guess();
+        let corners = vec![r.min, pt(r.min.x, r.max.y), r.max, pt(r.max.x, r.min.y)];
+        out.area = if r.min.x < r.max.x && r.min.y < r.max.y { corners.into() } else { PolySet::new() };
+    }
     if !cut.is_empty() {
         cut.simplify();
         out.area.subtract(&cut);

@@ -4,11 +4,15 @@
 //! as `--rules` does.
 
 use crate::probe::{Failure, Tallies, ask, count};
-use ecad_board::{Board, NetId};
+use ecad_board::{Board, NetId, Pour};
 use ecad_connect::{Contacts, Joins, pieces, pieces_touch, settle_nets};
-use ecad_rules::Item;
-use ecad_shape::item::Outlines;
-use std::collections::{BTreeSet, HashMap};
+use ecad_fill::{Poured, Refill};
+use ecad_geom::{Pt, pt};
+use ecad_poly::PolySet;
+use ecad_rules::{Item, Rules};
+use ecad_sexpr::NodeId;
+use ecad_shape::{Places, item::Outlines};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
@@ -41,6 +45,7 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
             _ => {}
         }
     }
+    compare_fills(&board, &theirs, &mut all);
     for l in linked.union(&links) {
         let (ours, theirs) = (links.contains(l), linked.contains(l));
         count(&mut all, "connections", &ours.to_string(), &theirs.to_string(), || {
@@ -52,6 +57,113 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         });
     }
     Ok(all)
+}
+
+/// The outline of a piece of copper: each point as its distance to the one before.
+fn outline(points: &str) -> Vec<Pt> {
+    let numbers: Vec<i32> = points.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+    let mut at = pt(0, 0);
+    let steps = numbers.chunks_exact(2).map(|n| {
+        at += pt(n[0], n[1]);
+        at
+    });
+    steps.collect()
+}
+
+fn compare_fills(board: &Board, theirs: &str, all: &mut Tallies) {
+    let mut joined = Vec::new();
+    let mut copper: BTreeMap<(usize, u8), PolySet> = BTreeMap::new();
+    let mut islands = Vec::new();
+    for line in theirs.lines() {
+        match line.split('\t').collect::<Vec<_>>()[..] {
+            ["flash", name, layer, value] => joined.push((name, layer, value)),
+            ["fill", zone, layer, piece, island, points] => {
+                let (Ok(zone), Ok(layer)) = (zone.trim_start_matches('z').parse(), layer.parse()) else { continue };
+                copper.entry((zone, layer)).or_default().push(outline(points));
+                if island == "1" {
+                    islands.push((zone, layer, piece.to_owned()));
+                }
+            }
+            _ => {}
+        }
+    }
+    let rules = Rules::load(board, &Places::new(board));
+    let places = Places::with_rules(board, &rules);
+    let outlines = Outlines::new(board, &rules);
+    let ours = ecad_fill::pour(&outlines, &places, &rules);
+    for f in &ours.fills {
+        let zone = &board.zones[f.zone];
+        let theirs = copper.remove(&(f.zone, f.layer.index() as u8)).unwrap_or_default();
+        let kind = match zone.pour {
+            _ if !f.layer.is_copper() => "fills without copper",
+            Pour::Solid => "solid fills",
+            Pour::Hatch(_) => "hatched fills",
+            Pour::Thieving(_) => "thieving fills",
+        };
+        let describe = |set: &PolySet| {
+            let points: usize = set.polygons.iter().map(|p| p.outline.len()).sum();
+            format!("{} pieces, {points} points, {:.6} mm²", set.polygons.len(), set.area() / 1e12)
+        };
+        let is_same = f.copper.polygons == theirs.polygons;
+        let (mine, kicads) = if is_same { Default::default() } else { (describe(&f.copper), describe(&theirs)) };
+        let answer = if is_same { String::new() } else { format!("{kicads} ") };
+        count(all, kind, &mine, &answer, || {
+            let mut rest = f.copper.clone();
+            rest.xor(&theirs);
+            let far = rest.area() / 1e12;
+            format!("zone {}:{} on {}, {far:.9} mm² apart", f.zone, f.layer.index(), f.layer.name())
+        });
+    }
+    let ours_kept: Vec<_> = ours.fills.iter().flat_map(|f| f.islands.iter().map(move |i| (f.zone, f.layer.index() as u8, i.to_string()))).collect();
+    for i in ours_kept.iter().chain(islands.iter().filter(|i| !ours_kept.contains(i))) {
+        let (mine, theirs) = (ours_kept.contains(i), islands.contains(i));
+        count(all, "islands kept", &mine.to_string(), &theirs.to_string(), || format!("zone {}:{} piece {}", i.0, i.1, i.2));
+    }
+    for ((zone, layer), set) in copper {
+        count(all, "solid fills", "none", &format!("{} pieces", set.polygons.len()), || format!("zone {zone}:{layer}"));
+    }
+    check_storing(board, &ours, all);
+    let nodes = holes(board);
+    for (name, layer, value) in joined {
+        let layer = layer.parse().ok().and_then(ecad_board::Layer::from_index);
+        let (Some(layer), Some(&node)) = (layer, nodes.get(name)) else { continue };
+        let join = ours.joins.of_hole(node);
+        let mine = if join.copper.contains(layer) { "1" } else if join.none.contains(layer) { "2" } else { "0" };
+        count(all, "joined holes", mine, value, || format!("{name} on {}", layer.name()));
+    }
+}
+
+/// Copper that was put into a board and saved has to be the same when the file is opened again.
+fn check_storing(board: &Board, ours: &Poured, all: &mut Tallies) {
+    let refill = Refill::new(board, ours.clone());
+    let mut filled = board.clone();
+    let stored = filled.edit("Fill", |e| refill.store(e));
+    let again = Board::parse(filled.doc.write(ecad_sexpr::Style::Normal));
+    let (Ok(()), Ok(again)) = (stored, again) else {
+        return count(all, "fills in the file", "cannot be stored", "", String::new);
+    };
+    let zones = board.zones.iter().zip(&again.zones);
+    for (i, (before, after)) in zones.enumerate() {
+        let new = refill.zones.iter().find(|(node, _)| *node == before.node);
+        let is_same = match new {
+            Some((_, fills)) => after.fill_pen == 0 && after.fills == *fills,
+            None => after.fill_pen == before.fill_pen && after.fills == before.fills,
+        };
+        count(all, "fills in the file", if is_same { "" } else { "different" }, "", || format!("zone {i}"));
+    }
+}
+
+/// KiCad's names for vias and pads.
+fn holes(board: &Board) -> HashMap<String, NodeId> {
+    let mut tracks: Vec<NodeId> = board.tracks.iter().map(|t| t.node).collect();
+    tracks.extend(board.vias.iter().map(|v| v.node));
+    tracks.sort_unstable();
+    let mut out: HashMap<String, NodeId> =
+        tracks.into_iter().enumerate().map(|(i, n)| (format!("t{i}"), n)).collect();
+    for (i, f) in board.footprints.iter().enumerate() {
+        out.extend(f.pads.iter().enumerate().map(|(k, p)| (format!("p{i}.{k}"), p.node)));
+    }
+    out
 }
 
 /// KiCad's names for tracks and vias, zones and pads count them in the order of the file.

@@ -1,6 +1,7 @@
 //! Opens designs of other programs. What a file is shows in its content, not in its name.
 
 use ecad_altium::Compound;
+use ecad_board::Board;
 pub use ecad_import::{Import, Level, Note, Report};
 use std::fs;
 use std::io;
@@ -39,8 +40,27 @@ pub fn import(path: &Path, folder: Option<&Path>) -> io::Result<Option<Imported>
         None => free_folder(path.parent().unwrap_or(Path::new("")), &written.name),
     };
     written.save(&folder)?;
+    let board = folder.join(format!("{}.kicad_pcb", written.name));
+    if design.board.as_ref().is_some_and(has_unpoured) {
+        pour(&board)?;
+    }
     let project = folder.join(format!("{}.kicad_pro", written.name));
     Ok(Some(Imported { folder, project, source: design.source, report: design.report }))
+}
+
+fn has_unpoured(board: &ecad_import::Board) -> bool {
+    board.zones.iter().any(|z| z.keepout.is_none() && z.fills.is_empty())
+}
+
+/// Fills the zones that have no copper, such as planes, which other programs store without their
+/// holes. Those that came with copper keep it as it is.
+fn pour(path: &Path) -> io::Result<()> {
+    let mut board = Board::open(path).map_err(io::Error::other)?;
+    let mut new = ecad_fill::refill(board.clone());
+    let empty = |node| board.zones.iter().any(|z| z.node == node && z.fills.is_empty());
+    new.zones.retain(|(node, _)| empty(*node));
+    board.edit("Fill zones", |e| new.store(e)).map_err(io::Error::other)?;
+    fs::write(path, board.doc.write(Default::default()))
 }
 
 /// A folder that is not there yet.

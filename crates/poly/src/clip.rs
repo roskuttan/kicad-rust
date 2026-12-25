@@ -27,20 +27,10 @@ fn path(ring: &[Pt], clockwise: bool) -> Path64 {
     if (ring_area(ring) >= 0.0) == clockwise { points.collect() } else { points.rev().collect() }
 }
 
-/// `None` for a sliver of a few nanometres that KiCad drops.
-fn ring(path: &Path64) -> Option<Ring> {
+fn ring(path: &Path64) -> Ring {
     let mut ring: Ring = path.iter().map(|p| pt(p.x as Nm, p.y as Nm)).collect();
     ring.dedup();
-    (!is_sliver(&ring)).then_some(ring)
-}
-
-/// A triangle with two corners next to each other and no room inside. Clipper2 takes it for a
-/// leftover of rounding, but the crate used here keeps it.
-fn is_sliver(ring: &[Pt]) -> bool {
-    let &[a, b, c] = ring else { return false };
-    let close = |p: Pt, q: Pt| (p.x - q.x).abs() < 2 && (p.y - q.y).abs() < 2;
-    let perimeter = a.distance(b) + b.distance(c) + c.distance(a);
-    (close(a, b) || close(b, c) || close(c, a)) && 2.0 * ring_area(ring).abs() < 0.7 * perimeter
+    ring
 }
 
 fn polygon_paths(p: &Polygon) -> Paths64 {
@@ -75,10 +65,9 @@ fn import(tree: &PolyTree64) -> PolySet {
 
 /// Polygons that lie in a hole come before the one with the hole.
 fn import_polygon(tree: &PolyTree64, node: usize, set: &mut PolySet) {
-    let Some(outline) = ring(tree.nodes[node].polygon()) else { return };
-    let mut polygon = Polygon::new(outline);
+    let mut polygon = Polygon::new(ring(tree.nodes[node].polygon()));
     for &hole in tree.nodes[node].children() {
-        polygon.holes.extend(ring(tree.nodes[hole].polygon()));
+        polygon.holes.push(ring(tree.nodes[hole].polygon()));
         for &inner in tree.nodes[hole].children() {
             import_polygon(tree, inner, set);
         }

@@ -81,7 +81,7 @@ fn common_net<'a>(board: &Board, items: impl Iterator<Item = &'a Conductor<'a>>)
 }
 
 /// Pads that a part leaves open may be used for anything.
-pub(crate) fn is_real_pad(board: &Board, c: &Conductor) -> bool {
+pub fn is_real_pad(board: &Board, c: &Conductor) -> bool {
     let Item::Pad(_, p) = c.item else { return false };
     let name = &board.nets[c.net.0 as usize];
     let short = name.rsplit('/').next().unwrap_or(name);

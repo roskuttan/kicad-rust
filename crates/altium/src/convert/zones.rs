@@ -235,7 +235,7 @@ impl Converter<'_> {
             let Some(layer) = z.layers.iter().next() else { continue };
             z.fills = area.polygons.into_iter().map(|p| (layer, p.outline)).collect();
             if z.fills.is_empty() && planes[i].is_none() {
-                let text = "Copper areas that were not poured. Pour them anew to fill them";
+                let text = "Copper areas that were not poured yet are poured now";
                 self.report.item(Level::Info, text, z.name.as_str());
             }
         }
