@@ -11,7 +11,7 @@
 - Own interface on wgpu, no ready-made UI kit. Ctrl K searches everything.
 - `App` knows no window: `window.rs` (winit) turns system events into its own. So it is tested without a window (`crates/app/tests/app/`) and pictured with the example `shot`. A new command needs its key in `app.rs::key`, not only in the list.
 - One `Document` for boards and schematics; `pages` is set for schematics. `project.rs` holds the half that is not shown. `Document::board` is an `Arc`: work in the background takes a clone of it.
-- What moves over a board is checked on a thread of its own (`clashes.rs`, engine: `ecad_drc::Live`). The newest place wins, so the pointer never waits. Rings are where something is too close, the worst of it is at the foot in words. A single track or via that is dragged is the router's (`routing.rs`), which has its own rules.
+- What moves over a board is checked on a thread of its own (`clashes.rs`, engine: `ecad_drc::Live`). The newest place wins, so the pointer never waits. Rings are where something is too close, the worst of it is at the foot in words. Tracks and vias that are dragged are the router's (`routing.rs`), which has its own rules.
 - A move is only a preview until it is put down. Boards: `moving.rs`, then one `Board::edit` through `App::change`. Schematics: `trial.rs` makes the edit on a copy; then `App::commit`. A changed copy of a design: `Document::take_design`.
 - For symbols read `pages.symbol(i)`, not `page.symbols[i]`: only that is right in a variant.
 - Checked only on a software renderer, X11. Real card, Wayland, Windows, macOS, file dialogs in a real window: not tried.
