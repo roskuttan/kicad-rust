@@ -17,9 +17,8 @@ pub mod number {
     pub const MULTI: i64 = 12;
     pub const INNER: RangeInclusive<i64> = 15..=46;
     pub const HOLES: i64 = 47;
-    /// The body of a part, its marks, and those of its pins that touch the board or not.
+    /// The body of a part, and those of its pins that touch the board or not.
     pub const BODY: i64 = 48;
-    pub const MARKS: i64 = 49;
     pub const LEADS: i64 = 50;
     pub const FREE_LEADS: i64 = 51;
     /// Lines to pads that are not connected yet.

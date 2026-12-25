@@ -35,7 +35,7 @@ pub fn corners(all: &[Value], up: bool) -> Vec<Pt> {
         let corner = |v: &Value| Some(place(number(&v["x"])?, number(&v["y"])?, up));
         return all.iter().filter_map(corner).collect();
     }
-    let pairs = all.chunks_exact(2);
+    let pairs = all.as_chunks::<2>().0.iter();
     pairs.filter_map(|c| Some(place(number(&c[0])?, number(&c[1])?, up))).collect()
 }
 

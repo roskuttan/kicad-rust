@@ -84,7 +84,7 @@ pub fn convert(doc: &Document) -> Converted {
     for line in &doc.shapes {
         c.line(line);
     }
-    zones::rank(&mut c.board, c.pours.drain(..).collect());
+    zones::rank(&mut c.board, std::mem::take(&mut c.pours));
     zones::empty(&mut c.board, &mut c.report);
     parts::name_parts(&mut c.board, &mut c.report);
     c.finish()

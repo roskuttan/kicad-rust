@@ -99,8 +99,8 @@ impl Converter<'_> {
         let turn = Angle(r.number("angle").unwrap_or(0.0));
         let mirror = layer.is_back() != r.yes("mirror");
         area.map(|p| {
-            let x = f64::from(p.x - there.min.x) * sx;
-            let y = f64::from(p.y - there.min.y) * sy;
+            let p = p - there.min;
+            let (x, y) = (f64::from(p.x) * sx, f64::from(p.y) * sy);
             let p = pt(ecad_geom::round(x), ecad_geom::round(y)).rotated(turn);
             pt(if mirror { -p.x } else { p.x }, p.y) + start
         });
@@ -201,8 +201,12 @@ impl Converter<'_> {
     /// A dimension. Only straight ones have a match here.
     pub fn dimension(&mut self, r: &Row) {
         let points: Vec<f64> = r.list("points").iter().filter_map(|v| v.as_f64()).collect();
-        let points: Vec<Pt> =
-            points.chunks_exact(2).map(|p| self.origin.place(p[0] * MIL, -p[1] * MIL)).collect();
+        let points: Vec<Pt> = points
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| self.origin.place(p[0] * MIL, -p[1] * MIL))
+            .collect();
         let width = r.number("strokeWidth").or(r.number("width"));
         let width = width.map(mil).filter(|w| *w > 0).unwrap_or(THIN);
         for l in self.on(r) {

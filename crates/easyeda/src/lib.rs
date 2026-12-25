@@ -15,6 +15,7 @@ use document::{Document, File, Kind};
 use ecad_import::schematic::Power;
 use ecad_import::{Board, Import, Level, PageNames, Place, Schematic, Severity, join};
 pub use library::import_library;
+pub use pro::is_archive;
 use sheet::Setting;
 use std::collections::{HashMap, HashSet};
 

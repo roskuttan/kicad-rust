@@ -12,6 +12,9 @@ use ecad_import::{Level, NetClass, Report, Rule, Rules};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// What a rule is about: a name for people, and the condition for `A` or `B`.
+type Who<'a> = Option<(&'a str, &'a dyn Fn(&str) -> String)>;
+
 /// The kinds by the numbers they have in version 2, from 1 on.
 const KINDS: [&str; 11] = [
     "SAFE",
@@ -396,7 +399,7 @@ impl Writer {
     }
 
     /// The distances for some things, which `who` tells. Without it, for all of them.
-    fn safe(&mut self, safe: &Safe, who: Option<(&str, &dyn Fn(&str) -> String)>) {
+    fn safe(&mut self, safe: &Safe, who: Who) {
         let title = who.map_or(String::new(), |(name, _)| format!("{name}: "));
         lower(&mut self.minimum.clearance, safe.base());
         if let (Some((_, who)), Some(v)) = (who, safe.base()) {
@@ -418,7 +421,7 @@ impl Writer {
     }
 
     /// How wide tracks may be.
-    fn track(&mut self, rule: &Entry, who: Option<(&str, &dyn Fn(&str) -> String)>) {
+    fn track(&mut self, rule: &Entry, who: Who) {
         let min = rule.length("stroMin", 0);
         lower(&mut self.minimum.track_width, min);
         let max = rule.get("stroMax", 2).filter(|v| *v < USUAL_WIDEST).map(mil);

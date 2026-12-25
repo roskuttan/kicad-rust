@@ -8,6 +8,8 @@ mod row;
 mod shape;
 mod sheet;
 mod symbols;
+#[cfg(test)]
+mod tests;
 
 use crate::board::Converted;
 use archive::{Archive, Document, Sheets};
@@ -55,6 +57,11 @@ fn designs(file: &Archive) -> Vec<Design<'_>> {
         (d.board.is_none(), Reverse(d.board.map_or(on_sheets, parts)))
     });
     out
+}
+
+/// Whether a zip was written by EasyEDA Pro, and is not a zip of its files with others.
+pub fn is_archive(data: &[u8]) -> bool {
+    archive::is_whole(data)
 }
 
 /// Whether a file holds a design, and not only parts of a library.

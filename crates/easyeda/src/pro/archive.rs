@@ -171,6 +171,19 @@ struct Loader {
     broken: Vec<String>,
 }
 
+/// Whether an archive has a list of what is in it at its top, or all documents in one file.
+pub fn is_whole(data: &[u8]) -> bool {
+    let archive = data.starts_with(b"PK").then(|| zip::ZipArchive::new(Cursor::new(data)));
+    let Some(Ok(archive)) = archive else { return false };
+    archive.file_names().any(|n| {
+        let Ok(name) = n else { return false };
+        match name.split_once('.') {
+            Some((name, "json")) => LISTS.contains(&name.trim_end_matches('2')),
+            _ => !name.contains('/') && (name.ends_with(".epru") || name.ends_with(".elibu")),
+        }
+    })
+}
+
 /// The last part of a path, without its ending.
 fn stem(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -198,7 +211,7 @@ impl Loader {
             self.new_version(path, &String::from_utf8_lossy(data));
         } else if line.starts_with('{') {
             let name = stem(path).trim_end_matches('2');
-            if matches!(name, "project" | "device" | "symbol" | "footprint") {
+            if LISTS.contains(&name) {
                 match serde_json::from_slice(data) {
                     Ok(Value::Object(all)) => self.list(all),
                     _ => self.broken.push(path.to_owned()),
@@ -529,6 +542,9 @@ impl Loader {
         out.schematics.retain(|s| !s.sheets.is_empty());
     }
 }
+
+/// Files that list what is in an archive. Those of version 3 end in a 2.
+const LISTS: [&str; 4] = ["project", "device", "symbol", "footprint"];
 
 /// Files in archives that have something to read.
 const ENDINGS: [&str; 17] = [

@@ -42,7 +42,8 @@ ecad: tools for KiCad boards and schematics
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
   ecad info PATH...             what is on a board, or what we cannot read on many
   ecad import FILE [FOLDER]     make a project of a design from another program: Altium, Eagle,
-                                or EasyEDA (the .json files it exports, or a zip of them)
+                                or EasyEDA (.epro, .epro2, or the .json files that EasyEDA Standard
+                                exports, or a zip of them)
   ecad convert FILE...          make files of today from .sch and .lib files of KiCad 5 and older
       --replace                 even if there are such files already
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic

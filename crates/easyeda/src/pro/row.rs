@@ -110,7 +110,7 @@ pub fn yes(v: &Value) -> bool {
 
 /// The names of the values after the kind, for lines of sheets and symbols in version 2. An empty
 /// name leaves a value out.
-fn sheet_names(kind: &str) -> &'static [&'static str] {
+pub(super) fn sheet_names(kind: &str) -> &'static [&'static str] {
     match kind {
         "COMPONENT" => &["id", "partId", "x", "y", "rotation", "isMirror", "attrs"],
         "ATTR" => &[
@@ -159,7 +159,7 @@ fn sheet_names(kind: &str) -> &'static [&'static str] {
 }
 
 /// The same for boards and footprints.
-fn board_names(kind: &str) -> &'static [&'static str] {
+pub(super) fn board_names(kind: &str) -> &'static [&'static str] {
     match kind {
         "LAYER" => &["layerId", "layerType", "layerName", "flags"],
         "NET" => &[
@@ -311,7 +311,7 @@ fn board_names(kind: &str) -> &'static [&'static str] {
 }
 
 /// The names of what stands together in the ids of version 3.
-fn id_names(kind: &str) -> &'static [&'static str] {
+pub(super) fn id_names(kind: &str) -> &'static [&'static str] {
     match kind {
         "LAYER" | "LAYER_PHYS" => &["layerId"],
         "NET" => &["name"],

@@ -4,7 +4,7 @@ use ecad_altium::Compound;
 use ecad_board::Board;
 pub use ecad_import::{Import, Level, Note, Report};
 use ecad_schematic::Design;
-pub use library::{Library, read_library};
+pub use library::{Library, is_archive, read_library};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,6 +26,7 @@ pub struct Imported {
 /// The endings of files we may know, for choosing them. Others can be opened too.
 pub const ENDINGS: &[&str] = &[
     "PrjPcb", "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc", "brd", "sch", "json", "zip",
+    "epro", "epro2", "epcb", "esch",
 ];
 
 /// The report, in the folder of the project.

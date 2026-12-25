@@ -173,7 +173,7 @@ impl Converter<'_> {
         let zone = |outline| Zone {
             name: name.clone(),
             locked: r.yes("locked"),
-            keepout: Some(no.clone()),
+            keepout: Some(no),
             ..Zone::new(outline, layers)
         };
         outlines.into_iter().map(zone).collect()
