@@ -62,7 +62,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 
 | Area | Next |
 | --- | --- |
-| Design checks | Live while dragging; then teardrops made anew before a refill |
+| Design checks | Teardrops made anew before a refill; then refill of only some zones |
 | Autorouter | Pairs and equal lengths (in work), supplies planned wide, ground under fast tracks, 12-layer boards, graphics card, blind vias |
 | Router | Dragging pairs and several tracks at once, length tuning, several tracks side by side |
 | Simulation | Results and plots in the window, behaviour over time, interference, digital parts |
