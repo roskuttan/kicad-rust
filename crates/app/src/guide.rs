@@ -410,7 +410,7 @@ impl App {
         Some(match act {
             Act::PlacePart => ("Place a part", Command::Part),
             Act::UpdateBoard => ("Update the board", Command::Update),
-            Act::RouteAll => ("Next connection", Command::NextLoose),
+            Act::RouteAll => ("Route all", Command::Route),
             Act::Make => ("Make the files", Command::Make),
             Act::Tip(_) | Act::PlaceAll | Act::Check => return None,
         })
