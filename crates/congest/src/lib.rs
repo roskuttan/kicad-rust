@@ -107,10 +107,11 @@ struct Totals {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 struct NetState {
-    /// Where its pins are in `Estimate::order`, and its connections in `Estimate::edges`.
+    /// Where its pins are in `Estimate::order` and `Estimate::parents`.
     start: u32,
     count: u32,
-    sum: Totals,
+    /// In micrometres.
+    length: i64,
 }
 
 /// The estimate for a layout, kept up to date while pins move.
@@ -122,8 +123,11 @@ pub struct Estimate {
     pins: Vec<Pin>,
     /// The pins, net by net.
     order: Vec<u32>,
-    /// The connections of each net, as places among the net's pins.
-    edges: Vec<(u32, u32)>,
+    /// What each of them is connected to on the way to the net's first pin, as a place among the
+    /// net's pins.
+    parents: Vec<u32>,
+    /// The pins as they were before the changes of this try.
+    before: Vec<Pin>,
     grid: Grid,
     load: Load,
     sum: Totals,
@@ -134,7 +138,10 @@ pub struct Estimate {
     touched: Vec<u32>,
     /// The round in which each net was last touched.
     marks: Vec<u32>,
+    /// The round in which each pin last moved.
+    moved: Vec<u32>,
     round: u32,
+    new: Vec<u32>,
 }
 
 /// What it takes to undo the last moves.
@@ -142,7 +149,8 @@ pub struct Estimate {
 struct Journal {
     pins: Vec<(u32, Pin)>,
     nets: Vec<(u32, NetState)>,
-    edges: Vec<(u32, u32)>,
+    parents: Vec<u32>,
+    sum: Option<Totals>,
 }
 
 impl Estimate {
@@ -173,9 +181,11 @@ impl Estimate {
         let mut e = Estimate {
             weights: Weights::default(),
             nets: layout.nets.clone(),
-            edges: vec![(0, 0); order.len()],
+            parents: vec![u32::MAX; order.len()],
             marks: vec![0; states.len()],
             states,
+            moved: vec![0; layout.pins.len()],
+            before: layout.pins.clone(),
             pins: layout.pins.clone(),
             order,
             grid,
@@ -186,6 +196,7 @@ impl Estimate {
             tree: tree::Builder::default(),
             touched: Vec::new(),
             round: 0,
+            new: Vec::new(),
         };
         for i in 0..e.pins.len() {
             e.load.pad(&e.grid, &e.pins[i], 1);
@@ -193,6 +204,8 @@ impl Estimate {
         for net in 0..e.nets.len() {
             e.connect(net);
         }
+        let down = e.pins.iter().map(|p| e.goes_down(p));
+        e.sum.changes += down.sum::<i64>();
         e.keep();
         e
     }
@@ -212,29 +225,31 @@ impl Estimate {
     pub fn try_move(&mut self, moves: &[Move]) -> Score {
         self.round += 1;
         self.touched.clear();
+        self.journal.sum.get_or_insert(self.sum);
         for m in moves {
             let old = self.pins[m.pin as usize];
+            let new = Pin { at: m.at, half: m.half, layers: m.layers, ..old };
+            if new == old {
+                continue;
+            }
             self.journal.pins.push((m.pin, old));
             self.load.pad(&self.grid, &old, -1);
-            let new = Pin { at: m.at, half: m.half, layers: m.layers, ..old };
             self.load.pad(&self.grid, &new, 1);
-            if let Some(net) = old.net
-                && self.marks[net as usize] != self.round
-            {
+            self.pins[m.pin as usize] = new;
+            self.moved[m.pin as usize] = self.round;
+            let Some(net) = old.net else { continue };
+            if self.nets[net as usize].plane {
+                self.sum.changes += self.goes_down(&new) - self.goes_down(&old);
+            } else if self.marks[net as usize] != self.round {
                 self.marks[net as usize] = self.round;
                 self.touched.push(net);
             }
         }
-        // The old connections go while their pins are still where they were.
-        for i in 0..self.touched.len() {
-            self.disconnect(self.touched[i] as usize);
-        }
-        for m in moves {
-            let pin = &mut self.pins[m.pin as usize];
-            *pin = Pin { at: m.at, half: m.half, layers: m.layers, ..*pin };
-        }
         for i in 0..self.touched.len() {
             self.connect(self.touched[i] as usize);
+        }
+        for m in moves {
+            self.before[m.pin as usize] = self.pins[m.pin as usize];
         }
         self.score()
     }
@@ -243,7 +258,8 @@ impl Estimate {
     pub fn keep(&mut self) {
         self.journal.pins.clear();
         self.journal.nets.clear();
-        self.journal.edges.clear();
+        self.journal.parents.clear();
+        self.journal.sum = None;
         self.load.keep();
     }
 
@@ -251,32 +267,30 @@ impl Estimate {
     pub fn undo(&mut self) {
         while let Some((pin, old)) = self.journal.pins.pop() {
             self.pins[pin as usize] = old;
+            self.before[pin as usize] = old;
         }
         while let Some((net, old)) = self.journal.nets.pop() {
-            let now = self.states[net as usize].sum;
-            self.sum.length += old.sum.length - now.length;
-            self.sum.changes += old.sum.changes - now.changes;
             self.states[net as usize] = old;
-            let from = self.journal.edges.len() - old.count as usize;
+            let from = self.journal.parents.len() - old.count as usize;
             let place = old.start as usize..(old.start + old.count) as usize;
-            self.edges[place].copy_from_slice(&self.journal.edges[from..]);
-            self.journal.edges.truncate(from);
+            self.parents[place].copy_from_slice(&self.journal.parents[from..]);
+            self.journal.parents.truncate(from);
         }
+        self.sum = self.journal.sum.take().unwrap_or(self.sum);
         self.load.undo();
     }
 
     /// The expected length of a net's tracks.
     pub fn net_length(&self, net: u32) -> Nm {
-        (self.states[net as usize].sum.length * 1000).min(Nm::MAX as i64) as Nm
+        (self.states[net as usize].length * 1000).min(Nm::MAX as i64) as Nm
     }
 
     /// The connections of a net, as places in [`Layout::pins`].
     pub fn connections(&self, net: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
         let s = self.states[net as usize];
         let pin = move |i: u32| self.order[(s.start + i) as usize];
-        let count = if self.nets[net as usize].plane { 0 } else { s.count.saturating_sub(1) };
-        let edges = &self.edges[s.start as usize..(s.start + count) as usize];
-        edges.iter().map(move |&(a, b)| (pin(a), pin(b)))
+        let count = if self.nets[net as usize].plane { 0 } else { s.count };
+        (1..count).map(move |i| (pin(self.parents[(s.start + i) as usize]), pin(i)))
     }
 
     pub fn pin(&self, pin: u32) -> &Pin {
@@ -297,51 +311,45 @@ impl Estimate {
         self.load.density(self.grid.cell(column, row))
     }
 
-    fn members(&self, net: usize) -> std::ops::Range<usize> {
-        let s = &self.states[net];
-        s.start as usize..(s.start + s.count) as usize
+    /// A pin on one layer goes down to the plane next to it.
+    fn goes_down(&self, p: &Pin) -> i64 {
+        let plane = p.net.is_some_and(|n| self.nets[n as usize].plane);
+        i64::from(plane && p.layers.count_ones() == 1)
     }
 
+    /// Finds the connections of a net anew, and changes only those that are not as before.
     fn connect(&mut self, net: usize) {
-        let members = self.members(net);
-        let pins = &self.pins;
-        let on = self.order[members.clone()].iter().map(|&p| &pins[p as usize]);
-        let mut sum = Totals::default();
-        if self.nets[net].plane {
-            // A pin on one layer goes down to the plane next to it.
-            sum.changes = on.filter(|p| p.layers.count_ones() == 1).count() as i64;
-        } else if members.len() > 1 {
-            self.tree.build(on, &mut self.edges[members.clone()]);
-            for k in members.start..members.end - 1 {
-                let (a, b) = self.ends(members.start, k);
-                sum.length += self.load.track(&self.grid, a.at, b.at, self.nets[net].pitch, 1);
-                sum.changes += (a.layers & b.layers == 0) as i64;
-            }
-        }
-        self.states[net].sum = sum;
-        self.sum.length += sum.length;
-        self.sum.changes += sum.changes;
-    }
-
-    fn disconnect(&mut self, net: usize) {
-        let members = self.members(net);
         let state = self.states[net];
-        self.journal.nets.push((net as u32, state));
-        self.journal.edges.extend_from_slice(&self.edges[members.clone()]);
-        if !self.nets[net].plane && members.len() > 1 {
-            for k in members.start..members.end - 1 {
-                let (a, b) = self.ends(members.start, k);
-                self.load.track(&self.grid, a.at, b.at, self.nets[net].pitch, -1);
-            }
+        let (start, count) = (state.start as usize, state.count as usize);
+        if self.nets[net].plane || count < 2 {
+            return;
         }
-        self.sum.length -= state.sum.length;
-        self.sum.changes -= state.sum.changes;
-    }
-
-    fn ends(&self, start: usize, edge: usize) -> (Pin, Pin) {
-        let (a, b) = self.edges[edge];
-        let pin = |i: u32| self.pins[self.order[start + i as usize] as usize];
-        (pin(a), pin(b))
+        self.journal.nets.push((net as u32, state));
+        self.journal.parents.extend_from_slice(&self.parents[start..start + count]);
+        let order = &self.order[start..start + count];
+        self.new.resize(count, 0);
+        self.tree.build(order.iter().map(|&p| &self.pins[p as usize]), &mut self.new);
+        let pitch = self.nets[net].pitch;
+        let (mut length, mut changes) = (0, 0);
+        for i in 1..count {
+            let (old, new, own) = (self.parents[start + i], self.new[i], order[i] as usize);
+            let moved = |place: u32| self.moved[order[place as usize] as usize] == self.round;
+            if old == new && !moved(old) && !moved(i as u32) {
+                continue;
+            }
+            if old != u32::MAX {
+                let (a, b) = (&self.before[order[old as usize] as usize], &self.before[own]);
+                length -= self.load.track(&self.grid, a.at, b.at, pitch, -1);
+                changes -= i64::from(a.layers & b.layers == 0);
+            }
+            let (a, b) = (&self.pins[order[new as usize] as usize], &self.pins[own]);
+            length += self.load.track(&self.grid, a.at, b.at, pitch, 1);
+            changes += i64::from(a.layers & b.layers == 0);
+        }
+        self.parents[start..start + count].copy_from_slice(&self.new);
+        self.states[net].length += length;
+        self.sum.length += length;
+        self.sum.changes += changes;
     }
 }
 

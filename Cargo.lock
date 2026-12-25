@@ -552,6 +552,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-arrange"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-congest",
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-barcode"
 version = "0.1.0"
 dependencies = [
@@ -574,6 +590,7 @@ dependencies = [
 name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
+ "ecad-arrange",
  "ecad-board",
  "ecad-fab",
  "ecad-geom",
