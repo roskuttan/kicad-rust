@@ -1,7 +1,7 @@
 //! Putting parts on a page: the window to choose a symbol or a footprint, and the part that
 //! hangs on the pointer.
 
-use crate::app::{App, Wake};
+use crate::app::{App, Command, Wake};
 use crate::document::{Document, Target};
 use crate::drawing::{Drawing, Tool, only_named};
 use crate::icons::Icon;
@@ -507,7 +507,9 @@ impl App {
 
     pub(crate) fn part_note(&self) -> Option<String> {
         let held = self.drawing.as_ref()?.part.as_ref()?;
-        Some(format!("{}   Click to place it   R turns, F mirrors, Esc ends", held.title()))
+        let [turn, flip] = [Command::Turn, Command::Swap].map(|c| self.keys_for(c));
+        let title = held.title();
+        Some(format!("{title}   Click to place it   {turn} turns, {flip} mirrors, Esc ends"))
     }
 
     pub(crate) fn show_chooser(&mut self, window: Area) {

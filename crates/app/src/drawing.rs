@@ -1,7 +1,7 @@
 //! Tools that make new things: wires, labels, text and marks for unused pins on a schematic. Those
 //! for boards are in `sketch.rs`.
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::camera::Point;
 use crate::icons::Icon;
 use crate::input::{Cursor, Key};
@@ -691,6 +691,27 @@ impl App {
 
     pub(crate) fn asks_for_words(&self) -> bool {
         self.drawing.as_ref().is_some_and(|d| d.words.is_some())
+    }
+
+    /// Turns the part on the pointer, or bends the wire the other way. Gives `false` if there is
+    /// nothing to turn.
+    pub(crate) fn turn_drawn(&mut self, command: Command) -> bool {
+        let step = match command {
+            Command::Turn => Step::Turn(1),
+            Command::TurnBack => Step::Turn(-1),
+            Command::Swap => Step::Flip,
+            Command::Flip => Step::Over,
+            _ => return false,
+        };
+        let Some(d) = self.drawing.as_mut().filter(|d| d.sketch.is_none()) else { return false };
+        let bends = d.is_busy();
+        match &mut d.part {
+            Some(part) => part.turn(step),
+            None if bends => d.wish.flip = !d.wish.flip,
+            None => return false,
+        }
+        self.try_drawing();
+        true
     }
 
     /// Keys that mean something else while a tool is in use. Gives `false` for all others.

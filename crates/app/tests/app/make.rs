@@ -5,6 +5,7 @@ use ecad_app::app::{Command, Request};
 use ecad_app::document::Document;
 use ecad_app::input::Key;
 use ecad_board::Board;
+use ecad_guide::{Stage, State};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -83,10 +84,16 @@ fn a_finished_board_is_written_as_three_files() {
     p.presses(Key::Enter);
     assert!(p.app.doubts().is_none());
     assert!(!p.app.requests.iter().any(|r| matches!(r, Request::Show(_))));
+    // The path ends here.
+    let state = |p: &Person| p.app.guide.path().unwrap().step(Stage::Make).state;
+    p.waits_for_the_path();
+    assert_eq!(state(&p), State::Done);
     // After a change they are old.
     p.clicks(10.0, 10.0);
     p.presses(Key::Delete);
     assert!(!p.app.has_made_files());
+    p.waits_for_the_path();
+    assert_ne!(state(&p), State::Done);
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
