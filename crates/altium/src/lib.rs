@@ -1,0 +1,20 @@
+//! Reads designs of Altium Designer and of the programs made from it: CircuitMaker,
+//! CircuitStudio and SOLIDWORKS PCB.
+
+mod cfb;
+mod convert;
+mod document;
+mod layers;
+mod names;
+mod project;
+mod props;
+mod reader;
+pub mod records;
+mod rules;
+mod scope;
+mod shapes;
+
+pub use cfb::Compound;
+pub use convert::{Called, Converted, PartLink, convert, design_rules};
+pub use document::{Dialect, Document};
+pub use project::import_board;

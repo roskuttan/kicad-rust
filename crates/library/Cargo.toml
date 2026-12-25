@@ -9,6 +9,8 @@ rust-version.workspace = true
 [dependencies]
 ecad-project.workspace = true
 ecad-sexpr.workspace = true
+rayon.workspace = true
+ruzstd = "0.8"
 serde_json = "1"
 
 [lints]
