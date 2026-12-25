@@ -125,7 +125,9 @@ fn search_finds_and_goes_there() {
     p.wait(1.0);
     let at = p.app.camera.to_screen([30e6, 10e6]);
     // Between the tools on the left and the panels on the right.
-    let middle = (58.0 + 1200.0 - 276.0) / 2.0;
+    let [left, _, right, _] = p.app.insets();
+    assert!(left > 100.0 && right > 200.0);
+    let middle = (left + 1200.0 - right) / 2.0;
     assert!((at[0] - middle).abs() < 5.0, "{at:?} is not in the middle of the free room");
 }
 

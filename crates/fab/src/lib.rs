@@ -13,7 +13,8 @@ pub use bom::parts_list;
 pub use drill::{Zeros, report};
 pub use excellon::{ExcellonOptions, excellon};
 pub use gerber::{
-    GerberDrillOptions, GerberOptions, GerberPlaceOptions, gerber_drills, gerber_places, gerbers,
+    GerberDrillOptions, GerberOptions, GerberPlaceOptions, between_copper, gerber_drills,
+    gerber_places, gerbers,
 };
 pub use place::{PlaceOptions, Side, place};
 pub use stamp::Stamp;

@@ -76,6 +76,14 @@ impl Changes {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Takes in what was changed after this, so that both are one step.
+    pub fn then(&mut self, later: Changes) {
+        self.0.extend(later.0);
+        // As in `Doc::take_changes`: the first state of each node counts.
+        self.0.sort_by_key(|(id, _)| *id);
+        self.0.dedup_by_key(|(id, _)| *id);
+    }
 }
 
 impl Doc {

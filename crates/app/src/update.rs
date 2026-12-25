@@ -355,7 +355,7 @@ impl App {
                 }
                 let (dot, color) = match row.weight {
                     Weight::Problem => (theme::WARNING, theme::TEXT),
-                    Weight::Change => (theme::ACCENT, theme::TEXT),
+                    Weight::Change => (ui.light, theme::TEXT),
                     Weight::Aside => (theme::FAINT, theme::QUIET),
                 };
                 ui.fill(Area::new(line.x + 1.0, line.y + 9.0, 6.0, 6.0), 3.0, dot);

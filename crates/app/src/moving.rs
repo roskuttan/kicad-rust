@@ -519,6 +519,7 @@ impl App {
         self.drag = None;
         (self.typing, self.menu) = (None, None);
         self.drop_begun();
+        self.copper_is_old();
         self.changed.all();
         self.unsettle();
         self.retitle();
@@ -652,6 +653,7 @@ impl App {
     pub(crate) fn undo_or_redo(&mut self, back: bool) {
         let Some(doc) = &mut self.doc else { return };
         let before = doc.pages.as_ref().map(|p| p.path().to_owned());
+        let unsure = doc.filling.is_old() || doc.filling.is_busy();
         let (done, word) = if back { (doc.undo(), "Undone") } else { (doc.redo(), "Done again") };
         match done {
             Some(label) => {
@@ -661,6 +663,7 @@ impl App {
                 }
                 self.behind |= self.on_schematic();
                 self.after_change();
+                self.copper_is_back(unsure);
                 self.tell(format!("{word}: {label}"), false);
             }
             None => {

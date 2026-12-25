@@ -20,6 +20,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `connect` | What touches what, the nets that copper takes from pads and zones, and connections that are still missing |
 | `fill` | Pours the copper of zones, with the same points as KiCad |
 | `route` | Lays and drags tracks and vias that go around others or push them aside, like KiCad's router |
+| `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
 | `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part |
@@ -37,6 +38,9 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, and the right widths |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
+| `import` | What designs of other programs become: one model, one writer and a report of what differs, for all formats |
+| `altium` | Reads designs of Altium Designer |
+| `formats` | Knows the files of other programs and turns them into projects |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings, nets, design rules, connections and copper with those of the real KiCad |
 
@@ -44,10 +48,12 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 cargo run --release -p ecad-app -- project.kicad_pro
 cargo run --release -p ecad-cli -- draw board.kicad_pcb board.png
 cargo run --release -p ecad-cli -- draw project.kicad_sch page.png
+cargo run --release -p ecad-cli -- import board.PcbDoc
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
 cargo run --release -p ecad-cli -- simulate project.kicad_sch --run ".tran 1u 10m" --measure "RMS V(/out)"
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
+cargo run --release -p ecad-cli -- route board.kicad_pcb -o routed.kicad_pcb
 cargo run --release -p ecad-cli -- fill board.kicad_pcb
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
 cargo run --release -p ecad-cli -- script main.kicad_sch add-sensor.kern

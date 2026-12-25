@@ -10,6 +10,7 @@ use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
 use crate::make::Making;
 use crate::moving::{Moving, Step};
+use crate::neat::Tidying;
 use crate::number::Numbering;
 use crate::origin::{Heard, Stroke};
 use crate::pages::is_fill;
@@ -155,7 +156,9 @@ commands! {
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
     Number "Number the parts" "Shift N",
+    Tidy "Tidy up the page" "Shift T",
     Update "Update the board from the schematic" "F8",
+    Fill "Fill all copper areas again" "B",
     Make "Make the files for the board house" "Ctrl M",
     NextLoose "Go to the next open connection" "J",
     Loose "Hide or show open connections" "K",
@@ -177,12 +180,11 @@ impl Command {
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
             Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline | Zone | Line
-            | Arc | Rectangle | Circle | Polygon | BoardText | NextLoose | Loose | Make => {
+            | Arc | Rectangle | Circle | Polygon | BoardText | NextLoose | Loose | Make | Fill => {
                 doc.is_some_and(|d| !d.is_schematic())
             }
-            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text | Number => {
-                doc.is_some_and(Document::is_schematic)
-            }
+            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text | Number
+            | Tidy => doc.is_some_and(Document::is_schematic),
             _ => doc.is_some(),
         }
     }
@@ -310,6 +312,7 @@ pub struct App {
     system_scale: f32,
     pub review: Option<Review>,
     pub(crate) making: Option<Making>,
+    pub(crate) tidying: Option<Tidying>,
     pub(crate) numbering: Option<Numbering>,
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
@@ -384,6 +387,7 @@ impl App {
             system_scale: scale as f32,
             review: None,
             making: None,
+            tidying: None,
             numbering: None,
             made: None,
             chooser: None,
@@ -528,11 +532,10 @@ impl App {
     /// Room that the panels take from the board, in pixels.
     pub fn insets(&self) -> Insets {
         let k = self.ui.scale as f64;
-        let bar = (2.0 * theme::MARGIN + crate::panels::BAR) as f64;
-        let side = if self.panels { (crate::panels::SIDE + theme::MARGIN) as f64 } else { 0.0 };
-        let tools = if self.panels && !self.in_space() { 46.0 + theme::MARGIN } else { 0.0 };
-        let bottom = 40.0 + self.scripts.height() as f64;
-        [tools as f64 * k, bar * k, side * k, bottom * k]
+        let [w, h] = self.camera.size().map(|v| (v / k) as f32);
+        let r = self.rooms(Area::new(0.0, 0.0, w, h)).design;
+        let bottom = h - r.bottom() + self.scripts.height();
+        [r.x, r.y, w - r.right(), bottom].map(|v| v as f64 * k)
     }
 
     pub fn select(&mut self, targets: Vec<Target>) {
@@ -760,6 +763,8 @@ impl App {
             Command::Update => self.review_update(),
             Command::Make => self.make_files(),
             Command::Number => self.number_parts(),
+            Command::Tidy => self.tidy_page(),
+            Command::Fill => self.fill_copper(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
@@ -844,6 +849,8 @@ impl App {
         self.watch_scripts();
         self.look_at_nets();
         self.look_for_loose();
+        self.look_at_copper();
+        self.finish_tidying();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
             self.notice = None;
         }
@@ -1067,6 +1074,7 @@ impl App {
             (_, Key::Letter('r')) => Command::Turn,
             (_, Key::Letter('l')) if self.on_schematic() => Command::Label,
             (_, Key::Letter('l')) => Command::Lock,
+            (_, Key::Letter('t')) if mods.shift && self.on_schematic() => Command::Tidy,
             (_, Key::Letter('t')) if self.on_schematic() && self.moving.is_none() => Command::Text,
             (_, Key::Letter('t')) if mods.shift => Command::BoardText,
             (_, Key::Letter('t')) => Command::Follow,
@@ -1082,6 +1090,7 @@ impl App {
             (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) => Command::Power,
             (_, Key::Letter('w')) => Command::Wire,
+            (_, Key::Letter('b')) if !self.on_schematic() => Command::Fill,
             (_, Key::Letter('b')) => Command::Bus,
             (_, Key::Letter('x')) => Command::Unused,
             (_, Key::Delete | Key::Backspace) => Command::Delete,
@@ -1347,7 +1356,7 @@ impl App {
         let low = [start[0].min(p[0]) / k, start[1].min(p[1]) / k];
         let size = [(start[0] - p[0]).abs() / k, (start[1] - p[1]).abs() / k];
         let area = Area::new(low[0] as f32, low[1] as f32, size[0] as f32, size[1] as f32);
-        let color = if p[0] < start[0] { theme::ACCENT } else { theme::TEXT };
+        let color = if p[0] < start[0] { self.ui.light } else { theme::TEXT };
         self.ui.frame(area, 2.0, color.fade(0.08), color.fade(0.9));
     }
 

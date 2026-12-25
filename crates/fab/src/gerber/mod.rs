@@ -24,6 +24,7 @@ use ecad_geom::{MM, Pt, round};
 use ecad_scene::Copper;
 pub use holes::{GerberDrillOptions, gerber_drills};
 pub use parts::{GerberPlaceOptions, gerber_places};
+pub use stackup::between_copper;
 use rayon::prelude::*;
 use std::fmt::Write;
 

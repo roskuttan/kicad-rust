@@ -69,7 +69,7 @@ pub struct InSpace {
 
 impl Default for InSpace {
     fn default() -> InSpace {
-        let [r, g, b, _] = theme::ACCENT.0;
+        let [r, g, b, _] = theme::TEXT.0;
         InSpace {
             is_on: false,
             leaving: false,
@@ -616,7 +616,6 @@ impl App {
 
     /// What is shown of the board in 3D, in place of the layers.
     pub(crate) fn space_panel(&mut self, area: Area) {
-        self.ui.panel(area);
         let mut rest = area;
         let head = rest.cut_top(38.0).inset(theme::PADDING, 0.0);
         self.ui.text(head, Side::Left, "View in 3D", text(theme::BODY, theme::TEXT).semibold());
@@ -626,7 +625,6 @@ impl App {
             [(Command::Front, "Front"), (Command::Back, "Back"), (Command::Default, "Angled")]
         {
             let place = tabs.cut_left(width).inset(2.0, 0.0);
-            self.ui.frame(place, theme::SMALL_RADIUS, theme::Color::CLEAR, theme::PANEL_EDGE);
             if self.ui.button(label, place, label, false) {
                 self.run(command);
             }

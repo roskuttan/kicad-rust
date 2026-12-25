@@ -276,12 +276,12 @@ impl App {
                 let bright =
                     nets.contains(&l.net) || l.ends.iter().any(|e| marked.contains(&e.node));
                 let (width, color) =
-                    if bright { (1.5, theme::ACCENT.fade(0.9)) } else { (1.0, quiet) };
+                    if bright { (1.5, self.ui.light.fade(0.9)) } else { (1.0, quiet) };
                 lines.push((l.ends.map(|e| e.at), width, color));
             }
         }
         if let Some(p) = pulls {
-            lines.extend(p.lines.iter().map(|l| (*l, 1.25, theme::ACCENT.fade(0.85))));
+            lines.extend(p.lines.iter().map(|l| (*l, 1.25, self.ui.light.fade(0.85))));
         }
         let k = self.ui.scale;
         let [w, h] = self.camera.size();

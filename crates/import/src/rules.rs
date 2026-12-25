@@ -1,0 +1,127 @@
+use ecad_board::{Layer, LayerSet};
+use ecad_geom::Nm;
+
+/// What a design demands of its board.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Rules {
+    pub minimum: Minimum,
+    /// The first one is for all nets without another class.
+    pub classes: Vec<NetClass>,
+    /// Weakest first, as KiCad wants them.
+    pub custom: Vec<Rule>,
+    /// For people who read the file, such as rules that cannot be said here. Each has some lines.
+    pub remarks: Vec<Vec<String>>,
+}
+
+/// Limits that hold everywhere. What is `None` keeps the usual value.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Minimum {
+    pub clearance: Option<Nm>,
+    pub track_width: Option<Nm>,
+    pub via_diameter: Option<Nm>,
+    pub hole: Option<Nm>,
+    pub annular_ring: Option<Nm>,
+    pub hole_to_hole: Option<Nm>,
+    pub hole_clearance: Option<Nm>,
+    pub edge_clearance: Option<Nm>,
+    pub silk_clearance: Option<Nm>,
+    pub microvia_diameter: Option<Nm>,
+    pub microvia_hole: Option<Nm>,
+}
+
+/// Sizes for new tracks and vias of some nets. What is `None` comes from the default class.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct NetClass {
+    pub name: String,
+    pub clearance: Option<Nm>,
+    pub track_width: Option<Nm>,
+    pub via_diameter: Option<Nm>,
+    pub via_hole: Option<Nm>,
+    pub microvia_diameter: Option<Nm>,
+    pub microvia_hole: Option<Nm>,
+    pub pair_width: Option<Nm>,
+    pub pair_gap: Option<Nm>,
+    pub nets: Vec<String>,
+}
+
+/// A rule in KiCad's own rule language.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Rule {
+    pub name: String,
+    /// Empty for a rule about everything.
+    pub condition: String,
+    pub layer: RuleLayer,
+    pub constraints: Vec<Constraint>,
+    /// Lines above the rule for people to read.
+    pub comments: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum RuleLayer {
+    #[default]
+    All,
+    Outer,
+    Inner,
+    One(Layer),
+}
+
+/// `kind` is KiCad's word, such as `clearance`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Constraint {
+    pub kind: String,
+    pub min: Option<Nm>,
+    pub opt: Option<Nm>,
+    pub max: Option<Nm>,
+    /// For constraints without lengths, such as `disallow track`.
+    pub words: Vec<String>,
+}
+
+impl Constraint {
+    pub fn min(kind: &str, min: Nm) -> Constraint {
+        Constraint {
+            kind: kind.to_owned(),
+            min: Some(min),
+            opt: None,
+            max: None,
+            words: Vec::new(),
+        }
+    }
+
+    pub fn range(kind: &str, min: Option<Nm>, opt: Option<Nm>, max: Option<Nm>) -> Constraint {
+        Constraint { kind: kind.to_owned(), min, opt, max, words: Vec::new() }
+    }
+
+    pub fn words(kind: &str, words: &[&str]) -> Constraint {
+        let words = words.iter().map(|w| (*w).to_owned()).collect();
+        Constraint { kind: kind.to_owned(), min: None, opt: None, max: None, words }
+    }
+}
+
+impl RuleLayer {
+    /// The narrowest that covers all of `layers`.
+    pub fn covering(layers: LayerSet) -> RuleLayer {
+        match layers.len() {
+            1 => layers.iter().next().map_or(RuleLayer::All, RuleLayer::One),
+            _ if layers == LayerSet::of(&[Layer::F_CU, Layer::B_CU]) => RuleLayer::Outer,
+            _ => RuleLayer::All,
+        }
+    }
+}
+
+/// How much it matters if a check finds something.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Severity {
+    Error,
+    Warning,
+    Ignore,
+}
+
+impl Severity {
+    pub fn word(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Ignore => "ignore",
+        }
+    }
+}

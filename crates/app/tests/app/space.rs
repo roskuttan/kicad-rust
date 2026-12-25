@@ -105,7 +105,7 @@ fn clicks_select_parts_and_drags_turn() {
     p.does(Event::Mods(Mods::default()));
     assert_eq!(p.has(), ["Part on the front  R1", "Part on the back  R2"]);
 
-    clicks(&mut p, [500.0, 790.0]);
+    clicks(&mut p, [500.0, 740.0]);
     assert!(p.has().is_empty());
 }
 
@@ -137,8 +137,8 @@ fn tools_for_the_flat_board_bring_it_back() {
     p.presses(Key::Letter('d'));
     assert!(!p.app.in_space());
     let count = p.doc().board.shapes.len();
-    p.clicks(5.0, 15.0);
-    p.clicks(35.0, 15.0);
+    p.clicks(10.0, 15.0);
+    p.clicks(30.0, 15.0);
     p.presses(Key::Enter);
     assert_eq!(p.doc().board.shapes.len(), count + 1);
 }

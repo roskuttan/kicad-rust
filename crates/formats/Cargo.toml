@@ -1,0 +1,16 @@
+[package]
+name = "ecad-formats"
+description = "Knows the files of other programs, and turns them into projects of ours"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-altium.workspace = true
+ecad-board.workspace = true
+ecad-fill.workspace = true
+ecad-import.workspace = true
+
+[lints]
+workspace = true

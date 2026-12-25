@@ -1,6 +1,7 @@
 //! An open board or schematic with everything the window needs to show it and find things on it.
 
 use crate::change::{Stamp, Versions, nearest};
+use crate::filling::Filling;
 use crate::index::{Hit, Index};
 use crate::loose::{Loose, Search};
 use crate::pages::{Pages, is_fill};
@@ -111,6 +112,7 @@ pub struct Document {
     /// What was not connected when it was last looked at.
     pub loose: Option<Loose>,
     pub(crate) search: Search,
+    pub(crate) filling: Filling,
 }
 
 const FRONT: [Layer; 6] = [
@@ -254,6 +256,7 @@ impl Document {
             memory: Memory::default(),
             loose: None,
             search: Search::Due,
+            filling: Filling::default(),
         };
         doc.redraw();
         doc
@@ -535,7 +538,7 @@ impl Document {
             color[3] = color[3].max(0.95);
         } else if row.is_some_and(LayerRow::is_copper) && top != Some(surface) {
             // Copper further down steps back, so that the top layer can be read.
-            color[3] *= if self.active.is_some() { 0.35 } else { 0.55 };
+            color[3] *= if self.active.is_some() { 0.5 } else { 0.75 };
         }
         Paint { surface, color }
     }

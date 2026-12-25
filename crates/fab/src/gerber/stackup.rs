@@ -227,3 +227,25 @@ pub fn mm(length: Nm) -> f64 {
     let text = format!("{:.4}", length as f64 * (1.0 / MM as f64));
     text.parse().unwrap_or(0.0)
 }
+
+/// Material and thickness of what is between the copper layers, from the front to the back.
+pub fn between_copper(board: &Board) -> Vec<(String, Nm)> {
+    let mut out: Vec<(String, Nm)> = Vec::new();
+    let mut inside = false;
+    for level in Stackup::new(board).levels {
+        if level.layer.is_some_and(|l| l.is_copper()) {
+            out.push((String::new(), 0));
+            inside = true;
+        } else if let (true, None, Some(last)) = (inside, level.layer, out.last_mut()) {
+            for sheet in &level.sheets {
+                if last.0.is_empty() {
+                    last.0.clone_from(&sheet.material);
+                }
+                last.1 += sheet.thickness;
+            }
+        }
+    }
+    // Nothing comes after the last copper.
+    out.pop();
+    out
+}

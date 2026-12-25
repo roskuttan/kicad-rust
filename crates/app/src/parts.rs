@@ -629,7 +629,7 @@ impl App {
                 let wide = ui.text(first, Side::Left, &known.info.name, title);
                 if let Some(value) = &hit.value {
                     first.cut_left(wide + 8.0);
-                    ui.text(first, Side::Left, value, text(theme::BODY, theme::ACCENT).medium());
+                    ui.text(first, Side::Left, value, text(theme::BODY, ui.light).medium());
                 }
                 let quiet = text(theme::SMALL, theme::QUIET);
                 ui.text(inner.cut_top(16.0), Side::Left, &known.info.description, quiet);
