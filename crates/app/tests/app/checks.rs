@@ -9,7 +9,7 @@ use std::time::Duration;
 
 impl Person {
     /// The messages for the schematic as it is now.
-    fn hears_of_mistakes(&mut self) -> Vec<String> {
+    pub fn hears_of_mistakes(&mut self) -> Vec<String> {
         // Starts to look, if there is something new.
         self.wait(0.01);
         while self.app.checks.found().is_none() {

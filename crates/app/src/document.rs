@@ -429,6 +429,11 @@ impl Document {
         &self.scene.items[i as usize]
     }
 
+    /// What belongs to a part, as places among all items.
+    pub fn part_items(&self, part: u32) -> Range<u32> {
+        self.parts[part as usize].clone()
+    }
+
     /// The part that an item belongs to.
     pub fn part_of(&self, item: u32) -> Option<u32> {
         let source = self.item(item).source;

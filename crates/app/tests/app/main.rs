@@ -1,6 +1,7 @@
 //! Uses the app as a person would, without a window.
 
 mod add_parts;
+mod around;
 mod arrival;
 mod asked;
 mod auto;
@@ -27,6 +28,7 @@ mod quick;
 mod rescue;
 mod schematic;
 mod scripts;
+mod signal;
 mod sketch;
 mod space;
 mod tracks;

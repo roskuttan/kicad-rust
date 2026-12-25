@@ -239,6 +239,8 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (Command::Check, &[KiCad], &["Electrical Rules Checker"]),
     (Command::Check, &[Altium], &["Validate Project", "Compile"]),
     (Command::Check, &[OrCad], &["Design Rules Check"]),
+    (Command::Around, &[], &["Decoupling", "Pull-up", "Connect chips", "Missing parts"]),
+    (Command::Signal, &[], &["Trace", "Path", "Where does it go", "Net"]),
     (Command::Tidy, &[], &["Clean up", "Neat", "Arrange", "Beautify"]),
     (Command::Arrange, &[], &["Autoplace", "Auto placement"]),
     (Command::Arrange, &[Altium], &["Arrange Within Room"]),
