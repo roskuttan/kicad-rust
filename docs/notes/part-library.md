@@ -1,0 +1,17 @@
+# Part library
+
+- Goal: a very large library inside the app, no service of another company, fast search or an easy way to add everything missing. Only ship data whose licence allows it.
+- On main 2026-12-25 (kicad-rust pull request 65): `crates/library/data/parts.pack`, 22,946 symbols and 15,476 footprints of KiCad's libraries (CC-BY-SA 4.0 with exception; licence and credits beside it). KiCad need not be installed. Not in the pack: 3D models, `Simulation_SPICE.sp`, ids inside footprints.
+- Code: `ecad_library::pack::built_in()`; `Libraries::for_project` includes it (`Places.built_in`); search in `search.rs` (`Searchable`, `Query`). A wrong digit is never accepted as a typing error.
+- Rebuild the pack: `cargo run --release -p xtask --features pack -- pack SYMBOLS FOOTPRINTS` with clones of gitlab.com/kicad/libraries. It compares every part with its source.
+- Crate `ecad-package`: datasheet dimensions to a footprint (PR 68). Check: `ECAD_PACKAGE_DATA=<kicad-footprint-generator>/data/package`, ignored test `against_kicad`; 522 of 533 have the same pads as KiCad's.
+- Same crate, PR 74: pasted pin table to a symbol (`PinTable::read`, `Symbol{..}.make()`). Pin kinds come from names learned from KiCad's own parts (`examples/learn.rs`): with half the libraries held back, 58 % of pins had a known name and 92 % of those were right. Unknown ones must be shown to the user.
+- Crate `ecad-parts`, PR 81: downloaded zip or files, KiCad 5 `.lib` included, into the user's own library `My_Parts` in `~/.local/share/ecad/parts` (`Found::open`, `Store::of_user().add`). Check: ignored test `symbols_are_those_of_kicad` with `ECAD_OLD_SYMBOLS`, `ECAD_NEW_SYMBOLS`; 16,147 of 16,348 equal KiCad 11's conversion.
+- PR 85: "4k7 0603 1%" in the chooser gives value, footprint, order number (`ecad_library::passive`). Order numbers only for Yageo RC_L resistors, 0201 to 1210, 1 % and 5 %; no rule for capacitors or inductors was checked, so they get none. Stock is not known.
+- Libraries that are folders are read file by file: 22,839 own symbols took 0.95 s and 334 MB.
+- Crate `ecad-models`: 7,255 of KiCad's 3D models in 14.7 MB (`crates/models/data/models.pack`). Rebuild: `cargo run --release -p xtask --features pack -- models <kicad-packages3D>`, about 17 min on 4 cores; a few large Würth coils take minutes each.
+- `crates/space/src/made.rs`: estimated bodies for footprints without a model. Check: `cargo run --release -p ecad-space --example made -- 12` (74 % of heights within 10 %).
+- `ecad_schematic::Pairing`: pins without a pad; 78 of KiCad's 18,242 symbols with a footprint have some. The chooser warns.
+- PR 113, 119: `ecad parts find|add|make|packages`; in the window `add_parts.rs` (dropped files) and `make_part.rs` (form). Questions per package: `ecad_package::Form`. Altium and Eagle libraries work (tested end to end); EasyEDA next through `ecad_formats::read_library`.
+- Plan: one place to manage own parts; more open sources. PR 121: sides with places without a pin (SOT-23 with 3 or 5 pins); 529 of 541 now equal KiCad's. Cannot be made yet: leads of different widths or a wide tab (SOT-223, SOT-89, TO-252).
+- Pictures without a window (`shot`) need the apt package `mesa-vulkan-drivers`.
