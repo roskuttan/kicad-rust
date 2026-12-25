@@ -283,13 +283,17 @@ impl Gates {
         self.add_simple_to(from, Dir::all());
     }
 
-    /// The same for two new vias around a point, side by side in any direction.
-    pub fn add_vias(&mut self, middle: Pt) {
+    /// The same for two new vias around a point, side by side in any direction in which there is
+    /// room for them.
+    pub fn add_vias(&mut self, middle: Pt, have_room: impl Fn([Pt; 2]) -> bool) {
         let off = (self.dims.via_diameter + self.dims.via_gap + 1) / 2;
         for across in Dir::all() {
             let off = resized(across.vector(), off);
-            let ways = [across.right().right(), across.left().left()];
-            self.add_simple_to([middle + off, middle - off], ways.into_iter());
+            let vias = [middle + off, middle - off];
+            if have_room(vias) {
+                let ways = [across.right().right(), across.left().left()];
+                self.add_simple_to(vias, ways.into_iter());
+            }
         }
     }
 

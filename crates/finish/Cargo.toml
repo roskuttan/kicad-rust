@@ -16,6 +16,7 @@ ecad-drc.workspace = true
 ecad-fab.workspace = true
 ecad-fill.workspace = true
 ecad-geom.workspace = true
+ecad-paper.workspace = true
 ecad-poly.workspace = true
 ecad-library.workspace = true
 ecad-roles.workspace = true

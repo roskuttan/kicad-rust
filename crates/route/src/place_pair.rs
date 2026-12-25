@@ -406,12 +406,12 @@ impl PairPlacer {
             (Some(all), Some(target)) => {
                 goals = all.clone();
                 goals.add_simple(target.ends.at);
-                Goal::Gates(&goals, target.ends.dirs(), plan.to)
+                Goal::Gates(&goals, &target.ends, plan.to)
             }
             _ if self.with_via => Goal::Vias(plan.to),
             _ => Goal::Point(plan.to),
         };
-        let found = wide.route(&starts, self.from.dirs(), &goal);
+        let found = wide.route(&starts, &self.from, &goal);
         self.part = found.part;
         found.whole
     }
@@ -701,6 +701,14 @@ impl Lay for PairPlacer {
         (self.from.middle(), self.end)
     }
 
+    fn all_ends(&self) -> Vec<(Pt, Pt)> {
+        let ends = |i| {
+            let from = self.from.at[i];
+            (from, self.trace.line(i).chain.points().last().copied().unwrap_or(from))
+        };
+        vec![ends(P), ends(N)]
+    }
+
     fn lines(&self) -> Vec<Line> {
         vec![self.trace.line(P), self.trace.line(N)]
     }
@@ -711,6 +719,10 @@ impl Lay for PairPlacer {
 
     fn current(&self) -> NodeId {
         self.node
+    }
+
+    fn is_ok(&self) -> bool {
+        self.is_free || self.settings.may_violate() || !self.trace.has_both()
     }
 
     fn is_placing_via(&self) -> bool {

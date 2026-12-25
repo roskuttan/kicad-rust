@@ -1,7 +1,8 @@
 //! Text variables, `${NAME}`, and formulas, `@{1 + 2}`, as far as they can be part of a net's name.
 
-use crate::design::Design;
-use crate::{Field, Label, LabelKind, Shape, Symbol};
+use std::borrow::Cow;
+use crate::design::{Design, Part};
+use crate::{Field, Label, LabelKind, Power, Shape, Symbol};
 use ecad_project::{expand, has_variable};
 
 /// What a frame shows as the program that made it.
@@ -97,17 +98,117 @@ impl Design {
             return value.to_owned();
         }
         expand(value, 0, &|name, depth| {
-            // The field names of symbols are found in capitals, as `${VALUE}`.
-            let own = symbol.fields.iter().find(|f| f.name == name || f.name.to_uppercase() == name);
+            let same = |f: &&Field| f.name.to_lowercase() == name.to_lowercase();
+            let own = symbol.fields.iter().find(same);
             match own {
+                // On a page that is used twice, only the part knows its own.
+                Some(f) if f.name == "Reference" && f.value != value => Some(
+                    self.part_of(symbol, sheet)
+                        .map_or(f.value.clone(), |p| self.reference_with_unit(p)),
+                ),
                 Some(f) if f.value != value => {
                     Some(self.shown_at(&f.value, sheet, &symbol.fields, depth))
                 }
                 // Parts without a simulation model have nothing here, which is not an error.
                 None if SIMULATION.contains(&name) => Some(String::new()),
+                None => self
+                    .about_symbol(name, symbol, sheet)
+                    .or_else(|| self.sheet_variable(name, sheet, depth)),
                 _ => self.sheet_variable(name, sheet, depth),
             }
         })
+    }
+
+    fn part_of(&self, symbol: &Symbol, sheet: usize) -> Option<&Part> {
+        let mut parts = self.parts.iter().filter(|p| p.sheet == sheet);
+        parts.find(|p| self.symbol(p).node == symbol.node)
+    }
+
+    /// What a symbol says about itself apart from its fields.
+    fn about_symbol(&self, name: &str, symbol: &Symbol, sheet: usize) -> Option<String> {
+        let page = self.page(sheet);
+        let lib = page.lib(symbol);
+        let part = || self.part_of(symbol, sheet);
+        let reference = || match part() {
+            Some(p) => p.reference.clone(),
+            None => symbol.field("Reference").unwrap_or("").to_owned(),
+        };
+        let unit = |number: u32| {
+            let names = lib.map(|l| &l.unit_names[..]).unwrap_or_default();
+            let own = names.iter().find(|(u, _)| *u == number).map(|(_, n)| n.clone());
+            own.unwrap_or_else(|| self.project.unit_name(number))
+        };
+        let separator = || self.project.unit_separator.map_or(String::new(), String::from);
+        let when = |is: bool, text: &str| if is { text.to_owned() } else { String::new() };
+        let (library, own) = symbol.lib_id.split_once(':').unwrap_or(("", &symbol.lib_id));
+        let footprint = || {
+            let value = symbol.field("Footprint").unwrap_or("");
+            self.shown(value, sheet, &symbol.fields)
+        };
+        let power = lib.map_or(Power::No, |l| l.power);
+        Some(match name {
+            "DNP" => when(symbol.dnp, "DNP"),
+            "EXCLUDE_FROM_BOM" => when(!symbol.in_bom, "Excluded from BOM"),
+            "EXCLUDE_FROM_BOARD" => when(!symbol.on_board, "Excluded from board"),
+            "EXCLUDE_FROM_SIM" => when(!symbol.in_simulation, "Excluded from simulation"),
+            "FOOTPRINT_LIBRARY" => footprint().split(':').next().unwrap_or("").to_owned(),
+            "FOOTPRINT_NAME" => footprint().split(':').nth(1).unwrap_or("").to_owned(),
+            "UNIT" => format!("{}{}", separator(), unit(part().map_or(symbol.unit, |p| p.unit))),
+            "SHORT_REFERENCE" => reference(),
+            "SYMBOL_LIBRARY" => library.to_owned(),
+            "SYMBOL_NAME" => own.to_owned(),
+            "SYMBOL_DESCRIPTION" => lib.map_or(String::new(), |l| l.description.clone()),
+            "SYMBOL_KEYWORDS" => lib.map_or(String::new(), |l| l.keywords.clone()),
+            "SYMBOL_IS_POWER" => when(power != Power::No, "Power Symbol"),
+            "SYMBOL_IS_LOCAL_POWER" => when(power == Power::Local, "Local Power Symbol"),
+            _ => {
+                let (what, number) = name.strip_suffix(')')?.split_once('(')?;
+                let pin = lib?.pins.iter().find(|p| p.number == number)?;
+                match what {
+                    "PIN_NAME" => {
+                        let chosen = symbol.alternates.iter().find(|(n, _)| n == number);
+                        chosen.map_or(&pin.name, |(_, name)| name).clone()
+                    }
+                    "PIN_BASE_NAME" => pin.name.clone(),
+                    "PIN_ALT_LIST" => {
+                        let mut all: Vec<&str> =
+                            pin.alternates.iter().map(|(n, ..)| n.as_str()).collect();
+                        all.sort_unstable();
+                        all.join(", ")
+                    }
+                    "SHORT_REFERENCE" => reference(),
+                    "REFERENCE" if pin.unit == 0 => reference(),
+                    "REFERENCE" => format!("{}{}{}", reference(), separator(), unit(pin.unit)),
+                    "UNIT" => when(pin.unit != 0, &unit(pin.unit)),
+                    _ => return None,
+                }
+            }
+        })
+    }
+
+    /// `R1:VALUE`, or with the id of a symbol in place of its reference.
+    fn elsewhere(&self, name: &str, depth: u32) -> Option<String> {
+        let (owner, wanted) = name.split_once(':')?;
+        let id = owner.rsplit('/').next().unwrap_or(owner);
+        let mut parts = self.parts.iter();
+        // The name of one unit is better than that of the part.
+        let part = parts
+            .find(|p| self.symbol(p).uuid == id || self.reference_with_unit(p) == owner)
+            .or_else(|| self.parts.iter().find(|p| p.reference == owner));
+        let Some(part) = part else { return Some(format!("<Unresolved: {owner}>")) };
+        let symbol = self.symbol(part);
+        if wanted.eq_ignore_ascii_case("REFERENCE") {
+            return Some(self.reference_with_unit(part));
+        }
+        if wanted.eq_ignore_ascii_case("VALUE") {
+            return Some(part.value.clone());
+        }
+        let field = symbol.fields.iter().find(|f| f.name.eq_ignore_ascii_case(wanted));
+        let known = match field {
+            Some(f) => Some(self.shown_at(&f.value, part.sheet, &symbol.fields, depth)),
+            None => self.about_symbol(wanted, symbol, part.sheet),
+        };
+        Some(known.unwrap_or_else(|| format!("<Unresolved: {}:{wanted}>", part.reference)))
     }
 
     /// `text` as it reads in the frame around a sheet.
@@ -121,11 +222,11 @@ impl Design {
             if !has_variable(&v) {
                 return v;
             }
-            expand(&v, depth, &|name, _| self.project.variable(name).map(str::to_owned))
+            expand(&v, depth, &|name, _| self.project.variable(name).map(Cow::into_owned))
         };
         expand(text, depth, &|name, depth| {
             let known = match name {
-                "KICAD_VERSION" => self.project.variable(name).unwrap_or(PROGRAM).to_owned(),
+                "KICAD_VERSION" => self.project.variable(name).map_or(PROGRAM.to_owned(), Cow::into_owned),
                 "#" => s.number.clone(),
                 "##" => self.sheets.len().to_string(),
                 "SHEETNAME" => s.own_name.clone(),
@@ -140,7 +241,7 @@ impl Design {
                     let title = matches!(name, "ISSUE_DATE" | "REVISION" | "TITLE" | "COMPANY")
                         || name.strip_prefix("COMMENT").is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
                     if !(title && titles) {
-                        return self.project.variable(name).map(str::to_owned);
+                        return self.project.variable(name).map(Cow::into_owned);
                     }
                     let mut all = self.page(sheet).title_block.iter();
                     let value = all.find(|(k, _)| k == name).map_or("", |(_, v)| v);
@@ -160,6 +261,7 @@ impl Design {
             "SHEETPATH" => return Some(s.name.clone()),
             "VARIANT" | "VARIANTNAME" => return Some(self.variant().to_owned()),
             "VARIANT_DESC" => return Some(self.variant_description().to_owned()),
+            _ if name.contains(':') => return self.elsewhere(name, depth),
             _ => {}
         }
         if let Some((parent, symbol)) = s.parent {
@@ -186,7 +288,7 @@ impl Design {
             }
             _ => {}
         }
-        self.project.variable(name).map(|v| self.shown_at(v, sheet, &[], depth))
+        self.project.variable(name).map(|v| self.shown_at(&v, sheet, &[], depth))
     }
 }
 

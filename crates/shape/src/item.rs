@@ -484,7 +484,12 @@ impl<'a> Outlines<'a> {
     /// The room an item takes on a layer, grown by `grow`. Texts count as the box around them. The
     /// parts may overlap.
     pub fn polygons(&self, item: Item<'_>, layer: Layer, grow: Nm, fit: Fit) -> PolySet {
-        let curves = Curves { max_error: self.max_error, fit };
+        self.polygons_with(item, layer, grow, Curves { max_error: self.max_error, fit })
+    }
+
+    /// The same, but following curves as exactly as told.
+    pub fn polygons_with(&self, item: Item<'_>, layer: Layer, grow: Nm, curves: Curves) -> PolySet {
+        let Curves { max_error, fit } = curves;
         match item {
             Item::Pad(_, p) => curves.pad(p, p.stack.on(layer), grow),
             Item::Track(t) => {
@@ -495,8 +500,8 @@ impl<'a> Outlines<'a> {
             Item::Zone(_, z) => {
                 let mut copper = poured(z, layer);
                 if grow > 0 {
-                    let extra = if fit == Fit::Outside { self.max_error } else { 0 };
-                    copper.inflate_fractured(grow + extra, Corners::RoundAll, self.max_error);
+                    let extra = if fit == Fit::Outside { max_error } else { 0 };
+                    copper.inflate_fractured(grow + extra, Corners::RoundAll, max_error);
                 }
                 copper
             }
@@ -526,7 +531,7 @@ impl<'a> Outlines<'a> {
             Item::Barcode(f, b) => {
                 let mut marks = self.barcode(b, f);
                 if grow != 0 {
-                    marks.inflate(grow, Corners::ChamferAcute, self.max_error);
+                    marks.inflate(grow, Corners::ChamferAcute, max_error);
                 }
                 marks
             }
@@ -734,3 +739,32 @@ pub fn pad_copper(p: &Pad, copper: &PadCopper, max_error: Nm) -> Vec<Shape> {
     }
 }
 
+
+/// The part of the file that describes a pad's copper on a layer.
+pub fn copper_node(board: &Board, p: &Pad, layer: Layer) -> Option<NodeId> {
+    let doc = &board.doc;
+    if layer == Layer::F_CU {
+        return Some(p.node);
+    }
+    let Some(stack) = doc.find(p.node, "padstack") else { return Some(p.node) };
+    let is_layer = |name: &str| name == layer.name() || name == "Inner" && !layer.is_outer_copper();
+    doc.find_all(stack, "layer").find(|&n| doc.arg(n, 0).is_some_and(|a| is_layer(&doc.text(a))))
+}
+
+/// The spokes that are drawn in a custom pad.
+pub fn own_spokes(board: &Board, p: &Pad, layer: Layer) -> Vec<Segment> {
+    let doc = &board.doc;
+    if !matches!(p.stack.on(layer).shape, PadShape::Custom { .. }) {
+        return Vec::new();
+    }
+    let Some(parts) = copper_node(board, p, layer).and_then(|n| doc.find(n, "primitives")) else {
+        return Vec::new();
+    };
+    let point = |n: NodeId, name| {
+        let at = doc.find(n, name)?;
+        let number = |i| ecad_geom::parse_mm(doc.raw(doc.arg(at, i)?));
+        Some(pt(number(0)?, number(1)?))
+    };
+    let lines = doc.find_all(parts, "gr_vector");
+    lines.filter_map(|n| Some(Segment { a: point(n, "start")?, b: point(n, "end")? })).collect()
+}

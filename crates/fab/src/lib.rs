@@ -13,7 +13,7 @@ mod zip;
 
 pub use assembly::{Assembly, assembly};
 pub use bom::parts_list;
-pub use drill::{Zeros, report};
+pub use drill::{DrillRun, DrillTool, Zeros, drill_runs, report};
 pub use excellon::{ExcellonOptions, excellon};
 pub use gerber::{
     GerberDrillOptions, GerberOptions, GerberPlaceOptions, between_copper, gerber_drills,

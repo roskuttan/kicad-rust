@@ -1,5 +1,5 @@
 use crate::shapes::{At, Shapes, UNIT, number, units};
-use crate::{Color, Page};
+use crate::{Color, Page, Part};
 use ecad_scene::Tile;
 use std::fmt::Write;
 
@@ -21,14 +21,25 @@ pub fn svg(page: &Page) -> String {
     if let Some(c) = page.paper {
         _ = writeln!(out, "<rect width=\"100%\" height=\"100%\" fill=\"{}\"/>", hex(c));
     }
-    if page.flipped {
-        _ = writeln!(out, "<g transform=\"translate({} 0) scale(-1 1)\">", um(w));
+    page.parts().for_each(|p| part(&mut out, &p, page.scale));
+    out + "</svg>\n"
+}
+
+fn part(out: &mut String, p: &Part, page_scale: f64) {
+    let um = |v: i64| v as f64 / 1e3;
+    // All is in units of the page, whose scale can differ.
+    let scale = p.scale / page_scale;
+    let is_moved = p.flipped || scale != 1.0;
+    if is_moved {
+        let (x, side) =
+            if p.flipped { (um(p.area.size().0) * scale, -scale) } else { (0.0, scale) };
+        _ = writeln!(out, "<g transform=\"translate({x} 0) scale({side} {scale})\">");
     }
-    let min = [page.area.min.x, page.area.min.y];
-    for &(surface, color) in &page.paints {
-        let tiles = page.scene.tiles.iter().filter(|t| t.surface == surface);
-        tiles.for_each(|t| picture(&mut out, t, min));
-        let Some(sheet) = page.scene.sheet(surface).filter(|_| color[3] > 0.0) else { continue };
+    let min = [p.area.min.x, p.area.min.y];
+    for &(surface, color) in &p.paints {
+        let tiles = p.scene.tiles.iter().filter(|t| t.surface == surface);
+        tiles.for_each(|t| picture(out, t, min));
+        let Some(sheet) = p.scene.sheet(surface).filter(|_| color[3] > 0.0) else { continue };
         let shapes = Shapes::of(sheet, min);
         let opacity = match color[3] {
             a if a < 1.0 => format!(" opacity=\"{a}\""),
@@ -40,23 +51,23 @@ pub fn svg(page: &Page) -> String {
             "<g fill=\"none\" stroke=\"{c}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{opacity}>"
         );
         for (width, lines) in &shapes.lines {
-            out += "<path stroke-width=\"";
-            number(&mut out, *width);
-            out += "\" d=\"";
-            lines.iter().for_each(|l| path(&mut out, l, false));
-            out += "\"/>\n";
+            *out += "<path stroke-width=\"";
+            number(out, *width);
+            *out += "\" d=\"";
+            lines.iter().for_each(|l| path(out, l, false));
+            *out += "\"/>\n";
         }
         if !shapes.areas.is_empty() {
             _ = write!(out, "<path fill=\"{c}\" stroke=\"none\" d=\"");
-            shapes.areas.iter().for_each(|a| path(&mut out, a, true));
-            out += "\"/>\n";
+            shapes.areas.iter().for_each(|a| path(out, a, true));
+            *out += "\"/>\n";
         }
-        out += "</g>\n";
+        *out += "</g>\n";
     }
-    if !page.words.is_empty() {
-        out += "<g fill-opacity=\"0\" font-family=\"sans-serif\">\n";
+    if !p.words.is_empty() {
+        *out += "<g fill-opacity=\"0\" font-family=\"sans-serif\">\n";
     }
-    for word in &page.words {
+    for word in p.words {
         let (x, y) = (word.at.x - f64::from(min[0]), word.at.y - f64::from(min[1]));
         let place = format!("translate({:.1} {:.1}) rotate({})", x / 1e3, y / 1e3, -word.angle.0);
         _ = writeln!(
@@ -67,13 +78,12 @@ pub fn svg(page: &Page) -> String {
             escaped(&word.text),
         );
     }
-    if !page.words.is_empty() {
-        out += "</g>\n";
+    if !p.words.is_empty() {
+        *out += "</g>\n";
     }
-    if page.flipped {
-        out += "</g>\n";
+    if is_moved {
+        *out += "</g>\n";
     }
-    out + "</svg>\n"
 }
 
 fn path(out: &mut String, points: &[At], is_closed: bool) {

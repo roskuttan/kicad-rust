@@ -49,6 +49,8 @@ pub struct Walk<'a> {
     pub in_groups: bool,
     /// Groups may have tracks of one net side by side.
     pub with_same_net: bool,
+    /// Gives up after this.
+    pub until: Option<Instant>,
 }
 
 /// What came out on one side.
@@ -79,7 +81,12 @@ impl<'a> Walk<'a> {
             clearance: None,
             in_groups: true,
             with_same_net: false,
+            until: None,
         }
+    }
+
+    fn is_late(&self) -> bool {
+        self.until.is_some_and(|until| Instant::now() > until)
     }
 
     pub fn route(&self, line: &Line) -> [Way; 3] {
@@ -89,6 +96,9 @@ impl<'a> Walk<'a> {
         let start_length = line.chain.length() as f64;
         let mut state = State { passed: Vec::new(), too_large: FastSet::default() };
         for _ in 0..self.steps {
+            if self.is_late() {
+                break;
+            }
             for (i, way) in ways.iter_mut().enumerate() {
                 if self.ways[i] && way.status == Status::InProgress {
                     self.step(i, way, &mut state);
@@ -178,7 +188,7 @@ impl<'a> Walk<'a> {
         // Set while things far from the line would not change it.
         let mut is_settled = false;
         for &id in &cluster.items {
-            if start.elapsed() > PATIENCE {
+            if start.elapsed() > PATIENCE || self.is_late() {
                 return false;
             }
             let thing = self.world.thing(id);
