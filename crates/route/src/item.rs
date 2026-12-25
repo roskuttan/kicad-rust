@@ -23,6 +23,7 @@ impl Kinds {
     pub const VIA: Kinds = Kinds(16);
     pub const HOLE: Kinds = Kinds(32);
     pub const TRACK: Kinds = Kinds(4 | 8);
+    pub const NONE: Kinds = Kinds(0);
     pub const ANY: Kinds = Kinds(255);
 
     pub fn any_of(self, other: Kinds) -> bool {
@@ -35,10 +36,6 @@ impl Kinds {
 
     pub const fn or(self, other: Kinds) -> Kinds {
         Kinds(self.0 | other.0)
-    }
-
-    pub const fn without(self, other: Kinds) -> Kinds {
-        Kinds(self.0 & !other.0)
     }
 }
 
@@ -122,7 +119,6 @@ pub struct Net(u32);
 
 impl Net {
     pub const NONE: Net = Net(0);
-    pub const UNCONNECTED: Net = Net(1);
     /// For tracks that start where nothing is.
     pub const NEW: Net = Net(u32::MAX);
 
@@ -430,15 +426,6 @@ impl Item {
         via.drill = drill;
         if let Some(hole) = &mut self.hole {
             hole.shape = disc(self.pos, drill);
-        }
-    }
-
-    /// Changes the layers of a via and its hole.
-    pub fn set_layers(&mut self, layers: Layers) {
-        self.layers = layers;
-        self.flashed = layers.bits();
-        if let Some(hole) = &mut self.hole {
-            hole.layers = layers;
         }
     }
 

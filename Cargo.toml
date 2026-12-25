@@ -22,8 +22,10 @@ ecad-text = { path = "crates/text" }
 ecad-scene = { path = "crates/scene" }
 ecad-render = { path = "crates/render" }
 ecad-fab = { path = "crates/fab" }
+ecad-paper = { path = "crates/paper" }
 ecad-poly = { path = "crates/poly" }
 ecad-fill = { path = "crates/fill" }
+ecad-finish = { path = "crates/finish" }
 ecad-shape = { path = "crates/shape" }
 ecad-solid = { path = "crates/solid" }
 ecad-models = { path = "crates/models" }

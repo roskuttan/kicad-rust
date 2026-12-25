@@ -1,4 +1,4 @@
-use ecad_board::Board;
+use ecad_board::{BLANK, Board};
 use ecad_library::Libraries;
 use ecad_schematic::{Audience, Design, Nets};
 use ecad_update::Options;
@@ -21,7 +21,8 @@ pub fn run(schematic: &str, board: &str, words: &[&str]) -> crate::Outcome {
     }
     let path = Path::new(board);
     let design = Design::load(schematic.as_ref())?;
-    let mut board = Board::open(path)?;
+    let new = !path.exists();
+    let mut board = if new { Board::open_as(path, BLANK)? } else { Board::open(path)? };
     let libraries = Libraries::for_project(path.parent().unwrap_or(Path::new("")));
     libraries.warnings.iter().for_each(|w| eprintln!("warning: {w}"));
     let components = design.components(&Nets::new(&design), Audience::Board);
@@ -34,7 +35,7 @@ pub fn run(schematic: &str, board: &str, words: &[&str]) -> crate::Outcome {
     let took = start.elapsed();
     report.changes.iter().for_each(|c| println!("{c}"));
     report.notes.iter().for_each(|n| println!("note: {n}"));
-    if write && !report.is_empty() {
+    if write && (new || !report.is_empty()) {
         std::fs::write(path, board.doc.write(Default::default()))?;
     }
     let done = if write { "made" } else { "to make" };

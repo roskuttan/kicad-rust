@@ -25,5 +25,5 @@ pub use edit::Edit;
 pub use layer::{Layer, LayerSet};
 pub use model::*;
 pub use ecad_project::{Setting, Variant, Vary};
-pub use read::ReadError;
+pub use read::{BLANK, ReadError};
 pub use variants::{Difference, differences};

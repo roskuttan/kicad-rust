@@ -48,7 +48,7 @@ impl App {
         self.cancel_move();
         self.drop_tool();
         // What still runs would change it later.
-        (self.auto, self.layouts, self.tidying) = Default::default();
+        (self.auto, self.layouts, self.tidying, self.around) = Default::default();
         self.looking = Looking::Chosen;
         self.tell("Now nothing can be changed by accident".to_owned(), false);
     }

@@ -1,9 +1,11 @@
 //! Uses the app as a person would, without a window.
 
 mod add_parts;
+mod around;
 mod arrival;
 mod asked;
 mod auto;
+mod blocks;
 mod board;
 mod checks;
 mod clip;
@@ -15,6 +17,7 @@ mod lay;
 mod looking;
 mod loose;
 mod make;
+mod make_part;
 mod number;
 mod old;
 mod origin;
@@ -26,8 +29,10 @@ mod quick;
 mod rescue;
 mod schematic;
 mod scripts;
+mod signal;
 mod sketch;
 mod space;
 mod tracks;
 mod typing;
 mod update;
+mod variants;

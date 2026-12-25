@@ -2,6 +2,7 @@
 //! after each change, and a click on it goes to the place.
 
 use crate::app::{App, Command};
+use crate::decided::Decided;
 use crate::document::{Document, Goal, Target};
 use crate::guide::Checked;
 use crate::icons::Icon;
@@ -12,6 +13,7 @@ use ecad_drc::Kind as OnBoard;
 use ecad_erc::{Kind as OnPage, Settings, Severity};
 use ecad_geom::Rect;
 use ecad_guide::{Level, Tip};
+use ecad_helper::join::{self, Slip};
 use ecad_scene::Source;
 use ecad_schematic::{Design, Nets};
 use ecad_sexpr::NodeId;
@@ -23,6 +25,8 @@ use std::sync::{Arc, Weak};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Page(OnPage),
+    /// How chips are joined, which KiCad does not look at.
+    Join(Slip),
     Board(OnBoard),
 }
 
@@ -30,14 +34,16 @@ impl Kind {
     pub fn title(self) -> &'static str {
         match self {
             Kind::Page(k) => k.title(),
+            Kind::Join(k) => k.title(),
             Kind::Board(k) => k.title(),
         }
     }
 
-    fn place(self) -> Option<usize> {
+    fn place(self) -> (u8, Option<usize>) {
         match self {
-            Kind::Page(k) => OnPage::ALL.iter().position(|a| *a == k),
-            Kind::Board(k) => OnBoard::ALL.iter().position(|a| *a == k),
+            Kind::Page(k) => (1, OnPage::ALL.iter().position(|a| *a == k)),
+            Kind::Join(k) => (0, Slip::ALL.iter().position(|a| *a == k)),
+            Kind::Board(k) => (0, OnBoard::ALL.iter().position(|a| *a == k)),
         }
     }
 }
@@ -154,7 +160,7 @@ impl Looked {
         self
     }
 
-    fn at_pages(design: &Design) -> Looked {
+    fn at_pages(design: &Design, nets: &Nets) -> Looked {
         let settings = Settings::of(design);
         let mut found = ecad_erc::check(design, &settings, None);
         found.retain(|f| f.severity != Severity::Ignore);
@@ -162,10 +168,21 @@ impl Looked {
             let kind = Kind::Page(f.kind);
             renamed(f, kind)
         });
-        let (fine, found) = found.partition(|f| f.excluded.is_some());
+        let (mut fine, mut found): (Vec<_>, Vec<_>) = found.partition(|f| f.excluded.is_some());
+        let decided = Decided::of(design);
+        for f in join::slips(design, nets) {
+            let slip = f.kind;
+            let f = renamed(f, Kind::Join(slip));
+            match decided.is_fine(slip, &f) {
+                _ if decided.is_hidden(slip) => {}
+                true => fine.push(f),
+                false => found.push(f),
+            }
+        }
         let usual = Settings::default();
         let is_hidden = |k: &OnPage| usual.wants(*k) && !settings.wants(*k);
-        let hidden = OnPage::ALL.iter().copied().filter(is_hidden).map(Kind::Page).collect();
+        let hidden = OnPage::ALL.iter().copied().filter(is_hidden).map(Kind::Page);
+        let hidden = hidden.chain(decided.hidden()).collect();
         Looked { found, fine, hidden, trouble: None }.sorted()
     }
 
@@ -187,28 +204,11 @@ impl Looked {
     }
 }
 
-/// How many places on a board break its rules, and what lies at the first of them. Without
-/// missing connections, and without copper areas too close to one of `told`.
-pub(crate) fn broken_rules(board: &Board, told: &[NodeId]) -> (usize, Vec<NodeId>) {
-    let errors: Vec<Finding> = Looked::at_board(board).found;
-    let areas: Vec<NodeId> = board.zones.iter().map(|z| z.node).collect();
-    let is_told = |f: &Finding| {
-        let has = |nodes: &[NodeId]| f.items.iter().any(|i| nodes.contains(&i.node));
-        matches!(f.kind, Kind::Board(OnBoard::Clearance | OnBoard::HoleClearance))
-            && has(told)
-            && has(&areas)
-    };
-    let errors = errors.into_iter().filter(|f| f.severity == Severity::Error);
-    let mut errors = errors.filter(|f| !is_told(f));
-    let first = errors.next();
-    let nodes = first.iter().flat_map(|f| f.items.iter().map(|i| i.node)).collect();
-    (first.iter().len() + errors.count(), nodes)
-}
-
 /// What to do about a kind of finding, for those that come up often.
 fn remedy(kind: Kind) -> Option<&'static str> {
     let kind = match kind {
         Kind::Page(k) => k,
+        Kind::Join(k) => return Some(k.remedy()),
         Kind::Board(k) => return remedy_on_board(k),
     };
     Some(match kind {
@@ -349,10 +349,11 @@ impl App {
         let list = self.checks.list_mut();
         list.seen = Seen::of(doc);
         list.running = Some(running);
-        let (design, board) = (doc.pages.as_ref().map(|p| p.design.clone()), doc.board.clone());
+        let design = doc.pages.as_ref().map(|p| (p.design.clone(), p.nets.clone()));
+        let board = doc.board.clone();
         self.compute.pool.spawn(move || {
             let looked = match design {
-                Some(design) => Looked::at_pages(&design),
+                Some((design, nets)) => Looked::at_pages(&design, &nets),
                 None => Looked::at_board(&board),
             };
             // Whoever changes the board next need not copy it.
@@ -433,42 +434,50 @@ impl App {
         if list.running.is_some() || !list.seen.is(doc) {
             return;
         }
-        let page = |k: Kind| match k {
-            Kind::Page(k) => Some(k),
-            Kind::Board(_) => None,
-        };
         let found = list.found.get_or_insert_default();
         // Read again, as KiCad may have changed them.
-        let mut settings = Settings::of(design);
+        let (mut settings, mut decided) = (Settings::of(design), Decided::of(design));
         let words = match what {
             Decision::Leave(i) if i < found.len() => {
                 let f = found.remove(i);
-                let Some(kind) = page(f.kind) else { return };
-                settings.exclude(design, &renamed(f, kind), "");
+                match f.kind {
+                    Kind::Page(k) => settings.exclude(design, &renamed(f, k), ""),
+                    Kind::Join(k) => decided.leave(k, &f),
+                    Kind::Board(_) => return,
+                }
                 "Left out. It stays at the end of the list".to_owned()
             }
             Decision::Hide(i) if i < found.len() => {
                 let kind = found[i].kind;
-                let Some(k) = page(kind) else { return };
-                settings.set_severity(k, Severity::Ignore);
+                match kind {
+                    Kind::Page(k) => settings.set_severity(k, Severity::Ignore),
+                    Kind::Join(k) => decided.hide(k),
+                    Kind::Board(_) => return,
+                }
                 found.retain(|f| f.kind != kind);
                 format!("Hidden in this project: {}", kind.title())
             }
             Decision::Mind(i) if i < list.fine.len() => {
                 let f = list.fine.remove(i);
-                let Some(kind) = page(f.kind) else { return };
-                settings.include(design, &renamed(f, kind));
+                match f.kind {
+                    Kind::Page(k) => settings.include(design, &renamed(f, k)),
+                    Kind::Join(k) => decided.mind(k, &f),
+                    Kind::Board(_) => return,
+                }
                 "Back in the list".to_owned()
             }
             Decision::Unhide(i) if i < list.hidden.len() => {
                 let kind = list.hidden.remove(i);
-                let Some(k) = page(kind) else { return };
-                settings.set_severity(k, Settings::default().severity(k));
+                match kind {
+                    Kind::Page(k) => settings.set_severity(k, Settings::default().severity(k)),
+                    Kind::Join(k) => decided.show(k),
+                    Kind::Board(_) => return,
+                }
                 format!("Back in the list: {}", kind.title())
             }
             _ => return,
         };
-        let saved = settings.save(design);
+        let saved = settings.save(design).and_then(|()| decided.save(design));
         (list.seen, list.shown) = (Seen::Nothing, None);
         match saved {
             Ok(()) => self.tell(words, false),
@@ -587,7 +596,9 @@ impl App {
                         lines = ui.wrapped(&lines[0], wide, 6, body);
                         // On a board the message has the sizes.
                         let words = match (remedy(kind), kind) {
-                            (Some(r), Kind::Board(_)) => format!("{}. {r}", f.message),
+                            (Some(r), Kind::Board(_) | Kind::Join(_)) => {
+                                format!("{}. {r}", f.message)
+                            }
                             (Some(r), _) => r.to_owned(),
                             (None, _) => f.message.clone(),
                         };

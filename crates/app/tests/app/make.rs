@@ -137,7 +137,7 @@ fn doubts_about_real_boards() {
 fn areas_can_be_filled_from_the_page() {
     let mut p = at("a.kicad_pcb".into(), board(EDGE, TRACK, &fill(35.0)));
     assert_eq!(p.asks_for_files(), ["Copper areas touch another net in 1 place"]);
-    assert!(p.app.doubts().unwrap()[0].can_fill);
+    assert_eq!(p.app.doubts().unwrap()[0].about, ecad_finish::About::Copper);
     p.presses(Key::Escape);
     p.presses(Key::Letter('b'));
     // The page waits for the copper.

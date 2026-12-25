@@ -198,6 +198,34 @@ impl Document {
         Some(label)
     }
 
+    /// Shows the design as it is in a variant. Tells whether there is such a one.
+    pub(crate) fn choose_on_pages(&mut self, name: &str) -> bool {
+        let kept = self.kept_on_page();
+        let Some(pages) = &mut self.pages else { return false };
+        if !pages.choose_variant(name) {
+            return false;
+        }
+        self.redraw();
+        self.selection = self.found_on_page(&kept);
+        true
+    }
+
+    /// Changes pages of any sheets. Keeps the selection.
+    pub(crate) fn change_many(
+        &mut self,
+        label: &str,
+        changed: &[usize],
+        f: impl FnOnce(&mut EditAll) -> Result<(), EditError>,
+    ) -> Result<(), EditError> {
+        let kept = self.kept_on_page();
+        let Some(pages) = &mut self.pages else { return Ok(()) };
+        pages.edit(label, f)?;
+        self.changed_pages(changed);
+        self.versions.went_on();
+        self.selection = self.found_on_page(&kept);
+        Ok(())
+    }
+
     fn changed_pages(&mut self, pages: &[usize]) {
         self.touched.extend(pages);
         self.redraw();
@@ -216,7 +244,11 @@ impl Document {
             matches!((now.get(p), before.get(p)),
             (Some(Some(a)), Some(b)) if Some(a) != b.as_ref())
         };
-        self.touched.iter().any(|&p| is_new(p))
+        self.touched.iter().any(|&p| self.is_in_design(p) && is_new(p))
+    }
+
+    fn is_in_design(&self, page: usize) -> bool {
+        self.pages.as_ref().is_some_and(|p| p.design.is_used(page))
     }
 
     /// Writes the pages that were changed. What could not be written stays unsaved.
@@ -226,11 +258,19 @@ impl Document {
         let mut touched: Vec<usize> = self.touched.iter().copied().collect();
         touched.sort_unstable();
         for page in touched {
+            // Its sheet was taken back. It may come again, so it is not forgotten.
+            if !pages.design.is_used(page) {
+                continue;
+            }
             let (path, content) = &pages.design.pages[page];
             let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
             write(&path, content.doc.write(Style::Normal).as_bytes())?;
             self.versions.page_stamps[page] = Stamp::of(&path);
             self.touched.remove(&page);
+        }
+        if self.names_changed {
+            pages.design.save_variants()?;
+            self.names_changed = false;
         }
         Ok(())
     }

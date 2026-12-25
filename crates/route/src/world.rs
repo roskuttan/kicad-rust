@@ -9,7 +9,7 @@ use crate::hash::FastMap;
 use crate::index::Index;
 use crate::item::{HEAD, Item, Kinds, LOCKED, Layers, Net, Origin, Thing, VIOLATION};
 use crate::line::{Line, LineVia};
-use crate::seg::{Line as _, seg};
+use crate::seg::seg;
 use ecad_geom::{self as geom, Nm, Pt, Rect};
 use ecad_shape::{ArcLine, Shape};
 use std::cell::RefCell;
@@ -105,6 +105,11 @@ pub trait Rules {
     /// Whether rules ask for distances that also count within a net.
     fn has_physical(&self) -> bool {
         false
+    }
+
+    /// The nets of the differential pair that a net belongs to, the positive one first.
+    fn pair(&self, _net: Net) -> Option<[Net; 2]> {
+        None
     }
 }
 
@@ -463,37 +468,6 @@ impl<'a> World<'a> {
         (allow_locked || (!a.is_locked() && !b.is_locked())) && a.width() == b.width()
     }
 
-    /// Whether a via here only takes a line to another layer.
-    pub fn is_plain_via(&self, joint: &Joint) -> bool {
-        let real: Vec<&Item> =
-            joint.links.iter().map(|&l| self.item(l)).filter(|i| !i.traits.is_virtual).collect();
-        let vias = real.iter().filter(|i| i.is_via()).count();
-        let tracks = real.iter().filter(|i| i.is_track()).count();
-        real.len() == 3 && vias == 1 && tracks == 2
-    }
-
-    pub fn is_stitching_via(&self, joint: &Joint) -> bool {
-        joint.links.len() == 1 && self.count(joint, Kinds::VIA) == 1
-    }
-
-    /// Whether a single track ends here.
-    pub fn is_loose_end(&self, joint: &Joint) -> bool {
-        joint.links.len() == 1 && self.count(joint, Kinds::SEGMENT) == 1
-    }
-
-    /// Whether two tracks of different width meet here.
-    pub fn is_width_change(&self, joint: &Joint) -> bool {
-        if self.count(joint, Kinds::SEGMENT) != 2 {
-            return false;
-        }
-        let real = joint.links.iter().map(|&l| self.item(l)).filter(|i| !i.traits.is_virtual);
-        if real.clone().any(Item::is_via) {
-            return false;
-        }
-        let widths: Vec<Nm> = real.filter(|i| i.is_track()).map(Item::width).collect();
-        matches!(widths[..], [a, .., b] if a != b)
-    }
-
     pub fn via_at(&self, joint: &Joint) -> Option<ItemId> {
         joint.links.iter().copied().find(|&l| self.kind(l) == Kinds::VIA)
     }
@@ -518,25 +492,6 @@ impl<'a> World<'a> {
             }
         }
         other
-    }
-
-    /// The joints of a node within a box that have something of the given kinds.
-    pub fn joints_in(
-        &self,
-        node: NodeId,
-        near: &Rect,
-        layers: Layers,
-        kinds: Kinds,
-    ) -> Vec<&Joint> {
-        let own = &self.node(node).joints;
-        let root = (node != ROOT).then(|| &self.node(ROOT).joints);
-        let all = own.values().chain(root.into_iter().flat_map(|r| r.values())).flatten();
-        let mut found: Vec<&Joint> = all
-            .filter(|j| j.layers.touch(layers) && near.contains(j.pos))
-            .filter(|j| self.count(j, kinds) > 0)
-            .collect();
-        found.sort_by_key(|j| (j.pos, j.net, j.layers.start));
-        found
     }
 
     // Adding and removing
@@ -686,10 +641,6 @@ impl<'a> World<'a> {
         (lost, new)
     }
 
-    pub fn hides(&self, node: NodeId, id: ItemId) -> bool {
-        self.node(node).hidden.contains(&id)
-    }
-
     /// Makes the changes of a branch to the board. All branches are thrown away.
     pub fn commit(&mut self, node: NodeId) {
         if node == ROOT {
@@ -744,14 +695,23 @@ impl<'a> World<'a> {
         found
     }
 
+    /// What a branch shows in place of an item: itself, or the part of a cut track that is
+    /// nearest to `at`.
+    pub fn shown(&self, node: NodeId, id: ItemId, at: Pt) -> Option<ItemId> {
+        let item = self.slot(id).map(|s| &s.item)?;
+        if !self.is_hidden(node, id) {
+            return Some(id);
+        }
+        let parts = self.in_net(node, item.net, Kinds::ANY).into_iter();
+        let parts = parts.filter(|&p| item.parent.is_some() && self.item(p).parent == item.parent);
+        parts.min_by_key(|&p| self.item(p).ends().distance_sq_to(at))
+    }
+
     /// The items on the board that belong to one thing.
+    #[cfg(test)]
     pub fn of_origin(&self, origin: Origin) -> Vec<ItemId> {
-        let ids = self.slots.iter().enumerate().filter_map(|(i, slot)| {
-            let slot = slot.as_ref()?;
-            let is_it = slot.owner == Some(ROOT) && slot.item.parent == Some(origin);
-            is_it.then_some(ItemId::new(slot.age, i as u32))
-        });
-        let mut ids: Vec<ItemId> = ids.collect();
+        let is_it = |id: &ItemId| self.item(*id).parent == Some(origin);
+        let mut ids: Vec<ItemId> = self.placed().filter(is_it).collect();
         ids.sort_unstable();
         ids
     }
@@ -772,38 +732,12 @@ impl<'a> World<'a> {
         }
     }
 
-    pub fn remove_marked(&mut self, node: NodeId, marker: u8) {
-        for id in self.node(node).index.added() {
-            if !id.is_hole() && self.item(id).marker & marker != 0 {
-                self.remove(node, id);
-            }
-        }
-    }
-
     // Lines
 
     pub fn via_of<'b>(&'b self, line: &'b Line) -> Option<&'b Item> {
         match line.via.as_ref()? {
             LineVia::New(via) => Some(via),
             LineVia::Placed(id) => Some(self.item(*id)),
-        }
-    }
-
-    pub fn marker(&self, line: &Line) -> u8 {
-        line.links.iter().fold(line.marker, |m, &l| m | self.item(l).marker)
-    }
-
-    pub fn mark(&mut self, line: &mut Line, marker: u8) {
-        line.marker = marker;
-        for &id in &line.links {
-            self.item_mut(id).marker = marker;
-        }
-    }
-
-    pub fn unmark(&mut self, line: &mut Line, marker: u8) {
-        line.marker = 0;
-        for &id in &line.links {
-            self.item_mut(id).marker &= !marker;
         }
     }
 
@@ -820,15 +754,6 @@ impl<'a> World<'a> {
 
     pub fn has_locked(&self, line: &Line) -> bool {
         line.links.iter().any(|&l| self.item(l).marker & LOCKED != 0)
-    }
-
-    /// The straight track of a line that passes through a point.
-    pub fn link_with(&self, line: &Line, p: Pt) -> Option<ItemId> {
-        let is_it = |&&l: &&ItemId| {
-            let item = self.item(l);
-            item.kind == Kinds::SEGMENT && item.ends().has(p)
-        };
-        line.links.iter().find(is_it).copied()
     }
 
     /// The line that a track is part of: all tracks up to the next pad, via or branching.
@@ -1025,7 +950,7 @@ impl<'a> World<'a> {
             let thing = Thing { item, hole: item.hole.as_ref().filter(|_| id.is_hole()) };
             if !thing.kind().any_of(search.kinds)
                 || thing.is_same(head)
-                || search.filter.is_some_and(|f| !f(id, head))
+                || search.filter.is_some_and(|f| !f(id, &thing))
                 || (is_root && node != ROOT && own.hidden.contains(&id))
             {
                 return true;

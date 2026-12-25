@@ -2,7 +2,7 @@
 
 use crate::sink::{Memory, Sink};
 use crate::stroke::{Dashes, Look, bezier, path};
-use crate::{Ink, Scene, Source, Surface, ending};
+use crate::{Ink, Scene, Source, Surface, Word, ending};
 use ecad_board::{LayerSet, NetId};
 use ecad_geom::{Angle, Arc, Chain, Color, Fill, Geometry, HAlign, LineStyle, Nm, Pt, Rect, VAlign, Vec2, pt, round};
 use ecad_project::DrawingRules;
@@ -38,7 +38,17 @@ pub fn build_page(design: &Design, classes: &Classes, sheet: usize) -> Scene {
     Sink::finish(vec![d.sink], LayerSet::EMPTY, &mut Memory::default())
 }
 
+/// All that is written on a page, line by line.
+pub fn page_words(design: &Design, classes: &Classes, sheet: usize) -> Vec<Word> {
+    let new = Drawer::new(design, sheet);
+    let mut d = Drawer { classes: Some(classes), words: Some(Vec::new()), ..new };
+    d.page();
+    d.words.unwrap_or_default()
+}
+
 pub(crate) struct Drawer<'a> {
+    /// Collects the texts if it is there.
+    words: Option<Vec<Word>>,
     pub sink: Sink,
     pub design: &'a Design,
     classes: Option<&'a Classes>,
@@ -200,7 +210,7 @@ fn swap_v(a: VAlign) -> VAlign {
 impl<'a> Drawer<'a> {
     pub fn new(design: &'a Design, sheet: usize) -> Drawer<'a> {
         let (page, rules) = (design.page(sheet), &design.project.drawing);
-        Drawer { sink: Sink::new(), design, classes: None, page, sheet, rules }
+        Drawer { words: None, sink: Sink::new(), design, classes: None, page, sheet, rules }
     }
 
     /// The pen for lines that do not name one.
@@ -319,6 +329,17 @@ impl<'a> Drawer<'a> {
     }
 
     pub fn text(&mut self, s: Surface, l: &Line) {
+        if let Some(words) = &mut self.words {
+            let style = style(l);
+            let lines = ecad_text::lines(l.text, l.at, &style).into_iter();
+            words.extend(lines.filter(|l| !l.text.trim().is_empty()).map(|line| Word {
+                text: line.text,
+                at: line.start,
+                angle: style.angle,
+                width: line.width,
+                height: style.size.y,
+            }));
+        }
         let (sink, pen) = (&mut self.sink, l.pen.max(THINNEST) as f64);
         ecad_text::layout(l.text, l.at, &style(l), |stroke| {
             if let [p] = stroke {

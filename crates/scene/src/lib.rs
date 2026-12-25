@@ -24,13 +24,13 @@ pub use ending::{LineFigure, body as line_body, curve_body, figures as line_figu
 pub use fields::{FieldPlace, field_places, keep_fields_beside, place_fields};
 pub use flash::Copper;
 pub use pad::{mask_growth, paste_growth};
-pub use page::build_page;
+pub use page::{build_page, page_words};
 pub use sink::{Counts, Memory};
 pub use table::table_lines;
 pub use text::{shown, text_angle, text_pen, text_style};
 
 use ecad_board::{Layer, NetId};
-use ecad_geom::{Color, Nm, Pt, Rect};
+use ecad_geom::{Angle, Color, Nm, Pt, Rect, Vec2};
 use ecad_project::Picture;
 use ecad_sexpr::NodeId;
 use std::ops::Range;
@@ -186,6 +186,18 @@ pub struct Tile {
     pub picture: Arc<Picture>,
     /// Index into [`Scene::items`].
     pub item: u32,
+}
+
+/// A line of text, for searching and copying. What is seen of it are its bars.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Word {
+    pub text: String,
+    /// The left end of the baseline.
+    pub at: Vec2,
+    pub angle: Angle,
+    pub width: Nm,
+    /// Of a large letter.
+    pub height: Nm,
 }
 
 #[derive(Clone, Debug)]

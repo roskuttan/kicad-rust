@@ -1,0 +1,16 @@
+[package]
+name = "ecad-paper"
+description = "Drawings as PDF and SVG, for print and for the web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-board.workspace = true
+ecad-geom.workspace = true
+ecad-scene.workspace = true
+flate2 = "1"
+
+[lints]
+workspace = true

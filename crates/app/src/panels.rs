@@ -57,7 +57,11 @@ impl App {
             || self.making.is_some()
             || self.arrival.is_some()
             || self.adding.is_open()
+            || self.new_part.open
             || self.numbering.is_some()
+            || self.followed.is_some()
+            || self.blocks.is_some()
+            || self.variants.is_some()
             || self.question.is_some()
             || self.menu.is_some();
         if self.is_at_start() {
@@ -99,7 +103,11 @@ impl App {
         self.show_making(window);
         self.show_arrival(window);
         self.show_new_parts(window);
+        self.show_new_part(window);
         self.show_numbering(window);
+        self.show_followed(window);
+        self.show_blocks(window);
+        self.show_variants(window);
         self.search(window);
         self.ask(window);
         if self.file_over {
@@ -145,6 +153,7 @@ impl App {
             self.halves_switch(row.cut_left(HALVES), on_board);
         }
         row.cut_left(12.0);
+        self.variant_sign(&mut row);
 
         let flipped = self.camera.flipped();
         let looks_only = self.looks_only();
@@ -330,7 +339,14 @@ impl App {
             } else if auto {
                 self.auto_panel(rest);
             } else {
-                self.facts(rest);
+                let more = self.around_height();
+                let most = rest.h - more;
+                let used = self.facts(Area { h: most.max(rest.h * 0.4), ..rest });
+                if more > 0.0 {
+                    rest.cut_top(used);
+                    self.ui.fill(rest.cut_top(1.0), 0.0, theme::GROUND);
+                    self.around_panel(Area { h: more.min(rest.h), ..rest });
+                }
             }
         } else if self.guide.is_open() && self.guide.run().is_some() {
             self.tasks(rest);

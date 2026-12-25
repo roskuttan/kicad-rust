@@ -1,0 +1,385 @@
+//! Finds a way for a line through whatever is in the way, on a fine grid.
+//!
+//! Walking around things one after the other, as KiCad does, gets stuck where they stand close
+//! together. This looks at all ways at once, so it finds one if there is one that is not
+//! narrower than the grid, and otherwise knows how near it gets.
+
+use crate::chain::Chain;
+use crate::dir::{CornerMode, Dir, Turn, is_one_of};
+use crate::item::Item;
+use crate::line::Line;
+use crate::seg::distance_sq;
+use crate::world::{NodeId, Search, World};
+use ecad_geom::{Nm, Pt, Rect, pt};
+use ecad_poly::Segment;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+/// Where a way may start or end.
+#[derive(Clone, Copy, Debug)]
+pub struct Port {
+    pub at: Pt,
+    /// The direction in which it is left, also at the end of the way.
+    pub dir: Dir,
+    /// How much worse than others, as a length. The largest number closes it.
+    pub cost: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Path {
+    pub start: usize,
+    /// None if it gets to none of them.
+    pub end: Option<usize>,
+    pub chain: Chain,
+}
+
+/// The ways between places next to each other are smooth: they turn by 45 degrees at most.
+const SMOOTH: u8 = Turn::Obtuse as u8 | Turn::Straight as u8;
+/// How many places a side may have.
+const MOST: Nm = 160;
+/// How far from a port the grid is joined, in steps.
+const REACH: i32 = 2;
+const DIRS: usize = 8;
+const NOWHERE: u32 = u32::MAX;
+
+pub struct Maze<'a> {
+    world: &'a World<'a>,
+    node: NodeId,
+    search: Search<'a>,
+    /// Has the net, the layer and the width.
+    line: &'a Line,
+    origin: Pt,
+    step: Nm,
+    across: i32,
+    down: i32,
+    blocked: Vec<bool>,
+    /// How many steps it goes straight on after a turn, level and diagonal.
+    runs: [i32; 2],
+}
+
+/// From a port to a place of the grid.
+struct Link {
+    port: usize,
+    cell: usize,
+    /// The direction at the grid, away from the port.
+    dir: Dir,
+    chain: Chain,
+    cost: u32,
+}
+
+impl<'a> Maze<'a> {
+    /// The grid covers all of these places and some room around them. Its steps are not finer
+    /// than `finest`, and turns are at least `run` apart.
+    pub fn new(
+        world: &'a World<'a>,
+        node: NodeId,
+        search: Search<'a>,
+        line: &'a Line,
+        places: impl Iterator<Item = Pt>,
+        finest: Nm,
+        run: Nm,
+    ) -> Maze<'a> {
+        let mut places = places.peekable();
+        let first = places.peek().copied().unwrap_or(pt(0, 0));
+        let area = places.fold(Rect { min: first, max: first }, |r, p| Rect {
+            min: pt(r.min.x.min(p.x), r.min.y.min(p.y)),
+            max: pt(r.max.x.max(p.x), r.max.y.max(p.y)),
+        });
+        let size = area.max - area.min;
+        let margin = (size.x.max(size.y) / 2).max(8 * line.width);
+        let size = pt(size.x + 2 * margin, size.y + 2 * margin);
+        let step = finest.max(size.x.max(size.y) / MOST).max(1);
+        // The first place is on the grid, so that narrow ways straight ahead are not missed.
+        let before = |from: Nm, first: Nm| first - (first - from + margin) / step * step;
+        let origin = pt(before(area.min.x, first.x), before(area.min.y, first.y));
+        let mut maze = Maze {
+            world,
+            node,
+            search,
+            line,
+            origin,
+            step,
+            across: size.x / step + 1,
+            down: size.y / step + 1,
+            blocked: Vec::new(),
+            runs: [run / step + 1, run * 10 / 14 / step + 1],
+        };
+        maze.blocked = vec![false; (maze.across * maze.down) as usize];
+        maze.block();
+        maze
+    }
+
+    /// Marks all places where the line can't be.
+    fn block(&mut self) {
+        let to = self.place((self.across * self.down - 1) as usize);
+        let middle = self.origin.y + (to.y - self.origin.y) / 2;
+        let row = Segment { a: pt(self.origin.x, middle), b: pt(to.x, middle) };
+        let layer = self.line.layer();
+        let all = Item::segment(row, to.y - self.origin.y, self.line.net, layer);
+        // Between two places, a line gets nearer to a corner than at the places.
+        let extra = self.step * 3 / 10 + 1;
+        let search = Search { limit: None, ..self.search };
+        for hit in self.world.hits(self.node, &(&all).into(), &search) {
+            let hull = self.world.hull(hit.item, hit.clearance + extra, self.line.width, layer);
+            let r = hull.bounds();
+            let cell = |v: Nm, from: Nm, count: i32| ((v - from) / self.step).clamp(0, count - 1);
+            let columns = cell(r.min.x, self.origin.x, self.across)
+                ..=cell(r.max.x, self.origin.x, self.across);
+            for y in
+                cell(r.min.y, self.origin.y, self.down)..=cell(r.max.y, self.origin.y, self.down)
+            {
+                for x in columns.clone() {
+                    let i = (y * self.across + x) as usize;
+                    self.blocked[i] = self.blocked[i] || hull.contains(self.place(i));
+                }
+            }
+        }
+    }
+
+    fn place(&self, cell: usize) -> Pt {
+        let (x, y) = (cell as i32 % self.across, cell as i32 / self.across);
+        pt(self.origin.x + x * self.step, self.origin.y + y * self.step)
+    }
+
+    fn cell(&self, x: i32, y: i32) -> Option<usize> {
+        let is_inside = (0..self.across).contains(&x) && (0..self.down).contains(&y);
+        is_inside.then_some((y * self.across + x) as usize)
+    }
+
+    /// The free place nearest to a point.
+    pub fn nearest_free(&self, to: Pt) -> Option<Pt> {
+        let free = (0..self.blocked.len()).filter(|&i| !self.blocked[i]);
+        free.map(|i| self.place(i)).min_by_key(|&p| distance_sq(p, to))
+    }
+
+    fn is_free(&self, chain: &Chain) -> bool {
+        self.world.line_hit(self.node, &self.line.along(chain.clone()), &self.search).is_none()
+    }
+
+    /// The short ways from a port to the grid.
+    fn links(&self, port: usize, from: &Port, turn_cost: i64, out: &mut Vec<Link>) {
+        let near = from.at - self.origin;
+        let (x, y) = (near.x / self.step, near.y / self.step);
+        for cell in (-REACH..=REACH + 1)
+            .flat_map(|dy| (-REACH..=REACH + 1).map(move |dx| (dx, dy)))
+            .filter_map(|(dx, dy)| self.cell(x + dx, y + dy))
+            .filter(|&cell| !self.blocked[cell])
+        {
+            let to = self.place(cell);
+            for diagonal in [false, true] {
+                let chain = if to == from.at {
+                    [to].into_iter().collect()
+                } else {
+                    Dir::NONE.trace(from.at, to, diagonal, CornerMode::Mitered45)
+                };
+                let mut dir = from.dir;
+                let mut turns = 0;
+                let is_smooth = chain.iter().all(|side| {
+                    let next = Dir::along(&side);
+                    let is_smooth = !dir.is_some() || is_one_of(dir.turn(next), SMOOTH);
+                    turns += i64::from(dir.is_some() && dir != next);
+                    dir = next;
+                    is_smooth
+                });
+                // It goes on as it started, so turns don't follow each other too closely.
+                let goes_on = !from.dir.is_some() || dir == from.dir;
+                if !is_smooth || !goes_on || (chain.sides() > 0 && !self.is_free(&chain)) {
+                    continue;
+                }
+                let cost = (from.cost + chain.length() + turns * turn_cost) as u32;
+                out.push(Link { port, cell, dir, chain, cost });
+                if chain_is_straight(from.at, to) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The best way from one of the starts to one of the ends. If there is none, the one that
+    /// ends as near as possible to `to`.
+    pub fn find(&self, starts: &[Port], ends: &[Port], to: Pt) -> Option<Path> {
+        let turn_cost = self.line.width as i64 / 2;
+        let mut from = Vec::new();
+        let open = starts.iter().enumerate().filter(|(_, p)| p.cost < i64::MAX);
+        open.for_each(|(i, p)| self.links(i, p, turn_cost, &mut from));
+        let mut into = Vec::new();
+        ends.iter().enumerate().for_each(|(i, p)| self.links(i, p, turn_cost, &mut into));
+        into.sort_by_key(|link| link.cell);
+        let mut is_near_end = vec![false; self.blocked.len()];
+        into.iter().for_each(|link| is_near_end[link.cell] = true);
+
+        let goal = ends.iter().map(|end| end.at).fold(None, |r: Option<Rect>, p| {
+            let r = r.unwrap_or(Rect { min: p, max: p });
+            Some(Rect {
+                min: pt(r.min.x.min(p.x), r.min.y.min(p.y)),
+                max: pt(r.max.x.max(p.x), r.max.y.max(p.y)),
+            })
+        });
+        let left = |cell: usize| {
+            let (Some(r), p) = (goal, self.place(cell)) else { return 0 };
+            let x = (r.min.x - p.x).max(p.x - r.max.x).max(0) as i64;
+            let y = (r.min.y - p.y).max(p.y - r.max.y).max(0) as i64;
+            // The diagonal is a little shorter than it is, so this is never too long.
+            (x.max(y) + x.min(y) * 41 / 100) as u32
+        };
+        let count = self.blocked.len() * DIRS;
+        let mut best = vec![u32::MAX; count];
+        // The state before, or the link that leads there.
+        let mut before = vec![NOWHERE; count];
+        let mut open = BinaryHeap::new();
+        for (i, link) in from.iter().enumerate() {
+            // A port right on the grid may have no direction yet.
+            for dir in (0..DIRS).filter(|&d| link.dir.number().is_none_or(|own| own == d)) {
+                let state = link.cell * DIRS + dir;
+                if link.cost < best[state] {
+                    best[state] = link.cost;
+                    before[state] = (count + i) as u32;
+                    open.push(Reverse((link.cost + left(link.cell), link.cost, state)));
+                }
+            }
+        }
+        let mut nearest: Option<(i64, usize)> = None;
+        let mut found: Option<(u32, usize, usize)> = None;
+        while let Some(Reverse((sum, cost, state))) = open.pop() {
+            if found.is_some_and(|f| f.0 <= sum) {
+                break;
+            }
+            if cost > best[state] {
+                continue;
+            }
+            let (cell, dir) = (state / DIRS, state % DIRS);
+            let here = self.place(cell);
+            let off = distance_sq(here, to);
+            if nearest.is_none_or(|n| off < n.0) {
+                nearest = Some((off, state));
+            }
+            if is_near_end[cell] {
+                let first = into.partition_point(|link| link.cell < cell);
+                for (i, link) in into.iter().enumerate().skip(first) {
+                    if link.cell != cell {
+                        break;
+                    }
+                    // The link is left in its own direction, which is against ours.
+                    let turn = Dir::numbered(dir).turn(link.dir.opposite());
+                    // If the link has turns itself, there would be too many of them.
+                    let fits = if link.chain.sides() > 1 { Turn::Straight as u8 } else { SMOOTH };
+                    let is_smooth = !link.dir.is_some() || is_one_of(turn, fits);
+                    let more = if turn == Turn::Obtuse { turn_cost as u32 } else { 0 };
+                    let sum = cost + link.cost + more;
+                    if is_smooth && found.is_none_or(|f| sum < f.0) {
+                        found = Some((sum, state, i));
+                    }
+                }
+            }
+            let (x, y) = (cell as i32 % self.across, cell as i32 / self.across);
+            let link = from.get((before[state] as usize).wrapping_sub(count));
+            let has_turned = link.is_some_and(|link| link.chain.sides() > 1);
+            for turn in [0, 1, DIRS - 1].into_iter().take(if has_turned { 1 } else { 3 }) {
+                let next = (dir + turn) % DIRS;
+                let is_diagonal = next % 2 == 1;
+                let v = Dir::numbered(next).vector();
+                // After a turn it goes straight on for a while.
+                let steps = if turn == 0 { 1 } else { self.runs[is_diagonal as usize] };
+                let cell =
+                    |i: i32| self.cell(x + i * v.x, y + i * v.y).filter(|&c| !self.blocked[c]);
+                let Some(there) = (1..=steps).map(cell).try_fold(0, |_, c| c) else { continue };
+                let step = self.step as i64;
+                let long = steps as i64 * if is_diagonal { step * 1415 / 1000 } else { step };
+                let cost = cost + (long + if turn == 0 { 0 } else { turn_cost }) as u32;
+                let to = there * DIRS + next;
+                if cost < best[to] {
+                    best[to] = cost;
+                    before[to] = state as u32;
+                    open.push(Reverse((cost + left(there), cost, to)));
+                }
+            }
+        }
+        let (mut state, last) = match found {
+            Some((_, state, link)) => (state, Some(&into[link])),
+            None => (nearest?.1, None),
+        };
+        let mut points = vec![self.place(state / DIRS)];
+        let first = loop {
+            let last = before[state] as usize;
+            if last >= count {
+                break &from[last - count];
+            }
+            state = last;
+            points.push(self.place(state / DIRS));
+        };
+        let mut chain = first.chain.clone();
+        points.into_iter().rev().for_each(|p| chain.push(p));
+        if let Some(last) = last {
+            chain.append(&last.chain.reversed());
+        }
+        chain.simplify(0);
+        Some(Path { start: first.port, end: last.map(|l| l.port), chain })
+    }
+}
+
+/// Whether both ways of leading a line from one point to the other are the same.
+fn chain_is_straight(a: Pt, b: Pt) -> bool {
+    let off = b - a;
+    off.x == 0 || off.y == 0 || off.x.abs() == off.y.abs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::item::{Kinds, Layers, Net, Thing};
+    use crate::world::{ROOT, Rules};
+    use ecad_shape::Shape;
+
+    const MM: Nm = 1_000_000;
+
+    struct OneGap;
+
+    impl Rules for OneGap {
+        fn clearance(&self, _: &Thing, _: &Thing, _: bool) -> Nm {
+            MM / 5
+        }
+    }
+
+    /// The way from the left to the right of a wall with holes at these heights.
+    fn through(holes: &[Nm]) -> Path {
+        let mut world = World::new(Box::new(OneGap), MM / 5);
+        for y in (-30..=30).filter(|y| !holes.contains(y)) {
+            let center = pt(5 * MM, y * MM);
+            let shape = Shape::Circle { center, radius: MM / 2 };
+            world.add(ROOT, Item::solid(center, shape, Net::new(2), Layers::one(0)));
+        }
+        let line =
+            Line { width: MM / 4, net: Net::new(1), layers: Layers::one(0), ..Line::default() };
+        let east = Dir::of(pt(1, 0));
+        let start = Port { at: pt(0, 0), dir: east, cost: 0 };
+        let end = Port { at: pt(10 * MM, 0), dir: east.opposite(), cost: 0 };
+        let places = [start.at, end.at].into_iter();
+        let search = Search::any(Kinds::ANY);
+        let maze = Maze::new(&world, ROOT, search, &line, places, MM / 20, MM / 4);
+        let path = maze.find(&[start], &[end], end.at).unwrap();
+        assert!(maze.is_free(&path.chain), "{:?}", path.chain);
+        path
+    }
+
+    #[test]
+    fn finds_the_nearest_hole() {
+        let path = through(&[-3, 5]);
+        assert_eq!(path.end, Some(0));
+        let ends = (path.chain.first(), path.chain.last());
+        assert_eq!(ends, (pt(0, 0), pt(10 * MM, 0)));
+        assert_eq!(path.chain.bounds().max.y, 0);
+        // It would be 12.5 mm with nothing but the hole.
+        assert!(path.chain.length() < 13 * MM as i64, "{:?}", path.chain);
+        // It turns by 45 degrees at most.
+        let dirs: Vec<Dir> = path.chain.iter().map(|s| Dir::along(&s)).collect();
+        assert!(dirs.windows(2).all(|w| w[0].is_obtuse(w[1])), "{dirs:?}");
+    }
+
+    #[test]
+    fn tells_how_near_it_gets() {
+        let path = through(&[]);
+        assert_eq!(path.end, None);
+        let last = path.chain.last();
+        assert!(last.x > 4 * MM && last.x < 5 * MM && last.y.abs() < MM, "{last:?}");
+    }
+}

@@ -133,10 +133,6 @@ impl Dragger {
         self.shove.view = view;
     }
 
-    pub fn shove(&self) -> &Shove {
-        &self.shove
-    }
-
     pub fn node(&self) -> NodeId {
         self.last.unwrap_or(ROOT)
     }

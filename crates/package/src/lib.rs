@@ -11,7 +11,7 @@
 //!     lead_length: "0.4..1.27".parse()?,
 //!     lead_width: "0.31..0.51".parse()?,
 //!     pitch: 1.27,
-//!     pins: Pins { rows: 4, columns: 0 },
+//!     pins: Pins { rows: 4, ..Pins::default() },
 //!     middle: None,
 //!     is_flat: false,
 //! }
@@ -46,12 +46,23 @@ use solder::{Lead, Rows, Solder, ball_pad};
 use std::fmt;
 
 /// How many pins there are at each side.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Pins {
     /// At the left, and the same at the right.
     pub rows: u32,
     /// At the bottom, and the same at the top. 0 for a part with pins at two sides.
     pub columns: u32,
+    /// Places without a pin, counted from 1 like pins: a SOT-23-5 has 3 rows and nothing at 5.
+    pub gaps: Vec<u32>,
+    /// The number of a gap is left out too. Otherwise the pins after it have the numbers from
+    /// there on.
+    pub keeps_numbers: bool,
+}
+
+impl Pins {
+    fn places(&self) -> u64 {
+        2 * self.rows as u64 + 2 * self.columns as u64
+    }
 }
 
 /// A package with its dimensions in millimetres. The first pin is at the top left.
@@ -172,6 +183,20 @@ impl fmt::Display for Wrong {
 
 impl std::error::Error for Wrong {}
 
+/// How many pins there are, if the gaps make sense.
+fn check_gaps(pins: &Pins) -> Result<u64, Wrong> {
+    let places = pins.places();
+    for (i, gap) in pins.gaps.iter().enumerate() {
+        if !(1..=places).contains(&(*gap as u64)) {
+            return wrong(format!("Place {gap} cannot be empty: there are only {places} places."));
+        }
+        if pins.gaps[..i].contains(gap) {
+            return wrong(format!("Place {gap} is named twice."));
+        }
+    }
+    Ok(places - pins.gaps.len() as u64)
+}
+
 fn wrong<T>(why: impl Into<String>) -> Result<T, Wrong> {
     Err(Wrong(why.into()))
 }
@@ -272,7 +297,7 @@ impl Package {
                 }
                 let middle = middle.iter().flatten().map(|m| ("pad in the middle", *m));
                 sizes.extend(middle);
-                (2 * pins.rows as u64 + 2 * pins.columns as u64, [*pitch; 2])
+                (check_gaps(pins)?, [*pitch; 2])
             }
             Package::NoLead { body, lead_length, lead_width, pitch, pins, middle, .. } => {
                 sizes.extend([("body width", body[0]), ("body height", body[1])]);
@@ -280,7 +305,7 @@ impl Package {
                 sizes.push(("contact length", lead_length[1]));
                 let middle = middle.iter().flatten().map(|m| ("pad in the middle", *m));
                 sizes.extend(middle);
-                (2 * pins.rows as u64 + 2 * pins.columns as u64, [*pitch; 2])
+                (check_gaps(pins)?, [*pitch; 2])
             }
             Package::Balls { body, ball, pitch, columns, rows, .. } => {
                 sizes.extend([("body width", body[0]), ("body height", body[1]), ("ball", *ball)]);
@@ -335,7 +360,7 @@ impl Package {
                     let gap = span[i] - *lead_length * 2.0;
                     Rows::new(&solder, span[i], gap, *lead_width)
                 };
-                (name, body, *pitch, *pins, middle, solder, rows(0), rows(1))
+                (name, body, *pitch, pins, middle, solder, rows(0), rows(1))
             }
             Package::NoLead { name, body, lead_length, lead_width, inset, pitch, pins, middle } => {
                 let lead = if inset.nominal > 0.0 { Lead::NonePulledBack } else { Lead::None };
@@ -344,7 +369,7 @@ impl Package {
                     let span = body[i] - *inset * 2.0;
                     Rows::new(&solder, span, span - lead_length[i] * 2.0, *lead_width)
                 };
-                (name, body, *pitch, *pins, middle, solder, rows(0), rows(1))
+                (name, body, *pitch, pins, middle, solder, rows(0), rows(1))
             }
             _ => unreachable!("only these two have leads in rows"),
         };
@@ -362,10 +387,16 @@ impl Package {
         let size = middle.map(|m| [m[0].nominal, m[1].nominal]).unwrap_or_default();
         let (across, down) = (across.clear_of(size[0]), down.clear_of(size[1]));
         let mut pads = Vec::new();
+        let mut last = 0;
         let mut side = |count: u32, place: &dyn Fn(f64) -> Area| {
             for i in 0..count {
+                last += 1;
+                if pins.gaps.contains(&last) {
+                    continue;
+                }
                 let along = (i as f64 - (count - 1) as f64 / 2.0) * pitch;
-                let number = (pads.len() + 1).to_string();
+                let number = if pins.keeps_numbers { last as usize } else { pads.len() + 1 };
+                let number = number.to_string();
                 let shape = Shape::Rounded;
                 pads.push(Pad { number, area: place(along), shape, drill: None, paste: None });
             }
@@ -377,12 +408,14 @@ impl Package {
         side(pins.rows, &|v| Area { at: (across.at(), -v), size: upright });
         side(pins.columns, &|v| Area { at: (-v, -down.at()), size: flat });
         let count = pads.len();
-        let mut full = format!("{name}-{count}");
+        // `SOT-23-5` has the number in its name already.
+        let family = name.strip_suffix(&format!("-{count}")).unwrap_or(name);
+        let mut full = format!("{family}-{count}");
         if middle.is_some() {
             // One opening for paste in each 1.5 mm.
             let parts = |v: f64| (v / 1.5).ceil().clamp(1.0, 20.0) as u32;
             pads.push(Pad {
-                number: (count + 1).to_string(),
+                number: (if pins.keeps_numbers { last as usize } else { count } + 1).to_string(),
                 area: Area::centred(size[0], size[1]),
                 shape: Shape::Rect,
                 drill: None,
