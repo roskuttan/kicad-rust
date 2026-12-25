@@ -1,7 +1,6 @@
 use crate::Outcome;
-use ecad_board::Board;
 use ecad_render::{Renderer, View, look};
-use ecad_schematic::{Classes, Design, Nets};
+use ecad_schematic::{Classes, Nets};
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -9,7 +8,8 @@ use std::time::Instant;
 pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
     let (mut back, mut width, mut window) = (false, 2400u32, None);
     let mut page = None;
-    let mut rest = options;
+    let (variant, options) = crate::variants::taken(options)?;
+    let mut rest = &options[..];
     loop {
         rest = match rest {
             [] => break,
@@ -41,7 +41,7 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
     };
     let is_page = board.ends_with(".kicad_sch") || ecad_schematic::is_old(board.as_ref());
     let scene = if is_page {
-        let design = Design::load(board.as_ref())?;
+        let design = crate::variants::design(board, variant)?;
         let sheet = match page {
             Some(n) => design.sheets.iter().position(|s| s.number == n).ok_or("no such page")?,
             None => 0,
@@ -50,7 +50,7 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
         let classes = Classes::new(&design, &Nets::new(&design));
         ecad_scene::build_page(&design, &classes, sheet)
     } else {
-        let board = Board::open(board.as_ref())?;
+        let board = crate::variants::board(board.as_ref(), variant)?;
         lap("read");
         ecad_scene::build(&board)
     };

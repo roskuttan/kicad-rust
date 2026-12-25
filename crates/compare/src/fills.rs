@@ -151,6 +151,13 @@ fn check_storing(board: &Board, ours: &Poured, all: &mut Tallies) {
         };
         count(all, "fills in the file", if is_same { "" } else { "different" }, "", || format!("zone {i}"));
     }
+    if board.can_have_zone_layers() {
+        let (nodes, joins) = (holes(board), Joins::of(&again));
+        for (name, node) in holes(&again) {
+            let (is, wanted) = (joins.of_hole(node).copper, ours.joins.of_hole(nodes[&name]).copper);
+            count(all, "joins in the file", &format!("{is:?}"), &format!("{wanted:?}"), || name);
+        }
+    }
 }
 
 /// KiCad's names for vias and pads.

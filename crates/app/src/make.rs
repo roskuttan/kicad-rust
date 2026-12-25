@@ -9,7 +9,7 @@ use crate::theme::{self, Color};
 use crate::ui::{Area, Side, text};
 use ecad_board::{Board, LayerSet, NetId};
 use ecad_connect::pieces;
-use ecad_fab::{ExcellonOptions, GerberOptions, Job, PlaceOptions, Stamp};
+use ecad_fab::{ExcellonOptions, GerberOptions, Job, Stamp};
 use ecad_guide::{Stage, State};
 use ecad_rules::Item;
 use ecad_sexpr::NodeId;
@@ -168,13 +168,15 @@ fn order(board: &Board, name: &str, old: bool) -> Order {
         about: "Copper, mask, silkscreen, outline and holes",
         bytes: ecad_fab::zip(&archive, stamp),
     }];
-    let places = ecad_fab::place(&job, &PlaceOptions { csv: true, ..PlaceOptions::default() });
-    let parts = places.text.lines().count().saturating_sub(1);
-    let list = ecad_fab::parts_list(&job);
-    for (file, about) in [(places, "Where the machine puts the parts"), (list, "Parts to buy")] {
-        // Without a row under its head it says nothing.
-        if file.text.lines().nth(1).is_some() {
-            files.push(Output { name: file.name, about, bytes: file.text.into_bytes() });
+    let builds = ecad_fab::assembly(&job, Default::default());
+    let parts = builds[0].places.text.lines().count().saturating_sub(1);
+    for b in builds {
+        let both = [(b.places, "Where the machine puts the parts"), (b.parts, "Parts to buy")];
+        for (file, about) in both {
+            // Without a row under its head it says nothing.
+            if file.text.lines().nth(1).is_some() {
+                files.push(Output { name: file.name, about, bytes: file.text.into_bytes() });
+            }
         }
     }
     let edge = board_area(board, CURVES).area;

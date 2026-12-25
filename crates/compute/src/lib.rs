@@ -58,30 +58,47 @@ impl Compute {
 /// Lets the window follow work that takes long, and stop it. Both sides hold on to the same one.
 #[derive(Debug, Default)]
 pub struct Watch {
+    own: Arc<Counts>,
+    whole: Option<Arc<Counts>>,
+}
+
+#[derive(Debug, Default)]
+struct Counts {
     stopped: AtomicBool,
     done: AtomicU32,
     total: AtomicU32,
 }
 
 impl Watch {
+    /// For one of several works that run at once. Its progress counts for the whole, and it stops
+    /// with the whole.
+    pub fn part(&self) -> Watch {
+        Watch { own: Arc::default(), whole: Some(self.own.clone()) }
+    }
+
     /// Asks the work to end soon and to give what it has.
     pub fn stop(&self) {
-        self.stopped.store(true, Relaxed);
+        self.own.stopped.store(true, Relaxed);
     }
 
     pub fn is_stopped(&self) -> bool {
-        self.stopped.load(Relaxed)
+        let is_stopped = |c: &Arc<Counts>| c.stopped.load(Relaxed);
+        is_stopped(&self.own) || self.whole.as_ref().is_some_and(is_stopped)
     }
 
     /// Says how far the work is.
     pub fn set(&self, done: u32, total: u32) {
-        self.done.store(done, Relaxed);
-        self.total.store(total, Relaxed);
+        let old = (self.own.done.swap(done, Relaxed), self.own.total.swap(total, Relaxed));
+        if let Some(whole) = &self.whole {
+            // Adding goes around at the end of the numbers, so this also takes away.
+            whole.done.fetch_add(done.wrapping_sub(old.0), Relaxed);
+            whole.total.fetch_add(total.wrapping_sub(old.1), Relaxed);
+        }
     }
 
     /// How much is done, and of how much. The two may come from different moments.
     pub fn progress(&self) -> (u32, u32) {
-        (self.done.load(Relaxed), self.total.load(Relaxed))
+        (self.own.done.load(Relaxed), self.own.total.load(Relaxed))
     }
 }
 
@@ -118,5 +135,19 @@ mod tests {
         }
         watch.stop();
         assert_eq!(watch.progress(), (ended.recv().unwrap(), u32::MAX));
+    }
+
+    #[test]
+    fn parts_count_for_the_whole() {
+        let whole = Watch::default();
+        let (a, b) = (whole.part(), whole.part());
+        a.set(3, 10);
+        b.set(5, 20);
+        a.set(1, 10);
+        assert_eq!((a.progress(), whole.progress()), ((1, 10), (6, 30)));
+        b.stop();
+        assert_eq!([&a, &b, &whole].map(Watch::is_stopped), [false, true, false]);
+        whole.stop();
+        assert!(a.is_stopped());
     }
 }

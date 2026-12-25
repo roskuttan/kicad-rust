@@ -5,7 +5,7 @@ use ecad_board::{Board, Edit, EditError, NetId};
 use ecad_geom::{Pt, Rect, pt, round};
 use ecad_library::Libraries;
 use ecad_scene::Source;
-use ecad_schematic::Component;
+use ecad_schematic::{Component, Variant};
 use ecad_sexpr::{Doc, Kind, NodeId, Style};
 use ecad_update::{Options, Report};
 use std::collections::HashSet;
@@ -128,11 +128,12 @@ impl Document {
     pub(crate) fn update(
         &mut self,
         components: &[Component],
+        variants: &[Variant],
         libraries: &Libraries,
         options: &Options,
     ) -> Result<Report, EditError> {
-        let report =
-            ecad_update::apply(Arc::make_mut(&mut self.board), components, libraries, options)?;
+        let board = Arc::make_mut(&mut self.board);
+        let report = ecad_update::apply(board, components, variants, libraries, options)?;
         self.versions.went_on();
         self.redraw();
         let new: Vec<Kept> = report.added.iter().map(|n| Kept::Node(*n)).collect();

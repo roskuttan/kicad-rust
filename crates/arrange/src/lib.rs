@@ -3,8 +3,9 @@
 //! [`arrange`] reads from the board what belongs together ([`ecad_roles`]), searches many layouts at
 //! once, and gives the best few. In each of them parts keep out of each other's way and on the board
 //! as long as there is room. Connectors go to the edge and look outwards, holes go to the corners, and
-//! a board without an outline gets one. [`adapt`] makes the others follow after parts were moved by hand, and
-//! [`place_near`] finds the free place for one part that is nearest to a point.
+//! a board without an outline gets one. [`try_out`] routes these layouts and says which one is really the
+//! best, and [`place_and_route`] does both. [`adapt`] makes the others follow after parts were moved by hand, and [`place_near`] finds the
+//! free place for one part that is nearest to a point.
 //!
 //! ```no_run
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -32,9 +33,11 @@ pub mod region;
 pub mod spot;
 pub mod state;
 pub mod tidy;
+pub mod trial;
 
 pub use measure::Report;
 pub use proposal::{PartMove, Proposal, old_tracks};
+pub use trial::{Trial, place_and_route, try_out};
 
 use anneal::{Found, Plan, Start, search};
 use ecad_board::Board;
@@ -159,13 +162,13 @@ fn find(problem: &Problem, options: &Options, start: Start, goes_on: Progress) -
     different.iter().map(|f| Proposal::new(problem, &f.places)).collect()
 }
 
-/// Whether two layouts are worth showing both: a fifth of the parts are elsewhere.
+/// Whether two layouts are worth showing both: a quarter of the parts are elsewhere.
 fn differ(problem: &Problem, a: &[Place], b: &[Place]) -> bool {
     let (w, h) = problem.region.bounds.size();
-    let far = w.max(h) as f64 / 20.0;
+    let far = w.max(h) as f64 / 10.0;
     let is_elsewhere = |i: &usize| a[*i].at.distance(b[*i].at) > far;
     let movable = problem.parts.iter().filter(|p| !p.is_fixed).count();
-    (0..a.len()).filter(is_elsewhere).count() * 5 > movable
+    (0..a.len()).filter(is_elsewhere).count() * 4 > movable
 }
 
 #[cfg(test)]
