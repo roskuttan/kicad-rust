@@ -1,0 +1,313 @@
+//! The real window: passes on what the system says, and shows the frames.
+
+use crate::app::{App, Request, Wake};
+use crate::gpu::Stage;
+use crate::input::{self, Event, Key};
+use crate::recent;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key as Pressed, ModifiersState, NamedKey};
+use winit::window::{CursorIcon, Window, WindowId};
+
+pub type Error = Box<dyn std::error::Error>;
+
+/// Sent to the window from other threads.
+enum Call {
+    Redraw,
+    Open(PathBuf),
+}
+
+/// Opens the window and stays until it is closed.
+pub fn run(file: Option<PathBuf>) -> Result<(), Error> {
+    let events = EventLoop::<Call>::with_user_event().build()?;
+    let mut shell = Shell {
+        proxy: events.create_proxy(),
+        display: events.owned_display_handle(),
+        file,
+        started: Instant::now(),
+        open: None,
+        failed: None,
+    };
+    events.run_app(&mut shell)?;
+    match shell.failed {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+struct Shell {
+    proxy: EventLoopProxy<Call>,
+    display: winit::event_loop::OwnedDisplayHandle,
+    file: Option<PathBuf>,
+    started: Instant,
+    open: Option<Open>,
+    failed: Option<Error>,
+}
+
+struct Open {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    stage: Stage,
+    app: App,
+    /// Events since the last frame.
+    events: Vec<Event>,
+    choosing: bool,
+}
+
+impl Shell {
+    fn create(&self, on: &ActiveEventLoop) -> Result<Open, Error> {
+        let look = Window::default_attributes()
+            .with_title("ecad")
+            .with_inner_size(LogicalSize::new(1440.0, 900.0))
+            .with_min_inner_size(LogicalSize::new(720.0, 480.0));
+        let window = Arc::new(on.create_window(look)?);
+        let size = window.inner_size();
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(
+                Box::new(self.display.clone()),
+            ));
+        let surface = instance.create_surface(window.clone())?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))?;
+        let (device, queue) = pollster::block_on(ecad_render::open(&adapter))?;
+        let mut config = surface
+            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
+            .ok_or("this graphics card cannot draw in a window")?;
+        // Colours are mixed as they are on screen, so the window must not convert them.
+        let formats = surface.get_capabilities(&adapter).formats;
+        if let Some(plain) = formats.iter().find(|f| {
+            matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm)
+        }) {
+            config.format = *plain;
+        }
+        config.present_mode = wgpu::PresentMode::AutoVsync;
+        config.desired_maximum_frame_latency = 1;
+        surface.configure(&device, &config);
+
+        let stage = Stage::new(device, queue, config.format);
+        let proxy = self.proxy.clone();
+        let wake: Wake = Arc::new(move || {
+            let _ = proxy.send_event(Call::Redraw);
+        });
+        let mut app = App::new([config.width, config.height], window.scale_factor(), wake);
+        app.recent = recent::load();
+        if let Some(file) = &self.file {
+            app.open(file.clone());
+        }
+        Ok(Open { window, surface, config, stage, app, events: Vec::new(), choosing: false })
+    }
+}
+
+impl Open {
+    fn frame(&mut self, now: f64, proxy: &EventLoopProxy<Call>) -> Option<f64> {
+        use wgpu::CurrentSurfaceTexture as Got;
+        self.app.update(self.events.drain(..), now);
+        let texture = match self.surface.get_current_texture() {
+            Got::Success(t) | Got::Suboptimal(t) => t,
+            Got::Outdated | Got::Lost => {
+                self.surface.configure(self.stage.device(), &self.config);
+                self.window.request_redraw();
+                return None;
+            }
+            // Hidden or busy: the system asks again when there is something to see.
+            _ => return None,
+        };
+        let more =
+            self.app.draw(&mut self.stage, &texture.texture.create_view(&Default::default()));
+        self.window.pre_present_notify();
+        self.stage.queue().present(texture);
+        self.window.set_cursor(match self.app.ui.cursor {
+            input::Cursor::Arrow => CursorIcon::Default,
+            input::Cursor::Hand => CursorIcon::Pointer,
+            input::Cursor::Grabbing => CursorIcon::Grabbing,
+            input::Cursor::Cross => CursorIcon::Crosshair,
+            input::Cursor::Text => CursorIcon::Text,
+        });
+        for r in std::mem::take(&mut self.app.requests) {
+            match r {
+                Request::Title(name) => {
+                    self.window.set_title(&name);
+                    recent::save(&self.app.recent);
+                }
+                Request::ChooseFile => self.choose(proxy),
+            }
+        }
+        if more {
+            self.window.request_redraw();
+        }
+        self.app.next_change()
+    }
+
+    /// Asks for a file. The window goes on meanwhile.
+    fn choose(&mut self, proxy: &EventLoopProxy<Call>) {
+        if self.choosing {
+            return;
+        }
+        self.choosing = true;
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_title("Open board")
+            .add_filter("KiCad board", &["kicad_pcb"])
+            .set_parent(&self.window);
+        if let Some(dir) = self.app.doc.as_ref().and_then(|d| d.path.parent()) {
+            dialog = dialog.set_directory(dir);
+        }
+        let answer = dialog.pick_file();
+        let proxy = proxy.clone();
+        std::thread::spawn(move || {
+            let call = match pollster::block_on(answer) {
+                Some(file) => Call::Open(file.path().to_owned()),
+                None => Call::Open(PathBuf::new()),
+            };
+            let _ = proxy.send_event(call);
+        });
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        (self.config.width, self.config.height) = (width, height);
+        self.surface.configure(self.stage.device(), &self.config);
+        self.events.push(Event::Resize([width, height]));
+    }
+}
+
+impl ApplicationHandler<Call> for Shell {
+    fn resumed(&mut self, on: &ActiveEventLoop) {
+        if self.open.is_some() {
+            return;
+        }
+        match self.create(on) {
+            Ok(open) => {
+                open.window.request_redraw();
+                self.open = Some(open);
+            }
+            Err(e) => {
+                self.failed = Some(e);
+                on.exit();
+            }
+        }
+    }
+
+    fn user_event(&mut self, _: &ActiveEventLoop, call: Call) {
+        let Some(open) = &mut self.open else { return };
+        if let Call::Open(path) = call {
+            open.choosing = false;
+            if !path.as_os_str().is_empty() {
+                open.events.push(Event::File(path));
+            }
+        }
+        open.window.request_redraw();
+    }
+
+    fn new_events(&mut self, on: &ActiveEventLoop, cause: winit::event::StartCause) {
+        if let winit::event::StartCause::ResumeTimeReached { .. } = cause {
+            on.set_control_flow(ControlFlow::Wait);
+            if let Some(open) = &self.open {
+                open.window.request_redraw();
+            }
+        }
+    }
+
+    fn window_event(&mut self, on: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(open) = &mut self.open else { return };
+        match event {
+            WindowEvent::CloseRequested => return on.exit(),
+            WindowEvent::RedrawRequested => {
+                let now = self.started.elapsed().as_secs_f64();
+                let next = open.frame(now, &self.proxy);
+                on.set_control_flow(match next {
+                    Some(s) => ControlFlow::WaitUntil(Instant::now() + Duration::from_secs_f64(s)),
+                    None => ControlFlow::Wait,
+                });
+                return;
+            }
+            WindowEvent::Resized(size) => open.resize(size.width, size.height),
+            WindowEvent::KeyboardInput { event, .. } => {
+                let key = key(&event.logical_key);
+                if event.state == ElementState::Released {
+                    open.events.extend(key.map(Event::KeyUp));
+                } else {
+                    open.events.extend(key.map(Event::Key));
+                    let text = event.text.filter(|t| !t.chars().any(char::is_control));
+                    open.events.extend(text.map(|t| Event::Text(t.to_string())));
+                }
+            }
+            other => match translate(other) {
+                Some(e) => open.events.push(e),
+                None => return,
+            },
+        }
+        open.window.request_redraw();
+    }
+}
+
+fn translate(event: WindowEvent) -> Option<Event> {
+    Some(match event {
+        WindowEvent::CursorMoved { position, .. } => Event::Pointer([position.x, position.y]),
+        WindowEvent::CursorLeft { .. } => Event::PointerLeft,
+        WindowEvent::MouseInput { state, button, .. } => {
+            let button = match button {
+                MouseButton::Left => input::Button::Left,
+                MouseButton::Middle => input::Button::Middle,
+                MouseButton::Right => input::Button::Right,
+                _ => return None,
+            };
+            match state {
+                ElementState::Pressed => Event::Press(button),
+                ElementState::Released => Event::Release(button),
+            }
+        }
+        WindowEvent::MouseWheel { delta, .. } => match delta {
+            MouseScrollDelta::LineDelta(_, y) => Event::Wheel(y as f64),
+            MouseScrollDelta::PixelDelta(by) => Event::Scroll([by.x, by.y]),
+        },
+        WindowEvent::PinchGesture { delta, .. } => Event::Pinch(1.0 + delta),
+        WindowEvent::ModifiersChanged(m) => Event::Mods(mods(m.state())),
+        WindowEvent::ScaleFactorChanged { scale_factor, .. } => Event::Scale(scale_factor),
+        WindowEvent::HoveredFile(_) => Event::FileOver(true),
+        WindowEvent::HoveredFileCancelled => Event::FileOver(false),
+        WindowEvent::DroppedFile(path) => Event::File(path),
+        WindowEvent::Focused(false) => Event::LostFocus,
+        _ => return None,
+    })
+}
+
+fn mods(m: ModifiersState) -> input::Mods {
+    let command = if cfg!(target_os = "macos") { m.super_key() } else { m.control_key() };
+    input::Mods { command, shift: m.shift_key(), alt: m.alt_key() }
+}
+
+fn key(key: &Pressed) -> Option<Key> {
+    Some(match key {
+        Pressed::Character(c) => Key::Letter(c.chars().next()?.to_lowercase().next()?),
+        Pressed::Named(n) => match n {
+            NamedKey::Escape => Key::Escape,
+            NamedKey::Enter => Key::Enter,
+            NamedKey::Tab => Key::Tab,
+            NamedKey::Space => Key::Space,
+            NamedKey::Backspace => Key::Backspace,
+            NamedKey::Delete => Key::Delete,
+            NamedKey::ArrowUp => Key::Up,
+            NamedKey::ArrowDown => Key::Down,
+            NamedKey::ArrowLeft => Key::Left,
+            NamedKey::ArrowRight => Key::Right,
+            NamedKey::Home => Key::Home,
+            NamedKey::End => Key::End,
+            NamedKey::PageUp => Key::PageUp,
+            NamedKey::PageDown => Key::PageDown,
+            NamedKey::F5 => Key::F5,
+            _ => return None,
+        },
+        _ => return None,
+    })
+}

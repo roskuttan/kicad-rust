@@ -1,0 +1,32 @@
+[package]
+name = "ecad-app"
+description = "The desktop window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ecad-app"
+path = "src/main.rs"
+
+[dependencies]
+ecad-board.workspace = true
+ecad-geom.workspace = true
+ecad-render.workspace = true
+ecad-scene.workspace = true
+ecad-sexpr.workspace = true
+bytemuck = { version = "1", features = ["derive"] }
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }
+pollster = "0.4"
+rayon.workspace = true
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+wgpu = "31"
+winit = "0.30.13"
+zeno = "0.3"
+
+[dev-dependencies]
+png = "0.18"
+
+[lints]
+workspace = true
