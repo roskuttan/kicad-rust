@@ -53,13 +53,28 @@ impl App {
         }
     }
 
+    /// Saves as soon as the copper that belongs to the last change is there.
     pub(crate) fn save(&mut self, next: Option<Next>) {
+        if self.copper_is_coming() {
+            self.saving = Some(next);
+            return;
+        }
         let written = |(i, d): (usize, &Document)| i == 0 || d.is_unsaved();
         let conflict = self.halves().enumerate().any(|h| written(h) && h.1.changed_elsewhere());
         if conflict {
             self.question = Some(Question::ChangedElsewhere(next));
         } else {
             self.write(next);
+        }
+    }
+
+    /// Goes on with saving that has waited.
+    pub(crate) fn save_at_last(&mut self) {
+        if self.saving.is_some()
+            && !self.copper_is_coming()
+            && let Some(next) = self.saving.take()
+        {
+            self.save(next);
         }
     }
 

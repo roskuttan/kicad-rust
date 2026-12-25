@@ -2,6 +2,7 @@
 
 use crate::arrival::{self, Arrival};
 use crate::camera::{Camera, Insets, Point, Pose};
+use crate::checks::Checks;
 use crate::document::{Document, Goal, Preset, Target, is_zone};
 use crate::drawing::{Drawing, Habits, Tool};
 use crate::facts::Unit;
@@ -159,6 +160,7 @@ commands! {
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
     Number "Number the parts" "Shift N",
+    Check "Look for mistakes" "F7",
     Tidy "Tidy up the page" "Shift T",
     Update "Update the board from the schematic" "F8",
     Fill "Fill all copper areas again" "B",
@@ -186,7 +188,7 @@ impl Command {
             | Arc | Rectangle | Circle | Polygon | BoardText | Track | NextLoose | Loose | Make
             | Fill => doc.is_some_and(|d| !d.is_schematic()),
             Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text | Number
-            | Tidy => doc.is_some_and(Document::is_schematic),
+            | Tidy | Check => doc.is_some_and(Document::is_schematic),
             _ => doc.is_some(),
         }
     }
@@ -214,7 +216,7 @@ impl Command {
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
                 || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
                 || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-                || matches!(self, Guide | Script);
+                || matches!(self, Guide | Script | Check);
         !looks
     }
 
@@ -321,6 +323,9 @@ pub struct App {
     pub(crate) making: Option<Making>,
     pub(crate) tidying: Option<Tidying>,
     pub(crate) arrival: Option<Arrival>,
+    /// Saving that waits, and what comes after it.
+    pub(crate) saving: Option<Option<Next>>,
+    pub checks: Checks,
     pub(crate) numbering: Option<Numbering>,
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
@@ -397,6 +402,8 @@ impl App {
             making: None,
             tidying: None,
             arrival: None,
+            saving: None,
+            checks: Checks::default(),
             numbering: None,
             made: None,
             chooser: None,
@@ -522,6 +529,8 @@ impl App {
         }
         let view = doc.first_view();
         self.doc = Some(doc);
+        self.forget_checks();
+        self.saving = None;
         if !again {
             self.camera.jump(view, self.insets());
         }
@@ -786,6 +795,7 @@ impl App {
             Command::Make => self.make_files(),
             Command::Number => self.number_parts(),
             Command::Tidy => self.tidy_page(),
+            Command::Check => self.checks.open = !self.checks.open,
             Command::Fill => self.fill_copper(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
@@ -873,7 +883,9 @@ impl App {
         self.look_for_loose();
         self.hear_router();
         self.look_at_copper();
+        self.save_at_last();
         self.finish_tidying();
+        self.look_at_checks();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
             self.notice = None;
         }
@@ -1136,6 +1148,7 @@ impl App {
             (_, Key::Letter('4')) => Command::Default,
             (_, Key::Home) => Command::Fit,
             (_, Key::F1) => Command::Guide,
+            (_, Key::F(7)) => Command::Check,
             (_, Key::F8) => Command::Update,
             (_, Key::F9) => Command::Script,
             (_, Key::Tab) => Command::Switch,

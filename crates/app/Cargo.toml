@@ -15,6 +15,7 @@ ecad-board.workspace = true
 ecad-compute.workspace = true
 ecad-connect.workspace = true
 ecad-edit.workspace = true
+ecad-erc.workspace = true
 ecad-fab.workspace = true
 ecad-fill.workspace = true
 ecad-formats.workspace = true

@@ -556,6 +556,7 @@ dependencies = [
  "ecad-compute",
  "ecad-connect",
  "ecad-edit",
+ "ecad-erc",
  "ecad-fab",
  "ecad-fill",
  "ecad-formats",
