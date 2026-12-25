@@ -19,4 +19,4 @@
 - In stretched footprints KiCad 11 plots custom pads and round-corner mask openings larger than ours. Looks like it applies the scale twice (not proven).
 - Electrical rule checks: `electrical-checks.md`. Shape of all findings, also for boards: crate `ecad-finding`.
 - Assembly variants: `assembly-variants.md`.
-- Not done: drill charts, outline fonts, some text variables, net chains, netlist groups, turning pictures, hop-over arcs, Spice field migration, boards from before KiCad 4, `ecad_connect::settle_nets` after `Board::open` in `crates/update/src/follow.rs`.
+- Not done: saved drill charts, outline fonts, net chains, netlist groups, turning pictures, hop-over arcs, Spice field migration, boards from before KiCad 4, `ecad_connect::settle_nets` after `Board::open` in `crates/update/src/follow.rs`.
