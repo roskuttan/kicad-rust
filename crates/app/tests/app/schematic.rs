@@ -58,7 +58,7 @@ fn files() -> [(&'static str, String); 2] {
 
 impl Person {
     /// Opens the schematic in a folder of its own.
-    fn with_schematic(name: &str) -> (Person, PathBuf) {
+    pub fn with_schematic(name: &str) -> (Person, PathBuf) {
         let dir = std::env::temp_dir().join(format!("ecad-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (name, text) in files() {
@@ -69,7 +69,7 @@ impl Person {
         (Person::at(doc), dir)
     }
 
-    fn sheet(&self) -> &str {
+    pub fn sheet(&self) -> &str {
         let pages = self.doc().pages.as_ref().unwrap();
         pages.sheet_name(pages.sheet)
     }

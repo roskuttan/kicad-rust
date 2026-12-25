@@ -8,6 +8,7 @@ use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::moving::{Moving, Step};
 use crate::pages::is_fill;
 use crate::panels::Palette;
+use crate::project::{Half, LoadingHalf, file_of};
 use crate::question::{Next, Question};
 use crate::text::Letters;
 use crate::theme;
@@ -91,7 +92,8 @@ commands! {
     Copper "Show all copper" "3",
     Default "Show the default layers" "4",
     Units "Change units" "U",
-    Panels "Hide or show panels" "Tab",
+    Switch "Go to the schematic" "Tab",
+    Panels "Hide or show panels" "H",
     Reload "Read the file again" "F5",
 }
 
@@ -116,6 +118,7 @@ impl Command {
             return self.name();
         }
         match self {
+            Command::Switch => "Go to the board",
             Command::Fit => "Show the whole page",
             Command::Swap => "Mirror left to right",
             Command::Flip => "Mirror top to bottom",
@@ -195,6 +198,8 @@ pub struct App {
     /// For the window to pick up.
     pub requests: Vec<Request>,
     loading: Option<Loading>,
+    pub other: Option<Half>,
+    pub(crate) loading_other: Option<LoadingHalf>,
     /// In pixels.
     pub pointer: Option<Point>,
     pub(crate) drag: Option<Drag>,
@@ -202,12 +207,12 @@ pub struct App {
     /// The button that the pointer rests on, which says what it does.
     pub(crate) tip: Option<(Area, Command)>,
     space: bool,
-    last_click: Option<(f64, Point)>,
+    pub(crate) last_click: Option<(f64, Point)>,
     pub(crate) changed: Changed,
     /// The last title given to the window.
     title: String,
     pub now: f64,
-    wake: Wake,
+    pub(crate) wake: Wake,
 }
 
 impl App {
@@ -231,6 +236,8 @@ impl App {
             file_over: false,
             requests: Vec::new(),
             loading: None,
+            other: None,
+            loading_other: None,
             pointer: None,
             drag: None,
             palette_pointer: None,
@@ -245,6 +252,7 @@ impl App {
     }
 
     pub fn open(&mut self, path: PathBuf) {
+        let path = file_of(path);
         let again = self.doc.as_ref().is_some_and(|d| d.path == path);
         let (send, result) = channel();
         let (wake, file) = (self.wake.clone(), path.clone());
@@ -287,14 +295,10 @@ impl App {
 
     pub fn show(&mut self, mut doc: Document, again: bool) {
         if let Some(old) = self.doc.as_ref().filter(|_| again) {
-            doc.keep_look(&old.layers, old.active);
-            if let (Some(old), Some(new)) = (&old.pages, &doc.pages) {
-                let path = &old.design.sheets[old.sheet].path;
-                let same = new.design.sheets.iter().position(|s| s.path == *path);
-                doc.show_sheet(same.unwrap_or(0));
-            }
+            doc.look_like(old);
         } else {
             self.views.clear();
+            self.other = None;
             if doc.is_schematic() && self.camera.flipped() {
                 self.camera.flip();
             }
@@ -313,12 +317,13 @@ impl App {
         self.doc = Some(doc);
         self.moving = None;
         self.after_change();
+        self.load_other();
     }
 
     /// Names the window after the board, with a mark while there are unsaved changes.
     pub(crate) fn retitle(&mut self) {
         let Some(doc) = &self.doc else { return };
-        let title = if doc.is_unsaved() { format!("• {}", doc.name()) } else { doc.name() };
+        let title = if self.is_unsaved() { format!("• {}", doc.name()) } else { doc.name() };
         if title != self.title {
             self.title.clone_from(&title);
             self.requests.push(Request::Title(title));
@@ -432,7 +437,19 @@ impl App {
         self.zoom_to_selection();
     }
 
-    fn zoom_to_selection(&mut self) {
+    /// Whether some of this is on screen, and not too small to make out.
+    pub(crate) fn sees(&self, area: Rect) -> bool {
+        let [left, top, right, bottom] = self.insets();
+        let [w, h] = self.camera.size();
+        let corner = |p: Pt| self.camera.to_screen([p.x as f64, p.y as f64]);
+        let (a, b) = (corner(area.min), corner(area.max));
+        let (x, y) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+        let size = (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+        let least = 28.0 * self.ui.scale as f64;
+        (left..w - right).contains(&x) && (top..h - bottom).contains(&y) && size >= least
+    }
+
+    pub(crate) fn zoom_to_selection(&mut self) {
         let Some(doc) = &self.doc else { return };
         let area = doc.bounds_of(&doc.selection);
         if area.is_empty() {
@@ -485,6 +502,7 @@ impl App {
             Command::Copper => self.show_layers(Preset::Copper),
             Command::Default => self.show_layers(Preset::Default),
             Command::Units => self.unit = self.unit.next(),
+            Command::Switch => self.switch(),
             Command::Panels => self.panels = !self.panels,
             Command::Reload => {
                 if let Some(path) = self.doc.as_ref().map(|d| d.path.clone()) {
@@ -530,6 +548,7 @@ impl App {
         let dt = (now - self.now).clamp(0.0, 0.05);
         self.now = now;
         self.finish_loading();
+        self.finish_loading_other();
         self.camera.advance(dt);
         for e in events {
             let step = matches!(e, Event::Press(_) | Event::Release(_) | Event::Key(_));
@@ -654,7 +673,8 @@ impl App {
             (_, Key::Letter('3')) => Command::Copper,
             (_, Key::Letter('4')) => Command::Default,
             (_, Key::Home) => Command::Fit,
-            (_, Key::Tab) => Command::Panels,
+            (_, Key::Tab) => Command::Switch,
+            (_, Key::Letter('h')) => Command::Panels,
             (_, Key::Space) => {
                 self.space = true;
                 return;
@@ -976,6 +996,7 @@ impl App {
             || self.ui.moving
             || self.ui.letters.is_full()
             || self.loading.is_some()
+            || self.loading_other.as_ref().is_some_and(|l| l.wanted)
     }
 
     /// When something on screen will change on its own, in seconds from now.

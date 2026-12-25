@@ -313,6 +313,15 @@ impl Document {
         self.hover = None;
     }
 
+    /// Shows the same layers or the same sheet as an earlier reading of the file.
+    pub fn look_like(&mut self, old: &Document) {
+        self.keep_look(&old.layers, old.active);
+        if let (Some(old), Some(new)) = (&old.pages, &self.pages) {
+            let same = new.design.sheets.iter().position(|s| s.path == old.path());
+            self.show_sheet(same.unwrap_or(0));
+        }
+    }
+
     /// Shows the same layers as before.
     pub fn keep_look(&mut self, before: &[LayerRow], active: Option<Surface>) {
         for r in &mut self.layers {

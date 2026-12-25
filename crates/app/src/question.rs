@@ -1,6 +1,7 @@
 //! Questions that must be answered before work could get lost.
 
 use crate::app::{App, Request};
+use crate::document::Document;
 use crate::input::Key;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
@@ -29,11 +30,16 @@ enum Answer {
 }
 
 impl App {
-    /// Leaves the board, but asks first if changes would be lost.
+    /// Leaves the project, but asks first if changes would be lost.
     pub fn leave(&mut self, next: Next) {
         self.cancel_move();
         self.palette = None;
-        if self.doc.as_ref().is_some_and(|d| d.is_unsaved()) {
+        if let Next::Open(path) = &next
+            && self.other.as_ref().is_some_and(|o| o.doc.path == *path)
+        {
+            return self.switch();
+        }
+        if self.is_unsaved() {
             self.question = Some(Question::Unsaved(next));
         } else {
             self.go_on(next);
@@ -48,16 +54,20 @@ impl App {
     }
 
     pub(crate) fn save(&mut self, next: Option<Next>) {
-        if self.doc.as_ref().is_some_and(|d| d.changed_elsewhere()) {
+        let written = |(i, d): (usize, &Document)| i == 0 || d.is_unsaved();
+        let conflict = self.halves().enumerate().any(|h| written(h) && h.1.changed_elsewhere());
+        if conflict {
             self.question = Some(Question::ChangedElsewhere(next));
         } else {
             self.write(next);
         }
     }
 
+    /// Saves what is shown, and the other half of the project if it was changed.
     fn write(&mut self, next: Option<Next>) {
         let Some(doc) = &mut self.doc else { return };
-        match doc.save() {
+        let other = self.other.as_mut().map(|o| &mut o.doc).filter(|d| d.is_unsaved());
+        match doc.save().and_then(|()| other.map_or(Ok(()), Document::save)) {
             Ok(()) => {
                 self.retitle();
                 self.tell("Saved".to_owned(), false);

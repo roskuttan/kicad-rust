@@ -18,6 +18,8 @@ const FACT: f32 = 24.0;
 const ACTIONS: f32 = 40.0;
 const SEARCH: f32 = 560.0;
 const RESULT: f32 = 38.0;
+/// The switch between schematic and board.
+const HALVES: f32 = 156.0;
 
 /// The search window.
 pub struct Palette {
@@ -82,7 +84,7 @@ impl App {
 
     fn bar(&mut self) {
         let Some(doc) = &self.doc else { return };
-        let (mut name, unsaved) = (doc.name(), doc.is_unsaved());
+        let (mut name, unsaved) = (doc.name(), self.is_unsaved());
         let pages = doc.pages.as_ref().filter(|p| p.design.sheets.len() > 1);
         if let Some(pages) = pages {
             name = format!("{name}  ·  {}", pages.sheet_name(pages.sheet));
@@ -92,7 +94,8 @@ impl App {
         let title = text(theme::BODY, theme::TEXT).semibold();
         let name_width = self.ui.width(&name, title).min(300.0);
         let (search, buttons) = (220.0, if on_board { 6.0 } else { 5.0 } * 36.0);
-        let width = 44.0 + name_width + 16.0 + search + 8.0 + buttons + 2.0;
+        let halves = if self.has_other_half() { HALVES + 12.0 } else { 0.0 };
+        let width = 44.0 + name_width + 16.0 + halves + search + 8.0 + buttons + 2.0;
         let area = Area::new(theme::MARGIN, theme::MARGIN, width, BAR);
         self.ui.panel(area);
         let mut row = area.inset(6.0, 6.0);
@@ -100,6 +103,11 @@ impl App {
             self.run(Command::Open);
         }
         row.cut_left(4.0);
+        // Before the name, so that it stays under the pointer when the name changes.
+        if halves > 0.0 {
+            self.halves_switch(row.cut_left(HALVES), on_board);
+            row.cut_left(12.0);
+        }
         self.ui.text(row.cut_left(name_width + 1.0), Side::Left, &name, title);
         if unsaved {
             let dot = Area::new(row.x + 4.0, row.y + row.h / 2.0 - 3.0, 6.0, 6.0);
@@ -135,6 +143,27 @@ impl App {
         tools.push((Icon::Fit, true, false, Command::Fit));
         tools.push((Icon::Panels, true, false, Command::Panels));
         self.tools(row, &tools);
+    }
+
+    /// Shows which half of the project is seen. A click goes to the other one.
+    fn halves_switch(&mut self, area: Area, on_board: bool) {
+        let r = self.ui.sense(id("halves"), area);
+        self.ui.frame(area, theme::SMALL_RADIUS, theme::FIELD, theme::PANEL_EDGE);
+        let mut row = area.inset(3.0, 3.0);
+        let half = row.w / 2.0;
+        let at = self.ui.glide(id("half shown"), on_board as u8 as f32);
+        let shown = Area::new(row.x + at * half, row.y, half, row.h);
+        self.ui.fill(shown, theme::SMALL_RADIUS - 2.0, theme::PRESSED);
+        for (label, lit) in [("Schematic", !on_board), ("Board", on_board)] {
+            let color = if lit || r.hovered { theme::TEXT } else { theme::QUIET };
+            self.ui.text(row.cut_left(half), Side::Center, label, text(theme::SMALL, color));
+        }
+        if r.hovered {
+            self.tip = Some((area, Command::Switch));
+        }
+        if r.clicked {
+            self.run(Command::Switch);
+        }
     }
 
     /// Buttons in a row: icon, whether it can be used, whether it is lit, and what it does.
@@ -493,8 +522,8 @@ impl App {
         let mut rest = area.inset(24.0, 0.0);
         rest.cut_top(22.0);
         let head = text(20.0, theme::TEXT).semibold();
-        self.ui.text(rest.cut_top(28.0), Side::Left, "Open a board or schematic", head);
-        let hint = "Drop a .kicad_pcb or .kicad_sch file here, or choose one.";
+        self.ui.text(rest.cut_top(28.0), Side::Left, "Open a project", head);
+        let hint = "Drop a KiCad project, board or schematic here, or choose one.";
         self.ui.text(rest.cut_top(24.0), Side::Left, hint, text(theme::BODY, theme::QUIET));
         rest.cut_top(12.0);
         let place = Area { w: 130.0, ..rest.cut_top(34.0) };
