@@ -276,27 +276,36 @@ impl<'a> Maze<'a> {
         Some(Path { start, end: last.map(|l| l.port), chain })
     }
 
+    /// Whether the line can be at a place and go straight on for a while.
+    fn has_room(&self, cell: usize, dir: usize, run: Nm) -> bool {
+        let v = Dir::numbered(dir).vector();
+        let (x, y) = (cell as i32 % self.across, cell as i32 / self.across);
+        let run = if dir % 2 == 1 { run * 10 / 14 } else { run };
+        let cell = |i: i32| self.cell(x + i * v.x, y + i * v.y);
+        (0..=run / self.step + 1).all(|i| cell(i).is_some_and(|cell| !self.blocked[cell]))
+    }
+
+    /// The first place straight on from the one that the grid is for where the line has room.
+    pub fn first_room(&self, from: Pt, dir: Dir, run: Nm) -> Option<Pt> {
+        let (number, v, off) = (dir.number()?, dir.vector(), from - self.origin);
+        let (x, y) = (off.x / self.step, off.y / self.step);
+        let mut cells = (0..).map_while(|i| self.cell(x + i * v.x, y + i * v.y));
+        cells.find(|&cell| self.has_room(cell, number, run)).map(|cell| self.place(cell))
+    }
+
     /// The shortest ways from the ports to where a wider line has room too, and can go straight on
     /// for a while: one for each direction. `wide` is the same grid for that line. None is much
     /// longer than the first one.
     pub fn exits(&self, starts: &[Port], wide: &Maze, run: Nm) -> Vec<Path> {
         const LONGER: u32 = 3;
         let from = self.links_from(starts);
-        let has_room = |cell: usize, dir: usize| {
-            let v = Dir::numbered(dir).vector();
-            let (x, y) = (cell as i32 % self.across, cell as i32 / self.across);
-            let run = if dir % 2 == 1 { run * 10 / 14 } else { run };
-            (0..=run / self.step + 1).all(|i| {
-                wide.cell(x + i * v.x, y + i * v.y).is_some_and(|cell| !wide.blocked[cell])
-            })
-        };
         let mut flood = Flood::new(self, &from, &|_| 0);
         let mut found = Vec::new();
         let mut is_known = [false; DIRS];
         let mut most = u32::MAX;
         while let Some((_, cost, state)) = flood.next().filter(|f| f.1 <= most) {
             let (cell, dir) = (state / DIRS, state % DIRS);
-            if !is_known[dir] && has_room(cell, dir) {
+            if !is_known[dir] && wide.has_room(cell, dir, run) {
                 is_known[dir] = true;
                 most = most.min(cost.saturating_mul(LONGER));
                 let (start, mut chain) = flood.way_to(state);

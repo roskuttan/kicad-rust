@@ -139,14 +139,26 @@ impl Room<'_> {
                 Maze::new(self.world, self.node, search, line, places, fineness)
             };
             let (thin, thick) = (grid(narrow, &line), grid(wide, &self.line));
+            // Straight ways are looked at more exactly than the grid can. They fit between pads
+            // that leave no more room than the rules ask for.
+            let straight = |dir: Dir| {
+                let end = thick.first_room(at, dir, full / 2)?;
+                let way: Chain = [at, end].into_iter().collect();
+                let is_free = way.sides() > 0
+                    && self.world.line_hit(self.node, &line.along(way.clone()), &narrow).is_none();
+                is_free.then_some(way)
+            };
+            let mut ways: Vec<Chain> = Dir::all().filter_map(straight).collect();
             let from = Port { at, dir: Dir::NONE, cost: 0 };
-            let found = thin.exits(&[from], &thick, full / 2).into_iter();
-            let found = found.filter(|path| path.chain.sides() > 0);
-            let sizes = Sizes { width, is_width_chosen: true, ..sizes };
-            let necks: Vec<Neck> =
-                found.map(|path| Neck { ways: vec![path.chain], sizes }).collect();
-            if !necks.is_empty() {
-                return Some(necks);
+            for path in thin.exits(&[from], &thick, full / 2) {
+                let dir = |way: &Chain| Dir::along(&way.last_side());
+                if path.chain.sides() > 0 && ways.iter().all(|w| dir(w) != dir(&path.chain)) {
+                    ways.push(path.chain);
+                }
+            }
+            if !ways.is_empty() {
+                let sizes = Sizes { width, is_width_chosen: true, ..sizes };
+                return Some(ways.into_iter().map(|w| Neck { ways: vec![w], sizes }).collect());
             }
         }
         Some(Vec::new())

@@ -627,16 +627,19 @@ impl PairPlacer {
             Mode::Shove => Kinds::SOLID,
         };
         let pitch = sizes.width + sizes.gap;
+        let sides = from.items.iter().filter(|i| i.layers.has(self.trace.layer));
+        let side = sides.filter_map(|i| i.side).min();
         let gates = |width: Nm| {
             let slack = Some(SLACK);
             let dims = Dims { width, gap: pitch - width, slack, ..self.dims() };
             let mut gates = Gates::new(dims);
             gates.add_ends(from, self.is_diagonal);
             gates.add_simple(from.at);
+            if side.is_some() {
+                gates.add_past(from);
+            }
             gates
         };
-        let sides = from.items.iter().filter(|i| i.layers.has(self.trace.layer));
-        let side = sides.filter_map(|i| i.side).min();
         let is_wide = side.is_none_or(|side| side >= sizes.width);
         let mut pair = Pair { vias: None, ..self.trace.clone() };
         let full = gates(sizes.width);
