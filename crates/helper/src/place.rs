@@ -235,12 +235,12 @@ impl<'a> Drawer<'a> {
             Kind::Ferrite => &["Device:FerriteBead", "Device:FerriteBead_Small"],
             _ => &["Device:Crystal"],
         };
+        let parts: HashMap<&str, _> =
+            self.design.parts.iter().map(|p| (p.reference.as_str(), p)).collect();
         let mut symbols: HashMap<&str, usize> = HashMap::new();
         let mut footprints: BTreeMap<&str, usize> = BTreeMap::new();
         for s in self.view.supports.iter().filter(|s| s.kind == kind) {
-            let Some(p) = self.design.parts.iter().find(|p| p.reference == s.reference) else {
-                continue;
-            };
+            let Some(p) = parts.get(s.reference.as_str()) else { continue };
             let symbol = self.design.symbol(p);
             if let Some(u) = usual.iter().find(|u| **u == symbol.lib_id) {
                 *symbols.entry(u).or_default() += 1;
@@ -591,20 +591,29 @@ impl Drawer<'_> {
             },
         ));
         self.joins.push(join);
-        let mut seen = BTreeSet::new();
+        // Neighbours share one symbol, as their names would run into each other.
+        let mut pins = pins;
+        pins.sort_by_key(|p| (p.part, p.tip.y, p.tip.x));
+        pins.dedup_by_key(|p| (p.part, p.tip.y, p.tip.x));
+        let mut last: Option<At> = None;
         for p in pins {
-            if seen.insert((p.tip.x, p.tip.y)) {
-                self.take(
-                    self.design.parts[p.part].sheet,
-                    &Shape { boxes: vec![tip_box(&tip, p.tip, DOWN)], ..Shape::default() },
-                );
-                self.things.push(Thing::Tip {
-                    tip: tip.clone(),
-                    at: p.tip,
-                    out: DOWN,
-                    ground: true,
-                });
+            let near = last.replace(p).filter(|l| {
+                (l.part, l.tip.y) == (p.part, p.tip.y)
+                    && p.tip.x - l.tip.x <= 4 * STEP
+                    && !self
+                        .design
+                        .pins(&self.design.parts[p.part])
+                        .any(|q| q.at.y == p.tip.y && q.at.x > l.tip.x && q.at.x < p.tip.x)
+            });
+            if let Some(l) = near {
+                self.things.push(Thing::Wire(vec![l.tip, p.tip]));
+                continue;
             }
+            self.take(
+                self.design.parts[p.part].sheet,
+                &Shape { boxes: vec![tip_box(&tip, p.tip, DOWN)], ..Shape::default() },
+            );
+            self.things.push(Thing::Tip { tip: tip.clone(), at: p.tip, out: DOWN, ground: true });
         }
     }
 

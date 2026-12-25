@@ -34,6 +34,8 @@ pub struct Support {
 pub struct Pin {
     pub number: String,
     pub name: String,
+    /// The name as rules know it.
+    pub(crate) short: String,
     pub kind: PinKind,
     pub net: Option<usize>,
     /// A cross on the page says that nothing belongs on it.
@@ -240,7 +242,15 @@ impl View {
                     let net = net_of.get(&(u, p.index)).copied();
                     let crossed = net.is_some_and(|n| self.crossed[n]);
                     let (number, name) = (p.pin.number.clone(), p.name.to_owned());
-                    pins.push(Pin { number, name, kind: p.kind, net, crossed, unit });
+                    pins.push(Pin {
+                        number,
+                        short: crate::rules::short(&name),
+                        name,
+                        kind: p.kind,
+                        net,
+                        crossed,
+                        unit,
+                    });
                 }
             }
         }

@@ -111,9 +111,8 @@ pub fn clock_mate(chip: &Chip, pin: &Pin) -> Option<usize> {
 pub fn rules(chip: &Chip, pin: &Pin) -> Vec<Rule> {
     use Far::{Ground, Signal, Supply};
     use Kind::{Capacitor, Crystal, Diode, Inductor, Resistor};
-    let name = short(&pin.name);
-    let n = name.as_str();
-    let has = |names: &[&str]| chip.pins.iter().find(|p| names.contains(&short(&p.name).as_str()));
+    let n = pin.short.as_str();
+    let has = |names: &[&str]| chip.pins.iter().find(|p| names.contains(&p.short.as_str()));
     let to = |p: &Pin| Far::Pin(alike(&plain(&p.name)));
     let connector = is_connector(chip);
     let mut out = Vec::new();
@@ -470,7 +469,7 @@ pub fn is_connector(chip: &Chip) -> bool {
 
 /// Whether the chip makes a supply out of another one.
 pub fn is_regulator(chip: &Chip) -> bool {
-    let has = |names: &[&str]| chip.pins.iter().any(|p| names.contains(&short(&p.name).as_str()));
+    let has = |names: &[&str]| chip.pins.iter().any(|p| names.contains(&p.short.as_str()));
     has(&["VIN", "IN", "VI", "PVIN", "VIN1", "INPUT"])
         && (has(&OUTPUTS) || has(&FEEDBACKS) || has(&SWITCHES[..9]))
 }

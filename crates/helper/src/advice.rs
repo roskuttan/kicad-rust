@@ -1,7 +1,7 @@
 //! The parts that are missing around chips, in words that a person can act on.
 
 use crate::around::Far;
-use crate::rules::{FEEDBACKS, OUTPUTS, SWITCHES, clock_mate, short};
+use crate::rules::{FEEDBACKS, OUTPUTS, SWITCHES, clock_mate};
 use crate::suggest::{Proof, Same, Suggestion, Weights, is_large};
 use crate::table::Table;
 use crate::view::{Kind, View};
@@ -217,10 +217,7 @@ impl There {
                 None => return false,
             },
         };
-        if s.kind == Kind::Resistor
-            && far >= SUPPLY
-            && !FEEDBACKS.contains(&short(&pin.name).as_str())
-        {
+        if s.kind == Kind::Resistor && far >= SUPPLY && !FEEDBACKS.contains(&pin.short.as_str()) {
             // One pull is enough, whichever way it goes.
             if [GROUND, SUPPLY].iter().any(|f| self.parts.contains(&(s.kind, near, *f))) {
                 return false;
@@ -258,11 +255,10 @@ fn end(view: &View, s: &Suggestion) -> End {
             other_pin(view, s).map_or(End::Signal, |p| End::Pin(chip.pins[p].number.clone()))
         }
         Far::Supply => {
-            let name = short(&chip.pins[s.pin].name);
+            let name = &chip.pins[s.pin].short;
             let is_supply = |n: &usize| view.kinds[*n] == NetKind::Supply;
             let of = |names: &[&str]| {
-                let mut found =
-                    chip.pins.iter().filter(|p| names.contains(&short(&p.name).as_str()));
+                let mut found = chip.pins.iter().filter(|p| names.contains(&p.short.as_str()));
                 found.find_map(|p| p.net.filter(is_supply))
             };
             let number = |net: Option<usize>| {
