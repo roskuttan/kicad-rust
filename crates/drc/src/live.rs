@@ -21,7 +21,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 /// What depends on where things are, and makes a board fail or parts collide.
-const LIVE: &[Kind] = &[
+const KINDS: &[Kind] = &[
     Kind::Clearance,
     Kind::ShortingItems,
     Kind::TracksCrossing,
@@ -201,7 +201,41 @@ enum Moved {
     Pulled,
 }
 
+/// What moved. Everything else stayed.
+pub(crate) struct Moves(HashMap<NodeId, Moved>);
+
+impl Moves {
+    fn new(board: &Board, rigid: &HashSet<NodeId>) -> Moves {
+        let mut all = HashMap::new();
+        for item in things(board) {
+            let is_rigid = item.node().is_some_and(|n| rigid.contains(&n));
+            let how = if is_rigid { Moved::Rigid } else { Moved::Pulled };
+            all.extend(item.node().map(|n| (n, how)));
+            if let Item::Footprint(f) = item {
+                all.extend(Item::parts(f).filter_map(Item::node).map(|n| (n, how)));
+            }
+        }
+        Moves(all)
+    }
+
+    /// Whether these can be closer to each other than before. Things that move together cannot,
+    /// and neither can things that stay. One alone counts if it moved.
+    pub fn matter(&self, items: impl IntoIterator<Item = Option<NodeId>>) -> bool {
+        let how = |n: Option<NodeId>| n.and_then(|n| self.0.get(&n).copied());
+        let (mut count, mut still, mut rigid) = (0, 0, 0);
+        for how in items.into_iter().map(how) {
+            count += 1;
+            still += usize::from(how.is_none());
+            rigid += usize::from(how == Some(Moved::Rigid));
+        }
+        still < count && (count == 1 || rigid < count)
+    }
+}
+
 impl Live {
+    /// The kinds of findings that it looks for.
+    pub const KINDS: &[Kind] = KINDS;
+
     /// `rigid` are the things that move as they are, and `pulled` others that change: tracks that
     /// stay joined to them. Both are whole items of the board, not parts of footprints.
     pub fn new(mut board: Board, rigid: &[NodeId], pulled: &[NodeId]) -> Live {
@@ -275,18 +309,10 @@ impl Live {
         self.board.tracks.iter_mut().for_each(|t| set(t.node, &mut t.net));
         self.board.vias.iter_mut().for_each(|v| set(v.node, &mut v.net));
         self.board.shapes.iter_mut().for_each(|s| set(s.node, &mut s.net));
-        let mut moved = HashMap::new();
-        for item in things(&self.board) {
-            let is_rigid = item.node().is_some_and(|n| self.rigid.contains(&n));
-            let how = if is_rigid { Moved::Rigid } else { Moved::Pulled };
-            moved.extend(item.node().map(|n| (n, how)));
-            if let Item::Footprint(f) = item {
-                moved.extend(Item::parts(f).filter_map(Item::node).map(|n| (n, how)));
-            }
-        }
+        let moves = Moves::new(&self.board, &self.rigid);
         let near = self.near();
         self.still.lend(&near, &mut self.board);
-        let found = self.look(&moved);
+        let found = self.look(&moves);
         counts.restore(&mut self.board);
         if self.board.next_undo() == Some(NAME) {
             self.board.undo();
@@ -306,10 +332,12 @@ impl Live {
         // What else touches these can matter for the rules about them.
         let mut around = Vec::new();
         for &n in &near {
-            if self.asks_around {
+            // Zones are only there to be asked about, and touch half the board.
+            let item = self.still.item(n);
+            if self.asks_around && !matches!(item, Some(Item::Zone(..))) {
                 around.extend(self.tree.find(&self.boxes[n]).into_iter().filter(|n| self.is_place(*n)));
             }
-            if let Some(Item::Footprint(f)) = self.still.item(n) {
+            if let Some(Item::Footprint(f)) = item {
                 let free = f.pads.iter().filter(|p| is_free_pad(&self.board, p));
                 around.extend(free.flat_map(|p| {
                     self.tree.find(&bounds(&outlines, Item::Pad(f, p), self.layers))
@@ -328,7 +356,7 @@ impl Live {
         number < parts || (others..others + self.still.vias.len() + self.still.zones.len()).contains(&number)
     }
 
-    fn look(&self, moved: &HashMap<NodeId, Moved>) -> Vec<Finding<Kind>> {
+    fn look(&self, moves: &Moves) -> Vec<Finding<Kind>> {
         let (board, rules) = (&self.board, &self.rules);
         let places = Places::with_rules(board, rules);
         let outlines = Outlines::new(board, rules);
@@ -336,15 +364,12 @@ impl Live {
         let paths = Paths::with(&network, &self.ways);
         let places = WithPaths { shapes: &places, paths: &paths };
         let check = rules.on(board, &places);
-        let site = Site::new(&network, &check, None, false);
-        let wanted = CHECKS.par_iter().with_max_len(1).filter(|c| c.0.iter().any(|&k| LIVE.contains(&k) && site.wants(k)));
+        let mut site = Site::new(&network, &check, None, false);
+        site.moves = Some(moves);
+        let is_wanted = |k: &Kind| KINDS.contains(k) && site.wants(*k);
+        let wanted = CHECKS.par_iter().with_max_len(1).filter(|c| c.0.iter().any(is_wanted));
         let mut found: Vec<_> = wanted.flat_map_iter(|c| c.1(&site)).collect();
-        found.retain(|f| {
-            let how: Vec<Option<Moved>> = f.items.iter().map(|i| moved.get(&i.node).copied()).collect();
-            // Things that move together were as close before.
-            let is_old = how.len() > 1 && how.iter().all(|m| *m == Some(Moved::Rigid));
-            LIVE.contains(&f.kind) && how.iter().any(Option::is_some) && !is_old
-        });
+        found.retain(|f| KINDS.contains(&f.kind) && moves.matter(f.items.iter().map(|i| Some(i.node))));
         self.decisions.mark(&site, &mut found);
         found.retain(|f| f.excluded.is_none());
         found.sort_by_key(|f| (Reverse(f.severity), f.kind, f.at.x, f.at.y));
