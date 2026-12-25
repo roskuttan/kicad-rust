@@ -106,7 +106,7 @@ impl App {
         std::thread::spawn(move || {
             let go_on = |now: Progress| {
                 // They come from several threads.
-                if let Ok(mut told) = told.lock().map(|t| t)
+                if let Ok(mut told) = told.lock()
                     && told.done < now.done
                 {
                     *told = now;
