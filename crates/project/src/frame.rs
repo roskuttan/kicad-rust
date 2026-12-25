@@ -1,5 +1,6 @@
 //! The frame and title block around a page: what KiCad calls a drawing sheet, a `.kicad_wks` file.
 
+use std::borrow::Cow;
 use crate::{Picture, Project};
 use crate::variables::expand;
 use ecad_geom::{Color, HAlign, VAlign, Vec2};
@@ -144,7 +145,7 @@ impl Frame {
         }
         let known = |v: &str, _| match v {
             "KIPRJMOD" => Some(folder.to_string_lossy().into_owned()),
-            _ => project.variable(v).map(str::to_owned).or_else(|| std::env::var(v).ok()),
+            _ => project.variable(v).map(Cow::into_owned).or_else(|| std::env::var(v).ok()),
         };
         let name = expand(name, 0, &known);
         let text = match name.strip_prefix("kicad-embed://") {

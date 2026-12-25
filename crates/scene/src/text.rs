@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use crate::sink::Sink;
 use crate::{PageNames, Surface, TOLERANCE};
 use ecad_board::{Board, Footprint, HAlign, Text, VAlign};
@@ -43,6 +44,7 @@ impl Names<'_> {
             "EXCLUDE_FROM_POS_FILES" => {
                 return when("exclude_from_pos_files", "Excluded from position files");
             }
+            "EXCLUDE_FROM_SIM" => return when("exclude_from_sim", "Excluded from simulation"),
             "EXCLUDE_FROM_BOARD" => return Some(String::new()),
             _ => {}
         }
@@ -52,6 +54,11 @@ impl Names<'_> {
             let net = &self.board.nets[pad.net.0 as usize];
             match what {
                 "NET_NAME" => return Some(net.clone()),
+                "PIN_NAME" => {
+                    let doc = &self.board.doc;
+                    let name = doc.find(pad.node, "pinfunction").and_then(|n| doc.arg(n, 0));
+                    return Some(name.map(|n| doc.text(n).into_owned()).unwrap_or_default());
+                }
                 "SHORT_NET_NAME" => return net.rsplit('/').next().map(str::to_owned),
                 _ => {}
             }
@@ -89,7 +96,7 @@ impl Names<'_> {
         };
         let value = find(&board.title_block)
             .or_else(title_block)
-            .or_else(|| board.project.variable(name).map(str::to_owned))
+            .or_else(|| board.project.variable(name).map(Cow::into_owned))
             .or_else(|| find(&board.properties))?;
         Some(self.fill_in(&value, None, depth))
     }
@@ -168,7 +175,7 @@ pub(crate) fn frame_value(board: &Board, text: &str, page: PageNames) -> String 
 
 fn frame_value_at(board: &Board, text: &str, page: PageNames, depth: u32, titles: bool) -> String {
     let names = Names { board, layer: page.layer };
-    let project = |name: &str| board.project.variable(name).map(str::to_owned);
+    let project = |name: &str| board.project.variable(name).map(Cow::into_owned);
     expand(text, depth, &|name, depth| {
         let known = match name {
             "KICAD_VERSION" => project(name).unwrap_or(concat!("ecad ", env!("CARGO_PKG_VERSION")).to_owned()),

@@ -1,6 +1,7 @@
 //! Finds what applies to actual items. Follows KiCad's `DRC_ENGINE`: the last rule that fits wins,
 //! wishes of single pads and footprints come first, and those of zones last.
 
+use std::borrow::Cow;
 use crate::context::Context;
 use crate::dru::{self, RuleError};
 use crate::expr::{Expr, Units};
@@ -825,7 +826,7 @@ fn variable(board: &Board, name: &str) -> Option<String> {
         "VARIANT" | "VARIANT_DESC" => Some(String::new()),
         _ => find(&board.title_block)
             .or_else(|| matches!(name, "TITLE" | "ISSUE_DATE" | "REVISION" | "COMPANY").then(String::new))
-            .or_else(|| board.project.variable(name).map(str::to_owned))
+            .or_else(|| board.project.variable(name).map(Cow::into_owned))
             .or_else(|| find(&board.properties)),
     }
 }
