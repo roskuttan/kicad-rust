@@ -660,6 +660,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-bench"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-intent",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-schematic",
+ "ecad-sim",
+ "ecad-spice",
+]
+
+[[package]]
 name = "ecad-blocks"
 version = "0.1.0"
 dependencies = [
@@ -692,6 +705,7 @@ dependencies = [
  "ecad-advice",
  "ecad-arrange",
  "ecad-autoroute",
+ "ecad-bench",
  "ecad-blocks",
  "ecad-board",
  "ecad-compute",

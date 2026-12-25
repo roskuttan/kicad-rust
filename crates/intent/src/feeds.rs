@@ -53,15 +53,13 @@ impl Finder<'_> {
             };
             match part.kind {
                 Kind::Fuse => {
-                    let Some(amps) = amps::of_fuse(f.value(), descriptions(f)) else { continue };
+                    let Some(amps) = fuse_amps(f) else { continue };
                     for pads in self.by_net(i, |_| true) {
                         add(pads, amps, AmpsFrom::Fuse(i), Way::Either);
                     }
                 }
                 Kind::Regulator => {
-                    let Some(amps) = amps::of_regulator(f.value(), descriptions(f)) else {
-                        continue;
-                    };
+                    let Some(amps) = regulator_amps(f) else { continue };
                     let from = AmpsFrom::Regulator(i);
                     let into = self.input(i);
                     let coils = self.coils(i);
@@ -170,6 +168,21 @@ impl Finder<'_> {
         }
         out
     }
+}
+
+/// The rating of a fuse, if its value or its description tells.
+pub fn fuse_amps(f: &Footprint) -> Option<f64> {
+    amps::of_fuse(f.value(), descriptions(f))
+}
+
+/// The most that a regulator gives. `None` for one that is not known, and for a load switch.
+pub fn regulator_amps(f: &Footprint) -> Option<f64> {
+    amps::of_regulator(f.value(), descriptions(f))
+}
+
+/// Whether the description says that a part only switches a supply on and off.
+pub fn is_load_switch(f: &Footprint) -> bool {
+    descriptions(f).any(amps::is_switch)
 }
 
 /// What is written about a part in fields such as `Description`.
