@@ -1,3 +1,4 @@
+mod advice;
 mod arrange;
 mod draw;
 mod fab;
@@ -43,6 +44,7 @@ ecad: tools for KiCad boards and schematics
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
+  ecad advice BOARD             tips about signals, power and noise
   ecad arrange BOARD [-o FILE]  find the best places for the parts
       --why                     say for each part why it goes there
       --all                     also move connectors and holes that are on the board
@@ -75,6 +77,7 @@ fn main() -> ExitCode {
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
+        ["advice", board] => advice::run(board),
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),

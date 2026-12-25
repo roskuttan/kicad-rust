@@ -31,6 +31,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `simulate` | the circuit of a schematic with the models of its parts: as a SPICE netlist, or simulated, with signals such as `P(U1)` and measurements |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
+| `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, and the right widths |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
 | `cli` | The `ecad` command |

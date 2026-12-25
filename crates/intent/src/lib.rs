@@ -420,7 +420,11 @@ impl Finder<'_> {
         for part in &class.parts {
             // `50ohm` on a pair is meant for each line on its own.
             if let Some(ohms) = ohms_in(part).filter(|&o| (o >= 70.0) == is_pair) {
-                let ohms = Ohms { ohms, from: ohms * 0.9, to: ohms * 1.1 };
+                // Makers promise ten per cent. A bus may take more.
+                let bus = if is_pair { bus.needs().pair } else { bus.needs().single };
+                let from = bus.map_or(f64::MAX, |b| b.from).min(ohms * 0.9);
+                let to = bus.map_or(0.0, |b| b.to).max(ohms * 1.1);
+                let ohms = Ohms { ohms, from, to };
                 return Some(Wanted { ohms, source: Source::Class(part.clone()) });
             }
         }
