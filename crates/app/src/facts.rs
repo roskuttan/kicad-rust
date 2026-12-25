@@ -114,7 +114,7 @@ impl Document {
 
     pub fn facts(&self, t: Target, unit: Unit) -> Facts {
         match t {
-            Target::Footprint(f) => self.part_facts(f, unit),
+            Target::Part(f) => self.part_facts(f, unit),
             Target::Net(n) => self.net_facts(n, unit),
             Target::Item(i) => {
                 let item = *self.item(i);
@@ -219,7 +219,7 @@ impl Document {
                 vec![Link {
                     label: fp.reference().to_owned(),
                     note: fp.value().to_owned(),
-                    target: Target::Footprint(f),
+                    target: Target::Part(f),
                 }],
             )
         };

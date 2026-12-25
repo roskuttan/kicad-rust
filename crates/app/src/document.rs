@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 pub enum Target {
     /// Index into [`Scene::items`].
     Item(u32),
-    Footprint(u32),
+    /// A footprint, or a symbol, sheet or label with all that belongs to it.
+    Part(u32),
     Net(NetId),
 }
 
@@ -249,7 +250,7 @@ impl Document {
     fn target(&self, item: u32) -> Target {
         match self.item(item).source {
             Source::Pad { .. } | Source::FootprintZone { .. } => Target::Item(item),
-            s => footprint_of(s).map_or(Target::Item(item), Target::Footprint),
+            s => footprint_of(s).map_or(Target::Item(item), Target::Part),
         }
     }
 
@@ -257,7 +258,7 @@ impl Document {
         match t {
             Target::Net(n) => n,
             Target::Item(i) => self.item(i).net,
-            Target::Footprint(_) => NetId::NONE,
+            Target::Part(_) => NetId::NONE,
         }
     }
 
@@ -280,7 +281,7 @@ impl Document {
         for t in targets {
             match *t {
                 Target::Item(i) => out.push(i),
-                Target::Footprint(f) => out.extend(self.parts[f as usize].clone()),
+                Target::Part(f) => out.extend(self.parts[f as usize].clone()),
                 Target::Net(n) => out.extend(self.net_items(n)),
             }
         }
@@ -432,7 +433,7 @@ impl Document {
             let shown = if footprint.side == Layer::B_CU { sides[1] } else { sides[0] };
             let body = self.bodies[f];
             if shown && body.contains(at) {
-                found.push(((false, 2, 0, area(body)), Target::Footprint(f as u32)));
+                found.push(((false, 2, 0, area(body)), Target::Part(f as u32)));
             }
         }
         found.sort_unstable_by_key(|f| f.0);
@@ -452,7 +453,7 @@ impl Document {
         let mut out: Vec<Target> = items
             .into_iter()
             .map(|i| match footprint_of(self.item(i).source) {
-                Some(f) => Target::Footprint(f),
+                Some(f) => Target::Part(f),
                 None => Target::Item(i),
             })
             .collect::<HashSet<_>>()
@@ -463,13 +464,13 @@ impl Document {
                     inside(self.index.boxes[i as usize])
                 }
                 _ if touching => true,
-                Target::Footprint(f) => inside(self.bodies[f as usize]),
+                Target::Part(f) => inside(self.bodies[f as usize]),
                 Target::Item(i) => inside(self.index.boxes[i as usize]),
                 Target::Net(_) => false,
             })
             .collect();
         out.sort_unstable_by_key(|t| match *t {
-            Target::Footprint(f) => (0, f),
+            Target::Part(f) => (0, f),
             Target::Item(i) => (1, i),
             Target::Net(n) => (2, n.0),
         });
@@ -506,7 +507,7 @@ impl Document {
             _ if self.selection.contains(t) => false,
             Target::Item(i) => {
                 let source = self.item(i).source;
-                let part = footprint_of(source).map(Target::Footprint);
+                let part = footprint_of(source).map(Target::Part);
                 !is_zone(source) && !part.is_some_and(|p| self.selection.contains(&p))
             }
             _ => true,

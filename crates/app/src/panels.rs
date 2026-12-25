@@ -358,7 +358,7 @@ impl App {
             let mut nets = 0;
             for t in &doc.selection {
                 match t {
-                    Target::Footprint(_) => parts += 1,
+                    Target::Part(_) => parts += 1,
                     Target::Net(_) => nets += 1,
                     Target::Item(_) => {}
                 }

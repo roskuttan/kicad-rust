@@ -194,7 +194,7 @@ fn search_finds_and_goes_there() {
 fn search_shows_a_part_on_a_hidden_layer() {
     let mut p = Person::new();
     p.app.run(Command::Back);
-    p.app.go_to(Target::Footprint(0));
+    p.app.go_to(Target::Part(0));
     assert!(p.doc().is_visible(Surface::Layer(Layer::F_CU)));
 }
 
@@ -392,7 +392,7 @@ fn copies_follow_the_pointer_and_are_selected() {
     p.clicks(10.0, 15.0);
     assert_eq!(p.doc().board.footprints.len(), 3);
     assert_eq!(p.has(), ["Part on the front  R1"]);
-    let [Target::Footprint(new)] = p.doc().selection[..] else { panic!("one part is selected") };
+    let [Target::Part(new)] = p.doc().selection[..] else { panic!("one part is selected") };
     assert_eq!(p.part(new as usize), [10.0, 15.0]);
     p.command('z');
     assert_eq!(p.doc().board.footprints.len(), 2);

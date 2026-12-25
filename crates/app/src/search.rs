@@ -47,7 +47,7 @@ pub fn find(doc: Option<&Document>, query: &str) -> Vec<Entry> {
                     kind: "Part",
                     title: f.reference().to_owned(),
                     note: f.value().to_owned(),
-                    action: Action::Select(Target::Footprint(i as u32)),
+                    action: Action::Select(Target::Part(i as u32)),
                 };
                 found.push((score, entry));
             }
