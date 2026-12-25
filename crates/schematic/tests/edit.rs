@@ -306,7 +306,7 @@ fn tidying_keeps_what_is_connected() {
 fn wires_are_tidied() {
     let wire = |a: &str, b: &str| format!("(wire (pts (xy {a}) (xy {b})) (uuid \"{a}{b}\"))");
     let page = |parts: &[String]| {
-        Page::parse(&format!("(kicad_sch (version 20260710) (uuid \"p\") {})", parts.concat()))
+        Page::parse(format!("(kicad_sch (version 20260710) (uuid \"p\") {})", parts.concat()))
             .unwrap()
     };
     let shape = |p: &mut Page| {
