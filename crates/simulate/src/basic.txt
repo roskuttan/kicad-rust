@@ -1,0 +1,140 @@
+= R	+ -
+r	0	p	Ω		Resistance
+= C	+ -
+c	0	p	F		Capacitance
+= L	+ -
+l	0	p	H		Inductance
+= R=	+ -
+r	0	p	Ω		Expression for resistance
+= C=	+ -
+c	0	p	F		Expression for capacitance
+= L=	+ -
+l	0	p	H		Expression for inductance
+= V=	+ -
+v	0	p	V		Expression for voltage
+= I=	+ -
+i	0	p	A		Expression for current
+= POT	r0 wiper r1
+r	0	p	Ω		Resistance
+pos	0	p		0.5	Wiper position
+= K	
+l1	0	pi			Inductor 1
+l2	0	pi			Inductor 2
+k	0	pi			Coupling coefficient
+= Z0	1+ 1- 2+ 2-
+z0	0	p	Ω		Characteristic impedance
+td	0	p	s		Transmission delay
+= RLGC	1+ 1- 2+ 2-
+len	0	p	m		Length
+r	0	p	Ω/m	0	Resistance per length
+l	0	p	H/m	0	Inductance per length
+g	0	p	1/(Ω m)	0	Conductance per length
+c	0	p	F/m	0	Capacitance per length
+= SW V	ctrl+ ctrl- no+ no-
+thr	0	p	V	0	Threshold voltage	vt
+his	0	p	V	0	Hysteresis voltage	vh
+ron	0	p	Ω	1	Resistance when closed
+roff	0	p	Ω	1e+12	Resistance when open
+ic	0	pi		none	Initial state		none off on
+= SW I	ctrl+ ctrl- no+ no-
+thr	0	p	A	0	Threshold current	it
+his	0	p	A	0	Hysteresis current	ih
+ron	0	p	Ω	1	Resistance when closed
+roff	0	p	Ω	1e+12	Resistance when open
+ic	0	pi		none	Initial state		none off on
+= DC	+ -
+dc	0	p	$	0	DC value
+= SIN	+ -
+dc	0	p	$		DC offset
+ampl	0	p	$		Amplitude
+f	0	p	Hz	1/tstop	Frequency
+td	0	p	s	0	Delay
+theta	0	p	1/s	0	Damping factor
+phase	0	p	°	0	Phase
+= PULSE	+ -
+y1	0	p	$		Initial value
+y2	0	p	$		Pulsed value
+td	0	p	s	0	Delay
+tr	0	p	s	tstep	Rise time
+tf	0	p	s	tstep	Fall time
+tw	0	p	s	tstop	Pulse width
+per	0	p	s	tstop	Period
+np	0	p			Number of pulses
+= EXP	+ -
+y1	0	p	$		Initial value
+y2	0	p	$		Pulsed value
+td1	0	p	s	0	Rise delay time
+tau1	0	p	s	tstep	Rise time constant
+td2	0	p	s	td1+tstep	Fall delay time
+tau2	0	p	s	tstep	Fall time constant
+= AM	+ -
+vo	0	p	$		Overall offset
+vmo	0	p	$		Modulation signal offset
+vma	0	p	$		Modulation signal amplitude
+fm	0	p	Hz	5/tstop	Modulation signal frequency
+fc	0	p	Hz	500/tstop	Carrier signal frequency
+td	0	p	s	0	Overall delay
+phasem	0	p	°	0	Modulation signal phase
+phasec	0	p	°	0	Carrier signal phase
+= SFFM	+ -
+vo	0	p	$		DC offset
+va	0	p	$		Amplitude
+fm	0	p	Hz	5/tstop	Modulating frequency
+mdi	0	p			Modulation index
+fc	0	p	Hz	500/tstop	Carrier frequency
+phasem	0	p	°	0	Modulating signal phase
+phasec	0	p	°	0	Carrier signal phase
+= E	+ - C+ C-
+gain	0	p		0	Gain
+= G	+ - C+ C-
+gain	0	p	S	0	Gain
+= H	+ -
+gain	0	p	Ω	0	Gain
+control	0	p		0	Controlling voltage source
+= F	+ -
+gain	0	p		0	Gain
+control	0	p		0	Controlling voltage source
+= PWL	+ -
+pwl	0	p	s,$		Points, each a time and a value
+= WHITENOISE	+ -
+rms	0	p	$	0	White noise RMS amplitude
+dt	0	p	s	0	Time step
+= PINKNOISE	+ -
+rms	0	p	$	0	1/f noise RMS amplitude
+slope	0	p		1	1/f noise exponent
+dt	0	p	s	0	Time step
+= BURSTNOISE	+ -
+ampl	0	p	$	0	Burst noise amplitude
+tcapt	0	p	s	0	Burst noise trap capture time
+temit	0	p	s	0	Burst noise trap emission time
+= RANDUNIFORM	+ -
+ts	0	p	s		Time between two values
+td	0	p	s	0	Delay
+range	0	p	$	1	Range
+offset	0	p	$	0	Offset
+= RANDGAUSSIAN	+ -
+ts	0	p	s		Time between two values
+td	0	p	s	0	Delay
+stddev	0	p	$	1	Standard deviation
+mean	0	p	$	0	Mean
+= RANDEXP	+ -
+ts	0	p	s		Time between two values
+td	0	p	s	0	Delay
+mean	0	p	$	1	Mean
+offset	0	p	$	0	Offset
+= RANDPOISSON	+ -
+ts	0	p	s		Time between two values
+td	0	p	s	0	Delay
+lambda	0	p	$	1	Lambda
+offset	0	p	$	0	Offset
+= AC	
+ac	0	a	$	0	AC magnitude
+ph	0	a	°	0	AC phase
+= PORT	
+portnum	0	s			Port number
+z0	0	s	Ω		Internal impedance
+= SPICE	
+type	0	pi			Letter of the element
+model	0	pi			Model name or value
+lib	0	pi			Library to include
+= NONE	

@@ -32,6 +32,7 @@ ecad-connect = { path = "crates/connect" }
 ecad-congest = { path = "crates/congest" }
 ecad-spice = { path = "crates/spice" }
 ecad-guide = { path = "crates/guide" }
+ecad-simulate = { path = "crates/simulate" }
 ecad-library = { path = "crates/library" }
 ecad-roles = { path = "crates/roles" }
 ecad-update = { path = "crates/update" }

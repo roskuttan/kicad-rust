@@ -52,23 +52,9 @@ impl Reader<'_> {
         let file: Arc<str> = name.into();
         let mut inside = section.is_none();
         let mut control = false;
-        let mut joins = false;
-        for (index, raw) in text.lines().enumerate().skip(skip) {
-            let place = Place { file: file.clone(), line: index as u32 + 1 };
-            let line = uncomment(raw, self.dialect);
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            if let Some(more) = line.strip_prefix('+') {
-                if joins && let Some(statement) = self.statements.last_mut() {
-                    statement.text.push(' ');
-                    statement.text.push_str(&lower(more));
-                }
-                continue;
-            }
-            joins = false;
-            let (command, rest) = split(line);
+        for (line, statement) in statements(text, skip, self.dialect) {
+            let place = Place { file: file.clone(), line };
+            let (command, rest) = split(&statement);
             match command.as_str() {
                 ".control" => control = true,
                 ".endc" => control = false,
@@ -92,8 +78,7 @@ impl Reader<'_> {
                     }
                 }
                 _ if inside => {
-                    joins = true;
-                    self.statements.push(Statement { text: lower(line), place });
+                    self.statements.push(Statement { text: lower(&statement), place });
                 }
                 _ => {}
             }
@@ -130,8 +115,37 @@ impl Reader<'_> {
     }
 }
 
+/// The statements in a netlist or a library with the numbers of their lines. Continued lines are
+/// joined and comments left out.
+pub fn statements(text: &str, skip: usize, dialect: Dialect) -> Vec<(u32, String)> {
+    let mut all: Vec<(u32, String)> = Vec::new();
+    // Whether the last line said that it goes on.
+    let mut open = false;
+    for (index, raw) in text.lines().enumerate().skip(skip) {
+        let line = uncomment(raw, dialect).trim();
+        let (line, goes_on) = match line.strip_suffix("\\\\") {
+            Some(line) => (line.trim_end(), true),
+            None => (line, false),
+        };
+        if line.is_empty() {
+            continue;
+        }
+        let more = line.strip_prefix('+').or(open.then_some(line));
+        match (more, all.last_mut()) {
+            (Some(more), Some((_, last))) => {
+                last.push(' ');
+                last.push_str(more);
+            }
+            (Some(_), None) => {}
+            (None, _) => all.push((index as u32 + 1, line.to_owned())),
+        }
+        open = goes_on;
+    }
+    all
+}
+
 /// Model libraries come in all sorts of encodings. Those that are not UTF-8 are read as Latin-1.
-pub(crate) fn decode(bytes: Vec<u8>) -> String {
+pub fn decode(bytes: Vec<u8>) -> String {
     let text = match bytes {
         bytes if bytes.starts_with(&[0xff, 0xfe]) => {
             let units: Vec<u16> =

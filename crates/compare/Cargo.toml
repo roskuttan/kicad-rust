@@ -17,6 +17,7 @@ ecad-rules.workspace = true
 ecad-shape.workspace = true
 ecad-schematic.workspace = true
 ecad-sexpr.workspace = true
+ecad-simulate.workspace = true
 ecad-render.workspace = true
 rayon.workspace = true
 png = "0.18"
