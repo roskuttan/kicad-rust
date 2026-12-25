@@ -33,12 +33,7 @@ impl Area {
     }
 
     pub fn inset(self, x: f32, y: f32) -> Area {
-        Area::new(
-            self.x + x,
-            self.y + y,
-            (self.w - 2.0 * x).max(0.0),
-            (self.h - 2.0 * y).max(0.0),
-        )
+        Area::new(self.x + x, self.y + y, (self.w - 2.0 * x).max(0.0), (self.h - 2.0 * y).max(0.0))
     }
 
     pub fn has(&self, [x, y]: [f32; 2]) -> bool {
@@ -104,26 +99,16 @@ pub struct TextStyle {
 }
 
 pub const fn text(size: f32, color: Color) -> TextStyle {
-    TextStyle {
-        size,
-        boldness: Boldness::Regular,
-        color,
-    }
+    TextStyle { size, boldness: Boldness::Regular, color }
 }
 
 impl TextStyle {
     pub const fn medium(self) -> TextStyle {
-        TextStyle {
-            boldness: Boldness::Medium,
-            ..self
-        }
+        TextStyle { boldness: Boldness::Medium, ..self }
     }
 
     pub const fn semibold(self) -> TextStyle {
-        TextStyle {
-            boldness: Boldness::Semibold,
-            ..self
-        }
+        TextStyle { boldness: Boldness::Semibold, ..self }
     }
 }
 
@@ -264,11 +249,7 @@ impl Ui {
             self.cursor = Cursor::Hand;
         }
         let clicked = held && over && self.input.released == Some(Button::Left);
-        Response {
-            hovered,
-            held,
-            clicked,
-        }
+        Response { hovered, held, clicked }
     }
 
     /// A number that glides to `goal`.
@@ -313,13 +294,7 @@ impl Ui {
 
     pub fn frame(&mut self, area: Area, radius: f32, fill: Color, edge: Color) {
         let line = self.scale.round().max(1.0);
-        self.push(
-            area,
-            [radius * self.scale, line, 0.0, 0.0],
-            [1.0, 0.0, 0.0, 0.0],
-            fill,
-            edge,
-        );
+        self.push(area, [radius * self.scale, line, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], fill, edge);
     }
 
     pub fn shadow(&mut self, area: Area, radius: f32, soft: f32, color: Color) {
@@ -329,26 +304,15 @@ impl Ui {
 
     /// A panel that floats over the board and keeps the pointer from it.
     pub fn panel(&mut self, area: Area) {
-        let below = Area {
-            y: area.y + 4.0,
-            ..area
-        };
+        let below = Area { y: area.y + 4.0, ..area };
         self.shadow(below, theme::RADIUS, 14.0, Color::hex(0).fade(0.4));
-        self.frame(
-            area,
-            theme::RADIUS,
-            theme::PANEL.fade(0.97),
-            theme::PANEL_EDGE,
-        );
+        self.frame(area, theme::RADIUS, theme::PANEL.fade(0.97), theme::PANEL_EDGE);
         self.covered |= self.hovers(area);
     }
 
     /// Lays out text without marks.
     fn layout(&mut self, text: &str, style: TextStyle) -> Arc<Run> {
-        let font = Font {
-            size: style.size * self.scale,
-            boldness: style.boldness,
-        };
+        let font = Font { size: style.size * self.scale, boldness: style.boldness };
         self.letters.run(text, font)
     }
 
@@ -395,11 +359,7 @@ impl Ui {
         while low + 1 < high {
             let mid = (low + high) / 2;
             let cut = format!("{}…", text[..ends[mid]].trim_end());
-            if self.layout(&cut, style).width <= room {
-                low = mid
-            } else {
-                high = mid
-            }
+            if self.layout(&cut, style).width <= room { low = mid } else { high = mid }
         }
         let end = ends.get(low).copied().unwrap_or(0);
         self.layout(&format!("{}…", text[..end].trim_end()), style)
@@ -410,17 +370,12 @@ impl Ui {
         let k = self.scale;
         let clip = [clip.x * k, clip.y * k, clip.right() * k, clip.bottom() * k];
         let quads = &mut self.quads;
-        self.letters.place(run, x, baseline, |at, cell| {
-            quads.push(letter(at, cell, clip, color))
-        });
+        self.letters.place(run, x, baseline, |at, cell| quads.push(letter(at, cell, clip, color)));
     }
 
     /// Writes text around a point on the board, in pixels, turned by a direction of length 1.
     pub fn label(&mut self, at: [f32; 2], along: [f32; 2], text: &str, size: f32, color: Color) {
-        let font = Font {
-            size,
-            boldness: Boldness::Medium,
-        };
+        let font = Font { size, boldness: Boldness::Medium };
         let name = names::read(text);
         let run = self.letters.run(&name.text, font);
         let clip = self.clip();
@@ -465,9 +420,7 @@ impl Ui {
     pub fn icon(&mut self, area: Area, icon: Icon, size: f32, color: Color) {
         let k = self.scale;
         let pixels = (size * k).round().max(1.0);
-        let Some(cell) = self.letters.icon(icon, pixels as u32) else {
-            return;
-        };
+        let Some(cell) = self.letters.icon(icon, pixels as u32) else { return };
         let clip = self.clip();
         let clip = [clip.x * k, clip.y * k, clip.right() * k, clip.bottom() * k];
         let at = [
@@ -481,20 +434,9 @@ impl Ui {
     pub fn icon_button(&mut self, name: &str, area: Area, icon: Icon, on: bool) -> bool {
         let id = id(name);
         let r = self.sense(id, area);
-        let lit = self.glide(
-            id,
-            if r.held {
-                1.0
-            } else {
-                r.hovered as u8 as f32 * 0.7
-            },
-        );
+        let lit = self.glide(id, if r.held { 1.0 } else { r.hovered as u8 as f32 * 0.7 });
         self.fill(area, theme::SMALL_RADIUS, theme::PRESSED.fade(lit));
-        let color = if on {
-            theme::ACCENT
-        } else {
-            theme::QUIET.mix(theme::TEXT, lit)
-        };
+        let color = if on { theme::ACCENT } else { theme::QUIET.mix(theme::TEXT, lit) };
         self.icon(area, icon, 17.0, color);
         r.clicked
     }
@@ -503,14 +445,7 @@ impl Ui {
     pub fn button(&mut self, name: &str, area: Area, label: &str, on: bool) -> bool {
         let id = id(name);
         let r = self.sense(id, area);
-        let lit = self.glide(
-            id,
-            if r.held {
-                1.0
-            } else {
-                r.hovered as u8 as f32 * 0.7
-            },
-        );
+        let lit = self.glide(id, if r.held { 1.0 } else { r.hovered as u8 as f32 * 0.7 });
         let (back, color) = if on {
             (theme::PRESSED, theme::TEXT)
         } else {
@@ -529,10 +464,7 @@ impl Ui {
             goal = (goal - self.input.scroll).max(0.0);
         }
         let at = self.glide(id, goal);
-        let content = Area {
-            y: area.y - at,
-            ..area
-        };
+        let content = Area { y: area.y - at, ..area };
         let height = self.clipped(area, |ui| inside(ui, content));
         let most = (height - area.h).max(0.0);
         self.scrolls.insert(id, goal.min(most));
@@ -596,12 +528,7 @@ mod tests {
         let mut ui = Ui::new(Letters::new(|| {}));
         ui.begin(WINDOW, 0.01);
         let style = text(13.0, theme::TEXT);
-        let used = ui.text(
-            PLACE,
-            Side::Left,
-            "a rather long name that does not fit",
-            style,
-        );
+        let used = ui.text(PLACE, Side::Left, "a rather long name that does not fit", style);
         assert!(used <= PLACE.w && used > PLACE.w * 0.7, "{used}");
         let narrow = Area { w: 1.0, ..PLACE };
         ui.text(narrow, Side::Left, "ab", style);

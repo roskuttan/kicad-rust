@@ -176,12 +176,7 @@ impl App {
                 wake();
             }
         });
-        self.loading = Some(Loading {
-            path,
-            result,
-            since: self.now,
-            again,
-        });
+        self.loading = Some(Loading { path, result, since: self.now, again });
     }
 
     pub fn is_loading(&self) -> bool {
@@ -191,12 +186,7 @@ impl App {
     /// The file being read and for how long, once that is worth showing.
     pub fn progress(&self) -> Option<(String, f64)> {
         let l = self.loading.as_ref()?;
-        let name = l
-            .path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        let name = l.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         Some((name, self.now - l.since))
     }
 
@@ -207,17 +197,11 @@ impl App {
             Err(TryRecvError::Disconnected) => Err("reading it failed unexpectedly".to_owned()),
             Ok(r) => r.map_err(|e| e.to_string()),
         };
-        let Some(loading) = self.loading.take() else {
-            return;
-        };
+        let Some(loading) = self.loading.take() else { return };
         match result {
             Ok(doc) => self.show(doc, loading.again),
             Err(e) => {
-                let name = loading
-                    .path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy();
+                let name = loading.path.file_name().unwrap_or_default().to_string_lossy();
                 self.recent.retain(|p| *p != loading.path);
                 self.tell(format!("Could not open {name}: {e}"), true);
             }
@@ -242,37 +226,22 @@ impl App {
         let unread = doc.board.warnings.len();
         if unread > 0 {
             let s = if unread == 1 { "part" } else { "parts" };
-            self.tell(
-                format!("{unread} {s} of this file could not be read"),
-                false,
-            );
+            self.tell(format!("{unread} {s} of this file could not be read"), false);
         }
         self.doc = Some(doc);
         self.drag = None;
-        self.changed = Changed {
-            board: true,
-            selection: true,
-            hover: true,
-        };
+        self.changed = Changed { board: true, selection: true, hover: true };
     }
 
     pub fn tell(&mut self, text: String, error: bool) {
-        self.notice = Some(Notice {
-            text,
-            error,
-            until: self.now + if error { 8.0 } else { 5.0 },
-        });
+        self.notice = Some(Notice { text, error, until: self.now + if error { 8.0 } else { 5.0 } });
     }
 
     /// Room that the panels take from the board, in pixels.
     pub fn insets(&self) -> Insets {
         let k = self.ui.scale as f64;
         let bar = (2.0 * theme::MARGIN + crate::panels::BAR) as f64;
-        let side = if self.panels {
-            (crate::panels::SIDE + theme::MARGIN) as f64
-        } else {
-            0.0
-        };
+        let side = if self.panels { (crate::panels::SIDE + theme::MARGIN) as f64 } else { 0.0 };
         [0.0, bar * k, side * k, 40.0 * k]
     }
 
@@ -369,10 +338,7 @@ impl App {
         nets.sort_unstable_by_key(|n| n.0);
         nets.dedup();
         if nets.is_empty() {
-            self.tell(
-                "Select a track, pad or via first, then press N".to_owned(),
-                false,
-            );
+            self.tell("Select a track, pad or via first, then press N".to_owned(), false);
         } else {
             self.select(nets.into_iter().map(Target::Net).collect());
         }
@@ -591,9 +557,7 @@ impl App {
     fn pick(&self, p: Point) -> Vec<Target> {
         let reach = REACH * self.ui.scale as f64 / self.camera.scale();
         let at = self.board_point(p);
-        self.doc
-            .as_ref()
-            .map_or(Vec::new(), |d| d.pick(at, reach, self.camera.flipped()))
+        self.doc.as_ref().map_or(Vec::new(), |d| d.pick(at, reach, self.camera.flipped()))
     }
 
     fn click(&mut self, p: Point) {
@@ -604,10 +568,7 @@ impl App {
         let found = self.pick(p);
         let Some(doc) = &self.doc else { return };
         if double {
-            let net = found
-                .first()
-                .map(|t| doc.net_of(*t))
-                .filter(|n| *n != NetId::NONE);
+            let net = found.first().map(|t| doc.net_of(*t)).filter(|n| *n != NetId::NONE);
             if let Some(net) = net {
                 return self.select(vec![Target::Net(net)]);
             }
@@ -628,10 +589,7 @@ impl App {
         } else {
             // Another click on the same thing goes on to what lies below it.
             let next = match selection.as_slice() {
-                [only] => found
-                    .iter()
-                    .position(|t| t == only)
-                    .map_or(0, |i| (i + 1) % found.len()),
+                [only] => found.iter().position(|t| t == only).map_or(0, |i| (i + 1) % found.len()),
                 _ => 0,
             };
             selection = vec![found[next]];
@@ -655,18 +613,12 @@ impl App {
     }
 
     fn selection_box(&mut self) {
-        let (Some(Drag::Box { start }), Some(p)) = (self.drag, self.pointer) else {
-            return;
-        };
+        let (Some(Drag::Box { start }), Some(p)) = (self.drag, self.pointer) else { return };
         let k = self.ui.scale as f64;
         let low = [start[0].min(p[0]) / k, start[1].min(p[1]) / k];
         let size = [(start[0] - p[0]).abs() / k, (start[1] - p[1]).abs() / k];
         let area = Area::new(low[0] as f32, low[1] as f32, size[0] as f32, size[1] as f32);
-        let color = if p[0] < start[0] {
-            theme::ACCENT
-        } else {
-            theme::TEXT
-        };
+        let color = if p[0] < start[0] { theme::ACCENT } else { theme::TEXT };
         self.ui.frame(area, 2.0, color.fade(0.08), color.fade(0.9));
     }
 
@@ -693,9 +645,7 @@ impl App {
             Target::Net(n) => Some(*n),
             _ => None,
         };
-        self.doc
-            .as_ref()
-            .map_or(Vec::new(), |d| d.selection.iter().filter_map(net).collect())
+        self.doc.as_ref().map_or(Vec::new(), |d| d.selection.iter().filter_map(net).collect())
     }
 
     /// Draws the frame. Gives `true` if another one should follow at once.
@@ -719,15 +669,8 @@ impl App {
                     let hole = !matches!(p.surface, Surface::Layer(_));
                     let [r, g, b, a] = p.color;
                     let up = |v: f32| v + (1.0 - v) * by;
-                    let color = if hole {
-                        [r, g, b, a]
-                    } else {
-                        [up(r), up(g), up(b), alpha]
-                    };
-                    Paint {
-                        surface: p.surface,
-                        color,
-                    }
+                    let color = if hole { [r, g, b, a] } else { [up(r), up(g), up(b), alpha] };
+                    Paint { surface: p.surface, color }
                 };
                 paints.iter().map(light).collect()
             };
@@ -764,17 +707,10 @@ impl App {
 
 /// Distance between grid points in nanometres: 1, 2 or 5 times a power of ten, not too dense.
 fn grid_step(unit: Unit, scale: f64, k: f64) -> f64 {
-    let base = if unit == Unit::Millimetre {
-        1e6
-    } else {
-        25_400.0
-    };
+    let base = if unit == Unit::Millimetre { 1e6 } else { 25_400.0 };
     let least = 16.0 * k / scale / base;
     let power = 10f64.powf(least.log10().floor());
-    let times = [1.0, 2.0, 5.0, 10.0]
-        .into_iter()
-        .find(|t| t * power >= least)
-        .unwrap_or(10.0);
+    let times = [1.0, 2.0, 5.0, 10.0].into_iter().find(|t| t * power >= least).unwrap_or(10.0);
     times * power * base
 }
 
@@ -787,10 +723,7 @@ mod tests {
         for i in 0..60 {
             let scale = 1e-7 * 1.2f64.powi(i);
             let step = grid_step(Unit::Millimetre, scale, 1.0);
-            assert!(
-                step * scale >= 15.99 && step * scale <= 41.0,
-                "{step} {scale}"
-            );
+            assert!(step * scale >= 15.99 && step * scale <= 41.0, "{step} {scale}");
         }
         assert!((grid_step(Unit::Millimetre, 2e-5, 1.0) - 1e6).abs() < 1.0);
     }

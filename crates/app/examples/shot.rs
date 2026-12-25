@@ -32,11 +32,7 @@ fn main() -> Outcome<()> {
     let (device, queue) = pollster::block_on(ecad_render::open(&adapter))?;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
-        size: wgpu::Extent3d {
-            width: size[0],
-            height: size[1],
-            depth_or_array_layers: 1,
-        },
+        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -47,13 +43,7 @@ fn main() -> Outcome<()> {
     });
     let stage = Stage::new(device, queue, texture.format());
     let app = App::new(size, scale, Arc::new(|| {}));
-    let mut run = Run {
-        app,
-        stage,
-        texture,
-        size,
-        now: 0.0,
-    };
+    let mut run = Run { app, stage, texture, size, now: 0.0 };
     if board != "-" {
         let from = Instant::now();
         run.app.open(board.into());
@@ -81,14 +71,8 @@ fn main() -> Outcome<()> {
             }
             "middle" => run.send(Event::Press(Button::Middle)),
             "wheel" => run.send(Event::Wheel(next()?.parse()?)),
-            "ctrl" => run.send(Event::Mods(Mods {
-                command: true,
-                ..Mods::default()
-            })),
-            "shift" => run.send(Event::Mods(Mods {
-                shift: true,
-                ..Mods::default()
-            })),
+            "ctrl" => run.send(Event::Mods(Mods { command: true, ..Mods::default() })),
+            "shift" => run.send(Event::Mods(Mods { shift: true, ..Mods::default() })),
             "up" => run.send(Event::Mods(Mods::default())),
             "type" => run.send(Event::Text(next()?.to_owned())),
             "key" => run.send(Event::Key(key(next()?)?)),
@@ -128,10 +112,7 @@ impl Run {
     }
 
     fn finish(&self) {
-        let _ = self
-            .stage
-            .device()
-            .poll(wgpu::PollType::wait_indefinitely());
+        let _ = self.stage.device().poll(wgpu::PollType::wait_indefinitely());
     }
 
     /// Lets everything that glides come to rest.
@@ -168,10 +149,7 @@ impl Run {
                 layout[15], total[15], total[29]
             );
         }
-        println!(
-            "board drawn in {:.1?}",
-            self.stage.board_cost().unwrap_or_default()
-        );
+        println!("board drawn in {:.1?}", self.stage.board_cost().unwrap_or_default());
     }
 
     fn save(&mut self, path: &str) -> Outcome<()> {
@@ -188,10 +166,7 @@ impl Run {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = self
-            .stage
-            .device()
-            .create_command_encoder(&Default::default());
+        let mut encoder = self.stage.device().create_command_encoder(&Default::default());
         let layout = wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(row),
@@ -199,10 +174,7 @@ impl Run {
         };
         encoder.copy_texture_to_buffer(
             self.texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout,
-            },
+            wgpu::TexelCopyBufferInfo { buffer: &buffer, layout },
             self.texture.size(),
         );
         self.stage.queue().submit([encoder.finish()]);

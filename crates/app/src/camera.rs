@@ -48,16 +48,8 @@ pub struct Camera {
 
 impl Camera {
     pub fn new(size: Point) -> Camera {
-        let pose = Pose {
-            center: [0.0; 2],
-            scale: 1e-5,
-        };
-        Camera {
-            pose,
-            flipped: false,
-            size,
-            motion: Motion::Still,
-        }
+        let pose = Pose { center: [0.0; 2], scale: 1e-5 };
+        Camera { pose, flipped: false, size, motion: Motion::Still }
     }
 
     pub fn size(&self) -> Point {
@@ -119,11 +111,7 @@ impl Camera {
             _ => self.pose.scale,
         };
         let scale = (goal * factor).clamp(FARTHEST, CLOSEST);
-        self.motion = Motion::Zoom {
-            screen,
-            board: self.to_board(screen),
-            scale,
-        };
+        self.motion = Motion::Zoom { screen, board: self.to_board(screen), scale };
     }
 
     /// Zooms at once, for fingers on a touchpad, which already move smoothly.
@@ -178,11 +166,7 @@ impl Camera {
     /// Glides until all of `area` is seen, no closer than `closest` pixels per nanometre.
     pub fn fly(&mut self, area: Rect, insets: Insets, closest: f64) {
         if let Some(to) = self.pose_for(area, insets, closest) {
-            self.motion = Motion::Flight {
-                from: self.pose,
-                to,
-                time: 0.0,
-            };
+            self.motion = Motion::Flight { from: self.pose, to, time: 0.0 };
         }
     }
 
@@ -190,11 +174,7 @@ impl Camera {
     pub fn advance(&mut self, dt: f64) {
         match self.motion {
             Motion::Still => {}
-            Motion::Zoom {
-                screen,
-                board,
-                scale,
-            } => {
+            Motion::Zoom { screen, board, scale } => {
                 let left = (scale / self.pose.scale).ln();
                 if left.abs() < 1e-3 {
                     self.pose.scale = scale;
@@ -232,16 +212,10 @@ impl Camera {
 fn between(from: Pose, to: Pose, t: f64) -> Pose {
     let (wide, goal) = (1.0 / from.scale, 1.0 / to.scale);
     let width = wide * (goal / wide).powf(t);
-    let left = if (wide / goal - 1.0).abs() < 1e-3 {
-        1.0 - t
-    } else {
-        (width - goal) / (wide - goal)
-    };
+    let left =
+        if (wide / goal - 1.0).abs() < 1e-3 { 1.0 - t } else { (width - goal) / (wide - goal) };
     let mix = |i: usize| to.center[i] + (from.center[i] - to.center[i]) * left;
-    Pose {
-        center: [mix(0), mix(1)],
-        scale: 1.0 / width,
-    }
+    Pose { center: [mix(0), mix(1)], scale: 1.0 / width }
 }
 
 #[cfg(test)]
@@ -300,10 +274,7 @@ mod tests {
         settle(&mut c);
         for p in [area.min, area.max] {
             let s = c.to_screen([p.x as f64, p.y as f64]);
-            assert!(
-                s[0] > 0.0 && s[0] < 1300.0 && s[1] > 50.0 && s[1] < 900.0,
-                "{s:?}"
-            );
+            assert!(s[0] > 0.0 && s[0] < 1300.0 && s[1] > 50.0 && s[1] < 900.0, "{s:?}");
         }
     }
 

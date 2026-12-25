@@ -92,8 +92,7 @@ impl Document {
     /// The user's name for a layer.
     pub fn layer_name(&self, l: Layer) -> String {
         let user = self.board.layers.iter().find(|d| d.layer == l);
-        user.and_then(|d| d.user_name.clone())
-            .unwrap_or_else(|| l.name())
+        user.and_then(|d| d.user_name.clone()).unwrap_or_else(|| l.name())
     }
 
     fn layer_names(&self, set: LayerSet) -> String {
@@ -136,20 +135,12 @@ impl Document {
     }
 
     fn net_link(&self, n: NetId) -> Link {
-        Link {
-            label: self.net_name(n).to_owned(),
-            note: String::new(),
-            target: Target::Net(n),
-        }
+        Link { label: self.net_name(n).to_owned(), note: String::new(), target: Target::Net(n) }
     }
 
     fn part_facts(&self, f: u32, unit: Unit) -> Facts {
         let fp = &self.board.footprints[f as usize];
-        let side = if fp.side == Layer::B_CU {
-            "back"
-        } else {
-            "front"
-        };
+        let side = if fp.side == Layer::B_CU { "back" } else { "front" };
         let at = fp.transform.translate;
         let mut rows = vec![
             ("Value", fp.value().to_owned()),
@@ -233,21 +224,13 @@ impl Document {
             )
         };
         let text_rows = |t: &Text| {
-            vec![
-                ("Layer", self.layer_name(t.layer)),
-                ("Size", unit.size_of(t.size.x, t.size.y)),
-            ]
+            vec![("Layer", self.layer_name(t.layer)), ("Size", unit.size_of(t.size.x, t.size.y))]
         };
         match source {
             Source::Track(i) => {
                 let t = &board.tracks[i as usize];
                 Facts {
-                    kind: if t.mid.is_some() {
-                        "Track arc"
-                    } else {
-                        "Track"
-                    }
-                    .to_owned(),
+                    kind: if t.mid.is_some() { "Track arc" } else { "Track" }.to_owned(),
                     title: self.layer_name(t.layer),
                     rows: vec![
                         ("Width", unit.length(t.width as f64)),
@@ -264,11 +247,7 @@ impl Document {
                     ViaKind::Buried => "Buried via",
                     ViaKind::Micro => "Micro via",
                 };
-                let span = format!(
-                    "{} to {}",
-                    self.layer_name(v.top),
-                    self.layer_name(v.bottom)
-                );
+                let span = format!("{} to {}", self.layer_name(v.top), self.layer_name(v.bottom));
                 Facts {
                     kind: kind.to_owned(),
                     title: span,
@@ -284,11 +263,7 @@ impl Document {
             Source::Pad { footprint, pad } => {
                 let (fp, links) = part(footprint);
                 let p = &fp.pads[pad as usize];
-                let side = if fp.side == Layer::B_CU {
-                    Layer::B_CU
-                } else {
-                    Layer::F_CU
-                };
+                let side = if fp.side == Layer::B_CU { Layer::B_CU } else { Layer::F_CU };
                 let copper = p.stack.on(side);
                 let shape = match copper.shape {
                     PadShape::Circle => "circle",
@@ -394,11 +369,8 @@ impl Document {
                     BarcodeKind::MicroQr(_) => "Micro QR",
                     BarcodeKind::DataMatrix => "Data Matrix",
                 };
-                let size = format!(
-                    "{} × {}",
-                    unit.length(b.size.x as f64),
-                    unit.length(b.size.y as f64)
-                );
+                let size =
+                    format!("{} × {}", unit.length(b.size.x as f64), unit.length(b.size.y as f64));
                 Facts {
                     kind: "Barcode".to_owned(),
                     title: self.words(&b.text),

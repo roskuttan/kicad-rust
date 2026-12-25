@@ -42,10 +42,7 @@ pub struct Run {
 impl Run {
     /// Where the letter that starts at byte `at` begins.
     pub fn offset(&self, at: usize) -> f32 {
-        self.glyphs
-            .iter()
-            .find(|g| g.start >= at)
-            .map_or(self.width, |g| g.x)
+        self.glyphs.iter().find(|g| g.start >= at).map_or(self.width, |g| g.x)
     }
 }
 
@@ -156,27 +153,16 @@ impl Letters {
         // Digits of equal width, so that running coordinates do not wobble.
         let mut features = FontFeatures::new();
         features.enable(FeatureTag::new(b"tnum"));
-        let attrs = Attrs::new()
-            .family(Family::Name("Inter"))
-            .weight(weight)
-            .font_features(features);
+        let attrs =
+            Attrs::new().family(Family::Name("Inter")).weight(weight).font_features(features);
         let mut buffer = Buffer::new(&mut self.system, Metrics::new(font.size, font.size * 1.4));
         buffer.set_size(None, None);
-        let line: String = text
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
+        let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         buffer.set_text(&line, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.system, false);
         let run = match buffer.layout_runs().next() {
-            Some(r) => Run {
-                glyphs: r.glyphs.to_vec(),
-                width: r.line_w,
-            },
-            None => Run {
-                glyphs: Vec::new(),
-                width: 0.0,
-            },
+            Some(r) => Run { glyphs: r.glyphs.to_vec(), width: r.line_w },
+            None => Run { glyphs: Vec::new(), width: 0.0 },
         };
         let run = Arc::new(run);
         self.runs.insert(key, run.clone());
@@ -194,10 +180,7 @@ impl Letters {
         for g in &run.glyphs {
             let p = g.physical((x, baseline.round()), 1.0);
             if let Some(cell) = self.letter(p.cache_key) {
-                draw(
-                    [p.x as f32 + cell.offset[0], p.y as f32 + cell.offset[1]],
-                    cell,
-                );
+                draw([p.x as f32 + cell.offset[0], p.y as f32 + cell.offset[1]], cell);
             }
         }
     }
@@ -206,18 +189,15 @@ impl Letters {
         if let Some(cell) = self.cells.get(&Key::Letter(key)) {
             return *cell;
         }
-        let cell = self
-            .swash
-            .get_image_uncached(&mut self.system, key)
-            .and_then(|image| {
-                let p = image.placement;
-                let pixels = match image.content {
-                    cosmic_text::SwashContent::Mask => image.data,
-                    // Coloured letters are drawn in one colour like all others.
-                    _ => image.data.chunks_exact(4).map(|c| c[3]).collect(),
-                };
-                self.store([p.left as f32, -p.top as f32], [p.width, p.height], pixels)
-            });
+        let cell = self.swash.get_image_uncached(&mut self.system, key).and_then(|image| {
+            let p = image.placement;
+            let pixels = match image.content {
+                cosmic_text::SwashContent::Mask => image.data,
+                // Coloured letters are drawn in one colour like all others.
+                _ => image.data.chunks_exact(4).map(|c| c[3]).collect(),
+            };
+            self.store([p.left as f32, -p.top as f32], [p.width, p.height], pixels)
+        });
         self.cells.insert(Key::Letter(key), cell);
         cell
     }
@@ -262,10 +242,7 @@ fn load_ours(db: &mut fontdb::Database) {
 mod tests {
     use super::*;
 
-    const FONT: Font = Font {
-        size: 13.0,
-        boldness: Boldness::Regular,
-    };
+    const FONT: Font = Font { size: 13.0, boldness: Boldness::Regular };
 
     #[test]
     fn digits_are_equally_wide() {

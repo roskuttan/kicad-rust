@@ -19,9 +19,7 @@ impl Color {
     }
 
     pub fn mix(self, other: Color, t: f32) -> Color {
-        Color(std::array::from_fn(|i| {
-            self.0[i] + (other.0[i] - self.0[i]) * t
-        }))
+        Color(std::array::from_fn(|i| self.0[i] + (other.0[i] - self.0[i]) * t))
     }
 }
 

@@ -91,11 +91,7 @@ impl Person {
 
     /// What is selected, in words.
     fn has(&self) -> Vec<String> {
-        self.doc()
-            .selection
-            .iter()
-            .map(|t| self.doc().brief(*t))
-            .collect()
+        self.doc().selection.iter().map(|t| self.doc().brief(*t)).collect()
     }
 }
 
@@ -141,10 +137,7 @@ fn clicks_on_nothing_and_escape_let_go() {
 fn shift_adds_and_takes_away() {
     let mut p = Person::new();
     p.clicks(8.0, 10.0);
-    p.does(Event::Mods(Mods {
-        shift: true,
-        ..Mods::default()
-    }));
+    p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
     p.clicks(32.0, 10.0);
     assert_eq!(p.has().len(), 2);
     p.wait(1.0);
@@ -183,10 +176,7 @@ fn the_board_can_be_used_from_the_back() {
 #[test]
 fn search_finds_and_goes_there() {
     let mut p = Person::new();
-    p.does(Event::Mods(Mods {
-        command: true,
-        ..Mods::default()
-    }));
+    p.does(Event::Mods(Mods { command: true, ..Mods::default() }));
     p.presses(Key::Letter('k'));
     p.does(Event::Mods(Mods::default()));
     p.types("r");
@@ -196,10 +186,7 @@ fn search_finds_and_goes_there() {
     assert_eq!(p.has(), ["Part on the front  R2"]);
     p.wait(1.0);
     let at = p.app.camera.to_screen([30e6, 10e6]);
-    assert!(
-        (at[0] - 462.0).abs() < 5.0,
-        "{at:?} is not in the middle of the free room"
-    );
+    assert!((at[0] - 462.0).abs() < 5.0, "{at:?} is not in the middle of the free room");
 }
 
 #[test]
@@ -254,10 +241,7 @@ fn a_bad_file_is_reported_and_the_board_stays() {
 #[test]
 fn without_a_board_only_opening_works() {
     let mut app = App::new([800, 600], 2.0, Arc::new(|| {}));
-    app.update(
-        [Event::Key(Key::Letter('f')), Event::Key(Key::Letter('n'))],
-        0.1,
-    );
+    app.update([Event::Key(Key::Letter('f')), Event::Key(Key::Letter('n'))], 0.1);
     assert!(!app.camera.flipped() && app.requests.is_empty());
     app.run(Command::Open);
     assert_eq!(app.requests, [Request::ChooseFile]);
