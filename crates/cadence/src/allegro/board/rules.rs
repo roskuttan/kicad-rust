@@ -501,7 +501,7 @@ impl<'a> Converter<'a> {
                 self.report.item(Level::Lost, text, file.string(t.name));
             }
         }
-        self.region_rules(&sets, [&used, &tracked], &mut out.custom, &mut lowest);
+        self.region_rules(&sets, usual.1.set, [&used, &tracked], &mut out.custom, &mut lowest);
         self.own_pads(&mut out.custom, &sets, &usual.0, &used);
         let holes: Vec<Nm> =
             used.iter().flat_map(|l| HOLES.map(|at| sets.distance(&usual.0, at, *l))).collect();
@@ -512,10 +512,19 @@ impl<'a> Converter<'a> {
         let hole = holes.iter().copied().min().unwrap_or(0);
         // Less than a hundredth of a millimetre is rounding.
         let edge = self.edge_clearance() / 10_000 * 10_000;
+        let mut apart = sets.distance(&usual.0, HOLE_TO_HOLE, 0);
+        let (many, least) = self.board.close_holes(apart);
+        if many >= MANY {
+            let text =
+                "Many holes are closer to each other than the rule says, so it now allows them";
+            let what = format!("{} instead of {}", millimetres(least), millimetres(apart));
+            self.report.item(Level::Changed, text, what);
+            apart = least;
+        }
         out.minimum = Minimum {
             clearance: Some(lowest.clearance.unwrap_or(0)),
             track_width: Some(lowest.width.unwrap_or(0)),
-            hole_to_hole: Some(sets.distance(&usual.0, HOLE_TO_HOLE, 0)),
+            hole_to_hole: Some(apart),
             hole_clearance: Some(0),
             edge_clearance: Some(edge),
             ..Minimum::default()
@@ -761,6 +770,7 @@ impl<'a> Converter<'a> {
     fn region_rules(
         &mut self,
         sets: &Sets,
+        usual: Option<usize>,
         [used, tracked]: [&[usize]; 2],
         out: &mut Vec<Rule>,
         lowest: &mut Lowest,
@@ -776,7 +786,9 @@ impl<'a> Converter<'a> {
             if t.kind != REGION || !present.contains(name) {
                 continue;
             }
-            let (distances, widths) = self.said(sets, t.fields, key);
+            let (distances, mut widths) = self.said(sets, t.fields, key);
+            // Tracks keep the widths of their nets where a region has only the usual set.
+            widths.set = widths.set.filter(|i| Some(*i) != usual);
             let who = Who::region(name);
             if widths != Widths::default() {
                 width_rules(sets, &widths, tracked, &who, None, out, lowest);

@@ -381,6 +381,7 @@ impl Converter<'_> {
             };
             for layer in &layers {
                 self.board.tracks.push(Track {
+                    group: None,
                     start,
                     mid,
                     end,
@@ -400,6 +401,7 @@ impl Converter<'_> {
         let get = |name: &str| r.number(name).unwrap_or(0.0) * MIL;
         let covered = |name: &str| r.number(name).map(|v| v <= rules::COVERED);
         Some(Via {
+            group: None,
             position: self.origin.place(get("centerX"), -get("centerY")),
             hole,
             size: size("viaDiameter")?.max(hole),

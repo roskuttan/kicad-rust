@@ -94,7 +94,6 @@ const FIXED: &[(u8, u8, &str, Option<Layer>)] = &[
     (PACKAGE, 0xfd, "ASSEMBLY_TOP", Some(Layer::F_FAB)),
 ];
 
-pub const CUTOUT: On = On { class: BOARD, sub: 0xe9 };
 pub const DESIGN_OUTLINE: On = On { class: BOARD, sub: 0xea };
 pub const OUTLINE: On = On { class: BOARD, sub: 0xfd };
 pub const PLACE_BOUND: [On; 2] =

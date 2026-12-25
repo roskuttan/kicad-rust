@@ -103,6 +103,32 @@ impl Board {
         (least < f64::from(below)).then(|| allowed(least))
     }
 
+    /// How many pairs of round holes are closer to each other than `below`, and a rule that
+    /// allows them all. Holes in the same place do not count.
+    pub fn close_holes(&self, below: Nm) -> (usize, Nm) {
+        let vias = self.vias.iter().filter(|v| !v.micro).map(|v| (v.position, v.hole / 2));
+        let mut all: Vec<(Pt, Nm)> = vias.collect();
+        for f in &self.footprints {
+            let round = f.pads.iter().filter_map(|p| Some((p.position, p.hole?.size)));
+            let round = round.filter(|(_, size)| size.x == size.y);
+            all.extend(round.map(|(at, size)| (f.global(at), size.x / 2)));
+        }
+        all.sort_by_key(|h| h.0.x);
+        let widest = all.iter().map(|h| h.1).max().unwrap_or(0);
+        let (mut count, mut least) = (0, f64::from(below));
+        for (i, a) in all.iter().enumerate() {
+            let reach = f64::from(a.1) + f64::from(widest) + f64::from(below);
+            for b in all[i + 1..].iter().take_while(|b| f64::from(b.0.x - a.0.x) < reach) {
+                let gap = a.0.distance(b.0) - f64::from(a.1) - f64::from(b.1);
+                if a.0 != b.0 && gap + SLACK < f64::from(below) {
+                    count += 1;
+                    least = least.min(gap);
+                }
+            }
+        }
+        (count, allowed(least))
+    }
+
     /// The lines around the board and its cut-outs.
     pub fn edge(&self) -> Vec<Segment> {
         let open = |points: &[Pt]| -> Vec<Segment> {
@@ -153,7 +179,7 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{Drawing, LayerSet, Pad};
+    use crate::board::{Drawing, Hole, LayerSet, Pad};
     use ecad_geom::pt;
 
     #[test]
@@ -167,6 +193,15 @@ mod tests {
         let mut f = Footprint { position: pt(10 * mm, 10 * mm), ..Footprint::default() };
         f.pads = vec![pad(0, 1), pad(mm + 200_000, 2), pad(4 * mm, 2), pad(mm + 100_000, 1)];
         b.footprints.push(f);
+        for x in [0, 700_000, 700_000, 5 * mm] {
+            let hole = Hole { size: pt(300_000, 300_000), slot: false };
+            let at = Footprint { position: pt(x, 0), ..Footprint::default() };
+            let own = Pad { hole: Some(hole), ..pad(0, 1) };
+            b.footprints.push(Footprint { pads: vec![own], ..at });
+        }
+        assert_eq!(b.close_holes(mm / 2), (2, 395_000));
+        assert_eq!(b.close_holes(mm / 4), (0, 245_000));
+        b.footprints.truncate(1);
         // The second and the last pad overlap.
         assert_eq!(b.closest_own_pads(mm), Some(195_000));
         assert_eq!(b.closest_own_pads(100_000), None);

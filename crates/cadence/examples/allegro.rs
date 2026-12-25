@@ -1,6 +1,6 @@
 //! What a file of Allegro is made of: `allegro FILE...`, or `allegro FILE nets|layers|kinds`.
 
-use ecad_cadence::allegro::blocks::{Block, Definitions, FilmName};
+use ecad_cadence::allegro::blocks::{Block, Definitions, FilmName, Value};
 use ecad_cadence::allegro::file::File;
 use std::collections::BTreeMap;
 
@@ -150,6 +150,72 @@ fn main() {
                             .map(|f| format!("{:x}={:?}", f.code, f.value))
                             .collect();
                         println!("{key:x} on {:x} {name} [{}]", on.sub, all.join(", "));
+                    }
+                }
+                "dimensions" => {
+                    let mut members: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+                    for (of, all) in f.groups() {
+                        all.into_iter().for_each(|g| members.entry(g).or_default().push(of));
+                    }
+                    for (key, b) in f.all() {
+                        let Block::Table(t) = b else { continue };
+                        if t.kind != 0x23 {
+                            continue;
+                        }
+                        print!("{key:x}");
+                        for field in f.fields(t.fields, key) {
+                            match &field.value {
+                                Value::List(all) => {
+                                    let all: Vec<i32> = all.iter().map(|v| *v as i32).collect();
+                                    print!(" {:x}={all:?}", field.code);
+                                }
+                                other => print!(" {:x}={other:?}", field.code),
+                            }
+                        }
+                        println!();
+                        for m in members.get(&key).into_iter().flatten() {
+                            match f.get(*m) {
+                                Some(Block::Graphic(g)) => {
+                                    print!("  graphic {:x}/{:x}", g.on.class, g.on.sub);
+                                    for (_, b) in f.from(g.first, *m) {
+                                        match b {
+                                            Block::Line(l) => print!(" {:?}-{:?}", l.start, l.end),
+                                            Block::Arc(l) => {
+                                                print!(" {:?}~{:?}", l.start, l.end);
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                    println!();
+                                }
+                                Some(Block::Placed(p)) => {
+                                    println!("  symbol at {:?} angle {}", p.at, p.angle);
+                                    for (k, b) in f.from(p.texts, *m) {
+                                        let Block::Text(t) = b else { continue };
+                                        let text = match f.get(t.letters) {
+                                            Some(b) => format!("{b:?}"),
+                                            None => String::new(),
+                                        };
+                                        println!(
+                                            "    text {k:x} {:x}/{:x} {text} at {:?} angle {}",
+                                            t.on.class, t.on.sub, t.at, t.angle
+                                        );
+                                    }
+                                    for (k, b) in f.from(p.graphics, *m) {
+                                        let Block::Graphic(g) = b else { continue };
+                                        print!("    lines {:x}/{:x}", g.on.class, g.on.sub);
+                                        for (_, b) in f.from(g.first, k) {
+                                            if let Block::Line(l) = b {
+                                                print!(" {:?}-{:?}", l.start, l.end);
+                                            }
+                                        }
+                                        println!();
+                                    }
+                                }
+                                Some(b) => println!("  {}", &format!("{b:?}")[..60]),
+                                None => {}
+                            }
+                        }
                     }
                 }
                 "groups" => {

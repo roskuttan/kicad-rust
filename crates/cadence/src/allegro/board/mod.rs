@@ -1,5 +1,6 @@
 //! Makes one of our boards out of a file.
 
+mod dims;
 mod draw;
 mod layers;
 mod models;
@@ -77,6 +78,8 @@ struct Converter<'a> {
     solids: HashMap<String, Vec<u8>>,
     /// The groups that things are in.
     groups: HashMap<Key, Vec<Key>>,
+    /// Our groups by the keys of theirs.
+    made: HashMap<Key, usize>,
     /// Copies of the silkscreen.
     silk: silk::Silk,
 }
@@ -132,6 +135,7 @@ impl<'a> Converter<'a> {
             bodies: Vec::new(),
             solids: HashMap::new(),
             groups: file.groups(),
+            made: HashMap::new(),
             silk: silk::Silk::default(),
         };
         for b in &file.blocks {
@@ -181,6 +185,7 @@ impl<'a> Converter<'a> {
 
     fn tracks(&mut self) {
         for (key, b) in self.file.all() {
+            let since = self.counts();
             match b {
                 Block::Track(t) if t.on.class == class::COPPER => {
                     let Some(net) = self.items.get(&key).copied() else { continue };
@@ -213,6 +218,7 @@ impl<'a> Converter<'a> {
                             net,
                             locked,
                             mask_opening: None,
+                            group: None,
                         });
                     }
                 }
@@ -228,8 +234,9 @@ impl<'a> Converter<'a> {
                         self.pad_on_board(v, net);
                     }
                 }
-                _ => {}
+                _ => continue,
             }
+            self.join_group(key, &since);
         }
     }
 
@@ -259,7 +266,9 @@ impl<'a> Converter<'a> {
         // Boundaries know which of the shapes were poured for them.
         for (key, b) in &all {
             if b.on().is_some_and(|o| o.class == class::BOUNDARY) && self.drawn.insert(*key) {
+                let since = self.counts();
                 self.copper_area(*key, b);
+                self.join_group(*key, &since);
             }
         }
         let shapes = self.file.all().filter(|(key, b)| {
@@ -268,7 +277,9 @@ impl<'a> Converter<'a> {
         all.extend(shapes);
         for (key, b) in all {
             if self.drawn.insert(key) {
+                let since = self.counts();
                 self.board_drawing(key, b);
+                self.join_group(key, &since);
             }
         }
     }

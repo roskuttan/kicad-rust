@@ -1,5 +1,6 @@
 //! Footprints on the board.
 
+use super::dims;
 use super::draw::{self, angle};
 use super::layers::{self, TextPlace, class};
 use super::{Converter, code};
@@ -109,10 +110,16 @@ impl<'a> Converter<'a> {
             for (own, b) in file.from(def.first, key) {
                 let Block::Placed(p) = b else { continue };
                 let c = components.get(&p.instance).unwrap_or(&none);
+                if c.reference.is_empty() && p.pads == 0 && dims::is_dimension(&name) {
+                    self.dimension(own, p);
+                    continue;
+                }
+                let since = self.counts();
                 let mut f = self.part(own, p, c, &name, &sides);
                 f.models.extend(model.clone());
                 self.finish(&mut f);
                 self.board.footprints.push(f);
+                self.join_group(own, &since);
             }
         }
     }

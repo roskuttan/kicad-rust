@@ -410,6 +410,7 @@ impl Converter<'_> {
             filled: false,
             capped: false,
             unconnected: self.unconnected(1),
+            group: None,
         })
     }
 }

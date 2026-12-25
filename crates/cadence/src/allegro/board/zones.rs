@@ -351,8 +351,17 @@ impl Converter<'_> {
                     copper.intersect(&both);
                     copper.area()
                 };
-                let (x, y) = (share(a), share(b));
-                let first = if x == y { areas[i].area() < areas[j].area() } else { x > y };
+                // The one with more than half of it wins. Ask the simpler one first.
+                let points = |z: &Zone| z.fills.iter().map(|f| f.1.len()).sum::<usize>();
+                let is_simpler = points(a) < points(b);
+                let own = share(if is_simpler { a } else { b });
+                let first = if own > both.area() / 2.0 {
+                    is_simpler
+                } else {
+                    let other = share(if is_simpler { b } else { a });
+                    let (x, y) = if is_simpler { (own, other) } else { (other, own) };
+                    if x == y { areas[i].area() < areas[j].area() } else { x > y }
+                };
                 if first { before[j].push(i) } else { before[i].push(j) }
             }
         }

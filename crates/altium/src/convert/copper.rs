@@ -255,6 +255,7 @@ impl Converter<'_> {
         for layer in self.layers_of(h.layer, "Tracks") {
             let mask_opening = mask_opening.filter(|_| layer.is_outer_copper());
             self.board.tracks.push(Track {
+                group: None,
                 start,
                 mid,
                 end,
@@ -464,6 +465,7 @@ impl Converter<'_> {
             );
             let outer = (top == Layer::F_CU, bottom == Layer::B_CU);
             let via = Via {
+                group: None,
                 position: v.position,
                 hole: v.hole,
                 size,

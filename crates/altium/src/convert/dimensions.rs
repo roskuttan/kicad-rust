@@ -159,6 +159,7 @@ impl Converter<'_> {
             ..Text::new(format!("{}{shown}{}", format.prefix, format.suffix), start, layer)
         };
         Dimension {
+            group: None,
             kind,
             start,
             end,

@@ -182,6 +182,7 @@ impl<'a> Converter<'a> {
             return;
         }
         self.board.tracks.push(Track {
+            group: None,
             start,
             mid,
             end,
@@ -221,6 +222,7 @@ impl<'a> Converter<'a> {
             self.report.item(Level::Changed, text, shape);
         }
         self.board.vias.push(Via {
+            group: None,
             position: n.at(),
             hole,
             size: size(0),
@@ -535,6 +537,7 @@ impl<'a> Converter<'a> {
         text.size = pt(size - pen, size - pen);
         text.thickness = Some(pen);
         self.board.dimensions.push(Dimension {
+            group: None,
             kind,
             start: a,
             end: b,
