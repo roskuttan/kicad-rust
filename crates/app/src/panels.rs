@@ -58,9 +58,12 @@ impl App {
     pub(crate) fn interface(&mut self, window: Area) {
         self.ui.blocked = self.palette.is_some() || self.question.is_some();
         if self.doc.is_some() {
-            self.bar();
+            let bar = self.bar(window);
             if self.panels {
-                self.side(window);
+                // Below the bar if there is no room next to it.
+                let beside = bar.right() + theme::MARGIN <= window.w - SIDE - theme::MARGIN;
+                let top = if beside { 0.0 } else { bar.bottom() };
+                self.side(window, top + theme::MARGIN);
             }
             self.status(window);
         } else {
@@ -82,8 +85,9 @@ impl App {
         }
     }
 
-    fn bar(&mut self) {
-        let Some(doc) = &self.doc else { return };
+    /// Returns where it is.
+    fn bar(&mut self, window: Area) -> Area {
+        let Some(doc) = &self.doc else { return Area::default() };
         let (mut name, unsaved) = (doc.name(), self.is_unsaved());
         let pages = doc.pages.as_ref().filter(|p| p.design.sheets.len() > 1);
         if let Some(pages) = pages {
@@ -93,10 +97,19 @@ impl App {
         let (undo, redo) = (doc.can_undo(), doc.can_redo());
         let title = text(theme::BODY, theme::TEXT).semibold();
         let name_width = self.ui.width(&name, title).min(300.0);
-        let (search, buttons) = (220.0, if on_board { 6.0 } else { 5.0 } * 36.0);
+        let buttons = if on_board { 6.0 } else { 5.0 } * 36.0;
         let halves = if self.has_other_half() { HALVES + 12.0 } else { 0.0 };
-        let width = 44.0 + name_width + 16.0 + halves + search + 8.0 + buttons + 2.0;
-        let area = Area::new(theme::MARGIN, theme::MARGIN, width, BAR);
+        let fixed = 44.0 + 16.0 + halves + 8.0 + buttons + 2.0;
+        // In a narrow window the search shrinks to its icon first, then the name.
+        let room = window.w - 2.0 * theme::MARGIN - fixed;
+        let beside = room - SIDE - theme::MARGIN;
+        let room = if self.panels && beside >= 34.0 + 60.0 { beside } else { room };
+        let search = match room - name_width {
+            left if left < 100.0 => 34.0,
+            left => left.min(220.0),
+        };
+        let name_width = name_width.min((room - search).max(60.0));
+        let area = Area::new(theme::MARGIN, theme::MARGIN, fixed + name_width + search, BAR);
         self.ui.panel(area);
         let mut row = area.inset(6.0, 6.0);
         if self.ui.icon_button("open", row.cut_left(34.0), Icon::Folder, false) {
@@ -121,11 +134,15 @@ impl App {
         let edge = theme::PANEL_EDGE.mix(theme::FAINT, edge);
         self.ui.frame(field, theme::SMALL_RADIUS, theme::FIELD, edge);
         let mut inner = field;
-        self.ui.icon(inner.cut_left(30.0), Icon::Search, 15.0, theme::FAINT);
+        self.ui.icon(inner.cut_left(30.0f32.min(search)), Icon::Search, 15.0, theme::FAINT);
         inner.cut_right(10.0);
-        let quiet = text(theme::BODY, theme::QUIET);
-        self.ui.text(inner, Side::Left, "Part, net or command", quiet);
-        self.ui.text(inner, Side::Right, "Ctrl K", text(theme::SMALL, theme::FAINT));
+        if search > 200.0 {
+            self.ui.text(inner, Side::Right, "Ctrl K", text(theme::SMALL, theme::FAINT));
+        }
+        if search > 34.0 {
+            let quiet = text(theme::BODY, theme::QUIET);
+            self.ui.text(inner, Side::Left, "Part, net or command", quiet);
+        }
         if r.clicked {
             self.run(Command::Search);
         }
@@ -143,6 +160,7 @@ impl App {
         tools.push((Icon::Fit, true, false, Command::Fit));
         tools.push((Icon::Panels, true, false, Command::Panels));
         self.tools(row, &tools);
+        area
     }
 
     /// Shows which half of the project is seen. A click goes to the other one.
@@ -216,9 +234,9 @@ impl App {
         self.ui.text(inner, Side::Right, keys, side);
     }
 
-    fn side(&mut self, window: Area) {
+    fn side(&mut self, window: Area, top: f32) {
         let x = window.w - SIDE - theme::MARGIN;
-        let room = window.h - 2.0 * theme::MARGIN;
+        let room = window.h - top - theme::MARGIN;
         let Some(doc) = &self.doc else { return };
         let sheets = doc.pages.as_ref().map(|p| p.design.sheets.len());
         let list = match sheets {
@@ -228,14 +246,14 @@ impl App {
         };
         let has_facts = !doc.selection.is_empty();
         let most = if has_facts { room * 0.5 } else { room };
-        let upper = Area::new(x, theme::MARGIN, SIDE, list.min(most));
+        let upper = Area::new(x, top, SIDE, list.min(most));
         match sheets {
             Some(1) => {}
             Some(_) => self.sheets(upper),
             None => self.layers(upper),
         }
         if has_facts {
-            let y = if list > 0.0 { upper.bottom() + 10.0 } else { theme::MARGIN };
+            let y = if list > 0.0 { upper.bottom() + 10.0 } else { top };
             self.facts(Area::new(x, y, SIDE, window.h - theme::MARGIN - y));
         }
     }
