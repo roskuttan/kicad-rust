@@ -8,6 +8,7 @@
 //! ```
 
 mod annotate;
+mod clip;
 mod convert;
 mod edit;
 mod items;
@@ -17,6 +18,7 @@ mod motion;
 mod place;
 mod read;
 
+pub use clip::Pasted;
 pub use ecad_edit::EditError;
 pub use edit::Edit;
 pub use layer::{Layer, LayerSet};

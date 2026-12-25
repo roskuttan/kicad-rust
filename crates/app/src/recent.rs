@@ -16,6 +16,9 @@ pub(crate) fn own_file(name: &str, variable: &str, usual: &str) -> Option<PathBu
     Some(base.join("ecad").join(name))
 }
 
+/// How many are listed.
+pub(crate) const MOST: usize = 8;
+
 fn file() -> Option<PathBuf> {
     own_file("recent", "XDG_STATE_HOME", ".local/state")
 }
@@ -26,10 +29,13 @@ pub fn load() -> Vec<PathBuf> {
     text.lines().map(PathBuf::from).filter(|p| p.is_file()).collect()
 }
 
-/// Saves the list. Not being able to is no reason to bother anyone.
+/// Saves the list, with those that another window has opened meanwhile. Not being able to is no reason to bother anyone.
 pub fn save(paths: &[PathBuf]) {
     let Some(file) = file() else { return };
-    let lines: Vec<String> = paths
+    let others = load().into_iter().filter(|p| !paths.contains(p));
+    let mut all: Vec<PathBuf> = paths.iter().cloned().chain(others).collect();
+    all.truncate(MOST);
+    let lines: Vec<String> = all
         .iter()
         .filter_map(|p| std::path::absolute(p).ok()?.to_str().map(str::to_owned))
         .collect();

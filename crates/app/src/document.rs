@@ -115,6 +115,7 @@ pub struct Document {
     pub loose: Option<Loose>,
     pub(crate) search: Search,
     pub(crate) filling: Filling,
+    pub(crate) laid: crate::clip::Laid,
 }
 
 const FRONT: [Layer; 6] = [
@@ -260,6 +261,7 @@ impl Document {
             loose: None,
             search: Search::Due,
             filling: Filling::default(),
+            laid: Default::default(),
         };
         doc.redraw();
         doc

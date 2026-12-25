@@ -247,6 +247,10 @@ impl Document {
         self.selection.iter().map(kept).collect()
     }
 
+    pub(crate) fn nodes_on_page(&self, nodes: &[NodeId]) -> Vec<Target> {
+        self.found_on_page(&nodes.iter().map(|n| Kept::Node(*n)).collect::<Vec<_>>())
+    }
+
     /// Those of these things that are still there.
     fn found_on_page(&self, kept: &[Kept]) -> Vec<Target> {
         let Some(pages) = &self.pages else { return Vec::new() };

@@ -7,6 +7,7 @@
 mod area;
 mod bends;
 mod classes;
+mod clip;
 mod components;
 mod connection;
 mod convert;
