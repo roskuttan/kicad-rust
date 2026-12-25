@@ -42,7 +42,7 @@ pub struct Loose {
 }
 
 impl Loose {
-    fn of(board: &Board) -> Loose {
+    pub(crate) fn of(board: &Board) -> Loose {
         let nets = ecad_connect::anchors(board, CURVES, None);
         let of_net = |(&net, all): (&NetId, &Vec<Anchor>)| {
             let line = |ends: [usize; 2]| Line { net, ends: ends.map(|i| all[i]) };
@@ -206,7 +206,7 @@ impl App {
             Search::Due => {
                 let (send, result) = channel();
                 let (wake, board) = (self.wake.clone(), doc.board.clone());
-                rayon::spawn(move || {
+                self.compute.pool.spawn(move || {
                     let found = Loose::of(&board);
                     // Before the answer, so that the next change need not copy the board.
                     drop(board);

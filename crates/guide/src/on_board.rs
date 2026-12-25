@@ -2,12 +2,10 @@
 
 use crate::tip::{Fix, Level, Mark, Shape, Tip};
 use ecad_board::{Board, EditError, Footprint, Layer, NetId, Pad, PadKind};
-use ecad_connect::{Contacts, Groups, Joins, pieces};
+use ecad_connect::{Anchor, anchors, missing};
 use ecad_geom::{MM, Nm, Pt, Rect, format_mm, pt};
 use ecad_poly::PolySet;
-use ecad_rules::Item;
 use ecad_shape::closed::{Closed, board_area, courtyard};
-use ecad_shape::item::Outlines;
 use ecad_shape::{Shape as Body, Tree};
 use std::collections::{HashMap, HashSet};
 
@@ -243,32 +241,15 @@ pub(crate) struct Joined {
 }
 
 pub(crate) fn joined(board: &Board) -> Joined {
-    let outlines = Outlines::without_rules(board, MAX_ERROR);
-    let contacts = Contacts::new(&outlines);
-    let (pieces, joins) = (pieces(board), Joins::of(board));
-    let count = contacts.items.len();
-    let mut groups = Groups::new(count + pieces.len());
-    for (i, links) in contacts.links.iter().enumerate() {
-        links.iter().for_each(|&j| groups.join(i, j as usize));
+    let left: usize = anchors(board, MAX_ERROR, None)
+        .into_values()
+        .map(|all| missing(&all.iter().map(Anchor::place).collect::<Vec<_>>()).len())
+        .sum();
+    let mut pads: HashMap<NetId, usize> = HashMap::new();
+    for p in board.footprints.iter().flat_map(|f| &f.pads).filter(|p| p.net != NetId::NONE) {
+        *pads.entry(p.net).or_default() += 1;
     }
-    for (k, p) in pieces.iter().enumerate() {
-        for i in contacts.touched_by(p, &joins) {
-            if contacts.items[i as usize].net == p.net {
-                groups.join(count + k, i as usize);
-            }
-        }
-    }
-    // Only pads need to be joined. A piece of track that leads nowhere is not a connection.
-    let mut pads: HashMap<NetId, (HashSet<usize>, usize)> = HashMap::new();
-    for (i, c) in contacts.items.iter().enumerate() {
-        if matches!(c.item, Item::Pad(..)) && c.net != NetId::NONE {
-            let net = pads.entry(c.net).or_default();
-            net.0.insert(groups.of(i));
-            net.1 += 1;
-        }
-    }
-    pads.values().fold(Joined::default(), |sum, (groups, pads)| Joined {
-        done: sum.done + pads - groups.len(),
-        total: sum.total + pads - 1,
-    })
+    // A piece of track that leads nowhere is one more to join.
+    let total = pads.values().map(|n| n - 1).sum::<usize>().max(left);
+    Joined { done: total - left, total }
 }

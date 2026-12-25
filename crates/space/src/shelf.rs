@@ -2,8 +2,9 @@
 
 use crate::{Source, Space};
 use ecad_board::Board;
+use ecad_compute::Compute;
 use ecad_solid::{Error, Fineness, Material, Piece, Solid};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -19,7 +20,10 @@ type Found = Option<Arc<Solid>>;
 pub struct Shelf {
     /// `None` while a model is being read, and `Some(None)` if it could not be.
     models: HashMap<Source, Option<Found>>,
-    pool: Option<rayon::ThreadPool>,
+    /// Where they are read.
+    pub compute: Compute,
+    /// Models whose turn has not come, with their bytes if they are in the board.
+    queue: VecDeque<(Source, Option<Vec<u8>>)>,
     folder: Option<PathBuf>,
     sender: Sender<(Source, Result<Solid, Error>)>,
     done: Receiver<(Source, Result<Solid, Error>)>,
@@ -32,18 +36,19 @@ pub struct Shelf {
 impl Shelf {
     /// `wake` is called from another thread whenever [`Shelf::update`] has something to do. In
     /// `folder` read models are kept.
-    pub fn new(folder: Option<PathBuf>, wake: impl Fn() + Send + Sync + 'static) -> Shelf {
+    pub fn new(
+        folder: Option<PathBuf>,
+        compute: Compute,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Shelf {
         let (sender, done) = channel();
-        // Not the threads that everything else uses. Some models take seconds.
-        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(cores.saturating_sub(1).max(1));
-        let pool = pool.thread_name(|i| format!("models {i}")).build().ok();
-        if let (Some(folder), Some(pool)) = (folder.clone(), &pool) {
-            pool.spawn(move || tidy(&folder, MOST));
+        if let Some(folder) = folder.clone() {
+            compute.pool.spawn(move || tidy(&folder, MOST));
         }
         Shelf {
             models: HashMap::new(),
-            pool,
+            compute,
+            queue: VecDeque::new(),
             folder,
             sender,
             done,
@@ -65,18 +70,25 @@ impl Shelf {
                 Source::Embedded(name, _) => ecad_project::embedded_file(&board.doc, name),
                 Source::File(_) => None,
             };
-            let (source, sender) = (source.clone(), self.sender.clone());
+            self.queue.push_back((source.clone(), bytes));
+        }
+        self.go_on();
+    }
+
+    /// Starts a few of those that wait. Some models take seconds, so other work on the same
+    /// threads must not have to wait for all of them.
+    fn go_on(&mut self) {
+        let most = 4 * self.compute.pool.current_num_threads();
+        while self.waiting - self.queue.len() < most {
+            let Some((source, bytes)) = self.queue.pop_front() else { return };
+            let sender = self.sender.clone();
             let (folder, wake) = (self.folder.clone(), self.wake.clone());
-            let work = move || {
+            self.compute.pool.spawn(move || {
                 let solid = read(&source, bytes, folder.as_deref());
                 // Nobody waits any more if this fails.
                 let _ = sender.send((source, solid));
                 wake();
-            };
-            match &self.pool {
-                Some(pool) => pool.spawn(work),
-                None => work(),
-            }
+            });
         }
     }
 
@@ -87,6 +99,7 @@ impl Shelf {
             self.take(done);
             any = true;
         }
+        self.go_on();
         any
     }
 
@@ -95,6 +108,7 @@ impl Shelf {
         while self.waiting > 0 {
             let Ok(done) = self.done.recv() else { return };
             self.take(done);
+            self.go_on();
         }
     }
 
@@ -265,6 +279,7 @@ fn unpack(bytes: &[u8]) -> Option<Solid> {
 mod tests {
     use super::*;
     use crate::{Finder, Part, Place, Room};
+    use ecad_compute::Choice;
 
     const BOX: &str = "#VRML V2.0 utf8\nShape { appearance Appearance { material Material { \
         diffuseColor 1 0 0 } } geometry Box { size 1 2 3 } }";
@@ -300,7 +315,7 @@ mod tests {
         space.parts = vec![part(file.clone()), part(file.clone()), part(folder.join("b.wrl"))];
         let kept = folder.join("kept");
         for _ in 0..2 {
-            let mut shelf = Shelf::new(Some(kept.clone()), || {});
+            let mut shelf = Shelf::new(Some(kept.clone()), Compute::new(Choice::default()), || {});
             shelf.fetch(&board, &space);
             assert_eq!(shelf.waiting(), 2);
             shelf.finish();

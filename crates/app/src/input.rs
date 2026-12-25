@@ -27,8 +27,10 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    F1,
     F5,
     F8,
+    F9,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -65,6 +67,8 @@ pub enum Event {
     File(PathBuf),
     /// A new project was asked for, at `folder/name`.
     Create(PathBuf),
+    /// The graphics cards of this computer.
+    Cards(Vec<crate::prefs::Card>),
     LostFocus,
 }
 

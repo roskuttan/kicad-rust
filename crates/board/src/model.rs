@@ -276,7 +276,7 @@ impl Corners {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Track {
     pub node: NodeId,
     pub start: Pt,
@@ -307,7 +307,7 @@ pub enum ViaKind {
     Micro,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Via {
     pub node: NodeId,
     pub kind: ViaKind,

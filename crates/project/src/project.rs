@@ -1,4 +1,4 @@
-use crate::NetClasses;
+use crate::{NetClasses, NumberRules};
 use serde_json::Value;
 use std::path::Path;
 
@@ -25,6 +25,7 @@ pub struct Project {
     pub page_frame: String,
     pub board_frame: String,
     pub classes: NetClasses,
+    pub numbers: NumberRules,
 }
 
 /// How solder mask and paste differ from the copper, in millimetres. Boards say this themselves,
@@ -158,6 +159,7 @@ impl Project {
             page_frame: String::new(),
             board_frame: String::new(),
             classes: NetClasses::default(),
+            numbers: NumberRules::default(),
         }
     }
 
@@ -208,6 +210,7 @@ impl Project {
         self.page_frame = text(&sch["page_layout_descr_file"]);
         self.board_frame = text(&json["pcbnew"]["page_layout_descr_file"]);
         self.drawing.take(&sch["drawing"]);
+        self.numbers = NumberRules::read(sch);
         // KiCad 6 had one value for both.
         let ratio = sch["drawing"]["text_offset_ratio"].as_f64();
         if let (Some(0), Some(ratio)) = (sch["meta"]["version"].as_i64(), ratio) {

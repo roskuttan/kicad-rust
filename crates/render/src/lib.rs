@@ -12,6 +12,7 @@ use ecad_scene::{Scene, Surface};
 use picture::{GpuTile, Textures};
 use std::fmt;
 use std::mem::{offset_of, size_of};
+use std::ops::Range;
 use wgpu::util::DeviceExt;
 
 const SAMPLES: u32 = 4;
@@ -119,13 +120,40 @@ impl Model {
     fn has_picture(&self, surface: Surface) -> bool {
         self.pictures.iter().any(|(s, p)| *s == surface && p.is_some())
     }
+
+    /// Leaves some items out from now on, and shows all others again. They have to be in order.
+    /// `scene` is the one that was uploaded.
+    pub fn hide(&mut self, scene: &Scene, items: &[u32]) {
+        for ((_, gpu), sheet) in self.sheets.iter_mut().zip(&scene.sheets) {
+            let bars = items.iter().map(|&i| sheet.bars_of(i));
+            gpu.shown_bars = others(sheet.bars.len(), bars);
+            let triangles = items.iter().map(|&i| sheet.triangles_of(i));
+            let corners = triangles.map(|t| t.start * 3..t.end * 3);
+            gpu.shown_mesh = others(sheet.indices.len(), corners);
+        }
+    }
 }
 
 struct GpuSheet {
     bars: Option<wgpu::Buffer>,
-    bar_count: u32,
     mesh: Option<(wgpu::Buffer, wgpu::Buffer)>,
-    index_count: u32,
+    /// The pieces of both that are drawn: bars, and indices of the mesh.
+    shown_bars: Vec<Range<u32>>,
+    shown_mesh: Vec<Range<u32>>,
+}
+
+/// What is left of `count` things without these pieces, which are in order.
+fn others(count: usize, pieces: impl IntoIterator<Item = Range<usize>>) -> Vec<Range<u32>> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    let end = std::iter::once(count..count);
+    for piece in pieces.into_iter().filter(|p| !p.is_empty()).chain(end) {
+        if from < piece.start {
+            out.push(from as u32..piece.start as u32);
+        }
+        from = piece.end;
+    }
+    out
 }
 
 struct Targets {
@@ -423,9 +451,9 @@ impl Renderer {
                 buffer("indices", bytemuck::cast_slice(&s.indices), wgpu::BufferUsages::INDEX);
             GpuSheet {
                 bars: buffer("bars", bytemuck::cast_slice(&bars), wgpu::BufferUsages::VERTEX),
-                bar_count: bars.len() as u32,
                 mesh: vertices.zip(indices),
-                index_count: s.indices.len() as u32,
+                shown_bars: others(s.bars.len(), []),
+                shown_mesh: others(s.indices.len(), []),
             }
         };
         let tiles: Vec<GpuTile> = scene
@@ -533,12 +561,16 @@ impl Renderer {
                     p.set_pipeline(&self.triangles);
                     p.set_vertex_buffer(0, vertices.slice(..));
                     p.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                    p.draw_indexed(0..sheet.index_count, 0, 0..1);
+                    for piece in &sheet.shown_mesh {
+                        p.draw_indexed(piece.clone(), 0, 0..1);
+                    }
                 }
                 if let Some(bars) = &sheet.bars {
                     p.set_pipeline(&self.bars);
                     p.set_vertex_buffer(0, bars.slice(..));
-                    p.draw(0..4, 0..sheet.bar_count);
+                    for piece in &sheet.shown_bars {
+                        p.draw(0..4, piece.clone());
+                    }
                 }
             }
             let mut p =
@@ -681,4 +713,22 @@ pub async fn open(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)
         .request_device(&wgpu::DeviceDescriptor { required_limits, ..Default::default() })
         .await
         .map_err(|e| Error::NoDevice(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::others;
+
+    #[test]
+    fn what_is_left_of_a_row_without_some_pieces() {
+        let left = |count, pieces: &[(usize, usize)]| -> Vec<(u32, u32)> {
+            let pieces = pieces.iter().map(|&(from, to)| from..to);
+            others(count, pieces).into_iter().map(|p| (p.start, p.end)).collect()
+        };
+        assert_eq!(left(9, &[]), [(0, 9)]);
+        assert_eq!(left(9, &[(0, 2), (2, 3), (5, 5), (7, 9)]), [(3, 7)]);
+        assert_eq!(left(9, &[(4, 5)]), [(0, 4), (5, 9)]);
+        assert_eq!(left(3, &[(0, 3)]), []);
+        assert_eq!(left(0, &[]), []);
+    }
 }

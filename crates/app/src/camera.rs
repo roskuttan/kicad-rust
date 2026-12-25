@@ -176,6 +176,12 @@ impl Camera {
         self.motion = Motion::Still;
     }
 
+    /// Looks at a point from the front or the back, with this many pixels per nanometre.
+    pub fn look(&mut self, center: Point, scale: f64, flipped: bool) {
+        self.set(Pose { center, scale: scale.clamp(FARTHEST, CLOSEST) });
+        self.flipped = flipped;
+    }
+
     /// Glides until all of `area` is seen, no closer than `closest` pixels per nanometre.
     pub fn fly(&mut self, area: Rect, insets: Insets, closest: f64) {
         if let Some(to) = self.pose_for(area, insets, closest) {

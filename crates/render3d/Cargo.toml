@@ -19,6 +19,7 @@ pollster = "0.4"
 wgpu = "31"
 
 [dev-dependencies]
+ecad-compute.workspace = true
 ecad-library.workspace = true
 png = "0.18"
 

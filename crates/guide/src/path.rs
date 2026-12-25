@@ -110,7 +110,7 @@ impl Step {
             (State::Done, Stage::Make) => "files ready".to_owned(),
             (State::Open, Stage::Schematic) if self.total == 0 => "empty".to_owned(),
             (State::Open, Stage::Schematic) if left > 0 => of(left, "pin open", "pins open"),
-            (State::Open, Stage::Tracks) => format!("{} of {}", self.done, self.total),
+            (State::Open, Stage::Tracks) => format!("{left} to connect"),
             (State::Open, Stage::Parts | Stage::Placement) if left > 0 => {
                 format!("{left} to go")
             }
@@ -194,6 +194,16 @@ impl Path {
         self
     }
 
+    /// For a program that cannot check boards: that step is left out.
+    pub fn unchecked(mut self) -> Path {
+        let ready = self.steps[Stage::Check as usize].state != State::Ahead;
+        self.steps[Stage::Check as usize].state = State::Missing;
+        if ready {
+            self.steps[Stage::Make as usize].state = State::Open;
+        }
+        self
+    }
+
     /// The files for the manufacturer were written, and nothing was changed since.
     pub fn made(mut self) -> Path {
         self.steps[Stage::Make as usize].state = State::Done;
@@ -210,8 +220,12 @@ impl Path {
     }
 
     pub fn next(&self) -> Option<Next> {
-        let stage = self.stage()?;
-        let step = self.step(stage);
+        self.next_in(self.stage()?)
+    }
+
+    /// What comes next in this step, if it is open.
+    pub fn next_in(&self, stage: Stage) -> Option<Next> {
+        let step = Some(self.step(stage)).filter(|s| s.state == State::Open)?;
         let next = |title: &str, says: &str, act| {
             let (title, says) = (title.to_owned(), says.to_owned());
             Some(Next { stage, title, says, lesson: Some(stage.lesson()), act })
@@ -236,8 +250,8 @@ impl Path {
             ),
             Stage::Tracks => next(
                 "Connect the pads with tracks",
-                "Thin lines show which pads still belong together. Draw copper along them, or let \
-                 all of them be routed at once.",
+                "Thin lines show which pads still belong together. Copper has to join them, on the \
+                 front, on the back, or on both with vias in between.",
                 Act::RouteAll,
             ),
             Stage::Check => next(

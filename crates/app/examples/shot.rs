@@ -2,7 +2,8 @@
 //!
 //! `shot BOARD WIDTH HEIGHT SCALE STEP...` where a step is one of
 //! `at X Y`, `press`, `release`, `click`, `middle`, `wheel N`, `key NAME`, `type TEXT`, `new FOLDER/NAME`,
-//! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `sleep SECONDS` for work in the background, `save FILE`, `time`, and `took` for the step before
+//! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `sleep SECONDS` for work in the background, `models` until all 3D models
+//! are read, `save FILE`, `time`, and `took` for the step before
 //! it. Places are in points.
 
 use ecad_app::app::App;
@@ -45,7 +46,11 @@ fn main() -> Outcome<()> {
         texture_binding_view_dimension: None,
     });
     let stage = Stage::new(device, queue, texture.format());
-    let app = App::new(size, scale, Arc::new(|| {}));
+    let mut app = App::new(size, scale, Arc::new(|| {}));
+    app.depth.folder = std::env::var_os("ECAD_MODELS").map(Into::into);
+    // Where courses put their projects.
+    app.home = std::env::var_os("ECAD_HOME").map(Into::into);
+    app.recent = ecad_app::recent::load();
     let mut run = Run { app, stage, texture, size, now: 0.0, took: 0.0 };
     if board != "-" {
         let from = Instant::now();
@@ -85,6 +90,13 @@ fn main() -> Outcome<()> {
                 std::thread::sleep(std::time::Duration::from_secs_f64(next()?.parse()?));
                 run.settle(0.1);
             }
+            "models" => {
+                while run.app.depth.waiting() > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    run.settle(0.02);
+                }
+                run.settle(0.2);
+            }
             "wait" => run.settle(next()?.parse()?),
             "save" => run.save(next()?)?,
             "time" => run.time(),
@@ -101,7 +113,9 @@ fn key(name: &str) -> Outcome<Key> {
         ("escape", ..) => Key::Escape,
         ("enter", ..) => Key::Enter,
         ("tab", ..) => Key::Tab,
+        ("f1", ..) => Key::F1,
         ("f8", ..) => Key::F8,
+        ("f9", ..) => Key::F9,
         ("home", ..) => Key::Home,
         ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,
@@ -178,11 +192,15 @@ impl Run {
     }
 
     fn save(&mut self, path: &str) -> Outcome<()> {
-        while self.app.is_looking_for_loose() {
+        while self.app.is_looking_for_loose() || self.app.guide.is_asking() {
             std::thread::sleep(std::time::Duration::from_millis(1));
             self.app.update([], self.now);
         }
-        while self.draw() {
+        // Some things never come to rest, such as the drawings in lessons.
+        for _ in 0..240 {
+            if !self.draw() {
+                break;
+            }
             self.finish();
             self.now += 1.0 / 60.0;
             self.app.update([], self.now);

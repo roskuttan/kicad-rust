@@ -1,6 +1,6 @@
 use ecad_geom::{Pt, parse_mm};
 use ecad_library::Libraries;
-use ecad_schematic::Design;
+use ecad_schematic::{Design, Renumber};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -33,6 +33,7 @@ pub fn run(schematic: &str, id: &str, place: &[&str]) -> crate::Outcome {
             let at = start + Pt { x: column * 50_800_000, y: row * 50_800_000 };
             new.push(e.add_symbol(&s.doc, &s.id, at, 1)?);
         }
+        all.number_symbols(page, &new, Renumber::New)?;
         ecad_scene::place_fields(all, page, &new, false)
     })?;
     let (path, page) = &design.pages[page];
