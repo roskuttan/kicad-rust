@@ -3,9 +3,9 @@
 use crate::cell::LEAST;
 use crate::element::{Curve, Does};
 use crate::heat::resistor_watts;
-use crate::{Bench, Grade, State, Work, amps, three};
+use crate::{Bench, Grade, Losses, Mostly, Reached, State, Work, amps, three};
 use ecad_board::NetId;
-use ecad_roles::Kind;
+use ecad_roles::{Kind, NetKind};
 
 /// Something that looks wrong, or close to it.
 #[derive(Clone, PartialEq, Debug)]
@@ -18,10 +18,54 @@ pub struct Note {
     pub text: String,
 }
 
+/// The part of a supply that may get lost in the copper.
+const SPARE: f64 = 0.03;
+
 /// From here on a part is too hot, in °C.
 const HOT: f64 = 110.0;
 
 impl Bench<'_> {
+    /// What the copper takes too much of, or doesn't reach. `most` belongs to `losses`.
+    pub fn copper_notes(&self, most: &State, losses: &Losses) -> Vec<Note> {
+        let view = self.view();
+        let mut out = Vec::new();
+        for w in losses.ways.iter().filter(|w| !w.apart.is_empty()) {
+            let names: Vec<String> = w.apart.iter().take(5).map(|&p| view.name(p)).collect();
+            let more = if w.apart.len() > names.len() { " and others" } else { "" };
+            let text = format!(
+                "No copper joins {} to {}{more} on {}, so what is lost there is missing.",
+                view.name(w.from),
+                names.join(", "),
+                view.net_name(w.net)
+            );
+            out.push(Note { part: Some(w.from), net: Some(w.net), is_bad: true, text });
+        }
+        for w in losses.ways.iter().filter(|w| view.roles.kind(w.net) != NetKind::Ground) {
+            let volts = most.volts[w.net.0 as usize];
+            // One note for each net, about the part that is worst off.
+            let is_much = |r: &&Reached| volts.abs() > 0.5 && r.volts.abs() > SPARE * volts.abs();
+            let Some(worst) = w.to.first().filter(is_much) else {
+                continue;
+            };
+            let place = match w.mostly {
+                Mostly::Tracks { layer, width } => {
+                    format!("tracks of {} mm on {}", three(width), layer.name())
+                }
+                Mostly::Vias => "vias".to_owned(),
+                Mostly::Areas => "areas".to_owned(),
+            };
+            let text = format!(
+                "Only {} V of the {} V of {} arrive at {}. The rest is lost in the copper, mostly in {place}.",
+                three(volts + worst.volts),
+                three(volts),
+                view.net_name(w.net),
+                view.name(worst.part),
+            );
+            out.push(Note { part: Some(worst.part), net: Some(w.net), is_bad: false, text });
+        }
+        out
+    }
+
     /// Compares what was found with what parts can take. The worst first.
     /// `charging` is the state with the chargers at work, if there are any.
     pub fn notes(&self, normal: &State, most: &State, charging: Option<&State>) -> Vec<Note> {

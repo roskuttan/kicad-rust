@@ -2,6 +2,7 @@
 
 use crate::element::Does;
 use crate::{Bench, Note, State, Work, three};
+use std::collections::HashMap;
 
 /// A cell counts as empty here, in volts. Below that its protection cuts it off soon.
 pub(crate) const EMPTY: f64 = 3.0;
@@ -28,7 +29,9 @@ impl Bench<'_> {
     /// warmest. `None` if there are none, or what they do isn't known.
     pub fn charging(&self) -> Result<Option<State>, String> {
         let has_one = self.elements.iter().any(|e| matches!(e.does, Does::Charger { .. }));
-        has_one.then(|| self.run_with(Work::Normal, true, Some((None, EMPTY)))).transpose()
+        has_one
+            .then(|| self.run_with(Work::Normal, true, Some((None, EMPTY)), &HashMap::new()))
+            .transpose()
     }
 
     /// Supplies that get too low while a battery still has something in it. The voltages of the
@@ -53,7 +56,8 @@ impl Bench<'_> {
                 let first = found.next()?;
                 Some(found.fold(first, |a, b| if b.1 < a.1 { b } else { a }).0)
             };
-            let at = |volts| self.run_with(Work::Most, false, Some((Some(i), volts)));
+            let at =
+                |volts| self.run_with(Work::Most, false, Some((Some(i), volts)), &HashMap::new());
             let Some(mut net) = low(&at(EMPTY)?) else { continue };
             let (mut bad, mut good) = (EMPTY, (input.volts / cells).max(USUAL));
             if low(&at(good)?).is_some() {
