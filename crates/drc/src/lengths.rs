@@ -9,7 +9,8 @@ use ecad_board::NetId;
 use ecad_connect::{Length, Lengths};
 use ecad_finding::Finding;
 use ecad_geom::Nm;
-use ecad_rules::{self as rules, Constraint, Item, Limit, Rule, Severity};
+use ecad_rules::{self as rules, Constraint, Item, Limit, Range, Rule, Severity};
+use ecad_sexpr::NodeId;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 
@@ -87,6 +88,75 @@ fn ruled<'a>(site: &Site<'a>, lengths: &Lengths) -> Vec<Ruled<'a>> {
         Some(Ruled { rule, connections })
     });
     ruled.collect()
+}
+
+/// Some copper that is measured as one, such as the tracks, vias and pads of a net.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Stretch {
+    pub net: NetId,
+    pub items: Vec<NodeId>,
+    pub length: Length,
+}
+
+/// What a rule about lengths compares.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Compared {
+    /// Each connection with the range.
+    Each,
+    /// Each connection with the longest one. The range is how much shorter it may be.
+    All,
+    /// The two lines of each pair.
+    Pairs,
+}
+
+/// A rule about how long connections are, and all that it applies to.
+#[derive(Clone, PartialEq, Debug)]
+pub struct LengthRule {
+    pub title: String,
+    pub compared: Compared,
+    pub range: Range,
+    /// The range is in attoseconds, not in nanometres.
+    pub is_time: bool,
+    pub stretches: Vec<Stretch>,
+}
+
+pub(crate) fn rules(site: &Site) -> Vec<LengthRule> {
+    let lengths = Lengths::new(site.network, site.rules);
+    let mut found = Vec::new();
+    for ruled in ruled(site, &lengths) {
+        for kind in [rules::Kind::Length, rules::Kind::Skew] {
+            let Some((limit, _)) = ruled.limit(kind) else { continue };
+            let compared = match kind {
+                rules::Kind::Length => Compared::Each,
+                _ if limit.options.within_pairs => Compared::Pairs,
+                _ => Compared::All,
+            };
+            let stretch = |c: &Connection| Stretch {
+                net: c.net,
+                items: c.items.iter().filter_map(|i| i.node()).collect(),
+                length: c.length,
+            };
+            found.push(LengthRule {
+                title: limit.title(),
+                compared,
+                range: limit.range,
+                is_time: limit.options.is_time,
+                stretches: ruled.connections.iter().map(stretch).collect(),
+            });
+        }
+    }
+    found
+}
+
+/// How long some tracks, vias and pads are together.
+pub(crate) fn measure(site: &Site, items: &[Vec<NodeId>]) -> Vec<Length> {
+    let lengths = Lengths::new(site.network, site.rules);
+    let all = site.tracks.iter().copied().chain(site.pads());
+    let by_node: HashMap<NodeId, Item> = all.filter_map(|i| Some((i.node()?, i))).collect();
+    let length = |nodes: &Vec<NodeId>| {
+        lengths.of(&nodes.iter().filter_map(|n| by_node.get(n).copied()).collect::<Vec<_>>())
+    };
+    items.par_iter().map(length).collect()
 }
 
 pub(crate) fn lengths(site: &Site) -> Vec<Finding<Kind>> {

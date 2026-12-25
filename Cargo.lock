@@ -765,6 +765,7 @@ dependencies = [
  "ecad-sim",
  "ecad-simulate",
  "ecad-trace",
+ "ecad-tune",
  "ecad-update",
  "png",
  "rayon",
@@ -1404,6 +1405,25 @@ dependencies = [
  "ecad-roles",
  "ecad-schematic",
  "ecad-sexpr",
+ "rayon",
+]
+
+[[package]]
+name = "ecad-tune"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-drc",
+ "ecad-fill",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-route",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
  "rayon",
 ]
 
