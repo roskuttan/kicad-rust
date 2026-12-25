@@ -109,6 +109,7 @@ commands! {
     BoardText "Write a text" "Shift T",
     Fit "Show the whole board" "Home",
     ZoomToSelection "Zoom to selection" "Z",
+    Fields "Put the name and value beside the part" "O",
     Edit "Change the name or text" "E",
     Value "Change the value" "V",
     Footprint "Choose a footprint" "Shift P",
@@ -125,6 +126,8 @@ commands! {
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
     Update "Update the board from the schematic" "F8",
+    NextLoose "Go to the next open connection" "J",
+    Loose "Hide or show open connections" "K",
     Panels "Hide or show panels" "H",
     Reload "Read the file again" "F5",
 }
@@ -140,8 +143,10 @@ impl Command {
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
             Lock | Front | Back | Copper | Default | Outline | Zone | Line | Arc | Rectangle
-            | Circle | Polygon | BoardText => doc.is_some_and(|d| !d.is_schematic()),
-            Footprint | Part | Power | Wire | Bus | Label | Unused | Text => {
+            | Circle | Polygon | BoardText | NextLoose | Loose => {
+                doc.is_some_and(|d| !d.is_schematic())
+            }
+            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text => {
                 doc.is_some_and(Document::is_schematic)
             }
             _ => doc.is_some(),
@@ -168,7 +173,7 @@ impl Command {
         use Command::*;
         let looks =
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
-                || matches!(self, Units | Panels | Follow | ZoomToSelection);
+                || matches!(self, Units | Panels | Loose | Follow | ZoomToSelection);
         !looks
     }
 
@@ -258,6 +263,8 @@ pub struct App {
     pub take_tracks: bool,
     pub unit: Unit,
     pub panels: bool,
+    /// Shows what is not connected yet.
+    pub loose: bool,
     /// A setting that is being typed in the side panel.
     pub(crate) typing: Option<Typing>,
     pub(crate) menu: Option<Menu>,
@@ -308,6 +315,7 @@ impl App {
             take_tracks: true,
             unit: Unit::default(),
             panels: true,
+            loose: true,
             typing: None,
             menu: None,
             opened_by: None,
@@ -394,10 +402,10 @@ impl App {
             let s = if unread == 1 { "part" } else { "parts" };
             self.tell(format!("{unread} {s} of this file could not be read"), false);
         }
-        let outline = doc.outline();
+        let view = doc.first_view();
         self.doc = Some(doc);
         if !again {
-            self.camera.jump(outline, self.insets());
+            self.camera.jump(view, self.insets());
         }
         (self.moving, self.drawing) = (None, None);
         self.after_change();
@@ -465,7 +473,7 @@ impl App {
         self.views.insert(before.to_owned(), self.camera.pose());
         match self.views.get(pages.path()) {
             Some(pose) => self.camera.set(*pose),
-            None => self.camera.jump(doc.outline(), self.insets()),
+            None => self.camera.jump(doc.first_view(), self.insets()),
         }
         self.last_click = None;
     }
@@ -607,6 +615,7 @@ impl App {
             }
             Command::ZoomToSelection => self.zoom_to_selection(),
             Command::Footprint => self.choose_footprint(),
+            Command::Fields => self.place_fields(),
             Command::Flip if self.on_schematic() => self.turn_or_flip(Step::Over),
             Command::Flip => self.flip(),
             Command::SelectNet => self.select_net(),
@@ -622,6 +631,8 @@ impl App {
             Command::Switch => self.switch(),
             Command::Update => self.review_update(),
             Command::Panels => self.panels = !self.panels,
+            Command::NextLoose => self.next_loose(),
+            Command::Loose => self.loose = !self.loose,
             Command::Reload => {
                 self.shelves.forget();
                 if let Some(path) = self.doc.as_ref().map(|d| d.path.clone()) {
@@ -678,8 +689,14 @@ impl App {
                 self.pass(0.0);
             }
         }
+        let before = self.moved_by();
         self.pass(dt as f32);
+        if self.moved_by() != before {
+            // What is said about a move, and its lines, were laid out before it went on.
+            self.pass(0.0);
+        }
         self.look_at_nets();
+        self.look_for_loose();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
             self.notice = None;
         }
@@ -775,6 +792,7 @@ impl App {
         self.palette.is_some()
             || self.chooser.is_some()
             || self.typing.is_some()
+            || self.menu.as_ref().is_some_and(|m| m.is_long())
             || self.asks_for_words()
     }
 
@@ -865,6 +883,7 @@ impl App {
             (_, Key::Letter('a')) if self.on_schematic() => Command::Part,
             (_, Key::Letter('a')) => Command::Arc,
             (_, Key::Letter('p')) if !self.on_schematic() => Command::Zone,
+            (_, Key::Letter('o')) if self.on_schematic() => Command::Fields,
             (_, Key::Letter('o')) => Command::Outline,
             (_, Key::Letter('d')) => Command::Line,
             (_, Key::Letter('s')) => Command::Rectangle,
@@ -890,6 +909,8 @@ impl App {
             (_, Key::F8) => Command::Update,
             (_, Key::Tab) => Command::Switch,
             (_, Key::Letter('h')) => Command::Panels,
+            (_, Key::Letter('j')) => Command::NextLoose,
+            (_, Key::Letter('k')) => Command::Loose,
             (_, Key::Space) => {
                 self.space = true;
                 return;
@@ -937,7 +958,7 @@ impl App {
         self.ui.letters.begin();
         self.ui.begin(window, dt);
         self.labels();
-        self.wires();
+        self.loose_lines();
         self.draw_mark();
         self.selection_box();
         self.interface(window);
@@ -1155,6 +1176,16 @@ impl App {
         self.doc.as_ref().map_or(Vec::new(), |d| d.selection.iter().filter_map(net).collect())
     }
 
+    /// The colours of what is shown now, from the bottom up.
+    pub fn paints(&self) -> Vec<Paint> {
+        let Some(doc) = &self.doc else { return Vec::new() };
+        match (&doc.pages, self.trial()) {
+            // The page itself may not have any wires or parts yet.
+            (Some(pages), Some(t)) => pages.paints(&t.scene),
+            _ => doc.paints(self.camera.flipped()),
+        }
+    }
+
     /// Draws the frame. Gives `true` if another one should follow at once.
     pub fn draw(&mut self, stage: &mut Stage, output: &wgpu::TextureView) -> bool {
         let changed = std::mem::take(&mut self.changed);
@@ -1197,7 +1228,7 @@ impl App {
                 let shown = following.or_else(|| shapes(doc.lit().as_slice()));
                 stage.set(Part::Hover, shown.as_ref());
             }
-            let paints = doc.paints(self.camera.flipped());
+            let paints = self.paints();
             let lit = |by: f32, alpha: f32| -> Vec<Paint> {
                 let light = |p: &Paint| {
                     let hole = matches!(p.surface, Surface::PlatedHoles | Surface::BareHoles);

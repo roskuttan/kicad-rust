@@ -211,6 +211,7 @@ fn entity(text: &str) -> Entity<'_> {
     let mut p = Parser { text, at: 0 };
     p.space();
     let complex = p.eat(b'(');
+    p.space();
     let mut parts = Vec::new();
     while let Some(name) = p.name() {
         p.space();
@@ -345,7 +346,7 @@ mod tests {
     use super::*;
 
     const TEXT: &str = "ISO-10303-21;\nHEADER; FILE_NAME('a;b''c #9',$); ENDSEC; DATA;\n\
-        #1 = POINT('it''s #7',(0.5,-1.E-3,.5));\n#2=(A(1) B((#1,#1),.T.));/* #4=X(); */\n\
+        #1 = POINT('it''s #7',(0.5,-1.E-3,.5));\n#2=( A(1) B((#1,#1),.T.));/* #4=X(); */\n\
         #30=C(LENGTH(2.),*,$,#2);\nENDSEC;";
 
     #[test]

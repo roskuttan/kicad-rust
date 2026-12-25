@@ -3,7 +3,9 @@
 use crate::person::Person;
 use ecad_app::app::Command;
 use ecad_app::document::{Document, Target};
+use ecad_app::facts::Unit;
 use ecad_app::input::{Button, Event, Key, Mods};
+use ecad_app::settings::{Control, Setting};
 use ecad_board::{Board, Geometry, Layer, NetId};
 use ecad_geom::pt;
 use ecad_scene::Surface;
@@ -144,4 +146,45 @@ fn escape_and_undo_take_back_what_is_begun_only() {
     p.does(Event::Press(Button::Left));
     p.does(Event::Release(Button::Left));
     assert_eq!(p.doc().board.shapes.len(), count + 1);
+}
+
+#[test]
+fn an_area_goes_to_another_net() {
+    let mut p = person();
+    p.presses(Key::Letter('p'));
+    p.drags([10.0, 30.0], [60.0, 30.0]);
+    p.clicks(60.0, 50.0);
+    p.presses(Key::Enter);
+    let zone = p.doc().selection[0];
+    let doc = p.app.doc.as_mut().unwrap();
+    let net = |d: &Document| d.board.nets[d.board.zones[0].net.0 as usize].clone();
+    assert_eq!(net(doc), "GND");
+    let choices = doc.control(&Setting::Net);
+    assert_eq!(choices, Control::Choose(["GND", "/A", "no net"].map(str::to_owned).into()));
+    doc.set(&[zone], &Setting::Net, "/A", Unit::Millimetre).unwrap();
+    assert_eq!(net(doc), "/A");
+    let zone = doc.selection[0];
+    assert!(doc.set(&[zone], &Setting::Net, "/B", Unit::Millimetre).is_err());
+    doc.set(&[zone], &Setting::Net, "no net", Unit::Millimetre).unwrap();
+    assert_eq!(doc.board.zones[0].net, NetId::NONE);
+}
+
+#[test]
+fn a_copper_area_is_pulled_open_or_covers_the_board() {
+    let mut p = person();
+    let corners = |p: &Person| {
+        let zone = p.doc().board.zones.last().unwrap();
+        zone.outline[0].points().to_vec()
+    };
+    p.presses(Key::Letter('p'));
+    p.drags([10.0, 30.0], [60.0, 50.0]);
+    let pulled = [mm(10.0, 30.0), mm(60.0, 30.0), mm(60.0, 50.0), mm(10.0, 50.0)];
+    assert_eq!(corners(&p), pulled);
+    p.presses(Key::Letter('p'));
+    p.presses(Key::Enter);
+    assert_eq!(p.doc().board.zones.len(), 2);
+    assert_eq!(corners(&p), [mm(0.0, 0.0), mm(80.3, 0.0), mm(80.3, 60.0), mm(0.0, 60.0)]);
+    // The large one lies below the small one.
+    let priorities: Vec<u32> = p.doc().board.zones.iter().map(|z| z.priority).collect();
+    assert_eq!(priorities, [1, 0]);
 }

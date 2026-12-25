@@ -8,8 +8,8 @@ use crate::facts::Unit;
 use crate::input::Key;
 use crate::theme;
 use crate::ui::Area;
-use ecad_board::{Board, EditError, Layer, NetId, Shape};
-use ecad_edit::values::quoted;
+use ecad_board::{Board, EditError, Layer, NetId, Shape, Zone};
+use ecad_edit::values::{quoted, set_value};
 use ecad_geom::{Angle, Geometry, Pt, Rect, format_mm, pt};
 use ecad_scene::{Scene, Surface};
 use ecad_sexpr::NodeId;
@@ -176,15 +176,23 @@ fn ends_of(shape: &Shape, out: &mut Vec<Pt>) {
     }
 }
 
-/// The net with the most pads, which is usually ground.
-fn largest_net(board: &Board) -> String {
+/// Whether a net is ground, by its name.
+fn is_ground(net: &str) -> bool {
+    let name = net.rsplit('/').next().unwrap_or(net).to_uppercase();
+    name.contains("GND") || ["VSS", "GROUND", "0V"].contains(&name.as_str())
+}
+
+/// The net that an area is most likely for: ground, or else the one with the most pads.
+fn likely_net(board: &Board) -> String {
     let mut count = vec![0; board.nets.len()];
     for pad in board.footprints.iter().flat_map(|f| &f.pads) {
         if let Some(n) = count.get_mut(pad.net.0 as usize).filter(|_| pad.net != NetId::NONE) {
             *n += 1;
         }
     }
-    let most = (0..count.len()).filter(|&i| count[i] > 0).max_by_key(|&i| (count[i], !i));
+    let most = (0..count.len())
+        .filter(|&i| count[i] > 0)
+        .max_by_key(|&i| (is_ground(&board.nets[i]), count[i], !i));
     most.map_or(String::new(), |i| board.nets[i].clone())
 }
 
@@ -203,6 +211,13 @@ impl Sketch {
     fn all(&self) -> Vec<Pt> {
         let at = self.at.filter(|_| self.is_busy());
         self.corners.iter().copied().chain(at).collect()
+    }
+
+    /// The corners of the rectangle that is pulled open by its first corner.
+    fn pulled(&self, tool: Tool) -> Option<Vec<Pt>> {
+        let (&[a], Some(b)) = (self.corners.as_slice(), self.at) else { return None };
+        let is_area = matches!(tool, Tool::Zone | Tool::Polygon);
+        (is_area && a.x != b.x && a.y != b.y).then(|| vec![a, pt(b.x, a.y), b, pt(a.x, b.y)])
     }
 
     /// How large it is, for the status line.
@@ -238,7 +253,7 @@ impl App {
         let chosen = doc.selection.iter().map(|t| doc.net_of(*t)).find(|n| *n != NetId::NONE);
         let net = match chosen {
             Some(n) => doc.board.nets[n.0 as usize].clone(),
-            None => largest_net(&doc.board),
+            None => likely_net(&doc.board),
         };
         let active = match doc.active {
             Some(Surface::Layer(l)) => Some(l),
@@ -363,7 +378,10 @@ impl App {
         let Some(s) = &mut d.sketch else { return };
         let items = match &d.words {
             Some(words) => vec![text_item(words, s.layer)],
-            None => items(d.tool, &s.all(), s.layer, 0),
+            None => {
+                let pulled = s.pulled(d.tool).filter(|_| d.held);
+                items(d.tool, &pulled.unwrap_or_else(|| s.all()), s.layer, 0)
+            }
         };
         let items: Vec<String> = items.into_iter().filter(|i| !i.is_empty()).collect();
         let shown = (!items.is_empty()).then(|| picture(&items, s.layer)).flatten();
@@ -405,6 +423,13 @@ impl App {
     pub(crate) fn sketch_up(&mut self) {
         let Some(d) = self.drawing.as_mut().filter(|d| d.held) else { return };
         d.held = false;
+        let tool = d.tool;
+        if let Some(s) = &mut d.sketch
+            && let Some(corners) = s.pulled(tool)
+        {
+            s.corners = corners;
+            return self.finish_sketch();
+        }
         if d.sketch.as_ref().is_some_and(|s| s.at != s.corners.last().copied()) {
             self.sketch_corner();
         }
@@ -435,9 +460,24 @@ impl App {
         let (Some(s), Some(doc)) = (&d.sketch, &self.doc) else { return };
         let (tool, layer, net) = (d.tool, s.layer, s.net.clone());
         let few = matches!(tool, Tool::Polygon | Tool::Zone) && s.corners.len() < 3;
-        let priority = if tool == Tool::Zone { priority_for(doc, &s.corners, layer) } else { 0 };
+        let (priority, raised) = match tool {
+            Tool::Zone if !few => priorities(doc, &s.corners, layer),
+            _ => (0, Vec::new()),
+        };
         let new = if few { Vec::new() } else { items(tool, &s.corners, layer, priority) };
-        self.put_sketch(tool, layer, &net, &new);
+        self.put_sketch(tool, layer, &net, &new, &raised);
+    }
+
+    /// Covers all of the board with copper.
+    fn cover_board(&mut self) {
+        let edge = self.doc.as_ref().map_or(Rect::EMPTY, Document::edge);
+        let Some(s) = self.sketch_mut() else { return };
+        if edge.is_empty() {
+            return self.tell("Draw the board's outline first, with O".to_owned(), false);
+        }
+        let (a, b) = (edge.min, edge.max);
+        s.corners = vec![a, pt(b.x, a.y), b, pt(a.x, b.y)];
+        self.finish_sketch();
     }
 
     pub(crate) fn finish_board_words(&mut self) {
@@ -445,10 +485,17 @@ impl App {
         let (Some(words), Some(s)) = (d.words.take(), &d.sketch) else { return };
         let (item, layer) = (text_item(&words, s.layer), s.layer);
         let items = if item.is_empty() { Vec::new() } else { vec![item] };
-        self.put_sketch(Tool::BoardText, layer, "", &items);
+        self.put_sketch(Tool::BoardText, layer, "", &items, &[]);
     }
 
-    fn put_sketch(&mut self, tool: Tool, layer: Layer, net: &str, items: &[String]) {
+    fn put_sketch(
+        &mut self,
+        tool: Tool,
+        layer: Layer,
+        net: &str,
+        items: &[String],
+        raised: &[(NodeId, u32)],
+    ) {
         self.drop_begun();
         if items.is_empty() {
             return;
@@ -460,6 +507,10 @@ impl App {
         }
         self.change(tool.label(), |e| {
             let mut new: Vec<NodeId> = Vec::new();
+            for &(zone, priority) in raised {
+                let text = priority.to_string();
+                e.change(zone, |doc| set_value(doc, zone, "priority", &text))??;
+            }
             for item in items {
                 let node = e.add(item)?;
                 // The file may have a name of its own for the layer.
@@ -475,8 +526,10 @@ impl App {
 
     /// Gives `false` for keys that mean nothing here.
     pub(crate) fn sketch_key(&mut self, key: Key) -> bool {
+        let tool = self.drawing.as_ref().map(|d| d.tool);
         let Some(s) = self.sketch_mut() else { return false };
         match key {
+            Key::Enter if !s.is_busy() && tool == Some(Tool::Zone) => self.cover_board(),
             Key::Escape if s.is_busy() => self.drop_begun(),
             Key::Escape => drop(self.drop_tool()),
             Key::Enter if s.is_busy() => self.finish_sketch(),
@@ -527,7 +580,7 @@ impl App {
             (Tool::BoardText, false) => "Text   Click where it goes",
             (Tool::BoardText, true) => "Enter puts the text down, Shift Enter starts a new line",
             (Tool::Zone, false) => {
-                "Copper area   Click on the first corner, on a pad to take its net"
+                "Copper area   Pull it open or click its corners, Enter covers the whole board"
             }
             _ => return None,
         };
@@ -557,15 +610,42 @@ fn straight(from: Pt, to: Pt, tool: Tool) -> Pt {
     }
 }
 
-/// An area within others goes before them, or it would get no copper.
-fn priority_for(doc: &Document, corners: &[Pt], layer: Layer) -> u32 {
+/// Whether a point lies in a shape with these corners, or on its edge.
+fn encloses(corners: &[Pt], p: Pt) -> bool {
+    let mut inside = false;
+    for (i, &b) in corners.iter().enumerate() {
+        let a = corners[(i + corners.len() - 1) % corners.len()];
+        let cross = (b.x as i128 - a.x as i128) * (p.y as i128 - a.y as i128)
+            - (b.y as i128 - a.y as i128) * (p.x as i128 - a.x as i128);
+        if cross == 0 && Rect::of([a, b]).contains(p) {
+            return true;
+        }
+        if (a.y > p.y) != (b.y > p.y) && (cross > 0) == (b.y > a.y) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// An area goes before those that it lies in or across, and after those that lie in it, or the
+/// smaller ones would get no copper. Gives its priority, and new ones for those within it.
+fn priorities(doc: &Document, corners: &[Pt], layer: Layer) -> (u32, Vec<(NodeId, u32)>) {
     let area = Rect::of(corners.iter().copied());
-    let below = doc.board.zones.iter().filter(|z| {
-        let edge = z.outline.first().map_or(Rect::EMPTY, |c| c.bounds());
+    let edge = |z: &Zone| z.outline.first().map_or(Rect::EMPTY, |c| c.bounds());
+    let met = doc.board.zones.iter().filter(|z| {
         let is_copper = z.keepout.is_none() && z.teardrop.is_none();
-        is_copper && z.layers.contains(layer) && edge.touches(&area)
+        is_copper && z.layers.contains(layer) && edge(z).touches(&area)
     });
-    below.map(|z| z.priority + 1).max().unwrap_or(0)
+    let is_within = |z: &&Zone| {
+        z.outline.first().is_some_and(|c| c.points().iter().all(|p| encloses(corners, *p)))
+    };
+    let (within, others): (Vec<&Zone>, Vec<&Zone>) = met.partition(is_within);
+    let own = others.iter().map(|z| z.priority + 1).max().unwrap_or(0);
+    // Those within keep their order.
+    let lowest = within.iter().map(|z| z.priority).min().unwrap_or(0);
+    let up = (own + 1).saturating_sub(lowest);
+    let raised = within.iter().filter(|_| up > 0).map(|z| (z.node, z.priority + up));
+    (own, raised.collect())
 }
 
 #[cfg(test)]
@@ -579,5 +659,24 @@ mod tests {
         assert_eq!(straight(from, pt(20, -90), Tool::Line), pt(10, -90));
         assert_eq!(straight(from, pt(110, -70), Tool::Line), pt(110, -90));
         assert_eq!(straight(from, pt(110, 30), Tool::Rectangle), pt(110, 110));
+    }
+
+    #[test]
+    fn shapes_enclose_their_edge() {
+        let l = [pt(0, 0), pt(10, 0), pt(10, 10), pt(5, 10), pt(5, 5), pt(0, 5)];
+        for (x, y, yes) in [(1, 1, true), (7, 9, true), (2, 7, false), (5, 7, true), (11, 5, false)]
+        {
+            assert_eq!(encloses(&l, pt(x, y)), yes, "{x} {y}");
+        }
+        assert!(l.iter().all(|p| encloses(&l, *p)));
+    }
+
+    #[test]
+    fn ground_has_many_names() {
+        for (net, yes) in [("GND", true), ("/power/AGND", true), ("VSS", true), ("VSSA_EN", false)]
+        {
+            assert_eq!(is_ground(net), yes, "{net}");
+        }
+        assert!(!is_ground("/ground/OUT") && !is_ground(""));
     }
 }

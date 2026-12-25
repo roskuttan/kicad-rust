@@ -158,3 +158,24 @@ fn a_footprint_is_chosen_for_the_selected_parts() {
     assert_eq!(page.symbols[0].field("Footprint"), Some("Shapes:Zigzag_Two"));
     assert_eq!(p.has(), ["Part  R1"]);
 }
+
+#[test]
+fn names_go_beside_a_part_on_request_and_when_it_is_turned() {
+    let (mut p, _) = Person::with_schematic("fields");
+    let place = |p: &Person| {
+        let page = p.doc().pages.as_ref().unwrap().page();
+        let s = &page.symbols[0];
+        let field = s.fields.iter().find(|f| f.name == "Reference").unwrap();
+        (s.fields_placed, field.at)
+    };
+    p.clicks(50.8, 50.8);
+    p.app.run(Command::Fields);
+    let (placed, first) = place(&p);
+    assert!(placed);
+    assert_eq!(p.has(), ["Part  R1"]);
+    p.app.run(Command::Turn);
+    let (placed, turned) = place(&p);
+    assert!(placed && first != turned);
+    p.app.run(Command::Undo);
+    assert_eq!(place(&p).1, first);
+}

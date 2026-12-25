@@ -20,7 +20,7 @@ use crate::ui::{Area, Side, id, text};
 use ecad_geom::Pt;
 use ecad_library::Symbol;
 use ecad_render::View;
-use ecad_schematic::{Design, Edit, EditError, Mirror, Turn};
+use ecad_schematic::{Design, Edit, EditAll, EditError, Mirror, Turn};
 use ecad_sexpr::NodeId;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -130,6 +130,10 @@ impl Attempt for NewSymbol {
         }
         e.tidy()?;
         Ok(vec![node])
+    }
+
+    fn settle(&self, all: &mut EditAll, page: usize, new: &[NodeId]) -> Result<(), EditError> {
+        ecad_scene::place_fields(all, page, new, false)
     }
 
     fn is_wired(&self) -> bool {

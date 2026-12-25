@@ -204,6 +204,8 @@ impl Document {
             }
         }
         let mut rows = vec![("Pads", links.len().to_string())];
+        let open = self.loose.as_ref().map_or(0, |l| l.count_of(n));
+        rows.extend((open > 0).then(|| ("Still to connect", open.to_string())));
         if tracks > 0 {
             rows.push(("Track length", unit.length(self.net_length(n).round())));
             rows.push(("Tracks", tracks.to_string()));
@@ -309,6 +311,10 @@ impl Document {
             }
             Source::Zone(i) => {
                 let z = &board.zones[i as usize];
+                let net = match z.net {
+                    NetId::NONE => crate::settings::NO_NET.to_owned(),
+                    net => self.net_name(net).to_owned(),
+                };
                 Facts {
                     kind: "Zone".to_owned(),
                     title: if z.name.is_empty() {
@@ -317,6 +323,7 @@ impl Document {
                         z.name.clone()
                     },
                     rows: vec![
+                        ("Net", net),
                         ("Layers", self.layer_names(z.layers)),
                         ("Priority", z.priority.to_string()),
                         ("Clearance", unit.length(z.clearance as f64)),

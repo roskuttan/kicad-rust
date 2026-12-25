@@ -524,6 +524,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "ecad-board",
+ "ecad-connect",
  "ecad-edit",
  "ecad-geom",
  "ecad-library",
@@ -584,10 +585,12 @@ dependencies = [
  "ecad-geom",
  "ecad-library",
  "ecad-render",
+ "ecad-roles",
  "ecad-scene",
  "ecad-schematic",
  "ecad-script",
  "ecad-sexpr",
+ "ecad-signal",
  "ecad-update",
  "png",
  "rayon",
@@ -666,6 +669,21 @@ name = "ecad-geom"
 version = "0.1.0"
 
 [[package]]
+name = "ecad-guide"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-update",
+]
+
+[[package]]
 name = "ecad-library"
 version = "0.1.0"
 dependencies = [
@@ -705,6 +723,34 @@ dependencies = [
  "ecad-scene",
  "pollster 0.4.0",
  "wgpu",
+]
+
+[[package]]
+name = "ecad-render3d"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "ecad-board",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-render",
+ "ecad-scene",
+ "ecad-solid",
+ "ecad-space",
+ "glam",
+ "png",
+ "pollster 0.4.0",
+ "wgpu",
+]
+
+[[package]]
+name = "ecad-roles"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-schematic",
+ "ecad-sexpr",
 ]
 
 [[package]]
@@ -760,6 +806,8 @@ dependencies = [
  "ecad-poly",
  "ecad-project",
  "ecad-rules",
+ "ecad-scene",
+ "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
  "kern-script",
@@ -783,6 +831,15 @@ dependencies = [
  "ecad-scene",
  "ecad-sexpr",
  "ecad-text",
+]
+
+[[package]]
+name = "ecad-signal"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-sexpr",
 ]
 
 [[package]]
@@ -820,6 +877,7 @@ dependencies = [
  "ecad-shape",
  "ecad-solid",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
@@ -1130,6 +1188,15 @@ dependencies = [
  "khronos_api",
  "log",
  "xml-rs",
+]
+
+[[package]]
+name = "glam"
+version = "0.30.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9"
+dependencies = [
+ "bytemuck",
 ]
 
 [[package]]

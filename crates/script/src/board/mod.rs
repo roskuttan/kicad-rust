@@ -6,6 +6,8 @@ mod missing;
 mod net;
 mod part;
 
+pub(crate) use part::by_number;
+
 use crate::values::*;
 use ecad_board::{Board, EditError, Layer, NetId};
 use ecad_board::{Edit, Footprint, Pad, Shape, Text, Track, Via, Zone};
@@ -167,16 +169,6 @@ fn gone<T>() -> Result<T, Refusal> {
 /// A change that the board did not take.
 fn failed(e: EditError) -> Refusal {
     (e.to_string(), "change something else about it".to_owned())
-}
-
-/// `[x,y]`, from a script.
-fn pair(d: &[Datum]) -> Option<[f64; 2]> {
-    match d {
-        [Datum::Num(x), Datum::Num(y)] => Some([*x, *y]),
-        // Points in 3D, as some words of the language give them.
-        [Datum::Num(x), Datum::Num(y), Datum::Num(z)] if z.abs() < 1e-9 => Some([*x, *y]),
-        _ => None,
-    }
 }
 
 impl<'e, 'b> BoardWorld<'e, 'b> {
@@ -566,7 +558,7 @@ impl<'e, 'b> BoardWorld<'e, 'b> {
 const CURVES: Nm = 5_000;
 
 /// The box around a drawing, without its pen.
-fn bounds(g: &Geometry) -> Rect {
+pub(crate) fn bounds(g: &Geometry) -> Rect {
     match g {
         Geometry::Circle { center, radius } => Rect::of([*center]).grown(*radius),
         Geometry::Arc(a) => a.bounds(),
