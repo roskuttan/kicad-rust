@@ -107,3 +107,17 @@ fn more_solder_means_larger_pads() {
     assert!(length(Density::Least) < length(Density::Nominal));
     assert!(length(Density::Nominal) < length(Density::Most));
 }
+
+#[test]
+fn the_height_is_written_down() {
+    let made = qfn().footprint(Density::Nominal).unwrap();
+    let with = made.clone().with_height(0.85).unwrap();
+    let doc = ecad_sexpr::Doc::parse(with.text.as_str()).unwrap();
+    let fields: Vec<_> = doc
+        .find_all(doc.root(), "property")
+        .map(|p| [0, 1].map(|i| doc.text(doc.arg(p, i).unwrap()).into_owned()))
+        .collect();
+    assert!(fields.contains(&["Height".to_owned(), "0.85mm".to_owned()]), "{fields:?}");
+    assert_eq!(with.pads, made.pads);
+    assert!(made.with_height(0.0).is_err());
+}

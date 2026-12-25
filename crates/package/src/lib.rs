@@ -39,6 +39,7 @@ pub use solder::Density;
 pub use symbol::{MadeSymbol, Symbol};
 
 use draw::{Drawing, Pad, Shape};
+use ecad_sexpr::{Doc, Style};
 use solder::{Lead, Rows, Solder, ball_pad};
 use std::fmt;
 
@@ -134,6 +135,27 @@ pub struct Made {
     pub text: String,
     /// The number of each pad, and where it is.
     pub pads: Vec<(String, Area)>,
+}
+
+impl Made {
+    /// Writes down how high the part is, in millimetres. The 3D view shows it so, as long as there
+    /// is no model.
+    pub fn with_height(mut self, height: f64) -> Result<Made, Wrong> {
+        if !(0.05..200.0).contains(&height) {
+            return wrong("The height must be between 0.05 and 200 mm.");
+        }
+        let field = format!(
+            "(property \"Height\" \"{}mm\" (at 0 0 0) (unlocked yes) (layer \"F.Fab\") (hide yes) \
+             (effects (font (size 1 1) (thickness 0.15))))",
+            short(height)
+        );
+        // After the other fields.
+        let at = self.text.find("(fp_text user").expect("each footprint has one");
+        self.text.insert_str(at, &field);
+        let doc = Doc::parse(self.text).expect("it was written here");
+        self.text = doc.write(Style::Normal);
+        Ok(self)
+    }
 }
 
 /// What is wrong with the dimensions, in words for the person who typed them.

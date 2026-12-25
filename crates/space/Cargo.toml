@@ -13,6 +13,7 @@ ecad-board.workspace = true
 ecad-compute.workspace = true
 ecad-geom.workspace = true
 ecad-library.workspace = true
+ecad-models.workspace = true
 ecad-poly.workspace = true
 ecad-project.workspace = true
 ecad-sexpr.workspace = true
