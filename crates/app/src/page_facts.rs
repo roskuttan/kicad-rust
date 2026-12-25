@@ -74,7 +74,7 @@ impl Document {
 
     fn symbol_facts(&self, pages: &Pages, i: u32, unit: Unit) -> Facts {
         let page = pages.page();
-        let s = &page.symbols[i as usize];
+        let s = pages.symbol(i);
         let part = pages.part(i);
         let lib = page.lib(s);
         let power = lib.is_some_and(|l| l.power != Power::No);

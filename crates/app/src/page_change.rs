@@ -198,6 +198,34 @@ impl Document {
         Some(label)
     }
 
+    /// Shows the design as it is in a variant. Tells whether there is such a one.
+    pub(crate) fn choose_on_pages(&mut self, name: &str) -> bool {
+        let kept = self.kept_on_page();
+        let Some(pages) = &mut self.pages else { return false };
+        if !pages.choose_variant(name) {
+            return false;
+        }
+        self.redraw();
+        self.selection = self.found_on_page(&kept);
+        true
+    }
+
+    /// Changes pages of any sheets. Keeps the selection.
+    pub(crate) fn change_many(
+        &mut self,
+        label: &str,
+        changed: &[usize],
+        f: impl FnOnce(&mut EditAll) -> Result<(), EditError>,
+    ) -> Result<(), EditError> {
+        let kept = self.kept_on_page();
+        let Some(pages) = &mut self.pages else { return Ok(()) };
+        pages.edit(label, f)?;
+        self.changed_pages(changed);
+        self.versions.went_on();
+        self.selection = self.found_on_page(&kept);
+        Ok(())
+    }
+
     fn changed_pages(&mut self, pages: &[usize]) {
         self.touched.extend(pages);
         self.redraw();
@@ -239,6 +267,10 @@ impl Document {
             write(&path, content.doc.write(Style::Normal).as_bytes())?;
             self.versions.page_stamps[page] = Stamp::of(&path);
             self.touched.remove(&page);
+        }
+        if self.names_changed {
+            pages.design.save_variants()?;
+            self.names_changed = false;
         }
         Ok(())
     }

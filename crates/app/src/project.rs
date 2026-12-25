@@ -127,6 +127,7 @@ impl App {
             doc.look_like(&old.doc);
         }
         self.other = Some(Half { doc, view: old.and_then(|o| o.view) });
+        self.agree_on_variant();
         self.changed.all();
         self.unsettle();
     }

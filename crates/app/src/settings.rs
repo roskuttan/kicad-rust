@@ -4,11 +4,11 @@ use crate::document::{Document, Target};
 use crate::facts::Unit;
 use crate::measure;
 use crate::pages::{Owner, Pages, What};
-use ecad_board::{EditError, Layer, NetId, Text};
+use ecad_board::{EditError, Footprint, Layer, NetId, Text};
 use ecad_edit::values::{format_angle, set_value};
 use ecad_geom::{Angle, Nm, Pt, format_mm, pt};
 use ecad_scene::{Source, Surface};
-use ecad_schematic::{DrawingKind, LabelKind, Power, Shape, TextStyle, unescape};
+use ecad_schematic::{DrawingKind, LabelKind, Power, Shape, TextStyle, Vary, unescape};
 use ecad_sexpr::markup::escape_net_name;
 use ecad_sexpr::{Doc, NodeId};
 use std::collections::HashSet;
@@ -128,6 +128,7 @@ impl Document {
                 ("X", X),
                 ("Y", Y),
                 ("Rotation", Angle),
+                ("Fitted", Fitted),
             ]),
             Target::Item(i) => match self.item(i).source {
                 Source::Track(_) => rows([(TITLE, Layer), ("Width", Width)]),
@@ -263,6 +264,9 @@ impl Document {
                     Setting::Value => Some(f.value().to_owned()),
                     Setting::X | Setting::Y => place(f.transform.translate),
                     Setting::Angle => Some(format_angle(f.transform.rotate)),
+                    Setting::Fitted => {
+                        Some(if f.has_attribute("dnp") { "no" } else { "yes" }.to_owned())
+                    }
                     _ => None,
                 };
             }
@@ -327,7 +331,7 @@ impl Document {
         let own = |o: Owner| match (o, s) {
             (Owner::Symbol(i), Setting::Reference) => Some(pages.part(i).reference.clone()),
             (Owner::Symbol(i), _) => {
-                let symbol = &page.symbols[i as usize];
+                let symbol = pages.symbol(i);
                 match s {
                     Setting::Value => field(o, "Value"),
                     Setting::Field(name) => field(o, name),
@@ -387,6 +391,126 @@ impl Document {
         }
     }
 
+    /// What it is without the variant that is shown, if that is something else.
+    pub(crate) fn usual(&self, t: Target, s: &Setting) -> Option<String> {
+        if self.variant().is_empty() {
+            return None;
+        }
+        let yes = |on: bool| Some(if on { "yes" } else { "no" }.to_owned());
+        let usual = match (&self.pages, t) {
+            (None, Target::Part(f)) => {
+                let f = &self.board.footprints[f as usize];
+                f.difference(self.board.variant())?;
+                match s {
+                    Setting::Value => self.usual_text(f, "Value"),
+                    Setting::Fitted => yes(!self.is_left_out(f.node)),
+                    _ => None,
+                }
+            }
+            (Some(pages), t) => {
+                let i = symbol_of(self.meant(pages, t))?;
+                pages.design.difference(pages.part(i), pages.design.variant())?;
+                let symbol = &pages.page().symbols[i as usize];
+                match s {
+                    Setting::Value => symbol.field("Value").map(unescape),
+                    Setting::Field(name) => symbol.field(name).map(unescape),
+                    Setting::Fitted => yes(!symbol.dnp),
+                    Setting::InPartsList => yes(symbol.in_bom),
+                    Setting::OnBoard => yes(symbol.on_board),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        usual.filter(|u| *u != self.setting(t, s, Unit::default()))
+    }
+
+    /// The text of a field of a footprint without any variant.
+    pub(crate) fn usual_text(&self, f: &Footprint, name: &str) -> Option<String> {
+        let doc = &self.board.doc;
+        let field = f.texts.iter().find(|t| t.field.as_deref() == Some(name))?;
+        let is_list = |a: &NodeId| doc.kind(*a) == ecad_sexpr::Kind::List;
+        let words = doc.args(field.node).take_while(|a| !is_list(a)).last()?;
+        Some(doc.text(words).into_owned())
+    }
+
+    /// Whether a footprint is not fitted, without any variant.
+    fn is_left_out(&self, footprint: NodeId) -> bool {
+        let doc = &self.board.doc;
+        doc.find(footprint, "attr").is_some_and(|a| doc.args(a).any(|w| doc.raw(w) == "dnp"))
+    }
+
+    /// Changes a setting only for the variant that is shown. `None` if there is none, or if this
+    /// is the same in all of them.
+    fn set_in_variant(
+        &mut self,
+        targets: &[Target],
+        s: &Setting,
+        new: &New,
+        label: &str,
+    ) -> Option<Result<(), String>> {
+        let variant = self.variant().to_owned();
+        if variant.is_empty() {
+            return None;
+        }
+        let kind = match s {
+            Setting::Fitted => Some(ecad_schematic::Setting::Fitted),
+            Setting::InPartsList => Some(ecad_schematic::Setting::InPartsList),
+            Setting::OnBoard => Some(ecad_schematic::Setting::OnBoard),
+            _ => None,
+        };
+        let name = match s {
+            Setting::Value => "Value",
+            Setting::Field(name) => name,
+            _ if kind.is_some() => "",
+            _ => return None,
+        };
+        // What is as usual is no difference.
+        let to = |usual: Option<String>| match kind {
+            Some(kind) => Vary::Setting(kind, Some(new.on)),
+            None if usual.as_deref() == Some(&new.text) => Vary::Field(name, None),
+            None => Vary::Field(name, Some(&new.text)),
+        };
+        let label = format!("{label} in {variant}");
+        let done = match &self.pages {
+            Some(pages) => {
+                let mut todo: Vec<(String, Vary)> = Vec::new();
+                for &t in targets {
+                    let i = symbol_of(self.meant(pages, t))?;
+                    let symbol = &pages.page().symbols[i as usize];
+                    if pages.page().lib(symbol).is_some_and(|l| l.power != Power::No) {
+                        return None;
+                    }
+                    let reference = &pages.part(i).reference;
+                    if reference.ends_with('?') {
+                        let why = "Parts need a number first. Shift N numbers all of them";
+                        return Some(Err(why.to_owned()));
+                    }
+                    todo.push((reference.clone(), to(symbol.field(name).map(unescape))));
+                }
+                let design = &pages.design;
+                let parts = design.parts.iter();
+                let parts = parts.filter(|p| todo.iter().any(|t| t.0 == p.reference));
+                let changed: Vec<usize> = parts.map(|p| design.sheets[p.sheet].page).collect();
+                self.change_many(&label, &changed, |all| {
+                    todo.iter().try_for_each(|(r, to)| all.vary(r, &variant, *to))
+                })
+            }
+            None => {
+                let mut todo = Vec::new();
+                for &t in targets {
+                    let Target::Part(f) = t else { return None };
+                    let f = &self.board.footprints[f as usize];
+                    todo.push((f.node, to(self.usual_text(f, name))));
+                }
+                self.change(&label, |e| {
+                    todo.iter().try_for_each(|(f, to)| e.vary(*f, &variant, *to)).map(|()| None)
+                })
+            }
+        };
+        Some(done.map_err(|e| format!("This did not work: {e}")))
+    }
+
     /// Changes a setting of all these things in one step. Says in words why it cannot.
     pub fn set(
         &mut self,
@@ -400,6 +524,9 @@ impl Document {
             return Err("This is locked. Press L to unlock it".to_owned());
         }
         let label = format!("Change the {}", s.name());
+        if let Some(done) = self.set_in_variant(targets, s, &new, &label) {
+            return done;
+        }
         let done = match self.is_schematic() {
             true => self.set_on_page(targets, s, &new, &label),
             false => self.set_on_board(targets, s, &new, &label),
@@ -456,6 +583,7 @@ impl Document {
                     Setting::Width => e.set_width(node, new.length)?,
                     Setting::Layer => new.layer.map_or(Ok(()), |l| e.set_layer(node, l))?,
                     Setting::Net => e.set_net(node, &new.text)?,
+                    Setting::Fitted => e.change(node, |doc| fit(doc, node, new.on))??,
                     Setting::Diameter => e.change(node, put("size"))??,
                     Setting::Hole => e.change(node, put("drill"))??,
                     Setting::Thinnest => e.change(node, put("min_thickness"))??,
@@ -609,6 +737,33 @@ enum Meant {
     /// A drawing with words.
     Note(u32),
     Other,
+}
+
+/// The symbol that it is, or belongs to.
+fn symbol_of(m: Meant) -> Option<u32> {
+    match m {
+        Meant::Whole(Owner::Symbol(i)) | Meant::Field(Owner::Symbol(i), _) => Some(i),
+        _ => None,
+    }
+}
+
+/// Says of a footprint whether its part is put on the board.
+fn fit(doc: &mut Doc, footprint: NodeId, on: bool) -> Result<(), EditError> {
+    let attributes = match doc.find(footprint, "attr") {
+        Some(a) => a,
+        None => {
+            set_value(doc, footprint, "attr", "")?;
+            doc.find(footprint, "attr").unwrap_or(footprint)
+        }
+    };
+    doc.remove_where(attributes, |doc, w| doc.raw(w) == "dnp");
+    if !on {
+        let word = doc.new_atom("dnp");
+        doc.append(attributes, word);
+    } else if doc.args(attributes).next().is_none() {
+        doc.remove(footprint, attributes);
+    }
+    Ok(())
 }
 
 fn note(kind: &DrawingKind) -> Option<(&str, &TextStyle)> {

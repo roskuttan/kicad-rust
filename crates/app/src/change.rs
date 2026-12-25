@@ -178,7 +178,7 @@ impl Document {
     }
 
     pub fn is_unsaved(&self) -> bool {
-        !matches!(self.versions.saved, Saved::At(v) if v == self.versions.now)
+        self.names_changed || !matches!(self.versions.saved, Saved::At(v) if v == self.versions.now)
     }
 
     pub fn can_undo(&self) -> bool {
