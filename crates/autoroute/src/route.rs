@@ -38,12 +38,14 @@ pub struct NetRoute {
     /// For each pin of the net, which others it can be joined with at all. Pins with different
     /// numbers have something between them that does not move. Empty if all are the same.
     pub regions: Vec<u32>,
+    /// Pieces of planes without pins that cannot be joined with the others at all.
+    stranded: u32,
 }
 
 impl NetRoute {
     /// Connections that no order of the nets can make.
     pub fn hopeless(&self) -> u32 {
-        self.regions.iter().copied().max().unwrap_or(0)
+        self.regions.iter().copied().max().unwrap_or(0) + self.stranded
     }
 }
 
@@ -82,6 +84,8 @@ pub struct Router<'a> {
     /// Connections of the nets that have been tried once.
     first_ones: u32,
     round: usize,
+    /// Whether the last few rounds were in vain.
+    is_stuck: bool,
     pub log: bool,
     started: std::time::Instant,
 }
@@ -106,8 +110,8 @@ struct Worker {
 /// What one worker does: a net and the wires to route again.
 struct Job {
     net: u32,
-    kept: Vec<Wire>,
-    regions: Vec<u32>,
+    /// What it keeps.
+    route: NetRoute,
     window: Window,
 }
 
@@ -146,13 +150,14 @@ impl<'a> Router<'a> {
             wanted: 0,
             first_ones: 0,
             round: 0,
+            is_stuck: false,
             log: false,
             started: std::time::Instant::now(),
         }
     }
 
     /// Tells what is going on, with the seconds since the start.
-    fn say(&self, what: impl Fn() -> String) {
+    pub fn say(&self, what: impl Fn() -> String) {
         if self.log {
             eprintln!("{:6.2} {}", self.started.elapsed().as_secs_f64(), what());
         }
@@ -222,13 +227,44 @@ impl<'a> Router<'a> {
         self.costs.conflict = f32::INFINITY;
     }
 
-    fn restore(&mut self, old: Vec<NetRoute>) {
+    pub fn restore(&mut self, old: Vec<NetRoute>) {
         let new = std::mem::replace(&mut self.routes, old);
         for r in &new {
             self.maps.count(&r.spans, false);
         }
         for r in &self.routes {
             self.maps.count(&r.spans, true);
+        }
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.watch.is_stopped()
+    }
+
+    /// Counts the copper of all nets where their ways on the grid are, not where it was moved.
+    pub fn back_to_grid(&mut self) {
+        for net in self.nets() {
+            let spans = self.cover(net, &self.routes[net as usize].wires);
+            let old = std::mem::replace(&mut self.routes[net as usize].spans, spans);
+            self.maps.count(&old, false);
+            self.maps.count(&self.routes[net as usize].spans, true);
+        }
+    }
+
+    /// Makes a place more expensive for good, as something did not fit there.
+    pub fn avoid(&mut self, p: &Piece) {
+        let grid = &self.maps.grid;
+        let [x0, y0, x1, y1] = grid.around(&ecad_geom::Rect::of([p.a.round(), p.b.round()]), grid.step);
+        let layers: Vec<usize> = if p.drill > 0.0 { vec![grid.layers] } else { (0..grid.layers).filter(|l| p.layers >> l & 1 == 1).collect() };
+        for (x, y) in (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))) {
+            if (closest(grid.point(y * grid.columns + x), p.a, p.b) - grid.point(y * grid.columns + x)).length() > grid.step {
+                continue;
+            }
+            for &layer in &layers {
+                let i = self.maps.history_at(layer, x, y);
+                self.bias[i] += 5.0;
+                self.maps.history[i] += 5.0;
+            }
         }
     }
 
@@ -253,6 +289,9 @@ impl<'a> Router<'a> {
             }
             self.say(|| format!("round {round}: {} nets, {fights} wires in conflict, {} missing, {:.0} mm", again.len(), self.missing(), self.length()));
             self.watch.set(self.wanted.saturating_sub(self.missing() + fights as u32), self.wanted);
+            if self.log && (1..5).contains(&fights) && std::env::var("WHY").is_ok() {
+                self.tell_fights(nets);
+            }
             if self.watch.is_stopped() {
                 break;
             }
@@ -262,6 +301,7 @@ impl<'a> Router<'a> {
             } else if fights > 0 && round > best.1 + PATIENCE {
                 break;
             }
+            self.is_stuck = round > best.1 + 2;
             if fights == 0 {
                 // What the planes need may have changed since they were connected.
                 let before = (self.wire_count(), self.missing());
@@ -326,6 +366,24 @@ impl<'a> Router<'a> {
         self.routes[net as usize].wires.iter().map(of).collect()
     }
 
+    fn tell_fights(&self, nets: &[u32]) {
+        let sheet = self.maps.grid.sheet;
+        for &net in nets {
+            let (wide, neck) = self.maps.of_net[net as usize];
+            let vias = &self.maps.vias[self.maps.via_of[self.task.nets[net as usize].class] as usize].cells;
+            for w in &self.routes[net as usize].wires {
+                for (s, thin) in w.nodes.windows(2).zip(&w.thin) {
+                    let cell = if self.layer(s[0]) != self.layer(s[1]) { vias[s[0] as usize % sheet] } else { self.maps.tracks[if *thin { neck } else { wide } as usize].cells[s[1] as usize] };
+                    if cell >> USE_BITS > 1 {
+                        let p = self.maps.grid.point(s[1] as usize % sheet);
+                        let h = self.maps.history[s[1] as usize];
+                        eprintln!("   net {net} at {:.2} {:.2} layer {} uses {} history {h} pins {:?}", p.x / MM, p.y / MM, self.layer(s[1]), cell >> USE_BITS, w.pins.map(|p| p.map(|p| p.0)));
+                    }
+                }
+            }
+        }
+    }
+
     /// Makes the places of conflicts more expensive for good.
     fn remember_fights(&mut self, net: u32, by: f32) {
         let sheet = self.maps.grid.sheet;
@@ -333,6 +391,7 @@ impl<'a> Router<'a> {
         let via_map = self.maps.via_of[self.task.nets[net as usize].class] as usize;
         let mut places = Vec::new();
         for w in &self.routes[net as usize].wires {
+            let before = places.len();
             for (s, thin) in w.nodes.windows(2).zip(&w.thin) {
                 let (layer, i) = (self.layer(s[1]), s[1] as usize % sheet);
                 let (x, y) = self.place(s[1]);
@@ -344,7 +403,16 @@ impl<'a> Router<'a> {
                     places.push(self.maps.history_at(layer, x, y));
                 }
             }
+            if self.is_stuck && places.len() > before {
+                // It is not the place that is wrong, but that these nets cross at all.
+                places.extend(w.nodes.iter().map(|&n| {
+                    let (x, y) = self.place(n);
+                    self.maps.history_at(self.layer(n), x, y)
+                }));
+            }
         }
+        places.sort_unstable();
+        places.dedup();
         for p in places {
             self.maps.history[p] += by;
         }
@@ -369,9 +437,8 @@ impl<'a> Router<'a> {
             let this = &*self;
             let done: Vec<(u32, NetRoute)> = batch.into_par_iter().map(|job| this.work(job.net, |scratch, own| {
                 let islands = this.islands(job.net, Some(own));
-                let mut regions = job.regions;
-                let (wires, missing) = this.connect(job.net, job.kept, &mut regions, islands.as_ref(), scratch, own);
-                (job.net, NetRoute { spans: this.cover(job.net, &wires), wires, missing, regions })
+                let route = this.connect(job.net, job.route, &mut Vec::new(), islands.as_ref(), scratch, own);
+                (job.net, NetRoute { spans: this.cover(job.net, &route.wires), ..route })
             })).collect();
             if self.round == 0 {
                 self.first_ones += done.iter().map(|d| self.connections(d.0)).sum::<u32>();
@@ -390,7 +457,9 @@ impl<'a> Router<'a> {
         let pins = self.task.nets[net as usize].pins.iter().map(|&p| self.task.pins[p as usize].center.round());
         let grid = &self.maps.grid;
         let [x0, y0, x1, y1] = grid.around(&ecad_geom::Rect::of(pins), 2.0 * MM);
-        Job { net, kept, regions: self.routes[net as usize].regions.clone(), window: Window { x0, y0, x1, y1 } }
+        let old = &self.routes[net as usize];
+        let route = NetRoute { wires: kept, spans: Vec::new(), missing: old.missing, regions: old.regions.clone(), stranded: old.stranded };
+        Job { net, route, window: Window { x0, y0, x1, y1 } }
     }
 
     fn cover(&self, net: u32, wires: &[Wire]) -> Vec<Span> {
@@ -479,27 +548,38 @@ impl<'a> Router<'a> {
         out
     }
 
-    /// Joins everything of a net that is not connected yet. Gives all its wires, and how many
-    /// connections were not found.
-    fn connect(&self, net: u32, mut wires: Vec<Wire>, regions: &mut Vec<u32>, islands: Option<&Islands>, scratch: &mut Scratch, own: &Own) -> (Vec<Wire>, u32) {
+    /// Joins everything of a net that is not connected yet, as far as there are ways. `lost` has
+    /// pairs of pins and pieces of planes that need not be tried, and gets those that did not work.
+    fn connect(&self, net: u32, route: NetRoute, lost: &mut Vec<(usize, usize)>, islands: Option<&Islands>, scratch: &mut Scratch, own: &Own) -> NetRoute {
+        let NetRoute { mut wires, mut regions, mut stranded, .. } = route;
         let task = self.task;
         let pins = &task.nets[net as usize].pins;
         let class = task.nets[net as usize].class;
         let grid = &self.maps.grid;
         let sheet = grid.sheet;
-        let mut missing = 0;
-        let mut given_up: Vec<(u32, u32)> = Vec::new();
         self.trim(pins, &mut wires, islands);
-        loop {
-            if self.watch.is_stopped() {
-                missing = 1;
-                break;
-            }
+        if self.costs.conflict.is_finite() {
+            stranded = 0;
+        }
+        let missing = loop {
             let mut parts = self.parts(pins, &wires, islands);
             let first_island = pins.len() + wires.len();
             let count = first_island + islands.map_or(0, |i| i.sizes.len());
             let part_of: Vec<usize> = (0..count).map(|i| parts.of(i)).collect();
-            let region_of = regions_of(&part_of, regions);
+            let region_of = regions_of(&part_of, &regions);
+            let separate = || {
+                let kept = (first_island..count).filter(|i| islands.is_some_and(|all| all.kept[i - first_island]));
+                let mut separate: Vec<usize> = (0..pins.len()).chain(kept).map(|i| part_of[i]).collect();
+                separate.sort_unstable();
+                separate.dedup();
+                separate.len() as u32 - 1
+            };
+            if self.watch.is_stopped() {
+                break separate();
+            }
+            // The pieces of planes come right after the pins in `lost`, without the wires.
+            let part = |i: usize| part_of[if i < pins.len() { i } else { i + wires.len() }] as u32;
+            let given_up: Vec<(u32, u32)> = lost.iter().map(|&(a, b)| (part(a), part(b))).collect();
             let next = match islands {
                 Some(i) => next_part(&part_of, &region_of, pins.len(), first_island, i, &given_up).map(|(from, to)| {
                     let at = match from.checked_sub(first_island) {
@@ -510,7 +590,7 @@ impl<'a> Router<'a> {
                 }),
                 None => self.nearest_parts(pins, &wires, &part_of[..first_island], &region_of, &given_up),
             };
-            let Some((from, to)) = next else { break };
+            let Some((from, to)) = next else { break separate() };
             // It looks from the end first, which should be the smaller part.
             let is_start = |i: usize| part_of[i] == part_of[to.0];
             let mut starts = Vec::new();
@@ -566,23 +646,34 @@ impl<'a> Router<'a> {
                 if way.is_some() || saw_all {
                     break;
                 }
+                let all = Window { x0: 0, y0: 0, x1: grid.columns, y1: grid.rows };
+                if wider == 1.0 && (Query { window: all, ..query }).is_shut_in(scratch) {
+                    saw_all = true;
+                    break;
+                }
             }
+            let give_up = |lost: &mut Vec<(usize, usize)>| {
+                let of_part = |of: usize| (0..pins.len()).chain(first_island..count).find(|&i| part_of[i] == part_of[of]).unwrap_or(of);
+                let short = |i: usize| if i < pins.len() { i } else { i - wires.len() };
+                lost.push((short(of_part(from.0)), short(of_part(to.0))));
+            };
             let Some(way) = way else {
                 if saw_all && self.costs.conflict.is_finite() {
                     // Other nets were no obstacle, so it will never work.
-                    let next = regions.iter().copied().max().unwrap_or(0) + 1;
-                    regions.resize(pins.len(), 0);
                     let own = |part: usize| part_of[..pins.len()].iter().filter(|&&p| p == part).count();
                     let (a, b) = (part_of[from.0], part_of[to.0]);
-                    let lost = if own(a) <= own(b) { a } else { b };
-                    (0..pins.len()).filter(|&i| part_of[i] == lost).for_each(|i| regions[i] = next);
-                    continue;
+                    let apart = if own(a) <= own(b) { a } else { b };
+                    if own(apart) > 0 {
+                        let next = regions.iter().copied().max().unwrap_or(0) + 1;
+                        regions.resize(pins.len(), 0);
+                        (0..pins.len()).filter(|&i| part_of[i] == apart).for_each(|i| regions[i] = next);
+                        continue;
+                    }
+                    stranded += 1;
                 }
-                missing += 1;
-                given_up.push((part_of[from.0] as u32, part_of[to.0] as u32));
+                give_up(lost);
                 continue;
             };
-            given_up.clear();
             let pin_at = |node: u32, at_start: bool| {
                 let own = pins.iter().enumerate().filter(|(i, _)| is_start(*i) == at_start);
                 own.map(|(_, &p)| p).find_map(|p| {
@@ -595,15 +686,15 @@ impl<'a> Router<'a> {
             let thin = query.thin_steps(&way.nodes);
             if way.nodes.len() < 2 {
                 // Two parts share a point but were not seen as connected. That cannot get better.
-                missing += 1;
-                given_up.push((part_of[from.0] as u32, part_of[to.0] as u32));
+                give_up(lost);
                 continue;
             }
-            missing = 0;
             wires.push(Wire { thin, pins: ends, nodes: way.nodes, cost: way.cost });
-        }
+        };
         self.trim(pins, &mut wires, islands);
-        (wires, missing + regions.iter().copied().max().unwrap_or(0))
+        stranded = stranded.min(missing - regions.iter().copied().max().unwrap_or(0).min(missing));
+        let missing = missing.max(regions.iter().copied().max().unwrap_or(0));
+        NetRoute { wires, spans: Vec::new(), missing, regions, stranded }
     }
 
     /// Which pins and wires of a net are connected. The pins come first.
@@ -888,17 +979,17 @@ impl<'a> Router<'a> {
             let islands = self.islands(net, Some(own));
             let mut now = self.routes[net as usize].clone();
             let mut is_better = false;
+            let mut lost = Vec::new();
             for i in (0..now.wires.len()).rev() {
                 if i >= now.wires.len() {
                     continue;
                 }
-                let mut kept = now.wires.clone();
-                kept.remove(i);
-                let mut regions = now.regions.clone();
-                let (wires, missing) = self.connect(net, kept, &mut regions, islands.as_ref(), scratch, own);
+                let mut kept = now.clone();
+                kept.wires.remove(i);
+                let new = self.connect(net, kept, &mut lost, islands.as_ref(), scratch, own);
                 let sum = |w: &[Wire]| w.iter().map(|w| w.cost).sum::<f32>();
-                if missing <= now.missing && sum(&wires) < sum(&now.wires) - 0.01 {
-                    now = NetRoute { spans: Vec::new(), wires, missing, regions };
+                if new.missing < now.missing || new.missing == now.missing && sum(&new.wires) < sum(&now.wires) - 0.01 {
+                    now = new;
                     is_better = true;
                 }
             }

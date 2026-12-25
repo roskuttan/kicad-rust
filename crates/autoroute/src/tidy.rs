@@ -99,6 +99,29 @@ fn elbows(a: Vec2, b: Vec2) -> [Vec2; 2] {
 
 /// Makes the final tracks of a routed board.
 pub fn finish<'a>(router: &mut Router<'a>) -> Tidy<'a> {
+    let before = router.missing();
+    let mut best = finished(router);
+    for _ in 0..3 {
+        let missing = router.missing();
+        if missing <= before || router.is_stopped() {
+            break;
+        }
+        // Some ways did not fit after all. Now that it knows where, others may be better.
+        let old = router.routes.clone();
+        router.back_to_grid();
+        let nets = router.nets();
+        router.rescue(&nets);
+        let new = finished(router);
+        if router.missing() >= missing {
+            router.restore(old);
+            break;
+        }
+        best = new;
+    }
+    best
+}
+
+fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     let mut tidy = Tidy::new(router);
     tidy.mend();
     tidy.run(|net| !router.has_planes(net));
@@ -128,13 +151,25 @@ pub fn finish<'a>(router: &mut Router<'a>) -> Tidy<'a> {
             open = now;
         }
     }
+    for _ in 0..5 {
+        let lost = guard(router, &mut tidy);
+        if lost.is_empty() || router.is_stopped() {
+            break;
+        }
+        router.mend(&lost);
+        lost.iter().for_each(|&n| tidy.renew(router, n));
+        tidy.mend();
+        tidy.run(|n| lost.contains(&n));
+        lost.iter().for_each(|&n| tidy.tell(router, n));
+    }
     guard(router, &mut tidy);
     tidy
 }
 
 /// Makes sure that nothing is too close to anything else: thins tracks that still are, or else
-/// takes them away.
-fn guard<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>) {
+/// takes them away. Gives the nets that lost some.
+fn guard<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>) -> Vec<u32> {
+    let mut lost = Vec::new();
     loop {
         let faults = tidy.mend();
         let Some(worst) = faults.iter().max_by(|a, b| a.missing.total_cmp(&b.missing)) else { break };
@@ -152,12 +187,18 @@ fn guard<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>) {
                 tidy.put(i);
             }
             _ => {
+                router.say(|| format!("{:.0} nm are missing for {:?}", worst.missing, worst.piece));
+                router.avoid(&worst.piece);
                 router.remove(net, strand.map_or(0, |i| tidy.strands[i].wire));
                 tidy.renew(router, net);
+                lost.push(net);
             }
         }
         tidy.tell(router, net);
     }
+    lost.sort_unstable();
+    lost.dedup();
+    lost
 }
 
 impl<'a> Tidy<'a> {

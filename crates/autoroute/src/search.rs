@@ -218,13 +218,24 @@ impl Query<'_> {
 
     pub fn run(&self, s: &mut Scratch) -> Option<Way> {
         let mut guide = std::mem::take(&mut s.guide);
-        let way = guide.find(self).then(|| self.search(s, &guide, true).or_else(|| self.search(s, &guide, false)));
+        let way = guide.find(self).then(|| self.search(s, Some((&guide, true)), u64::MAX).or_else(|| self.search(s, Some((&guide, false)), u64::MAX)));
         s.guide = guide;
         way.flatten()
     }
 
-    /// With `near_only` it leaves out starts that are much further away than others.
-    fn search(&self, s: &mut Scratch, guide: &Guide, near_only: bool) -> Option<Way> {
+    /// Whether everything that can be reached from the ends is just a few points.
+    pub fn is_shut_in(&self, s: &mut Scratch) -> bool {
+        const FEW: u64 = 20_000;
+        let planes = self.planes.map(|p| Planes { starts: p.ends, ends: p.starts, ..p });
+        let before = s.visited;
+        let turned = Query { starts: self.ends, ends: self.starts, planes, ..*self };
+        turned.search(s, None, FEW).is_none() && s.visited - before < FEW
+    }
+
+    /// With a guide it can leave out starts that are much further away than others. It gives up
+    /// after so many points.
+    fn search(&self, s: &mut Scratch, guide: Option<(&Guide, bool)>, most: u64) -> Option<Way> {
+        let last = s.visited.saturating_add(most);
         let (maps, grid) = (self.maps, &self.maps.grid);
         let Window { x0, y0, x1, y1 } = self.window;
         let (w, h) = (x1 - x0, y1 - y0);
@@ -253,11 +264,11 @@ impl Query<'_> {
                 s.ends[i] = (round, e.cost);
             }
         }
-        let guess = |layer: usize, x: usize, y: usize| guide.left(layer, x, y);
+        let guess = |layer: usize, x: usize, y: usize| guide.map_or(0.0, |g| g.0.left(layer, x, y));
         for p in self.starts {
             let Some(i) = local(p.node) else { continue };
             let (layer, x, y) = (i / (w * h), i % w, i / w % h);
-            if near_only && guide.is_far(layer, x, y) {
+            if guide.is_some_and(|(g, near_only)| near_only && g.is_far(layer, x, y)) {
                 continue;
             }
             let node = &mut s.nodes[i];
@@ -268,14 +279,21 @@ impl Query<'_> {
         }
 
         if let Some(planes) = &self.planes {
-            for &square in &guide.on_planes {
+            let mut start = |node: usize| {
+                if let Some(i) = local(node as u32) {
+                    s.nodes[i] = Node { cost: 0.0, mark: round << 7 | START };
+                    s.heap.push((guess(i / (w * h), i % w, i / w % h), i as u32));
+                }
+            };
+            for &square in guide.iter().flat_map(|g| &g.0.on_planes) {
                 grid.in_square(square as usize, |cell| {
-                    let is_start = planes.islands.at_cell(grid, cell).is_some_and(|k| planes.starts[k as usize]);
-                    if let Some(i) = local(cell as u32).filter(|_| is_start) {
-                        s.nodes[i] = Node { cost: 0.0, mark: round << 7 | START };
-                        s.heap.push((guess(i / (w * h), i % w, i / w % h), i as u32));
+                    if planes.islands.at_cell(grid, cell).is_some_and(|k| planes.starts[k as usize]) {
+                        start(cell);
                     }
                 });
+            }
+            for (layer, y, from, to) in planes.islands.runs(planes.starts).filter(|_| guide.is_none()) {
+                (from..to).for_each(|x| start((layer * grid.sheet) + y * grid.columns + x));
             }
         }
 
@@ -285,7 +303,7 @@ impl Query<'_> {
         const DONE: u32 = 1 << 6;
         let mut best = (f32::INFINITY, u32::MAX);
         while let Some((total, i)) = s.heap.pop() {
-            if total >= best.0 {
+            if total >= best.0 || s.visited >= last {
                 break;
             }
             let i = i as usize;

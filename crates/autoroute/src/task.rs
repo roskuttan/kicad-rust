@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 /// KiCad lets things be this much closer than the rules say, so rounding does not matter.
 pub const SLACK: f64 = 300.0;
+/// The least distance, for boards whose rules ask for none. Touching is not allowed there either.
+const LEAST_GAP: f64 = 1_000.0;
 /// No track is made thinner than this, even if the board's rules know no limit.
 const THINNEST: Nm = 100_000;
 
@@ -220,7 +222,7 @@ impl<'a> Reader<'a> {
     fn gaps_to(&mut self, kind: Kind, item: Option<Item<'_>>, at: Pt, layer: Layer) -> u32 {
         let gap = |class: usize| {
             let (track, via) = self.planned(class, at, layer);
-            let to = |i: Item<'_>| self.min(kind, i, item, Some(layer));
+            let to = |i: Item<'_>| self.min(kind, i, item, Some(layer)).max(LEAST_GAP);
             Gap { track: to(Item::Track(&track)), via: to(Item::Via(&via)) }
         };
         let gaps: Vec<Gap> = (0..self.classes.len()).map(gap).collect();
@@ -372,7 +374,7 @@ impl Task {
         merge_classes(&mut r, &mut nets);
 
         let count = r.classes.len();
-        let mut between = vec![vec![Gap { track: 0.0, via: 0.0 }; count]; count];
+        let mut between = vec![vec![Gap { track: LEAST_GAP, via: LEAST_GAP }; count]; count];
         for (a, row) in between.iter_mut().enumerate() {
             for (b, gap) in row.iter_mut().enumerate() {
                 for &layer in &r.layers {
@@ -411,8 +413,8 @@ impl Task {
         let plane_layers = board.layers.iter().filter(|l| l.kind == "power").map(|l| l.layer).collect();
         let mut task = Task {
             plane_layers: r.mask(plane_layers),
-            hole_gap: rules.settings.setup.hole_to_hole as f64,
-            hole_to_copper: rules.settings.setup.hole_clearance as f64,
+            hole_gap: (rules.settings.setup.hole_to_hole as f64).max(LEAST_GAP),
+            hole_to_copper: (rules.settings.setup.hole_clearance as f64).max(LEAST_GAP),
             layers: r.layers,
             classes: r.classes,
             between,
@@ -533,7 +535,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net]) -> (Vec<Thing>, Vec<H
         if let Item::Zone(_, z) = item {
             if let Some(k) = z.keepout.filter(|k| k.tracks || k.vias) {
                 let solid = Arc::new(Solid::of(&r.outlines.shape(item, front)));
-                let gaps = r.known_gaps(vec![Gap { track: 0.0, via: 0.0 }; r.classes.len()]);
+                let gaps = r.known_gaps(vec![Gap { track: LEAST_GAP, via: LEAST_GAP }; r.classes.len()]);
                 let layers = r.mask(z.layers);
                 things.push(Thing { solid, layers, net: 0, gaps, stops_tracks: k.tracks, stops_vias: k.vias, is_copper: false, is_area: true });
             }
@@ -564,6 +566,9 @@ fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net]) -> (Vec<Thing>, Vec<H
                         let solid = Arc::new(solid);
                         Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: true, is_area: false }
                     }));
+                    // Holes have to stay away from it whatever net they are on.
+                    let gaps = r.known_gaps(vec![Gap { track: LEAST_GAP, via: LEAST_GAP }; r.classes.len()]);
+                    things.push(Thing { solid: solid.clone(), layers, net: 0, gaps, stops_tracks: false, stops_vias: true, is_copper: true, is_area: false });
                     continue;
                 }
                 let solid = solid.clone();
@@ -577,7 +582,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net]) -> (Vec<Thing>, Vec<H
             let net = if is_bare { 0 } else { net };
             things.push(Thing { solid, layers: every, net, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: false });
             let gap = r.min(Kind::HoleToHole, item, Some(item), None);
-            holes.push(Hole { a, b, radius, gap: gap.max(r.checker.rules.settings.setup.hole_to_hole as f64) });
+            holes.push(Hole { a, b, radius, gap: gap.max(r.checker.rules.settings.setup.hole_to_hole as f64).max(LEAST_GAP) });
         }
         let on_edge = matches!(item, Item::Shape(_, s) if s.layers.contains(Layer::EDGE));
         if let (true, Item::Shape(_, s)) = (on_edge, item) {

@@ -13,7 +13,8 @@ fn main() {
     let task = Task::new(&board, &rules, &places);
     let watch = Default::default();
     let router = Router::new(&task, task.grid_step(), &watch);
-    let net = board.nets.iter().position(|n| *n == args[2]).unwrap() as u32;
+    let net = args[2].parse().ok().or(board.nets.iter().position(|n| *n == args[2]).map(|n| n as u32)).unwrap();
+    println!("net {}", board.nets[net as usize]);
     let sheets = sheets(&task, &router.maps);
     // With the board's tracks as fixed things.
     let islands = Islands::find(&router.maps, net, &sheets[net as usize], None);
