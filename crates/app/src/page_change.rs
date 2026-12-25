@@ -1,0 +1,304 @@
+//! Changes to an open schematic, taking them back, and saving its pages.
+
+use crate::change::{Editable, Stamp, middle, nearest, write};
+use crate::document::{Document, Target};
+use crate::moving::Step;
+use crate::pages::{Owner, PAGE_GRID, Pages, What};
+use ecad_geom::{Pt, pt};
+use ecad_scene::Source;
+use ecad_schematic::{Design, DrawingKind, Edit, EditError, Mirror};
+use ecad_sexpr::{NodeId, Style};
+use std::collections::{HashMap, HashSet};
+
+/// Something selected, by a name that outlives a change.
+enum Kept {
+    Node(NodeId),
+    Pin(NodeId, u32),
+    Net(String),
+}
+
+/// How things go from where they are to where they are put.
+#[derive(Clone, Default)]
+pub(crate) struct Route {
+    pub nodes: Vec<NodeId>,
+    pub copy: bool,
+    /// Wires stay joined to what moves.
+    pub follow: bool,
+    pub steps: Vec<Step>,
+    pub about: Pt,
+    pub by: Pt,
+    /// New references for the copies of symbols: the original, the sheet's path, and the name.
+    pub names: Vec<(NodeId, String, String)>,
+}
+
+impl Route {
+    /// Gives what was moved, which are the copies if there are any.
+    pub fn apply(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError> {
+        let nodes = if self.copy { self.copies(e)? } else { self.nodes.clone() };
+        let still = self.by == pt(0, 0);
+        if !still && self.follow && !self.copy {
+            e.drag(&nodes, self.by)?;
+        } else if !still {
+            e.translate(&nodes, self.by)?;
+        }
+        let about = self.about + self.by;
+        for step in &self.steps {
+            match *step {
+                Step::Turn(n) => {
+                    for _ in 0..n.rem_euclid(4) {
+                        e.rotate(&nodes, about, true)?;
+                    }
+                }
+                Step::Flip => e.mirror(&nodes, about, Mirror::LeftRight)?,
+                Step::Over => e.mirror(&nodes, about, Mirror::UpsideDown)?,
+            }
+        }
+        Ok(nodes)
+    }
+
+    fn copies(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError> {
+        let mut copies = Vec::new();
+        for &node in &self.nodes {
+            let new = e.duplicate(&[node])?;
+            let is_symbol = e.page().symbols.iter().any(|s| s.node == node);
+            for &copy in new.iter().filter(|_| is_symbol) {
+                e.clear_reference(copy)?;
+                for (_, path, name) in self.names.iter().filter(|n| n.0 == node) {
+                    // Files before KiCad 7 have no place for this. There the copy stays `R?`.
+                    let _ = e.set_reference(copy, path, name);
+                }
+            }
+            copies.extend(new);
+        }
+        Ok(copies)
+    }
+}
+
+/// References for copies of these symbols that no other part has.
+pub(crate) fn new_names(
+    design: &Design,
+    page: usize,
+    nodes: &[NodeId],
+) -> Vec<(NodeId, String, String)> {
+    let mut taken: HashSet<String> = design.parts.iter().map(|p| p.reference.clone()).collect();
+    // The units of one part stay together.
+    let mut new: HashMap<(usize, &str), String> = HashMap::new();
+    let mut names = Vec::new();
+    for part in design.parts.iter().filter(|p| design.sheets[p.sheet].page == page) {
+        let node = design.symbol(part).node;
+        let old = part.reference.as_str();
+        let prefix = old.trim_end_matches(|c: char| c.is_ascii_digit());
+        if !nodes.contains(&node) || prefix.is_empty() || prefix == old {
+            continue;
+        }
+        let name = new.entry((part.sheet, old)).or_insert_with(|| {
+            let number = |i: usize| match prefix.starts_with('#') {
+                true => format!("{prefix}{i:02}"),
+                false => format!("{prefix}{i}"),
+            };
+            let free = (1..).map(number).find(|n| !taken.contains(n)).unwrap_or_default();
+            taken.insert(free.clone());
+            free
+        });
+        names.push((node, design.sheets[part.sheet].path.clone(), name.clone()));
+    }
+    names
+}
+
+impl Document {
+    /// Makes one change to the page that is shown. `f` gives what is selected afterwards, or
+    /// `None` to keep the selection.
+    pub fn change_page(
+        &mut self,
+        label: &str,
+        f: impl FnOnce(&mut Edit) -> Result<Option<Vec<NodeId>>, EditError>,
+    ) -> Result<(), EditError> {
+        let kept = self.kept_on_page();
+        let Some(pages) = &mut self.pages else { return Ok(()) };
+        let page = pages.design.sheets[pages.sheet].page;
+        let chosen = pages.edit(page, label, f)?;
+        self.changed_page(page);
+        self.versions.went_on();
+        let kept = chosen.map_or(kept, |c| c.into_iter().map(Kept::Node).collect());
+        self.selection = self.found_on_page(&kept);
+        Ok(())
+    }
+
+    /// Takes a change back or makes it again, and shows a sheet with its page.
+    pub(crate) fn step_page(&mut self, back: bool) -> Option<String> {
+        let kept = self.kept_on_page();
+        let pages = self.pages.as_mut()?;
+        let (page, label) = pages.step(back)?;
+        self.changed_page(page);
+        self.selection = self.found_on_page(&kept);
+        Some(label)
+    }
+
+    fn changed_page(&mut self, page: usize) {
+        self.touched.insert(page);
+        self.redraw();
+    }
+
+    pub(crate) fn page_stamps(&self) -> Vec<Option<Stamp>> {
+        let pages = self.pages.iter().flat_map(|p| &p.design.pages);
+        pages.map(|(path, _)| Stamp::of(path)).collect()
+    }
+
+    /// Whether another program has written a page that is to be saved.
+    pub(crate) fn pages_changed_elsewhere(&self) -> bool {
+        let now = self.page_stamps();
+        let before = &self.versions.page_stamps;
+        let is_new = |p: usize| {
+            matches!((now.get(p), before.get(p)),
+            (Some(Some(a)), Some(Some(b))) if a != b)
+        };
+        self.touched.iter().any(|&p| is_new(p))
+    }
+
+    /// Writes the pages that were changed. What could not be written stays unsaved.
+    pub(crate) fn save_pages(&mut self) -> std::io::Result<()> {
+        let Some(pages) = &self.pages else { return Ok(()) };
+        self.versions.page_stamps.resize(pages.design.pages.len(), None);
+        let mut touched: Vec<usize> = self.touched.iter().copied().collect();
+        touched.sort_unstable();
+        for page in touched {
+            let (path, content) = &pages.design.pages[page];
+            let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+            write(&path, content.doc.write(Style::Normal).as_bytes())?;
+            self.versions.page_stamps[page] = Stamp::of(&path);
+            self.touched.remove(&page);
+        }
+        Ok(())
+    }
+
+    fn kept_on_page(&self) -> Vec<Kept> {
+        let kept = |t: &Target| match *t {
+            Target::Net(n) => Kept::Net(self.net_name(n).to_owned()),
+            Target::Item(i) => match self.item(i).source {
+                Source::Pin { pin, .. } => Kept::Pin(self.node(*t), pin),
+                _ => Kept::Node(self.node(*t)),
+            },
+            Target::Part(_) => Kept::Node(self.node(*t)),
+        };
+        self.selection.iter().map(kept).collect()
+    }
+
+    /// Those of these things that are still there.
+    fn found_on_page(&self, kept: &[Kept]) -> Vec<Target> {
+        let Some(pages) = &self.pages else { return Vec::new() };
+        let mut nodes = HashSet::new();
+        let mut pins = HashSet::new();
+        let mut out = Vec::new();
+        for k in kept {
+            match k {
+                Kept::Node(n) => drop(nodes.insert(*n)),
+                Kept::Pin(symbol, pin) => drop(pins.insert((*symbol, *pin))),
+                Kept::Net(name) => out.extend(self.net_named(name).map(Target::Net)),
+            }
+        }
+        if nodes.is_empty() && pins.is_empty() {
+            return out;
+        }
+        let symbols = &pages.page().symbols;
+        let mut seen = HashSet::new();
+        for (i, item) in (0u32..).zip(&self.scene.items) {
+            let found = match item.source {
+                Source::Node(n) => nodes.contains(&n),
+                Source::Pin { symbol, pin } => pins.contains(&(symbols[symbol as usize].node, pin)),
+                _ => false,
+            };
+            let target = pages.target(item.source, i);
+            if found && seen.insert(target) {
+                out.push(target);
+            }
+        }
+        out
+    }
+
+    /// What of these can be edited on a page. Pins count as their symbol. For copies, fields and
+    /// sheet pins count as what they belong to.
+    pub(crate) fn editable_on_page(&self, targets: &[Target], copy: bool) -> Editable {
+        let mut out = Editable::default();
+        let mut seen = HashSet::new();
+        for &t in targets {
+            let whole = match t {
+                Target::Net(_) => continue,
+                Target::Item(i) => match self.part_of(i) {
+                    Some(p) if copy || matches!(self.item(i).source, Source::Pin { .. }) => {
+                        Target::Part(p)
+                    }
+                    _ => t,
+                },
+                Target::Part(_) => t,
+            };
+            if seen.insert(whole) {
+                out.targets.push(whole);
+                out.nodes.push(self.node(whole));
+            }
+        }
+        out
+    }
+
+    /// The wires of the selected nets on this sheet, with their dots.
+    pub(crate) fn wiring(&self, targets: &[Target]) -> Vec<NodeId> {
+        let Some(pages) = &self.pages else { return Vec::new() };
+        let nets = targets.iter().filter_map(|t| match t {
+            Target::Net(n) => Some(*n),
+            _ => None,
+        });
+        nets.flat_map(|n| self.net_items(n))
+            .filter_map(|&i| match self.item(i).source {
+                Source::Node(n) => Some(n),
+                _ => None,
+            })
+            .filter(|&n| {
+                let what = pages.what(n);
+                matches!(what, Some(What::Line(_) | What::BusEntry(_) | What::Junction(_)))
+            })
+            .collect()
+    }
+
+    /// The point of something that should lie on the grid. For wires, the end nearer to `near`.
+    pub(crate) fn anchor_on_page(&self, pages: &Pages, t: Target, near: Pt) -> Pt {
+        let page = pages.page();
+        let nearer = |x: Pt, y: Pt| if x.distance(near) <= y.distance(near) { x } else { y };
+        // Things that have no such point move by whole steps of the grid.
+        let round = |p: Pt| pt(nearest(p.x as f64, PAGE_GRID), nearest(p.y as f64, PAGE_GRID));
+        let rough = || round(middle(self.bounds_of(&[t])));
+        let source = match t {
+            Target::Part(p) => {
+                return match pages.owner(p) {
+                    Owner::Sheet(i) => page.sheets[i as usize].at,
+                    Owner::Symbol(i) => page.symbols[i as usize].at,
+                    Owner::Label(i) => page.labels[i as usize].at,
+                    Owner::Directive(i) => page.directives[i as usize].at,
+                };
+            }
+            Target::Item(i) => self.item(i).source,
+            Target::Net(_) => return rough(),
+        };
+        let what = match source {
+            Source::Node(n) => pages.what(n),
+            _ => None,
+        };
+        match what {
+            Some(What::Line(i)) => {
+                let l = &page.lines[i as usize];
+                nearer(l.from, l.to)
+            }
+            Some(What::BusEntry(i)) => {
+                let e = &page.bus_entries[i as usize];
+                nearer(e.from, e.to)
+            }
+            Some(What::Junction(i)) => page.junctions[i as usize].at,
+            Some(What::NoConnect(i)) => page.no_connects[i as usize].at,
+            Some(What::SheetPin(s, p)) => page.sheets[s as usize].pins[p as usize].at,
+            Some(What::Field(o, i)) => pages.parts_of(o).1[i as usize].at,
+            Some(What::Drawing(i)) => match &page.drawings[i as usize].kind {
+                DrawingKind::Note(n) => n.at,
+                _ => rough(),
+            },
+            _ => rough(),
+        }
+    }
+}

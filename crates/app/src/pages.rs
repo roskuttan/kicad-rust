@@ -6,10 +6,14 @@ use ecad_geom::Color;
 use ecad_render::{Paint, look};
 use ecad_scene::{Ink, Scene, Source, Surface};
 use ecad_schematic::{
-    Classes, Design, DrawingKind, Field, Item, Nets, Page, Part, Power, unescape,
+    Classes, Design, DrawingKind, Edit, EditError, Field, Item, Nets, Page, Part, Power, unescape,
 };
 use ecad_sexpr::NodeId;
 use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The ends of pins lie on this grid.
+pub const PAGE_GRID: f64 = 1.27e6;
 
 /// What a node on a page is. The numbers are indices into the page's lists.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,31 +38,74 @@ pub enum Owner {
     Directive(u32),
 }
 
+#[derive(Clone)]
 pub struct Pages {
     pub design: Design,
     /// The one that is shown, an index into `design.sheets`.
     pub sheet: usize,
     /// Net 1 is the first of these. 0 stands for none.
-    pub nets: Nets,
-    classes: Classes,
+    pub nets: Arc<Nets>,
+    classes: Arc<Classes>,
     whats: HashMap<NodeId, What>,
 }
 
 impl Pages {
     pub fn new(design: Design) -> Pages {
-        let nets = Nets::new(&design);
-        let classes = Classes::new(&design, &nets);
+        let (nets, classes) = connect(&design);
         Pages { design, sheet: 0, nets, classes, whats: HashMap::new() }
+    }
+
+    /// Changes a page and works out the nets again.
+    pub(crate) fn edit<R>(
+        &mut self,
+        page: usize,
+        label: &str,
+        f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
+    ) -> Result<R, EditError> {
+        let path = self.path().to_owned();
+        let result = self.design.edit(page, label, f)?;
+        self.show_again(&path);
+        (self.nets, self.classes) = connect(&self.design);
+        Ok(result)
+    }
+
+    /// Takes a change back or makes it again, and shows a sheet with its page. Gives the page
+    /// and the name of the change.
+    pub(crate) fn step(&mut self, back: bool) -> Option<(usize, String)> {
+        let path = self.path().to_owned();
+        let (page, label) = if back { self.design.undo() } else { self.design.redo() }?;
+        self.show_again(&path);
+        if self.design.sheets[self.sheet].page != page {
+            let on = self.design.sheets.iter().position(|s| s.page == page);
+            self.sheet = on.unwrap_or(self.sheet);
+        }
+        (self.nets, self.classes) = connect(&self.design);
+        Some((page, label))
+    }
+
+    /// Says which sheet is shown in a way that outlives changes.
+    pub fn path(&self) -> &str {
+        &self.design.sheets[self.sheet].path
+    }
+
+    /// Goes to the sheet with this path. A change can add sheets and take them away.
+    pub(crate) fn show_again(&mut self, path: &str) {
+        self.sheet = self.design.sheets.iter().position(|s| s.path == path).unwrap_or(0);
     }
 
     pub fn page(&self) -> &Page {
         self.design.page(self.sheet)
     }
 
+    /// Draws the page as it is, even while the nets are those from before a change.
+    pub(crate) fn draw(&mut self) -> Scene {
+        self.whats = whats(self.page());
+        ecad_scene::build_page(&self.design, &self.classes, self.sheet)
+    }
+
     /// Draws the page, and says which net each item is on.
     pub(crate) fn build(&mut self) -> Scene {
-        let mut scene = ecad_scene::build_page(&self.design, &self.classes, self.sheet);
-        self.whats = whats(self.page());
+        let mut scene = self.draw();
         let page = self.page();
         let mut nodes: HashMap<NodeId, NetId> = HashMap::new();
         let mut pins: HashMap<(u32, u32), NetId> = HashMap::new();
@@ -137,6 +184,15 @@ impl Pages {
             i -= count as u32;
         }
         Owner::Directive(i)
+    }
+
+    /// The node that a change of this item is about. Pins are not in the page's file.
+    pub(crate) fn node(&self, s: Source) -> NodeId {
+        match s {
+            Source::Node(n) => n,
+            Source::Pin { symbol, .. } => self.page().symbols[symbol as usize].node,
+            _ => self.page().doc.root(),
+        }
     }
 
     pub(crate) fn part_of(&self, s: Source) -> Option<u32> {
@@ -255,6 +311,12 @@ impl Pages {
         let names = self.nets.all.iter().map(|n| unescape(&n.name));
         std::iter::once(String::new()).chain(names).collect()
     }
+}
+
+fn connect(design: &Design) -> (Arc<Nets>, Arc<Classes>) {
+    let nets = Nets::new(design);
+    let classes = Classes::new(design, &nets);
+    (Arc::new(nets), Arc::new(classes))
 }
 
 fn whats(page: &Page) -> HashMap<NodeId, What> {

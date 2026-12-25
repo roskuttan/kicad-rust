@@ -38,7 +38,7 @@ impl Wire {
 }
 
 /// Whether `p` is on a line, but not at an end.
-fn on_inside(line: [Pt; 2], p: Pt) -> bool {
+pub(crate) fn on_inside(line: [Pt; 2], p: Pt) -> bool {
     on_segment(line, p) && !line.contains(&p)
 }
 
@@ -289,6 +289,14 @@ impl Edit<'_> {
             }
         }
 
+        // Labels stay on wires that get shorter.
+        for w in wires.iter().filter(|w| !bends(w)) {
+            let Some(e) = w.one_moved() else { continue };
+            for (n, at) in loose.extract_if(.., |(_, p)| w.passes(*p) && !on_segment(w.new, *p)) {
+                shifts.push((n, w.new[e] - at));
+            }
+        }
+
         for &i in &order {
             let w = &wires[i];
             // Another wire may have pushed this one already.
@@ -341,7 +349,8 @@ impl Edit<'_> {
                 loose.retain(|&(n, at)| {
                     let lost = || on_segment(wires[k].ends, at) && !on_segment(wires[k].new, at);
                     let by = match on_segment(line, at) {
-                        true => across,
+                        true if on_segment(wires[i].new, at + across) => across,
+                        true => end - at,
                         false if lost() => to - at,
                         false => return true,
                     };
@@ -402,13 +411,7 @@ impl Edit<'_> {
                 continue;
             }
             match model {
-                Some(model) => {
-                    let doc = &mut self.page.doc;
-                    let copy = doc.copy(model);
-                    renew_ids(doc, copy, &mut HashMap::new());
-                    doc.insert_after(model, copy);
-                    set_ends(doc, copy, a, b);
-                }
+                Some(model) => self.copy_wire(model, a, b),
                 None => {
                     self.add_wire(&[a, b], false)?;
                 }
@@ -422,6 +425,15 @@ impl Edit<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Adds a wire that looks like another one.
+    pub(crate) fn copy_wire(&mut self, model: NodeId, from: Pt, to: Pt) {
+        let doc = &mut self.page.doc;
+        let copy = doc.copy(model);
+        renew_ids(doc, copy, &mut HashMap::new());
+        doc.insert_after(model, copy);
+        set_ends(doc, copy, from, to);
     }
 
     /// Sheet pins that move by themselves, and where they end up.

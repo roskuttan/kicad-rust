@@ -228,7 +228,8 @@ fn drags_on_the_grid() {
         for page in 0..d.pages.len() {
             let parts: Vec<NodeId> = d.pages[page].1.symbols.iter().map(|s| s.node).collect();
             for (i, n) in parts.into_iter().enumerate() {
-                let by = [(1, 1), (0, 2), (7, 12), (-2, 0), (-3, -2), (0, -5)][i % 6];
+                let by =
+                    [(1, 1), (0, 2), (7, 12), (-2, 0), (-3, -2), (0, -5), (5, 0), (-6, 9)][i % 8];
                 let by = pt(by.0 * 50 * MIL, by.1 * 50 * MIL);
                 if lands_on_something(&d.pages[page].1, n, by) {
                     continue;
@@ -384,6 +385,9 @@ fn wires_are_tidied() {
     // A wire that ends on another one.
     let end = [wire("0 0", "20 0"), wire("10 0", "10 10")];
     assert_eq!(shape(&mut page(&end)).1, [(10, 0)]);
+    // Pins connect to ends only, so wires end at each dot that comes to them.
+    let lines = shape(&mut page(&end)).0;
+    assert_eq!(lines.len(), 3, "{lines:?}");
     // Overlapping, double and empty wires.
     let over = [wire("0 0", "12 0"), wire("20 0", "8 0"), wire("0 0", "12 0"), wire("5 5", "5 5")];
     assert_eq!(shape(&mut page(&over)), (vec![(0, 0, 20, 0)], vec![]));
@@ -440,4 +444,23 @@ fn wires_side_by_side_stay_apart() {
     let lines: Vec<_> = p.lines.iter().map(|l| (l.from, l.to)).collect();
     assert_eq!(lines, rows.map(|y| (mm(20, y + 2), mm(30, y + 2))));
     assert_eq!(p.labels.iter().map(|l| l.at).collect::<Vec<_>>(), rows.map(|y| mm(30, y + 2)));
+}
+
+#[test]
+fn labels_stay_on_wires_that_get_shorter() {
+    let mut p = Page::parse(
+        "(kicad_sch (version 20260710) (uuid \"p\")
+         (wire (pts (xy 0 0) (xy 20 0)) (uuid \"a\"))
+         (wire (pts (xy 20 0) (xy 20 10)) (uuid \"b\"))
+         (label \"M\" (at 2 0 0) (uuid \"m\"))
+         (label \"L\" (at 0 0 180) (uuid \"l\")))",
+    )
+    .unwrap();
+    let mm = |x: i32, y: i32| pt(x * 1_000_000, y * 1_000_000);
+    let label = p.labels[1].node;
+    for by in [mm(5, 0), mm(5, 3)] {
+        p.edit("Drag", |e| e.drag(&[label], by)).unwrap();
+        assert_eq!(p.labels[0].at, by);
+        p.undo();
+    }
 }

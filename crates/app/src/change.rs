@@ -2,7 +2,7 @@
 
 use crate::document::{Document, Target, footprint_of};
 use ecad_board::{Board, Edit, EditError, NetId};
-use ecad_geom::{Pt, Rect, pt};
+use ecad_geom::{Pt, Rect, pt, round};
 use ecad_scene::Source;
 use ecad_sexpr::{Doc, Kind, NodeId, Style};
 use std::collections::HashSet;
@@ -17,6 +17,18 @@ pub(crate) struct Versions {
     /// `None` if undo and redo no longer lead there.
     saved: Saved,
     pub stamp: Option<Stamp>,
+    /// The same for each page of a schematic.
+    pub page_stamps: Vec<Option<Stamp>>,
+}
+
+impl Versions {
+    /// A change was made.
+    pub fn went_on(&mut self) {
+        if matches!(self.saved, Saved::At(v) if v > self.now) {
+            self.saved = Saved::Lost;
+        }
+        self.now += 1;
+    }
 }
 
 enum Saved {
@@ -71,10 +83,7 @@ impl Document {
     ) -> Result<(), EditError> {
         let kept = self.kept();
         let chosen = self.board.edit(label, f)?;
-        if matches!(self.versions.saved, Saved::At(v) if v > self.versions.now) {
-            self.versions.saved = Saved::Lost;
-        }
-        self.versions.now += 1;
+        self.versions.went_on();
         self.redraw();
         self.selection =
             self.found(&chosen.map_or(kept, |c| c.into_iter().map(Kept::Node).collect()));
@@ -83,13 +92,19 @@ impl Document {
 
     /// Takes the last change back and gives its name.
     pub fn undo(&mut self) -> Option<String> {
-        let label = self.step(Board::undo)?;
+        let label = match self.is_schematic() {
+            true => self.step_page(true)?,
+            false => self.step(Board::undo)?,
+        };
         self.versions.now = self.versions.now.saturating_sub(1);
         Some(label)
     }
 
     pub fn redo(&mut self) -> Option<String> {
-        let label = self.step(Board::redo)?;
+        let label = match self.is_schematic() {
+            true => self.step_page(false)?,
+            false => self.step(Board::redo)?,
+        };
         self.versions.now += 1;
         Some(label)
     }
@@ -106,14 +121,38 @@ impl Document {
         !matches!(self.versions.saved, Saved::At(v) if v == self.versions.now)
     }
 
+    pub fn can_undo(&self) -> bool {
+        let next = match &self.pages {
+            Some(p) => p.design.next_undo(),
+            None => self.board.next_undo(),
+        };
+        next.is_some()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        let next = match &self.pages {
+            Some(p) => p.design.next_redo(),
+            None => self.board.next_redo(),
+        };
+        next.is_some()
+    }
+
     /// Whether another program has written the file since it was read or saved here.
     pub fn changed_elsewhere(&self) -> bool {
+        if self.is_schematic() {
+            return self.pages_changed_elsewhere();
+        }
         let now = Stamp::of(&self.path);
         now.is_some() && self.versions.stamp.is_some() && now != self.versions.stamp
     }
 
-    /// Writes the board to its file. If that fails, the file stays as it was.
+    /// Writes the board or the changed pages. If that fails, the file stays as it was.
     pub fn save(&mut self) -> std::io::Result<()> {
+        if self.is_schematic() {
+            self.save_pages()?;
+            self.versions.saved = Saved::At(self.versions.now);
+            return Ok(());
+        }
         // A link stays a link: what it leads to is written.
         let path = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
         write(&path, self.board.doc.write(Style::Normal).as_bytes())?;
@@ -150,6 +189,13 @@ impl Document {
     }
 
     pub(crate) fn node(&self, t: Target) -> NodeId {
+        if let Some(pages) = &self.pages {
+            return match t {
+                Target::Item(i) => pages.node(self.item(i).source),
+                Target::Part(p) => pages.parts_of(pages.owner(p)).0,
+                Target::Net(_) => pages.page().doc.root(),
+            };
+        }
         match t {
             Target::Item(i) => node_of(&self.board, self.item(i).source),
             Target::Part(f) => self.board.footprints[f as usize].node,
@@ -158,11 +204,16 @@ impl Document {
     }
 
     pub fn is_locked(&self, t: Target) -> bool {
-        !matches!(t, Target::Net(_)) && is_locked(&self.board.doc, self.node(t))
+        !self.is_schematic()
+            && !matches!(t, Target::Net(_))
+            && is_locked(&self.board.doc, self.node(t))
     }
 
     /// What of these can be edited. Pads count as their part, and nets are left out.
     pub fn editable(&self, targets: &[Target], also_locked: bool) -> Editable {
+        if self.is_schematic() {
+            return self.editable_on_page(targets, false);
+        }
         let mut out = Editable::default();
         let mut seen = HashSet::new();
         for &t in targets {
@@ -199,6 +250,9 @@ impl Document {
 
     /// The point of something that should lie on the grid. For tracks, the end nearer to `near`.
     pub fn anchor(&self, t: Target, near: Pt) -> Pt {
+        if let Some(pages) = &self.pages {
+            return self.anchor_on_page(pages, t, near);
+        }
         let b = &self.board;
         let nearer = |x: Pt, y: Pt| if x.distance(near) <= y.distance(near) { x } else { y };
         match t {
@@ -223,6 +277,11 @@ impl Document {
             Target::Net(_) => middle(self.bounds_of(&[t])),
         }
     }
+}
+
+/// The nearest multiple of `step`.
+pub(crate) fn nearest(v: f64, step: f64) -> i32 {
+    round((v / step).round() * step)
 }
 
 pub(crate) fn middle(r: Rect) -> Pt {
@@ -273,7 +332,7 @@ fn node_of(b: &Board, s: Source) -> NodeId {
 }
 
 /// Replaces a file in one step, so that a failure half way leaves the old one.
-fn write(path: &Path, text: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write(path: &Path, text: &[u8]) -> std::io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let new = path.with_file_name(format!(".{name}.{}.new", std::process::id()));
     let put = || {

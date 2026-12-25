@@ -2,13 +2,16 @@
 
 use crate::app::App;
 use crate::camera::Point;
-use crate::change::{Editable, middle};
+use crate::change::{Editable, middle, nearest};
 use crate::document::{Document, Target, footprint_of};
 use crate::facts::Unit;
 use crate::follow::{Followers, Way};
+use crate::page_change::{Route, new_names};
+use crate::pages::{Owner, PAGE_GRID, What};
 use crate::theme;
+use crate::trial::Trial;
 use ecad_board::{Board, Edit, EditError, NetId};
-use ecad_geom::{Angle, Pt, Rect, pt, round};
+use ecad_geom::{Angle, Pt, Rect, pt};
 use ecad_scene::{Scene, Source, Surface};
 use ecad_sexpr::NodeId;
 use std::collections::{HashMap, HashSet};
@@ -22,7 +25,10 @@ const MOST_WIRES: usize = 400;
 pub(crate) enum Step {
     /// In quarter turns, counterclockwise as seen from the front.
     Turn(i32),
+    /// Left to right.
     Flip,
+    /// Top to bottom.
+    Over,
 }
 
 impl Step {
@@ -30,6 +36,10 @@ impl Step {
         match self {
             Step::Turn(n) => e.rotate(nodes, about, Angle(90.0 * n as f64)),
             Step::Flip => e.flip(nodes, about),
+            Step::Over => {
+                e.flip(nodes, about)?;
+                e.rotate(nodes, about, Angle(180.0))
+            }
         }
     }
 
@@ -37,13 +47,14 @@ impl Step {
         match self {
             Step::Turn(n) => (p - about).rotated(Angle(90.0 * n as f64)) + about,
             Step::Flip => pt((2 * about.x as i64 - p.x as i64) as i32, p.y),
+            Step::Over => pt(p.x, (2 * about.y as i64 - p.y as i64) as i32),
         }
     }
 
     /// The same for shapes that are only shown.
     fn show(self, scene: &mut Scene, about: Pt, board: &Board) {
         for s in &mut scene.sheets {
-            if let (Step::Flip, Surface::Layer(l)) = (self, s.surface) {
+            if let (Step::Flip | Step::Over, Surface::Layer(l)) = (self, s.surface) {
                 s.surface = Surface::Layer(board.opposite(l));
             }
             for b in &mut s.bars {
@@ -58,6 +69,7 @@ impl Step {
                         _ => [-y, x],
                     },
                     Step::Flip => [-x, y],
+                    Step::Over => [x, -y],
                 };
             }
             for v in &mut s.vertices {
@@ -88,14 +100,46 @@ pub(crate) struct Moving {
     pub copy: bool,
     /// The mouse button is down, and letting go puts them down.
     pub held: bool,
-    /// What moves, already turned and flipped but not yet moved.
+    /// What moves, already turned and flipped but not yet moved. Empty on a schematic.
     pub shapes: Scene,
+    /// On a schematic, how it looks with the things where the pointer is.
+    pub trial: Option<Trial>,
+    route: Route,
     wires: Vec<Wire>,
     pub title: String,
 }
 
 impl Moving {
     fn new(doc: &Document, found: Editable, copy: bool, follow: bool) -> Moving {
+        let title = match found.targets.as_slice() {
+            [one] => doc.brief(*one),
+            all => format!("{} things", all.len()),
+        };
+        if let Some(pages) = &doc.pages {
+            let page = pages.design.sheets[pages.sheet].page;
+            let names =
+                if copy { new_names(&pages.design, page, &found.nodes) } else { Vec::new() };
+            let route =
+                Route { nodes: found.nodes.clone(), copy, follow, names, ..Route::default() };
+            return Moving {
+                nodes: Vec::new(),
+                items: Vec::new(),
+                anchor: pt(0, 0),
+                grab: None,
+                by: pt(0, 0),
+                steps: Vec::new(),
+                copy,
+                held: false,
+                shapes: doc.extract(&[]),
+                trial: None,
+                route,
+                wires: Vec::new(),
+                targets: found.targets.iter().copied().collect(),
+                found,
+                followers: Followers::default(),
+                title,
+            };
+        }
         let mut items = doc.items_of(&found.targets);
         let followers =
             if follow && !copy { Followers::of(doc, &items) } else { Followers::default() };
@@ -103,10 +147,6 @@ impl Moving {
         nodes.extend(followers.carried.iter().map(|&i| doc.node(Target::Item(i))));
         let mut targets = found.targets.clone();
         targets.extend(followers.carried.iter().map(|&i| Target::Item(i)));
-        let title = match found.targets.as_slice() {
-            [one] => doc.brief(*one),
-            all => format!("{} things", all.len()),
-        };
         items.extend(followers.carried.iter().chain(&followers.replaced));
         items.sort_unstable();
         items.dedup();
@@ -120,6 +160,8 @@ impl Moving {
             copy,
             held: false,
             shapes: doc.extract(&targets),
+            trial: None,
+            route: Route::default(),
             wires: wires(doc, &targets, &followers),
             targets: targets.into_iter().collect(),
             found,
@@ -130,7 +172,9 @@ impl Moving {
 
     /// Changes what is shown around the anchor.
     fn step(&mut self, step: Step, doc: &Document) {
-        step.show(&mut self.shapes, self.anchor, &doc.board);
+        if !doc.is_schematic() {
+            step.show(&mut self.shapes, self.anchor, &doc.board);
+        }
         for (p, _) in self.wires.iter_mut().flat_map(|w| &mut w.moving) {
             *p = step.point(*p, self.anchor);
         }
@@ -139,6 +183,27 @@ impl Moving {
 
     fn way(&self) -> Way<'_> {
         Way { steps: &self.steps, about: self.anchor, by: self.by }
+    }
+
+    /// How far the shapes that are shown are from where they should be.
+    pub fn offset(&self) -> Pt {
+        if self.trial.is_some() { pt(0, 0) } else { self.by }
+    }
+
+    fn route(&self) -> Route {
+        let (about, by, steps) = (self.anchor, self.by, self.steps.clone());
+        Route { about, by, steps, ..self.route.clone() }
+    }
+
+    /// On a schematic, tries out how it looks now.
+    fn try_out(&mut self, doc: &Document) -> Result<(), EditError> {
+        let Some(pages) = &doc.pages else { return Ok(()) };
+        let route = self.route();
+        match &mut self.trial {
+            Some(t) => t.show(&route)?,
+            None => self.trial = Some(Trial::new(pages, &route)?),
+        }
+        Ok(())
     }
 
     /// The tracks that follow, as they run now.
@@ -156,7 +221,7 @@ struct Wire {
 
 impl App {
     /// What a command is about: the selection, or else what the pointer is on.
-    fn subject(&mut self) -> Option<Editable> {
+    fn subject(&mut self, copy: bool) -> Option<Editable> {
         if self.doc.as_ref()?.selection.is_empty()
             && !self.over_ui()
             && let Some(first) = self.pointer.and_then(|p| self.pick(p).first().copied())
@@ -164,6 +229,20 @@ impl App {
             self.select(vec![first]);
         }
         let doc = self.doc.as_ref()?;
+        if let Some(pages) = &doc.pages {
+            let found = doc.editable_on_page(&doc.selection, copy);
+            let is_sheet = |t: &Target| matches!(*t, Target::Part(p) if matches!(pages.owner(p), Owner::Sheet(_)));
+            let problem = match (found.nodes.is_empty(), doc.selection.is_empty()) {
+                (_, true) => "Select something first",
+                (true, _) => "A net has no place of its own. Select parts or wires instead",
+                _ if copy && found.targets.iter().any(is_sheet) => {
+                    "Sheets cannot be duplicated yet"
+                }
+                _ => return Some(found),
+            };
+            self.tell(problem.to_owned(), false);
+            return None;
+        }
         let found = doc.editable(&doc.selection, false);
         let problem = match (found.locked, doc.selection.is_empty()) {
             (0, _) if !found.nodes.is_empty() => return Some(found),
@@ -182,7 +261,7 @@ impl App {
         if self.moving.is_some() {
             return;
         }
-        let Some(found) = self.subject() else { return };
+        let Some(found) = self.subject(copy) else { return };
         let grab = held_at.or(self.pointer.filter(|_| !self.over_ui()));
         let grab = grab.map(|p| self.board_point(p));
         let Some(doc) = &self.doc else { return };
@@ -206,6 +285,21 @@ impl App {
         self.moving = Some(moving);
         self.changed.all();
         self.drag = None;
+        self.try_out();
+    }
+
+    /// Shows on a schematic how it will look. If that cannot be done, nothing moves.
+    fn try_out(&mut self) {
+        let (Some(m), Some(doc)) = (&mut self.moving, &self.doc) else { return };
+        if !doc.is_schematic() {
+            return;
+        }
+        let tried = m.try_out(doc);
+        self.changed.all();
+        if let Err(e) = tried {
+            self.cancel_move();
+            self.tell(format!("This cannot be moved: {e}"), true);
+        }
     }
 
     /// Whether tracks stay joined to what moves, from now on.
@@ -219,13 +313,11 @@ impl App {
             }
             self.moving = Some(new);
             self.changed.all();
+            self.try_out();
         }
-        let now = if self.take_tracks {
-            "Tracks follow what moves"
-        } else {
-            "Tracks stay where they are"
-        };
-        self.tell(now.to_owned(), false);
+        let what = if self.on_schematic() { "Wires" } else { "Tracks" };
+        let now = if self.take_tracks { "follow what moves" } else { "stay where they are" };
+        self.tell(format!("{what} {now}"), false);
     }
 
     /// Lets what moves follow the pointer.
@@ -248,11 +340,15 @@ impl App {
         if m.by != by {
             m.by = by;
             self.changed.hover = true;
+            self.try_out();
         }
     }
 
     /// The grid that things are put on: the visible one, but never too coarse to work with.
     fn snap_step(&self) -> f64 {
+        if self.on_schematic() {
+            return PAGE_GRID;
+        }
         let most = if self.unit == Unit::Millimetre { 1e6 } else { 1.27e6 };
         self.grid_step().min(most)
     }
@@ -263,6 +359,7 @@ impl App {
         m.step(step, doc);
         self.changed.selection = true;
         self.changed.hover = true;
+        self.try_out();
     }
 
     /// Drops what moves where it was. Gives `false` if nothing moves.
@@ -270,7 +367,7 @@ impl App {
         let Some(m) = self.moving.take() else { return false };
         self.changed.selection = true;
         self.changed.hover = true;
-        self.changed.board |= !m.copy;
+        self.changed.board |= !m.copy || m.trial.is_some();
         true
     }
 
@@ -290,6 +387,13 @@ impl App {
     }
 
     fn put(&mut self, label: &str, m: Moving) {
+        if self.on_schematic() {
+            let route = m.route();
+            return self.change_page(label, &route.nodes, |e| {
+                let new = route.apply(e)?;
+                Ok(route.copy.then_some(new))
+            });
+        }
         self.change(label, |e| {
             m.followers.apply(e, &m.way())?;
             let copies = if m.copy { Some(e.duplicate(&m.nodes)?) } else { None };
@@ -317,6 +421,33 @@ impl App {
         self.after_change();
     }
 
+    /// Changes something about these nodes of the page that is shown, and makes the wires neat.
+    fn change_page(
+        &mut self,
+        label: &str,
+        nodes: &[NodeId],
+        f: impl FnOnce(&mut ecad_schematic::Edit) -> Result<Option<Vec<NodeId>>, EditError>,
+    ) {
+        let Some(doc) = &mut self.doc else { return };
+        // Fields and drawings are joined to nothing.
+        let joins = |n: &NodeId| {
+            let what = doc.pages.as_ref().and_then(|p| p.what(*n));
+            !matches!(what, Some(What::Field(..) | What::Drawing(_)))
+        };
+        let tidy = nodes.iter().any(joins);
+        let done = doc.change_page(label, |e| {
+            let chosen = f(e)?;
+            if tidy {
+                e.tidy()?;
+            }
+            Ok(chosen)
+        });
+        if let Err(e) = done {
+            self.tell(format!("{label} did not work: {e}"), true);
+        }
+        self.after_change();
+    }
+
     pub(crate) fn after_change(&mut self) {
         self.drag = None;
         self.changed.all();
@@ -332,15 +463,20 @@ impl App {
         if self.moving.is_some() {
             return self.step_moving(step);
         }
-        let Some(found) = self.subject() else { return };
+        let Some(found) = self.subject(false) else { return };
         let Some(doc) = &self.doc else { return };
+        let has_place = |s: Source| {
+            let on_page = match (&doc.pages, s) {
+                (Some(p), Source::Node(n)) => !matches!(p.what(n), Some(What::Line(_))),
+                _ => false,
+            };
+            on_page || matches!(s, Source::Via(_) | Source::Text(_))
+        };
         let about = match *found.targets.as_slice() {
-            [t @ Target::Part(_)] => doc.anchor(t, pt(0, 0)),
-            [t @ Target::Item(i)]
-                if matches!(doc.item(i).source, Source::Via(_) | Source::Text(_)) =>
-            {
+            [t @ Target::Part(p)] if !doc.pages.as_ref().is_some_and(|s| is_sheet(s.owner(p))) => {
                 doc.anchor(t, pt(0, 0))
             }
+            [t @ Target::Item(i)] if has_place(doc.item(i).source) => doc.anchor(t, pt(0, 0)),
             _ => {
                 let body = |t: &Target| match *t {
                     Target::Part(f) => doc.body(f),
@@ -352,17 +488,38 @@ impl App {
                 pt(nearest(at.x as f64, step), nearest(at.y as f64, step))
             }
         };
-        let label = if step == Step::Flip { "Flip" } else { "Rotate" };
+        let label = match step {
+            Step::Flip | Step::Over if doc.is_schematic() => "Mirror",
+            Step::Flip | Step::Over => "Flip",
+            Step::Turn(_) => "Rotate",
+        };
         let mut moving = Moving::new(doc, found, false, self.take_tracks);
         moving.anchor = about;
         moving.steps.push(step);
         self.put(label, moving);
     }
 
+    fn delete_on_page(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        let mut nodes = doc.wiring(&doc.selection);
+        let wires = nodes.len();
+        nodes.extend(doc.editable_on_page(&doc.selection, false).nodes);
+        if nodes.is_empty() {
+            return self.tell("This net has no wires on this sheet".to_owned(), false);
+        }
+        self.change_page("Delete", &nodes, |e| e.delete(&nodes).map(|()| None));
+        if wires > 0 {
+            self.tell("Deleted the wires of the net. Ctrl Z brings them back".to_owned(), false);
+        }
+    }
+
     pub(crate) fn delete(&mut self) {
         let Some(doc) = &self.doc else { return };
         if doc.selection.is_empty() {
             return self.tell("Select something first".to_owned(), false);
+        }
+        if doc.is_schematic() {
+            return self.delete_on_page();
         }
         let found = doc.editable(&doc.selection, false);
         let mut nodes = doc.routes(&doc.selection);
@@ -404,9 +561,14 @@ impl App {
 
     pub(crate) fn undo_or_redo(&mut self, back: bool) {
         let Some(doc) = &mut self.doc else { return };
+        let before = doc.pages.as_ref().map(|p| p.path().to_owned());
         let (done, word) = if back { (doc.undo(), "Undone") } else { (doc.redo(), "Done again") };
         match done {
             Some(label) => {
+                // The change may have been on another sheet.
+                if let Some(before) = before {
+                    self.look_at_sheet(&before);
+                }
                 self.after_change();
                 self.tell(format!("{word}: {label}"), false);
             }
@@ -443,22 +605,32 @@ impl App {
         self.moving.as_ref().map(|m| (&m.shapes, m.by))
     }
 
+    /// The page as it would be if what moves were put down now.
+    pub fn on_trial(&self) -> Option<&Scene> {
+        self.moving.as_ref()?.trial.as_ref().map(|t| &t.scene)
+    }
+
     /// What is said about the move in the status line.
     pub(crate) fn moving_note(&self) -> Option<String> {
         let m = self.moving.as_ref()?;
         let [x, y] = [m.by.x, m.by.y].map(|v| self.unit.place(v as f64));
         let what = if m.copy { "Copy of " } else { "" };
+        let on_page = self.on_schematic();
         let tracks = match (self.take_tracks, m.followers.is_empty()) {
+            _ if on_page && m.copy => "",
+            (true, _) if on_page => "T leaves wires, ",
+            (false, _) if on_page => "T takes wires along, ",
             (true, false) => "T leaves tracks, ",
             (false, _) if !m.copy => "T takes tracks along, ",
             _ => "",
         };
-        Some(format!("{what}{}   Δ {x}, {y}   R turns, F flips, {tracks}Esc cancels", m.title))
+        let flips = if on_page { "mirrors" } else { "flips" };
+        Some(format!("{what}{}   Δ {x}, {y}   R turns, F {flips}, {tracks}Esc cancels", m.title))
     }
 }
 
-fn nearest(v: f64, step: f64) -> i32 {
-    round((v / step).round() * step)
+fn is_sheet(o: Owner) -> bool {
+    matches!(o, Owner::Sheet(_))
 }
 
 /// The nets that lead from what moves to what stays. Those with a zone are joined by it anyway.

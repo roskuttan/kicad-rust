@@ -100,6 +100,8 @@ pub struct Document {
     /// As people read them. Files write some characters as `{slash}` and the like.
     net_names: Vec<String>,
     pub(crate) versions: Versions,
+    /// Pages of a schematic that were changed since they were read or saved.
+    pub(crate) touched: HashSet<usize>,
     /// Makes drawing the board again fast.
     memory: Memory,
 }
@@ -193,7 +195,9 @@ impl Document {
     pub fn open(path: &Path) -> Result<Document, String> {
         if path.extension().is_some_and(|e| e == "kicad_sch") {
             let design = Design::load(path).map_err(|e| e.to_string())?;
-            return Ok(Document::schematic(path.to_owned(), design));
+            let mut doc = Document::schematic(path.to_owned(), design);
+            doc.versions.page_stamps = doc.page_stamps();
+            return Ok(doc);
         }
         let stamp = Stamp::of(path);
         let board = Board::open(path).map_err(|e| e.to_string())?;
@@ -237,6 +241,7 @@ impl Document {
             first_track: 0,
             net_names: Vec::new(),
             versions: Versions::default(),
+            touched: HashSet::new(),
             memory: Memory::default(),
         };
         doc.redraw();
@@ -374,6 +379,12 @@ impl Document {
 
     pub fn net_name(&self, n: NetId) -> &str {
         self.net_names.get(n.0 as usize).map_or("", String::as_str)
+    }
+
+    /// The net with this name, as it is read.
+    pub(crate) fn net_named(&self, name: &str) -> Option<NetId> {
+        let i = self.net_names.iter().position(|n| n == name).filter(|&i| i > 0)?;
+        Some(NetId(i as u32))
     }
 
     pub fn net_items(&self, n: NetId) -> &[u32] {
@@ -556,15 +567,24 @@ impl Document {
         // What decides: how near, with areas last, then what is drawn above, then the size.
         let mut found: Vec<((u8, usize, i128), Target)> = Vec::new();
         let size = |i: u32| area(self.index.boxes[i as usize]);
+        // A field on the body of its part comes after the part, which is what people mean.
+        let on_body = |i: u32| {
+            pages.is_field(self.item(i).source)
+                && self.part_of(i).is_some_and(|p| self.bodies[p as usize].contains(at))
+        };
         for (depth, p) in paints.iter().rev().enumerate() {
             self.index.near(&self.scene, p.surface, at, reach, |Hit { item, distance }| {
-                let near = if is_fill(p.surface) { 9 } else { (distance / reach * 4.0) as u8 };
+                let near = match is_fill(p.surface) {
+                    true => 9,
+                    false if on_body(item) => 10,
+                    false => (distance / reach * 4.0) as u8,
+                };
                 found.push(((near, depth, size(item)), self.target(item)));
             });
         }
         for (i, r) in (0u32..).zip(&self.index.boxes) {
             if r.contains(at) && pages.is_text(self.item(i).source) {
-                found.push(((1, 0, area(*r)), self.target(i)));
+                found.push(((if on_body(i) { 10 } else { 1 }, 0, area(*r)), self.target(i)));
             }
         }
         for (part, body) in (0u32..).zip(&self.bodies) {
@@ -617,9 +637,7 @@ impl Document {
 
     /// Only the shapes of some targets, to be drawn over the board.
     pub fn extract(&self, targets: &[Target]) -> Scene {
-        let items = self.items_of(targets);
-        let sheets = self.scene.sheets.par_iter().map(|s| extract(s, &items)).collect();
-        Scene { sheets, tiles: Vec::new(), items: Vec::new(), bounds: Rect::EMPTY, bad_outlines: Vec::new() }
+        only(&self.scene, &self.items_of(targets))
     }
 
     /// Shows `f` the board as it looks without some items.
@@ -795,6 +813,18 @@ fn gaps<T: Copy>(all: &[T], cut: &[Range<usize>]) -> Vec<T> {
     }
     out.extend_from_slice(&all[from..]);
     out
+}
+
+/// The shapes of some items, which are in order.
+pub(crate) fn only(scene: &Scene, items: &[u32]) -> Scene {
+    let sheets = scene.sheets.par_iter().map(|s| extract(s, items)).collect();
+    Scene {
+        sheets,
+        tiles: Vec::new(),
+        items: Vec::new(),
+        bounds: Rect::EMPTY,
+        bad_outlines: Vec::new(),
+    }
 }
 
 /// Shapes lie in a sheet in the order of their items, so each item is one piece of it.
