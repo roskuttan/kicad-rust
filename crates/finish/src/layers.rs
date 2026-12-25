@@ -65,3 +65,59 @@ pub fn with_layers(board: &Board, layers: usize) -> Board {
     let text = text.replacen(FRONT, &format!("{FRONT}{inner}"), 1);
     Board::open_as(&board.path, text).unwrap_or_else(|_| board.clone())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ecad_board::BLANK;
+
+    fn blank() -> Board {
+        Board::open_as("new.kicad_pcb".as_ref(), BLANK).unwrap()
+    }
+
+    fn part(board: &Board, pads: usize) -> Board {
+        let pad = |i: usize| {
+            format!("(pad \"{i}\" smd rect (at {i} 0) (size 0.5 0.5) (layers \"F.Cu\"))")
+        };
+        let pads: String = (1..=pads).map(pad).collect();
+        let text = board.doc.write(Default::default());
+        let end = text.rfind(')').unwrap();
+        let part = format!(
+            "(footprint \"T:Big\" (layer \"F.Cu\") (at 0 0) (property \"Reference\" \"U1\" (at 0 0) (layer \"F.SilkS\")) {pads})"
+        );
+        Board::open_as(&board.path, format!("{}{part})", &text[..end])).unwrap()
+    }
+
+    #[test]
+    fn large_parts_ask_for_more_layers() {
+        let layers = |pads: usize| {
+            let board = part(&blank(), pads);
+            wanted(&board, &Roles::of(&board))
+        };
+        assert_eq!(layers(48), (2, None));
+        assert_eq!(layers(300), (6, Some("U1 has 300 pads".into())));
+        assert_eq!(layers(1200).0, 10);
+    }
+
+    #[test]
+    fn planes_are_marked_and_follow_the_names_of_layers() {
+        use Purpose::{Ground, Supply, Tracks};
+        let kinds = |b: &Board| -> Vec<Purpose> { planned(b).into_iter().map(|p| p.1).collect() };
+        let four = with_layers(&blank(), 4);
+        assert_eq!(kinds(&four), [Tracks, Ground, Supply, Tracks]);
+        assert!(with_planes(&four).is_none(), "they are marked already");
+
+        let text = four.doc.write(Default::default());
+        let own = |first: &str, second: &str| {
+            let text = text.replacen("\"In1.Cu\" power", &format!("\"In1.Cu\" {first}"), 1);
+            let text = text.replacen("\"In2.Cu\" power", &format!("\"In2.Cu\" {second}"), 1);
+            Board::open_as(&four.path, text).unwrap()
+        };
+        let named = own("signal \"L2 PWR\"", "signal \"L3 GND\"");
+        assert_eq!(kinds(&named), [Tracks, Supply, Ground, Tracks]);
+        let marked = with_planes(&named).unwrap();
+        assert!(marked.layers.iter().filter(|l| l.kind == "power").count() == 2);
+        assert_eq!(kinds(&marked), kinds(&named));
+        assert_eq!(kinds(&own("power", "signal")), [Tracks, Ground, Tracks, Tracks]);
+    }
+}

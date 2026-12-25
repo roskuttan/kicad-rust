@@ -38,6 +38,7 @@ pub fn planned(board: &Board) -> Vec<(Layer, Purpose)> {
     let mut copper: Vec<_> = board.layers.iter().filter(|l| l.layer.is_copper()).collect();
     copper.sort_by_key(|l| l.layer.copper_depth());
     let inner = 1..copper.len().max(1) - 1;
+    let usual = purposes(copper.len());
     let said = |i: usize| {
         let layer = copper.get(i).filter(|_| inner.contains(&i))?;
         let name = layer.user_name.as_deref().unwrap_or_default().to_uppercase();
@@ -45,12 +46,12 @@ pub fn planned(board: &Board) -> Vec<(Layer, Purpose)> {
         match layer.kind == "power" {
             _ if is(&["GND", "GROUND", "VSS"]) => Some(Purpose::Ground),
             _ if is(&["PWR", "POWER", "VCC", "VDD", "SUPPLY"]) => Some(Purpose::Supply),
+            true if usual[i] == Purpose::Supply => Some(Purpose::Supply),
             true => Some(Purpose::Ground),
             false => None,
         }
     };
     let says = inner.clone().any(|i| said(i).is_some());
-    let usual = purposes(copper.len());
     let purpose = |i: usize| if says { said(i).unwrap_or(Purpose::Tracks) } else { usual[i] };
     copper.iter().enumerate().map(|(i, l)| (l.layer, purpose(i))).collect()
 }

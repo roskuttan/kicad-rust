@@ -55,6 +55,9 @@ fn look(path: &str) -> Result<Counts, Box<dyn Error>> {
     let of_signals = board.vias.iter().filter(|v| !is_area(v.net)).count();
     add("vias of nets without an area", of_signals as f64);
 
+    let mut pads = vec![0usize; board.nets.len()];
+    parts().flat_map(|f| &f.pads).for_each(|p| pads[p.net.0 as usize] += 1);
+    add("connections", pads.iter().skip(1).map(|&n| n.saturating_sub(1)).sum::<usize>() as f64);
     let checked = ecad_drc::check(board.clone(), false);
     let is_open = |f: &&ecad_drc::Finding<Kind>| f.kind == Kind::UnconnectedItems;
     let told = || checked.findings.iter().filter(|f| f.excluded.is_none());
