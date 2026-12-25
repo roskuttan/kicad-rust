@@ -145,7 +145,7 @@ fn sections(data: &[u8]) -> Option<Vec<(String, Section)>> {
     }
     let text = match std::str::from_utf8(data) {
         Ok(s) => s.to_owned(),
-        Err(_) => crate::props::latin(data),
+        Err(_) => ecad_import::letters::latin(data),
     };
     let mut out: Vec<(String, Section)> = Vec::new();
     for line in text.lines() {

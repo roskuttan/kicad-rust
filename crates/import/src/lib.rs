@@ -11,6 +11,7 @@ mod edge;
 mod frame;
 mod join;
 pub mod labels;
+pub mod letters;
 mod library;
 pub mod lines;
 pub mod models;

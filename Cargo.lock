@@ -709,6 +709,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-cadence"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+]
+
+[[package]]
 name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
