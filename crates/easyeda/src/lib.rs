@@ -4,6 +4,7 @@ mod board;
 mod document;
 mod library;
 mod path;
+mod pro;
 mod record;
 mod sheet;
 #[cfg(test)]
@@ -22,6 +23,9 @@ const PROGRAM: &str = "EasyEDA";
 /// A design: a schematic, a board, or a whole project as an archive. `None` if the file is not one
 /// of EasyEDA.
 pub fn import(name: &str, data: &[u8]) -> Option<Import> {
+    if let Some(out) = pro::import(name, data) {
+        return Some(out);
+    }
     let file = File::read(data)?;
     let all = designs(&file);
     let (first, others) = all.split_first()?;
