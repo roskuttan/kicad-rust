@@ -13,6 +13,8 @@ ecad-sexpr = { path = "crates/sexpr" }
 ecad-geom = { path = "crates/geom" }
 ecad-board = { path = "crates/board" }
 ecad-text = { path = "crates/text" }
+ecad-scene = { path = "crates/scene" }
+ecad-render = { path = "crates/render" }
 memchr = "2"
 rayon = "1"
 

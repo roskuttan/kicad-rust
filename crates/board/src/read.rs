@@ -39,6 +39,8 @@ impl From<ecad_sexpr::Error> for ReadError {
 mod since {
     pub const LAYER_USER_NAME: u32 = 20200922;
     pub const NO_FILL_PEN: u32 = 20250210;
+    /// Bold text stores the width of its regular weight.
+    pub const REGULAR_WIDTH: u32 = 20260826;
     pub const LIB_FRAME_ZONES: u32 = 20260616;
     /// Up to this date a zero margin meant "not set".
     pub const LAST_ZERO_IS_UNSET: u32 = 20240201;
@@ -69,8 +71,13 @@ impl Board {
             version,
             generator: String::new(),
             thickness: 1_600_000,
+            margins: Margins::default(),
+            tented: (true, true),
+            dash_ratio: 12.0,
+            gap_ratio: 3.0,
             paper: String::new(),
             title: String::new(),
+            properties: Vec::new(),
             layers: Vec::new(),
             nets: vec![String::new()],
             footprints: Vec::new(),
@@ -109,6 +116,32 @@ impl Board {
                 "paper" | "page" => board.paper = r.text(n, 0),
                 "title_block" => {
                     board.title = r.doc.find(n, "title").map_or(String::new(), |t| r.text(t, 0));
+                }
+                "property" => board.properties.push((r.text(n, 0), r.text(n, 1))),
+                "setup" => {
+                    let doc = r.doc;
+                    board.margins = Margins {
+                        mask: r.length(n, "pad_to_mask_clearance"),
+                        paste: r.length(n, "pad_to_paste_clearance"),
+                        paste_ratio: doc
+                            .find(n, "pad_to_paste_clearance_ratio")
+                            .and_then(|p| r.number(p, 0)),
+                    };
+                    if let Some(p) = doc.find(n, "pcbplotparams") {
+                        if let Some(v) = doc.find(p, "viasonmask") {
+                            let open = matches!(r.word(v, 0), "yes" | "true");
+                            board.tented = (!open, !open);
+                        }
+                        let ratio = |r: &Reader, name| {
+                            doc.find(p, name).and_then(|v| r.number(v, 0)).filter(|&v| v > 0.0)
+                        };
+                        board.dash_ratio = ratio(&r, "dashed_line_dash_ratio").unwrap_or(12.0);
+                        board.gap_ratio = ratio(&r, "dashed_line_gap_ratio").unwrap_or(3.0);
+                    }
+                    if doc.find(n, "tenting").is_some() {
+                        let (front, back) = r.front_back(n, "tenting");
+                        board.tented = (front.unwrap_or(false), back.unwrap_or(false));
+                    }
                 }
                 "layers" => board.layers = r.layers(n),
                 "net" => r.declare_net(n),
@@ -196,6 +229,55 @@ impl<'a> Reader<'a> {
                 self.doc.head(c) == Some(name) && !matches!(self.word(c, 0), "no" | "false")
             }
         })
+    }
+
+    fn margins(&mut self, parent: NodeId) -> Margins {
+        let doc = self.doc;
+        Margins {
+            mask: self.margin(parent, "solder_mask_margin"),
+            paste: self.margin(parent, "solder_paste_margin"),
+            paste_ratio: doc
+                .find(parent, "solder_paste_margin_ratio")
+                .or_else(|| doc.find(parent, "solder_paste_ratio"))
+                .and_then(|n| self.number(n, 0)),
+        }
+    }
+
+    /// Handles `(name front back)`, `(name none)` and `(name (front yes) (back no))`.
+    fn front_back(&self, parent: NodeId, name: &str) -> (Option<bool>, Option<bool>) {
+        let doc = self.doc;
+        let Some(n) = doc.find(parent, name) else { return (None, None) };
+        let words = doc.args(n).any(|a| doc.kind(a) == Kind::Atom);
+        let side = |side| match doc.find(n, side).map(|s| self.word(s, 0)) {
+            Some("yes") => Some(true),
+            Some("no") => Some(false),
+            Some(_) => None,
+            None => words.then(|| doc.args(n).any(|a| doc.raw(a) == side)),
+        };
+        (side("front"), side("back"))
+    }
+
+    fn unconnected(&self, node: NodeId) -> Unconnected {
+        if self.flag(node, "start_end_only") {
+            Unconnected::EndsOnly
+        } else if !self.flag(node, "remove_unused_layers") {
+            Unconnected::Keep
+        } else if self.flag(node, "keep_end_layers") {
+            Unconnected::KeepEnds
+        } else {
+            Unconnected::Remove
+        }
+    }
+
+    fn zone_layers(&mut self, node: NodeId) -> LayerSet {
+        let doc = self.doc;
+        let Some(n) = doc.find(node, "zone_layer_connections") else { return LayerSet::EMPTY };
+        let mut set = LayerSet::EMPTY;
+        for i in 0..doc.args(n).count() {
+            let name = self.text(n, i);
+            set.insert(self.find_layer(n, &name));
+        }
+        set
     }
 
     // ---- layers and nets -------------------------------------------------------------------
@@ -355,6 +437,7 @@ impl<'a> Reader<'a> {
             side: self.layer(node).unwrap_or(Layer::F_CU),
             locked: self.flag(node, "locked"),
             attributes: Vec::new(),
+            margins: self.margins(node),
             texts: Vec::new(),
             pads: Vec::new(),
             shapes: Vec::new(),
@@ -463,12 +546,9 @@ impl<'a> Reader<'a> {
             drill,
             net: self.net(node),
             stack,
-            mask_margin: self.margin(node, "solder_mask_margin"),
-            paste_margin: self.margin(node, "solder_paste_margin"),
-            paste_ratio: doc
-                .find(node, "solder_paste_margin_ratio")
-                .or_else(|| doc.find(node, "solder_paste_ratio"))
-                .and_then(|n| self.number(n, 0)),
+            margins: self.margins(node),
+            unconnected: self.unconnected(node),
+            zone_layers: self.zone_layers(node),
             clearance: self.margin(node, "clearance"),
         })
     }
@@ -608,6 +688,9 @@ impl<'a> Reader<'a> {
         }
         via.net = self.net(node);
         via.locked = self.flag(node, "locked");
+        via.tented = self.front_back(node, "tenting");
+        via.unconnected = self.unconnected(node);
+        via.zone_layers = self.zone_layers(node);
         if let Some(stack) = doc.find(node, "padstack") {
             for l in doc.find_all(stack, "layer") {
                 let name = self.text(l, 0);
@@ -880,7 +963,11 @@ impl<'a> Reader<'a> {
             v_align: VAlign::Center,
             line_spacing: 1.0,
             font: None,
+            drawn: Vec::new(),
         };
+        for p in doc.find(node, "render_cache").into_iter().flat_map(|c| doc.find_all(c, "polygon")) {
+            t.drawn.push(doc.find_all(p, "pts").map(|pts| self.chain(pts)).collect());
+        }
         let Some(effects) = doc.find(node, "effects") else { return t };
         if fp.is_some() && self.flag(effects, "hide") {
             t.visible = false;
@@ -898,6 +985,9 @@ impl<'a> Reader<'a> {
             if let Some(s) = doc.find(font, "line_spacing").and_then(|n| self.number(n, 0)) {
                 t.line_spacing = s;
             }
+        }
+        if t.bold && t.font.is_none() && self.version < since::REGULAR_WIDTH {
+            t.thickness = t.thickness.map(|w| round(w as f64 / 1.6).max(2));
         }
         for j in doc.find(effects, "justify").into_iter().flat_map(|j| doc.args(j)) {
             match doc.raw(j) {

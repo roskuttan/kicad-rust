@@ -1,0 +1,116 @@
+//! Turns a board into two kinds of simple shape per layer: rounded bars, which a graphics card
+//! draws exactly at any zoom, and triangles.
+
+mod board;
+mod flash;
+mod pad;
+mod sink;
+mod stroke;
+mod text;
+
+pub use board::build;
+pub use sink::Counts;
+
+use ecad_board::{Layer, NetId};
+use ecad_geom::{Nm, Pt, Rect};
+
+/// Curves are drawn with straight pieces that stay this close to the true curve.
+pub const TOLERANCE: f64 = 500.0;
+
+/// A box turned any way, with round corners. Tracks, vias and most pads are one of these.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Bar {
+    pub center: [i32; 2],
+    /// From the centre to the middle of one end.
+    pub along: [f32; 2],
+    /// Half the size across.
+    pub across: f32,
+    pub radius: f32,
+    /// Index into [`Scene::items`].
+    pub item: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Vertex {
+    pub at: [i32; 2],
+    pub item: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Surface {
+    Layer(Layer),
+    /// Holes with copper inside.
+    PlatedHoles,
+    BareHoles,
+}
+
+#[derive(Clone, Debug)]
+pub struct Sheet {
+    pub surface: Surface,
+    pub bars: Vec<Bar>,
+    pub vertices: Vec<Vertex>,
+    /// Three per triangle.
+    pub indices: Vec<u32>,
+}
+
+/// Where a shape came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Track(u32),
+    Via(u32),
+    Zone(u32),
+    Shape(u32),
+    Text(u32),
+    Pad { footprint: u32, pad: u32 },
+    FootprintShape { footprint: u32, shape: u32 },
+    FootprintText { footprint: u32, text: u32 },
+    FootprintZone { footprint: u32, zone: u32 },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Item {
+    pub source: Source,
+    pub net: NetId,
+}
+
+#[derive(Clone, Debug)]
+pub struct Scene {
+    pub sheets: Vec<Sheet>,
+    pub items: Vec<Item>,
+    pub bounds: Rect,
+    /// Outlines that cross themselves so badly that their area came out wrong.
+    pub bad_outlines: Vec<Source>,
+}
+
+impl Scene {
+    pub fn sheet(&self, surface: Surface) -> Option<&Sheet> {
+        self.sheets.iter().find(|s| s.surface == surface)
+    }
+
+    pub fn counts(&self) -> Counts {
+        Counts {
+            bars: self.sheets.iter().map(|s| s.bars.len()).sum(),
+            triangles: self.sheets.iter().map(|s| s.indices.len() / 3).sum(),
+        }
+    }
+}
+
+impl Bar {
+    /// The smallest box around it, on the safe side by a nanometre.
+    pub fn bounds(&self) -> Rect {
+        let [x, y] = self.along.map(f64::from);
+        let length = x.hypot(y);
+        let (across, radius) = (self.across as f64, self.radius as f64);
+        let (ux, uy) = if length > 0.0 { (x / length, y / length) } else { (1.0, 0.0) };
+        let (l, a) = ((length - radius).max(0.0), (across - radius).max(0.0));
+        let half = |along: f64, side: f64| (l * along.abs() + a * side.abs() + radius).ceil() as Nm + 1;
+        let (hx, hy) = (half(ux, uy), half(uy, ux));
+        let c = Pt { x: self.center[0], y: self.center[1] };
+        Rect::of([
+            Pt { x: c.x.saturating_sub(hx), y: c.y.saturating_sub(hy) },
+            Pt { x: c.x.saturating_add(hx), y: c.y.saturating_add(hy) },
+        ])
+    }
+}

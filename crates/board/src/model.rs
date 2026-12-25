@@ -21,8 +21,16 @@ pub struct Board {
     pub version: u32,
     pub generator: String,
     pub thickness: Nm,
+    pub margins: Margins,
+    /// Whether solder mask covers vias on the front and on the back.
+    pub tented: (bool, bool),
+    /// Lengths of dashes and gaps, in line widths.
+    pub dash_ratio: f64,
+    pub gap_ratio: f64,
     pub paper: String,
     pub title: String,
+    /// Names usable as `${NAME}` in texts, from the project's or board's own list.
+    pub properties: Vec<(String, String)>,
     pub layers: Vec<LayerDef>,
     pub nets: Vec<String>,
     pub footprints: Vec<Footprint>,
@@ -34,6 +42,38 @@ pub struct Board {
     /// Items this model does not interpret yet, with their keyword.
     pub others: Vec<(String, NodeId)>,
     pub warnings: Vec<Warning>,
+}
+
+/// How much larger than the copper the openings are. `None` asks the next level up: pad, then
+/// footprint, then board.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Margins {
+    pub mask: Option<Nm>,
+    pub paste: Option<Nm>,
+    /// Part of the pad's size added to `paste`.
+    pub paste_ratio: Option<f64>,
+}
+
+impl Margins {
+    pub fn or(self, o: Margins) -> Margins {
+        Margins {
+            mask: self.mask.or(o.mask),
+            paste: self.paste.or(o.paste),
+            paste_ratio: self.paste_ratio.or(o.paste_ratio),
+        }
+    }
+}
+
+/// What happens to a plated hole's copper on layers where nothing connects to it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Unconnected {
+    #[default]
+    Keep,
+    /// Removed on inner layers only.
+    KeepEnds,
+    Remove,
+    /// Never on inner layers, connected or not.
+    EndsOnly,
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +101,7 @@ pub struct Footprint {
     pub locked: bool,
     /// Words from `(attr ...)`: `smd`, `through_hole`, `dnp`, `exclude_from_bom` and so on.
     pub attributes: Vec<String>,
+    pub margins: Margins,
     /// Reference and value are in here too.
     pub texts: Vec<Text>,
     pub pads: Vec<Pad>,
@@ -114,9 +155,10 @@ pub struct Pad {
     pub drill: Option<Drill>,
     pub net: NetId,
     pub stack: PadStack,
-    pub mask_margin: Option<Nm>,
-    pub paste_margin: Option<Nm>,
-    pub paste_ratio: Option<f64>,
+    pub margins: Margins,
+    pub unconnected: Unconnected,
+    /// Layers where a zone joins the hole, so the copper stays.
+    pub zone_layers: LayerSet,
     pub clearance: Option<Nm>,
 }
 
@@ -233,6 +275,10 @@ pub struct Via {
     pub bottom: Layer,
     pub net: NetId,
     pub locked: bool,
+    /// Overrides [`Board::tented`].
+    pub tented: (Option<bool>, Option<bool>),
+    pub unconnected: Unconnected,
+    pub zone_layers: LayerSet,
     size: Nm,
     /// Diameters on layers that differ from the first.
     pub(crate) sizes: Vec<(LayerSet, Nm)>,
@@ -249,6 +295,9 @@ impl Via {
             bottom: Layer::B_CU,
             net: NetId::NONE,
             locked: false,
+            tented: (None, None),
+            unconnected: Unconnected::Keep,
+            zone_layers: LayerSet::EMPTY,
             size: 0,
             sizes: Vec::new(),
         }
@@ -379,7 +428,7 @@ pub struct Text {
     pub knockout: bool,
     /// Width and height of a letter.
     pub size: Pt,
-    /// `None` lets the size decide.
+    /// Of the regular weight, also when `bold`. `None` lets the size decide.
     pub thickness: Option<Nm>,
     pub bold: bool,
     pub italic: bool,
@@ -389,4 +438,6 @@ pub struct Text {
     pub line_spacing: f64,
     /// `None` for KiCad's own stroke font.
     pub font: Option<String>,
+    /// The letters of an outline font as KiCad last drew them: outlines, each with its holes.
+    pub drawn: Vec<Vec<Chain>>,
 }

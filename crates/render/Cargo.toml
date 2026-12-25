@@ -1,0 +1,18 @@
+[package]
+name = "ecad-render"
+description = "Draws scenes on the graphics card"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-scene.workspace = true
+ecad-geom.workspace = true
+ecad-board.workspace = true
+wgpu = "31"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+
+[lints]
+workspace = true
