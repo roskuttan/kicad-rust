@@ -27,6 +27,8 @@ pub struct Board {
     pub tented: (bool, bool),
     /// What drill files and positions are measured from.
     pub origin: Option<Pt>,
+    /// How far places can be off because the file has few digits.
+    pub precision: Nm,
     /// The first one is empty.
     pub nets: Vec<String>,
     pub footprints: Vec<Footprint>,
@@ -154,6 +156,23 @@ pub enum Mounting {
     ThroughHole,
     #[default]
     Other,
+}
+
+impl Mounting {
+    /// How a part with these pads is held on the board. Holes under a pad that lies on the
+    /// surface only carry heat away.
+    pub fn of(pads: &[Pad]) -> Mounting {
+        let on_surface =
+            |n: &str| pads.iter().any(|p| p.kind == PadKind::Smd && p.number.as_str() == n);
+        let mut holes = pads.iter().filter(|p| p.kind == PadKind::ThroughHole);
+        if holes.any(|p| !on_surface(&p.number)) {
+            Mounting::ThroughHole
+        } else if pads.iter().any(|p| p.kind == PadKind::Smd) {
+            Mounting::Smd
+        } else {
+            Mounting::Other
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -485,6 +504,8 @@ pub struct Zone {
     pub outline: Vec<Chain>,
     /// The copper as the other program poured it, holes joined to the outside.
     pub fills: Vec<(Layer, Ring)>,
+    /// It was poured, and nothing was left of it.
+    pub empty: bool,
     pub hatch: Option<Hatch>,
     pub corners: ZoneCorners,
     pub islands: Islands,
@@ -511,6 +532,7 @@ impl Zone {
             spoke_width: 250_000,
             outline,
             fills: Vec::new(),
+            empty: false,
             hatch: None,
             corners: ZoneCorners::Sharp,
             islands: Islands::Remove,

@@ -1,3 +1,4 @@
+use crate::board::{Board, Copper, Pad, PadKind, Stack};
 use ecad_board::{Layer, LayerSet};
 use ecad_geom::Nm;
 
@@ -30,6 +31,31 @@ pub struct Minimum {
     pub silk_clearance: Option<Nm>,
     pub microvia_diameter: Option<Nm>,
     pub microvia_hole: Option<Nm>,
+}
+
+impl Minimum {
+    /// For limits that the other program does not have: lowers the usual ones to what is on the
+    /// board already.
+    pub fn allow_present(&mut self, board: &Board) {
+        let pads = || board.footprints.iter().flat_map(|f| &f.pads);
+        let ring = |pad: &Pad| {
+            let hole = pad.hole.filter(|_| pad.kind == PadKind::ThroughHole)?.size;
+            let Stack::Same(Copper { size, .. }) = &pad.copper else { return None };
+            Some((size.x - hole.x).min(size.y - hole.y) / 2)
+        };
+        let vias = &board.vias;
+        let rings = vias.iter().map(|v| (v.size - v.hole) / 2).chain(pads().filter_map(ring));
+        let holes = pads().filter_map(|p| p.hole).map(|h| h.size.x.min(h.size.y));
+        let holes = holes.chain(vias.iter().map(|v| v.hole));
+        let lower = |limit: &mut Option<Nm>, usual: Nm, least: Option<Nm>| {
+            if let Some(least) = least.filter(|l| limit.is_none() && *l < usual) {
+                *limit = Some(least.max(0));
+            }
+        };
+        lower(&mut self.annular_ring, 100_000, rings.min());
+        lower(&mut self.hole, 300_000, holes.min());
+        lower(&mut self.via_diameter, 500_000, vias.iter().map(|v| v.size).min());
+    }
 }
 
 /// Sizes for new tracks and vias of some nets. What is `None` comes from the default class.

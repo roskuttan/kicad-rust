@@ -1,0 +1,185 @@
+//! Solves the circuit and gives the results back to the board.
+
+use crate::element::{Does, End, Terminals};
+use crate::input::NOBODY;
+use crate::{Bench, Work};
+use ecad_board::NetId;
+use ecad_roles::PadRef;
+use ecad_sim::{Probe, Samples, Simulation};
+use ecad_spice::{Dialect, Netlist};
+use std::collections::HashMap;
+use std::fmt::Write;
+
+/// Everything at rest.
+#[derive(Clone, PartialEq, Debug)]
+pub struct State {
+    /// By [`NetId`]. Nets with nothing at them are at zero.
+    pub volts: Vec<f64>,
+    /// The current into each end of each element.
+    pub amps: Vec<Vec<f64>>,
+    /// What each part turns into heat, in watts, by its place in [`ecad_roles::Roles::parts`].
+    pub watts: Vec<f64>,
+}
+
+/// A supply with everything that takes from it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Supply {
+    /// The net that people know it by.
+    pub net: NetId,
+    pub volts: f64,
+    /// What it should have, if that is known.
+    pub wanted: Option<f64>,
+    /// All that flows out of it.
+    pub amps: f64,
+    /// The elements that bring its power, the strongest first.
+    pub from: Vec<usize>,
+}
+
+impl State {
+    /// The current that a pad takes out of its net.
+    pub fn at_pads(&self, bench: &Bench) -> HashMap<PadRef, f64> {
+        let mut out = HashMap::new();
+        for (e, amps) in bench.elements.iter().zip(&self.amps) {
+            for (end, amps) in e.ends.iter().zip(amps) {
+                if let End::Pad(r) = end {
+                    *out.entry(*r).or_insert(0.0) += amps;
+                }
+            }
+        }
+        out
+    }
+}
+
+impl Bench<'_> {
+    /// The circuit as text that any SPICE simulator reads, and which terminals make up the current
+    /// into each end of each element.
+    fn circuit(&self, work: Work) -> (String, Vec<Vec<Terminals>>) {
+        let view = self.view();
+        let mut text = "* A whole board, with stand-ins for its parts\n".to_owned();
+        for (i, net) in self.board.nets.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
+            let _ = writeln!(text, "* n{i} is {}", net.replace(['\n', '\r'], " "));
+        }
+        let mut ends = Vec::new();
+        for (i, e) in self.elements.iter().enumerate() {
+            ends.push(e.write(i, work == Work::Most, &view, &mut text));
+        }
+        // Nets that only hang on capacitors and the like are held at zero.
+        text.push_str(".options rshunt=1e10\n.op\n.end\n");
+        (text, ends)
+    }
+
+    pub fn to_spice(&self, work: Work) -> String {
+        self.circuit(work).0
+    }
+
+    /// Powers the board up and waits until nothing changes any more.
+    pub fn run(&self, work: Work) -> Result<State, String> {
+        let (text, ends) = self.circuit(work);
+        let netlist = Netlist::parse(&text, Dialect::LTSPICE_PSPICE).map_err(|e| e.to_string())?;
+        let simulation = Simulation::new(&netlist).map_err(|e| e.to_string())?;
+        let circuit = simulation.circuit();
+        let nodes: HashMap<&str, usize> =
+            circuit.nodes.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
+        let elements: HashMap<&str, usize> =
+            circuit.elements.iter().enumerate().map(|(i, e)| (e.name.as_str(), i)).collect();
+        // First the voltages of all nodes, then all currents.
+        let mut probes: Vec<Probe> = (0..circuit.nodes.len()).map(Probe::Voltage).collect();
+        for (name, terminal) in ends.iter().flatten().flatten() {
+            let element = *elements.get(name.as_str()).ok_or("an element got lost")?;
+            probes.push(Probe::Current { element, terminal: *terminal });
+        }
+        let analysis = netlist.analysis(".op")?.ok_or("no analysis")?;
+        let results =
+            simulation.run(&analysis, &probes, &mut |_| true).map_err(|e| e.to_string())?;
+        let values: Vec<f64> = results
+            .samples
+            .iter()
+            .map(|s| match s {
+                Samples::Real(values) => values.first().copied().unwrap_or(0.0),
+                Samples::Complex(_) => 0.0,
+            })
+            .collect();
+        let (at_nodes, mut currents) = values.split_at(circuit.nodes.len());
+        let view = self.view();
+        let volts_at = |end: End| nodes.get(&*end.node(&view)).map_or(0.0, |&n| at_nodes[n]);
+        let mut state = State {
+            volts: (0..self.board.nets.len() as u32)
+                .map(|n| volts_at(End::Net(NetId(n))))
+                .collect(),
+            amps: Vec::new(),
+            watts: vec![0.0; self.roles.parts.len()],
+        };
+        for (e, ends) in self.elements.iter().zip(&ends) {
+            let mut amps = Vec::new();
+            for end in ends {
+                let (own, rest) = currents.split_at(end.len());
+                amps.push(own.iter().sum());
+                currents = rest;
+            }
+            let is_source = matches!(e.does, Does::Source { .. });
+            if e.part != NOBODY && !is_source {
+                let power = e.ends.iter().zip(&amps).map(|(&end, a): (_, &f64)| volts_at(end) * a);
+                state.watts[e.part as usize] += power.sum::<f64>();
+            }
+            state.amps.push(amps);
+        }
+        Ok(state)
+    }
+
+    /// The supplies of the board, those with the most power first.
+    pub fn supplies(&self, state: &State) -> Vec<Supply> {
+        let view = self.view();
+        let mut out: Vec<Supply> = Vec::new();
+        let mut places: HashMap<u32, usize> = HashMap::new();
+        for (i, nets) in self.rails.nets.iter().enumerate() {
+            let is_one =
+                nets.iter().any(|&n| crate::stand::is_supply(&view, n) && view.on(n).len() >= 2);
+            if is_one || self.inputs.iter().any(|input| self.rails.of(input.net) == i as u32) {
+                let net = self.rails.main(&view, i as u32);
+                let wanted = self.rails.volts[i];
+                places.insert(i as u32, out.len());
+                out.push(Supply {
+                    net,
+                    volts: state.volts[net.0 as usize],
+                    wanted,
+                    amps: 0.0,
+                    from: Vec::new(),
+                });
+            }
+        }
+        let mut brings: Vec<Vec<(f64, usize)>> = vec![Vec::new(); out.len()];
+        for (i, (e, amps)) in self.elements.iter().zip(&state.amps).enumerate() {
+            let mut own: Vec<(u32, f64)> = Vec::new();
+            for (end, amps) in e.ends.iter().zip(amps) {
+                let Some(net) = end.net(&view) else { continue };
+                let rail = self.rails.of(net);
+                match own.iter_mut().find(|o| o.0 == rail) {
+                    Some(o) => o.1 += amps,
+                    None => own.push((rail, *amps)),
+                }
+            }
+            for (rail, amps) in own {
+                let Some(&place) = places.get(&rail) else { continue };
+                // Seen from a negative supply everything goes the other way.
+                let sign = if out[place].volts < -0.1 { -1.0 } else { 1.0 };
+                if -amps * sign > 1e-9 {
+                    out[place].amps -= amps * sign;
+                    brings[place].push((-amps * sign, i));
+                }
+            }
+        }
+        for (supply, mut brings) in out.iter_mut().zip(brings) {
+            brings.sort_by(|a, b| b.0.total_cmp(&a.0));
+            supply.from = brings.into_iter().map(|b| b.1).collect();
+        }
+        out.sort_by(|a, b| (b.volts * b.amps).abs().total_cmp(&(a.volts * a.amps).abs()));
+        out
+    }
+
+    /// What a part turns into how much heat makes it how warm, in °C. A rule of thumb by its
+    /// package, for a board of normal size in still air.
+    pub fn celsius(&self, state: &State, part: u32) -> f64 {
+        let watts = state.watts[part as usize].max(0.0);
+        self.around + watts * crate::heat::rise(&self.view(), part)
+    }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "ecad-easyeda"
+description = "Reads designs and libraries of EasyEDA"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-geom.workspace = true
+ecad-import.workspace = true
+ecad-poly.workspace = true
+ecad-project.workspace = true
+ecad-sexpr.workspace = true
+ecad-text.workspace = true
+serde_json = "1"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+ecad-board.workspace = true
+
+[lints]
+workspace = true

@@ -24,8 +24,9 @@ pub struct Imported {
 }
 
 /// The endings of files we may know, for choosing them. Others can be opened too.
-pub const ENDINGS: &[&str] =
-    &["PrjPcb", "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc", "brd", "sch"];
+pub const ENDINGS: &[&str] = &[
+    "PrjPcb", "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc", "brd", "sch", "json", "zip",
+];
 
 /// The report, in the folder of the project.
 const NOTES: &str = "import-notes.txt";
@@ -38,6 +39,9 @@ pub fn read(path: &Path) -> io::Result<Option<Import>> {
     let folder = path.parent().unwrap_or(Path::new(""));
     let files = |other: &str| fs::read(find(folder, other)?).ok();
     if let Some(design) = ecad_eagle::import(&name, &data, &files) {
+        return Ok(Some(design));
+    }
+    if let Some(design) = ecad_easyeda::import(&name, &data) {
         return Ok(Some(design));
     }
     if let Some(design) = ecad_altium::import_project(&name, &data, &files) {
@@ -57,6 +61,13 @@ pub fn read(path: &Path) -> io::Result<Option<Import>> {
         return Ok(Some(design));
     }
     Ok(design)
+}
+
+/// Whether a file that could also hold parts is a design. Zips and `.json` files can be both.
+pub fn is_design(path: &Path) -> bool {
+    let ending = path.extension().unwrap_or_default().to_ascii_lowercase();
+    (ending == "json" || ending == "zip")
+        && fs::read(path).is_ok_and(|data| ecad_easyeda::has_design(&data))
 }
 
 /// The project a file belongs to: one next to it or in the folder above that names it.
@@ -113,8 +124,8 @@ pub enum Goal<'a> {
 
 /// Reads a design and writes it as a project. `None` if it is not one of another program.
 pub fn import(path: &Path, goal: Goal) -> io::Result<Option<Imported>> {
-    let Some(design) = read(path)? else { return Ok(None) };
-    let mut report = design.report.clone();
+    let Some(mut design) = read(path)? else { return Ok(None) };
+    let others = std::mem::take(&mut design.more);
     let written = design.write();
     let folder = match goal {
         Goal::Folder(f) => {
@@ -134,18 +145,32 @@ pub fn import(path: &Path, goal: Goal) -> io::Result<Option<Imported>> {
             }
         }
     };
-    let board = folder.join(format!("{}.kicad_pcb", written.name));
+    for other in others {
+        let written = other.write();
+        let own = folder.join(&written.name);
+        let text = "The file has several designs. The others are projects of their own, with their own notes, in folders of this one";
+        design.report.item(Level::Info, text, written.name.as_str());
+        written.save(&own)?;
+        finish(other, &own, &written.name)?;
+    }
+    finish(design, &folder, &written.name).map(Some)
+}
+
+/// What is left to do for a project that was written.
+fn finish(design: Import, folder: &Path, name: &str) -> io::Result<Imported> {
+    let mut report = design.report;
+    let board = folder.join(format!("{name}.kicad_pcb"));
     if design.board.as_ref().is_some_and(has_unpoured) {
         pour(&board)?;
     }
     if design.schematic.is_some() {
-        accept_designators(&folder.join(format!("{}.kicad_sch", written.name)), &mut report)?;
+        accept_designators(&folder.join(format!("{name}.kicad_sch")), &mut report)?;
     }
     if !report.notes.is_empty() {
         fs::write(folder.join(NOTES), report.to_string())?;
     }
-    let project = folder.join(format!("{}.kicad_pro", written.name));
-    Ok(Some(Imported { folder, project, source: design.source, report }))
+    let project = folder.join(format!("{name}.kicad_pro"));
+    Ok(Imported { folder: folder.to_owned(), project, source: design.source, report })
 }
 
 /// KiCad takes designators that end in a letter, such as `C10C`, for unfinished ones. The names
@@ -178,7 +203,7 @@ fn is_closed(e: &io::Error) -> bool {
 }
 
 fn has_unpoured(board: &ecad_import::Board) -> bool {
-    board.zones.iter().any(|z| z.keepout.is_none() && z.fills.is_empty())
+    board.zones.iter().any(|z| z.keepout.is_none() && z.fills.is_empty() && !z.empty)
 }
 
 /// Fills the zones that have no copper, such as planes, which other programs store without their
@@ -255,6 +280,37 @@ mod tests {
         assert!(notes.contains("R1C and others like it"), "{notes}");
         let project = fs::read_to_string(&done.project).unwrap();
         assert!(project.contains("The designator is meant to end in a letter"), "{project}");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Every design of a file becomes a project, the others in folders of the first one.
+    #[test]
+    fn several_designs_in_a_file() {
+        let board = |title: &str, holes: &str| {
+            format!(r#"{{"head": {{"docType": "3"}}, "title": "{title}", "shape": [{holes}]}}"#)
+        };
+        let hole = |x: i32| format!(r#""HOLE~{x}~10~3~h{x}~0""#);
+        let few = board("Few", &hole(5));
+        let many = board("Many", &[hole(10), hole(50)].join(", "));
+        let folder = std::env::temp_dir().join(format!("ecad-several-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("Both.json");
+        fs::write(&file, format!("[{few}, {many}]")).unwrap();
+        assert!(is_design(&file));
+        let done = import(&file, Goal::Beside(None)).unwrap().unwrap();
+        assert_eq!(done.source, "EasyEDA");
+        let holes = |file: &str| {
+            let text = fs::read_to_string(done.folder.join(file)).unwrap();
+            text.matches("(footprint ").count()
+        };
+        assert_eq!((holes("Both.kicad_pcb"), holes("Many/Many.kicad_pcb")), (1, 2));
+        let notes = fs::read_to_string(done.folder.join(NOTES)).unwrap();
+        assert!(notes.contains("in folders of this one: Many"), "{notes}");
+        assert!(done.folder.join("Many").join(NOTES).exists());
+        assert!(done.folder.join("Many/Many.kicad_pro").exists());
+
+        fs::write(&file, r#"{"shape": 5, "docType": "3"}"#).unwrap();
+        assert!(!is_design(&file) && import(&file, Goal::Beside(None)).unwrap().is_none());
         fs::remove_dir_all(&folder).unwrap();
     }
 

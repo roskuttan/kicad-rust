@@ -15,6 +15,7 @@ ecad-sexpr.workspace = true
 ecad-advice.workspace = true
 ecad-arrange.workspace = true
 ecad-autoroute.workspace = true
+ecad-bench.workspace = true
 ecad-board.workspace = true
 ecad-compute.workspace = true
 ecad-connect.workspace = true

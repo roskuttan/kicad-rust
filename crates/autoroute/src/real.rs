@@ -3,9 +3,11 @@
 //! While it routes, the router only estimates where the copper of planes will be. That is wrong in
 //! some places, such as in planes that are hatched, or at corners that are cut.
 
-use crate::Copper;
+use crate::bridge::bridges;
 use crate::route::Router;
 use crate::solid::Outline;
+use crate::tidy::Tidy;
+use crate::world::Piece;
 use ecad_board::{Board, NetId};
 use ecad_connect::{Gap, Network, settle_nets};
 use ecad_fill::{Refill, pour};
@@ -33,12 +35,20 @@ fn filled(board: &Board, rules: &Rules) -> (Board, Vec<Gap>) {
     (board, gaps)
 }
 
+/// What a board looks like with its planes filled.
+pub struct Seen {
+    /// The connections that are open.
+    pub gaps: Vec<Gap>,
+    /// Short tracks for pads that too few spokes join to their planes.
+    pub bridges: Vec<Piece>,
+}
+
 /// Finds the connections that are really open with some copper on the board, and tells the router
 /// where the planes of their nets have no copper, though it seemed so.
-pub fn look(router: &mut Router<'_>, board: &Board, rules: &Rules, copper: &Copper) -> Vec<Gap> {
+pub fn look<'a>(router: &mut Router<'a>, tidy: &Tidy<'a>, board: &Board, rules: &Rules) -> Seen {
     let mut board = board.clone();
-    if copper.add_to(&mut board).is_err() {
-        return Vec::new();
+    if crate::copper(tidy, router.task).add_to(&mut board).is_err() {
+        return Seen { gaps: Vec::new(), bridges: Vec::new() };
     }
     let (board, gaps) = filled(&board, rules);
     let nets: BTreeSet<NetId> = gaps.iter().map(|g| g.net).collect();
@@ -50,5 +60,5 @@ pub fn look(router: &mut Router<'_>, board: &Board, rules: &Rules, copper: &Copp
         };
         router.correct(net.0, outline);
     }
-    gaps
+    Seen { gaps, bridges: bridges(router.task, &board, tidy) }
 }

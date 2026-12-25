@@ -156,6 +156,9 @@ pub(crate) fn kind_of(f: &Footprint, has_names: bool) -> Kind {
             Kind::Connector
         }
         _ if contains(name, &["LED"]) => Kind::Led,
+        // Copies in libraries of one's own keep the names that KiCad gives.
+        _ if name.starts_with("R_") && pins == 2 => Kind::Resistor,
+        _ if name.starts_with("C_") && pins == 2 => Kind::Capacitor,
         _ if pins == 1 => Kind::TestPoint,
         _ if letters.contains("SW") || contains(name, &["SWITCH", "BUTTON"]) => Kind::Switch,
         _ if !has_names && pins > 2 => Kind::Connector,

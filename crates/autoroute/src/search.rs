@@ -257,19 +257,29 @@ impl Query<'_> {
     pub fn run(&self, s: &mut Scratch) -> Option<Way> {
         let mut guide = std::mem::take(&mut s.guide);
         let is_possible = guide.find(self);
-        let mut look = |only_seen| self.search(s, Some((&guide, only_seen)), u64::MAX);
-        let way = if is_possible { look(true).or_else(|| look(false)) } else { None };
+        // Where nets must not cross, a way that is still not found after a long time is not worth it.
+        const LONG: u64 = 400_000;
+        let most = if self.costs.conflict.is_finite() { u64::MAX } else { LONG };
+        let before = s.visited;
+        let mut way = if is_possible { self.search(s, Some((&guide, true)), most) } else { None };
+        if is_possible && way.is_none() && s.visited - before < most {
+            way = self.search(s, Some((&guide, false)), most);
+        }
         s.guide = guide;
         way
     }
 
-    /// Whether everything that can be reached from the ends is just a few points.
-    pub fn is_shut_in(&self, s: &mut Scratch) -> bool {
-        const FEW: u64 = 20_000;
+    /// Whether not more than so many points can be reached from one of the sides, and the other
+    /// side is not among them.
+    pub fn is_shut_in(&self, s: &mut Scratch, few: u64) -> bool {
         let planes = self.planes.map(|p| Planes { starts: p.ends, ends: p.starts, ..p });
-        let before = s.visited;
         let turned = Query { starts: self.ends, ends: self.starts, planes, ..*self };
-        turned.search(s, None, FEW).is_none() && s.visited - before < FEW
+        // A side with whole planes has more points than that anyway.
+        let has_planes = |q: &Query<'_>| q.planes.is_some_and(|p| p.starts.contains(&true));
+        [&turned, self].into_iter().filter(|q| !has_planes(q)).any(|q| {
+            let before = s.visited;
+            q.search(s, None, few).is_none() && s.visited - before < few
+        })
     }
 
     /// With a guide it can leave out starts that are much further away than others. It gives up
@@ -411,7 +421,7 @@ impl Query<'_> {
                     continue;
                 }
                 let history = maps.history[maps.history_at(grid.layers, x, y)];
-                let cost = node.cost + self.costs.via * (1.0 + history) + (f - 1.0) * self.costs.via.max(4.0);
+                let cost = node.cost + (self.costs.via + (f - 1.0) * self.costs.via.max(4.0)) * (1.0 + history);
                 for l in (0..grid.layers).filter(|&l| l != layer) {
                     let n = i % (w * h) + l * w * h;
                     let old = s.nodes[n];
@@ -452,6 +462,7 @@ impl Query<'_> {
     /// Whether a new via is far enough from the net's other vias. Using one again is fine.
     fn keeps_from_own_vias(&self, map: usize, at: usize) -> bool {
         let p = self.maps.via_place(map, at);
-        self.vias.iter().all(|&v| v as usize == at || (self.maps.via_place(map, v as usize) - p).length() >= self.via_distance)
+        let is_far = |d: ecad_geom::Vec2| d.x * d.x + d.y * d.y >= self.via_distance * self.via_distance;
+        self.vias.iter().all(|&v| v as usize == at || is_far(self.maps.via_place(map, v as usize) - p))
     }
 }
