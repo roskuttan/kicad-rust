@@ -356,7 +356,8 @@ pub struct Letters {
 pub enum Definitions {
     Names(Vec<String>),
     Letters(Vec<Letters>),
-    Other(u16),
+    /// The number of something else, and its items.
+    Raw(u16, Vec<Vec<u8>>),
 }
 
 #[derive(Clone, Debug)]
@@ -399,7 +400,7 @@ pub enum Block {
     Definitions(Key, Definitions),
     List(Key, Vec<Key>),
     /// The name and the value of something the program keeps for itself.
-    Property(String, String),
+    Property(String, Vec<u8>),
     /// The type of something that says nothing to us, and the next of it.
     Other(u8, Key),
 }
@@ -1047,7 +1048,9 @@ pub fn read(r: &mut Reader, kind: u8, last: usize) -> Read<(Key, Block)> {
             let name = r.text(128)?;
             r.skip(8 + 2)?;
             r.skip_since(V172, 1)?;
-            (0, Block::Property(name, r.text(size as usize)?))
+            let value = r.bytes(size as usize)?.to_vec();
+            r.align()?;
+            (0, Block::Property(name, value))
         }
         0x3c => {
             r.bytes(3)?;
@@ -1203,8 +1206,12 @@ fn definitions(r: &mut Reader) -> Read<(Key, Block)> {
                 0x12 => 263,
                 _ => return Err(Broken),
             };
-            r.skip(words.checked_mul(room).ok_or(Broken)?)?;
-            Definitions::Other(code)
+            let mut all = Vec::new();
+            for _ in 0..room {
+                all.push(r.bytes(words * 4)?.to_vec());
+            }
+            all.truncate(count);
+            Definitions::Raw(code, all)
         }
     };
     Ok((key, Block::Definitions(next, all)))

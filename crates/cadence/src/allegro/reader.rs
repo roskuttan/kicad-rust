@@ -152,7 +152,8 @@ impl<'a> Reader<'a> {
         Some((self.at + off) / 4 * 4)
     }
 
-    fn align(&mut self) -> Read<()> {
+    /// Goes to the next border of a word.
+    pub fn align(&mut self) -> Read<()> {
         let off = self.at.next_multiple_of(4) - self.at;
         self.bytes(off.min(self.left())).map(|_| ())
     }
