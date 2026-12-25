@@ -15,6 +15,7 @@ mod lay;
 mod looking;
 mod loose;
 mod make;
+mod make_part;
 mod number;
 mod old;
 mod origin;

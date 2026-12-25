@@ -1,7 +1,7 @@
 //! Putting parts on a page: the window to choose a symbol or a footprint, and the part that
 //! hangs on the pointer.
 
-use crate::app::{App, Command, Request, Wake};
+use crate::app::{App, Command, Wake};
 use crate::document::{Document, Target};
 use crate::drawing::{Drawing, Tool, only_named};
 use crate::icons::Icon;
@@ -650,7 +650,7 @@ impl App {
         let shelf = self.shelves.shelf(&c.kind);
         self.ui.covered = true;
         self.ui.fill(window, 0.0, Color::hex(0).fade(0.35));
-        let (mut go, mut close) = (None, false);
+        let (mut go, mut close, mut make) = (None, false, false);
         let typed = std::mem::take(&mut self.ui.input.text);
         let before = c.query.text().to_owned();
         c.query.insert(&typed);
@@ -710,11 +710,16 @@ impl App {
             foot = foot.inset(12.0, 0.0);
             foot.cut_top(6.0);
             let more = foot.cut_right(150.0);
-            if self.ui.side_button("add parts", more, "Add downloaded parts") {
-                self.requests.push(Request::ChooseParts);
+            if self.ui.side_button("make part", more, "Make from datasheet") {
+                make = true;
+            }
+            foot.cut_right(8.0);
+            let more = foot.cut_right(110.0);
+            if self.ui.side_button("add parts", more, "Add from file") {
+                self.choose_part_files();
             }
             let quiet = text(theme::SMALL, theme::QUIET);
-            let words = "Not here? Drop a part file on the window";
+            let words = "Not here? Drop its file on the window";
             self.ui.text(foot, Side::Left, words, quiet);
         }
         let list = rest;
@@ -779,7 +784,10 @@ impl App {
         if self.ui.input.pressed.is_some() && !self.ui.hovers(area) {
             close = true;
         }
-        if let Some(hit) = go {
+        if make {
+            let query = c.query.text().trim().to_owned();
+            self.make_part_named(&query);
+        } else if let Some(hit) = go {
             if let Kind::Footprint(_) = c.kind {
                 let id = shelf.known(&c.used, hit.at).id.clone();
                 self.set(&Setting::Field("Footprint".to_owned()), &id);
@@ -872,13 +880,21 @@ impl App {
         }
     }
 
+    /// The part that a window shows, and where.
+    pub(crate) fn shown_sample(&self) -> Option<(&Sample, Area)> {
+        if let Some(frame) = self.new_part.frame() {
+            return Some((self.new_part.sample()?, frame));
+        }
+        let c = self.chooser.as_ref().filter(|c| c.frame.w > 0.0)?;
+        Some((c.sample()?, c.frame))
+    }
+
     /// How the picture of the chosen part is drawn, and its corner in pixels.
     pub(crate) fn sample_view(&self) -> Option<(View, [f32; 2])> {
-        let c = self.chooser.as_ref().filter(|c| c.frame.w > 0.0)?;
-        let sample = c.sample()?;
+        let (sample, frame) = self.shown_sample()?;
         let k = self.ui.scale;
-        let corner = [(c.frame.x * k).round(), (c.frame.y * k).round()];
-        let size = [(c.frame.w * k) as u32, (c.frame.h * k) as u32];
+        let corner = [(frame.x * k).round(), (frame.y * k).round()];
+        let size = [(frame.w * k) as u32, (frame.h * k) as u32];
         let mut view = View::fit(sample.bounds, size[0], size[1]);
         // Small ones do not fill it.
         let most = if sample.symbol.is_some() { 12e-6 } else { 60e-6 };

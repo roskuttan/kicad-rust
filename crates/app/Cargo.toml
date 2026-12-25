@@ -29,6 +29,7 @@ ecad-guide.workspace = true
 ecad-library.workspace = true
 ecad-neat.workspace = true
 ecad-project.workspace = true
+ecad-package.workspace = true
 ecad-parts.workspace = true
 ecad-render.workspace = true
 ecad-roles.workspace = true

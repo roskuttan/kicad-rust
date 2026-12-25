@@ -57,6 +57,7 @@ impl App {
             || self.making.is_some()
             || self.arrival.is_some()
             || self.adding.is_open()
+            || self.new_part.open
             || self.numbering.is_some()
             || self.question.is_some()
             || self.menu.is_some();
@@ -99,6 +100,7 @@ impl App {
         self.show_making(window);
         self.show_arrival(window);
         self.show_new_parts(window);
+        self.show_new_part(window);
         self.show_numbering(window);
         self.search(window);
         self.ask(window);
