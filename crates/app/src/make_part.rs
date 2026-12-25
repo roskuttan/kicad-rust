@@ -17,6 +17,8 @@ use std::sync::mpsc::{Receiver, channel};
 const ROW: f32 = 26.0;
 const FIELD: f32 = 28.0;
 const STEP: f32 = 34.0;
+/// The least height of the table of pins.
+const TABLE: f32 = 60.0;
 const LINE: f32 = 18.0;
 /// Of the names in front of fields.
 const NAMES: f32 = 96.0;
@@ -96,8 +98,11 @@ impl NewPart {
         Some(self.line_at(now))
     }
 
-    fn fields(&self) -> &'static [Field] {
-        self.form.map_or(&[], Form::fields)
+    /// The questions that matter with the answers so far.
+    fn fields(&self) -> Vec<Field> {
+        let has_gaps = !self.text(Spot::Size("without")).trim().is_empty();
+        let all = self.form.map_or(&[][..], Form::fields).iter().copied();
+        all.filter(|f| f.key != "skip" || has_gaps).collect()
     }
 
     /// Takes another form, or none. The table says how many pins there are.
@@ -185,8 +190,9 @@ impl NewPart {
         if let Some(form) = self.form {
             let empty = |f: &&Field| f.is_needed && self.text(Spot::Size(f.key)).trim().is_empty();
             let missing: Vec<&str> = form.fields().iter().filter(empty).map(|f| f.label).collect();
+            let asked = self.fields();
             let answer = |key: &str| {
-                let field = form.fields().iter().find(|f| f.key == key);
+                let field = asked.iter().find(|f| f.key == key);
                 field.map_or("", |f| self.text(Spot::Size(f.key)))
             };
             match form.footprint(self.text(Spot::Family), self.density, answer) {
@@ -200,24 +206,17 @@ impl NewPart {
                 }
                 Err(_) if !missing.is_empty() => {
                     // A wrong answer is told at once, a missing one is only a next step.
-                    let wrong = form.fields().iter().filter(|f| {
-                        let t = self.text(Spot::Size(f.key));
-                        !t.trim().is_empty()
-                    });
-                    let wrong = wrong.filter_map(|f| {
-                        // With examples for the rest, only this one can be to blame.
-                        let own = self.text(Spot::Size(f.key));
-                        let get = |key: &str| {
-                            let of = form.fields().iter().find(|o| o.key == key);
-                            if key == f.key { own } else { of.map_or("", |o| o.example) }
-                        };
-                        let m = form.package("", get).err()?;
-                        (m.field == Some(f.key)).then_some((m.field, m.why))
-                    });
-                    let mut wrong = wrong;
-                    new.wrong = wrong
-                        .next()
-                        .or_else(|| Some((None, format!("Still needed: {}", missing.join("; ")))));
+                    // Examples stand in for what is missing.
+                    let get = |key: &str| {
+                        let field = form.fields().iter().find(|f| f.key == key);
+                        match (answer(key), field) {
+                            (own, Some(f)) if own.trim().is_empty() && f.is_needed => f.example,
+                            (own, _) => own,
+                        }
+                    };
+                    let needed = || (None, format!("Still needed: {}", missing.join("; ")));
+                    let wrong = form.package("", get).err().map(|m| (m.field, m.why));
+                    new.wrong = Some(wrong.unwrap_or_else(needed));
                 }
                 Err(m) => new.wrong = Some((m.field, m.why)),
             }
@@ -462,7 +461,11 @@ impl App {
 
         // The dimensions get the room they need, the pins what is left.
         let fields = new.fields();
-        let below = 3.0 * STEP + fields.len() as f32 * (FIELD + 2.0) + 8.0;
+        let others = 3.0 * STEP + 8.0;
+        // Lower ones where the window is.
+        let room = (area.h - 4.0 * STEP - others - TABLE) / fields.len().max(1) as f32 - 2.0;
+        let low = room.clamp(20.0, FIELD);
+        let below = others + fields.len() as f32 * (low + 2.0);
         let mut row = line(FIELD);
         label(&mut self.ui, &mut row, "Pins");
         let count = new.result.table.pins.len();
@@ -484,7 +487,7 @@ impl App {
                 new.column = column;
             }
         }
-        let tall = (rest.h - below).max(60.0);
+        let tall = (rest.h - below).max(TABLE);
         let place = rest.cut_top(tall);
         rest.cut_top(8.0);
         if new.listed {
@@ -515,18 +518,19 @@ impl App {
             let first = form.map(|f| Spot::Size(f.fields()[0].key));
             new.now = first.or(Some(Spot::Family));
         }
-        for f in new.fields() {
-            let mut row = rest.cut_top(FIELD);
+        for f in fields {
+            let mut row = rest.cut_top(low);
             rest.cut_top(2.0);
             let place = row.cut_right(150.0);
             let name = text(theme::BODY, if f.is_needed { theme::TEXT } else { theme::QUIET });
             self.ui.text(row, Side::Left, f.label, name);
             let is_wrong = new.result.wrong.as_ref().is_some_and(|w| w.0 == Some(f.key));
             let example = match (f.is_needed, f.example) {
+                _ if matches!(f.key, "skip" | "polar") => "No".to_owned(),
                 (false, "") => "None".to_owned(),
                 (_, example) => format!("Such as {example}"),
             };
-            let is_count = matches!(f.key, "pins" | "without" | "polar");
+            let is_count = matches!(f.key, "pins" | "without" | "skip" | "polar");
             self.part_field(new, Spot::Size(f.key), place, &example, is_wrong);
             if !is_count {
                 let faint = text(theme::SMALL, theme::FAINT);

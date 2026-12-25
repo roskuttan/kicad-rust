@@ -60,6 +60,8 @@ const fn free(key: &'static str, label: &'static str, example: &'static str) -> 
 }
 
 const HEIGHT: Field = free("height", "Height of the part", "1.75");
+const WITHOUT: Field = free("without", "Places without a pin, counted like pins", "");
+const SKIP: Field = free("skip", "Pin numbers skip these places too", "");
 
 impl Form {
     pub const ALL: [Form; 8] = [
@@ -91,7 +93,7 @@ impl Form {
     /// What it looks like.
     pub fn about(self) -> &'static str {
         match self {
-            Form::TwoSides => "Leads at two sides: SOIC, SSOP, TSSOP, MSOP",
+            Form::TwoSides => "Leads at two sides: SOIC, TSSOP, SOT-23",
             Form::FourSides => "Leads at four sides: QFP, LQFP, TQFP",
             Form::NoLeadTwo => "Contacts under two edges: DFN, SON",
             Form::NoLeadFour => "Contacts under four edges: QFN",
@@ -105,6 +107,9 @@ impl Form {
     /// Finds a shape by its name, or by that of a package that looks like it.
     pub fn named(name: &str) -> Option<Form> {
         let name = name.to_uppercase();
+        // With the number of pins or without.
+        let small = ["SOT23", "SOT323", "SOT353", "SOT363", "TSOT", "SC70", "SC74", "SC88"];
+        let plain = name.replace('-', "");
         let ends = |all: &[&str]| all.iter().any(|e| name.ends_with(e));
         Some(match () {
             _ if ends(&["QFP"]) => Form::FourSides,
@@ -112,6 +117,7 @@ impl Form {
             _ if ends(&["DFN", "SON"]) => Form::NoLeadTwo,
             _ if ends(&["BGA", "CSP"]) => Form::Balls,
             _ if ends(&["SOIC", "SOP", "SO", "SOT", "SOJ"]) => Form::TwoSides,
+            _ if small.iter().any(|s| plain.starts_with(s)) => Form::TwoSides,
             _ if ends(&["CHIP"]) => Form::Chip,
             _ if ends(&["DIP"]) => Form::Through,
             _ if ends(&["HEADER", "SIP"]) => Form::Header,
@@ -131,6 +137,8 @@ impl Form {
                         needed("width", "Lead width", "0.31..0.51"),
                         needed("pitch", "Pitch", "1.27"),
                         free("pad", "Metal area below, across × along", ""),
+                        WITHOUT,
+                        SKIP,
                         HEIGHT,
                     ]
                 }
@@ -145,6 +153,8 @@ impl Form {
                         needed("width", "Lead width", "0.17..0.27"),
                         needed("pitch", "Pitch", "0.5"),
                         free("pad", "Metal area below, across × down", ""),
+                        WITHOUT,
+                        SKIP,
                         free("height", "Height of the part", "1.6"),
                     ]
                 }
@@ -158,6 +168,8 @@ impl Form {
                         needed("width", "Contact width", "0.18..0.3"),
                         needed("pitch", "Pitch", "0.5"),
                         free("pad", "Metal area below, across × along", "1.5 x 2.4"),
+                        WITHOUT,
+                        SKIP,
                         free("height", "Height of the part", "0.8"),
                     ]
                 }
@@ -171,6 +183,8 @@ impl Form {
                         needed("width", "Contact width", "0.18..0.3"),
                         needed("pitch", "Pitch", "0.5"),
                         free("pad", "Metal area below, across × down", "3.1 x 3.1"),
+                        WITHOUT,
+                        SKIP,
                         free("height", "Height of the part", "0.9"),
                     ]
                 }
@@ -241,20 +255,46 @@ impl Form {
             }
             Ok(n / 2)
         };
+        // Places without a pin, and whether they have a number all the same.
+        let gaps = || -> Result<(Vec<u32>, bool), Mistake> {
+            let gaps = a.places("without").map(|p| match p.parse() {
+                Ok(n) => Ok(n),
+                Err(_) => a.wrong("without", format!("'{p}' is not a number. Write such as 5, 7")),
+            });
+            Ok((gaps.collect::<Result<_, _>>()?, a.yes("skip")?))
+        };
         // `48` or `8 x 16`
         let four = || {
-            let (n, other) = a.counts("pins")?;
-            Ok(match other {
-                Some(columns) => Pins { rows: n, columns },
-                None if n % 4 == 0 => Pins { rows: n / 4, columns: n / 4 },
+            let ((n, other), (gaps, keeps_numbers)) = (a.counts("pins")?, gaps()?);
+            let places = n + gaps.len() as u32;
+            let (rows, columns) = match other {
+                Some(columns) => (n, columns),
+                None if places % 4 == 0 => (places / 4, places / 4),
                 None => {
                     let why = "Four equal sides need a number that 4 divides. \
                                Otherwise write left x top, such as 10 x 6";
                     return a.wrong("pins", why);
                 }
-            })
+            };
+            Ok(Pins { rows, columns, gaps, keeps_numbers })
         };
-        let two = || Ok(Pins { rows: half("pins")?, columns: 0 });
+        let two = || {
+            let (n, (mut gaps, keeps_numbers)) = (a.count("pins")?, gaps()?);
+            if gaps.is_empty() {
+                // As all packages with so few pins are: SOT-23, SC-70, SOT-353.
+                match n {
+                    3 => gaps = vec![2, 4, 6],
+                    5 => gaps = vec![5],
+                    _ => {}
+                }
+            }
+            let places = n + gaps.len() as u32;
+            if places % 2 == 1 {
+                let why = "One side has fewer pins, so say which places are without a pin";
+                return a.wrong("pins", why);
+            }
+            Ok(Pins { rows: places / 2, columns: 0, gaps, keeps_numbers })
+        };
         let lead = |pins| {
             Ok(Package::GullWing {
                 name: name.clone(),
@@ -288,8 +328,6 @@ impl Form {
             Form::Balls => {
                 let (columns, rows) = a.counts("pins")?;
                 let pitch = a.pair("pitch")?.map(|p| p.nominal);
-                let places = a.text("without").to_uppercase();
-                let without = places.split([',', ' ', ';']).filter(|p| !p.is_empty());
                 Ok(Package::Balls {
                     name,
                     body: a.pair("body")?,
@@ -297,7 +335,7 @@ impl Form {
                     pitch,
                     columns,
                     rows: rows.unwrap_or(columns),
-                    without: without.map(str::to_owned).collect(),
+                    without: a.places("without").map(str::to_uppercase).collect(),
                 })
             }
             Form::Chip => Ok(Package::Chip {
@@ -305,11 +343,7 @@ impl Form {
                 length: a.size("length")?,
                 width: a.size("across")?,
                 contact: a.size("contact")?,
-                has_first: match a.text("polar").to_lowercase().as_str() {
-                    "" | "no" | "0" => false,
-                    "yes" | "1" => true,
-                    _ => return a.wrong("polar", "Write yes or no"),
-                },
+                has_first: a.yes("polar")?,
             }),
             Form::Through => Ok(Package::Through {
                 name,
@@ -371,6 +405,19 @@ impl<'a, F: Fn(&str) -> &'a str> Answers<'_, F> {
 
     fn text(&self, key: &str) -> &'a str {
         (self.get)(key).trim()
+    }
+
+    fn yes(&self, key: &str) -> Result<bool, Mistake> {
+        match self.text(key).to_lowercase().as_str() {
+            "" | "no" | "0" => Ok(false),
+            "yes" | "1" => Ok(true),
+            _ => self.wrong(key, "Write yes or no"),
+        }
+    }
+
+    /// The names in `A1, B2`.
+    fn places(&self, key: &str) -> impl Iterator<Item = &'a str> + use<'a, F> {
+        self.text(key).split([',', ' ', ';']).filter(|p| !p.is_empty())
     }
 
     /// The parts of `3.9 x 4.9`.

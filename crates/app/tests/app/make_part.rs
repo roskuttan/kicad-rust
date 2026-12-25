@@ -45,8 +45,8 @@ fn a_part_is_made_from_a_datasheet() {
     // Letter, description, link, package, and its dimensions.
     p.fills_in(&["", "Flux gate", "", "WSON"]);
     assert!(p.app.new_part().unwrap().unwrap_err().starts_with("Still needed: Body"));
-    p.fills_in(&["5"]);
-    assert!(p.app.new_part().unwrap().unwrap_err().contains("even"));
+    p.fills_in(&["7"]);
+    assert!(p.app.new_part().unwrap().unwrap_err().starts_with("One side has fewer pins"));
     p.presses(Key::Backspace);
     p.types("4");
     p.fills_in(&["2 x 2", "0.3", "0.25", "0.65"]);
@@ -85,4 +85,17 @@ fn what_was_typed_is_still_there_after_escape() {
     p.app.run(Command::MakePart);
     p.wait(0.05);
     assert!(p.app.new_part().unwrap().is_ok());
+}
+
+#[test]
+fn sides_can_have_different_numbers_of_pins() {
+    let (mut p, dir) = Person::with_schematic("make-uneven");
+    p.app.own_parts = Some(dir.join("own"));
+    p.app.run(Command::MakePart);
+    p.wait(0.05);
+    let table = "Pin\tName\tType\n1\tVIN\tP\n2\tGND\tP\n3\tEN\tI\n4\tFB\tI\n5\tOUT\tP\n";
+    p.does(Event::Paste(table.to_owned()));
+    p.types("ZQX5");
+    p.fills_in(&["", "", "", "SOT-23", "5", "1.6 x 2.9", "2.8", "0.3..0.6", "0.3..0.5", "0.95"]);
+    assert_eq!(p.app.new_part().unwrap(), Ok(vec![]));
 }

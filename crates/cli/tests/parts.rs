@@ -63,6 +63,12 @@ fn a_part_from_a_datasheet_is_found_again() {
 
     let (ok, _, err) = parts(home, &["make", "X", "--package", "QFN", "pins=50"]);
     assert!(!ok && err.starts_with("error: pins: Four equal sides"), "{err}");
+    // Three pins, one of them alone at its side.
+    let sizes = "pins=3 body=1.6x2.9 span=2.8 lead=0.3..0.6 width=0.3..0.5 pitch=0.95";
+    let mut three = vec!["make", "X", "--package", "SOT-23"];
+    three.extend(sizes.split(' '));
+    let (ok, out, err) = parts(home, &three);
+    assert!(ok && out.contains("SOT-23-3_1.6x2.9mm_P0.95mm"), "{out}{err}");
     let (ok, _, err) = parts(home, &["add", "pins.txt"]);
     assert!(!ok && err.contains("no part in it"), "{err}");
 }
