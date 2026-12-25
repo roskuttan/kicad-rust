@@ -764,6 +764,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-sim"
+version = "0.1.0"
+dependencies = [
+ "ecad-spice",
+]
+
+[[package]]
 name = "ecad-solid"
 version = "0.1.0"
 dependencies = [
@@ -792,6 +799,10 @@ dependencies = [
  "ecad-solid",
  "rayon",
 ]
+
+[[package]]
+name = "ecad-spice"
+version = "0.1.0"
 
 [[package]]
 name = "ecad-text"

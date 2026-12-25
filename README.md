@@ -21,6 +21,8 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
 | `script` | Scripts that read and change boards, in [PartScript](https://github.com/roskuttan/PartScript). Its [guide](crates/script/GUIDE.md) is also for language models |
 | `space` | The board as a body in space, and where the models of its parts stand |
+| `spice` | SPICE netlists and model libraries, read as ngspice reads them |
+| `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings, nets, design rules and connections with those of the real KiCad |
 
@@ -34,6 +36,7 @@ cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language mode
 cargo run --release -p ecad-compare -- --nets path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards
 cargo run --release -p ecad-compare -- --fills path/to/boards
+cargo run --release -p ecad-sim --example against_ngspice -- circuit.cir
 ```
 
 Licensed under the GNU GPL, version 3 or later, like KiCad.
