@@ -13,7 +13,7 @@ use ecad_render::look;
 use ecad_scene::{Ink, Surface};
 
 const SEARCH: f32 = 560.0;
-const RESULT: f32 = 34.0;
+const RESULT: f32 = 32.0;
 /// A button with an icon.
 const TOOL: f32 = 36.0;
 /// The switch between schematic and board.
@@ -535,8 +535,12 @@ impl App {
         rest.h -= 6.0;
 
         if palette.found.is_empty() {
-            let place = rest.cut_top(RESULT);
-            self.ui.text(place, Side::Center, "Nothing found", text(theme::BODY, theme::QUIET));
+            let mut place = rest.cut_top(RESULT).inset(18.0, 0.0);
+            let style = text(theme::BODY, theme::TEXT);
+            let used = self.ui.text(place, Side::Left, "Nothing found.", style);
+            place.cut_left(used + 8.0);
+            let hint = "Try a part like R1, a net like GND, or a word like wire.";
+            self.ui.text(place, Side::Left, hint, text(theme::BODY, theme::QUIET));
         }
         let mut chosen = palette.chosen;
         let moved = self.ui.input.pointer != self.palette_pointer;
@@ -558,8 +562,6 @@ impl App {
                     ui.fill(row, theme::SMALL_RADIUS, theme::PRESSED);
                 }
                 let mut inner = row.inset(12.0, 0.0);
-                let kind = inner.cut_left(76.0);
-                ui.text(kind, Side::Left, e.kind, text(theme::SMALL, theme::FAINT));
                 let title = text(theme::BODY, theme::TEXT).medium();
                 let used = ui.text(inner, Side::Left, &e.title, title);
                 inner.cut_left(used + 12.0);
@@ -568,7 +570,18 @@ impl App {
                         ui.text(inner, Side::Left, &e.also, text(theme::SMALL, theme::QUIET));
                     inner.cut_left(used + 12.0);
                 }
-                ui.text(inner, Side::Right, &e.note, text(theme::BODY, theme::QUIET));
+                // Commands show their key there, everything else what it is.
+                let faint = text(theme::SMALL, theme::FAINT);
+                match e.action {
+                    Action::Run(_) | Action::There(_) => {
+                        ui.text(inner, Side::Right, &e.note, text(theme::BODY, theme::QUIET));
+                    }
+                    _ => {
+                        let used = ui.text(inner, Side::Right, e.kind, faint);
+                        inner.cut_right(used + 12.0);
+                        ui.text(inner, Side::Left, &e.note, text(theme::BODY, theme::QUIET));
+                    }
+                }
             }
             palette.found.len() as f32 * RESULT
         });
@@ -586,6 +599,13 @@ impl App {
             self.hover(None);
             match entry.action {
                 Action::Run(c) => self.run(c),
+                Action::There(c) => {
+                    self.run(Command::Switch);
+                    if c.fits(self.doc.as_ref()) {
+                        self.run(c);
+                    }
+                }
+                Action::Read(id) => self.read(id),
                 Action::Select(t) => self.go_to(t),
                 Action::Layer(s) => {
                     if let Some(doc) = self.doc.as_mut().filter(|d| d.active != Some(s)) {

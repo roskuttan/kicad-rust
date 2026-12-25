@@ -156,7 +156,7 @@ impl App {
         };
         if !std::ptr::eq(running.board.as_ptr(), Arc::as_ptr(&doc.board)) {
             self.auto.running = None;
-            let text = "Routing has stopped, as the board was changed. Shift X begins again";
+            let text = "Routing has stopped, as the board was changed. Shift W begins again";
             return self.tell(text.to_owned(), false);
         }
         // What is being drawn would be lost.

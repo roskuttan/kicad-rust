@@ -50,7 +50,7 @@ fn ends_at(tracks: &[[Pt; 2]], at: Pt) -> bool {
 fn a_track_goes_from_pad_to_pad() {
     let mut p = person();
     p.points(10.1, 10.2);
-    p.presses(Key::Letter('x'));
+    p.presses(Key::Letter('w'));
     p.waits_for_the_router();
     assert_eq!(p.doc().active, Some(Surface::Layer(Layer::F_CU)));
     p.points(20.0, 14.0);
@@ -169,7 +169,7 @@ fn it_starts_at_the_open_connection_that_is_shown() {
     p.presses(Key::Letter('j'));
     let chosen = p.has();
     p.wait(1.0);
-    p.presses(Key::Letter('x'));
+    p.presses(Key::Letter('w'));
     p.waits_for_the_router();
     let head = p.app.laid().expect("a track is begun").0;
     assert!(head.sheets.iter().any(|s| !s.bars.is_empty()));
@@ -213,8 +213,8 @@ fn a_track_is_dragged_and_stays_selected() {
 #[test]
 fn without_the_router_a_track_moves_alone() {
     let mut p = person();
-    p.presses(Key::Letter('t'));
     p.clicks(18.0, 20.0);
+    p.presses(Key::Letter('t'));
     p.wait(1.0);
     p.drags([18.0, 20.0], [18.0, 10.0]);
     assert_eq!(tracks(&p, 3), [[mm(15.0, 10.0), mm(25.0, 10.0)]]);
