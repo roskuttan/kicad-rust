@@ -8,6 +8,7 @@ use crate::dir::{CornerMode, Dir, Turn, is_one_of};
 use crate::item::{Item, Kinds, Layers, Net};
 use crate::lay::Lay;
 use crate::line::{Line, LineVia};
+use crate::maze::Port;
 use crate::neck::{Legs, Neck, Room, gather, in_the_way, sharpness};
 use crate::optimize::{Effort, Optimizer};
 use crate::seg::{Line as _, distance};
@@ -658,9 +659,20 @@ impl Legs for Placer {
         (self.end == to).then(|| self.sharpness_to(neck.dir().opposite()))
     }
 
-    fn lead_to_neck(&mut self, world: &mut World, neck: &Neck) -> Option<u8> {
-        let is_there = self.find_way(world, neck.end(), None);
-        is_there.then(|| self.sharpness_to(neck.dir().opposite()))
+    fn attempts(&self) -> usize {
+        self.attempts()
+    }
+
+    fn way_between(
+        &self,
+        world: &World,
+        from: &[Port],
+        into: &[Port],
+        to: Pt,
+        attempt: usize,
+    ) -> Option<(usize, usize, Vec<Chain>)> {
+        let (start, end, way) = self.way_between(world, from, into, to, attempt)?;
+        Some((start, end, vec![way]))
     }
 
     fn rest(&mut self, world: &mut World) {

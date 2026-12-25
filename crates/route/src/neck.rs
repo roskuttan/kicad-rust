@@ -16,6 +16,7 @@ use crate::settings::{Mode, Sizes};
 use crate::world::{ItemId, NodeId, Search, World};
 use ecad_geom::{Nm, Pt, Rect};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Widths are tried in steps of this.
 const STEP: Nm = 10_000;
@@ -247,8 +248,24 @@ pub trait Legs: Lay + Clone {
     /// the two is, or None if it does not get there.
     fn go_to_neck(&mut self, world: &mut World, neck: &Neck, other: bool) -> Option<u8>;
 
-    /// The same with all corners that it needs.
-    fn lead_to_neck(&mut self, world: &mut World, neck: &Neck) -> Option<u8>;
+    /// So many times [`Legs::way_between`] may find a way. A pair takes all corners that it needs
+    /// by itself.
+    fn attempts(&self) -> usize {
+        0
+    }
+
+    /// The best way with all corners it takes from one of these places to one of those, and which
+    /// two it connects.
+    fn way_between(
+        &self,
+        _world: &World,
+        _from: &[Port],
+        _into: &[Port],
+        _to: Pt,
+        _attempt: usize,
+    ) -> Option<(usize, usize, Vec<Chain>)> {
+        None
+    }
 
     /// Forgets the last move, but not what is fixed.
     fn rest(&mut self, world: &mut World);
@@ -314,6 +331,9 @@ pub struct Necked<L> {
     blocked: Vec<usize>,
     /// Those of the last target. None if it needs none.
     ends: Option<(Pt, ItemId, Option<Arc<[Neck]>>)>,
+    /// How sharp the corner is when it goes from this start to this one of them, one way or the
+    /// other. None if it does not get there.
+    tried: Vec<(Start, usize, bool, Option<u8>)>,
     with_via: bool,
     /// The user has chosen how it starts, so it keeps its neck.
     is_flipped: bool,
@@ -332,6 +352,7 @@ impl<L: Legs> Necked<L> {
             starts: None,
             blocked: Vec::new(),
             ends: None,
+            tried: Vec::new(),
             with_via: false,
             is_flipped: false,
             base,
@@ -351,6 +372,7 @@ impl<L: Legs> Necked<L> {
     fn look_again(&mut self) {
         (self.start, self.starts, self.ends) = (None, None, None);
         self.blocked.clear();
+        self.tried.clear();
     }
 
     /// Takes the neck at the end away, but keeps the way there.
@@ -381,6 +403,7 @@ impl<L: Legs> Necked<L> {
         }
         let found = self.base.lay.necks_at(world, to, target, self.sizes).map(Arc::from);
         self.ends = Some((to, target, found.clone()));
+        self.tried.clear();
         found
     }
 
@@ -439,20 +462,25 @@ impl<L: Legs> Necked<L> {
     }
 
     /// Goes to a target through one of its necks. False if there is no way.
-    fn enter(&mut self, world: &mut World, to: (Pt, ItemId), ends: &[Neck], leads: bool) -> bool {
+    fn enter(&mut self, world: &mut World, to: (Pt, ItemId), ends: &[Neck]) -> bool {
         /// So many pairs of a neck at the start and one at the end are tried.
         const TRIES: usize = 4;
+        /// If it takes longer than this, it is hopeless.
+        const PATIENCE: Duration = Duration::from_millis(150);
         /// Smooth ways first, then any.
         const SHARP: [u8; 2] = [0, 3];
+        let begun = Instant::now();
         let from = self.base.lay.ends().0;
         let starts = self.starts(world);
-        let mut order: Vec<(i64, Start, &Neck)> = match starts.is_empty() {
-            true => ends.iter().map(|end| (end.cost(from), Start::Full, end)).collect(),
+        let mut order: Vec<(i64, Start, usize)> = match starts.is_empty() {
+            true => {
+                ends.iter().enumerate().map(|(i, end)| (end.cost(from), Start::Full, i)).collect()
+            }
             false => {
                 let starts = starts.iter().enumerate();
                 let all = starts.flat_map(|(i, start)| {
-                    let ends = ends.iter().filter(|end| start.suits(end));
-                    ends.map(move |end| (start.cost_between(end), Start::Neck(i), end))
+                    let ends = ends.iter().enumerate().filter(|(_, end)| start.suits(end));
+                    ends.map(move |(e, end)| (start.cost_between(end), Start::Neck(i), e))
                 });
                 all.filter(|a| !self.is_flipped || self.start == Some(a.1)).collect()
             }
@@ -460,20 +488,26 @@ impl<L: Legs> Necked<L> {
         order.sort_by_key(|o| o.0);
         for most in SHARP {
             let mut tries = 0;
-            for &(_, start, neck) in &order {
+            for &(_, start, end) in &order {
                 if tries == TRIES || !self.begin(world, start) {
                     continue;
                 }
                 tries += 1;
-                let before = self.lay.clone();
+                let (neck, before) = (&ends[end], self.lay.clone());
                 for other in [false, true] {
-                    let sharp = self.go_to_neck(world, neck, other, leads);
-                    if sharp.is_some_and(|sharp| sharp <= most) {
-                        self.lay.set_sizes(neck.sizes, world);
-                        if self.lay.follow(world, &neck.reversed(), Some(to)) {
-                            self.before_end = Some(before);
-                            return true;
-                        }
+                    let known = self.tried.iter().find(|t| (t.0, t.1, t.2) == (start, end, other));
+                    let is_hopeless = match known {
+                        Some(known) => known.3.is_none_or(|sharp| sharp > most),
+                        None => begun.elapsed() > PATIENCE,
+                    };
+                    if is_hopeless {
+                        continue;
+                    }
+                    let sharp = self.go_to_neck(world, neck, other);
+                    self.tried.push((start, end, other, sharp));
+                    if sharp.is_some_and(|sharp| sharp <= most) && self.end_with(world, neck, to) {
+                        self.before_end = Some(before);
+                        return true;
                     }
                     self.go_back_to(world, &before);
                 }
@@ -483,22 +517,84 @@ impl<L: Legs> Necked<L> {
     }
 
     /// Goes to the end of a neck and fixes the track there. Tells how sharp the corner is then.
-    fn go_to_neck(
-        &mut self,
-        world: &mut World,
-        neck: &Neck,
-        other: bool,
-        leads: bool,
-    ) -> Option<u8> {
-        let sharp = match leads {
-            true if other => None,
-            true => self.lay.lead_to_neck(world, neck),
-            false => self.lay.go_to_neck(world, neck, other),
-        }?;
+    fn go_to_neck(&mut self, world: &mut World, neck: &Neck, other: bool) -> Option<u8> {
+        let sharp = self.lay.go_to_neck(world, neck, other)?;
         let end = neck.end();
         let is_kept =
             self.lay.ends().0 == end || keeps(&mut self.lay, world) && self.lay.ends().0 == end;
         is_kept.then_some(sharp)
+    }
+
+    /// Lays a neck from where the track is to its target. False if something is in the way.
+    fn end_with(&mut self, world: &mut World, neck: &Neck, to: (Pt, ItemId)) -> bool {
+        self.lay.set_sizes(neck.sizes, world);
+        self.lay.follow(world, &neck.reversed(), Some(to))
+    }
+
+    /// Is led to a place past all that is in the way. The search finds out by itself which necks
+    /// are best for that.
+    fn lead_between(
+        &mut self,
+        world: &mut World,
+        to: Pt,
+        target: Option<ItemId>,
+        ends: &[Neck],
+    ) -> bool {
+        const CLOSED: i64 = i64::MAX;
+        let starts = self.starts(world);
+        let port = |neck: &Neck| Port {
+            at: neck.end(),
+            dir: neck.dir(),
+            cost: neck.weight * neck.length(),
+        };
+        let plain = |at: Pt| vec![Port { at, dir: Dir::NONE, cost: 0 }];
+        let mut from = match starts.is_empty() {
+            true => plain(self.base.lay.ends().0),
+            false => starts.iter().map(port).collect(),
+        };
+        let mut into = match ends.is_empty() {
+            true => plain(to),
+            false => ends.iter().map(port).collect(),
+        };
+        self.begin(world, Start::Full);
+        for attempt in 0..self.base.lay.attempts() {
+            // Necks that something is in the way of are left out the next time.
+            loop {
+                self.blocked.iter().for_each(|&i| from[i].cost = CLOSED);
+                self.lay = self.begun.back(world);
+                let found = self.base.lay.way_between(world, &from, &into, to, attempt);
+                let Some((start, end, ways)) = found else { break };
+                let start = if starts.is_empty() { Start::Full } else { Start::Neck(start) };
+                if !self.begin(world, start) {
+                    continue;
+                }
+                self.lay = self.begun.back(world);
+                let before = self.lay.clone();
+                let is_there = match (ends.get(end), target) {
+                    (Some(neck), Some(target)) => {
+                        let is_there = self.lay.follow(world, &ways, None)
+                            && keeps(&mut self.lay, world)
+                            && self.lay.ends().0 == neck.end();
+                        if is_there && !self.end_with(world, neck, (to, target)) {
+                            into[end].cost = CLOSED;
+                            continue;
+                        }
+                        self.before_end = is_there.then_some(before);
+                        is_there
+                    }
+                    _ => {
+                        self.lay.set_via(world, self.with_via);
+                        self.lay.follow(world, &ways, target.map(|t| (to, t)))
+                    }
+                };
+                if is_there {
+                    return true;
+                }
+                break;
+            }
+        }
+        self.start = None;
+        false
     }
 
     /// Goes to a place without a neck there.
@@ -532,16 +628,29 @@ impl<L: Legs> Necked<L> {
         }
         if let Some(target) = target
             && !ends.is_empty()
-            && self.enter(world, (to, target), &ends, leads)
+            && self.enter(world, (to, target), &ends)
         {
             return true;
         }
-        if starts.is_empty() {
+        if leads && ends.is_empty() {
+            self.begin_best(world, to);
+            if self.go(world, to, target, false) && self.lay.ends().1 == to {
+                return true;
+            }
+        }
+        if leads && self.lead_between(world, to, target, &ends) {
+            return true;
+        }
+        self.begin_best(world, to);
+        self.go(world, to, target, leads)
+    }
+
+    fn begin_best(&mut self, world: &mut World, to: Pt) {
+        if self.starts(world).is_empty() {
             self.begin(world, Start::Full);
         } else {
             self.begin_for(world, to);
         }
-        self.go(world, to, target, leads)
     }
 }
 

@@ -57,24 +57,32 @@ impl Placer {
         if self.ends().1 == to {
             return true;
         }
-        let all: &[Kinds] = match self.settings.mode {
-            // What can't be pushed far enough is something to go around.
-            Mode::Shove => &[Kinds::SOLID, Kinds::ANY],
-            _ => &[Kinds::ANY],
-        };
-        for grid in GRIDS {
-            for &kinds in all {
-                world.kill_since(since);
-                *self = rest.clone();
-                let way = self.way_to(world, to, kinds, grid);
-                if way.is_some_and(|way| self.goes_along(world, &way, to, target)) {
-                    return true;
-                }
+        let port = |at| [Port { at, dir: Dir::NONE, cost: 0 }];
+        let (from, into) = (port(rest.ends().0), port(to));
+        for attempt in 0..self.attempts() {
+            world.kill_since(since);
+            *self = rest.clone();
+            let way = self.way_between(world, &from, &into, to, attempt);
+            if way.is_some_and(|(_, _, way)| self.goes_along(world, &way, to, target)) {
+                return true;
             }
         }
         world.kill_since(since);
         *self = rest;
         false
+    }
+
+    fn goes_around(&self) -> &'static [Kinds] {
+        match self.settings.mode {
+            // What can't be pushed far enough is something to go around.
+            Mode::Shove => &[Kinds::SOLID, Kinds::ANY],
+            _ => &[Kinds::ANY],
+        }
+    }
+
+    /// So many times [`Placer::way_between`] may find a way.
+    pub fn attempts(&self) -> usize {
+        GRIDS.len() * self.goes_around().len()
     }
 
     /// Lays a track with the corners of this one, and fixes it up to the last one. False if it
@@ -103,30 +111,32 @@ impl Placer {
         }
     }
 
-    /// The shortest way to a place around things of these kinds, from where the track is.
-    fn way_to(
+    /// The best way from one of these places to one of those, and which two it connects.
+    pub fn way_between(
         &self,
         world: &World,
+        from: &[Port],
+        into: &[Port],
         to: Pt,
-        kinds: Kinds,
-        (most, margin): (Nm, Nm),
-    ) -> Option<Chain> {
-        let (node, from) = (self.current(), self.ends().0);
+        attempt: usize,
+    ) -> Option<(usize, usize, Chain)> {
+        let all = self.goes_around();
+        let (kinds, (most, margin)) = (all[attempt % all.len()], GRIDS[attempt / all.len()]);
+        let node = self.current();
         let line = Line { via: None, ..self.trace() };
         let search = Search { limit: None, ..Search::any(kinds) };
-        let places = [from, to].into_iter();
+        let places = from.iter().chain(into).map(|p| p.at);
         let margin = margin.max(8 * line.width);
         let fineness = Fineness { finest: line.width / FINE, most, margin, run: line.width / 2 };
         let maze = Maze::new(world, node, search, &line, places, fineness);
-        let port = |at| Port { at, dir: Dir::NONE, cost: 0 };
-        let path = maze.find(&[port(from)], &[port(to)], to)?;
-        path.end?;
+        let path = maze.find(from, into, to)?;
+        let end = path.end?;
         let mut way = line.along(path.chain);
         let effort = Effort { merge: true, ..Effort::default() };
         let counts = |_: ItemId, t: &Thing| t.kind().any_of(kinds);
         let mut optimizer = Optimizer::new(world, node, effort);
         optimizer.filter = Some(&counts);
         optimizer.run(&mut way);
-        Some(way.chain)
+        Some((path.start, end, way.chain))
     }
 }

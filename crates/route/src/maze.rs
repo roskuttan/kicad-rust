@@ -210,9 +210,7 @@ impl<'a> Maze<'a> {
     /// ends as near as possible to `to`.
     pub fn find(&self, starts: &[Port], ends: &[Port], to: Pt) -> Option<Path> {
         let turn_cost = self.turn_cost();
-        let from = self.links_from(starts);
-        let mut into = Vec::new();
-        ends.iter().enumerate().for_each(|(i, p)| self.links(i, p, turn_cost, &mut into));
+        let (from, mut into) = (self.links_from(starts), self.links_from(ends));
         into.sort_by_key(|link| link.cell);
         let mut is_near_end = vec![false; self.blocked.len()];
         into.iter().for_each(|link| is_near_end[link.cell] = true);
@@ -321,9 +319,9 @@ impl<'a> Maze<'a> {
         self.line.width as i64 / 2
     }
 
-    fn links_from(&self, starts: &[Port]) -> Vec<Link> {
+    fn links_from(&self, ports: &[Port]) -> Vec<Link> {
         let mut from = Vec::new();
-        let open = starts.iter().enumerate().filter(|(_, p)| p.cost < i64::MAX);
+        let open = ports.iter().enumerate().filter(|(_, p)| p.cost < i64::MAX);
         open.for_each(|(i, p)| self.links(i, p, self.turn_cost(), &mut from));
         from
     }

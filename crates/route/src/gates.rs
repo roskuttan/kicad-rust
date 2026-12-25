@@ -315,12 +315,7 @@ impl Gates {
     }
 
     /// Both lines go straight on for one of the `runs` at first.
-    fn add_simple_to(
-        &mut self,
-        from: [Pt; 2],
-        dirs: impl Iterator<Item = Dir>,
-        runs: &[Nm],
-    ) {
+    fn add_simple_to(&mut self, from: [Pt; 2], dirs: impl Iterator<Item = Dir>, runs: &[Nm]) {
         const PRIORITY: i32 = 60;
         let half = self.dims.pitch() as f64 / 2.0;
         let run = self.dims.width as f64;

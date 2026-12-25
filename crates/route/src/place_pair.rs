@@ -715,10 +715,6 @@ impl Legs for PairPlacer {
         (is_there && self.is_free).then_some(0)
     }
 
-    fn lead_to_neck(&mut self, world: &mut World, neck: &Neck) -> Option<u8> {
-        self.go_to_neck(world, neck, false)
-    }
-
     fn rest(&mut self, world: &mut World) {
         if let Some(last) = self.last.take().filter(|&l| world.is_alive(l)) {
             world.kill(last);
