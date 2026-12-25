@@ -88,10 +88,10 @@ impl App {
             name = format!("{name}  ·  {}", pages.sheet_name(pages.sheet));
         }
         let on_board = !doc.is_schematic();
-        let (undo, redo) = (doc.board.next_undo().is_some(), doc.board.next_redo().is_some());
+        let (undo, redo) = (doc.can_undo(), doc.can_redo());
         let title = text(theme::BODY, theme::TEXT).semibold();
         let name_width = self.ui.width(&name, title).min(300.0);
-        let (search, buttons) = (220.0, if on_board { 6.0 } else { 2.0 } * 36.0);
+        let (search, buttons) = (220.0, if on_board { 6.0 } else { 5.0 } * 36.0);
         let width = 44.0 + name_width + 16.0 + search + 8.0 + buttons + 2.0;
         let area = Area::new(theme::MARGIN, theme::MARGIN, width, BAR);
         self.ui.panel(area);
@@ -124,15 +124,17 @@ impl App {
         row.cut_left(8.0);
 
         let flipped = self.camera.flipped();
-        let tools = [
+        let mut tools = vec![
             (Icon::Save, unsaved, unsaved, Command::Save),
             (Icon::Undo, undo, false, Command::Undo),
             (Icon::Redo, redo, false, Command::Redo),
-            (Icon::Flip, true, flipped, Command::Flip),
-            (Icon::Fit, true, false, Command::Fit),
-            (Icon::Panels, true, false, Command::Panels),
         ];
-        self.tools(row, if on_board { &tools } else { &tools[4..] });
+        if on_board {
+            tools.push((Icon::Flip, true, flipped, Command::Flip));
+        }
+        tools.push((Icon::Fit, true, false, Command::Fit));
+        tools.push((Icon::Panels, true, false, Command::Panels));
+        self.tools(row, &tools);
     }
 
     /// Buttons in a row: icon, whether it can be used, whether it is lit, and what it does.
@@ -157,17 +159,17 @@ impl App {
         let only_nets = doc.selection.iter().all(|t| matches!(t, Target::Net(_)));
         let locked = matches!(*doc.selection.as_slice(), [t] if doc.is_locked(t));
         let free = !only_nets && !locked;
-        self.tools(
-            row.inset(theme::PADDING - 7.0, 3.0),
-            &[
-                (Icon::Move, free, self.moving.is_some(), Command::Move),
-                (Icon::Turn, free, false, Command::Turn),
-                (Icon::Flip, free, false, Command::Swap),
-                (Icon::Copy, free, false, Command::Duplicate),
-                (Icon::Lock, !only_nets, locked, Command::Lock),
-                (Icon::Delete, !locked, false, Command::Delete),
-            ],
-        );
+        let mut tools = vec![
+            (Icon::Move, free, self.moving.is_some(), Command::Move),
+            (Icon::Turn, free, false, Command::Turn),
+            (Icon::Flip, free, false, Command::Swap),
+            (Icon::Copy, free, false, Command::Duplicate),
+        ];
+        if !doc.is_schematic() {
+            tools.push((Icon::Lock, !only_nets, locked, Command::Lock));
+        }
+        tools.push((Icon::Delete, !locked, false, Command::Delete));
+        self.tools(row.inset(theme::PADDING - 7.0, 3.0), &tools);
     }
 
     /// Says what a button does, below it.
@@ -339,9 +341,8 @@ impl App {
         let Some(doc) = &self.doc else { return };
         if let [target] = *doc.selection.as_slice() {
             let facts = doc.facts(target, self.unit);
-            let actions = if doc.is_schematic() { 0.0 } else { ACTIONS };
             let count = facts.rows.len() + facts.fields.len();
-            let mut wanted = 62.0 + actions + count as f32 * FACT + 12.0;
+            let mut wanted = 62.0 + ACTIONS + count as f32 * FACT + 12.0;
             if !facts.links.is_empty() {
                 wanted += 34.0 + facts.links.len() as f32 * theme::ROW;
             }
@@ -362,9 +363,7 @@ impl App {
             ) {
                 self.select(Vec::new());
             }
-            if actions > 0.0 {
-                self.actions(rest.cut_top(actions));
-            }
+            self.actions(rest.cut_top(ACTIONS));
             let own = facts.fields.iter().map(|(name, value)| (name.as_str(), value));
             for (name, value) in facts.rows.iter().map(|(n, v)| (*n, v)).chain(own) {
                 let row = rest.cut_top(FACT).inset(theme::PADDING, 0.0);
@@ -423,23 +422,21 @@ impl App {
             }
             let others = doc.selection.len() - parts - nets;
             let count = doc.selection.len();
-            let (whole, other, actions) = match doc.is_schematic() {
-                true => ("Parts, labels and sheets", "Wires and others", 0.0),
-                false => ("Parts", "Tracks, vias and others", ACTIONS),
+            let (whole, other) = match doc.is_schematic() {
+                true => ("Parts, labels and sheets", "Wires and others"),
+                false => ("Parts", "Tracks, vias and others"),
             };
             let rows: Vec<(&str, usize)> = [(whole, parts), ("Nets", nets), (other, others)]
                 .into_iter()
                 .filter(|r| r.1 > 0)
                 .collect();
-            let area = Area { h: 48.0 + actions + rows.len() as f32 * FACT + 10.0, ..area };
+            let area = Area { h: 48.0 + ACTIONS + rows.len() as f32 * FACT + 10.0, ..area };
             self.ui.panel(area);
             let mut rest = area;
             let head = rest.cut_top(48.0).inset(theme::PADDING, 0.0);
             let style = text(theme::TITLE, theme::TEXT).semibold();
             self.ui.text(head, Side::Left, &format!("{count} selected"), style);
-            if actions > 0.0 {
-                self.actions(rest.cut_top(actions));
-            }
+            self.actions(rest.cut_top(ACTIONS));
             for (name, n) in rows {
                 let row = rest.cut_top(FACT).inset(theme::PADDING, 0.0);
                 self.ui.text(row, Side::Left, name, text(theme::BODY, theme::QUIET));

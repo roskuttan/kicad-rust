@@ -50,7 +50,7 @@ impl Way<'_> {
     }
 
     pub fn flips(&self) -> bool {
-        self.steps.iter().filter(|s| **s == Step::Flip).count() % 2 == 1
+        self.steps.iter().filter(|s| !matches!(s, Step::Turn(_))).count() % 2 == 1
     }
 }
 
@@ -177,7 +177,13 @@ impl Followers {
             });
             sheets[at].bars.extend(path.windows(2).map(|w| bar(w[0], w[1], l.width)));
         }
-        Scene { sheets, tiles: Vec::new(), items: Vec::new(), bounds: Rect::EMPTY, bad_outlines: Vec::new() }
+        Scene {
+            sheets,
+            tiles: Vec::new(),
+            items: Vec::new(),
+            bounds: Rect::EMPTY,
+            bad_outlines: Vec::new(),
+        }
     }
 
     /// Changes the tracks in the board.
