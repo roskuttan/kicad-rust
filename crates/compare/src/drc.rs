@@ -4,10 +4,11 @@
 //! as `--rules` does.
 
 use crate::probe::{Failure, Tallies, ask, count};
-use ecad_board::{Board, Layer, LayerSet};
+use ecad_board::{Board, Layer, LayerSet, NetId};
 use ecad_drc::{Finding, Kind};
+use ecad_poly::Segment;
 use ecad_rules::{Item, NoShapes, Rules};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
@@ -34,6 +35,11 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let is_gap = is(&[Kind::DiffPairGapOutOfRange]);
         let (rule, message) =
             if is_gap { ("", without_rule(&message).to_owned()) } else { (rule, message) };
+        // KiCad also says of libraries that are not there that they are not enabled.
+        let is_off = is(&[Kind::LibFootprintIssues]);
+        let message = message.split_once(" was not found at ").filter(|_| is_off).map_or(message.clone(), |m| {
+            format!("{} is not enabled in the current configuration", m.0)
+        });
         // KiCad orders teardrops and parts of net chains by where they lie in its memory.
         let mut ids = ids.to_vec();
         let is_chain = is(&[Kind::NetChainStubLength, Kind::NetChainReturnPath]);
@@ -54,14 +60,18 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let is_meeting = [" clearance ", "(nets ", "Items not allowed"].iter().any(|w| message.contains(w));
         // KiCad's pages are some micrometres larger than their names say.
         let in_frame = message.ends_with(IN_FRAME);
-        let has_spot = is_shared || is_free || is_meeting || in_frame;
+        // The middle of a footprint is rounded in another way.
+        let is_library = is(&[Kind::LibFootprintIssues, Kind::LibFootprintMismatch]);
+        let has_spot = is_shared || is_free || is_meeting || in_frame || is_library;
         let place = if has_spot { String::new() } else { format!("{} {} ", at[0], at[1]) };
         let what = format!("{layer} {place}{} {rule} {message}", names(&known, ids.iter().copied()));
         let is_loose = count > 0 || is_shared || is_silk || is_bridge || in_frame;
         found.entry((kind, what)).or_default()[side].push(Spot { at, actual, edge, is_loose });
     };
-    let ours = ecad_drc::check(board, true);
-    for f in &ours.findings {
+    let ours = ecad_drc::check(board.clone(), true);
+    compare_details(&ours.findings, &theirs, &mut all);
+    compare_creepage(board, &ours.findings, &theirs, &mut all);
+    for f in ours.findings.iter().filter(|f| f.kind != Kind::Creepage) {
         let ids: Vec<&str> = f.items.iter().map(|i| i.uuid.as_str()).collect();
         let layer = f.layer.as_deref().and_then(Layer::from_name).map_or(-1, |l| l.index() as i32);
         let Finding { at, rule, message, .. } = f;
@@ -78,7 +88,7 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
             continue;
         }
         let at = [x, y].map(|v| v.parse().unwrap_or_default());
-        if let Some(kind) = ecad_drc::kinds().map(Kind::key).find(|k| *k == kind) {
+        if let Some(kind) = ecad_drc::kinds().filter(|k| *k != Kind::Creepage).map(Kind::key).find(|k| *k == kind) {
             let mut ids: Vec<&str> = items.split(',').filter(|i| !i.is_empty()).collect();
             // KiCad fills up some of its lists to four with empty ids.
             if let [_, _, "00000000-0000-0000-0000-000000000000", _] = ids[..] {
@@ -103,6 +113,67 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         }
     }
     Ok(all)
+}
+
+/// Compares what the two say about each footprint that differs from its library.
+fn compare_details(ours: &[Finding<Kind>], theirs: &str, all: &mut Tallies) {
+    // We tell the numbers, and KiCad other names for layers and nets.
+    let short = |words: &str| {
+        let words = words.split([':', '(']).next().unwrap_or("").split(" on ").next().unwrap_or("").trim_end();
+        match (words.find(" ["), words.find("] ")) {
+            (Some(start), Some(end)) if start < end => format!("{}{}", &words[..start], &words[end + 1..]),
+            _ => words.to_owned(),
+        }
+    };
+    let mut told: BTreeMap<&str, [BTreeSet<String>; 2]> = BTreeMap::new();
+    for f in ours.iter().filter(|f| f.kind == Kind::LibFootprintMismatch) {
+        let words = f.details.iter().map(|d| short(d.trim_end_matches('.')));
+        told.entry(f.items.first().map_or("", |i| &i.uuid)).or_default()[0].extend(words);
+    }
+    for line in theirs.lines() {
+        let [_, id, words] = line.split('\t').collect::<Vec<_>>()[..] else { continue };
+        // Those belong to the design. KiCad tells them only here.
+        if line.starts_with("differs\t") && !words.contains("override.") {
+            told.entry(id).or_default()[1].insert(short(words.trim_end_matches('.')));
+        }
+    }
+    for (id, both) in told {
+        let [ours, theirs] = both.map(|words| without_consequences(&words).join(", "));
+        count(all, "what differs from the library", &ours, &theirs, || format!("footprint {id}"));
+    }
+}
+
+/// The differences without those that only follow from another one. KiCad tells for a pad of
+/// another shape or type also what this shape or type does not have, and it takes the pads by
+/// their order in the file if the numbers are others.
+fn without_consequences(words: &BTreeSet<String>) -> Vec<String> {
+    const RENUMBERED: [&str; 3] = ["has different numbers", "is not in the library", "of the library is missing"];
+    const OF_SHAPE: [&str; 6] = [
+        "orientation differs",
+        "trapezoid delta differs",
+        "rounded corners differ",
+        "chamfered corners differ",
+        "chamfered corner sizes differ",
+        "shape primitives differ",
+    ];
+    let is_renumbered = words.iter().any(|w| RENUMBERED.iter().any(|r| w.ends_with(r)));
+    let follows = |w: &str, all: &[&str], from: &str| {
+        let pad = all.iter().find_map(|end| w.strip_suffix(end));
+        pad.is_some_and(|pad| words.contains(&format!("{pad}{from}")))
+    };
+    let mut left: Vec<String> = Vec::new();
+    for w in words {
+        let is_of_pad = w.starts_with("Pad ") && w != "Pad count differs";
+        if is_renumbered && is_of_pad
+            || follows(w, &OF_SHAPE, "pad shape type differs")
+            || follows(w, &["drill shape differs"], "pad type differs")
+        {
+            continue;
+        }
+        left.push(w.clone());
+    }
+    left.extend(is_renumbered.then(|| "Pads have other numbers".to_owned()));
+    left
 }
 
 /// KiCad's number for the frame around a page.
@@ -153,6 +224,49 @@ fn compare_spots(what: &str, ours: &Spot, theirs: &Spot, all: &mut Tallies) {
     let is_near = (0..2).all(|i| ours.at[i].abs_diff(theirs.at[i]) <= 2);
     let at = if is_near { theirs.at } else { ours.at };
     count(all, "markers", &format!("{at:?}"), &format!("{:?}", theirs.at), || what.to_owned());
+}
+
+/// The shortest way between each two nets. KiCad takes any of several items and places that are
+/// equally near, and does not let ways go over a straight track, whatever its net.
+fn compare_creepage(mut board: Board, ours: &[Finding<Kind>], theirs: &str, all: &mut Tallies) {
+    ecad_connect::settle_nets(&mut board);
+    let nets = Item::all(&board).filter_map(|i| Some((i.id(&board)?.to_ascii_lowercase(), i.net()?)));
+    let nets: HashMap<String, NetId> = nets.collect();
+    let both = |ids: &[&str]| {
+        let mut nets = ids.iter().filter_map(|i| nets.get(*i)).map(|n| n.0).collect::<Vec<_>>();
+        nets.sort_unstable();
+        nets
+    };
+    let mut found: BTreeMap<Vec<u32>, [f64; 2]> = BTreeMap::new();
+    let mut over_track = HashSet::new();
+    let far = |message: &str| without_actual(message).1;
+    for f in ours.iter().filter(|f| f.kind == Kind::Creepage) {
+        let nets = both(&f.items.iter().map(|i| i.uuid.as_str()).collect::<Vec<_>>());
+        let layer = f.layer.as_deref().and_then(Layer::from_name);
+        let mut tracks = board.tracks.iter().filter(|t| Some(t.layer) == layer && t.mid.is_none());
+        let ways: Vec<Segment> = f.path.windows(2).map(|w| Segment { a: w[0], b: w[1] }).collect();
+        if tracks.any(|t| ways.iter().any(|w| w.crosses(&Segment { a: t.start, b: t.end }))) {
+            over_track.insert(nets.clone());
+        }
+        let best = &mut found.entry(nets).or_insert([f64::INFINITY; 2])[0];
+        *best = best.min(far(&f.message));
+    }
+    for line in theirs.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [kind, _, _, _, items, _, message] = f[..] else { continue };
+        if kind == Kind::Creepage.key() {
+            let nets = both(&items.split(',').collect::<Vec<_>>());
+            let best = &mut found.entry(nets).or_insert([f64::INFINITY; 2])[1];
+            *best = best.min(far(message));
+        }
+    }
+    for (nets, [ours, theirs]) in found {
+        let is_same = (ours - theirs).abs() < 0.00015;
+        let is_over = ours < theirs && over_track.contains(&nets);
+        let topic = if is_over && !is_same { "creepage over tracks" } else { Kind::Creepage.key() };
+        let theirs = if is_same || is_over { ours } else { theirs };
+        count(all, topic, &ours.to_string(), &theirs.to_string(), || format!("nets {nets:?}"));
+    }
 }
 
 /// The ids of a board's items. KiCad makes up ids for items that have none in the file, a broken

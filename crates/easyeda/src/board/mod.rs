@@ -1,12 +1,12 @@
 //! Boards.
 
-mod draw;
+pub mod draw;
 mod layers;
-mod models;
-mod parts;
+pub mod models;
+pub mod parts;
 mod rules;
 mod text;
-mod zones;
+pub mod zones;
 
 use crate::document::Document;
 use crate::record::{Group, Origin, Record, find, pairs};
@@ -34,10 +34,8 @@ struct Converter<'a> {
     models: Models,
     report: Report,
     nets: HashMap<&'a str, Net>,
-    /// How many parts were made for pads without one, by the start of their name.
-    free: HashMap<&'static str, u32>,
-    /// The order in which each zone was poured.
-    pours: Vec<(i64, usize)>,
+    free: parts::Free,
+    pours: zones::Pours,
     /// Kinds of lines that nothing here reads, and how many there are.
     unknown: BTreeMap<String, usize>,
     /// Heights of bodies had to be guessed.
@@ -86,9 +84,9 @@ pub fn convert(doc: &Document) -> Converted {
     for line in &doc.shapes {
         c.line(line);
     }
-    c.rank_zones();
-    c.empty_zones();
-    c.name_parts();
+    zones::rank(&mut c.board, std::mem::take(&mut c.pours));
+    zones::empty(&mut c.board, &mut c.report);
+    parts::name_parts(&mut c.board, &mut c.report);
     c.finish()
 }
 

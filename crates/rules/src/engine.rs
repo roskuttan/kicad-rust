@@ -131,6 +131,12 @@ impl Rules {
     }
 
 
+    /// Whether what rules say about two items depends on more than their nets.
+    pub fn needs_items(&self, kind: Kind) -> bool {
+        let mut rules = self.by_kind[kind as usize].iter().map(|e| &self.all[e.rule]);
+        rules.any(|r| r.condition.as_ref().is_some_and(Expr::needs_items))
+    }
+
     /// Whether what rules say about something can change when an item only moves.
     pub fn needs_place(&self, kind: Kind) -> bool {
         let mut rules = self.by_kind[kind as usize].iter().map(|e| &self.all[e.rule]);

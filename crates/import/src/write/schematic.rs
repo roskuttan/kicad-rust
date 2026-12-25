@@ -389,7 +389,8 @@ impl Writer<'_> {
             }
             self.out.close();
         }
-        self.out.yes("exclude_from_sim", false).yes("in_bom", true).yes("on_board", true);
+        self.out.yes("exclude_from_sim", false).yes("in_bom", !s.not_in_bom);
+        self.out.yes("on_board", !s.not_on_board);
         s.fields.iter().for_each(|f| self.field(f, f.vertical, &f.style, true));
         let text = |name: &str, value: &str| Field {
             name: name.to_owned(),

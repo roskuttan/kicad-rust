@@ -11,7 +11,7 @@ use crate::ui::{Area, Side, Ui, id, text};
 use ecad_board::Board;
 use ecad_drc::Kind as OnBoard;
 use ecad_erc::{Kind as OnPage, Settings, Severity};
-use ecad_geom::Rect;
+use ecad_geom::{Pt, Rect};
 use ecad_guide::{Level, Tip};
 use ecad_helper::join::{self, Slip};
 use ecad_scene::Source;
@@ -49,6 +49,8 @@ impl Kind {
 
 pub type Finding = ecad_finding::Finding<Kind>;
 
+/// So many of the things that are different are listed.
+const MOST_DETAILS: usize = 8;
 /// Between lines of a finding, and around it.
 const STEP: f32 = 19.0;
 const GAP: f32 = 7.0;
@@ -149,6 +151,8 @@ fn renamed<A, B>(f: ecad_finding::Finding<A>, kind: B) -> ecad_finding::Finding<
         rule: f.rule,
         wanted: f.wanted,
         actual: f.actual,
+        path: f.path,
+        details: f.details,
         excluded: f.excluded,
     }
 }
@@ -256,6 +260,10 @@ fn remedy(kind: Kind) -> Option<&'static str> {
 fn remedy_on_board(kind: OnBoard) -> Option<&'static str> {
     Some(match kind {
         OnBoard::Clearance => "These are too close, and could touch once made. Move one away.",
+        OnBoard::Creepage => {
+            "Dirt and damp can let current creep along the surface here. Move them apart, or put a \
+             slot between them."
+        }
         OnBoard::ShortingItems | OnBoard::TracksCrossing => {
             "Copper of two nets touches here. Move one away, or change to another layer with a via."
         }
@@ -289,6 +297,13 @@ fn remedy_on_board(kind: OnBoard) -> Option<&'static str> {
         }
         OnBoard::SilkOverlap => "Two prints lie on each other. Move one to keep both readable.",
         OnBoard::InvalidOutline => "The outline has to be one closed line. Join its open ends.",
+        OnBoard::LibFootprintIssues => {
+            "So nobody can tell whether this footprint is up to date. The board can be made \
+             without it."
+        }
+        OnBoard::LibFootprintMismatch => {
+            "Fine if you changed it on purpose. Otherwise the library may have a newer one."
+        }
         _ => return None,
     })
 }
@@ -413,12 +428,25 @@ impl App {
             return self.go_to_all(goals);
         }
         let targets: Vec<Target> = f.items.iter().filter_map(|n| doc.item_at(n.node)).collect();
-        let place = Rect::of([f.at]).grown(NEAR);
+        let place = Rect::of(f.path.iter().copied().chain([f.at])).grown(NEAR);
         self.leave_space();
         self.checks.list_mut().shown = Some(i);
         self.select(targets);
         // A track may cross the whole board. The place matters.
         self.camera.fly(place, self.insets(), f64::MAX);
+    }
+
+    /// Draws the way that was measured for the finding that is shown.
+    pub(crate) fn measured_way(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        let list = self.checks.list();
+        if !self.checks.open || !list.seen.is(doc) {
+            return;
+        }
+        let shown = self.checks.found().zip(list.shown).and_then(|(all, i)| all.get(i));
+        let lines: Vec<[Pt; 2]> =
+            shown.iter().flat_map(|f| f.path.windows(2)).map(|w| [w[0], w[1]]).collect();
+        self.draw_lines(lines.into_iter().map(|l| (l, 2.0, theme::WARNING)));
     }
 
     /// Saves a decision with the project, as KiCad does, and looks again.
@@ -568,7 +596,7 @@ impl App {
                 let (kind, from) = (group[0].kind, start);
                 start += group.len();
                 // Those of a kind stand together, under what is wrong with them.
-                let lines = ui.wrapped(kind.title(), at.w - 74.0, 3, body);
+                let lines = ui.wrapped(kind.title(), at.w - 80.0, 3, body.medium());
                 let h = lines.len() as f32 * STEP + 2.0 * GAP;
                 let mut inner = Area::new(at.x, y, at.w, h).inset(14.0, GAP);
                 y += h;
@@ -602,6 +630,12 @@ impl App {
                             (None, _) => f.message.clone(),
                         };
                         help = ui.wrapped(&words, wide, 8, small);
+                        for detail in f.details.iter().take(MOST_DETAILS) {
+                            help.extend(ui.wrapped(detail, wide, 3, small));
+                        }
+                        if f.details.len() > MOST_DETAILS {
+                            help.push(format!("And {} more.", f.details.len() - MOST_DETAILS));
+                        }
                     }
                     let tall = (lines.len() + help.len()) as f32 * STEP;
                     let choices = if pages.is_some() { theme::BUTTON + GAP } else { 0.0 };

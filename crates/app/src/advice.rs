@@ -160,9 +160,6 @@ impl App {
         let width = match from {
             Some(Place::Track(i)) if board.tracks.get(i as usize)?.layer == layer => return None,
             _ if sizing.reason == Reason::Class && gap.is_none() => return None,
-            Some(Place::Pad(f, i)) => {
-                sizing.width_at(board.footprints.get(f as usize)?.pads.get(i as usize)?, layer)
-            }
             _ => sizing.width,
         };
         Some(Needed { width, gap, sizing })
@@ -174,6 +171,5 @@ pub(crate) struct Needed<'a> {
     pub width: Nm,
     /// Between the lines of a pair.
     pub gap: Option<Nm>,
-    /// Without regard to where the track starts.
     pub sizing: &'a Sizing,
 }

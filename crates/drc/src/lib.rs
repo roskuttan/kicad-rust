@@ -1,9 +1,11 @@
 //! Design rule checks for boards. They find what KiCad finds, with the same words and numbers.
 
+mod alike;
 mod bridges;
 mod chains;
 mod clearance;
 mod courtyards;
+mod creepage;
 mod describe;
 mod disallow;
 mod edge;
@@ -12,6 +14,7 @@ mod given;
 mod holes;
 mod kind;
 mod lengths;
+mod library;
 mod lines;
 mod mask;
 mod microvias;
@@ -21,6 +24,7 @@ mod outline;
 mod pads;
 mod pairs;
 mod physical;
+mod pile;
 mod report;
 mod sheet;
 mod silk;
@@ -28,6 +32,7 @@ mod site;
 mod sizes;
 mod slivers;
 mod stitches;
+mod surface;
 mod texts;
 mod thermal;
 mod variables;
@@ -49,6 +54,7 @@ type Check = (&'static [Kind], fn(&Site) -> Vec<Finding<Kind>>);
 
 const CHECKS: &[Check] = &[
     (&[Kind::Clearance, Kind::ShortingItems, Kind::TracksCrossing, Kind::HoleClearance], distances),
+    (&[Kind::Creepage], creepage::creepage),
     (&[Kind::UnconnectedItems], ends::gaps),
     (&[Kind::TrackDangling, Kind::ViaDangling], ends::loose),
     (&[Kind::TrackNotCenteredOnVia], ends::off_center),
@@ -86,6 +92,7 @@ const CHECKS: &[Check] = &[
     (&[Kind::TrackSegmentLength], lines::track_pieces),
     (&[Kind::CopperSliver], slivers::slivers),
     (&[Kind::ViaStitchOverlap], stitches::overlaps),
+    (&[Kind::LibFootprintIssues, Kind::LibFootprintMismatch], library::footprints),
 ];
 
 const COURTYARDS: &[Kind] = &[

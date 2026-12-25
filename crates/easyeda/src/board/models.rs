@@ -12,7 +12,7 @@ use ecad_poly::PolySet;
 use serde_json::Value;
 
 /// Of parts whose name does not say it, in millimetres.
-const HEIGHT: f64 = 1.0;
+pub const HEIGHT: f64 = 1.0;
 
 /// How thick the feet of parts are.
 const FEET: f64 = 0.2;
@@ -21,11 +21,27 @@ const BLACK: [f64; 3] = [0.18, 0.18, 0.19];
 const METAL: [f64; 3] = [0.78, 0.78, 0.76];
 
 /// The height in the name of a model, such as `SOT-23_L2.9-W1.6-H1.1-P0.95`.
-fn height(title: &str) -> Option<f64> {
+pub fn height(title: &str) -> Option<f64> {
     let upper = title.to_ascii_uppercase();
     let parts = upper.split(['-', '_', ' ']);
     let value = |p: &str| p.strip_prefix('H')?.trim_end_matches("MM").parse::<f64>().ok();
     parts.filter_map(value).find(|h| (0.05..200.0).contains(h))
+}
+
+/// A body on its feet. Without a body, all of it is one.
+pub fn solids(body: PolySet, mut feet: PolySet, bottom: f64, top: f64) -> Vec<Body> {
+    if body.is_empty() {
+        return Body::prism(&feet, bottom, top, BLACK).into_iter().collect();
+    }
+    feet.subtract(&body);
+    let foot = (bottom + FEET).min(top);
+    let feet = Body::prism(&feet, bottom, foot, METAL);
+    Body::prism(&body, bottom, top, BLACK).into_iter().chain(feet).collect()
+}
+
+/// A model that stands where it was made.
+pub fn standing(file: String) -> Model {
+    Model { file, offset: [0.0; 3], rotate: [0.0; 3], scale: [1.0; 3], opacity: 1.0 }
 }
 
 impl<'a> Converter<'a> {
@@ -67,18 +83,11 @@ impl<'a> Converter<'a> {
         let bottom = above * 0.254;
         let known = height(title);
         let top = bottom + known.unwrap_or(HEIGHT);
-        let mut solids = Vec::new();
-        if body.is_empty() {
-            solids.extend(Body::prism(&to_part(whole), bottom, top, BLACK));
-        } else {
-            let mut feet = whole;
-            feet.append(on_layer(number::LEADS));
-            feet.simplify();
-            feet.subtract(&body);
-            let foot = (bottom + FEET).min(top);
-            solids.extend(Body::prism(&to_part(body), bottom, top, BLACK));
-            solids.extend(Body::prism(&to_part(feet), bottom, foot, METAL));
+        if !body.is_empty() {
+            whole.append(on_layer(number::LEADS));
+            whole.simplify();
         }
+        let solids = solids(to_part(body), to_part(whole), bottom, top);
         if solids.is_empty() {
             return true;
         }
@@ -86,13 +95,7 @@ impl<'a> Converter<'a> {
         self.guessed |= known.is_none();
         let name = if title.is_empty() { &f.name } else { title };
         let file = self.models.make(name, solids);
-        f.models.push(Model {
-            file,
-            offset: [0.0; 3],
-            rotate: [0.0; 3],
-            scale: [1.0; 3],
-            opacity: 1.0,
-        });
+        f.models.push(standing(file));
         true
     }
 }

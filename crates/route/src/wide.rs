@@ -9,7 +9,7 @@ use crate::dir::{CornerMode, Dir, is_one_of};
 use crate::gates::{Ends, Gate, Gates, SMOOTH, coupling};
 use crate::item::Kinds;
 use crate::line::Line;
-use crate::maze::{Fineness, Maze, Port};
+use crate::maze::{Fineness, Maze, Path, Port};
 use crate::optimize::{Effort, Optimizer};
 use crate::pair::{N, P, Pair};
 use crate::seg::{Long, between, cross, distance, distance_sq, dot, halved};
@@ -130,6 +130,47 @@ impl Wide<'_> {
         out
     }
 
+    /// Whether the pair can leave one of the gates.
+    pub fn has_way_out(&self, starts: &Gates, from: &Ends) -> bool {
+        !self.exits(starts, from.dirs()).is_empty()
+    }
+
+    /// The shortest ways from the gates to where the pair has room with wider lines, but the same
+    /// distance between their middles. One for each direction.
+    pub fn necks(&self, starts: &Gates, from: &Ends, width: Nm) -> Vec<Pair> {
+        /// The steps of the grid along a side, at most.
+        const MOST: Nm = 120;
+        const AROUND: Nm = 1_500_000;
+        let exits = self.exits(starts, from.dirs());
+        if exits.is_empty() {
+            return Vec::new();
+        }
+        let line = self.line();
+        let wide = Line { width: self.pair.dims.pitch() + width, ..line.clone() };
+        let ports: Vec<Port> =
+            exits.iter().map(|e| Port { at: e.from, dir: e.dir, cost: e.cost }).collect();
+        let pitch = self.pair.dims.pitch();
+        let margin = 2 * wide.width + AROUND;
+        let fineness = Fineness { finest: pitch / FINE, most: MOST, margin, run: pitch * 9 / 20 };
+        let grid = |line| {
+            let places = ports.iter().map(|p| p.at);
+            Maze::new(self.world, self.node, self.search_wide(), line, places, fineness)
+        };
+        let (thin, thick) = (grid(&line), grid(&wide));
+        let paths = thin.exits(&ports, &thick, wide.width / 2).into_iter();
+        let split = |path: Path| {
+            let chain = path.chain;
+            // A place right at the port has no way to it yet.
+            let start = &exits[path.start];
+            if chain.sides() > 0 {
+                return self.split(start, None, &chain);
+            }
+            let step = resized(start.dir.vector(), pitch / FINE);
+            self.split(start, None, &[start.from, start.from + step].into_iter().collect())
+        };
+        paths.filter_map(split).collect()
+    }
+
     /// Two lines that go straight there, each for itself. Between things that are near each other
     /// there can be too little room to come together and part again.
     fn singly(&self, from: &Ends, to: &Ends) -> Option<Pair> {
@@ -188,7 +229,7 @@ impl Wide<'_> {
         // The line on the inside of two turns by 45 degrees loses a little less than that.
         let run = self.pair.dims.pitch() * 9 / 20;
         let search = self.search_wide();
-        let fineness = Fineness { finest, most: MOST, margin: 0, run };
+        let fineness = Fineness { finest, most: MOST, margin: 8 * line.width, run };
         let maze = Maze::new(self.world, self.node, search, &line, places, fineness);
         let mut goals: Vec<Port> = goals.collect();
         let mut is_whole = true;

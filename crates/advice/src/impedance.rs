@@ -6,7 +6,7 @@ use crate::around;
 use crate::picture::Piece;
 use crate::signal::{DELAY, FLAW, Net, Path};
 use crate::text::{capital, number, size};
-use ecad_board::{Layer, NetId, Pad};
+use ecad_board::{Layer, NetId};
 use ecad_geom::{MM, Nm, Rect};
 use ecad_guide::{Basis, Fix, Level, Mark, Tip};
 use ecad_intent::{Source, Wanted};
@@ -30,16 +30,6 @@ pub struct Sizing {
     /// Between the lines of a pair.
     pub gap: Option<Nm>,
     pub reason: Reason,
-}
-
-impl Sizing {
-    /// The width for a track that starts at a pad. What carries a current is wide, but should not
-    /// reach the pads next to it.
-    pub fn width_at(&self, pad: &Pad, layer: Layer) -> Nm {
-        let size = pad.stack.on(layer).size;
-        let is_wide = matches!(self.reason, Reason::Amps { .. });
-        if is_wide { self.width.min(size.x.min(size.y)) } else { self.width }
-    }
 }
 
 /// Where sizes come from.

@@ -13,6 +13,7 @@ ecad-connect.workspace = true
 ecad-drc.workspace = true
 ecad-fill.workspace = true
 ecad-geom.workspace = true
+ecad-library.workspace = true
 ecad-poly.workspace = true
 ecad-scene.workspace = true
 ecad-project.workspace = true
