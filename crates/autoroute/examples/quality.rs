@@ -66,6 +66,27 @@ fn look(path: &Path) -> Looks {
         out.bends += (cos < 0.995) as usize;
         out.sharp += (cos < -0.01) as usize;
     }
+    if std::env::var("WHERE").is_ok() {
+        let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+        for t in &board.tracks {
+            let (dx, dy) = ((t.end.x - t.start.x).abs(), (t.end.y - t.start.y).abs());
+            let is_odd = t.mid.is_none() && dx > 1000 && dy > 1000 && (dx - dy).abs() > 1000;
+            let long = t.start.distance(t.end);
+            if !is_odd && long >= 1e5 {
+                continue;
+            }
+            let mut ways = [t.start, t.end].map(|p| {
+                let on_pad = board.footprints.iter().flat_map(|f| &f.pads).any(|d| d.net == t.net && d.position.distance(p) < 0.4e6);
+                let on_via = board.vias.iter().any(|v| v.position.distance(p) < 1e3);
+                let others = ends.get(&(p, t.layer)).map_or(0, |e| e.len());
+                if on_via { "via" } else if on_pad { "pad" } else if others > 2 { "joint" } else if others == 2 { "corner" } else { "end" }
+            });
+            ways.sort_unstable();
+            let far = if long < 2e4 { "<20um" } else if long < 1e5 { "<0.1mm" } else { "long" };
+            *kinds.entry(format!("{}-{} {} {far}", ways[0], ways[1], if is_odd { "odd" } else { "straight" })).or_default() += 1;
+        }
+        println!("{} {kinds:#?}", path.display());
+    }
     let mut vias: HashMap<NetId, usize> = HashMap::new();
     board.vias.iter().for_each(|v| *vias.entry(v.net).or_default() += 1);
     let planes: Vec<NetId> = board.zones.iter().map(|z| z.net).collect();

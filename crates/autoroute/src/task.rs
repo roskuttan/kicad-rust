@@ -2,7 +2,7 @@
 //! clearances that the design rules ask for.
 
 use crate::solid::{Outline, Part, Solid};
-use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadKind, PadShape, Track, Via, Zone};
+use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadCopper, PadKind, PadShape, Track, Via, Zone};
 use ecad_connect::Contacts;
 use ecad_geom::{Angle, Nm, Pt, Rect, Vec2};
 use ecad_poly::{Fit, PolySet};
@@ -57,10 +57,35 @@ pub struct Pin {
     /// The width of its narrowest part.
     pub width: f64,
     pub is_pad: bool,
+    /// Where tracks end best.
+    pub middle: Option<Middle>,
     /// Pins of the same group are connected already.
     pub group: u32,
     /// How planes join it. Where nothing is said, copper that touches is connected.
     pub joints: Vec<Joint>,
+}
+
+/// The part of a pad that is far enough from its edges: a line in long ones, a dot in small round or
+/// square ones, and a box in large ones.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Middle {
+    pub center: Vec2,
+    pub half: Vec2,
+    pub turn: Angle,
+}
+
+impl Middle {
+    fn line(a: Vec2, b: Vec2) -> Middle {
+        let d = b - a;
+        Middle { center: (a + b).scaled(0.5), half: Vec2::new(d.length() / 2.0, 0.0), turn: Angle(-d.y.atan2(d.x).to_degrees()) }
+    }
+
+    /// The closest point in it.
+    pub fn closest(&self, p: Vec2) -> Vec2 {
+        let own = (p - self.center).rotated(Angle(-self.turn.0));
+        let own = Vec2::new(own.x.clamp(-self.half.x, self.half.x), own.y.clamp(-self.half.y, self.half.y));
+        self.center + own.rotated(self.turn)
+    }
 }
 
 /// How a plane joins a pad on a layer.
@@ -341,6 +366,14 @@ impl<'a> Reader<'a> {
     }
 }
 
+fn pad_middle(p: &Pad, copper: &PadCopper) -> Middle {
+    /// Tracks need not go further into large pads.
+    const DEEP: f64 = 750_000.0;
+    let half = Vec2::new(copper.size.x as f64 / 2.0, copper.size.y as f64 / 2.0);
+    let deep = half.x.min(half.y).min(DEEP);
+    Middle { center: pad_center(p, copper).vec(), half: Vec2::new(half.x - deep, half.y - deep), turn: p.angle }
+}
+
 /// The width of the narrowest part of a pad.
 fn pad_width(p: &ecad_board::Pad, layer: Layer) -> f64 {
     let size = p.stack.on(layer).size;
@@ -400,7 +433,13 @@ impl Task {
                 Item::Pad(f, p) => r.joints(f, p, &zones),
                 _ => Vec::new(),
             };
-            pins.push(Pin { net: c.net.0, copper, center, width, is_pad, group: groups.of(i) as u32, joints });
+            let middle = match c.item {
+                Item::Pad(_, p) => Some(pad_middle(p, p.stack.on(r.layers[copper[0].0.trailing_zeros() as usize]))),
+                Item::Track(t) if t.mid.is_none() => Some(Middle::line(t.start.vec(), t.end.vec())),
+                Item::Via(v) => Some(Middle::line(v.position.vec(), v.position.vec())),
+                _ => None,
+            };
+            pins.push(Pin { net: c.net.0, copper, center, width, is_pad, middle, group: groups.of(i) as u32, joints });
         }
         merge_classes(&mut r, &mut nets);
 

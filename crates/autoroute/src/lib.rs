@@ -22,6 +22,7 @@ pub mod guide;
 pub mod joined;
 pub mod own;
 pub mod plane;
+pub mod polish;
 pub mod real;
 pub mod route;
 pub mod search;
