@@ -90,9 +90,62 @@ pub fn special_strings(s: &str, in_part: bool, mut found: impl FnMut(&str)) -> S
     out + &plain(rest)
 }
 
+/// Texts of schematics that start with `=` are put together of `'letters'` and names of values.
+/// `value` turns such a name into text. `None` if this is a text like any other.
+pub fn expression(s: &str, mut value: impl FnMut(&str) -> String) -> Option<String> {
+    let mut rest = s.strip_prefix('=')?;
+    let mut out = String::new();
+    // Letters that follow each other are one text, so `'$'+'{A}'` is not a variable.
+    let mut letters = String::new();
+    loop {
+        let quote = rest.find('\'');
+        let plus = rest.find('+');
+        if let Some(q) = quote.filter(|q| plus.is_none_or(|p| *q < p)) {
+            let inside = &rest[q + 1..];
+            let end = inside.find('\'').unwrap_or(inside.len());
+            letters += &inside[..end];
+            rest = inside.get(end + 1..).unwrap_or("");
+            continue;
+        }
+        let name = rest[..plus.unwrap_or(rest.len())].trim();
+        let name = name.strip_prefix('"').and_then(|n| n.strip_suffix('"')).unwrap_or(name);
+        if !name.is_empty() {
+            out += &plain(&std::mem::take(&mut letters));
+            out += &value(name);
+        }
+        match plus {
+            Some(p) => rest = &rest[p + 1..],
+            None => return Some(out + &plain(&letters)),
+        }
+    }
+}
+
+/// The name of a pin. A single backslash in front puts a bar over all of it.
+pub fn pin(s: &str) -> String {
+    match s.strip_prefix('\\') {
+        Some(name) if !name.is_empty() && !name.contains('\\') => format!("~{{{name}}}"),
+        _ => overbars(s),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expressions() {
+        let v = |name: &str| format!("${{{}}}", name.to_uppercase());
+        assert_eq!(expression("=Title", v).unwrap(), "${TITLE}");
+        assert_eq!(
+            expression("='Sheet ' + SheetNumber + ' of ' + SheetTotal", v).unwrap(),
+            "Sheet ${SHEETNUMBER} of ${SHEETTOTAL}"
+        );
+        assert_eq!(expression("='$'+'{A}'", v).unwrap(), "\\${A}");
+        assert_eq!(expression("=", v).unwrap(), "");
+        assert_eq!(expression("a = b", v), None);
+        assert_eq!(pin("\\RST"), "~{RST}");
+        assert_eq!(pin("R\\W"), "~{R}W");
+    }
 
     #[test]
     fn bars() {
