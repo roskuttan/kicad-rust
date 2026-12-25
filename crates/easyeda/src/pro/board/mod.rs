@@ -10,7 +10,7 @@ mod zones;
 use super::archive::{Archive, Document, Sheets};
 use super::row::Row;
 use super::shape::{MIL, mil};
-use crate::board::parts::{Free, name_parts};
+use crate::board::parts::Free;
 use crate::board::zones::{Pours, empty, rank};
 use crate::board::{Converted, net_name};
 use crate::record::{LARGEST, Origin};
@@ -150,7 +150,7 @@ pub fn convert(file: &Archive, board: Option<&Document>, sheets: Option<&Sheets>
         let pours = std::mem::take(&mut c.pours);
         rank(&mut c.board, pours);
         empty(&mut c.board, &mut c.report);
-        name_parts(&mut c.board, &mut c.report);
+        c.board.name_parts(&mut c.report);
         design = rules::rules(&book, &c.board, &regions, &mut c.report);
     }
     c.tell();
@@ -381,6 +381,7 @@ impl Converter<'_> {
             };
             for layer in &layers {
                 self.board.tracks.push(Track {
+                    group: None,
                     start,
                     mid,
                     end,
@@ -400,6 +401,7 @@ impl Converter<'_> {
         let get = |name: &str| r.number(name).unwrap_or(0.0) * MIL;
         let covered = |name: &str| r.number(name).map(|v| v <= rules::COVERED);
         Some(Via {
+            group: None,
             position: self.origin.place(get("centerX"), -get("centerY")),
             hole,
             size: size("viaDiameter")?.max(hole),

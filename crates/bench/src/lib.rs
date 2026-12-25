@@ -22,18 +22,22 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod capacitor;
 mod cell;
 mod copper;
 mod drive;
 mod element;
 mod feed;
+mod guard;
 mod heat;
 mod input;
 mod known;
 mod note;
 mod pins;
+mod report;
 mod stand;
 mod state;
+mod time;
 mod view;
 mod warm;
 
@@ -42,9 +46,11 @@ pub use copper::{Copper, Losses, Mostly, Reached, Way};
 pub use drive::Switched;
 pub use element::{Curve, Does, Element, End};
 pub use input::Input;
-pub use note::Note;
+pub use note::{During, Note};
 pub use pins::pins;
+pub use report::{Fed, Hot, Rail, Report, Runs, all_pins, filled};
 pub use state::{State, Supply};
+pub use time::{Course, Plugged, Story};
 
 use ecad_board::{Board, NetId};
 use ecad_intent::Intent;

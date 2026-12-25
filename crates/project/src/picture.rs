@@ -31,7 +31,8 @@ impl fmt::Debug for Picture {
 
 impl PartialEq for Picture {
     fn eq(&self, other: &Picture) -> bool {
-        self.file == other.file && self.per_inch == other.per_inch
+        let is_same = || !self.file.is_empty() || self.pixels == other.pixels;
+        self.file == other.file && self.per_inch == other.per_inch && is_same()
     }
 }
 
@@ -54,6 +55,14 @@ impl Picture {
         };
         let pixels = OnceLock::new();
         Some(Picture { file, width, height, per_inch, old_per_inch, pixels })
+    }
+
+    /// One that never was a file: red green blue alpha, row by row from the top.
+    pub fn of_pixels(width: u32, height: u32, pixels: Vec<u8>) -> Picture {
+        let is_whole = pixels.len() == width as usize * height as usize * 4;
+        let pixels = OnceLock::from(if is_whole { pixels } else { Vec::new() });
+        let (per_inch, old_per_inch) = (PER_INCH, PER_INCH);
+        Picture { file: Vec::new(), width, height, per_inch, old_per_inch, pixels }
     }
 
     /// Row by row from the top, red green blue alpha. Empty if the file is damaged.
@@ -232,6 +241,14 @@ mod tests {
         assert!(Arc::ptr_eq(&new.picture, &old.picture));
         let oldest = all.image(&doc, n, ALL_300, false).unwrap();
         assert_eq!(oldest.scale, 2.0 * 96.0 / 300.0);
+    }
+
+    #[test]
+    fn pictures_can_be_made_of_pixels() {
+        let red = Picture::of_pixels(1, 2, vec![255, 0, 0, 255, 0, 0, 0, 0]);
+        assert_eq!(red.pixels().len(), 8);
+        assert!(red != Picture::of_pixels(1, 2, vec![0; 8]));
+        assert!(Picture::of_pixels(2, 2, vec![0; 8]).pixels().is_empty());
     }
 
     #[test]

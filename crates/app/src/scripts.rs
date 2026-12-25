@@ -377,7 +377,7 @@ impl Scripts {
         let is_command = mods.command && matches!(key, Key::Letter(l) if l != 'a');
         self.has_focus()
             && !is_command
-            && !matches!(key, Key::F1 | Key::F5 | Key::F(7) | Key::F8 | Key::F9)
+            && !matches!(key, Key::F1 | Key::F5 | Key::F(7) | Key::F8 | Key::F9 | Key::F(10))
     }
 
     /// Room that it takes above the status line, in points.

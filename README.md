@@ -37,7 +37,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `parts` | The parts of the user: takes over downloaded zips and KiCad files, new and old, and keeps symbol, footprint and 3D model together |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `simulate` | the circuit of a schematic with the models of its parts: as a SPICE netlist, or simulated, with signals such as `P(U1)` and measurements |
-| `bench` | Powers up a whole board in simulation, without setup: voltages, currents, losses and warmth, and what gets lost in the copper. Parts get models by their values and names, and it tells which are guesses and what is left out |
+| `bench` | Powers up a whole board in simulation, without setup: voltages, currents, losses and warmth, and what gets lost in the copper. Parts get models by their values and names, and it tells which are guesses and what is left out. Then it plugs the board in: how high the supply jumps, in which order all come up, and how far they fall when all chips take their most at once. In the app, F10 draws the warmth on the board and each supply over time |
 | `copper` | How currents spread over the real copper of a net, through tracks, vias and areas, and what they lose |
 | `heat` | How warm each place of a board and each part gets, with all copper layers, vias and the air around it, and a picture of it |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
@@ -48,6 +48,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `altium` | Reads designs of Altium Designer: boards, schematics and whole projects |
 | `eagle` | Reads designs and libraries of Eagle, today's XML and the old binary files |
 | `easyeda` | Reads designs and libraries of EasyEDA, Standard and Pro |
+| `cadence` | Reads boards and footprints of Allegro and OrCAD's board program, from version 16 on |
 | `formats` | Knows the files of other programs and turns them into projects |
 | `migrate` | Brings over whole folders of other programs: every design becomes a project, every library one of the user's own |
 | `cli` | The `ecad` command |
@@ -62,6 +63,7 @@ cargo run --release -p ecad-cli -- import path/to/old/work   # all designs and l
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
 cargo run --release -p ecad-cli -- simulate project.kicad_sch --run ".tran 1u 10m" --measure "RMS V(/out)"
 cargo run --release -p ecad-cli -- simulate board.kicad_pcb --picture warm.png
+cargo run --release -p ecad-cli -- simulate board.kicad_pcb --table supplies.csv   # when it is plugged in
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb --route -o routed.kicad_pcb

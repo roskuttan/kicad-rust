@@ -6,7 +6,6 @@ use super::super::shape::{self, MIL, POURED, mil};
 use super::Converter;
 use super::layers::number;
 use super::rules::Book;
-use crate::board::zones::teardrop;
 use crate::record::Origin;
 use ecad_geom::{Chain, Nm};
 use ecad_import::board::*;
@@ -129,7 +128,7 @@ impl Converter<'_> {
         for l in self.on(r).into_iter().filter(|l| l.is_copper()) {
             if !outline.is_empty() {
                 let area = path.area(self.origin);
-                self.board.zones.push(teardrop(outline.clone(), area, l, net));
+                self.board.zones.push(Zone::teardrop(outline.clone(), area, l, net));
             }
         }
     }

@@ -107,12 +107,13 @@ fn upstream(ways: &[(u32, u32, bool)], rail: u32) -> Vec<u32> {
     out
 }
 
-/// How much a pad looks like the place where power comes in, up to 9.
-fn rank(v: &View, r: PadRef) -> u32 {
-    let part = v.part(r.part);
-    let text = format!("{} {}", v.about(r.part), part.reference.to_uppercase());
+/// How much a part looks like the place where power comes in, up to 6. From 3 on there probably is a
+/// cable at it.
+pub(crate) fn looks(v: &View, part: u32) -> u32 {
+    let own = v.part(part);
+    let text = format!("{} {}", v.about(part), own.reference.to_uppercase());
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    let own = match part.kind {
+    match own.kind {
         Kind::Battery => 6,
         _ if has(&[
             "USB_C",
@@ -135,18 +136,43 @@ fn rank(v: &View, r: PadRef) -> u32 {
         {
             5
         }
-        _ if v.by_number(r.part).len() <= 3 => 3,
+        _ if v.by_number(part).len() <= 3 => 3,
         _ if has(&["USB", "BUS_"]) => 3,
         _ => 1,
-    };
+    }
+}
+
+/// How much a pad looks like that place, up to 9.
+fn rank(v: &View, r: PadRef) -> u32 {
     let name = v.net_name(v.net(r)).to_uppercase();
     let is_input = ["VIN", "VBUS", "BAT", "EXT", "DCIN", "_IN", "SOLAR", "RAW"]
         .iter()
         .any(|w| name.contains(w));
-    own + if is_input { 2 } else { 0 }
+    looks(v, r.part) + if is_input { 2 } else { 0 }
 }
 
+/// The voltage of a cell and how many are in a row, as holders have it in their names: `2xAA`,
+/// `1x2032`, `3x18650`.
+fn holder(text: &str) -> Option<(f64, u32)> {
+    text.split(|c: char| !c.is_ascii_alphanumeric()).find_map(|word| {
+        let (count, cell) = word.split_once('X')?;
+        let count = count.parse().ok().filter(|n| (1..=12).contains(n))?;
+        let is_number = |n: usize| cell.len() == n && cell.bytes().all(|b| b.is_ascii_digit());
+        let volts = match cell {
+            "AA" | "AAA" => 1.5,
+            _ if is_number(5) => USUAL,
+            _ if is_number(4) && ["12", "16", "20", "23", "24"].contains(&&cell[..2]) => 3.0,
+            _ => return None,
+        };
+        Some((volts, count))
+    })
+}
+
+/// The voltage of one cell of a battery, or of one that is always whole.
 fn battery_volts(text: &str) -> f64 {
+    if let Some((volts, _)) = holder(text) {
+        return volts;
+    }
     let is = |words: &[&str]| words.iter().any(|w| text.contains(w));
     if is(&["CR20", "CR16", "CR12", "CR24", "COIN", "LITHIUM_PRIMARY"]) {
         3.0
@@ -219,7 +245,11 @@ fn guess(b: &Builder, rails: &Rails, rail: u32, entry: Option<(Kind, &str)>) -> 
     {
         // As many cells as it takes.
         let cell = battery_volts(text);
-        return cell * (volts.unwrap_or(least) / cell / 1.15).ceil().max(1.0);
+        let count = match holder(text) {
+            Some((_, count)) if count > 1 => count as f64,
+            _ => (volts.unwrap_or(least) / cell / 1.15).ceil().max(1.0),
+        };
+        return cell * count;
     }
     if let Some(volts) = volts {
         return volts;
@@ -272,6 +302,55 @@ pub(crate) fn wanted(b: &Builder, rails: &Rails) -> (BTreeSet<u32>, BTreeSet<u32
 }
 
 impl Builder<'_> {
+    /// Where power comes into a board without chips, such as one with a lamp and its resistor. No
+    /// supply is found there, as nothing says that it takes one.
+    fn only_way_in(&self, rails: &Rails, entries: &[bool]) -> Option<PadRef> {
+        let v = &self.view;
+        let parts = (0..entries.len() as u32).filter(|&p| !v.is_absent(p));
+        let is_chip = |p: u32| matches!(v.part_kind(p), Kind::Chip | Kind::Regulator);
+        if parts.clone().any(|p| is_chip(p) && !v.is_plug(p)) {
+            return None;
+        }
+        let ways = parts.filter(|&p| entries[p as usize] && v.ground(p) != End::Ground);
+        let is_upper = |r: &PadRef| {
+            v.kind(*r) != NetKind::Ground && !v.is_low(v.net(*r)) && v.on(v.net(*r)).len() >= 2
+        };
+        let rank = |r: PadRef| {
+            let name = v.net_name(v.net(r)).to_uppercase();
+            let is_supply = rails.volts(v.net(r)).is_some()
+                || ecad_intent::volts(&name).is_some()
+                || is_called(&name, &["VCC", "VDD", "VDC", "V+"]);
+            rank(v, r) + if is_supply { 3 } else { 0 }
+        };
+        let pads = ways.flat_map(|p| v.pads(p)).filter(is_upper).map(|r| (rank(r), r));
+        // The first of the best.
+        pads.filter(|p| p.0 >= 5).reduce(|a, b| if b.0 > a.0 { b } else { a }).map(|p| p.1)
+    }
+
+    /// Connects power at a pad of a connector or battery.
+    fn feed(&mut self, rails: &mut Rails, inputs: &mut Vec<Input>, r: PadRef) {
+        let v = self.view;
+        let rail = rails.of(v.net(r));
+        let about = v.about(r.part);
+        let told = rails.volts[rail as usize].or_else(|| {
+            (about.contains("USB") && is_called(&v.pin(r), &["VBUS", "VCC", "V+"])).then_some(5.0)
+        });
+        let volts =
+            told.unwrap_or_else(|| guess(self, rails, rail, Some((v.part(r.part).kind, &about))));
+        rails.learn(v.net(r), volts);
+        let element = self.elements.len();
+        let is_battery = v.part(r.part).kind == Kind::Battery || is_cell(&v, r);
+        let ohms = if is_battery { CELL } else { CABLE };
+        self.add(r.part, Does::Source { volts, ohms }, [End::Pad(r), v.ground(r.part)]);
+        let (net, part) = (rails.main(&v, rail), Some(r.part));
+        let cells = if is_battery && battery_volts(&about) == USUAL {
+            (volts / USUAL).round().max(1.0) as u32
+        } else {
+            0
+        };
+        inputs.push(Input { element, net, part, volts, is_guess: told.is_none(), cells });
+    }
+
     /// Connects power at every connector that seems to bring it. `is_last`: whatever still has none
     /// gets it out of nowhere.
     pub fn inputs(&mut self, rails: &mut Rails, inputs: &mut Vec<Input>, is_last: bool) {
@@ -331,29 +410,20 @@ impl Builder<'_> {
                 is_open.then_some((rail, pad, 9))
             });
             let Some((rail, r, _)) = best.or(more) else { break };
-            let about = v.about(r.part);
-            let told = rails.volts[rail as usize].or_else(|| {
-                (about.contains("USB") && is_called(&v.pin(r), &["VBUS", "VCC", "V+"]))
-                    .then_some(5.0)
-            });
-            let volts = told
-                .unwrap_or_else(|| guess(self, rails, rail, Some((v.part(r.part).kind, &about))));
-            rails.learn(v.net(r), volts);
-            let element = self.elements.len();
-            let is_battery = v.part(r.part).kind == Kind::Battery || is_cell(&v, r);
-            let ohms = if is_battery { CELL } else { CABLE };
-            self.add(r.part, Does::Source { volts, ohms }, [End::Pad(r), v.ground(r.part)]);
-            let (net, part) = (rails.main(&v, rail), Some(r.part));
-            let cells = if is_battery && battery_volts(&about) == USUAL {
-                (volts / USUAL).round().max(1.0) as u32
-            } else {
-                0
-            };
-            inputs.push(Input { element, net, part, volts, is_guess: told.is_none(), cells });
+            self.feed(rails, inputs, r);
             fed.insert(rail);
         }
         if !is_last {
             return;
+        }
+        let is_dead = inputs.is_empty() && made.is_empty();
+        if let Some(r) = is_dead.then(|| self.only_way_in(rails, &entries)).flatten() {
+            if let Some(volts) = ecad_intent::volts(v.net_name(v.net(r))) {
+                rails.learn(v.net(r), volts);
+            }
+            self.feed(rails, inputs, r);
+            fed.insert(rails.of(v.net(r)));
+            spread(self, rails, &mut fed);
         }
         let used: BTreeSet<u32> = self
             .elements
@@ -388,3 +458,18 @@ impl Builder<'_> {
 
 /// The part of an element that belongs to none.
 pub(crate) const NOBODY: u32 = u32::MAX;
+
+#[cfg(test)]
+mod tests {
+    use super::holder;
+
+    #[test]
+    fn reads_holders() {
+        assert_eq!(holder("BATTERY:BATTERYHOLDER_KEYSTONE_2462_2XAA"), Some((1.5, 2)));
+        assert_eq!(holder("BATTERYHOLDER_KEYSTONE_3034_1X20MM"), None);
+        assert_eq!(holder("BATTERYHOLDER_KEYSTONE_3000_1X12MM CR2032"), None);
+        assert_eq!(holder("BATTERYHOLDER_KEYSTONE_1060_1X2032"), Some((3.0, 1)));
+        assert_eq!(holder("BATTERYHOLDER_KEYSTONE_1042_1X18650"), Some((super::USUAL, 1)));
+        assert_eq!(holder("JST_XH_1X02"), None);
+    }
+}

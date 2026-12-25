@@ -22,9 +22,10 @@ pub struct Library {
 /// Reads a library of another program. `None` if it is not one that we know, so also for those of
 /// KiCad. The name of the file is only for programs whose files do not say what they are. A design
 /// of EasyEDA is a library too, because people can only save all their parts as one.
-pub fn read_library(_name: &str, bytes: &[u8]) -> Option<Library> {
+pub fn read_library(name: &str, bytes: &[u8]) -> Option<Library> {
     let library = ecad_eagle::import_library(bytes)
         .or_else(|| ecad_easyeda::import_library(bytes))
+        .or_else(|| ecad_cadence::import_library(name, bytes))
         .or_else(|| ecad_altium::import_library(bytes))?;
     Some(Library {
         symbols: library.symbol_docs(),

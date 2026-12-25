@@ -86,7 +86,7 @@ pub fn convert(doc: &Document) -> Converted {
     }
     zones::rank(&mut c.board, std::mem::take(&mut c.pours));
     zones::empty(&mut c.board, &mut c.report);
-    parts::name_parts(&mut c.board, &mut c.report);
+    c.board.name_parts(&mut c.report);
     c.finish()
 }
 
@@ -196,6 +196,7 @@ impl<'a> Converter<'a> {
             };
             for layer in &layers {
                 self.board.tracks.push(Track {
+                    group: None,
                     start,
                     mid,
                     end,
@@ -212,6 +213,7 @@ impl<'a> Converter<'a> {
     fn via(&self, r: &Record, net: Net) -> Option<Via> {
         let hole = r.size(5)?.checked_mul(2).filter(|h| *h > 0)?;
         Some(Via {
+            group: None,
             position: self.origin.at(r, 1),
             hole,
             size: r.size(3)?.max(hole),

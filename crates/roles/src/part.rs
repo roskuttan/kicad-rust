@@ -65,9 +65,9 @@ fn prefix(reference: &str) -> &str {
     &reference[..end]
 }
 
-const PROTECTION: [&str; 14] = [
+const PROTECTION: [&str; 20] = [
     "TVS", "ESD", "RCLAMP", "PUSB3", "TPD", "USBLC", "PRTR", "SP05", "SRV05", "PESD", "SMBJ", "SMAJ",
-    "SMF", "VARISTOR",
+    "SMF", "SMCJ", "SMDJ", "SM6T", "P6KE", "P6SMB", "1.5KE", "VARISTOR",
 ];
 
 /// Goes by the footprint's library and name, then by the reference and the value. `has_names`: whether

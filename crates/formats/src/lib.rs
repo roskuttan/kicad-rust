@@ -41,6 +41,9 @@ pub fn read(path: &Path) -> io::Result<Option<Import>> {
     let name = title(path);
     let folder = path.parent().unwrap_or(Path::new(""));
     let files = |other: &str| fs::read(find(folder, other)?).ok();
+    if let Some(design) = ecad_cadence::import(&name, &data) {
+        return Ok(Some(design));
+    }
     if let Some(design) = ecad_eagle::import(&name, &data, &files) {
         return Ok(Some(design));
     }

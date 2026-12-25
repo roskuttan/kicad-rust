@@ -1,11 +1,10 @@
-use ecad_bench::{Bench, Grade, Mostly, Reached, Settings, State, Switched, Way, Work, amps, three};
+use ecad_bench::{Bench, Grade, Mostly, Reached, Runs, Settings, State, Switched, Way, Work, amps, three};
 use ecad_board::{Board, Layer, NetId};
 use ecad_heat::Body;
 use ecad_intent::Intent;
 use ecad_roles::{Drawn, Pins, Roles};
 use ecad_rules::{NoShapes, Rules};
 use ecad_schematic::Design;
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -18,6 +17,8 @@ struct Options<'a> {
     wind: f64,
     picture: Option<&'a str>,
     only_netlist: bool,
+    over_time: bool,
+    table: Option<&'a str>,
     all: bool,
 }
 
@@ -59,6 +60,14 @@ impl<'a> Options<'a> {
                 }
                 ["--netlist", rest @ ..] => {
                     out.only_netlist = true;
+                    rest
+                }
+                ["--over-time", rest @ ..] => {
+                    out.over_time = true;
+                    rest
+                }
+                ["--table", file, rest @ ..] => {
+                    out.table = Some(file);
                     rest
                 }
                 ["--all", rest @ ..] => {
@@ -109,22 +118,12 @@ fn watts(watts: f64) -> String {
     amps(watts).replace('A', "W")
 }
 
-fn volts(volts: f64) -> String {
-    amps(volts).replace('A', "V")
+fn seconds(seconds: f64) -> String {
+    amps(seconds).replace('A', "s")
 }
 
-/// Fills the areas of a board if a net has some of which none ever was.
-fn filled(mut board: Board) -> Result<Board, Box<dyn std::error::Error>> {
-    let mut has_copper: BTreeMap<u32, bool> = BTreeMap::new();
-    let is_area = |z: &&ecad_board::Zone| z.keepout.is_none() && z.layers.iter().any(Layer::is_copper);
-    for z in board.zones.iter().filter(is_area).filter(|z| z.net != NetId::NONE) {
-        *has_copper.entry(z.net.0).or_default() |= !z.fills.is_empty();
-    }
-    if has_copper.values().any(|has| !has) {
-        let new = ecad_fill::refill(board.clone());
-        board.edit("Fill zones", |e| new.store(e))?;
-    }
-    Ok(board)
+fn volts(volts: f64) -> String {
+    amps(volts).replace('A', "V")
 }
 
 /// Powers a board up and tells what happens.
@@ -133,36 +132,28 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let options = Options::read(&options)?;
     let mut board = crate::variants::board(Path::new(file), variant)?;
     if !options.only_netlist {
-        board = filled(board)?;
+        board = ecad_bench::filled(board)?;
     }
     // Files that other programs write often have no names of pins.
-    let pins = if board.footprints.iter().any(|f| Pins::are_missing(&board, f)) {
-        let schematic = Path::new(file).with_extension("kicad_sch");
-        let design = schematic.exists().then(|| Design::load(&schematic).ok()).flatten();
-        ecad_bench::pins(&board, design.as_ref())
-    } else {
-        Pins::default()
-    };
+    let schematic = Path::new(file).with_extension("kicad_sch");
+    let is_missing = board.footprints.iter().any(|f| Pins::are_missing(&board, f));
+    let design = (is_missing && schematic.exists()).then(|| Design::load(&schematic).ok()).flatten();
+    let pins = ecad_bench::all_pins(&board, design.as_ref());
     let roles = Roles::with_pins(&board, &Drawn::default(), &pins);
     let rules = Rules::load(&board, &NoShapes);
     let intent = Intent::of(&board, &roles, &rules);
     let bench = Bench::new(&board, &roles, &intent, &options.settings(&board, &roles)?);
     if options.only_netlist {
-        print!("{}", bench.to_spice(Work::Normal));
+        let text = match options.over_time {
+            true => bench.story_as_spice(&bench.run(Work::Normal)?, &bench.run(Work::Most)?),
+            false => bench.to_spice(Work::Normal),
+        };
+        print!("{text}");
         return Ok(ExitCode::SUCCESS);
     }
-    if bench.inputs.is_empty() {
-        return Err("no supply was found on this board, so there is nothing to power up".into());
-    }
-    let mut copper = bench.copper();
-    let (mut normal, _) = bench.run_in_copper(&mut copper, Work::Normal)?;
     let body = Body::new(&board).ok_or("this board has no size")?;
-    let (most, losses, warmth) = bench.run_warm(&mut copper, &body, Work::Most)?;
-    bench.warm(&body, &mut normal, None);
-    let mut charging = bench.charging()?;
-    if let Some(state) = &mut charging {
-        bench.warm(&body, state, None);
-    }
+    let runs = bench.run_all(&body)?;
+    let Runs { normal, most, losses, warmth, .. } = &runs;
     let net = |n: NetId| board.nets[n.0 as usize].as_str();
     let part = |p: u32| {
         let value = board.footprints[p as usize].value();
@@ -178,17 +169,17 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
         vec![
             net(i.net).to_owned(),
             format!("{} V{guess}", three(i.volts)),
-            at(&normal),
-            format!("at most {}", at(&most)),
+            at(normal),
+            format!("at most {}", at(most)),
             from,
         ]
     }).collect();
     table(&rows);
 
     println!("\nSupplies");
-    let at_most = bench.supplies(&most);
+    let at_most = bench.supplies(most);
     let mut rows = Vec::new();
-    for s in bench.supplies(&normal) {
+    for s in bench.supplies(normal) {
         let most = at_most.iter().find(|o| o.net == s.net).map_or(0.0, |o| o.amps.max(s.amps));
         if !options.all && most < 1e-5 {
             continue;
@@ -208,6 +199,36 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
         ]);
     }
     table(&rows);
+
+    match &runs.story {
+        Ok(story) => {
+            println!("\nPlugged in, and then all chips take their most at once");
+            let rows = story.courses.iter().filter(|c| options.all || c.rest.abs() > 0.5).map(|c| {
+                vec![
+                    net(c.net).to_owned(),
+                    c.up.map_or("never up".into(), |t| format!("up after {}", seconds(t))),
+                    if c.peak.abs() > 1.05 * c.rest.abs() { format!("jumps to {}", volts(c.peak)) } else { String::new() },
+                    if (c.dip / c.rest) < 0.998 { format!("falls to {} of {}", volts(c.dip), volts(c.rest)) } else { String::new() },
+                ]
+            });
+            table(&rows.collect::<Vec<_>>());
+            for p in story.plugged.iter().filter(|p| options.all || p.peak > 0.01) {
+                println!("  {} takes up to {} at first", net(bench.inputs[p.input].net), amps(p.peak));
+            }
+            if let Some(file) = options.table {
+                let mut text = "seconds".to_owned();
+                for c in &story.courses {
+                    text += &format!(",{}", net(c.net));
+                }
+                for (i, t) in story.times.iter().enumerate() {
+                    text += &format!("\n{t:e}");
+                    story.courses.iter().for_each(|c| text += &format!(",{:.5}", c.volts[i]));
+                }
+                std::fs::write(file, text + "\n")?;
+            }
+        }
+        Err(why) => println!("\nOver time: {why}"),
+    }
 
     let is_shown = |w: &&Way| options.all || w.to.first().is_some_and(|r| r.volts.abs() >= 1e-3);
     let ways: Vec<&Way> = losses.ways.iter().filter(is_shown).collect();
@@ -233,22 +254,14 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let around = bench.air().celsius;
     let air = if options.wind > 0.0 { format!("wind of {} m/s", three(options.wind)) } else { "still air".into() };
     println!("\nWarmest parts, in {air} at {} °C", three(around));
-    // Chargers only work while they charge.
-    let hardest = |p: u32| {
-        let charging = charging.as_ref().filter(|s| s.watts[p as usize] > most.watts[p as usize]);
-        charging.unwrap_or(&most)
-    };
-    let mut hot: Vec<(f64, u32)> =
-        (0..roles.parts.len() as u32).map(|p| (bench.celsius(hardest(p), p), p)).collect();
-    hot.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let hot = bench.hot(&runs);
     let shown = if options.all { hot.len() } else { 8 };
-    let rows = hot.iter().take(shown).filter(|h| hardest(h.1).watts[h.1 as usize] > 1e-3);
-    let rows: Vec<Vec<String>> = rows.map(|&(celsius, p)| {
+    let rows: Vec<Vec<String>> = hot.iter().take(shown).map(|h| {
         vec![
-            part(p),
-            watts(normal.watts[p as usize]),
-            format!("at most {}", watts(hardest(p).watts[p as usize])),
-            format!("up to about {celsius:.0} °C"),
+            part(h.part),
+            watts(h.normal),
+            format!("at most {}", watts(h.most)),
+            format!("up to about {:.0} °C", h.celsius),
         ]
     }).collect();
     table(&rows);
@@ -267,9 +280,7 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
         println!("  {file} shows how warm it gets where.");
     }
 
-    let mut notes = bench.notes(&normal, &most, charging.as_ref());
-    notes.extend(bench.copper_notes(&most, &losses));
-    notes.extend(bench.warm_note(&most, &body, &warmth));
+    let notes = bench.all_notes(&runs, &body);
     if !notes.is_empty() {
         println!("\nLook at");
         for i in bench.inputs.iter().filter(|i| i.is_guess && most.amps[i.element][0].abs() > 1e-5) {

@@ -242,7 +242,8 @@ fn grouped(files: Vec<Found>) -> Vec<Vec<Found>> {
     let mut groups: BTreeMap<(PathBuf, Option<String>), Vec<Found>> = BTreeMap::new();
     for found in files {
         let folder = found.shown.parent().unwrap_or(Path::new("")).to_owned();
-        let single = ["esym", "efoo", "json", "zip"].iter().any(|e| has_ending(&found.shown, e));
+        let single =
+            ["esym", "efoo", "dra", "json", "zip"].iter().any(|e| has_ending(&found.shown, e));
         let stem = found.shown.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
         groups.entry((folder, (!single).then_some(stem))).or_default().push(found);
     }

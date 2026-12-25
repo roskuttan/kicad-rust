@@ -569,6 +569,7 @@ dependencies = [
  "ecad-altium",
  "ecad-arrange",
  "ecad-autoroute",
+ "ecad-bench",
  "ecad-blocks",
  "ecad-board",
  "ecad-compute",
@@ -583,6 +584,7 @@ dependencies = [
  "ecad-formats",
  "ecad-geom",
  "ecad-guide",
+ "ecad-heat",
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
@@ -671,6 +673,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-board",
  "ecad-copper",
+ "ecad-fill",
  "ecad-geom",
  "ecad-heat",
  "ecad-intent",
@@ -707,6 +710,17 @@ dependencies = [
  "ecad-geom",
  "ecad-project",
  "ecad-sexpr",
+]
+
+[[package]]
+name = "ecad-cadence"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "flate2",
 ]
 
 [[package]]
@@ -969,6 +983,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-altium",
  "ecad-board",
+ "ecad-cadence",
  "ecad-eagle",
  "ecad-easyeda",
  "ecad-erc",
