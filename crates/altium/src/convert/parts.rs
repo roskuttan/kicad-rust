@@ -48,7 +48,9 @@ impl Converter<'_> {
             let name = names::file_of(p.text("PATTERN")).trim();
             let mut f = Footprint {
                 key: if id.is_empty() { format!("part {i}") } else { id.to_owned() },
-                name: if name.is_empty() {
+                name: if self.doc.library {
+                    ecad_import::file_name(p.text("PATTERN"))
+                } else if name.is_empty() {
                     "Unnamed".to_owned()
                 } else {
                     names::numbered_letters(name)
@@ -67,8 +69,9 @@ impl Converter<'_> {
             };
             // The text on the board says more, if there is one.
             let source = p.text("SOURCEDESIGNATOR");
-            f.fields =
-                vec![hidden("Reference", reference(source), back), hidden("Value", "", back)];
+            // In libraries this is the name, for the notes.
+            let shown = if self.doc.library { source.to_owned() } else { reference(source) };
+            f.fields = vec![hidden("Reference", shown, back), hidden("Value", "", back)];
             for (name, value) in parameters.get(id).into_iter().flatten() {
                 let taken = f.fields.iter().any(|f| f.name.eq_ignore_ascii_case(name));
                 let ours = ["Footprint", "Comment", "Designator"]
@@ -85,7 +88,7 @@ impl Converter<'_> {
                 path: p.text("SOURCEHIERARCHICALPATH").to_owned(),
                 id: p.text("SOURCEUNIQUEID").trim_start_matches('\\').to_owned(),
             };
-            f.board_only = link.id.is_empty();
+            f.board_only = link.id.is_empty() && !self.doc.library;
             self.links.push(link);
             self.board.footprints.push(f);
         }

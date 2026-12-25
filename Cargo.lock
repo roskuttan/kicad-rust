@@ -837,6 +837,7 @@ dependencies = [
  "ecad-fill",
  "ecad-import",
  "ecad-schematic",
+ "ecad-sexpr",
 ]
 
 [[package]]
