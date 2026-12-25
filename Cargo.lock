@@ -629,6 +629,7 @@ dependencies = [
  "ecad-signal",
  "ecad-sim",
  "ecad-simulate",
+ "ecad-trace",
  "ecad-update",
  "png",
  "rayon",
@@ -1029,6 +1030,18 @@ version = "0.1.0"
 dependencies = [
  "ecad-geom",
  "memchr",
+]
+
+[[package]]
+name = "ecad-trace"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-neat",
+ "ecad-roles",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "rayon",
 ]
 
 [[package]]

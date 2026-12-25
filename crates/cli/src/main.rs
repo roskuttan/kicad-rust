@@ -16,6 +16,7 @@ mod script;
 mod serve;
 mod simulate;
 mod tidy;
+mod trace;
 mod update;
 mod widths;
 
@@ -44,6 +45,8 @@ ecad: tools for KiCad boards and schematics
       --by-rows  --by-columns  --hundreds  --thousands  --after NUMBER  --try
   ecad tidy SCHEMATIC           make all pages easier to read; what is connected stays the same
       --try                     only tell what would change
+  ecad trace SCHEMATIC NET PAGE.kicad_sch
+                            draw one signal through all sheets on a page of its own
   ecad place SCHEMATIC LIBRARY:NAME [X Y]
                             put a symbol on the first page, or all with LIBRARY:*
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
@@ -102,6 +105,7 @@ fn main() -> ExitCode {
         }
         ["script", board, script, options @ ..] => script::run(board, script, options),
         ["tidy", schematic, options @ ..] => tidy::run(schematic, options),
+        ["trace", schematic, net, page] => trace::run(schematic, net, page),
         ["serve", file] => serve::run(file),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),
         [] | ["help" | "--help" | "-h", ..] => {
