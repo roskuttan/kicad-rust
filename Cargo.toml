@@ -25,6 +25,7 @@ ecad-poly = { path = "crates/poly" }
 ecad-shape = { path = "crates/shape" }
 ecad-solid = { path = "crates/solid" }
 ecad-connect = { path = "crates/connect" }
+ecad-congest = { path = "crates/congest" }
 ecad-spice = { path = "crates/spice" }
 ecad-library = { path = "crates/library" }
 ecad-update = { path = "crates/update" }

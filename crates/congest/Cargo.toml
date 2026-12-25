@@ -1,0 +1,13 @@
+[package]
+name = "ecad-congest"
+description = "A quick estimate of how well the parts of a board can be connected where they stand"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-geom.workspace = true
+
+[lints]
+workspace = true
