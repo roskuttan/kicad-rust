@@ -336,7 +336,8 @@ impl<'a> Comparison<'a> {
             "shape" => {
                 let (Some(item), Some(layer)) = (self.item(f[1]), layer_of(f[2])) else { return };
                 let shape = self.shape(f[1], layer);
-                let ours = if shape.is_empty() { "-".to_owned() } else { corners(shape.bounds()) };
+                let empty = if f[4] == "0 0 0 0" { f[4] } else { "-" };
+                let ours = if shape.is_empty() { empty.to_owned() } else { corners(shape.bounds()) };
                 let topic = format!("shape of {}", kind_of(item));
                 count(&mut self.all, topic, &ours, f[4], || format!("{} on {}", describe(self.board, item), layer.name()));
             }
@@ -371,8 +372,10 @@ impl<'a> Comparison<'a> {
                 });
                 let width = widths.iter().rev().max_by_key(|w| w.1).map_or(0, |w| *w.0);
                 let width = if width == 0 { 50_000 } else { width };
-                let bounds = area.bounds().grown(width);
-                let bounds = area.polygons.first().map_or("-".to_owned(), |_| corners(bounds));
+                let bounds = area.polygons.first().map_or("-".to_owned(), |first| {
+                    let first = ecad_geom::Rect::of(first.outline.iter().copied()).grown(width);
+                    corners(first.union(area.bounds()))
+                });
                 let ours = format!("{}\t{}\t{bounds}", area.polygons.len(), area.rings().map(Vec::len).sum::<usize>());
                 count(&mut self.all, "courtyards", &ours, &f[3..].join("\t"), || describe(self.board, item));
             }

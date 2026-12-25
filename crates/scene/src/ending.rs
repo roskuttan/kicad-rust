@@ -2,15 +2,17 @@
 
 use crate::sink::Sink;
 use crate::stroke::bezier;
-use crate::{Surface, TOLERANCE};
+use crate::Surface;
 use ecad_board::{EndShape, Geometry, LineEnd};
-use ecad_geom::{Arc, Nm, Pt, Vec2, circle_segments, round};
+use ecad_geom::{Arc, Nm, Pt, Vec2, round};
 use std::f64::consts::TAU;
 
 type Ends = [Option<LineEnd>; 2];
 
 /// Sizes in line widths when none are given.
 const AUTO: f64 = 5.0;
+/// Circles are drawn with as many sides as in KiCad.
+const CIRCLE_SIDES: i32 = 32;
 
 /// Size along the line and across it.
 fn size(e: &LineEnd, pen: Nm) -> (Nm, Nm) {
@@ -153,9 +155,8 @@ fn figure(e: &LineEnd, tip: Pt, out: Vec2, pen: Nm) -> LineFigure {
             vec![Vec2::new(half, w), Vec2::new(half, -w), Vec2::new(-half, -w), Vec2::new(-half, w)]
         }
         EndShape::Circle => {
-            let n = circle_segments(half.max(w), TOLERANCE);
-            let at = |i| (TAU * i as f64 / n as f64).sin_cos();
-            (0..n).map(|i| Vec2::new(half * at(i).1, w * at(i).0)).collect()
+            let at = |i| (TAU * i as f64 / CIRCLE_SIDES as f64).sin_cos();
+            (0..CIRCLE_SIDES).map(|i| Vec2::new(half * at(i).1, w * at(i).0).round().vec()).collect()
         }
     };
     let length = out.length();

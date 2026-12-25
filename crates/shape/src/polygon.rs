@@ -86,7 +86,7 @@ impl Curves {
                 }
             }
             Geometry::Polygon(chain) => {
-                let ring = ring_of(chain, self.max_error);
+                let ring = ring_of(chain);
                 if filled {
                     out = self.filled(ring, width);
                 } else {
@@ -175,7 +175,7 @@ impl Curves {
 }
 
 /// A zone's outline with its holes.
-pub fn outline(chains: &[ecad_geom::Chain], max_error: Nm) -> PolySet {
-    let mut rings = chains.iter().map(|c| ring_of(c, max_error));
+pub fn outline(chains: &[ecad_geom::Chain]) -> PolySet {
+    let mut rings = chains.iter().map(ring_of);
     rings.next().map_or_else(PolySet::new, |outline| Polygon { outline, holes: rings.collect() }.into())
 }

@@ -70,7 +70,7 @@ fn is_nearer_to_first(p: Pt, first: Pt, second: Pt) -> bool {
 /// The outline of a drawing that is closed by itself.
 fn whole(g: &Geometry, max_error: Nm) -> Option<Ring> {
     let mut ring = match g {
-        Geometry::Polygon(chain) => ring_of(chain, max_error),
+        Geometry::Polygon(chain) => ring_of(chain),
         Geometry::Circle { center, radius } => {
             let arc = ArcLine::around(*center, *center + pt(*radius, 0), Angle(360.0), 0).arc;
             arc_points(&arc, 0, max_error)

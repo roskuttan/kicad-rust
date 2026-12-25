@@ -8,9 +8,10 @@ use ecad_board::{
 };
 use ecad_geom::{Angle, Arc, Chain, Nm, Pt, Rect, Vec2, pt, round};
 use ecad_poly::angle::rotated;
-use ecad_poly::{CornerSet, Fit, PolySet, Polygon, Ring, Segment, edges};
+use ecad_poly::{CornerSet, Corners, Fit, PolySet, Polygon, Ring, Segment, edges};
 use ecad_rules::{Checker, Item, Kind, NoShapes, Rules};
-use ecad_scene::{BarcodeDrawing, Copper, DimensionDrawing, text_style};
+use ecad_scene::{BarcodeDrawing, Copper, DimensionDrawing, text_pen, text_style};
+use ecad_text::Style;
 
 /// A rounded pad whose straight sides are shorter than this is a circle.
 const SHORTEST_SIDE: Nm = 100;
@@ -25,8 +26,11 @@ pub struct Outlines<'a> {
     masks: Option<Checker<'a>>,
 }
 
+/// How far the straight pieces of an arc in an outline may be off, whatever the board's setup says.
+const OUTLINE_ERROR: Nm = 1000;
+
 /// An outline as KiCad keeps it: arcs become straight pieces, and points do not repeat.
-pub fn ring_of(chain: &Chain, max_error: Nm) -> Ring {
+pub fn ring_of(chain: &Chain) -> Ring {
     let points = chain.points();
     let mut out = Ring::with_capacity(points.len());
     let mut add = |p: Pt| {
@@ -39,7 +43,7 @@ pub fn ring_of(chain: &Chain, max_error: Nm) -> Ring {
         let i = i as usize;
         points[done..i.max(done)].iter().for_each(|&p| add(p));
         let arc = Arc { start: points[i], mid, end: points[(i + 1) % points.len()] };
-        ecad_poly::arc_points(&arc, 0, max_error).into_iter().for_each(&mut add);
+        ecad_poly::arc_points(&arc, 0, OUTLINE_ERROR).into_iter().for_each(&mut add);
         done = i + 1;
     }
     points[done.min(points.len())..].iter().for_each(|&p| add(p));
@@ -81,7 +85,7 @@ pub fn drawing(g: &Geometry, width: Nm, filled: bool, max_error: Nm) -> Vec<Shap
     };
     match g {
         Geometry::Line(a, b) => out.push(Shape::track(*a, *b, width)),
-        Geometry::Arc(arc) => out.push(Shape::arc(*arc, width)),
+        Geometry::Arc(arc) => out.push(Shape::Arc(ArcLine::drawn(*arc, width))),
         Geometry::Rect { a, b, radius: 0, angle } => {
             let size = *b - *a;
             let corners = [pt(0, 0), pt(size.x, 0), size, pt(0, size.y)];
@@ -109,7 +113,7 @@ pub fn drawing(g: &Geometry, width: Nm, filled: bool, max_error: Nm) -> Vec<Shap
                 out.push(Shape::Arc(ArcLine::around(*center, start, Angle(360.0), width)));
             }
         }
-        Geometry::Polygon(chain) => closed(ring_of(chain, max_error)),
+        Geometry::Polygon(chain) => closed(ring_of(chain)),
         Geometry::Bezier(_) | Geometry::Ellipse { arc: Some(_), .. } => {
             let points = curve(g, max_error);
             out.extend(points.windows(2).map(|w| Shape::track(w[0], w[1], width)));
@@ -167,7 +171,7 @@ pub fn text(t: &Text, shown: &str, max_error: Nm) -> Shape {
         return Shape::Area(knockout(t, shown, max_error).into());
     }
     if !t.drawn.is_empty() {
-        return Shape::Area(letters(t, max_error).into());
+        return Shape::Area(letters(t).into());
     }
     let mut out = Vec::new();
     strokes(t, shown, |a, b, width| out.push(Shape::track(a, b, width)));
@@ -175,20 +179,22 @@ pub fn text(t: &Text, shown: &str, max_error: Nm) -> Shape {
 }
 
 fn strokes(t: &Text, shown: &str, mut line: impl FnMut(Pt, Pt, Nm)) {
-    let style = text_style(t);
+    // KiCad places the letters as if they had the width that the user set, or none.
+    let style = Style { pen: t.thickness.unwrap_or(0), ..text_style(t) };
+    let pen = text_pen(t);
     // KiCad cuts off fractions here.
     let whole = |v: Vec2| pt(v.x as Nm, v.y as Nm);
     ecad_text::layout(shown, t.position, &style, |stroke| {
         for w in stroke.windows(2) {
-            line(whole(w[0]), whole(w[1]), style.pen);
+            line(whole(w[0]), whole(w[1]), pen);
         }
     });
 }
 
 /// The letters of an outline font as they were last drawn.
-fn letters(t: &Text, max_error: Nm) -> PolySet {
+fn letters(t: &Text) -> PolySet {
     let letters = t.drawn.iter().filter_map(|chains| {
-        let mut rings = chains.iter().map(|c| ring_of(c, max_error));
+        let mut rings = chains.iter().map(ring_of);
         Some(Polygon { outline: rings.next()?, holes: rings.collect() })
     });
     PolySet { polygons: letters.collect() }
@@ -197,7 +203,7 @@ fn letters(t: &Text, max_error: Nm) -> PolySet {
 /// A box with the letters cut out.
 fn knockout(t: &Text, shown: &str, max_error: Nm) -> PolySet {
     let style = text_style(t);
-    let mut ink = letters(t, max_error);
+    let mut ink = letters(t);
     if t.drawn.is_empty() {
         strokes(t, shown, |a, b, width| ink.append(ecad_poly::oval(a, b, width, max_error, Fit::Inside)));
     }
@@ -308,11 +314,15 @@ impl<'a> Outlines<'a> {
                 }
             }
             Item::Via(v) => self.via(item, v, layer),
-            Item::Zone(_, z) if z.keepout.is_some() => Shape::Area(outline(&z.outline, self.max_error).into()),
+            Item::Zone(_, z) if z.keepout.is_some() => Shape::Area(outline(&z.outline).into()),
             Item::Zone(_, z) => {
                 let fills = z.fills.iter().filter(|f| f.layer == layer);
                 let fills = fills.map(|f| Polygon::new(f.outline.points().to_vec()));
-                Shape::Area(PolySet { polygons: fills.collect() }.into())
+                let mut copper = PolySet { polygons: fills.collect() };
+                if z.fill_pen > 1 {
+                    copper.inflate_fractured(z.fill_pen / 2, Corners::RoundAll, 2500);
+                }
+                Shape::Area(copper.into())
             }
             Item::Shape(_, s) => {
                 let on_copper = s.layers.iter().any(Layer::is_copper);
@@ -387,7 +397,7 @@ impl<'a> Outlines<'a> {
     }
 
     fn text_box(&self, t: &TextBox, f: Option<&Footprint>) -> Shape {
-        let pen = ecad_scene::text_pen(&t.text);
+        let pen = text_pen(&t.text);
         let shown = self.shown(&t.text, f);
         let shown = ecad_text::wrap(&shown, t.column.saturating_sub(pen), t.text.size);
         let mut out = vec![text(&Text { knockout: false, ..t.text.clone() }, &shown, self.max_error)];

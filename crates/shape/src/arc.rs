@@ -53,6 +53,22 @@ impl ArcLine {
         out
     }
 
+    /// An arc as KiCad keeps it in a drawing: always clockwise, with its end calculated again
+    /// from its centre.
+    pub fn drawn(arc: Arc, width: Nm) -> ArcLine {
+        let line = ArcLine::new(arc, width);
+        if line.is_straight() {
+            return line;
+        }
+        let (start, end) = if line.sweep < 0.0 { (arc.end, arc.start) } else { (arc.start, arc.end) };
+        let angle = |p: Pt| of(p.vec() - line.center.vec());
+        let mut sweep = angle(end) - angle(start);
+        if sweep <= 0.0 {
+            sweep += 360.0;
+        }
+        ArcLine::around(line.center, start, Angle(sweep), width)
+    }
+
     /// The arc that starts at `start` and turns by `sweep` around `center`, clockwise on screen
     /// when positive.
     pub fn around(center: Pt, start: Pt, sweep: Angle, width: Nm) -> ArcLine {
