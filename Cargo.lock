@@ -594,6 +594,7 @@ dependencies = [
  "ecad-script",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-signal",
  "ecad-space",
  "ecad-update",
  "png",

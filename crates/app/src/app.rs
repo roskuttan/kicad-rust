@@ -2,6 +2,7 @@
 
 use crate::advice::Advice;
 use crate::arrival::{self, Arrival};
+use crate::asked::Asked;
 use crate::auto::Auto;
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::checks::Checks;
@@ -182,6 +183,7 @@ commands! {
     NextLoose "Go to the next open connection" "J",
     Loose "Hide or show open connections" "K",
     Panels "Hide or show panels" "H",
+    What "What is this?" "?",
     Guide "Show the next step, or hide it" "F1",
     Script "Write and run a script" "F9",
     Reload "Read the file again" "F5",
@@ -241,7 +243,7 @@ impl Command {
             New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-            || matches!(self, Guide | Script | Check | Route | Arrange);
+            || matches!(self, What | Guide | Script | Check | Route | Arrange);
         !looks
     }
 
@@ -398,6 +400,9 @@ pub struct App {
     pub palette_pointer: Option<[f32; 2]>,
     /// The button that the pointer rests on, which says what it does.
     pub(crate) tip: Option<(Area, Command)>,
+    /// The same in the frame before.
+    pub(crate) tipped: Option<(Area, Command)>,
+    pub(crate) asked: Option<Asked>,
     pub(crate) space: bool,
     pub(crate) last_click: Option<(f64, Point)>,
     pub(crate) changed: Changed,
@@ -475,6 +480,8 @@ impl App {
             drag: None,
             palette_pointer: None,
             tip: None,
+            tipped: None,
+            asked: None,
             space: false,
             last_click: None,
             changed: Changed::default(),
@@ -634,6 +641,7 @@ impl App {
             && doc.selection != targets
         {
             doc.selection = targets;
+            self.asked = None;
             self.changed.selection = true;
             (self.typing, self.menu) = (None, None);
         }
@@ -765,6 +773,9 @@ impl App {
         if !command.fits(self.doc.as_ref()) {
             return;
         }
+        if command != Command::What {
+            self.stop_asking();
+        }
         if command.is_flat() {
             self.leave_space();
         }
@@ -872,6 +883,7 @@ impl App {
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
+            Command::What => self.ask_what(),
             Command::Guide => self.guide_or_not(),
             Command::Script => self.script_or_not(),
             Command::Reload => {
@@ -1206,6 +1218,9 @@ impl App {
             }
             return;
         }
+        if key == Key::Escape && self.stop_asking() {
+            return;
+        }
         if self.point_key(key, mods) {
             return;
         }
@@ -1279,6 +1294,7 @@ impl App {
             (_, Key::Letter('4')) => Command::Default,
             (_, Key::Home) => Command::Fit,
             (_, Key::F1) => Command::Guide,
+            (_, Key::Letter('?')) => Command::What,
             (_, Key::F(7)) => Command::Check,
             (_, Key::F8) => Command::Update,
             (_, Key::F9) => Command::Script,
