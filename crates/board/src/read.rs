@@ -1238,7 +1238,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Moves a footprint's drawing onto the board.
 /// Where KiCad puts a footprint's text from an older file. It goes from the board to the footprint
 /// and back several times, and rounds each time.
 fn old_text_position(fp: &Transform, p: Pt) -> Pt {
@@ -1247,6 +1246,7 @@ fn old_text_position(fp: &Transform, p: Pt) -> Pt {
     fp.apply(fp.invert(moved))
 }
 
+/// Moves a footprint's drawing onto the board.
 fn place(g: Geometry, fp: &Transform) -> Geometry {
     let quarter = fp.rotate.normalized().0 % 90.0 == 0.0;
     match g {

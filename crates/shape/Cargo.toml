@@ -1,6 +1,6 @@
 [package]
 name = "ecad-shape"
-description = "Distances between copper shapes, as KiCad measures them"
+description = "Outlines of board items and the distances between them, as KiCad measures them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

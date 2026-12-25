@@ -11,7 +11,9 @@ use ecad_poly::angle::rotated;
 use ecad_poly::{CornerSet, Corners, Fit, PolySet, Polygon, Ring, Segment, edges};
 use ecad_rules::{Checker, Item, Kind, NoShapes, Rules};
 use ecad_scene::{BarcodeDrawing, Copper, DimensionDrawing, text_pen, text_style};
+use ecad_sexpr::NodeId;
 use ecad_text::Style;
+use std::collections::HashMap;
 
 /// A rounded pad whose straight sides are shorter than this is a circle.
 const SHORTEST_SIDE: Nm = 100;
@@ -22,6 +24,8 @@ pub struct Outlines<'a> {
     pub board: &'a Board,
     max_error: Nm,
     copper: Copper,
+    /// Where each footprint is in the board's list.
+    numbers: HashMap<NodeId, u32>,
     /// Set if rules say how large mask openings are.
     masks: Option<Checker<'a>>,
 }
@@ -282,7 +286,8 @@ impl<'a> Outlines<'a> {
 
     /// Mask openings are only as large as the items themselves say.
     pub fn without_rules(board: &'a Board, max_error: Nm) -> Outlines<'a> {
-        Outlines { board, max_error, copper: Copper::new(board), masks: None }
+        let numbers = board.footprints.iter().zip(0..).map(|(f, i)| (f.node, i)).collect();
+        Outlines { board, max_error, copper: Copper::new(board), numbers, masks: None }
     }
 
     /// Whether a pad or via has copper on a layer. Otherwise only its hole counts there.
@@ -294,16 +299,15 @@ impl<'a> Outlines<'a> {
             l => l,
         };
         match item {
-            Item::Pad(f, p) => p.layers.contains(layer) && self.copper.has_pad(self.number(f), p, copper),
+            Item::Pad(f, p) => {
+                let number = self.numbers.get(&f.node).copied().unwrap_or(u32::MAX);
+                p.layers.contains(layer) && self.copper.has_pad(number, p, copper)
+            }
             Item::Via(v) => v.layers().contains(copper) && self.copper.has_via(v, copper),
             _ => false,
         }
     }
 
-    /// Footprints are part of the board's list, so their place in it can be measured.
-    fn number(&self, f: &Footprint) -> u32 {
-        self.board.footprints.element_offset(f).unwrap_or(usize::MAX) as u32
-    }
 
     /// How much larger than its copper the mask opening over an item is on each side.
     pub fn mask_growth(&self, item: Item<'_>, layer: Layer) -> Nm {
