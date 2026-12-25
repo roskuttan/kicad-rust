@@ -4,6 +4,7 @@
 use crate::app::{App, Command, Wake};
 use crate::document::{Document, Target};
 use crate::drawing::{Drawing, Tool, only_named};
+use crate::exchange;
 use crate::icons::Icon;
 use crate::input::Key;
 use crate::joins::Rewired;
@@ -496,7 +497,20 @@ impl App {
     pub(crate) fn choose_footprint(&mut self) {
         self.cancel_move();
         let Some(doc) = &self.doc else { return };
-        let Some(pages) = &doc.pages else { return };
+        let folder = doc.path.parent().map(Path::to_owned).unwrap_or_default();
+        let Some(pages) = &doc.pages else {
+            let parts = doc.chosen_parts();
+            if parts.is_empty() {
+                return self.tell("Select a part first".to_owned(), false);
+            }
+            let kind = Kind::Footprint(exchange::fit(&doc.board, &parts));
+            let counts = exchange::used(&doc.board);
+            self.shelves.want(&folder, true, &self.compute, &self.wake);
+            self.drop_tool();
+            self.select(parts.into_iter().map(Target::Part).collect());
+            let used = self.shelves.shelf(&kind).named(&counts);
+            return self.choose(kind, used);
+        };
         let owner = |t: &Target| match *t {
             Target::Part(p) => Some(p),
             Target::Item(i) => doc.part_of(i),
@@ -514,7 +528,6 @@ impl App {
         let nodes: Vec<NodeId> = parts.iter().map(|p| p.1).collect();
         let fit = Fit::new(&pages.design, pages.design.sheets[pages.sheet].page, &nodes);
         let counts = shelf::footprints(&pages.design, None);
-        let folder = doc.path.parent().map(Path::to_owned).unwrap_or_default();
         self.shelves.want(&folder, true, &self.compute, &self.wake);
         self.drop_tool();
         self.select(parts.into_iter().map(|p| Target::Part(p.0)).collect());
@@ -637,8 +650,12 @@ impl App {
         if self.shelves.arrive() {
             let chosen = c.found.get(c.chosen).map(|h| h.at);
             let shelf = self.shelves.shelf(&c.kind);
-            if let (Kind::Footprint(_), Some(doc)) = (&c.kind, design_of(self.doc.as_ref())) {
-                c.used = shelf.named(&shelf::footprints(doc, None));
+            if let (Kind::Footprint(_), Some(doc)) = (&c.kind, &self.doc) {
+                let counts = match &doc.pages {
+                    Some(pages) => shelf::footprints(&pages.design, None),
+                    None => exchange::used(&doc.board),
+                };
+                c.used = shelf.named(&counts);
             }
             c.search(&shelf);
             // It may have been missing only until now.
@@ -795,7 +812,10 @@ impl App {
         } else if let Some(hit) = go {
             if let Kind::Footprint(_) = c.kind {
                 let id = shelf.known(&c.used, hit.at).id.clone();
-                self.set(&Setting::Field("Footprint".to_owned()), &id);
+                match self.on_schematic() {
+                    true => drop(self.set(&Setting::Field("Footprint".to_owned()), &id)),
+                    false => self.exchange_footprints(&id),
+                }
             } else {
                 self.hold(&mut c, &hit);
             }

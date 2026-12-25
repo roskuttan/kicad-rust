@@ -5,10 +5,11 @@ use crate::document::{Document, Target, footprint_of};
 use crate::follow::Followers;
 use crate::theme;
 use ecad_board::{Board, NetId, PadKind};
-use ecad_connect::{Anchor, Groups, Place, missing};
-use ecad_geom::Pt;
+use ecad_connect::{Anchor, Gap, GapEnd, Groups, Network, Part, Place, anchors_in, missing};
+use ecad_geom::{Pt, Rect};
 use ecad_scene::Source;
 use ecad_sexpr::NodeId;
+use ecad_shape::item::Outlines;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -22,7 +23,16 @@ const MOST_PAIRS: usize = 10_000_000;
 #[derive(Clone, Copy, Debug)]
 pub struct Line {
     pub net: NetId,
-    pub ends: [Anchor; 2],
+    pub ends: [End; 2],
+}
+
+/// Where a missing connection ends. On a copper area that is the nearest place of its edge.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct End {
+    pub node: NodeId,
+    pub at: Pt,
+    /// As in [`Anchor`].
+    group: u32,
 }
 
 impl Line {
@@ -43,13 +53,18 @@ pub struct Loose {
 
 impl Loose {
     pub(crate) fn of(board: &Board) -> Loose {
-        let nets = ecad_connect::anchors(board, CURVES, None);
-        let of_net = |(&net, all): (&NetId, &Vec<Anchor>)| {
-            let line = |ends: [usize; 2]| Line { net, ends: ends.map(|i| all[i]) };
-            let places: Vec<Place> = all.iter().map(Anchor::place).collect();
-            missing(&places).into_iter().map(line).collect::<Vec<_>>()
+        let outlines = Outlines::without_rules(board, CURVES);
+        let network = Network::new(&outlines);
+        let (nets, gaps) = rayon::join(|| anchors_in(&network, None), || network.gaps());
+        let groups: HashMap<Part, u32> = (0..)
+            .zip(network.clusters())
+            .flat_map(|(g, all)| all.into_iter().map(move |p| (p, g)))
+            .collect();
+        let end = |e: GapEnd| {
+            Some(End { node: network.node(e.part)?, at: e.at, group: *groups.get(&e.part)? })
         };
-        let mut lines: Vec<Line> = nets.par_iter().flat_map_iter(of_net).collect();
+        let line = |g: &Gap| Some(Line { net: g.net, ends: [end(g.ends[0])?, end(g.ends[1])?] });
+        let mut lines: Vec<Line> = gaps.iter().filter_map(line).collect();
         let nodes = |l: &Line| l.ends.map(|e| e.node);
         lines.sort_by(|a, b| a.length().total_cmp(&b.length()).then(nodes(a).cmp(&nodes(b))));
         Loose { nets, lines, shown: None }
@@ -254,14 +269,21 @@ impl App {
         loose.shown = Some(next);
         let line = loose.lines[next];
         let ends = line.ends.map(|e| doc.item_at(e.node));
-        let name = |t: Option<Target>| t.map_or(String::new(), |t| doc.place_name(t));
+        let area = || "the copper area".to_owned();
+        let name = |t: Option<Target>| t.map_or_else(area, |t| doc.place_name(t));
         let (from, to) = (name(ends[0]), name(ends[1]));
         let (net, length) = (
             doc.net_name(line.net).to_owned(),
             self.unit.length((line.length() / 1e4).round() * 1e4),
         );
-        self.select(ends.into_iter().flatten().collect());
-        self.zoom_to_selection();
+        let ends: Vec<Target> = ends.into_iter().flatten().collect();
+        let around =
+            line.ends.iter().fold(doc.bounds_of(&ends), |area, e| area.union(Rect::of([e.at])));
+        self.select(ends);
+        match self.in_space() {
+            true => self.zoom_to_selection(),
+            false => self.zoom_to(around),
+        }
         self.loose = true;
         self.tell(format!("{} of {count}: {net} from {from} to {to}, {length}", next + 1), false);
     }

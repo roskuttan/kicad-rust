@@ -16,7 +16,10 @@ fn text(p: &Person) -> String {
 
 fn on_board() -> Person {
     let board = ecad_board::Board::parse(board()).unwrap();
-    Person::at(Document::new("look.kicad_pcb".into(), board))
+    // Printing writes next to the board.
+    let dir = std::env::temp_dir().join(format!("ecad-look-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    Person::at(Document::new(dir.join("look.kicad_pcb"), board))
 }
 
 #[test]

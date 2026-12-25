@@ -266,9 +266,14 @@ fn a_copy_gets_the_next_free_reference() {
     // R3 is on the other sheet.
     assert_eq!(p.has(), ["Part  R4"]);
     assert_eq!((p.symbol("R1"), p.symbol("R4")), ([50.8, 50.8], [50.8, 81.28]));
+    // A sheet is used once more, with numbers of its own for the parts in it.
+    let sheets = |p: &Person| p.doc().pages.as_ref().unwrap().design.sheets.len();
+    let before = sheets(&p);
     p.clicks(110.0, 60.0);
     p.command('d');
-    assert!(p.app.notice.as_ref().unwrap().text.contains("Sheets"));
+    assert_eq!(sheets(&p), before + 1);
+    p.command('z');
+    assert_eq!(sheets(&p), before);
 }
 
 #[test]
