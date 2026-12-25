@@ -402,3 +402,73 @@ fn channels_look_alike() {
     let last = apart[1] - apart[0];
     assert!([apart[0], apart[1], last].iter().filter(|p| in_line(p)).count() >= 2, "{apart:?}");
 }
+
+/// A connector with two rows of pins along x at `rows`, drawn with `lines` and a courtyard around the pins.
+fn socket(lib: &str, name: &str, at: &str, rows: [f64; 2], pins: usize, lines: &[[f64; 4]]) -> String {
+    let half = (pins / 2 - 1) as f64 * 0.4;
+    let pads: String = (0..pins).map(|i| {
+        let (x, y) = (-half + (i % (pins / 2)) as f64 * 0.8, rows[i / (pins / 2)]);
+        format!(r#"(pad "{}" smd rect (at {x} {y}) (size 0.5 1) (layers "F.Cu") (net "{name}{i}"))"#, i + 1)
+    }).collect();
+    let lines: String = lines.iter().map(|[a, b, c, d]| {
+        format!(r#"(fp_line (start {a} {b}) (end {c} {d}) (stroke (width 0.1) (type solid)) (layer "F.SilkS"))"#)
+    }).collect();
+    let (x, y0, y1) = (half + 1.0, rows[0].min(rows[1]) - 1.0, rows[0].max(rows[1]) + 1.0);
+    format!(
+        r#"(footprint "{lib}" (layer "F.Cu") (at {at}) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS")) {lines} {pads}
+        (fp_rect (start -{x} {y0}) (end {x} {y1}) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd")))"#
+    )
+}
+
+fn board_of(parts: &[String]) -> Board {
+    Board::parse(format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user)) {})"#,
+        parts.concat()
+    )).unwrap()
+}
+
+#[test]
+fn two_connectors_of_one_module_stay_together() {
+    let module = [[-20.0, -20.0, 20.0, -20.0], [20.0, -20.0, 20.0, 20.0], [20.0, 20.0, -20.0, 20.0], [-20.0, 20.0, -20.0, -20.0]];
+    let mut parts = vec![
+        socket("Modules:Conn_Left", "J1", "50 50", [-15.0, -12.0], 40, &module),
+        socket("Modules:Conn_Right", "J2", "50 50.5 90", [12.0, 15.0], 40, &module),
+    ];
+    // Without a drawing in common they are only two connectors.
+    parts.push(socket("Modules:Conn_Other", "J3", "50 50", [-1.5, 1.5], 10, &[]));
+    let mut b = board_of(&parts);
+    let roles = Roles::of(&b);
+    let best = arrange(&b, roles, &Options::default(), &|_| true).swap_remove(0);
+    assert!(best.no_room.is_empty(), "{:?}", best.no_room);
+    b.edit("Place", |e| best.apply(e)).unwrap();
+    assert_eq!(place(&b, "J1"), place(&b, "J2"));
+    assert_ne!(place(&b, "J1").0, place(&b, "J3").0);
+    let area = Rect::of(b.shapes.iter().flat_map(|s| match s.geometry {
+        ecad_geom::Geometry::Rect { a, b, .. } => [a, b],
+        _ => panic!("{:?}", s.geometry),
+    }));
+    let at = place(&b, "J1").0;
+    assert!(area.contains(at - pt(20 * MM, 20 * MM)) && area.contains(at + pt(20 * MM, 20 * MM)), "the module lies over the board");
+}
+
+#[test]
+fn a_connector_goes_into_its_cage() {
+    // Open to the right in its own drawing, which is three quarter turns from where pin 1 of the connector looks.
+    let line = |a: f64, b: f64, c: f64, d: f64| {
+        format!(r#"(fp_line (start {a} {b}) (end {c} {d}) (stroke (width 0.1) (type solid)) (layer "F.Fab"))"#)
+    };
+    let pad = |x: f64, y: f64| format!(r#"(pad "" thru_hole circle (at {x} {y}) (size 1.4 1.4) (drill 1) (layers "*.Cu") (net "GND"))"#);
+    let cage = format!(
+        r#"(footprint "Conn:SFP_Cage" (layer "F.Cu") (at 80 80) (property "Reference" "J5" (at 0 0) (layer "F.SilkS")) {} {})"#,
+        [line(-10.0, -8.0, 38.0, -8.0), line(38.0, -8.0, 38.0, 8.0), line(38.0, 8.0, -10.0, 8.0), line(-10.0, 8.0, -10.0, -8.0)].concat(),
+        [pad(-6.0, -7.0), pad(-6.0, 7.0), pad(10.0, -7.0), pad(10.0, 7.0), pad(20.0, -7.0), pad(20.0, 7.0)].concat(),
+    );
+    let mut b = board_of(&[cage, socket("Conn:SFP_1x20", "J6", "80 81", [-4.1, 4.1], 20, &[]), socket("Conn:Header", "J7", "80 79", [-1.5, 1.5], 10, &[])]);
+    let roles = Roles::of(&b);
+    let best = arrange(&b, roles, &Options::default(), &|_| true).swap_remove(0);
+    b.edit("Place", |e| best.apply(e)).unwrap();
+    let (cage, inner) = (place(&b, "J5"), place(&b, "J6"));
+    assert_eq!(cage.0, inner.0);
+    // Pin 1 looks up in the connector's own drawing.
+    assert_eq!((inner.1 + 90.0 - cage.1).rem_euclid(360.0), 0.0, "{cage:?} {inner:?}");
+}

@@ -956,6 +956,7 @@ dependencies = [
 name = "ecad-finish"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
  "ecad-arrange",
  "ecad-autoroute",
  "ecad-board",
@@ -965,6 +966,8 @@ dependencies = [
  "ecad-fab",
  "ecad-fill",
  "ecad-geom",
+ "ecad-guide",
+ "ecad-intent",
  "ecad-library",
  "ecad-paper",
  "ecad-poly",

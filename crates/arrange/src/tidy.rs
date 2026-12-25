@@ -5,7 +5,7 @@ use crate::anneal::Found;
 use crate::moves::Moves;
 use crate::problem::{Problem, shifted};
 use crate::random::Random;
-use crate::state::State;
+use crate::state::{Bounds, State};
 use ecad_geom::{Nm, Rect};
 
 /// Neighbours are at most this far apart, compared with the size of a typical part.
@@ -58,21 +58,21 @@ impl Lines {
     }
 
     /// Pairs in line between the parts of a change and all others, and within the change.
-    fn of(&self, all: &[Body], change: &[u32]) -> f64 {
+    fn of(&self, all: &mut Bodies, change: &[u32]) -> f64 {
         let mut sum = 0.0;
         for (k, &i) in change.iter().enumerate() {
-            let own = &all[i as usize];
-            let reach = own.extent.grown(self.near + SAME);
-            for (j, other) in all.iter().enumerate() {
-                // Nearly all are too far away, which is quick to see.
-                let r = &other.extent;
-                let is_near = (r.min.x <= reach.max.x) & (r.max.x >= reach.min.x) & (r.min.y <= reach.max.y) & (r.max.y >= reach.min.y);
-                if !is_near || j == i as usize || own.is_empty || other.is_empty || own.side != other.side {
+            let own = &all.list[i as usize];
+            if own.is_empty {
+                continue;
+            }
+            all.near.clear();
+            all.bounds.find(&own.extent.grown(self.near + SAME + 1), &mut all.near);
+            for &j in &all.near {
+                let other = &all.list[j as usize];
+                if j == i || other.is_empty || own.side != other.side || change[..k].contains(&j) {
                     continue;
                 }
-                if !change[..k].contains(&(j as u32)) {
-                    sum += self.pair((&own.extent, &own.copper), (&other.extent, &other.copper));
-                }
+                sum += self.pair((&own.extent, &own.copper), (&other.extent, &other.copper));
             }
         }
         sum
@@ -86,6 +86,31 @@ struct Body {
     side: usize,
     extent: Rect,
     copper: Rect,
+}
+
+/// All parts, and which of them are near a place.
+struct Bodies {
+    list: Vec<Body>,
+    bounds: Bounds,
+    near: Vec<u32>,
+}
+
+impl Bodies {
+    fn new(state: &State) -> Bodies {
+        let count = state.places.len();
+        let list = (0..count).map(|i| Body::of(state, i)).collect();
+        let mut all = Bodies { list, bounds: Bounds::new(count), near: Vec::new() };
+        (0..count as u32).for_each(|i| all.set(state, i));
+        all
+    }
+
+    fn set(&mut self, state: &State, i: u32) {
+        let body = Body::of(state, i as usize);
+        if !body.is_empty {
+            self.bounds.set(i as usize, body.extent);
+        }
+        self.list[i as usize] = body;
+    }
 }
 
 impl Body {
@@ -106,7 +131,7 @@ pub fn tidy(problem: &Problem, moves: &Moves, found: &Found, tries: u64, seed: u
     }
     let lines = Lines::new(problem);
     let mut random = Random::new(seed);
-    let mut all: Vec<Body> = (0..problem.parts.len()).map(|i| Body::of(&state, i)).collect();
+    let mut all = Bodies::new(&state);
     let (mut change, mut parts) = (Vec::new(), Vec::new());
     let window = f64::from(lines.near) * 3.0;
     for k in 0..tries {
@@ -116,16 +141,16 @@ pub fn tidy(problem: &Problem, moves: &Moves, found: &Found, tries: u64, seed: u
         parts.clear();
         parts.extend(change.iter().map(|c| c.0));
         let limit = -heat * random.part().max(1e-300).ln();
-        let (before, lines_before) = (state.cost.total(OVERLAP), lines.of(&all, &parts));
+        let (before, lines_before) = (state.cost.total(OVERLAP), lines.of(&mut all, &parts));
         let shape = state.try_shape(&change).total(OVERLAP);
-        parts.iter().for_each(|&i| all[i as usize] = Body::of(&state, i as usize));
-        let gain = (lines.of(&all, &parts) - lines_before) * lines.worth;
+        parts.iter().for_each(|&i| all.set(&state, i));
+        let gain = (lines.of(&mut all, &parts) - lines_before) * lines.worth;
         let hopeless = shape - before - gain > limit + 20.0 * lines.worth;
         if !hopeless && state.try_wires().total(OVERLAP) - before - gain <= limit {
             state.keep();
         } else {
             state.undo();
-            parts.iter().for_each(|&i| all[i as usize] = Body::of(&state, i as usize));
+            parts.iter().for_each(|&i| all.set(&state, i));
         }
     }
     to_the_edge(&mut state, moves);

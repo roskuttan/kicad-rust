@@ -49,7 +49,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | The window | [app-window](docs/notes/app-window.md), [guided-path](docs/notes/guided-path.md) |
 | Schematics | [schematic-parts](docs/notes/schematic-parts.md), [neat-schematics](docs/notes/neat-schematics.md), [electrical-checks](docs/notes/electrical-checks.md), [assembly-variants](docs/notes/assembly-variants.md) |
 | Rules, copper fills, design checks | [design-rules](docs/notes/design-rules.md), [design-checks](docs/notes/design-checks.md) |
-| Placing and routing | [part-placement](docs/notes/part-placement.md), [autorouter](docs/notes/autorouter.md), [autorouter-tests](docs/notes/autorouter-tests.md), [router](docs/notes/router.md), [length-tuning](docs/notes/length-tuning.md) |
+| Placing and routing | [part-placement](docs/notes/part-placement.md), [whole-boards](docs/notes/whole-boards.md), [autorouter](docs/notes/autorouter.md), [autorouter-tests](docs/notes/autorouter-tests.md), [router](docs/notes/router.md), [length-tuning](docs/notes/length-tuning.md) |
 | Signals, power, EMC | [signal-guide](docs/notes/signal-guide.md) |
 | Simulation | [simulation](docs/notes/simulation.md), [board-simulation](docs/notes/board-simulation.md) |
 | Libraries | [part-library](docs/notes/part-library.md) |

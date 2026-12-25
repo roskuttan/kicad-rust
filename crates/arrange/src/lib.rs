@@ -37,10 +37,11 @@ pub mod spot;
 pub mod state;
 pub mod tidy;
 pub mod trial;
+pub mod unit;
 
 pub use measure::Report;
 pub use proposal::{PartMove, Proposal, old_tracks};
-pub use trial::{Trial, place_and_route, try_out};
+pub use trial::{Prepare, Trial, place_and_route, place_and_route_with, try_out};
 
 use anneal::{Found, Plan, Start, search};
 use ecad_board::Board;
@@ -65,6 +66,9 @@ pub struct Options {
     pub move_connectors: bool,
     /// Parts may go to the other side of the board.
     pub both_sides: bool,
+    /// How much larger than its parts a board gets that nobody drew an edge for. Boards of people lie
+    /// around 1.8.
+    pub room: f64,
     /// How long to search, compared with the usual time.
     pub effort: f64,
     /// How many different layouts to give.
@@ -83,6 +87,7 @@ impl Default for Options {
             stay: HashSet::new(),
             move_connectors: false,
             both_sides: false,
+            room: 1.6,
             effort: 1.0,
             count: 3,
             seed: 1,
