@@ -4,6 +4,7 @@ mod files;
 mod info;
 mod netlist;
 mod place;
+mod roles;
 mod roundtrip;
 mod script;
 mod serve;
@@ -26,6 +27,7 @@ ecad: tools for KiCad boards and schematics
       --delete-extra  --by-reference  --keep-footprints  --locked-too
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin
+  ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
   ecad script BOARD SCRIPT      read and change a board with a script; \"-\" reads it from the input
       -o FILE  save there       --try  save nothing
   ecad script --guide           how to write scripts, also for a language model
@@ -45,6 +47,7 @@ fn main() -> ExitCode {
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
+        ["roles", board, options @ ..] => roles::run(board, options),
         ["script", "--guide"] => {
             print!("{}", ecad_script::GUIDE);
             Ok(ExitCode::SUCCESS)

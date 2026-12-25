@@ -569,6 +569,7 @@ dependencies = [
  "ecad-geom",
  "ecad-library",
  "ecad-render",
+ "ecad-roles",
  "ecad-scene",
  "ecad-schematic",
  "ecad-script",
@@ -690,6 +691,16 @@ dependencies = [
  "ecad-scene",
  "pollster 0.4.0",
  "wgpu",
+]
+
+[[package]]
+name = "ecad-roles"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-schematic",
+ "ecad-sexpr",
 ]
 
 [[package]]
