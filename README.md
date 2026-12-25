@@ -17,6 +17,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `poly` | Joins, cuts and grows polygons, with the same points as KiCad |
 | `shape` | The outlines of everything on a board, the distances between them, the board's edge and courtyards |
 | `connect` | What touches what, and the nets that copper takes from pads and zones |
+| `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
 | `script` | Scripts that read and change boards, in [PartScript](https://github.com/roskuttan/PartScript). Its [guide](crates/script/GUIDE.md) is also for language models |
