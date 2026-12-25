@@ -94,6 +94,21 @@ impl ArcLine {
         }
     }
 
+    /// The part from one of its points to another one further on.
+    pub fn part(&self, start: Pt, end: Pt) -> ArcLine {
+        let angle = |p: Pt| of(p.vec() - self.center.vec());
+        let forward = normalized(angle(end) - angle(start));
+        let sweep = if self.sweep < 0.0 { forward - 360.0 } else { forward };
+        let mid = (turned(start.vec() - self.center.vec(), -sweep / 2.0) + self.center.vec()).round();
+        ArcLine::new(Arc { start, mid, end }, self.width)
+    }
+
+    /// Where the endless line through two points crosses it.
+    pub fn cross_line(&self, line: &Segment) -> impl Iterator<Item = Pt> + '_ {
+        let all = (line.a != line.b).then(|| self.round().cross_line(line));
+        all.into_iter().flatten().flatten().filter(|&p| self.faces(p))
+    }
+
     /// Points on the arc, ends included.
     pub fn points(&self, max_error: Nm) -> Vec<Pt> {
         arc_points_about(&self.arc, self.center, self.radius, self.width, max_error)

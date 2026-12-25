@@ -106,7 +106,7 @@ impl Round {
         self.cross_line(&s).into_iter().flatten().filter(move |&p| s.distance_sq_to(p) <= 3)
     }
 
-    fn cross_line(&self, s: &Segment) -> [Option<Pt>; 2] {
+    pub(crate) fn cross_line(&self, s: &Segment) -> [Option<Pt>; 2] {
         let d = (s.b.x as i64 - s.a.x as i64, s.b.y as i64 - s.a.y as i64);
         let length = d.0 * d.0 + d.1 * d.1;
         let middle = if length == 0 {
