@@ -37,6 +37,8 @@ pub struct Joined<'a> {
     at: ByNode<u32>,
     /// The nodes where pins can be entered.
     ports: Vec<(u32, u32)>,
+    /// Where vias are by now, if not at their points of the grid.
+    pub moved: Option<&'a ByNode<u32>>,
 }
 
 impl<'a> Joined<'a> {
@@ -46,7 +48,7 @@ impl<'a> Joined<'a> {
         let mut ports: Vec<(u32, u32)> = pins.iter().enumerate().flat_map(ports).collect();
         ports.sort_unstable();
         let leaders = (0..count as u32).collect();
-        let mut own = Joined { router, islands, leaders, first_island: pins.len(), at: ByNode::default(), ports };
+        let mut own = Joined { router, islands, leaders, first_island: pins.len(), at: ByNode::default(), ports, moved: None };
         let mut by_group = HashMap::new();
         for (i, &p) in pins.iter().enumerate() {
             let first = *by_group.entry(router.task.pins[p as usize].group).or_insert(i);
@@ -68,7 +70,10 @@ impl<'a> Joined<'a> {
     }
 
     fn island_at(&self, node: u32) -> Option<usize> {
-        let island = self.islands?.at_cell(&self.router.maps.grid, node as usize)?;
+        let grid = &self.router.maps.grid;
+        let (layer, cell) = (node as usize / grid.sheet, node % grid.sheet as u32);
+        let cell = self.moved.and_then(|m| m.get(&cell)).copied().unwrap_or(cell);
+        let island = self.islands?.at_cell(grid, layer * grid.sheet + cell as usize)?;
         Some(self.first_island + island as usize)
     }
 

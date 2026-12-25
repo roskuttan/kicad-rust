@@ -12,10 +12,13 @@ ecad-compute.workspace = true
 ecad-connect.workspace = true
 ecad-fill.workspace = true
 ecad-geom.workspace = true
+ecad-intent.workspace = true
 ecad-poly.workspace = true
+ecad-roles.workspace = true
 ecad-rules.workspace = true
 ecad-sexpr.workspace = true
 ecad-shape.workspace = true
+ecad-signal.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]

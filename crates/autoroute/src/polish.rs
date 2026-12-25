@@ -42,16 +42,17 @@ fn crossing(a: Vec2, d: Vec2, b: Vec2, e: Vec2) -> Option<Vec2> {
 const WAYS: [Vec2; 4] = [Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(1.0, 1.0), Vec2::new(1.0, -1.0)];
 
 /// Where ends of tracks of a net meet.
-struct Joint {
-    at: Vec2,
+pub(crate) struct Joint {
+    pub net: u32,
+    pub at: Vec2,
     /// Strands, and whether it is their last point.
-    ends: Vec<(usize, bool)>,
-    vias: Vec<usize>,
+    pub ends: Vec<(usize, bool)>,
+    pub vias: Vec<usize>,
 }
 
-type Key = (u32, u64, u64);
+pub(crate) type Key = (u32, u64, u64);
 
-fn key(net: u32, p: Vec2) -> Key {
+pub(crate) fn key(net: u32, p: Vec2) -> Key {
     (net, p.x.to_bits(), p.y.to_bits())
 }
 
@@ -75,10 +76,10 @@ impl Tidy<'_> {
         }
     }
 
-    fn joints(&self, nets: &BTreeSet<u32>) -> Vec<Joint> {
+    pub(crate) fn joints(&self, nets: &BTreeSet<u32>) -> Vec<Joint> {
         let mut all: BTreeMap<Key, Joint> = BTreeMap::new();
         let mut at = |net: u32, p: Vec2, f: &dyn Fn(&mut Joint)| {
-            f(all.entry(key(net, p)).or_insert_with(|| Joint { at: p, ends: Vec::new(), vias: Vec::new() }));
+            f(all.entry(key(net, p)).or_insert_with(|| Joint { net, at: p, ends: Vec::new(), vias: Vec::new() }));
         };
         for (i, s) in self.strands.iter().enumerate().filter(|(_, s)| nets.contains(&s.net)) {
             at(s.net, s.points[0], &|j| j.ends.push((i, false)));
@@ -123,7 +124,7 @@ impl Tidy<'_> {
         self.pins_at(net, layer, p).next().is_some()
     }
 
-    fn pins_at(&self, net: u32, layer: usize, p: Vec2) -> impl Iterator<Item = u32> {
+    pub(crate) fn pins_at(&self, net: u32, layer: usize, p: Vec2) -> impl Iterator<Item = u32> {
         let near = p.round();
         let task = self.task;
         task.nets[net as usize].pins.iter().copied().filter(move |&i| {
@@ -133,10 +134,10 @@ impl Tidy<'_> {
 
     /// Moves a joint to where its tracks look best.
     fn settle(&mut self, joint: &Joint) -> bool {
-        let Some(net) = joint.ends.first().map(|e| self.strands[e.0].net) else { return false };
+        let net = joint.net;
         // An earlier change may have moved it.
         let own = |s: &Strand, last: bool| if last { s.points[s.points.len() - 1] } else { s.points[0] };
-        if joint.ends.iter().any(|&(i, last)| own(&self.strands[i], last) != joint.at) {
+        if joint.ends.is_empty() || joint.ends.iter().any(|&(i, last)| own(&self.strands[i], last) != joint.at) {
             return false;
         }
         let layers: BTreeSet<usize> = joint.ends.iter().map(|e| self.strands[e.0].layer).collect();

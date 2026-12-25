@@ -644,10 +644,13 @@ dependencies = [
  "ecad-fill",
  "ecad-geom",
  "ecad-guide",
+ "ecad-intent",
  "ecad-poly",
+ "ecad-roles",
  "ecad-rules",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-signal",
  "rayon",
  "serde_json",
 ]

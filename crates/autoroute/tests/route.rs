@@ -67,9 +67,9 @@ fn pads_side_by_side_get_a_straight_track() {
     let mut b = board(&[(5.0, 10.0, "A"), (15.0, 10.0, "A")], "");
     let found = routed(&mut b, 1);
     assert_eq!((found.wanted, found.open.len(), found.copper.vias.len()), (1, 0, 0));
-    // It ends well inside of the pads.
-    assert_eq!(found.copper.tracks.len(), 1);
-    assert!((9.3..=10.0).contains(&found.copper.length()), "{found:?}");
+    // From the middle of one pad to that of the other.
+    let ends: Vec<_> = found.copper.tracks.iter().map(|t| (t.a.x + t.b.x, t.a.y, t.b.y)).collect();
+    assert_eq!((ends, found.copper.length()), (vec![(20_000_000, 10_000_000, 10_000_000)], 10.0));
     assert_eq!((open(&b), too_close(&b)), (0, 0));
 }
 
@@ -195,4 +195,48 @@ fn boards_without_connections_are_fine() {
     assert_eq!((found.wanted, found.copper.tracks.len()), (0, 0));
     let found = routed(&mut board(&[(5.0, 5.0, "A"), (10.0, 10.0, "B")], ""), 1);
     assert_eq!((found.wanted, found.copper.tracks.len()), (0, 0));
+}
+
+#[test]
+fn tracks_look_as_if_drawn_by_hand() {
+    let mut b = board(&[
+        (3.0, 3.03, "A"), (17.0, 16.0, "A"), (3.0, 6.0, "B"), (15.51, 4.0, "B"), (10.0, 2.0, "C"), (9.4, 18.0, "C"),
+        (2.0, 12.0, "D"), (18.0, 12.33, "D"), (10.0, 10.0, "D"),
+    ], "");
+    let found = routed(&mut b, 1);
+    assert_eq!((found.open.len(), too_close(&b)), (0, 0));
+    for t in &found.copper.tracks {
+        let (x, y) = ((t.a.x - t.b.x).abs(), (t.a.y - t.b.y).abs());
+        assert!(x < 3 || y < 3 || (x - y).abs() < 3, "odd angle: {t:?}");
+        assert!(x.max(y) >= 100_000, "tiny: {t:?}");
+    }
+    // Each pad has a track that ends in its middle.
+    for p in b.footprints.iter().flat_map(|f| &f.pads) {
+        let is_end = |q: ecad_geom::Pt| q.distance(p.position) < 1_000.0;
+        assert!(found.copper.tracks.iter().any(|t| is_end(t.a) || is_end(t.b)), "{:?}", p.position);
+    }
+}
+
+#[test]
+fn grounds_get_wider_tracks_where_there_is_room() {
+    let mut b = board(&[(3.0, 5.0, "GND"), (17.0, 5.0, "GND"), (3.0, 10.0, "A"), (17.0, 10.0, "A")], "");
+    let found = routed(&mut b, 1);
+    let widths = |net: &str| -> Vec<i32> {
+        found.copper.tracks.iter().filter(|t| b.nets[t.net.0 as usize] == net).map(|t| t.width).collect()
+    };
+    assert_eq!((widths("GND"), widths("A")), (vec![400_000], vec![200_000]));
+    assert_eq!((found.open.len(), too_close(&b)), (0, 0));
+}
+
+#[test]
+fn pads_with_one_spoke_get_another_bridge() {
+    let zone = r#"(zone (net "G") (layer "F.Cu") (uuid "z") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25)
+        (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy 0.5 0.5) (xy 19.5 0.5) (xy 19.5 19.5) (xy 0.5 19.5))))"#;
+    // Others are in the way of three of the four spokes, but not of a slanted track.
+    let mut b = board(&[(10.0, 10.0, "G"), (8.4, 10.0, "A"), (11.6, 10.0, "B"), (10.0, 8.4, "C"), (5.0, 15.0, "G")], zone);
+    let found = routed(&mut b, 1);
+    let [t] = &found.copper.tracks[..] else { panic!("{found:?}") };
+    let (x, y) = ((t.b.x - 10_000_000).abs(), (t.b.y - 10_000_000).abs());
+    assert!(x == y && x > 750_000, "{t:?}");
+    assert_eq!(too_close(&b), 0);
 }

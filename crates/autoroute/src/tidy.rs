@@ -14,16 +14,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub struct Strand {
     pub net: u32,
     /// The wire of the net that it belongs to.
-    wire: usize,
+    pub(crate) wire: usize,
     pub layer: usize,
     pub half: f64,
     pub points: Vec<Vec2>,
-    handles: Vec<Handle>,
+    pub(crate) handles: Vec<Handle>,
 }
 
 #[derive(Clone, Debug)]
 pub struct PlacedVia {
     pub net: u32,
+    /// Its point on a layer of the grid.
+    pub cell: u32,
     pub at: Vec2,
     pub half: f64,
     pub drill: f64,
@@ -170,7 +172,11 @@ fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     guard(router, &mut tidy);
     let nets: Vec<u32> = router.nets();
     let open = count_open(router);
-    tidy.polish_nets(router, &nets, open, router.task.bounds.grown(1_000_000));
+    let board = router.task.bounds.grown(1_000_000);
+    tidy.change(router, &nets, open, board, "polished", &|t, nets, area| t.polish(nets, area));
+    let power: Vec<u32> = nets.into_iter().filter(|&n| router.task.nets[n as usize].power.is_some()).collect();
+    let open = count_open(router);
+    tidy.change(router, &power, open, board, "widened", &|t, nets, area| t.widen(nets, area));
     tidy
 }
 
@@ -289,9 +295,9 @@ impl<'a> Tidy<'a> {
                 }
             }
         }
-        self.vias.extend(vias.values().map(|&(is_small, at)| {
+        self.vias.extend(vias.iter().map(|(&cell, &(is_small, at))| {
             let size = class.small_via.filter(|_| is_small).unwrap_or(class.via);
-            PlacedVia { net, at, half: size.width / 2.0, drill: size.drill, is_small, handle: None }
+            PlacedVia { net, cell, at, half: size.width / 2.0, drill: size.drill, is_small, handle: None }
         }));
         // A track that ends on a via or runs over one goes to its middle.
         let place = |i: u32| {
@@ -387,8 +393,9 @@ impl<'a> Tidy<'a> {
         }
     }
 
-    /// Makes nets look better, but not those that would cut planes in two that way.
-    fn polish_nets(&mut self, router: &mut Router<'a>, nets: &[u32], allowed: usize, area: Rect) {
+    /// Changes the tracks of nets inside of an area, but not those that would cut planes in two that
+    /// way.
+    fn change(&mut self, router: &mut Router<'a>, nets: &[u32], allowed: usize, area: Rect, how: &str, what: &dyn Fn(&mut Self, &BTreeSet<u32>, Rect)) {
         const SMALL: i64 = 1_000_000;
         if router.is_stopped() {
             return;
@@ -396,10 +403,10 @@ impl<'a> Tidy<'a> {
         let set: BTreeSet<u32> = nets.iter().copied().collect();
         let strands: Vec<Strand> = self.strands.iter().filter(|s| set.contains(&s.net)).cloned().collect();
         let vias: Vec<PlacedVia> = self.vias.iter().filter(|v| set.contains(&v.net)).cloned().collect();
-        self.polish(&set, area);
+        what(self, &set, area);
         nets.iter().for_each(|&n| self.tell(router, n));
         let open = count_open(router);
-        router.say(|| format!("{} nets polished: {open} open, {allowed} before", nets.len()));
+        router.say(|| format!("{} nets {how}: {open} open, {allowed} before", nets.len()));
         if open <= allowed {
             return;
         }
@@ -415,8 +422,8 @@ impl<'a> Tidy<'a> {
         nets.iter().for_each(|&n| self.tell(router, n));
         if nets.len() > 1 {
             let (a, b) = nets.split_at(nets.len() / 2);
-            self.polish_nets(router, a, allowed, area);
-            self.polish_nets(router, b, allowed, area);
+            self.change(router, a, allowed, area, how, what);
+            self.change(router, b, allowed, area, how, what);
             return;
         }
         // All of the net but for the place where it goes wrong.
@@ -430,8 +437,8 @@ impl<'a> Tidy<'a> {
             } else {
                 (Pt { y: half(min.y, max.y), ..max }, Pt { y: half(min.y, max.y) + 1, ..min })
             };
-            self.polish_nets(router, nets, allowed, Rect { min, max: end });
-            self.polish_nets(router, nets, allowed, Rect { min: start, max });
+            self.change(router, nets, allowed, Rect { min, max: end }, how, what);
+            self.change(router, nets, allowed, Rect { min: start, max }, how, what);
         }
     }
 
@@ -744,7 +751,7 @@ impl<'a> Tidy<'a> {
     }
 }
 
-fn track_piece(s: &Strand, a: Vec2, b: Vec2) -> Piece {
+pub(crate) fn track_piece(s: &Strand, a: Vec2, b: Vec2) -> Piece {
     Piece { net: s.net, layers: 1 << s.layer, a, b, half: s.half, drill: 0.0 }
 }
 

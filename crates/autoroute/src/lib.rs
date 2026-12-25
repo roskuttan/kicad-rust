@@ -29,6 +29,7 @@ pub mod search;
 pub mod solid;
 pub mod task;
 pub mod tidy;
+pub mod widen;
 pub mod world;
 
 use ecad_board::{Board, Edit, EditError, Layer, NetId};

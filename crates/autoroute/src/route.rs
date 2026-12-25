@@ -41,6 +41,8 @@ pub struct NetRoute {
     pub regions: Vec<u32>,
     /// Pieces of planes without pins that cannot be joined with the others at all.
     stranded: u32,
+    /// Points of the grid whose vias are elsewhere by now, and the points that are closest to them.
+    moved: ByNode<u32>,
 }
 
 impl NetRoute {
@@ -289,6 +291,7 @@ impl<'a> Router<'a> {
     pub fn back_to_grid(&mut self) {
         for net in self.nets() {
             let spans = self.cover(net, &self.routes[net as usize].wires);
+            self.routes[net as usize].moved.clear();
             let old = std::mem::replace(&mut self.routes[net as usize].spans, spans);
             self.maps.count(&old, false);
             self.maps.count(&self.routes[net as usize].spans, true);
@@ -536,7 +539,7 @@ impl<'a> Router<'a> {
         let grid = &self.maps.grid;
         let [x0, y0, x1, y1] = grid.around(&ecad_geom::Rect::of(pins), 2.0 * MM);
         let old = &self.routes[net as usize];
-        let route = NetRoute { wires: kept, spans: Vec::new(), missing: old.missing, regions: old.regions.clone(), stranded: old.stranded };
+        let route = NetRoute { wires: kept, spans: Vec::new(), missing: old.missing, regions: old.regions.clone(), stranded: old.stranded, moved: ByNode::default() };
         Job { net, route, window: Window { x0, y0, x1, y1 } }
     }
 
@@ -773,7 +776,7 @@ impl<'a> Router<'a> {
         self.trim(pins, &mut wires, islands);
         stranded = stranded.min(missing - regions.iter().copied().max().unwrap_or(0).min(missing));
         let missing = missing.max(regions.iter().copied().max().unwrap_or(0));
-        NetRoute { wires, spans: Vec::new(), missing, regions, stranded }
+        NetRoute { wires, spans: Vec::new(), missing, regions, stranded, moved: ByNode::default() }
     }
 
     /// The two parts of a net that are closest to each other: a pin or wire of each, and where.
@@ -946,6 +949,14 @@ impl<'a> Router<'a> {
             self.maps.cover_via(self.task, self.maps.via_of[class][v.is_small as usize] as usize, class, v.at, &mut spans);
         }
         Maps::settle(&mut spans);
+        let grid = &self.maps.grid;
+        // They were not all right at their points before.
+        let is_moved = |v: &&&PlacedVia| (v.at - grid.point(v.cell as usize)).length() > 0.8 * grid.step;
+        let moved = vias.iter().filter(is_moved).map(|v| {
+            let [x, y, ..] = grid.around(&ecad_geom::Rect::of([v.at.round()]), -0.5 * grid.step);
+            (v.cell, (y * grid.columns + x) as u32)
+        });
+        self.routes[net as usize].moved = moved.filter(|m| m.0 != m.1).collect();
         let old = std::mem::replace(&mut self.routes[net as usize].spans, spans);
         self.maps.count(&old, false);
         self.maps.count(&self.routes[net as usize].spans, true);
@@ -961,6 +972,7 @@ impl<'a> Router<'a> {
         let route = &self.routes[net as usize];
         let pins = &self.task.nets[net as usize].pins;
         let mut parts = Joined::new(self, pins, islands.as_ref());
+        parts.moved = Some(&route.moved);
         route.wires.iter().for_each(|w| parts.add(w));
         let part_of: Vec<usize> = (0..pins.len()).map(|i| parts.of(i)).collect();
         let region_of = regions_of(&part_of, &route.regions);

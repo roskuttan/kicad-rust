@@ -5,10 +5,15 @@ use crate::solid::{Outline, Part, Solid};
 use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadCopper, PadKind, PadShape, Track, Via, Zone};
 use ecad_connect::Contacts;
 use ecad_geom::{Angle, Nm, Pt, Rect, Vec2};
+use ecad_intent::Intent;
 use ecad_poly::{Fit, PolySet};
+use ecad_roles::{NetKind, Roles};
 use ecad_rules::{Checker, Item, Kind, Limit, Rules, Size, ZoneConnection};
 use ecad_shape::item::{Outlines, hole, pad_center};
 use ecad_shape::{Shape, closed};
+use ecad_sexpr::NodeId;
+use ecad_signal::Stack;
+use ecad_signal::current::Bar;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -26,6 +31,8 @@ pub struct Class {
     pub width: f64,
     /// The least width that the rules allow.
     pub thinnest: f64,
+    /// The largest width that they allow.
+    pub widest: f64,
     pub via: ViaSize,
     /// For places without room for the usual one.
     pub small_via: Option<ViaSize>,
@@ -45,12 +52,25 @@ pub struct Net {
     pub pins: Vec<u32>,
     /// The planes that carry this net.
     pub planes: Vec<u32>,
+    /// Of supplies and grounds.
+    pub power: Option<Power>,
+}
+
+/// What is known about the current in a net.
+#[derive(Clone, Debug, Default)]
+pub struct Power {
+    /// The most that it may carry.
+    pub amps: Option<f64>,
+    /// The pins where it comes from.
+    pub feeds: Vec<u32>,
 }
 
 /// Something to connect: a pad, or copper that is already there.
 #[derive(Clone, Debug)]
 pub struct Pin {
     pub net: u32,
+    /// Of a pad.
+    pub node: Option<NodeId>,
     /// Its shapes, each with the routing layers where it has this shape.
     pub copper: Vec<(u32, Arc<Solid>)>,
     pub center: Vec2,
@@ -163,6 +183,8 @@ pub struct Plane {
 
 pub struct Task {
     pub layers: Vec<Layer>,
+    /// The thickness of their copper, in millimetres.
+    pub thickness: Vec<f64>,
     /// Layers that are meant for planes only.
     pub plane_layers: u32,
     pub classes: Vec<Class>,
@@ -230,9 +252,11 @@ impl<'a> Reader<'a> {
             let track = track(l);
             let limit = self.checker.eval(Kind::TrackWidth, Item::Track(&track), None, Some(*l));
             let thinnest = limit.as_ref().map_or(0, Limit::min).max(THINNEST);
-            (wanted(limit, track.width).max(thinnest), thinnest)
+            let widest = limit.as_ref().and_then(|l| l.range.max).unwrap_or(Nm::MAX);
+            (wanted(limit, track.width).max(thinnest), thinnest, widest)
         });
-        let (width, thinnest) = widths.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))).unwrap_or((200_000, THINNEST));
+        let worst = widths.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2)));
+        let (width, thinnest, widest) = worst.unwrap_or((200_000, THINNEST, Nm::MAX));
         let wish = ViaSize {
             width: size(Size::ViaDiameter, 600_000) as f64,
             drill: size(Size::ViaDrill, 300_000) as f64,
@@ -243,7 +267,7 @@ impl<'a> Reader<'a> {
         let drill = of(Kind::HoleSize, wish.drill);
         let via = ViaSize { width: of(Kind::ViaDiameter, wish.width).max(drill + 2.0 * ring), drill };
         let small_via = self.small_via(net, via);
-        Class { name: class.name.clone(), width: width as f64, thinnest: thinnest as f64, via, small_via }
+        Class { name: class.name.clone(), width: width as f64, thinnest: thinnest as f64, widest: widest.max(width) as f64, via, small_via }
     }
 
     /// A clearly smaller via that the rules allow: one of the board's own list, or else the smallest
@@ -439,7 +463,8 @@ impl Task {
                 Item::Via(v) => Some(Middle::line(v.position.vec(), v.position.vec())),
                 _ => None,
             };
-            pins.push(Pin { net: c.net.0, copper, center, width, is_pad, middle, group: groups.of(i) as u32, joints });
+            let node = if let Item::Pad(_, p) = c.item { Some(p.node) } else { None };
+            pins.push(Pin { net: c.net.0, node, copper, center, width, is_pad, middle, group: groups.of(i) as u32, joints });
         }
         merge_classes(&mut r, &mut nets);
 
@@ -481,7 +506,9 @@ impl Task {
             ]))
         };
         let plane_layers = board.layers.iter().filter(|l| l.kind == "power").map(|l| l.layer).collect();
+        let stack = Stack::of(board);
         let mut task = Task {
+            thickness: r.layers.iter().map(|&l| stack.thickness(l)).collect(),
             plane_layers: r.mask(plane_layers),
             hole_gap: (rules.settings.setup.hole_to_hole as f64).max(LEAST_GAP),
             hole_to_copper: (rules.settings.setup.hole_clearance as f64).max(LEAST_GAP),
@@ -499,7 +526,34 @@ impl Task {
             bounds,
         };
         task.find_necks();
+        task.find_power(board, rules);
         task
+    }
+
+    /// Finds out what supplies and grounds carry.
+    fn find_power(&mut self, board: &Board, rules: &Rules) {
+        let roles = Roles::of(board);
+        let intent = Intent::of(board, &roles, rules);
+        let known = self.pins.iter().enumerate().filter_map(|(i, p)| Some((p.node?, i as u32)));
+        let known: HashMap<NodeId, u32> = known.collect();
+        let node = |r: &ecad_roles::PadRef| board.footprints[r.part as usize].pads[r.pad as usize].node;
+        for (net, it) in self.nets.iter_mut().zip(&intent.nets) {
+            if it.amps.is_none() && !matches!(it.kind, NetKind::Supply | NetKind::Ground) {
+                continue;
+            }
+            let amps = it.amps.as_ref().map(|a| a.amps);
+            let most = it.feeds.iter().max_by(|a, b| a.amps.total_cmp(&b.amps));
+            let feeds = most.iter().flat_map(|f| &f.pads).filter_map(|r| known.get(&node(r)).copied());
+            net.power = Some(Power { amps, feeds: feeds.collect() });
+        }
+    }
+
+    /// The width that keeps a track on a layer cool, for some amperes.
+    pub fn width_for(&self, amps: f64, layer: usize) -> f64 {
+        /// How much warmer than the board it may get, in degrees.
+        const WARMING: f64 = 10.0;
+        let is_inner = !matches!(self.layers[layer], Layer::F_CU | Layer::B_CU);
+        Bar { width: 1.0, thickness: self.thickness[layer], is_inner }.width_for(amps, WARMING) * 1e6
     }
 
     /// The distance between the points of a grid that suits the board: tracks side by side should be
@@ -586,7 +640,7 @@ fn merge_classes(r: &mut Reader<'_>, nets: &mut [Net]) {
         let c = &r.classes[i];
         let same = kept.iter().position(|&k| {
             let o = &r.classes[k];
-            (o.width, o.thinnest, o.via, o.small_via) == (c.width, c.thinnest, c.via, c.small_via) && rows[k] == rows[i]
+            (o.width, o.thinnest, o.widest, o.via, o.small_via) == (c.width, c.thinnest, c.widest, c.via, c.small_via) && rows[k] == rows[i]
         });
         new[i] = same.unwrap_or_else(|| {
             kept.push(i);
