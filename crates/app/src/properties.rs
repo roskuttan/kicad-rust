@@ -23,6 +23,8 @@ struct Row {
     name: String,
     value: String,
     set: Option<Setting>,
+    /// Without the variant that is shown, if that is something else.
+    usual: Option<String>,
 }
 
 /// What the panel shows.
@@ -109,8 +111,13 @@ impl Document {
         if let [target] = *self.selection.as_slice() {
             let facts = self.facts(target, unit);
             let own = facts.rows.into_iter().map(|(n, v)| (n.to_owned(), v)).chain(facts.fields);
-            let mut rows: Vec<Row> =
-                own.map(|(name, value)| Row { set: set(&name), name, value }).collect();
+            let mut rows: Vec<Row> = own
+                .map(|(name, value)| {
+                    let set = set(&name);
+                    let usual = set.as_ref().and_then(|s| self.usual(target, s));
+                    Row { name, value, set, usual }
+                })
+                .collect();
             // What one changes most comes first.
             let first = ["Value", "Footprint"];
             rows.sort_by_key(|r| first.iter().position(|f| r.name == *f).unwrap_or(first.len()));
@@ -119,7 +126,7 @@ impl Document {
                 title: facts.title,
                 title_set: set(""),
                 rows,
-                open: settings.iter().any(|s| s.1 == Setting::Fitted),
+                open: settings.iter().any(|s| s.1 == Setting::InPartsList),
                 links_title: facts.links_title,
                 links: facts.links,
             };
@@ -135,12 +142,18 @@ impl Document {
         let counts = [(whole, parts), ("Nets", nets), (other, others)];
         let counts = counts.into_iter().filter(|c| c.1 > 0);
         let mut rows: Vec<Row> = counts
-            .map(|(name, n)| Row { name: name.to_owned(), value: n.to_string(), set: None })
+            .map(|(name, n)| Row {
+                name: name.to_owned(),
+                value: n.to_string(),
+                set: None,
+                usual: None,
+            })
             .collect();
         rows.extend(settings.into_iter().map(|(name, s)| Row {
             name: if name.is_empty() { "Layer".to_owned() } else { name },
             value: self.common(&s, unit).unwrap_or_else(|| "different".to_owned()),
             set: Some(s),
+            usual: None,
         }));
         Card { title: format!("{} selected", self.selection.len()), rows, ..Card::default() }
     }
@@ -174,6 +187,9 @@ impl App {
 
     /// Starts with the first of these settings that the selection has.
     pub(crate) fn begin_with(&mut self, wanted: &[Setting]) {
+        if self.refuses() {
+            return;
+        }
         self.settle();
         self.cancel_move();
         let Some(doc) = &self.doc else { return };
@@ -191,6 +207,9 @@ impl App {
 
     /// Changes a setting of the selection. Gives `false` if that cannot be done.
     pub(crate) fn set(&mut self, what: &Setting, new: &str) -> bool {
+        if self.refuses() {
+            return false;
+        }
         let unit = self.unit;
         let Some(doc) = &mut self.doc else { return false };
         let targets = doc.selection.clone();
@@ -295,18 +314,26 @@ impl App {
         }
     }
 
-    /// What the selection is, from the top of `area` down.
-    pub(crate) fn facts(&mut self, area: Area) {
+    /// What the selection is, from the top of `area` down. Gives how high it is.
+    pub(crate) fn facts(&mut self, area: Area) -> f32 {
         self.type_on();
-        let Some(doc) = &self.doc else { return };
+        let Some(doc) = &self.doc else { return 0.0 };
         let mut card = doc.card(self.unit);
+        let looks_only = self.looks_only();
+        if looks_only {
+            // Then these are only words.
+            card.rows.iter_mut().for_each(|r| r.set = None);
+            (card.title_set, card.open) = (None, false);
+        }
+        let actions = if looks_only { 6.0 } else { ACTIONS };
         let typed = self.typing.as_ref().and_then(|t| t.what.clone());
         // A field that is new, or had nothing in it.
         if let Some(Setting::Field(name)) = &typed
             && card.title_set != typed
             && !card.rows.iter().any(|r| r.set == typed)
         {
-            card.rows.push(Row { name: name.clone(), value: String::new(), set: typed.clone() });
+            let (name, value) = (name.clone(), String::new());
+            card.rows.push(Row { name, value, set: typed.clone(), usual: None });
         }
         let lines = match &self.typing {
             Some(t) if t.line.tall => t.line.text().split('\n').count().min(8) as f32,
@@ -315,7 +342,7 @@ impl App {
         let head_height = if card.kind.is_empty() { 48.0 } else { 62.0 };
         // The words get more room while they are typed, and a line that says how.
         let extra = if lines > 0.0 { (lines - 1.0) * LINE + 27.0 } else { 0.0 };
-        let mut wanted = head_height + extra + ACTIONS + card.rows.len() as f32 * FACT + 12.0;
+        let mut wanted = head_height + extra + actions + card.rows.len() as f32 * FACT + 12.0;
         if card.open {
             wanted += FACT;
         }
@@ -331,7 +358,7 @@ impl App {
             self.ui.text(kind, Side::Left, &card.kind, text(theme::SMALL, theme::QUIET));
             title = Area { y: head.y + 29.0, h: 22.0, ..head };
         }
-        let mut begin = None;
+        let (mut begin, mut reset) = (None, None);
         let style = text(theme::TITLE, theme::TEXT).semibold();
         let is_typed = |s: &Option<Setting>| s.is_some() && *s == typed;
         // A setting can be in the title and in a row. Then the row is where it is typed.
@@ -364,7 +391,10 @@ impl App {
         if self.ui.icon_button("unselect", close, Icon::Close, false) {
             self.select(Vec::new());
         }
-        self.actions(rest.cut_top(ACTIONS));
+        let row = rest.cut_top(actions);
+        if !looks_only {
+            self.actions(row);
+        }
         // Names stand in one column, and what they say in another.
         let quiet = text(theme::BODY, theme::QUIET);
         let mut column = 0.0f32;
@@ -380,7 +410,13 @@ impl App {
             if let Some(s) = row.set.as_ref().filter(|s| s.is_tick())
                 && matches!(row.value.as_str(), "yes" | "no")
             {
-                if self.ui.check(&row.name, area, &row.name, row.value == "yes") {
+                let mut tick = area;
+                if let Some(usual) = &row.usual
+                    && self.usually(&mut tick, usual)
+                {
+                    reset = Some((s.clone(), usual.clone()));
+                }
+                if self.ui.check(&row.name, tick, &row.name, row.value == "yes") {
                     begin = Some((s.clone(), area));
                 }
                 continue;
@@ -388,7 +424,7 @@ impl App {
             let mut place = area;
             let name = place.cut_left(column);
             self.ui.text(Area { w: column - 8.0, ..name }, Side::Left, &row.name, quiet);
-            let field = Area::new(place.x, area.y + 2.0, place.w, FACT - 4.0);
+            let mut field = Area::new(place.x, area.y + 2.0, place.w, FACT - 4.0);
             if is_typed(&row.set) {
                 self.field(field, "", theme::BODY);
                 continue;
@@ -396,6 +432,11 @@ impl App {
             let nothing = row.value.is_empty() || row.value == "different";
             let value = if row.value.is_empty() { "none" } else { &row.value };
             let style = text(theme::BODY, if nothing { theme::FAINT } else { theme::TEXT });
+            if let (Some(s), Some(usual)) = (&row.set, &row.usual)
+                && self.usually(&mut field, usual)
+            {
+                reset = Some((s.clone(), usual.clone()));
+            }
             let mut words = field.inset(7.0, 0.0);
             if let Some(s) = &row.set {
                 let r = self.ui.sense(id(("setting", &row.name)), field);
@@ -437,12 +478,30 @@ impl App {
                 self.ui.text(row, Side::Left, label, quiet);
             }
         }
-        if let Some((what, spot)) = begin {
+        if let Some((what, usual)) = reset {
+            self.set(&what, &usual);
+        } else if let Some((what, spot)) = begin {
             self.begin(what, spot);
         }
         if !card.links.is_empty() {
             self.links(rest, &card);
         }
+        area.h
+    }
+
+    /// Says at the right end of a row what it is without the variant. Gives `true` if it was clicked
+    /// to have that back.
+    fn usually(&mut self, row: &mut Area, usual: &str) -> bool {
+        let words = match usual {
+            "" => "usually none".to_owned(),
+            usual => format!("usually {usual}"),
+        };
+        let quiet = text(theme::SMALL, theme::QUIET);
+        let w = self.ui.width(&words, quiet).min(row.w * 0.5) + 12.0;
+        let spot = row.cut_right(w);
+        let is_clicked = self.live(spot, &words);
+        self.ui.text(spot.inset(6.0, 0.0), Side::Left, &words, quiet);
+        is_clicked
     }
 
     /// Lights up something that can be changed. Gives `true` if it was clicked.

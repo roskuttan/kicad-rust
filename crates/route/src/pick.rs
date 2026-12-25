@@ -72,11 +72,9 @@ impl Router<'_> {
         let wanted = match &self.action {
             Action::None => Wanted { net: None, layer: None },
             Action::Route(p) => {
-                let net = Some(p.net()).filter(|n| n.code().is_some_and(|c| c > 0));
-                if net.is_none()
-                    && self.settings.mode != Mode::MarkObstacles
-                    && p.net() == Net::NONE
-                {
+                let own = p.nets()[0];
+                let net = Some(own).filter(|n| n.code().is_some_and(|c| c > 0));
+                if net.is_none() && self.settings.mode != Mode::MarkObstacles && own == Net::NONE {
                     return free();
                 }
                 Wanted { net, layer: (!p.is_placing_via()).then_some(p.layer()) }

@@ -20,7 +20,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `connect` | What touches what, the nets that copper takes from pads and zones, and connections that are still missing |
 | `fill` | Pours the copper of zones, with the same points as KiCad |
 | `drc` | Finds what breaks the design rules of a board, with KiCad's words and numbers |
-| `route` | Lays and drags tracks and vias that go around others or push them aside, like KiCad's router |
+| `route` | Lays and drags tracks, vias and differential pairs that go around others or push them aside, like KiCad's router |
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
@@ -31,7 +31,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `script` | Scripts that read and change boards and schematics, in [PartScript](https://github.com/roskuttan/PartScript). The guides for [boards](crates/script/GUIDE.md) and [schematics](crates/script/SHEET_GUIDE.md) are also for language models. In the app, F9 opens a panel to write and run them |
 | `space` | The board as a body in space, and where the models of its parts stand |
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
-| `blocks` | Turns parts of a schematic into a block with pins, uses blocks again, and keeps them for other projects in KiCad's own form |
+| `blocks` | Turns parts of a schematic into a block with pins, uses blocks again, and keeps them for other projects in KiCad's own form. Has ready blocks with calculated values: a USB-C input and supplies |
 | `library` | All symbols and footprints of the KiCad libraries in one small file inside the program, a search that understands order numbers and typing mistakes, and the libraries of a project |
 | `package` | Footprints from the dimensions of a package and symbols from a pasted table of pins, as datasheets give them |
 | `parts` | The parts of the user: takes over downloaded zips and KiCad files, new and old, and keeps symbol, footprint and 3D model together |

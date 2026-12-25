@@ -157,7 +157,12 @@ impl Camera {
 
     /// Shows all of `area` at once.
     pub fn jump(&mut self, area: Rect, insets: Insets) {
-        if let Some(pose) = self.pose_for(area, insets, CLOSEST) {
+        self.jump_near(area, insets, CLOSEST);
+    }
+
+    /// The same, no closer than `closest` pixels per nanometre.
+    pub fn jump_near(&mut self, area: Rect, insets: Insets, closest: f64) {
+        if let Some(pose) = self.pose_for(area, insets, closest) {
             self.pose = pose;
             self.motion = Motion::Still;
         }

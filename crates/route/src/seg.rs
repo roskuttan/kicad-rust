@@ -8,7 +8,7 @@ pub fn seg(a: Pt, b: Pt) -> Segment {
     Segment { a, b }
 }
 
-type Long = (i64, i64);
+pub type Long = (i64, i64);
 
 pub fn between(from: Pt, to: Pt) -> Long {
     (to.x as i64 - from.x as i64, to.y as i64 - from.y as i64)
@@ -61,6 +61,8 @@ pub trait Line {
     fn nearly_in_line_with(&self, other: &Segment, distance: Nm) -> bool;
     /// Whether the ends of the shorter are about as far from the longer one's line.
     fn is_nearly_parallel_to(&self, other: &Segment) -> bool;
+    /// The same, with a difference in the distances of up to `off`.
+    fn is_parallel_within(&self, other: &Segment, off: Nm) -> bool;
     /// A point both have.
     fn meet(&self, other: &Segment) -> Option<Pt>;
     /// The same, unless they only share an end.
@@ -196,7 +198,12 @@ impl Line for Segment {
     }
 
     fn is_nearly_parallel_to(&self, other: &Segment) -> bool {
-        offsets(self, other).is_some_and(|(a, b)| (a - b).abs() <= 1)
+        self.is_parallel_within(other, 1)
+    }
+
+    fn is_parallel_within(&self, other: &Segment, off: Nm) -> bool {
+        let limit = off as i64 * off as i64;
+        offsets(self, other).is_some_and(|(a, b)| (a - b).abs() <= limit)
     }
 
     fn meet(&self, other: &Segment) -> Option<Pt> {

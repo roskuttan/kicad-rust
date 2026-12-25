@@ -39,6 +39,8 @@ const LINE: f32 = 18.0;
 pub(crate) struct Adding {
     /// All that were dropped at once belong together: a symbol and its footprint can be two files.
     files: Vec<PathBuf>,
+    /// Made in the program, and not from files.
+    made: Option<Found>,
     coming: Option<Receiver<Result<Outcome, String>>>,
     /// What the window about it lists, while it is open.
     list: Option<Outcome>,
@@ -109,17 +111,22 @@ impl Adding {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.coming.is_some() || !self.files.is_empty()
+        self.coming.is_some() || !self.files.is_empty() || self.made.is_some()
     }
 
     pub fn push(&mut self, file: PathBuf) {
         self.files.push(file);
     }
 
+    pub fn make(&mut self, found: Found) {
+        self.made = Some(found);
+    }
+
     fn begin(&mut self, store: Store, compute: &Compute, wake: &Wake) {
         let files = std::mem::take(&mut self.files);
+        let made = self.made.take();
         self.start(compute, wake, move || {
-            let mut found = Found::default();
+            let mut found = made.unwrap_or_default();
             files.iter().for_each(|f| found.open(f));
             add(&store, &found)
         });
@@ -143,6 +150,11 @@ impl Adding {
 }
 
 impl App {
+    /// Whether there is a page to put a part on.
+    fn can_place(&self) -> bool {
+        !self.looks_only() && self.doc.as_ref().is_some_and(|d| d.is_schematic())
+    }
+
     fn own_parts(&self) -> Option<Store> {
         self.own_parts.clone().map(Store::at).or_else(Store::of_user)
     }
@@ -160,11 +172,12 @@ impl App {
 
     /// Takes in what was dropped, and what has become of the last files.
     pub(crate) fn look_at_new_parts(&mut self) {
-        if self.adding.coming.is_none() && !self.adding.files.is_empty() {
+        if self.adding.coming.is_none() && self.adding.is_busy() {
             match self.own_parts() {
                 Some(store) => self.adding.begin(store, &self.compute, &self.wake),
                 None => {
-                    self.adding.files.clear();
+                    (self.adding.files, self.adding.made) = Default::default();
+                    self.finish_new_part(false);
                     self.tell("No folder for your own parts was found".to_owned(), true);
                 }
             }
@@ -174,10 +187,11 @@ impl App {
         // Read with the new parts next time.
         self.shelves.forget();
         self.chooser = None;
+        self.finish_new_part(outcome.is_ok());
         match outcome {
             Err(why) => self.tell(why, true),
             Ok(mut new) => {
-                let on_page = self.doc.as_ref().is_some_and(|d| d.is_schematic());
+                let on_page = self.can_place();
                 if new.parts.len() > 1 || !new.notes.is_empty() {
                     self.adding.list = Some(new);
                     return self.hover(None);
@@ -203,7 +217,7 @@ impl App {
         for key in std::mem::take(&mut self.ui.input.keys) {
             close |= matches!(key, Key::Enter | Key::Escape);
         }
-        let on_page = self.doc.as_ref().is_some_and(|d| d.is_schematic());
+        let on_page = self.can_place();
         let w = 600.0f32.min(window.w - 24.0);
         let room = Area::new(0.0, -1e6, w - 48.0, 0.0);
         let most = (window.h - 180.0).max(ROW);

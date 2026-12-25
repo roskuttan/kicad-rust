@@ -12,7 +12,7 @@ fn qfn() -> Package {
         lead_width: size("0.18..0.3"),
         inset: Size::default(),
         pitch: 0.5,
-        pins: Pins { rows: 8, columns: 8 },
+        pins: Pins { rows: 8, columns: 8, ..Pins::default() },
         middle: Some([size("3.1"), size("3.1")]),
     }
 }
@@ -89,7 +89,7 @@ fn slips_are_explained() {
         lead_width,
         inset,
         pitch,
-        pins: Pins { rows, columns: 8 },
+        pins: Pins { rows, columns: 8, ..Pins::default() },
         middle,
     };
     for package in

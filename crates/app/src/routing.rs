@@ -135,6 +135,10 @@ fn why_not(why: Refusal) -> String {
         Refusal::RuleArea(name) => return format!("No tracks are allowed in the area {name}"),
         Refusal::Text => "Tracks cannot start at a text",
         Refusal::TooClose => "Too close to something else to start here",
+        Refusal::NoPair => {
+            "This net is not half of a pair. Name both the same, but for + and - or P and N at the end"
+        }
+        Refusal::NoOtherHalf => "The other net of the pair has nothing to connect here",
     };
     words.to_owned()
 }

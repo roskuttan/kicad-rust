@@ -34,7 +34,6 @@ pub struct Line {
     /// The tracks and the via this line is made of, if it is on the board.
     pub links: Vec<ItemId>,
     pub via: Option<LineVia>,
-    pub blocked_by: Option<ItemId>,
 }
 
 impl Line {
@@ -46,7 +45,7 @@ impl Line {
     /// The same line along another way. It has no via.
     pub fn along(&self, chain: Chain) -> Line {
         let links = self.links.clone();
-        Line { chain, links, via: None, blocked_by: None, ..*self }
+        Line { chain, links, via: None, ..*self }
     }
 
     pub fn layer(&self) -> i16 {
@@ -129,10 +128,6 @@ impl Line {
         self.links.clear();
         self.remove_via();
         self.chain.clear();
-    }
-
-    pub fn count_corners(&self, turns: u8) -> usize {
-        count_corners(&self.chain, turns)
     }
 
     /// Whether the line comes back to one of its corners.

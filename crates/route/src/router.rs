@@ -4,10 +4,12 @@ use crate::changes::Changes;
 use crate::drag::{Dragger, Moved};
 use crate::hash::FastSet;
 use crate::item::{Item, Kinds, LOCKED, Layers, Net, Origin};
-use crate::line::Line;
+use crate::lay::Lay;
 use crate::load::load;
+use crate::pair::{N, P};
 use crate::pick::Spot;
 use crate::place::Placer;
+use crate::place_pair::{PairPlacer, Start};
 use crate::places::{CopperLayers, Place};
 use crate::seg::{distance_sq, seg};
 use crate::settings::{Settings, Sizes};
@@ -22,7 +24,7 @@ use std::sync::Arc;
 pub(crate) enum Action {
     #[default]
     None,
-    Route(Box<Placer>),
+    Route(Box<dyn Lay>),
     Drag(Box<Dragger>),
 }
 
@@ -38,13 +40,19 @@ pub enum Refusal {
     Text,
     /// Even the thinnest track would be too close to something.
     TooClose,
+    /// The net is not half of a differential pair. Their names end in `+` and `-` or in `P` and `N`.
+    NoPair,
+    /// Nothing of the other net is where the pair could start.
+    NoOtherHalf,
 }
 
 /// The sizes the user wants, where they don't come from the rules.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Wish {
     pub width: Option<Nm>,
-    /// Take the width of the track where the new one starts.
+    /// Between the lines of a pair.
+    pub gap: Option<Nm>,
+    /// Take the width of the track where the new one starts, and the gap of a pair.
     pub as_connected: bool,
     /// Diameter and drill.
     pub via: Option<(Nm, Nm)>,
@@ -54,7 +62,7 @@ pub struct Wish {
 
 impl Default for Wish {
     fn default() -> Wish {
-        Wish { width: None, as_connected: true, via: None, via_kind: ViaKind::Through }
+        Wish { width: None, gap: None, as_connected: true, via: None, via_kind: ViaKind::Through }
     }
 }
 
@@ -128,6 +136,22 @@ impl<'a> Router<'a> {
         self.begin_route(from.at, from.item, layer, sizes)
     }
 
+    /// Starts both lines of a differential pair at two pads, vias or tracks. `from` is at one of
+    /// them. It starts on `layer` if it can.
+    pub fn start_pair(&mut self, from: Spot, layer: Layer, wish: Wish) -> Result<(), Refusal> {
+        self.cancel();
+        let mut layer = self.layers.number(layer).ok_or(Refusal::NotCopper)?;
+        let id = from.item.ok_or(Refusal::NoPair)?;
+        let item = self.world.item(id);
+        if !item.layers.has(layer) {
+            layer = item.layers.start;
+        }
+        let net = item.net;
+        (self.wish, self.last) = (wish, from);
+        let sizes = self.pair_sizes_for(from.at, Some(id), net, layer);
+        self.begin_pair(from.at, id, layer, sizes)
+    }
+
     /// Takes hold of a track or via. False if it can't be dragged. `free_angle` lets a corner go
     /// anywhere.
     pub fn start_drag(&mut self, from: Spot, free_angle: bool) -> bool {
@@ -139,7 +163,7 @@ impl<'a> Router<'a> {
     }
 
     /// Follows the pointer. False if there is no way: a dragged thing then stays where it could
-    /// go last, and a track ends where it could get to.
+    /// go last. A single track always ends where it could get to.
     pub fn go_to(&mut self, to: Spot) -> bool {
         self.last = to;
         self.is_done() || self.move_to(to.at, to.item)
@@ -290,13 +314,18 @@ impl<'a> Router<'a> {
         })
     }
 
-    pub fn net(&self) -> Option<NetId> {
-        let net = match &self.action {
-            Action::None => return None,
-            Action::Route(p) => p.net(),
-            Action::Drag(d) => d.net(),
+    /// The net that is being laid or dragged, or both of a pair.
+    pub fn nets(&self) -> Vec<NetId> {
+        let nets = match &self.action {
+            Action::None => Vec::new(),
+            Action::Route(p) => p.nets(),
+            Action::Drag(d) => vec![d.net()],
         };
-        Some(NetId(net.code().unwrap_or(0)))
+        nets.into_iter().map(|net| NetId(net.code().unwrap_or(0))).collect()
+    }
+
+    pub fn is_laying_pair(&self) -> bool {
+        matches!(&self.action, Action::Route(p) if p.nets().len() == 2)
     }
 
     /// The sizes of the track that is being laid, or of one that would start at `from`.
@@ -313,6 +342,16 @@ impl<'a> Router<'a> {
             _ => layer,
         };
         self.sizes_for(from.at, from.item, net, layer)
+    }
+
+    /// The sizes of a pair that would start at `from`. None if there is no pair.
+    pub fn pair_sizes(&self, from: Spot, layer: Layer) -> Option<Sizes> {
+        let id = from.item?;
+        let item = self.world.item(id);
+        self.world.rules.pair(item.net)?;
+        let layer = self.layers.number(layer).filter(|&l| item.layers.has(l));
+        let layer = layer.unwrap_or(item.layers.start);
+        Some(self.pair_sizes_for(from.at, from.item, item.net, layer))
     }
 
     /// Where the part of the track starts that is not fixed yet, and where it got to.
@@ -353,7 +392,7 @@ impl<'a> Router<'a> {
     pub(crate) fn heads(&self) -> Vec<Moved> {
         match &self.action {
             Action::None => Vec::new(),
-            Action::Route(p) => vec![Moved::Line(p.trace())],
+            Action::Route(p) => p.lines().into_iter().map(Moved::Line).collect(),
             Action::Drag(d) => d.moved().to_vec(),
         }
     }
@@ -368,6 +407,28 @@ impl<'a> Router<'a> {
         self.check_start(at, item, layer, &sizes)?;
         let mut placer =
             Placer::new(&mut self.world, self.settings.clone(), sizes, at, item, layer);
+        placer.set_view(self.view);
+        self.action = Action::Route(Box::new(placer));
+        Ok(())
+    }
+
+    pub(crate) fn begin_pair(
+        &mut self,
+        at: Pt,
+        id: ItemId,
+        layer: i16,
+        sizes: Sizes,
+    ) -> Result<(), Refusal> {
+        self.world.rules.pair(self.world.item(id).net).ok_or(Refusal::NoPair)?;
+        if !self.settings.may_violate() {
+            self.check_spot(at, layer)?;
+            if sizes.gap < self.checker.rules.settings.setup.clearance {
+                return Err(Refusal::TooClose);
+            }
+        }
+        let (ends, ids) = self.world.ends_at(ROOT, at, id).ok_or(Refusal::NoOtherHalf)?;
+        let (settings, start) = (self.settings.clone(), Start { ends, ids });
+        let mut placer = PairPlacer::new(&mut self.world, settings, sizes, at, start, layer);
         placer.set_view(self.view);
         self.action = Action::Route(Box::new(placer));
         Ok(())
@@ -388,10 +449,7 @@ impl<'a> Router<'a> {
     pub(crate) fn move_to(&mut self, to: Pt, target: Option<ItemId>) -> bool {
         match &mut self.action {
             Action::None => false,
-            Action::Route(p) => {
-                p.go_to(&mut self.world, to, target);
-                true
-            }
+            Action::Route(p) => p.go_to(&mut self.world, to, target),
             Action::Drag(d) => d.go_to(&mut self.world, to),
         }
     }
@@ -414,8 +472,11 @@ impl<'a> Router<'a> {
     /// The sizes for the place where the track is now.
     fn renew_sizes(&mut self) {
         let Action::Route(p) = &self.action else { return };
-        let (at, net, layer) = (p.ends().0, p.net(), p.layer());
-        let sizes = self.sizes_for(at, None, net, layer);
+        let (at, nets, layer) = (p.ends().0, p.nets(), p.layer());
+        let sizes = match nets.len() {
+            2 => self.pair_sizes_for(at, None, nets[P], layer),
+            _ => self.sizes_for(at, None, nets[0], layer),
+        };
         if let Action::Route(p) = &mut self.action {
             p.set_sizes(sizes, &self.world);
         }
@@ -452,6 +513,21 @@ impl<'a> Router<'a> {
         if self.settings.may_violate() {
             return Ok(());
         }
+        self.check_spot(at, layer)?;
+        let net = item.map_or(Net::NONE, |id| self.world.item(id).net);
+        let is_free = |width| {
+            let spot = Item::segment(seg(at, at), width, net, layer);
+            self.world.hits(ROOT, &(&spot).into(), &Search::any(Kinds::ANY)).is_empty()
+        };
+        if is_free(sizes.width) || is_free(sizes.min_width) {
+            Ok(())
+        } else {
+            Err(Refusal::TooClose)
+        }
+    }
+
+    /// Whether tracks can start at what is at a point.
+    fn check_spot(&self, at: Pt, layer: i16) -> Result<(), Refusal> {
         let board = self.checker.board;
         let mut refusal = Ok(());
         for id in self.world.at_point(ROOT, at) {
@@ -475,17 +551,7 @@ impl<'a> Router<'a> {
                 _ => {}
             }
         }
-        refusal?;
-        let net = item.map_or(Net::NONE, |id| self.world.item(id).net);
-        let is_free = |width| {
-            let spot = Item::segment(seg(at, at), width, net, layer);
-            self.world.hits(ROOT, &(&spot).into(), &Search::any(Kinds::ANY)).is_empty()
-        };
-        if is_free(sizes.width) || is_free(sizes.min_width) {
-            Ok(())
-        } else {
-            Err(Refusal::TooClose)
-        }
+        refusal
     }
 
     /// The width of a track, or of the best track that ends at a pad or via.
@@ -509,45 +575,28 @@ impl<'a> Router<'a> {
         nearest.map(|t| t.width()).or_else(thinnest)
     }
 
-    pub(crate) fn sizes_for(&self, at: Pt, item: Option<ItemId>, net: Net, layer: i16) -> Sizes {
-        let Checker { board, rules, .. } = &self.checker;
-        let (wish, setup) = (&self.wish, &rules.settings.setup);
-        let start = item.map(|id| self.world.item(id));
-        let net = NetId(net.code().unwrap_or(0));
-        let from = start.map_or(at, |i| {
+    /// The point of an item that a track from `at` starts at.
+    fn start_of(&self, at: Pt, item: Option<ItemId>) -> Pt {
+        item.map(|id| self.world.item(id)).map_or(at, |i| {
             let near = |n: usize| (at.vec() - i.anchor(n).vec()).length() as Nm;
             i.anchor((i.kind == Kinds::SEGMENT && near(1) < near(0)) as usize)
-        });
+        })
+    }
+
+    pub(crate) fn sizes_for(&self, at: Pt, item: Option<ItemId>, net: Net, layer: i16) -> Sizes {
+        let (wish, setup) = (&self.wish, &self.checker.rules.settings.setup);
+        let from = self.start_of(at, item);
         let on = self.layers.layer(layer).unwrap_or(Layer::F_CU);
         let connected = item.filter(|_| wish.as_connected && wish.width.is_none());
         let connected = connected.and_then(|id| self.connected_width(id, at, layer));
-        let best = |limit: Option<Limit>| {
-            let range = limit?.range;
-            let least = range.min.unwrap_or(0);
-            Some(least.max(range.opt.unwrap_or(least).min(range.max.unwrap_or(Nm::MAX))))
-        };
         let width = connected.unwrap_or_else(|| {
-            let track = Track {
-                node: board.doc.root(),
-                start: from,
-                end: from,
-                mid: None,
-                width: setup.track_width,
-                layer: on,
-                net,
-                locked: false,
-                mask_opening: false,
-                mask_margin: None,
-            };
+            let track = self.new_track(from, on, net);
             let ruled =
                 || best(self.checker.eval(Kind::TrackWidth, Thing::Track(&track), None, Some(on)));
             setup.track_width.max(wish.width.or_else(ruled).unwrap_or(0))
         });
-        let mut via = ecad_board::Via::new(board.doc.root());
-        via.position = from;
-        via.net = net;
         let (via_layers, via_kind) = self.via_span(layer);
-        via.kind = via_kind;
+        let via = self.new_via(from, net, via_kind);
         let ruled =
             |kind| best(self.checker.eval(kind, Thing::Via(&via), None, Some(on))).unwrap_or(0);
         let (via_diameter, via_drill) = wish.via.unwrap_or_else(|| {
@@ -558,11 +607,82 @@ impl<'a> Router<'a> {
             width,
             is_width_chosen: !wish.as_connected || wish.width.is_some(),
             min_width: setup.track_width,
+            gap: 0,
+            via_gap: 0,
             via_diameter,
             via_drill,
             via_layers,
             via_kind,
         }
+    }
+
+    /// The same for both lines of a differential pair, `net` being one of its nets.
+    pub(crate) fn pair_sizes_for(
+        &self,
+        at: Pt,
+        item: Option<ItemId>,
+        net: Net,
+        layer: i16,
+    ) -> Sizes {
+        let sizes = self.sizes_for(at, item, net, layer);
+        let Some(nets) = self.world.rules.pair(net) else { return sizes };
+        let nets = if nets[P] == net { nets } else { [nets[N], nets[P]] };
+        let (wish, setup) = (&self.wish, &self.checker.rules.settings.setup);
+        let from = self.start_of(at, item);
+        let on = self.layers.layer(layer).unwrap_or(Layer::F_CU);
+        let tracks = nets.map(|n| self.new_track(from, on, n));
+        let vias = nets.map(|n| self.new_via(from, n, sizes.via_kind));
+        let [a, b] = tracks.each_ref().map(Thing::Track);
+        let ruled = |kind| best(self.checker.eval(kind, a, Some(b), Some(on)));
+        let connected = item.filter(|_| wish.as_connected);
+        let connected = connected.and_then(|id| self.world.width_and_gap(ROOT, id));
+        let width = wish.width.or(connected.map(|c| c.0));
+        let width =
+            width.unwrap_or_else(|| ruled(Kind::TrackWidth).unwrap_or(0).max(setup.track_width));
+        let ruled_gap = ruled(Kind::PairGap).unwrap_or(0);
+        let gap = connected.map_or(setup.clearance, |c| c.1).max(ruled_gap);
+        // The rules never look at the two vias of a pair together, so the gap has to do that.
+        let [a, b] = vias.each_ref().map(Thing::Via);
+        let least = |kind, a, b, on| self.checker.eval(kind, a, Some(b), on).map_or(0, |l| l.min());
+        let clearance = least(Kind::Clearance, a, b, Some(on)).max(setup.clearance);
+        let between_holes = [(a, a), (a, b)].map(|(a, b)| least(Kind::HoleToHole, a, b, None));
+        let between_holes = between_holes.into_iter().fold(setup.hole_to_hole, Nm::max);
+        let mut to_hole = setup.hole_clearance;
+        for kind in [Kind::HoleClearance, Kind::PhysicalHoleClearance] {
+            to_hole = to_hole.max(least(kind, a, b, None)).max(least(kind, b, a, None));
+        }
+        let ring = (sizes.via_diameter - sizes.via_drill) / 2;
+        let via_gap = wish.gap.unwrap_or(ruled_gap).max(clearance);
+        Sizes {
+            width,
+            gap: wish.gap.unwrap_or(gap),
+            via_gap: via_gap.max(between_holes - 2 * ring).max(to_hole - ring),
+            ..sizes
+        }
+    }
+
+    /// A track that stands for the one to be laid, to ask rules about it.
+    fn new_track(&self, at: Pt, layer: Layer, net: Net) -> Track {
+        Track {
+            node: self.checker.board.doc.root(),
+            start: at,
+            end: at,
+            mid: None,
+            width: self.checker.rules.settings.setup.track_width,
+            layer,
+            net: NetId(net.code().unwrap_or(0)),
+            locked: false,
+            mask_opening: false,
+            mask_margin: None,
+        }
+    }
+
+    fn new_via(&self, at: Pt, net: Net, kind: ViaKind) -> ecad_board::Via {
+        let mut via = ecad_board::Via::new(self.checker.board.doc.root());
+        via.position = at;
+        via.net = NetId(net.code().unwrap_or(0));
+        via.kind = kind;
+        via
     }
 
     /// Which layers a via has that leaves a layer, and what kind it is.
@@ -578,9 +698,11 @@ impl<'a> Router<'a> {
             _ => (span, ViaKind::Buried),
         }
     }
+}
 
-    /// The line that is being laid or dragged, if it is one.
-    pub(crate) fn line(&self) -> Option<Line> {
-        self.heads().into_iter().find_map(|h| if let Moved::Line(l) = h { Some(l) } else { None })
-    }
+/// The size that a rule asks for.
+fn best(limit: Option<Limit>) -> Option<Nm> {
+    let range = limit?.range;
+    let least = range.min.unwrap_or(0);
+    Some(least.max(range.opt.unwrap_or(least).min(range.max.unwrap_or(Nm::MAX))))
 }

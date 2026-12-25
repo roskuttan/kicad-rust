@@ -1,6 +1,6 @@
 //! Interactive routing: tracks and vias that find their way around others, or push them aside.
-//! It works as KiCad's push-and-shove router does and gives the same results.
-#![allow(dead_code)] // Pairs will use the rest.
+//! Single tracks go as KiCad's push-and-shove router leads them. The two lines of a pair are led as
+//! one wide line, which finds ways that KiCad does not see.
 
 mod chain;
 mod changes;
@@ -9,15 +9,22 @@ mod cluster;
 mod dir;
 mod drag;
 mod edit;
+mod gates;
 mod hash;
 mod hull;
 mod index;
 mod item;
+mod lay;
 mod line;
 mod load;
+mod mate;
+mod maze;
 mod optimize;
+mod pair;
+mod pair_tidy;
 mod pick;
 mod place;
+mod place_pair;
 mod places;
 #[cfg(test)]
 mod probe;
@@ -32,6 +39,7 @@ mod trail;
 mod triangle;
 mod via;
 mod walk;
+mod wide;
 mod world;
 
 pub use changes::{Added, Changes, Copper};

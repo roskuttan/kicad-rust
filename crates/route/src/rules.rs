@@ -7,7 +7,7 @@ use crate::world::Rules;
 use ecad_board::{Board, Layer, NetId, Pad, Track, Via, ViaKind};
 use ecad_geom::{Nm, Pt, pt};
 use ecad_poly::Segment;
-use ecad_rules::{Checker, Item, Kind, Severity};
+use ecad_rules::{Checker, Item, Kind, Severity, pair_name};
 use ecad_shape::Shape;
 use ecad_shape::item::pad_copper;
 use ecad_shape::polygon::outline;
@@ -47,7 +47,20 @@ pub struct BoardRules<'a> {
     needs_place: bool,
     has_physical: bool,
     answers: RefCell<FastMap<[Key; 2], Nm>>,
+    pairs: FastMap<Net, [Net; 2]>,
     zones: OnceCell<Vec<ZoneArea>>,
+}
+
+/// Both nets of each differential pair, by either of them.
+fn pairs_of(board: &Board) -> FastMap<Net, [Net; 2]> {
+    let numbers: FastMap<&str, u32> =
+        board.nets.iter().enumerate().map(|(i, name)| (&**name, i as u32)).collect();
+    let pair = |(i, name): (usize, &String)| {
+        let (_, other, is_positive) = pair_name(name)?;
+        let (own, other) = (Net::new(i as u32), Net::new(*numbers.get(&*other)?));
+        Some((own, if is_positive { [own, other] } else { [other, own] }))
+    };
+    board.nets.iter().enumerate().filter_map(pair).collect()
 }
 
 /// The kinds of rules that a clearance is made of.
@@ -85,6 +98,7 @@ impl<'a> BoardRules<'a> {
             needs_place: KINDS.iter().any(|&k| rules.needs_place(k)),
             has_physical: rules.has_custom(Kind::PhysicalClearance)
                 || rules.has_custom(Kind::PhysicalHoleClearance),
+            pairs: pairs_of(checker.board),
             checker,
             places,
             layers,
@@ -301,5 +315,9 @@ impl Rules for BoardRules<'_> {
 
     fn has_physical(&self) -> bool {
         self.has_physical
+    }
+
+    fn pair(&self, net: Net) -> Option<[Net; 2]> {
+        self.pairs.get(&net).copied()
     }
 }
