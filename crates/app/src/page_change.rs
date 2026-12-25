@@ -2,6 +2,7 @@
 
 use crate::change::{Editable, Stamp, middle, nearest, write};
 use crate::document::{Document, Target};
+use crate::joins::Rewired;
 use crate::moving::Step;
 use crate::pages::{Owner, PAGE_GRID, Pages, What};
 use ecad_geom::{Pt, pt};
@@ -24,6 +25,8 @@ pub(crate) struct Route {
     pub copy: bool,
     /// Wires stay joined to what moves.
     pub follow: bool,
+    /// Something that can be joined to a net is among them, so wires are made neat afterwards.
+    pub wired: bool,
     pub steps: Vec<Step>,
     pub about: Pt,
     pub by: Pt,
@@ -53,7 +56,18 @@ impl Route {
                 Step::Over => e.mirror(&nodes, about, Mirror::UpsideDown)?,
             }
         }
+        if self.wired {
+            e.tidy()?;
+        }
         Ok(nodes)
+    }
+
+    /// Leaves out what was asked for: things that move without their wires come off their nets.
+    pub fn judge(&self, mut r: Rewired) -> Rewired {
+        if !self.follow || self.copy {
+            r.cut.clear();
+        }
+        r
     }
 
     fn copies(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError> {

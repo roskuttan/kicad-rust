@@ -540,6 +540,7 @@ impl App {
             }
         }
         self.pass(dt as f32);
+        self.look_at_nets();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
             self.notice = None;
         }
@@ -690,7 +691,7 @@ impl App {
     }
 
     /// Lays out one frame and reacts to what happened.
-    fn pass(&mut self, dt: f32) {
+    pub(crate) fn pass(&mut self, dt: f32) {
         let k = self.ui.scale;
         let [w, h] = self.camera.size().map(|v| v as f32 / k);
         let window = Area::new(0.0, 0.0, w, h);
@@ -979,7 +980,8 @@ impl App {
 
     /// When something on screen will change on its own, in seconds from now.
     pub fn next_change(&self) -> Option<f64> {
-        self.notice.as_ref().map(|n| (n.until - self.now).max(0.0))
+        let notice = self.notice.as_ref().map(|n| (n.until - self.now).max(0.0));
+        notice.into_iter().chain(self.time_to_look()).reduce(f64::min)
     }
 }
 

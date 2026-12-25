@@ -468,12 +468,15 @@ impl App {
 
         let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
         let under = self.moving_note().or_else(hovered);
-        if let Some(under) = under.filter(|s| !s.is_empty()) {
-            let style = text(theme::SMALL, theme::TEXT);
-            let width = (self.ui.width(&under, style) + 24.0).min(560.0);
-            let place = Area::new(area.right() + 8.0, area.y, width, 28.0);
+        let lines = [(under, theme::TEXT), (self.move_warning(), theme::WARNING)];
+        let mut place = Area::new(area.right() + 8.0, area.y, 0.0, 28.0);
+        for (line, color) in lines {
+            let Some(line) = line.filter(|s| !s.is_empty()) else { continue };
+            let style = text(theme::SMALL, color);
+            place.w = (self.ui.width(&line, style) + 24.0).min(560.0);
             self.ui.panel(place);
-            self.ui.text(place.inset(theme::PADDING, 0.0), Side::Left, &under, style);
+            self.ui.text(place.inset(theme::PADDING, 0.0), Side::Left, &line, style);
+            place.y -= place.h + 8.0;
         }
     }
 
