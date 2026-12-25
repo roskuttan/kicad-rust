@@ -8,7 +8,7 @@ use ecad_connect::{Groups, Joins, Piece, is_real_pad, pieces_touch};
 use ecad_poly::{PolySet, Polygon, ring_area};
 use ecad_geom::pt;
 use rayon::prelude::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Which pieces of zones touch what.
@@ -45,19 +45,17 @@ impl<'s, 'a> Contacts<'s, 'a> {
         for (key, pieces) in new {
             self.pieces.insert(key, pieces);
         }
-        let is_changed = |k: &Key| changed.contains(k);
+        let all_changed: HashSet<Key> = changed.iter().copied().collect();
+        let is_changed = |k: &Key| all_changed.contains(k);
         self.joints.retain(|(a, b), _| !is_changed(a) && !is_changed(b));
-        let mut pairs = Vec::new();
-        for &a in changed {
-            for &b in self.pieces.keys() {
-                let (p, q) = (&site.plots[a.0], &site.plots[b.0]);
-                let is_new = a != b && (!is_changed(&b) || a < b);
-                if is_new && a.1 == b.1 && p.is_same_net(q) && p.bounds.grown(crate::plot::NEIGHBOURS).touches(&q.bounds) {
-                    pairs.push((a, b));
-                }
-            }
-        }
         let pieces = &self.pieces;
+        let pairs = changed.par_iter().flat_map_iter(|&a| {
+            let plot = &site.plots[a.0];
+            let near = site.plots_near(plot.bounds.grown(crate::plot::NEIGHBOURS), a.1);
+            let same = near.filter(|(_, other)| plot.is_same_net(other)).map(move |(i, _)| (i, a.1));
+            same.filter(move |b| a != *b && (!is_changed(b) || a < *b) && pieces.contains_key(b)).map(move |b| (a, b))
+        });
+        let pairs: Vec<(Key, Key)> = pairs.collect();
         let touching = |(a, b): (Key, Key)| {
             let all = pieces[&a].iter().enumerate().flat_map(|(i, p)| {
                 let near = pieces[&b].iter().enumerate();

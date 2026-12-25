@@ -75,10 +75,13 @@ pub(crate) fn chord(track: &Track, aim: &Aim, inside: Pt) -> Option<Nm> {
     let reach = round(length(bounds.max - bounds.min) as f64 + len);
     let to_end = pt(round(dir.x * reach as f64), round(dir.y * reach as f64));
     let line = Segment { a: middle(a, b) - to_end, b: middle(a, b) + to_end };
-    let along = |p: Pt| (p - line.a).vec().dot(dir);
-    let mut all: Vec<f64> = crossings(aim.outline.rings(), line).into_iter().map(along).collect();
+    // KiCad cuts the direction to whole numbers here. So all crossings of slanted tracks are at
+    // zero, and those count as going in.
+    let cut = Vec2::new(dir.x.trunc(), dir.y.trunc());
+    let mut all: Vec<f64> =
+        crossings(aim.outline.rings(), line).into_iter().map(|p| (p - line.a).vec().dot(cut)).collect();
     all.sort_by(f64::total_cmp);
-    let inside = along(inside);
+    let inside = (inside - line.a).vec().dot(dir);
     let span = all.windows(2).find(|w| {
         let middle = (w[0] + w[1]) / 2.0;
         let is_copper = aim.outline.contains(rounded(line.a, dir.x * middle, dir.y * middle));

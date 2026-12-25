@@ -218,6 +218,8 @@ struct Known {
     items: HashMap<NodeId, NodeId>,
     net_codes: HashMap<String, i64>,
     last_net: Option<NodeId>,
+    /// The item that was added last.
+    last_item: Option<NodeId>,
 }
 
 /// From this many searches on it is faster to make a list.
@@ -287,6 +289,7 @@ impl Edit<'_> {
         let doc = &mut self.board.doc;
         self.known.items.clear();
         self.known.searches = 0;
+        self.known.last_item = None;
         let ids: HashSet<String> = gone.iter().filter_map(|&n| id(doc, n)).collect();
         let parents: HashSet<NodeId> = found.iter().filter_map(|f| f.footprint).collect();
         for &parent in &parents {
@@ -354,7 +357,14 @@ impl Edit<'_> {
             let id = doc.new_from_text(&id)?;
             doc.append(node, id);
         }
-        doc.append(doc.root(), node);
+        match self.known.last_item {
+            Some(last) => doc.insert_after(last, node),
+            None => doc.append(doc.root(), node),
+        }
+        self.known.last_item = Some(node);
+        if self.known.searches >= FEW_SEARCHES {
+            self.know(node);
+        }
         self.changed.insert(node);
         Ok(node)
     }
@@ -601,6 +611,7 @@ impl Edit<'_> {
     /// Forgets an item that leaves the board.
     pub(crate) fn forget(&mut self, item: NodeId) {
         self.known.items.remove(&item);
+        self.known.last_item = None;
         for part in self.board.doc.args(item) {
             self.known.items.remove(&part);
         }

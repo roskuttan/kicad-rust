@@ -12,7 +12,7 @@ use ecad_board::{
 };
 use ecad_connect::Contacts;
 use ecad_geom::{Chain, Nm, Pt, format_mm, round};
-use ecad_poly::{Corners, PolySet, Ring, Segment, ring_area};
+use ecad_poly::{Corners, PolySet, Polygon, Ring, Segment, ring_area};
 use ecad_rules::{Checker, Item, TeardropStyle};
 use ecad_sexpr::NodeId;
 use ecad_shape::ArcLine;
@@ -110,6 +110,7 @@ pub fn find(contacts: &Contacts, check: &Checker) -> Found {
     let mut found = Found::default();
     for (wish, wanted) in jobs.iter().zip(wanted) {
         let source = wish.job.source;
+
         let (Some(wanted), Some(sheet)) = (wanted, sheets.get_mut(&source.layer)) else { continue };
         let Some(mut outline) = fitter.fitted(&wish.job, sheet, wanted) else { continue };
         outline.dedup();
@@ -271,7 +272,9 @@ fn mask(flare: &Flare, track: &Track, growth: Nm, max_error: Nm) -> Option<Flare
     if growth != 0 {
         opening.inflate(growth, Corners::AllowAcute, max_error);
     }
-    let outline = opening.polygons.into_iter().next()?.outline;
+    // A sharp corner can come off as a piece of its own. KiCad's files hold only the first piece.
+    let size = |p: &Polygon| ring_area(&p.outline).abs();
+    let outline = opening.polygons.into_iter().max_by(|a, b| size(a).total_cmp(&size(b)))?.outline;
     let id = flare.id.wrapping_add(1);
     Some(Flare { id, net: NetId::NONE, layer, outline, min_thickness: MIN_THICKNESS.max(growth), priority: 0, ..*flare })
 }

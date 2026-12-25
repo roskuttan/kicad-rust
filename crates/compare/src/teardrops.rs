@@ -58,7 +58,10 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     let id = |board: &Board, z: &Zone| Item::Zone(None, z).id(board).map(|id| id.to_lowercase());
     let others = || theirs.zones.iter().filter(|z| z.teardrop.is_none());
     for z in ours.zones.iter().filter(|z| z.teardrop.is_none()) {
-        let same_id = others().find(|o| id(&ours, z).is_some_and(|i| Some(i) == id(&theirs, o)));
+        // Some old boards have the same id twice.
+        let net = |b: &Board, z: &Zone| b.nets[z.net.0 as usize].clone();
+        let is_same = |o: &&Zone| id(&ours, z).is_some_and(|i| Some(i) == id(&theirs, o)) && net(&ours, z) == net(&theirs, o);
+        let same_id = others().find(is_same);
         let same = same_id.or_else(|| others().find(|o| o.outline == z.outline && o.layers == z.layers));
         match same {
             Some(other) => compare_copper(&mut all, "copper of other zones", z, other),
@@ -121,7 +124,7 @@ fn describe(z: &Zone) -> String {
 
 fn compare_copper(all: &mut Tallies, topic: &str, ours: &Zone, theirs: &Zone) {
     let is_same = ours.fills == theirs.fills;
-    let describe = |z: &Zone| match is_same {
+    let copper = |z: &Zone| match is_same {
         true => String::new(),
         false => {
             let area: f64 = z.fills.iter().map(|f| ring_area(f.outline.points()).abs()).sum();
@@ -129,7 +132,7 @@ fn compare_copper(all: &mut Tallies, topic: &str, ours: &Zone, theirs: &Zone) {
             format!("{} pieces, {points} points, {:.6} mm²", z.fills.len(), area / 1e12)
         }
     };
-    let (mine, kicads) = (describe(ours), describe(theirs));
+    let (mine, kicads) = (copper(ours), copper(theirs));
     let kicads = if is_same || mine != kicads { kicads } else { format!("{kicads} ") };
-    count(all, topic, &mine, &kicads, || format!("zone {} on {:?}", ours.name, ours.layers));
+    count(all, topic, &mine, &kicads, || format!("zone {} on {:?}, {}", ours.name, ours.layers, describe(ours)));
 }

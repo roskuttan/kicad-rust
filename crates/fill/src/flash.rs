@@ -42,12 +42,8 @@ pub(crate) fn plan(site: &Site) -> Joins {
         };
         let mut join = Join::default();
         for layer in (item.layers(site.board) & site.copper).iter().filter(|&l| may_lose_copper(item, l)) {
-            let near: Vec<usize> = (0..own)
-                .filter(|&i| {
-                    let p = &site.plots[i];
-                    p.layers.contains(layer) && !p.is_broken && p.bounds.touches(&bounds)
-                })
-                .collect();
+            let near = site.plots_near(bounds, layer).filter(|(i, p)| *i < own && !p.is_broken);
+            let near: Vec<usize> = near.map(|(i, _)| i).collect();
             let is_forbidden =
                 near.iter().any(|&i| site.plots[i].forbids_copper() && site.plots[i].outline.contains(center));
             let mut own_zones = near.iter().filter(|&&i| !site.plots[i].is_area() && site.plots[i].zone.net == net);

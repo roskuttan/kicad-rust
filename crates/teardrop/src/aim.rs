@@ -1,7 +1,7 @@
 //! What a track leads to, as a teardrop sees it.
 
 use ecad_board::{Footprint, Layer, Pad, PadCopper, PadShape, PadStack, Track, Via};
-use ecad_geom::{Nm, Pt, round};
+use ecad_geom::{Arc, Nm, Pt, round};
 use ecad_poly::{Fit, PolySet, Segment, angle, length, pad_circle};
 use ecad_rules::Item;
 use ecad_shape::ArcLine;
@@ -156,14 +156,26 @@ pub(crate) fn holds(t: &Track, p: Pt) -> bool {
     }
     let from_start = angle::of(p.vec() - line.center.vec()) - angle::normalized(angle::of(t.start.vec() - line.center.vec()));
     let from_start = angle::normalized(from_start);
-    let sweep = line.sweep().0;
-    if sweep < 0.0 { from_start >= 360.0 + sweep } else { from_start <= sweep }
+    let turn = turn(&line);
+    if turn < 0.0 { from_start >= 360.0 + turn } else { from_start <= turn }
+}
+
+/// How far a curved track turns, by way of its middle point. That is less than its sweep if the
+/// middle point lies beyond an end, which only broken files have.
+fn turn(line: &ArcLine) -> f64 {
+    let Arc { start, mid, end } = line.arc;
+    let [start, mid, end] = [start, mid, end].map(|p| angle::of(p.vec() - line.center.vec()));
+    let half = |a: f64| match angle::normalized(a) {
+        a if a > 180.0 => a - 360.0,
+        a => a,
+    };
+    half(mid - start) + half(end - mid)
 }
 
 /// The length of a track. It has no fraction, except for curved ones.
 pub(crate) fn track_length(t: &Track) -> f64 {
     match t.arc().map(|a| ArcLine::new(a, 0)) {
-        Some(arc) => arc.radius * arc.sweep().0.abs().to_radians(),
+        Some(arc) => arc.radius * turn(&arc).abs().to_radians(),
         None => distance(t.start, t.end),
     }
 }

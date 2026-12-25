@@ -26,7 +26,7 @@ use ecad_shape::item::{Outlines, poured};
 use rayon::prelude::*;
 use site::{Site, Unpoured};
 pub use store::{Refill, refill};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Added to every distance, because curves are made of straight pieces.
 const EXTRA_CLEARANCE: Nm = 500;
@@ -92,20 +92,19 @@ fn pour_unless(
     }
     let is_filled = |i: usize| !site.plots[i].is_area() && !site.plots[i].is_broken;
     let zones = (0..own).filter(|&i| is_filled(i));
-    let mut waiting: Vec<(usize, Layer)> =
-        zones.flat_map(|i| site.plots[i].layers.iter().map(move |l| (i, l))).collect();
+    let mut waiting: Vec<Key> = zones.flat_map(|i| site.plots[i].layers.iter().map(move |l| (i, l))).collect();
     let order = waiting.clone();
     let mut drafts = HashMap::new();
     while !waiting.is_empty() {
-        let left: HashMap<Layer, Vec<usize>> = waiting.iter().fold(HashMap::new(), |mut m, &(i, l)| {
-            m.entry(l).or_insert_with(Vec::new).push(i);
-            m
-        });
-        let must_wait = |&(i, layer): &(usize, Layer)| {
+        let left: HashSet<Key> = waiting.iter().copied().collect();
+        let must_wait = |&(i, layer): &Key| {
             let plot = &site.plots[i];
-            left[&layer].iter().any(|&k| {
-                let other = &site.plots[k];
-                other.goes_before(plot) && !other.is_same_net(plot) && site.may_interact(plot, other)
+            let mut near = site.plots_near(plot.bounds.grown(site.widest_reach(plot)), layer);
+            near.any(|(k, other)| {
+                left.contains(&(k, layer))
+                    && other.goes_before(plot)
+                    && !other.is_same_net(plot)
+                    && site.may_interact(plot, other)
             })
         };
         let (later, now): (Vec<_>, Vec<_>) = waiting.par_iter().partition(|w| must_wait(w));

@@ -1382,6 +1382,7 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
