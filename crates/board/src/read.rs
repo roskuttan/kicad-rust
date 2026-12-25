@@ -1,7 +1,7 @@
 //! Reads boards from KiCad 4 to KiCad 11. Follows `PCB_IO_KICAD_SEXPR_PARSER`, except that
 //! something odd in one item gives a warning instead of refusing the file.
 
-use crate::edit::History;
+use ecad_edit::History;
 use crate::items::Items;
 use crate::layer::{self, Layer, LayerSet};
 use crate::model::*;

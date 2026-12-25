@@ -1,4 +1,4 @@
-use crate::edit::History;
+use ecad_edit::History;
 use crate::layer::{Layer, LayerSet};
 use crate::read::Names;
 pub use ecad_barcode::{Correction, Kind as BarcodeKind};

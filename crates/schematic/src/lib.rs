@@ -7,14 +7,19 @@
 mod bus;
 mod connection;
 mod design;
+mod drag;
+mod edit;
 mod island;
 mod model;
+mod motion;
 mod netlist;
 mod nets;
 mod read;
 mod variables;
 
 pub use design::{Design, LoadError, Part, PlacedPin, Sheet};
+pub use ecad_edit::EditError;
+pub use edit::Edit;
 pub use island::Item;
 pub use ecad_sexpr::markup::{escape_net_name, unescape};
 pub use model::*;

@@ -45,7 +45,7 @@ fn part_of_a_footprint_moves_on_the_board() {
     assert_eq!(b.footprints[0].texts[0].position, before + pt(3_000_000, 1_000_000));
     assert_eq!(b.footprints[0].transform.translate, pt(10_000_000, 10_000_000));
     let r = b.edit("Flip", |e| e.flip(&[label], pt(0, 0)));
-    assert!(matches!(r, Err(EditError::PartOfFootprint(_))));
+    assert!(matches!(r, Err(EditError::PartOfAnother(_))));
 }
 
 #[test]
