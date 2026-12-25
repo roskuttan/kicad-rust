@@ -1,15 +1,22 @@
 //! What touches what on a board: pads, tracks, vias, copper drawings, and the pieces of zones.
 //!
 //! [`settle_nets`] gives tracks and vias the nets of what they touch, as KiCad does when it opens
-//! a board. [`Contacts`] then answers what is connected, and [`missing`] what still has to be.
+//! a board. [`Contacts`] then answers what is connected, and [`Network`] adds the zones and knows
+//! which connections are still missing.
 
+mod delaunay;
 mod groups;
 mod nets;
+mod network;
 mod open;
+mod ratsnest;
+mod sort;
 
 pub use groups::Groups;
 pub use nets::{is_real_pad, settle_nets};
+pub use network::{Network, Part};
 pub use open::{Anchor, Place, anchors, missing};
+pub use ratsnest::{Gap, GapEnd};
 
 use ecad_board::{Board, Fill, Layer, LayerSet, NetId, Pad, PadKind, PadShape, Unconnected, Zone};
 use ecad_geom::{Geometry, Nm, Pt, Rect};
@@ -488,6 +495,54 @@ mod tests {
         assert!(links("").iter().all(Vec::is_empty));
         assert_eq!(links("(duplicate_pad_numbers_are_jumpers yes)"), [vec![1], vec![0], vec![], vec![]]);
         assert_eq!(links(r#"(jumper_pad_groups ("2" "3"))"#), [vec![], vec![], vec![3], vec![2]]);
+    }
+
+    /// The missing connections, with the net and the ends in micrometres.
+    fn gaps(b: &Board) -> Vec<(String, [(i32, i32); 2])> {
+        let outlines = Outlines::without_rules(b, 5000);
+        let at = |e: GapEnd| (e.at.x / 1000, e.at.y / 1000);
+        let new = |g: Gap| (net(b, g.net).to_owned(), g.ends.map(at));
+        Network::new(&outlines).gaps().into_iter().map(new).collect()
+    }
+
+    #[test]
+    fn the_shortest_lines_join_what_is_apart() {
+        // Three pads, a track from the second towards the third, and one pad of another net.
+        let items = [
+            part(0.0, &pad("1", 0.0, "A")),
+            part(5.0, &pad("1", 0.0, "A")),
+            part(20.0, &pad("1", 0.0, "A")),
+            part(30.0, &pad("1", 0.0, "B")),
+            track(5.0, 12.0, "F.Cu", "A"),
+        ];
+        let b = board(&items.concat());
+        let a = |x: i32, y: i32| ("A".to_owned(), [(x * 1000, 0), (y * 1000, 0)]);
+        assert_eq!(gaps(&b), [a(0, 5), a(12, 20)]);
+        let joined = board(&[items.concat(), track(12.0, 20.0, "F.Cu", ""), track(0.0, 5.0, "F.Cu", "A")].concat());
+        // A track without a net joins nothing.
+        assert_eq!(gaps(&joined), [a(12, 20)]);
+    }
+
+    #[test]
+    fn things_above_each_other_can_be_apart() {
+        let back = r#"(pad "1" smd circle (at 0 0) (size 1 1) (layers "B.Cu") (net "A"))"#;
+        let apart = [part(0.0, &pad("1", 0.0, "A")), part(0.0, back)].concat();
+        assert_eq!(gaps(&board(&apart)), [("A".to_owned(), [(0, 0), (0, 0)])]);
+        assert_eq!(gaps(&board(&(apart + &via(0.0, "A")))), []);
+    }
+
+    #[test]
+    fn lines_end_at_the_nearest_corner_of_a_zone() {
+        // The via is inside the zone, but nothing else reaches its middle.
+        let b = board(&[part(0.0, &pad("1", 0.0, "GND")), via(19.0, "GND"), zone("GND")].concat());
+        let outlines = Outlines::without_rules(&b, 5000);
+        let network = Network::new(&outlines);
+        assert_eq!(network.clusters(), [vec![Part::Piece(0), Part::Item(0)], vec![Part::Item(1)]]);
+        // The front pad has no layer in common with the zone, so its line goes to the via.
+        assert_eq!(gaps(&b), [("GND".to_owned(), [(0, 0), (19000, 0)])]);
+        let through = r#"(pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers "*.Cu") (net "GND"))"#;
+        let b = board(&[part(0.0, through), via(19.0, "GND"), zone("GND")].concat());
+        assert_eq!(gaps(&b), [("GND".to_owned(), [(0, 0), (10000, -5000)])]);
     }
 
     #[test]

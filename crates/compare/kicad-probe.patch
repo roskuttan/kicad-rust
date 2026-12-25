@@ -1,7 +1,22 @@
-Makes `kicad-cli pcb drc` write down what its design rules say, for `ecad-compare --rules`, and how it
-fills zones and what is connected, for `ecad-compare --fills`.
+Makes `kicad-cli pcb drc` write down what its design rules say, for `ecad-compare --rules`, how it
+fills zones and what is connected, for `ecad-compare --fills`, and all that it finds, for
+`ecad-compare --drc`.
 For KiCad's master branch at 66dc8bce3cc5eda1d88fc2b71d4c55594890e2d2: `git apply kicad-probe.patch`.
 
+diff --git a/pcbnew/drc/drc_engine.cpp b/pcbnew/drc/drc_engine.cpp
+index c6bfb388..bb1ce5cd 100644
+--- a/pcbnew/drc/drc_engine.cpp
++++ b/pcbnew/drc/drc_engine.cpp
+@@ -943,6 +943,9 @@ void DRC_ENGINE::RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aT
+             m_errorLimits[ ii ] = EXTENDED_ERROR_LIMIT;
+         else
+             m_errorLimits[ ii ] = ERROR_LIMIT;
++
++        if( getenv( "ECAD_DRC" ) )
++            m_errorLimits[ ii ] = 1000000;
+     }
+ 
+     DRC_PROVIDER::Init();
 diff --git a/pcbnew/drc/drc_engine.h b/pcbnew/drc/drc_engine.h
 index 62e423ba..c96f6e88 100644
 --- a/pcbnew/drc/drc_engine.h
@@ -15,6 +30,37 @@ index 62e423ba..c96f6e88 100644
      BOARD_DESIGN_SETTINGS*     m_designSettings;
      BOARD*                     m_board;
      DS_PROXY_VIEW_ITEM*        m_drawingSheet;
+diff --git a/pcbnew/ecad_drc.inc b/pcbnew/ecad_drc.inc
+new file mode 100644
+index 00000000..e6b0c582
+--- /dev/null
++++ b/pcbnew/ecad_drc.inc
+@@ -0,0 +1,25 @@
++// Writes down everything that the design rule check finds, for a comparison with other programs. Not part of KiCad.
++namespace ECAD_DRC
++{
++static std::string clean( const wxString& s )
++{
++    std::string out = s.utf8_string();
++    for( char& c : out )
++        if( c == '\t' || c == '\n' || c == '\r' ) c = ' ';
++    return out;
++}
++
++/// One line for each finding: kind, layer, place, items, rule and message.
++static void write( std::ostream& out, const std::shared_ptr<DRC_ITEM>& item, const VECTOR2I& at, int layer )
++{
++    out << clean( item->GetSettingsKey() ) << '\t' << layer << '\t' << at.x << '\t' << at.y << '\t';
++    bool first = true;
++    for( const KIID& id : item->GetIDs() )
++    {
++        out << ( first ? "" : "," ) << id.AsStdString();
++        first = false;
++    }
++    DRC_RULE* rule = item->GetViolatingRule();
++    out << '\t' << ( rule ? clean( rule->m_Name ) : "" ) << '\t' << clean( item->GetErrorMessage( false ) ) << '\n';
++}
++}
 diff --git a/pcbnew/ecad_fill.inc b/pcbnew/ecad_fill.inc
 new file mode 100644
 index 00000000..5ade7696
@@ -560,20 +606,21 @@ index 00000000..c88dc5a4
 +}
 +}
 diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
-index 49aad308..de453ec8 100644
+index 49aad308..37a39137 100644
 --- a/pcbnew/pcbnew_jobs_handler.cpp
 +++ b/pcbnew/pcbnew_jobs_handler.cpp
-@@ -2924,6 +2924,9 @@ int PCBNEW_JOBS_HANDLER::doFpExportSvg( JOB_FP_EXPORT_SVG* aSvgJob, const FOOTPR
+@@ -2924,6 +2924,10 @@ int PCBNEW_JOBS_HANDLER::doFpExportSvg( JOB_FP_EXPORT_SVG* aSvgJob, const FOOTPR
  }
  
  
 +#include "ecad_probe.inc"
 +#include "ecad_fill.inc"
++#include "ecad_drc.inc"
 +
  int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
  {
      JOB_PCB_DRC* drcJob = dynamic_cast<JOB_PCB_DRC*>( aJob );
-@@ -3018,12 +3021,36 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+@@ -3018,12 +3022,36 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
      }
      catch( const IO_ERROR& error )
      {
@@ -610,6 +657,28 @@ index 49aad308..de453ec8 100644
      std::unique_ptr<DS_PROXY_VIEW_ITEM> drawingSheet( getDrawingSheetProxyView( brd ) );
      drcEngine->SetDrawingSheet( drawingSheet.get() );
      wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetDrawingSheet, nullptr );
+@@ -3114,6 +3142,21 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+     if( drcJob->m_refillZones && !fillAllZones( toolManager ) )
+         return CLI::EXIT_CODES::ERR_UNKNOWN;
+ 
++    if( const char* path = getenv( "ECAD_DRC" ) )
++    {
++        std::ofstream out( path );
++        drcEngine->SetViolationHandler(
++                [&]( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos, int aLayer,
++                     const std::function<void( PCB_MARKER* )>& )
++                {
++                    ECAD_DRC::write( out, aItem, aPos, aLayer );
++                } );
++        drcEngine->RunTests( units, drcJob->m_reportAllTrackErrors, checkParity, &commit );
++        drcEngine->ClearViolationHandler();
++        out << "end\n";
++        return CLI::EXIT_CODES::OK;
++    }
++
+     drcEngine->SetProgressReporter( m_progressReporter );
+     wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetProgressReporter, nullptr );
+ 
 diff --git a/pcbnew/zone_filler.cpp b/pcbnew/zone_filler.cpp
 index 9be362e8..6d7336de 100644
 --- a/pcbnew/zone_filler.cpp
