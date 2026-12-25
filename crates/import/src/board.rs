@@ -156,6 +156,23 @@ pub enum Mounting {
     Other,
 }
 
+impl Mounting {
+    /// How a part with these pads is held on the board. Holes under a pad that lies on the
+    /// surface only carry heat away.
+    pub fn of(pads: &[Pad]) -> Mounting {
+        let on_surface =
+            |n: &str| pads.iter().any(|p| p.kind == PadKind::Smd && p.number.as_str() == n);
+        let mut holes = pads.iter().filter(|p| p.kind == PadKind::ThroughHole);
+        if holes.any(|p| !on_surface(&p.number)) {
+            Mounting::ThroughHole
+        } else if pads.iter().any(|p| p.kind == PadKind::Smd) {
+            Mounting::Smd
+        } else {
+            Mounting::Other
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field {
     pub name: String,

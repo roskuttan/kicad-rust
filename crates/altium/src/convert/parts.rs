@@ -135,7 +135,7 @@ impl Converter<'_> {
                 self.report.item(Level::Info, text, free.as_str());
                 f.fields[0].text.text = free;
             }
-            f.mounting = mounting(&f.pads);
+            f.mounting = Mounting::of(&f.pads);
             let kind = self.doc.components.get(i).map_or(0, kind_of);
             if matches!(kind, kind::NET_TIE | kind::NET_TIE_IN_BOM) && f.net_ties.is_empty() {
                 let mut numbers: Vec<&str> =
@@ -150,17 +150,3 @@ impl Converter<'_> {
     }
 }
 
-/// How a part is held on the board. Holes under a pad that lies on the surface only carry heat
-/// away.
-fn mounting(pads: &[Pad]) -> Mounting {
-    let surface: HashSet<&str> =
-        pads.iter().filter(|p| p.kind == PadKind::Smd).map(|p| p.number.as_str()).collect();
-    let holes = pads.iter().filter(|p| p.kind == PadKind::ThroughHole);
-    if holes.clone().any(|p| !surface.contains(p.number.as_str())) {
-        Mounting::ThroughHole
-    } else if !surface.is_empty() {
-        Mounting::Smd
-    } else {
-        Mounting::Other
-    }
-}
