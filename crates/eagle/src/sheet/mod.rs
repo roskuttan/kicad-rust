@@ -12,7 +12,7 @@ pub use look::pin_place;
 
 use crate::values::{description, net, text};
 use crate::xml::Node;
-use ecad_geom::{Pt, Rect, pt};
+use ecad_geom::{Rect, pt};
 use ecad_import::schematic::{
     Direction, Field, LabelKind, Page, Pen, Power, Schematic, Sheet, SheetPin, Symbol, SymbolThing,
     TextStyle, VAlign, Way,

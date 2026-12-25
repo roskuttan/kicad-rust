@@ -41,7 +41,7 @@ impl Page {
 
     /// Moves everything.
     pub fn shift(&mut self, by: Pt) {
-        let to = |p: &mut Pt| *p = *p + by;
+        let to = |p: &mut Pt| *p += by;
         for p in &mut self.parts {
             to(&mut p.at);
             p.fields.iter_mut().for_each(|f| to(&mut f.at));

@@ -53,6 +53,9 @@ pub struct Scope<'a> {
     pub approved: HashSet<(&'a str, &'a str)>,
 }
 
+/// The number of a symbol, and the gates it was made of.
+type Made<'a> = (usize, Rc<Vec<Gate<'a>>>);
+
 /// What all scopes of a design have in common.
 pub struct Common<'a, 'b> {
     pub libraries: Libraries<'a>,
@@ -60,7 +63,7 @@ pub struct Common<'a, 'b> {
     pub hidden: HashSet<u32>,
     pub symbols: Symbols,
     /// Symbols that were made already, by their device and the net they stand for.
-    pub built: HashMap<(*const Node, String), (usize, Rc<Vec<Gate<'a>>>)>,
+    pub built: HashMap<(*const Node, String), Made<'a>>,
     pub aliases: BTreeMap<String, Vec<String>>,
     /// The name of a footprint for a library, its place on the web and a package.
     pub footprint: &'b dyn Fn(&str, &str, &str) -> Option<String>,

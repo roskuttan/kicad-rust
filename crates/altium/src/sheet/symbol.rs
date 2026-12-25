@@ -9,7 +9,7 @@ use crate::props::Props;
 use ecad_geom::Pt;
 use ecad_import::schematic::{
     Direction, Field, Image, Mirror, Part, Pin, PinKind, PinShape, Symbol, SymbolItem, SymbolThing,
-    TextStyle, Turn, Way,
+    Turn, Way,
 };
 use ecad_import::{Level, Report, Symbols};
 use std::collections::HashMap;

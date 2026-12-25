@@ -49,7 +49,7 @@ pub fn centered(mut t: Text) -> Text {
         VAlign::Center => 0,
         VAlign::Top => -half,
     };
-    t.at = t.at + if t.vertical { pt(-up, 0) } else { pt(0, -up) };
+    t.at += if t.vertical { pt(-up, 0) } else { pt(0, -up) };
     t.style.v_align = VAlign::Center;
     t
 }
