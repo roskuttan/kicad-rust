@@ -543,9 +543,14 @@ impl App {
         match result {
             Ok((doc, imported)) => {
                 let is_back = doc.is_unsaved();
+                let is_old = doc.pages.as_ref().is_some_and(|p| p.design.is_converted);
                 self.show(doc, loading.again);
                 if is_back {
                     self.tell("Your changes are back. Ctrl S saves them".to_owned(), false);
+                } else if is_old {
+                    let text =
+                        "From an old KiCad. Ctrl S writes it as new files, the old ones stay";
+                    self.tell(text.to_owned(), false);
                 }
                 if let Some(new) = imported {
                     self.arrive(new);
@@ -575,8 +580,9 @@ impl App {
         self.depth.forget(!again);
         self.at_start = false;
         self.requests.push(Request::Recent);
-        self.recent.retain(|p| *p != doc.path);
-        self.recent.insert(0, doc.path.clone());
+        let file = file_of(doc.path.clone());
+        self.recent.retain(|p| *p != file);
+        self.recent.insert(0, file);
         self.recent.truncate(crate::recent::MOST);
         let warnings = doc.pages.as_ref().map_or(0, |p| p.design.warnings.len());
         let unread = doc.board.warnings.len() + warnings;

@@ -281,7 +281,7 @@ impl Open {
             return;
         }
         self.choosing = true;
-        let ours = ["kicad_pro", "kicad_pcb", "kicad_sch"].map(str::to_owned);
+        let ours = ["kicad_pro", "kicad_pcb", "kicad_sch", "pro", "sch"].map(str::to_owned);
         // Some systems tell large and small letters apart.
         let others = ecad_formats::ENDINGS
             .iter()

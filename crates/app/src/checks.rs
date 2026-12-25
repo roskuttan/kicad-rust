@@ -191,7 +191,9 @@ pub(crate) fn broken_rules(board: &Board, told: &[NodeId]) -> (usize, Vec<NodeId
     let areas: Vec<NodeId> = board.zones.iter().map(|z| z.node).collect();
     let is_told = |f: &Finding| {
         let has = |nodes: &[NodeId]| f.items.iter().any(|i| nodes.contains(&i.node));
-        matches!(f.kind, Kind::Board(OnBoard::Clearance | OnBoard::HoleClearance)) && has(told) && has(&areas)
+        matches!(f.kind, Kind::Board(OnBoard::Clearance | OnBoard::HoleClearance))
+            && has(told)
+            && has(&areas)
     };
     let errors = errors.into_iter().filter(|f| f.severity == Severity::Error);
     let mut errors = errors.filter(|f| !is_told(f));

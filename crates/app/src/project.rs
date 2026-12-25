@@ -30,15 +30,34 @@ fn sibling(path: &Path) -> Option<PathBuf> {
         0 => ENDINGS[1],
         _ => ENDINGS[0],
     };
-    Some(path.with_extension(other)).filter(|p| p.is_file())
+    let other = path.with_extension(other);
+    [other.clone(), other.with_extension(OLD)].into_iter().find(|p| p.is_file())
 }
 
-/// The file to open for a path. For a project that is its schematic, or else its board.
+/// Schematics of KiCad 5 and older end in this, and their projects in `pro`.
+const OLD: &str = "sch";
+
+/// What a schematic is called once it is saved.
+pub(crate) fn new_name(path: &Path) -> PathBuf {
+    match ecad_schematic::is_old(path) {
+        true => path.with_extension(ENDINGS[0]),
+        false => path.to_owned(),
+    }
+}
+
+/// The file to open for a path. For a project that is its schematic, or else its board. For a
+/// schematic of KiCad 5 it is the one that was made from it, if there is one.
 pub(crate) fn file_of(path: PathBuf) -> PathBuf {
-    if path.extension().is_none_or(|e| e != "kicad_pro") {
+    let ending = path.extension().map_or(String::new(), |e| e.to_string_lossy().into_owned());
+    let endings = match ending.as_str() {
+        "kicad_pro" | "pro" => &[ENDINGS[0], OLD, ENDINGS[1]][..],
+        "kicad_sch" | OLD => &[ENDINGS[0], OLD],
+        _ => return path,
+    };
+    if ending == ENDINGS[0] && path.is_file() {
         return path;
     }
-    let files = ENDINGS.map(|e| path.with_extension(e));
+    let files: Vec<PathBuf> = endings.iter().map(|e| path.with_extension(e)).collect();
     files.iter().find(|f| f.is_file()).unwrap_or(&files[0]).clone()
 }
 
@@ -54,7 +73,11 @@ impl App {
         };
         let lost = self.recovering.iter().map(|d| &d.path).find(|p| is_half(p));
         let path = shown.and_then(sibling).or_else(|| lost.cloned());
-        if self.other.as_ref().is_some_and(|o| Some(&o.doc.path) != path.as_ref()) {
+        if self
+            .other
+            .as_ref()
+            .is_some_and(|o| Some(&o.doc.path) != path.as_deref().map(new_name).as_ref())
+        {
             self.other = None;
         }
         let Some(path) = path else { return };
