@@ -13,6 +13,7 @@ mod convert;
 mod design;
 mod drag;
 mod edit;
+mod edit_all;
 mod graphics;
 mod island;
 mod junction;
@@ -30,6 +31,7 @@ pub use components::{Audience, Component, Terminal};
 pub use design::{Design, LoadError, Part, PlacedPin, Sheet};
 pub use ecad_edit::EditError;
 pub use edit::Edit;
+pub use edit_all::EditAll;
 pub use graphics::{
     Drawing, DrawingKind, Figure, Margins, Note, NoteBox, Paint, Pen, Table, TextStyle,
 };

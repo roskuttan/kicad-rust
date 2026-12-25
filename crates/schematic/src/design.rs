@@ -1,10 +1,8 @@
 use ecad_sexpr::markup::escape_net_name;
-use crate::edit::Edit;
 use crate::model::*;
 use crate::netlist::natural_order;
 use crate::Project;
 use crate::read::ReadError;
-use ecad_edit::EditError;
 use ecad_geom::{Pt, pt};
 use ecad_project::Frame;
 use std::cmp::Ordering;
@@ -23,9 +21,9 @@ pub struct Design {
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
     tops: Vec<Top>,
-    /// Which page each change was made on, for undo and redo.
-    undo: Vec<usize>,
-    redo: Vec<usize>,
+    /// Which pages each change was made on, for undo and redo.
+    pub(crate) undo: Vec<Vec<usize>>,
+    pub(crate) redo: Vec<Vec<usize>>,
 }
 
 /// A page that is on no other page.
@@ -140,56 +138,8 @@ impl Design {
         Ok(d)
     }
 
-    /// Makes one change to a page that can be undone, as [`Page::edit`] does, and brings the
-    /// sheets and parts up to date.
-    pub fn edit<R>(
-        &mut self,
-        page: usize,
-        label: impl Into<String>,
-        f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
-    ) -> Result<R, EditError> {
-        let uses = self.sheets.iter().filter(|s| s.page == page);
-        let uses: Vec<_> = uses.map(|s| (self.project.name.clone(), s.path.clone())).collect();
-        let page_now = &mut self.pages[page].1;
-        let before = page_now.changes();
-        let result = page_now.edit_for(label, &uses, f)?;
-        if page_now.changes() != before {
-            self.undo.push(page);
-            self.redo.clear();
-            self.arrange();
-        }
-        Ok(result)
-    }
-
-    /// Takes the last change back, whatever page it was on. Gives the page and its name.
-    pub fn undo(&mut self) -> Option<(usize, String)> {
-        let page = self.undo.pop()?;
-        let label = self.pages[page].1.undo()?;
-        self.redo.push(page);
-        self.arrange();
-        Some((page, label))
-    }
-
-    /// Makes the last undone change again. Gives the page and its name.
-    pub fn redo(&mut self) -> Option<(usize, String)> {
-        let page = self.redo.pop()?;
-        let label = self.pages[page].1.redo()?;
-        self.undo.push(page);
-        self.arrange();
-        Some((page, label))
-    }
-
-    /// The name of the change that [`Design::undo`] would take back.
-    pub fn next_undo(&self) -> Option<&str> {
-        self.pages[*self.undo.last()?].1.next_undo()
-    }
-
-    pub fn next_redo(&self) -> Option<&str> {
-        self.pages[*self.redo.last()?].1.next_redo()
-    }
-
     /// Works out the sheets and parts from the pages.
-    fn arrange(&mut self) {
+    pub(crate) fn arrange(&mut self) {
         self.sheets.clear();
         self.warnings.clear();
         for i in 0..self.tops.len() {
