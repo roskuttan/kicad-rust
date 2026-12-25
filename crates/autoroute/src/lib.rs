@@ -102,17 +102,28 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
     }
     let mut links = task.join_pairs();
     let again = || Task::new(board, rules, &Places::new(board));
-    if links.is_empty() {
-        return Err(again());
-    }
     let (mut slim, whole) = (again(), again());
+    if links.is_empty() {
+        // Thinner lines may fit where these do not.
+        slim.pairs.iter_mut().for_each(|p| {
+            p.slim();
+        });
+        task = slim;
+        links = task.join_pairs();
+        slim = again();
+    }
+    if links.is_empty() {
+        return Err(whole);
+    }
     let mut router = Router::new(&task, task.grid_step(), watch);
     router.log = log;
     let nets = |links: &[Link]| links.iter().map(|l| l.net).collect::<Vec<u32>>();
     router.plan(&nets(&links));
     // Some may have more room with thinner lines.
     let lost: BTreeSet<usize> = links.iter().filter(|l| router.missing_of(l.net) > 0).map(|l| l.pair).collect();
-    let lost = lost.into_iter().filter(|&p| slim.pairs[p].slim()).count();
+    let has_link = |p: &usize| links.iter().any(|l| l.pair == *p);
+    let without = (0..task.pairs.len()).filter(|p| !has_link(p));
+    let lost = lost.into_iter().chain(without).filter(|&p| slim.pairs[p].slim()).count();
     if lost > 0 {
         router.say(|| format!("{lost} pairs need thinner lines"));
         links = slim.join_pairs();

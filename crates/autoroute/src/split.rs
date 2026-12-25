@@ -53,7 +53,9 @@ pub fn split<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>, links: &[Link]) -
         if again.is_empty() || router.is_stopped() {
             break;
         }
-        router.say(|| format!("{} pairs have to go elsewhere", again.len()));
+        for (link, at, layers) in &again {
+            router.say(|| format!("pair {:?} has to go elsewhere at {:?} on {layers:?}", router.task.pairs[link.pair].nets, at.round()));
+        }
         left = Vec::new();
         for (link, at, layers) in again {
             router.route_elsewhere(link.net, at, layers);
@@ -98,9 +100,10 @@ fn split_one(router: &Router<'_>, tidy: &mut Tidy<'_>, links: &[Link], link: &Li
 fn middle_of<'a>(router: &'a Router<'_>, tidy: &Tidy<'_>, net: u32) -> Option<Middle<'a>> {
     let route = &router.routes[net as usize];
     let [wire] = &route.wires[..] else { return None };
-    let [Some((p, from)), Some((q, to))] = wire.pins else { return None };
-    let gate = |pin: u32, at: Vec2| router.task.pins[pin as usize].gates.iter().find(|g| g.at == at);
-    let gates = [gate(p, from.at)?, gate(q, to.at)?];
+    let [Some((_, from)), Some((_, to))] = wire.pins else { return None };
+    let mut gates = router.gates_of(&route.wires);
+    let (Some(first), Some(last)) = (gates.next(), gates.next()) else { return None };
+    let gates = [first, last];
     let mut left: Vec<(usize, Vec<Vec2>)> = tidy.strands.iter().filter(|s| s.net == net).map(|s| (s.layer, s.points.clone())).collect();
     let vias: Vec<(Vec2, bool)> = tidy.vias.iter().filter(|v| v.net == net).map(|v| (v.at, v.is_small)).collect();
     let mut legs: Vec<(usize, Vec<Vec2>)> = vec![(gates[0].layer, vec![from.at])];
@@ -119,12 +122,18 @@ fn middle_of<'a>(router: &'a Router<'_>, tidy: &Tidy<'_>, net: u32) -> Option<Mi
             legs.push((l, more));
         }
     }
+    // It may also start or end with a via.
+    if let Some(via) = vias.iter().find(|v| v.0 == to.at).filter(|_| legs[legs.len() - 1].0 != gates[1].layer) {
+        used.push(*via);
+        legs.push((gates[1].layer, vec![to.at]));
+    }
     let (layer, points) = legs.last()?;
     if *layer != gates[1].layer || points[points.len() - 1] != to.at || used.len() != vias.len() {
         return None;
     }
     legs.iter_mut().for_each(|l| l.1 = straightened(std::mem::take(&mut l.1)));
-    legs.iter().all(|l| l.1.len() > 1).then_some(Middle { legs, vias: used, gates })
+    let last = legs.len() - 1;
+    legs.iter().enumerate().all(|(i, l)| l.1.len() > 1 || last > 0 && (i == 0 || i == last)).then_some(Middle { legs, vias: used, gates })
 }
 
 fn unit(v: Vec2) -> Vec2 {
@@ -258,6 +267,7 @@ impl Splitter<'_> {
             }
         }
         if let Some(p) = out.iter().flatten().find(|p| !self.world.fits(p)) {
+            if std::env::var("PAIRDBG").is_ok() { self.world.dbg(p); }
             return Err(if p.drill > 0.0 { Fault::Vias(p.a) } else { Fault::Place((p.a + p.b).scaled(0.5), p.layers) });
         }
         if let Some(p) = self.too_close(&out) {

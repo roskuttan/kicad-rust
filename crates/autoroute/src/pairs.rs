@@ -5,7 +5,7 @@
 //! of the pads that both lines can reach. Once all ways are found, [`split`](crate::split) makes two
 //! lines of each.
 
-use crate::solid::{Part, Solid};
+use crate::solid::{Part, Solid, side_to_side};
 use crate::task::{Net, Pin, Task, ViaSize};
 use crate::world::{Piece, World};
 use ecad_board::{Board, Layer, NetId, Track};
@@ -19,7 +19,7 @@ use std::sync::Arc;
 /// What corners need more than the lines and the gap between them.
 const CORNER: f64 = 1.0824;
 /// Pads further apart than this do not belong together.
-const FARTHEST: f64 = 3_000_000.0;
+const FARTHEST: f64 = 6_000_000.0;
 /// See [`Task::join_pairs`].
 const MUCH_WIDER: f64 = 1.1;
 /// Pairs that are shorter gain nothing.
@@ -79,6 +79,12 @@ impl Gate {
         let start = (ends[0] + ends[1]).scaled(0.5);
         let fans = self.outside.iter().flat_map(|f| f.windows(2)).map(|p| (p[0], p[1], self.half));
         fans.chain([(start, self.at, self.both)])
+    }
+
+    /// How far it is from the pads, and more where that differs between the lines.
+    pub fn cost(&self) -> f64 {
+        let long = self.fans.each_ref().map(|f| f.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f64>());
+        (long[0] + long[1]) / 2.0 + (long[0] - long[1]).abs()
     }
 
     /// On which side the positive line is, seen from the pads.
@@ -165,6 +171,20 @@ struct Station {
     gates: Vec<Gate>,
 }
 
+impl Station {
+    /// How many links can start here.
+    fn exits(&self) -> usize {
+        let mut ways: Vec<(usize, ecad_geom::Pt)> = self.gates.iter().map(|g| (g.layer, g.way.scaled(100.0).round())).collect();
+        ways.sort_unstable();
+        ways.dedup();
+        ways.len().min(2 * self.layers())
+    }
+
+    fn layers(&self) -> usize {
+        self.gates.iter().fold(0u32, |l, g| l | 1 << g.layer).count_ones() as usize
+    }
+}
+
 impl Task {
     /// Adds nets for the pairs, and takes the nets of the pairs themselves out.
     pub fn join_pairs(&mut self) -> Vec<Link> {
@@ -174,6 +194,7 @@ impl Task {
         for (i, pair) in self.pairs.clone().iter().enumerate() {
             let stations = self.stations(pair);
             if stations.len() < 2 {
+                if std::env::var("PAIRDBG").is_ok() { eprintln!("FEW {:?} {:?}", pair.nets, pair.nets.map(|n| self.nets[n as usize].pins.iter().map(|&p| self.pins[p as usize].center).collect::<Vec<_>>())); }
                 continue;
             }
             let base = self.nets[pair.nets[0] as usize].class;
@@ -194,6 +215,11 @@ impl Task {
         for (i, net, stations) in &mut plans {
             for s in stations.iter_mut() {
                 s.gates = self.gates(&world, &self.pairs[*i], *net, s.pins);
+            }
+            if std::env::var("PAIRDBG").is_ok() {
+                for s in stations.iter() {
+                    eprintln!("STATION {:?} {:?} {:?} gates {:?}", self.pairs[*i].nets, s.middle, s.pins.map(|p| self.pins[p as usize].center), s.gates.iter().map(|g| (g.layer, g.at, g.side())).collect::<Vec<_>>());
+                }
             }
             stations.retain(|s| !s.gates.is_empty());
         }
@@ -216,7 +242,7 @@ impl Task {
             }
             // Each side of the pads has room for one. The longest links matter most.
             tree.sort_by(|a, b| b.0.total_cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
-            let mut free: Vec<usize> = stations.iter().map(|s| s.gates.len()).collect();
+            let mut free: Vec<usize> = stations.iter().map(|s| s.exits()).collect();
             tree.retain(|&(_, a, b)| {
                 let has_room = free[a] > 0 && free[b] > 0;
                 if has_room {
@@ -283,69 +309,146 @@ impl Task {
         out
     }
 
-    /// Places on both sides of two pads where a pair can start.
+    /// Places around two pads where a pair can start.
     fn gates(&self, world: &World<'_>, pair: &Pair, net: u32, pins: [u32; 2]) -> Vec<Gate> {
-        const STEP: f64 = 50_000.0;
-        const FAR: f64 = 4_000_000.0;
-        let size = |p: &Pin| p.copper.iter().map(|c| c.1.bounds.size()).map(|s| s.0.max(s.1) as f64 / 2.0).fold(0.0, f64::max);
         let [p, n] = pins.map(|i| &self.pins[i as usize]);
-        let middle = (p.center + n.center).scaled(0.5);
         let apart = p.center - n.center;
         let long = apart.length();
         if long == 0.0 {
             return Vec::new();
         }
         let unit = apart.scaled(1.0 / long);
+        let aside = Vec2::new(-unit.y, unit.x);
         let mut out = Vec::new();
         for layer in (0..self.layers.len()).filter(|&l| (p.layers() & n.layers()) >> l & 1 == 1) {
-            let pitch = pair.pitch(layer);
-            let across = unit.scaled(pitch / 2.0);
-            let class = &self.classes[self.nets[pair.nets[0] as usize].class];
-            let mut halves = vec![pair.width[layer] / 2.0];
-            let thin = pair.width[layer].min(p.width).min(n.width).max(class.thinnest) / 2.0;
-            halves.extend([thin, class.thinnest / 2.0]);
-            halves.dedup();
-            let farthest = FAR + size(p).max(size(n));
-            for turn in [1.0, -1.0] {
-                let way = Vec2::new(-unit.y, unit.x).scaled(turn);
-                let slant = (long / 2.0 - pitch / 2.0).abs();
-                let end = STRAIGHT * pitch;
-                let first = slant + end;
-                let gate = (0..((farthest - first) / STEP) as usize).find_map(|i| {
-                    let far = first + i as f64 * STEP;
-                    let at = middle + way.scaled(far);
-                    let fat = Piece { net, layers: 1 << layer, a: at, b: at + way.scaled(STEP), half: self.nets[net as usize].width / 2.0, drill: 0.0 };
-                    if !world.fits(&fat) {
-                        return None;
-                    }
-                    let fans = [(p, 1.0), (n, -1.0)].map(|(pin, side)| {
-                        let to = at + across.scaled(side);
-                        vec![pin.center, pin.center + way.scaled(far - slant - end), to - way.scaled(end)].iter().map(|p| p.round().vec()).collect::<Vec<_>>()
-                    });
-                    let is_straight = [1.0, -1.0].iter().zip(pair.nets).all(|(&side, net)| {
-                        let to = at + across.scaled(side);
-                        world.fits(&Piece { net, layers: 1 << layer, a: to - way.scaled(end), b: to, half: pair.width[layer] / 2.0, drill: 0.0 })
-                    });
-                    if !is_straight {
-                        return None;
-                    }
-                    let fits = |half: f64| {
-                        (0..2).all(|k| fans[k].windows(2).filter(|w| w[0] != w[1]).all(|w| {
-                            world.fits(&Piece { net: pair.nets[k], layers: 1 << layer, a: w[0], b: w[1], half, drill: 0.0 })
-                        }))
-                    };
-                    let half = halves.iter().copied().find(|&h| fits(h))?;
-                    let fans = fans.map(crate::route::straightened);
-                    let outside = [0, 1].map(|k| {
-                        let pad = [p, n][k].on(layer);
-                        far_part(&fans[k], |q| pad.is_none_or(|s| s.distance(q, 1.0) > 0.0))
-                    });
-                    Some(Gate { layer, at, way, across, fans, outside, half, both: (pitch + pair.width[layer]) / 2.0 })
-                });
-                out.extend(gate);
+            let look = GateLook { task: self, world, pair, net, pins: [p, n], layer };
+            out.extend([aside, aside.scaled(-1.0)].into_iter().filter_map(|way| look.beside(way)));
+            for way in [unit, unit.scaled(-1.0)] {
+                out.extend([aside, aside.scaled(-1.0)].into_iter().filter_map(|side| look.behind(way, side)));
             }
         }
         out
+    }
+}
+
+/// Looks for gates of two pads on one layer.
+struct GateLook<'a> {
+    task: &'a Task,
+    world: &'a World<'a>,
+    pair: &'a Pair,
+    net: u32,
+    pins: [&'a Pin; 2],
+    layer: usize,
+}
+
+impl GateLook<'_> {
+    const STEP: f64 = 50_000.0;
+    /// How far from the edges of the pads a gate may be.
+    const FAR: f64 = 4_000_000.0;
+
+    fn farthest(&self) -> f64 {
+        let size = |p: &Pin| p.copper.iter().map(|c| c.1.bounds.size()).map(|s| s.0.max(s.1) as f64 / 2.0).fold(0.0, f64::max);
+        GateLook::FAR + size(self.pins[0]).max(size(self.pins[1]))
+    }
+
+    /// Both lines leave to the same side of the pads and come together there.
+    fn beside(&self, way: Vec2) -> Option<Gate> {
+        let [p, n] = self.pins;
+        let apart = p.center - n.center;
+        let long = apart.length();
+        let middle = (p.center + n.center).scaled(0.5);
+        let pitch = self.pair.pitch(self.layer);
+        let across = apart.scaled(pitch / 2.0 / long);
+        let slant = (long / 2.0 - pitch / 2.0).abs();
+        let end = STRAIGHT * pitch;
+        let first = slant + end;
+        (0..((self.farthest() - first) / GateLook::STEP).max(0.0) as usize).find_map(|i| {
+            let far = first + i as f64 * GateLook::STEP;
+            let at = middle + way.scaled(far);
+            self.gate(at, way, across, || [(p, 1.0), (n, -1.0)].map(|(pin, side)| {
+                vec![pin.center, pin.center + way.scaled(far - slant - end), at + across.scaled(side) - way.scaled(end)]
+            }))
+        })
+    }
+
+    /// One pad is behind the other one, and its line goes past that on a side.
+    fn behind(&self, way: Vec2, side: Vec2) -> Option<Gate> {
+        /// How far it may have to go aside, and in which steps. Between pads there is often hardly room.
+        const ASIDE: f64 = 2_500_000.0;
+        const FINE: f64 = 10_000.0;
+        let [p, n] = self.pins;
+        let is_first = (p.center - n.center).dot(way) > 0.0;
+        let (front, back) = if is_first { (p, n) } else { (n, p) };
+        let long = (front.center - back.center).length();
+        let pitch = self.pair.pitch(self.layer);
+        let end = STRAIGHT * pitch;
+        let net = self.pair.nets[is_first as usize];
+        let past = front.on(self.layer)?.bounds.size();
+        let past = (past.0.max(past.1) / 2) as f64;
+        let fits = |o: f64, half: f64| {
+            let from = back.center + way.scaled(o) + side.scaled(o);
+            let to = front.center + way.scaled(past) + side.scaled(o);
+            (to - from).dot(way) > 0.0 && [(from, to), (back.center, from)].into_iter().all(|(a, b)| {
+                self.world.fits(&Piece { net, layers: 1 << self.layer, a, b, half, drill: 0.0 })
+            })
+        };
+        let offs = || (0..((ASIDE - pitch) / FINE) as usize).map(|i| pitch + i as f64 * FINE);
+        let off = self.halves().into_iter().find_map(|half| offs().find(|&o| fits(o, half)))?;
+        let across = side.scaled(if is_first { -pitch / 2.0 } else { pitch / 2.0 });
+        let slant = off - pitch;
+        let first = (slant + end).max(end + past);
+        (0..((self.farthest() - first) / GateLook::STEP).max(0.0) as usize).find_map(|i| {
+            let far = first + i as f64 * GateLook::STEP;
+            let at = front.center + way.scaled(far) + side.scaled(off - pitch / 2.0);
+            self.gate(at, way, across, || {
+                let of_front = vec![front.center, front.center + way.scaled(far - slant - end), front.center + way.scaled(far - end) + side.scaled(slant)];
+                let of_back = vec![back.center, back.center + (way + side).scaled(off), back.center + way.scaled(long + far - end) + side.scaled(off)];
+                if is_first { [of_front, of_back] } else { [of_back, of_front] }
+            })
+        })
+    }
+
+    /// The widths that lines may have at the pads, halved, the best first.
+    fn halves(&self) -> Vec<f64> {
+        let width = self.pair.width[self.layer];
+        let thinnest = self.task.classes[self.task.nets[self.pair.nets[0] as usize].class].thinnest;
+        let mut out = vec![width / 2.0, width.min(self.pins[0].width).min(self.pins[1].width).max(thinnest) / 2.0, thinnest / 2.0];
+        out.dedup();
+        out
+    }
+
+    /// A gate at a place, if there is room for it.
+    fn gate(&self, at: Vec2, way: Vec2, across: Vec2, fans: impl Fn() -> [Vec<Vec2>; 2]) -> Option<Gate> {
+        let (layer, pair, world) = (self.layer, self.pair, self.world);
+        let (layers, pitch) = (1 << layer, pair.pitch(layer));
+        let half = self.task.nets[self.net as usize].width / 2.0;
+        if !world.fits(&Piece { net: self.net, layers, a: at, b: at + way.scaled(GateLook::STEP), half, drill: 0.0 }) {
+            return None;
+        }
+        let is_straight = [1.0, -1.0].iter().zip(pair.nets).all(|(&side, net)| {
+            let to = at + across.scaled(side);
+            world.fits(&Piece { net, layers, a: to - way.scaled(STRAIGHT * pitch), b: to, half: pair.width[layer] / 2.0, drill: 0.0 })
+        });
+        if !is_straight {
+            return None;
+        }
+        let fans = fans().map(|f| f.iter().map(|p| p.round().vec()).collect::<Vec<_>>());
+        let apart = {
+            let both = fans[0].windows(2).flat_map(|a| fans[1].windows(2).map(move |b| (a, b)));
+            both.map(|(a, b)| side_to_side(a[0], a[1], b[0], b[1])).fold(f64::INFINITY, f64::min)
+        };
+        let fits = |half: f64| {
+            (0..2).all(|k| fans[k].windows(2).filter(|w| w[0] != w[1]).all(|w| {
+                world.fits(&Piece { net: pair.nets[k], layers, a: w[0], b: w[1], half, drill: 0.0 })
+            }))
+        };
+        let half = self.halves().into_iter().find(|&h| apart - 2.0 * h >= pair.clearance - 1.0 && fits(h))?;
+        let fans = fans.map(crate::route::straightened);
+        let outside = [0, 1].map(|k| {
+            let pad = self.pins[k].on(layer);
+            far_part(&fans[k], |q| pad.is_none_or(|s| s.distance(q, 1.0) > 0.0))
+        });
+        Some(Gate { layer, at, way, across, fans, outside, half, both: (pitch + pair.width[layer]) / 2.0 })
     }
 }
 

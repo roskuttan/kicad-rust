@@ -119,6 +119,19 @@ impl<'a> World<'a> {
         self.unused.push(handle);
     }
 
+    pub fn dbg(&self, p: &Piece) {
+        for o in self.pieces.iter().flatten() {
+            if o.net != p.net && o.layers & p.layers != 0 && side_to_side(p.a, p.b, o.a, o.b) < p.half + o.half + 200_000.0 {
+                eprintln!("NEAR {p:?}\n   piece {o:?} {}", side_to_side(p.a, p.b, o.a, o.b) - p.half - o.half);
+            }
+        }
+        for t in self.task.things.iter() {
+            if (t.net != p.net || t.net == 0) && t.layers & p.layers != 0 && t.stops_tracks && t.solid.distance_to_line(p.a, p.b, 1e6) < p.half + 200_000.0 {
+                eprintln!("NEAR {p:?}\n   thing net {} {:?} {}", t.net, t.solid.bounds, t.solid.distance_to_line(p.a, p.b, 1e6) - p.half);
+            }
+        }
+    }
+
     pub fn fits(&self, p: &Piece) -> bool {
         self.missing(p, false) <= SLACK
     }
