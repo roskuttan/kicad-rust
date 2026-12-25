@@ -1,8 +1,8 @@
 //! Copper areas, and areas that forbid something.
 
-use super::{Converter, code};
 use super::draw::{self, ERROR};
 use super::layers::class;
+use super::{Converter, code};
 use crate::allegro::blocks::{Area, Block, Key};
 use ecad_geom::{Chain, Geometry, Nm};
 use ecad_import::board::*;

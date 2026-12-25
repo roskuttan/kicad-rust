@@ -181,7 +181,7 @@ impl<'a> Converter<'a> {
     /// Something that is drawn in a part. Its places are those of the board.
     fn part_drawing(&mut self, f: &mut Footprint, key: Key, b: &Block, bounds: &mut Vec<Bound>) {
         let Some(on) = b.on() else { return };
-        if !self.drawn.insert(key) || layers::is_noise(on) {
+        if !self.drawn.insert(key) || layers::is_noise(on) || self.is_silk_copy(on, b) {
             return;
         }
         if let Block::Text(t) = b {
@@ -315,7 +315,7 @@ impl<'a> Converter<'a> {
         let mut own: Vec<(u8, TextPlace, bool, Text)> = Vec::new();
         for (key, b) in self.file.from(p.texts, key) {
             let Block::Text(t) = b else { continue };
-            if !self.drawn.insert(key) || layers::is_noise(t.on) {
+            if !self.drawn.insert(key) || layers::is_noise(t.on) || self.is_silk_copy(t.on, b) {
                 continue;
             }
             let layer = self.layers.get(t.on);

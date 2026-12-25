@@ -487,7 +487,8 @@ impl<'a> Converter<'a> {
             let first = out.custom.len();
             width_rules(&sets, by, &tracked, &who, Some(&tracks), &mut out.custom, &mut lowest);
             for r in out.custom[first..].iter().filter(|r| !r.comments.is_empty()) {
-                let text = "Many tracks are thinner than the rule for their nets, so it now allows them";
+                let text =
+                    "Many tracks are thinner than the rule for their nets, so it now allows them";
                 self.report.item(Level::Changed, text, r.name.as_str());
             }
         }
@@ -536,19 +537,39 @@ impl<'a> Converter<'a> {
             let least = own.min().filter(|v| *v > 0 && self.layers.leaves_out_pads()[at]);
             if let Some(v) = least {
                 let name = ["Holes of pads inside", "Holes of vias inside"][at];
-                add(name, &format!("A.Type == '{what}"), RuleLayer::Inner, Constraint::min("hole_clearance", v));
+                add(
+                    name,
+                    &format!("A.Type == '{what}"),
+                    RuleLayer::Inner,
+                    Constraint::min("hole_clearance", v),
+                );
             }
         }
         if hole > 0 && self.has_bare_holes() {
             let bare = "A.Pad_Type == 'NPTH, mechanical'";
-            add("Holes without copper", bare, RuleLayer::All, Constraint::min("hole_clearance", hole));
+            add(
+                "Holes without copper",
+                bare,
+                RuleLayer::All,
+                Constraint::min("hole_clearance", hole),
+            );
             if let Some(v) = self.board.closest_own_hole(hole) {
                 let own = format!("{bare} && {OWN_PADS}");
-                add("Holes in one part", &own, RuleLayer::All, Constraint::min("hole_clearance", v));
+                add(
+                    "Holes in one part",
+                    &own,
+                    RuleLayer::All,
+                    Constraint::min("hole_clearance", v),
+                );
             }
         }
         if let Some(v) = self.board.closest_pad_to_edge(edge) {
-            add("Pads at the edge", "A.Type == 'Pad'", RuleLayer::All, Constraint::min("edge_clearance", v));
+            add(
+                "Pads at the edge",
+                "A.Type == 'Pad'",
+                RuleLayer::All,
+                Constraint::min("edge_clearance", v),
+            );
             let text = "Pads are closer to the edge of the board than tracks may be, so they have a rule of their own";
             self.report.item(Level::Info, text, millimetres(v));
         }
@@ -556,14 +577,9 @@ impl<'a> Converter<'a> {
     }
 
     /// Pads of one part are as far apart as its maker wants.
-    fn own_pads(
-        &mut self,
-        out: &mut Vec<Rule>,
-        sets: &Sets,
-        usual: &Distances,
-        used: &[usize],
-    ) {
-        let kinds = PAIRS[..6].iter().filter(|p| matches!((p.0, p.1), (Through | Smd, Through | Smd)));
+    fn own_pads(&mut self, out: &mut Vec<Rule>, sets: &Sets, usual: &Distances, used: &[usize]) {
+        let kinds =
+            PAIRS[..6].iter().filter(|p| matches!((p.0, p.1), (Through | Smd, Through | Smd)));
         let all = kinds.flat_map(|p| used.iter().map(|l| sets.distance(usual, p.2, *l)));
         let Some(v) = self.board.closest_own_pads(all.max().unwrap_or(0)) else { return };
         out.push(Rule {

@@ -6,6 +6,7 @@ mod models;
 mod pads;
 mod parts;
 mod rules;
+mod silk;
 mod stackup;
 mod zones;
 
@@ -76,6 +77,8 @@ struct Converter<'a> {
     solids: HashMap<String, Vec<u8>>,
     /// The groups that things are in.
     groups: HashMap<Key, Vec<Key>>,
+    /// Copies of the silkscreen.
+    silk: silk::Silk,
 }
 
 pub fn convert(file: &File) -> Converted {
@@ -91,6 +94,7 @@ pub fn convert(file: &File) -> Converted {
     c.tracks();
     c.laser_vias();
     c.drawings();
+    c.silk_copies();
     c.planes();
     c.void_areas();
     c.merge_zones();
@@ -128,6 +132,7 @@ impl<'a> Converter<'a> {
             bodies: Vec::new(),
             solids: HashMap::new(),
             groups: file.groups(),
+            silk: silk::Silk::default(),
         };
         for b in &file.blocks {
             match b {
@@ -270,7 +275,7 @@ impl<'a> Converter<'a> {
 
     fn board_drawing(&mut self, key: Key, b: &Block) {
         let Some(on) = b.on() else { return };
-        if layers::is_noise(on) {
+        if layers::is_noise(on) || self.is_silk_copy(on, b) {
             return;
         }
         match on.class {
