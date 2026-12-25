@@ -1,9 +1,10 @@
 //! What a person should look at.
 
 use crate::cell::LEAST;
-use crate::element::{Curve, Does};
+use crate::element::{Curve, Does, End};
 use crate::heat::resistor_watts;
-use crate::{Bench, Grade, Losses, Mostly, Reached, State, Work, amps, three};
+use crate::known;
+use crate::{Bench, Grade, Losses, Mostly, Reached, State, Story, Work, amps, three};
 use ecad_board::{Layer, NetId};
 use ecad_heat::{Body, Warmth};
 use ecad_roles::{Kind, NetKind};
@@ -29,7 +30,106 @@ const OWN: f64 = 0.01;
 /// From here on a board itself is too hot, in °C. Plain ones are made for 105 to 130.
 const HOT_BOARD: f64 = 100.0;
 
+/// Parts take this much more than they are made for, if it is only for a moment.
+const MOMENT: f64 = 1.1;
+/// A supply may jump to this multiple of its voltage before anybody should look at it.
+const JUMP: f64 = 1.6;
+/// The part of a supply that may be missing for a moment.
+const DIP: f64 = 0.05;
+
 impl Bench<'_> {
+    /// The parts that live from a net, with the highest voltage that they are made for if it is known.
+    fn takers(&self, net: NetId) -> Vec<(u32, Option<f64>)> {
+        let view = self.view();
+        let is_on =
+            |end: End| end.net(&view).is_some_and(|n| self.rails.of(n) == self.rails.of(net));
+        let mut out = Vec::new();
+        for e in &self.elements {
+            let takes = match e.does {
+                Does::Linear { .. }
+                | Does::Switching { .. }
+                | Does::Charger { .. }
+                | Does::Load { .. } => is_on(e.ends[0]),
+                Does::Field { .. } | Does::Bipolar { .. } => e.ends.iter().any(|&end| is_on(end)),
+                _ => false,
+            };
+            if takes && out.iter().all(|&(part, _)| part != e.part) {
+                out.push((e.part, known::limits(&view.names(e.part)).volts));
+            }
+        }
+        out
+    }
+
+    /// What goes wrong when the board is plugged in, or when its chips suddenly take more.
+    pub fn story_notes(&self, story: &Story) -> Vec<Note> {
+        let view = self.view();
+        let mut out = Vec::new();
+        for c in &story.courses {
+            let name = view.net_name(c.net);
+            let mut add = |part: Option<u32>, is_bad: bool, text: String| {
+                out.push(Note { part, net: Some(c.net), is_bad, text });
+            };
+            let input = self.inputs.iter().find(|i| self.rails.of(i.net) == self.rails.of(c.net));
+            let from = input.and_then(|i| i.part);
+            let jumps = format!(
+                "{name} jumps to {} V for a moment when a live cable is plugged in{}",
+                three(c.peak),
+                from.map_or(String::new(), |p| format!(" at {}", view.name(p)))
+            );
+            let is_usb = from.is_some_and(|p| view.about(p).contains("USB"));
+            let helps = match is_usb {
+                // More than 10 µF is not allowed there.
+                true => {
+                    "A protection diode for 5 V or up to 10 µF at the connector make it smaller."
+                }
+                false => {
+                    "A capacitor of some 47 µF or more at the connector takes the jump away, if it is \
+                     no ceramic one."
+                }
+            };
+            let takers = self.takers(c.net);
+            let limits = takers.iter().filter_map(|&(part, limit)| Some((part, limit?)));
+            let weakest = limits.min_by(|a, b| a.1.total_cmp(&b.1));
+            let all_known = takers.iter().all(|t| t.1.is_some());
+            match weakest.filter(|w| c.peak.abs() > MOMENT * w.1) {
+                // More than it takes at rest is another matter.
+                Some((_, limit)) if c.rest.abs() > limit => {}
+                Some((part, limit)) => {
+                    let who = view.name(part);
+                    let text =
+                        format!("{jumps}, and {who} is made for {} V. {helps}", three(limit));
+                    add(Some(part), true, text);
+                }
+                None if !all_known && c.peak.abs() > (JUMP * c.rest.abs()).max(6.5) => {
+                    add(from, false, format!("{jumps}. Not every part can take that. {helps}"));
+                }
+                None => {}
+            }
+            if c.up.is_none() {
+                add(None, true, format!("{name} doesn't come up after the board is plugged in."));
+                continue;
+            }
+            let lost = |volts: f64| 1.0 - volts / c.rest;
+            if lost(c.dip) < DIP || c.rest.abs() < 0.5 {
+                continue;
+            }
+            let falls = format!(
+                "{name} falls to {} V when all chips start to take their most at once",
+                three(c.dip)
+            );
+            let text = match lost(c.sag) > 0.7 * lost(c.dip) {
+                true if from.is_some() => {
+                    format!("{falls}. Its cable loses the rest, so use a short and thick one.")
+                }
+                // The state at rest tells that already.
+                true => continue,
+                false => format!("{falls}, and then recovers. More capacitors at it help."),
+            };
+            add(None, false, text);
+        }
+        out
+    }
+
     /// What the copper takes too much of, or doesn't reach. `most` belongs to `losses`.
     pub fn copper_notes(&self, most: &State, losses: &Losses) -> Vec<Note> {
         let view = self.view();
@@ -170,6 +270,17 @@ impl Bench<'_> {
                 let (first, second) = (flows[0].abs(), flows.get(1).map_or(0.0, |a| a.abs()));
                 match e.does {
                     Does::Linear { .. } | Does::Switching { .. } => {
+                        let input = e.ends[0].net(&view).map_or(0.0, |n| state.volts[n.0 as usize]);
+                        let limit = known::limits(&view.names(e.part)).volts;
+                        if let Some(limit) = limit.filter(|l| input.abs() > 1.02 * l) {
+                            let text = format!(
+                                "{} gets {} V, and is made for {} V at most",
+                                view.name(e.part),
+                                three(input),
+                                three(limit)
+                            );
+                            add(Some(e.part), None, text);
+                        }
                         let rating = ecad_intent::regulator_amps(view.footprint(e.part));
                         if let Some(rating) = rating.filter(|&r| second > r) {
                             let text = format!(
