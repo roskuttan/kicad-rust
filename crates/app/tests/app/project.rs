@@ -2,7 +2,7 @@
 
 use crate::person::Person;
 use ecad_app::document::{Document, Target};
-use ecad_app::input::Key;
+use ecad_app::input::{Event, Key, Mods};
 use ecad_app::question::Next;
 use ecad_scene::Source;
 use std::path::PathBuf;
@@ -174,4 +174,36 @@ fn there_and_back() {
             all.len()
         );
     }
+}
+
+#[test]
+fn a_new_project_gets_a_folder_with_a_page_and_a_board() {
+    let dir = std::env::temp_dir().join(format!("ecad-app-new-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut p = Person::at(Document::new("other.kicad_pcb".into(), {
+        ecad_board::Board::parse(&board()).unwrap()
+    }));
+    p.app.requests.clear();
+    p.does(Event::Mods(Mods { command: true, ..Mods::default() }));
+    p.presses(Key::Letter('n'));
+    p.does(Event::Mods(Mods::default()));
+    assert_eq!(p.app.requests, [ecad_app::app::Request::NameProject]);
+
+    p.does(Event::Create(dir.join("Lamp v1.2")));
+    while p.app.is_loading() || p.app.is_loading_other() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        p.wait(0.01);
+    }
+    let file = dir.join("Lamp v1.2").join("Lamp v1.2.kicad_sch");
+    assert_eq!(p.doc().path, file);
+    assert!(p.app.has_other_half() && !p.app.is_unsaved());
+    p.presses(Key::Tab);
+    assert!(p.sees_board());
+
+    // A second one of that name does not touch the first.
+    let before = std::fs::read(&file).unwrap();
+    p.does(Event::Create(dir.join("Lamp v1.2.kicad_pro")));
+    assert!(p.app.notice.as_ref().unwrap().error);
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

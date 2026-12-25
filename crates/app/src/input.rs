@@ -63,6 +63,8 @@ pub enum Event {
     /// A file is held over the window, or no longer.
     FileOver(bool),
     File(PathBuf),
+    /// A new project was asked for, at `folder/name`.
+    Create(PathBuf),
     LostFocus,
 }
 
