@@ -15,6 +15,7 @@ mod join;
 mod mistakes;
 mod netlist;
 mod number;
+mod parts;
 mod place;
 mod roles;
 mod route;
@@ -67,6 +68,19 @@ ecad: tools for KiCad boards and schematics
                             draw one signal through all sheets on a page of its own
   ecad place SCHEMATIC LIBRARY:NAME [X Y]
                             put a symbol on the first page, or all with LIBRARY:*
+  ecad parts find WORDS...      look for a part in all libraries, also those inside the program
+      --footprints  --project FOLDER
+  ecad parts add FILE...        add parts from zips of part sites, and libraries of KiCad and Altium
+      --replace                 instead of parts with the same name
+      --to FOLDER               and not to the library of your own
+  ecad parts make NAME          make a part from its datasheet
+      --pins TABLE.txt          the pin table, as copied; \"-\" reads it from the input
+      --column NUMBER           which of the columns with pin numbers, if there are several
+      --package TSSOP pitch=0.65 ...
+                            its dimensions; ecad parts packages lists what each needs
+      --footprint LIBRARY:NAME  instead of a package
+      --small-pads  --large-pads  --description TEXT  --keywords WORDS  --datasheet LINK
+      --reference LETTER  --replace  --to FOLDER
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board
       --delete-extra  --by-reference  --keep-footprints  --locked-too
@@ -123,6 +137,7 @@ fn main() -> ExitCode {
         ["erc", schematic, options @ ..] => erc::run(schematic, options),
         ["number", schematic, options @ ..] => number::run(schematic, options),
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
+        ["parts", what, words @ ..] => parts::run(what, words),
         ["variants", schematic, words @ ..] => variants::run(schematic, words),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
