@@ -5,8 +5,8 @@
 //! keeps the gap everywhere.
 
 use crate::chain::Chain;
-use crate::dir::{Dir, is_one_of};
-use crate::gates::{Gate, Gates, SMOOTH, coupling};
+use crate::dir::{CornerMode, Dir, is_one_of};
+use crate::gates::{Ends, Gate, Gates, SMOOTH, coupling};
 use crate::item::Kinds;
 use crate::line::Line;
 use crate::maze::{Maze, Port};
@@ -23,8 +23,8 @@ pub enum Goal<'a> {
     Point(Pt),
     /// Two vias next to each other, as near to this as they fit.
     Vias(Pt),
-    /// One of these, with the directions of the tracks there and a point near them.
-    Gates(&'a Gates, [Dir; 2], Pt),
+    /// One of these gates to two things, and a point near them.
+    Gates(&'a Gates, &'a Ends, Pt),
 }
 
 pub struct Wide<'a> {
@@ -76,11 +76,11 @@ pub struct Found {
 }
 
 impl Wide<'_> {
-    /// The best way there. The directions are those of the tracks where the pair starts.
-    pub fn route(&self, starts: &Gates, dirs: [Dir; 2], goal: &Goal) -> Found {
+    /// The best way there from the gates of what the pair starts at.
+    pub fn route(&self, starts: &Gates, from: &Ends, goal: &Goal) -> Found {
         /// So many places for vias are tried if there is no way to the nearest ones.
         const PLACES: usize = 4;
-        let starts = self.exits(starts, dirs, false);
+        let starts = self.exits(starts, from.dirs());
         let (left, right): (Vec<_>, Vec<_>) = starts.iter().cloned().partition(|e| e.is_left);
         let mut out = Found::default();
         // The lines can't change sides on the way, and both ends look outwards.
@@ -92,19 +92,67 @@ impl Wide<'_> {
         };
         match goal {
             Goal::Point(to) => self.connect(&starts, None, *to, &mut out),
-            Goal::Gates(all, dirs, to) => drop(connect(self.exits(all, *dirs, true), *to)),
+            Goal::Gates(all, ends, to) => {
+                if !connect(self.exits(all, ends.dirs()), *to) {
+                    out.whole = self.singly(from, ends);
+                }
+            }
             Goal::Vias(to) => {
-                let is_there = self.places_for_vias(*to).take(PLACES).any(|gates| {
-                    let ends = self.exits(&gates, [Dir::NONE; 2], true);
-                    !ends.is_empty() && connect(ends, *to)
-                });
-                if !is_there {
+                let mut places = self.places_for_vias(*to).peekable();
+                if places.peek().is_none() {
                     // It still shows how far it gets.
                     connect(Vec::new(), *to);
+                }
+                let mut is_there = false;
+                // Each search takes time, so what comes after the nearest place is looked at in
+                // one.
+                for count in [1, PLACES - 1] {
+                    if is_there {
+                        break;
+                    }
+                    let gates: Vec<Gates> = places.by_ref().take(count).collect();
+                    let ends = gates.iter().flat_map(|gates| {
+                        let ends = self.exits(gates, [Dir::NONE; 2]).into_iter();
+                        // Nearer is better, even if the way is a little longer.
+                        ends.map(|e| {
+                            let vias = [P, N].map(|i| e.gate.lead(i).first());
+                            let off = distance(halved(vias[P] + vias[N]), *to) as i64;
+                            Exit { cost: e.cost + 2 * off, ..e }
+                        })
+                    });
+                    let ends: Vec<Exit> = ends.collect();
+                    is_there = !ends.is_empty() && connect(ends, *to);
                 }
             }
         }
         out
+    }
+
+    /// Two lines that go straight there, each for itself. Between things that are near each other
+    /// there can be too little room to come together and part again.
+    fn singly(&self, from: &Ends, to: &Ends) -> Option<Pair> {
+        const FAR: Nm = 3_000_000;
+        if distance(from.middle(), to.middle()) > FAR {
+            return None;
+        }
+        let (starts, ends) = (from.dirs(), to.dirs());
+        let ways = [P, N].map(|i| {
+            let trace =
+                |diagonal| Dir::NONE.trace(from.at[i], to.at[i], diagonal, CornerMode::Mitered45);
+            let is_smooth = |way: &Chain| {
+                let goes_on =
+                    |dir: Dir, side: Dir| !dir.is_some() || is_one_of(dir.turn(side), SMOOTH);
+                way.sides() > 0
+                    && goes_on(starts[i], Dir::along(&way.side(0)))
+                    && goes_on(ends[i], Dir::along(&way.last_side()).opposite())
+                    && self.is_free(&Line { via: None, ..self.pair.line(i) }.along(way.clone()))
+            };
+            [false, true].map(trace).into_iter().filter(is_smooth).collect::<Vec<Chain>>()
+        });
+        let both = ways[P].iter().flat_map(|p| ways[N].iter().map(|n| [p.clone(), n.clone()]));
+        let sound = both.filter(|both| coupling(both, false, &self.pair.dims).is_some());
+        let pairs = sound.map(|chains| Pair { chains, vias: None, ..self.pair.clone() });
+        pairs.min_by_key(cost)
     }
 
     /// Places for two vias side by side in rings around a point, the nearest first.
@@ -117,10 +165,10 @@ impl Wide<'_> {
             let mut gates = Gates::new(dims);
             for i in 0..count {
                 let (y, x) = (f64::from(i) / f64::from(count) * std::f64::consts::TAU).sin_cos();
-                gates.add_vias(to + pt((x * off).round() as Nm, (y * off).round() as Nm));
+                let middle = to + pt((x * off).round() as Nm, (y * off).round() as Nm);
+                gates.add_vias(middle, |at| self.has_room_for_vias(at));
             }
-            let is_open = |gate: &Gate| self.has_room_for_vias(gate) && self.is_open(gate);
-            gates.all.iter().any(is_open).then_some(gates)
+            gates.all.iter().any(|gate| self.is_open(gate)).then_some(gates)
         })
     }
 
@@ -176,7 +224,7 @@ impl Wide<'_> {
     }
 
     /// All ways out of gates that nothing is in the way of.
-    fn exits<'g>(&self, gates: &'g Gates, dirs: [Dir; 2], is_end: bool) -> Vec<Exit<'g>> {
+    fn exits<'g>(&self, gates: &'g Gates, dirs: [Dir; 2]) -> Vec<Exit<'g>> {
         let pitch = gates.dims.pitch();
         let mut out = Vec::new();
         for gate in &gates.all {
@@ -201,7 +249,7 @@ impl Wide<'_> {
                 (!gate.dir.is_some() || gate.dir == *dir) && gate.allows(*dir) && is_smooth(*dir)
             };
             let dirs: Vec<Dir> = Dir::all().filter(is_upright).filter(is_open).collect();
-            if dirs.is_empty() || (is_end && !self.has_room_for_vias(gate)) || !self.is_open(gate) {
+            if dirs.is_empty() || !self.is_open(gate) {
                 continue;
             }
             // Gates that people would not choose count as longer.
@@ -252,11 +300,11 @@ impl Wide<'_> {
     }
 
     /// Whether the vias fit there, if the pair ends in vias.
-    fn has_room_for_vias(&self, gate: &Gate) -> bool {
+    fn has_room_for_vias(&self, at: [Pt; 2]) -> bool {
         let Some(vias) = &self.pair.vias else { return true };
         [P, N].into_iter().all(|i| {
             let mut via = vias[i].clone();
-            via.move_to(gate.lead(i).first());
+            via.move_to(at[i]);
             self.world.hits(self.node, &(&via).into(), &self.search()).is_empty()
         })
     }

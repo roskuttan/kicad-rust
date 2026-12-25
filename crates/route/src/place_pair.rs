@@ -406,12 +406,12 @@ impl PairPlacer {
             (Some(all), Some(target)) => {
                 goals = all.clone();
                 goals.add_simple(target.ends.at);
-                Goal::Gates(&goals, target.ends.dirs(), plan.to)
+                Goal::Gates(&goals, &target.ends, plan.to)
             }
             _ if self.with_via => Goal::Vias(plan.to),
             _ => Goal::Point(plan.to),
         };
-        let found = wide.route(&starts, self.from.dirs(), &goal);
+        let found = wide.route(&starts, &self.from, &goal);
         self.part = found.part;
         found.whole
     }
