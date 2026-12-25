@@ -800,7 +800,66 @@ fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net]) -> (Vec<Thing>, Vec<H
             things.push(Thing { solid, layers: every, net: 0, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: false });
         }
     }
+    things.extend(mask_openings(r));
     (things.into_iter().flat_map(split).collect(), holes)
+}
+
+/// Openings of the solder mask that reach further than the usual distance: solder there would join
+/// the copper of other nets with what the opening is for.
+fn mask_openings(r: &mut Reader<'_>) -> Vec<Thing> {
+    let (board, outlines) = (r.board, r.outlines);
+    let setup = &r.checker.rules.settings.setup;
+    let room = (setup.mask_to_copper as f64).max(LEAST_GAP);
+    let gaps = r.known_gaps(vec![Gap { track: room, via: room }; r.classes.len()]);
+    let mut out = Vec::new();
+    for (mask, copper) in [(Layer::F_MASK, Layer::F_CU), (Layer::B_MASK, Layer::B_CU)] {
+        let Some(layer) = r.layers.iter().position(|&l| l == copper) else { continue };
+        for item in Item::all(board) {
+            let is_open = match item {
+                Item::Pad(_, p) => p.kind != PadKind::Mechanical && p.layers.contains(mask),
+                Item::Shape(_, s) => s.layers.contains(mask),
+                _ => false,
+            };
+            if !is_open {
+                continue;
+            }
+            let growth = outlines.mask_growth(item, mask);
+            let own = item.net().filter(|n| *n != NetId::NONE && outlines.has_copper(item, copper));
+            if own.is_some() {
+                let gaps = r.gaps_to(Kind::Clearance, Some(item), Pt::default(), copper);
+                if r.gaps[gaps as usize].iter().all(|g| g.track >= growth as f64 + room) {
+                    continue;
+                }
+            }
+            let area = outlines.polygons(item, mask, growth, Fit::Outside);
+            if area.is_empty() {
+                continue;
+            }
+            // Without copper of its own it is for the pads in it.
+            let of_part = |f: &&Footprint| own.is_none() && item.footprint().is_none_or(|g| g.node == f.node);
+            let pads = board.footprints.iter().filter(of_part).flat_map(|f| f.pads.iter().map(move |p| Item::Pad(f, p)));
+            let bounds = area.bounds();
+            let inside = pads.filter(|p| outlines.has_copper(*p, copper)).filter(|p| {
+                let shape = outlines.shape(*p, copper);
+                shape.bounds().touches(&bounds) && {
+                    let mut both = outlines.polygons(*p, copper, 0, Fit::Outside);
+                    both.intersect(&area);
+                    !both.is_empty()
+                }
+            });
+            let mut nets: Vec<NetId> = own.into_iter().chain(inside.filter_map(|p| p.net())).collect();
+            nets.sort_unstable();
+            nets.dedup();
+            // One around several pads, as at the fingers of a card, joins them anyway.
+            if nets.len() > 1 {
+                continue;
+            }
+            let solid = Arc::new(Solid::new(vec![Part::Filled(Outline::new(&area))]));
+            let net = nets.first().map_or(0, |n| n.0);
+            out.push(Thing { solid, layers: 1 << layer, net, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: true });
+        }
+    }
+    out
 }
 
 /// The copper between the pads of a net tie. What is near a pad is in the way of all nets but the
