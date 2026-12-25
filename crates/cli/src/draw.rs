@@ -68,6 +68,7 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
             flipped: false,
             width,
             height: (width as f64 * 0.625) as u32,
+            thinnest: 0.0,
         },
         None => {
             let height = (width as f64 * h.max(1) as f64 / w.max(1) as f64) as u32;

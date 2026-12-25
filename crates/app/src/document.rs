@@ -1,11 +1,13 @@
-//! An open board with everything the window needs to show it and find things on it.
+//! An open board or schematic with everything the window needs to show it and find things on it.
 
 use crate::change::{Stamp, Versions};
 use crate::index::{Hit, Index};
-use ecad_board::{Board, Layer, NetId, PadKind, ReadError};
+use crate::pages::{Pages, is_fill};
+use ecad_board::{Board, Layer, NetId, PadKind};
 use ecad_geom::{Pt, Rect};
 use ecad_render::{Paint, look};
 use ecad_scene::{Item, Memory, Scene, Sheet, Source, Surface};
+use ecad_schematic::Design;
 use ecad_sexpr::markup::unescape;
 use rayon::prelude::*;
 use std::collections::HashSet;
@@ -17,8 +19,18 @@ use std::path::{Path, PathBuf};
 pub enum Target {
     /// Index into [`Scene::items`].
     Item(u32),
-    Footprint(u32),
+    /// A footprint, or a symbol, sheet or label with all that belongs to it.
+    Part(u32),
     Net(NetId),
+}
+
+/// Something to go to, which may be on another sheet of a schematic.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Goal {
+    Here(Target),
+    /// What was drawn for this on a sheet.
+    There(usize, Source),
+    Sheet(usize),
 }
 
 /// One row of the layer list, and one sheet of the picture.
@@ -63,7 +75,10 @@ pub struct Nameable {
 
 pub struct Document {
     pub path: PathBuf,
+    /// Empty for a schematic.
     pub board: Board,
+    /// Of a schematic. The scene shows one of them.
+    pub pages: Option<Pages>,
     pub scene: Scene,
     pub index: Index,
     /// Copper from the front to the back, then everything else. Holes are not listed.
@@ -72,9 +87,9 @@ pub struct Document {
     pub active: Option<Surface>,
     pub selection: Vec<Target>,
     pub hover: Option<Target>,
-    /// Items of each footprint, which lie next to each other.
+    /// Items of each part, which lie next to each other.
     parts: Vec<Range<u32>>,
-    /// Box around each footprint without its texts, which may be far away.
+    /// Box around each part without its texts, which may be far away.
     bodies: Vec<Rect>,
     nets: Vec<Vec<u32>>,
     /// The widest first, so that a far view need not look at the many small ones.
@@ -106,31 +121,54 @@ const BACK: [Layer; 6] = [
     Layer::B_COURTYARD,
 ];
 
-/// What follows from the board alone.
+/// What follows from the board or the page alone.
 struct Drawn {
     scene: Scene,
     index: Index,
     parts: Vec<Range<u32>>,
     bodies: Vec<Rect>,
     nets: Vec<Vec<u32>>,
-    wide_pads: Vec<Nameable>,
-    wide_tracks: Vec<Nameable>,
-    first_track: u32,
 }
 
 impl Drawn {
     /// Goes faster with what is left of the time before a change.
-    fn new(board: &Board, memory: &mut Memory, before: Option<(&Scene, Index)>) -> Drawn {
-        let scene = ecad_scene::build_again(board, memory);
-        let index = match before {
-            Some((old, index)) => Index::again(&scene, &old.sheets, index),
-            None => Index::new(&scene),
+    fn new(
+        board: &Board,
+        pages: Option<&mut Pages>,
+        memory: &mut Memory,
+        before: Option<(&Scene, Index)>,
+    ) -> Drawn {
+        let shapes = |scene: &Scene| match before {
+            Some((old, index)) => Index::again(scene, &old.sheets, index),
+            None => Index::new(scene),
         };
-        let mut parts = vec![0..0; board.footprints.len()];
-        let mut nets = vec![Vec::new(); board.nets.len()];
+        if let Some(pages) = pages {
+            let scene = pages.build();
+            let index = shapes(&scene);
+            let count = [pages.part_count(), pages.nets.all.len() + 1];
+            let is_text = |s| pages.is_field(s);
+            return Drawn::sort(scene, index, count, |s| pages.part_of(s), is_text);
+        }
+        let scene = ecad_scene::build_again(board, memory);
+        let index = shapes(&scene);
+        let count = [board.footprints.len(), board.nets.len()];
+        let is_text = |s| matches!(s, Source::FootprintText { .. });
+        Drawn::sort(scene, index, count, footprint_of, is_text)
+    }
+
+    /// Finds the items of each part and net, of which there are `count`.
+    fn sort(
+        scene: Scene,
+        index: Index,
+        count: [usize; 2],
+        part_of: impl Fn(Source) -> Option<u32>,
+        is_text: impl Fn(Source) -> bool,
+    ) -> Drawn {
+        let mut parts = vec![0..0; count[0]];
+        let mut nets = vec![Vec::new(); count[1]];
         for (i, item) in scene.items.iter().enumerate() {
             let i = i as u32;
-            if let Some(f) = footprint_of(item.source) {
+            if let Some(f) = part_of(item.source) {
                 let part: &mut Range<u32> = &mut parts[f as usize];
                 *part = if part.start == part.end { i..i + 1 } else { part.start..i + 1 };
             }
@@ -142,51 +180,105 @@ impl Drawn {
         }
         let bodies = parts.iter().map(|part| {
             part.clone()
-                .filter(|&i| {
-                    !matches!(scene.items[i as usize].source, Source::FootprintText { .. })
-                })
+                .filter(|&i| !is_text(scene.items[i as usize].source))
                 .fold(Rect::EMPTY, |r, i| r.union(index.boxes[i as usize]))
         });
         let bodies = bodies.collect();
-        let (wide_pads, wide_tracks) = nameable(board);
-        let first_track = scene.items.iter().position(|i| i.source == Source::Track(0));
-        let first_track = first_track.unwrap_or(0) as u32;
-        Drawn { scene, index, parts, bodies, nets, wide_pads, wide_tracks, first_track }
+        Drawn { scene, index, parts, bodies, nets }
     }
 }
 
 impl Document {
-    pub fn open(path: &Path) -> Result<Document, ReadError> {
+    /// Says in words what is wrong if it cannot.
+    pub fn open(path: &Path) -> Result<Document, String> {
+        if path.extension().is_some_and(|e| e == "kicad_sch") {
+            let design = Design::load(path).map_err(|e| e.to_string())?;
+            return Ok(Document::schematic(path.to_owned(), design));
+        }
         let stamp = Stamp::of(path);
-        let mut doc = Document::new(path.to_owned(), Board::open(path)?);
+        let board = Board::open(path).map_err(|e| e.to_string())?;
+        let mut doc = Document::new(path.to_owned(), board);
         doc.versions.stamp = stamp;
         Ok(doc)
     }
 
     pub fn new(path: PathBuf, board: Board) -> Document {
-        let mut memory = Memory::default();
-        let Drawn { scene, index, parts, bodies, nets, wide_pads, wide_tracks, first_track } =
-            Drawn::new(&board, &mut memory, None);
-        let net_names = board.nets.iter().map(|n| unescape(n)).collect();
-        let layers = rows(&board, &scene);
-        Document {
+        Document::of(path, board, None)
+    }
+
+    pub fn schematic(path: PathBuf, design: Design) -> Document {
+        let nothing =
+            Board::parse("(kicad_pcb (version 20240108))").expect("an empty board is a board");
+        Document::of(path, nothing, Some(Pages::new(design)))
+    }
+
+    fn of(path: PathBuf, board: Board, pages: Option<Pages>) -> Document {
+        let mut doc = Document {
             path,
             board,
-            scene,
-            index,
-            layers,
+            pages,
+            scene: Scene {
+                sheets: Vec::new(),
+                items: Vec::new(),
+                bounds: Rect::EMPTY,
+                bad_outlines: Vec::new(),
+            },
+            index: Index::default(),
+            layers: Vec::new(),
             active: None,
             selection: Vec::new(),
             hover: None,
-            parts,
-            bodies,
-            nets,
-            wide_pads,
-            wide_tracks,
-            first_track,
-            net_names,
+            parts: Vec::new(),
+            bodies: Vec::new(),
+            nets: Vec::new(),
+            wide_pads: Vec::new(),
+            wide_tracks: Vec::new(),
+            first_track: 0,
+            net_names: Vec::new(),
             versions: Versions::default(),
-            memory,
+            memory: Memory::default(),
+        };
+        doc.redraw();
+        doc
+    }
+
+    pub fn is_schematic(&self) -> bool {
+        self.pages.is_some()
+    }
+
+    /// Shows another sheet of a schematic. Nets go through all sheets, so they stay selected.
+    pub fn show_sheet(&mut self, sheet: usize) {
+        let Some(pages) = self.pages.as_mut().filter(|p| p.sheet != sheet) else { return };
+        pages.sheet = sheet;
+        let nets = self.selection.iter().filter(|t| matches!(t, Target::Net(_)));
+        let nets = nets.copied().collect();
+        self.redraw();
+        self.selection = nets;
+    }
+
+    /// The target that a goal is, if it can be seen without going to another sheet.
+    pub fn here(&self, goal: Goal) -> Option<Target> {
+        match goal {
+            Goal::Here(t) => Some(t),
+            Goal::There(sheet, s) => {
+                let pages = self.pages.as_ref().filter(|p| p.sheet == sheet)?;
+                let i = self.scene.items.iter().position(|i| i.source == s)? as u32;
+                Some(pages.target(s, i))
+            }
+            Goal::Sheet(_) => None,
+        }
+    }
+
+    /// The sheet that one has to be on to see this.
+    pub fn sheet_of(&self, goal: Goal) -> Option<usize> {
+        let pages = self.pages.as_ref()?;
+        match goal {
+            Goal::There(sheet, _) | Goal::Sheet(sheet) => Some(sheet),
+            Goal::Here(Target::Net(n)) if self.net_items(n).is_empty() => {
+                let net = pages.nets.all.get((n.0 as usize).checked_sub(1)?)?;
+                net.items.first().map(|i| i.0)
+            }
+            Goal::Here(_) => Some(pages.sheet),
         }
     }
 
@@ -194,9 +286,15 @@ impl Document {
     /// items may have other numbers now.
     pub(crate) fn redraw(&mut self) {
         let before = Some((&self.scene, std::mem::take(&mut self.index)));
-        let Drawn { scene, index, parts, bodies, nets, wide_pads, wide_tracks, first_track } =
-            Drawn::new(&self.board, &mut self.memory, before);
-        self.net_names = self.board.nets.iter().map(|n| unescape(n)).collect();
+        let Drawn { scene, index, parts, bodies, nets } =
+            Drawn::new(&self.board, self.pages.as_mut(), &mut self.memory, before);
+        (self.wide_pads, self.wide_tracks) = nameable(&self.board);
+        let first_track = scene.items.iter().position(|i| i.source == Source::Track(0));
+        self.first_track = first_track.unwrap_or(0) as u32;
+        self.net_names = match &self.pages {
+            Some(p) => p.net_names(),
+            None => self.board.nets.iter().map(|n| unescape(n)).collect(),
+        };
         let layers = rows(&self.board, &scene);
         let before = std::mem::replace(&mut self.layers, layers);
         self.keep_look(&before, self.active);
@@ -205,9 +303,6 @@ impl Document {
         self.parts = parts;
         self.bodies = bodies;
         self.nets = nets;
-        self.wide_pads = wide_pads;
-        self.wide_tracks = wide_tracks;
-        self.first_track = first_track;
         self.selection.clear();
         self.hover = None;
     }
@@ -227,7 +322,7 @@ impl Document {
         self.path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
     }
 
-    /// The board's edge, or everything if it has none.
+    /// The board's edge, or everything if it has none. For schematics the page.
     pub fn outline(&self) -> Rect {
         let edge = self.scene.sheet(Surface::Layer(Layer::EDGE)).map_or(Rect::EMPTY, |s| {
             let corners = s.vertices.iter().map(|v| ecad_geom::pt(v.at[0], v.at[1]));
@@ -236,20 +331,30 @@ impl Document {
         if edge.is_empty() { self.scene.bounds } else { edge }
     }
 
-    /// Box around a footprint without its texts.
-    pub fn body(&self, footprint: u32) -> Rect {
-        self.bodies[footprint as usize]
+    /// Box around a part without its texts.
+    pub fn body(&self, part: u32) -> Rect {
+        self.bodies[part as usize]
     }
 
     pub fn item(&self, i: u32) -> &Item {
         &self.scene.items[i as usize]
     }
 
+    /// The part that an item belongs to.
+    pub fn part_of(&self, item: u32) -> Option<u32> {
+        let source = self.item(item).source;
+        self.pages.as_ref().map_or_else(|| footprint_of(source), |p| p.part_of(source))
+    }
+
     /// What a click on this item selects. Drawings and texts stand for their footprint.
     fn target(&self, item: u32) -> Target {
-        match self.item(item).source {
+        let source = self.item(item).source;
+        if let Some(pages) = &self.pages {
+            return pages.target(source, item);
+        }
+        match source {
             Source::Pad { .. } | Source::FootprintZone { .. } => Target::Item(item),
-            s => footprint_of(s).map_or(Target::Item(item), Target::Footprint),
+            s => footprint_of(s).map_or(Target::Item(item), Target::Part),
         }
     }
 
@@ -257,7 +362,12 @@ impl Document {
         match t {
             Target::Net(n) => n,
             Target::Item(i) => self.item(i).net,
-            Target::Footprint(_) => NetId::NONE,
+            // A label or a power symbol stands for its net.
+            Target::Part(p) if self.is_schematic() => {
+                let items = self.parts[p as usize].clone();
+                items.map(|i| self.item(i)).next().map_or(NetId::NONE, |i| i.net)
+            }
+            Target::Part(_) => NetId::NONE,
         }
     }
 
@@ -280,7 +390,7 @@ impl Document {
         for t in targets {
             match *t {
                 Target::Item(i) => out.push(i),
-                Target::Footprint(f) => out.extend(self.parts[f as usize].clone()),
+                Target::Part(f) => out.extend(self.parts[f as usize].clone()),
                 Target::Net(n) => out.extend(self.net_items(n)),
             }
         }
@@ -307,6 +417,9 @@ impl Document {
 
     /// Visible sheets from the bottom up with their colours.
     pub fn paints(&self, flipped: bool) -> Vec<Paint> {
+        if let Some(pages) = &self.pages {
+            return pages.paints(&self.scene);
+        }
         let (near, far) = if flipped { (BACK, FRONT) } else { (FRONT, BACK) };
         let layer = |l: &Layer| Surface::Layer(*l);
         let mut order: Vec<Surface> = far.iter().rev().map(layer).collect();
@@ -406,13 +519,12 @@ impl Document {
     /// Everything selectable at a point, the likeliest first.
     pub fn pick(&self, at: Pt, reach: f64, flipped: bool) -> Vec<Target> {
         let paints = self.paints(flipped);
+        if let Some(pages) = &self.pages {
+            return self.pick_on(pages, &paints, at, reach);
+        }
         // What decides: a real hit, then the kind, then the layer, then the size.
         let mut found: Vec<((bool, u8, usize, i128), Target)> = Vec::new();
         let hidden = if flipped { FRONT } else { BACK }.map(Surface::Layer);
-        let area = |r: Rect| {
-            let (w, h) = r.size();
-            w as i128 * h as i128
-        };
         for (depth, p) in paints.iter().rev().enumerate() {
             self.index.near(&self.scene, p.surface, at, reach, |Hit { item, distance }| {
                 let kind = match self.item(item).source {
@@ -432,12 +544,40 @@ impl Document {
             let shown = if footprint.side == Layer::B_CU { sides[1] } else { sides[0] };
             let body = self.bodies[f];
             if shown && body.contains(at) {
-                found.push(((false, 2, 0, area(body)), Target::Footprint(f as u32)));
+                found.push(((false, 2, 0, area(body)), Target::Part(f as u32)));
             }
         }
-        found.sort_unstable_by_key(|f| f.0);
-        let mut seen = HashSet::new();
-        found.into_iter().map(|f| f.1).filter(|t| seen.insert(*t)).collect()
+        in_order(found)
+    }
+
+    /// The same on a schematic, where lines are so thin that being near one is enough.
+    fn pick_on(&self, pages: &Pages, paints: &[Paint], at: Pt, reach: f64) -> Vec<Target> {
+        // What decides: how near, with areas last, then what is drawn above, then the size.
+        let mut found: Vec<((u8, usize, i128), Target)> = Vec::new();
+        let size = |i: u32| area(self.index.boxes[i as usize]);
+        for (depth, p) in paints.iter().rev().enumerate() {
+            self.index.near(&self.scene, p.surface, at, reach, |Hit { item, distance }| {
+                let near = if is_fill(p.surface) { 9 } else { (distance / reach * 4.0) as u8 };
+                found.push(((near, depth, size(item)), self.target(item)));
+            });
+        }
+        for (i, r) in (0u32..).zip(&self.index.boxes) {
+            if r.contains(at) && pages.is_text(self.item(i).source) {
+                found.push(((1, 0, area(*r)), self.target(i)));
+            }
+        }
+        for (part, body) in (0u32..).zip(&self.bodies) {
+            if body.contains(at) {
+                found.push(((8, 0, area(*body)), Target::Part(part)));
+            }
+        }
+        found.retain(|f| self.is_selectable(f.1));
+        in_order(found)
+    }
+
+    /// The frame around a page belongs to no one.
+    fn is_selectable(&self, t: Target) -> bool {
+        !matches!(t, Target::Item(i) if matches!(self.item(i).source, Source::Frame(_)))
     }
 
     /// What a selection box takes: all it touches, or only what is wholly inside.
@@ -451,10 +591,8 @@ impl Document {
         let inside = |r: Rect| area.contains(r.min) && area.contains(r.max);
         let mut out: Vec<Target> = items
             .into_iter()
-            .map(|i| match footprint_of(self.item(i).source) {
-                Some(f) => Target::Footprint(f),
-                None => Target::Item(i),
-            })
+            .map(|i| self.part_of(i).map_or(Target::Item(i), Target::Part))
+            .filter(|t| self.is_selectable(*t))
             .collect::<HashSet<_>>()
             .into_iter()
             .filter(|t| match *t {
@@ -463,13 +601,13 @@ impl Document {
                     inside(self.index.boxes[i as usize])
                 }
                 _ if touching => true,
-                Target::Footprint(f) => inside(self.bodies[f as usize]),
+                Target::Part(f) => inside(self.bodies[f as usize]),
                 Target::Item(i) => inside(self.index.boxes[i as usize]),
                 Target::Net(_) => false,
             })
             .collect();
         out.sort_unstable_by_key(|t| match *t {
-            Target::Footprint(f) => (0, f),
+            Target::Part(f) => (0, f),
             Target::Item(i) => (1, i),
             Target::Net(n) => (2, n.0),
         });
@@ -505,9 +643,9 @@ impl Document {
         self.hover.filter(|t| match *t {
             _ if self.selection.contains(t) => false,
             Target::Item(i) => {
-                let source = self.item(i).source;
-                let part = footprint_of(source).map(Target::Footprint);
-                !is_zone(source) && !part.is_some_and(|p| self.selection.contains(&p))
+                let part = self.part_of(i).map(Target::Part);
+                let is_zone = is_zone(self.item(i).source);
+                !is_zone && !part.is_some_and(|p| self.selection.contains(&p))
             }
             _ => true,
         })
@@ -526,6 +664,18 @@ impl Document {
         let tracks = self.board.tracks.iter().filter(|t| t.net == n);
         tracks.map(track_length).sum()
     }
+}
+
+fn area(r: Rect) -> i128 {
+    let (w, h) = r.size();
+    w as i128 * h as i128
+}
+
+/// What was found, the best first and each thing once.
+fn in_order<K: Ord>(mut found: Vec<(K, Target)>) -> Vec<Target> {
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut seen = HashSet::new();
+    found.into_iter().map(|f| f.1).filter(|t| seen.insert(*t)).collect()
 }
 
 pub fn track_length(t: &ecad_board::Track) -> f64 {

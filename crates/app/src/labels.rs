@@ -82,7 +82,7 @@ impl App {
         let moving = self.moving.as_ref().filter(|m| !m.copy);
         let least = (SMALLEST * self.ui.scale) as f64 / scale;
         for n in doc.wide_pads.iter().take_while(|n| n.width as f64 >= least) {
-            let moves = moving.filter(|m| m.targets.contains(&Target::Footprint(n.index.0)));
+            let moves = moving.filter(|m| m.targets.contains(&Target::Part(n.index.0)));
             if moves.is_some_and(|m| !m.steps.is_empty()) {
                 continue;
             }
@@ -117,7 +117,7 @@ impl App {
                 let along = upright(along);
                 let net = short(doc.net_name(p.net));
                 let (f, i) = n.index;
-                let lit = selected.contains(&Target::Footprint(f))
+                let lit = selected.contains(&Target::Part(f))
                     || doc.pad_item(f, i).is_some_and(|i| selected.contains(&Target::Item(i)));
                 let place = self.camera.to_screen([at.x, at.y]);
                 let two = !net.is_empty() && size[1] > (SMALLEST * 2.6 * self.ui.scale) as f64;

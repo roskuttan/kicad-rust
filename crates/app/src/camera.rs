@@ -14,7 +14,7 @@ const FLIGHT: f64 = 0.28;
 pub type Point = [f64; 2];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Pose {
+pub struct Pose {
     center: Point,
     scale: f64,
 }
@@ -163,6 +163,19 @@ impl Camera {
         }
     }
 
+    /// Where this looks, or will once it has come to rest.
+    pub fn pose(&self) -> Pose {
+        match self.motion {
+            Motion::Flight { to, .. } => to,
+            _ => self.pose,
+        }
+    }
+
+    pub fn set(&mut self, pose: Pose) {
+        self.pose = pose;
+        self.motion = Motion::Still;
+    }
+
     /// Glides until all of `area` is seen, no closer than `closest` pixels per nanometre.
     pub fn fly(&mut self, area: Rect, insets: Insets, closest: f64) {
         if let Some(to) = self.pose_for(area, insets, closest) {
@@ -204,6 +217,7 @@ impl Camera {
             flipped: self.flipped,
             width: self.size[0] as u32,
             height: self.size[1] as u32,
+            thinnest: 0.0,
         }
     }
 }

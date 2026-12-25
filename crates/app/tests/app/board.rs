@@ -1,7 +1,8 @@
-//! Uses the app as a person would, without a window.
+//! On a board.
 
+use crate::person::Person;
 use ecad_app::app::{App, Command, Request};
-use ecad_app::document::{Document, Target};
+use ecad_app::document::{Document, Goal, Target};
 use ecad_app::input::{Button, Event, Key, Mods};
 use ecad_app::question::{Next, Question};
 use ecad_board::{Board, Layer};
@@ -31,70 +32,6 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "test")
     (polygon (pts (xy 1 1) (xy 39 1) (xy 39 19) (xy 1 19)))
     (filled_polygon (layer "B.Cu") (pts (xy 1 1) (xy 39 1) (xy 39 19) (xy 1 19))))
 )"#;
-
-struct Person {
-    app: App,
-    now: f64,
-}
-
-impl Person {
-    fn new() -> Person {
-        let mut app = App::new([1200, 800], 1.0, Arc::new(|| {}));
-        let board = Board::parse(BOARD).expect("the board is valid");
-        app.show(Document::new(PathBuf::from("test.kicad_pcb"), board), false);
-        let mut p = Person { app, now: 0.0 };
-        p.wait(1.0);
-        p
-    }
-
-    fn does(&mut self, e: Event) {
-        self.now += 0.01;
-        self.app.update([e], self.now);
-    }
-
-    fn wait(&mut self, seconds: f64) {
-        for _ in 0..(seconds * 100.0) as usize {
-            self.now += 0.01;
-            self.app.update([], self.now);
-        }
-    }
-
-    /// Points at a place on the board, in millimetres.
-    fn points(&mut self, x: f64, y: f64) {
-        let at = self.app.camera.to_screen([x * 1e6, y * 1e6]);
-        self.does(Event::Pointer(at));
-    }
-
-    fn clicks(&mut self, x: f64, y: f64) {
-        self.points(x, y);
-        self.does(Event::Press(Button::Left));
-        self.does(Event::Release(Button::Left));
-    }
-
-    fn drags(&mut self, from: [f64; 2], to: [f64; 2]) {
-        self.points(from[0], from[1]);
-        self.does(Event::Press(Button::Left));
-        self.points(to[0], to[1]);
-        self.does(Event::Release(Button::Left));
-    }
-
-    fn types(&mut self, text: &str) {
-        self.does(Event::Text(text.to_owned()));
-    }
-
-    fn presses(&mut self, key: Key) {
-        self.does(Event::Key(key));
-    }
-
-    fn doc(&self) -> &Document {
-        self.app.doc.as_ref().expect("a board is open")
-    }
-
-    /// What is selected, in words.
-    fn has(&self) -> Vec<String> {
-        self.doc().selection.iter().map(|t| self.doc().brief(*t)).collect()
-    }
-}
 
 #[test]
 fn a_click_takes_what_is_on_top_and_the_next_what_is_below() {
@@ -194,7 +131,7 @@ fn search_finds_and_goes_there() {
 fn search_shows_a_part_on_a_hidden_layer() {
     let mut p = Person::new();
     p.app.run(Command::Back);
-    p.app.go_to(Target::Footprint(0));
+    p.app.go_to(Goal::Here(Target::Part(0)));
     assert!(p.doc().is_visible(Surface::Layer(Layer::F_CU)));
 }
 
@@ -262,10 +199,9 @@ fn mm(p: ecad_geom::Pt) -> [f64; 2] {
 }
 
 impl Person {
-    fn command(&mut self, letter: char) {
-        self.does(Event::Mods(Mods { command: true, ..Mods::default() }));
-        self.presses(Key::Letter(letter));
-        self.does(Event::Mods(Mods::default()));
+    fn new() -> Person {
+        let board = Board::parse(BOARD).expect("the board is valid");
+        Person::at(Document::new(PathBuf::from("test.kicad_pcb"), board))
     }
 
     fn part(&self, i: usize) -> [f64; 2] {
@@ -392,7 +328,7 @@ fn copies_follow_the_pointer_and_are_selected() {
     p.clicks(10.0, 15.0);
     assert_eq!(p.doc().board.footprints.len(), 3);
     assert_eq!(p.has(), ["Part on the front  R1"]);
-    let [Target::Footprint(new)] = p.doc().selection[..] else { panic!("one part is selected") };
+    let [Target::Part(new)] = p.doc().selection[..] else { panic!("one part is selected") };
     assert_eq!(p.part(new as usize), [10.0, 15.0]);
     p.command('z');
     assert_eq!(p.doc().board.footprints.len(), 2);

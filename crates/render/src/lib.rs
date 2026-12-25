@@ -47,6 +47,8 @@ pub struct View {
     pub flipped: bool,
     pub width: u32,
     pub height: u32,
+    /// Lines are drawn at least this wide, in pixels. At 0 they have their true width.
+    pub thinnest: f32,
 }
 
 impl View {
@@ -64,7 +66,7 @@ impl View {
         } else {
             pt(mid(area.min.x, area.max.x), mid(area.min.y, area.max.y))
         };
-        View { center, scale, flipped: false, width, height }
+        View { center, scale, flipped: false, width, height, thinnest: 0.0 }
     }
 }
 
@@ -82,7 +84,8 @@ struct ViewUniform {
     center: [i32; 2],
     scale: [f32; 2],
     size: [f32; 2],
-    pad: [f32; 2],
+    thinnest: f32,
+    pad: f32,
 }
 
 /// Same layout as [`ecad_scene::Bar`].
@@ -379,7 +382,8 @@ impl Renderer {
             center: [view.center.x, view.center.y],
             scale: [if view.flipped { -scale } else { scale }, scale],
             size: [size.0 as f32, size.1 as f32],
-            pad: [0.0; 2],
+            thinnest: view.thinnest,
+            pad: 0.0,
         };
         self.queue.write_buffer(&self.view, 0, bytemuck::bytes_of(&uniform));
 

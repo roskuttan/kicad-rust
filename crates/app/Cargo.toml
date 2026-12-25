@@ -16,6 +16,7 @@ ecad-edit.workspace = true
 ecad-geom.workspace = true
 ecad-render.workspace = true
 ecad-scene.workspace = true
+ecad-schematic.workspace = true
 ecad-sexpr.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }

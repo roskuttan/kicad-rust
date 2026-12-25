@@ -307,9 +307,11 @@ impl Stage {
             x: center.x.saturating_sub(frame.moved.x),
             y: center.y.saturating_sub(frame.moved.y),
         };
-        let moved = View { center, ..frame.view };
+        // Thin lines stand out when they are a little wider than the others.
+        let lit = View { thinnest: frame.view.thinnest * 1.35, ..frame.view };
+        let moved = View { center, ..lit };
         for (i, (paints, opacity)) in frame.parts.iter().enumerate() {
-            let view = if i == Part::Selection as usize { &moved } else { &frame.view };
+            let view = [&frame.view, &moved, &lit][i];
             blurred |= self.update(i, view, paints, *opacity);
         }
         self.upload(&frame);
@@ -507,13 +509,17 @@ fn new_picture(device: &wgpu::Device, view: &View) -> wgpu::TextureView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ecad_geom::pt;
+    use ecad_geom::{Rect, pt};
 
     #[test]
     fn a_moved_picture_shows_the_same_board_point() {
         for flipped in [false, true] {
-            let view =
-                |x, y, scale| View { center: pt(x, y), scale, flipped, width: 1000, height: 600 };
+            let view = |x, y, scale| View {
+                center: pt(x, y),
+                scale,
+                flipped,
+                ..View::fit(Rect::EMPTY, 1000, 600)
+            };
             let (old, new) = (view(1_000_000, 2_000_000, 1e-4), view(1_300_000, 1_500_000, 3e-4));
             let side = if flipped { -1.0 } else { 1.0 };
             let pixel = |v: &View, p: [f64; 2]| {
