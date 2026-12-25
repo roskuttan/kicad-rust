@@ -92,7 +92,8 @@ ecad: tools for KiCad boards and schematics
                             put a symbol on the first page, or all with LIBRARY:*
   ecad parts find WORDS...      look for a part in all libraries, also those inside the program
       --footprints  --project FOLDER
-  ecad parts add FILE...        add parts from zips of part sites, and libraries of KiCad and Altium
+  ecad parts add FILE...        add parts from zips of part sites, and libraries of KiCad, Altium
+                                and Eagle
       --replace                 instead of parts with the same name
       --to FOLDER               and not to the library of your own
   ecad parts make NAME          make a part from its datasheet
