@@ -11,7 +11,6 @@ ecad-board.workspace = true
 ecad-connect.workspace = true
 ecad-geom.workspace = true
 ecad-poly.workspace = true
-ecad-rules.workspace = true
 ecad-schematic.workspace = true
 ecad-sexpr.workspace = true
 ecad-shape.workspace = true

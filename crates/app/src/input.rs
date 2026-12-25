@@ -27,6 +27,7 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    F1,
     F5,
     F8,
 }

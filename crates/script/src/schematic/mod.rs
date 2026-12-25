@@ -512,22 +512,7 @@ impl<'e, 'd> SheetWorld<'e, 'd> {
             Datum::Text(t) => t.to_string(),
             _ => String::new(),
         };
-        let design = self.design();
-        let full = |s: usize| shown_sheet(design, s);
-        let plain = |s: usize| full(s).trim_matches('/').to_lowercase();
-        let wanted = name.trim_matches('/').to_lowercase();
-        let all = || 0..design.sheets.len();
-        let found = all().find(|&s| full(s) == name || plain(s) == wanted);
-        let found = found.or_else(|| {
-            all().find(|&s| {
-                design.sheets[s].own_name.to_lowercase() == wanted || design.sheets[s].number == name
-            })
-        });
-        let names: Vec<String> = all().take(40).map(full).collect();
-        found.map_or_else(
-            || refuse(format!("there is no sheet {name}"), format!("there are {}", names.join(" "))),
-            Ok,
-        )
+        named_sheet(self.design(), &name)
     }
 
     fn of_sheet(&mut self, t: Thing, c: &Call) -> Result<Datum, Refusal> {
@@ -613,6 +598,30 @@ impl<'e, 'd> SheetWorld<'e, 'd> {
 fn shown_sheet(design: &Design, sheet: usize) -> String {
     let name = unescape(&design.sheets[sheet].name);
     if name == "/" { name } else { name.trim_end_matches('/').to_owned() }
+}
+
+/// Where a place in a script is in the file.
+pub fn place(design: &Design, sheet: usize, at: [f64; 2]) -> Result<Pt, Refusal> {
+    Grid::of(design.page(sheet)).to_file(at)
+}
+
+/// The place in [`Design::sheets`] of a sheet, by its path, its own name or its page number.
+pub fn named_sheet(design: &Design, name: &str) -> Result<usize, Refusal> {
+    let full = |s: usize| shown_sheet(design, s);
+    let plain = |s: usize| full(s).trim_matches('/').to_lowercase();
+    let wanted = name.trim_matches('/').to_lowercase();
+    let all = || 0..design.sheets.len();
+    let found = all().find(|&s| full(s) == name || plain(s) == wanted);
+    let found = found.or_else(|| {
+        all().find(|&s| {
+            design.sheets[s].own_name.to_lowercase() == wanted || design.sheets[s].number == name
+        })
+    });
+    let names: Vec<String> = all().take(40).map(full).collect();
+    found.map_or_else(
+        || refuse(format!("there is no sheet {name}"), format!("there are {}", names.join(" "))),
+        Ok,
+    )
 }
 
 fn kind_of(page: &Page, node: NodeId) -> Option<u8> {

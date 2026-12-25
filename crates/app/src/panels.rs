@@ -2,6 +2,7 @@
 
 use crate::app::{App, Command};
 use crate::document::{Document, Goal, Target};
+use crate::guide_view::{LINE, STATUS};
 use crate::icons::Icon;
 use crate::input::Key;
 use crate::line::Line;
@@ -66,12 +67,16 @@ impl App {
                 self.toolbox(window);
             }
             self.status(window);
+            if self.panels {
+                self.guide(window);
+            }
         } else {
             self.start(window);
         }
         if let Some((under, command)) = self.tip.take() {
             self.hint(under, command, window);
         }
+        self.lesson_panel(window);
         self.progress_note(window);
         self.notices(window);
         self.ui.blocked = false;
@@ -401,7 +406,7 @@ impl App {
 
     fn status(&mut self, window: Area) {
         let unit = self.unit;
-        let area = Area::new(theme::MARGIN, window.h - theme::MARGIN - 28.0, 330.0, 28.0);
+        let area = Area::new(theme::MARGIN, window.h - theme::MARGIN - 28.0, STATUS, LINE);
         self.ui.panel(area);
         let mut row = area.inset(theme::PADDING, 0.0);
         let number = text(theme::SMALL, theme::TEXT);
@@ -425,7 +430,9 @@ impl App {
         let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
         let under = self.moving_note().or_else(|| self.drawing_note()).or_else(hovered);
         let lines = [(under, theme::TEXT), (self.move_warning(), theme::WARNING)];
-        let mut place = Area::new(after + 8.0, area.y, 0.0, 28.0);
+        self.guide.left = after;
+        let up = LINE + 8.0 + self.way_above_status(window);
+        let mut place = Area::new(area.x, area.y - up, 0.0, LINE);
         for (line, color) in lines {
             let Some(line) = line.filter(|s| !s.is_empty()) else { continue };
             let style = text(theme::SMALL, color);
@@ -547,7 +554,9 @@ impl App {
         let style = text(theme::BODY, theme::TEXT);
         let w = (self.ui.width(&label, style) + 56.0).min(window.w - 24.0);
         let show = self.ui.appear(id(("notice", &label)));
-        let y = window.h - theme::MARGIN - 28.0 - 52.0 + (1.0 - show) * 10.0;
+        // Above what the guide shows at the bottom.
+        let top = self.guide.top.unwrap_or(window.h - theme::MARGIN - LINE);
+        let y = top - 52.0 + (1.0 - show) * 10.0;
         let area = Area::new((window.w - w) / 2.0, y, w, 40.0);
         self.ui.panel(area);
         let color = if error { theme::ERROR } else { theme::ACCENT };

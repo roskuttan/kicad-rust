@@ -187,7 +187,7 @@ fn a_board_gets_an_edge_and_tracks() {
     let p = path(&d, Some(&b));
     assert_eq!(p.step(Stage::Placement).state, Done, "{:?}", p.step(Stage::Placement));
     let tracks = p.step(Stage::Tracks);
-    assert_eq!((tracks.done, tracks.total, tracks.note()), (0, 3, "0 of 3".into()));
+    assert_eq!((tracks.done, tracks.total, tracks.note()), (0, 3, "3 to connect".into()));
 
     b.edit("Track", |e| {
         e.add(r#"(segment (start 9 10) (end 9 13) (width 0.2) (layer "F.Cu") (net "Net-(J1-Pin_1)"))"#)?;

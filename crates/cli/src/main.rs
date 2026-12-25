@@ -36,7 +36,8 @@ ecad: tools for KiCad boards and schematics
   ecad script --guide [--sheets]
                             how to write scripts for boards or schematics, also for a
                             language model
-  ecad serve BOARD              a server through which a language model works on the board (MCP)
+  ecad serve FILE               a server through which a language model works on a board or a
+                            schematic (MCP)
 ";
 
 type Outcome = Result<ExitCode, Box<dyn std::error::Error>>;
@@ -63,7 +64,7 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         ["script", board, script, options @ ..] => script::run(board, script, options),
-        ["serve", board] => serve::run(board),
+        ["serve", file] => serve::run(file),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),
         [] | ["help" | "--help" | "-h", ..] => {
             print!("{HELP}");
