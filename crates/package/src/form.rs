@@ -61,7 +61,7 @@ const fn free(key: &'static str, label: &'static str, example: &'static str) -> 
 
 const HEIGHT: Field = free("height", "Height of the part", "1.75");
 const WITHOUT: Field = free("without", "Places without a pin, counted like pins", "");
-const SKIP: Field = free("skip", "Pin numbers skip these places", "");
+const SKIP: Field = free("skip", "Pin numbers skip these places too", "");
 
 impl Form {
     pub const ALL: [Form; 8] = [
@@ -93,7 +93,7 @@ impl Form {
     /// What it looks like.
     pub fn about(self) -> &'static str {
         match self {
-            Form::TwoSides => "Leads at two sides: SOIC, TSSOP, SOT-23, SC-70",
+            Form::TwoSides => "Leads at two sides: SOIC, TSSOP, SOT-23",
             Form::FourSides => "Leads at four sides: QFP, LQFP, TQFP",
             Form::NoLeadTwo => "Contacts under two edges: DFN, SON",
             Form::NoLeadFour => "Contacts under four edges: QFN",
