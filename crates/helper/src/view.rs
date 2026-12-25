@@ -84,7 +84,7 @@ pub struct View {
 }
 
 /// The letters a reference starts with.
-fn letters(reference: &str) -> &str {
+pub(crate) fn letters(reference: &str) -> &str {
     let end = reference.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(reference.len());
     &reference[..end]
 }

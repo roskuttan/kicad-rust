@@ -45,7 +45,7 @@ pub fn run(top: &str, words: &[&str]) -> Outcome {
     if options.is_empty() {
         return Ok(ExitCode::SUCCESS);
     }
-    let old: Vec<String> = design.pages.iter().map(|(_, p)| p.doc.write(Default::default()).to_string()).collect();
+    let old = texts(&design);
     let added = ecad_helper::add(&mut design, &likely)?;
     println!("added {}", if added.parts.is_empty() { "nothing".to_owned() } else { added.parts.join(", ") });
     let mut told = BTreeSet::new();
@@ -55,12 +55,22 @@ pub fn run(top: &str, words: &[&str]) -> Outcome {
             println!("left to you: {} pin {} {}: {why}", a.reference, a.pin, a.name);
         }
     }
-    for ((path, page), old) in design.pages.iter().zip(old) {
-        let new = page.doc.write(Default::default());
-        if new != old {
+    save(&design, &old)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// What the files of a design say now.
+pub fn texts(design: &Design) -> Vec<String> {
+    design.pages.iter().map(|(_, p)| p.doc.write(Default::default()).to_string()).collect()
+}
+
+/// Writes the pages that are not as they were.
+pub fn save(design: &Design, old: &[String]) -> std::io::Result<()> {
+    for (((path, _), old), new) in design.pages.iter().zip(old).zip(texts(design)) {
+        if new != *old {
             std::fs::write(path, new)?;
             eprintln!("saved {}", path.display());
         }
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }
