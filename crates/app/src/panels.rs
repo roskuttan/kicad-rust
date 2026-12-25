@@ -48,7 +48,10 @@ impl Palette {
 
 impl App {
     pub(crate) fn interface(&mut self, window: Area) {
-        self.ui.blocked = self.palette.is_some() || self.question.is_some() || self.menu.is_some();
+        self.ui.blocked = self.review.is_some()
+            || self.palette.is_some()
+            || self.question.is_some()
+            || self.menu.is_some();
         if self.doc.is_some() {
             let bar = self.bar(window);
             if self.panels {
@@ -72,6 +75,7 @@ impl App {
         self.ui.blocked = false;
         self.ask_for_words(window);
         self.choose_from_menu(window);
+        self.show_review(window);
         self.search(window);
         self.ask(window);
         if self.file_over {
@@ -94,7 +98,9 @@ impl App {
         let (undo, redo) = (doc.can_undo(), doc.can_redo());
         let title = text(theme::BODY, theme::TEXT).semibold();
         let name_width = self.ui.width(&name, title).min(300.0);
-        let buttons = if on_board { 6.0 } else { 5.0 } * 36.0;
+        let project = !on_board || self.has_other_half();
+        let count = 5 + on_board as u32 + project as u32;
+        let buttons = count as f32 * 36.0;
         let halves = if self.has_other_half() { HALVES + 12.0 } else { 0.0 };
         let fixed = 44.0 + 16.0 + halves + 8.0 + buttons + 2.0;
         // In a narrow window the search shrinks to its icon first, then the name.
@@ -153,6 +159,9 @@ impl App {
         ];
         if on_board {
             tools.push((Icon::Flip, true, flipped, Command::Flip));
+        }
+        if project {
+            tools.push((Icon::Update, true, self.behind, Command::Update));
         }
         tools.push((Icon::Fit, true, false, Command::Fit));
         tools.push((Icon::Panels, true, false, Command::Panels));

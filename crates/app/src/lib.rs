@@ -34,4 +34,5 @@ pub mod text;
 pub mod theme;
 mod trial;
 pub mod ui;
+pub mod update;
 pub mod window;
