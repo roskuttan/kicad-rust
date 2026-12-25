@@ -703,6 +703,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-solid"
+version = "0.1.0"
+dependencies = [
+ "earcut",
+ "flate2",
+ "occt-geom",
+ "occt-io",
+ "occt-mesh",
+ "occt-topo",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-text"
 version = "0.1.0"
 dependencies = [
@@ -1799,6 +1812,383 @@ dependencies = [
  "objc2 0.5.3",
  "objc2-core-location",
  "objc2-foundation 0.2.2",
+]
+
+[[package]]
+name = "occt-approx"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bspl",
+ "occt-convert",
+ "occt-geom",
+ "occt-gp",
+ "occt-math",
+]
+
+[[package]]
+name = "occt-approx2"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-approx",
+ "occt-brepadaptor",
+ "occt-bspl",
+ "occt-convert",
+ "occt-extrema",
+ "occt-geom",
+ "occt-gp",
+ "occt-math",
+]
+
+[[package]]
+name = "occt-bnd"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bspl",
+ "occt-geom",
+ "occt-gp",
+ "occt-math",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-brepadaptor"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bnd",
+ "occt-geom",
+ "occt-gp",
+ "occt-math",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-brepbuilder"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bnd",
+ "occt-brepadaptor",
+ "occt-classify",
+ "occt-extrema",
+ "occt-geom",
+ "occt-gp",
+ "occt-math",
+ "occt-shapediff",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-brepbuilder2"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-approx2",
+ "occt-bnd",
+ "occt-brepadaptor",
+ "occt-brepbuilder",
+ "occt-bspl",
+ "occt-check",
+ "occt-classify",
+ "occt-convert",
+ "occt-extrema",
+ "occt-geom",
+ "occt-gp",
+ "occt-math",
+ "occt-shapediff",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-bspl"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-gp",
+]
+
+[[package]]
+name = "occt-check"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bnd",
+ "occt-brepadaptor",
+ "occt-bspl",
+ "occt-classify",
+ "occt-extrema",
+ "occt-geom",
+ "occt-gp",
+ "occt-int2d",
+ "occt-math",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-classify"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bnd",
+ "occt-brepadaptor",
+ "occt-bspl",
+ "occt-extrema",
+ "occt-geom",
+ "occt-gp",
+ "occt-int2d",
+ "occt-intana",
+ "occt-math",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-convert"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bspl",
+ "occt-geom",
+ "occt-gp",
+]
+
+[[package]]
+name = "occt-extrema"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bspl",
+ "occt-geom",
+ "occt-gp",
+ "occt-math",
+]
+
+[[package]]
+name = "occt-extrema2"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bnd",
+ "occt-brepadaptor",
+ "occt-brepbuilder",
+ "occt-bspl",
+ "occt-classify",
+ "occt-extrema",
+ "occt-geom",
+ "occt-gp",
+ "occt-intana",
+ "occt-math",
+ "occt-parallel",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-geom"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bspl",
+ "occt-gp",
+ "occt-math",
+]
+
+[[package]]
+name = "occt-gp"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+
+[[package]]
+name = "occt-gprop"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bnd",
+ "occt-bspl",
+ "occt-geom",
+ "occt-gp",
+ "occt-math",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-int2d"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bnd",
+ "occt-geom",
+ "occt-gp",
+ "occt-intana",
+ "occt-math",
+]
+
+[[package]]
+name = "occt-intana"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-gp",
+ "occt-math",
+]
+
+[[package]]
+name = "occt-io"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-brepbuilder",
+ "occt-bspl",
+ "occt-extrema",
+ "occt-geom",
+ "occt-gp",
+ "occt-gprop",
+ "occt-mesh",
+ "occt-sewing",
+ "occt-shapeanalysis",
+ "occt-shapefix",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-math"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+
+[[package]]
+name = "occt-mesh"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bnd",
+ "occt-brepadaptor",
+ "occt-brepbuilder2",
+ "occt-bspl",
+ "occt-classify",
+ "occt-extrema",
+ "occt-extrema2",
+ "occt-geom",
+ "occt-gp",
+ "occt-math",
+ "occt-parallel",
+ "occt-sewing",
+ "occt-shapeanalysis",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-parallel"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+
+[[package]]
+name = "occt-projapprox"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-approx",
+ "occt-approx2",
+ "occt-brepadaptor",
+ "occt-brepbuilder2",
+ "occt-bspl",
+ "occt-convert",
+ "occt-extrema",
+ "occt-extrema2",
+ "occt-geom",
+ "occt-gp",
+ "occt-math",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-sewing"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-approx2",
+ "occt-bnd",
+ "occt-brepbuilder2",
+ "occt-classify",
+ "occt-extrema",
+ "occt-geom",
+ "occt-gp",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-shapeanalysis"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bnd",
+ "occt-brepadaptor",
+ "occt-brepbuilder",
+ "occt-brepbuilder2",
+ "occt-bspl",
+ "occt-convert",
+ "occt-extrema",
+ "occt-extrema2",
+ "occt-geom",
+ "occt-gp",
+ "occt-gprop",
+ "occt-int2d",
+ "occt-math",
+ "occt-shapediff",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-shapediff"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-bnd",
+ "occt-extrema",
+ "occt-geom",
+ "occt-gp",
+ "occt-gprop",
+ "occt-topo",
+ "serde_json",
+]
+
+[[package]]
+name = "occt-shapefix"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-approx",
+ "occt-approx2",
+ "occt-bnd",
+ "occt-brepadaptor",
+ "occt-brepbuilder",
+ "occt-brepbuilder2",
+ "occt-bspl",
+ "occt-check",
+ "occt-classify",
+ "occt-convert",
+ "occt-extrema",
+ "occt-extrema2",
+ "occt-geom",
+ "occt-gp",
+ "occt-gprop",
+ "occt-int2d",
+ "occt-math",
+ "occt-projapprox",
+ "occt-sewing",
+ "occt-shapeanalysis",
+ "occt-shapediff",
+ "occt-topo",
+]
+
+[[package]]
+name = "occt-topo"
+version = "0.1.0"
+source = "git+https://github.com/Thrivima-Labs/OCCT-Rust?rev=9fa147ab061a957188bf3bb3e8650a0c9b678bb4#9fa147ab061a957188bf3bb3e8650a0c9b678bb4"
+dependencies = [
+ "occt-extrema",
+ "occt-geom",
+ "occt-gp",
 ]
 
 [[package]]
