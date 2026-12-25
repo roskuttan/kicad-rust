@@ -23,7 +23,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
-| `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part |
+| `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part. New boards get an outline, connectors at its edge and holes in its corners |
 | `guide` | What a design still needs and why: open points as tips, short [lessons](crates/guide/lessons/en), and courses that build a real board |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |

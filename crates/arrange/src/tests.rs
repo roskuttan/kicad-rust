@@ -182,3 +182,108 @@ fn undo_goes_back_exactly() {
         }
     }
 }
+
+/// Parts that were only just brought in, beside each other, with nothing drawn yet.
+fn new_board() -> Board {
+    let part = |lib: &str, name: &str, x: i32, drawn: &str, pads: &str| format!(
+        r#"(footprint "{lib}" (layer "F.Cu") (at {x} 10) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS"))
+        (property "Value" "" (at 0 0) (layer "F.Fab")) {drawn} {pads})"#
+    );
+    let rect = |layer: &str, x: f64, y: f64, to_x: f64, to_y: f64| format!(
+        r#"(fp_rect (start {x} {y}) (end {to_x} {to_y}) (stroke (width 0.05) (type solid)) (fill no) (layer "{layer}"))"#
+    );
+    let body = |x: f64, y: f64, to_x: f64, to_y: f64| {
+        rect("F.Fab", x, y, to_x, to_y) + &rect("F.CrtYd", x - 0.5, y - 0.5, to_x + 0.5, to_y + 0.5)
+    };
+    let row = |x: f64, y: f64, nets: &[&str]| -> String {
+        let pad = |(i, net): (usize, &&str)| format!(
+            r#"(pad "{}" smd rect (at {} {y}) (size 0.6 1.2) (layers "F.Cu") (net "{net}"))"#, i + 1, x + i as f64
+        );
+        nets.iter().enumerate().map(pad).collect()
+    };
+    let line = r#"(fp_line (start -4 3) (end 4 3) (stroke (width 0.1) (type solid)) (layer "Dwgs.User"))
+        (fp_text user "PCB Edge" (at 0 2.6) (layer "Dwgs.User"))"#;
+    let hole = r#"(pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask"))"#;
+    let mut text: String = (0..4).map(|i| part("MountingHole:MountingHole_3.2mm_M3", &format!("H{i}"), i * 5, "", hole)).collect();
+    text += &part("Connector_USB:USB_C_Receptacle_Horizontal", "J1", 30, &(body(-4.5, -4.0, 4.5, 4.0) + line),
+        &row(-2.0, -3.5, &["VBUS", "D+", "D-", "CC", "GND"]));
+    text += &part("Connector_JST:JST_PH_S4B-PH-SM4-TB_1x04_Horizontal", "J2", 45, &body(-4.0, -1.0, 4.0, 6.5),
+        &row(-1.5, -0.5, &["SDA", "SCL", "VBUS", "GND"]));
+    text += &part("RF_Module:ESP32-WROOM-32", "U1", 60, &body(-9.0, -15.0, 9.0, 10.0),
+        &row(-4.0, 9.5, &["D+", "D-", "CC", "SDA", "SCL", "VBUS", "GND", "IO"]));
+    text += &part("Resistor_SMD:R_0603", "R1", 80, &body(-0.8, -0.4, 0.8, 0.4), &row(-0.5, 0.0, &["CC", "GND"]));
+    Board::parse(format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user)) {text})"#
+    )).unwrap()
+}
+
+#[test]
+fn a_new_board_gets_an_outline_with_connectors_at_its_edge() {
+    let mut board = new_board();
+    let best = arrange(&board, Roles::of(&board), &Options::default(), &|_| true).remove(0);
+    let edge = best.outline.unwrap();
+    assert!(best.no_room.is_empty());
+    board.edit("Place", |e| best.apply(e)).unwrap();
+    let closed = ecad_shape::closed::board_area(&board, 10_000);
+    assert!(closed.is_good);
+    assert_eq!(closed.area.bounds(), edge);
+
+    let on = |name: &str, x: f64, y: f64| {
+        let f = board.footprints.iter().find(|f| f.reference() == name).unwrap();
+        f.transform.apply(pt((x * 1e6) as i32, (y * 1e6) as i32))
+    };
+    // How far a point is from the edge that it is nearest to, if the part looks that way.
+    let is_at_edge = |front: Pt, back: Pt| {
+        let d = front - back;
+        let sides = [(edge.max.x - front.x, d.x), (front.x - edge.min.x, -d.x), (edge.max.y - front.y, d.y), (front.y - edge.min.y, -d.y)];
+        sides.iter().any(|&(far, ahead)| far.abs() <= MM / 4 && ahead > MM / 2)
+    };
+    assert!(is_at_edge(on("J1", 0.0, 3.0), on("J1", 0.0, 0.0)), "{:?} in {edge:?}", on("J1", 0.0, 3.0));
+    assert!(is_at_edge(on("J2", 0.0, 6.5), on("J2", 0.0, 0.0)), "{:?} in {edge:?}", on("J2", 0.0, 6.5));
+    assert!(is_at_edge(on("U1", 0.0, -15.0), on("U1", 0.0, 0.0)), "{:?} in {edge:?}", on("U1", 0.0, -15.0));
+    let mut corners: Vec<(bool, bool)> = (0..4).map(|i| {
+        let at = on(&format!("H{i}"), 0.0, 0.0);
+        let (x, y) = ((at.x - edge.min.x).min(edge.max.x - at.x), (at.y - edge.min.y).min(edge.max.y - at.y));
+        assert!((2 * MM..5 * MM).contains(&x) && (2 * MM..5 * MM).contains(&y), "{at:?} in {edge:?}");
+        (at.x - edge.min.x > 5 * MM, at.y - edge.min.y > 5 * MM)
+    }).collect();
+    corners.sort_unstable();
+    corners.dedup();
+    assert_eq!(corners.len(), 4);
+
+    // Once they have their place, they keep it.
+    let again = arrange(&board, Roles::of(&board), &Options::default(), &|_| true).remove(0);
+    assert!(again.outline.is_none());
+    let names: Vec<&str> = again.moves.iter().map(|m| m.reference.as_str()).collect();
+    assert_eq!(names, ["U1", "R1"]);
+}
+
+#[test]
+fn measures_the_way_to_the_edge() {
+    let corners = [(0, 0), (20, 0), (20, 10), (10, 10), (10, 30), (0, 30)];
+    let area: Vec<Pt> = corners.iter().map(|&(x, y)| pt(x * MM, y * MM)).collect();
+    let region = region::Region::new(&area.into(), &[]);
+    let far = |x: i32, y: i32| [0, 1, 2, 3].map(|q| region.to_edge(pt(x * MM, y * MM), q).round() as i32);
+    assert_eq!(far(4, 3), [16, 3, 4, 27]);
+    assert_eq!(far(4, 20), [6, 20, 4, 10]);
+    // Right of the long arm and below the short one.
+    assert_eq!(far(13, 14), [-3, 14, 13, -4]);
+}
+
+#[test]
+fn a_connector_in_a_notch_opens_the_edge() {
+    let text = new_board().doc.write(Default::default());
+    // The edge around the plug, open towards the outside.
+    let notch = r#"(fp_line (start -3 3) (end -3 -1) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+        (fp_line (start -3 -1) (end 3 -1) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+        (fp_line (start 3 -1) (end 3 3) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+        (fp_text user "PCB Edge""#;
+    let mut board = Board::parse(text.replacen(r#"(fp_text user "PCB Edge""#, notch, 1)).unwrap();
+    let best = arrange(&board, Roles::of(&board), &Options::default(), &|_| true).remove(0);
+    board.edit("Place", |e| best.apply(e)).unwrap();
+    let closed = ecad_shape::closed::board_area(&board, 10_000);
+    assert!(closed.is_good);
+    let (w, h) = best.outline.unwrap().size();
+    let missing = (w * h) as f64 - closed.area.area().abs();
+    assert!((missing / 1e12 - 24.0).abs() < 0.1, "{missing}");
+}

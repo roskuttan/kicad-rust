@@ -1,6 +1,9 @@
 //! Takes finished boards, removes the placement, and compares ours with the one that people made.
 //!
-//!     against_people [--tries N] [--starts N] [--verbose] BOARD...
+//!     against_people [--all] [--tries N] [--starts N] [--verbose] [--brief] [--save DIR] BOARD...
+//!
+//! Connectors, switches and holes stay where people put them. `--all` places connectors and switches
+//! too.
 
 use ecad_arrange::{Options, Proposal};
 use ecad_arrange::anneal::{Plan, Start, search};
@@ -23,6 +26,7 @@ fn main() {
     let mut tries = 20_000.0;
     let mut tidy_tries = 1000.0;
     let mut plain = false;
+    let mut all_move = false;
     let mut starts = 4;
     let mut verbose = false;
     let mut brief = false;
@@ -34,6 +38,7 @@ fn main() {
             "--tries" => tries = args.next().unwrap().parse().unwrap(),
             "--tidy" => tidy_tries = args.next().unwrap().parse().unwrap(),
             "--plain" => plain = true,
+            "--all" => all_move = true,
             "--starts" => starts = args.next().unwrap().parse().unwrap(),
             "--save" => save = args.next(),
             "--brief" => brief = true,
@@ -43,7 +48,7 @@ fn main() {
     }
     for path in boards {
         let board = Board::open(path.as_ref()).unwrap();
-        let options = Options { keep_angles: true, ..Options::default() };
+        let options = Options { keep_angles: true, move_connectors: all_move, ..Options::default() };
         let problem = Problem::new(&board, Roles::of(&board), &options);
         let mut state = State::new(&problem, problem.parts.iter().map(|p| p.start).collect());
         let people = measure(&problem, &mut state);

@@ -153,7 +153,7 @@ impl<'a> State<'a> {
             s.pull_costs[i] = s.pull_cost(&problem.pulls[i]);
         }
         s.cost.pulls = s.pull_costs.iter().sum();
-        s.cost.pulls += (0..count).map(|i| s.away(i, s.places[i])).sum::<f64>();
+        s.cost.pulls += (0..count).map(|i| s.alone(i, s.places[i])).sum::<f64>();
         s.cost.wires = s.estimate.score().total;
         s.old_cost = s.cost;
         s
@@ -304,7 +304,13 @@ impl<'a> State<'a> {
             let back = p.back.map_or(0.0, |q| reach(own(q[mine]), other(q[1 - mine])));
             sum += p.weight * (reach(own(p.pins[mine]), other(p.pins[1 - mine])) + 0.4 * back);
         }
-        sum
+        sum + problem.parts[i].edge.as_ref().map_or(0.0, |e| e.cost(&problem.region, place))
+    }
+
+    /// What a place costs a part by itself, wherever the others are.
+    fn alone(&self, i: usize, place: Place) -> f64 {
+        let edge = self.problem.parts[i].edge.as_ref().map_or(0.0, |e| e.cost(&self.problem.region, place));
+        edge + if self.problem.staying > 0.0 { self.away(i, place) } else { 0.0 }
     }
 
     /// What it costs a part to leave its first place.
@@ -339,10 +345,10 @@ impl<'a> State<'a> {
             self.cost.overlap += self.overlap_of(i);
             self.cost.outside += self.outside_of(i);
         }
-        if self.problem.staying > 0.0 {
-            let from = self.old_places.len() - new.len();
-            for &(part, old) in &self.old_places[from..] {
-                self.cost.pulls += self.away(part as usize, self.places[part as usize]) - self.away(part as usize, old);
+        for k in self.old_places.len() - new.len()..self.old_places.len() {
+            let (part, old) = self.old_places[k];
+            if self.problem.staying > 0.0 || self.problem.parts[part as usize].edge.is_some() {
+                self.cost.pulls += self.alone(part as usize, self.places[part as usize]) - self.alone(part as usize, old);
             }
         }
         for &(part, _) in new {

@@ -38,9 +38,11 @@ pub struct Moves {
     heads: Vec<u32>,
     /// Movable parts that should be near others.
     pulled: Vec<u32>,
+    /// Movable parts that should be at the edge.
+    edged: Vec<u32>,
     pub both_sides: bool,
     /// How often each kind of change is tried.
-    shares: [f64; 9],
+    shares: [f64; 10],
 }
 
 impl Moves {
@@ -74,14 +76,16 @@ impl Moves {
         let heads: Vec<u32> = movable.iter().copied().filter(|&i| !groups[i as usize].is_empty()).collect();
         let pulled: Vec<u32> = movable.iter().copied().filter(|&i| !problem.pulls_of[i as usize].is_empty()).collect();
         // In the order of `pick`. The search is not sensitive to these.
-        let mut shares = [40.0, 10.0, 10.0, 12.0, 10.0, 8.0, 5.0, 2.0, 5.0];
+        let mut shares = [40.0, 10.0, 10.0, 12.0, 10.0, 8.0, 5.0, 2.0, 5.0, 0.0];
+        let edged: Vec<u32> = movable.iter().copied().filter(|&i| problem.parts[i as usize].edge.is_some()).collect();
+        shares[9] = (200.0 * edged.len() as f64 / movable.len().max(1) as f64).min(15.0);
         if heads.is_empty() {
             (shares[6], shares[7]) = (0.0, 0.0);
         }
         if pulled.is_empty() {
             shares[4] = 0.0;
         }
-        Moves { movable, groups, heads, pulled, both_sides, shares }
+        Moves { movable, groups, heads, pulled, edged, both_sides, shares }
     }
 
     /// Picks one change. `window` is how far a part may go, in nanometres.
@@ -111,7 +115,8 @@ impl Moves {
             5 => self.lay_against(state, random, i, window, false, out),
             6 => self.move_group(state, random, window, out),
             7 => self.swap_groups(state, random, out),
-            _ => self.go_to_wires(state, random, i, out),
+            8 => self.go_to_wires(state, random, i, out),
+            _ => self.go_to_edge(state, random, window, out),
         }
         if self.both_sides && random.below(20) == 0 {
             out.clear();
@@ -266,6 +271,28 @@ impl Moves {
                 out.push((i, Place { at: on_grid(old.at + by), ..old }));
             }
         }
+    }
+
+    /// Puts a part at an edge, turned so that it looks off the board.
+    fn go_to_edge(&self, state: &State, random: &mut Random, window: f64, out: &mut Vec<(u32, Place)>) {
+        let i = self.edged[random.below(self.edged.len())];
+        let problem = state.problem;
+        let Some(wish) = &problem.parts[i as usize].edge else { return };
+        let (old, bounds) = (state.places[i as usize], problem.region.bounds);
+        let place = if random.below(2) == 0 {
+            // Along the edge where it is.
+            let by = pt(random.around(window) as Nm, random.around(window) as Nm);
+            Place { at: on_grid(old.at + by), ..old }
+        } else {
+            let (w, h) = bounds.size();
+            let at = match random.below(3) {
+                0 => bounds.min + pt((random.part() * w as f64) as Nm, (random.part() * h as f64) as Nm),
+                _ => old.at,
+            };
+            Place { at: on_grid(at), pose: (old.pose & 4) | random.below(4) as u8 }
+        };
+        let front = random.below(wish.fronts[usize::from(place.pose)].len());
+        out.push((i, wish.at_edge(&problem.region, place, front)));
     }
 
     /// Puts a part where one of its wires leads.
