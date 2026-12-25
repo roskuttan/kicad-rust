@@ -428,3 +428,37 @@ pub(crate) fn between((a, b, d): (Pt, Pt, i64), clearance: Nm) -> Option<Hit> {
     let hit = d == 0 || d < (clearance as i64).pow(2);
     hit.then(|| Hit { distance: round((d as f64).sqrt()), at: halfway(a, b) })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A quarter of a circle or less, from the right downwards.
+    fn arc(radius: f64, degrees: f64) -> ArcLine {
+        let at = |angle: f64| {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            pt(round(radius * cos), round(radius * sin))
+        };
+        ArcLine::new(Arc { start: at(0.0), mid: at(degrees / 2.0), end: at(degrees) }, 0)
+    }
+
+    #[test]
+    fn arcs_around_one_centre_run_side_by_side() {
+        let (outer, inner) = (arc(1e7, 90.0), arc(9e6, 45.0));
+        let [own, other] = outer.side_by_side(&inner).unwrap();
+        assert!((own.sweep.abs() - 45.0).abs() < 1e-3 && (other.sweep.abs() - 45.0).abs() < 1e-3);
+        assert!((own.length() - 45f64.to_radians() * 1e7).abs() < 2.0);
+        // Too different in size.
+        assert!(outer.side_by_side(&arc(4e6, 90.0)).is_none());
+    }
+
+    #[test]
+    fn parts_of_arcs_keep_their_direction() {
+        let whole = arc(1e7, 90.0);
+        let back = ArcLine::new(Arc { start: whole.arc.end, mid: whole.arc.mid, end: whole.arc.start }, 0);
+        for arc in [whole, back] {
+            let part = arc.part(arc.arc.start, arc.arc.mid);
+            assert!((part.sweep - arc.sweep / 2.0).abs() < 1e-3, "{part:?}");
+        }
+    }
+}

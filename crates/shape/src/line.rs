@@ -205,3 +205,23 @@ pub fn nearest_on(center: Vec2, radius: f64, p: Vec2) -> Vec2 {
     };
     Vec2::new(center.x + x.copysign(v.x), center.y + y.copysign(v.y))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(a: (i32, i32), b: (i32, i32)) -> Segment {
+        Segment { a: pt(a.0, a.1), b: pt(b.0, b.1) }
+    }
+
+    #[test]
+    fn parallel_lines_run_side_by_side_where_both_are() {
+        let long = line((0, 0), (1000, 0));
+        let shared = side_by_side(&long, &line((1500, 200), (400, 200)));
+        assert_eq!(shared, Some([line((400, 0), (1000, 0)), line((400, 200), (1000, 200))]));
+        // Behind each other, at an angle, and on each other.
+        assert_eq!(side_by_side(&long, &line((1001, 200), (2000, 200))), None);
+        assert_eq!(side_by_side(&long, &line((0, 200), (1000, 400))), None);
+        assert_eq!(side_by_side(&long, &line((400, 0), (1500, 0))), None);
+    }
+}
