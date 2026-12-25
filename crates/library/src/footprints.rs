@@ -1,4 +1,5 @@
-use crate::{Libraries, Library, LibraryError};
+use crate::pack::{PackedLibrary, built_in};
+use crate::{Libraries, Library, LibraryError, Scope, SymbolInfo, skim};
 use ecad_sexpr::Doc;
 use std::path::{Path, PathBuf};
 
@@ -7,9 +8,19 @@ use std::path::{Path, PathBuf};
 pub struct Footprint {
     /// `Library:Name`.
     pub id: String,
+    /// For one that is part of the program, only a name for messages.
     pub path: PathBuf,
     /// Its root is the footprint.
     pub doc: Doc,
+}
+
+/// A built-in library of this name among these.
+pub(crate) fn packed<'a>(
+    list: &'a [PackedLibrary],
+    library: &Library,
+) -> Result<&'a PackedLibrary, LibraryError> {
+    let unknown = || LibraryError::UnknownLibrary(library.name.clone());
+    list.iter().find(|l| l.name == library.name).ok_or_else(unknown)
 }
 
 impl Library {
@@ -32,6 +43,10 @@ impl Library {
 
     /// The names of the footprints in this library, in order.
     pub fn footprint_names(&self) -> Result<Vec<String>, LibraryError> {
+        if self.scope == Scope::BuiltIn {
+            let library = packed(&built_in().footprints, self)?;
+            return Ok(library.parts.iter().map(|p| p.name.clone()).collect());
+        }
         let folder = self.place()?;
         let files =
             std::fs::read_dir(folder).map_err(|e| LibraryError::File(folder.to_owned(), e))?;
@@ -43,12 +58,38 @@ impl Library {
         names.sort();
         Ok(names)
     }
+
+    /// The footprints in this library by the names that files write, with what a chooser shows of
+    /// them. Files that cannot be read are there with their names only.
+    pub fn footprint_infos(&self) -> Result<Vec<(String, SymbolInfo)>, LibraryError> {
+        if self.scope == Scope::BuiltIn {
+            let library = packed(&built_in().footprints, self)?;
+            return Ok(library.parts.iter().map(|p| (p.name.clone(), p.info.clone())).collect());
+        }
+        let folder = self.place()?;
+        let info = |name: String| {
+            let text = std::fs::read_to_string(folder.join(format!("{name}.kicad_mod")));
+            let info = text.map(|t| skim(&t)).unwrap_or_default();
+            (name.clone(), SymbolInfo { name, ..info })
+        };
+        Ok(self.footprint_names()?.into_iter().map(info).collect())
+    }
 }
 
 impl Libraries {
     /// Reads a footprint, named `Library:Name`.
     pub fn footprint(&self, id: &str) -> Result<Footprint, LibraryError> {
         let (library, name) = Libraries::find(&self.footprints, id)?;
+        if library.scope == Scope::BuiltIn {
+            let pack = built_in();
+            let missing =
+                || LibraryError::NotFound { library: library.name.clone(), name: name.to_owned() };
+            let part = packed(&pack.footprints, library)?.find(name).ok_or_else(missing)?;
+            let path = PathBuf::from(format!("{}.pretty/{name}.kicad_mod", library.name));
+            let text = pack.text(part).map_err(|e| LibraryError::File(path.clone(), e))?;
+            let doc = Doc::parse(text).map_err(|e| LibraryError::Syntax(path.clone(), e))?;
+            return Ok(Footprint { id: id.to_owned(), path, doc });
+        }
         let folder = library.place()?;
         let missing =
             || LibraryError::NotFound { library: library.name.clone(), name: name.to_owned() };
