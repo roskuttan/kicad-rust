@@ -1,0 +1,22 @@
+[package]
+name = "ecad-blocks"
+description = "Turns parts of a schematic into a block with pins, uses blocks again, and keeps them for other projects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-edit.workspace = true
+ecad-geom.workspace = true
+ecad-helper.workspace = true
+ecad-neat.workspace = true
+ecad-project.workspace = true
+ecad-schematic.workspace = true
+ecad-sexpr.workspace = true
+
+[dev-dependencies]
+ecad-library.workspace = true
+
+[lints]
+workspace = true

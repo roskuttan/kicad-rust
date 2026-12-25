@@ -70,7 +70,7 @@ pub fn write(board: &Board) -> String {
 pub fn library(board: &Board) -> Vec<(String, String, String)> {
     let mut seen: HashMap<(&str, &str), ()> = HashMap::new();
     let (mut all, sides) = (Vec::new(), Sides::of(board));
-    for f in &board.footprints {
+    for f in board.templates.iter().chain(&board.footprints) {
         if !f.name.is_empty() && seen.insert((&f.library, &f.name), ()).is_none() {
             let content = footprint_file(board, &f.for_library(&sides), &models_folder());
             all.push((f.library.clone(), f.name.clone(), content));

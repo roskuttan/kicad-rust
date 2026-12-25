@@ -8,7 +8,7 @@ ecad-app: opens a KiCad project, board or schematic in a window
 
 With --look nothing can be changed.
 
-A design of another program, such as FILE.PcbDoc, becomes a KiCad project in a new folder first.
+A design of another program, such as FILE.PcbDoc or FILE.brd, becomes a KiCad project in a new folder first.
 ";
 
 fn main() -> ExitCode {

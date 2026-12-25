@@ -1,6 +1,7 @@
 //! Design rule checks for boards. They find what KiCad finds, with the same words and numbers.
 
 mod clearance;
+mod courtyards;
 mod describe;
 mod ends;
 mod holes;
@@ -11,6 +12,7 @@ mod report;
 mod sheet;
 mod site;
 mod sizes;
+mod texts;
 
 pub use describe::{name, place};
 pub use ecad_finding::{Finding, Involved, Severity};
@@ -39,7 +41,19 @@ const CHECKS: &[Check] = &[
     (&[Kind::DrillOutOfRange, Kind::MicroviaDrillOutOfRange], sizes::hole_sizes),
     (&[Kind::AnnularWidth], sizes::rings),
     (&[Kind::HoleToHole, Kind::HolesCoLocated], holes::near_holes),
+    (COURTYARDS, courtyards::courtyards),
+    (TEXTS, texts::texts),
 ];
+
+const COURTYARDS: &[Kind] = &[
+    Kind::MalformedCourtyard,
+    Kind::MissingCourtyard,
+    Kind::CourtyardsOverlap,
+    Kind::PthInsideCourtyard,
+    Kind::NpthInsideCourtyard,
+];
+const TEXTS: &[Kind] =
+    &[Kind::LineWidth, Kind::TextHeight, Kind::MirroredTextOnFrontLayer, Kind::NonmirroredTextOnBackLayer];
 
 fn distances(site: &Site) -> Vec<Finding<Kind>> {
     let (mut all, more) = rayon::join(|| clearance::clearances(site), || physical::physical(site));

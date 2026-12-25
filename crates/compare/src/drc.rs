@@ -29,10 +29,12 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         if count == 2 {
             ids.sort_unstable();
         }
-        let has_spot = message.contains(" clearance ") || message.contains("(nets ");
+        // Markers of courtyards are in the middle of what they share, those of KiCad anywhere there.
+        let is_shared = kind == Kind::CourtyardsOverlap.key();
+        let has_spot = is_shared || message.contains(" clearance ") || message.contains("(nets ");
         let place = if has_spot { String::new() } else { format!("{} {} ", at[0], at[1]) };
         let what = format!("{layer} {place}{} {rule} {message}", names(&known, ids.iter().copied()));
-        found.entry((kind, what)).or_default()[side].push(Spot { at, actual, in_zone: count > 0 });
+        found.entry((kind, what)).or_default()[side].push(Spot { at, actual, is_loose: count > 0 || is_shared });
     };
     let ours = ecad_drc::check(board, true);
     for f in &ours.findings {
@@ -67,7 +69,8 @@ struct Spot {
     at: [i32; 2],
     /// How far zones are apart there.
     actual: f64,
-    in_zone: bool,
+    /// The two may differ.
+    is_loose: bool,
 }
 
 /// A message about two zones without the distance they have, and that distance. The other numbers
@@ -86,7 +89,7 @@ fn compare_spots(what: &str, ours: &Spot, theirs: &Spot, all: &mut Tallies) {
     if ours.actual > theirs.actual {
         count(all, "zone gaps", &ours.actual.to_string(), &theirs.actual.to_string(), || what.to_owned());
     }
-    if ours.in_zone {
+    if ours.is_loose {
         return;
     }
     let is_near = (0..2).all(|i| ours.at[i].abs_diff(theirs.at[i]) <= 2);
@@ -94,14 +97,15 @@ fn compare_spots(what: &str, ours: &Spot, theirs: &Spot, all: &mut Tallies) {
     count(all, "markers", &format!("{at:?}"), &format!("{:?}", theirs.at), || what.to_owned());
 }
 
-/// The ids of a board's items. KiCad makes up ids for items that have none in the file, or the
-/// same as another one, so these do not count as known.
+/// The ids of a board's items. KiCad makes up ids for items that have none in the file, a broken
+/// one, or the same as another one, so these do not count as known.
 fn known_ids(board: &Board) -> HashSet<String> {
     let mut times: HashMap<String, usize> = HashMap::new();
     for id in Item::all(board).filter_map(|i| i.id(board)) {
         *times.entry(id.to_ascii_lowercase()).or_default() += 1;
     }
-    times.into_iter().filter(|t| t.1 == 1).map(|t| t.0).collect()
+    let is_whole = |id: &str| matches!(id.chars().filter(|&c| c != '-').count(), 8 | 32);
+    times.into_iter().filter(|t| t.1 == 1 && is_whole(&t.0)).map(|t| t.0).collect()
 }
 
 /// Whether we and KiCad call the items of a board the same and say that they are at the same place.

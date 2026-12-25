@@ -3,13 +3,11 @@
 use crate::Compound;
 use crate::convert::convert;
 use crate::document::{Document, inflate, models};
-use crate::names;
 use crate::props::Props;
 use crate::reader::Reader;
 use crate::records::*;
 use crate::sheet::{SheetFile, library_symbol};
 use ecad_import::{Level, Library, Report};
-use std::collections::HashMap;
 
 const SOURCE: &str = "Altium Designer";
 

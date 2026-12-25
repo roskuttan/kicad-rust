@@ -31,6 +31,8 @@ pub struct Design {
     /// Which pages each change was made on, for undo and redo.
     pub(crate) undo: Vec<Vec<usize>>,
     pub(crate) redo: Vec<Vec<usize>>,
+    /// Pages that were added, with how long `undo` was with that change.
+    pub(crate) made: Vec<(usize, usize)>,
 }
 
 /// A page that is on no other page.
@@ -137,6 +139,7 @@ impl Design {
             known: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
+            made: Vec::new(),
         }
     }
 
