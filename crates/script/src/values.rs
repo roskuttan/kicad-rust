@@ -67,6 +67,16 @@ pub fn flatten(d: Datum, out: &mut Vec<Datum>) {
     }
 }
 
+/// `[x,y]`, from a script.
+pub fn pair(d: &[Datum]) -> Option<[f64; 2]> {
+    match d {
+        [Datum::Num(x), Datum::Num(y)] => Some([*x, *y]),
+        // Points in 3D, as some words of the language give them.
+        [Datum::Num(x), Datum::Num(y), Datum::Num(z)] if z.abs() < 1e-9 => Some([*x, *y]),
+        _ => None,
+    }
+}
+
 /// A number for messages.
 pub fn short(v: f64) -> String {
     let s = format!("{v:.4}");
