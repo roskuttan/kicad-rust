@@ -1,6 +1,6 @@
 //! An open board or schematic with everything the window needs to show it and find things on it.
 
-use crate::change::{Stamp, Versions};
+use crate::change::{Stamp, Versions, nearest};
 use crate::index::{Hit, Index};
 use crate::loose::{Loose, Search};
 use crate::pages::{Pages, is_fill};
@@ -357,12 +357,30 @@ impl Document {
         self.path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
     }
 
-    /// The board's edge, or everything if it has none. For schematics the page.
-    pub fn outline(&self) -> Rect {
-        let edge = self.scene.sheet(Surface::Layer(Layer::EDGE)).map_or(Rect::EMPTY, |s| {
+    /// Box around the board's edge, on the middle of its lines. Empty if it has none.
+    pub fn edge(&self) -> Rect {
+        let lines = self.board.shapes.iter().filter(|s| s.layers.contains(Layer::EDGE));
+        let half = lines.map(|s| s.width / 2).max().unwrap_or(0);
+        let drawn = self.drawn_edge();
+        if drawn.is_empty() {
+            return drawn;
+        }
+        // Drawings are a hair larger than what they show.
+        let round = |p: Pt| ecad_geom::pt(nearest(p.x as f64, 1e3), nearest(p.y as f64, 1e3));
+        let inner = drawn.grown(-half);
+        Rect::of([round(inner.min), round(inner.max)])
+    }
+
+    fn drawn_edge(&self) -> Rect {
+        self.scene.sheet(Surface::Layer(Layer::EDGE)).map_or(Rect::EMPTY, |s| {
             let corners = s.vertices.iter().map(|v| ecad_geom::pt(v.at[0], v.at[1]));
             s.bars.iter().fold(Rect::of(corners), |r, b| r.union(b.bounds()))
-        });
+        })
+    }
+
+    /// The board's edge, or everything if it has none. For schematics the page.
+    pub fn outline(&self) -> Rect {
+        let edge = self.drawn_edge();
         match (edge.is_empty(), self.scene.bounds.is_empty()) {
             (false, _) => edge,
             (_, false) => self.scene.bounds,
