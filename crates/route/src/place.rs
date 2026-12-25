@@ -8,7 +8,7 @@ use crate::dir::{CornerMode, Dir, Turn, is_one_of};
 use crate::item::{Item, Kinds, Layers, Net};
 use crate::lay::Lay;
 use crate::line::{Line, LineVia};
-use crate::neck::{Legs, Neck, Room, sharpness};
+use crate::neck::{Legs, Neck, Room, gather, in_the_way, sharpness};
 use crate::optimize::{Effort, Optimizer};
 use crate::seg::{Line as _, distance};
 use crate::settings::{Mode, Settings, Sizes, Tidying};
@@ -624,27 +624,25 @@ impl Placer {
         if trace.sides() == 0 { 0 } else { sharpness(last_dir(&trace).turn(dir)) }
     }
 
-    fn room<'a>(&self, world: &'a World<'a>, width: Nm) -> Option<Room<'a>> {
-        let kinds = match self.settings.mode {
-            Mode::MarkObstacles => return None,
-            Mode::WalkAround => Kinds::ANY,
-            Mode::Shove => Kinds::SOLID,
-        };
-        let line = Line { width, layers: Layers::one(self.layer), ..self.head.clone() };
+    fn necks_from(&self, world: &World, at: Pt, sizes: Sizes) -> Option<Vec<Neck>> {
+        let layers = Layers::one(self.layer);
+        let line = Line { width: sizes.width, layers, ..self.head.clone() };
         let line = line.along(Chain::default());
-        Some(Room { world, node: self.node, line, kinds }).filter(|_| self.net.is_some())
+        let room = |kinds| Room { world, node: self.node, line: line.clone(), kinds };
+        self.net.is_some().then_some(())?;
+        gather(in_the_way(self.settings.mode), |kinds| room(kinds).necks(at, sizes))
     }
 }
 
 impl Legs for Placer {
     fn necks(&self, world: &World, sizes: Sizes) -> Option<Vec<Neck>> {
-        self.room(world, sizes.width)?.necks(self.start, sizes)
+        self.necks_from(world, self.start, sizes)
     }
 
     fn necks_at(&self, world: &World, to: Pt, at: ItemId, sizes: Sizes) -> Option<Vec<Neck>> {
         let item = world.item(at);
         let is_own = item.net == self.net && item.layers.has(self.layer) && !item.is_track();
-        self.room(world, sizes.width).filter(|_| is_own)?.necks(to, sizes)
+        is_own.then(|| self.necks_from(world, to, sizes))?
     }
 
     fn follow(&mut self, world: &mut World, ways: &[Chain], target: Option<(Pt, ItemId)>) -> bool {

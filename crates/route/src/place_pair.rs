@@ -8,7 +8,7 @@ use crate::gates::{Ends, Fit, Gates, SMOOTH};
 use crate::item::{Item, Kinds, Layers, Net, Thing};
 use crate::lay::Lay;
 use crate::line::Line;
-use crate::neck::{Legs, Neck, widths};
+use crate::neck::{Legs, Neck, gather, in_the_way, widths};
 use crate::pair::{Dims, N, P, Pair};
 use crate::pair_tidy::tidy;
 use crate::seg::{Line as _, distance, distance_sq, halved};
@@ -621,11 +621,16 @@ impl PairPlacer {
 
     /// The necks from two pads, vias or tracks.
     fn necks_from(&self, world: &World, from: &Ends, sizes: Sizes) -> Option<Vec<Neck>> {
-        let kinds = match self.settings.mode {
-            Mode::MarkObstacles => return None,
-            Mode::WalkAround => Kinds::ANY,
-            Mode::Shove => Kinds::SOLID,
-        };
+        gather(in_the_way(self.settings.mode), |kinds| self.necks_around(world, from, sizes, kinds))
+    }
+
+    fn necks_around(
+        &self,
+        world: &World,
+        from: &Ends,
+        sizes: Sizes,
+        kinds: Kinds,
+    ) -> Option<Vec<Neck>> {
         let pitch = sizes.width + sizes.gap;
         let sides = from.items.iter().filter(|i| i.layers.has(self.trace.layer));
         let side = sides.filter_map(|i| i.side).min();
@@ -655,9 +660,9 @@ impl PairPlacer {
             let find = |wide: &Wide| wide.necks(&gates, from, sizes.width);
             let found = self.with_wide(world, kinds, &pair, find);
             if !found.is_empty() {
-                let sizes = Sizes { width, gap: pitch - width, is_width_chosen: true, ..sizes };
-                let necks = found.into_iter();
-                return Some(necks.map(|p| Neck { ways: p.chains.to_vec(), sizes }).collect());
+                let sizes = Sizes { width, gap: pitch - width, ..sizes };
+                let ways = found.into_iter().map(|pair| pair.chains.to_vec());
+                return Some(ways.map(|ways| Neck::new(ways, sizes)).collect());
             }
         }
         Some(Vec::new())

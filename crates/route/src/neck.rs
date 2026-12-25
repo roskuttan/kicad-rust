@@ -11,8 +11,8 @@ use crate::item::{Item, Kinds, Net, Thing};
 use crate::lay::Lay;
 use crate::line::Line;
 use crate::maze::{Fineness, Maze, Port};
-use crate::seg::{between, distance, dot, halved, seg};
-use crate::settings::Sizes;
+use crate::seg::{between, cross, distance, dot, halved, seg};
+use crate::settings::{Mode, Sizes};
 use crate::world::{ItemId, NodeId, Search, World};
 use ecad_geom::{Nm, Pt, Rect};
 use std::sync::Arc;
@@ -32,9 +32,45 @@ pub struct Neck {
     /// One for each line, from the pad to where it gets its full width.
     pub ways: Vec<Chain>,
     pub sizes: Sizes,
+    /// So many times worse it is than a wide track of the same length.
+    weight: i64,
+}
+
+/// Puts together what `find` gives for each of these kinds of things that are in the way, the
+/// ways that need no pushing first. None if the full width needs no neck.
+pub fn gather(
+    kinds: &[Kinds],
+    mut find: impl FnMut(Kinds) -> Option<Vec<Neck>>,
+) -> Option<Vec<Neck>> {
+    let mut all: Vec<Neck> = Vec::new();
+    for &kinds in kinds {
+        for neck in find(kinds)? {
+            if all.iter().all(|other| other.ways != neck.ways) {
+                all.push(neck);
+            }
+        }
+    }
+    let widest = all.iter().map(|n| n.sizes.width).max().unwrap_or(0);
+    for neck in &mut all {
+        neck.weight = i64::from(1 + widest / neck.sizes.width.max(1));
+    }
+    Some(all)
+}
+
+/// What a neck goes around: what can't be pushed away, or everything.
+pub fn in_the_way(mode: Mode) -> &'static [Kinds] {
+    match mode {
+        Mode::MarkObstacles => &[],
+        Mode::WalkAround => &[Kinds::ANY],
+        Mode::Shove => &[Kinds::ANY, Kinds::SOLID],
+    }
 }
 
 impl Neck {
+    pub fn new(ways: Vec<Chain>, sizes: Sizes) -> Neck {
+        Neck { ways, sizes: chosen(sizes), weight: 2 }
+    }
+
     /// The place where the full width starts, in the middle of a pair.
     pub fn end(&self) -> Pt {
         match &self.ways[..] {
@@ -56,12 +92,32 @@ impl Neck {
         self.ways.iter().map(Chain::reversed).collect()
     }
 
-    /// How good it is for a track to a place, as a length.
-    fn cost(&self, to: Pt) -> i64 {
+    /// How bad it is for a track to a place, as a length. The way to the place is not in it.
+    fn detour(&self, to: Pt) -> i64 {
         let ahead = between(self.end(), to);
         let is_back = dot(ahead, between(Pt::default(), self.dir().vector())) < 0;
         let far = distance(self.end(), to) as i64;
-        2 * self.length() + far + if is_back { self.length() + far / 2 } else { 0 }
+        self.weight * self.length() + if is_back { self.length() + far / 2 } else { 0 }
+    }
+
+    fn cost(&self, to: Pt) -> i64 {
+        self.detour(to) + distance(self.end(), to) as i64
+    }
+
+    /// The same for a track with a neck at both ends.
+    fn cost_between(&self, other: &Neck) -> i64 {
+        self.cost(other.end()) + other.detour(self.end())
+    }
+
+    /// Whether the two lines of a pair can run from one to the other without crossing.
+    fn suits(&self, other: &Neck) -> bool {
+        let is_left = |neck: &Neck| {
+            let [p, n] = &neck.ways[..] else { return None };
+            let dir = between(Pt::default(), neck.dir().vector());
+            Some(cross(dir, between(n.last(), p.last())) > 0)
+        };
+        // Both look outwards.
+        is_left(self).is_none_or(|left| is_left(other) != Some(left))
     }
 }
 
@@ -157,8 +213,8 @@ impl Room<'_> {
                 }
             }
             if !ways.is_empty() {
-                let sizes = Sizes { width, is_width_chosen: true, ..sizes };
-                return Some(ways.into_iter().map(|w| Neck { ways: vec![w], sizes }).collect());
+                let sizes = Sizes { width, ..sizes };
+                return Some(ways.into_iter().map(|w| Neck::new(vec![w], sizes)).collect());
             }
         }
         Some(Vec::new())
@@ -254,6 +310,8 @@ pub struct Necked<L> {
     narrows: bool,
     /// The necks from where it starts, once they are needed.
     starts: Option<Arc<[Neck]>>,
+    /// Those that something is in the way of.
+    blocked: Vec<usize>,
     /// Those of the last target. None if it needs none.
     ends: Option<(Pt, ItemId, Option<Arc<[Neck]>>)>,
     with_via: bool,
@@ -272,6 +330,7 @@ impl<L: Legs> Necked<L> {
             sizes: lay.sizes(),
             narrows,
             starts: None,
+            blocked: Vec::new(),
             ends: None,
             with_via: false,
             is_flipped: false,
@@ -284,8 +343,14 @@ impl<L: Legs> Necked<L> {
     fn forget(&mut self, world: &mut World) {
         self.lay = self.base.back(world);
         self.before_end = None;
-        (self.start, self.starts, self.ends) = (None, None, None);
         self.is_flipped = false;
+        self.look_again();
+    }
+
+    /// The necks have to be found anew.
+    fn look_again(&mut self) {
+        (self.start, self.starts, self.ends) = (None, None, None);
+        self.blocked.clear();
     }
 
     /// Takes the neck at the end away, but keeps the way there.
@@ -324,6 +389,9 @@ impl<L: Legs> Necked<L> {
         if self.start == Some(start) {
             return true;
         }
+        if matches!(start, Start::Neck(i) if self.blocked.contains(&i)) {
+            return false;
+        }
         self.before_end = None;
         self.lay = self.base.back(world);
         let mut is_there = true;
@@ -337,6 +405,7 @@ impl<L: Legs> Necked<L> {
                     && keeps(&mut self.lay, world)
                     && self.lay.ends().0 == necks[i].end();
                 if !is_there {
+                    self.blocked.push(i);
                     self.lay = self.base.back(world);
                 }
                 self.lay.set_sizes(chosen(self.sizes), world);
@@ -369,42 +438,47 @@ impl<L: Legs> Necked<L> {
         }
     }
 
-    /// Goes to a target through one of its necks. If there is no way, it is where it was before.
-    fn enter(&mut self, world: &mut World, to: (Pt, ItemId), necks: &[Neck], leads: bool) -> bool {
-        /// So many necks are tried, each in both ways.
-        const TRIES: usize = 3;
-        let from = self.begun.lay.ends().0;
-        let before = self.lay.clone();
-        let mut order: Vec<&Neck> = necks.iter().collect();
-        order.sort_by_key(|n| n.cost(from));
-        let mut best: Option<(u8, &Neck, bool)> = None;
-        let mut is_last = false;
-        'all: for &neck in order.iter().take(TRIES) {
-            for other in [false, true] {
-                self.go_back_to(world, &before);
-                let sharp = self.go_to_neck(world, neck, other, leads);
-                is_last = false;
-                if let Some(sharp) = sharp.filter(|&s| best.is_none_or(|b| s < b.0)) {
-                    best = Some((sharp, neck, other));
-                    is_last = true;
-                    if sharp == 0 {
-                        break 'all;
+    /// Goes to a target through one of its necks. False if there is no way.
+    fn enter(&mut self, world: &mut World, to: (Pt, ItemId), ends: &[Neck], leads: bool) -> bool {
+        /// So many pairs of a neck at the start and one at the end are tried.
+        const TRIES: usize = 4;
+        /// Smooth ways first, then any.
+        const SHARP: [u8; 2] = [0, 3];
+        let from = self.base.lay.ends().0;
+        let starts = self.starts(world);
+        let mut order: Vec<(i64, Start, &Neck)> = match starts.is_empty() {
+            true => ends.iter().map(|end| (end.cost(from), Start::Full, end)).collect(),
+            false => {
+                let starts = starts.iter().enumerate();
+                let all = starts.flat_map(|(i, start)| {
+                    let ends = ends.iter().filter(|end| start.suits(end));
+                    ends.map(move |end| (start.cost_between(end), Start::Neck(i), end))
+                });
+                all.filter(|a| !self.is_flipped || self.start == Some(a.1)).collect()
+            }
+        };
+        order.sort_by_key(|o| o.0);
+        for most in SHARP {
+            let mut tries = 0;
+            for &(_, start, neck) in &order {
+                if tries == TRIES || !self.begin(world, start) {
+                    continue;
+                }
+                tries += 1;
+                let before = self.lay.clone();
+                for other in [false, true] {
+                    let sharp = self.go_to_neck(world, neck, other, leads);
+                    if sharp.is_some_and(|sharp| sharp <= most) {
+                        self.lay.set_sizes(neck.sizes, world);
+                        if self.lay.follow(world, &neck.reversed(), Some(to)) {
+                            self.before_end = Some(before);
+                            return true;
+                        }
                     }
+                    self.go_back_to(world, &before);
                 }
             }
         }
-        if let Some((_, neck, other)) = best {
-            if !is_last {
-                self.go_back_to(world, &before);
-                self.go_to_neck(world, neck, other, leads);
-            }
-            self.lay.set_sizes(neck.sizes, world);
-            if self.lay.follow(world, &neck.reversed(), Some(to)) {
-                self.before_end = Some(before);
-                return true;
-            }
-        }
-        self.go_back_to(world, &before);
         false
     }
 
@@ -456,17 +530,16 @@ impl<L: Legs> Necked<L> {
             self.begin(world, Start::Narrow(sizes));
             return self.go(world, to, target, leads);
         }
-        if starts.is_empty() {
-            self.begin(world, Start::Full);
-        } else {
-            let near = ends.iter().min_by_key(|n| n.cost(from)).map_or(to, Neck::end);
-            self.begin_for(world, near);
-        }
         if let Some(target) = target
             && !ends.is_empty()
             && self.enter(world, (to, target), &ends, leads)
         {
             return true;
+        }
+        if starts.is_empty() {
+            self.begin(world, Start::Full);
+        } else {
+            self.begin_for(world, to);
         }
         self.go(world, to, target, leads)
     }
@@ -563,7 +636,7 @@ impl<L: Legs> Lay for Necked<L> {
         let sizes = Sizes { width: self.base.lay.sizes().width, ..sizes };
         if sizes != self.sizes {
             self.sizes = sizes;
-            (self.start, self.starts, self.ends) = (None, None, None);
+            self.look_again();
         }
     }
 
