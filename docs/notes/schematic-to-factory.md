@@ -8,4 +8,8 @@
 - `ecad print FILE OUT.pdf|.svg` (crate `ecad-paper`): schematics with searchable text, page list and links between sheets; boards one layer per page in true size, back layers seen from behind, or `--layers A,B` on one page.
 - Checked with KiCad's demos, made from the schematic alone: StickHub (94 parts, 48 s), ecc83 and complex_hierarchy come out complete, without copper errors in KiCad 11. RoyalBlue54L-Feather (7) and tinytapeout-demo (18) left connections open. KiCad finds silkscreen overlaps on some, which our checks do not look for yet.
 - Trap: `target/debug` grows to 36 GB; run tests with `CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0`.
-- Not done: buttons in the window for make and print, page frame around printed boards, searchable text on boards, IPC-2581, ODB++, drill maps.
+- Printed boards lie on their page with frame and title block (`pages::framed`, off with `--no-frame`): same as KiCad 11 on 466 of 470 boards (`ecad-compare --page-frames`). The window does it too, except when the drawing fills the page.
+- Drill map `NAME-drill-map.pdf` comes with the factory files (`ecad_paper::drill_map`, from `ecad_fab::drill_runs`): a page per drill run, KiCad's marks, a table. Counts as in KiCad 11 on 4 boards. None for boards without holes.
+- Text variables (2026-12-25): dates, git hash, facts about symbols, `${R1:VALUE}`: compared with KiCad 11. Not done: `${NET_NAME(1)}` and `${NET_CLASS(1)}` on schematics, `${NET_CLASS(1)}` and `${DRILL_...}` counts on boards.
+- All of this is on main, nothing unmerged. Next: IPC-2581, then ODB++, searchable text on boards.
+- Not done: searchable text on boards, IPC-2581, ODB++, saved `drill_chart`, `drill_map` and `stackup_table` items of KiCad 11.
