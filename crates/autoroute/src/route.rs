@@ -784,17 +784,28 @@ impl<'a> Router<'a> {
         let mut sizes: BTreeMap<usize, u32> = BTreeMap::new();
         part_of.iter().for_each(|&p| *sizes.entry(p).or_default() += 1);
         let Some(main) = sizes.iter().max_by_key(|s| (*s.1, Reverse(*s.0))).map(|s| *s.0) else { return Vec::new() };
+        // Always the nearest pin that does not belong yet, with all that is joined to it.
         let center = |i: usize| self.task.pins[pins[i] as usize].center;
-        let open = sizes.keys().filter(|&&p| p != main).map(|&part| {
-            let (own, others): (Vec<usize>, Vec<usize>) = (0..pins.len()).partition(|&i| part_of[i] == part);
-            let pairs = own.iter().flat_map(|&i| others.iter().map(move |&j| (i, j)));
-            let (i, j) = pairs.min_by(|a, b| {
-                let far = |p: &(usize, usize)| (center(p.0) - center(p.1)).length();
-                far(a).total_cmp(&far(b))
-            }).unwrap();
-            Open { net, from: center(i), to: center(j), is_impossible: region_of.get(&part) != region_of.get(&main) }
-        });
-        open.collect()
+        let mut nearest = vec![(f64::INFINITY, 0); pins.len()];
+        let (mut open, mut joining) = (Vec::new(), main);
+        let mut has_joined = vec![false; pins.len()];
+        loop {
+            for i in (0..pins.len()).filter(|&i| part_of[i] == joining) {
+                has_joined[i] = true;
+                for j in (0..pins.len()).filter(|&j| part_of[j] != joining) {
+                    let far = (center(i) - center(j)).length();
+                    if far < nearest[j].0 {
+                        nearest[j] = (far, i);
+                    }
+                }
+            }
+            let next = (0..pins.len()).filter(|&i| !has_joined[i]).min_by(|&a, &b| nearest[a].0.total_cmp(&nearest[b].0));
+            let Some(to) = next else { return open };
+            let from = nearest[to].1;
+            joining = part_of[to];
+            let is_impossible = region_of.get(&joining) != region_of.get(&part_of[from]);
+            open.push(Open { net, from: center(from), to: center(to), is_impossible });
+        }
     }
 
     /// Takes away a wire, and what leads nowhere without it.

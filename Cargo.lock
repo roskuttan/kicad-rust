@@ -626,7 +626,9 @@ version = "0.1.0"
 dependencies = [
  "ecad-advice",
  "ecad-arrange",
+ "ecad-autoroute",
  "ecad-board",
+ "ecad-compute",
  "ecad-fab",
  "ecad-fill",
  "ecad-geom",

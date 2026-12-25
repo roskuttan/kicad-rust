@@ -12,7 +12,7 @@ fn main() {
     let rules = Rules::load(&board, &places);
     let task = Task::new(&board, &rules, &places);
     let watch = Default::default();
-    let router = Router::new(&task, 1e5, &watch);
+    let router = Router::new(&task, task.grid_step(), &watch);
     let net = board.nets.iter().position(|n| *n == args[2]).unwrap() as u32;
     let sheets = sheets(&task, &router.maps);
     // With the board's tracks as fixed things.
