@@ -14,6 +14,7 @@ use ecad_render3d::glam::{Vec2, Vec3, vec2, vec3};
 use ecad_render3d::{Camera, Hit, Picker, Renderer, Show};
 use ecad_space::{Finder, Shelf, Space};
 use std::path::PathBuf;
+use wgpu::ErrorFilter;
 
 /// How far the view is turned and tilted when it opens.
 const ANGLE: [f32; 2] = [0.42, 0.85];
@@ -561,6 +562,22 @@ impl App {
         if !self.in_space() {
             return None;
         }
+        // What the graphics card cannot do must not end the program, with work that is not saved.
+        let kinds = [ErrorFilter::Validation, ErrorFilter::Internal, ErrorFilter::OutOfMemory];
+        let scopes = kinds.map(|k| stage.device().push_error_scope(k));
+        let out = self.picture_of_space(stage);
+        // The last one that was opened has to be closed first.
+        let errors = scopes.into_iter().rev().filter_map(|s| pollster::block_on(s.pop()));
+        let Some(error) = errors.reduce(|first, _| first) else { return out };
+        eprintln!("3D view: {error}");
+        self.leave_space();
+        self.depth.renderer = None;
+        (self.depth.board_is_new, self.depth.parts_are_new) = (true, true);
+        self.tell("The graphics card cannot show this board in 3D".to_owned(), true);
+        None
+    }
+
+    fn picture_of_space(&mut self, stage: &Stage) -> Option<(wgpu::TextureView, bool)> {
         let doc = self.doc.as_ref()?;
         let s = &mut self.depth;
         let (space, shelf) = (s.space.as_ref()?, s.shelf.as_ref()?);
