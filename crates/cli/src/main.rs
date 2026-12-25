@@ -25,6 +25,7 @@ mod route;
 mod roundtrip;
 mod script;
 mod serve;
+mod bench;
 mod simulate;
 mod tidy;
 mod trace;
@@ -59,6 +60,12 @@ ecad: tools for KiCad boards and schematics
       --table FILE.csv          save all values
       --signals                 list the signals that there are
       --netlist                 write the netlist for SPICE instead
+  ecad simulate BOARD           power up a whole board: voltages, currents and heat. Parts without
+                                a model get one that is common for their kind
+      --supply VIN=12           a voltage that you know better
+      --load +3V3=0.5           a current that something outside takes, or a part: U1=80m
+      --around 40               the temperature around the board
+      --all  --netlist          list every part and its model; write the netlist for SPICE
   ecad erc SCHEMATIC            find electrical mistakes
       --errors                  leave out warnings
       --all  --json             add what the project excluded; print for programs
@@ -163,6 +170,7 @@ fn main() -> ExitCode {
         ["import", file, folder] => import::run(file, Some(folder)),
         ["convert", files @ ..] if !files.is_empty() => convert::run(files),
         ["netlist", schematic] => netlist::run(schematic),
+        ["simulate", board, options @ ..] if board.ends_with(".kicad_pcb") => bench::run(board, options),
         ["simulate", schematic, options @ ..] => simulate::run(schematic, options),
         ["erc", schematic, options @ ..] => erc::run(schematic, options),
         ["number", schematic, options @ ..] => number::run(schematic, options),
