@@ -409,6 +409,36 @@ impl Net {
         Some(flow.volts[sheet.nodes[sheet.mesh.at(p)? as usize] as usize])
     }
 
+    /// Where the copper turns how many watts into heat, gathered in squares of a fifth of a
+    /// millimetre. What a via turns into heat is shared by the two layers.
+    pub fn warms(&self, flow: &Flow) -> Vec<(Layer, Pt, f64)> {
+        const SIDE: Nm = 200_000;
+        let on_sheet = |sheet: &Sheet| {
+            let mut found: HashMap<(Nm, Nm), f64> = HashMap::new();
+            let volts = |n: u32| flow.volts[sheet.nodes[n as usize] as usize];
+            for &(a, b, value) in &sheet.mesh.links {
+                let over = volts(a) - volts(b);
+                let watts = value / sheet.ohms * over * over / 2.0;
+                for n in [a, b].into_iter().filter(|_| watts > 0.0) {
+                    let at = sheet.mesh.center(n);
+                    *found.entry((at.x.div_euclid(SIDE), at.y.div_euclid(SIDE))).or_default() +=
+                        watts;
+                }
+            }
+            let middle = |n: Nm| n * SIDE + SIDE / 2;
+            let mut found: Vec<_> = found.into_iter().collect();
+            found.sort_by_key(|f| f.0);
+            let place = |((x, y), watts)| (sheet.layer, pt(middle(x), middle(y)), watts);
+            found.into_iter().map(place).collect::<Vec<_>>()
+        };
+        let mut out: Vec<(Layer, Pt, f64)> = self.sheets.par_iter().flat_map(on_sheet).collect();
+        for h in &self.holes {
+            let half = self.over(h, flow) * self.through(h, flow) / 2.0;
+            out.extend([h.from, h.to].map(|layer| (layer, h.at, half)));
+        }
+        out
+    }
+
     /// All that the copper turns into heat, in watts.
     pub fn watts(&self, takes: &[(PadRef, f64)], flow: &Flow) -> f64 {
         let at = |r: &PadRef| self.pads.get(r).map_or(0.0, |&n| flow.volts[n as usize]);

@@ -4,7 +4,8 @@ use crate::cell::LEAST;
 use crate::element::{Curve, Does};
 use crate::heat::resistor_watts;
 use crate::{Bench, Grade, Losses, Mostly, Reached, State, Work, amps, three};
-use ecad_board::NetId;
+use ecad_board::{Layer, NetId};
+use ecad_heat::{Body, Warmth};
 use ecad_roles::{Kind, NetKind};
 
 /// Something that looks wrong, or close to it.
@@ -23,6 +24,10 @@ const SPARE: f64 = 0.03;
 
 /// From here on a part is too hot, in °C.
 const HOT: f64 = 110.0;
+/// Parts with less power than this, in watts, are only as warm as others make them.
+const OWN: f64 = 0.01;
+/// From here on a board itself is too hot, in °C. Plain ones are made for 105 to 130.
+const HOT_BOARD: f64 = 100.0;
 
 impl Bench<'_> {
     /// What the copper takes too much of, or doesn't reach. `most` belongs to `losses`.
@@ -64,6 +69,22 @@ impl Bench<'_> {
             out.push(Note { part: Some(worst.part), net: Some(w.net), is_bad: false, text });
         }
         out
+    }
+
+    /// Whether the board itself gets too hot, and by which part. `most` belongs to `warmth`.
+    pub fn warm_note(&self, most: &State, body: &Body, warmth: &Warmth) -> Option<Note> {
+        let sides = [Layer::F_CU, Layer::B_CU].map(|l| warmth.warmest(body, l));
+        let hottest = sides.into_iter().flatten().map(|s| s.1).fold(0.0, f64::max);
+        let own = (0..most.watts.len() as u32).filter(|&p| most.watts[p as usize] > OWN);
+        let by = own.max_by(|&a, &b| self.celsius(most, a).total_cmp(&self.celsius(most, b)))?;
+        let air = if self.wind > 0.0 { "" } else { ", without moving air or a heat sink" };
+        let text = format!(
+            "The board itself gets up to {hottest:.0} °C when all chips take their most without \
+             pause{air}. {} is the warmest, from {}.",
+            self.view().name(by),
+            watts(most.watts[by as usize])
+        );
+        (hottest > HOT_BOARD).then_some(Note { part: Some(by), net: None, is_bad: false, text })
     }
 
     /// Compares what was found with what parts can take. The worst first.
@@ -134,6 +155,7 @@ impl Bench<'_> {
                         add(Some(part), None, text);
                     }
                 } else if celsius > HOT
+                    && watts > OWN
                     && !is_load
                     && self.parts[part as usize].grade != Grade::Guess
                 {

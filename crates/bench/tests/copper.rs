@@ -3,8 +3,9 @@
 mod common;
 
 use common::{board, part};
-use ecad_bench::{Bench, Mostly, Settings, Work};
-use ecad_board::{Board, NetId};
+use ecad_bench::{Bench, Losses, Mostly, Settings, Work};
+use ecad_board::{Board, Layer, NetId};
+use ecad_heat::Body;
 use ecad_intent::Intent;
 use ecad_roles::{PadRef, Roles};
 use ecad_rules::{NoShapes, Rules};
@@ -150,4 +151,32 @@ fn missing_tracks_are_named() {
         assert_eq!(way.apart, [2]);
         assert!(way.to.is_empty());
     });
+}
+
+#[test]
+fn warm_copper_loses_more() {
+    let board = line(&tracks(0.5));
+    bench(&board, 0.5, |b| {
+        let body = Body::new(&board).unwrap();
+        let mut copper = b.copper();
+        let (cool, before) = b.run_in_copper(&mut copper, Work::Most).unwrap();
+        let (warm, after, warmth) = b.run_warm(&mut copper, &body, Work::Most).unwrap();
+        // All that parts and copper lose warms the board.
+        near(warmth.watts, warm.watts.iter().sum::<f64>() + lost(&after), 0.01);
+        // +5V ends at the regulator. Its copper is as warm as the board there, not 45 °C.
+        let volts = |l: &Losses| {
+            let way = l.ways.iter().find(|w| w.net == net(&board, "+5V")).unwrap();
+            way.to[0].volts / way.amps
+        };
+        let more = volts(&after) / volts(&before);
+        let celsius = (more * (1.0 + 0.00393 * 25.0) - 1.0) / 0.00393 + 20.0;
+        let warmest = warmth.warmest(&body, Layer::F_CU).unwrap().1;
+        assert!(celsius > 25.0 && celsius < warmest, "{celsius} {warmest}");
+        assert!((celsius - 45.0).abs() > 1.0);
+        assert!(cool.celsius.is_empty() && warm.celsius.len() == 3);
+    });
+}
+
+fn lost(losses: &Losses) -> f64 {
+    losses.ways.iter().map(|w| w.watts).sum()
 }
