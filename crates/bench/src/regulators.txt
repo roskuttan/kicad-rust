@@ -1,8 +1,10 @@
 # Regulators: the start of the name, how it works, the voltage at its feedback pin, and the least
 # voltage that a linear one needs over itself. `-` where that does not matter or is not known.
+# `0.31@0.6`: 0.31 V at 0.6 A, and less in proportion below that.
 # linear: feedback against ground. adjust: feedback against the output, as an LM317 has it.
 # switching: with a coil. switch: passes its input on. mirror: turns the sign of its input round.
-# charger: fills a battery, so it is at rest here.
+# lights: sends a set current through lights. charger: fills a battery, with a current that is the
+# first number divided by the resistor that sets it.
 LM317 adjust 1.25 1.8
 LM350 adjust 1.25 2
 LM338 adjust 1.24 2
@@ -50,7 +52,7 @@ LP2985 linear - 0.3
 LP38 linear - 0.4
 MIC5205 linear 1.242 0.2
 MIC5219 linear 1.242 0.4
-MIC5504 linear - 0.2
+MIC5504 linear - 0.16@0.3
 MIC293 linear 1.24 0.4
 SPX3819 linear 1.235 0.4
 ADP3336 linear 1.178 0.2
@@ -67,16 +69,16 @@ TPS7A49 linear 1.185 0.3
 TPS73601 linear 1.204 0.1
 TPS748 linear 0.8 0.1
 TPS7 linear - 0.25
-AP2112 linear - 0.3
+AP2112 linear - 0.25@0.6
 AP2127 linear 0.8 0.3
 AP7361 linear 0.8 0.35
-XC6206 linear - 0.4
+XC6206 linear - 0.25@0.1
 XC6220 linear - 0.2
-ME6211 linear - 0.2
+ME6211 linear - 0.1@0.1
 HT73 linear - 0.1
 HT75 linear - 0.1
-RT9013 linear - 0.25
-RT9080 linear - 0.35
+RT9013 linear - 0.25@0.5
+RT9080 linear - 0.31@0.6
 NCP170 linear - 0.15
 LMZ switching - -
 TPSM switching - -
@@ -187,11 +189,23 @@ MIC25 switch - -
 SY6280 switch - -
 SIP32 switch - -
 FPF switch - -
-MCP73 charger - -
-TP4054 charger - -
-TP4056 charger - -
-LTC4054 charger - -
+MCP73 charger 1000 -
+TP4054 charger 1000 -
+TP4056 charger 1200 -
+LTC4054 charger 1000 -
 BQ240 charger - -
 BQ241 charger - -
 BQ245 charger - -
 BQ25 charger - -
+TPS922 lights - -
+TPS925 lights - -
+TPS926 lights - -
+LM3404 lights - -
+LM3405 lights - -
+LM3406 lights - -
+LM3409 lights - -
+LM3410 lights - -
+LM3414 lights - -
+PT41 lights - -
+AL88 lights - -
+LT375 lights - -

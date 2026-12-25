@@ -22,19 +22,25 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod cell;
+mod drive;
 mod element;
 mod feed;
 mod heat;
 mod input;
 mod known;
 mod note;
+mod pins;
 mod stand;
 mod state;
 mod view;
 
+pub use cell::Fades;
+pub use drive::Switched;
 pub use element::{Curve, Does, Element, End};
 pub use input::Input;
 pub use note::Note;
+pub use pins::pins;
 pub use state::{State, Supply};
 
 use ecad_board::{Board, NetId};
@@ -118,6 +124,8 @@ pub struct Bench<'a> {
     pub conflicts: Vec<Conflict>,
     /// Regulators that are turned off, and what they would make.
     pub off: Vec<(u32, NetId)>,
+    /// Supplies that chips turn on, which are taken as on.
+    pub switched: Vec<Switched>,
     rails: Rails,
 }
 
@@ -146,6 +154,7 @@ impl<'a> Bench<'a> {
                 b.plain(part);
             }
         }
+        b.join_batteries();
         for &(net, amps) in &settings.loads {
             let does = Does::Load { normal: amps, most: amps, volts: 1.0 };
             b.add(input::NOBODY, does, [End::Net(net), End::Ground]);
@@ -159,7 +168,13 @@ impl<'a> Bench<'a> {
             }
             let found = feed::outputs(&view, &rails, part);
             if found.is_empty() && is_regulator {
-                b.say(part, Grade::Out, "what it makes from what isn't known");
+                match known::regulator(&view.names(part)).map(|k| k.way) {
+                    Some(known::Way::Charger) => b.charger(part),
+                    Some(known::Way::Lights) => {
+                        b.say(part, Grade::Out, "sends a set current through lights")
+                    }
+                    _ => b.say(part, Grade::Out, "what it makes from what isn't known"),
+                }
             }
             waiting.extend(found);
         }
@@ -178,6 +193,8 @@ impl<'a> Bench<'a> {
             }
         }
         b.inputs(&mut rails, &mut inputs, true);
+        let (wanted, _) = input::wanted(&b, &rails);
+        let switched = b.turn_on(&mut rails, &wanted);
         for &(part, amps) in &settings.parts {
             set_load(&mut b, part, amps);
         }
@@ -200,6 +217,7 @@ impl<'a> Bench<'a> {
             inputs,
             conflicts,
             off,
+            switched,
             rails,
         }
     }
@@ -249,7 +267,8 @@ pub fn amps(amps: f64) -> String {
     match amps.abs() {
         a if a >= 0.9995 => format!("{} A", three(amps)),
         a if a >= 0.9995e-3 => format!("{} mA", three(amps * 1e3)),
-        a if a >= 1e-6 => format!("{} µA", three(amps * 1e6)),
+        a if a >= 0.9995e-6 => format!("{} µA", three(amps * 1e6)),
+        a if a >= 1e-8 => format!("{} nA", three(amps * 1e9)),
         _ => "0 mA".to_owned(),
     }
 }

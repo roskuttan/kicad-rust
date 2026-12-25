@@ -61,15 +61,16 @@ impl Stack {
         self.levels.iter().filter_map(|l| l.layer)
     }
 
-    /// From the outside of the surface to the middle of an inner layer.
-    pub fn distance(&self, surface: Layer, layer: Layer) -> Nm {
+    /// From one copper layer to another: from the middle of inner layers and from the outside of
+    /// the others.
+    pub fn distance(&self, from: Layer, to: Layer) -> Nm {
         let place = |l| self.levels.iter().position(|level| level.layer == Some(l));
-        let (Some(a), Some(b)) = (place(surface), place(layer)) else { return Nm::MAX };
+        let (Some(a), Some(b)) = (place(from), place(to)) else { return Nm::MAX };
         if a == b {
             return 0;
         }
         let part = |l: &Level| match l.layer {
-            Some(l2) if l2 == layer && !l2.is_outer_copper() => l.thickness / 2,
+            Some(l2) if (l2 == from || l2 == to) && !l2.is_outer_copper() => l.thickness / 2,
             _ => l.thickness,
         };
         self.levels[a.min(b)..=a.max(b)].iter().map(part).sum()

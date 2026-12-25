@@ -33,6 +33,9 @@ pub fn is_called(name: &str, words: &[&str]) -> bool {
     own.any(|w| words.contains(&w) || words.contains(&&*bare(w)))
 }
 
+const DIODES: [&str; 10] =
+    ["ZENER", "SCHOTTKY", "DIODE", "MMSZ", "BZT", "BZX", "1N4", "1N5", "SOD-123", "SOD-323"];
+
 fn has_any(text: &str, words: &[&str]) -> bool {
     words.iter().any(|w| text.contains(w))
 }
@@ -61,14 +64,19 @@ impl<'a> View<'a> {
     /// What kind of part it is. Names of regulators tell more than the letters of a reference.
     pub fn part_kind(&self, part: u32) -> Kind {
         let kind = self.part(part).kind;
+        let names = self.names(part);
+        let count = self.by_number(part).len();
+        if kind == Kind::Led && count > 2 && known::chip(&names).is_some() {
+            // Lights with a chip inside, which hang on their supply.
+            return Kind::Chip;
+        }
+        if kind == Kind::Chip && count == 2 && has_any(&names, &DIODES) {
+            return Kind::Diode;
+        }
         let is_unsure =
             matches!(kind, Kind::Chip | Kind::Resistor | Kind::Transistor | Kind::Connector);
-        let is_regulator = || known::regulator(&self.names(part)).is_some();
-        if is_unsure && self.by_number(part).len() >= 3 && is_regulator() {
-            Kind::Regulator
-        } else {
-            kind
-        }
+        let is_regulator = || known::regulator(&names).is_some();
+        if is_unsure && count >= 3 && is_regulator() { Kind::Regulator } else { kind }
     }
 
     pub fn footprint(&self, part: u32) -> &'a Footprint {
@@ -130,10 +138,22 @@ impl<'a> View<'a> {
         out
     }
 
-    /// The pad where a part is joined to ground.
+    /// The pad where a part is joined to ground, or to the lower side of a battery.
     pub fn ground(&self, part: u32) -> End {
-        let pad = self.pads(part).find(|&r| self.kind(r) == NetKind::Ground);
+        let find = |fits: &dyn Fn(PadRef) -> bool| self.pads(part).find(|&r| fits(r));
+        let pad = find(&|r| self.kind(r) == NetKind::Ground)
+            .or_else(|| find(&|r| self.is_low(self.net(r))));
         pad.map_or(End::Ground, End::Pad)
+    }
+
+    /// Whether a net is called like the lower side of a battery that something can cut off from
+    /// ground: `BAT-`, `BATT_N`, `B-`.
+    pub fn is_low(&self, net: NetId) -> bool {
+        let name = self.net_name(net).rsplit('/').next().unwrap_or("").to_uppercase();
+        let ends = ["_NEG", "NEG", "_N", "_MINUS", "MINUS", "-"];
+        let bare = ends.iter().find_map(|end| name.strip_suffix(end));
+        let batteries = ["B", "BAT", "BATT", "BATTERY", "VBAT", "CELL", "PACK", "LIPO"];
+        bare.is_some_and(|b| batteries.contains(&b.trim_end_matches(['_', ' '])))
     }
 
     /// Whether only one part and capacitors are at a net, as where a chip makes a supply for itself.

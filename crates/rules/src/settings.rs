@@ -140,6 +140,15 @@ pub struct TuningProfile {
     pub name: String,
     pub differential: bool,
     pub layers: Vec<TuningLayer>,
+    /// Whether its delays count.
+    pub has_delays: bool,
+    /// In attoseconds for each millimetre, as all delays here.
+    pub via_delay: i32,
+    /// The whole delay of a via between two layers. The first two are those of the signal, the
+    /// others those of the via, each from the front.
+    pub via_delays: Vec<([Option<Layer>; 4], i32)>,
+    /// Through the parts that join the nets of a chain.
+    pub bridge_delay: i32,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -147,6 +156,7 @@ pub struct TuningLayer {
     pub layer: Option<Layer>,
     pub width: Nm,
     pub gap: Nm,
+    pub delay: i32,
 }
 
 /// Gives a component class to the footprints that a condition holds for.
@@ -370,15 +380,25 @@ impl Settings {
         for entry in items(&json["tuning_profiles_impedance_geometric"]) {
             let Some(name) = entry["profile_name"].as_str() else { continue };
             let size = |v: &Value| v.as_f64().unwrap_or(0.0) as Nm;
-            let layer = |l: &Value| TuningLayer {
-                layer: l["signal_layer"].as_str().and_then(Layer::from_name),
+            let layer = |v: &Value| v.as_str().and_then(Layer::from_name);
+            let on_layer = |l: &Value| TuningLayer {
+                layer: layer(&l["signal_layer"]),
                 width: size(&l["width"]),
                 gap: size(&l["diff_pair_gap"]),
+                delay: size(&l["delay"]),
+            };
+            let via = |v: &Value| {
+                let keys = ["signal_layer_from", "signal_layer_to", "via_layer_from", "via_layer_to"];
+                (keys.map(|k| layer(&v[k])), size(&v["delay"]))
             };
             self.tuning_profiles.push(TuningProfile {
                 name: name.to_owned(),
                 differential: entry["type"].as_i64() == Some(1),
-                layers: items(&entry["layer_entries"]).map(layer).collect(),
+                layers: items(&entry["layer_entries"]).map(on_layer).collect(),
+                has_delays: entry["enable_time_domain_tuning"] == true,
+                via_delay: size(&entry["via_prop_delay"]),
+                via_delays: items(&entry["via_overrides"]).map(via).collect(),
+                bridge_delay: size(&entry["net_chain_bridge_prop_delay"]),
             });
         }
     }

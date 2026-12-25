@@ -195,6 +195,16 @@ impl Expr {
         self.needs_shapes() || self.any(|e| matches!(e, Expr::Field(_, Field::Property(p)) if is_place(p)))
     }
 
+    /// Whether it asks for more than the nets of the items.
+    pub fn needs_items(&self) -> bool {
+        self.any(|e| match e {
+            Expr::Field(_, Field::NetClass | Field::NetName) | Expr::Item(_) => false,
+            Expr::Field(..) => true,
+            Expr::Call(_, f, _) => !f.is_about_nets(),
+            _ => false,
+        }) || self.any(|e| e.place().is_some_and(|p| p.up > 0 || p.subject == Subject::Pair))
+    }
+
     pub fn place(&self) -> Option<Place> {
         match self {
             Expr::Item(p) | Expr::Field(p, _) | Expr::Call(p, _, _) => Some(*p),
