@@ -174,26 +174,6 @@ impl<'a> Picture<'a> {
         let copper: Vec<(PolySet, Nm)> =
             layers.par_iter().map(|&layer| self.copper(&items, layer)).collect();
 
-        // How fine each layer has to be, and what can be paid for.
-        let mut steps: Vec<f64> = copper
-            .iter()
-            .map(|(copper, narrowest)| {
-                let bounds = copper.bounds();
-                let box_size = |a: Nm, b: Nm| (f64::from(b) - f64::from(a)).max(0.0);
-                let area =
-                    box_size(bounds.min.x, bounds.max.x) * box_size(bounds.min.y, bounds.max.y);
-                (f64::from(*narrowest) / ACROSS)
-                    .clamp(f64::from(FINEST), f64::from(STEP))
-                    .max((area / MOST_IN_BOX).sqrt())
-            })
-            .collect();
-        let count: f64 = copper
-            .iter()
-            .zip(&steps)
-            .map(|(c, step)| PER_EDGE * outline(&c.0) * f64::from(MM) / step)
-            .sum();
-        steps.iter_mut().for_each(|s| *s *= (count / MOST).max(1.0));
-
         let mut contacts: Vec<Contact> = Vec::new();
         let mut pads: Vec<(PadRef, u32)> = Vec::new();
         let mut joints = 0_u32;
@@ -245,6 +225,30 @@ impl<'a> Picture<'a> {
         if joints == 0 && copper.iter().all(|c| c.0.is_empty()) {
             return None;
         }
+
+        // How fine each layer has to be, and what can be paid for.
+        let mut steps: Vec<f64> = copper
+            .iter()
+            .map(|(copper, narrowest)| {
+                let bounds = copper.bounds();
+                let box_size = |a: Nm, b: Nm| (f64::from(b) - f64::from(a)).max(0.0);
+                let area =
+                    box_size(bounds.min.x, bounds.max.x) * box_size(bounds.min.y, bounds.max.y);
+                (f64::from(*narrowest) / ACROSS)
+                    .clamp(f64::from(FINEST), f64::from(STEP))
+                    .max((area / MOST_IN_BOX).sqrt())
+            })
+            .collect();
+        let mut edges: Vec<f64> = copper.iter().map(|c| outline(&c.0)).collect();
+        // Squares are small on both sides of the rim of a contact.
+        for c in &contacts {
+            let Rect { min, max } = c.shape.bounds();
+            edges[c.layer] +=
+                4.0 * (f64::from(max.x - min.x) + f64::from(max.y - min.y)) / f64::from(MM);
+        }
+        let count: f64 =
+            edges.iter().zip(&steps).map(|(e, step)| PER_EDGE * e * f64::from(MM) / step).sum();
+        steps.iter_mut().for_each(|s| *s *= (count / MOST).max(1.0));
 
         // Contacts that touch each other are one.
         let mut groups = Groups::new(joints as usize);
@@ -360,8 +364,9 @@ impl Net {
         part(a).is_some() && part(a) == part(b)
     }
 
-    /// Currents that pads take out of the copper. All of it comes in at `from`.
-    pub fn flow(&self, takes: &[(PadRef, f64)], from: PadRef) -> Flow {
+    /// Currents that pads take out of the copper. All of it comes in at `from`. `before` is a flow
+    /// that is nearly the same, if there is one.
+    pub fn flow(&self, takes: &[(PadRef, f64)], from: PadRef, before: Option<Flow>) -> Flow {
         let mut amps = vec![0.0; self.size()];
         let mut apart = Vec::new();
         let Some(&source) = self.pads.get(&from) else {
@@ -377,7 +382,10 @@ impl Net {
                 _ => {}
             }
         }
-        let mut volts = self.solver.solve(&amps);
+        let mut volts = match before {
+            Some(before) => self.solver.solve_from(before.volts, &amps),
+            None => self.solver.solve(&amps),
+        };
         let at_source = volts[source as usize];
         volts.iter_mut().for_each(|v| *v -= at_source);
         Flow { volts, apart }

@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let copper = picture.net(net, 20.0).ok_or("the net has no copper")?;
     println!("{} voltages, built in {:?}", copper.size(), start.elapsed());
     let start = Instant::now();
-    let flow = copper.flow(&given, from);
+    let flow = copper.flow(&given, from, None);
     println!("solved in {:?}", start.elapsed());
     for (pad, amps) in &given {
         let name = format!(

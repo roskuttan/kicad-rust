@@ -44,6 +44,8 @@ pub struct Joined {
 pub const NONE: u32 = u32::MAX;
 /// The largest squares have two to the power of this as many small ones along their side.
 const LEVELS: usize = 5;
+/// A contact this close to a square, in ohms, is as good as the square itself.
+const NEAR: f64 = 0.02;
 /// A side counts as open if at least this part is copper.
 const OPEN: f32 = 0.999;
 
@@ -319,11 +321,20 @@ impl Mesh {
         let count = self.squares.len() as u32;
         let mut under = vec![NONE; self.squares.len()];
         let mut links = Vec::with_capacity(self.links.len() + contacts.len());
+        let mut small = Vec::new();
         for (i, shape) in contacts.iter().enumerate() {
             let own = self.under(shape);
             own.iter().for_each(|&n| under[n as usize] = i as u32);
-            if own.is_empty() {
-                links.extend(self.point(shape).map(|(n, value)| (n, count + i as u32, value)));
+            small.extend(own.is_empty().then(|| Some((i as u32, self.point(shape)?))).flatten());
+        }
+        for (i, (square, ohms)) in small {
+            let place = &mut under[square as usize];
+            if *place != NONE {
+                links.push((count + *place, count + i, 1.0 / NEAR));
+            } else if ohms > NEAR {
+                links.push((square, count + i, 1.0 / ohms));
+            } else {
+                *place = i;
             }
         }
         for &(a, b, value) in &self.links {
@@ -348,8 +359,8 @@ impl Mesh {
         Joined { links, under }
     }
 
-    /// The square with a contact that is too small to have squares of its own, and how well they
-    /// are joined.
+    /// The square with a contact that is too small to have squares of its own, and the resistance
+    /// between them.
     fn point(&self, shape: &Shape) -> Option<(u32, f64)> {
         let bounds = shape.bounds();
         let middle = |a: Nm, b: Nm| ((i64::from(a) + i64::from(b)) / 2) as Nm;
@@ -359,8 +370,8 @@ impl Mesh {
         let across = (f64::from(max.x) - f64::from(min.x)).min(f64::from(max.y) - f64::from(min.y));
         let radius = across.max(1.0) / 2.0;
         let side = f64::from(self.squares[square as usize].side) * self.step;
-        let ohms = (0.2 * side / radius).ln().max(0.0) / std::f64::consts::TAU;
-        Some((square, 1.0 / ohms.max(0.01)))
+        let ohms = (0.2 * side / radius).ln() / std::f64::consts::TAU;
+        Some((square, ohms))
     }
 }
 

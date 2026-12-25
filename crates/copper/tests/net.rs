@@ -55,7 +55,7 @@ fn net(board: &Board) -> Net {
 /// From one pad to the other.
 fn ohms(copper: &str) -> f64 {
     let net = net(&board(copper));
-    let flow = net.flow(&[(PADS[1], 1.0)], PADS[0]);
+    let flow = net.flow(&[(PADS[1], 1.0)], PADS[0], None);
     assert!(flow.apart.is_empty());
     let volts = -flow.volts[net.pads[&PADS[1]] as usize];
     assert!((net.watts(&[(PADS[1], 1.0)], &flow) - volts).abs() < 1e-12);
@@ -120,7 +120,7 @@ fn an_area_and_what_flows_in_it() {
     .concat();
     let board = board(&copper);
     let net = net(&board);
-    let flow = net.flow(&[(PADS[1], 2.0)], PADS[0]);
+    let flow = net.flow(&[(PADS[1], 2.0)], PADS[0], None);
     let sheet = &net.sheets[0];
     let currents = sheet.currents(&flow);
     // All of it crosses each line through the area and through the tracks.
@@ -139,7 +139,7 @@ fn an_area_and_what_flows_in_it() {
 #[test]
 fn pads_without_a_way_are_named() {
     let net = net(&board(&track((0.0, 0.0), (20.0, 0.0), 0.25, "F.Cu")));
-    let flow = net.flow(&[(PADS[1], 1.0)], PADS[0]);
+    let flow = net.flow(&[(PADS[1], 1.0)], PADS[0], None);
     assert_eq!(flow.apart, [PADS[1]]);
     assert!(flow.volts.iter().all(|v| v.abs() < 1e-12));
 }

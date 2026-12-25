@@ -103,11 +103,14 @@ impl Web {
         }
     }
 
-    /// Puts nodes together with those that they hang on most, two at a time. Nodes without links
-    /// are [`ALONE`]: nothing is left to do for them.
-    fn pairs(&self) -> (Vec<u32>, usize) {
+    /// Puts nodes together with those that they hang on most, two at a time, if they fit well enough.
+    /// Nodes without links are [`ALONE`]: nothing is left to do for them.
+    fn pairs(&self, least: f64) -> (Vec<u32>, usize) {
         const FREE: u32 = u32::MAX - 1;
         let mut group = vec![FREE; self.len()];
+        let stronger = |a: (usize, f64), b: (usize, f64)| if b.1 > a.1 { b } else { a };
+        let strongest: Vec<(usize, f64)> =
+            (0..self.len()).map(|i| self.links(i).fold((i, 0.0), stronger)).collect();
         let mut count = 0;
         for i in 0..self.len() {
             if group[i] != FREE {
@@ -126,19 +129,24 @@ impl Web {
                 }
                 _ => {}
             }
-            let start = (i, 0.0);
-            let strongest =
-                self.links(i).fold(start, |best, l| if l.1 > best.1 { l } else { best });
+            // How well one voltage can stand for both. What hangs on something else much more than
+            // on this one has to go along with that.
             let mut best: Option<(usize, f64)> = None;
             for (n, g) in self.links(i) {
-                if group[n] == FREE && g >= 0.25 * strongest.1 && best.is_none_or(|b| g > b.1) {
-                    best = Some((n, g));
+                let fits = g * (1.0 / self.sum[i] + 1.0 / self.sum[n]);
+                let is_good = fits >= least && g >= least * strongest[i].1.max(strongest[n].1);
+                if group[n] == FREE && is_good && best.is_none_or(|b| fits > b.1) {
+                    best = Some((n, fits));
                 }
             }
             // Many can hang on the same node, such as all squares around a pad.
-            let hub = strongest.0;
-            let is_hub = self.start[hub + 1] - self.start[hub] >= HUB;
-            if best.is_none() && is_hub && strongest.1 >= HANGS * self.sum[i] {
+            let hub = strongest[i].0;
+            let is_hub = self.start[hub + 1] - self.start[hub] >= HUB || least == 0.0;
+            if best.is_none()
+                && is_hub
+                && group[hub] != FREE
+                && (least == 0.0 || strongest[i].1 >= HANGS * self.sum[i])
+            {
                 group[i] = group[hub];
                 continue;
             }
@@ -165,6 +173,8 @@ impl Web {
     }
 }
 
+/// How well two nodes have to fit to become one: 0.5 in a sheet, 2 if they have no other links.
+const FITS: f64 = 0.25;
 /// A node with this part of its links going to a single other one hangs on it.
 const HANGS: f64 = 0.3;
 /// From so many links on, others may hang on a node.
@@ -221,6 +231,8 @@ impl Small {
     }
 }
 
+/// The part of the currents that may be left over.
+const GOOD: f64 = 1e-9;
 /// Up to so many nodes are solved at once.
 const SMALL: usize = 120;
 
@@ -248,12 +260,16 @@ impl Solver {
         let mut levels: Vec<(Web, Vec<u32>)> = Vec::new();
         let mut here = web;
         while here.len() > SMALL {
-            let (first, count) = here.pairs();
-            let middle = here.joined(&first, count);
-            let (second, count) = middle.pairs();
-            let next = middle.joined(&second, count);
-            if next.len() * 10 > here.len() * 9 && next.len() < 4000 {
-                break;
+            let half = |web: &Web, fits: f64| {
+                let (group, count) = web.pairs(fits);
+                let next = web.joined(&group, count);
+                (group, next)
+            };
+            let (mut first, mut middle) = half(&here, FITS);
+            let (mut second, mut next) = half(&middle, FITS);
+            if next.len() * 10 > here.len() * 8 {
+                (first, middle) = half(&here, 0.0);
+                (second, next) = half(&middle, 0.0);
             }
             let of = |&g: &u32| if g == ALONE { ALONE } else { second[g as usize] };
             let group = first.iter().map(of).collect();
@@ -323,13 +339,19 @@ impl Solver {
 
     /// The voltages at all nodes when these currents flow into them.
     pub fn solve(&self, amps: &[f64]) -> Vec<f64> {
-        let mut volts = vec![0.0; amps.len()];
+        self.solve_from(vec![0.0; amps.len()], amps)
+    }
+
+    /// The same, faster from voltages that are close already.
+    pub fn solve_from(&self, mut volts: Vec<f64>, amps: &[f64]) -> Vec<f64> {
         let Some((web, _)) = self.levels.first() else {
             self.last.solve(amps, &mut volts);
             return volts;
         };
-        let mut rest = amps.to_vec();
-        let enough = dot(&rest, &rest) * 1e-20;
+        let enough = dot(amps, amps) * GOOD * GOOD;
+        let mut rest = vec![0.0; amps.len()];
+        web.currents(&volts, &mut rest);
+        rest.iter_mut().zip(amps).for_each(|(r, a)| *r = a - *r);
         let mut way = vec![0.0; amps.len()];
         let mut better = vec![0.0; amps.len()];
         let mut gives = vec![0.0; amps.len()];
@@ -394,10 +416,15 @@ mod tests {
             let web = Web::new(count, &sheet(side), ground);
             let mut amps = vec![0.0; count];
             amps[count - 1] = 1.0;
-            let volts = Solver::new(web.clone()).solve(&amps);
+            let solver = Solver::new(web.clone());
+            let volts = solver.solve(&amps);
             // All of it leaves through the first node.
             assert!((volts[0] - 1.0).abs() < 1e-7, "{}", volts[0]);
             check(&web, &amps, &volts);
+            amps[count / 2] = 0.5;
+            let more = solver.solve_from(volts, &amps);
+            assert!((more[0] - 1.5).abs() < 1e-7, "{}", more[0]);
+            check(&web, &amps, &more);
         }
     }
 
