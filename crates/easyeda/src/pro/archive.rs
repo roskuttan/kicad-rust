@@ -132,6 +132,7 @@ enum Kind {
     Pair,
     Blob,
     Poured,
+    Letters,
     Other,
 }
 
@@ -147,6 +148,7 @@ impl Kind {
             "BOARD" => Kind::Pair,
             "BLOB" => Kind::Blob,
             "POURED" => Kind::Poured,
+            "FONT" => Kind::Letters,
             _ => Kind::Other,
         }
     }
@@ -418,11 +420,11 @@ impl Loader {
                         out.blobs.insert(r.id, content);
                     }
                 }
-                Kind::Poured => {
+                Kind::Poured | Kind::Letters => {
                     // The name of the file is that of the board, and of something on it.
                     let name = String::from_utf8(base64(&document.id)).unwrap_or_default();
                     let (board, pour) = name.split_once('_').unwrap_or((&name, ""));
-                    for r in &mut document.rows {
+                    for r in document.rows.iter_mut().filter(|r| r.kind == "POURED") {
                         let id = || Value::from(pour);
                         r.values.entry("pourId".to_owned()).or_insert_with(id);
                     }
@@ -529,9 +531,9 @@ impl Loader {
 }
 
 /// Files in archives that have something to read.
-const ENDINGS: [&str; 16] = [
-    "json", "esch", "epcb", "esym", "efoo", "ecop", "eblob", "epru", "elibu", "epro", "epro2",
-    "elibz", "elibz2", "esch2", "epcb2", "zip",
+const ENDINGS: [&str; 17] = [
+    "json", "esch", "epcb", "esym", "efoo", "ecop", "efon", "eblob", "epru", "elibu", "epro",
+    "epro2", "elibz", "elibz2", "esch2", "epcb2", "zip",
 ];
 
 /// Names with their values. Those that are only for the program are left out.

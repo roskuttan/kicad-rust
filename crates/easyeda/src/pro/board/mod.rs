@@ -41,6 +41,8 @@ struct Converter<'a> {
     report: Report,
     nets: HashMap<String, Net>,
     pad_nets: HashMap<&'a str, Vec<&'a Row>>,
+    /// The letters of texts with a font of their own.
+    letters: Vec<&'a Row>,
     ids: HashMap<String, String>,
     openings: Openings,
     free: Free,
@@ -134,6 +136,7 @@ pub fn convert(file: &Archive, board: Option<&Document>, sheets: Option<&Sheets>
                 c.pad_nets.entry(of).or_default().push(r);
             }
         }
+        c.letters = doc.all("FONT").collect();
         let poured = zones::Poured::read(doc);
         let mut regions = HashMap::new();
         for r in &doc.rows {
@@ -195,6 +198,7 @@ fn converter<'a>(board: Option<&Document>, docs: &[&Document], is_alone: bool) -
         report,
         nets: HashMap::new(),
         pad_nets: HashMap::new(),
+        letters: Vec::new(),
         ids: HashMap::new(),
         openings,
         free: Free::new(),
@@ -322,14 +326,9 @@ impl Converter<'_> {
             }
             "IMAGE" => {
                 let all = self.draw(r);
-                self.board.drawings.extend(all);
+                self.group("Picture", all);
             }
-            "STRING" => {
-                for l in self.text_layers(r) {
-                    let text = self.text(r, &r.text("text"), l);
-                    self.board.texts.extend(text);
-                }
-            }
+            "STRING" => self.free_text(r),
             "POUR" => self.copper_area(r, book, poured),
             "TEARDROP" => self.teardrop(r),
             "REGION" => {

@@ -336,6 +336,21 @@ pub fn from_list(line: &str, board: bool) -> Option<Row> {
         }
         // Older files have one area each, and only the name of the file says which.
         "POURED" if all.len() == 4 => &["id", "strokeWidth", "fill", "path"],
+        // The letters of one text, or of all that say the same with the same font.
+        "FONT" if all.len() == 4 => &["id", "width", "height", "path"],
+        "FONT" => &[
+            "text",
+            "fontFamily",
+            "fontSize",
+            "strokeWidth",
+            "bold",
+            "italic",
+            "",
+            "",
+            "width",
+            "height",
+            "path",
+        ],
         kind if board => board_names(kind),
         kind => sheet_names(kind),
     };

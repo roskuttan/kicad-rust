@@ -18,6 +18,10 @@ use std::collections::HashMap;
 /// In version 2 the pen that copper is poured with has always half this width, in mil.
 const PEN: f64 = 8.0;
 
+/// Arcs are made of straight lines here, and places of poured copper are rounded, so it would be up
+/// to this much too near to other things.
+const ROUNDING: Nm = 4_000;
+
 /// One piece of poured copper: the width of its line, whether it is filled, and its path.
 type Piece<'a> = (f64, bool, &'a Value);
 
@@ -59,7 +63,7 @@ impl<'a> Poured<'a> {
                 }
             }
         }
-        solid.inflate(pen / 2, Corners::RoundAll, 2_000);
+        solid.inflate(pen / 2 - ROUNDING, Corners::RoundAll, 2_000);
         solid.append(spokes);
         solid.simplify();
         Some(solid)

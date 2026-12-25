@@ -80,6 +80,8 @@ fn read_design(name: &str, file: &Archive, d: &Design) -> Import {
     for f in own.footprints.iter_mut().chain(&mut own.templates) {
         f.library.clone_from(&out.name);
     }
+    // Only pads and holes without a part can share a name and differ.
+    own.name_variants();
     if let Some(sheets) = d.sheets {
         add_schematic(&mut out, file, sheets, &mut drawn, d.board.is_some());
     }

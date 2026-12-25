@@ -30,6 +30,9 @@ const KINDS: [&str; 11] = [
 /// Tracks may be this wide if nobody changes it.
 const USUAL_WIDEST: f64 = 100.0;
 
+/// How differently the two programs may measure the length of a net.
+const LENGTHS_DIFFER: Nm = 100_000;
+
 /// What the table of distances tells apart.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Thing {
@@ -38,6 +41,7 @@ pub enum Thing {
     Through = 2,
     Via = 5,
     Zone = 7,
+    Slot = 8,
     Edge = 11,
     Hole = 12,
 }
@@ -48,6 +52,7 @@ impl Thing {
         let row = match (count, self) {
             (8, Thing::Edge) => 7,
             (8, Thing::Zone | Thing::Hole) => return None,
+            (8 | 10, Thing::Slot) => return None,
             (10, Thing::Edge) => 8,
             (10, Thing::Hole) => 9,
             _ => self as usize,
@@ -63,7 +68,7 @@ impl Thing {
             Thing::Via => "via",
             Thing::Zone => "copper area",
             Thing::Edge => "edge",
-            Thing::Hole => "hole",
+            Thing::Slot | Thing::Hole => "hole",
         }
     }
 
@@ -75,7 +80,9 @@ impl Thing {
             Thing::Through => format!("{o}.Type == 'Pad' && {o}.Pad_Type == 'Through-hole'"),
             Thing::Via => format!("{o}.Type == 'Via'"),
             Thing::Zone => format!("{o}.Type == 'Zone'"),
-            Thing::Edge | Thing::Hole => format!("{o}.Pad_Type == 'NPTH, mechanical'"),
+            Thing::Edge | Thing::Slot | Thing::Hole => {
+                format!("{o}.Pad_Type == 'NPTH, mechanical'")
+            }
         }
     }
 }
@@ -292,6 +299,18 @@ impl<'a> Book<'a> {
         Some((layers.next()?, layers.next()?))
     }
 
+    /// The distances that a rule for copper areas asks for, from tracks and from the edge.
+    fn apart(&self, rule: &Entry) -> [Option<Nm>; 2] {
+        if let Value::Array(all) = rule.said {
+            return [1, 2].map(|i| all.get(i).and_then(number).map(mil));
+        }
+        // In version 3 the distances of copper areas are in a table of their own.
+        let own = self.named("SAFE", &format!("Copper_{}", rule.name));
+        let own = own.and_then(|r| Safe::read(r.said));
+        let own = own.or_else(|| Safe::read(self.usual("SAFE")?.said));
+        [Thing::Track, Thing::Edge].map(|t| own.as_ref()?.get(Thing::Zone, t))
+    }
+
     /// How a copper area is poured, by its id and its net.
     pub fn pouring(&self, id: &str, net: &str, report: &mut Report) -> Pouring {
         let row = self.nets.iter().find(|r| r.text("name") == net);
@@ -304,15 +323,13 @@ impl<'a> Book<'a> {
             gap: mil(10.0),
         };
         let Some(rule) = rule else { return usual };
-        let safe = |r: Option<&Entry>| r.and_then(|r| Safe::read(r.said));
-        let (single, several, clearance);
+        let (single, several);
         if let Value::Array(all) = rule.said {
             let at = |i: usize| all.get(i).and_then(number);
             let style = |i: usize| {
                 (connect(&all.get(i).map(text).unwrap_or_default()), at(i + 1), at(i + 2))
             };
             (single, several) = (style(3), style(8));
-            clearance = at(1).map(mil);
         } else {
             let style = |name: &str| {
                 let own = rule.said.get(name).unwrap_or(&Value::Null);
@@ -320,10 +337,6 @@ impl<'a> Book<'a> {
                 (connect(&kind), named(own, "spoWidth"), named(own, "spoSpac"))
             };
             (single, several) = (style("sglPad"), style("mulPad"));
-            // The distances of copper areas are in a table of their own.
-            let own = safe(self.named("SAFE", &format!("Copper_{}", rule.name)));
-            let own = own.or_else(|| safe(self.usual("SAFE")));
-            clearance = own.and_then(|s| s.get(Thing::Zone, Thing::Track));
         }
         let join = match (single.0, several.0) {
             (a, b) if a == b => a,
@@ -337,7 +350,7 @@ impl<'a> Book<'a> {
         let by = if join == Connect::HolesThermal { several } else { single };
         let length = |v: Option<f64>, usual| v.filter(|v| *v > 0.0).map_or(usual, mil);
         Pouring {
-            clearance,
+            clearance: self.apart(rule)[0],
             connect: join,
             spoke: length(by.1, usual.spoke),
             gap: length(by.2, usual.gap),
@@ -364,6 +377,11 @@ struct Writer {
     minimum: Minimum,
 }
 
+/// EasyEDA measures distances to a tenth of a mil, and KiCad to half a micrometer.
+fn near_enough(distance: Nm) -> Constraint {
+    Constraint::min("clearance", (distance - mil(0.05)).max(0))
+}
+
 fn lower(limit: &mut Option<Nm>, to: Option<Nm>) {
     if let Some(v) = to {
         *limit = Some(limit.map_or(v, |l| l.min(v)));
@@ -385,7 +403,7 @@ impl Writer {
             // Zones have their own distance.
             let condition = format!("{} && A.Type != 'Zone' && B.Type != 'Zone'", who("A"));
             let title = title.trim_end_matches(": ").to_owned();
-            self.rule(title, condition, Constraint::min("clearance", v));
+            self.rule(title, condition, near_enough(v));
         }
         for (a, b, v) in safe.others() {
             lower(&mut self.minimum.clearance, Some(v));
@@ -395,7 +413,7 @@ impl Writer {
                 None => both,
             };
             let name = format!("{title}{} to {}", b.words(), a.words());
-            self.rule(name, condition, Constraint::min("clearance", v));
+            self.rule(name, condition, near_enough(v));
         }
     }
 
@@ -421,7 +439,8 @@ pub fn rules(
     regions: &HashMap<String, String>,
     report: &mut Report,
 ) -> Rules {
-    let mut w = Writer { out: Rules::default(), minimum: Minimum::default() };
+    let out = Rules { flat_lengths: true, ..Rules::default() };
+    let mut w = Writer { out, minimum: Minimum::default() };
     let safe = |r: Option<&Entry>| r.and_then(|r| Safe::read(r.said));
     let usual = safe(book.usual("SAFE")).unwrap_or_default();
     let class = |name: &str, by: &dyn Fn(&str) -> Option<usize>| {
@@ -451,11 +470,17 @@ pub fn rules(
     }
 
     // Nets with the same rules, by the name of their class.
-    const BY_NET: [&str; 5] = ["SAFE", "TRACK", "RADIUS", "DIFFER_ENTAIL", "NET_LENGTH"];
-    let mut groups: BTreeMap<(String, [Option<usize>; 5]), Vec<String>> = BTreeMap::new();
+    const BY_NET: [&str; 6] = ["SAFE", "TRACK", "RADIUS", "DIFFER_ENTAIL", "NET_LENGTH", "COPPER"];
+    let mut groups: BTreeMap<(String, [Option<usize>; 6]), Vec<String>> = BTreeMap::new();
+    let apart = book.usual("COPPER").and_then(|r| book.apart(r)[0]);
+    let mut near = Vec::new();
     for net in &book.nets {
         let name = net_name(&net.text("name"));
-        let own = BY_NET.map(|kind| place(book.of_net(kind, net)));
+        let own = BY_NET.map(|kind| {
+            let rule = book.of_net(kind, net);
+            // For copper areas only the distance is of use here.
+            place(rule.filter(|r| kind != "COPPER" || book.apart(r)[0] != apart))
+        });
         let class = net.text("netType").into_owned();
         if !name.is_empty() && !(class.is_empty() && own.iter().all(Option::is_none)) {
             groups.entry((class, own)).or_default().push(name);
@@ -486,11 +511,19 @@ pub fn rules(
         if let Some(r) = rule("TRACK") {
             w.track(r, who);
         }
+        if let Some(v) = rule("COPPER").and_then(|r| book.apart(r)[0]) {
+            let condition = format!("(A.Type == 'Zone' || B.Type == 'Zone') && {}", has("A"));
+            near.push((format!("{name}: copper areas"), condition, v));
+        }
         if let Some(r) = rule("NET_LENGTH") {
             let length = |name, at| r.length(name, at).filter(|v| *v > 0);
-            let range =
-                Constraint::range("length", length("netLenMin", 0), None, length("netLenMax", 1));
+            let (min, max) = (length("netLenMin", 0), length("netLenMax", 1));
+            let min = min.map(|v| (v - LENGTHS_DIFFER).max(0));
+            let max = max.map(|v| v.saturating_add(LENGTHS_DIFFER));
+            let range = Constraint::range("length", min, None, max);
             if range.min.is_some() || range.max.is_some() {
+                let text = "The lengths that nets may have are 0.1 mm more or less than they were, because KiCad measures the ends of tracks in pads in another way";
+                report.item(Level::Changed, text, name.as_str());
                 w.rule(format!("{name}: length"), has("A"), range);
             }
         }
@@ -506,10 +539,42 @@ pub fn rules(
         }
     }
 
+    // Copper areas have a distance of their own. KiCad would take that of the nets if it is
+    // larger, and that of the other area.
+    for (name, condition, v) in near {
+        w.rule(name, condition, Constraint::min("clearance", v));
+    }
+    let largest = w.out.classes.iter().filter_map(|c| c.clearance).max();
+    let areas = board.zones.iter().filter(|z| !z.teardrop && z.keepout.is_none());
+    let mut by_distance: BTreeMap<Nm, BTreeSet<&str>> = BTreeMap::new();
+    for z in areas.filter(|z| !z.name.is_empty()) {
+        by_distance.entry(z.clearance).or_default().insert(&z.name);
+    }
+    let largest = largest.max(by_distance.keys().next_back().copied());
+    for (v, names) in by_distance.iter().rev() {
+        if Some(*v) < largest {
+            // Two with the same name cannot be told apart.
+            let alone =
+                |n: &&&str| by_distance.values().filter(|all| all.contains(*n)).count() == 1;
+            let names = names.iter().filter(alone);
+            let names: Vec<String> = names.map(|n| format!("A.Name == {}", quoted(n))).collect();
+            if !names.is_empty() {
+                let condition = format!("A.Type == 'Zone' && ({})", names.join(" || "));
+                let name = format!("Copper areas {} mm apart", *v as f64 / 1e6);
+                w.rule(name, condition, Constraint::min("clearance", *v));
+            }
+        }
+    }
+
     // The edge of the board.
     const NEAR_EDGE: [Thing; 5] =
         [Thing::Track, Thing::Smd, Thing::Through, Thing::Via, Thing::Zone];
-    let edges = NEAR_EDGE.map(|t| (t, usual.get(Thing::Edge, t)));
+    let copper = book.rules.iter().filter(|r| r.kind == "COPPER");
+    let copper = copper.filter_map(|r| book.apart(r)[1]).min();
+    let edges = NEAR_EDGE.map(|t| {
+        let own = copper.filter(|_| t == Thing::Zone);
+        (t, own.or(usual.get(Thing::Edge, t)))
+    });
     let edge = edges.iter().filter_map(|(_, v)| *v).min();
     for (t, v) in edges {
         if let Some(v) = v.filter(|v| Some(*v) != edge) {
@@ -517,7 +582,9 @@ pub fn rules(
             w.rule(name, t.condition("A"), Constraint::min("edge_clearance", v));
         }
     }
-    if let Some(v) = usual.get(Thing::Hole, Thing::Track).filter(|v| *v > 0) {
+    // Holes are drilled or cut out, which looks the same now.
+    let holes = [Thing::Hole, Thing::Slot].map(|t| usual.get(t, Thing::Track));
+    if let Some(v) = holes.into_iter().flatten().min().filter(|v| *v > 0) {
         let condition = Thing::Hole.condition("A");
         w.rule("Holes without copper".into(), condition, Constraint::min("hole_clearance", v));
     }

@@ -8,7 +8,7 @@ use crate::board::content;
 use crate::board::draw::{THIN, is_near, rims, solid, whole_circle};
 use crate::path::Path;
 use crate::record::Origin;
-use ecad_geom::{Angle, Geometry, Nm, Pt, pt};
+use ecad_geom::{Angle, Geometry, HAlign, Nm, Pt, VAlign, pt};
 use ecad_import::Level;
 use ecad_import::board::*;
 
@@ -67,7 +67,7 @@ impl Converter<'_> {
                         out.extend(round_or_solid(&path, self.origin, l));
                     }
                 }
-                _ => out.extend(solid(&self.picture(r), l)),
+                _ => out.extend(solid(&self.picture(r, l), l)),
             }
         }
         let count = out.len();
@@ -80,7 +80,7 @@ impl Converter<'_> {
     }
 
     /// The area of a picture. It has a scale of its own.
-    fn picture(&mut self, r: &Row) -> PolySet {
+    fn picture(&mut self, r: &Row, layer: Layer) -> PolySet {
         let mut area = shape::path(r.get("path"), MIL).area(Origin::default());
         let there = area.bounds();
         let (w, h) = there.size();
@@ -96,14 +96,74 @@ impl Converter<'_> {
         let (sx, sy) = (size("width", w), size("height", h));
         let start = self.origin.place(get("startX"), -get("startY"));
         let turn = Angle(r.number("angle").unwrap_or(0.0));
-        let mirror = r.yes("mirror");
+        let mirror = layer.is_back() != r.yes("mirror");
         area.map(|p| {
             let x = f64::from(p.x - there.min.x) * sx;
             let y = f64::from(p.y - there.min.y) * sy;
-            let x = if mirror { -x } else { x };
-            pt(ecad_geom::round(x), ecad_geom::round(y)).rotated(turn) + start
+            let p = pt(ecad_geom::round(x), ecad_geom::round(y)).rotated(turn);
+            pt(if mirror { -p.x } else { p.x }, p.y) + start
         });
         area
+    }
+
+    /// The letters of a text as the file has them, which it does for those with a font of their
+    /// own. Not everybody has that font, so they become drawings. `t` says where they are.
+    pub fn letters(&self, r: &Row, t: &Text) -> Option<PolySet> {
+        if matches!(r.text("fontFamily").as_ref(), "" | "default") || t.knockout {
+            return None;
+        }
+        let same = |f: &&&Row| {
+            let size = |r: &Row, scale: f64| r.number("fontSize").unwrap_or(0.0) * scale;
+            f.id == r.id && !r.id.is_empty()
+                || ["text", "fontFamily"].iter().all(|n| f.text(n) == r.text(n))
+                    && ["bold", "italic"].iter().all(|n| f.yes(n) == r.yes(n))
+                    && (size(f, 10.0) - size(r, 1.0)).abs() < 0.01
+        };
+        let f = self.letters.iter().find(same)?;
+        let (w, h) = (f.number("width").map_or(0, mil), f.number("height").map_or(0, mil));
+        let mut area = shape::path(f.get("path"), shape::POURED).area(Origin::default());
+        // They start at the top left of the text, and go down.
+        let left = match t.h_align {
+            HAlign::Left => 0,
+            HAlign::Center => -w / 2,
+            HAlign::Right => -w,
+        };
+        let top = match t.v_align {
+            VAlign::Top => 0,
+            VAlign::Center => -h / 2,
+            VAlign::Bottom => -h,
+        };
+        let place = |p: Pt| {
+            let p = pt(left, top) + pt(p.x, -p.y);
+            pt(if t.mirror { -p.x } else { p.x }, p.y).rotated(t.angle) + t.position
+        };
+        area.map(place);
+        Some(area).filter(|a| !a.is_empty())
+    }
+
+    /// A text of the board.
+    pub fn free_text(&mut self, r: &Row) {
+        for layer in self.text_layers(r) {
+            let what = r.text("text");
+            let had_fonts = self.has_fonts;
+            let Some(text) = self.text(r, &what, layer) else { continue };
+            let Some(letters) = self.letters(r, &text) else {
+                self.board.texts.push(text);
+                continue;
+            };
+            self.has_fonts = had_fonts;
+            let words = "Texts in other fonts are drawings now, so that they look the same on every computer";
+            self.report.item(Level::Changed, words, what.as_ref());
+            self.group(&what, solid(&letters, layer));
+        }
+    }
+
+    /// Adds drawings that belong together.
+    pub fn group(&mut self, name: &str, all: impl IntoIterator<Item = Drawing>) {
+        let group = Some(self.board.groups.len());
+        self.board.groups.push(name.to_owned());
+        let all = all.into_iter().map(|d| Drawing { group, ..d });
+        self.board.drawings.extend(all);
     }
 
     /// A text by its row, which has its place. `what` is what it says.
@@ -112,8 +172,7 @@ impl Converter<'_> {
         if content.trim().is_empty() {
             return None;
         }
-        let font = r.text("fontFamily");
-        self.has_fonts |= !matches!(font.as_ref(), "" | "default");
+        self.has_fonts |= !matches!(r.text("fontFamily").as_ref(), "" | "default");
         let own = r.number("fontSize").filter(|v| *v > 0.0).unwrap_or(45.0);
         let (wide, high) = if r.kind == "ATTR" { SMALL_LETTERS } else { LETTERS };
         let letter = |part: f64| mil(own * part).clamp(50_000, 200_000_000);
