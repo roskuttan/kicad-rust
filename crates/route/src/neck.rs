@@ -1,0 +1,608 @@
+//! Tracks that get narrower where a pad is smaller than they are, or where there is no room for
+//! them at a pad.
+//!
+//! The narrow part, the neck, goes from the pad to the nearest place where the track has room
+//! with its full width. From there on it is laid like any other track. So a track with necks is
+//! made of up to three tracks, but moves with the mouse as one.
+
+use crate::chain::Chain;
+use crate::dir::{Dir, Turn};
+use crate::item::{Item, Kinds, Net, Thing};
+use crate::lay::Lay;
+use crate::line::Line;
+use crate::maze::{Fineness, Maze, Port};
+use crate::seg::{between, distance, dot, halved, seg};
+use crate::settings::Sizes;
+use crate::world::{ItemId, NodeId, Search, World};
+use ecad_geom::{Nm, Pt, Rect};
+use std::sync::Arc;
+
+/// Widths are tried in steps of this.
+const STEP: Nm = 10_000;
+/// The largest side of a grid, in steps.
+const MOST: Nm = 120;
+/// The grid is not finer than this part of the width.
+const FINE: Nm = 4;
+/// How far to look for a place with room, beside what the width and the pad need.
+const AROUND: Nm = 1_500_000;
+
+/// The narrow part of a track or pair.
+#[derive(Clone, Debug)]
+pub struct Neck {
+    /// One for each line, from the pad to where it gets its full width.
+    pub ways: Vec<Chain>,
+    pub sizes: Sizes,
+}
+
+impl Neck {
+    /// The place where the full width starts, in the middle of a pair.
+    pub fn end(&self) -> Pt {
+        match &self.ways[..] {
+            [p, n] => halved(p.last() + n.last()),
+            all => all[0].last(),
+        }
+    }
+
+    /// The way on from there.
+    pub fn dir(&self) -> Dir {
+        Dir::along(&self.ways[0].last_side())
+    }
+
+    pub fn length(&self) -> i64 {
+        self.ways.iter().map(Chain::length).max().unwrap_or(0)
+    }
+
+    pub fn reversed(&self) -> Vec<Chain> {
+        self.ways.iter().map(Chain::reversed).collect()
+    }
+
+    /// How good it is for a track to a place, as a length.
+    fn cost(&self, to: Pt) -> i64 {
+        let ahead = between(self.end(), to);
+        let is_back = dot(ahead, between(Pt::default(), self.dir().vector())) < 0;
+        let far = distance(self.end(), to) as i64;
+        2 * self.length() + far + if is_back { self.length() + far / 2 } else { 0 }
+    }
+}
+
+/// The widths to try for a neck, the widest first. `side` is that of the pad.
+pub fn widths(full: Nm, side: Option<Nm>, least: Nm) -> Vec<Nm> {
+    let first = side.map_or(full, |side| side.min(full)).max(least);
+    let mut all = vec![first];
+    for part in [0.75, 0.5, 0.35, 0.25] {
+        let width = (f64::from(first) * part) as Nm / STEP * STEP;
+        if width > least {
+            all.push(width);
+        }
+    }
+    all.push(least);
+    all.retain(|&w| w > 0 && w < full);
+    all.dedup();
+    all
+}
+
+/// Looks for the necks of a single track.
+pub struct Room<'a> {
+    pub world: &'a World<'a>,
+    pub node: NodeId,
+    /// Has the net, the layer and the full width.
+    pub line: Line,
+    /// What it can't push away.
+    pub kinds: Kinds,
+}
+
+impl Room<'_> {
+    /// The pads of the net at a place that are narrower than the track.
+    fn side_at(&self, at: Pt) -> Option<Nm> {
+        let here = self.world.at_point(self.node, at).into_iter().map(|id| self.world.item(id));
+        let own = here.filter(|i| i.net == self.line.net && i.layers.has(self.line.layer()));
+        own.filter_map(|i| i.side).min()
+    }
+
+    /// The necks from a place, the best first. None if the track needs none. There may be no way.
+    pub fn necks(&self, at: Pt, sizes: Sizes) -> Option<Vec<Neck>> {
+        let full = self.line.width;
+        // The full width stays off the pads that are too small for it.
+        let is_small = |t: &Thing| t.item.side.is_some_and(|side| side < full);
+        let counts = |_: ItemId, t: &Thing| match t.net() == self.line.net {
+            true => is_small(t),
+            false => t.kind().any_of(self.kinds),
+        };
+        let touches = |a: &Thing, b: &Thing| (a.net() == b.net()).then_some(0);
+        let wide = Search {
+            filter: Some(&counts),
+            clearance: Some(&touches),
+            other_nets_only: false,
+            override_exempt: true,
+            ..Search::default()
+        };
+        let is_free = |width: Nm, search: &Search| {
+            let spot = Item::segment(seg(at, at), width, self.line.net, self.line.layer());
+            let search = Search { limit: Some(1), ..*search };
+            self.world.hits(self.node, &(&spot).into(), &search).is_empty()
+        };
+        if is_free(full, &wide) {
+            return None;
+        }
+        let least = self.world.rules.least_width(self.line.net, at, self.line.layer()).max(1);
+        let side = self.side_at(at);
+        let narrow = Search { limit: None, ..Search::any(self.kinds) };
+        let margin = full + side.unwrap_or(full) + AROUND;
+        for width in widths(full, side, least) {
+            if !is_free(width, &narrow) {
+                continue;
+            }
+            let line = Line { width, ..self.line.clone() };
+            let fineness = Fineness { finest: width / FINE, most: MOST, margin, run: width / 2 };
+            let grid = |search, line| {
+                let places = std::iter::once(at);
+                Maze::new(self.world, self.node, search, line, places, fineness)
+            };
+            let (thin, thick) = (grid(narrow, &line), grid(wide, &self.line));
+            let from = Port { at, dir: Dir::NONE, cost: 0 };
+            let found = thin.exits(&[from], &thick, full / 2).into_iter();
+            let found = found.filter(|path| path.chain.sides() > 0);
+            let sizes = Sizes { width, is_width_chosen: true, ..sizes };
+            let necks: Vec<Neck> =
+                found.map(|path| Neck { ways: vec![path.chain], sizes }).collect();
+            if !necks.is_empty() {
+                return Some(necks);
+            }
+        }
+        Some(Vec::new())
+    }
+}
+
+/// How well a track goes on at a corner, the best being 0.
+pub fn sharpness(turn: Turn) -> u8 {
+    match turn {
+        Turn::Straight | Turn::Obtuse | Turn::Unknown => 0,
+        Turn::Right => 1,
+        Turn::Acute => 2,
+        Turn::Back => 3,
+    }
+}
+
+/// What can be laid with necks.
+pub trait Legs: Lay + Clone {
+    /// The necks from where it starts now, for these full sizes. None if it needs none.
+    fn necks(&self, world: &World, sizes: Sizes) -> Option<Vec<Neck>>;
+
+    /// The same from something that it is to end at.
+    fn necks_at(&self, world: &World, to: Pt, at: ItemId, sizes: Sizes) -> Option<Vec<Neck>>;
+
+    /// Lays along these ways, one for each line. Up to the last corner it is fixed then. False if
+    /// something is in the way.
+    fn follow(&mut self, world: &mut World, ways: &[Chain], target: Option<(Pt, ItemId)>) -> bool;
+
+    /// Goes to the end of a neck. `other` tries it another way. Tells how sharp the corner between
+    /// the two is, or None if it does not get there.
+    fn go_to_neck(&mut self, world: &mut World, neck: &Neck, other: bool) -> Option<u8>;
+
+    /// The same with all corners that it needs.
+    fn lead_to_neck(&mut self, world: &mut World, neck: &Neck) -> Option<u8>;
+
+    /// Forgets the last move, but not what is fixed.
+    fn rest(&mut self, world: &mut World);
+
+    /// Takes over how another one has got to the mouse.
+    fn take_way(&mut self, other: &Self);
+}
+
+/// The state of a track where nothing has moved since it was fixed, so one can go back to it.
+#[derive(Clone, Debug)]
+struct Saved<L> {
+    lay: L,
+    /// All branches from this one on are newer.
+    since: usize,
+}
+
+impl<L: Legs> Saved<L> {
+    fn new(world: &mut World, lay: &L) -> Saved<L> {
+        let mut lay = lay.clone();
+        lay.rest(world);
+        Saved { lay, since: world.next_node() }
+    }
+
+    fn back(&self, world: &mut World) -> L {
+        world.kill_since(self.since);
+        self.lay.clone()
+    }
+}
+
+/// How the track starts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Start {
+    /// With its full width.
+    Full,
+    /// It is narrow all the way.
+    Narrow(Sizes),
+    /// With one of the necks.
+    Neck(usize),
+}
+
+/// Lays a track or pair with necks. A click fixes all of its parts, and taking the click back
+/// takes all of them back.
+#[derive(Clone, Debug)]
+pub struct Necked<L> {
+    /// How it was after the last click.
+    base: Saved<L>,
+    /// The same with the neck where it starts, and how that is.
+    begun: Saved<L>,
+    start: Option<Start>,
+    /// As it is shown.
+    lay: L,
+    /// How it was on the way to the mouse, before it got a neck at what is there.
+    before_end: Option<L>,
+    /// How it was before each click.
+    clicks: Vec<Saved<L>>,
+    /// With the full width.
+    sizes: Sizes,
+    /// Whether to make necks at all.
+    narrows: bool,
+    /// The necks from where it starts, once they are needed.
+    starts: Option<Arc<[Neck]>>,
+    /// Those of the last target. None if it needs none.
+    ends: Option<(Pt, ItemId, Option<Arc<[Neck]>>)>,
+    with_via: bool,
+    /// The user has chosen how it starts, so it keeps its neck.
+    is_flipped: bool,
+}
+
+impl<L: Legs> Necked<L> {
+    pub fn new(world: &mut World, lay: L, narrows: bool) -> Necked<L> {
+        let base = Saved::new(world, &lay);
+        Necked {
+            begun: base.clone(),
+            start: Some(Start::Full),
+            before_end: None,
+            clicks: Vec::new(),
+            sizes: lay.sizes(),
+            narrows,
+            starts: None,
+            ends: None,
+            with_via: false,
+            is_flipped: false,
+            base,
+            lay,
+        }
+    }
+
+    /// Starts over from the last click with the next move.
+    fn forget(&mut self, world: &mut World) {
+        self.lay = self.base.back(world);
+        self.before_end = None;
+        (self.start, self.starts, self.ends) = (None, None, None);
+        self.is_flipped = false;
+    }
+
+    /// Takes the neck at the end away, but keeps the way there.
+    fn drop_end(&mut self, world: &mut World) {
+        if let Some(before) = self.before_end.take() {
+            self.go_back_to(world, &before);
+        }
+    }
+
+    fn go_back_to(&mut self, world: &mut World, before: &L) {
+        self.lay = self.begun.back(world);
+        self.lay.take_way(before);
+        self.lay.set_via(world, self.with_via);
+    }
+
+    fn starts(&mut self, world: &World) -> Arc<[Neck]> {
+        let find = || match self.narrows {
+            true => self.base.lay.necks(world, self.sizes).unwrap_or_default().into(),
+            false => Arc::default(),
+        };
+        self.starts.get_or_insert_with(find).clone()
+    }
+
+    fn ends(&mut self, world: &World, to: Pt, target: Option<ItemId>) -> Option<Arc<[Neck]>> {
+        let target = target.filter(|&t| self.narrows && !self.with_via && world.exists(t))?;
+        if let Some((_, _, known)) = self.ends.as_ref().filter(|e| (e.0, e.1) == (to, target)) {
+            return known.clone();
+        }
+        let found = self.base.lay.necks_at(world, to, target, self.sizes).map(Arc::from);
+        self.ends = Some((to, target, found.clone()));
+        found
+    }
+
+    /// Lays the start. False if something is in the way of the neck.
+    fn begin(&mut self, world: &mut World, start: Start) -> bool {
+        if self.start == Some(start) {
+            return true;
+        }
+        self.before_end = None;
+        self.lay = self.base.back(world);
+        let mut is_there = true;
+        match start {
+            Start::Full => self.lay.set_sizes(chosen(self.sizes), world),
+            Start::Narrow(sizes) => self.lay.set_sizes(sizes, world),
+            Start::Neck(i) => {
+                let necks = self.starts(world);
+                self.lay.set_sizes(necks[i].sizes, world);
+                is_there = self.lay.follow(world, &necks[i].ways, None)
+                    && keeps(&mut self.lay, world)
+                    && self.lay.ends().0 == necks[i].end();
+                if !is_there {
+                    self.lay = self.base.back(world);
+                }
+                self.lay.set_sizes(chosen(self.sizes), world);
+            }
+        }
+        self.begun = Saved::new(world, &self.lay);
+        self.lay = self.begun.lay.clone();
+        self.lay.set_via(world, self.with_via);
+        self.start = Some(if is_there { start } else { Start::Full });
+        is_there
+    }
+
+    /// Starts with the neck that suits the way to a place.
+    fn begin_for(&mut self, world: &mut World, to: Pt) {
+        const BETTER: i64 = 4;
+        let necks = self.starts(world);
+        let mut order: Vec<(i64, usize)> =
+            necks.iter().enumerate().map(|(i, n)| (n.cost(to), i)).collect();
+        order.sort_unstable();
+        if let Some(Start::Neck(now)) = self.start {
+            // It does not jump from one to the other when they are about as good.
+            let margin = necks[now].length() / BETTER;
+            if self.is_flipped || order[0].0 + margin >= necks[now].cost(to) {
+                return;
+            }
+        }
+        let is_there = order.into_iter().any(|(_, i)| self.begin(world, Start::Neck(i)));
+        if !is_there {
+            self.begin(world, Start::Full);
+        }
+    }
+
+    /// Goes to a target through one of its necks. If there is no way, it is where it was before.
+    fn enter(&mut self, world: &mut World, to: (Pt, ItemId), necks: &[Neck], leads: bool) -> bool {
+        /// So many necks are tried, each in both ways.
+        const TRIES: usize = 3;
+        let from = self.begun.lay.ends().0;
+        let before = self.lay.clone();
+        let mut order: Vec<&Neck> = necks.iter().collect();
+        order.sort_by_key(|n| n.cost(from));
+        let mut best: Option<(u8, &Neck, bool)> = None;
+        let mut is_last = false;
+        'all: for &neck in order.iter().take(TRIES) {
+            for other in [false, true] {
+                self.go_back_to(world, &before);
+                let sharp = self.go_to_neck(world, neck, other, leads);
+                is_last = false;
+                if let Some(sharp) = sharp.filter(|&s| best.is_none_or(|b| s < b.0)) {
+                    best = Some((sharp, neck, other));
+                    is_last = true;
+                    if sharp == 0 {
+                        break 'all;
+                    }
+                }
+            }
+        }
+        if let Some((_, neck, other)) = best {
+            if !is_last {
+                self.go_back_to(world, &before);
+                self.go_to_neck(world, neck, other, leads);
+            }
+            self.lay.set_sizes(neck.sizes, world);
+            if self.lay.follow(world, &neck.reversed(), Some(to)) {
+                self.before_end = Some(before);
+                return true;
+            }
+        }
+        self.go_back_to(world, &before);
+        false
+    }
+
+    /// Goes to the end of a neck and fixes the track there. Tells how sharp the corner is then.
+    fn go_to_neck(
+        &mut self,
+        world: &mut World,
+        neck: &Neck,
+        other: bool,
+        leads: bool,
+    ) -> Option<u8> {
+        let sharp = match leads {
+            true if other => None,
+            true => self.lay.lead_to_neck(world, neck),
+            false => self.lay.go_to_neck(world, neck, other),
+        }?;
+        let end = neck.end();
+        let is_kept =
+            self.lay.ends().0 == end || keeps(&mut self.lay, world) && self.lay.ends().0 == end;
+        is_kept.then_some(sharp)
+    }
+
+    /// Goes to a place without a neck there.
+    fn go(&mut self, world: &mut World, to: Pt, target: Option<ItemId>, leads: bool) -> bool {
+        match leads {
+            true => self.lay.lead(world, to, target),
+            false => self.lay.go_to(world, to, target),
+        }
+    }
+
+    /// Goes to a place, or is led there past all that is in the way.
+    fn run(&mut self, world: &mut World, to: Pt, target: Option<ItemId>, leads: bool) -> bool {
+        self.drop_end(world);
+        let starts = self.starts(world);
+        let ends = self.ends(world, to, target);
+        if starts.is_empty() && ends.is_none() {
+            self.begin(world, Start::Full);
+            return self.go(world, to, target, leads);
+        }
+        let ends = ends.unwrap_or_default();
+        // Where there is no way for the two necks and something between them, it stays narrow.
+        let from = self.base.lay.ends().0;
+        let shortest = |necks: &[Neck]| necks.iter().map(Neck::length).min().unwrap_or(0);
+        let between = if ends.is_empty() { 0 } else { self.sizes.width as i64 };
+        let sizes = starts.iter().chain(&*ends).map(|n| n.sizes).min_by_key(|s| s.width);
+        if let Some(sizes) = sizes
+            && distance(from, to) as i64 <= shortest(&starts) + shortest(&ends) + between
+        {
+            self.begin(world, Start::Narrow(sizes));
+            return self.go(world, to, target, leads);
+        }
+        if starts.is_empty() {
+            self.begin(world, Start::Full);
+        } else {
+            let near = ends.iter().min_by_key(|n| n.cost(from)).map_or(to, Neck::end);
+            self.begin_for(world, near);
+        }
+        if let Some(target) = target
+            && !ends.is_empty()
+            && self.enter(world, (to, target), &ends, leads)
+        {
+            return true;
+        }
+        self.go(world, to, target, leads)
+    }
+}
+
+/// These sizes count also where a track goes on.
+fn chosen(sizes: Sizes) -> Sizes {
+    Sizes { is_width_chosen: true, ..sizes }
+}
+
+/// Fixes what is laid. False if that is not possible.
+fn keeps<L: Lay>(lay: &mut L, world: &mut World) -> bool {
+    let before = lay.ends().0;
+    lay.is_ok() && !lay.fix(world, None, false) && lay.ends().0 != before
+}
+
+impl<L: Legs> Lay for Necked<L> {
+    fn go_to(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
+        self.run(world, to, target, false)
+    }
+
+    fn lead(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
+        self.run(world, to, target, true)
+    }
+
+    fn fix(&mut self, world: &mut World, target: Option<ItemId>, finish: bool) -> bool {
+        let before = self.lay.ends().0;
+        if self.lay.fix(world, target, finish) {
+            return true;
+        }
+        if self.lay.ends().0 == before {
+            return false;
+        }
+        self.lay.set_sizes(chosen(self.sizes), world);
+        let base = Saved::new(world, &self.lay);
+        self.clicks.push(std::mem::replace(&mut self.base, base));
+        self.with_via = false;
+        self.forget(world);
+        false
+    }
+
+    fn undo(&mut self, world: &mut World) -> Option<Pt> {
+        let at = self.base.lay.ends().0;
+        self.base = self.clicks.pop()?;
+        self.with_via = false;
+        self.forget(world);
+        Some(at)
+    }
+
+    fn finish(&mut self, world: &mut World) -> Option<NodeId> {
+        if !self.lay.is_done() {
+            self.lay = self.base.back(world);
+        }
+        self.lay.finish(world)
+    }
+
+    fn set_layer(&mut self, world: &mut World, layer: i16) -> bool {
+        if self.is_done() {
+            return self.lay.set_layer(world, layer);
+        }
+        let mut lay = self.base.back(world);
+        let is_set = lay.set_layer(world, layer);
+        if is_set {
+            self.base = Saved::new(world, &lay);
+        }
+        self.forget(world);
+        is_set
+    }
+
+    fn set_via(&mut self, world: &mut World, with_via: bool) {
+        self.drop_end(world);
+        self.with_via = with_via;
+        self.lay.set_via(world, with_via);
+    }
+
+    fn flip(&mut self, world: &mut World) {
+        self.drop_end(world);
+        self.lay.flip(world);
+        self.is_flipped = true;
+    }
+
+    fn set_one_side(&mut self, on: bool) {
+        for lay in [&mut self.base.lay, &mut self.begun.lay, &mut self.lay] {
+            lay.set_one_side(on);
+        }
+    }
+
+    fn set_sizes(&mut self, sizes: Sizes, world: &World) {
+        if self.is_done() {
+            return;
+        }
+        self.base.lay.set_sizes(sizes, world);
+        // It may go on with the width of the track before.
+        let sizes = Sizes { width: self.base.lay.sizes().width, ..sizes };
+        if sizes != self.sizes {
+            self.sizes = sizes;
+            (self.start, self.starts, self.ends) = (None, None, None);
+        }
+    }
+
+    fn set_view(&mut self, view: Option<Rect>) {
+        for lay in [&mut self.base.lay, &mut self.begun.lay, &mut self.lay] {
+            lay.set_view(view);
+        }
+    }
+
+    fn sizes(&self) -> Sizes {
+        self.sizes
+    }
+
+    fn layer(&self) -> i16 {
+        self.lay.layer()
+    }
+
+    fn nets(&self) -> Vec<Net> {
+        self.lay.nets()
+    }
+
+    fn ends(&self) -> (Pt, Pt) {
+        (if self.is_done() { self.lay.ends().0 } else { self.base.lay.ends().0 }, self.lay.ends().1)
+    }
+
+    fn all_ends(&self) -> Vec<(Pt, Pt)> {
+        let from = self.base.lay.all_ends().into_iter().map(|e| e.0);
+        from.zip(self.lay.all_ends()).map(|(from, now)| (from, now.1)).collect()
+    }
+
+    fn lines(&self) -> Vec<Line> {
+        self.lay.lines()
+    }
+
+    fn node(&self) -> NodeId {
+        self.lay.node()
+    }
+
+    fn current(&self) -> NodeId {
+        self.lay.current()
+    }
+
+    fn is_ok(&self) -> bool {
+        self.lay.is_ok()
+    }
+
+    fn is_placing_via(&self) -> bool {
+        self.with_via
+    }
+
+    fn is_done(&self) -> bool {
+        self.lay.is_done()
+    }
+}

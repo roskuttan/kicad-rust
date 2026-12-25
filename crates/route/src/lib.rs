@@ -20,6 +20,7 @@ mod line;
 mod load;
 mod mate;
 mod maze;
+mod neck;
 mod optimize;
 mod pair;
 mod pair_tidy;

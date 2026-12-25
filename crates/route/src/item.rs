@@ -226,6 +226,8 @@ pub struct Item {
     pub anchors: Vec<Pt>,
     pub hole: Option<Hole>,
     pub via: Option<Box<Via>>,
+    /// The shorter side of a pad without a hole. Tracks should not be wider there.
+    pub side: Option<Nm>,
 }
 
 fn next_uid() -> u64 {
@@ -261,6 +263,7 @@ impl Item {
             anchors: Vec::new(),
             hole: None,
             via: None,
+            side: None,
         }
     }
 

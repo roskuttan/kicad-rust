@@ -7,7 +7,7 @@ use crate::rules::BoardRules;
 use crate::triangle;
 use crate::world::{ROOT, World};
 use ecad_board::{
-    Board, Fill, Footprint, Geometry, Layer, NetId, Pad, PadKind, PadStack, Text, Track,
+    Board, Fill, Footprint, Geometry, Layer, NetId, Pad, PadKind, PadShape, PadStack, Text, Track,
     Unconnected, Via, ViaKind, Zone,
 };
 use ecad_geom::{Nm, Pt, Rect, pt};
@@ -313,7 +313,13 @@ impl Loader<'_> {
                 around.polygons.into_iter().next().map(|p| Shape::Polygon(p.outline))
             };
             let Some(shape) = shape else { continue };
+            // The size of a special pad is only that of the spot in its middle.
+            let size = match &copper.shape {
+                PadShape::Custom { .. } => shape.bounds().max - shape.bounds().min,
+                _ => copper.size,
+            };
             let mut item = Item::solid(p.position, shape, net(p.net), layers);
+            item.side = (!has_drill).then_some(size.x.min(size.y));
             item.routable = p.kind != PadKind::Mechanical;
             item.traits = Traits { off_center: copper.offset != pt(0, 0), ..traits };
             item.flashed = flashed & layers.bits();

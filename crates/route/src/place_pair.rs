@@ -2,14 +2,16 @@
 //!
 //! Other than a single track, a pair is laid anew from its start for each move.
 
+use crate::chain::Chain;
 use crate::dir::{Dir, is_one_of};
 use crate::gates::{Ends, Fit, Gates, SMOOTH};
 use crate::item::{Item, Kinds, Layers, Net, Thing};
 use crate::lay::Lay;
 use crate::line::Line;
+use crate::neck::{Legs, Neck, widths};
 use crate::pair::{Dims, N, P, Pair};
 use crate::pair_tidy::tidy;
-use crate::seg::{Line as _, distance, distance_sq};
+use crate::seg::{Line as _, distance, distance_sq, halved};
 use crate::settings::{Mode, Settings, Sizes};
 use crate::shove::{Outcome, Policy, Shove};
 use crate::walk::{SHORTEST, Status, Walk};
@@ -25,10 +27,19 @@ const SLACK: Nm = 1000;
 const ROUNDING: Nm = 20;
 
 /// Where a pair starts, and the tracks there if they have to be cut.
+/// At the end of a neck there are none.
 #[derive(Clone, Debug)]
 pub struct Start {
     pub ends: Ends,
-    pub ids: [ItemId; 2],
+    pub ids: Vec<ItemId>,
+}
+
+/// What a move goes to.
+enum Aim<'a> {
+    /// The mouse, and what is there.
+    Mouse(Option<ItemId>),
+    /// The end of a neck.
+    Neck(&'a Neck),
 }
 
 /// How things were before a click.
@@ -217,7 +228,7 @@ impl PairPlacer {
     }
 
     /// Lays the pair without regard to what is in the way. False if there is no way at all.
-    fn lay(&mut self, world: &World, to: Pt, target: Option<ItemId>) -> bool {
+    fn lay(&mut self, world: &World, to: Pt, aim: &Aim) -> bool {
         let dims = self.dims();
         let rule = |ends: &Ends| {
             let [p, n] = ends.items.each_ref().map(Thing::from);
@@ -230,8 +241,18 @@ impl PairPlacer {
         let mut goals = Gates::new(dims);
         let mut to = to;
         let mut is_middle = false;
-        // KiCad puts vias into the pads of a target, which nobody wants.
-        let target = target.filter(|_| self.settings.like_kicad || !self.with_via);
+        let target = match aim {
+            // KiCad puts vias into the pads of a target, which nobody wants.
+            Aim::Mouse(target) => target.filter(|_| self.settings.like_kicad || !self.with_via),
+            Aim::Neck(neck) => {
+                let ends = self.ends_of(neck);
+                least = least.max(rule(&ends));
+                goals.add_ends(&ends, self.is_diagonal);
+                self.target = Some(Start { ends, ids: Vec::new() });
+                None
+            }
+        };
+        let target = target.and_then(|t| world.shown(self.node, t, to));
         let is_other_end = |ends: &Ends| {
             let is_start = ends.at == self.from.at && !self.settings.like_kicad;
             ends.items[P].net == self.nets[P] && !is_start
@@ -245,7 +266,7 @@ impl PairPlacer {
             } else {
                 least = least.max(rule(&ends));
                 goals.add_ends(&ends, self.is_diagonal);
-                self.target = Some(Start { ends, ids });
+                self.target = Some(Start { ends, ids: ids.to_vec() });
             }
         }
         if self.target.is_none() {
@@ -383,13 +404,15 @@ impl PairPlacer {
         found.map(|pair| self.trace = pair).is_some()
     }
 
-    fn walk_wide(&mut self, world: &World, kinds: Kinds) -> Option<Pair> {
-        let plan = self.plan.as_ref()?;
+    /// Looks for ways of a pair as one wide line, around things of these kinds.
+    fn with_wide<R>(
+        &self,
+        world: &World,
+        kinds: Kinds,
+        pair: &Pair,
+        find: impl FnOnce(&Wide) -> R,
+    ) -> R {
         let counts = |_: ItemId, t: &Thing| self.counts(t, kinds);
-        let mut pair = self.trace.clone();
-        pair.dims = Dims { slack: Some(SLACK), ..pair.dims };
-        pair.vias =
-            self.with_via.then(|| Box::new([P, N].map(|i| self.new_via(plan.to, self.nets[i]))));
         let other = pair.line(N).as_item();
         let other = Thing::from(&other);
         let clearance = |a: &Thing, b: &Thing| {
@@ -397,8 +420,15 @@ impl PairPlacer {
             let is_own = a.net() == b.net() && a.net() == self.nets[P];
             is_own.then(|| world.clearance(a, &other, &Search::default()))
         };
-        let wide =
-            Wide { world, node: self.node, filter: &counts, clearance: &clearance, pair: &pair };
+        find(&Wide { world, node: self.node, filter: &counts, clearance: &clearance, pair })
+    }
+
+    fn walk_wide(&mut self, world: &World, kinds: Kinds) -> Option<Pair> {
+        let plan = self.plan.as_ref()?;
+        let mut pair = self.trace.clone();
+        pair.dims = Dims { slack: Some(SLACK), ..pair.dims };
+        pair.vias =
+            self.with_via.then(|| Box::new([P, N].map(|i| self.new_via(plan.to, self.nets[i]))));
         let mut starts = plan.starts.clone();
         starts.add_simple(self.from.at);
         let mut goals;
@@ -411,7 +441,8 @@ impl PairPlacer {
             _ if self.with_via => Goal::Vias(plan.to),
             _ => Goal::Point(plan.to),
         };
-        let found = wide.route(&starts, &self.from, &goal);
+        let found =
+            self.with_wide(world, kinds, &pair, |wide| wide.route(&starts, &self.from, &goal));
         self.part = found.part;
         found.whole
     }
@@ -483,12 +514,12 @@ impl PairPlacer {
         is_free
     }
 
-    fn route(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
+    fn route(&mut self, world: &mut World, to: Pt, aim: &Aim) -> bool {
         self.part = None;
         if self.settings.mode == Mode::Shove {
             self.node = self.shove.current();
         }
-        if !self.lay(world, to, target) {
+        if !self.lay(world, to, aim) {
             if self.settings.like_kicad {
                 return false;
             }
@@ -527,21 +558,24 @@ impl PairPlacer {
     }
 
     /// Finds a way to a point and removes the loops it makes.
-    fn go(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
-        if let Some(last) = self.last.take() {
-            world.kill(last);
-        }
-        let target = target.and_then(|t| world.shown(self.node, t, to));
-        let is_there = self.route(world, to, target);
+    fn go(&mut self, world: &mut World, to: Pt, aim: &Aim) -> bool {
+        self.rest(world);
+        let is_there = self.route(world, to, aim);
         self.is_free = is_there;
         let has_none = !is_there || !self.trace.has_both();
         if has_none && self.settings.mode != Mode::MarkObstacles && !self.settings.like_kicad {
             self.is_free = self.go_back(world, to);
         }
+        self.clean_up(world);
+        is_there
+    }
+
+    /// Makes the branch that belongs to the move, without the loops that the pair makes.
+    fn clean_up(&mut self, world: &mut World) {
         let last = world.branch(self.node);
         self.last = Some(last);
         if let Some(target) = self.target.as_ref().filter(|_| self.trace.has_both()) {
-            for (id, chain) in target.ids.into_iter().zip(&self.trace.chains) {
+            for (&id, chain) in target.ids.iter().zip(&self.trace.chains) {
                 if world.exists(id) && world.item(id).is_track() {
                     world.split_track(last, id, chain.last());
                 }
@@ -551,25 +585,17 @@ impl PairPlacer {
                 world.remove_loops(last, &self.trace.line(N));
             }
         }
-        is_there
     }
-}
 
-fn new_shove(node: NodeId, nets: [Net; 2]) -> Shove {
-    let mut shove = Shove::new(node);
-    shove.skipped = nets;
-    shove
-}
-
-impl Lay for PairPlacer {
-    fn go_to(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
+    /// Goes there, and stays off its own tracks if they turn out to stay.
+    fn go_for(&mut self, world: &mut World, to: Pt, aim: &Aim) -> bool {
         self.end = to;
         self.keeps_off_own = false;
-        let mut is_there = self.go(world, to, target);
+        let mut is_there = self.go(world, to, aim);
         let avoids = self.settings.mode != Mode::MarkObstacles && !self.settings.like_kicad;
         if avoids && self.is_free && self.meets_own(world) {
             self.keeps_off_own = true;
-            is_there = self.go(world, to, target);
+            is_there = self.go(world, to, aim);
             if self.is_free && self.meets_own(world) {
                 is_there = false;
                 self.is_free = false;
@@ -581,6 +607,127 @@ impl Lay for PairPlacer {
         is_there
     }
 
+    // Necks
+
+    /// The end of a neck as something to go to.
+    fn ends_of(&self, neck: &Neck) -> Ends {
+        let item = |i: usize| {
+            let side = neck.ways[i].last_side();
+            Item::segment(side, neck.sizes.width, self.nets[i], self.trace.layer)
+        };
+        let at = [P, N].map(|i| neck.ways[i].last());
+        Ends { items: [item(P), item(N)], at, is_midway: false }
+    }
+
+    /// The necks from two pads, vias or tracks.
+    fn necks_from(&self, world: &World, from: &Ends, sizes: Sizes) -> Option<Vec<Neck>> {
+        let kinds = match self.settings.mode {
+            Mode::MarkObstacles => return None,
+            Mode::WalkAround => Kinds::ANY,
+            Mode::Shove => Kinds::SOLID,
+        };
+        let pitch = sizes.width + sizes.gap;
+        let gates = |width: Nm| {
+            let slack = Some(SLACK);
+            let dims = Dims { width, gap: pitch - width, slack, ..self.dims() };
+            let mut gates = Gates::new(dims);
+            gates.add_ends(from, self.is_diagonal);
+            gates.add_simple(from.at);
+            gates
+        };
+        let sides = from.items.iter().filter(|i| i.layers.has(self.trace.layer));
+        let side = sides.filter_map(|i| i.side).min();
+        let is_wide = side.is_none_or(|side| side >= sizes.width);
+        let mut pair = Pair { vias: None, ..self.trace.clone() };
+        let full = gates(sizes.width);
+        pair.dims = full.dims;
+        if is_wide && self.with_wide(world, kinds, &pair, |wide| wide.has_way_out(&full, from)) {
+            return None;
+        }
+        let layer = self.trace.layer;
+        let least = self.nets.map(|net| world.rules.least_width(net, from.middle(), layer));
+        for width in widths(sizes.width, side, least[P].max(least[N]).max(1)) {
+            let gates = gates(width);
+            pair.dims = gates.dims;
+            let find = |wide: &Wide| wide.necks(&gates, from, sizes.width);
+            let found = self.with_wide(world, kinds, &pair, find);
+            if !found.is_empty() {
+                let sizes = Sizes { width, gap: pitch - width, is_width_chosen: true, ..sizes };
+                let necks = found.into_iter();
+                return Some(necks.map(|p| Neck { ways: p.chains.to_vec(), sizes }).collect());
+            }
+        }
+        Some(Vec::new())
+    }
+}
+
+fn new_shove(node: NodeId, nets: [Net; 2]) -> Shove {
+    let mut shove = Shove::new(node);
+    shove.skipped = nets;
+    shove
+}
+
+impl Legs for PairPlacer {
+    fn necks(&self, world: &World, sizes: Sizes) -> Option<Vec<Neck>> {
+        self.necks_from(world, &self.from, sizes)
+    }
+
+    fn necks_at(&self, world: &World, to: Pt, at: ItemId, sizes: Sizes) -> Option<Vec<Neck>> {
+        let at = world.shown(self.node, at, to)?;
+        let (ends, _) = world.ends_at(self.node, to, at)?;
+        let is_other = ends.items[P].net == self.nets[P] && ends.at != self.from.at;
+        self.necks_from(world, Some(&ends).filter(|_| is_other)?, sizes)
+    }
+
+    fn follow(&mut self, world: &mut World, ways: &[Chain], target: Option<(Pt, ItemId)>) -> bool {
+        self.rest(world);
+        if self.settings.mode == Mode::Shove {
+            self.node = self.shove.current();
+        }
+        let target = target.and_then(|(to, t)| Some((to, world.shown(self.node, t, to)?)));
+        let target = target.and_then(|(to, t)| world.ends_at(self.node, to, t));
+        self.target = target.map(|(ends, ids)| Start { ends, ids: ids.to_vec() });
+        self.trace.dims = Dims { slack: Some(SLACK), ..self.dims() };
+        self.trace.chains = [P, N].map(|i| ways[i].clone());
+        self.trace.vias = None;
+        self.has_trace = true;
+        self.end = halved(ways[P].last() + ways[N].last());
+        self.is_free = match self.settings.mode {
+            Mode::MarkObstacles => true,
+            Mode::WalkAround => self.is_clear(world, &self.trace, Kinds::ANY),
+            Mode::Shove => self.push_with(world),
+        };
+        let stays = [P, N].iter().all(|&i| self.trace.chains[i].last() == ways[i].last());
+        self.clean_up(world);
+        self.is_free && stays
+    }
+
+    fn go_to_neck(&mut self, world: &mut World, neck: &Neck, other: bool) -> Option<u8> {
+        let is_there = !other && self.go_for(world, neck.end(), &Aim::Neck(neck));
+        (is_there && self.is_free).then_some(0)
+    }
+
+    fn lead_to_neck(&mut self, world: &mut World, neck: &Neck) -> Option<u8> {
+        self.go_to_neck(world, neck, false)
+    }
+
+    fn rest(&mut self, world: &mut World) {
+        if let Some(last) = self.last.take().filter(|&l| world.is_alive(l)) {
+            world.kill(last);
+        }
+    }
+
+    fn take_way(&mut self, other: &PairPlacer) {
+        self.good.clone_from(&other.good);
+        self.is_diagonal = other.is_diagonal;
+    }
+}
+
+impl Lay for PairPlacer {
+    fn go_to(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
+        self.go_for(world, to, &Aim::Mouse(target))
+    }
+
     fn fix(&mut self, world: &mut World, _target: Option<ItemId>, finish: bool) -> bool {
         let Some(last) = self.last else { return false };
         if !(self.is_free || self.settings.may_violate()) || !self.trace.has_both() {
@@ -590,7 +737,7 @@ impl Lay for PairPlacer {
         if first.sides() > 1 {
             self.next_diagonal = !Dir::along(&first.side(first.sides() - 2)).is_diagonal();
         }
-        let is_end = self.target.is_some() || finish;
+        let is_end = self.target.as_ref().is_some_and(|t| !t.ids.is_empty()) || finish;
         let with_vias = self.trace.vias.is_some();
         if !is_end
             && !with_vias
@@ -666,11 +813,11 @@ impl Lay for PairPlacer {
         true
     }
 
-    fn set_via(&mut self, with_via: bool) {
+    fn set_via(&mut self, _world: &mut World, with_via: bool) {
         self.with_via = with_via;
     }
 
-    fn flip(&mut self) {
+    fn flip(&mut self, _world: &mut World) {
         self.is_diagonal = !self.is_diagonal;
     }
 
