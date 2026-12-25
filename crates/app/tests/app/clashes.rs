@@ -60,10 +60,7 @@ fn what_is_in_the_way_is_told_while_a_part_moves() {
     p.presses(Key::Letter('m'));
     assert_eq!(p.holds_it_at(20.0, 10.0), nothing());
     // Its lower pads are 0.1 mm away from the track there.
-    assert_eq!(
-        p.holds_it_at(20.0, 15.0),
-        (2, "0.1 mm from a track of /A/B, 0.2 mm wanted, and 1 more".into())
-    );
+    assert_eq!(p.holds_it_at(20.0, 15.0), (2, "0.1 mm from a track of /A/B, 0.2 mm wanted, and 1 more".into()));
     assert_eq!(p.holds_it_at(20.0, 16.0), (2, "Touches a track of /A/B, and 1 more".into()));
     // Pad 2 of R1 is on the net of pad 1 of R2, so only the parts themselves are too close.
     let (count, words) = p.holds_it_at(25.0, 10.0);
