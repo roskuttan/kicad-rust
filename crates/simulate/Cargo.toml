@@ -1,0 +1,17 @@
+[package]
+name = "ecad-simulate"
+description = "Turns schematics into circuits that can be simulated"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ecad-library.workspace = true
+ecad-project.workspace = true
+ecad-schematic.workspace = true
+ecad-spice.workspace = true
+ecad-text.workspace = true

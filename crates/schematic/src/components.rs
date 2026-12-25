@@ -5,6 +5,7 @@ use crate::area::Area;
 use crate::classes::named_on;
 use crate::design::{Design, Part};
 use crate::island::stacked_numbers;
+use crate::graphics::{Drawing, DrawingKind};
 use crate::model::{LibSymbol, PinKind, Symbol};
 use crate::netlist::natural_order;
 use crate::nets::Nets;
@@ -192,6 +193,40 @@ impl Design {
 
     fn lib(&self, part: &Part) -> Option<&LibSymbol> {
         self.page(part.sheet).lib(self.symbol(part))
+    }
+
+    /// Tells what goes into a simulation.
+    pub fn simulated(&self) -> Simulated<'_> {
+        Simulated(Gatherer::new(self))
+    }
+}
+
+/// Tells what goes into a simulation. A thing can be left out by itself, by an area around it, or
+/// by the sheet symbols above it.
+pub struct Simulated<'a>(Gatherer<'a>);
+
+impl Simulated<'_> {
+    pub fn has_sheet(&self, sheet: usize) -> bool {
+        self.0.above[sheet].simulation
+    }
+
+    /// `part` is an index into [`Design::parts`].
+    pub fn has_part(&self, part: usize) -> bool {
+        self.0.kept(part).simulation
+    }
+
+    /// Whether a text on the page goes in, which can have commands for the simulator.
+    pub fn has_text(&self, sheet: usize, text: &Drawing) -> bool {
+        let doc = &self.0.design.page(sheet).doc;
+        let place = match &text.kind {
+            DrawingKind::Note(note) => Rect::of([note.at]),
+            DrawingKind::Box(text) => Rect::of([text.from, text.to]),
+            _ => return false,
+        };
+        let word = doc.find(text.node, "exclude_from_sim").and_then(|n| doc.arg(n, 0));
+        self.has_sheet(sheet)
+            && word.is_none_or(|w| doc.raw(w) != "yes")
+            && self.0.areas[sheet].around(place).all(|(_, k)| k.simulation)
     }
 }
 

@@ -21,7 +21,7 @@ pub use dialect::Dialect;
 pub use expr::{Binary, Expr};
 pub use formula::{Ends, Formula, Input, Moment, Table, Work};
 pub use netlist::Netlist;
-pub use reader::{Files, Place};
+pub use reader::{Files, Place, decode, statements};
 
 /// What is wrong with a netlist, and where.
 #[derive(Clone, PartialEq, Debug)]
