@@ -90,6 +90,15 @@ impl Converter<'_> {
         shapes.extend(self.owned.remove(&key).into_iter().flatten());
         shapes.sort_unstable();
         shapes.dedup();
+        let is_copper = |k: &Key| {
+            let on = self.file.get(*k).and_then(Block::on);
+            on.is_some_and(|on| on.class == class::COPPER)
+        };
+        if !shapes.is_empty() && !shapes.iter().any(is_copper) {
+            let text = "Areas without a net that made no copper";
+            self.report.item(Level::Info, text, layer.name());
+            return;
+        }
         let nets: Vec<Net> = shapes.iter().filter_map(|k| self.items.get(k)).copied().collect();
         if let Some(first) = nets.first().filter(|n| net == 0 && nets.iter().all(|m| m == *n)) {
             net = *first;

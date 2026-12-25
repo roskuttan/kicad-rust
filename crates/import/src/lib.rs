@@ -20,6 +20,7 @@ mod motion;
 pub mod outline;
 mod page;
 mod pictures;
+mod present;
 mod report;
 pub mod rules;
 pub mod schematic;

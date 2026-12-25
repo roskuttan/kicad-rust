@@ -367,6 +367,13 @@ impl Layers {
         self.copper.get(at).is_some_and(|l| l.flags & 0x100 != 0)
     }
 
+    /// Whether pads of pins and of vias have no copper on inner layers where nothing connects
+    /// to them.
+    pub fn leaves_out_pads(&self) -> [bool; 2] {
+        let inner = self.copper.get(1..self.copper.len().max(2) - 1).unwrap_or_default();
+        [0x200, 0x400].map(|bit| !inner.is_empty() && inner.iter().all(|l| l.flags & bit != 0))
+    }
+
     pub fn copper_layers(&self) -> Vec<Layer> {
         let inner = (1..self.copper_count() as u32 - 1).filter_map(Layer::inner);
         [Layer::F_CU].into_iter().chain(inner).chain([Layer::B_CU]).collect()
@@ -399,6 +406,12 @@ impl Layers {
             }
             let name = at.map(|i| self.copper[i].name.trim().to_owned());
             let name = name.filter(|n| !n.is_empty() && n != "TOP" && n != "BOTTOM");
+            if at.is_some_and(|i| self.copper[i].flags & 0x600 != 0)
+                && self.leaves_out_pads() == [false; 2]
+            {
+                let text = "Pads without a connection had no copper on this layer. KiCad does this on all inner layers or on none, so they have it now";
+                report.item(Level::Changed, text, layer.name());
+            }
             let plane = at.is_some_and(|i| self.is_plane(i));
             let kind = if plane { LayerKind::Power } else { LayerKind::Signal };
             all.push(LayerDef { layer, name, kind });

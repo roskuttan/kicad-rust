@@ -17,6 +17,9 @@ const PAIR: u16 = 0x103;
 const MATCHED: u16 = 0x06;
 const REGION: u16 = 0x16;
 
+/// For two pads of one part.
+const OWN_PADS: &str = "B.Type == 'Pad' && A.Parent == B.Parent";
+
 /// Tracks may be this wide if nobody has set a limit.
 const WIDEST: Nm = 20_000_000;
 
@@ -147,9 +150,10 @@ impl Sets<'_> {
         let neck = by.neck.unwrap_or(get(2));
         let min = if neck > 0 { neck.min(usual) } else { usual };
         let max = Some(by.max.unwrap_or(get(5))).filter(|v| (1..WIDEST).contains(v));
+        // The gap may be a little less than it should be.
         let gap = get(7);
-        let tight = [get(8), get(10)].into_iter().filter(|v| *v > 0).fold(gap, Nm::min);
-        Width { min, usual, max: max.filter(|m| *m >= usual), gap, tight }
+        let least = [gap - get(12), get(8), get(10)].into_iter().filter(|v| *v > 0);
+        Width { min, usual, max: max.filter(|m| *m >= usual), gap, tight: least.min().unwrap_or(0) }
     }
 
     /// One value for each group of layers that has the same.
@@ -457,26 +461,75 @@ impl<'a> Converter<'a> {
             }
         }
         self.region_rules(&sets, &used, &mut out.custom, &mut lowest);
+        self.own_pads(&mut out.custom, &sets, &usual.0, &used);
         let holes: Vec<Nm> =
             used.iter().flat_map(|l| HOLES.map(|at| sets.distance(&usual.0, at, *l))).collect();
         let hole = holes.iter().copied().min().unwrap_or(0);
+        // Less than a hundredth of a millimetre is rounding.
+        let edge = self.edge_clearance() / 10_000 * 10_000;
         out.minimum = Minimum {
             clearance: Some(lowest.clearance.unwrap_or(0)),
             track_width: Some(lowest.width.unwrap_or(0)),
             hole_to_hole: Some(sets.distance(&usual.0, HOLE_TO_HOLE, 0)),
             hole_clearance: Some(0),
-            edge_clearance: Some(self.edge_clearance()),
+            edge_clearance: Some(edge),
             ..Minimum::default()
         };
-        if hole > 0 && self.has_bare_holes() {
+        let mut add = |name: &str, condition: &str, layer: RuleLayer, constraint: Constraint| {
             out.custom.push(Rule {
-                name: "Holes without copper".to_owned(),
-                condition: "A.Pad_Type == 'NPTH, mechanical'".to_owned(),
-                constraints: vec![Constraint::min("hole_clearance", hole)],
+                name: name.to_owned(),
+                condition: condition.to_owned(),
+                layer,
+                constraints: vec![constraint],
                 ..Rule::default()
             });
+        };
+        // Where a pad has no copper, its hole has to stay away from the others.
+        for (at, what) in ["Pad' && A.Pad_Type == 'Through-hole'", "Via'"].iter().enumerate() {
+            let last = sets.layers.len() - 1;
+            let inner = used.iter().filter(|l| (1..last).contains(*l));
+            let own = inner.flat_map(|l| [47, 48].map(|i| sets.distance(&usual.0, i, *l)));
+            let least = own.min().filter(|v| *v > 0 && self.layers.leaves_out_pads()[at]);
+            if let Some(v) = least {
+                let name = ["Holes of pads inside", "Holes of vias inside"][at];
+                add(name, &format!("A.Type == '{what}"), RuleLayer::Inner, Constraint::min("hole_clearance", v));
+            }
+        }
+        if hole > 0 && self.has_bare_holes() {
+            let bare = "A.Pad_Type == 'NPTH, mechanical'";
+            add("Holes without copper", bare, RuleLayer::All, Constraint::min("hole_clearance", hole));
+            if let Some(v) = self.board.closest_own_hole(hole) {
+                let own = format!("{bare} && {OWN_PADS}");
+                add("Holes in one part", &own, RuleLayer::All, Constraint::min("hole_clearance", v));
+            }
+        }
+        if let Some(v) = self.board.closest_pad_to_edge(edge) {
+            add("Pads at the edge", "A.Type == 'Pad'", RuleLayer::All, Constraint::min("edge_clearance", v));
+            let text = "Pads are closer to the edge of the board than tracks may be, so they have a rule of their own";
+            self.report.item(Level::Info, text, millimetres(v));
         }
         out
+    }
+
+    /// Pads of one part are as far apart as its maker wants.
+    fn own_pads(
+        &mut self,
+        out: &mut Vec<Rule>,
+        sets: &Sets,
+        usual: &Distances,
+        used: &[usize],
+    ) {
+        let kinds = PAIRS[..6].iter().filter(|p| matches!((p.0, p.1), (Through | Smd, Through | Smd)));
+        let all = kinds.flat_map(|p| used.iter().map(|l| sets.distance(usual, p.2, *l)));
+        let Some(v) = self.board.closest_own_pads(all.max().unwrap_or(0)) else { return };
+        out.push(Rule {
+            name: "Pads in one part".to_owned(),
+            condition: format!("A.Type == 'Pad' && {OWN_PADS}"),
+            constraints: vec![Constraint::min("clearance", v)],
+            ..Rule::default()
+        });
+        let text = "Pads of the same part are closer to each other than others may be, so they have a rule of their own";
+        self.report.item(Level::Info, text, millimetres(v));
     }
 
     fn has_bare_holes(&self) -> bool {
@@ -683,33 +736,11 @@ impl<'a> Converter<'a> {
 
     /// How far the copper has to stay away from the edge, by the area in which tracks may be.
     fn edge_clearance(&self) -> Nm {
-        let edges: Vec<_> = self
-            .board
-            .drawings
-            .iter()
-            .filter(|d| d.layers.contains(Layer::EDGE))
-            .map(|d| ecad_import::outline::stroke(&d.geometry, 0))
-            .collect();
-        let sides: Vec<_> = edges
-            .iter()
-            .flat_map(|e| &e.polygons)
-            .flat_map(|p| {
-                let o = &p.outline;
-                (0..o.len()).map(move |i| (o[i], o[(i + 1) % o.len()]))
-            })
-            .collect();
-        let far = |p: ecad_geom::Pt| {
-            let near = |(a, b): &(ecad_geom::Pt, ecad_geom::Pt)| {
-                let (d, v) = ((*b - *a).vec(), (p - *a).vec());
-                let along = (v.dot(d) / d.dot(d).max(1.0)).clamp(0.0, 1.0);
-                (v - d.scaled(along)).length()
-            };
-            sides.iter().map(near).fold(f64::INFINITY, f64::min)
-        };
+        let edge = self.board.edge();
+        let far = |p: &ecad_geom::Pt| edge.iter().map(|s| s.distance_to(*p)).min();
         let keepins = self.board.zones.iter().filter(|z| z.name == super::zones::ROUTE_KEEPIN);
         let points = keepins.flat_map(|z| &z.outline).flat_map(|c| c.points());
-        let least = points.map(|p| far(*p)).fold(f64::INFINITY, f64::min);
-        if least.is_finite() { least as Nm } else { 0 }
+        points.filter_map(far).min().unwrap_or(0)
     }
 
     /// The name of the region that an area belongs to.
@@ -785,7 +816,7 @@ fn width_rules(
         let range = Constraint::range("track_width", some(w.min), some(w.usual), w.max);
         let mut constraints = vec![range];
         if w.gap > 0 {
-            constraints.push(Constraint::range("diff_pair_gap", None, Some(w.gap), None));
+            constraints.push(Constraint::range("diff_pair_gap", Some(w.tight), Some(w.gap), None));
         }
         if w.min <= 0 && w.usual <= 0 && w.max.is_none() && constraints.len() == 1 {
             continue;

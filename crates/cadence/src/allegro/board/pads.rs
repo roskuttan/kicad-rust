@@ -315,10 +315,18 @@ impl Converter<'_> {
                 copper,
                 mask_margin: mask,
                 paste_margin: paste,
+                unconnected: match kind {
+                    PadKind::ThroughHole => self.unconnected(0),
+                    _ => Unconnected::Keep,
+                },
                 ..Pad::smd(number, position, Pt::default(), layers)
             },
         );
         out
+    }
+
+    fn unconnected(&self, at: usize) -> Unconnected {
+        if self.layers.leaves_out_pads()[at] { Unconnected::KeepEnds } else { Unconnected::Keep }
     }
 
     /// A via. `None` if its padstack is missing or has no hole.
@@ -370,7 +378,7 @@ impl Converter<'_> {
             tented: (covered(0), covered(1)),
             filled: false,
             capped: false,
-            unconnected: Unconnected::Keep,
+            unconnected: self.unconnected(1),
         })
     }
 }
