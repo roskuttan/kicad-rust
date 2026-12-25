@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 
 /// How near the pointer has to come to jump to a pad, a via or a track, in points.
 const PULL: f64 = 9.0;
+/// The router drags up to so many tracks and vias at once. More of them move as they are.
+const MOST_DRAGGED: usize = 60;
 /// How long a frame waits for the router. Most steps take less, and so are seen at once.
 const WAIT: Duration = Duration::from_millis(4);
 /// How long a command waits for a track to be put on the board.
@@ -265,14 +267,20 @@ impl App {
         }
     }
 
-    /// The only track or via among these, for the router to drag.
-    pub(crate) fn one_copper(&self, targets: &[Target]) -> Option<Place> {
-        let (doc, &[Target::Item(i)]) = (self.doc.as_ref()?, targets) else { return None };
-        match doc.item(i).source {
-            Source::Track(n) => Some(Place::Track(n)),
-            Source::Via(n) => Some(Place::Via(n)),
+    /// These as tracks and vias for the router to drag. None if there is something else among
+    /// them, or more than anyone would push through a board.
+    pub(crate) fn all_copper(&self, targets: &[Target]) -> Option<Vec<Place>> {
+        let doc = self.doc.as_ref()?;
+        let place = |t: &Target| match *t {
+            Target::Item(i) => match doc.item(i).source {
+                Source::Track(n) => Some(Place::Track(n)),
+                Source::Via(n) => Some(Place::Via(n)),
+                _ => None,
+            },
             _ => None,
-        }
+        };
+        let fits = !targets.is_empty() && targets.len() <= MOST_DRAGGED;
+        fits.then(|| targets.iter().map(place).collect()).flatten()
     }
 
     /// Whether a track or via is being dragged.
@@ -280,21 +288,30 @@ impl App {
         self.drawing.as_ref().is_some_and(|d| d.laying.is_some() && d.once)
     }
 
-    /// Lets a track or via follow the pointer, and all that is connected to it or in its way.
-    pub(crate) fn drag_copper(&mut self, what: Place, target: Target, held_at: Option<Point>) {
+    /// Lets tracks and vias follow the pointer, and all that is connected to them or in their way.
+    /// The pointer is at the first one that it is on.
+    pub(crate) fn drag_copper(
+        &mut self,
+        mut what: Vec<Place>,
+        targets: Vec<Target>,
+        held_at: Option<Point>,
+    ) {
+        let grab = held_at.or(self.pointer.filter(|_| !self.over_ui()));
+        let below = grab.map(|p| self.pick(p)).unwrap_or_default();
+        let first = below.iter().find_map(|b| targets.iter().position(|t| t == b)).unwrap_or(0);
+        what.swap(0, first);
         let Some(doc) = &self.doc else { return };
-        let layer = match what {
+        let layer = match what[0] {
             Place::Track(i) => doc.board.tracks[i as usize].layer,
             _ => Layer::F_CU,
         };
-        let grab = held_at.or(self.pointer.filter(|_| !self.over_ui()));
         let at = grab.map(|p| self.board_point(p));
-        let at = at.unwrap_or(crate::change::middle(doc.bounds_of(&[target])));
-        self.select(vec![target]);
+        let at = at.unwrap_or(crate::change::middle(doc.bounds_of(&[targets[first]])));
+        self.select(targets);
         self.hover(None);
         self.drag = None;
-        let wish = self.habits.ways.wish;
-        let laying = Laying { is_on: true, ..Laying::new(layer, None, wish, Lines::One) };
+        let (wish, lines) = (self.habits.ways.wish, self.habits.ways.lines());
+        let laying = Laying { is_on: true, ..Laying::new(layer, None, wish, lines) };
         let mut drawing = Drawing::laying(laying);
         (drawing.held, drawing.once) = (held_at.is_some(), true);
         self.drawing = Some(drawing);
@@ -381,8 +398,8 @@ impl App {
         let Some(t) = self.laying_mut() else { return false };
         let ask = match key {
             Key::Letter(_) if alt => return false,
-            Key::Letter('b') if !drags => {
-                let has_line = t.laid.is_some() || t.second.is_some();
+            Key::Letter('b') => {
+                let has_line = !drags && (t.laid.is_some() || t.second.is_some());
                 let is_pair = t.takes_pair();
                 let before = if has_line { is_pair } else { self.habits.ways.pairs };
                 self.use_pairs(!before);
@@ -501,7 +518,12 @@ impl App {
             self.tell(why_not(why), false);
         }
         self.keep_sizes();
-        if once && !is_on {
+        if once && a.is_stuck {
+            // It still moves, but nothing makes way.
+            let held = self.drawing.as_ref().is_some_and(|d| d.held);
+            self.drop_tool();
+            self.move_alone(self.pointer.filter(|_| held));
+        } else if once && !is_on {
             self.drop_tool();
         }
     }
@@ -693,12 +715,24 @@ impl App {
     pub fn track_note(&self) -> Option<String> {
         let (t, doc) = (self.laying()?, self.doc.as_ref()?);
         let name = self.laid_name().map_or(String::new(), |n| format!("{n}   "));
+        let others = match self.habits.ways.mode {
+            Mode::Shove => "Others move aside   ",
+            Mode::WalkAround => "Goes around others   ",
+            Mode::MarkObstacles => "",
+        };
         let is_pair = t.takes_pair();
         Some(match &t.laid {
             Some(l) if l.is_drag && !l.is_ok => {
                 format!("{name}Too close here, it would go back   Esc cancels")
             }
-            Some(l) if l.is_drag => format!("{name}Others move aside   Esc cancels"),
+            Some(l) if l.is_drag => {
+                let lines = match (l.is_half, self.habits.ways.pairs) {
+                    (true, true) => "B one line   ",
+                    (true, false) => "B both lines   ",
+                    (false, _) => "",
+                };
+                format!("{name}{others}{lines}Esc cancels")
+            }
             Some(l) if l.places_via && !l.has_room => {
                 let what = if is_pair { "both vias" } else { "the via" };
                 format!("{name}No room for {what} here, point somewhere else   V none")
@@ -911,16 +945,17 @@ impl App {
 }
 
 impl Document {
-    /// `USB_D+` for one net, and `USB_D+ / -` for a pair.
+    /// `USB_D+` for one net, `USB_D+ / -` for a pair, and `USB_D+ and 2 more` for others.
     pub(crate) fn name_of_nets(&self, nets: &[NetId]) -> Option<String> {
         let name = |n: &NetId| ecad_schematic::unescape(self.net_name(*n));
         let mut names = nets.iter().filter(|&&n| n != NetId::NONE).map(name);
-        let (first, second) = (names.next()?, names.next());
+        let (first, second, more) = (names.next()?, names.next(), names.count());
         Some(match second {
-            Some(second) => {
+            Some(second) if more == 0 => {
                 let same = first.chars().zip(second.chars()).take_while(|(a, b)| a == b).count();
                 format!("{first} / {}", second.chars().skip(same).collect::<String>())
             }
+            Some(_) => format!("{first} and {} more", more + 1),
             None => first,
         })
     }

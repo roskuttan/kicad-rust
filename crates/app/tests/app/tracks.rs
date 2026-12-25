@@ -507,3 +507,119 @@ fn a_net_without_a_partner_makes_no_pair() {
     p.waits_for_advice();
     assert!(p.app.laid().is_some());
 }
+
+/// The height of the longest straight track of a net.
+fn height(p: &Person, net: u32) -> f64 {
+    let all = tracks(p, net);
+    let long = all.iter().max_by_key(|t| (t[1].x - t[0].x).abs()).unwrap();
+    assert_eq!(long[0].y, long[1].y, "{all:?}");
+    f64::from(long[0].y) * 1e-6
+}
+
+#[test]
+fn both_lines_of_a_pair_are_dragged() {
+    let mut p = fast();
+    p.app.run(Command::Track);
+    p.clicks(10.0, 10.0);
+    p.clicks(50.0, 10.0);
+    p.waits_for_advice();
+    p.presses(Key::Escape);
+    p.wait(1.0);
+    let (first, second) = (height(&p, 1), height(&p, 2));
+    let apart = second - first;
+    assert!((0.1..1.0).contains(&apart), "{apart}");
+
+    p.points(30.0, first);
+    p.presses(Key::Letter('m'));
+    p.points(30.0, first + 3.0);
+    p.waits_for_the_router();
+    let note = p.app.track_note().unwrap();
+    assert!(note.starts_with("/USB_D+ / -") && note.contains("B one line"), "{note}");
+    // Only one, and both again.
+    p.presses(Key::Letter('b'));
+    p.waits_for_the_router();
+    let note = p.app.track_note().unwrap();
+    assert!(note.starts_with("/USB_D+   ") && note.contains("B both lines"), "{note}");
+    p.presses(Key::Letter('b'));
+    p.clicks(30.0, first + 3.0);
+    p.waits_for_the_router();
+    let (low, lower) = (height(&p, 1), height(&p, 2));
+    assert!((low - first - 3.0).abs() < 0.2, "{first} {low}");
+    assert!((lower - low - apart).abs() < 1e-5, "{apart} {low} {lower}");
+    assert!(has_ends(&p, 1, [mm(10.0, 10.0), mm(50.0, 10.0)]));
+    assert!(has_ends(&p, 2, [mm(10.0, 10.6), mm(50.0, 10.6)]));
+    p.app.run(Command::Undo);
+    assert_eq!((height(&p, 1), height(&p, 2)), (first, second));
+}
+
+/// Three tracks side by side, and one that bends in a wide arc.
+fn bus() -> Person {
+    let track = |net: u32, y: f64| {
+        format!(
+            r#"(segment (start 10 {y}) (end 50 {y}) (width 0.25) (layer "F.Cu") (net {net}) (uuid "t{net}"))"#
+        )
+    };
+    let board = format!(
+        r#"(kicad_pcb (version 20240108) (generator "test")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+  (net 0 "") (net 1 "A") (net 2 "B") (net 3 "C") (net 4 "D")
+  (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts") (uuid "edge"))
+  {} {} {}
+  (arc (start 20 35) (mid 25 30) (end 30 35) (width 0.25) (layer "F.Cu") (net 4) (uuid "wide")))"#,
+        track(1, 10.0),
+        track(2, 10.6),
+        track(3, 11.2)
+    );
+    let mut p = Person::at(Document::new("board.kicad_pcb".into(), Board::parse(&board).unwrap()));
+    while p.app.is_looking_for_loose() {
+        p.wait(0.01);
+    }
+    p
+}
+
+impl Person {
+    fn also_clicks(&mut self, x: f64, y: f64) {
+        self.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
+        self.clicks(x, y);
+        self.does(Event::Mods(Mods::default()));
+    }
+}
+
+#[test]
+fn selected_tracks_are_dragged_together() {
+    let mut p = bus();
+    p.clicks(30.0, 10.0);
+    p.also_clicks(30.0, 10.6);
+    assert_eq!(p.doc().selection.len(), 2);
+    p.wait(1.0);
+    // The third one makes way.
+    p.points(30.0, 10.6);
+    p.presses(Key::Letter('m'));
+    for step in 1..=10 {
+        p.points(30.0, 10.6 + 0.5 * f64::from(step));
+        p.waits_for_the_router();
+    }
+    assert!(p.app.track_note().unwrap().starts_with("B / A"), "{:?}", p.app.track_note());
+    p.clicks(30.0, 15.6);
+    p.waits_for_the_router();
+    let all = [1, 2, 3].map(|net| height(&p, net));
+    assert!((all[1] - 15.6).abs() < 0.5, "{all:?}");
+    assert!((all[1] - all[0] - 0.6).abs() < 1e-5 && all[2] - all[1] > 0.44, "{all:?}");
+    assert_eq!(p.doc().selection.len(), 2);
+}
+
+#[test]
+fn what_the_router_cannot_drag_moves_as_it_is() {
+    let mut p = bus();
+    p.clicks(25.0, 30.0);
+    p.also_clicks(30.0, 10.0);
+    assert_eq!(p.doc().selection.len(), 2);
+    p.wait(1.0);
+    p.points(30.0, 10.0);
+    p.presses(Key::Letter('m'));
+    p.waits_for_the_router();
+    p.clicks(30.0, 7.0);
+    assert!((height(&p, 1) - 7.0).abs() < 0.2, "{:?}", tracks(&p, 1));
+    let arc = p.doc().board.tracks.iter().find(|t| t.net.0 == 4).unwrap();
+    assert!((f64::from(arc.start.y) * 1e-6 - 32.0).abs() < 0.2, "{:?}", arc.start);
+}

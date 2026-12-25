@@ -776,6 +776,9 @@ impl Shove {
         let mut walk = Walk::new(world, self.current, settings.walk_steps, &[SHORTEST]);
         walk.only = Some(only);
         walk.until = self.until;
+        if !settings.like_kicad {
+            walk.largest_group = 200;
+        }
         let [_, _, way] = walk.route(line);
         let mut line = way.line;
         line.links.clear();
@@ -809,6 +812,9 @@ impl Shove {
         let mut to = from + by;
         while world.joint_of(self.current, to, via).is_some() {
             to += resized(by, 2);
+        }
+        if !settings.like_kicad && !is_dragged && self.leaves_pad(world, via, to) {
+            return Outcome::GoAround;
         }
         let mut lines: Vec<(Line, Line)> = Vec::new();
         for &link in joint.links.iter().filter(|&&l| world.kind(l).any_of(Kinds::TRACK)) {
@@ -858,6 +864,15 @@ impl Shove {
             }
         }
         Outcome::Done
+    }
+
+    /// Whether a via is on a pad, which connects it, and would not be there any more.
+    fn leaves_pad(&self, world: &World, via: &Item, to: Pt) -> bool {
+        world.at_point(self.current, via.pos).into_iter().any(|id| {
+            let item = world.item(id);
+            let is_pad = !id.is_hole() && item.kind == Kinds::SOLID && item.net == via.net;
+            is_pad && !item.shape_on(item.layers.start).contains(to)
+        })
     }
 
     fn meet_via(
@@ -1015,7 +1030,7 @@ impl Shove {
         }
     }
 
-    fn nearest(&self, world: &World, line: &Line) -> Option<Obstacle> {
+    fn nearest(&self, world: &World, line: &Line, settings: &Settings) -> Option<Obstacle> {
         let filter = |id: ItemId, thing: &Thing| {
             if thing.net().is_some() && self.skipped.contains(&thing.net()) {
                 return false;
@@ -1024,8 +1039,10 @@ impl Shove {
             let history = is_linked.then(|| self.by_uid.get(&world.item(id).uid)).flatten();
             !history.map_or(self.default_policy, |&h| self.histories[h].policy).ignore
         };
+        // KiCad does not see arcs here.
+        let tracks = if settings.like_kicad { Kinds::SEGMENT } else { Kinds::TRACK };
         // Things that can't move come first.
-        [Kinds::SOLID, Kinds::VIA, Kinds::SEGMENT, Kinds::HOLE].into_iter().find_map(|kinds| {
+        [Kinds::SOLID, Kinds::VIA, tracks, Kinds::HOLE].into_iter().find_map(|kinds| {
             let search = Search { kinds, filter: Some(&filter), ..Search::default() };
             world.nearest_hit(self.current, line, &search)
         })
@@ -1033,7 +1050,7 @@ impl Shove {
 
     fn step(&mut self, world: &mut World, settings: &Settings) -> Outcome {
         let Some(mut line) = self.stack.last().cloned() else { return Outcome::Done };
-        let Some(obstacle) = self.nearest(world, &line) else {
+        let Some(obstacle) = self.nearest(world, &line, settings) else {
             self.stack.pop();
             return Outcome::Done;
         };
