@@ -674,6 +674,7 @@ dependencies = [
  "ecad-fill",
  "ecad-formats",
  "ecad-geom",
+ "ecad-helper",
  "ecad-intent",
  "ecad-library",
  "ecad-neat",
@@ -852,6 +853,21 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-update",
+]
+
+[[package]]
+name = "ecad-helper"
+version = "0.1.0"
+dependencies = [
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-neat",
+ "ecad-roles",
+ "ecad-scene",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "rayon",
 ]
 
 [[package]]

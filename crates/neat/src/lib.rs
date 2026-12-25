@@ -8,7 +8,7 @@
 mod faults;
 mod grid;
 mod model;
-mod picture;
+pub mod picture;
 mod state;
 mod text;
 mod tidy;
