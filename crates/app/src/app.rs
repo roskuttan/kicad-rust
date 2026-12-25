@@ -4,11 +4,12 @@ use crate::camera::{Camera, Insets, Point, Pose};
 use crate::document::{Document, Goal, Preset, Target, is_zone};
 use crate::drawing::{Drawing, Habits, Tool};
 use crate::facts::Unit;
-use crate::gpu::{Frame, Grid, Part, Stage};
+use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::moving::{Moving, Step};
 use crate::pages::is_fill;
 use crate::panels::Palette;
+use crate::parts::{Chooser, Shelves};
 use crate::project::{Half, LoadingHalf, file_of};
 use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
@@ -16,6 +17,7 @@ use crate::settings::Setting;
 use crate::text::Letters;
 use crate::theme;
 use crate::ui::{Area, Ui};
+use crate::update::Review;
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Pt, Rect, pt, round};
 use ecad_render::{Paint, View};
@@ -87,6 +89,8 @@ commands! {
     Delete "Delete" "Del",
     Lock "Lock or unlock" "L",
     Pointer "Select and move" "Esc",
+    Part "Place a part" "A",
+    Power "Place a power symbol" "P",
     Wire "Draw a wire" "W",
     Bus "Draw a bus" "B",
     Label "Name a net with a label" "L",
@@ -96,6 +100,7 @@ commands! {
     ZoomToSelection "Zoom to selection" "Z",
     Edit "Change the name or text" "E",
     Value "Change the value" "V",
+    Footprint "Choose a footprint" "Shift P",
     Flip "Flip the board over" "Shift F",
     SelectNet "Select the whole net" "N",
     OpenSheet "Open the selected sheet" "Enter",
@@ -108,6 +113,7 @@ commands! {
     Default "Show the default layers" "4",
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
+    Update "Update the board from the schematic" "F8",
     Panels "Hide or show panels" "H",
     Reload "Read the file again" "F5",
 }
@@ -123,7 +129,9 @@ impl Command {
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
             Lock | Front | Back | Copper | Default => doc.is_some_and(|d| !d.is_schematic()),
-            Pointer | Wire | Bus | Label | Unused | Text => doc.is_some_and(Document::is_schematic),
+            Footprint | Part | Power | Pointer | Wire | Bus | Label | Unused | Text => {
+                doc.is_some_and(Document::is_schematic)
+            }
             _ => doc.is_some(),
         }
     }
@@ -153,6 +161,8 @@ impl Command {
 
     fn tool(self) -> Option<Tool> {
         Some(match self {
+            Command::Part => Tool::Part,
+            Command::Power => Tool::Power,
             Command::Wire => Tool::Wire,
             Command::Bus => Tool::Bus,
             Command::Label => Tool::Label,
@@ -214,6 +224,11 @@ pub struct App {
     views: HashMap<String, Pose>,
     pub palette: Option<Palette>,
     pub question: Option<Question>,
+    pub review: Option<Review>,
+    pub(crate) chooser: Option<Chooser>,
+    pub(crate) shelves: Shelves,
+    /// The schematic was changed since the board was updated from it.
+    pub(crate) behind: bool,
     pub(crate) moving: Option<Moving>,
     /// The tool in use, if things are drawn and not selected.
     pub(crate) drawing: Option<Drawing>,
@@ -262,6 +277,10 @@ impl App {
             views: HashMap::new(),
             palette: None,
             question: None,
+            review: None,
+            chooser: None,
+            shelves: Shelves::default(),
+            behind: false,
             moving: None,
             drawing: None,
             habits: Habits::default(),
@@ -339,10 +358,10 @@ impl App {
         } else {
             self.views.clear();
             self.other = None;
+            self.behind = false;
             if doc.is_schematic() && self.camera.flipped() {
                 self.camera.flip();
             }
-            self.camera.jump(doc.outline(), self.insets());
         }
         self.requests.push(Request::Recent);
         self.recent.retain(|p| *p != doc.path);
@@ -354,7 +373,11 @@ impl App {
             let s = if unread == 1 { "part" } else { "parts" };
             self.tell(format!("{unread} {s} of this file could not be read"), false);
         }
+        let outline = doc.outline();
         self.doc = Some(doc);
+        if !again {
+            self.camera.jump(outline, self.insets());
+        }
         (self.moving, self.drawing) = (None, None);
         self.after_change();
         self.load_other();
@@ -551,12 +574,15 @@ impl App {
             Command::Pointer => {
                 self.drop_tool();
             }
-            Command::Wire | Command::Bus | Command::Label | Command::Unused | Command::Text => {}
+            // These are tools, see above.
+            Command::Part | Command::Power | Command::Wire | Command::Bus => {}
+            Command::Label | Command::Unused | Command::Text => {}
             Command::Fit => {
                 let area = self.doc.as_ref().map_or(Rect::EMPTY, Document::outline);
                 self.camera.fly(area, self.insets(), 1.0);
             }
             Command::ZoomToSelection => self.zoom_to_selection(),
+            Command::Footprint => self.choose_footprint(),
             Command::Flip if self.on_schematic() => self.turn_or_flip(Step::Over),
             Command::Flip => self.flip(),
             Command::SelectNet => self.select_net(),
@@ -570,8 +596,10 @@ impl App {
             Command::Default => self.show_layers(Preset::Default),
             Command::Units => self.unit = self.unit.next(),
             Command::Switch => self.switch(),
+            Command::Update => self.review_update(),
             Command::Panels => self.panels = !self.panels,
             Command::Reload => {
+                self.shelves.forget();
                 if let Some(path) = self.doc.as_ref().map(|d| d.path.clone()) {
                     self.leave(Next::Open(path));
                 }
@@ -708,12 +736,20 @@ impl App {
     }
 
     pub(crate) fn over_ui(&self) -> bool {
-        self.ui.covered || self.palette.is_some() || self.question.is_some() || self.menu.is_some()
+        self.ui.covered
+            || self.palette.is_some()
+            || self.question.is_some()
+            || self.menu.is_some()
+            || self.review.is_some()
+            || self.chooser.is_some()
     }
 
     /// Whether letters are typed into something, and are not commands.
     fn takes_text(&self) -> bool {
-        self.palette.is_some() || self.typing.is_some() || self.asks_for_words()
+        self.palette.is_some()
+            || self.chooser.is_some()
+            || self.typing.is_some()
+            || self.asks_for_words()
     }
 
     /// Copies what is picked in the open field, takes it out, or puts something in.
@@ -723,7 +759,9 @@ impl App {
         }
         let typing = self.typing.as_mut().map(|t| &mut t.line);
         let words = self.drawing.as_mut().and_then(Drawing::line);
-        let Some(line) = self.palette.as_mut().map(|p| p.query_mut()).or(typing).or(words) else {
+        let query = self.palette.as_mut().map(|p| p.query_mut());
+        let query = query.or(self.chooser.as_mut().map(|c| c.query_mut()));
+        let Some(line) = query.or(typing).or(words) else {
             return;
         };
         let picked = line.text()[line.picked()].to_owned();
@@ -738,13 +776,16 @@ impl App {
 
     fn key(&mut self, key: Key) {
         let mods = self.ui.input.mods;
-        if self.question.is_some() {
+        if self.question.is_some() || self.review.is_some() {
             self.ui.input.keys.push(key);
             return;
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
         if self.takes_text() && mods.command && clipboard {
             return self.use_clipboard(key);
+        }
+        if self.chooser.is_some() {
+            return self.ui.input.keys.push(key);
         }
         if self.palette.is_none()
             && (self.typing.is_some() || self.menu.is_some() || self.asks_for_words())
@@ -793,6 +834,9 @@ impl App {
             (_, Key::Letter('l')) => Command::Lock,
             (_, Key::Letter('t')) if self.on_schematic() && self.moving.is_none() => Command::Text,
             (_, Key::Letter('t')) => Command::Follow,
+            (_, Key::Letter('a')) => Command::Part,
+            (_, Key::Letter('p')) if mods.shift => Command::Footprint,
+            (_, Key::Letter('p')) => Command::Power,
             (_, Key::Letter('w')) => Command::Wire,
             (_, Key::Letter('b')) => Command::Bus,
             (_, Key::Letter('x')) => Command::Unused,
@@ -808,6 +852,7 @@ impl App {
             (_, Key::Letter('3')) => Command::Copper,
             (_, Key::Letter('4')) => Command::Default,
             (_, Key::Home) => Command::Fit,
+            (_, Key::F8) => Command::Update,
             (_, Key::Tab) => Command::Switch,
             (_, Key::Letter('h')) => Command::Panels,
             (_, Key::Space) => {
@@ -834,7 +879,7 @@ impl App {
         self.run(command);
     }
 
-    fn has_selection(&self) -> bool {
+    pub(crate) fn has_selection(&self) -> bool {
         self.doc.as_ref().is_some_and(|d| !d.selection.is_empty())
     }
 
@@ -1078,6 +1123,10 @@ impl App {
     pub fn draw(&mut self, stage: &mut Stage, output: &wgpu::TextureView) -> bool {
         let changed = std::mem::take(&mut self.changed);
         let mut parts: [(Vec<Paint>, f32); 3] = Default::default();
+        if let Some(c) = self.chooser.as_mut().filter(|c| c.fresh) {
+            c.fresh = false;
+            stage.set(Part::Sample, c.sample().map(|s| &s.scene));
+        }
         if changed.board
             && let Some(doc) = &mut self.doc
         {
@@ -1142,7 +1191,12 @@ impl App {
         }
         // The lines of a schematic would fade away from afar.
         let thinnest = if self.on_schematic() { self.ui.scale } else { 0.0 };
+        let sample = self.sample_view().and_then(|(view, corner)| {
+            let paints = self.chooser.as_ref()?.sample()?.paints.clone();
+            Some(Sample { view, corner, paints })
+        });
         let frame = Frame {
+            sample,
             view: View { thinnest, ..self.camera.view() },
             grid: self.grid(),
             parts,
@@ -1156,7 +1210,7 @@ impl App {
             || self.ui.moving
             || self.ui.letters.is_full()
             || self.loading.is_some()
-            || self.loading_other.as_ref().is_some_and(|l| l.wanted)
+            || self.loading_other.as_ref().is_some_and(|l| l.then.is_some())
     }
 
     /// When something on screen will change on its own, in seconds from now.

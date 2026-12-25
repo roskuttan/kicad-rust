@@ -3,8 +3,11 @@
 use crate::document::{Document, Target, footprint_of};
 use ecad_board::{Board, Edit, EditError, NetId};
 use ecad_geom::{Pt, Rect, pt, round};
+use ecad_library::Libraries;
 use ecad_scene::Source;
+use ecad_schematic::Component;
 use ecad_sexpr::{Doc, Kind, NodeId, Style};
+use ecad_update::{Options, Report};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
@@ -28,6 +31,13 @@ impl Versions {
             self.saved = Saved::Lost;
         }
         self.now += 1;
+    }
+}
+
+impl Versions {
+    /// Of something that has no file yet.
+    pub fn unsaved() -> Versions {
+        Versions { saved: Saved::Lost, ..Versions::default() }
     }
 }
 
@@ -88,6 +98,21 @@ impl Document {
         self.selection =
             self.found(&chosen.map_or(kept, |c| c.into_iter().map(Kept::Node).collect()));
         Ok(())
+    }
+
+    /// Brings a board up to date with these components, and selects the new parts.
+    pub(crate) fn update(
+        &mut self,
+        components: &[Component],
+        libraries: &Libraries,
+        options: &Options,
+    ) -> Result<Report, EditError> {
+        let report = ecad_update::apply(&mut self.board, components, libraries, options)?;
+        self.versions.went_on();
+        self.redraw();
+        let new: Vec<Kept> = report.added.iter().map(|n| Kept::Node(*n)).collect();
+        self.selection = self.found(&new);
+        Ok(report)
     }
 
     /// Takes the last change back and gives its name.

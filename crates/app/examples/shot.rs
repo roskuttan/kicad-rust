@@ -2,7 +2,7 @@
 //!
 //! `shot BOARD WIDTH HEIGHT SCALE STEP...` where a step is one of
 //! `at X Y`, `press`, `release`, `click`, `middle`, `wheel N`, `key NAME`, `type TEXT`,
-//! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `save FILE`, `time`, and `took` for the step before
+//! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `sleep SECONDS` for work in the background, `save FILE`, `time`, and `took` for the step before
 //! it. Places are in points.
 
 use ecad_app::app::App;
@@ -50,7 +50,7 @@ fn main() -> Outcome<()> {
     if board != "-" {
         let from = Instant::now();
         run.app.open(board.into());
-        while run.app.is_loading() {
+        while run.app.is_loading() || run.app.is_loading_other() {
             std::thread::sleep(std::time::Duration::from_millis(1));
             run.app.update([], run.now);
         }
@@ -80,6 +80,10 @@ fn main() -> Outcome<()> {
             "alt" => run.send(Event::Mods(Mods { alt: true, ..Mods::default() })),
             "type" => run.send(Event::Text(next()?.to_owned())),
             "key" => run.send(Event::Key(key(next()?)?)),
+            "sleep" => {
+                std::thread::sleep(std::time::Duration::from_secs_f64(next()?.parse()?));
+                run.settle(0.1);
+            }
             "wait" => run.settle(next()?.parse()?),
             "save" => run.save(next()?)?,
             "time" => run.time(),
@@ -96,6 +100,7 @@ fn key(name: &str) -> Outcome<Key> {
         ("escape", ..) => Key::Escape,
         ("enter", ..) => Key::Enter,
         ("tab", ..) => Key::Tab,
+        ("f8", ..) => Key::F8,
         ("home", ..) => Key::Home,
         ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,

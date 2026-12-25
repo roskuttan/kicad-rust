@@ -354,6 +354,32 @@ impl Ui {
         run.width / k
     }
 
+    /// Writes text in as many lines as it needs, `step` apart, but not below the area. Gives the
+    /// height that was used.
+    pub fn paragraph(&mut self, area: Area, text: &str, step: f32, style: TextStyle) -> f32 {
+        let mut rest = area;
+        let mut line = String::new();
+        let mut words = text.split_whitespace().peekable();
+        while let Some(word) = words.next() {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+            let is_last = rest.h < 2.0 * step;
+            let fits =
+                |ui: &mut Ui, next: &str| ui.width(&format!("{line} {next}"), style) <= area.w;
+            let goes_on = words.peek().is_some_and(|next| is_last || fits(self, next));
+            if !goes_on {
+                self.text(rest.cut_top(step), Side::Left, &line, style);
+                line.clear();
+                if is_last {
+                    break;
+                }
+            }
+        }
+        rest.y - area.y
+    }
+
     /// Text that is being typed, with its caret. Takes the pointer to put the caret and to pick.
     pub fn typed(&mut self, id: Id, area: Area, line: &mut Line, height: f32, style: TextStyle) {
         let r = self.sense(id, area);
@@ -530,6 +556,33 @@ impl Ui {
         };
         self.fill(area, theme::SMALL_RADIUS, back);
         self.text(area, Side::Center, label, text(theme::BODY, color).medium());
+        r.clicked
+    }
+
+    /// The button for what one most likely wants.
+    pub fn main_button(&mut self, label: &str, area: Area) -> bool {
+        let r = self.sense(id(("main", label)), area);
+        let lit = self.glide(id(("main lit", label)), r.hovered as u8 as f32);
+        self.fill(area, theme::SMALL_RADIUS, theme::ACCENT.mix(theme::TEXT, lit * 0.35));
+        self.text(area, Side::Center, label, text(theme::BODY, theme::ON_ACCENT).semibold());
+        r.clicked
+    }
+
+    /// A line with a box that can be ticked. Gives `true` if it was clicked.
+    pub fn check(&mut self, name: &str, area: Area, label: &str, on: bool) -> bool {
+        let r = self.sense(id(("check", name)), area);
+        let lit = self.glide(id(("check lit", name)), r.hovered as u8 as f32);
+        let square = Area::new(area.x, area.y + (area.h - 16.0) / 2.0, 16.0, 16.0);
+        let edge = theme::PANEL_EDGE.mix(theme::QUIET, lit);
+        let (back, edge) = if on { (theme::ACCENT, theme::ACCENT) } else { (theme::FIELD, edge) };
+        self.frame(square, 4.0, back, edge);
+        if on {
+            self.icon(square, Icon::Check, 12.0, theme::ON_ACCENT);
+        }
+        let mut words = area;
+        words.cut_left(26.0);
+        let color = theme::QUIET.mix(theme::TEXT, if on { 1.0 } else { lit });
+        self.text(words, Side::Left, label, text(theme::BODY, color));
         r.clicked
     }
 

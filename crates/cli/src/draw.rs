@@ -92,9 +92,14 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
 }
 
 fn save_png(path: &str, pixels: &[u8], w: u32, h: u32) -> Result<(), Box<dyn std::error::Error>> {
-    let mut png = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), w, h);
+    Ok(std::fs::write(path, png(pixels, w, h)?)?)
+}
+
+pub fn png(pixels: &[u8], w: u32, h: u32) -> Result<Vec<u8>, png::EncodingError> {
+    let mut out = Vec::new();
+    let mut png = png::Encoder::new(&mut out, w, h);
     png.set_color(png::ColorType::Rgba);
     png.set_depth(png::BitDepth::Eight);
     png.write_header()?.write_image_data(pixels)?;
-    Ok(())
+    Ok(out)
 }

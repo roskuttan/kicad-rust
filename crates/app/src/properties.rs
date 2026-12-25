@@ -129,6 +129,9 @@ impl App {
     /// Starts to change a setting of the selection, or changes it if a click is enough.
     fn begin(&mut self, what: Setting, under: Area) {
         let Some(doc) = &self.doc else { return };
+        if doc.is_schematic() && what == Setting::Field("Footprint".to_owned()) {
+            return self.choose_footprint();
+        }
         let before = doc.common(&what, self.unit).unwrap_or_default();
         match doc.control(&what) {
             Control::Toggle => {
@@ -166,7 +169,7 @@ impl App {
     }
 
     /// Changes a setting of the selection. Gives `false` if that cannot be done.
-    fn set(&mut self, what: &Setting, new: &str) -> bool {
+    pub(crate) fn set(&mut self, what: &Setting, new: &str) -> bool {
         let unit = self.unit;
         let Some(doc) = &mut self.doc else { return false };
         let targets = doc.selection.clone();
@@ -179,6 +182,7 @@ impl App {
             && matches!(doc.selection.as_slice(), [t] if doc.is_taken(*t, new.trim()));
         let rewired = doc.pages.as_ref().zip(before);
         let rewired = rewired.and_then(|(p, b)| b.compare(&p.design, &p.nets).words(true));
+        self.behind |= self.on_schematic();
         self.after_change();
         if let Some(words) = rewired {
             self.tell(format!("{words}. Ctrl Z takes it back"), true);

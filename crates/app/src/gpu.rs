@@ -35,9 +35,21 @@ pub enum Part {
     Board,
     Selection,
     Hover,
+    /// Something else, shown in a window of the interface.
+    Sample,
 }
 
+/// Those that lie on the board.
 const PARTS: usize = 3;
+
+/// Where and how [`Part::Sample`] is shown.
+pub struct Sample {
+    /// Its size is that of the place.
+    pub view: View,
+    /// The place on screen, in pixels.
+    pub corner: [f32; 2],
+    pub paints: Vec<Paint>,
+}
 
 /// Everything that is on screen at one moment.
 pub struct Frame<'a> {
@@ -47,6 +59,7 @@ pub struct Frame<'a> {
     pub parts: [(Vec<Paint>, f32); PARTS],
     /// How far the selection is from its place on the board.
     pub moved: Pt,
+    pub sample: Option<Sample>,
     pub quads: &'a [Quad],
     pub patches: Vec<Patch>,
 }
@@ -86,7 +99,7 @@ struct PlaceUniform {
 
 pub struct Stage {
     renderer: Renderer,
-    pictures: [Picture; PARTS],
+    pictures: [Picture; PARTS + 1],
     picture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     dots: wgpu::RenderPipeline,
@@ -314,6 +327,13 @@ impl Stage {
             let view = [&frame.view, &moved, &lit][i];
             blurred |= self.update(i, view, paints, *opacity);
         }
+        if let Some(s) = &frame.sample {
+            let i = Part::Sample as usize;
+            blurred |= self.update(i, &s.view, &s.paints, 1.0);
+            let offset = s.corner.map(|v| -v);
+            let place = PlaceUniform { offset, scale: 1.0, opacity: 1.0 };
+            self.queue().write_buffer(&self.pictures[i].place, 0, bytemuck::bytes_of(&place));
+        }
         self.upload(&frame);
 
         let mut encoder = self.device().create_command_encoder(&Default::default());
@@ -351,6 +371,13 @@ impl Stage {
                 pass.set_bind_group(0, &self.quads_bind, &[]);
                 pass.set_vertex_buffer(0, self.quad_buffer.slice(..));
                 pass.draw(0..4, 0..frame.quads.len() as u32);
+            }
+            let sample = self.pictures[Part::Sample as usize].drawn.as_ref();
+            if let Some(drawn) = sample.filter(|_| frame.sample.is_some()) {
+                pass.set_pipeline(&self.lay);
+                pass.set_bind_group(0, &self.grid_bind, &[]);
+                pass.set_bind_group(1, &drawn.bind, &[]);
+                pass.draw(0..3, 0..1);
             }
         }
         self.queue().submit([encoder.finish()]);

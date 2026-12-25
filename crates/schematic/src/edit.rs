@@ -20,27 +20,26 @@ impl Page {
         label: impl Into<String>,
         f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
-        self.edit_for(label, &[], f)
-    }
-
-    /// `uses` are the projects and the sheets that this page is used for.
-    pub(crate) fn edit_for<R>(
-        &mut self,
-        label: impl Into<String>,
-        uses: &[(String, String)],
-        f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
-    ) -> Result<R, EditError> {
         self.doc.record_changes();
-        let result = f(&mut Edit { page: self, uses });
-        let mut nodes = self.doc.take_changes();
-        if result.is_err() {
-            self.doc.exchange(&mut nodes);
+        let result = f(&mut Edit { page: self, uses: &[] });
+        if self.end_edit(result.is_ok().then(|| label.into())) {
             self.read();
-        } else if !nodes.is_empty() {
-            self.read();
-            self.history.push(label.into(), nodes, HashSet::new());
         }
         result
+    }
+
+    /// Keeps what changed since the page's file began to record, as one step under this name, or
+    /// takes it back if there is none. Tells whether anything had changed.
+    pub(crate) fn end_edit(&mut self, label: Option<String>) -> bool {
+        let mut nodes = self.doc.take_changes();
+        if nodes.is_empty() {
+            return false;
+        }
+        match label {
+            Some(label) => self.history.push(label, nodes, HashSet::new()),
+            None => self.doc.exchange(&mut nodes),
+        }
+        true
     }
 
     /// Takes the last change back and gives its name.
@@ -69,11 +68,6 @@ impl Page {
 
     pub fn next_redo(&self) -> Option<&str> {
         self.history.next_redo()
-    }
-
-    /// How many changes can be taken back.
-    pub(crate) fn changes(&self) -> usize {
-        self.history.len()
     }
 }
 
