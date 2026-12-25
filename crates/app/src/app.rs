@@ -1456,8 +1456,11 @@ impl App {
                 (hovered, 1.0),
             ];
         }
+        let was_in_space = self.in_space();
         let space = self.draw_space(stage);
-        let goes_on = space.as_ref().is_some_and(|s| s.1);
+        // The interface was laid out for 3D, so it needs another frame if that failed.
+        let has_left = was_in_space && !self.in_space();
+        let goes_on = has_left || space.as_ref().is_some_and(|s| s.1);
         if space.is_some() {
             parts = Default::default();
         }
