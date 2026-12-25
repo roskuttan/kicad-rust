@@ -25,8 +25,6 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone, Debug)]
 pub struct Options {
     pub tuning: Tuning,
-    /// Pushes other tracks aside where there is not enough room.
-    pub push: bool,
     /// Takes all shapes off first, also those that are good.
     pub again: bool,
     /// How often a better order is looked for.
@@ -35,7 +33,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { tuning: Tuning::default(), push: true, again: false, rounds: 6 }
+        Options { tuning: Tuning::default(), again: false, rounds: 6 }
     }
 }
 
@@ -123,7 +121,8 @@ pub fn tune(board: &mut Board, ask: &Ask, options: &Options) -> Result<Done, Edi
     let mut all = Vec::with_capacity(wants.len());
     for (i, want) in wants.iter().enumerate() {
         let length = lengths.get_mut(&want.key()).and_then(Vec::pop).unwrap_or(want.length);
-        let before = first.get(i).filter(|w| w.key() == want.key()).map_or(want.length, |w| w.length);
+        let before =
+            first.get(i).filter(|w| w.key() == want.key()).map_or(want.length, |w| w.length);
         let shapes = plan.laid.iter().filter(|l| l.serves(i)).count();
         all.push(Told { want: Want { length: before, ..want.clone() }, length, shapes });
     }

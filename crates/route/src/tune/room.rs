@@ -91,10 +91,8 @@ impl Room {
                 from = to;
             }
         }
-        for i in touched.0..touched.1 {
-            if is_inside[i] {
-                self.close(i, i + 1);
-            }
+        for i in (touched.0..touched.1).filter(|&i| is_inside[i]) {
+            self.close(i, i + 1);
         }
     }
 
@@ -112,7 +110,7 @@ impl Room {
             w if w < 1e-6 => a.y,
             w => a.y + (b.y - a.y) * ((x - a.x) / w).clamp(0.0, 1.0),
         };
-        for i in first..end {
+        for (i, is_inside) in is_inside.iter_mut().enumerate().take(end).skip(first) {
             let (from, to) = (i as f64 * self.step, (i + 1) as f64 * self.step);
             let (y, z) = if b.x - a.x < 1e-6 { (a.y, b.y) } else { (at(from), at(to)) };
             let (low, high) = (y.min(z), y.max(z));
@@ -125,7 +123,7 @@ impl Room {
             }
             let middle = (from + to) / 2.0;
             if a.x <= middle && middle < b.x && at(middle) > 0.0 {
-                is_inside[i] ^= true;
+                *is_inside ^= true;
             }
         }
     }

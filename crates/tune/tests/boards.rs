@@ -39,8 +39,7 @@ fn faults(board: &Board) -> [Vec<String>; 4] {
 }
 
 /// `TUNE_BOARDS` is a list of files. Takes all shapes off and lays new ones by the rules. With
-/// `TUNE_CHECK` the design checks look at the boards before and after. `TUNE_PUSH` pushes others
-/// aside, `TUNE_SHOW` lists all connections, `TUNE_OUT` is a folder for the results.
+/// `TUNE_CHECK` the design checks look at the boards before and after. `TUNE_SHOW` lists all connections, `TUNE_OUT` is a folder for the results.
 #[test]
 #[ignore = "needs boards"]
 fn tunes_whole_boards() {
@@ -49,7 +48,7 @@ fn tunes_whole_boards() {
     for file in files.lines().filter(|l| !l.is_empty()) {
         let original = Board::open(Path::new(file)).unwrap();
         let mut board = original.clone();
-        let options = Options { again: true, push: has("TUNE_PUSH"), ..Options::default() };
+        let options = Options { again: true, ..Options::default() };
         let clock = Instant::now();
         let done = tune(&mut board, &Ask::Rules, &options).unwrap();
         let time = clock.elapsed();
@@ -106,34 +105,6 @@ fn tunes_whole_boards() {
             let name = Path::new(file).file_name().unwrap();
             let text = board.doc.write(Default::default());
             std::fs::write(Path::new(&folder).join(name), text).unwrap();
-        }
-    }
-}
-
-#[test]
-#[ignore = "scratch"]
-fn scratch() {
-    for file in std::env::var("TUNE_BOARDS").unwrap().lines() {
-        let board = Board::open(Path::new(file)).unwrap();
-        let name = std::env::var("TUNE_NET").unwrap();
-        let net = board.nets.iter().position(|n| **n == *name).unwrap() as u32;
-        let mut sum = 0.0;
-        let mut lines = Vec::new();
-        for t in board.tracks.iter().filter(|t| t.net.0 == net) {
-            let long = t.arc().map_or(t.start.distance(t.end), |a| ecad_shape::ArcLine::new(a, t.width).length());
-            sum += long;
-            lines.push(format!("{:?} {:?} {:?} {} {long:.0}", t.layer, t.start, t.end, t.arc().is_some()));
-        }
-        lines.sort();
-        println!("{file} {sum}");
-        if std::env::var_os("TUNE_LINES").is_some() { lines.iter().for_each(|l| println!("{l}")); }
-        let all = ecad_tune::wants(&board, &Ask::Rules);
-        for w in all.iter().filter(|w| w.nets[0].0 == net) {
-            println!("{} {} {} items", w.why, w.length, w.items.len());
-            for t in board.tracks.iter().filter(|t| w.items.contains(&t.node)) {
-                let long = t.arc().map_or(t.start.distance(t.end), |a| ecad_shape::ArcLine::new(a, t.width).length());
-                println!("   {:?} {:?} {:?} {} {long:.0}", t.layer, t.start, t.end, t.arc().is_some());
-            }
         }
     }
 }

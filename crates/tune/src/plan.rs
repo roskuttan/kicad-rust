@@ -5,9 +5,7 @@ use ecad_board::{Board, Layer, NetId};
 use ecad_connect::track_delay;
 use ecad_geom::Nm;
 use ecad_poly::Segment;
-use ecad_route::{
-    Changes, Mode, Pattern, Place, Purpose, Router, Settings, Shaped, Task, Tuning,
-};
+use ecad_route::{Changes, Mode, Pattern, Place, Purpose, Router, Settings, Shaped, Task, Tuning};
 use ecad_sexpr::NodeId;
 use ecad_shape::Places;
 use rayon::prelude::*;
@@ -128,7 +126,8 @@ impl<'a> Planner<'a> {
         }
         let need = |u: usize| self.need(u) as f64;
         let room = self.room();
-        let tightness: Vec<f64> = (0..self.units.len()).map(|u| need(u) / room[u].max(1.0)).collect();
+        let tightness: Vec<f64> =
+            (0..self.units.len()).map(|u| need(u) / room[u].max(1.0)).collect();
         // How early each one comes. What had not enough comes earlier the next time.
         let mut urgency = tightness.clone();
         let mut best: Option<Plan> = None;
@@ -136,7 +135,7 @@ impl<'a> Planner<'a> {
             let orders = (0..AT_ONCE).map(|k| self.order(&urgency, round * AT_ONCE + k));
             let mut orders: Vec<Vec<usize>> = orders.collect();
             orders.dedup();
-            let plans: Vec<Plan> = orders.into_par_iter().map(|o| self.run(&o, &[])).collect();
+            let plans: Vec<Plan> = orders.into_par_iter().map(|o| self.run(&o)).collect();
             for plan in &plans {
                 for &u in &plan.short {
                     urgency[u] = urgency[u].max(1.0) * 1.3;
@@ -151,7 +150,8 @@ impl<'a> Planner<'a> {
             let has = best.as_ref().map(|b| (b.short.len(), b.missing));
             // Those with less room than they need will never get enough this way.
             let could = |&u: &usize| need(u) > 0.0 && tightness[u] < 1.0;
-            if best.as_ref().is_some_and(|b| !b.short.iter().any(could)) || round > 1 && had == has {
+            if best.as_ref().is_some_and(|b| !b.short.iter().any(could)) || round > 1 && had == has
+            {
                 break;
             }
         }
@@ -160,7 +160,7 @@ impl<'a> Planner<'a> {
 
     /// The most urgent first, with some luck from the second try on.
     fn order(&self, urgency: &[f64], seed: usize) -> Vec<usize> {
-        let mut state = seed as u64 * 0x9E37_79B9_7F4A_7C15 + 1;
+        let mut state = (seed as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) + 1;
         let mut luck = || {
             state ^= state << 13;
             state ^= state >> 7;
@@ -168,8 +168,11 @@ impl<'a> Planner<'a> {
             (state >> 11) as f64 / (1u64 << 53) as f64
         };
         let swing = if seed == 0 { 0.0 } else { 0.5 };
-        let mut order: Vec<(f64, usize)> =
-            urgency.iter().enumerate().map(|(u, &x)| (x * (1.0 + swing * (luck() - 0.5)), u)).collect();
+        let mut order: Vec<(f64, usize)> = urgency
+            .iter()
+            .enumerate()
+            .map(|(u, &x)| (x * (1.0 + swing * (luck() - 0.5)), u))
+            .collect();
         order.sort_by(|a, b| b.0.total_cmp(&a.0));
         order.into_iter().map(|o| o.1).collect()
     }
@@ -223,17 +226,21 @@ impl<'a> Planner<'a> {
             let tracks = self.tracks[w].iter().filter(|t| layer.is_none_or(|l| l == t.1));
             router.items_of(&tracks.map(|t| t.0).collect::<Vec<_>>())
         };
-        Task { tracks: on(want), partner: partner.map(on).unwrap_or_default(), add, within: None, keep }
+        Task {
+            tracks: on(want),
+            partner: partner.map(on).unwrap_or_default(),
+            add,
+            within: None,
+            keep,
+        }
     }
 
-    /// Lays the shapes in an order. `pushers` may push others aside.
-    fn run(&self, order: &[usize], pushers: &[usize]) -> Plan {
+    /// Lays the shapes in an order.
+    fn run(&self, order: &[usize]) -> Plan {
         let places = Places::with_rules(self.board, &self.known.rules);
         let mut router = self.router(&places);
         let mut plan = Plan { lengths: self.lengths(), ..Plan::default() };
         for &u in order {
-            router.settings.mode =
-                if pushers.contains(&u) { Mode::Shove } else { Mode::WalkAround };
             self.lay(&mut router, &mut plan, self.units[u]);
         }
         let missing = |plan: &Plan, w: usize| {
@@ -305,7 +312,8 @@ impl<'a> Planner<'a> {
                 .flatten()
                 .flat_map(|w| self.wants[w].nets.iter().copied())
                 .collect();
-            let legs = plan.laid.iter().filter(|l| own.contains(&l.shaped.net) || l.partner.is_some());
+            let legs =
+                plan.laid.iter().filter(|l| own.contains(&l.shaped.net) || l.partner.is_some());
             let keep = legs
                 .flat_map(|l| &l.shaped.points)
                 .flat_map(|p| p.windows(2))

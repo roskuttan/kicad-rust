@@ -765,6 +765,7 @@ dependencies = [
  "ecad-sim",
  "ecad-simulate",
  "ecad-trace",
+ "ecad-tune",
  "ecad-update",
  "png",
  "rayon",

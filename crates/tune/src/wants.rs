@@ -78,7 +78,14 @@ struct Gathered {
 
 impl Gathered {
     fn add(&mut self, s: &Stretch, is_time: bool, why: &str, open: &BTreeSet<NetId>) -> usize {
-        self.add_nets(vec![s.net], &s.items, [s.length.total(), s.length.delay.total()], is_time, why, open)
+        self.add_nets(
+            vec![s.net],
+            &s.items,
+            [s.length.total(), s.length.delay.total()],
+            is_time,
+            why,
+            open,
+        )
     }
 
     fn add_nets(
@@ -144,7 +151,11 @@ impl Gathered {
             // Not right at a limit, where the last nanometre counts.
             let margin = (want.most.saturating_sub(want.least) / 4).min(NEAR);
             let most = want.most.saturating_sub(margin);
-            want.best = best.min(most).max(if best < want.least { want.least + margin } else { want.least });
+            want.best = best.min(most).max(if best < want.least {
+                want.least + margin
+            } else {
+                want.least
+            });
         }
         self.all
     }
@@ -233,8 +244,7 @@ fn rules(
         .map(|(p, _)| (intent.net(p).bus.needs(), lines(p)))
         .filter(|(_, lines)| !lines.0.is_empty())
         .collect();
-    let items: Vec<Vec<NodeId>> =
-        pairs.iter().flat_map(|(_, (p, n))| [nets(p), nets(n)]).collect();
+    let items: Vec<Vec<NodeId>> = pairs.iter().flat_map(|(_, (p, n))| [nets(p), nets(n)]).collect();
     let found = measure(board, &known.rules, &items);
     let mut ruled_pairs: BTreeSet<NetId> = BTreeSet::new();
     for rule in &found.rules {
@@ -275,7 +285,7 @@ fn rules(
         if p.iter().any(|p| ruled_pairs.contains(p)) || has_rule(p) && has_rule(n) {
             continue;
         }
-        let why = format!("{} pair", needs.name);
+        let why = format!("{} pair", needs.name.trim_end_matches(" pair"));
         let members = [(p, 2 * k), (n, 2 * k + 1)].map(|(nets, i)| {
             let length = &found.lengths[i];
             let lengths = [length.total(), length.delay.total()];
