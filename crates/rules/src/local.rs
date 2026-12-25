@@ -141,16 +141,12 @@ pub(crate) struct ZoneLocal {
     pub connection: ZoneConnection,
     pub gap: Nm,
     pub spoke: Nm,
-    pub teardrop: bool,
-    pub thieving: bool,
 }
 
 const DEFAULT_ZONE: ZoneLocal = ZoneLocal {
     connection: ZoneConnection::Thermal,
     gap: 500_000,
     spoke: 500_000,
-    teardrop: false,
-    thieving: false,
 };
 
 #[derive(Debug)]
@@ -336,8 +332,6 @@ fn zone(facts: Facts<'_>) -> ZoneLocal {
     if let Some(fill) = facts.part("fill") {
         zone.gap = fill.size("thermal_gap").unwrap_or(zone.gap);
         zone.spoke = fill.size("thermal_bridge_width").unwrap_or(zone.spoke);
-        zone.thieving = fill.text("mode").as_deref() == Some("thieving");
     }
-    zone.teardrop = facts.part("attr").is_some_and(|a| a.part("teardrop").is_some());
     zone
 }

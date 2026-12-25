@@ -7,7 +7,7 @@ use crate::pattern::same_ignoring_case;
 use crate::value::Value;
 use ecad_board::{
     Barcode, Dimension, DimensionKind, Fill, Footprint, Geometry, HAlign, Keepout, Layer, LineStyle, NetId, Pad,
-    PadKind, PadShape, PadStack, Shape, Target, Text, Track, VAlign, Via, ViaKind, Zone,
+    PadKind, PadShape, PadStack, Pour, Shape, Target, Text, Track, VAlign, Via, ViaKind, Zone,
 };
 use ecad_geom::{Pt, pt};
 use std::borrow::Cow;
@@ -189,7 +189,7 @@ impl Property {
             let net = net.unwrap_or(NetId::NONE);
             let is_conductor = match item {
                 Item::Zone(_, z) => {
-                    let is_thieving = cx.known.locals.zone(z.node).thieving;
+                    let is_thieving = matches!(z.pour, Pour::Thieving(_));
                     z.keepout.is_none() && z.layers.iter().any(Layer::is_copper) && !is_thieving
                 }
                 Item::Pad(_, p) => p.kind != PadKind::Mechanical,
@@ -375,14 +375,15 @@ impl Property {
         let local = cx.known.locals.zone(z.node);
         let first = z.outline.first().and_then(|o| o.points().first()).copied().unwrap_or_default();
         let is_copper = z.keepout.is_none() && z.layers.iter().any(Layer::is_copper);
+        let is_thieving = matches!(z.pour, Pour::Thieving(_));
         let filled = |v| if is_copper { v } else { Value::Undefined };
-        let poured = |v| if is_copper && !local.thieving { v } else { Value::Undefined };
+        let poured = |v| if is_copper && !is_thieving { v } else { Value::Undefined };
         let keepout = |f: fn(Keepout) -> bool| z.keepout.map_or(Value::Undefined, |k| Value::flag(f(k)));
         Some(match self {
             Property::PositionX => Value::size(first.x),
             Property::PositionY => Value::size(first.y),
             Property::Locked => Value::flag(Facts::of(cx.board, z.node).flag("locked")),
-            Property::Layer if local.thieving => Value::Layer(z.layers.iter().next()),
+            Property::Layer if is_thieving => Value::Layer(z.layers.iter().next()),
             Property::Layer => Value::Undefined,
             Property::Name => text(&z.name),
             Property::Priority => filled(Value::Number(f64::from(z.priority))),

@@ -116,7 +116,7 @@ impl<'a> Context<'a> {
     }
 
     pub fn is_teardrop(&self, item: Item<'_>) -> bool {
-        matches!(item, Item::Zone(_, z) if self.known.locals.zone(z.node).teardrop)
+        matches!(item, Item::Zone(_, z) if z.teardrop.is_some())
     }
 
     fn own_or_parent(&self, item: Item<'a>) -> Option<&'a Footprint> {

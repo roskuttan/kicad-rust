@@ -38,6 +38,7 @@ pub enum Function {
     Tenting,
     PartMiddle,
     PadsOutline,
+    Courtyard,
     Pin,
 }
 
@@ -73,6 +74,7 @@ impl Function {
             Function::Tenting => "Other,Tenting",
             Function::PartMiddle => "ComponentMain",
             Function::PadsOutline => "ComponentOutline,Footprint",
+            Function::Courtyard => "ComponentOutline,Courtyard",
             Function::Pin => "ComponentPin",
         }
     }

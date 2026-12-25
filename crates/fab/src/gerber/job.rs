@@ -6,7 +6,8 @@ use super::{layer_name, project};
 use crate::{File, Job, copper_layers, copper_number};
 use ecad_board::{Board, Layer, Zone};
 use ecad_geom::{Nm, Rect};
-use ecad_rules::{Item, NoShapes, Rules, Size as Setting};
+use ecad_rules::{Item, Rules, Size as Setting};
+use ecad_shape::Places;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -188,8 +189,9 @@ fn outline(board: &Board) -> Option<Rect> {
 }
 
 fn lengths(board: &Board) -> Vec<Lengths> {
-    let rules = Rules::load(board, &NoShapes);
-    let check = rules.on(board, &NoShapes);
+    let rules = Rules::load(board, &Places::new(board));
+    let places = Places::with_rules(board, &rules);
+    let check = rules.on(board, &places);
     let own = |item, layer| check.own_clearance(item, layer).map_or(0, |l| l.min());
     let classes = &rules.settings.net_classes;
     let default = classes.default.get(Setting::Clearance).unwrap_or(0);
