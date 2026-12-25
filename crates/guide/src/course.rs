@@ -133,8 +133,7 @@ impl<'a> Facts<'a> {
             Goal::Net(name) => nets().any(|n| n.nodes.len() > 1 && fits(name, &short(&n.name))),
             Goal::Joined(a, b) => nets().any(|n| self.joins(n, a, b)),
             Goal::Stage(stage) => {
-                let state = self.path.step(*stage).state;
-                state == State::Done
+                matches!(self.path.step(*stage).state, State::Done | State::Missing)
             }
         }
     }
