@@ -446,6 +446,7 @@ fn key(key: &Pressed) -> Option<Key> {
             NamedKey::F1 => Key::F1,
             NamedKey::F5 => Key::F5,
             NamedKey::F8 => Key::F8,
+            NamedKey::F9 => Key::F9,
             _ => return None,
         },
         _ => return None,

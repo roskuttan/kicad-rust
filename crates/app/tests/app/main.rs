@@ -11,6 +11,7 @@ mod person;
 mod prefs;
 mod project;
 mod schematic;
+mod scripts;
 mod sketch;
 mod space;
 mod typing;

@@ -38,6 +38,7 @@ pub mod project;
 mod properties;
 pub mod question;
 pub mod recent;
+pub mod scripts;
 pub mod search;
 pub mod settings;
 mod shelf;

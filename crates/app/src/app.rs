@@ -18,6 +18,7 @@ use crate::prefs::{Card, Prefs};
 use crate::project::{Half, LoadingHalf, file_of};
 use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
+use crate::scripts::Scripts;
 use crate::settings::Setting;
 use crate::space::InSpace;
 use crate::text::Letters;
@@ -149,6 +150,7 @@ commands! {
     Loose "Hide or show open connections" "K",
     Panels "Hide or show panels" "H",
     Guide "Show the next step, or hide it" "F1",
+    Script "Write and run a script" "F9",
     Reload "Read the file again" "F5",
     Preferences "Preferences" "Ctrl ,",
 }
@@ -196,7 +198,7 @@ impl Command {
         let looks =
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
                 || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
-                || matches!(self, ZoomToSelection | Guide);
+                || matches!(self, ZoomToSelection | Guide | Script);
         !looks
     }
 
@@ -340,6 +342,7 @@ pub struct App {
     pub now: f64,
     pub(crate) wake: Wake,
     pub guide: Guide,
+    pub scripts: Scripts,
     /// The start screen is seen, although something is open.
     pub(crate) at_start: bool,
     pub kept: Kept,
@@ -400,6 +403,7 @@ impl App {
             now: 0.0,
             wake,
             guide: Guide::default(),
+            scripts: Scripts::default(),
             at_start: false,
             kept: Kept::default(),
             home: None,
@@ -512,7 +516,8 @@ impl App {
         let bar = (2.0 * theme::MARGIN + crate::panels::BAR) as f64;
         let side = if self.panels { (crate::panels::SIDE + theme::MARGIN) as f64 } else { 0.0 };
         let tools = if self.panels && !self.in_space() { 46.0 + theme::MARGIN } else { 0.0 };
-        [tools as f64 * k, bar * k, side * k, 40.0 * k]
+        let bottom = 40.0 + self.scripts.height() as f64;
+        [tools as f64 * k, bar * k, side * k, bottom * k]
     }
 
     pub fn select(&mut self, targets: Vec<Target>) {
@@ -676,7 +681,10 @@ impl App {
         match command {
             Command::New => self.requests.push(Request::NameProject),
             Command::Open => self.requests.push(Request::ChooseFile),
-            Command::Start => self.at_start = true,
+            Command::Start => {
+                self.at_start = true;
+                self.scripts.let_go();
+            }
             Command::Search => self.palette = Some(Palette::new(self.doc.as_ref())),
             Command::Save => self.save(None),
             Command::Undo => self.undo_or_redo(true),
@@ -737,6 +745,7 @@ impl App {
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
             Command::Guide => self.guide_or_not(),
+            Command::Script => self.script_or_not(),
             Command::Reload => {
                 self.shelves.forget();
                 if let Some(path) = self.doc.as_ref().map(|d| d.path.clone()) {
@@ -785,6 +794,7 @@ impl App {
         self.finish_loading();
         self.finish_loading_other();
         self.follow_path();
+        self.finish_script();
         self.camera.advance(dt);
         for e in events {
             let step = matches!(e, Event::Press(_) | Event::Release(_) | Event::Key(_));
@@ -920,6 +930,7 @@ impl App {
             || self.typing.is_some()
             || self.menu.as_ref().is_some_and(|m| m.is_long())
             || self.asks_for_words()
+            || self.scripts.has_focus()
     }
 
     /// Copies what is picked in the open field, takes it out, or puts something in.
@@ -931,7 +942,8 @@ impl App {
         let words = self.drawing.as_mut().and_then(Drawing::line);
         let query = self.palette.as_mut().map(|p| p.query_mut());
         let query = query.or(self.chooser.as_mut().map(|c| c.query_mut()));
-        let Some(line) = query.or(typing).or(words) else {
+        let script = self.scripts.line();
+        let Some(line) = query.or(typing).or(words).or(script) else {
             return;
         };
         let picked = line.text()[line.picked()].to_owned();
@@ -956,6 +968,9 @@ impl App {
             return self.use_clipboard(key);
         }
         if self.chooser.is_some() {
+            return self.ui.input.keys.push(key);
+        }
+        if self.palette.is_none() && self.menu.is_none() && self.scripts.takes(key, mods) {
             return self.ui.input.keys.push(key);
         }
         if self.palette.is_none()
@@ -1044,6 +1059,7 @@ impl App {
             (_, Key::Home) => Command::Fit,
             (_, Key::F1) => Command::Guide,
             (_, Key::F8) => Command::Update,
+            (_, Key::F9) => Command::Script,
             (_, Key::Tab) => Command::Switch,
             (_, Key::Letter('h')) => Command::Panels,
             (_, Key::Letter('j')) => Command::NextLoose,
@@ -1350,7 +1366,8 @@ impl App {
             match &self.moving {
                 _ if trial.is_some() => stage.set(Part::Board, trial.map(|t| &t.scene)),
                 Some(m) if !m.copy => {
-                    doc.with_hidden(&m.items, |s| stage.set(Part::Board, Some(s)));
+                    stage.set(Part::Board, Some(&doc.scene));
+                    stage.hide(Part::Board, &doc.scene, &m.items);
                 }
                 _ => stage.set(Part::Board, Some(&doc.scene)),
             }

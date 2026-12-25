@@ -69,6 +69,14 @@ impl Pages {
         Ok(result)
     }
 
+    /// Goes on with another state of the same design.
+    pub(crate) fn replace(&mut self, design: Design) {
+        let path = self.path().to_owned();
+        self.design = design;
+        self.show_again(&path);
+        (self.nets, self.classes) = connect(&self.design);
+    }
+
     /// Takes a change back or makes it again, and shows a sheet with one of its pages. Gives the
     /// pages and the name of the change.
     pub(crate) fn step(&mut self, back: bool) -> Option<(Vec<usize>, String)> {

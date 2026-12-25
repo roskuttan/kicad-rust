@@ -25,6 +25,7 @@ ecad-render3d.workspace = true
 ecad-rules.workspace = true
 ecad-scene.workspace = true
 ecad-schematic.workspace = true
+ecad-script.workspace = true
 ecad-sexpr.workspace = true
 ecad-shape.workspace = true
 ecad-space.workspace = true
