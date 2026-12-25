@@ -272,3 +272,103 @@ fn a_track_is_led_to_a_via() {
     assert_eq!((board.vias.len(), board.vias[1].position), (2, at(15.0, 17.0)));
     assert_eq!(board.tracks.last().unwrap().layer, Layer::B_CU);
 }
+
+/// Two parts with pads near each other, and a single one that is larger.
+const FINE: &str = r#"(kicad_pcb (version 20260710) (generator "x")
+(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user) (25 "Edge.Cuts" user))
+(footprint "IC" (layer "F.Cu") (uuid "f1") (at 10 10)
+  (pad "1" smd rect (at 0 -1) (size 1.5 0.3) (layers "F.Cu") (net "GND") (uuid "a1"))
+  (pad "2" smd rect (at 0 -0.5) (size 1.5 0.3) (layers "F.Cu") (net "X") (uuid "a2"))
+  (pad "3" smd rect (at 0 0) (size 1.5 0.3) (layers "F.Cu") (net "VCC") (uuid "a3"))
+  (pad "4" smd rect (at 0 0.5) (size 1.5 0.3) (layers "F.Cu") (net "D+") (uuid "a4"))
+  (pad "5" smd rect (at 0 1) (size 1.5 0.3) (layers "F.Cu") (net "D-") (uuid "a5"))
+  (pad "6" smd rect (at 0 1.5) (size 1.5 0.3) (layers "F.Cu") (net "GND") (uuid "a6")))
+(footprint "R" (layer "F.Cu") (uuid "f2") (at 25 12)
+  (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net "VCC") (uuid "b1"))
+  (pad "2" smd rect (at 1.2 0) (size 0.6 0.6) (layers "F.Cu") (net "GND") (uuid "b2")))
+(footprint "J" (layer "F.Cu") (uuid "f3") (at 25 18 180)
+  (pad "1" smd rect (at 0 -0.8) (size 1.5 0.4) (layers "F.Cu") (net "GND") (uuid "c1"))
+  (pad "2" smd rect (at 0 0) (size 1.5 0.4) (layers "F.Cu") (net "D-") (uuid "c2"))
+  (pad "3" smd rect (at 0 0.8) (size 1.5 0.4) (layers "F.Cu") (net "D+") (uuid "c3"))
+  (pad "4" smd rect (at 0 1.6) (size 1.5 0.4) (layers "F.Cu") (net "GND") (uuid "c4"))))"#;
+
+/// The widths along a net, from left to right.
+fn widths(board: &Board, net: &str) -> Vec<i32> {
+    let own = board.tracks.iter().filter(|t| board.nets[t.net.0 as usize] == net);
+    let mut own: Vec<_> = own.map(|t| (t.start.min(t.end), t.width)).collect();
+    own.sort();
+    own.dedup_by_key(|t| t.1);
+    own.into_iter().map(|t| t.1).collect()
+}
+
+#[test]
+fn a_wide_track_gets_narrower_at_small_pads() {
+    for mode in [Mode::Shove, Mode::WalkAround] {
+        let mut board = Board::parse(FINE).unwrap();
+        let is_done = route(&mut board, mode, |r| {
+            let spot = |r: &Router, p| r.spot(&pointer(p));
+            let wish = Wish { width: Some(1_000_000), ..Wish::default() };
+            r.start_route(spot(r, at(10.0, 10.0)), Layer::F_CU, wish).unwrap();
+            // It has its full width as soon as there is room, and is one track all the time.
+            r.go_to(at(14.0, 10.0).into());
+            assert_eq!(r.ends(), Some((at(10.0, 10.0), at(14.0, 10.0))));
+            assert_eq!(r.changes().added.len(), 1, "the neck");
+            assert_eq!(r.sizes(Spot::default(), Layer::F_CU).width, 1_000_000);
+            // Over the other pad, there is a neck at that end too.
+            let to = spot(r, at(25.0, 12.0));
+            r.go_to(to);
+            assert_eq!(r.ends(), Some((at(10.0, 10.0), at(25.0, 12.0))));
+            assert_eq!(r.head().len(), 1);
+            // It goes away with the pointer.
+            r.go_to(at(14.0, 5.0).into());
+            assert_eq!(r.changes().added.len(), 1);
+            // Taking a click back takes the neck back too.
+            assert!(!r.fix(at(14.0, 5.0).into(), false));
+            assert!(r.changes().added.len() >= 2);
+            assert_eq!(r.undo(), Some(at(14.0, 5.0)));
+            assert!(r.changes().is_empty());
+            r.go_to(to);
+            assert!(r.fix(to, false), "the pad ends the track");
+            r.finish(false)
+        });
+        assert!(is_done);
+        assert_eq!(widths(&board, "VCC"), [300_000, 1_000_000, 600_000], "{mode:?}");
+    }
+}
+
+#[test]
+fn nothing_but_a_neck_is_not_a_track() {
+    let mut board = Board::parse(FINE).unwrap();
+    let is_done = route(&mut board, Mode::Shove, |r| {
+        let wish = Wish { width: Some(1_000_000), ..Wish::default() };
+        let from = r.spot(&pointer(at(10.0, 10.0)));
+        r.start_route(from, Layer::F_CU, wish).unwrap();
+        r.go_to(at(14.0, 10.0).into());
+        r.finish(false)
+    });
+    assert!(!is_done);
+}
+
+#[test]
+fn a_wide_pair_gets_narrower_at_small_pads() {
+    for mode in [Mode::Shove, Mode::WalkAround] {
+        let mut board = Board::parse(FINE).unwrap();
+        let is_done = route(&mut board, mode, |r| {
+            let (width, gap) = (Some(600_000), Some(200_000));
+            let wish = Wish { width, gap, ..Wish::default() };
+            let spot = |r: &Router, p| r.spot(&pointer(p));
+            r.start_pair(spot(r, at(10.0, 10.5)), Layer::F_CU, wish).unwrap();
+            assert!(r.go_to(at(16.0, 12.0).into()));
+            assert!(r.is_ok());
+            assert_eq!(r.changes().added.len(), 6, "two necks {:?}", r.changes().added);
+            let to = spot(r, at(25.0, 18.0));
+            assert!(r.go_to(to) && r.is_ok());
+            assert!(r.fix(to, false));
+            r.finish(false)
+        });
+        assert!(is_done);
+        for net in ["D+", "D-"] {
+            assert_eq!(widths(&board, net), [300_000, 600_000, 400_000], "{mode:?}");
+        }
+    }
+}

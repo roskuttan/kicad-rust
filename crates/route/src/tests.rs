@@ -161,7 +161,8 @@ fn pair_placer(board: &mut Board, mode: Mode, start: ItemId) -> PairPlacer {
     let from = at(0.0, -0.75);
     let (ends, ids) = board.world.ends_at(ROOT, from, start).unwrap();
     let settings = Settings { mode, ..Settings::default() };
-    PairPlacer::new(&mut board.world, settings, sizes(), from, Start { ends, ids }, 0)
+    let start = Start { ends, ids: ids.to_vec() };
+    PairPlacer::new(&mut board.world, settings, sizes(), from, start, 0)
 }
 
 /// The lengths of both lines. They have to be free.
@@ -232,7 +233,7 @@ fn pair_goes_as_far_as_it_can() {
 fn pair_ends_in_two_vias() {
     let (mut board, [start, _]) = pair_board(&[(8.0, 0.0), (15.0, 0.2)]);
     let mut placer = pair_placer(&mut board, Mode::WalkAround, start);
-    placer.set_via(true);
+    placer.set_via(&mut board.world, true);
     assert!(placer.go_to(&mut board.world, at(14.0, 0.0), None));
     let vias: Vec<Pt> = placer.lines().iter().map(|l| l.chain.last()).collect();
     let apart = (vias[0] - vias[1]).vec().length();

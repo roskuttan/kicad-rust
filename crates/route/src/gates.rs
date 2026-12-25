@@ -280,7 +280,24 @@ impl Gates {
     /// Simple gates to all sides, wherever the two points are: both lines go straight on, and
     /// come together or apart by 45 degrees, at once or as late as possible.
     pub fn add_simple(&mut self, from: [Pt; 2]) {
-        self.add_simple_to(from, Dir::all());
+        self.add_simple_to(from, Dir::all(), &[0]);
+    }
+
+    /// The same for two pads that have others beside them: both lines go straight on until they
+    /// are past the pads, and part after that.
+    pub fn add_past(&mut self, ends: &Ends) {
+        for dir in Dir::all() {
+            let v = dir.vector().vec();
+            let off = |i: usize| {
+                let r = shape_of(&ends.items[i]).bounds();
+                let (low, high) = ((r.min - ends.at[i]).vec(), (r.max - ends.at[i]).vec());
+                let most = (low.x * v.x).max(high.x * v.x) + (low.y * v.y).max(high.y * v.y);
+                (most / v.length()).round() as Nm
+            };
+            let past = off(P).max(off(N));
+            let runs = [past, past + self.dims.pitch() / 2];
+            self.add_simple_to(ends.at, std::iter::once(dir), &runs);
+        }
     }
 
     /// The same for two new vias around a point, side by side in any direction in which there is
@@ -292,12 +309,13 @@ impl Gates {
             let vias = [middle + off, middle - off];
             if have_room(vias) {
                 let ways = [across.right().right(), across.left().left()];
-                self.add_simple_to(vias, ways.into_iter());
+                self.add_simple_to(vias, ways.into_iter(), &[0]);
             }
         }
     }
 
-    fn add_simple_to(&mut self, from: [Pt; 2], dirs: impl Iterator<Item = Dir>) {
+    /// Both lines go straight on for one of the `runs` at first.
+    fn add_simple_to(&mut self, from: [Pt; 2], dirs: impl Iterator<Item = Dir>, runs: &[Nm]) {
         const PRIORITY: i32 = 60;
         let half = self.dims.pitch() as f64 / 2.0;
         let run = self.dims.width as f64;
@@ -320,30 +338,34 @@ impl Gates {
                 }
                 let sides = [middle + sign * half, middle - sign * half];
                 let shifts = [P, N].map(|i| (sides[i] - places[i].1).abs());
-                let far = [P, N].map(|i| places[i].0 + shifts[i]);
-                let level = far[P].max(far[N]);
-                let ends = sides.map(|side| at(level + run, side));
-                let lead = |i: usize, is_late: bool| {
-                    let ((along, side), shift) = (places[i], shifts[i]);
-                    let mut lead = Chain::default();
-                    lead.push(from[i]);
-                    if is_late {
-                        lead.push(at(level - shift, side));
-                        lead.push(at(level, sides[i]));
-                    } else {
-                        lead.push(at(along + shift, sides[i]));
+                for &first in runs {
+                    let first = f64::from(first);
+                    let far = [P, N].map(|i| places[i].0 + first + shifts[i]);
+                    let level = far[P].max(far[N]);
+                    let ends = sides.map(|side| at(level + run, side));
+                    let lead = |i: usize, is_late: bool| {
+                        let ((along, side), shift) = (places[i], shifts[i]);
+                        let mut lead = Chain::default();
+                        lead.push(from[i]);
+                        if is_late {
+                            lead.push(at(level - shift, side));
+                            lead.push(at(level, sides[i]));
+                        } else {
+                            lead.push(at(along + first, side));
+                            lead.push(at(along + first + shift, sides[i]));
+                        }
+                        lead.push(ends[i]);
+                        lead
+                    };
+                    for is_late in [false, true] {
+                        self.add(Gate {
+                            leads: Some([lead(P, is_late), lead(N, is_late)]),
+                            priority: PRIORITY,
+                            dir,
+                            ways: dir.mask(),
+                            ..Gate::new(ends, dir.is_diagonal())
+                        });
                     }
-                    lead.push(ends[i]);
-                    lead
-                };
-                for is_late in [false, true] {
-                    self.add(Gate {
-                        leads: Some([lead(P, is_late), lead(N, is_late)]),
-                        priority: PRIORITY,
-                        dir,
-                        ways: dir.mask(),
-                        ..Gate::new(ends, dir.is_diagonal())
-                    });
                 }
             }
         }

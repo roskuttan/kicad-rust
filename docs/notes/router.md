@@ -4,19 +4,29 @@
 - Done: single tracks and vias. Marks obstacles, walks around, shoves, tidies, drags sides, corners, arcs and vias; snapping; result as one board edit. Differential pairs, with vias.
 - In the window: single tracks (W; V via, F bend, Shift W width, M or mouse drags) and pairs (B one line or both, Alt W only pairs), with the width that `ecad-advice` finds and its tips.
 - As a command: `ecad track BOARD J1.1 U2.5` (`crates/cli/src/track.rs`), with points and vias on the way.
-- Next, in this order: thick tracks and pairs that narrow at pads; dragging pairs and several tracks; length tuning as trombone and sawtooth; several tracks side by side; parts that push tracks aside; BGA fanout.
-- Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027), several tracks side by side (#2186), dragging pairs (#2005), pushing while parts are placed or dragged (#5291, #4214), dragging several tracks (#15766), BGA fanout (#9568).
-- Not done: filling areas again after a track.
+- Tracks and pairs that are wider than a pad get narrower there (`neck.rs`).
+- Next, in this order: dragging pairs and several tracks; length tuning as trombone and sawtooth; several tracks side by side; parts that push tracks aside; BGA fanout.
+- Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027, done), several tracks side by side (#2186), dragging pairs (#2005), pushing while parts are placed or dragged (#5291, #4214), dragging several tracks (#15766), BGA fanout (#9568).
+- Not done: filling areas again after a track; tracks that get narrower in the middle, such as between two pins.
 
 ## Pairs
 - The two lines are led as one wide line, by a search on a fine grid (`maze.rs`), then split (`wide.rs`). Shapes at the start and the end are "gates" (`gates.rs`). KiCad's way (`pair_tidy.rs`, `mate.rs`) is only used with `Settings::like_kicad`.
 - Near narrow pads there can be too little room to come together. Then each line goes there for itself (`Wide::singly`).
 - In the window both lines are laid if the nets are partners in `ecad-intent` and the other half is within 5 mm. So `BAT+` and `BAT-` are no pair by themselves, but `DP` and `DM` are (`lane.rs`: `Lines`).
-- A width for 90 Ω on a thin two-layer board is often too wide for the pads of a chip. Then the pair turns red and the status line says what to do. Narrowing at the pads by itself is not done.
+
+## Necks
+- A neck is the narrow part from a pad to the nearest place where the track has room with its full width. It is as wide as the pad, or narrower if that does not fit, down to what the rules allow. A track with necks is up to three ordinary lines that move, click and undo as one (`Necked` wraps the placer of a track or pair and is one itself).
+- There are necks where the track is wider than the shorter side of its own SMD pad, or has no room at the pad. Not at pads with holes that have room, not with `Settings::like_kicad`, and not where rules may be broken.
+- The necks of a place are found once per click: straight ones exactly, others on a fine grid (`Maze::exits`). First those that need no pushing. The best one for where the mouse is gets used, and it changes only for one that is clearly better.
+- The lines of a pair keep the distance of their middles in a neck, so only the gap grows. A neck at the start and one at the end must have the lines the same way round (`Neck::suits`).
+- The placer can be copied, and nodes of the world are numbered upwards. So a copy together with `World::kill_since` brings back an earlier state. That is how necks are tried.
+- In the window: "At pads smaller than the track" in the panel. As a command: `--one-width` turns them off.
 
 ## All the way by itself
 - A track takes one corner on its way to the pointer, as in KiCad. `Router::lead_to` (`lead.rs`) finds the other ones: it searches a way on a fine grid and lays the track along its corners, around what is fixed and pushing the rest. `ecad track` uses it, and a click on a pad in the window.
 - Tracks between two pads on one layer were taken off 13 demo boards of KiCad and laid again (`crates/route/tests/again.rs`): 926 of 1016 without this, 1001 with it, at most 30 ms each on average, the slowest 1.4 s. What is left is mostly between the balls of BGAs, where the way is hardly wider than the track.
+- The same for 277 tracks of 9 boards, but wider than they were drawn (`ROUTE_WIDER=4`). Twice as wide, 230 fit with necks and 217 without; four times as wide, 148 and 71, in 64 ms on average, the slowest 0.7 s. The design checks (`ROUTE_CHECK=1`) found nothing too close or too narrow in any of them.
+- With necks one search looks at all of them at both ends (`Necked::lead_between`), so it also chooses the best two.
 
 ## The tool in the window
 - `crates/app/src/routing.rs` is the tool, `lane.rs` the router on its own thread, `advice.rs` asks `ecad-advice`, one job at a time. The lane keeps asks that are not answered, so nothing is lost if its thread has just ended; steps that are out of date are skipped; a frame waits up to 4 ms for the answer.

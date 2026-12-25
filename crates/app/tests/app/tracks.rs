@@ -345,9 +345,13 @@ fn a_fast_track_gets_its_width_by_itself() {
     p.clicks(10.0, 10.0);
     p.clicks(50.0, 10.0);
     p.waits_for_advice();
-    let width = |p: &Person| p.doc().board.tracks[0].width;
+    let widths = |p: &Person| p.doc().board.tracks.iter().map(|t| t.width).collect::<Vec<_>>();
+    let width = |p: &Person| widths(p).into_iter().max().unwrap();
     assert!((210_000..=350_000).contains(&width(&p)), "{}", width(&p));
     let needed = width(&p);
+    // It is as narrow as the pads there.
+    let sides = widths(&p);
+    assert_eq!((sides[0], *sides.last().unwrap()), (200_000, 200_000), "{sides:?}");
     // What the person has chosen counts more.
     p.app.run(Command::Undo);
     p.clicks(10.0, 10.0);
@@ -355,6 +359,13 @@ fn a_fast_track_gets_its_width_by_itself() {
     p.clicks(50.0, 10.0);
     p.waits_for_advice();
     assert!(width(&p) > needed, "{needed}");
+    // Also that it keeps its width.
+    p.app.run(Command::Undo);
+    p.app.use_necks(false);
+    p.clicks(10.0, 10.0);
+    p.clicks(50.0, 10.0);
+    p.waits_for_advice();
+    assert!(widths(&p).iter().all(|&w| w == width(&p)), "{:?}", widths(&p));
 }
 
 #[test]

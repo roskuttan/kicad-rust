@@ -56,6 +56,9 @@ pub struct Settings {
     /// Finish the whole track with a click, not only up to the last corner.
     pub fix_all: bool,
     pub corners: CornerMode,
+    /// Make tracks narrower at pads that are smaller than they are, and where there is no room for
+    /// them at a pad.
+    pub necks: bool,
     /// How much longer a track along an obstacle may get before it goes around another way.
     pub hug_limit: f64,
     /// Do nothing better than KiCad's router. Only for comparing the two step by step.
@@ -85,6 +88,7 @@ impl Default for Settings {
             auto_posture: true,
             fix_all: true,
             corners: CornerMode::default(),
+            necks: true,
             hug_limit: 1.5,
             like_kicad: false,
         }

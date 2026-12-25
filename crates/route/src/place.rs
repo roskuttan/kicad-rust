@@ -8,6 +8,8 @@ use crate::dir::{CornerMode, Dir, Turn, is_one_of};
 use crate::item::{Item, Kinds, Layers, Net};
 use crate::lay::Lay;
 use crate::line::{Line, LineVia};
+use crate::maze::Port;
+use crate::neck::{Legs, Neck, Room, gather, in_the_way, sharpness};
 use crate::optimize::{Effort, Optimizer};
 use crate::seg::{Line as _, distance};
 use crate::settings::{Mode, Settings, Sizes, Tidying};
@@ -616,13 +618,86 @@ impl Placer {
     }
 }
 
+impl Placer {
+    /// How sharp the corner is where a track goes on in some direction.
+    fn sharpness_to(&self, dir: Dir) -> u8 {
+        let trace = self.trace().chain;
+        if trace.sides() == 0 { 0 } else { sharpness(last_dir(&trace).turn(dir)) }
+    }
+
+    fn necks_from(&self, world: &World, at: Pt, sizes: Sizes) -> Option<Vec<Neck>> {
+        let layers = Layers::one(self.layer);
+        let line = Line { width: sizes.width, layers, ..self.head.clone() };
+        let line = line.along(Chain::default());
+        let room = |kinds| Room { world, node: self.node, line: line.clone(), kinds };
+        self.net.is_some().then_some(())?;
+        gather(in_the_way(self.settings.mode), |kinds| room(kinds).necks(at, sizes))
+    }
+}
+
+impl Legs for Placer {
+    fn necks(&self, world: &World, sizes: Sizes) -> Option<Vec<Neck>> {
+        self.necks_from(world, self.start, sizes)
+    }
+
+    fn necks_at(&self, world: &World, to: Pt, at: ItemId, sizes: Sizes) -> Option<Vec<Neck>> {
+        let item = world.item(at);
+        let is_own = item.net == self.net && item.layers.has(self.layer) && !item.is_track();
+        is_own.then(|| self.necks_from(world, to, sizes))?
+    }
+
+    fn follow(&mut self, world: &mut World, ways: &[Chain], target: Option<(Pt, ItemId)>) -> bool {
+        self.goes_along(world, &ways[0], ways[0].last(), target.map(|t| t.1))
+    }
+
+    fn go_to_neck(&mut self, world: &mut World, neck: &Neck, other: bool) -> Option<u8> {
+        let to = neck.end();
+        if other {
+            self.flip(world);
+        }
+        self.go_to(world, to, None);
+        (self.end == to).then(|| self.sharpness_to(neck.dir().opposite()))
+    }
+
+    fn attempts(&self) -> usize {
+        self.attempts()
+    }
+
+    fn way_between(
+        &self,
+        world: &World,
+        from: &[Port],
+        into: &[Port],
+        to: Pt,
+        attempt: usize,
+    ) -> Option<(usize, usize, Vec<Chain>)> {
+        let (start, end, way) = self.way_between(world, from, into, to, attempt)?;
+        Some((start, end, vec![way]))
+    }
+
+    fn rest(&mut self, world: &mut World) {
+        if let Some(last) = self.last.take().filter(|&l| world.is_alive(l)) {
+            world.kill(last);
+        }
+    }
+
+    fn take_way(&mut self, other: &Placer) {
+        self.head.clone_from(&other.head);
+        self.tail.clone_from(&other.tail);
+        self.trail.clone_from(&other.trail);
+        (self.dir, self.from, self.last_to) = (other.dir, other.from, other.last_to);
+    }
+}
+
 impl Lay for Placer {
+    fn lead(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
+        self.find_way(world, to, target)
+    }
+
     fn go_to(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
         let target = target.filter(|&t| world.exists(t));
         let target_depth = target.and_then(|t| world.depth_of(t));
-        if let Some(last) = self.last.take() {
-            world.kill(last);
-        }
+        self.rest(world);
         self.target = target;
         self.step(world, to);
         let line = if self.head.chain.is_empty() { &self.tail } else { &self.head };
@@ -850,18 +925,20 @@ impl Lay for Placer {
         self.dir = self.first_dir;
         self.trail.clear();
         self.clear_line();
-        self.go_to(world, self.end, None);
+        if self.settings.like_kicad {
+            self.go_to(world, self.end, None);
+        }
         true
     }
 
-    fn set_via(&mut self, with_via: bool) {
+    fn set_via(&mut self, _world: &mut World, with_via: bool) {
         self.with_via = with_via;
         if !with_via {
             self.head.remove_via();
         }
     }
 
-    fn flip(&mut self) {
+    fn flip(&mut self, _world: &mut World) {
         let trace = self.trace();
         if !self.trail.is_chosen() && trace.chain.sides() > 0 {
             self.trail.set_dirs(Dir::along(&trace.chain.side(0)), Dir::NONE);
