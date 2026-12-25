@@ -561,7 +561,7 @@ impl Problem {
 
         let mut is_new_outline = false;
         let area = if has_no_outline {
-            let (bounds, is_new) = frame(board, &parts);
+            let (bounds, is_new) = frame(board, &parts, options.room);
             is_new_outline = is_new;
             rectangle(&bounds)
         } else {

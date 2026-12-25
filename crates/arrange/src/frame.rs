@@ -10,9 +10,6 @@ use ecad_poly::PolySet;
 use ecad_roles::Kind;
 use ecad_shape::item::drawing;
 
-/// How much larger than its parts a board is, with two copper layers and with more. Finished boards
-/// lie around 1.8.
-const ROOM: [f64; 2] = [2.1, 1.8];
 /// Its width compared with its height.
 const ASPECT: f64 = 1.4;
 /// How much of the edge connectors may take.
@@ -24,8 +21,8 @@ pub fn rectangle(r: &Rect) -> PolySet {
     vec![r.min, pt(r.max.x, r.min.y), r.max, pt(r.min.x, r.max.y)].into()
 }
 
-/// The board to begin with, and whether it is a new one that nobody drew.
-pub fn frame(board: &Board, parts: &[Part]) -> (Rect, bool) {
+/// The board to begin with, which is `room` times as large as its parts, and whether it is a new one that nobody drew.
+pub fn frame(board: &Board, parts: &[Part], room: f64) -> (Rect, bool) {
     let drawn = board.shapes.iter().filter(|s| s.layers.contains(Layer::EDGE));
     let drawn = drawn.flat_map(|s| drawing(&s.geometry, 0, false, 10_000)).fold(Rect::EMPTY, |a, s| a.union(s.bounds()));
     if drawn.size().0 > i64::from(MM) && drawn.size().1 > i64::from(MM) {
@@ -35,8 +32,7 @@ pub fn frame(board: &Board, parts: &[Part]) -> (Rect, bool) {
     let mm = f64::from(MM);
     let boxes = |p: &Part| shifted(&p.shapes[usize::from(p.home.pose)].extent, p.home.at);
     let area: f64 = [0, 1].map(|side| parts.iter().filter(|p| p.side == side).map(|p| p.area).sum()).into_iter().fold(0.0, f64::max);
-    let copper = board.layers.iter().filter(|l| l.layer.is_copper()).count();
-    let mut height = (area * ROOM[usize::from(copper > 2)] / ASPECT).sqrt().max(10.0);
+    let mut height = (area * room / ASPECT).sqrt().max(10.0);
     let is_facing = |p: &&Part| p.edge.as_ref().is_some_and(|e: &EdgeWish| e.is_facing);
     let wide = |p: &Part| p.shapes[0].extent.size().0.max(p.shapes[0].extent.size().1) as f64 / mm;
     let taken: f64 = parts.iter().filter(is_facing).map(wide).sum();

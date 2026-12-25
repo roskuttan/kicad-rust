@@ -74,7 +74,9 @@ pub fn place_and_route_with(
     let is_large = board.footprints.len() > MANY;
     for round in 0..if is_large { 1 } else { ROUNDS } {
         let count = if is_large { 1 } else { options.count };
-        let options = Options { seed: options.seed.wrapping_add(round), count, ..options.clone() };
+        // If a small board is too tight, the next one is larger.
+        let room = options.room + 0.3 * round as f64;
+        let options = Options { seed: options.seed.wrapping_add(round), count, room, ..options.clone() };
         watch.begin("placing the parts");
         let search = || arrange(board, roles.clone(), &options, &|_| !watch.is_stopped());
         let layouts = compute.pool.install(search);
