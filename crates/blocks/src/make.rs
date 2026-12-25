@@ -119,7 +119,6 @@ pub fn make(
         path: &path,
         old: &old,
         uuid: &uuid,
-        moves: &moves,
     };
     let mut why = None;
     let made = design.edit_all("Make a block", |all| work.carry_out(all, new, &mut why));
@@ -235,8 +234,6 @@ struct Work<'a> {
     old: &'a Old,
     /// The box of the block.
     uuid: &'a str,
-    /// The paths of the sheets that the parts were on, and those of the block on each.
-    moves: &'a [(String, String)],
 }
 
 impl Work<'_> {

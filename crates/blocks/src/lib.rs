@@ -3,6 +3,7 @@
 //!
 //! [`make`] turns chosen parts into a block, [`put`] uses the page of a block once more, and
 //! [`Shelf`] keeps blocks for other projects, in the form that KiCad has for its design blocks.
+//! [`ready`] has circuits that nearly every board needs, with calculated values.
 //! Each is one step to undo, and is refused if anything would be connected in another way.
 
 mod cut;
@@ -10,6 +11,7 @@ mod draw;
 mod flow;
 mod make;
 mod put;
+pub mod ready;
 mod shelf;
 
 pub use make::{Made, make};
