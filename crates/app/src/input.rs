@@ -67,6 +67,8 @@ pub enum Event {
     File(PathBuf),
     /// A new project was asked for, at `folder/name`.
     Create(PathBuf),
+    /// The script gets this file.
+    SaveScript(PathBuf),
     /// The graphics cards of this computer.
     Cards(Vec<crate::prefs::Card>),
     LostFocus,

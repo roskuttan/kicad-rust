@@ -2,6 +2,7 @@
 //! card.
 
 pub mod app;
+mod book;
 pub mod camera;
 pub mod change;
 mod create;

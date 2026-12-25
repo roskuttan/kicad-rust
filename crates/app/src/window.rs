@@ -24,6 +24,7 @@ enum Call {
     Redraw,
     Open(PathBuf),
     Create(PathBuf),
+    SaveScript(PathBuf),
     Cards(Vec<Card>),
 }
 
@@ -115,6 +116,9 @@ impl Shell {
         app.depth.folder = crate::space::models_folder();
         app.set_prefs(prefs::load());
         app.kept = Kept::load();
+        if let Some(file) = recent::own_file("scripts.json", "XDG_STATE_HOME", ".local/state") {
+            app.scripts.load(file);
+        }
         app.home = crate::welcome::home();
         if let Some(file) = &self.file {
             app.open(file.clone());
@@ -133,6 +137,14 @@ impl Shell {
             clipboard: None,
             closing: false,
         })
+    }
+}
+
+fn script_dialog(dialog: rfd::AsyncFileDialog, folder: Option<PathBuf>) -> rfd::AsyncFileDialog {
+    let dialog = dialog.add_filter("Script", &["kern"]);
+    match folder {
+        Some(folder) => dialog.set_directory(folder),
+        None => dialog,
     }
 }
 
@@ -181,6 +193,16 @@ impl Open {
                 }
                 Request::Keep => self.app.kept.save(),
                 Request::ChooseFile => self.choose(proxy),
+                Request::ChooseScript(folder) => {
+                    let dialog = rfd::AsyncFileDialog::new().set_title("Open a script");
+                    self.ask(proxy, script_dialog(dialog, folder), false);
+                }
+                Request::NameScript(folder, name) => {
+                    let dialog = rfd::AsyncFileDialog::new().set_title("Save the script");
+                    let dialog = dialog.set_file_name(format!("{name}.kern"));
+                    self.ask(proxy, script_dialog(dialog, folder), true);
+                }
+                Request::KeepScripts => self.app.scripts.keep(),
                 Request::NameProject => self.name_project(proxy),
                 Request::Close => self.closing = true,
                 Request::Copy(text) => {
@@ -266,6 +288,26 @@ impl Open {
         });
     }
 
+    /// Asks for a script, or for a file to save one in.
+    fn ask(&mut self, proxy: &EventLoopProxy<Call>, dialog: rfd::AsyncFileDialog, save: bool) {
+        if self.choosing {
+            return;
+        }
+        self.choosing = true;
+        let dialog = dialog.set_parent(&self.window);
+        let proxy = proxy.clone();
+        let answer: std::pin::Pin<Box<dyn Future<Output = _> + Send>> =
+            if save { Box::pin(dialog.save_file()) } else { Box::pin(dialog.pick_file()) };
+        std::thread::spawn(move || {
+            let file = pollster::block_on(answer).map(|f| f.path().to_owned());
+            let call = match file {
+                Some(file) if save => Call::SaveScript(file),
+                file => Call::Open(file.unwrap_or_default()),
+            };
+            let _ = proxy.send_event(call);
+        });
+    }
+
     /// Asks for the name and place of a new project.
     fn name_project(&mut self, proxy: &EventLoopProxy<Call>) {
         if self.choosing {
@@ -319,6 +361,12 @@ impl ApplicationHandler<Call> for Shell {
         }
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(open) = &mut self.open {
+            open.app.scripts.keep();
+        }
+    }
+
     fn user_event(&mut self, _: &ActiveEventLoop, call: Call) {
         let Some(open) = &mut self.open else { return };
         match call {
@@ -332,6 +380,10 @@ impl ApplicationHandler<Call> for Shell {
             Call::Create(path) => {
                 open.choosing = false;
                 open.events.push(Event::Create(path));
+            }
+            Call::SaveScript(path) => {
+                open.choosing = false;
+                open.events.push(Event::SaveScript(path));
             }
             Call::Cards(cards) => open.events.push(Event::Cards(cards)),
         }
