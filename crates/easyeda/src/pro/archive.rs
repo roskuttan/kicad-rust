@@ -187,7 +187,8 @@ impl Loader {
         let head = &data[..data.len().min(400)];
         let head = String::from_utf8_lossy(head);
         let line = head.trim_start().lines().next().unwrap_or_default();
-        let is_old = line.strip_prefix('[').is_some_and(|l| l.trim_start().starts_with("\"DOCTYPE\""));
+        let is_old =
+            line.strip_prefix('[').is_some_and(|l| l.trim_start().starts_with("\"DOCTYPE\""));
         let is_new = line.starts_with("{\"type\"") && line.contains("||");
         if is_old {
             self.old(path, &String::from_utf8_lossy(data));

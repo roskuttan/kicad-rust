@@ -8,8 +8,8 @@ mod part;
 
 use crate::document::Document;
 use crate::record::{Group, Record};
-use ecad_geom::{Pt, pt};
 use build::Port;
+use ecad_geom::{Pt, pt};
 use ecad_import::schematic::{Direction, Schematic, Symbol};
 use ecad_import::{Level, PageNames, Report};
 use known::{Library, Placed};

@@ -5,10 +5,10 @@ use super::look::{at, corners, figure, pen, style, turned, words};
 use super::row::Row;
 use super::symbols::{Changes, Drawing, Purpose};
 use crate::board::{content, net_name};
+use crate::record::length;
 use crate::sheet::build::{Builder, Port, connect, shown};
 use crate::sheet::known::{Placed, hidden};
-use crate::record::length;
-use crate::sheet::look::{step, turn};
+use crate::sheet::look::{Words, step, turn};
 use ecad_geom::{HAlign, Nm, Pt, Rect, VAlign, pt};
 use ecad_import::board::TitleBlock;
 use ecad_import::lines::segments;
@@ -52,6 +52,8 @@ struct Component<'a> {
     drawing: &'a Drawing,
     /// The id of the symbol.
     symbol: String,
+    /// Whether larger values of y are further up.
+    up: bool,
 }
 
 impl<'a> Component<'a> {
@@ -70,31 +72,60 @@ impl<'a> Component<'a> {
         resolve(self.raw(name), &|n| self.raw(n).to_owned(), 4)
     }
 
-    /// What the part is worth, or its name. It gives the line that shows it, too.
-    fn worth(&self) -> (String, Option<&'a Row>) {
-        let line = |name: &str| self.about.get(name).copied();
-        let seen = |name: &str| line(name).filter(|r| r.yes("valueVisible"));
+    /// What the part is worth, or its name. It says which of its values shows it, too.
+    fn worth(&self) -> (String, &'static str) {
         let value = self.value("Value");
         // Many parts show their name where others show their value.
-        let names = ["Name", "Manufacturer Part"];
+        const NAMES: [&str; 2] = ["Name", "Manufacturer Part"];
         if !value.is_empty() {
-            let shown = seen("Value").or_else(|| {
-                names.iter().find_map(|n| seen(n).filter(|_| self.value(n) == value))
-            });
-            return (value, shown.or(line("Value")));
+            let is_same = |n: &&&str| self.is_seen(n) && self.value(n) == value;
+            let other = NAMES.iter().find(is_same).filter(|_| !self.is_seen("Value"));
+            return (value, other.unwrap_or(&"Value"));
         }
-        for name in names {
+        for name in NAMES {
             let value = self.value(name);
             if !value.is_empty() {
-                return (value, line(name));
+                return (value, name);
             }
         }
         let title = self.device.map(|d| d.title.trim()).filter(|t| !t.is_empty());
-        (title.map_or_else(|| self.drawing.symbol.name.clone(), str::to_owned), None)
+        (title.map_or_else(|| self.drawing.symbol.name.clone(), str::to_owned), "Name")
     }
 
-    fn at(&self, up: bool) -> Pt {
-        at(self.row, "x", "y", up).unwrap_or_default()
+    /// How a value is shown. What the part does not say itself is as its symbol has it.
+    fn line(&self, name: &str) -> Option<Row> {
+        let own = self.about.get(name);
+        let mut out = match self.drawing.about.get(name) {
+            Some(r) => r.clone(),
+            None => return own.copied().cloned(),
+        };
+        for (name, v) in own.iter().flat_map(|r| &r.values).filter(|(_, v)| !v.is_null()) {
+            out.values.insert(name.clone(), v.clone());
+        }
+        Some(out)
+    }
+
+    fn is_seen(&self, name: &str) -> bool {
+        self.line(name).is_some_and(|r| r.yes("valueVisible"))
+    }
+
+    /// The text of a value where it is on the sheet, if it is shown.
+    fn words(&self, name: &str, value: &str) -> Option<(Words, bool)> {
+        let row = self.line(name)?;
+        let mut out = words(&row, value, self.up);
+        let is_own =
+            self.about.get(name).is_some_and(|r| r.get("x").is_some() && r.get("y").is_some());
+        if !is_own {
+            let turn = turned(self.row);
+            let t = &mut out.text;
+            t.at = step(self.at() + turn.apply(t.at));
+            (t.vertical, t.style) = t.style.before(turn.back(), t.vertical);
+        }
+        out.visible.then(|| (out, row.yes("keyVisible")))
+    }
+
+    fn at(&self) -> Pt {
+        at(self.row, "x", "y", self.up).unwrap_or_default()
     }
 }
 
@@ -159,16 +190,23 @@ impl<'a> Sheet<'a> {
                 report.item(Level::Lost, text, format!("{name} on {}", doc.title));
                 continue;
             };
-            components.push(Component { row, about: own, device, drawing, symbol });
+            components.push(Component { row, about: own, device, drawing, symbol, up: doc.up });
         }
         Sheet { doc, components, about }
+    }
+
+    /// What a part says about one of its pins.
+    fn about_pin(&self, c: &Component, pin: &str) -> impl Iterator<Item = &'a Row> {
+        let own = self.about.get(&format!("{}{pin}", c.row.id));
+        let own = own.or_else(|| self.about.get(&format!("{}-{pin}", c.row.id)));
+        own.into_iter().flatten().copied()
     }
 
     /// What a part says about its pins otherwise than the symbol does.
     fn changes(&self, c: &Component) -> Changes {
         let mut out = Changes::new();
         for (id, p) in c.drawing.all_pins() {
-            for r in self.about.get(&format!("{}{id}", c.row.id)).into_iter().flatten() {
+            for r in self.about_pin(c, id) {
                 let (key, value) = (r.text("key"), r.text("value"));
                 let same = match key.as_ref() {
                     "NAME" | "Pin Name" => super::symbols::pin_text(&value) == p.name,
@@ -239,8 +277,10 @@ pub fn draw(archive: &Archive, all: &Sheets, link: Link, report: &mut Report) ->
     let mut used: HashMap<(usize, usize), Used> = HashMap::new();
     for (reference, units) in group(&sheets) {
         let first = &sheets[units[0].1].components[units[0].2];
-        let changes: Changes =
-            units.iter().flat_map(|(_, s, i)| sheets[*s].changes(&sheets[*s].components[*i])).collect();
+        let changes: Changes = units
+            .iter()
+            .flat_map(|(_, s, i)| sheets[*s].changes(&sheets[*s].components[*i]))
+            .collect();
         let symbol = symbols.add(first.drawing.changed(&changes));
         for (i, name) in first.drawing.units.iter().enumerate() {
             if units.iter().all(|u| u.0 != i as u32 + 1) {
@@ -345,32 +385,28 @@ struct Maker<'a> {
 
 impl Maker<'_> {
     fn placed(&self, c: &Component, u: &Used) -> Placed {
-        Placed { symbol: u.symbol, unit: u.unit, at: c.at(self.up), turn: turned(c.row) }
+        Placed { symbol: u.symbol, unit: u.unit, at: c.at(), turn: turned(c.row) }
     }
 
-    /// A field where a line shows it, or a hidden one.
-    fn field(&self, name: &str, value: &str, line: Option<&Row>, at: Pt) -> Field {
-        let words = line.map(|r| words(r, value, self.up)).filter(|w| w.visible);
-        let mut field = match words {
-            Some(w) => shown(name, &content(value), &w),
-            None => hidden(name, content(value), at),
+    /// A field where the part shows it as `line`, or a hidden one.
+    fn field(&self, c: &Component, name: &str, line: &str, value: &str) -> Field {
+        let Some((words, show_name)) = c.words(line, value) else {
+            return hidden(name, content(value), c.at());
         };
-        field.show_name = !field.hidden && line.is_some_and(|r| r.yes("keyVisible"));
-        field
+        Field { show_name, ..shown(name, &content(value), &words) }
     }
 
     fn part(&mut self, c: &Component, u: &Used) {
         let placed = self.placed(c, u);
         let at = placed.at;
-        let line = |name: &str| c.about.get(name).copied();
         let (value, seen) = c.worth();
         let footprint = c.value("Footprint");
         let link = (self.link)(&u.reference, &footprint).unwrap_or_default();
         let about = [c.value("Description"), c.device.map_or("", |d| &d.description).to_owned()];
         let about = about.into_iter().find(|d| !d.is_empty()).unwrap_or_default();
         let mut fields = vec![
-            self.field("Reference", &u.reference, line("Designator"), at),
-            self.field("Value", &value, seen, at),
+            self.field(c, "Reference", "Designator", &u.reference),
+            self.field(c, "Value", seen, &value),
             hidden("Footprint", link, at),
             hidden("Datasheet", content(&c.value("Datasheet")), at),
             hidden("Description", content(&about), at),
@@ -388,7 +424,7 @@ impl Maker<'_> {
             let said = text.is_empty() || (name == "Name" && text == value);
             let taken = fields.iter().any(|f| f.name.eq_ignore_ascii_case(&name));
             if !said && !taken {
-                fields.push(self.field(&name, &text, line(&name), at));
+                fields.push(self.field(c, &name, &name, &text));
             }
         }
         let is_wanted = |name: &str| wanted(&c.value(name));
@@ -400,7 +436,7 @@ impl Maker<'_> {
     fn power(&mut self, c: &Component, u: &Used) {
         let placed = self.placed(c, u);
         let (at, name) = (placed.at, u.reference.as_str());
-        let mut value = self.field("Value", name, c.about.get("Global Net Name").copied(), at);
+        let mut value = self.field(c, "Value", "Global Net Name", name);
         name.clone_into(&mut value.value);
         let fields = vec![
             hidden("Reference", "#PWR", at),
@@ -426,15 +462,15 @@ impl Maker<'_> {
             PinKind::Output => Direction::Output,
             _ => Direction::Bidirectional,
         };
-        let mut style = c.about.get("Name").map(|r| style(r)).unwrap_or_default();
+        let mut style = c.line("Name").map(|r| style(&r)).unwrap_or_default();
         style.v_align = VAlign::Center;
-        let (at, way) = (c.at(self.up) + turn.apply(pin.at), pin.way.turned(turn));
+        let (at, way) = (c.at() + turn.apply(pin.at), pin.way.turned(turn));
         self.to.port(&Port { name, at, way, direction, style });
     }
 
     /// Two nets that are joined: a wire from one pin to the other, below the drawing.
     fn short(&mut self, c: &Component) -> Vec<Wire> {
-        let (at, turn) = (c.at(self.up), turned(c.row));
+        let (at, turn) = (c.at(), turned(c.row));
         for i in &c.drawing.symbol.items {
             if let SymbolThing::Figure(f) = &i.thing {
                 let mut f = f.clone();
@@ -522,12 +558,10 @@ impl Maker<'_> {
     fn open_pins(&self) -> Vec<Pt> {
         let mut out = Vec::new();
         for c in &self.sheet.components {
-            let (at, turn) = (c.at(self.up), turned(c.row));
+            let (at, turn) = (c.at(), turned(c.row));
             for (id, p) in c.drawing.all_pins() {
-                let about = self.sheet.about.get(&format!("{}{id}", c.row.id));
-                let is_open =
-                    |r: &&Row| r.text("key") == "NO_CONNECT" && r.yes("value");
-                if about.into_iter().flatten().any(is_open) {
+                let is_open = |r: &Row| r.text("key") == "NO_CONNECT" && r.yes("value");
+                if self.sheet.about_pin(c, id).any(is_open) {
                     out.push(step(at + turn.apply(p.at)));
                 }
             }
@@ -553,8 +587,7 @@ impl Maker<'_> {
     fn finish(mut self, project: &str, schematic: &str) -> Page {
         let frame = self.sheet.components.iter().find(|c| c.drawing.purpose == Purpose::Frame);
         let mut sheet = None;
-        let mut title =
-            TitleBlock { title: content(project), ..TitleBlock::default() };
+        let mut title = TitleBlock { title: content(project), ..TitleBlock::default() };
         if title.title.is_empty() {
             title.title = content(schematic);
         }
@@ -580,7 +613,7 @@ impl Maker<'_> {
                     title.comments.push(format!("{what}: {text}"));
                 }
             }
-            let (at, space) = (c.at(self.up), c.drawing.space);
+            let (at, space) = (c.at(), c.drawing.space);
             let (w, h) = space.size();
             if w > 0 && h > 0 {
                 sheet = Some(Rect::of([at + space.min, at + space.max]));

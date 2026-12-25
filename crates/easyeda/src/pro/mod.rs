@@ -72,9 +72,11 @@ fn read_design(name: &str, file: &Archive, d: &Design) -> Import {
     if let Some(sheets) = d.sheets {
         let (schematic, _) = sheet::draw(file, sheets, &|_, _| None, &mut out.report);
         out.schematic = Some(schematic);
-        let text = "EasyEDA does not tell pins that give power from those that take it, so the check for power inputs without a supply is off";
+        let text = "Parts of EasyEDA often call all their pins inputs, and do not tell those that give power, so the checks for inputs without a source are off";
         out.report.add(Level::Info, text);
-        out.schematic_severities.push(("power_pin_not_driven".to_owned(), Severity::Ignore));
+        for kind in ["power_pin_not_driven", "pin_not_driven"] {
+            out.schematic_severities.push((kind.to_owned(), Severity::Ignore));
+        }
     }
     out
 }

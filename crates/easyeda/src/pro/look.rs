@@ -48,7 +48,8 @@ pub fn pen(r: &Row) -> Pen {
     };
     let stroke = r.text("strokeColor");
     let width = r.number("strokeWidth").filter(|w| *w > 0.0 && *w != 1.0);
-    let width = if stroke == "none" { -1 } else { width.map_or(0, |w| length(w).clamp(100, 10_000_000)) };
+    let width =
+        if stroke == "none" { -1 } else { width.map_or(0, |w| length(w).clamp(100, 10_000_000)) };
     Pen { width, style, color: color(&stroke) }
 }
 

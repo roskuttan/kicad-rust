@@ -37,6 +37,8 @@ pub struct Drawing {
     /// The id of each pin, with its place in `symbol.items`.
     pins: Vec<(String, usize)>,
     pub values: Vec<(String, String)>,
+    /// How it shows those.
+    pub about: HashMap<String, Row>,
     /// The space it says it takes.
     pub space: Rect,
 }
@@ -108,8 +110,10 @@ impl Drawing {
             }
         }
         let own = about.get("").map_or(&[][..], Vec::as_slice).iter();
+        let own: Vec<(String, &Row)> = own.map(|r| (r.text("key").into_owned(), *r)).collect();
         let values: Vec<(String, String)> =
-            own.map(|r| (r.text("key").into_owned(), r.text("value").into_owned())).collect();
+            own.iter().map(|(k, r)| (k.clone(), r.text("value").into_owned())).collect();
+        let about = own.into_iter().map(|(k, r)| (k, r.clone())).collect();
         let prefix = find(&values, "Designator");
         let prefix = prefix.trim_end_matches(|c: char| !c.is_alphabetic() && c != '_');
         let field = |name: &str, value: &str| {
@@ -133,7 +137,8 @@ impl Drawing {
         };
         symbol.hide_together();
         symbol.bring_texts(Pt::default());
-        let drawing = Drawing { purpose, units, pins, values, space: space(doc, &symbol), symbol };
+        let space = space(doc, &symbol);
+        let drawing = Drawing { purpose, units, pins, values, about, space, symbol };
         (drawing, left_out)
     }
 
@@ -142,7 +147,6 @@ impl Drawing {
         let at = self.units.iter().position(|u| u == name);
         at.map(|i| i as u32 + 1).or((self.units.len() < 2).then_some(1))
     }
-
 
     /// All pins with their ids.
     pub fn all_pins(&self) -> impl Iterator<Item = (&str, &Pin)> {

@@ -127,9 +127,7 @@ fn sheet_names(kind: &str) -> &'static [&'static str] {
         ],
         "WIRE" => &["id", "lines", "line"],
         "BUS" => &["id", "lines", "line"],
-        "PIN" => {
-            &["id", "display", "", "x", "y", "length", "rotation", "color", "pinShape"]
-        }
+        "PIN" => &["id", "display", "", "x", "y", "length", "rotation", "color", "pinShape"],
         "PART" => &["id", "box"],
         "RECT" => &["id", "dotX1", "dotY1", "dotX2", "dotY2", "radiusX", "radiusY", "", "line"],
         "CIRCLE" => &["id", "centerX", "centerY", "radius", "line"],
@@ -277,9 +275,9 @@ fn board_names(kind: &str) -> &'static [&'static str] {
             "mirror",
             "locked",
         ],
-        "IMAGE" => &[
-            "id", "", "layerId", "startX", "startY", "width", "height", "angle", "mirror", "path",
-        ],
+        "IMAGE" => {
+            &["id", "", "layerId", "startX", "startY", "width", "height", "angle", "mirror", "path"]
+        }
         "OBJ" => &[
             "id", "", "layerId", "fileName", "startX", "startY", "width", "height", "angle",
             "mirror", "content",
@@ -388,7 +386,10 @@ mod tests {
         let old = from_list(old, true).unwrap();
         let new = from_pair(new).unwrap();
         assert_eq!((&old.values, new.ticket, new.live), (&new.row.values, 7, true));
-        assert_eq!((old.text("num"), old.text("padNet"), old.text("x")), ("B7".into(), "USB_N".into(), "".into()));
+        assert_eq!(
+            (old.text("num"), old.text("padNet"), old.text("x")),
+            ("B7".into(), "USB_N".into(), "".into())
+        );
     }
 
     #[test]
