@@ -5,6 +5,7 @@ mod info;
 mod netlist;
 mod place;
 mod roundtrip;
+mod script;
 mod update;
 
 use std::process::ExitCode;
@@ -24,6 +25,9 @@ ecad: tools for KiCad boards and schematics
       --delete-extra  --by-reference  --keep-footprints  --locked-too
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin
+  ecad script BOARD SCRIPT      read and change a board with a script; \"-\" reads it from the input
+      -o FILE  save there       --try  save nothing
+  ecad script --guide           how to write scripts, also for a language model
 ";
 
 type Outcome = Result<ExitCode, Box<dyn std::error::Error>>;
@@ -39,6 +43,11 @@ fn main() -> ExitCode {
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
+        ["script", "--guide"] => {
+            print!("{}", ecad_script::GUIDE);
+            Ok(ExitCode::SUCCESS)
+        }
+        ["script", board, script, options @ ..] => script::run(board, script, options),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),
         [] | ["help" | "--help" | "-h", ..] => {
             print!("{HELP}");

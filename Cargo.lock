@@ -571,6 +571,7 @@ dependencies = [
  "ecad-render",
  "ecad-scene",
  "ecad-schematic",
+ "ecad-script",
  "ecad-sexpr",
  "ecad-update",
  "png",
@@ -721,6 +722,23 @@ dependencies = [
  "ecad-project",
  "ecad-sexpr",
  "rayon",
+]
+
+[[package]]
+name = "ecad-script"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-poly",
+ "ecad-project",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "kern-script",
 ]
 
 [[package]]
@@ -1343,6 +1361,20 @@ dependencies = [
  "futures-util",
  "tokio",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "kern-math"
+version = "0.1.0"
+source = "git+https://github.com/roskuttan/PartScript?rev=313e1607e4995c9f13b70fe4b592a983b02d83c7#313e1607e4995c9f13b70fe4b592a983b02d83c7"
+
+[[package]]
+name = "kern-script"
+version = "0.1.0"
+source = "git+https://github.com/roskuttan/PartScript?rev=313e1607e4995c9f13b70fe4b592a983b02d83c7#313e1607e4995c9f13b70fe4b592a983b02d83c7"
+dependencies = [
+ "kern-math",
+ "rayon",
 ]
 
 [[package]]
