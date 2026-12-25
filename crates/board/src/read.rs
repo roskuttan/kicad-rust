@@ -157,11 +157,28 @@ impl Board {
                 _ => others.push((head.to_owned(), n)),
             }
         }
+        if board.layers.is_empty() {
+            board.layers = usual_layers();
+        }
         (board.nets, board.warnings) = (r.nets, r.warnings);
         (board.footprints, board.tracks, board.vias) = (footprints, tracks, vias);
         (board.zones, board.shapes, board.texts, board.others) = (zones, shapes, texts, others);
         Ok(board)
     }
+}
+
+/// What KiCad gives a board that lists no layers.
+fn usual_layers() -> Vec<LayerDef> {
+    let user = (1..=4).filter_map(|n| Layer::from_name(&format!("User.{n}")));
+    (0..Layer::RESCUE.index())
+        .filter_map(Layer::from_index)
+        .filter(|l| !l.is_copper() || l.is_outer_copper())
+        .chain(user)
+        .map(|layer| {
+            let kind = if layer.is_copper() { "signal" } else { "user" };
+            LayerDef { layer, user_name: None, kind: kind.to_owned() }
+        })
+        .collect()
 }
 
 struct Reader<'a> {
@@ -681,12 +698,15 @@ impl<'a> Reader<'a> {
             via.position = self.point(at);
         }
         via.set_size(self.length(node, "size").unwrap_or(0));
-        via.drill = self.length(node, "drill").unwrap_or(0);
         if let Some(l) = doc.find(node, "layers") {
             let (a, b) = (self.text(l, 0), self.text(l, 1));
             (via.top, via.bottom) = (self.find_layer(l, &a), self.find_layer(l, &b));
         }
         via.net = self.net(node);
+        via.drill = match self.length(node, "drill") {
+            Some(d) => d,
+            None => self.class_drill(&via),
+        };
         via.locked = self.flag(node, "locked");
         via.tented = self.front_back(node, "tenting");
         via.unconnected = self.unconnected(node);
@@ -704,6 +724,26 @@ impl<'a> Reader<'a> {
             }
         }
         via
+    }
+
+    /// Boards up to KiCad 4 leave a via's hole to its net class.
+    fn class_drill(&self, via: &Via) -> Nm {
+        let doc = self.doc;
+        let name = self.nets.get(via.net.0 as usize).map_or("", String::as_str);
+        let has_net = |&class: &NodeId| {
+            doc.find_all(class, "add_net").any(|n| doc.arg(n, 0).is_some_and(|a| doc.text(a) == name))
+        };
+        let classes = || doc.find_all(doc.root(), "net_class");
+        let (word, usual) = match via.kind {
+            ViaKind::Micro => ("uvia_drill", 100_000),
+            _ => ("via_drill", 300_000),
+        };
+        classes()
+            .find(has_net)
+            .or(classes().next())
+            .and_then(|class| doc.find(class, word))
+            .and_then(|n| parse_mm(doc.raw(doc.arg(n, 0)?)))
+            .unwrap_or(usual)
     }
 
     fn chain(&mut self, pts: NodeId) -> Chain {
