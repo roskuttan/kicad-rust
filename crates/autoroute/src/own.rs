@@ -1,13 +1,9 @@
 //! What a net itself has in the maps, so that ways for many nets can be searched at the same time
 //! while all are counted.
 
-use crate::grid::{BLOCKED, FREE, MOST_COUNTED, Maps, SQUARE, Span, USE_BITS};
+use crate::grid::{BLOCKED, FREE, Maps, Rough, SQUARE, Span, USE_BITS};
 
 const NONE: usize = usize::MAX;
-/// In [`Own::rough`]: the same as for any other net.
-const SAME: u8 = 254;
-/// No point of the square can be used.
-pub const SHUT: u8 = 255;
 
 /// The cells where the copper of a net is counted, of the maps that matter to it.
 #[derive(Default)]
@@ -19,7 +15,7 @@ pub struct Own {
     /// Bits that are set, as the first and the one after the last.
     marked: Vec<(usize, usize)>,
     /// For squares of the wide, the thin and the via map, how many other nets are in the way.
-    rough: [Vec<u8>; 3],
+    rough: [Vec<Rough>; 3],
     changed: Vec<(usize, u32)>,
 }
 
@@ -80,7 +76,7 @@ impl Own {
             let size = size * grid.square_rows * grid.square_columns;
             if list.len() != size {
                 list.clear();
-                list.resize(size, SAME);
+                list.resize(size, Rough::SAME);
             }
         }
         for &(slot, i) in &squares {
@@ -89,14 +85,11 @@ impl Own {
                 1 => (&maps.tracks[neck].cells, self.tracks[neck]),
                 _ => (&maps.vias[via].cells, self.vias),
             };
-            let mut least = SHUT;
-            grid.in_square(i as usize, |cell| {
+            let others = |cell: usize| {
                 let owner = cells[cell] & BLOCKED;
-                if owner == FREE || owner == net {
-                    least = least.min(self.others(cells[cell], start + cell).min(MOST_COUNTED) as u8);
-                }
-            });
-            self.rough[slot][i as usize] = least;
+                (owner == FREE || owner == net).then(|| self.others(cells[cell], start + cell))
+            };
+            self.rough[slot][i as usize] = grid.rough(i as usize, others);
         }
         self.changed = squares;
     }
@@ -106,7 +99,7 @@ impl Own {
             fill(&mut self.bits, from, to, false);
         }
         for (slot, i) in self.changed.drain(..) {
-            self.rough[slot][i as usize] = SAME;
+            self.rough[slot][i as usize] = Rough::SAME;
         }
     }
 
@@ -126,13 +119,11 @@ impl Own {
         if all == 0 { 0 } else { all - (self.bits[bit / 64] >> (bit % 64) & 1) as u32 }
     }
 
-    /// The least of the others in a square: of the wide tracks, the thin ones or the vias.
+    /// What others have in a square: of the wide tracks, the thin ones or the vias.
     #[inline]
-    pub fn in_square(&self, slot: usize, i: usize, of_all: &[u8]) -> u8 {
-        match self.rough[slot][i] {
-            SAME => of_all[i],
-            own => own,
-        }
+    pub fn in_square(&self, slot: usize, i: usize, of_all: &[Rough]) -> Rough {
+        let own = self.rough[slot][i];
+        if own == Rough::SAME { of_all[i] } else { own }
     }
 }
 

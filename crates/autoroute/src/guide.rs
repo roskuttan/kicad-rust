@@ -1,8 +1,7 @@
 //! A rough look at a search from its end, on squares of a few points each. It tells the search on
 //! the points how far it still is to the end from everywhere, around all that is in the way.
 
-use crate::grid::{SQUARE, STEPS};
-use crate::own::SHUT;
+use crate::grid::{Rough, SQUARE, STEPS};
 use crate::search::{Heap, Query, Window};
 
 /// How many steps the distances may be too long, as they are from the middle of squares.
@@ -15,8 +14,8 @@ struct Square {
     is_done: bool,
     /// What it costs to the end.
     left: f32,
-    /// What a step costs.
-    factor: f32,
+    /// What a step costs that goes across, and one down.
+    factors: [f32; 2],
 }
 
 /// Room for the squares, kept from one search to the next.
@@ -31,6 +30,7 @@ pub struct Guide {
     front: f32,
     /// Squares of the whole grid with starts on planes.
     pub on_planes: Vec<u32>,
+    pub seen: u64,
 }
 
 impl Guide {
@@ -59,9 +59,9 @@ impl Guide {
     fn open(&mut self, look: &Look<'_>, i: usize) -> Option<&mut Square> {
         let s = &mut self.squares[i];
         if s.round != self.round {
-            *s = Square { round: self.round, is_done: false, left: f32::INFINITY, factor: look.factor(i) };
+            *s = Square { round: self.round, is_done: false, left: f32::INFINITY, factors: look.factors(i) };
         }
-        (!s.is_done && s.factor < f32::INFINITY).then_some(s)
+        (!s.is_done && s.factors[0] < f32::INFINITY).then_some(s)
     }
 
     fn reach(&mut self, look: &Look<'_>, i: usize, cost: f32) {
@@ -124,6 +124,7 @@ impl Guide {
         let mut enough = f32::INFINITY;
         self.front = f32::INFINITY;
         self.on_planes.clear();
+        self.seen = 0;
         while let Some((cost, i)) = self.heap.pop() {
             let i = i as usize;
             if self.squares[i].is_done {
@@ -134,6 +135,7 @@ impl Guide {
                 break;
             }
             self.squares[i].is_done = true;
+            self.seen += 1;
             if let Ok(s) = starts.binary_search_by_key(&(i as u32), |s| s.0) {
                 enough = enough.min((cost + starts[s].1) * 1.15 + 40.0);
             }
@@ -145,7 +147,7 @@ impl Guide {
                     enough = enough.min(cost * 1.15 + 40.0);
                 }
             }
-            let own = self.squares[i].factor;
+            let own = self.squares[i].factors;
             for (d, (dx, dy)) in STEPS.iter().enumerate() {
                 let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                 if nx < 0 || ny < 0 || nx as usize >= columns || ny as usize >= rows {
@@ -155,7 +157,8 @@ impl Guide {
                 let axis = [0, 2, 1, 2][d & 3];
                 let long = if axis == 2 { std::f32::consts::SQRT_2 } else { 1.0 } * SQUARE as f32;
                 let Some(s) = self.open(&look, n) else { continue };
-                let cost = cost + long * q.costs.layers[layer][axis] * (s.factor + own) / 2.0;
+                let along = |f: [f32; 2]| if axis == 2 { f[0].max(f[1]) } else { f[axis] };
+                let cost = cost + long * q.costs.layers[layer][axis] * (along(s.factors) + along(own)) / 2.0;
                 if cost < s.left {
                     s.left = cost;
                     self.heap.push((cost, n as u32));
@@ -178,9 +181,11 @@ struct Look<'q> {
     top: usize,
     columns: usize,
     rows: usize,
-    wide: &'q [u8],
-    neck: &'q [u8],
-    vias: &'q [u8],
+    wide: &'q [Rough],
+    neck: &'q [Rough],
+    vias: &'q [Rough],
+    /// Each net in the way.
+    conflict: f32,
 }
 
 impl<'q> Look<'q> {
@@ -197,6 +202,7 @@ impl<'q> Look<'q> {
             wide: &q.maps.tracks[wide as usize].rough,
             neck: &q.maps.tracks[neck as usize].rough,
             vias: &q.maps.vias[q.maps.via_of[q.class] as usize].rough,
+            conflict: q.costs.conflict,
         }
     }
 
@@ -205,27 +211,34 @@ impl<'q> Look<'q> {
         (i / self.columns % self.rows + self.top) * self.q.maps.grid.square_columns + i % self.columns + self.left
     }
 
-    fn cost(&self, others: u8) -> f32 {
-        match others {
-            SHUT => f32::INFINITY,
-            0 => 1.0,
-            _ => 1.0 + self.q.costs.conflict * others as f32,
-        }
-    }
-
-    fn factor(&self, i: usize) -> f32 {
+    fn factors(&self, i: usize) -> [f32; 2] {
+        /// Of nets in part of a square, if nets must not cross each other.
+        const PARTLY: f32 = 20.0;
         let grid = &self.q.maps.grid;
         let (layer, i) = (i / (self.columns * self.rows), self.whole(i));
         let all = layer * grid.square_rows * grid.square_columns + i;
         let own = self.q.own;
-        let f = self.cost(own.in_square(0, all, self.wide)).min(self.q.costs.neck * self.cost(own.in_square(1, all, self.neck)));
-        if f == f32::INFINITY { f } else { f * (1.0 + self.q.maps.least_history(layer, i)) }
+        let cost = |r: Rough, times: f32| {
+            if r == Rough::SHUT || r.least > 0 && self.conflict == f32::INFINITY {
+                return [f32::INFINITY; 2];
+            }
+            let each = self.conflict.min(if self.conflict == f32::INFINITY { PARTLY } else { f32::MAX }) / SQUARE as f32;
+            [times * (1.0 + each * r.across as f32), times * (1.0 + each * r.down as f32)]
+        };
+        let wide = cost(own.in_square(0, all, self.wide), 1.0);
+        let neck = cost(own.in_square(1, all, self.neck), self.q.costs.neck);
+        let history = 1.0 + self.q.maps.least_history(layer, i);
+        [wide[0].min(neck[0]) * history, wide[1].min(neck[1]) * history]
     }
 
     fn via_cost(&self, i: usize) -> f32 {
         let i = self.whole(i);
-        let f = self.cost(self.q.own.in_square(2, i, self.vias));
+        let r = self.q.own.in_square(2, i, self.vias);
+        if r == Rough::SHUT || r.least > 0 && self.conflict == f32::INFINITY {
+            return f32::INFINITY;
+        }
         let via = self.q.costs.via;
-        if f == f32::INFINITY { f } else { via * (1.0 + self.q.maps.least_history(self.q.maps.grid.layers, i)) + (f - 1.0) * via.max(4.0) }
+        let others = if r.least == 0 { 0.0 } else { self.conflict * r.least as f32 };
+        via * (1.0 + self.q.maps.least_history(self.q.maps.grid.layers, i)) + others * via.max(4.0)
     }
 }

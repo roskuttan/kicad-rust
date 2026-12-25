@@ -7,7 +7,6 @@
 //! Points next to obstacles are shifted by up to half a step to where a track just fits, so gaps
 //! that are only as wide as a track are found although they are not on the grid.
 
-use crate::own::SHUT;
 use crate::solid::point_to_side;
 use crate::task::{SLACK, Task, Thing, ViaSize};
 use ecad_geom::{Nm, Rect, Vec2};
@@ -60,7 +59,7 @@ pub struct TrackMap {
     pub cells: Vec<u32>,
     /// For each square, the least number of nets in the way at points for all nets, or
     /// [`SHUT`](crate::own::SHUT). Planes have none.
-    pub rough: Vec<u8>,
+    pub rough: Vec<Rough>,
 }
 
 /// Where vias of one kind can be.
@@ -70,7 +69,7 @@ pub struct ViaMap {
     pub size: ViaSize,
     pub cells: Vec<u32>,
     /// As for tracks.
-    pub rough: Vec<u8>,
+    pub rough: Vec<Rough>,
     pub shift: Vec<[i16; 2]>,
 }
 
@@ -107,7 +106,24 @@ pub struct Maps {
 }
 
 /// More nets in the way of a square are not told apart.
-pub const MOST_COUNTED: u32 = 250;
+const MOST_COUNTED: u32 = 250;
+
+/// How much is in the way in a square: each a number of other nets.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Rough {
+    /// At the point where the fewest are, or [`SHUT`](Rough::SHUT).
+    pub least: u8,
+    /// Summed over the steps through the square from side to side, and down.
+    pub across: u8,
+    pub down: u8,
+}
+
+impl Rough {
+    /// No point of the square can be used.
+    pub const SHUT: Rough = Rough { least: 255, across: 255, down: 255 };
+    /// Stands for the same as for all nets.
+    pub const SAME: Rough = Rough { least: 254, ..Rough::SHUT };
+}
 /// The outlines of planes have corners instead of arcs, which takes a bit off their copper.
 const PLANE_ROUNDING: f64 = 20_000.0;
 /// Points along each side of a block with a common history.
@@ -128,6 +144,30 @@ impl Grid {
             let row = (layer * self.rows + y) * self.columns;
             (row + x..row + (x + SQUARE).min(self.columns)).for_each(&mut f);
         }
+    }
+
+    /// Sums a square up. `others` says how many nets are in the way at a point, if it can be used.
+    pub fn rough(&self, i: usize, others: impl Fn(usize) -> Option<u32>) -> Rough {
+        const NONE: u32 = u32::MAX;
+        let (mut columns, mut rows) = ([NONE; SQUARE], [NONE; SQUARE]);
+        let left = i % self.square_columns * SQUARE;
+        let mut row = 0;
+        self.in_square(i, |cell| {
+            let x = cell % self.columns - left;
+            if let Some(n) = others(cell) {
+                columns[x] = columns[x].min(n);
+                rows[row] = rows[row].min(n);
+            }
+            if cell % self.columns + 1 == ((left + SQUARE).min(self.columns)) {
+                row += 1;
+            }
+        });
+        let least = columns.into_iter().min().unwrap_or(NONE);
+        if least == NONE {
+            return Rough::SHUT;
+        }
+        let sum = |all: [u32; SQUARE]| all.into_iter().filter(|&n| n != NONE).sum::<u32>().min(MOST_COUNTED) as u8;
+        Rough { least: least.min(MOST_COUNTED) as u8, across: sum(columns), down: sum(rows) }
     }
 
     /// The columns and rows near a box, as far as they are on the grid.
@@ -228,18 +268,17 @@ impl Maps {
 
     fn find_squares(&mut self) {
         let grid = &self.grid;
-        let look = |cells: &[u32], layers: usize| -> (Vec<u8>, Vec<(u32, u32)>) {
+        let look = |cells: &[u32], layers: usize| -> (Vec<Rough>, Vec<(u32, u32)>) {
             let all = (0..layers * grid.square_rows * grid.square_columns).into_par_iter().map(|i| {
-                let (mut least, mut nets) = (SHUT, Vec::new());
+                let mut nets = Vec::new();
                 grid.in_square(i, |cell| match cells[cell] & BLOCKED {
-                    FREE => least = 0,
-                    BLOCKED => {}
+                    FREE | BLOCKED => {}
                     net if nets.contains(&(net, i as u32)) => {}
                     net => nets.push((net, i as u32)),
                 });
-                (least, nets)
+                (grid.rough(i, |cell| (cells[cell] & BLOCKED == FREE).then_some(cells[cell] >> USE_BITS)), nets)
             });
-            let (rough, nets): (Vec<u8>, Vec<_>) = all.unzip();
+            let (rough, nets): (Vec<Rough>, Vec<_>) = all.unzip();
             (rough, nets.into_iter().flatten().collect())
         };
         let mut of = vec![Vec::new(); self.of_net.len()];
@@ -442,13 +481,7 @@ impl Maps {
             };
             let row = (layer * self.grid.square_rows + s.row as usize) * self.grid.square_columns;
             for i in row + s.from as usize..row + s.to as usize {
-                let mut least = SHUT;
-                self.grid.in_square(i, |cell| {
-                    if cells[cell] & BLOCKED == FREE {
-                        least = least.min((cells[cell] >> USE_BITS).min(MOST_COUNTED) as u8);
-                    }
-                });
-                rough[i] = least;
+                rough[i] = self.grid.rough(i, |cell| (cells[cell] & BLOCKED == FREE).then_some(cells[cell] >> USE_BITS));
             }
         }
     }

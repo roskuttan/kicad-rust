@@ -124,7 +124,10 @@ impl<'a> Router<'a> {
         let entries: Vec<Entry> = (0..task.pins.len()).into_par_iter().map(|p| entry(task, &maps, &world, p)).collect();
         let layers = (0..task.layers.len()).map(|l| {
             let c = if task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 };
-            [c, c, c]
+            let off: f32 = std::env::var("DIR").ok().and_then(|d| d.parse().ok()).unwrap_or(1.2);
+            let first = std::env::var("FIRST").ok().and_then(|d| d.parse().ok()).unwrap_or(0);
+            let half = (1.0 + off) / 2.0;
+            if (l + first) % 2 == 0 { [c, c * off, c * half] } else { [c * off, c, c * half] }
         });
         let costs = Costs { via: (2.0 * MM / step) as f32, layers: layers.collect(), neck: 1.5, conflict: 0.5 };
         let threads = rayon::current_num_threads() + 1;
@@ -181,6 +184,10 @@ impl<'a> Router<'a> {
         self.say(|| format!("{} connections are impossible", self.routes.iter().map(|r| r.hopeless()).sum::<u32>()));
         self.negotiate(&nets, 60);
         self.settle_fights(&nets);
+        for (l, costs) in self.costs.layers.iter_mut().enumerate() {
+            *costs = [if self.task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 }; 3];
+        }
+        self.price_again();
         for _ in 0..3 {
             if self.watch.is_stopped() {
                 return;
@@ -196,6 +203,28 @@ impl<'a> Router<'a> {
         self.rescue(&nets);
     }
 
+    /// Finds what the wires cost with the current costs.
+    fn price_again(&mut self) {
+        let sheet = self.maps.grid.sheet;
+        for net in self.nets() {
+            let mut wires = std::mem::take(&mut self.routes[net as usize].wires);
+            for w in &mut wires {
+                let steps = w.nodes.windows(2).zip(&w.thin).map(|(s, &thin)| {
+                    let (layer, l) = (self.layer(s[0]), self.layer(s[1]));
+                    let ((ax, ay), (bx, by)) = (self.place(s[0]), self.place(s[1]));
+                    if layer != l {
+                        return self.costs.via * (1.0 + self.maps.history[self.maps.history_at(self.maps.grid.layers, ax, ay)]);
+                    }
+                    let long = (ax as f32 - bx as f32).hypot(ay as f32 - by as f32);
+                    long * self.costs.layers[layer][0] * if thin { self.costs.neck } else { 1.0 } * (1.0 + self.maps.history[self.maps.history_at(layer, bx, by)])
+                });
+                debug_assert!(sheet > 0);
+                w.cost = steps.sum();
+            }
+            self.routes[net as usize].wires = wires;
+        }
+    }
+
     /// Connections that are missing but may still be possible.
     pub fn missing(&self) -> u32 {
         self.routes.iter().map(|r| r.missing - r.hopeless()).sum()
@@ -208,7 +237,9 @@ impl<'a> Router<'a> {
 
     /// Lets nets cross each other again where some have no way, and looks for a better order.
     pub fn rescue(&mut self, nets: &[u32]) {
-        for (try_nr, conflict) in [1.0, 4.0, 0.5, 10.0].into_iter().enumerate() {
+        // What each try learns about crowded places helps the next one.
+        let mut learned = self.maps.history.clone();
+        for (try_nr, conflict) in [1.0, 4.0, 0.5, 10.0, 2.0, 1.0, 5.0, 0.5].into_iter().enumerate() {
             let before = self.missing();
             if before == 0 || self.watch.is_stopped() {
                 break;
@@ -216,7 +247,11 @@ impl<'a> Router<'a> {
             let old = self.routes.clone();
             self.costs.conflict = conflict;
             self.margin = 40 * (try_nr + 1);
+            self.maps.history.copy_from_slice(&learned);
             self.negotiate(nets, 40);
+            for (l, (new, bias)) in learned.iter_mut().zip(self.maps.history.iter().zip(&self.bias)) {
+                *l = bias + (new - bias) * 0.5;
+            }
             self.settle_fights(nets);
             self.mend(nets);
             self.say(|| format!("rescue: {before} missing to {}", self.missing()));
@@ -289,6 +324,8 @@ impl<'a> Router<'a> {
             }
             self.say(|| format!("round {round}: {} nets, {fights} wires in conflict, {} missing, {:.0} mm", again.len(), self.missing(), self.length()));
             self.watch.set(self.wanted.saturating_sub(self.missing() + fights as u32), self.wanted);
+            let st: Vec<u64> = crate::search::STATS.iter().map(|s| s.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
+            self.say(|| format!("   searches {}, guide {} us {} squares, search {} us {} nodes, failed {}, length {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6]));
             if self.log && (1..5).contains(&fights) && std::env::var("WHY").is_ok() {
                 self.tell_fights(nets);
             }
@@ -311,7 +348,7 @@ impl<'a> Router<'a> {
                 }
                 continue;
             }
-            self.costs.conflict = (self.costs.conflict * 1.35).min(1e4);
+            self.costs.conflict = (self.costs.conflict * 1.35).min(std::env::var("CAP").ok().and_then(|c| c.parse().ok()).unwrap_or(1e4));
             self.margin += 5;
             self.route(&again);
         }
