@@ -30,6 +30,7 @@ cargo run --release -p ecad-cli -- draw board.kicad_pcb board.png
 cargo run --release -p ecad-cli -- draw project.kicad_sch page.png
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
+cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language model (MCP)
 cargo run --release -p ecad-compare -- --nets path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards
 cargo run --release -p ecad-compare -- --fills path/to/boards

@@ -602,7 +602,7 @@ fn kind_of(s: Spot) -> u8 {
 
 /// Scripts measure from the drill and place origin, or from the lower left corner of the page if
 /// the board has none.
-fn origin(board: &Board) -> Pt {
+pub fn origin(board: &Board) -> Pt {
     let doc = &board.doc;
     let at = doc.find(doc.root(), "setup").and_then(|s| doc.find(s, "aux_axis_origin"));
     if let Some(n) = at {

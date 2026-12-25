@@ -576,6 +576,7 @@ dependencies = [
  "ecad-update",
  "png",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]

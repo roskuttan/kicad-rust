@@ -8,6 +8,8 @@ mod board;
 mod flat;
 mod values;
 
+pub use board::origin;
+
 use board::BoardWorld;
 use ecad_board::{Board, EditError};
 use ecad_sexpr::NodeId;
