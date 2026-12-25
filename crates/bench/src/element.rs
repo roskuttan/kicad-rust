@@ -4,10 +4,11 @@ use crate::cell::FULL;
 use crate::view::View;
 use ecad_board::NetId;
 use ecad_roles::{NetKind, PadRef};
+use std::collections::HashMap;
 use std::fmt::Write;
 
 /// Where a terminal of an element is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum End {
     Pad(PadRef),
     /// On a net, but not at a pad of the part.
@@ -24,8 +25,18 @@ impl End {
         }
     }
 
+    /// How much the voltage at this pad differs from that of its net, if it has a node of its own.
+    pub(crate) fn drop(self, view: &View, drops: &HashMap<PadRef, f64>) -> Option<f64> {
+        let End::Pad(r) = self else { return None };
+        self.net(view)?;
+        drops.get(&r).copied().filter(|v| v.abs() > 1e-7)
+    }
+
     /// All grounds are one node: they are joined somewhere, if only inside of a chip.
-    pub(crate) fn node(self, view: &View) -> String {
+    pub(crate) fn node(self, view: &View, drops: &HashMap<PadRef, f64>) -> String {
+        if let (Some(_), End::Pad(r)) = (self.drop(view, drops), self) {
+            return format!("d{}x{}", r.part, r.pad);
+        }
         match (self.net(view), self) {
             (Some(net), _) if view.roles.kind(net) == NetKind::Ground => "0".to_owned(),
             (Some(net), _) => format!("n{}", net.0),
@@ -99,17 +110,16 @@ const HOLDS: f64 = 0.001;
 const LOOKS: f64 = 100.0;
 
 impl Element {
-    /// Writes the element for the simulator. `i` tells it from the others. Gives the terminals
+    /// Writes the element for the simulator, at the nodes `n`. `i` tells it from the others. Gives the terminals
     /// whose currents flow into each of its ends.
     pub(crate) fn write(
         &self,
         i: usize,
         is_most: bool,
         is_charging: bool,
-        view: &View,
+        n: &[String],
         out: &mut String,
     ) -> Vec<Terminals> {
-        let n: Vec<String> = self.ends.iter().map(|e| e.node(view)).collect();
         let at = |device: &str, terminal: usize| vec![(format!("{device}{i}"), terminal)];
         let two = |device: &str| vec![at(device, 0), at(device, 1)];
         match self.does {
@@ -182,7 +192,7 @@ impl Element {
             }
             Does::Linear { volts, drop, ohms } => {
                 // One for a negative voltage is the same, seen from the other side.
-                let [input, output, g, _] = &n[..] else { return Vec::new() };
+                let [input, output, g, _] = n else { return Vec::new() };
                 let (sign, over) = if volts < 0.0 {
                     ("-", format!("v({g},{input})"))
                 } else {
@@ -198,7 +208,7 @@ impl Element {
                 vec![at("bi", 0), at("v", 1), Vec::new(), Vec::new()]
             }
             Does::Switching { volts, efficiency, is_up } => {
-                let [input, output, g, sense] = &n[..] else { return Vec::new() };
+                let [input, output, g, sense] = n else { return Vec::new() };
                 // It looks at the voltage behind its coil, and makes a bit more to get that right.
                 let set = match input == sense || output == sense {
                     true => format!("{volts:e}"),
@@ -231,7 +241,7 @@ impl Element {
                 vec![at("b", 0), at("b", 1), Vec::new()]
             }
             Does::Amplifier => {
-                let [plus, minus, output, high, low] = &n[..] else { return Vec::new() };
+                let [plus, minus, output, high, low] = n else { return Vec::new() };
                 let _ = writeln!(
                     out,
                     "B{i} x{i} 0 V=(v({high})+v({low}))/2+0.49*v({high},{low})*tanh(1e4*v({plus},{minus}))\n\
@@ -241,7 +251,7 @@ impl Element {
                 vec![Vec::new(), Vec::new(), at("r", 1), at("bh", 0), at("bl", 1)]
             }
             Does::Comparator => {
-                let [plus, minus, output, _, low] = &n[..] else { return Vec::new() };
+                let [plus, minus, output, _, low] = n else { return Vec::new() };
                 let _ = writeln!(
                     out,
                     "B{i} {output} {low} I=v({output},{low})/40*(1+tanh(1e4*v({minus},{plus})))"

@@ -44,6 +44,10 @@ ecad: tools for KiCad boards and schematics
   ecad import FILE [FOLDER]     make a project of a design from another program: Altium, Eagle,
                                 or EasyEDA (.epro, .epro2, or the .json files that EasyEDA Standard
                                 exports, or a zip of them)
+  ecad import OLD [FOLDER]      a folder or a zip: all designs in it and below become projects, and
+                                its libraries become your own, for every project
+      --no-parts                only the designs
+      --parts-to FOLDER         keep the libraries there
   ecad convert FILE...          make files of today from .sch and .lib files of KiCad 5 and older
       --replace                 even if there are such files already
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
@@ -183,8 +187,7 @@ fn main() -> ExitCode {
         ["roundtrip", "-v", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, true),
         ["roundtrip", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, false),
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
-        ["import", file] => import::run(file, None),
-        ["import", file, folder] => import::run(file, Some(folder)),
+        ["import", words @ ..] if !words.is_empty() => import::run(words),
         ["convert", files @ ..] if !files.is_empty() => convert::run(files),
         ["netlist", schematic] => netlist::run(schematic),
         ["simulate", board, options @ ..] if board.ends_with(".kicad_pcb") => bench::run(board, options),

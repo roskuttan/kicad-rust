@@ -16,7 +16,7 @@ fn record(text: &str) -> Vec<u8> {
 }
 
 /// A board of Altium with one part, and with an edge if it is `closed`.
-fn altium(closed: bool) -> Vec<u8> {
+pub fn altium(closed: bool) -> Vec<u8> {
     let mut board = "|RECORD=Board|ORIGINX=0mil|ORIGINY=0mil".to_owned();
     if closed {
         for (i, [x, y]) in [[0, 0], [2000, 0], [2000, 1000], [0, 1000]].iter().enumerate() {

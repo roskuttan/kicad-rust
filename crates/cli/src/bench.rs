@@ -1,9 +1,10 @@
-use ecad_bench::{Bench, Grade, Settings, State, Switched, Work, amps, three};
-use ecad_board::{Board, NetId};
+use ecad_bench::{Bench, Grade, Mostly, Reached, Settings, State, Switched, Way, Work, amps, three};
+use ecad_board::{Board, Layer, NetId};
 use ecad_intent::Intent;
 use ecad_roles::{Drawn, Pins, Roles};
 use ecad_rules::{NoShapes, Rules};
 use ecad_schematic::Design;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -96,11 +97,32 @@ fn watts(watts: f64) -> String {
     amps(watts).replace('A', "W")
 }
 
+fn volts(volts: f64) -> String {
+    amps(volts).replace('A', "V")
+}
+
+/// Fills the areas of a board if a net has some of which none ever was.
+fn filled(mut board: Board) -> Result<Board, Box<dyn std::error::Error>> {
+    let mut has_copper: BTreeMap<u32, bool> = BTreeMap::new();
+    let is_area = |z: &&ecad_board::Zone| z.keepout.is_none() && z.layers.iter().any(Layer::is_copper);
+    for z in board.zones.iter().filter(is_area).filter(|z| z.net != NetId::NONE) {
+        *has_copper.entry(z.net.0).or_default() |= !z.fills.is_empty();
+    }
+    if has_copper.values().any(|has| !has) {
+        let new = ecad_fill::refill(board.clone());
+        board.edit("Fill zones", |e| new.store(e))?;
+    }
+    Ok(board)
+}
+
 /// Powers a board up and tells what happens.
 pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let (variant, options) = crate::variants::taken(options)?;
     let options = Options::read(&options)?;
-    let board = crate::variants::board(Path::new(file), variant)?;
+    let mut board = crate::variants::board(Path::new(file), variant)?;
+    if !options.only_netlist {
+        board = filled(board)?;
+    }
     // Files that other programs write often have no names of pins.
     let pins = if board.footprints.iter().any(|f| Pins::are_missing(&board, f)) {
         let schematic = Path::new(file).with_extension("kicad_sch");
@@ -120,7 +142,9 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     if bench.inputs.is_empty() {
         return Err("no supply was found on this board, so there is nothing to power up".into());
     }
-    let (normal, most) = (bench.run(Work::Normal)?, bench.run(Work::Most)?);
+    let mut copper = bench.copper();
+    let (normal, _) = bench.run_in_copper(&mut copper, Work::Normal)?;
+    let (most, losses) = bench.run_in_copper(&mut copper, Work::Most)?;
     let charging = bench.charging()?;
     let net = |n: NetId| board.nets[n.0 as usize].as_str();
     let part = |p: u32| {
@@ -168,6 +192,27 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     }
     table(&rows);
 
+    let is_shown = |w: &&Way| options.all || w.to.first().is_some_and(|r| r.volts.abs() >= 1e-3);
+    let ways: Vec<&Way> = losses.ways.iter().filter(is_shown).collect();
+    if !ways.is_empty() {
+        println!("\nLost in the copper, at most");
+        let says = |r: &Reached| format!("{} at {}", volts(r.volts.abs()), roles.parts[r.part as usize].reference);
+        let rows: Vec<Vec<String>> = ways.iter().take(if options.all { ways.len() } else { 8 }).map(|w| {
+            let mostly = match w.mostly {
+                Mostly::Tracks { layer, width } => format!("tracks of {} mm on {}", three(width), layer.name()),
+                Mostly::Vias => "vias".to_owned(),
+                Mostly::Areas => "areas".to_owned(),
+            };
+            vec![
+                net(w.net).to_owned(),
+                w.to.first().map_or(String::new(), says),
+                format!("{} from {}", amps(w.amps), roles.parts[w.from as usize].reference),
+                watts(w.watts),
+                format!("mostly in {mostly}"),
+            ]
+        }).collect();
+        table(&rows);
+    }
     println!("\nWarmest parts, at {} °C around them", three(options.around.unwrap_or(25.0)));
     // Chargers only work while they charge.
     let hardest = |p: u32| {
@@ -189,7 +234,8 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     }).collect();
     table(&rows);
 
-    let notes = bench.notes(&normal, &most, charging.as_ref());
+    let mut notes = bench.notes(&normal, &most, charging.as_ref());
+    notes.extend(bench.copper_notes(&most, &losses));
     if !notes.is_empty() {
         println!("\nLook at");
         for i in bench.inputs.iter().filter(|i| i.is_guess && most.amps[i.element][0].abs() > 1e-5) {

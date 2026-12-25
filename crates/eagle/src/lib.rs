@@ -30,14 +30,19 @@ pub fn drawing(data: &[u8]) -> Option<Node> {
     if let Some(old) = binary::read(data) {
         return Some(old);
     }
-    // Its name comes early, so other files are known without reading them all.
-    let start: Vec<u8> = data.iter().take(4096).copied().filter(|b| *b != 0).collect();
-    if !start.windows(6).any(|w| w == b"<eagle") {
+    if !is_one(data) {
         return None;
     }
     let mut root = Node::parse(data).filter(|n| n.name == "eagle")?;
     let at = root.children.iter().position(|c| c.name == "drawing")?;
     Some(root.children.swap_remove(at))
+}
+
+/// Whether a file that begins like this is one of Eagle.
+pub fn is_one(head: &[u8]) -> bool {
+    // Its name comes early, so other files are known without reading them all.
+    let start: Vec<u8> = head.iter().take(4096).copied().filter(|b| *b != 0).collect();
+    head.first() == Some(&binary::START) || start.windows(6).any(|w| w == b"<eagle")
 }
 
 /// Whether the end of a file is missing.
