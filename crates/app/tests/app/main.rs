@@ -6,3 +6,4 @@ mod person;
 mod project;
 mod schematic;
 mod typing;
+mod update;

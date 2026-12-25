@@ -179,6 +179,7 @@ impl App {
             && matches!(doc.selection.as_slice(), [t] if doc.is_taken(*t, new.trim()));
         let rewired = doc.pages.as_ref().zip(before);
         let rewired = rewired.and_then(|(p, b)| b.compare(&p.design, &p.nets).words(true));
+        self.behind |= self.on_schematic();
         self.after_change();
         if let Some(words) = rewired {
             self.tell(format!("{words}. Ctrl Z takes it back"), true);

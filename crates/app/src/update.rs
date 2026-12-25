@@ -1,0 +1,418 @@
+//! Brings the board up to date with the schematic, after showing what that will change.
+
+use crate::app::{App, Command};
+use crate::change::Versions;
+use crate::document::Document;
+use crate::input::Key;
+use crate::theme::{self, Color};
+use crate::ui::{Area, Side, text};
+use ecad_board::{Board, EditError};
+use ecad_library::Libraries;
+use ecad_schematic::{Audience, Component};
+use ecad_update::{Change, Note, NoteKind, Options, Report, What};
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+const ROW: f32 = 24.0;
+
+/// A board with two copper layers and nothing on it.
+const BLANK: &str = r#"(kicad_pcb
+	(version 20240108)
+	(generator "ecad")
+	(general (thickness 1.6) (legacy_teardrops no))
+	(paper "A4")
+	(layers
+		(0 "F.Cu" signal)
+		(31 "B.Cu" signal)
+		(32 "B.Adhes" user "B.Adhesive")
+		(33 "F.Adhes" user "F.Adhesive")
+		(34 "B.Paste" user)
+		(35 "F.Paste" user)
+		(36 "B.SilkS" user "B.Silkscreen")
+		(37 "F.SilkS" user "F.Silkscreen")
+		(38 "B.Mask" user)
+		(39 "F.Mask" user)
+		(40 "Dwgs.User" user "User.Drawings")
+		(41 "Cmts.User" user "User.Comments")
+		(42 "Eco1.User" user "User.Eco1")
+		(43 "Eco2.User" user "User.Eco2")
+		(44 "Edge.Cuts" user)
+		(45 "Margin" user)
+		(46 "B.CrtYd" user "B.Courtyard")
+		(47 "F.CrtYd" user "F.Courtyard")
+		(48 "B.Fab" user)
+		(49 "F.Fab" user)
+	)
+	(setup (pad_to_mask_clearance 0))
+	(net 0 "")
+)"#;
+
+/// What an update would do, shown before it is done.
+pub struct Review {
+    pub report: Report,
+    options: Options,
+    components: Vec<Component>,
+    libraries: Libraries,
+    rows: Vec<Row>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+enum Weight {
+    Problem,
+    Change,
+    Aside,
+}
+
+struct Row {
+    weight: Weight,
+    text: String,
+    /// More about it, on a second line.
+    detail: String,
+}
+
+impl Row {
+    fn height(&self) -> f32 {
+        if self.detail.is_empty() { ROW } else { ROW + 18.0 }
+    }
+}
+
+impl Document {
+    /// A new board for the schematic at this path. Its file is only written when it is saved.
+    pub fn blank_board(schematic: &Path) -> Document {
+        let board = Board::parse(BLANK).expect("the blank board is a board");
+        let mut doc = Document::new(schematic.with_extension("kicad_pcb"), board);
+        doc.versions = Versions::unsaved();
+        doc
+    }
+
+    /// Whether nothing was ever put on this new board.
+    fn is_blank(&self) -> bool {
+        !self.is_schematic() && !self.path.exists() && self.board.next_undo().is_none()
+    }
+
+    fn components(&self) -> Vec<Component> {
+        let Some(pages) = &self.pages else { return Vec::new() };
+        pages.design.components(&pages.nets, Audience::Board)
+    }
+}
+
+impl Review {
+    fn look(&mut self, board: &mut Document) -> Result<(), EditError> {
+        let all = (&self.components, &self.libraries, &self.options);
+        self.report = ecad_update::preview(&mut board.board, all.0, all.1, all.2)?;
+        self.rows = rows(&self.report);
+        Ok(())
+    }
+}
+
+/// What to say about an update, the most important first. What happens to many parts alike is
+/// said once.
+fn rows(report: &Report) -> Vec<Row> {
+    use What::*;
+    let new: BTreeSet<&str> = report
+        .changes
+        .iter()
+        .filter(|c| matches!(c.what, Added { .. }))
+        .map(|c| c.reference.as_str())
+        .collect();
+    let mut folds = Folds::default();
+    for change in &report.changes {
+        let r = &change.reference;
+        let is_new = new.contains(r.as_str());
+        let mut fold = |rank, one: String| {
+            let key =
+                Change { component: None, node: None, reference: PARTS.into(), ..change.clone() };
+            folds.add(Weight::Change, rank, key.to_string(), one);
+        };
+        match &change.what {
+            Added { .. } => fold(0, r.clone()),
+            Removed => fold(1, r.clone()),
+            Replaced { .. } => fold(2, r.clone()),
+            // A value or a number of its own for each.
+            Reference { .. } => folds.add(Weight::Change, 3, change.to_string(), String::new()),
+            Value { .. } => fold(4, r.clone()),
+            // That new parts get their nets goes without saying.
+            _ if is_new => {}
+            Attribute { name, on: false } => {
+                let what = format!("No longer {name}: {PARTS}");
+                folds.add(Weight::Change, 5, what, r.clone());
+            }
+            Attribute { .. } => fold(5, r.clone()),
+            Net { from, to, .. } if is_loose(from) && is_loose(to) => {
+                let what = format!("New names for unconnected pads of {PARTS}");
+                folds.add(Weight::Change, 7, what, r.clone());
+            }
+            Net { pad, from, to } => {
+                folds.add(Weight::Change, 6, rewired(from, to), format!("{r} pad {pad}"));
+            }
+            Rewired { from, to, .. } if is_loose(from) && is_loose(to) => {}
+            Rewired { item, from, to } if *item == "track" || *item == "via" => {
+                // These follow the pads.
+                folds.add(Weight::Change, 6, rewired(from, to), String::new());
+            }
+            Rewired { item, from, to } => {
+                folds.add(Weight::Change, 6, rewired(from, to), format!("a {item}"));
+            }
+            _ => {
+                let what = format!("Bring fields and links to symbols up to date: {PARTS}");
+                folds.add(Weight::Change, 8, what, r.clone());
+            }
+        }
+    }
+    for note in &report.notes {
+        let weight = if note.kind.is_error() { Weight::Problem } else { Weight::Aside };
+        let text = match &note.kind {
+            NoteKind::NoFootprint => format!("No footprint is chosen for {PARTS}"),
+            NoteKind::FootprintNotFound { footprint, why } => {
+                format!("No footprint for {PARTS}\n{footprint}: {why}")
+            }
+            _ => Note { reference: PARTS.into(), ..note.clone() }.to_string(),
+        };
+        folds.add(weight, 0, text, note.reference.clone());
+    }
+    folds.rows()
+}
+
+/// Stands for the names of the parts until all are known.
+const PARTS: &str = "\u{1}";
+
+/// Whether this is the name of a net made up for a single pad.
+fn is_loose(net: &str) -> bool {
+    net.is_empty() || net.starts_with("unconnected-(")
+}
+
+fn rewired(from: &str, to: &str) -> String {
+    let shown = ecad_sexpr::markup::unescape;
+    match (from.is_empty(), to.is_empty()) {
+        (true, _) => format!("Connect to {}\n{PARTS}", shown(to)),
+        (_, true) => format!("Disconnect from {}\n{PARTS}", shown(from)),
+        _ => format!("Move from {} to {}\n{PARTS}", shown(from), shown(to)),
+    }
+}
+
+/// Changes or notes that say the same of different parts.
+#[derive(Default)]
+struct Folds {
+    places: HashMap<(Weight, String), usize>,
+    all: Vec<(Weight, u8, String, Vec<String>)>,
+}
+
+impl Folds {
+    fn add(&mut self, weight: Weight, rank: u8, text: String, one: String) {
+        let place = *self.places.entry((weight, text.clone())).or_insert(self.all.len());
+        if place == self.all.len() {
+            self.all.push((weight, rank, text, Vec::new()));
+        }
+        let ones = &mut self.all[place].3;
+        if !one.is_empty() && !ones.contains(&one) {
+            ones.push(one);
+        }
+    }
+
+    fn rows(mut self) -> Vec<Row> {
+        self.all.sort_by_key(|f| (f.0, f.1));
+        let row = |(weight, _, text, mut ones): (Weight, u8, String, Vec<String>)| {
+            ones.sort_by(|a, b| ecad_schematic::natural_order(a, b));
+            let text = text.replace(PARTS, &named(&ones));
+            let (text, detail) = match text.split_once('\n') {
+                Some((text, detail)) => (text.to_owned(), detail.to_owned()),
+                None => (text, String::new()),
+            };
+            Row { weight, text, detail }
+        };
+        self.all.into_iter().map(row).collect()
+    }
+}
+
+/// "R1, R2, R3 and 12 more".
+fn named(ones: &[String]) -> String {
+    const SHOWN: usize = 4;
+    match ones {
+        [] => String::new(),
+        [one] => one.clone(),
+        [most @ .., last] if ones.len() <= SHOWN + 1 => format!("{} and {last}", most.join(", ")),
+        _ => format!("{} and {} more", ones[..SHOWN].join(", "), ones.len() - SHOWN),
+    }
+}
+
+impl App {
+    /// The board and the schematic of the project, whichever is shown.
+    fn board_and_schematic(&mut self) -> Option<(&mut Document, &mut Document)> {
+        let (shown, other) = (self.doc.as_mut()?, &mut self.other.as_mut()?.doc);
+        match (shown.is_schematic(), other.is_schematic()) {
+            (false, true) => Some((shown, other)),
+            (true, false) => Some((other, shown)),
+            _ => None,
+        }
+    }
+
+    /// Shows what an update of the board from the schematic would do.
+    pub(crate) fn review_update(&mut self) {
+        if let Some(loading) = &mut self.loading_other {
+            loading.then = Some(Command::Update);
+            return;
+        }
+        let Some(doc) = &self.doc else { return };
+        if self.other.is_none() {
+            if !doc.is_schematic() {
+                let why = "There is no schematic next to this board";
+                return self.tell(why.to_owned(), false);
+            }
+            self.meet(Document::blank_board(&doc.path));
+        }
+        let Some((board, schematic)) = self.board_and_schematic() else { return };
+        let folder: PathBuf = board.path.parent().map(Path::to_owned).unwrap_or_default();
+        let mut review = Review {
+            report: Report::default(),
+            options: Options::default(),
+            components: schematic.components(),
+            libraries: Libraries::for_project(&folder),
+            rows: Vec::new(),
+        };
+        match review.look(board) {
+            Err(e) => self.tell(format!("The board cannot be updated: {e}"), true),
+            Ok(()) if review.report.is_empty() && review.rows.is_empty() => {
+                self.behind = false;
+                self.tell("The board matches the schematic".to_owned(), false);
+            }
+            Ok(()) => self.review = Some(review),
+        }
+    }
+
+    /// Makes the changes that were shown, and goes to the board.
+    pub(crate) fn update_board(&mut self) {
+        let Some(review) = self.review.take() else { return };
+        let Some((board, _)) = self.board_and_schematic() else { return };
+        let done = board.update(&review.components, &review.libraries, &review.options);
+        let report = match done {
+            Ok(report) => report,
+            Err(e) => return self.tell(format!("The board was not updated: {e}"), true),
+        };
+        if self.on_schematic() {
+            // What is new on the board is selected there, not what was selected here.
+            let new = self.other.as_mut().map(|o| std::mem::take(&mut o.doc.selection));
+            if let Some(doc) = &mut self.doc {
+                doc.selection.clear();
+            }
+            self.switch();
+            self.select(new.unwrap_or_default());
+        }
+        self.after_change();
+        self.behind = false;
+        if self.has_selection() {
+            self.zoom_to_selection();
+        }
+        let words = match report.added.len() {
+            0 => "The board is up to date".to_owned(),
+            1 => "The new part is selected. Press M to place it".to_owned(),
+            n => format!("The {n} new parts are selected. Press M to place them"),
+        };
+        self.tell(words, false);
+    }
+
+    pub(crate) fn show_review(&mut self, window: Area) {
+        let Some(mut review) = self.review.take() else { return };
+        self.ui.covered = true;
+        self.ui.fill(window, 0.0, Color::hex(0).fade(0.45));
+        let (mut go, mut close) = (false, false);
+        for key in std::mem::take(&mut self.ui.input.keys) {
+            match key {
+                Key::Enter => go = true,
+                Key::Escape => close = true,
+                _ => {}
+            }
+        }
+        let w = 640.0f32.min(window.w - 24.0);
+        let tall: f32 = review.rows.iter().map(Row::height).sum();
+        let list = tall.max(ROW).min((window.h - 290.0).max(ROW));
+        let h = 72.0 + list + 14.0 + 3.0 * 28.0 + 70.0;
+        let area = Area::new((window.w - w) / 2.0, ((window.h - h) * 0.4).max(8.0), w, h);
+        self.ui.panel(area);
+        let mut rest = area.inset(24.0, 18.0);
+        let head = text(theme::TITLE, theme::TEXT).semibold();
+        self.ui.text(rest.cut_top(22.0), Side::Left, "Update the board from the schematic", head);
+        let problems = review.rows.iter().filter(|r| r.weight == Weight::Problem).count();
+        let changes = review.rows.iter().filter(|r| r.weight == Weight::Change).count();
+        let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        let note = match (changes, problems) {
+            (0, 0) => "Nothing to change".to_owned(),
+            (c, 0) => count(c, "change"),
+            (c, p) => format!("{}, {} to look at", count(c, "change"), count(p, "problem")),
+        };
+        let quiet = text(theme::BODY, theme::QUIET);
+        self.ui.text(rest.cut_top(22.0), Side::Left, &note, quiet);
+        rest.cut_top(8.0);
+
+        let place = rest.cut_top(list);
+        self.ui.scrolled("review", place, |ui, at| {
+            let mut y = at.y;
+            for row in &review.rows {
+                let line = Area::new(at.x, y, at.w - 8.0, row.height());
+                y = line.bottom();
+                if line.bottom() < place.y || line.y > place.bottom() {
+                    continue;
+                }
+                let (dot, color) = match row.weight {
+                    Weight::Problem => (theme::WARNING, theme::TEXT),
+                    Weight::Change => (theme::ACCENT, theme::TEXT),
+                    Weight::Aside => (theme::FAINT, theme::QUIET),
+                };
+                ui.fill(Area::new(line.x + 1.0, line.y + 9.0, 6.0, 6.0), 3.0, dot);
+                let mut words = line;
+                words.cut_left(18.0);
+                let first = words.cut_top(ROW);
+                ui.text(first, Side::Left, &row.text, text(theme::BODY, color));
+                if !row.detail.is_empty() {
+                    let quiet = text(theme::SMALL, theme::QUIET);
+                    ui.text(words.cut_top(14.0), Side::Left, &row.detail, quiet);
+                }
+            }
+            tall
+        });
+        rest.cut_top(14.0);
+
+        let mut again = false;
+        let o = &mut review.options;
+        for (label, on) in [
+            ("Change footprints where the schematic names another one", &mut o.replace_footprints),
+            ("Remove parts that are not in the schematic", &mut o.delete_extra),
+            ("Also change locked parts", &mut o.override_locks),
+        ] {
+            if self.ui.check(label, rest.cut_top(28.0), label, *on) {
+                *on = !*on;
+                again = true;
+            }
+        }
+        rest.cut_top(18.0);
+        let mut row = rest.cut_top(34.0);
+        if review.report.is_empty() {
+            let place = row.cut_right(90.0);
+            self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
+            close |= self.ui.button("Close", place, "Close", false) || go;
+            go = false;
+        } else {
+            go |= self.ui.main_button("Update the board", row.cut_right(150.0));
+            row.cut_right(8.0);
+            let place = row.cut_right(90.0);
+            self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
+            close |= self.ui.button("Cancel", place, "Cancel", false);
+        }
+        if close {
+            // A board that was only made for this goes again.
+            if self.other.as_ref().is_some_and(|o| o.doc.is_blank()) {
+                self.other = None;
+            }
+            return;
+        }
+        if again && let Some((board, _)) = self.board_and_schematic() {
+            let looked = review.look(board);
+            if let Err(e) = looked {
+                return self.tell(format!("The board cannot be updated: {e}"), true);
+            }
+        }
+        self.review = Some(review);
+        if go {
+            self.update_board();
+        }
+    }
+}

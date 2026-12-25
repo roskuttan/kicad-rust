@@ -5,6 +5,8 @@ use zeno::{Cap, Join, Mask, Stroke, Transform};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
     Bus,
+    Check,
+    Update,
     Label,
     Pointer,
     Text,
@@ -32,6 +34,11 @@ impl Icon {
     fn path(self) -> &'static str {
         match self {
             Icon::Bus => "M4 7 L13 7 L13 20 M4 11 L9 11 L9 20 M17 4 L20 7 M13 12 L17 8 L20 8",
+            Icon::Check => "M5 12.5 L10 17.5 L19 7",
+            Icon::Update => {
+                "M12 3.5 L12 13 M8 9.5 L12 13.5 L16 9.5 M4 14 L4 19 C4 19.6 4.4 20 5 20 L19 20 \
+                 C19.6 20 20 19.6 20 19 L20 14"
+            }
             Icon::Label => "M3.5 7 L15 7 L20.5 12 L15 17 L3.5 17 Z M8 12 L13 12",
             Icon::Pointer => "M6 4 L18.5 12.5 L12.6 13.6 L9.5 19 Z",
             Icon::Text => "M5 7.5 L5 5 L19 5 L19 7.5 M12 5 L12 19 M9.5 19 L14.5 19",
@@ -119,7 +126,7 @@ mod tests {
         use Icon::*;
         for icon in [
             Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels, Redo, Save,
-            Search, Turn, Undo, Bus, Label, Pointer, Text, Unused, Wire,
+            Search, Turn, Undo, Check, Update, Bus, Label, Pointer, Text, Unused, Wire,
         ] {
             assert!(zeno::validate_svg(icon.path()).is_ok(), "{icon:?}");
             let p = icon.pixels(24);

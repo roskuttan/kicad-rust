@@ -4,7 +4,7 @@ use crate::app::{App, Request};
 use crate::document::Document;
 use crate::input::Key;
 use crate::theme::{self, Color};
-use crate::ui::{Area, Side, id, text};
+use crate::ui::{Area, Side, text};
 use std::path::PathBuf;
 
 /// What was asked for, and waits for the answer.
@@ -125,12 +125,7 @@ impl App {
             let place = row.cut_right(self.ui.width(label, style) + 32.0);
             row.cut_right(8.0);
             let clicked = if i == 0 {
-                let r = self.ui.sense(id("main answer"), place);
-                let lit = self.ui.glide(id("main answer lit"), r.hovered as u8 as f32);
-                let back = theme::ACCENT.mix(theme::TEXT, lit * 0.35);
-                self.ui.fill(place, theme::SMALL_RADIUS, back);
-                self.ui.text(place, Side::Center, label, style);
-                r.clicked
+                self.ui.main_button(label, place)
             } else {
                 self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
                 self.ui.button(label, place, label, false)

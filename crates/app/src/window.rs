@@ -350,6 +350,7 @@ fn key(key: &Pressed) -> Option<Key> {
             NamedKey::PageUp => Key::PageUp,
             NamedKey::PageDown => Key::PageDown,
             NamedKey::F5 => Key::F5,
+            NamedKey::F8 => Key::F8,
             _ => return None,
         },
         _ => return None,

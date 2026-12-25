@@ -533,6 +533,33 @@ impl Ui {
         r.clicked
     }
 
+    /// The button for what one most likely wants.
+    pub fn main_button(&mut self, label: &str, area: Area) -> bool {
+        let r = self.sense(id(("main", label)), area);
+        let lit = self.glide(id(("main lit", label)), r.hovered as u8 as f32);
+        self.fill(area, theme::SMALL_RADIUS, theme::ACCENT.mix(theme::TEXT, lit * 0.35));
+        self.text(area, Side::Center, label, text(theme::BODY, theme::ON_ACCENT).semibold());
+        r.clicked
+    }
+
+    /// A line with a box that can be ticked. Gives `true` if it was clicked.
+    pub fn check(&mut self, name: &str, area: Area, label: &str, on: bool) -> bool {
+        let r = self.sense(id(("check", name)), area);
+        let lit = self.glide(id(("check lit", name)), r.hovered as u8 as f32);
+        let square = Area::new(area.x, area.y + (area.h - 16.0) / 2.0, 16.0, 16.0);
+        let edge = theme::PANEL_EDGE.mix(theme::QUIET, lit);
+        let (back, edge) = if on { (theme::ACCENT, theme::ACCENT) } else { (theme::FIELD, edge) };
+        self.frame(square, 4.0, back, edge);
+        if on {
+            self.icon(square, Icon::Check, 12.0, theme::ON_ACCENT);
+        }
+        let mut words = area;
+        words.cut_left(26.0);
+        let color = theme::QUIET.mix(theme::TEXT, if on { 1.0 } else { lit });
+        self.text(words, Side::Left, label, text(theme::BODY, color));
+        r.clicked
+    }
+
     /// A list that scrolls. `inside` draws at the given offset and gives the whole height.
     pub fn scrolled(&mut self, name: &str, area: Area, inside: impl FnOnce(&mut Ui, Area) -> f32) {
         let id = id(("scroll", name));
