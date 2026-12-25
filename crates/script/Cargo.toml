@@ -1,6 +1,6 @@
 [package]
 name = "ecad-script"
-description = "Scripts that read and change boards"
+description = "Scripts that read and change boards and schematics"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,8 @@ ecad-library.workspace = true
 ecad-poly.workspace = true
 ecad-project.workspace = true
 ecad-rules.workspace = true
+ecad-scene.workspace = true
+ecad-schematic.workspace = true
 ecad-sexpr.workspace = true
 ecad-shape.workspace = true
 kern-script.workspace = true

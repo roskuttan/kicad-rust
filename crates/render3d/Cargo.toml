@@ -1,0 +1,26 @@
+[package]
+name = "ecad-render3d"
+description = "Draws a board and its parts in 3D on the graphics card"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+ecad-board.workspace = true
+ecad-geom.workspace = true
+ecad-render.workspace = true
+ecad-scene.workspace = true
+ecad-solid.workspace = true
+ecad-space.workspace = true
+glam = { version = "0.30", features = ["bytemuck"] }
+pollster = "0.4"
+wgpu = "31"
+
+[dev-dependencies]
+ecad-library.workspace = true
+png = "0.18"
+
+[lints]
+workspace = true
