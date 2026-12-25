@@ -94,8 +94,8 @@ pub struct Maps {
     pub of_net: Vec<(u16, u16)>,
     /// For each plane, the map that says where its copper is.
     pub plane_maps: Vec<u16>,
-    /// For each class.
-    pub via_of: Vec<u16>,
+    /// For each class, the maps of its usual and its small via.
+    pub via_of: Vec<[u16; 2]>,
     /// For each net, the squares with points that only it can use: the map, tracks before vias, and
     /// the square, counting through the layers.
     pub squares_of: Vec<Vec<(u16, u32)>>,
@@ -234,14 +234,14 @@ impl Maps {
         let planes = task.planes.iter().map(|p| map_of(task.nets[p.net as usize].class, p.min_width + PLANE_ROUNDING, Some(p.clearance), 0));
         let plane_maps = planes.collect();
         let mut vias: Vec<ViaMap> = Vec::new();
-        let via_of = (0..task.classes.len()).map(|class| {
-            let size = task.classes[class].via;
+        let mut via_map_of = |class: usize, size: ViaSize| {
             let known = vias.iter().position(|v| v.size == size && task.between[v.class] == task.between[class]);
             known.unwrap_or_else(|| {
                 vias.push(ViaMap { class, size, cells: Vec::new(), rough: Vec::new(), shift: Vec::new() });
                 vias.len() - 1
             }) as u16
-        });
+        };
+        let via_of = task.classes.iter().enumerate().map(|(i, c)| [c.via, c.small_via.unwrap_or(c.via)].map(|size| via_map_of(i, size)));
         let via_of = via_of.collect();
         let usual = (0..tracks.len()).max_by_key(|&i| uses[i]).unwrap_or(0);
 

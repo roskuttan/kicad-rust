@@ -167,6 +167,8 @@ pub struct Settings {
     /// Each sheet gives its footprints a component class with its name.
     pub sheet_classes: bool,
     pub tuning_profiles: Vec<TuningProfile>,
+    /// The sizes that the person has set up to choose from: copper and hole.
+    pub via_sizes: Vec<(Nm, Nm)>,
 }
 
 impl Settings {
@@ -188,7 +190,12 @@ impl Settings {
         let mut old = OldBoard::default();
         old.read(board, &mut p.setup);
         if !old.has_setup {
-            p.take_setup(&json["board"]["design_settings"]);
+            let design = &json["board"]["design_settings"];
+            p.take_setup(design);
+            // The first is not a size, but stands for the one of the net class.
+            let sizes = design["via_dimensions"].as_array().into_iter().flatten();
+            let sizes = sizes.filter_map(|v| Some((nm(v["diameter"].as_f64()?), nm(v["drill"].as_f64()?))));
+            p.via_sizes = sizes.filter(|&(size, hole)| hole > 0 && size > hole).collect();
         }
         p.take_net_classes(&json["net_settings"]);
         if old.has_classes {

@@ -20,7 +20,7 @@ fn main() {
     let net = board.nets.iter().position(|n| *n == args[2]).unwrap() as u32;
     let (maps, grid) = (&router.maps, &router.maps.grid);
     let neck = &maps.tracks[maps.of_net[net as usize].1 as usize];
-    let vias = &maps.vias[maps.via_of[task.nets[net as usize].class] as usize];
+    let vias = &maps.vias[maps.via_of[task.nets[net as usize].class][1] as usize];
     let can = |cell: u32| cell & BLOCKED == FREE || cell & BLOCKED == net;
     let middle = Vec2::new(n[0] * 1e6, n[1] * 1e6);
     let far = |p: u32| (task.pins[p as usize].center - middle).length();

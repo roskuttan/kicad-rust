@@ -10,12 +10,13 @@ const NONE: usize = usize::MAX;
 pub struct Own {
     /// For each map of tracks, where its bits start.
     tracks: Vec<usize>,
-    vias: usize,
+    vias: [usize; 2],
     bits: Vec<u64>,
     /// Bits that are set, as the first and the one after the last.
     marked: Vec<(usize, usize)>,
-    /// For squares of the wide, the thin and the via map, how many other nets are in the way.
-    rough: [Vec<Rough>; 3],
+    /// For squares of the wide and the thin map and those of the usual and the small via, how many
+    /// other nets are in the way.
+    rough: [Vec<Rough>; 4],
     changed: Vec<(usize, u32)>,
 }
 
@@ -25,7 +26,7 @@ impl Own {
         self.clear();
         let grid = &maps.grid;
         let (wide, neck) = maps.of_net[net as usize];
-        let (wide, neck, via) = (wide as usize, neck as usize, maps.via_of[class] as usize);
+        let (wide, neck, vias) = (wide as usize, neck as usize, maps.via_of[class].map(|v| v as usize));
         self.tracks.clear();
         self.tracks.resize(maps.tracks.len(), NONE);
         let mut end = 0;
@@ -35,8 +36,15 @@ impl Own {
                 end += grid.sheet * grid.layers;
             }
         }
-        self.vias = end;
-        end += grid.sheet;
+        for (k, start) in self.vias.iter_mut().enumerate() {
+            if k == 0 || vias[1] != vias[0] {
+                *start = end;
+                end += grid.sheet;
+            }
+        }
+        if vias[1] == vias[0] {
+            self.vias[1] = self.vias[0];
+        }
         if self.bits.len() < end.div_ceil(64) {
             self.bits.resize(end.div_ceil(64), 0);
         }
@@ -45,7 +53,7 @@ impl Own {
         for s in spans {
             let (map, row) = (s.map as usize, s.row as usize);
             let (start, layer) = match () {
-                _ if map >= all && map - all == via => (self.vias, 0),
+                _ if map >= all && vias.contains(&(map - all)) => (self.vias[vias.iter().position(|&v| v == map - all).unwrap_or(0)], 0),
                 _ if map < all && self.tracks[map / grid.layers] != NONE => (self.tracks[map / grid.layers], map % grid.layers),
                 _ => continue,
             };
@@ -56,7 +64,9 @@ impl Own {
             let line = ((layer * grid.square_rows + row / SQUARE) * grid.square_columns) as u32;
             let across = line + (s.from as usize / SQUARE) as u32..=line + ((s.to as usize - 1) / SQUARE) as u32;
             if map >= all {
-                squares.extend(across.map(|i| (2, i)));
+                for k in (0..2).filter(|&k| vias[k] == map - all) {
+                    squares.extend(across.clone().map(|i| (2 + k, i)));
+                }
             } else {
                 let k = map / grid.layers;
                 squares.extend(across.clone().filter(|_| k == wide).map(|i| (0, i)));
@@ -65,14 +75,12 @@ impl Own {
         }
         for &(map, i) in &maps.squares_of[net as usize] {
             let map = map as usize;
-            if map == maps.tracks.len() + via {
-                squares.push((2, i));
-            }
+            squares.extend((0..2).filter(|&k| map == maps.tracks.len() + vias[k]).map(|k| (2 + k, i)));
             squares.extend([(0, wide), (1, neck)].iter().filter(|s| s.1 == map).map(|s| (s.0, i)));
         }
         squares.sort_unstable();
         squares.dedup();
-        for (list, size) in self.rough.iter_mut().zip([grid.layers, grid.layers, 1]) {
+        for (list, size) in self.rough.iter_mut().zip([grid.layers, grid.layers, 1, 1]) {
             let size = size * grid.square_rows * grid.square_columns;
             if list.len() != size {
                 list.clear();
@@ -83,7 +91,7 @@ impl Own {
             let (cells, start) = match slot {
                 0 => (&maps.tracks[wide].cells, self.tracks[wide]),
                 1 => (&maps.tracks[neck].cells, self.tracks[neck]),
-                _ => (&maps.vias[via].cells, self.vias),
+                k => (&maps.vias[vias[k - 2]].cells, self.vias[k - 2]),
             };
             let others = |cell: usize| {
                 let owner = cells[cell] & BLOCKED;
@@ -108,8 +116,8 @@ impl Own {
         self.tracks[map]
     }
 
-    pub fn of_vias(&self) -> usize {
-        self.vias
+    pub fn of_vias(&self, is_small: bool) -> usize {
+        self.vias[is_small as usize]
     }
 
     /// How many other nets are in the way in a cell, given its bit.
@@ -119,7 +127,7 @@ impl Own {
         if all == 0 { 0 } else { all - (self.bits[bit / 64] >> (bit % 64) & 1) as u32 }
     }
 
-    /// What others have in a square: of the wide tracks, the thin ones or the vias.
+    /// What others have in a square: of the wide tracks, the thin ones, the usual or small vias.
     #[inline]
     pub fn in_square(&self, slot: usize, i: usize, of_all: &[Rough]) -> Rough {
         let own = self.rough[slot][i];

@@ -25,6 +25,7 @@ pub struct PlacedVia {
     pub at: Vec2,
     pub half: f64,
     pub drill: f64,
+    pub is_small: bool,
     handle: Option<Handle>,
 }
 
@@ -101,22 +102,22 @@ fn elbows(a: Vec2, b: Vec2) -> [Vec2; 2] {
 pub fn finish<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     let before = router.missing();
     let mut best = finished(router);
-    for _ in 0..3 {
-        let missing = router.missing();
-        if missing <= before || router.is_stopped() {
+    let (mut least, mut routes) = (router.missing(), router.routes.clone());
+    for _ in 0..5 {
+        if least <= before || router.is_stopped() {
             break;
         }
         // Some ways did not fit after all. Now that it knows where, others may be better.
-        let old = router.routes.clone();
         router.back_to_grid();
         let nets = router.nets();
         router.rescue(&nets);
         let new = finished(router);
-        if router.missing() >= missing {
-            router.restore(old);
-            break;
+        if router.missing() < least {
+            (least, routes, best) = (router.missing(), router.routes.clone(), new);
         }
-        best = new;
+    }
+    if router.missing() > least {
+        router.restore(routes);
     }
     best
 }
@@ -236,7 +237,7 @@ impl<'a> Tidy<'a> {
     /// Tells the router where the copper of a net is now.
     pub fn tell(&self, router: &mut Router<'a>, net: u32) {
         let strands: Vec<&Strand> = self.strands.iter().filter(|s| s.net == net).collect();
-        let vias: Vec<Vec2> = self.vias.iter().filter(|v| v.net == net).map(|v| v.at).collect();
+        let vias: Vec<&PlacedVia> = self.vias.iter().filter(|v| v.net == net).collect();
         router.set_copper(net, &strands, &vias);
     }
 
@@ -246,21 +247,27 @@ impl<'a> Tidy<'a> {
         let n = &task.nets[net as usize];
         let Some(class) = task.classes.get(n.class) else { return };
         let sheet = router.maps.grid.sheet;
-        let via_map = router.maps.via_of[n.class] as usize;
+        let via_maps = router.maps.via_of[n.class];
         let mut count: HashMap<u32, u32> = HashMap::new();
-        let mut vias: BTreeMap<u32, Vec2> = BTreeMap::new();
+        let mut vias: BTreeMap<u32, (bool, Vec2)> = BTreeMap::new();
         for w in wires {
             w.nodes.iter().for_each(|&i| *count.entry(i).or_default() += 1);
-            for s in w.nodes.windows(2).filter(|s| s[0] as usize / sheet != s[1] as usize / sheet) {
+            for (s, &thin) in w.nodes.windows(2).zip(&w.thin).filter(|(s, _)| s[0] as usize / sheet != s[1] as usize / sheet) {
                 let at = s[0] as usize % sheet;
-                vias.insert(at as u32, router.maps.via_place(via_map, at));
+                // Where one wire has room for the usual one, the others have it, too.
+                if vias.get(&(at as u32)).is_none_or(|v| v.0) {
+                    vias.insert(at as u32, (thin, router.maps.via_place(via_maps[thin as usize] as usize, at)));
+                }
             }
         }
-        self.vias.extend(vias.values().map(|&at| PlacedVia { net, at, half: class.via.width / 2.0, drill: class.via.drill, handle: None }));
+        self.vias.extend(vias.values().map(|&(is_small, at)| {
+            let size = class.small_via.filter(|_| is_small).unwrap_or(class.via);
+            PlacedVia { net, at, half: size.width / 2.0, drill: size.drill, is_small, handle: None }
+        }));
         // A track that ends on a via or runs over one goes to its middle.
         let place = |i: u32| {
             let at = i as usize % sheet;
-            vias.get(&(at as u32)).copied().unwrap_or_else(|| router.maps.place(i as usize / sheet, at))
+            vias.get(&(at as u32)).map_or_else(|| router.maps.place(i as usize / sheet, at), |v| v.1)
         };
         let is_joint = |i: u32| count[&i] > 1 || vias.contains_key(&(i % sheet as u32));
         let half = |thin: bool| if thin { n.neck } else { class.width } / 2.0;

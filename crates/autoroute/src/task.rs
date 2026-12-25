@@ -27,6 +27,8 @@ pub struct Class {
     /// The least width that the rules allow.
     pub thinnest: f64,
     pub via: ViaSize,
+    /// For places without room for the usual one.
+    pub small_via: Option<ViaSize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -210,7 +212,30 @@ impl<'a> Reader<'a> {
         let ring = self.min(Kind::AnnularWidth, Item::Via(&via), None, None);
         let drill = of(Kind::HoleSize, wish.drill);
         let via = ViaSize { width: of(Kind::ViaDiameter, wish.width).max(drill + 2.0 * ring), drill };
-        Class { name: class.name.clone(), width: width as f64, thinnest: thinnest as f64, via }
+        let small_via = self.small_via(net, via);
+        Class { name: class.name.clone(), width: width as f64, thinnest: thinnest as f64, via, small_via }
+    }
+
+    /// A clearly smaller via that the rules allow: one of the board's own list, or else the smallest
+    /// that costs nothing extra to make.
+    fn small_via(&self, net: NetId, usual: ViaSize) -> Option<ViaSize> {
+        const CLEARLY: f64 = 0.9;
+        const LEAST: ViaSize = ViaSize { width: 400_000.0, drill: 200_000.0 };
+        let is_allowed = |size: ViaSize| {
+            let via = planned_via(self.board, Pt::default(), size, net);
+            let least = |kind| self.min(kind, Item::Via(&via), None, None);
+            size.width >= least(Kind::ViaDiameter) && size.drill >= least(Kind::HoleSize) && size.width - size.drill >= 2.0 * least(Kind::AnnularWidth)
+        };
+        let is_smaller = |s: &ViaSize| s.width <= CLEARLY * usual.width && s.drill <= usual.drill;
+        let own = self.checker.rules.settings.via_sizes.iter().map(|&(width, drill)| ViaSize { width: width as f64, drill: drill as f64 });
+        let own = own.filter(|s| is_smaller(s) && is_allowed(*s)).max_by(|a, b| a.width.total_cmp(&b.width).then(b.drill.total_cmp(&a.drill)));
+        own.or_else(|| {
+            let via = planned_via(self.board, Pt::default(), LEAST, net);
+            let least = |kind| self.min(kind, Item::Via(&via), None, None);
+            let drill = least(Kind::HoleSize).max(LEAST.drill);
+            let width = least(Kind::ViaDiameter).max(LEAST.width).max(drill + 2.0 * least(Kind::AnnularWidth));
+            Some(ViaSize { width, drill }).filter(|s| is_smaller(s) && is_allowed(*s))
+        })
     }
 
     fn planned(&self, class: usize, at: Pt, layer: Layer) -> (Track, Via) {
@@ -481,6 +506,9 @@ impl Task {
                     }
                     true
                 });
+                // Not so wide that only the very middle of the pin is good enough.
+                const EASE: f64 = 30_000.0;
+                room = (room - EASE).max(room.min(class.thinnest / 2.0));
                 // Tracks from thin pads are not wider than the pad.
                 neck = neck.min(2.0 * room).min(pin.width.max(class.thinnest));
             }
@@ -512,7 +540,7 @@ fn merge_classes(r: &mut Reader<'_>, nets: &mut [Net]) {
         let c = &r.classes[i];
         let same = kept.iter().position(|&k| {
             let o = &r.classes[k];
-            (o.width, o.thinnest, o.via) == (c.width, c.thinnest, c.via) && rows[k] == rows[i]
+            (o.width, o.thinnest, o.via, o.small_via) == (c.width, c.thinnest, c.via, c.small_via) && rows[k] == rows[i]
         });
         new[i] = same.unwrap_or_else(|| {
             kept.push(i);

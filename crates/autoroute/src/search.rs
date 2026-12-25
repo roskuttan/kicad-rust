@@ -58,63 +58,81 @@ const VIA: u32 = 16;
 /// Extra cost for turning by 0, 45, 90, 135 and 180 degrees.
 const TURN: [f32; 5] = [0.0, 0.2, 1.5, 8.0, f32::INFINITY];
 
+/// How much worse a small via is than the usual one.
+pub const SMALL_VIA: f32 = 1.3;
+
 /// Room for searches, kept from one to the next.
 #[derive(Default)]
 pub struct Scratch {
     nodes: Vec<Node>,
     /// The search in which a node is an end, and its cost.
     ends: Vec<(u32, f32)>,
-    heap: Heap,
+    heap: Queue,
     guide: Guide,
     round: u32,
     pub visited: u64,
 }
 
-/// A heap with the least first. Four children for each node, as that is kinder to the cache.
-#[derive(Default)]
-pub struct Heap(pub Vec<(f32, u32)>);
+/// Gives the least first, or nearly: things are sorted into buckets by cost. What is added while it
+/// is running should not cost less than what came out last, or else it comes next.
+pub struct Queue {
+    buckets: Vec<Vec<(f32, u32)>>,
+    /// The bucket that is being emptied, and the cost that it starts with.
+    now: usize,
+    floor: f32,
+    /// What costs more than the last bucket has.
+    far: Vec<(f32, u32)>,
+    left: usize,
+}
 
-impl Heap {
+impl Default for Queue {
+    fn default() -> Queue {
+        Queue { buckets: vec![Vec::new(); Queue::COUNT], now: 0, floor: 0.0, far: Vec::new(), left: 0 }
+    }
+}
+
+impl Queue {
+    const COUNT: usize = 1024;
+    /// How much of the cost goes into one bucket.
+    const WIDTH: f32 = 0.25;
+
+    pub fn clear(&mut self) {
+        if self.left > 0 {
+            self.buckets.iter_mut().for_each(Vec::clear);
+        }
+        self.far.clear();
+        (self.now, self.floor, self.left) = (0, 0.0, 0);
+    }
+
     #[inline]
     pub fn push(&mut self, item: (f32, u32)) {
-        let mut i = self.0.len();
-        self.0.push(item);
-        while i > 0 {
-            let up = (i - 1) / 4;
-            if self.0[up].0 <= item.0 {
-                break;
-            }
-            self.0[i] = self.0[up];
-            i = up;
+        let i = ((item.0 - self.floor) * (1.0 / Queue::WIDTH)) as usize;
+        if i >= Queue::COUNT {
+            self.far.push(item);
+            return;
         }
-        self.0[i] = item;
+        self.left += 1;
+        self.buckets[i.max(self.now)].push(item);
     }
 
     #[inline]
     pub fn pop(&mut self) -> Option<(f32, u32)> {
-        let last = self.0.pop()?;
-        let Some(&first) = self.0.first() else { return Some(last) };
-        let len = self.0.len();
-        let mut i = 0;
-        loop {
-            let child = 4 * i + 1;
-            if child >= len {
-                break;
+        if self.left == 0 {
+            // Starts again with what was too far away.
+            if self.far.is_empty() {
+                return None;
             }
-            let mut least = child;
-            for c in child + 1..(child + 4).min(len) {
-                if self.0[c].0 < self.0[least].0 {
-                    least = c;
-                }
+            self.now = 0;
+            self.floor = self.far.iter().fold(f32::INFINITY, |m, i| m.min(i.0));
+            for item in std::mem::take(&mut self.far) {
+                self.push(item);
             }
-            if self.0[least].0 >= last.0 {
-                break;
-            }
-            self.0[i] = self.0[least];
-            i = least;
         }
-        self.0[i] = last;
-        Some(first)
+        while self.buckets[self.now].is_empty() {
+            self.now += 1;
+        }
+        self.left -= 1;
+        self.buckets[self.now].pop()
     }
 }
 
@@ -201,14 +219,34 @@ impl Query<'_> {
         (View::of_tracks(self, wide), View::of_tracks(self, neck))
     }
 
-    /// For each step of a way, whether the track has to be thin there.
+    /// Of the usual and the small vias.
+    fn via_views(&self) -> [View<'_>; 2] {
+        let view = |k: usize| {
+            let map = self.maps.via_of[self.class][k] as usize;
+            View { cells: &self.maps.vias[map].cells, own: self.own, bits: self.own.of_vias(k == 1), net: self.net, conflict: self.costs.conflict }
+        };
+        [view(0), view(1)]
+    }
+
+    /// The factor for a via, and whether it has to be a small one.
+    #[inline]
+    fn via_factor(&self, views: &[View<'_>; 2], at: usize) -> (f32, bool) {
+        let f = views[0].factor(at);
+        if f <= SMALL_VIA {
+            return (f, false);
+        }
+        let small = SMALL_VIA * views[1].factor(at);
+        if small < f { (small, true) } else { (f, false) }
+    }
+
+    /// For each step of a way, whether the track has to be thin there, or the via small.
     pub fn thin_steps(&self, nodes: &[u32]) -> Vec<bool> {
         let grid = &self.maps.grid;
-        let views = self.views();
+        let (views, vias) = (self.views(), self.via_views());
         let thin = nodes.windows(2).map(|w| {
             let (a, b) = (w[0] as usize, w[1] as usize);
             if a / grid.sheet != b / grid.sheet {
-                return false;
+                return self.via_factor(&vias, a % grid.sheet).1;
             }
             let place = |i: usize| ((i % grid.sheet % grid.columns) as i32, (i % grid.sheet / grid.columns) as i32);
             let ((ax, ay), (bx, by)) = (place(a), place(b));
@@ -264,7 +302,7 @@ impl Query<'_> {
             s.round = 1;
         }
         let round = s.round;
-        s.heap.0.clear();
+        s.heap.clear();
         let local = |node: u32| -> Option<usize> {
             let node = node as usize;
             let (layer, i) = (node / grid.sheet, node % grid.sheet);
@@ -311,8 +349,8 @@ impl Query<'_> {
         }
 
         let (wide, neck) = self.views();
-        let via_map = maps.via_of[self.class] as usize;
-        let vias = View { cells: &maps.vias[via_map].cells, bits: self.own.of_vias(), ..wide };
+        let vias = self.via_views();
+        let via_map = maps.via_of[self.class][0] as usize;
         const DONE: u32 = 1 << 6;
         let mut best = (f32::INFINITY, u32::MAX);
         while let Some((total, i)) = s.heap.pop() {
@@ -379,7 +417,7 @@ impl Query<'_> {
             // Vias next to each other on the same way make no sense.
             if how < VIA {
                 let at = y * grid.columns + x;
-                let f = vias.factor(at);
+                let (f, _) = self.via_factor(&vias, at);
                 if f == f32::INFINITY || !self.keeps_from_own_vias(via_map, at) {
                     continue;
                 }
