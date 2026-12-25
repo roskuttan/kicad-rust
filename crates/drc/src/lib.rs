@@ -52,6 +52,7 @@ pub use live::Live;
 
 use ecad_board::{Board, NetId};
 use ecad_connect::{Length, Network, Paths, WithPaths, settle_nets};
+use ecad_geom::Nm;
 use ecad_rules::{RuleError, Rules};
 use ecad_schematic::Component;
 use ecad_sexpr::NodeId;
@@ -250,6 +251,15 @@ pub struct Measured {
     pub lengths: Vec<Length>,
     /// The nets that are not complete yet.
     pub open: BTreeSet<NetId>,
+}
+
+/// How far the tracks of pairs may run without the other one beside them, and how far they do.
+/// None for pairs without a rule about it. The nets of the board have to be settled.
+pub fn runs_alone(board: &Board, rules: &Rules, pairs: &[[NetId; 2]]) -> Vec<Option<(Nm, i64)>> {
+    match rules.has(ecad_rules::Kind::MaxUncoupled) {
+        true => on_site(board, rules, None, true, |site| pairs::runs_alone(site, pairs)),
+        false => vec![None; pairs.len()],
+    }
 }
 
 /// Measures all connections that have a rule about their length, and some other tracks, vias and

@@ -176,7 +176,12 @@ fn makes_tracks_as_long_as_they_were() {
             let shaped: Vec<_> = router.tuner().unwrap().shaped().cloned().collect();
             let changes = router.finish(false);
             drop(router);
-            let reason = Reason { purpose: shape.purpose, wanted: [before as i64; 3], is_enough };
+            let reason = Reason {
+                purpose: shape.purpose,
+                wanted: [before as i64; 3],
+                is_time: false,
+                is_enough,
+            };
             if let Some(changes) = &changes {
                 board.edit("Tune", |e| changes.apply(e)).unwrap();
                 let save = |e: &mut ecad_board::Edit| {

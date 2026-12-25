@@ -3,6 +3,7 @@
 use crate::{Known, Options, Want};
 use ecad_board::{Board, Layer, NetId};
 use ecad_connect::track_delay;
+use ecad_drc::runs_alone;
 use ecad_geom::Nm;
 use ecad_poly::Segment;
 use ecad_route::{Changes, Mode, Pattern, Place, Purpose, Router, Settings, Shaped, Task, Tuning};
@@ -57,6 +58,11 @@ impl Plan {
 /// One connection, or the two of a pair.
 type Unit = (usize, Option<usize>);
 
+/// So far a line of a pair may run without the other one if no rule says it.
+const ALONE: Nm = 5_000_000;
+/// Stay so far below what a rule allows.
+const CLOSE: i64 = 100_000;
+
 pub struct Planner<'a> {
     board: &'a Board,
     known: &'a Known,
@@ -67,6 +73,8 @@ pub struct Planner<'a> {
     /// The wants that get longer together with each one.
     along: Vec<Vec<usize>>,
     units: Vec<Unit>,
+    /// How much of the track the shapes of one line of a pair may take, by the first of the two.
+    spans: HashMap<usize, Nm>,
 }
 
 impl<'a> Planner<'a> {
@@ -116,7 +124,18 @@ impl<'a> Planner<'a> {
                 units.push((i, partner));
             }
         }
-        Planner { board, known, wants, options, tracks, along, units }
+        let pairs: Vec<(usize, [NetId; 2])> = units
+            .iter()
+            .filter_map(|&(a, b)| Some((a, [wants[a].nets[0], wants[b?].nets[0]])))
+            .collect();
+        let nets: Vec<[NetId; 2]> = pairs.iter().map(|p| p.1).collect();
+        let left = |rule: Option<(Nm, i64)>| match rule {
+            Some((most, now)) => (i64::from(most) - now - CLOSE).max(0) as Nm,
+            None => ALONE,
+        };
+        let spans = runs_alone(board, &known.rules, &nets).into_iter().map(left);
+        let spans = pairs.iter().map(|p| p.0).zip(spans).collect();
+        Planner { board, known, wants, options, tracks, along, units, spans }
     }
 
     /// Tries orders until all is as long as it should be, or no better one is found.
@@ -289,6 +308,10 @@ impl<'a> Planner<'a> {
         let mut tuning = self.options.tuning.clone();
         if purpose == Purpose::Skew && tuning.pattern == Pattern::Auto {
             tuning.pattern = Pattern::Sawtooth;
+            tuning.span = [Some(want), self.wants[want].partner]
+                .into_iter()
+                .flatten()
+                .find_map(|w| self.spans.get(&w).copied());
         }
         let layers: Vec<Option<Layer>> = match self.wants[want].is_time {
             false => vec![None],

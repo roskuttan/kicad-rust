@@ -69,6 +69,9 @@ pub struct Tuning {
     pub roundness: f64,
     /// Only on this side.
     pub side: Option<Side>,
+    /// All shapes together should take no more of the track than this, even if they have to go
+    /// further from it. For a line that has to run beside another one.
+    pub span: Option<Nm>,
     pub near: Near,
 }
 
@@ -82,6 +85,7 @@ impl Default for Tuning {
             corners: Corners::default(),
             roundness: 0.8,
             side: None,
+            span: None,
             near: Near::default(),
         }
     }
@@ -116,6 +120,14 @@ pub struct Shaped {
     pub space: Nm,
     /// Between the lines of a pair.
     pub gap: Option<Nm>,
+}
+
+impl Shaped {
+    /// How much of the track it takes.
+    pub fn span(&self) -> f64 {
+        let ends = self.points.first().and_then(|p| Some((p.first()?, p.last()?)));
+        ends.map_or(0.0, |(a, b)| a.distance(*b))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -308,19 +320,30 @@ impl Tuner {
         }
         let gain = |all: &[Laid]| all.iter().map(|l| f64::from(l.shaped.gain)).sum::<f64>();
         let mut best: Vec<Laid> = Vec::new();
+        let span = |all: &[Laid]| all.iter().map(|l| l.shaped.span()).sum::<f64>();
+        let most = self.tuning.span.map_or(f64::INFINITY, f64::from);
+        let is_enough = |laid: &[Laid]| (gain(laid) - add).abs() <= f64::from(SLACK);
         let mut patterns = self.patterns();
-        if !self.stage.is_mixed {
+        if !self.stage.is_mixed && self.tuning.span.is_none() {
             patterns.truncate(1);
         }
         for &pattern in &patterns {
             let laid = self.attempt(world, pattern, pushes, Vec::new(), add);
-            let is_enough = (gain(&laid) - add).abs() <= f64::from(SLACK);
-            if is_enough || gain(&laid) > gain(&best) {
+            let is_better = match (is_enough(&laid), is_enough(&best)) {
+                (true, true) => span(&laid) < span(&best),
+                (true, false) => true,
+                (false, true) => false,
+                (false, false) => gain(&laid) > gain(&best),
+            };
+            if is_better {
                 best = laid;
             }
-            if is_enough || add.is_infinite() && !best.is_empty() {
+            if is_enough(&best) && span(&best) <= most || add.is_infinite() && !best.is_empty() {
                 return best;
             }
+        }
+        if is_enough(&best) {
+            return best;
         }
         // The others do what is left over.
         for &pattern in &patterns {
@@ -360,7 +383,9 @@ impl Tuner {
                 .filter(|f| !out_of_use.contains(f))
                 .filter_map(|f| self.room(world, f, pattern, pushes, &sides, &learned))
                 .collect();
-            let Some((f, fit, space)) = best_fit(&rooms, pattern, add) else { break };
+            let used: f64 = laid.iter().map(|l| l.shaped.span()).sum();
+            let span = self.tuning.span.map(|s| f64::from(s) - used);
+            let Some((f, fit, space)) = best_fit(&rooms, pattern, add, span) else { break };
             let turns = rooms.iter().find(|r| r.0 == f).map(|r| r.2[0].turns);
             let Some(turns) = turns else { break };
             let new = self.draw(f, &fit, pattern, space, &turns);
@@ -413,6 +438,7 @@ impl Tuner {
                     .collect()
             }
             (_, Some(most)) => vec![most],
+            _ if tuning.span.is_some() => HEIGHTS.iter().map(|n| n / 4.0 * space).collect(),
             _ => HEIGHTS.iter().map(|n| n * space).collect(),
         };
         let heights = if heights.is_empty() { vec![most?] } else { heights };
@@ -607,11 +633,12 @@ impl Tuner {
 const SLACK: Nm = 200;
 
 /// The best shape for one of the rooms. The lowest height is taken that gives enough, in one room
-/// or in all of them together.
+/// or in all of them together, and that takes no more of the track than `span`.
 fn best_fit(
     rooms: &[(usize, Room, Vec<Limits>)],
     pattern: Pattern,
     add: f64,
+    span: Option<f64>,
 ) -> Option<(usize, Fit, f64)> {
     let fit = |room: &Room, limits: &Limits, add: f64| match pattern {
         Pattern::Trombone => fit::fit_trombone(room, limits, add),
@@ -619,23 +646,28 @@ fn best_fit(
         Pattern::Auto | Pattern::Accordion => fit::fit_accordion(room, limits, add),
     };
     let levels = rooms.iter().map(|r| r.2.len()).max()?;
-    let mut last = None;
+    let (mut last, mut wide) = (None, None);
     for level in 0..levels {
         let limits = |r: &(usize, Room, Vec<Limits>)| r.2[level.min(r.2.len() - 1)];
         let mut best: Option<(usize, Fit, f64)> = None;
-        let mut sum = 0.0;
+        let (mut sum, mut spans) = (0.0, 0.0);
         for r in rooms {
             let limits = limits(r);
             let Some(fit) = fit(&r.1, &limits, add).filter(|f| f.gain > 0.0) else { continue };
             sum += fit.gain;
+            spans += fit.span();
             if best.as_ref().is_none_or(|b| fit.beats(&b.1, add)) {
                 best = Some((r.0, fit, limits.space));
             }
         }
-        if sum >= add - EXACT {
+        let own = best.as_ref().filter(|b| b.1.is_enough(add)).map(|b| b.1.span());
+        if sum < add - EXACT {
+            last = best.or(last);
+        } else if span.is_none_or(|span| own.unwrap_or(spans) <= span) {
             return best;
+        } else {
+            wide = best;
         }
-        last = best.or(last);
     }
-    last
+    wide.or(last)
 }

@@ -18,7 +18,7 @@ use ecad_route::{Purpose, Reason, SavedShape, Tuning};
 use ecad_rules::Rules;
 use ecad_sexpr::NodeId;
 use ecad_shape::Places;
-use plan::Planner;
+use plan::{Laid, Planner};
 use std::collections::{HashMap, HashSet};
 
 /// How to do it.
@@ -105,7 +105,8 @@ pub fn tune(board: &mut Board, ask: &Ask, options: &Options) -> Result<Done, Edi
                     Purpose::Skew => [0, 0, want.best - want.least],
                     _ => [want.least, want.best, want.most],
                 };
-                let reason = Reason { purpose: laid.purpose, wanted, is_enough: laid.is_enough };
+                let Laid { purpose, is_enough, .. } = *laid;
+                let reason = Reason { purpose, wanted, is_time: want.is_time, is_enough };
                 shapes.extend(laid.shaped.save(e, &laid.tuning, &reason)?);
             }
             Ok(())

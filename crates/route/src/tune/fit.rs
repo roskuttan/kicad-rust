@@ -49,6 +49,11 @@ impl Fit {
         Fit { gain: gain(&way, turns), way, height }
     }
 
+    /// How much of the line it takes.
+    pub fn span(&self) -> f64 {
+        self.way.first().zip(self.way.last()).map_or(0.0, |(a, b)| (b.x - a.x).abs())
+    }
+
     pub fn is_enough(&self, add: f64) -> bool {
         (self.gain - add).abs() <= EXACT
     }

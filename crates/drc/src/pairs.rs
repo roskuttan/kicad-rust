@@ -31,6 +31,31 @@ pub(crate) fn pairs(site: &Site) -> Vec<Finding<Kind>> {
     if !has_gaps && !has_lengths {
         return Vec::new();
     }
+    let pairs = sides(site);
+    let tuned = tuned(site);
+    site.each(&pairs, |report, sides| {
+        for (limit, items, alone) in alone(report, sides, &tuned) {
+            uncoupled(report, &limit, alone, &items);
+        }
+    })
+}
+
+/// How far the tracks of a pair may run alone, and how far they do. None if no rule says so.
+pub(crate) fn runs_alone(site: &Site, wanted: &[[NetId; 2]]) -> Vec<Option<(Nm, i64)>> {
+    if wanted.is_empty() || !site.rules.has(rules::Kind::MaxUncoupled) {
+        return vec![None; wanted.len()];
+    }
+    let (all, tuned) = (sides(site), tuned(site));
+    let one = |nets: &[NetId; 2]| {
+        let own = |s: &&Sides| s.iter().flatten().any(|i| i.net().is_some_and(|n| nets.contains(&n)));
+        let found = alone(&mut Report::new(site), all.iter().find(own)?, &tuned);
+        let limits = found.into_iter().filter_map(|(limit, _, alone)| Some((limit.range.max?, alone)));
+        limits.min_by_key(|(max, alone)| i64::from(*max) - alone)
+    };
+    wanted.iter().map(one).collect()
+}
+
+fn sides<'a>(site: &Site<'a>) -> Vec<Sides<'a>> {
     let mut pairs: BTreeMap<[NetId; 2], Sides> = BTreeMap::new();
     for &item in &site.tracks {
         let Some(net) = item.net() else { continue };
@@ -40,8 +65,7 @@ pub(crate) fn pairs(site: &Site) -> Vec<Finding<Kind>> {
     }
     let mut pairs: Vec<Sides> = pairs.into_values().collect();
     pairs.iter_mut().flatten().for_each(|side| side.sort_by_cached_key(|i| site.id(*i)));
-    let tuned = tuned(site);
-    site.each(&pairs, |report, sides| pair(report, sides, &tuned))
+    pairs
 }
 
 /// The ids of everything in tuning patterns. How far apart those are says nothing.
@@ -54,7 +78,13 @@ fn tuned(site: &Site) -> HashSet<String> {
     members.flat_map(|m| doc.args(m)).map(|id| doc.text(id).to_ascii_lowercase()).collect()
 }
 
-fn pair<'a>(report: &mut Report<'_, 'a>, sides: &Sides<'a>, tuned: &HashSet<String>) {
+/// Looks at the gaps of a pair. Gives how far its tracks run alone, for each rule about that and
+/// what it is for.
+fn alone<'a>(
+    report: &mut Report<'_, 'a>,
+    sides: &Sides<'a>,
+    tuned: &HashSet<String>,
+) -> Vec<(Limit<'a>, Sides<'a>, i64)> {
     let site = report.site;
     let plain = |side: &[Item<'a>]| -> Vec<&'a Track> {
         let tracks = side.iter().filter(|i| tuned.is_empty() || !tuned.contains(&site.id(**i)));
@@ -79,7 +109,7 @@ fn pair<'a>(report: &mut Report<'_, 'a>, sides: &Sides<'a>, tuned: &HashSet<Stri
             }
         }
     }
-    for (limit, items) in ruled {
+    let alone = |(limit, items): (Limit<'a>, Sides<'a>)| {
         let has = |side: usize, t: &Track| items[side].iter().any(|i| i.node() == Some(t.node));
         let total = |side: usize| {
             let lengths = plain[side].iter().filter(|t| has(side, t)).map(|t| track_length(t) as i64);
@@ -87,8 +117,9 @@ fn pair<'a>(report: &mut Report<'_, 'a>, sides: &Sides<'a>, tuned: &HashSet<Stri
         };
         let together = couples.iter().zip(&is_good).filter(|(c, good)| **good && (0..2).all(|i| has(i, c.tracks[i])));
         let alone = total(0).max(total(1)) - together.map(|(c, _)| c.length).sum::<i64>();
-        uncoupled(report, &limit, alone, &items);
-    }
+        (limit, items, alone)
+    };
+    ruled.into_iter().map(alone).collect()
 }
 
 fn track_length(t: &Track) -> f64 {

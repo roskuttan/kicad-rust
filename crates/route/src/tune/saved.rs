@@ -3,8 +3,8 @@
 
 use super::{Corners, Near, Pattern, Shaped, Tuning};
 use ecad_board::{Board, Edit, EditError, Layer, NetId, Track};
-use ecad_edit::id;
 use ecad_edit::values::{point, quoted, yes};
+use ecad_edit::{id, new_id};
 use ecad_geom::{Nm, Pt, format_mm, parse_mm};
 use ecad_poly::Segment;
 use ecad_sexpr::{Doc, NodeId};
@@ -31,6 +31,11 @@ impl Purpose {
         }
     }
 }
+
+/// How long a track is that may have any length, as KiCad writes it.
+const ANY: i64 = 1_000_000_000_000;
+/// The version of board files where shapes came in.
+const FIRST_WITH_SHAPES: u32 = 20231007;
 
 /// A shape on the board.
 #[derive(Clone, PartialEq, Debug)]
@@ -88,6 +93,7 @@ impl SavedShape {
         let length = |name: &str| parse_mm(&text(doc, node, name)?);
         let percent = text(doc, node, "corner_radius_percent").and_then(|t| t.parse().ok());
         let tuning = Tuning {
+            span: None,
             pattern: match text(doc, node, "shape").as_deref() {
                 Some("trombone") => Pattern::Trombone,
                 Some("sawtooth") => Pattern::Sawtooth,
@@ -221,6 +227,8 @@ pub struct Reason {
     /// How long the whole connection should be: least, best and most. For [`Purpose::Skew`] how
     /// much longer than the other line.
     pub wanted: [i64; 3],
+    /// They are times in attoseconds, not lengths.
+    pub is_time: bool,
     pub is_enough: bool,
 }
 
@@ -234,6 +242,10 @@ impl Shaped {
         reason: &Reason,
     ) -> Result<Option<NodeId>, EditError> {
         let board = e.board();
+        // Older boards know no such items.
+        if board.version < FIRST_WITH_SHAPES {
+            return Ok(None);
+        }
         let is_part = |t: &&Track| {
             let has = |points: &Vec<Pt>| points.contains(&t.start) && points.contains(&t.end);
             t.layer == self.layer && self.points.iter().any(has)
@@ -250,25 +262,30 @@ impl Shaped {
             format!(" ({name} (pts {}))", ends.map(Option::unwrap_or_default).join(" "))
         };
         let yes = |b: bool| if b { "yes" } else { "no" };
-        let long = |v: i64| format!("{}", v as f64 / 1e6);
+        // Nanometres and attoseconds are written the same way.
+        let long = |v: i64| format!("{}", v.min(ANY) as f64 / 1e6);
         let first_side = self.points[0].iter().find_map(|&p| {
             let (a, b) = (self.points[0][0], *self.points[0].last()?);
             let side = (b - a).vec().cross((p - a).vec());
             (side.abs() > 1e3 * a.distance(b)).then_some(side < 0.0)
         });
         let mut out = format!(
-            "(generated (type tuning_pattern) (name \"Tuning Pattern\") (layer {})",
+            "(generated (uuid \"{}\") (type tuning_pattern) (name \"Tuning Pattern\") (layer {})",
+            // KiCad reads no board where this is not the first.
+            new_id(),
             quoted(&e.layer_name(self.layer))
         );
         out += &base("base_line", &self.points[0]);
         if let Some(points) = self.points.get(1) {
             out += &base("base_line_coupled", points);
         }
-        let wanted = reason.wanted.map(long);
-        let (length, skew) = match reason.purpose {
-            Purpose::Skew => (["0".to_owned(), "0".to_owned(), "0".to_owned()], wanted),
-            _ => (wanted, ["-0.1", "0", "0.1"].map(str::to_owned)),
+        let any = [0, ANY, ANY];
+        let (wanted, skew) = match reason.purpose {
+            Purpose::Skew => (any, reason.wanted.map(|v| v.min(i64::from(i32::MAX)))),
+            _ => (reason.wanted, [-100_000, 0, 100_000]),
         };
+        let (length, delay) = if reason.is_time { (any, wanted) } else { (wanted, any) };
+        let [length, delay, skew] = [length, delay, skew].map(|v| v.map(long));
         let shape = match self.pattern {
             Pattern::Trombone => " (shape \"trombone\")",
             Pattern::Sawtooth => " (shape \"sawtooth\")",
@@ -276,15 +293,17 @@ impl Shaped {
         };
         let _ = write!(
             out,
-            " (corner_radius_percent {}) (end {}) (initial_side {}) (last_diff_pair_gap {}) \
+            " (corner_radius_percent {}) (end {}) (initial_side {}) (is_time_domain {}) (last_diff_pair_gap {}) \
              (last_netname {}) (last_status {}) (last_track_width {}) (max_amplitude {}) \
              (min_amplitude {}) (min_spacing {}) (origin {}) (override_custom_rules no) \
-             (rounded {}) (single_sided {}){shape} (target_length {}) (target_length_max {}) \
+             (rounded {}) (single_sided {}){shape} (target_delay {}) \
+             (target_delay_max {}) (target_delay_min {}) (target_length {}) (target_length_max {}) \
              (target_length_min {}) (target_skew {}) (target_skew_max {}) (target_skew_min {}) \
              (tuning_mode {}) (members{ids}))",
             (tuning.roundness * 100.0).round(),
             self.points[0].last().map(|p| at(*p)).unwrap_or_default(),
             quoted(if first_side == Some(true) { "left" } else { "right" }),
+            yes(reason.is_time),
             format_mm(self.gap.unwrap_or(0)),
             quoted(&board.nets[first.net.0 as usize]),
             quoted(if reason.is_enough { "tuned" } else { "too_short" }),
@@ -295,6 +314,9 @@ impl Shaped {
             self.points[0].first().map(|p| at(*p)).unwrap_or_default(),
             yes(tuning.corners == Corners::Round),
             yes(tuning.side.is_some()),
+            delay[1],
+            delay[2],
+            delay[0],
             length[1],
             length[2],
             length[0],

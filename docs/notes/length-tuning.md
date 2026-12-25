@@ -11,12 +11,13 @@ Makes tracks longer for signals that have to arrive together. The shapes are lai
 - This is no port of KiCad's meander code. That lays one meander after another from the start and changes its height until the length fits.
 - The room beside each straight side is measured at once, from the outlines of all that is near (`room.rs`). `fit.rs` finds the shape with the fewest legs that is enough, and halves its height until the length is exact. `wave.rs` draws it. `draw`, then `too_close` look at the result once more.
 - The calmest comes first (`STAGES`): legs four widths apart, then two, then teeth where there is no room for legs, then legs one width apart. Each of them is tried without and with pushing. Legs that are close to each other couple, and are then shorter for a signal than they look.
-- A difference inside a pair gets teeth, not legs, so that the lines stay together.
+- A difference inside a pair gets low teeth, so that the lines stay together. If those take more of the line than a rule lets it run alone (5 mm without a rule), it gets higher ones, or a leg (`Tuning::span`; `ecad_drc::runs_alone` says how much is left).
 
 ## What KiCad does that matters here
 - `fromTo` conditions measure the shortest way through copper that touches. A straight piece shorter than the track is wide, between two arcs, is jumped over there and does not count. So no shape has one (`wave::shortest`).
 - A clearance rule can hold only in an area. Then the distance is known only once the shape is drawn. The tuner learns larger ones from the last look (`learned`) and fits again.
 - KiCad leaves some tracks out of the members of its `(generated (type tuning_pattern) …)`. `bridge` in `saved.rs` finds what is missing before a shape is taken off.
+- KiCad opens no board where the `uuid` is not the first thing in a `generated` item.
 - We write the same `generated` items, with an extra `(shape "trombone")` or `(shape "sawtooth")`.
 - Within one `Board::edit` the lists of the board don't have the new tracks yet. So shapes are saved in a second step, with `edit_along`.
 
@@ -36,4 +37,4 @@ Makes tracks longer for signals that have to arrive together. The shapes are lai
 
 - Nothing new is too close, open or loose. The two that are left are 0.14 and 0.22 mm too long even when straight. "Before" is as the boards come with KiCad.
 - Of the shapes on these boards, 1 of 273 can't be taken off (net 661 of the Jetson board).
-- Only our own design checks have looked at the results so far, not KiCad's.
+- KiCad 11 opens the boards and keeps the shapes when it saves. Its own design check, before and after `ecad tune --again`: nothing new on the Jetson and CM5 boards. On vme-wren the wrong lengths went from 34 to 2, all else is the same but for pairs that run apart for too long: 11 instead of 6, four of the new ones by less than 0.7 mm.
