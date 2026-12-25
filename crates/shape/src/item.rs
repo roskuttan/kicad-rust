@@ -396,11 +396,15 @@ impl<'a> Outlines<'a> {
         Shape::Group(pad_copper(p, copper, self.max_error))
     }
 
+    /// A knocked out box counts as solid. KiCad counts the text and the border, also a border that is not shown.
     fn text_box(&self, t: &TextBox, f: Option<&Footprint>) -> Shape {
         let pen = text_pen(&t.text);
         let shown = self.shown(&t.text, f);
         let shown = ecad_text::wrap(&shown, t.column.saturating_sub(pen), t.text.size);
         let mut out = vec![text(&Text { knockout: false, ..t.text.clone() }, &shown, self.max_error)];
+        if t.text.knockout {
+            out = vec![Shape::Polygon(t.corners.to_vec())];
+        }
         if let Some(border) = t.border {
             out.extend(sides(&t.corners.to_vec(), border.width));
         }

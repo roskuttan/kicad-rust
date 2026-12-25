@@ -620,6 +620,21 @@ fn corners(r: ecad_geom::Rect) -> String {
     format!("{} {} {} {}", r.min.x, r.min.y, r.max.x, r.max.y)
 }
 
-fn kind_of(item: Item<'_>) -> String {
-    format!("{item:?}").split('(').next().unwrap_or_default().to_lowercase()
+fn kind_of(item: Item<'_>) -> &'static str {
+    match item {
+        Item::Pad(..) => "pad",
+        Item::Track(_) => "track",
+        Item::Via(_) => "via",
+        Item::Zone(..) => "zone",
+        Item::Shape(..) => "drawing",
+        Item::Text(..) => "text",
+        Item::TextBox(..) => "text box",
+        Item::Table(..) => "table",
+        Item::Dimension(..) => "dimension",
+        Item::Barcode(..) => "barcode",
+        Item::Target(_) => "target",
+        Item::Footprint(_) => "footprint",
+        Item::Other(..) => "image or group",
+        Item::Board => "board",
+    }
 }
