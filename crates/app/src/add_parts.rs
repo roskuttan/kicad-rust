@@ -150,6 +150,11 @@ impl Adding {
 }
 
 impl App {
+    /// Whether there is a page to put a part on.
+    fn can_place(&self) -> bool {
+        !self.looks_only() && self.doc.as_ref().is_some_and(|d| d.is_schematic())
+    }
+
     fn own_parts(&self) -> Option<Store> {
         self.own_parts.clone().map(Store::at).or_else(Store::of_user)
     }
@@ -186,7 +191,7 @@ impl App {
         match outcome {
             Err(why) => self.tell(why, true),
             Ok(mut new) => {
-                let on_page = self.doc.as_ref().is_some_and(|d| d.is_schematic());
+                let on_page = self.can_place();
                 if new.parts.len() > 1 || !new.notes.is_empty() {
                     self.adding.list = Some(new);
                     return self.hover(None);
@@ -212,7 +217,7 @@ impl App {
         for key in std::mem::take(&mut self.ui.input.keys) {
             close |= matches!(key, Key::Enter | Key::Escape);
         }
-        let on_page = self.doc.as_ref().is_some_and(|d| d.is_schematic());
+        let on_page = self.can_place();
         let w = 600.0f32.min(window.w - 24.0);
         let room = Area::new(0.0, -1e6, w - 48.0, 0.0);
         let most = (window.h - 180.0).max(ROW);

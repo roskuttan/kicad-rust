@@ -91,3 +91,15 @@ fn a_file_without_a_part_says_why() {
     drops(&mut p, &[file(&dir, "x.zip", "no zip")]);
     assert!(notice(&p).starts_with("No part was added."), "{}", notice(&p));
 }
+
+#[test]
+fn nothing_hangs_on_the_pointer_where_one_only_looks() {
+    let (mut p, dir) = Person::with_schematic("drop-looking");
+    p.app.own_parts = Some(dir.join("own"));
+    p.app.run(ecad_app::app::Command::Look);
+    let before = p.doc().pages.as_ref().unwrap().design.parts.len();
+    drops(&mut p, &[file(&dir, "Gauge.kicad_sym", &symbol("Gauge"))]);
+    assert_eq!(notice(&p), "Gauge is in your library");
+    p.clicks(101.6, 101.6);
+    assert_eq!(p.doc().pages.as_ref().unwrap().design.parts.len(), before);
+}

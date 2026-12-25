@@ -1,0 +1,117 @@
+(kicad_pcb
+	(version 20240108)
+	(generator "test")
+	(layers
+		(0 "F.Cu" signal)
+		(31 "B.Cu" signal)
+		(37 "F.SilkS" user)
+		(44 "Edge.Cuts" user)
+	)
+	(net 0 "")
+	(net 1 "/IN")
+	(net 2 "/Power/OUT")
+	(gr_rect
+		(start 0 0)
+		(end 80 40)
+		(stroke
+			(width 0.1)
+		)
+		(layer "Edge.Cuts")
+		(uuid "edge")
+	)
+	(segment
+		(start 21 20)
+		(end 39 20)
+		(width 0.3)
+		(layer "F.Cu")
+		(net 1)
+		(uuid "t1")
+	)
+	(footprint "R"
+		(layer "F.Cu")
+		(uuid "R1")
+		(at 20 20)
+		(path "/r1")
+		(property "Reference" "R1"
+			(at 0 -2)
+			(layer "F.SilkS")
+			(effects
+				(font
+					(size 1 1)
+				)
+			)
+		)
+		(pad "1" smd rect
+			(at -1 0)
+			(size 1 1)
+			(layers "F.Cu")
+			(net 1 "/IN")
+			(uuid "R1p1")
+		)
+		(pad "2" smd rect
+			(at 1 0)
+			(size 1 1)
+			(layers "F.Cu")
+			(net 1 "/IN")
+			(uuid "R1p2")
+		)
+	)
+	(footprint "R"
+		(layer "F.Cu")
+		(uuid "R2")
+		(at 40 20)
+		(path "/elsewhere")
+		(property "Reference" "R2"
+			(at 0 -2)
+			(layer "F.SilkS")
+			(effects
+				(font
+					(size 1 1)
+				)
+			)
+		)
+		(pad "1" smd rect
+			(at -1 0)
+			(size 1 1)
+			(layers "F.Cu")
+			(net 1 "/IN")
+			(uuid "R2p1")
+		)
+		(pad "2" smd rect
+			(at 1 0)
+			(size 1 1)
+			(layers "F.Cu")
+			(net 2 "/Power/OUT")
+			(uuid "R2p2")
+		)
+	)
+	(footprint "R"
+		(layer "F.Cu")
+		(uuid "R3")
+		(at 60 20)
+		(path "/s1/r3")
+		(property "Reference" "R3"
+			(at 0 -2)
+			(layer "F.SilkS")
+			(effects
+				(font
+					(size 1 1)
+				)
+			)
+		)
+		(pad "1" smd rect
+			(at -1 0)
+			(size 1 1)
+			(layers "F.Cu")
+			(net 2 "/Power/OUT")
+			(uuid "R3p1")
+		)
+		(pad "2" smd rect
+			(at 1 0)
+			(size 1 1)
+			(layers "F.Cu")
+			(net 2 "/Power/OUT")
+			(uuid "R3p2")
+		)
+	)
+)

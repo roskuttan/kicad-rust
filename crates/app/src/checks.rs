@@ -423,6 +423,9 @@ impl App {
 
     /// Saves a decision with the project, as KiCad does, and looks again.
     pub fn decide(&mut self, what: Decision) {
+        if self.refuses() {
+            return;
+        }
         let Some(doc) = &self.doc else { return };
         let Some(design) = doc.pages.as_ref().map(|p| &p.design) else { return };
         let list = &mut self.checks.page;
