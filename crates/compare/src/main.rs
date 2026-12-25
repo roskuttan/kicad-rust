@@ -4,6 +4,9 @@
 //! and with `--drc` what the design rule check finds. See `rules.rs`, `fills.rs` and `drc.rs`,
 //! and `libraries.rs` for how KiCad gets the libraries for it.
 //!
+//! With `--live MOVES`, compares the check of what moves with that of the whole board, see
+//! `live.rs`.
+//!
 //! With `--page-frames`, compares the frames and title blocks around boards.
 //!
 //! Draws every layer of the given boards twice, once with our own code and once with KiCad's
@@ -18,6 +21,7 @@ mod drc;
 mod fills;
 mod frame;
 mod libraries;
+mod live;
 mod nets;
 mod pages;
 mod probe;
@@ -53,6 +57,7 @@ fn main() -> ExitCode {
     let (mut with_rules, mut with_fills, mut with_drc, mut answers) = (false, false, false, None);
     let (mut with_spice, mut page_frames) = (false, false);
     let mut libraries = None;
+    let mut moves = None;
     let mut boards = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -68,9 +73,10 @@ fn main() -> ExitCode {
             "--fills" => with_fills = true,
             "--drc" => with_drc = true,
             "--libraries" => libraries = args.next().map(PathBuf::from),
+            "--live" => moves = args.next().and_then(|n| n.parse().ok()),
             "--pages" => pages = true,
             "--frames" => (pages, frames) = (true, true),
-            _ if with_rules || with_fills || with_drc => probe::find(Path::new(&a), &mut boards),
+            _ if with_rules || with_fills || with_drc || moves.is_some() => probe::find(Path::new(&a), &mut boards),
             _ if nets || pages || with_spice => nets::find(Path::new(&a), &mut boards),
             _ => find(Path::new(&a), &mut boards),
         }
@@ -83,6 +89,9 @@ fn main() -> ExitCode {
     }
     if with_spice {
         return spice::run(&boards, newest, saved);
+    }
+    if let Some(moves) = moves {
+        return probe::run(&boards, |b| live::compare(b, moves));
     }
     let answers = answers.as_deref();
     if with_rules {

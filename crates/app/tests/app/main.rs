@@ -9,6 +9,7 @@ mod blocks;
 mod board;
 mod bring;
 mod checks;
+mod clashes;
 mod clip;
 mod drawing;
 mod filling;
