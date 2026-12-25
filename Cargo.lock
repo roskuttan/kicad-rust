@@ -774,6 +774,8 @@ dependencies = [
  "ecad-poly",
  "ecad-project",
  "ecad-rules",
+ "ecad-scene",
+ "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
  "kern-script",

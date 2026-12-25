@@ -28,9 +28,12 @@ ecad: tools for KiCad boards and schematics
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
-  ecad script BOARD SCRIPT      read and change a board with a script; \"-\" reads it from the input
-      -o FILE  save there       --try  save nothing
-  ecad script --guide           how to write scripts, also for a language model
+  ecad script FILE SCRIPT       read and change a board or a schematic with a script; \"-\" reads
+                            it from the input
+      -o FILE  save a board there       --try  save nothing
+  ecad script --guide [--sheets]
+                            how to write scripts for boards or schematics, also for a
+                            language model
   ecad serve BOARD              a server through which a language model works on the board (MCP)
 ";
 
@@ -50,6 +53,10 @@ fn main() -> ExitCode {
         ["roles", board, options @ ..] => roles::run(board, options),
         ["script", "--guide"] => {
             print!("{}", ecad_script::GUIDE);
+            Ok(ExitCode::SUCCESS)
+        }
+        ["script", "--guide", "--sheets"] => {
+            print!("{}", ecad_script::SHEET_GUIDE);
             Ok(ExitCode::SUCCESS)
         }
         ["script", board, script, options @ ..] => script::run(board, script, options),

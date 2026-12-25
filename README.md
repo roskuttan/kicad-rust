@@ -21,7 +21,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
-| `script` | Scripts that read and change boards, in [PartScript](https://github.com/roskuttan/PartScript). Its [guide](crates/script/GUIDE.md) is also for language models |
+| `script` | Scripts that read and change boards and schematics, in [PartScript](https://github.com/roskuttan/PartScript). The guides for [boards](crates/script/GUIDE.md) and [schematics](crates/script/SHEET_GUIDE.md) are also for language models |
 | `space` | The board as a body in space, and where the models of its parts stand |
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
@@ -36,6 +36,7 @@ cargo run --release -p ecad-cli -- draw project.kicad_sch page.png
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
+cargo run --release -p ecad-cli -- script main.kicad_sch add-sensor.kern
 cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language model (MCP)
 cargo run --release -p ecad-compare -- --nets path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards
