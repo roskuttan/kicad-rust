@@ -6,8 +6,9 @@ use crate::icons::Icon;
 use crate::input::{Cursor, Key};
 use crate::joins::Rewired;
 use crate::line::Line;
-use crate::moving::REST;
+use crate::moving::{REST, Step};
 use crate::pages::{PAGE_GRID, Pages};
+use crate::parts::Held;
 use crate::spots::{self, On, Spot, Wish, way};
 use crate::theme;
 use crate::trial::{Attempt, Trial};
@@ -27,6 +28,9 @@ const OFFERS: usize = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
+    /// Hangs a part on the pointer.
+    Part,
+    Power,
     Wire,
     Bus,
     Label,
@@ -37,6 +41,8 @@ pub enum Tool {
 
 pub(crate) struct Drawing {
     pub tool: Tool,
+    /// The part that is being placed.
+    pub part: Option<Held>,
     /// The corners of a wire so far.
     points: Vec<Spot>,
     /// Where the pointer is, or what it has jumped to.
@@ -111,7 +117,7 @@ impl Attempt for NewWire {
 
 /// Joining is what wires and labels are for. Only two nets with names of their own are worth a
 /// word.
-fn only_named(mut r: Rewired) -> Rewired {
+pub(crate) fn only_named(mut r: Rewired) -> Rewired {
     let named = |n: &&String| !n.starts_with("Net-(") && !n.starts_with("unconnected-(");
     r.joined.retain(|names| names.iter().filter(named).count() > 1);
     r
@@ -153,6 +159,7 @@ impl Drawing {
     fn new(tool: Tool) -> Drawing {
         Drawing {
             tool,
+            part: None,
             points: Vec::new(),
             at: None,
             wish: Wish { level: true, flip: false },
@@ -163,6 +170,11 @@ impl Drawing {
             trial: None,
             look_at: 0.0,
         }
+    }
+
+    /// A tool that places this part.
+    pub fn holding(tool: Tool, part: Held) -> Drawing {
+        Drawing { part: Some(part), ..Drawing::new(tool) }
     }
 
     /// Whether something is begun and not done.
@@ -251,6 +263,9 @@ impl Drawing {
     fn attempt(&self, label: LabelKind) -> Option<Box<dyn Attempt>> {
         if let Some(w) = &self.words {
             return Some(Box::new(w.item((self.tool != Tool::Text).then_some(label))));
+        }
+        if let Some(part) = &self.part {
+            return self.at.map(|spot| part.at(spot.at));
         }
         let wire = self.wire().filter(|w| w.points.len() > 1)?;
         Some(Box::new(wire))
@@ -362,6 +377,9 @@ fn turn_at(pages: &Pages, spot: Spot, arrow: bool) -> u8 {
 impl App {
     /// Takes up a tool, or puts it away if it is in use.
     pub(crate) fn take_tool(&mut self, tool: Tool) {
+        if matches!(tool, Tool::Part | Tool::Power) {
+            return self.choose_part(tool == Tool::Power);
+        }
         let same = self.drawing.as_ref().is_some_and(|d| d.tool == tool && !d.once);
         self.select(Vec::new());
         self.hover(None);
@@ -408,6 +426,11 @@ impl App {
         let near = |v: i32| crate::change::nearest(v as f64, PAGE_GRID);
         let free = Spot::free(if self.ui.input.mods.alt { at } else { pt(near(at.x), near(at.y)) });
         let reach = PULL * self.ui.scale as f64 / self.camera.scale();
+        // Only a power symbol has its pin where it is held.
+        let part = self.drawing.as_ref().and_then(|d| d.part.as_ref());
+        if part.is_some_and(|p| !p.is_power()) {
+            return Spot::free(pt(near(at.x), near(at.y)));
+        }
         let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return free };
         spots::find(pages, at, reach).unwrap_or(free)
     }
@@ -456,6 +479,9 @@ impl App {
         let Some(d) = &mut self.drawing else { return };
         let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return };
         let had = d.trial.is_some();
+        if let Some(part) = d.part.as_mut().filter(|_| !had) {
+            part.name(&pages.design, pages.design.sheets[pages.sheet].page);
+        }
         let tried = match d.attempt(label) {
             None => {
                 d.trial = None;
@@ -499,6 +525,7 @@ impl App {
             Tool::Wire | Tool::Bus => self.corner(),
             Tool::Label | Tool::Text => self.begin_words(at),
             Tool::Unused => self.mark_unused(at),
+            Tool::Part | Tool::Power => self.put_part(at),
         }
     }
 
@@ -602,7 +629,23 @@ impl App {
 
     /// Keys that mean something else while a tool is in use. Gives `false` for all others.
     pub(crate) fn draw_key(&mut self, key: Key) -> bool {
+        let shift = self.ui.input.mods.shift;
         let Some(d) = &mut self.drawing else { return false };
+        if let Some(part) = &mut d.part {
+            part.turn(match key {
+                Key::Letter('r') if shift => Step::Turn(-1),
+                Key::Letter('r') => Step::Turn(1),
+                Key::Letter('f') if shift => Step::Over,
+                Key::Letter('f') => Step::Flip,
+                Key::Escape => {
+                    self.drop_tool();
+                    return true;
+                }
+                _ => return false,
+            });
+            self.try_drawing();
+            return true;
+        }
         match key {
             Key::Escape if d.is_busy() => self.drop_begun(),
             Key::Escape => drop(self.drop_tool()),
@@ -629,6 +672,7 @@ impl App {
     /// Marks the place that a wire would be joined to.
     pub(crate) fn draw_mark(&mut self) {
         let spot = match &self.drawing {
+            Some(d) if d.part.is_some() => d.at.filter(Spot::joins),
             Some(d) if d.words.is_none() => d.at,
             Some(_) => None,
             None if self.drag.is_none() && self.moving.is_none() && !self.over_ui() => {
@@ -654,6 +698,9 @@ impl App {
     /// What is said about the tool in the status line.
     pub(crate) fn drawing_note(&self) -> Option<String> {
         let d = self.drawing.as_ref()?;
+        if d.part.is_some() {
+            return self.part_note();
+        }
         let words = match (d.tool, d.is_busy()) {
             (Tool::Wire, false) => "Wire   Click where it starts   Esc puts the tool away",
             (Tool::Bus, false) => "Bus   Click where it starts   Esc puts the tool away",
@@ -664,6 +711,7 @@ impl App {
             (Tool::Label, true) => "Enter puts the label down, Tab changes its kind",
             (Tool::Text, false) => "Text   Click where it goes",
             (Tool::Text, true) => "Enter puts the text down, Shift Enter starts a new line",
+            (Tool::Part | Tool::Power, _) => return None,
             (Tool::Unused, _) => "Unused pin   Click on a pin to mark it, again to take it back",
         };
         Some(words.to_owned())
@@ -827,6 +875,8 @@ impl App {
         use crate::app::Command;
         let used = self.drawing.as_ref().map(|d| d.tool);
         let tools = [
+            (Icon::Part, Tool::Part, Command::Part),
+            (Icon::Power, Tool::Power, Command::Power),
             (Icon::Wire, Tool::Wire, Command::Wire),
             (Icon::Bus, Tool::Bus, Command::Bus),
             (Icon::Label, Tool::Label, Command::Label),

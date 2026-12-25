@@ -100,6 +100,15 @@ impl Route {
     }
 }
 
+/// The first reference after `stem` that is not taken.
+pub(crate) fn free_name(stem: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let number = |i: usize| match stem.starts_with('#') {
+        true => format!("{stem}{i:02}"),
+        false => format!("{stem}{i}"),
+    };
+    (1..).map(number).find(|n| !is_taken(n)).unwrap_or_default()
+}
+
 /// References for copies of these symbols that no other part has.
 pub(crate) fn new_names(
     design: &Design,
@@ -118,11 +127,7 @@ pub(crate) fn new_names(
             continue;
         }
         let name = new.entry((part.sheet, old)).or_insert_with(|| {
-            let number = |i: usize| match prefix.starts_with('#') {
-                true => format!("{prefix}{i:02}"),
-                false => format!("{prefix}{i}"),
-            };
-            let free = (1..).map(number).find(|n| !taken.contains(n)).unwrap_or_default();
+            let free = free_name(prefix, |n| taken.contains(n));
             taken.insert(free.clone());
             free
         });

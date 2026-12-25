@@ -105,9 +105,8 @@ fn load(path: &Path) -> Result<Page, LoadError> {
 const NO_UUID: &str = "00000000-0000-0000-0000-000000000000";
 
 impl Design {
-    /// Reads the schematic at `path`, its project, and every page below it.
-    pub fn load(path: &Path) -> Result<Design, LoadError> {
-        let mut d = Design {
+    fn empty(path: &Path) -> Design {
+        Design {
             project: Project::beside(path),
             frame: Frame::empty(),
             pages: Vec::new(),
@@ -117,7 +116,24 @@ impl Design {
             tops: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
-        };
+        }
+    }
+
+    /// A schematic whose only top page is this one. Nothing is read from or written to `path`,
+    /// except for the project that may be next to it.
+    pub fn new(path: &Path, page: Page) -> Design {
+        let mut d = Design::empty(path);
+        d.pages.push((path.to_owned(), page));
+        d.tops.push(Top { page: 0, name: "Root".to_owned(), uuid: String::new(), several: false });
+        d.arrange();
+        let folder = path.parent().unwrap_or(Path::new(""));
+        d.frame = Frame::load(&d.project.page_frame, folder, &d.project, &[&d.pages[0].1.doc]);
+        d
+    }
+
+    /// Reads the schematic at `path`, its project, and every page below it.
+    pub fn load(path: &Path) -> Result<Design, LoadError> {
+        let mut d = Design::empty(path);
         let folder = path.parent().unwrap_or(Path::new("")).to_owned();
         let file = path.file_name().unwrap_or_default();
         // The other top pages only belong to it if the project knows this page at all.

@@ -1,0 +1,129 @@
+//! Choosing parts from the libraries and putting them on a page.
+
+use crate::person::Person;
+use ecad_app::input::Key;
+use std::path::Path;
+use std::time::Duration;
+
+const LIBRARY: &str = r##"(kicad_symbol_lib (version 20231120) (generator "test")
+  (symbol "Bar" (pin_names (offset 0) hide) (in_bom yes) (on_board yes)
+    (property "Reference" "R" (at 0 2.54 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "Bar" (at 0 -2.54 0) (effects (font (size 1.27 1.27))))
+    (property "Description" "A quizzical resistor" (at 0 0 0) (effects (font (size 1.27 1.27)) hide))
+    (symbol "Bar_1_1"
+      (pin passive line (at -3.81 0 0) (length 1.27) (name "~" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+      (pin passive line (at 3.81 0 180) (length 1.27) (name "~" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))
+  (symbol "Twins" (in_bom yes) (on_board yes)
+    (property "Reference" "U" (at 0 2.54 0) (effects (font (size 1.27 1.27))))
+    (property "Value" "Twins" (at 0 -2.54 0) (effects (font (size 1.27 1.27))))
+    (symbol "Twins_1_1"
+      (pin input line (at -5.08 0 0) (length 2.54) (name "A" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27))))))
+    (symbol "Twins_2_1"
+      (pin input line (at -5.08 0 0) (length 2.54) (name "B" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))
+  (symbol "EARTHX" (power) (pin_names (offset 0)) (in_bom yes) (on_board yes)
+    (property "Reference" "#PWR" (at 0 -6.35 0) (effects (font (size 1.27 1.27)) hide))
+    (property "Value" "EARTHX" (at 0 -3.81 0) (effects (font (size 1.27 1.27))))
+    (symbol "EARTHX_1_1"
+      (pin power_in line (at 0 0 270) (length 0) (name "~" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27))))))))"##;
+
+fn library(dir: &Path) {
+    std::fs::write(dir.join("Bench.kicad_sym"), LIBRARY).unwrap();
+    let table = r#"(sym_lib_table (version 7)
+  (lib (name "Bench")(type "KiCad")(uri "${KIPRJMOD}/Bench.kicad_sym")(options "")(descr "")))"#;
+    std::fs::write(dir.join("sym-lib-table"), table).unwrap();
+}
+
+impl Person {
+    fn chooses(&mut self, key: char, words: &str) {
+        self.presses(Key::Letter(key));
+        self.types(&key.to_string());
+        while self.app.is_reading_libraries() {
+            std::thread::sleep(Duration::from_millis(2));
+            self.wait(0.01);
+        }
+        self.types(words);
+    }
+
+    /// References, values and units of what is on the page, in the order of the file.
+    fn parts(&self) -> Vec<String> {
+        let design = &self.doc().pages.as_ref().unwrap().design;
+        let parts =
+            design.parts.iter().map(|p| format!("{} {}", design.reference_with_unit(p), p.value));
+        parts.collect()
+    }
+}
+
+#[test]
+fn a_part_is_found_by_its_use_and_put_into_a_wire() {
+    let (mut p, dir) = Person::with_schematic("place");
+    library(&dir);
+    let before = p.parts();
+    let wires = p.doc().pages.as_ref().unwrap().page().lines.len();
+    p.chooses('a', "quizz 4k7");
+    assert_eq!(p.app.offered_parts(), ["Bench:Bar 4k7"]);
+    p.presses(Key::Enter);
+    // It hangs on the pointer until it is put down, on the wire between R1 and R2.
+    p.points(62.0, 51.0);
+    p.wait(0.2);
+    assert!(p.app.on_trial().is_some());
+    assert_eq!(p.parts(), before);
+    p.clicks(63.5, 50.8);
+    let now = p.parts();
+    assert_eq!(now.len(), before.len() + 1);
+    assert!(now.contains(&"R4 4k7".to_owned()), "{now:?}");
+    let page = p.doc().pages.as_ref().unwrap().page();
+    assert_eq!(page.lines.len(), wires + 1);
+    let r4 = page.symbols.last().unwrap();
+    let ends_at = |x: f64| {
+        let at = |l: &&ecad_schematic::Line| (l.from.x.max(l.to.x) as f64 / 1e6 - x).abs() < 0.01;
+        page.lines.iter().find(at).is_some()
+    };
+    assert_eq!((r4.at.x, r4.at.y), (63_500_000, 50_800_000));
+    assert!(ends_at(59.69), "the wire ends at the first pin");
+
+    // Another one follows, until Escape.
+    p.clicks(63.5, 120.65);
+    assert!(p.parts().contains(&"R5 4k7".to_owned()));
+    p.presses(Key::Escape);
+    assert!(p.app.on_trial().is_none());
+    p.command('z');
+    p.command('z');
+    assert_eq!(p.parts(), before);
+}
+
+#[test]
+fn units_of_a_part_follow_each_other() {
+    let (mut p, dir) = Person::with_schematic("units");
+    library(&dir);
+    let before = p.parts().len();
+    p.chooses('a', "twins");
+    p.presses(Key::Enter);
+    for x in [50.8, 76.2, 101.6] {
+        p.clicks(x, 127.0);
+    }
+    let mut now = p.parts();
+    now.retain(|n| n.contains("Twins"));
+    assert_eq!(now, ["U1A Twins", "U1B Twins", "U2A Twins"]);
+    assert_eq!(p.parts().len(), before + 3);
+    p.presses(Key::Escape);
+    // Those that the design has come first.
+    p.chooses('a', "");
+    assert!(p.app.offered_parts().contains(&"Bench:Twins".to_owned()));
+}
+
+#[test]
+fn power_jumps_to_a_pin_and_names_its_net() {
+    let (mut p, dir) = Person::with_schematic("power");
+    library(&dir);
+    p.chooses('p', "earthx");
+    assert_eq!(p.app.offered_parts(), ["Bench:EARTHX"]);
+    p.presses(Key::Enter);
+    // The left pin of R1 is at 45.72, 50.8.
+    p.clicks(45.9, 51.0);
+    p.presses(Key::Escape);
+    let pages = p.doc().pages.as_ref().unwrap();
+    let symbol = pages.page().symbols.last().unwrap();
+    assert_eq!((symbol.at.x, symbol.at.y), (45_720_000, 50_800_000));
+    assert!(p.parts().contains(&"#PWR01 EARTHX".to_owned()), "{:?}", p.parts());
+    assert!(pages.nets.all.iter().any(|n| n.name == "EARTHX"));
+}
