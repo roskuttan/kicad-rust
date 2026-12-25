@@ -168,7 +168,10 @@ pub struct Symbol {
 
 impl Symbol {
     pub fn field(&self, name: &str) -> Option<&str> {
-        self.fields.iter().find(|f| f.name == name).map(|f| f.value.as_str())
+        self.fields
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| f.value.as_str())
     }
 }
 
@@ -190,14 +193,26 @@ pub struct Turn {
 }
 
 impl Turn {
-    pub const NONE: Turn = Turn { x: (1, 0), y: (0, 1) };
+    pub const NONE: Turn = Turn {
+        x: (1, 0),
+        y: (0, 1),
+    };
 
     /// `degrees` is counter-clockwise. The mirroring happens after the rotation, on the page.
     pub fn new(degrees: i32, mirror: Option<Mirror>) -> Turn {
         let mut t = match degrees.rem_euclid(360) {
-            90 => Turn { x: (0, 1), y: (-1, 0) },
-            180 => Turn { x: (-1, 0), y: (0, -1) },
-            270 => Turn { x: (0, -1), y: (1, 0) },
+            90 => Turn {
+                x: (0, 1),
+                y: (-1, 0),
+            },
+            180 => Turn {
+                x: (-1, 0),
+                y: (0, -1),
+            },
+            270 => Turn {
+                x: (0, -1),
+                y: (1, 0),
+            },
             _ => Turn::NONE,
         };
         match mirror {

@@ -46,7 +46,9 @@ impl Project {
         let name = page.file_stem().unwrap_or_default().to_string_lossy();
         let mut project = Project::empty(&name);
         let file = page.with_extension("kicad_pro");
-        let json = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        let json = std::fs::read(file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
         if let Some(json) = json {
             project.take(&json);
         } else if let Ok(old) = std::fs::read_to_string(page.with_extension("pro")) {
@@ -71,7 +73,10 @@ impl Project {
         if name == "PROJECTNAME" {
             return Some(&self.name);
         }
-        self.variables.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.variables
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 
     fn take(&mut self, json: &Value) {
@@ -82,7 +87,10 @@ impl Project {
         let sch = &json["schematic"];
         if let Some(all) = sch["bus_aliases"].as_object() {
             let members = |v: &Value| v.as_array().into_iter().flatten().map(text).collect();
-            let alias = |(k, v): (&String, &Value)| BusAlias { name: k.clone(), members: members(v) };
+            let alias = |(k, v): (&String, &Value)| BusAlias {
+                name: k.clone(),
+                members: members(v),
+            };
             self.bus_aliases = Some(all.iter().map(alias).collect());
         }
         for s in sch["top_level_sheets"].as_array().into_iter().flatten() {

@@ -51,7 +51,10 @@ fn edits() {
     d.append(root, extra);
     let z = d.new_atom("z");
     d.insert_after(name, z);
-    assert_eq!(d.write(Style::Normal), "(net \"V\\\"CC\" z\n\t(keep me)\n\t(uuid \"abc\")\n)\n");
+    assert_eq!(
+        d.write(Style::Normal),
+        "(net \"V\\\"CC\" z\n\t(keep me)\n\t(uuid \"abc\")\n)\n"
+    );
 }
 
 #[test]
@@ -81,18 +84,79 @@ fn deep_nesting_does_not_overflow_the_stack() {
 #[test]
 fn errors_say_where() {
     let e = Doc::parse("(a\n  \"never ends)").unwrap_err();
-    assert_eq!((e.kind, e.line, e.column), (ErrorKind::UnterminatedString, 2, 3));
-    assert_eq!(Doc::parse("(a\n (b)").unwrap_err().kind, ErrorKind::UnclosedList);
-    assert_eq!(doc("(a)\n )").trailing_text().map(|e| (e.line, e.column)), Some((2, 2)));
+    assert_eq!(
+        (e.kind, e.line, e.column),
+        (ErrorKind::UnterminatedString, 2, 3)
+    );
+    assert_eq!(
+        Doc::parse("(a\n (b)").unwrap_err().kind,
+        ErrorKind::UnclosedList
+    );
+    assert_eq!(
+        doc("(a)\n )").trailing_text().map(|e| (e.line, e.column)),
+        Some((2, 2))
+    );
     assert_eq!(Doc::parse(")").unwrap_err().kind, ErrorKind::ExpectedList);
     assert_eq!(Doc::parse("a").unwrap_err().kind, ErrorKind::ExpectedList);
     assert_eq!(Doc::parse(" \n").unwrap_err().kind, ErrorKind::Empty);
-    assert_eq!(Doc::parse("(a \"x\\").unwrap_err().kind, ErrorKind::UnterminatedString);
+    assert_eq!(
+        Doc::parse("(a \"x\\").unwrap_err().kind,
+        ErrorKind::UnterminatedString
+    );
 }
 
 #[test]
 fn reads_rule_files() {
     let (d, roots) = Doc::parse_many("(version 1)\n# why\n(rule a)\n(rule b)").unwrap();
-    assert_eq!(roots.iter().map(|&r| d.head(r).unwrap()).collect::<Vec<_>>(), ["version", "rule", "rule"]);
-    assert_eq!(Doc::parse_many("(a) b").unwrap_err().kind, ErrorKind::ExpectedList);
+    assert_eq!(
+        roots
+            .iter()
+            .map(|&r| d.head(r).unwrap())
+            .collect::<Vec<_>>(),
+        ["version", "rule", "rule"]
+    );
+    assert_eq!(
+        Doc::parse_many("(a) b").unwrap_err().kind,
+        ErrorKind::ExpectedList
+    );
+}
+
+#[test]
+fn edits_can_be_taken_back_and_repeated() {
+    let mut doc = Doc::parse("(a (b 1) (c 2) (d 3) (e 4))").unwrap();
+    let before = doc.write(Style::default());
+    let root = doc.root();
+    let (b, c, d) = (
+        doc.find(root, "b").unwrap(),
+        doc.find(root, "c").unwrap(),
+        doc.find(root, "d").unwrap(),
+    );
+
+    doc.record_changes();
+    let one = doc.arg(b, 0).unwrap();
+    doc.set_atom(one, "10");
+    doc.set_atom(one, "11");
+    doc.remove_where(root, |_, n| n == c || n == d);
+    let copy = doc.copy(b);
+    doc.append(root, copy);
+    let mut changes = doc.take_changes();
+    let after = doc.write(Style::default());
+    assert!(doc.same_tokens(&Doc::parse("(a (b 11) (e 4) (b 11))").unwrap()));
+
+    for _ in 0..2 {
+        doc.exchange(&mut changes);
+        assert_eq!(doc.write(Style::default()), before);
+        doc.exchange(&mut changes);
+        assert_eq!(doc.write(Style::default()), after);
+    }
+}
+
+#[test]
+fn the_ends_of_a_list_can_be_removed() {
+    let mut doc = Doc::parse("(a 1 2 3 4 5)").unwrap();
+    let root = doc.root();
+    doc.remove_where(root, |doc, n| matches!(doc.raw(n), "a" | "3" | "5"));
+    assert!(doc.same_tokens(&Doc::parse("(1 2 4)").unwrap()));
+    doc.remove_where(root, |_, _| true);
+    assert!(doc.same_tokens(&Doc::parse("()").unwrap()));
 }

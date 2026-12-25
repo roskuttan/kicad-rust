@@ -11,8 +11,9 @@ const fn hex(rgb: u32, alpha: f32) -> [f32; 4] {
     [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, alpha]
 }
 
-const INNER: [u32; 8] =
-    [0xD9A441, 0x3FB68B, 0xB07CE8, 0xE0739B, 0x57B8D9, 0x9BBF4A, 0xE58A4E, 0x7E8CF0];
+const INNER: [u32; 8] = [
+    0xD9A441, 0x3FB68B, 0xB07CE8, 0xE0739B, 0x57B8D9, 0x9BBF4A, 0xE58A4E, 0x7E8CF0,
+];
 
 pub fn color(s: Surface) -> [f32; 4] {
     match s {
@@ -60,6 +61,17 @@ pub fn layers(scene: &Scene, from_back: bool) -> Vec<Paint> {
     let layer = |l| Surface::Layer(l);
     let mut order = vec![layer(far)];
     order.extend(copper.into_iter().map(layer));
-    order.extend([Surface::PlatedHoles, Surface::BareHoles, layer(near), layer(Layer::EDGE)]);
-    order.into_iter().map(|surface| Paint { surface, color: color(surface) }).collect()
+    order.extend([
+        Surface::PlatedHoles,
+        Surface::BareHoles,
+        layer(near),
+        layer(Layer::EDGE),
+    ]);
+    order
+        .into_iter()
+        .map(|surface| Paint {
+            surface,
+            color: color(surface),
+        })
+        .collect()
 }

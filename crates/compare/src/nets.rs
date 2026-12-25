@@ -26,18 +26,31 @@ struct Outcome {
 
 /// Every schematic below `path` that is not just a page of another one.
 pub fn find(path: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(dir) = std::fs::read_dir(path) else { return out.push(path.to_owned()) };
+    let Ok(dir) = std::fs::read_dir(path) else {
+        return out.push(path.to_owned());
+    };
     let mut entries: Vec<_> = dir.flatten().map(|e| e.path()).collect();
     entries.sort();
-    entries.iter().filter(|e| e.is_dir()).for_each(|e| find(e, out));
-    let pages = entries.iter().filter(|e| e.extension().is_some_and(|x| x == "kicad_sch"));
+    entries
+        .iter()
+        .filter(|e| e.is_dir())
+        .for_each(|e| find(e, out));
+    let pages = entries
+        .iter()
+        .filter(|e| e.extension().is_some_and(|x| x == "kicad_sch"));
     let (tops, others): (Vec<_>, Vec<_>) =
         pages.partition(|p| p.with_extension("kicad_pro").exists());
     out.extend(tops.into_iter().cloned());
     let mut used = HashSet::new();
     for p in &entries {
-        let page = std::fs::read_to_string(p).ok().and_then(|t| Page::parse(t).ok());
-        used.extend(page.iter().flat_map(|p| &p.sheets).map(|s| path.join(&s.file)));
+        let page = std::fs::read_to_string(p)
+            .ok()
+            .and_then(|t| Page::parse(t).ok());
+        used.extend(
+            page.iter()
+                .flat_map(|p| &p.sheets)
+                .map(|s| path.join(&s.file)),
+        );
     }
     out.extend(others.into_iter().filter(|p| !used.contains(*p)).cloned());
 }
@@ -71,7 +84,11 @@ pub fn run(files: &[PathBuf], newest: u32, saved: bool) -> ExitCode {
     }
     println!("{checked} schematics with {nets} nets and {pads} pads");
     println!("{right} connect the same, {named} also have the same names");
-    if named == checked { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    if named == checked {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 type Compared = Result<Option<Outcome>, Box<dyn Error + Send + Sync>>;
@@ -86,7 +103,11 @@ fn compare(file: &Path, newest: u32, saved: bool) -> Compared {
         return Ok(None);
     }
     let ours = pads(&Nets::new(&design).to_netlist())?;
-    let theirs = if saved { std::fs::read_to_string(netlist)? } else { export(file)? };
+    let theirs = if saved {
+        std::fs::read_to_string(netlist)?
+    } else {
+        export(file)?
+    };
     let theirs = pads(&theirs)?;
     // Unnumbered parts share their pads' names, so only whole nets can be compared.
     let by_pads = |nets: &BTreeMap<String, BTreeSet<Pad>>| {
@@ -97,27 +118,44 @@ fn compare(file: &Path, newest: u32, saved: bool) -> Compared {
         all
     };
     let show = |pads: &BTreeSet<Pad>| {
-        let some: Vec<_> = pads.iter().take(6).map(|(r, p)| format!("{r}.{p}")).collect();
-        format!("{}{}", some.join(" "), if pads.len() > 6 { " ..." } else { "" })
+        let some: Vec<_> = pads
+            .iter()
+            .take(6)
+            .map(|(r, p)| format!("{r}.{p}"))
+            .collect();
+        format!(
+            "{}{}",
+            some.join(" "),
+            if pads.len() > 6 { " ..." } else { "" }
+        )
     };
-    let mut o = Outcome { nets: theirs.len(), ..Outcome::default() };
+    let mut o = Outcome {
+        nets: theirs.len(),
+        ..Outcome::default()
+    };
     o.pads = theirs.values().map(BTreeSet::len).sum();
     let (ours, theirs) = (by_pads(&ours), by_pads(&theirs));
     for (pads, names) in &theirs {
         match ours.get(pads) {
-            None => o.wrong.push(format!("only KiCad: {names:?} {}", show(pads))),
+            None => o
+                .wrong
+                .push(format!("only KiCad: {names:?} {}", show(pads))),
             Some(own) if own != names => o.names.push(format!("{own:?} should be {names:?}")),
             _ => {}
         }
     }
     for (pads, names) in ours.iter().filter(|(p, _)| !theirs.contains_key(*p)) {
-        o.wrong.push(format!("only ours:  {names:?} {}", show(pads)));
+        o.wrong
+            .push(format!("only ours:  {names:?} {}", show(pads)));
     }
     Ok(Some(o))
 }
 
 fn export(file: &Path) -> Result<String, Box<dyn Error + Send + Sync>> {
-    let unique = file.to_string_lossy().bytes().fold(0u64, |h, b| h.wrapping_mul(31) + b as u64);
+    let unique = file
+        .to_string_lossy()
+        .bytes()
+        .fold(0u64, |h, b| h.wrapping_mul(31) + b as u64);
     let out = std::env::temp_dir().join(format!("ecad-{}-{unique:x}.net", std::process::id()));
     let mut command = crate::kicad();
     let output = command
@@ -140,7 +178,11 @@ fn pads(netlist: &str) -> Result<BTreeMap<String, BTreeSet<Pad>>, Box<dyn Error 
         let value = doc.find(n, head).and_then(|c| doc.arg(c, 0));
         value.map_or(String::new(), |a| doc.text(a).into_owned())
     };
-    let pads = |net| doc.find_all(net, "node").map(|n| (text(n, "ref"), text(n, "pin"))).collect();
+    let pads = |net| {
+        doc.find_all(net, "node")
+            .map(|n| (text(n, "ref"), text(n, "pin")))
+            .collect()
+    };
     let mut all: BTreeMap<String, BTreeSet<Pad>> = BTreeMap::new();
     for net in doc.find_all(nets, "net") {
         let pads: BTreeSet<Pad> = pads(net);

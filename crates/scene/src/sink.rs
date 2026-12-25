@@ -48,7 +48,11 @@ pub(crate) struct Sink {
 
 impl Sink {
     pub fn new() -> Sink {
-        Sink { items: Vec::new(), bars: vec![Vec::new(); SURFACES], outlines: Vec::new() }
+        Sink {
+            items: Vec::new(),
+            bars: vec![Vec::new(); SURFACES],
+            outlines: Vec::new(),
+        }
     }
 
     /// Shapes added from here on belong to this item.
@@ -79,7 +83,13 @@ impl Sink {
     }
 
     pub fn disc(&mut self, s: Surface, center: Vec2, diameter: f64) {
-        self.block(s, center, Vec2::new(diameter, diameter), diameter / 2.0, Angle::ZERO);
+        self.block(
+            s,
+            center,
+            Vec2::new(diameter, diameter),
+            diameter / 2.0,
+            Angle::ZERO,
+        );
     }
 
     /// A line with round ends.
@@ -119,7 +129,12 @@ impl Sink {
     /// `holes` says where each hole starts in `points`.
     pub fn polygon_with_holes(&mut self, s: Surface, points: Vec<Pt>, holes: Vec<u32>) {
         if points.len() >= 3 {
-            self.outlines.push(Outline { surface: slot(s), item: self.item(), points, holes });
+            self.outlines.push(Outline {
+                surface: slot(s),
+                item: self.item(),
+                points,
+                holes,
+            });
         }
     }
 
@@ -128,8 +143,10 @@ impl Sink {
         let mut order: Vec<u32> = (0..self.outlines.len() as u32).collect();
         order.sort_unstable_by_key(|&i| std::cmp::Reverse(self.outlines[i as usize].points.len()));
         let mut outlines: Vec<Option<Outline>> = self.outlines.drain(..).map(Some).collect();
-        let sorted: Vec<(u32, Outline)> =
-            order.iter().filter_map(|&i| Some((i, outlines[i as usize].take()?))).collect();
+        let sorted: Vec<(u32, Outline)> = order
+            .iter()
+            .filter_map(|&i| Some((i, outlines[i as usize].take()?)))
+            .collect();
         let mut cuts: Vec<(u32, Cut)> = sorted
             .into_par_iter()
             .with_max_len(16)
@@ -142,7 +159,10 @@ impl Sink {
         for (_, c) in cuts {
             let (vertices, indices) = &mut meshes[c.surface];
             let base = vertices.len() as u32;
-            vertices.extend(c.points.iter().map(|p| Vertex { at: [p.x, p.y], item: c.item }));
+            vertices.extend(c.points.iter().map(|p| Vertex {
+                at: [p.x, p.y],
+                item: c.item,
+            }));
             indices.extend(c.indices.iter().map(|i| i + base));
             if c.bad {
                 bad_outlines.push(self.items[c.item as usize].source);
@@ -168,17 +188,34 @@ impl Sink {
                 bounds = bounds.union(b.bounds());
             }
             for v in &vertices {
-                bounds.add(Pt { x: v.at[0], y: v.at[1] });
+                bounds.add(Pt {
+                    x: v.at[0],
+                    y: v.at[1],
+                });
             }
-            sheets.push(Sheet { surface, bars, vertices, indices });
+            sheets.push(Sheet {
+                surface,
+                bars,
+                vertices,
+                indices,
+            });
         }
-        Scene { sheets, items: self.items, bounds, bad_outlines }
+        Scene {
+            sheets,
+            items: self.items,
+            bounds,
+            bad_outlines,
+        }
     }
 }
 
 fn cut(ear: &mut Earcut<f64>, o: Outline) -> Cut {
     let mut indices = Vec::new();
-    ear.earcut(o.points.iter().map(|p| [p.x as f64, p.y as f64]), &o.holes, &mut indices);
+    ear.earcut(
+        o.points.iter().map(|p| [p.x as f64, p.y as f64]),
+        &o.holes,
+        &mut indices,
+    );
     let mut points = o.points;
     let mut bad = ear.last_deviation() > 1e-4;
     if bad {
@@ -187,14 +224,24 @@ fn cut(ear: &mut Earcut<f64>, o: Outline) -> Cut {
         (points, indices, bad) = (Vec::new(), Vec::new(), false);
         for (part, holes) in clean {
             let mut triangles: Vec<u32> = Vec::new();
-            ear.earcut(part.iter().map(|p| [p.x as f64, p.y as f64]), &holes, &mut triangles);
+            ear.earcut(
+                part.iter().map(|p| [p.x as f64, p.y as f64]),
+                &holes,
+                &mut triangles,
+            );
             bad |= ear.last_deviation() > 1e-4;
             let base = points.len() as u32;
             points.extend(part);
             indices.extend(triangles.into_iter().map(|i| i + base));
         }
     }
-    Cut { surface: o.surface, item: o.item, points, indices, bad }
+    Cut {
+        surface: o.surface,
+        item: o.item,
+        points,
+        indices,
+        bad,
+    }
 }
 
 /// Splits an outline that crosses itself into simple ones with holes.
@@ -203,13 +250,19 @@ fn untangle(points: &[Pt], holes: &[u32]) -> Vec<(Vec<Pt>, Vec<u32>)> {
     let ends = holes.iter().map(|&h| h as usize).chain([points.len()]);
     let mut start = 0;
     for end in ends {
-        let ring: Vec<_> =
-            points[start..end].iter().map(|p| IntPoint::new(p.x as i64, p.y as i64)).collect();
+        let ring: Vec<_> = points[start..end]
+            .iter()
+            .map(|p| IntPoint::new(p.x as i64, p.y as i64))
+            .collect();
         overlay.add_contour(&ring, ShapeType::Subject);
         start = end;
     }
     // Holes may be written in either direction, so with holes every second area counts.
-    let rule = if holes.is_empty() { FillRule::NonZero } else { FillRule::EvenOdd };
+    let rule = if holes.is_empty() {
+        FillRule::NonZero
+    } else {
+        FillRule::EvenOdd
+    };
     let shapes = overlay.overlay(OverlayRule::Subject, rule);
     let mut out = Vec::with_capacity(shapes.len());
     for shape in shapes {
@@ -218,7 +271,10 @@ fn untangle(points: &[Pt], holes: &[u32]) -> Vec<(Vec<Pt>, Vec<u32>)> {
             if !points.is_empty() {
                 holes.push(points.len() as u32);
             }
-            points.extend(ring.iter().map(|p| Pt { x: p.x as i32, y: p.y as i32 }));
+            points.extend(ring.iter().map(|p| Pt {
+                x: p.x as i32,
+                y: p.y as i32,
+            }));
         }
         out.push((points, holes));
     }

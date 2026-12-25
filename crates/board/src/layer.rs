@@ -62,7 +62,10 @@ impl Layer {
             let n: u8 = n.parse().ok()?;
             return (1..=45).contains(&n).then(|| Layer(37 + 2 * n));
         }
-        TECHNICAL.iter().find(|(_, n)| *n == name).map(|(id, _)| Layer(*id))
+        TECHNICAL
+            .iter()
+            .find(|(_, n)| *n == name)
+            .map(|(id, _)| Layer(*id))
     }
 
     pub fn name(self) -> String {
@@ -79,7 +82,34 @@ impl Layer {
 
     /// Whether it is seen from the back of the board.
     pub fn is_back(self) -> bool {
-        TECHNICAL.iter().any(|(id, name)| *id == self.0 && name.starts_with("B."))
+        TECHNICAL
+            .iter()
+            .any(|(id, name)| *id == self.0 && name.starts_with("B."))
+    }
+
+    /// One of the layers without a fixed use, `User.1` and on.
+    pub fn is_user(self) -> bool {
+        self.0 > Layer::RESCUE.0 && !self.is_copper()
+    }
+
+    pub(crate) fn next_user(self) -> Option<Layer> {
+        self.0
+            .checked_add(2)
+            .filter(|&n| n < 128 && self.is_user())
+            .map(Layer)
+    }
+
+    /// The layer in the same place on the other side, if its name alone tells which that is.
+    pub(crate) fn opposite(self, copper_layers: u32) -> Option<Layer> {
+        let name = self.name();
+        if let Some(name) = name.strip_prefix("F.") {
+            return Layer::from_name(&format!("B.{name}"));
+        }
+        if let Some(name) = name.strip_prefix("B.") {
+            return Layer::from_name(&format!("F.{name}"));
+        }
+        let depth = self.copper_depth()?;
+        Layer::inner((copper_layers.checked_sub(1)?).checked_sub(depth)?)
     }
 
     pub fn is_outer_copper(self) -> bool {
@@ -170,7 +200,10 @@ impl LayerSet {
 
     /// A name from a `(layers ...)` list, which may stand for several layers.
     pub fn from_mask(name: &str) -> Option<LayerSet> {
-        if let Some(n) = name.strip_prefix("Inner").and_then(|n| n.strip_suffix(".Cu")) {
+        if let Some(n) = name
+            .strip_prefix("Inner")
+            .and_then(|n| n.strip_suffix(".Cu"))
+        {
             // The first s-expression boards counted inner layers from the back.
             let n: u32 = n.parse().ok()?;
             return Layer::inner(15u32.checked_sub(n)?).map(|l| LayerSet::of(&[l]));

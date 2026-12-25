@@ -31,9 +31,13 @@ impl Font {
         let find = |c: char| {
             let i = (c as usize).checked_sub(' ' as usize)?;
             let (start, end) = (*self.starts.get(i)?, *self.starts.get(i + 1)?);
-            Some(Glyph { code: &DATA[start as usize..end as usize - 1] })
+            Some(Glyph {
+                code: &DATA[start as usize..end as usize - 1],
+            })
         };
-        find(c).or_else(|| find('?')).unwrap_or(Glyph { code: b"RR" })
+        find(c)
+            .or_else(|| find('?'))
+            .unwrap_or(Glyph { code: b"RR" })
     }
 }
 
@@ -57,7 +61,10 @@ impl Glyph {
         let (pairs, _) = self.code[2..].as_chunks::<2>();
         pairs.split(|p| p == b" R").map(move |stroke| {
             stroke.iter().map(move |&[x, y]| {
-                Vec2::new((value(x) - left) as f64 * UNIT, (value(y) - BASELINE) as f64 * UNIT)
+                Vec2::new(
+                    (value(x) - left) as f64 * UNIT,
+                    (value(y) - BASELINE) as f64 * UNIT,
+                )
             })
         })
     }

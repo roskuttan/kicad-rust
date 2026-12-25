@@ -64,7 +64,13 @@ impl View {
         } else {
             pt(mid(area.min.x, area.max.x), mid(area.min.y, area.max.y))
         };
-        View { center, scale, flipped: false, width, height }
+        View {
+            center,
+            scale,
+            flipped: false,
+            width,
+            height,
+        }
     }
 }
 
@@ -237,9 +243,15 @@ impl Renderer {
                     compilation_options: Default::default(),
                     buffers: p.buffers,
                 },
-                primitive: wgpu::PrimitiveState { topology: p.topology, ..Default::default() },
+                primitive: wgpu::PrimitiveState {
+                    topology: p.topology,
+                    ..Default::default()
+                },
                 depth_stencil: None,
-                multisample: wgpu::MultisampleState { count: p.samples, ..Default::default() },
+                multisample: wgpu::MultisampleState {
+                    count: p.samples,
+                    ..Default::default()
+                },
                 fragment: Some(wgpu::FragmentState {
                     module: p.module,
                     entry_point: Some(p.fragment),
@@ -254,7 +266,10 @@ impl Renderer {
                 cache: None,
             })
         };
-        let coverage_blend = wgpu::BlendState { color: keep_most, alpha: keep_most };
+        let coverage_blend = wgpu::BlendState {
+            color: keep_most,
+            alpha: keep_most,
+        };
         let bars = pipeline(Pipeline {
             label: "bars",
             module: &shapes,
@@ -267,7 +282,11 @@ impl Renderer {
                 attributes: &[
                     attribute(0, offset_of!(GpuBar, center), wgpu::VertexFormat::Sint32x2),
                     attribute(1, offset_of!(GpuBar, along), wgpu::VertexFormat::Float32x2),
-                    attribute(2, offset_of!(GpuBar, across_radius), wgpu::VertexFormat::Float32x2),
+                    attribute(
+                        2,
+                        offset_of!(GpuBar, across_radius),
+                        wgpu::VertexFormat::Float32x2,
+                    ),
                 ],
             })],
             topology: wgpu::PrimitiveTopology::TriangleStrip,
@@ -325,11 +344,12 @@ impl Renderer {
     pub fn upload(&self, scene: &Scene) -> Model {
         let buffer = |label, contents: &[u8], usage| {
             (!contents.is_empty()).then(|| {
-                self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
-                    contents,
-                    usage,
-                })
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some(label),
+                        contents,
+                        usage,
+                    })
             })
         };
         let sheet = |s: &ecad_scene::Sheet| {
@@ -343,20 +363,38 @@ impl Renderer {
                     item: b.item,
                 })
                 .collect();
-            let vertices: Vec<GpuVertex> =
-                s.vertices.iter().map(|v| GpuVertex { at: v.at, item: v.item }).collect();
-            let vertices =
-                buffer("vertices", bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX);
-            let indices =
-                buffer("indices", bytemuck::cast_slice(&s.indices), wgpu::BufferUsages::INDEX);
+            let vertices: Vec<GpuVertex> = s
+                .vertices
+                .iter()
+                .map(|v| GpuVertex {
+                    at: v.at,
+                    item: v.item,
+                })
+                .collect();
+            let vertices = buffer(
+                "vertices",
+                bytemuck::cast_slice(&vertices),
+                wgpu::BufferUsages::VERTEX,
+            );
+            let indices = buffer(
+                "indices",
+                bytemuck::cast_slice(&s.indices),
+                wgpu::BufferUsages::INDEX,
+            );
             GpuSheet {
-                bars: buffer("bars", bytemuck::cast_slice(&bars), wgpu::BufferUsages::VERTEX),
+                bars: buffer(
+                    "bars",
+                    bytemuck::cast_slice(&bars),
+                    wgpu::BufferUsages::VERTEX,
+                ),
                 bar_count: bars.len() as u32,
                 mesh: vertices.zip(indices),
                 index_count: s.indices.len() as u32,
             }
         };
-        Model { sheets: scene.sheets.iter().map(|s| (s.surface, sheet(s))).collect() }
+        Model {
+            sheets: scene.sheets.iter().map(|s| (s.surface, sheet(s))).collect(),
+        }
     }
 
     /// Draws on `output`, which must be as large as `view` says.
@@ -381,7 +419,8 @@ impl Renderer {
             size: [size.0 as f32, size.1 as f32],
             pad: [0.0; 2],
         };
-        self.queue.write_buffer(&self.view, 0, bytemuck::bytes_of(&uniform));
+        self.queue
+            .write_buffer(&self.view, 0, bytemuck::bytes_of(&uniform));
 
         let drawn: Vec<(&Paint, &GpuSheet)> = layers
             .iter()
@@ -414,7 +453,13 @@ impl Renderer {
                 })
                 .forget_lifetime()
         };
-        drop(pass("background", output, None, clear(background), wgpu::StoreOp::Store));
+        drop(pass(
+            "background",
+            output,
+            None,
+            clear(background),
+            wgpu::StoreOp::Store,
+        ));
         for (i, (_, sheet)) in drawn.iter().enumerate() {
             {
                 let mut p = pass(
@@ -437,8 +482,13 @@ impl Renderer {
                     p.draw(0..4, 0..sheet.bar_count);
                 }
             }
-            let mut p =
-                pass("blend", output, None, wgpu::LoadOp::Load, wgpu::StoreOp::Store);
+            let mut p = pass(
+                "blend",
+                output,
+                None,
+                wgpu::LoadOp::Load,
+                wgpu::StoreOp::Store,
+            );
             p.set_pipeline(&self.blend);
             p.set_bind_group(0, &targets.bind, &[]);
             p.set_bind_group(1, &self.colors_bind, &[(i as u64 * COLOR_STEP) as u32]);
@@ -458,13 +508,17 @@ impl Renderer {
                     format: COVERAGE,
                     usage,
                     view_formats: &[],
-            texture_binding_view_dimension: None,
+                    texture_binding_view_dimension: None,
                 })
                 .create_view(&Default::default())
         };
         let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let samples = texture("samples", SAMPLES, attachment);
-        let coverage = texture("coverage", 1, attachment | wgpu::TextureUsages::TEXTURE_BINDING);
+        let coverage = texture(
+            "coverage",
+            1,
+            attachment | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("coverage"),
             layout: &self.coverage_layout,
@@ -473,7 +527,12 @@ impl Renderer {
                 resource: wgpu::BindingResource::TextureView(&coverage),
             }],
         });
-        Targets { size, samples, coverage, bind }
+        Targets {
+            size,
+            samples,
+            coverage,
+            bind,
+        }
     }
 
     /// Draws a picture and gives its pixels, row by row, red green blue alpha.
@@ -558,11 +617,19 @@ struct Pipeline<'a> {
 }
 
 fn attribute(location: u32, offset: usize, format: wgpu::VertexFormat) -> wgpu::VertexAttribute {
-    wgpu::VertexAttribute { format, offset: offset as u64, shader_location: location }
+    wgpu::VertexAttribute {
+        format,
+        offset: offset as u64,
+        shader_location: location,
+    }
 }
 
 fn extent((width, height): (u32, u32)) -> wgpu::Extent3d {
-    wgpu::Extent3d { width, height, depth_or_array_layers: 1 }
+    wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    }
 }
 
 /// Opens a graphics card with room for large boards and large pictures.
@@ -574,7 +641,10 @@ pub async fn open(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue)
         ..wgpu::Limits::downlevel_defaults()
     };
     adapter
-        .request_device(&wgpu::DeviceDescriptor { required_limits, ..Default::default() })
+        .request_device(&wgpu::DeviceDescriptor {
+            required_limits,
+            ..Default::default()
+        })
         .await
         .map_err(|e| Error::NoDevice(e.to_string()))
 }

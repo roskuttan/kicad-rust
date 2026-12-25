@@ -5,7 +5,7 @@ pub(crate) fn is_space(b: u8) -> bool {
 }
 
 /// True if `s` reads back as exactly one unquoted token.
-pub(crate) fn is_atom(s: &str) -> bool {
+pub fn is_atom(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with(['"', '#'])
         && !s.bytes().any(|b| is_space(b) || b == b'(' || b == b')')
@@ -13,7 +13,10 @@ pub(crate) fn is_atom(s: &str) -> bool {
 
 /// Escapes a value the way KiCad's `OUTPUTFORMATTER::Quotes` does.
 pub fn escape(value: &str) -> Cow<'_, str> {
-    if !value.bytes().any(|b| matches!(b, b'\n' | b'\r' | b'\\' | b'"')) {
+    if !value
+        .bytes()
+        .any(|b| matches!(b, b'\n' | b'\r' | b'\\' | b'"'))
+    {
         return Cow::Borrowed(value);
     }
     let mut out = String::with_capacity(value.len() + 8);
@@ -79,9 +82,10 @@ pub fn unescape(raw: &str) -> Cow<'_, str> {
             }
         }
     }
-    Cow::Owned(String::from_utf8(out).unwrap_or_else(|e| {
-        String::from_utf8_lossy(e.as_bytes()).into_owned()
-    }))
+    Cow::Owned(
+        String::from_utf8(out)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+    )
 }
 
 #[cfg(test)]
@@ -90,7 +94,15 @@ mod tests {
 
     #[test]
     fn escapes_round_trip() {
-        for s in ["", "plain", "a\"b", "back\\slash", "two\nlines\r", "\\\"", "µ Ω"] {
+        for s in [
+            "",
+            "plain",
+            "a\"b",
+            "back\\slash",
+            "two\nlines\r",
+            "\\\"",
+            "µ Ω",
+        ] {
             assert_eq!(unescape(&escape(s)), s);
         }
     }

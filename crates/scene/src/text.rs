@@ -25,13 +25,19 @@ impl Names<'_> {
     fn fill_in(&self, text: &str, fp: Option<&Footprint>, depth: u32) -> String {
         expand(text, depth, &|name, depth| match name {
             "LAYER" => Some(self.layer.to_owned()),
-            _ => fp.and_then(|fp| self.of_footprint(name, fp, depth)).or_else(|| self.of_board(name, depth)),
+            _ => fp
+                .and_then(|fp| self.of_footprint(name, fp, depth))
+                .or_else(|| self.of_board(name, depth)),
         })
     }
 
     fn of_footprint(&self, name: &str, fp: &Footprint, depth: u32) -> Option<String> {
         let when = |attribute, text: &str| {
-            Some(if fp.has_attribute(attribute) { text.to_owned() } else { String::new() })
+            Some(if fp.has_attribute(attribute) {
+                text.to_owned()
+            } else {
+                String::new()
+            })
         };
         match name {
             "FOOTPRINT_LIBRARY" => {
@@ -56,7 +62,11 @@ impl Names<'_> {
                 _ => {}
             }
         }
-        let same = |t: &&Text| t.field.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(name));
+        let same = |t: &&Text| {
+            t.field
+                .as_deref()
+                .is_some_and(|f| f.eq_ignore_ascii_case(name))
+        };
         let field = fp.texts.iter().find(same)?;
         Some(self.fill_in(&unescape(&field.text), Some(fp), depth))
     }
@@ -66,14 +76,22 @@ impl Names<'_> {
         if let Some((owner, name)) = name.split_once(':') {
             let fp = board.footprint(owner);
             let known = fp.and_then(|fp| {
-                self.of_footprint(name, fp, depth).or_else(|| self.of_board(name, depth))
+                self.of_footprint(name, fp, depth)
+                    .or_else(|| self.of_board(name, depth))
             });
             let owner = fp.map_or(owner, |fp| fp.reference());
             return Some(known.unwrap_or_else(|| format!("<Unresolved: {owner}:{name}>")));
         }
         match name {
             "FILENAME" => {
-                return Some(board.path.file_name().unwrap_or_default().to_string_lossy().into_owned());
+                return Some(
+                    board
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
             "FILEPATH" => return Some(board.path.to_string_lossy().into_owned()),
             "VARIANT" | "VARIANT_DESC" => return Some(String::new()),
