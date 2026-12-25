@@ -534,6 +534,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-altium"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "ecad-text",
+ "flate2",
+]
+
+[[package]]
 name = "ecad-app"
 version = "0.1.0"
 dependencies = [
@@ -614,6 +625,7 @@ dependencies = [
  "ecad-erc",
  "ecad-fab",
  "ecad-fill",
+ "ecad-formats",
  "ecad-geom",
  "ecad-intent",
  "ecad-library",
@@ -749,6 +761,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-formats"
+version = "0.1.0"
+dependencies = [
+ "ecad-altium",
+ "ecad-board",
+ "ecad-fill",
+ "ecad-import",
+]
+
+[[package]]
 name = "ecad-geom"
 version = "0.1.0"
 
@@ -764,6 +786,18 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-update",
+]
+
+[[package]]
+name = "ecad-import"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-sexpr",
+ "ecad-solid",
+ "serde_json",
 ]
 
 [[package]]
