@@ -6,7 +6,7 @@ use crate::path::{Path, area};
 use crate::record::{Origin, Record, number as read_number};
 use ecad_geom::{Angle, Arc, Fill, Geometry, Nm, Pt, pt};
 use ecad_import::board::{Drawing, Layer};
-use ecad_import::{Level, outline};
+use ecad_import::{Level, geometry_bounds, outline};
 use ecad_poly::PolySet;
 use serde_json::Value;
 
@@ -48,9 +48,28 @@ fn rims(area: &PolySet, layer: Layer) -> impl Iterator<Item = Drawing> {
     area.rings().map(move |r| Drawing::line(Geometry::Polygon(chain(r)), THIN, layer))
 }
 
+/// Boards are smaller than this.
+const FAR: Nm = 1_500_000_000;
+
 impl<'a> Converter<'a> {
     /// A line of the file as drawings, in places of the board. `line` is the whole of it.
     pub fn draw(&mut self, r: &Record<'a>, line: &'a str) -> Vec<Drawing> {
+        let mut all = self.shapes(r, line);
+        // Some files have lines that lie metres away, by mistake.
+        let near = |d: &Drawing| {
+            let b = geometry_bounds(&d.geometry);
+            [b.min.x, b.min.y, b.max.x, b.max.y].iter().all(|v| (-FAR..=FAR).contains(v))
+        };
+        let count = all.len();
+        all.retain(near);
+        if all.len() < count {
+            let text = "Lines that lie more than a metre away from the board";
+            self.report.item(Level::Lost, text, r.kind());
+        }
+        all
+    }
+
+    fn shapes(&mut self, r: &Record<'a>, line: &'a str) -> Vec<Drawing> {
         let pen = |at: usize| r.length(at).filter(|w| *w > 0);
         match r.kind() {
             "TRACK" | "ARC" => {

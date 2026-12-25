@@ -61,6 +61,8 @@ pub struct Sides {
     copper: u32,
     /// Layers for drawings that have a twin on the other side.
     pairs: Vec<(Layer, Layer)>,
+    /// Places that are nearer than this are the same.
+    near: Nm,
 }
 
 impl Sides {
@@ -103,7 +105,8 @@ impl Sides {
                 pairs.push((a.layer, b.layer));
             }
         }
-        Sides { copper: board.copper_layers().count() as u32, pairs }
+        let near = board.precision.max(NEAR);
+        Sides { copper: board.copper_layers().count() as u32, pairs, near }
     }
 
     /// The layer in the same place on the other side.
@@ -176,8 +179,9 @@ impl Footprint {
         if self.back {
             new.flip(sides);
         }
-        let pads = partners(&new.pads, &self.pads, same_pad);
-        let drawings = partners(&new.drawings, &self.drawings, same_drawing);
+        let pads = partners(&new.pads, &self.pads, |p, q| same_pad(p, q, sides.near));
+        let drawings =
+            partners(&new.drawings, &self.drawings, |p, q| same_drawing(p, q, sides.near));
         let whole = |p: &[Option<usize>], n: usize| p.len() == n && p.iter().all(Option::is_some);
         if !whole(&pads, self.pads.len()) || !whole(&drawings, self.drawings.len()) {
             return;
@@ -189,11 +193,11 @@ impl Footprint {
         }
         (self.pads, self.drawings) = (new.pads, new.drawings);
         let turn = self.angle;
-        let near = |a: Pt, b: Pt| (a.x - b.x).abs() <= NEAR && (a.y - b.y).abs() <= NEAR;
+
         for t in &mut self.texts {
             let same = |n: &&Text| {
                 (n.text == t.text && n.layer == t.layer && n.mirror == t.mirror)
-                    && near(n.position, t.position)
+                    && close(n.position, t.position, sides.near)
                     && same_angle(n.angle + turn, t.angle)
                     && n.frame.is_some() == t.frame.is_some()
             };
@@ -259,10 +263,10 @@ impl Footprint {
         let (a, b) = (self.for_library(sides), other.for_library(sides));
         let texts = |f: &Footprint| f.texts.iter().filter(|t| !t.text.contains("${")).count();
         a.zones.len() == b.zones.len()
-            && pair_up(&a.models, &b.models, same_model)
+            && pair_up(&a.models, &b.models, |p, q| same_model(p, q, sides.near))
             && texts(&a) == texts(&b)
-            && pair_up(&a.pads, &b.pads, same_pad)
-            && pair_up(&a.drawings, &b.drawings, same_drawing)
+            && pair_up(&a.pads, &b.pads, |p, q| same_pad(p, q, sides.near))
+            && pair_up(&a.drawings, &b.drawings, |p, q| same_drawing(p, q, sides.near))
     }
 }
 
@@ -279,13 +283,13 @@ fn partners<T>(a: &[T], b: &[T], same: impl Fn(&T, &T) -> bool) -> Vec<Option<us
 }
 
 /// What rounding can make of the same place when parts are turned.
-const NEAR: Nm = 100;
+pub const NEAR: Nm = 100;
 
-fn close(a: Pt, b: Pt) -> bool {
-    (a.x - b.x).abs() <= NEAR && (a.y - b.y).abs() <= NEAR
+fn close(a: Pt, b: Pt, near: Nm) -> bool {
+    (a.x - b.x).abs() <= near && (a.y - b.y).abs() <= near
 }
 
-fn same_pad(p: &Pad, q: &Pad) -> bool {
+fn same_pad(p: &Pad, q: &Pad, near: Nm) -> bool {
     let (c, d) = (p.copper.front(), q.copper.front());
     let hole = |p: &Pad| p.hole.map_or((Pt::default(), false), |h| (h.size, h.slot));
     let ((hole_p, slot_p), (hole_q, slot_q)) = (hole(p), hole(q));
@@ -294,7 +298,7 @@ fn same_pad(p: &Pad, q: &Pad) -> bool {
         || p.layers != q.layers
         || p.kind != q.kind
         || slot_p != slot_q
-        || !close(hole_p, hole_q)
+        || !close(hole_p, hole_q, near)
         || p.mask_margin != q.mask_margin
         || p.paste_margin != q.paste_margin
         || std::mem::discriminant(&c.shape) != std::mem::discriminant(&d.shape)
@@ -307,30 +311,31 @@ fn same_pad(p: &Pad, q: &Pad) -> bool {
         let mut differ = a.clone();
         differ.xor(&b);
         let (w, h) = a.bounds().size();
-        return close(a.bounds().min, b.bounds().min)
-            && differ.area() <= (w + h) as f64 * 4.0 * NEAR as f64;
+        return close(a.bounds().min, b.bounds().min, near)
+            && differ.area() <= (w + h) as f64 * 4.0 * near as f64;
     }
     // Most shapes look the same when they are turned by half a turn.
     let turned = same_angle(p.angle, q.angle)
         || c.offset == Pt::default()
             && matches!(c.shape, PadShape::Rect | PadShape::Oval | PadShape::RoundRect { .. })
             && same_angle(p.angle, q.angle + Angle(180.0));
-    close(p.position, q.position)
-        && close(c.size, d.size)
-        && close(c.offset, d.offset)
+    close(p.position, q.position, near)
+        && close(c.size, d.size, near)
+        && close(c.offset, d.offset, near)
         && (round || turned)
 }
 
-fn same_drawing(p: &Drawing, q: &Drawing) -> bool {
+fn same_drawing(p: &Drawing, q: &Drawing, near: Nm) -> bool {
     p.layers == q.layers
         && p.fill == q.fill
         && p.style == q.style
-        && (p.width - q.width).abs() <= NEAR
-        && same_geometry(&p.geometry, &q.geometry)
+        && (p.width - q.width).abs() <= near
+        && same_geometry(&p.geometry, &q.geometry, near)
 }
 
-fn same_model(a: &Model, b: &Model) -> bool {
-    let near = |a: &[f64; 3], b: &[f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-3);
+fn same_model(a: &Model, b: &Model, near: Nm) -> bool {
+    let far = (near as f64 / MM as f64).max(2e-3);
+    let near = |a: &[f64; 3], b: &[f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < far);
     a.file == b.file
         && a.scale == b.scale
         && a.opacity == b.opacity
@@ -355,22 +360,24 @@ fn corners(g: &Geometry) -> Option<Vec<Pt>> {
 }
 
 /// Whether two drawings are the same up to rounding, whichever way round they are drawn.
-pub fn same_geometry(a: &Geometry, b: &Geometry) -> bool {
+pub fn same_geometry(a: &Geometry, b: &Geometry, near: Nm) -> bool {
     match (a, b) {
         (Geometry::Line(a, b), Geometry::Line(c, d)) => {
-            close(*a, *c) && close(*b, *d) || close(*a, *d) && close(*b, *c)
+            close(*a, *c, near) && close(*b, *d, near) || close(*a, *d, near) && close(*b, *c, near)
         }
         (Geometry::Circle { center: a, radius: r }, Geometry::Circle { center: b, radius: s }) => {
-            close(*a, *b) && (r - s).abs() <= NEAR
+            close(*a, *b, near) && (r - s).abs() <= near
         }
         (Geometry::Arc(a), Geometry::Arc(b)) => {
-            let same = close(a.start, b.start) && close(a.end, b.end);
-            (same || close(a.start, b.end) && close(a.end, b.start)) && close(a.mid, b.mid)
+            let same = close(a.start, b.start, near) && close(a.end, b.end, near);
+            (same || close(a.start, b.end, near) && close(a.end, b.start, near))
+                && close(a.mid, b.mid, near)
         }
         _ => match (corners(a), corners(b)) {
             (Some(a), Some(mut b)) => {
                 let n = b.len();
-                let same = |b: &[Pt]| (0..n).any(|s| (0..n).all(|i| close(a[i], b[(i + s) % n])));
+                let same =
+                    |b: &[Pt]| (0..n).any(|s| (0..n).all(|i| close(a[i], b[(i + s) % n], near)));
                 a.len() == n
                     && (same(&b) || {
                         b.reverse();

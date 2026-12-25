@@ -62,6 +62,7 @@ fn converter<'a>(doc: &'a Document) -> Converter<'a> {
             thickness: 1_600_000,
             mask_margin: layers.mask_margin,
             tented: (true, true),
+            precision: 4_000,
             origin: Some(Pt::default()),
             nets: vec![String::new()],
             ..Board::default()
@@ -86,6 +87,7 @@ pub fn convert(doc: &Document) -> Converted {
         c.line(line);
     }
     c.rank_zones();
+    c.empty_zones();
     c.name_parts();
     c.finish()
 }
@@ -122,7 +124,7 @@ impl<'a> Converter<'a> {
             let text = "Texts in other fonts now have the usual letters, at the same places and as large as before";
             self.report.add(Level::Changed, text);
         }
-        let rules = rules::rules(self.doc, &mut self.report);
+        let rules = rules::rules(self.doc, &self.board, &mut self.report);
         Converted { board: self.board, rules, models: self.models, report: self.report }
     }
 

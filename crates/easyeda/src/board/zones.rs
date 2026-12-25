@@ -7,10 +7,17 @@ use crate::record::Record;
 use ecad_geom::Nm;
 use ecad_import::Level;
 use ecad_import::board::*;
-use ecad_poly::PolySet;
+use ecad_poly::{Corners, PolySet};
+use std::collections::HashSet;
 
 /// Nothing thinner than this is poured.
 const THINNEST: Nm = 30_000;
+
+/// Poured copper is this much too near to round things, as the file has few digits.
+const ROUNDING: Nm = 4_000;
+
+const NO_COPPER: Keepout =
+    Keepout { tracks: false, vias: false, pads: false, copper: true, footprints: false };
 
 /// The copper of an area as it was poured: outlines with their holes, all as paths. `None` if the
 /// file says nothing about it.
@@ -38,6 +45,7 @@ impl<'a> Converter<'a> {
             let rings = shape.iter().flat_map(|p| Path::read(p).outlines(self.origin));
             copper.append(area(rings.map(|c| c.flat(5_000.0))));
         }
+        copper.inflate(-ROUNDING, Corners::ChamferAll, 5_000);
         copper.fracture();
         if r.text(6) == "none" {
             let text =
@@ -60,6 +68,22 @@ impl<'a> Converter<'a> {
                 empty: fill.is_some() && copper.is_empty(),
                 ..Zone::new(outlines.clone(), LayerSet::of(&[layer]))
             });
+        }
+    }
+
+    /// Poured areas of a net without anything else have no copper, and are there to keep that of
+    /// others away.
+    pub fn empty_zones(&mut self) {
+        let b = &mut self.board;
+        let pads = b.footprints.iter().flat_map(|f| f.pads.iter().map(|p| p.net));
+        let tracks = b.tracks.iter().map(|t| t.net).chain(b.vias.iter().map(|v| v.net));
+        let used: HashSet<Net> = pads.chain(tracks).collect();
+        for z in b.zones.iter_mut().filter(|z| z.empty && !used.contains(&z.net)) {
+            z.keepout = Some(NO_COPPER);
+            let text = "Copper areas of nets without pads only keep other copper away. They are now areas where no copper is poured";
+            let net = b.nets.get(z.net).map_or("", |n| n.as_str());
+            self.report.item(Level::Changed, text, net);
+            (z.net, z.priority) = (0, 0);
         }
     }
 
@@ -88,14 +112,7 @@ impl<'a> Converter<'a> {
         }
         let zone = Zone::new(outline, LayerSet::of(&[on]));
         if kind == "cutout" {
-            let keepout = Keepout {
-                tracks: false,
-                vias: false,
-                pads: false,
-                copper: true,
-                footprints: false,
-            };
-            self.board.zones.push(Zone { keepout: Some(keepout), ..zone });
+            self.board.zones.push(Zone { keepout: Some(NO_COPPER), ..zone });
             return true;
         }
         let mut own = path.area(self.origin);

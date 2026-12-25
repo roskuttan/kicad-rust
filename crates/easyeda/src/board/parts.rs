@@ -6,7 +6,7 @@ use crate::path::{Path, area};
 use crate::record::{Group, Record, find, plain};
 use ecad_geom::{Angle, Chain, Geometry, Nm, Pt, pt};
 use ecad_import::board::*;
-use ecad_import::{Level, map_geometry};
+use ecad_import::{Level, file_name, map_geometry};
 use std::collections::HashSet;
 
 /// Less paste than this means none at all.
@@ -53,7 +53,7 @@ impl<'a> Converter<'a> {
         let count = self.board.footprints.len();
         let mut f = Footprint {
             key: if id.is_empty() { format!("part {count}") } else { id.to_owned() },
-            name: if name.is_empty() { "Unnamed".to_owned() } else { name.to_owned() },
+            name: if name.is_empty() { "Unnamed".to_owned() } else { file_name(name) },
             position: self.origin.at(head, 1),
             // Parts are turned over from top to bottom here, and from left to right there.
             angle: if back { Angle(turn.0 - 180.0).normalized() } else { turn },
@@ -320,7 +320,7 @@ impl<'a> Converter<'a> {
             (size > 0).then(|| hole_pad(Pt::default(), size))
         };
         let Some(pad) = pad else { return };
-        let mm = |v: Nm| ecad_geom::format_mm(v);
+        let mm = |v: Nm| ecad_geom::format_mm((v + 5_000) / 10_000 * 10_000);
         let size = pad.copper.front().size;
         let round = |s: Pt| if s.x == s.y { mm(s.x) } else { format!("{}x{}", mm(s.x), mm(s.y)) };
         let (kind, start, measure) = match pad.hole {

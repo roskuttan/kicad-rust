@@ -28,8 +28,9 @@ fn add_board(out: &mut Import, mut c: Converted) {
     c.board.repair_edge().tell(&mut c.report);
     c.board.allow_mask_bridges();
     c.board.center_on_page();
+    c.board.footprints.iter_mut().for_each(|f| f.library.clone_from(&out.name));
     c.board.name_variants();
-    let text = "EasyEDA does not check the silkscreen, so the checks of it are off. They can be turned on in the board setup";
+    let text = "EasyEDA does not check the silkscreen, nor how near holes and copper are to each other and to the board's edge. These checks are off, and can be turned on in the board setup";
     c.report.add(Level::Info, text);
     for kind in ["silk_over_copper", "silk_overlap", "silk_edge_clearance"] {
         out.severities.push((kind.to_owned(), Severity::Ignore));

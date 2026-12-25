@@ -3,6 +3,7 @@
 use super::net_name;
 use crate::document::Document;
 use ecad_geom::Nm;
+use ecad_import::board::Board;
 use ecad_import::rules::Minimum;
 use ecad_import::{Level, NetClass, Report, Rules};
 use serde_json::{Map, Value};
@@ -25,13 +26,26 @@ fn class(name: &str, rule: &Map<String, Value>) -> NetClass {
 }
 
 /// The default rule is for all nets, and others are for the nets that name them.
-pub fn rules(d: &Document, report: &mut Report) -> Rules {
+pub fn rules(d: &Document, board: &Board, report: &mut Report) -> Rules {
     let mut out = Rules::default();
-    let Some(Value::Object(all)) = d.content.get("DRCRULE") else { return out };
+    classes(d, &mut out, report);
+    // It looks at nothing but the copper.
+    out.minimum = Minimum {
+        clearance: Some(0),
+        track_width: Some(0),
+        hole_to_hole: Some(0),
+        hole_clearance: Some(0),
+        edge_clearance: Some(0),
+        ..Minimum::default()
+    };
+    out.minimum.allow_present(board);
+    out
+}
+
+fn classes(d: &Document, out: &mut Rules, report: &mut Report) {
+    let Some(Value::Object(all)) = d.content.get("DRCRULE") else { return };
     if let Some(Value::Object(rule)) = all.get("Default") {
-        let usual = class("Default", rule);
-        out.minimum = Minimum { clearance: Some(0), track_width: Some(0), ..Minimum::default() };
-        out.classes.push(usual);
+        out.classes.push(class("Default", rule));
     }
     for (name, rule) in all.iter().filter(|(n, _)| *n != "Default") {
         let Value::Object(rule) = rule else { continue };
@@ -51,5 +65,4 @@ pub fn rules(d: &Document, report: &mut Report) -> Rules {
         }
         out.classes.push(one);
     }
-    out
 }

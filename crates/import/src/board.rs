@@ -27,6 +27,8 @@ pub struct Board {
     pub tented: (bool, bool),
     /// What drill files and positions are measured from.
     pub origin: Option<Pt>,
+    /// How far places can be off because the file has few digits.
+    pub precision: Nm,
     /// The first one is empty.
     pub nets: Vec<String>,
     pub footprints: Vec<Footprint>,
