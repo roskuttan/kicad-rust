@@ -136,6 +136,40 @@ fn free_folder(place: &Path, name: &str) -> PathBuf {
 mod tests {
     use super::*;
 
+    /// Two sheets, where a resistor on the lower one is connected to the port of its box.
+    #[test]
+    fn a_sheet_with_one_below() {
+        let head = "|HEADER=Protel for Windows - Schematic Capture Ascii File Version 5.0\n\
+            |RECORD=31|SHEETSTYLE=5\n";
+        let top = "|RECORD=15|LOCATION.X=200|LOCATION.Y=400|XSIZE=100|YSIZE=100|UNIQUEID=BOX\n\
+            |RECORD=16|OWNERINDEX=1|NAME=IN|DISTANCEFROMTOP=2|IOTYPE=2\n\
+            |RECORD=32|OWNERINDEX=1|TEXT=Filter\n\
+            |RECORD=33|OWNERINDEX=1|TEXT=Below.SchDoc\n\
+            |RECORD=27|LOCATIONCOUNT=2|X1=100|Y1=380|X2=200|Y2=380\n\
+            |RECORD=25|LOCATION.X=120|LOCATION.Y=380|TEXT=SIGNAL\n";
+        let below = "|RECORD=1|LIBREFERENCE=Res|LOCATION.X=300|LOCATION.Y=300|PARTCOUNT=2|CURRENTPARTID=1|UNIQUEID=PART\n\
+            |RECORD=2|OWNERINDEX=1|OWNERPARTID=1|PINCONGLOMERATE=26|PINLENGTH=20|LOCATION.X=280|LOCATION.Y=300|DESIGNATOR=1|ELECTRICAL=4\n\
+            |RECORD=2|OWNERINDEX=1|OWNERPARTID=1|PINCONGLOMERATE=24|PINLENGTH=20|LOCATION.X=320|LOCATION.Y=300|DESIGNATOR=2|ELECTRICAL=4\n\
+            |RECORD=34|OWNERINDEX=1|LOCATION.X=300|LOCATION.Y=320|TEXT=R1\n\
+            |RECORD=18|LOCATION.X=160|LOCATION.Y=300|WIDTH=50|NAME=IN|IOTYPE=2\n\
+            |RECORD=27|LOCATIONCOUNT=2|X1=210|Y1=300|X2=260|Y2=300\n";
+        let folder = std::env::temp_dir().join(format!("ecad-sheets-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("Top.SchDoc"), format!("{head}{top}")).unwrap();
+        // The way it is written in the box makes no difference.
+        fs::write(folder.join("BELOW.SCHDOC"), format!("{head}{below}")).unwrap();
+        let done = import(&folder.join("Top.SchDoc"), Goal::Beside(None)).unwrap().unwrap();
+        let design = ecad_schematic::Design::load(&done.folder.join("Top.kicad_sch")).unwrap();
+        let nets = ecad_schematic::Nets::new(&design);
+        let parts = design.components(&nets, ecad_schematic::Audience::Board);
+        assert_eq!((parts.len(), parts[0].reference.as_str()), (1, "R1"));
+        assert_eq!(parts[0].sheet_name, "/Filter/");
+        let nets: Vec<(&str, &str)> =
+            parts[0].terminals.iter().map(|t| (t.number.as_str(), t.net.as_str())).collect();
+        assert_eq!(nets, [("1", "/SIGNAL"), ("2", "unconnected-(R1-Pad2)")]);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     fn other_files_are_not_designs() {
         let folder = std::env::temp_dir().join(format!("ecad-formats-{}", std::process::id()));
