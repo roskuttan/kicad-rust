@@ -509,12 +509,12 @@ impl Bundle {
             self.lines[1..].sort_by_key(far);
         }
         for i in 0..self.lines.len() {
-            let line = self.placed(i, &self.lines[i].bent.points().to_vec(), Pt::default());
+            let line = self.placed(i, self.lines[i].bent.points(), Pt::default());
             self.lines[i].too_close = too_close_to(world, self.base, &line);
             let near = (0..i).filter_map(|j| Some((self.lines[i].apart(&self.lines[j])?, j)));
             self.lines[i].beside = near.min().map(|(apart, j)| (j, apart));
             for j in 0..i {
-                let other = self.placed(j, &self.lines[j].bent.points().to_vec(), Pt::default());
+                let other = self.placed(j, self.lines[j].bent.points(), Pt::default());
                 if world.lines_clash(&line, &other) {
                     self.were_close.push((j, i));
                 }
@@ -1116,10 +1116,10 @@ impl Finder<'_, '_> {
     fn ways_of(&self, i: usize, picked: &[Rc<Laid>]) -> Vec<(Vec<Pt>, f64)> {
         let held = &self.bundle.lines[i];
         let mut style = Style { depth: self.depth, ..held.style };
-        for end in 0..2 {
+        for (end, stubs) in style.stubs.iter_mut().enumerate() {
             // Only what the others need when they turn to this side.
             let is_left = held.way_from(end).vec().cross(self.by.vec()) < 0.0;
-            style.stubs[end][if is_left { 3 } else { 2 }] = 0;
+            stubs[if is_left { 3 } else { 2 }] = 0;
         }
         let guides = match picked {
             [] => [None; 2],

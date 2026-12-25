@@ -3,6 +3,7 @@ mod around;
 mod block;
 mod arrange;
 mod convert;
+mod drag;
 mod draw;
 mod drc;
 mod erc;
@@ -157,6 +158,14 @@ ecad: tools for KiCad boards and schematics
       --layer NAME              where to start if the first pad goes through the board
       --around                  don't push anything
       -o FILE  --try            save it there, or nothing
+  ecad drag BOARD FROM TO       drag the track or via at a point, as in 120.5,80 120.5,82, and
+                                push others aside; or 120.5,80 by 0,2. Its ends stay connected
+      --with POINT              and this one too, which keeps its distance; can be repeated
+      --single                  only one line of a differential pair, not both
+      --layer NAME              if there are tracks on several layers
+      --around                  don't push anything
+      --far                     as far as there is room, if there is none at the end
+      -o FILE  --try            save it there, or nothing
   ecad intent BOARD             what each net carries: USB, clocks, supplies and their currents
   ecad widths BOARD [--gap MM]  the layer stack, and track widths for usual impedances
   ecad script FILE SCRIPT       read and change a board or a schematic with a script; \"-\" reads
@@ -200,6 +209,7 @@ fn main() -> ExitCode {
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),
+        ["drag", board, words @ ..] => drag::run(board, words),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),
         ["script", "--guide"] => {

@@ -408,7 +408,7 @@ fn bridge(
                     all.extend(a);
                     all.extend(&moved[1..]);
                     all.extend(&b[1..]);
-                    all.extend(&points[stop..]);
+                    all.extend(&points[stop + 1..]);
                     all.dedup();
                     let sides: Vec<Pt> = all.windows(2).map(|w| w[1] - w[0]).collect();
                     let turns = sides.windows(2).map(|w| match cosine(w[0], w[1]) {
@@ -553,6 +553,18 @@ mod tests {
         let line = [(0, 0), (1000, 0), (2000, 1000), (2000, 3000), (1000, 4000), (0, 4000)];
         let moved = best(&line, (1, 2), (200, 0));
         assert_eq!(moved[1..4], [(1200, 0), (2200, 1000), (2200, 2800)]);
+    }
+
+    #[test]
+    fn short_side_goes_far() {
+        let points = [pt(0, 0), pt(1000, 0)];
+        let part = Part { sides: Some((0, 0)), ends: [false, true] };
+        let ways = ways(&points, &part, pt(0, 2000), &style(1), [None; 2]);
+        assert!(!ways.is_empty());
+        for w in ways {
+            assert_eq!(w.points[0], pt(0, 0));
+            assert_eq!(w.points[w.points.len() - 1], pt(1000, 2000), "{w:?}");
+        }
     }
 
     #[test]
