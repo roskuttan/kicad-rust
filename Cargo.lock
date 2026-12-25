@@ -671,6 +671,7 @@ dependencies = [
  "ecad-board",
  "ecad-copper",
  "ecad-geom",
+ "ecad-heat",
  "ecad-intent",
  "ecad-library",
  "ecad-roles",
@@ -726,6 +727,7 @@ dependencies = [
  "ecad-finish",
  "ecad-formats",
  "ecad-geom",
+ "ecad-heat",
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
@@ -1000,6 +1002,7 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-signal",
+ "ecad-text",
  "rayon",
 ]
 

@@ -66,7 +66,8 @@ ecad: tools for KiCad boards and schematics
                                 a model get one that is common for their kind
       --supply VIN=12           a voltage that you know better
       --load +3V3=0.5           a current that something outside takes, or a part: U1=80m
-      --around 40               the temperature around the board
+      --around 40  --wind 1     the temperature around the board, and moving air in m/s
+      --picture WARM.png        a picture of how warm both sides get
       --all  --netlist          list every part and its model; write the netlist for SPICE
   ecad erc SCHEMATIC            find electrical mistakes
       --errors                  leave out warnings

@@ -9,9 +9,11 @@ mod air;
 mod body;
 mod dots;
 mod package;
+mod picture;
 mod warmth;
 
 pub use air::{Air, Flow};
 pub use body::Body;
 pub use package::Paths;
+pub use picture::{Picture, color};
 pub use warmth::{Source, Spot, Warmth};

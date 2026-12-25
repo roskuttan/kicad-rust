@@ -52,6 +52,17 @@ impl Source {
 impl Body<'_> {
     /// How warm everything gets in the end.
     pub fn warmth(&self, air: Air, parts: &[Source], spots: &[Spot]) -> Warmth {
+        self.warmth_from(air, parts, spots, None)
+    }
+
+    /// The same, faster if it was nearly like `before`.
+    pub fn warmth_from(
+        &self,
+        air: Air,
+        parts: &[Source],
+        spots: &[Spot],
+        before: Option<&Warmth>,
+    ) -> Warmth {
         let count = self.len();
         let floors = self.floors.len();
         let mut links = self.links.clone();
@@ -81,6 +92,11 @@ impl Body<'_> {
         let size = 4.0 * area / edge.max(1e-3);
         let mut rise = vec![0.0; count + parts.len()];
         rise[..count].fill(all / (20.0 * area));
+        if let Some(before) = before.filter(|b| b.celsius.len() == count) {
+            let own = |s: &Source| before.parts.get(&s.part).copied().unwrap_or(air.celsius);
+            let known = before.celsius.iter().copied().chain(parts.iter().map(own));
+            rise.iter_mut().zip(known).for_each(|(r, k)| *r = k - air.celsius);
+        }
         for _ in 0..ROUNDS {
             let mean = |floor: usize| {
                 let own = self.areas.iter().enumerate();

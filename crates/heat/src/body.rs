@@ -68,10 +68,12 @@ pub(crate) struct Floor {
 pub struct Body<'a> {
     pub board: &'a Board,
     pub stack: Stack,
-    outlines: Outlines<'a>,
+    pub(crate) outlines: Outlines<'a>,
     /// The field of dots, and how many of them lie along the side of a cell.
-    field: Field,
+    pub(crate) field: Field,
     dots: usize,
+    /// The area of the board.
+    pub(crate) area: PolySet,
     /// The side of a cell, in millimetres.
     pub cell: f64,
     pub across: usize,
@@ -233,6 +235,7 @@ impl<'a> Body<'a> {
             floors,
             links: Vec::new(),
             areas: Vec::new(),
+            area,
         };
         body.number(&inside);
         let along: Vec<Vec<(u32, u32, f64)>> = (0..body.floors.len())
@@ -463,11 +466,12 @@ impl<'a> Body<'a> {
     }
 }
 
-/// All copper on a layer.
-fn cover(board: &Board, outlines: &Outlines, layer: Layer, dots: &mut Dots) {
+/// All that is on a layer but texts, which are too thin to matter.
+pub(crate) fn cover(board: &Board, outlines: &Outlines, layer: Layer, dots: &mut Dots) {
     for item in Item::all(board).filter(|i| i.layers(board).contains(layer)) {
-        let is_plain = matches!(item, Item::Pad(..) | Item::Via(_));
-        if is_plain && !outlines.has_copper(item, layer) {
+        let can_lack = matches!(item, Item::Pad(..) | Item::Via(_)) && layer.is_copper();
+        let is_text = matches!(item, Item::Text(..) | Item::TextBox(..));
+        if is_text || can_lack && !outlines.has_copper(item, layer) {
             continue;
         }
         let area: PolySet = outlines.polygons(item, layer, 0, Fit::Inside);

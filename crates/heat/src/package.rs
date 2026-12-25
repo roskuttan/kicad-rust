@@ -4,7 +4,7 @@
 //! get as warm as their data sheets say. Parts in the same package differ by up to a third.
 
 use ecad_board::{Footprint, PadKind};
-use ecad_geom::MM;
+use ecad_geom::{MM, Rect};
 use std::collections::BTreeMap;
 
 /// Ways out of a part, in degrees for each watt.
@@ -105,6 +105,22 @@ const STANDING: [(&str, f64, f64); 10] = [
     ("R_AXIAL", 100.0, 220.0),
 ];
 
+/// Parts with pads this far apart, in millimetres, are boards of their own on connectors.
+const OWN_BOARD: f64 = 35.0;
+/// What still air takes from both sides of such a board, in watts for each square millimetre and
+/// degree.
+const BOTH_SIDES: f64 = 20e-6;
+
+/// The way to the air of a board that is plugged into this one.
+fn plugged(f: &Footprint, name: &str) -> Option<f64> {
+    if ["COMPUTEMODULE", "COMPUTE_MODULE", "RASPBERRY"].iter().any(|n| name.contains(n)) {
+        return Some(1.0 / (BOTH_SIDES * 55.0 * 40.0));
+    }
+    let (w, h) = Rect::of(f.pads.iter().map(|p| p.position)).size();
+    let [w, h] = [w, h].map(|v| (v as f64 / f64::from(MM)).max(10.0));
+    (w.max(h) > OWN_BOARD && f.pads.len() > 20).then(|| 1.0 / (BOTH_SIDES * w * h))
+}
+
 impl Paths {
     pub fn of(f: &Footprint) -> Paths {
         let lib = f.lib_id.to_uppercase();
@@ -130,6 +146,10 @@ impl Paths {
             () => by_pins(400.0, 15.0),
         });
         let is_through = f.pads.iter().any(|p| p.kind == PadKind::ThroughHole);
+        if let Some(air) = plugged(f, name) {
+            // The pins of connectors are long and thin.
+            return Paths { leads: leads.max(20.0), bed: None, air: Some(air) };
+        }
         let air = (is_through && has(&["DIP"])).then_some(150.0);
         Paths { leads, bed, air }
     }

@@ -116,13 +116,14 @@ fn warmth_spreads_from_a_round_pad() {
     let rim = 10e-6 * 1.6 / (along * m);
     let ratio = (l1 - rim * l0) / (j1 + rim * j0);
     // Equal warmth and equal flow at the edge of the pad.
-    let b = even / ((ratio * i1 - k1) / i1 * i0 - ratio * i0 - k0) * -1.0;
+    let b = even / (ratio * i0 + k0 - (ratio * i1 - k1) / i1 * i0);
     let outside = |r: f64| {
         let [i0, _, k0, _] = bessel(m * r);
         b * (ratio * i0 + k0)
     };
     let found = |r: f64| {
-        let ways = [(r, 0.0), (0.0, r), (-r, 0.0), (r * 0.7071, r * 0.7071)];
+        let half = r * std::f64::consts::FRAC_1_SQRT_2;
+        let ways = [(r, 0.0), (0.0, r), (-r, 0.0), (half, half)];
         let front = ways.map(|(x, y)| warm.at(&body, at(x, y), Layer::F_CU).unwrap() - 20.0);
         front.iter().sum::<f64>() / 4.0
     };
