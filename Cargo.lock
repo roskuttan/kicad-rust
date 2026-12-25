@@ -570,9 +570,11 @@ dependencies = [
  "ecad-board",
  "ecad-fab",
  "ecad-geom",
+ "ecad-intent",
  "ecad-library",
  "ecad-render",
  "ecad-roles",
+ "ecad-rules",
  "ecad-scene",
  "ecad-schematic",
  "ecad-script",
@@ -674,6 +676,18 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-update",
+]
+
+[[package]]
+name = "ecad-intent"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-schematic",
+ "ecad-sexpr",
 ]
 
 [[package]]
