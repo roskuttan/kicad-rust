@@ -180,6 +180,9 @@ impl Looked {
         let (fine, found) = found.partition(|f| f.excluded.is_some());
         let trouble =
             checked.rule_error.map(|e| format!("The file with the rules is not used: {e}"));
+        let more = checked.left_out;
+        let too_many = format!("{more} more things are too close to each other than listed here");
+        let trouble = trouble.or((more > 0).then_some(too_many));
         Looked { found, fine, trouble, ..Looked::default() }.sorted()
     }
 }
