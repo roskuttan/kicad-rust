@@ -9,6 +9,7 @@ use crate::region::Region;
 use ecad_board::{Board, Footprint, Layer, LayerSet, NetId, Pad, PadKind, Zone};
 use ecad_congest::{Layout, Net, Pin};
 use ecad_geom::{Angle, MM, Nm, Pt, Rect, pt};
+use ecad_intent::{Bus, Intent};
 use ecad_poly::{PolySet, Ring};
 use ecad_roles::{Bond, BondKind, Kind, NetKind, Roles};
 use ecad_rules::{NoShapes, Rules, Size};
@@ -116,6 +117,8 @@ pub struct Problem {
     /// For each net, its pins. Empty for nets that a plane feeds.
     pub pins_of: Vec<Vec<u32>>,
     pub roles: Roles,
+    /// For each net, what kind of signal it carries.
+    pub buses: Vec<Bus>,
     /// What a millimetre away from its first place costs a part, in millimetres of track.
     pub staying: f64,
     /// The board has no closed outline, so a rectangle stands for it.
@@ -136,6 +139,22 @@ fn weight(kind: BondKind) -> f64 {
         BondKind::Protection => 3.0,
         BondKind::Filter => 2.0,
         BondKind::Bulk => 1.5,
+    }
+}
+
+/// How much more a millimetre of a signal counts than of slow ones, in percent.
+fn extra(bus: Bus) -> u32 {
+    match bus {
+        // Loses power on the way, and with a switch at its end it also radiates.
+        Bus::Radio => 300,
+        Bus::Switching => 200,
+        Bus::Crystal => 100,
+        _ => match bus.needs().edge {
+            ..=100.0 => 100,
+            ..=500.0 => 60,
+            ..=1500.0 => 30,
+            _ => 0,
+        },
     }
 }
 
@@ -527,10 +546,13 @@ impl Problem {
         if options.only.is_none() {
             holes_to_corners(&mut parts, &region);
         }
+        let intent = Intent::of(board, &roles, &rules);
+        let buses: Vec<Bus> = intent.nets.iter().map(|n| if n.kind == NetKind::Signal { n.bus } else { Bus::Slow }).collect();
         let nets = (0..board.nets.len()).map(|n| Net {
             pitch: class(n).get(Size::TrackWidth).unwrap_or(200_000).max(setup.track_width)
                 + class(n).get(Size::Clearance).unwrap_or(200_000).max(setup.clearance),
             plane: is_plane[n],
+            extra: extra(buses[n]),
         });
         let layout = Layout {
             outline: area.rings().cloned().collect(),
@@ -556,6 +578,7 @@ impl Problem {
             layout,
             pulls: Vec::new(),
             roles,
+            buses,
             staying: 0.0,
             has_no_outline,
             is_new_outline,

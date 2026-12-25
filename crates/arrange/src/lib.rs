@@ -22,6 +22,7 @@ pub mod anneal;
 pub mod cover;
 pub mod edge;
 pub mod frame;
+pub mod labels;
 pub mod measure;
 pub mod moves;
 pub mod problem;
@@ -90,6 +91,9 @@ pub type Progress<'a> = &'a (dyn Fn(f64) -> bool + Sync);
 /// Layouts worked on at once for each one that is wanted, and changes tried for each part in them.
 const LINES: usize = 5;
 const TRIES: f64 = 2000.0;
+/// Small boards take little time, so they get more tries for each part, up to these.
+const TRIES_IN_ALL: f64 = 500_000.0;
+const MOST_TRIES: f64 = 8000.0;
 /// Changes tried for each part to put it in line with others.
 const TIDY_TRIES: f64 = 800.0;
 
@@ -130,7 +134,8 @@ fn find(problem: &Problem, options: &Options, start: Start, goes_on: Progress) -
         return Vec::new();
     }
     let islands = options.count.max(1);
-    let tries = (TRIES * parts * options.effort).max(1000.0) as u64;
+    let each = (TRIES_IN_ALL / parts).clamp(TRIES, MOST_TRIES);
+    let tries = (each * parts * options.effort).max(1000.0) as u64;
     let plan = |island: usize| Plan {
         seed: options.seed.wrapping_mul(7919).wrapping_add(island as u64),
         starts: LINES,

@@ -601,10 +601,13 @@ dependencies = [
 name = "ecad-arrange"
 version = "0.1.0"
 dependencies = [
+ "ecad-autoroute",
  "ecad-board",
+ "ecad-compute",
  "ecad-congest",
  "ecad-edit",
  "ecad-geom",
+ "ecad-intent",
  "ecad-poly",
  "ecad-roles",
  "ecad-rules",

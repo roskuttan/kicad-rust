@@ -14,7 +14,7 @@ fn main() {
     const SIZE: i32 = 100 * MM;
     const NEAR: i32 = 15 * MM;
     // Groups of eight parts with two pins, on nets of about four pins within a group.
-    let nets = vec![Net { pitch: 400_000, plane: false }; PARTS / 2];
+    let nets = vec![Net { pitch: 400_000, plane: false, extra: 0 }; PARTS / 2];
     let mut pins = Vec::new();
     let mut group = pt(0, 0);
     for part in 0..PARTS {
