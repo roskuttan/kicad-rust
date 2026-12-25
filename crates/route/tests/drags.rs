@@ -26,8 +26,9 @@ impl Dice {
     }
 }
 
-/// What a drag must not add. Copper fills are as they were before, so they don't count.
-fn faults(board: &Board) -> [usize; 3] {
+/// What a drag must not add: things that are too close, that are not connected, and loose ends.
+/// Copper fills are as they were before, so they don't count.
+fn faults(board: &Board) -> [Vec<String>; 3] {
     let close = [
         Kind::Clearance,
         Kind::ShortingItems,
@@ -37,10 +38,16 @@ fn faults(board: &Board) -> [usize; 3] {
     ];
     let found = ecad_drc::check(board.clone(), true).findings;
     let is_fill = |f: &ecad_drc::Finding<Kind>| f.items.iter().any(|i| i.name.contains("one"));
-    let count = |kinds: &[Kind]| {
-        found.iter().filter(|f| kinds.contains(&f.kind) && !is_fill(f)).count()
+    let those = |kinds: &[Kind]| {
+        let found = found.iter().filter(|f| kinds.contains(&f.kind) && !is_fill(f));
+        let tell = |f: &ecad_drc::Finding<Kind>| {
+            let items: Vec<&str> = f.items.iter().map(|i| &*i.name).collect();
+            let (x, y) = (f64::from(f.at.x) / MM, f64::from(f.at.y) / MM);
+            format!("{} {} at {x:.3},{y:.3}", f.message, items.join(" / "))
+        };
+        found.map(tell).collect()
     };
-    [count(&close), count(&[Kind::UnconnectedItems]), count(&[Kind::TrackDangling])]
+    [those(&close), those(&[Kind::UnconnectedItems]), those(&[Kind::TrackDangling])]
 }
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
@@ -95,6 +102,8 @@ struct Sums {
     after: [f64; 2],
     worse: [usize; 3],
     times: Vec<Duration>,
+    /// How far the dragged track is from the pointer after each move.
+    off: Vec<f64>,
 }
 
 /// `ROUTE_BOARDS` is a list of files. `ROUTE_GROUPS=5` drags up to five tracks side by side
@@ -121,7 +130,7 @@ fn drags_what_belongs_together() {
         let good = board.tracks.iter().enumerate();
         let good = good.filter(|(_, t)| t.mid.is_none() && long(t) > 0.5 && !t.locked);
         let good: Vec<usize> = good.map(|(i, _)| i).collect();
-        let before = if checks { faults(&board) } else { [0; 3] };
+        let before = if checks { faults(&board) } else { Default::default() };
         let mut sums = Sums::default();
         // Most tracks belong to no pair, and are left out right away.
         for _ in 0..drags * 40 {
@@ -183,6 +192,10 @@ fn drags_what_belongs_together() {
                 let clock = Instant::now();
                 is_there = router.go_to(Spot::from(from + pt(by.x, by.y)));
                 sums.times.push(clock.elapsed());
+                let own = tracks_of(&router).into_iter().filter(|t| t.net == track.net);
+                let to = from + pt(by.x, by.y);
+                let off = own.map(|t| ecad_poly::Segment { a: t.start, b: t.end }.distance_to(to));
+                sums.off.push(off.min().map_or(f64::NAN, |d| f64::from(d) / MM));
                 sums.steps += 1;
                 sums.steps_there += usize::from(is_there);
             }
@@ -217,10 +230,14 @@ fn drags_what_belongs_together() {
                 after.edit("Drag", |e| changes.apply(e)).unwrap();
                 let after = faults(&after);
                 for k in 0..3 {
-                    sums.worse[k] += usize::from(after[k] > before[k]);
-                }
-                if (0..3).any(|k| after[k] > before[k]) {
-                    println!("  {what}: {before:?} faults, then {after:?}");
+                    if after[k].len() <= before[k].len() {
+                        continue;
+                    }
+                    sums.worse[k] += 1;
+                    println!("  {what}: {} faults, then {}", before[k].len(), after[k].len());
+                    for new in after[k].iter().filter(|f| !before[k].contains(f)) {
+                        println!("    {new}");
+                    }
                 }
             }
         }
@@ -230,6 +247,15 @@ fn drags_what_belongs_together() {
     println!("all: {}", all.line());
     all.times.sort_unstable();
     let part = |part: usize| all.times[(all.times.len() - 1) * part / 100];
+    all.off.retain(|d| !d.is_nan());
+    all.off.sort_unstable_by(f64::total_cmp);
+    let far = |part: usize| all.off[(all.off.len() - 1) * part / 100];
+    println!(
+        "off the pointer: {:.3} mm on average, half {:.3}, 90% {:.3}",
+        all.off.iter().sum::<f64>() / all.off.len() as f64,
+        far(50),
+        far(90)
+    );
     println!(
         "one move: half {:.1?}, 90% {:.1?}, 99% {:.1?}, {:.1?}",
         part(50),
@@ -268,5 +294,6 @@ impl Sums {
             self.worse[k] += other.worse[k];
         }
         self.times.extend(other.times);
+        self.off.extend(other.off);
     }
 }

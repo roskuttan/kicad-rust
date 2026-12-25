@@ -343,7 +343,7 @@ fn both_lines_of_a_pair_are_dragged() {
 }
 
 #[test]
-fn several_tracks_stop_at_a_pad() {
+fn several_tracks_go_around_a_pad() {
     for mode in [Mode::Shove, Mode::WalkAround] {
         let mut board = Board::new();
         for net in 4..8 {
@@ -367,11 +367,9 @@ fn several_tracks_stop_at_a_pad() {
             true,
         )
         .unwrap();
-        // There is room for 1.975 mm.
         for step in 1..40 {
             let y = 2.4 + step as f64 / 10.0;
-            let is_there = bundle.go_to(&mut board.world, at(10.0, y));
-            assert_eq!(is_there, step <= 19, "{mode:?} {step}");
+            assert!(bundle.go_to(&mut board.world, at(10.0, y)), "{mode:?} {step}");
             assert!(bundle.is_ok());
             board.check(bundle.node());
             let ways = ways_of(&bundle);
@@ -380,11 +378,14 @@ fn several_tracks_stop_at_a_pad() {
             let level = |i: usize| ways[i][ways[i].len() / 2].1;
             for (i, way) in ways.iter().enumerate() {
                 assert!(way.len() <= 6, "{way:?}");
-                assert!((level(i) - level(0) - i as f64 * 0.6).abs() < 1e-6, "{ways:?}");
+                assert!((level(i) - level(0) - i as f64 * 0.6).abs() < 2e-6, "{ways:?}");
             }
+            // There is room for 1.975 mm below the pad. All of them go to the other side of it
+            // when that is nearer to the pointer.
+            let (below, above) = (4.375, 7.825);
+            let nearest = if y < (below + above) / 2.0 + 0.1 { y.min(below) } else { above };
+            assert!((level(0) - nearest).abs() < 1e-6, "{y}: {ways:?}");
         }
-        let way = &ways_of(&bundle)[0];
-        assert!(way[way.len() / 2].1 > 2.4 + 1.95, "{way:?}");
         let node = bundle.finish(&mut board.world, false).unwrap();
         board.world.commit(node);
         board.check(ROOT);

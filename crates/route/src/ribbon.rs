@@ -1,6 +1,7 @@
 //! Several lines that run side by side, led around things as one wide line. So they bend
 //! together, and keep their distance.
 
+use crate::drag::hold_point;
 use crate::item::{Item, Kinds, Net, Thing};
 use crate::line::Line;
 use crate::optimize::{Effort, Optimizer};
@@ -203,12 +204,12 @@ impl Ribbon {
     }
 
     /// The corners of all lines after the moved part has gone as far as this, on short ways around
-    /// things of some kinds. The best ones come first.
+    /// things of some kinds, but as near as possible to `grab`. The best ones come first.
     pub fn around(
         &self,
         world: &World,
         node: NodeId,
-        by: Pt,
+        (grab, by): (Pt, Pt),
         kinds: Kinds,
         settings: &Settings,
         until: Option<Instant>,
@@ -265,6 +266,9 @@ impl Ribbon {
                         continue;
                     }
                     let mut line = found.line;
+                    let hold = hold_point(&line.chain, grab);
+                    line.chain.split(hold, false);
+                    optimizer.keep = Some(hold);
                     optimizer.run(&mut line);
                     let points = line.chain.points().to_vec();
                     if let Some(cost) = self.cost(&cut, &points)

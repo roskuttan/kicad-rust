@@ -3,7 +3,7 @@
 
 use crate::bent::Bent;
 use crate::dir::{CornerMode, Dir};
-use crate::drag::{Drag, Moved};
+use crate::drag::{Drag, Moved, hold_point};
 use crate::item::{Item, Kinds, LOCKED, Net, Thing};
 use crate::line::{Line, LineVia};
 use crate::optimize::{Effort, Optimizer};
@@ -16,6 +16,7 @@ use crate::slide::{Guide, Part, Style, ways};
 use crate::walk::{SHORTEST, Status, Walk};
 use crate::world::{Along, ItemId, NodeId, ROOT, Search, World};
 use ecad_geom::{Nm, Pt, Rect, pt, round};
+use ecad_poly::Segment;
 use ecad_shape::Shape;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -31,8 +32,8 @@ struct Held {
     style: Style,
     /// The number of the via that is at one of its ends and moves along.
     via: Option<usize>,
-    /// It was too close to something right from the start.
-    was_blocked: bool,
+    /// Things that were too close to it right from the start.
+    too_close: Vec<u64>,
     /// The line before this one that it runs beside, and how far away that is.
     beside: Option<(usize, Nm)>,
 }
@@ -43,8 +44,8 @@ pub struct Bundle {
     /// The one that was grabbed comes first.
     lines: Vec<Held>,
     vias: Vec<Item>,
-    /// Vias that no line has at its end.
-    single_vias: Vec<usize>,
+    /// Vias that no line has at its end, and what was too close to them from the start.
+    single_vias: Vec<(usize, Vec<u64>)>,
     /// Lines that were too close to each other right from the start.
     were_close: Vec<(usize, usize)>,
     /// What the pointer has hold of.
@@ -150,7 +151,7 @@ impl Held {
             bent,
             part: Part { sides: None, ends: [false; 2] },
             via: None,
-            was_blocked: false,
+            too_close: Vec::new(),
             beside: None,
         }
     }
@@ -185,6 +186,57 @@ impl Held {
     /// Whether the side at an end is held.
     fn holds_end(&self, i: usize) -> bool {
         self.part.sides.is_some_and(|(a, b)| if i == 0 { a == 0 } else { b + 1 == self.bent.sides() })
+    }
+
+    /// Fixes the line where it touches other things, so that it stays connected to them. Of what
+    /// is held only the part next to the pointer moves then.
+    fn pin(&mut self, taps: &[(usize, Pt)], grab: Pt) {
+        let place = |side: usize, p: Pt| (side, distance(self.bent.points()[side], p));
+        let taps = taps.iter().map(|&(side, p)| (place(side, p), p));
+        let (sides, ends) = (self.part.sides, self.part.ends);
+        let (lower, upper) = match (sides, ends) {
+            (Some((first, last)), _) => {
+                let near = (first..=last).map(|i| (i, self.bent.side(i).nearest(grab)));
+                let Some((side, p)) = near.min_by_key(|n| distance(n.1, grab)) else { return };
+                let at = place(side, p);
+                let (before, after): (Vec<_>, Vec<_>) = taps.partition(|t| t.0 <= at);
+                (before.into_iter().max(), after.into_iter().min())
+            }
+            (None, [true, false]) => (None, taps.min()),
+            (None, [false, true]) => (taps.max(), None),
+            _ => return,
+        };
+        let points = |i: usize| self.bent.points()[i];
+        // Those further on first, so that the numbers of the others stay the same.
+        if let Some(((side, _), p)) = upper {
+            let is_corner = p == points(side);
+            let end = if is_corner { side } else { side + 1 };
+            if !is_corner && p != points(side + 1) {
+                self.bent.split(side, p);
+            }
+            self.style.free.1 = end;
+            self.part.sides = self.part.sides.map(|(a, b)| (a, b.min(end - 1)));
+            self.style.free.0 = self.style.free.0.min(end);
+        } else {
+            self.style.free.1 = self.bent.sides();
+        }
+        if let Some(((side, _), p)) = lower {
+            let points = |i: usize| self.bent.points()[i];
+            let (start, is_new) = match p {
+                p if p == points(side) => (side, false),
+                p if p == points(side + 1) => (side + 1, false),
+                _ => (side + 1, true),
+            };
+            if is_new {
+                self.bent.split(side, p);
+                self.style.free.1 += 1;
+            }
+            let shift = |i: usize| if is_new && i > side { i + 1 } else { i };
+            // The last one is split too if it is the same.
+            let last = |i: usize| if is_new && i >= side { i + 1 } else { i };
+            self.part.sides = self.part.sides.map(|(a, b)| (shift(a).max(start), last(b)));
+            self.style.free.0 = start;
+        }
     }
 
     /// The sides that run along held sides of another line.
@@ -230,7 +282,7 @@ impl Held {
     }
 
     fn line(&self, way: &[Pt]) -> Line {
-        let chain = self.bent.along(way).chain();
+        let chain = self.bent.along(way).chain(self.old.width);
         Line { chain, links: Vec::new(), via: None, ..self.old.clone() }
     }
 }
@@ -344,6 +396,10 @@ impl Bundle {
                 }
             }
         }
+        for line in &mut self.lines {
+            let taps = taps(world, line, vias);
+            line.pin(&taps, self.grab);
+        }
         // An end that hangs on nothing else, or only on what moves, moves too.
         for i in 0..self.lines.len() {
             for end in 0..2 {
@@ -387,7 +443,8 @@ impl Bundle {
             let stiff = |i: &usize| line.bent.is_stiff(*i);
             let before = (0..part.0).rfind(stiff).map_or(0, |i| i + 1);
             let after = (part.1 + 1..sides).find(stiff).unwrap_or(sides);
-            line.style.free = (before, after);
+            let free = line.style.free;
+            line.style.free = (before.max(free.0), after.min(free.1));
             line.style.is_square = is_square;
             for end in 0..2 {
                 let [out, far] = stubs(world, line, end);
@@ -427,7 +484,10 @@ impl Bundle {
             };
             match self.lines.iter_mut().find(is_at) {
                 Some(line) => line.via = Some(i),
-                None => self.single_vias.push(i),
+                None => {
+                    let line = self.single_via(i, Pt::default());
+                    self.single_vias.push((i, too_close_to(world, self.base, &line)));
+                }
             }
         }
         // From the grabbed line outwards, so that each can keep to one that is there already.
@@ -440,7 +500,7 @@ impl Bundle {
         }
         for i in 0..self.lines.len() {
             let line = self.placed(i, &self.lines[i].bent.points().to_vec(), Pt::default());
-            self.lines[i].was_blocked = world.is_blocked(self.base, &line);
+            self.lines[i].too_close = too_close_to(world, self.base, &line);
             let near = (0..i).filter_map(|j| Some((self.lines[i].apart(&self.lines[j])?, j)));
             self.lines[i].beside = near.min().map(|(apart, j)| (j, apart));
             for j in 0..i {
@@ -526,6 +586,39 @@ impl Bundle {
         node
     }
 
+    fn had_faults(&self) -> bool {
+        let at_vias = self.single_vias.iter().map(|v| &v.1);
+        let mut all = self.lines.iter().map(|l| &l.too_close).chain(at_vias);
+        !self.were_close.is_empty() || all.any(|t| !t.is_empty())
+    }
+
+    /// Whether something of these kinds is in the way of a line. What was too close to it from
+    /// the start may stay so, but must not touch it.
+    fn is_held_up(&self, world: &World, node: NodeId, i: usize, line: &Line, kinds: Kinds) -> bool {
+        // The vias come after the lines.
+        let via = || self.single_vias.get(i - self.lines.len()).map(|v| &v.1);
+        let known = self.lines.get(i).map(|l| &l.too_close).or_else(via);
+        let known = known.map_or(&[][..], |k| k);
+        if known.is_empty() {
+            return world.line_hit(node, line, &Search::any(kinds)).is_some();
+        }
+        let is_known = |id: ItemId| known.contains(&world.item(id).uid);
+        let (others, those) =
+            (|id: ItemId, _: &Thing| !is_known(id), |id: ItemId, _: &Thing| is_known(id));
+        let none = |_: &Thing, _: &Thing| Some(1);
+        let search = Search { filter: Some(&others), ..Search::any(kinds) };
+        let touching = Search { filter: Some(&those), clearance: Some(&none), ..search };
+        [search, touching].iter().any(|s| world.line_hit(node, line, s).is_some())
+    }
+
+    /// The same for two of the lines, the one with the lower number first.
+    fn do_clash(&self, world: &World, (j, a): (usize, &Line), (i, b): (usize, &Line)) -> bool {
+        if !self.were_close.contains(&(j, i)) {
+            return world.lines_clash(a, b);
+        }
+        a.layers.touch(b.layers) && a.chain.is_near(&b.chain, (a.width + b.width) / 2)
+    }
+
     /// How far everything has to move for the pointer.
     fn shift(&self, to: Pt) -> Pt {
         let by = to - self.grab;
@@ -562,7 +655,7 @@ impl Bundle {
     fn lines_with(&self, world: &World, by: Pt, depth: usize) -> (Vec<Line>, bool, f64) {
         /// Few of the ways of the first line are worth a look, as the first ones are the best.
         const FIRST: usize = 16;
-        let vias: Vec<Line> = self.single_vias.iter().map(|&v| self.single_via(v, by)).collect();
+        let vias: Vec<Line> = self.single_vias.iter().map(|v| self.single_via(v.0, by)).collect();
         let mut finder = Finder { bundle: self, world, by, depth, vias: &vias, known: Vec::new() };
         finder.known.resize_with(self.lines.len(), Default::default);
         // Without any lines there is still one way for the vias.
@@ -668,46 +761,49 @@ impl Bundle {
 
     fn is_free(&self, world: &World, node: NodeId, lines: &[Line]) -> bool {
         lines.iter().enumerate().all(|(i, line)| {
-            self.lines.get(i).is_some_and(|l| l.was_blocked) || !world.is_blocked(node, line)
+            !self.is_held_up(world, node, i, line, Kinds::ANY)
         })
     }
 
     /// All lines on one way around things of these kinds, if they fit there.
     fn led_around(&self, world: &World, by: Pt, kinds: Kinds) -> Option<Vec<Line>> {
         let ribbon = self.ribbon.as_ref()?;
-        let ways = ribbon.around(world, self.base, by, kinds, &self.settings, self.until);
-        let search = Search::any(kinds);
-        let vias: Vec<Line> = self.single_vias.iter().map(|&v| self.single_via(v, by)).collect();
+        let ways = ribbon.around(
+            world,
+            self.base,
+            (self.grab + by, by),
+            kinds,
+            &self.settings,
+            self.until,
+        );
+        let vias: Vec<Line> = self.single_vias.iter().map(|v| self.single_via(v.0, by)).collect();
         ways.into_iter().find_map(|ways| {
             let lines = ways.iter().enumerate().map(|(i, way)| self.lines[i].line(way));
             let lines: Vec<Line> = lines.chain(vias.iter().cloned()).collect();
             let is_good = |(i, line): (usize, &Line)| {
-                let was_blocked = self.lines.get(i).is_some_and(|l| l.was_blocked);
-                let meets = |j: usize| {
-                    !self.were_close.contains(&(j, i)) && world.lines_clash(line, &lines[j])
-                };
                 line.chain.self_crossing().is_none()
-                    && (was_blocked || world.line_hit(self.base, line, &search).is_none())
-                    && !(0..i).any(meets)
+                    && !self.is_held_up(world, self.base, i, line, kinds)
+                    && !(0..i).any(|j| self.do_clash(world, (j, &lines[j]), (i, line)))
             };
             lines.iter().enumerate().all(is_good).then_some(lines)
         })
     }
 
     /// Each line on its own way around things of these kinds, and around those before it.
-    fn led_singly(&self, world: &mut World, mut lines: Vec<Line>, kinds: Kinds) -> Option<Vec<Line>> {
+    fn led_singly(
+        &self,
+        world: &mut World,
+        mut lines: Vec<Line>,
+        by: Pt,
+        kinds: Kinds,
+    ) -> Option<Vec<Line>> {
         let node = world.branch(self.base);
         let mut is_there = true;
         for i in 0..lines.len() {
-            let mut placed = lines[i].clone();
-            if self.lines.get(i).is_none_or(|l| !l.was_blocked) {
-                let way = self.led_alone(world, node, &lines, i, kinds);
-                let Some(way) = way else {
-                    is_there = false;
-                    break;
-                };
-                placed = way;
-            }
+            let Some(mut placed) = self.led_alone(world, node, (&lines, i), by, kinds) else {
+                is_there = false;
+                break;
+            };
             lines[i] = placed.clone();
             placed.via = None;
             placed.links.clear();
@@ -723,22 +819,18 @@ impl Bundle {
         &self,
         world: &World,
         node: NodeId,
-        lines: &[Line],
-        i: usize,
+        (lines, i): (&[Line], usize),
+        by: Pt,
         kinds: Kinds,
     ) -> Option<Line> {
         let line = &lines[i];
         // Those before it are what this branch has added.
         let is_new = |id: ItemId| world.owner(id) == Some(node);
         let counts = |id: ItemId, t: &Thing| t.kind().any_of(kinds) || is_new(id);
-        let search = Search { filter: Some(&counts), ..Search::any(Kinds::ANY) };
         let is_free = |line: &Line| {
-            let meets = |j: usize| {
-                !self.were_close.contains(&(j, i)) && world.lines_clash(line, &lines[j])
-            };
             line.chain.self_crossing().is_none()
-                && world.line_hit(node, line, &search).is_none()
-                && !(0..i).any(meets)
+                && !self.is_held_up(world, self.base, i, line, kinds)
+                && !(0..i).any(|j| self.do_clash(world, (j, &lines[j]), (i, line)))
         };
         if is_free(line) {
             return Some(line.clone());
@@ -762,6 +854,10 @@ impl Bundle {
         };
         let mut optimizer = Optimizer::new(world, node, effort);
         optimizer.filter = Some(&counts);
+        // It stays as near as it got to where it should be.
+        let hold = hold_point(&way.chain, line.chain.nearest(self.grab + by, true));
+        way.chain.split(hold, false);
+        optimizer.keep = Some(hold);
         optimizer.run(&mut way);
         way.via = line.via.clone();
         is_free(&way).then_some(way)
@@ -791,7 +887,7 @@ impl Bundle {
         for &kinds in kinds.iter().filter(|_| !has_ribbon) {
             if !is_there
                 && !self.is_late()
-                && let Some(lines) = self.led_singly(world, lines.clone(), kinds) {
+                && let Some(lines) = self.led_singly(world, lines.clone(), by, kinds) {
                 is_there = self.try_lines(world, lines, by);
             }
         }
@@ -896,7 +992,7 @@ impl Drag for Bundle {
         if is_there {
             return true;
         }
-        if self.good == Pt::default() && self.lines.iter().any(|l| l.was_blocked) {
+        if self.good == Pt::default() && self.had_faults() {
             self.marks_obstacles = true;
             return self.mark(world, by);
         }
@@ -1002,11 +1098,9 @@ impl Finder<'_, '_> {
                 _ => Kinds::SOLID,
             };
             let line = bundle.placed(i, &points, by);
-            let search = Search::any(kinds);
             Rc::new(Laid {
                 crosses_itself: line.chain.self_crossing().is_some(),
-                is_blocked: !bundle.lines[i].was_blocked
-                    && world.line_hit(bundle.base, &line, &search).is_some(),
+                is_blocked: bundle.is_held_up(world, bundle.base, i, &line, kinds),
                 line,
                 points,
             })
@@ -1034,8 +1128,7 @@ impl Finder<'_, '_> {
                 continue;
             }
             let meets = |j: &usize| {
-                !self.bundle.were_close.contains(&(*j, i))
-                    && self.world.lines_clash(&laid.line, &picked[*j].line)
+                self.bundle.do_clash(self.world, (*j, &picked[*j].line), (i, &laid.line))
             };
             let at_vias = self.vias.iter().filter(|v| self.world.lines_clash(&laid.line, v));
             let bad = (0..picked.len()).filter(meets).count()
@@ -1053,6 +1146,21 @@ impl Finder<'_, '_> {
     }
 }
 
+fn too_close_to(world: &World, node: NodeId, line: &Line) -> Vec<u64> {
+    let search = Search::default();
+    let mut hits: Vec<ItemId> = Vec::new();
+    for side in line.chain.iter() {
+        hits.extend(world.hits(node, &(&line.track(side)).into(), &search).iter().map(|h| h.item));
+    }
+    if let Some(via) = world.via_of(line) {
+        hits.extend(world.hits(node, &via.into(), &search).iter().map(|h| h.item));
+    }
+    let mut uids: Vec<u64> = hits.into_iter().map(|id| world.item(id).uid).collect();
+    uids.sort_unstable();
+    uids.dedup();
+    uids
+}
+
 /// The number of the line with a track. It is added if it is not there yet.
 fn line_of(world: &World, lines: &mut Vec<Held>, track: ItemId) -> usize {
     if let Some(i) = lines.iter().position(|l| l.old.links.contains(&track)) {
@@ -1060,6 +1168,62 @@ fn line_of(world: &World, lines: &mut Vec<Held>, track: ItemId) -> usize {
     }
     lines.push(Held::new(world, track));
     lines.len() - 1
+}
+
+/// Where a line touches other things of its net on its way, by its sides. Those at its ends don't
+/// count, nor do vias that move.
+fn taps(world: &World, line: &Held, vias: &[ItemId]) -> Vec<(usize, Pt)> {
+    /// So many places along a side are tried.
+    const PLACES: Nm = 16;
+    let (net, layer, width) = (line.old.net, line.old.layer(), line.old.width);
+    if !net.is_some() {
+        return Vec::new();
+    }
+    let at_ends: Vec<ItemId> = (0..2).flat_map(|i| world.at_point(ROOT, line.end(i))).collect();
+    let counts = |id: ItemId, thing: &Thing| {
+        let id = id.whole();
+        thing.net() == net
+            && !thing.item.traits.is_virtual
+            && !line.old.links.contains(&id)
+            && !vias.contains(&id)
+            && !at_ends.iter().any(|e| e.whole() == id)
+    };
+    let touching = |_: &Thing, _: &Thing| Some(1);
+    let search = Search {
+        other_nets_only: false,
+        override_exempt: true,
+        clearance: Some(&touching),
+        filter: Some(&counts),
+        ..Search::default()
+    };
+    let hits = |s: Segment| {
+        let track = Item::segment(s, width, net, layer);
+        let hits = world.hits(ROOT, &(&track).into(), &search);
+        hits.into_iter().map(|h| h.item.whole()).collect::<Vec<ItemId>>()
+    };
+    let mut out = Vec::new();
+    for i in (0..line.bent.sides()).filter(|&i| !line.bent.is_stiff(i)) {
+        let side = line.bent.side(i);
+        for id in hits(side) {
+            let item = world.item(id);
+            let near = item.shape_on(layer).bounds().grown(width / 2);
+            let places = (0..=PLACES).map(|k| {
+                let part = f64::from(k) / f64::from(PLACES);
+                (side.a.vec() + (side.b - side.a).vec().scaled(part)).round()
+            });
+            // Best where it is nearest to the middle, or to the end of a track.
+            let aims: Vec<Pt> = match item.is_track() {
+                true => vec![item.ends().a, item.ends().b],
+                false => vec![item.pos],
+            };
+            let nearest = aims.iter().map(|&p| side.nearest(p));
+            let is_on = |p: &Pt| near.contains(*p) && hits(seg(*p, *p)).contains(&id);
+            let off = |p: &Pt| aims.iter().map(|&a| distance(a, *p)).min();
+            let place = nearest.chain(places).filter(is_on).min_by_key(off);
+            out.extend(place.map(|p| (i, p)));
+        }
+    }
+    out
 }
 
 /// How far a line that leaves an end goes on before it turns. Either to the edge of the pad, or a

@@ -168,6 +168,13 @@ impl Bent {
         self.stiff[side].is_some()
     }
 
+    /// Adds a corner on a side.
+    pub fn split(&mut self, side: usize, p: Pt) {
+        self.points.insert(side + 1, p);
+        self.rounds.insert(side + 1, None);
+        self.stiff.insert(side + 1, None);
+    }
+
     /// The side that a track is a part of.
     pub fn side_with(&self, track: &Segment) -> Option<usize> {
         let sides = (0..self.sides()).filter(|&i| !self.is_stiff(i));
@@ -187,18 +194,6 @@ impl Bent {
                 || (own.start == arc.end && own.end == arc.start)
         };
         self.rounds.iter().position(|r| r.as_ref().is_some_and(is_it))
-    }
-
-    pub fn reversed(&self) -> Bent {
-        let mut stiff: Vec<_> = self.stiff.iter().rev().skip(1).copied().collect();
-        stiff.push(None);
-        stiff.iter_mut().flatten().for_each(|a| *a = a.reversed());
-        let turned = |r: &Option<Round>| r.map(|r| Round { arc: r.arc.reversed(), ..r });
-        Bent {
-            points: self.points.iter().rev().copied().collect(),
-            rounds: self.rounds.iter().rev().map(turned).collect(),
-            stiff,
-        }
     }
 
     /// The same line along other corners. New ones are rounded like the nearest one was that
@@ -233,8 +228,8 @@ impl Bent {
         }
     }
 
-    /// The line with its rounded corners.
-    pub fn chain(&self) -> Chain {
+    /// The line with its rounded corners, for tracks of some width.
+    pub fn chain(&self, width: Nm) -> Chain {
         let p = &self.points;
         let n = p.len();
         if self.rounds.iter().all(Option::is_none) && self.stiff.iter().all(Option::is_none) {
@@ -248,10 +243,14 @@ impl Bent {
             if turn < 1e-3 { 0.0 } else { round.arc.radius * (turn / 2.0).tan() }
         };
         let far: Vec<f64> = (0..n).map(tangent).collect();
+        let width = width as f64;
         let mut part = vec![1.0f64; n];
         for i in 0..n.saturating_sub(1) {
             let (wanted, room) = (far[i] + far[i + 1], (p[i + 1] - p[i]).vec().length());
             if wanted > room + OFF as f64 {
+                // An arc right at the end would hide in a pad or a via.
+                let is_end = i == 0 || i + 2 == n;
+                let room = if is_end { (room - width).max(0.0) } else { room };
                 let fits = room / wanted;
                 part[i] = part[i].min(fits);
                 part[i + 1] = part[i + 1].min(fits);
@@ -260,7 +259,11 @@ impl Bent {
         let mut out = Chain::from([p[0]]);
         for i in 0..n {
             match &self.rounds[i] {
-                Some(round) if far[i] * part[i] > 1000.0 => {
+                // One that is tighter than the line is wide is no use.
+                Some(round)
+                    if far[i] > 1000.0
+                        && (part[i] == 1.0 || round.arc.radius * part[i] > width) =>
+                {
                     let arc = round.fitted(p[i - 1], p[i], p[i + 1], far[i], part[i]);
                     let Arc { start, mid, end } = arc.arc;
                     // Without tiny pieces to the arc before, or to the end.
@@ -333,7 +336,7 @@ mod tests {
         let n = points.len();
         let is_corner = |i: usize| i > 0 && i + 1 < n;
         let rounds = (0..n).map(|i| round.filter(|_| is_corner(i))).collect();
-        Bent { points, rounds, stiff: vec![None; n] }.chain()
+        Bent { points, rounds, stiff: vec![None; n] }.chain(0)
     }
 
     #[test]
@@ -346,12 +349,11 @@ mod tests {
         for (p, &(x, y)) in bent.points().iter().zip(&points) {
             assert!(distance(*p, pt(x * MM, y * MM)) <= OFF, "{p:?}");
         }
-        assert!(bent.chain() == chain);
-        assert!(bent.reversed().chain() == chain.reversed());
+        assert!(bent.chain(0) == chain);
         // The same corners in another place have the same arcs there.
         let by = pt(MM, -3 * MM);
         let moved: Vec<Pt> = bent.points().iter().map(|&p| p + by).collect();
-        let moved = bent.along(&moved).chain();
+        let moved = bent.along(&moved).chain(0);
         for (a, b) in moved.arcs().iter().zip(chain.arcs()) {
             assert_eq!(a.arc.start, b.arc.start + by);
             assert_eq!(a.arc.mid, b.arc.mid + by);
@@ -381,7 +383,6 @@ mod tests {
         let bent = Bent::of(&chain);
         assert_eq!(bent.points().len(), 4);
         assert!(bent.is_stiff(1) && !bent.is_stiff(0));
-        assert!(bent.chain() == chain);
-        assert!(bent.reversed().chain() == chain.reversed());
+        assert!(bent.chain(0) == chain);
     }
 }

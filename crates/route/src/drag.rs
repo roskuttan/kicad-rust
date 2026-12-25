@@ -95,7 +95,7 @@ fn is_bad_corner(chain: &Chain, i: usize) -> bool {
 }
 
 /// The point of a line to hold on to when the mouse is at `p`.
-fn hold_point(chain: &Chain, p: Pt) -> Pt {
+pub fn hold_point(chain: &Chain, p: Pt) -> Pt {
     let nearest = chain.nearest(p, true);
     let Some(at) = chain.find(nearest).filter(|&i| is_bad_corner(chain, i)) else {
         return nearest;
