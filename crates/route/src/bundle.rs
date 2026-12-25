@@ -436,7 +436,7 @@ impl Bundle {
             for j in 0..i {
                 let other =
                     self.placed(j, &self.lines[j].bent.points().to_vec(), Pt::default());
-                if world.lines_meet(&line, &other) {
+                if world.lines_clash(&line, &other) {
                     self.were_close.push((j, i));
                 }
             }
@@ -880,9 +880,9 @@ impl Finder<'_, '_> {
             }
             let meets = |j: &usize| {
                 !self.bundle.were_close.contains(&(*j, i))
-                    && self.world.lines_meet(&laid.line, &picked[*j].line)
+                    && self.world.lines_clash(&laid.line, &picked[*j].line)
             };
-            let at_vias = self.vias.iter().filter(|v| self.world.lines_meet(&laid.line, v));
+            let at_vias = self.vias.iter().filter(|v| self.world.lines_clash(&laid.line, v));
             let bad = (0..picked.len()).filter(meets).count()
                 + at_vias.count()
                 + laid.is_blocked as usize;

@@ -1111,16 +1111,24 @@ impl<'a> World<'a> {
 
     /// Whether two lines are too close to each other.
     pub fn lines_meet(&self, a: &Line, b: &Line) -> bool {
-        let search = Search { with_epsilon: false, ..Search::default() };
+        self.do_lines_meet(a, b, &Search { with_epsilon: false, ..Search::default() })
+    }
+
+    /// The same, but a few nanometres of rounding don't count.
+    pub fn lines_clash(&self, a: &Line, b: &Line) -> bool {
+        self.do_lines_meet(a, b, &Search::default())
+    }
+
+    fn do_lines_meet(&self, a: &Line, b: &Line, search: &Search) -> bool {
         let meets = |line, other| {
-            self.via_of(other).is_some_and(|via| self.line_meets(line, &via.into(), &search))
+            self.via_of(other).is_some_and(|via| self.line_meets(line, &via.into(), search))
         };
         let any = meets(b, a) | meets(a, b);
         if !a.layers.touch(b.layers) {
             return false;
         }
         let (x, y) = (a.as_item(), b.as_item());
-        let clearance = self.effective_clearance(&(&x).into(), &(&y).into(), &search);
+        let clearance = self.effective_clearance(&(&x).into(), &(&y).into(), search);
         let gap = |c: Nm| c + a.width / 2 + b.width / 2 - 1;
         any || clearance.is_some_and(|c| a.chain.is_near(&b.chain, gap(c)))
     }
