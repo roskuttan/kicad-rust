@@ -3,7 +3,7 @@
 mod common;
 
 use common::{board, part};
-use ecad_bench::{Bench, Losses, Mostly, Settings, Work};
+use ecad_bench::{Bench, Losses, Mostly, Report, Settings, Work};
 use ecad_board::{Board, Layer, NetId};
 use ecad_heat::Body;
 use ecad_intent::Intent;
@@ -179,4 +179,20 @@ fn warm_copper_loses_more() {
 
 fn lost(losses: &Losses) -> f64 {
     losses.ways.iter().map(|w| w.watts).sum()
+}
+
+#[test]
+fn a_report_has_all_of_it() {
+    let r = Report::of(line(&tracks(0.5)), None, &Settings::default()).unwrap();
+    // The connector brings 5 V, and the regulator and the processor get warm.
+    assert_eq!((r.fed.len(), r.fed[0].part, r.fed[0].volts), (1, Some(0), 5.0));
+    assert_eq!(r.hot.len(), 2);
+    assert!(r.hot.windows(2).all(|w| w[0].celsius >= w[1].celsius));
+    near(r.watts, r.fed[0].volts * r.fed[0].amps, 0.03);
+    // +5V carries the most, and both lose something on the way.
+    assert_eq!(r.rails.len(), 2);
+    assert!(r.rails.iter().all(|s| s.most >= s.amps && s.lost.is_some_and(|l| l.0 > 0.0)));
+    assert!(r.scale.0 == 25.0 && r.scale.1 > 26.0);
+    // Without an outline, or without a supply, there is nothing to tell.
+    assert!(Report::of(common::board(&[]), None, &Settings::default()).is_err());
 }

@@ -143,6 +143,8 @@ ecad: tools for KiCad boards and schematics
                                 decide that findings are fine, or that they are not after all;
                                 NAME is in brackets behind each, or a kind for all of that kind
       --hide KIND...  --show KIND...  decide which kinds matter in this project
+      --move PART X Y [ANGLE]   only tell what would be in the way of a part if it were there, in mm;
+                                give several to move them together
   ecad fab BOARD FOLDER         Gerbers, drill files, part positions and test points for making a
                                 board
       --drill-origin            measure from the board's drill and place origin

@@ -186,6 +186,19 @@ impl Expr {
         self.any(|e| matches!(e, Expr::Call(_, f, _) if f.needs_shapes()))
     }
 
+    /// The pads that it asks for a way between.
+    pub(crate) fn ways(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        self.walk(&mut |e| {
+            if let Expr::Call(_, Function::FromTo, args) = e
+                && let [Expr::Text { text: from, .. }, Expr::Text { text: to, .. }] = &args[..]
+            {
+                out.push((from.clone(), to.clone()));
+            }
+        });
+        out
+    }
+
     /// Whether the answer can change when an item only moves.
     pub fn needs_place(&self) -> bool {
         use Property::*;

@@ -569,6 +569,7 @@ dependencies = [
  "ecad-altium",
  "ecad-arrange",
  "ecad-autoroute",
+ "ecad-bench",
  "ecad-blocks",
  "ecad-board",
  "ecad-compute",
@@ -583,6 +584,7 @@ dependencies = [
  "ecad-formats",
  "ecad-geom",
  "ecad-guide",
+ "ecad-heat",
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
@@ -671,6 +673,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-board",
  "ecad-copper",
+ "ecad-fill",
  "ecad-geom",
  "ecad-heat",
  "ecad-intent",

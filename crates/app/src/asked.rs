@@ -155,6 +155,7 @@ fn about(command: Command) -> Option<&'static str> {
         Outline => "edge",
         Arrange => "placement",
         Check => "checks",
+        Simulate => "heat",
         Make => "files",
         BoardText => "silkscreen",
         Front | Back | Copper | Default | OnFront | OnBack | Flip | Swap => "layers",

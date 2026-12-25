@@ -2,6 +2,7 @@
 
 use crate::body::cover;
 use crate::dots::{Dots, Field};
+use crate::map::Cells;
 use crate::{Body, Warmth};
 use ecad_board::Layer;
 use ecad_geom::{Angle, MM, Nm, Rect, Vec2, pt};
@@ -115,8 +116,8 @@ impl Sheet {
     }
 }
 
-/// Where the numbers of the scale are.
-fn steps(low: f64, high: f64) -> Vec<f64> {
+/// Where the numbers of a scale are, at most eight.
+pub fn steps(low: f64, high: f64) -> Vec<f64> {
     let span = (high - low).max(1.0);
     let step = [1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 500.0];
     let step = step.into_iter().find(|s| span / s <= 7.0).unwrap_or(1000.0);
@@ -220,30 +221,7 @@ impl Warmth {
         cover(body.board, &body.outlines, copper, &mut metal);
         cover(body.board, &body.outlines, silk, &mut print);
 
-        let cells = self.cells(body, copper);
-        let cell = |x: i64, y: i64| -> Option<f64> {
-            let is_on = x >= 0 && y >= 0 && x < body.across as i64 && y < body.down as i64;
-            is_on.then(|| cells[y as usize * body.across + x as usize]).flatten()
-        };
-        // Between the middles of cells, counting only those on the board.
-        let warm = |x: f64, y: f64| {
-            let (x, y) = (x / body.cell - 0.5, y / body.cell - 0.5);
-            let (cx, cy) = (x.floor(), y.floor());
-            let (fx, fy) = (x - cx, y - cy);
-            let (mut sum, mut all) = (0.0, 0.0);
-            for (dx, dy, share) in [
-                (0, 0, (1.0 - fx) * (1.0 - fy)),
-                (1, 0, fx * (1.0 - fy)),
-                (0, 1, (1.0 - fx) * fy),
-                (1, 1, fx * fy),
-            ] {
-                if let Some(c) = cell(cx as i64 + dx, cy as i64 + dy) {
-                    sum += (share + 1e-6) * c;
-                    all += share + 1e-6;
-                }
-            }
-            (all > 0.0).then(|| sum / all)
-        };
+        let cells = Cells::of(self, body, copper);
         let (across, down) = (field.across / FINER, field.down / FINER);
         let rows: Vec<Vec<Color>> = (0..down)
             .into_par_iter()
@@ -251,7 +229,7 @@ impl Warmth {
                 let dots = |x: usize| {
                     let mut out = [0.0; 3];
                     let middle = |n: usize| (n as f64 + 0.5) / zoom;
-                    let celsius = warm(middle(x), middle(y));
+                    let celsius = cells.at(middle(x), middle(y));
                     let own = celsius.map(|c| color(part(c)));
                     for dy in 0..FINER {
                         for dx in 0..FINER {

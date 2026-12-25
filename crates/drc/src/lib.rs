@@ -18,6 +18,7 @@ mod kind;
 mod lengths;
 mod library;
 mod lines;
+mod live;
 mod mask;
 mod microvias;
 mod near;
@@ -46,6 +47,7 @@ pub use describe::{name, place};
 pub use ecad_finding::{Finding, Involved, Severity};
 pub use exclusion::{code, is_same};
 pub use kind::Kind;
+pub use live::Live;
 
 use ecad_board::Board;
 use ecad_connect::{Network, Paths, WithPaths, settle_nets};
@@ -197,13 +199,23 @@ pub fn check_with(
     everything: bool,
 ) -> Checked {
     settle_nets(&mut board);
-    let rules = Rules::load(&board, &Places::new(&board));
-    let places = Places::with_rules(&board, &rules);
-    let outlines = Outlines::new(&board, &rules);
+    check_settled(&board, components, decisions, everything)
+}
+
+/// The same for a board whose tracks and vias have the nets that they should have.
+pub fn check_settled(
+    board: &Board,
+    components: Option<&[Component]>,
+    decisions: &Decisions,
+    everything: bool,
+) -> Checked {
+    let rules = Rules::load(board, &Places::new(board));
+    let places = Places::with_rules(board, &rules);
+    let outlines = Outlines::new(board, &rules);
     let network = Network::new(&outlines);
     let paths = Paths::new(&network);
     let places = WithPaths { shapes: &places, paths: &paths };
-    let check = rules.on(&board, &places);
+    let check = rules.on(board, &places);
     let site = Site::new(&network, &check, components, everything);
     let wanted = CHECKS.par_iter().with_max_len(1).filter(|c| c.0.iter().any(|&k| site.wants(k)));
     let mut findings: Vec<_> = wanted.flat_map_iter(|c| c.1(&site)).collect();

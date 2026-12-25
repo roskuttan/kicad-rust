@@ -241,6 +241,14 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (Command::Check, &[KiCad], &["Electrical Rules Checker"]),
     (Command::Check, &[Altium], &["Validate Project", "Compile"]),
     (Command::Check, &[OrCad], &["Design Rules Check"]),
+    (
+        Command::Simulate,
+        &[],
+        &["Simulation", "Thermal", "Temperature", "Voltage drop", "Power supply", "Heat map"],
+    ),
+    (Command::Simulate, &[KiCad], &["Simulator"]),
+    (Command::Simulate, &[Altium], &["Power Analyzer", "PDN"]),
+    (Command::Simulate, &[OrCad], &["PSpice", "IR Drop"]),
     (Command::Around, &[], &["Decoupling", "Pull-up", "Connect chips", "Missing parts"]),
     (
         Command::Blocks,
