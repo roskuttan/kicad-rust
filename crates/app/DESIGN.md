@@ -97,3 +97,7 @@ tools, so F6 goes to the panels and Escape comes back.
 Nothing needs a mouse. The arrow keys move what is selected, or else a cross that stands in for the
 pointer (`hand.rs`): one step of the grid, ten with Shift, and with Ctrl to the next pin or pad.
 Enter clicks there. A new tool that follows `App::pointer` gets this for free.
+
+`?` says what is under the pointer, or what is selected, or what a button does, and pressed again it
+opens the lesson. The words are in `explain.rs`: first what such a thing is, then what this one does
+here. A new kind of thing needs a sentence there, and a new command its lesson in `asked.rs`.

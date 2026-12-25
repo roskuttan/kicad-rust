@@ -56,14 +56,14 @@ impl App {
     }
 
     /// Whether a place on screen shows the design, and not a panel.
-    fn is_on_design(&self, p: Point) -> bool {
+    pub(crate) fn is_on_design(&self, p: Point) -> bool {
         let [left, top, right, bottom] = self.insets();
         let [w, h] = self.camera.size();
         (left..w - right).contains(&p[0]) && (top..h - bottom).contains(&p[1])
     }
 
     /// Where the cross begins: at the pointer, at what is moved, or in the middle.
-    fn first_place(&self) -> Pt {
+    pub(crate) fn first_place(&self) -> Pt {
         if let Some(at) = self.moving.as_ref().map(|m| m.held_at()) {
             return at;
         }
