@@ -2,6 +2,7 @@
 //! comes of it is taken over as one change, so it can be taken back like any other.
 
 use crate::app::{App, Request};
+use crate::book::{Book, Store, plain, read};
 use crate::document::Target;
 use crate::guide_view::LINE;
 use crate::icons::Icon;
@@ -15,6 +16,7 @@ use ecad_board::Board;
 use ecad_schematic::{Design, Nets};
 use ecad_script::Answer;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -94,8 +96,14 @@ print("parts that overlap:",overlaps())
 "##,
 ];
 
-fn name_of(example: &str) -> &str {
-    example.lines().next().unwrap_or("").trim_start_matches("# ")
+/// A script by its first line, without the sign of a comment.
+fn name_of(script: &str) -> &str {
+    let mut lines = script.lines().map(|l| l.trim_start_matches(['#', ' ']).trim_end());
+    lines.find(|l| !l.is_empty()).unwrap_or("Nothing")
+}
+
+fn stem(file: &Path) -> &str {
+    file.file_stem().and_then(|s| s.to_str()).unwrap_or("Script")
 }
 
 /// What the right half shows.
@@ -104,13 +112,14 @@ enum View {
     Answer,
     Guide,
     #[default]
-    Examples,
+    Scripts,
 }
 
 /// Scripts for boards and for schematics are kept apart, as their words differ.
 #[derive(Default)]
 struct Slot {
     line: Line,
+    book: Book,
     /// How far long lines are scrolled to the side.
     shift: f32,
     view: View,
@@ -166,6 +175,14 @@ pub struct Scripts {
     /// The one of them for what is open.
     shown: usize,
     running: Option<Running>,
+    store: Store,
+    /// The books as they were written down last, and when that is due again.
+    kept: [Book; 2],
+    due: Option<f64>,
+    /// Scripts that were thrown away.
+    gone: Vec<String>,
+    /// The slot that a file is asked for.
+    asked: usize,
     /// Where the panel is, while it is open.
     place: Option<Area>,
 }
@@ -193,17 +210,43 @@ impl Slot {
         }
     }
 
-    /// Puts an example in place of nothing or of another example, else below what is there.
-    fn take(&mut self, new: &str) {
-        let old = self.line.text();
-        let is_own = !old.trim().is_empty()
-            && !FOR_BOARDS.iter().chain(&FOR_SHEETS).any(|e| e.trim() == old.trim());
-        let all = if is_own { format!("{}\n\n{new}", old.trim_end()) } else { new.to_owned() };
+    /// The book with the text as it is now.
+    fn book(&mut self) -> &mut Book {
+        if self.book.text != self.line.text() {
+            self.line.text().clone_into(&mut self.book.text);
+        }
+        &mut self.book
+    }
+
+    /// Goes on with another script. What was here is put aside if it is in no file.
+    fn take(&mut self, new: &str, file: Option<PathBuf>, is_saved: bool) {
+        self.book().replace(plain(new), file, is_saved);
+        self.show_book();
+    }
+
+    fn show_book(&mut self) {
+        let text = self.book.text.clone();
         self.edit(|l| {
             l.put(0, false);
             l.put(usize::MAX, true);
-            l.insert(&all);
+            l.insert(&text);
         });
+        // Signs that cannot be shown were left out.
+        if self.book.saved == text {
+            self.line.text().clone_into(&mut self.book.saved);
+        }
+        (self.shift, self.answer) = (0.0, None);
+        if self.view == View::Answer {
+            self.look_at(View::Answer);
+        }
+    }
+
+    /// What it is called: by its file, or else by its first line.
+    fn name(&self) -> &str {
+        match self.book.file.as_deref() {
+            Some(file) => stem(file),
+            None => "Script",
+        }
     }
 
     fn key(&mut self, key: Key, mods: Mods) {
@@ -372,6 +415,47 @@ impl Scripts {
         self.slots[self.shown].answer.as_ref()
     }
 
+    /// Its name, and whether it would have to be saved.
+    pub fn name(&self) -> (&str, bool) {
+        let slot = &self.slots[self.shown];
+        (slot.name(), slot.line.text() != slot.book.saved)
+    }
+
+    /// Takes up the scripts from the last time, and keeps them in this file from now on.
+    pub fn load(&mut self, file: PathBuf) {
+        let (store, books) = Store::open(file);
+        self.store = store;
+        for ((slot, mut book), all) in
+            self.slots.iter_mut().zip(books).zip([FOR_BOARDS, FOR_SHEETS])
+        {
+            if all.contains(&book.text.as_str()) {
+                book.saved.clone_from(&book.text);
+            }
+            slot.book = book;
+            slot.show_book();
+            slot.line.put(0, false);
+        }
+        self.kept = self.books();
+    }
+
+    fn books(&mut self) -> [Book; 2] {
+        self.slots.each_mut().map(|s| s.book().clone())
+    }
+
+    /// Writes all scripts down if they changed since the last time.
+    pub fn keep(&mut self) {
+        self.due = None;
+        let mut books = self.books();
+        if books == self.kept {
+            return;
+        }
+        self.store.keep(&mut books, &self.gone);
+        for (slot, book) in self.slots.iter_mut().zip(&books) {
+            slot.book.clone_from(book);
+        }
+        self.kept = books;
+    }
+
     pub fn is_running(&self) -> bool {
         self.running.is_some()
     }
@@ -383,6 +467,20 @@ enum Click {
     Run,
     Stop,
     Copy(String, &'static str),
+    Open,
+    Save,
+    Take(Pick),
+    /// Takes it off the list.
+    Forget(Pick),
+}
+
+/// A row in the list of scripts.
+#[derive(Clone, Copy)]
+enum Pick {
+    New,
+    File(usize),
+    Aside(usize),
+    Example(usize),
 }
 
 impl App {
@@ -404,14 +502,110 @@ impl App {
         (self.typing, self.menu) = (None, None);
     }
 
+    /// Opens a file in the panel.
+    pub(crate) fn open_script(&mut self, file: &Path) {
+        if self.doc.is_none() {
+            return self.tell("Open a board or a schematic first".to_owned(), true);
+        }
+        match read(file) {
+            Ok(text) => {
+                self.scripts.focused = false;
+                self.script_or_not();
+                let slot = &mut self.scripts.slots[self.scripts.shown];
+                let file = std::path::absolute(file).unwrap_or_else(|_| file.to_owned());
+                slot.take(&text, Some(file), true);
+                slot.line.put(0, false);
+            }
+            Err(e) => self.tell(format!("The script cannot be read: {e}"), true),
+        }
+    }
+
+    /// Writes the script to a file. `chosen` if a person just chose it.
+    pub(crate) fn save_script(&mut self, mut file: PathBuf, chosen: bool) {
+        let shown = if chosen { self.scripts.asked } else { self.scripts.shown };
+        let slot = &mut self.scripts.slots[shown];
+        if file.extension().is_none_or(|e| e != "kern") {
+            let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            file.set_file_name(format!("{name}.kern"));
+            // Nobody was asked whether this one may be replaced.
+            if file.exists() && slot.book.file.as_ref() != Some(&file) {
+                let name = stem(&file);
+                return self
+                    .tell(format!("{name}.kern is there already. Choose it to replace it"), true);
+            }
+        }
+        let name = stem(&file).to_owned();
+        match slot.book().save(file) {
+            Ok(false) => self.tell(format!("Saved {name}"), false),
+            Ok(true) => {
+                let text =
+                    "Another program had changed it: that text is in the list under Not saved";
+                self.tell(format!("Saved {name}. {text}"), false);
+            }
+            Err(e) => self.tell(format!("The script cannot be saved: {e}"), true),
+        }
+    }
+
+    /// Has the scripts written down a moment after they changed.
+    pub(crate) fn watch_scripts(&mut self) {
+        let s = &mut self.scripts;
+        let is_same = |(slot, kept): (&mut Slot, &Book)| *slot.book() == *kept;
+        match s.due {
+            Some(due) if due <= self.now => {
+                s.due = None;
+                self.requests.push(Request::KeepScripts);
+            }
+            None if !s.slots.iter_mut().zip(&s.kept).all(is_same) => s.due = Some(self.now + 1.0),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn time_to_keep_scripts(&self) -> Option<f64> {
+        self.scripts.due.map(|due| (due - self.now).max(0.0))
+    }
+
+    /// Where to look for scripts first: next to the last one, or in the project.
+    fn script_folder(&self) -> Option<PathBuf> {
+        let book = &self.scripts.slots[self.scripts.shown].book;
+        let last = book.file.as_ref().or(book.files.first()).and_then(|f| f.parent());
+        let own = || self.doc.as_ref()?.path.parent();
+        last.filter(|f| f.is_dir()).or_else(own).map(Path::to_owned)
+    }
+
+    fn take_script(&mut self, pick: Pick) {
+        let shown = self.scripts.shown;
+        let slot = &mut self.scripts.slots[shown];
+        match pick {
+            Pick::New => slot.take("", None, true),
+            Pick::Example(i) => slot.take([FOR_BOARDS, FOR_SHEETS][shown][i], None, true),
+            Pick::Aside(i) => {
+                let text = slot.book.aside[i].clone();
+                slot.take(&text, None, false);
+            }
+            Pick::File(i) => {
+                let file = slot.book.files[i].clone();
+                self.open_script(&file);
+            }
+        }
+        self.scripts.focused = true;
+    }
+
     fn run_script(&mut self) {
-        let Some(doc) = &self.doc else { return };
         if self.scripts.running.is_some() {
             return;
         }
+        // A file that is edited in another program is run as it is there.
+        let slot = &mut self.scripts.slots[self.scripts.shown];
+        if !slot.book().is_unsaved()
+            && let Some(file) = slot.book.file.clone()
+            && let Some(new) = read(&file).ok().filter(|t| *t != slot.book.saved)
+        {
+            slot.take(&new, Some(file), true);
+        }
+        let Some(doc) = &self.doc else { return };
         let script = self.scripts.text().to_owned();
         if script.trim().is_empty() {
-            return self.scripts.slots[self.scripts.shown].look_at(View::Examples);
+            return self.scripts.slots[self.scripts.shown].look_at(View::Scripts);
         }
         let things = doc.selection.iter().filter(|t| !matches!(t, Target::Net(_)));
         let selected: Vec<_> = things.map(|t| doc.node(*t)).collect();
@@ -537,7 +731,7 @@ impl App {
             }
             let typed = std::mem::take(&mut ui.input.text);
             if !typed.is_empty() {
-                slot.edit(|l| l.insert(&typed));
+                slot.edit(|l| l.insert(&plain(&typed)));
             }
         }
         let has_moved = before != (slot.line.caret(), slot.line.text().len());
@@ -551,8 +745,19 @@ impl App {
         let mut other = other.inset(8.0, 7.0);
         let run = own.cut_right(64.0);
         own.cut_right(8.0);
-        ui.text(own, Side::Left, "Script", text(theme::BODY, theme::TEXT).semibold());
-        ui.text(own, Side::Right, "Ctrl Enter", text(theme::SMALL, theme::FAINT));
+        let small = text(theme::SMALL, theme::FAINT);
+        let w = ui.width("Ctrl Enter", small);
+        ui.text(own.cut_right(w), Side::Right, "Ctrl Enter", small);
+        own.cut_right(8.0);
+        let is_unsaved = slot.book().is_unsaved();
+        if ui.icon_button("save script", own.cut_right(26.0), Icon::Save, is_unsaved) {
+            click = Some(Click::Save);
+        }
+        if ui.icon_button("open script", own.cut_right(26.0), Icon::Folder, false) {
+            click = Some(Click::Open);
+        }
+        own.cut_right(6.0);
+        ui.text(own, Side::Left, slot.name(), text(theme::BODY, theme::TEXT).semibold());
         if is_running {
             if ui.button("stop script", run, "Stop", true) {
                 click = Some(Click::Stop);
@@ -577,7 +782,7 @@ impl App {
             click = Some(Click::Copy(words.to_owned(), said));
         }
         for (view, name) in
-            [(View::Answer, "Answer"), (View::Guide, "Guide"), (View::Examples, "Examples")]
+            [(View::Answer, "Answer"), (View::Guide, "Guide"), (View::Scripts, "Scripts")]
         {
             let w = ui.width(name, text(theme::BODY, theme::TEXT).medium()) + 18.0;
             if ui.button(name, other.cut_left(w), name, slot.view == view) {
@@ -602,12 +807,8 @@ impl App {
         editor(ui, left.inset(1.0, 1.0), slot, shown, focused, has_moved);
         let inner = rest.inset(12.0, 0.0);
         match slot.view {
-            View::Examples => {
-                let all = [&FOR_BOARDS, &FOR_SHEETS][shown];
-                if let Some(e) = examples(ui, inner, all) {
-                    slot.take(e);
-                    self.scripts.focused = true;
-                }
+            View::Scripts => {
+                click = click.or(scripts(ui, inner, slot, [&FOR_BOARDS, &FOR_SHEETS][shown]));
             }
             View::Answer if is_running => {
                 ui.text(
@@ -628,6 +829,37 @@ impl App {
             Some(Click::Copy(words, said)) => {
                 self.requests.push(Request::Copy(words));
                 self.tell(said.to_owned(), false);
+            }
+            Some(Click::Open) => {
+                let folder = self.script_folder();
+                self.requests.push(Request::ChooseScript(folder));
+            }
+            Some(Click::Save) => {
+                self.scripts.asked = shown;
+                let slot = &mut self.scripts.slots[shown];
+                match slot.book().file.clone() {
+                    _ if slot.book.text.trim().is_empty() => {
+                        self.tell("There is nothing to save yet".to_owned(), false);
+                    }
+                    Some(file) => self.save_script(file, false),
+                    None => {
+                        // Only signs that every system takes in names.
+                        let is_good = |c: &char| c.is_alphanumeric() || " -_".contains(*c);
+                        let name: String =
+                            name_of(&slot.book.text).chars().filter(is_good).take(48).collect();
+                        let folder = self.script_folder();
+                        self.requests.push(Request::NameScript(folder, name.trim().to_owned()));
+                    }
+                }
+            }
+            Some(Click::Take(pick)) => self.take_script(pick),
+            Some(Click::Forget(pick)) => {
+                let slot = &mut self.scripts.slots[shown];
+                match pick {
+                    Pick::File(i) => drop(slot.book.files.remove(i)),
+                    Pick::Aside(i) => self.scripts.gone.push(slot.book.aside.remove(i)),
+                    Pick::New | Pick::Example(_) => {}
+                }
             }
             None => {}
         }
@@ -728,25 +960,69 @@ fn code(ui: &mut Ui, x: f32, middle: f32, row: &str) {
     }
 }
 
-fn examples(ui: &mut Ui, area: Area, all: &[&'static str]) -> Option<&'static str> {
-    let mut chosen = None;
-    ui.scrolled("script examples", area, |ui, content| {
+/// The list to choose from: own files, scripts without a file, and examples.
+fn scripts(ui: &mut Ui, area: Area, slot: &Slot, examples: &[&str]) -> Option<Click> {
+    const ROW: f32 = 28.0;
+    let mut click = None;
+    let book = &slot.book;
+    let files = book.files.iter().enumerate().map(|(i, f)| (Pick::File(i), stem(f)));
+    let aside = book.aside.iter().enumerate().map(|(i, t)| (Pick::Aside(i), name_of(t)));
+    let examples = examples.iter().enumerate().map(|(i, e)| (Pick::Example(i), name_of(e)));
+    let parts: [(&str, Vec<(Pick, &str)>); 4] = [
+        ("", vec![(Pick::New, "New script")]),
+        ("Saved", files.collect()),
+        ("Not saved", aside.collect()),
+        ("Examples", examples.collect()),
+    ];
+    ui.scrolled("script list", area, |ui, content| {
         let mut rest = content;
-        for &e in all {
-            let name = name_of(e);
-            let row = rest.cut_top(30.0);
-            let r = ui.sense(id(("example", name)), row);
-            let lit = ui.glide(id(("example lit", name)), r.hovered as u8 as f32);
-            ui.fill(row, theme::SMALL_RADIUS, theme::HOVER.fade(lit));
-            let color = theme::QUIET.mix(theme::TEXT, 0.5 + lit / 2.0);
-            ui.text(row.inset(10.0, 0.0), Side::Left, name, text(theme::BODY, color));
-            if r.clicked {
-                chosen = Some(e);
+        for (n, (head, rows)) in parts.iter().enumerate() {
+            if rows.is_empty() {
+                continue;
+            }
+            if !head.is_empty() {
+                let place = rest.cut_top(26.0).inset(10.0, 0.0);
+                ui.text(place, Side::Left, head, text(theme::SMALL, theme::FAINT).medium());
+            }
+            for (i, &(pick, name)) in rows.iter().enumerate() {
+                let mut row = rest.cut_top(ROW);
+                row.cut_right(8.0);
+                let hovered = ui.hovers(row);
+                let lit = ui.glide(id(("script lit", n, i)), hovered as u8 as f32);
+                ui.fill(row, theme::SMALL_RADIUS, theme::HOVER.fade(lit));
+                let is_own = matches!(pick, Pick::File(_) | Pick::Aside(_));
+                if is_own && hovered {
+                    let place = row.cut_right(ROW).inset(3.0, 3.0);
+                    if ui.icon_button(&format!("forget {n} {i}"), place, Icon::Close, false) {
+                        click = Some(Click::Forget(pick));
+                    }
+                }
+                let r = ui.sense(id(("script", n, i)), row);
+                let mut words = row.inset(10.0, 0.0);
+                if let Pick::File(i) = pick
+                    && let Some(folder) = book.files[i].parent().and_then(|f| f.file_name())
+                {
+                    let style = text(theme::SMALL, theme::FAINT);
+                    let folder = folder.to_string_lossy();
+                    let w = ui.width(&folder, style).min(words.w * 0.4);
+                    ui.text(words.cut_right(w), Side::Right, &folder, style);
+                    words.cut_right(8.0);
+                }
+                let is_open =
+                    matches!(pick, Pick::File(i) if book.file.as_ref() == Some(&book.files[i]));
+                let color = match is_open {
+                    true => theme::ACCENT,
+                    false => theme::QUIET.mix(theme::TEXT, 0.5 + lit / 2.0),
+                };
+                ui.text(words, Side::Left, name, text(theme::BODY, color));
+                if r.clicked {
+                    click = Some(Click::Take(pick));
+                }
             }
         }
-        all.len() as f32 * 30.0
+        rest.y - content.y
     });
-    chosen
+    click
 }
 
 /// The answer or the guide.
@@ -947,7 +1223,7 @@ mod tests {
     #[test]
     fn tab_moves_lines() {
         let mut slot = Slot::default();
-        slot.take("a\nb\n");
+        slot.take("a\nb\n", None, true);
         slot.line.put(0, false);
         slot.line.put(3, true);
         slot.key(Key::Tab, Mods::default());

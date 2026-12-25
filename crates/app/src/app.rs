@@ -66,6 +66,12 @@ pub enum Request {
     /// Opens a folder in the file manager.
     Show(PathBuf),
     Close,
+    /// Wants a script to open, as `Event::File`. Starts in this folder.
+    ChooseScript(Option<PathBuf>),
+    /// Wants a file for a script, as `Event::SaveScript`. With a folder and a name to start with.
+    NameScript(Option<PathBuf>, String),
+    /// `App::scripts` is to be written down.
+    KeepScripts,
     /// `App::kept` is another now.
     Keep,
     /// Puts text on the clipboard.
@@ -835,6 +841,7 @@ impl App {
             // What is said about a move, and its lines, were laid out before it went on.
             self.pass(0.0);
         }
+        self.watch_scripts();
         self.look_at_nets();
         self.look_for_loose();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
@@ -917,10 +924,14 @@ impl App {
                 self.system_scale = s as f32;
                 self.set_prefs(self.prefs);
             }
+            Event::SaveScript(file) => self.save_script(file, true),
             Event::Cards(cards) => self.cards = Some(cards),
             Event::FileOver(over) => self.file_over = over,
             Event::File(path) => {
                 self.file_over = false;
+                if path.extension().is_some_and(|e| e == "kern") {
+                    return self.open_script(&path);
+                }
                 self.leave(Next::Open(path));
             }
             Event::Create(path) => drop(self.create(&path)),
@@ -1494,6 +1505,7 @@ impl App {
     pub fn next_change(&self) -> Option<f64> {
         let notice = self.notice.as_ref().map(|n| (n.until - self.now).max(0.0));
         let own = self.time_to_look().into_iter().chain(self.time_to_refine());
+        let own = own.chain(self.time_to_keep_scripts());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }

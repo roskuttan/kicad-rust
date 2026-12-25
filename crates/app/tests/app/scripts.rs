@@ -42,7 +42,7 @@ fn a_script_moves_what_is_selected_and_can_be_taken_back() {
     p.clicks(8.0, 10.0);
     assert!(p.has()[0].contains("R1"), "{:?}", p.has());
     let selected = p.has();
-    p.presses(Key::F9);
+    p.presses(Key::F(9));
     let said = p.runs("# Step aside\nfor q in selected: print(q.ref)");
     assert!(!said.is_empty());
     p.runs("# Step aside\npart(\"R1\").move(1,0)");
@@ -59,7 +59,7 @@ fn a_script_moves_what_is_selected_and_can_be_taken_back() {
 #[test]
 fn a_mistake_changes_nothing() {
     let mut p = Person::new();
-    p.presses(Key::F9);
+    p.presses(Key::F(9));
     let said = p.runs("part(\"R1\").move(1,0)\npart(\"R9\").move(1,0)");
     assert!(said.starts_with("line 2: "), "{said}");
     assert_eq!(p.x_of("R1"), 10_000_000);
@@ -72,7 +72,7 @@ fn a_mistake_changes_nothing() {
 #[test]
 fn what_changes_meanwhile_is_kept() {
     let mut p = Person::new();
-    p.presses(Key::F9);
+    p.presses(Key::F(9));
     p.does(Event::Paste("part(\"R1\").move(1,0)".to_owned()));
     p.does(Event::Mods(Mods { command: true, ..Mods::default() }));
     p.presses(Key::Enter);
@@ -91,7 +91,7 @@ fn what_changes_meanwhile_is_kept() {
 #[test]
 fn letters_are_for_the_script_until_one_clicks_elsewhere() {
     let mut p = Person::new();
-    p.presses(Key::F9);
+    p.presses(Key::F(9));
     assert!(p.app.scripts.is_open());
     p.types("for p in parts():");
     p.presses(Key::Enter);
@@ -113,13 +113,13 @@ fn letters_are_for_the_script_until_one_clicks_elsewhere() {
     p.does(Event::Release(Button::Left));
     p.presses(Key::Letter('h'));
     assert!(!p.app.panels && p.app.scripts.is_open());
-    p.presses(Key::F9);
+    p.presses(Key::F(9));
     p.types("x");
     p.wait(0.02);
     assert_eq!(p.app.scripts.text(), "x");
     p.presses(Key::Escape);
     assert!(!p.app.scripts.is_open());
-    p.presses(Key::F9);
+    p.presses(Key::F(9));
     assert_eq!(p.app.scripts.text(), "x");
 }
 
@@ -143,5 +143,45 @@ fn a_script_works_on_several_sheets() {
     }
     p.command('z');
     assert_eq!(values(&p), ["10k"; 3]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_script_is_kept_saved_and_opened_again() {
+    let dir = std::env::temp_dir().join(format!("ecad-keep-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (store, file) = (dir.join("scripts.json"), dir.join("blink"));
+    let mut p = Person::new();
+    p.app.scripts.load(store.clone());
+    p.presses(Key::F(9));
+    p.does(Event::Paste("# Blink\nif True:\n\tprint(1)".to_owned()));
+    p.wait(1.2);
+    assert!(p.app.requests.contains(&Request::KeepScripts));
+    p.app.scripts.keep();
+
+    // As if the app had been closed.
+    let mut p = Person::new();
+    p.app.scripts.load(store.clone());
+    p.presses(Key::F(9));
+    assert_eq!(p.app.scripts.text(), "# Blink\nif True:\n    print(1)");
+    assert_eq!(p.app.scripts.name(), ("Script", true));
+    p.does(Event::SaveScript(file.clone()));
+    assert_eq!(p.app.scripts.name(), ("blink", false));
+    let file = file.with_extension("kern");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), p.app.scripts.text());
+
+    // What another program changes is run, and what is typed is not lost to another file.
+    std::fs::write(&file, "print(2)").unwrap();
+    p.holds(Mods { command: true, ..Mods::default() }, Key::Enter);
+    p.comes_to_an_end();
+    assert_eq!(p.app.scripts.answer().unwrap().text, "2\n");
+    p.types("x");
+    p.wait(0.02);
+    assert_eq!(p.app.scripts.name(), ("blink", true));
+    p.does(Event::File(file.clone()));
+    assert_eq!(p.app.scripts.text(), "print(2)");
+    p.app.scripts.keep();
+    let kept = std::fs::read_to_string(&store).unwrap();
+    assert!(kept.contains("xprint(2)") || kept.contains("print(2)x"), "{kept}");
     std::fs::remove_dir_all(dir).unwrap();
 }

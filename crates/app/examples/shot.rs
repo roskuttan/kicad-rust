@@ -51,6 +51,10 @@ fn main() -> Outcome<()> {
     // Where courses put their projects.
     app.home = std::env::var_os("ECAD_HOME").map(Into::into);
     app.recent = ecad_app::recent::load();
+    // Scripts that are kept in a file.
+    if let Some(file) = std::env::var_os("ECAD_SCRIPTS") {
+        app.scripts.load(file.into());
+    }
     let mut run = Run { app, stage, texture, size, now: 0.0, took: 0.0 };
     if board != "-" {
         let from = Instant::now();
