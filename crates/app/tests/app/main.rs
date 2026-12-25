@@ -6,6 +6,7 @@ mod guide;
 mod loose;
 mod make;
 mod number;
+mod origin;
 mod parts;
 mod person;
 mod prefs;

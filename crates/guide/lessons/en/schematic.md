@@ -16,6 +16,6 @@ Each symbol stands for a part, each line for a connection. Two lines that end on
 
 rule: Let signals run from left to right, supply at the top and ground at the bottom. Others can then read your page at a glance.
 
-try: Press A to search for a part, W to draw a wire.
+try: Press {Part} to search for a part, {Wire} to draw a wire.
 
 see: net, power, led
