@@ -21,6 +21,8 @@ pub struct Report {
     pub vias: f64,
     /// Millimetres of track for which there is no room.
     pub overflow: f64,
+    /// What tracks of fast signals count more, in millimetres.
+    pub extra: f64,
     /// The one number of the wire estimate.
     pub wires: f64,
     /// For each kind of bond: how many, and the mean and the largest distance in millimetres.
@@ -43,10 +45,11 @@ pub fn measure(problem: &Problem, state: &mut State) -> Report {
     let mut report = Report {
         parts: problem.parts.len(),
         length: score.length,
-        fast: fast.map(|n| f64::from(state.estimate().net_length(n as u32)) / 1e6).sum(),
+        fast: fast.map(|n| f64::from(state.estimate().net_length(n as u32)) / 1e6).fold(0.0, |a, b| a + b),
         crossings: score.crossings,
         vias: score.vias,
         overflow: score.overflow,
+        extra: score.extra,
         wires: score.total,
         pulls: state.cost.pulls,
         ..Report::default()

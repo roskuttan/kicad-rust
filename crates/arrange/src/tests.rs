@@ -313,3 +313,26 @@ fn names_stand_beside_their_parts() {
     let again = labels::labels(&board, &all);
     assert!(again.len() < 5, "{again:?}");
 }
+
+#[test]
+fn layouts_are_judged_by_their_tracks() {
+    let board = board();
+    let found = arrange(&board, Roles::of(&board), &Options::default(), &|_| true);
+    let count = found.len();
+    let compute = ecad_compute::Compute::new(Default::default());
+    let watch = ecad_compute::Watch::default();
+    let all = try_out(&board, found, &compute, &watch).unwrap();
+    assert_eq!(all.len(), count);
+    let (done, total) = watch.progress();
+    assert!(total > 0 && done <= total, "{done} of {total}");
+    for pair in all.windows(2) {
+        assert!(pair[0].left() <= pair[1].left());
+    }
+    let best = &all[0];
+    assert!(best.routed.open.is_empty(), "{:?}", best.routed.open);
+    let finished = best.finished().unwrap();
+    assert_eq!(finished.tracks.len(), best.placed().tracks.len() + best.routed.copper.tracks.len());
+    // The board that was given stays as it was.
+    let place = |b: &Board| b.footprints.iter().map(|f| f.pads[0].position).collect::<Vec<_>>();
+    assert_ne!(place(&finished), place(&board));
+}
