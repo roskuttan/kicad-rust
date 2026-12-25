@@ -15,12 +15,12 @@ use ecad_shape::nearest_points;
 /// How messages name the source of a minimum that was only given in the board's setup.
 const SETUP: &str = "board setup constraints";
 
-fn is_ignored(limit: &Limit) -> bool {
+pub(crate) fn is_ignored(limit: &Limit) -> bool {
     limit.severity() == rules::Severity::Ignore
 }
 
 /// What a number breaks: the word for it and the limit. The minimum counts first.
-fn broken(range: &Range, smallest: Nm, largest: Nm) -> Option<(bool, Nm, Nm)> {
+pub(crate) fn broken(range: &Range, smallest: Nm, largest: Nm) -> Option<(bool, Nm, Nm)> {
     let min = range.min.filter(|&m| smallest < m).map(|m| (true, m, smallest));
     min.or_else(|| range.max.filter(|&m| largest > m).map(|m| (false, m, largest)))
 }
