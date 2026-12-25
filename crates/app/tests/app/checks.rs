@@ -71,3 +71,38 @@ fn what_is_fine_leaves_the_list_and_can_come_back() {
     assert!(!p.doc().is_unsaved(), "the schematic is as it was");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_board_has_a_list_of_its_own() {
+    let mut p = Person::at(ecad_app::document::Document::new("t.kicad_pcb".into(), {
+        let via = |x: f64, net: u8| {
+            format!(
+                r#"(via (at {x} 20) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net {net}) (uuid "v{net}"))"#
+            )
+        };
+        ecad_board::Board::parse(format!(
+            r#"(kicad_pcb (version 20240108) (generator "test")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "") (net 1 "A") (net 2 "B")
+  (gr_rect (start 0 0) (end 80 40) (stroke (width 0.1)) (layer "Edge.Cuts") (uuid "edge"))
+  {} {})"#,
+            via(20.0, 1),
+            via(20.5, 2)
+        ))
+        .unwrap()
+    }));
+    let near = |p: &mut Person| {
+        p.hears_of_mistakes();
+        let found = p.app.checks.found().unwrap();
+        found.iter().position(|f| f.kind.title() == "Drilled hole too close to other hole")
+    };
+    let i = near(&mut p).expect("the holes are too close");
+    p.app.show_finding(i);
+    p.wait(1.0);
+    assert_eq!(p.doc().selection.len(), 2);
+    // One of them moves away.
+    p.presses(Key::Escape);
+    p.clicks(20.7, 20.0);
+    p.presses(Key::Delete);
+    assert_eq!(near(&mut p), None);
+}
