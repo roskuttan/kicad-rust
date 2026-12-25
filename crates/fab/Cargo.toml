@@ -13,6 +13,7 @@ ecad-sexpr.workspace = true
 ecad-geom.workspace = true
 ecad-rules.workspace = true
 ecad-scene.workspace = true
+ecad-shape.workspace = true
 ecad-poly.workspace = true
 ecad-text.workspace = true
 ecad-barcode.workspace = true

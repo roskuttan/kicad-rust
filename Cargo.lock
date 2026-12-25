@@ -584,6 +584,7 @@ dependencies = [
  "ecad-rules",
  "ecad-scene",
  "ecad-sexpr",
+ "ecad-shape",
  "ecad-text",
  "rayon",
  "serde",
