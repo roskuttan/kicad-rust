@@ -107,9 +107,10 @@ fn time(d: Duration) -> String {
 impl App {
     /// Begins to lay all tracks, or stops that and keeps what is there.
     pub(crate) fn route_all(&mut self) {
-        match &self.auto.running {
-            Some(r) => r.watch.stop(),
-            None => self.begin_routing(false),
+        if let Some(running) = &self.auto.running {
+            running.watch.stop();
+        } else if !self.take_known_tracks() {
+            self.begin_routing(false);
         }
     }
 
