@@ -15,6 +15,7 @@ use crate::place_pair::{PairPlacer, Start};
 use crate::places::{CopperLayers, Place};
 use crate::seg::{distance_sq, seg};
 use crate::settings::{Mode, Settings, Sizes};
+use crate::tune::{Task, Tuner, Tuning};
 use crate::world::{ItemId, NodeId, ROOT, Search, World};
 use ecad_board::{Layer, NetId, PadKind, Track, ViaKind};
 use ecad_geom::{Nm, Pt, Rect};
@@ -28,6 +29,7 @@ pub(crate) enum Action {
     None,
     Route(Box<dyn Lay>),
     Drag(Box<dyn Drag>),
+    Tune(Box<Tuner>),
 }
 
 /// Why no track can start at a place.
@@ -202,6 +204,28 @@ impl<'a> Router<'a> {
         }
     }
 
+    /// Makes tracks longer and shows them that way. False if there is not enough room, and then
+    /// they are as long as they can get. `Router::tuner` tells more.
+    pub fn start_tuning(&mut self, task: Task, tuning: Tuning) -> bool {
+        self.cancel();
+        let tuner = Tuner::new(&self.world, self.settings.clone(), tuning, task);
+        let Some(mut tuner) = tuner else { return false };
+        let is_enough = tuner.fill(&mut self.world);
+        self.action = Action::Tune(Box::new(tuner));
+        is_enough
+    }
+
+    /// Does the same again after a change to what is wanted.
+    pub fn tune_again(&mut self, change: impl FnOnce(&mut Tuner)) -> bool {
+        let Action::Tune(tuner) = &mut self.action else { return false };
+        change(tuner);
+        tuner.fill(&mut self.world)
+    }
+
+    pub fn tuner(&self) -> Option<&Tuner> {
+        if let Action::Tune(tuner) = &self.action { Some(tuner) } else { None }
+    }
+
     /// Follows the pointer. False if there is no way: a dragged thing then stays where it could
     /// go last. A single track always ends where it could get to.
     pub fn go_to(&mut self, to: Spot) -> bool {
@@ -307,6 +331,7 @@ impl<'a> Router<'a> {
             Action::None => None,
             Action::Route(p) => p.finish(&mut self.world),
             Action::Drag(d) => d.finish(&mut self.world, force),
+            Action::Tune(t) => t.shaped().next().map(|_| t.node()),
         };
         if let Some(node) = node {
             self.world.remove_doubles(node);
@@ -351,6 +376,7 @@ impl<'a> Router<'a> {
             Action::None => return None,
             Action::Route(p) => p.layer(),
             Action::Drag(d) => d.layer()?,
+            Action::Tune(t) => t.layer()?,
         })
     }
 
@@ -360,6 +386,7 @@ impl<'a> Router<'a> {
             Action::None => Vec::new(),
             Action::Route(p) => p.nets(),
             Action::Drag(d) => d.nets(),
+            Action::Tune(t) => t.nets(),
         };
         nets.into_iter().map(|net| NetId(net.code().unwrap_or(0))).collect()
     }
@@ -431,6 +458,7 @@ impl<'a> Router<'a> {
             Action::None => true,
             Action::Route(p) => p.is_ok(),
             Action::Drag(d) => d.is_ok(),
+            Action::Tune(t) => t.is_enough(),
         }
     }
 
@@ -456,6 +484,7 @@ impl<'a> Router<'a> {
             Action::None => ROOT,
             Action::Route(p) => p.node(),
             Action::Drag(d) => d.node(),
+            Action::Tune(t) => t.node(),
         }
     }
 
@@ -464,6 +493,7 @@ impl<'a> Router<'a> {
             Action::None => Vec::new(),
             Action::Route(p) => p.lines().into_iter().map(Moved::Line).collect(),
             Action::Drag(d) => d.moved().to_vec(),
+            Action::Tune(t) => t.moved().to_vec(),
         }
     }
 
@@ -527,7 +557,7 @@ impl<'a> Router<'a> {
 
     pub(crate) fn move_to(&mut self, to: Pt, target: Option<ItemId>) -> bool {
         match &mut self.action {
-            Action::None => false,
+            Action::None | Action::Tune(_) => false,
             Action::Route(p) => p.go_to(&mut self.world, to, target),
             Action::Drag(d) => d.go_to(&mut self.world, to),
         }

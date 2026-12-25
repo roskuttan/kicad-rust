@@ -1,0 +1,533 @@
+//! Makes tracks longer, for signals that have to arrive at the same time.
+//!
+//! The room beside each straight part is measured first, all at once (`room.rs`). Then the
+//! smallest shape is put there that gives exactly the length that is missing (`fit.rs`), and drawn
+//! (`wave.rs`).
+
+mod field;
+mod fit;
+mod room;
+mod wave;
+
+use crate::chain::Chain;
+use crate::drag::Moved;
+use crate::item::{Kinds, Net};
+use crate::line::Line;
+use crate::seg::distance;
+use crate::settings::{Mode, Settings};
+use crate::shove::{Outcome, Policy, Shove};
+use crate::world::{ItemId, NodeId, ROOT, Search, World};
+use ecad_geom::{Nm, Pt};
+use ecad_poly::Segment;
+use field::{Field, Wanted};
+use fit::{EXACT, Fit, Limits};
+use room::{Base, Room};
+use std::collections::HashSet;
+use wave::Turns;
+
+pub use fit::Near;
+pub use room::Side;
+
+/// How the right angles of a shape are cut.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Corners {
+    #[default]
+    Round,
+    Chamfered,
+}
+
+/// The shape that makes a track longer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Pattern {
+    /// Legs across the track, or teeth if only a little is missing.
+    #[default]
+    Auto,
+    /// Many legs across the track.
+    Accordion,
+    /// A few long legs along the track.
+    Trombone,
+    /// Low teeth with sides at 45 degrees.
+    Sawtooth,
+}
+
+/// How a track gets longer. What is None depends on the width of the track.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Tuning {
+    pub pattern: Pattern,
+    /// Between the middles of two legs.
+    pub space: Option<Nm>,
+    /// How far a shape may go from the track.
+    pub height: Option<Nm>,
+    /// Legs across the track are at least this high.
+    pub least: Nm,
+    pub corners: Corners,
+    /// How round the corners are, from 0 to 1.
+    pub roundness: f64,
+    /// Only on this side.
+    pub side: Option<Side>,
+    pub near: Near,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning {
+            pattern: Pattern::default(),
+            space: None,
+            height: None,
+            least: 100_000,
+            corners: Corners::default(),
+            roundness: 0.8,
+            side: None,
+            near: Near::default(),
+        }
+    }
+}
+
+/// What is to become longer.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Task {
+    /// Tracks of one net. Those that follow them on the same layer count too.
+    pub tracks: Vec<ItemId>,
+    /// Those of the other line of a pair, if both get longer.
+    pub partner: Vec<ItemId>,
+    /// By how much. None is as much as there is room for.
+    pub add: Option<Nm>,
+    /// Only between these two points of the first track.
+    pub within: Option<[Pt; 2]>,
+}
+
+/// A shape that was laid.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Shaped {
+    pub pattern: Pattern,
+    /// The straight line that it took the place of, one for each line of a pair.
+    pub bases: Vec<Segment>,
+    pub net: Net,
+    pub gain: Nm,
+    pub height: Nm,
+    pub space: Nm,
+}
+
+#[derive(Clone, Debug)]
+struct Laid {
+    field: usize,
+    chains: Vec<Chain>,
+    shaped: Shaped,
+}
+
+/// Makes tracks longer and shows them.
+#[derive(Clone, Debug)]
+pub struct Tuner {
+    settings: Settings,
+    tuning: Tuning,
+    task: Task,
+    lines: Vec<Line>,
+    /// What the lines are made of.
+    own: HashSet<ItemId>,
+    fields: Vec<Field>,
+    laid: Vec<Laid>,
+    node: NodeId,
+    moved: Vec<Moved>,
+}
+
+/// So many distances between legs a shape may go from the track, the first one that is enough.
+const HEIGHTS: [f64; 3] = [4.0, 8.0, 16.0];
+
+impl Tuner {
+    pub fn new(world: &World, settings: Settings, tuning: Tuning, task: Task) -> Option<Tuner> {
+        let mut own = HashSet::new();
+        let mut lines_of = |tracks: &[ItemId]| {
+            let mut lines = Vec::new();
+            for &id in tracks {
+                if world.item(id).is_track() && !own.contains(&id) {
+                    let line = world.line(ROOT, id);
+                    own.extend(line.links.iter().copied());
+                    if !world.has_locked(&line) {
+                        lines.push(line);
+                    }
+                }
+            }
+            lines
+        };
+        let mut lines = lines_of(&task.tracks);
+        let count = lines.len();
+        lines.extend(lines_of(&task.partner));
+        let fields = match task.partner.is_empty() {
+            true => field::single(&lines),
+            false => field::paired(&lines, count),
+        };
+        let laid = Vec::new();
+        let moved = Vec::new();
+        let tuner =
+            Tuner { settings, tuning, task, lines, own, fields, laid, node: ROOT, moved };
+        (!tuner.lines.is_empty()).then_some(tuner)
+    }
+
+    pub fn set_within(&mut self, within: Option<[Pt; 2]>) {
+        self.task.within = within;
+    }
+
+    pub fn set_add(&mut self, add: Option<Nm>) {
+        self.task.add = add;
+    }
+
+    pub fn set_tuning(&mut self, tuning: Tuning) {
+        self.tuning = tuning;
+    }
+
+    pub fn node(&self) -> NodeId {
+        self.node
+    }
+
+    pub fn nets(&self) -> Vec<Net> {
+        let mut nets: Vec<Net> = Vec::new();
+        for line in &self.lines {
+            if !nets.contains(&line.net) {
+                nets.push(line.net);
+            }
+        }
+        nets
+    }
+
+    pub fn moved(&self) -> &[Moved] {
+        &self.moved
+    }
+
+    pub fn layer(&self) -> Option<i16> {
+        self.lines.first().map(Line::layer)
+    }
+
+    /// The shapes that were laid.
+    pub fn shaped(&self) -> impl Iterator<Item = &Shaped> + '_ {
+        self.laid.iter().map(|l| &l.shaped)
+    }
+
+    /// How much longer the line got, or each line of a pair.
+    pub fn gain(&self) -> Nm {
+        self.shaped().map(|s| s.gain).sum()
+    }
+
+    /// Whether everything that was wanted is there.
+    pub fn is_enough(&self) -> bool {
+        self.task.add.is_none_or(|add| (add - self.gain()).abs() <= SLACK)
+    }
+
+    /// Lays the shapes. False if there is not enough room for all of it. Then it gets as long as
+    /// it can.
+    pub fn fill(&mut self, world: &mut World) -> bool {
+        let old = std::mem::replace(&mut self.node, ROOT);
+        if old != ROOT {
+            world.kill(old);
+        }
+        self.laid = self.plan(world, false);
+        if self.settings.mode == Mode::Shove && !self.is_enough() {
+            let without = std::mem::take(&mut self.laid);
+            let gain = |all: &[Laid]| all.iter().map(|l| l.shaped.gain).sum::<Nm>();
+            self.laid = self.plan(world, true);
+            if gain(&self.laid) > gain(&without) && self.push(world) {
+                return self.is_enough();
+            }
+            self.laid = without;
+        }
+        self.put(world, ROOT);
+        self.is_enough()
+    }
+
+    /// Finds shapes for all that is wanted. One pattern does it all, if one can.
+    fn plan(&self, world: &World, pushes: bool) -> Vec<Laid> {
+        let add = self.task.add.map_or(f64::INFINITY, f64::from);
+        if add <= EXACT {
+            return Vec::new();
+        }
+        let gain = |all: &[Laid]| all.iter().map(|l| f64::from(l.shaped.gain)).sum::<f64>();
+        let mut best: Vec<Laid> = Vec::new();
+        let patterns = self.patterns();
+        for &pattern in &patterns {
+            let laid = self.attempt(world, pattern, pushes, Vec::new(), add);
+            let is_enough = (gain(&laid) - add).abs() <= f64::from(SLACK);
+            if is_enough || gain(&laid) > gain(&best) {
+                best = laid;
+            }
+            if is_enough || add.is_infinite() && !best.is_empty() {
+                return best;
+            }
+        }
+        // The others do what is left over.
+        for &pattern in &patterns {
+            let left = add - gain(&best);
+            if left > f64::from(SLACK) {
+                best = self.attempt(world, pattern, pushes, best, left);
+            }
+        }
+        best
+    }
+
+    fn patterns(&self) -> Vec<Pattern> {
+        use Pattern::{Accordion, Auto, Sawtooth, Trombone};
+        match self.tuning.pattern {
+            Auto | Accordion => vec![Accordion, Sawtooth],
+            Trombone => vec![Trombone, Accordion, Sawtooth],
+            Sawtooth => vec![Sawtooth, Accordion],
+        }
+    }
+
+    /// Lays shapes of one pattern, with those that are there already, until it is enough.
+    fn attempt(
+        &self,
+        world: &World,
+        pattern: Pattern,
+        pushes: bool,
+        mut laid: Vec<Laid>,
+        mut add: f64,
+    ) -> Vec<Laid> {
+        let mut out_of_use: Vec<usize> = laid.iter().map(|l| l.field).collect();
+        while add > EXACT {
+            let sides: Vec<Segment> =
+                laid.iter().flat_map(|l| &l.chains).flat_map(|c| c.iter()).collect();
+            let rooms: Vec<(usize, Room, Vec<Limits>)> = (0..self.fields.len())
+                .filter(|f| !out_of_use.contains(f))
+                .filter_map(|f| self.room(world, f, pattern, pushes, &sides))
+                .collect();
+            let Some((f, fit, space)) = best_fit(&rooms, pattern, add) else { break };
+            out_of_use.push(f);
+            let turns = rooms.iter().find(|r| r.0 == f).map(|r| r.2[0].turns);
+            let Some(turns) = turns else { break };
+            let new = self.draw(f, &fit, pattern, space, &turns);
+            if !self.is_free(world, &new, pushes) {
+                continue;
+            }
+            add -= f64::from(new.shaped.gain);
+            laid.push(new);
+        }
+        laid
+    }
+
+    /// The room beside a field, and what the shape there has to keep to, from low to high.
+    fn room(
+        &self,
+        world: &World,
+        f: usize,
+        pattern: Pattern,
+        pushes: bool,
+        laid: &[Segment],
+    ) -> Option<(usize, Room, Vec<Limits>)> {
+        let (field, tuning) = (&self.fields[f], &self.tuning);
+        let width = f64::from(self.lines[field.parts[0].0].width);
+        let (body, gap) = (field.body(&self.lines), field.gap(&self.lines));
+        let least = body + width;
+        let space = tuning.space.map_or(body + 2.0 * width.max(gap.unwrap_or(0.0)), f64::from);
+        let space = space.max(least);
+        let turns = Turns::new(tuning.corners, tuning.roundness, space, field.off(), width);
+        let most = tuning.height.map(f64::from);
+        let heights: Vec<f64> = match (pattern, most) {
+            (Pattern::Sawtooth, _) => {
+                let one = gap.unwrap_or(width);
+                [1.0, 2.0, 3.0].iter().map(|n| n * one).filter(|&h| most.is_none_or(|m| h <= m)).collect()
+            }
+            (_, Some(most)) => vec![most],
+            _ => HEIGHTS.iter().map(|n| n * space).collect(),
+        };
+        let heights = if heights.is_empty() { vec![most?] } else { heights };
+        let highest = heights.iter().copied().fold(0.0, f64::max);
+        let (flat, step) = (3.0 * width, field::step_for(space));
+        let wanted = Wanted {
+            lines: &self.lines,
+            own: &self.own,
+            laid,
+            apart: (space - body) as Nm,
+            step: if pattern == Pattern::Sawtooth { step.min(width / 2.0) } else { step },
+            height: highest,
+            pushes,
+        };
+        if Base::new(&field.base).length < space {
+            return None;
+        }
+        let mut room = wanted.room(world, ROOT, field);
+        self.keep_within(field, &mut room)?;
+        room.keep_only(turns.radius, room.base.length - turns.radius);
+        let limits = |&height: &f64| Limits {
+            space,
+            least: f64::from(tuning.least).max(2.0 * turns.radius),
+            height,
+            turns,
+            flat,
+            side: tuning.side,
+            near: tuning.near,
+        };
+        Some((f, room, heights.iter().map(limits).collect()))
+    }
+
+    /// Closes a room outside of the stretch that the user wants. None if nothing is left.
+    fn keep_within(&self, field: &Field, room: &mut Room) -> Option<()> {
+        let Some(within) = self.task.within else { return Some(()) };
+        let (line, side) = field.parts[0];
+        if line != 0 {
+            return None;
+        }
+        let chain = &self.lines[line].chain;
+        let place = |p: Pt| {
+            let side = chain.nearest_side(p);
+            (side, chain.side(side).nearest(p))
+        };
+        let [mut a, mut b] = within.map(place);
+        let along = |p: &(usize, Pt)| (p.0, distance(chain.side(p.0).a, p.1));
+        if along(&a) > along(&b) {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if side < a.0 || side > b.0 {
+            return None;
+        }
+        let place = |p: Pt| room.base.place(p.vec()).x;
+        let ends = chain.side(side);
+        let from = place(if side == a.0 { a.1 } else { ends.a });
+        let to = place(if side == b.0 { b.1 } else { ends.b });
+        room.keep_only(from.min(to), from.max(to));
+        Some(())
+    }
+
+    fn draw(&self, f: usize, fit: &Fit, pattern: Pattern, space: f64, turns: &Turns) -> Laid {
+        let field = &self.fields[f];
+        let base = Base::new(&field.base);
+        let line = &self.lines[field.parts[0].0];
+        let draw = |&off: &f64| wave::draw(&base, &fit.way, off, turns, line.width);
+        let chains: Vec<Chain> = field.offs.iter().map(draw).collect();
+        let ends = |c: &Chain| Segment { a: c.first(), b: c.last() };
+        let shaped = Shaped {
+            pattern,
+            bases: chains.iter().map(ends).collect(),
+            net: line.net,
+            gain: fit.gain.round() as Nm,
+            height: fit.height.round() as Nm,
+            space: space as Nm,
+        };
+        Laid { field: f, chains, shaped }
+    }
+
+    /// A last look with the shape as it is, since the room was measured with simpler outlines.
+    fn is_free(&self, world: &World, new: &Laid, pushes: bool) -> bool {
+        let kinds = if pushes { Kinds::SOLID } else { Kinds::ANY };
+        let parts = &self.fields[new.field].parts;
+        parts.iter().zip(&new.chains).all(|(&(line, _), chain)| {
+            let line = Line { links: Vec::new(), ..self.lines[line].along(chain.clone()) };
+            let is_other = |id: ItemId, _: &crate::item::Thing| !self.own.contains(&id.whole());
+            let search = Search { filter: Some(&is_other), ..Search::any(kinds) };
+            chain.self_crossing().is_none() && world.line_hit(ROOT, &line, &search).is_none()
+        })
+    }
+
+    /// The lines that got longer, before and after.
+    fn changed(&self) -> Vec<(Line, Line)> {
+        let mut out = Vec::new();
+        for (i, old) in self.lines.iter().enumerate() {
+            // By side, and by the place on that side.
+            let mut parts: Vec<(usize, Nm, Chain)> = Vec::new();
+            for laid in &self.laid {
+                for (&(line, side), chain) in self.fields[laid.field].parts.iter().zip(&laid.chains) {
+                    if line != i {
+                        continue;
+                    }
+                    let start = old.chain.side(side).a;
+                    let ends = [chain.first(), chain.last()].map(|p| distance(start, p));
+                    let chain = if ends[0] > ends[1] { chain.reversed() } else { chain.clone() };
+                    parts.push((side, ends[0].min(ends[1]), chain));
+                }
+            }
+            if parts.is_empty() {
+                continue;
+            }
+            parts.sort_by_key(|p| (p.0, p.1));
+            let mut chain = old.chain.clone();
+            // From the last side on, so that the numbers of the others stay the same.
+            for group in parts.chunk_by(|a, b| a.0 == b.0).rev() {
+                let side = old.chain.side(group[0].0);
+                let mut with = Chain::from([side.a]);
+                group.iter().for_each(|p| with.append(&p.2));
+                with.push(side.b);
+                chain.replace(group[0].0, group[0].0 + 1, &with);
+            }
+            chain.tidy();
+            out.push((old.clone(), Line { links: Vec::new(), ..old.along(chain) }));
+        }
+        out
+    }
+
+    /// Puts the result into a branch of its own.
+    fn put(&mut self, world: &mut World, from: NodeId) {
+        let changed = self.changed();
+        self.node = world.branch(from);
+        self.moved.clear();
+        for (mut old, mut new) in changed {
+            world.remove_line(self.node, &mut old);
+            self.moved.push(Moved::Line(new.clone()));
+            world.add_line(self.node, &mut new, false);
+        }
+    }
+
+    /// The same, pushing aside what is in the way. False if that does not work.
+    fn push(&mut self, world: &mut World) -> bool {
+        let changed = self.changed();
+        let base = world.branch(ROOT);
+        for (old, _) in &changed {
+            world.remove_line(base, &mut old.clone());
+        }
+        let mut shove = Shove::new(base);
+        for (_, new) in &changed {
+            shove.add_head(world, new, Policy::default());
+        }
+        let is_done = shove.run(world, &self.settings) == Outcome::Done
+            && !(0..changed.len()).any(|i| shove.is_head_changed(i));
+        if !is_done {
+            world.kill(base);
+            return false;
+        }
+        let node = world.branch(shove.current());
+        if changed.iter().any(|(_, new)| world.is_blocked(node, new)) {
+            world.kill(base);
+            return false;
+        }
+        self.moved.clear();
+        for (_, mut new) in changed {
+            self.moved.push(Moved::Line(new.clone()));
+            world.add_line(node, &mut new, false);
+        }
+        self.node = node;
+        true
+    }
+}
+
+/// Less than this does not count, for lengths in whole nanometres.
+const SLACK: Nm = 200;
+
+/// The best shape for one of the rooms. The lowest height is taken that gives enough, in one room
+/// or in all of them together.
+fn best_fit(
+    rooms: &[(usize, Room, Vec<Limits>)],
+    pattern: Pattern,
+    add: f64,
+) -> Option<(usize, Fit, f64)> {
+    let fit = |room: &Room, limits: &Limits, add: f64| match pattern {
+        Pattern::Trombone => fit::fit_trombone(room, limits, add),
+        Pattern::Sawtooth => fit::fit_sawtooth(room, limits, add),
+        Pattern::Auto | Pattern::Accordion => fit::fit_accordion(room, limits, add),
+    };
+    let levels = rooms.iter().map(|r| r.2.len()).max()?;
+    let mut last = None;
+    for level in 0..levels {
+        let limits = |r: &(usize, Room, Vec<Limits>)| r.2[level.min(r.2.len() - 1)];
+        let mut best: Option<(usize, Fit, f64)> = None;
+        let mut sum = 0.0;
+        for r in rooms {
+            let limits = limits(r);
+            let Some(fit) = fit(&r.1, &limits, add).filter(|f| f.gain > 0.0) else { continue };
+            sum += fit.gain;
+            if best.as_ref().is_none_or(|b| fit.beats(&b.1, add)) {
+                best = Some((r.0, fit, limits.space));
+            }
+        }
+        if sum >= add - EXACT {
+            return best;
+        }
+        last = best.or(last);
+    }
+    last
+}
