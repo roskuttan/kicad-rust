@@ -6,7 +6,7 @@ use ecad_guide::{Stage, State};
 use std::time::Duration;
 
 impl Person {
-    fn waits_until(&mut self, what: &str, is_so: impl Fn(&Person) -> bool) {
+    pub fn waits_until(&mut self, what: &str, is_so: impl Fn(&Person) -> bool) {
         for _ in 0..60_000 {
             if is_so(self) {
                 return;

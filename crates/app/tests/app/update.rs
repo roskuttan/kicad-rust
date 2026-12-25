@@ -3,7 +3,7 @@
 use crate::person::Person;
 use ecad_app::app::Command;
 use ecad_app::facts::Unit;
-use ecad_app::input::Key;
+use ecad_app::input::{Event, Key, Mods};
 use ecad_app::settings::Setting;
 use std::path::Path;
 
@@ -78,5 +78,28 @@ fn a_board_is_made_from_a_schematic_and_follows_it() {
     p.presses(Key::Enter);
     let r1 = p.doc().board.footprints.iter().find(|f| f.reference() == "R1").unwrap();
     assert_eq!(r1.value(), "47k");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_whole_board_is_made_in_one_go() {
+    let (mut p, dir) = Person::with_schematic("whole");
+    library(&dir);
+    for (x, y) in [(50.8, 50.8), (76.2, 50.8)] {
+        p.clicks(x, y);
+        let doc = p.app.doc.as_mut().unwrap();
+        let (all, footprint) = (doc.selection.clone(), Setting::Field("Footprint".into()));
+        doc.set(&all, &footprint, "Parts:Small", Unit::default()).unwrap();
+    }
+    p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
+    p.presses(Key::F8);
+    p.does(Event::Mods(Mods::default()));
+    // One part has no footprint, so it asks.
+    assert!(p.app.review.is_some());
+    p.presses(Key::Enter);
+    p.waits_until("it is placed", |p| !p.doc().is_schematic() && !p.doc().board.shapes.is_empty());
+    p.waits_until("it is routed", |p| !p.doc().board.tracks.is_empty());
+    let places: Vec<_> = p.doc().board.footprints.iter().map(|f| f.transform.translate).collect();
+    assert!(places.len() == 2 && places[0] != places[1]);
     std::fs::remove_dir_all(dir).unwrap();
 }

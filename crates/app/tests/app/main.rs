@@ -24,6 +24,7 @@ mod origin;
 mod parts;
 mod person;
 mod prefs;
+mod print;
 mod project;
 mod quick;
 mod rescue;

@@ -106,8 +106,8 @@ pub(crate) struct Layouts {
     /// It begins once the copper areas are as they will be. These parts move, or all.
     due: Option<Option<HashSet<NodeId>>>,
     running: Option<Running>,
-    /// Whether that moves all parts.
-    is_all: bool,
+    /// Whether the tracks come with it, as they do if all parts move.
+    gets_tracks: bool,
     choice: Option<Choice>,
 }
 
@@ -190,11 +190,18 @@ impl App {
         let is_all = some.is_empty() || some.len() == doc.board.footprints.len();
         self.cancel_move();
         let due = Some((!is_all).then_some(some));
-        self.layouts = Layouts { due, is_all, ..Layouts::default() };
+        self.layouts = Layouts { due, gets_tracks: is_all, ..Layouts::default() };
         self.select(Vec::new());
         self.panels = true;
         self.leave_space();
         self.look_at_layouts();
+    }
+
+    /// The same, and with the tracks of the best layout even if only some parts are placed.
+    pub(crate) fn place_and_route(&mut self) {
+        self.layouts = Layouts::default();
+        self.place_all();
+        self.layouts.gets_tracks = true;
     }
 
     pub(crate) fn shows_layouts(&self) -> bool {
@@ -273,13 +280,12 @@ impl App {
                 self.tell("There is nothing that may move".to_owned(), false);
             }
             Ok(all) => {
-                let is_all = self.layouts.is_all;
                 let choice = Choice {
                     version: 0,
                     all,
                     chosen: 0,
                     is_picked: false,
-                    with_tracks: is_all,
+                    with_tracks: self.layouts.gets_tracks,
                     trial,
                 };
                 self.take_layout(choice, false);
