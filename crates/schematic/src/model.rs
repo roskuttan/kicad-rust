@@ -1,4 +1,5 @@
 use crate::graphics::{Drawing, Paint, Pen, TextStyle};
+use crate::variants::Difference;
 use ecad_geom::{Color, Nm, Pt};
 use ecad_edit::History;
 use ecad_project::{BusAlias, Paper, Pictures};
@@ -237,6 +238,7 @@ pub struct SymbolInstance {
     pub unit: u32,
     /// Only in files before KiCad 7, and empty if not given.
     pub value: String,
+    pub variants: Vec<Difference>,
 }
 
 /// A rotation by quarter turns with an optional mirroring, as a matrix of -1, 0 and 1.
@@ -422,6 +424,8 @@ pub struct SheetSymbol {
     pub pins: Vec<SheetPin>,
     /// Page numbers by path of the page this box is on.
     pub page_numbers: Vec<(String, String)>,
+    /// By the path of the page this box is on.
+    pub variants: Vec<(String, Vec<Difference>)>,
 }
 
 #[derive(Debug, Clone)]

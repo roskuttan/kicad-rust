@@ -2,6 +2,7 @@
 
 use crate::graphics::Drawing;
 use crate::model::*;
+use crate::variants::{by_path, differences};
 use ecad_edit::History;
 use ecad_project::{BusAlias, Image, Paper, Pictures};
 use ecad_geom::{Nm, Pt, parse_mm, pt};
@@ -55,10 +56,7 @@ impl Page {
             Some("kicad_sch") => {}
             other => return Err(ReadError::NotASchematic(other.unwrap_or("").to_owned())),
         }
-        let version = doc
-            .find(root, "version")
-            .and_then(|n| doc.raw(doc.arg(n, 0)?).parse().ok())
-            .unwrap_or(0);
+        let version = version(&doc);
         let mut page = Page {
             doc,
             version,
@@ -105,7 +103,12 @@ impl Page {
         self.page_numbers.clear();
         self.others.clear();
         let doc = &self.doc;
-        let r = Reader { doc, version: self.version };
+        let version = version(doc);
+        if version != self.version {
+            self.version = version;
+            known.clear();
+        }
+        let r = Reader { doc, version };
         for n in doc.args(doc.root()) {
             let Some(head) = doc.head(n) else { continue };
             match head {
@@ -461,14 +464,9 @@ impl Reader<'_> {
                 .find_all(n, "pin")
                 .filter_map(|p| Some((self.text(p, 0), self.text(doc.find(p, "alternate")?, 0))))
                 .collect(),
-            pin_map: doc.find(n, "pin_map_override").map_or(PinMapChoice::default(), |o| {
-                let mode = self.text_of(o, "mode");
-                PinMapChoice {
-                    none: mode == "identity",
-                    map: (mode == "named_map").then(|| self.text_of(o, "map")),
-                    entries: self.pairs(o, "edit"),
-                }
-            }),
+            pin_map: doc
+                .find(n, "pin_map_override")
+                .map_or(PinMapChoice::default(), |o| pin_map(doc, self.version, o)),
         }
     }
 
@@ -484,6 +482,7 @@ impl Reader<'_> {
             reference: self.text_of(path, "reference"),
             unit: self.int(path, "unit").unwrap_or(1),
             value: self.maybe_empty(self.text_of(path, "value")),
+            variants: differences(self.doc, path, self.version),
         }
     }
 
@@ -581,7 +580,23 @@ impl Reader<'_> {
             page_numbers: doc.find(n, "instances").map_or(Vec::new(), |i| {
                 doc.find_all(i, "project").flat_map(|p| self.page_numbers(p)).collect()
             }),
+            variants: by_path(doc, n, self.version),
             fields,
         }
+    }
+}
+
+fn version(doc: &Doc) -> u32 {
+    let version = doc.find(doc.root(), "version").and_then(|n| doc.raw(doc.arg(n, 0)?).parse().ok());
+    version.unwrap_or(0)
+}
+
+pub(crate) fn pin_map(doc: &Doc, version: u32, n: NodeId) -> PinMapChoice {
+    let r = Reader { doc, version };
+    let mode = r.text_of(n, "mode");
+    PinMapChoice {
+        none: mode == "identity",
+        map: (mode == "named_map").then(|| r.text_of(n, "map")),
+        entries: r.pairs(n, "edit"),
     }
 }

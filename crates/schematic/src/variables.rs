@@ -133,7 +133,9 @@ impl Design {
                 "FILENAME" => self.pages[s.page].0.file_name()?.to_string_lossy().into_owned(),
                 "FILEPATH" => self.pages[s.page].0.to_string_lossy().into_owned(),
                 "PAPER" => self.page(sheet).paper.name.clone(),
-                "LAYER" | "VARIANT" | "VARIANT_DESC" => String::new(),
+                "LAYER" => String::new(),
+                "VARIANT" => self.variant().to_owned(),
+                "VARIANT_DESC" => self.variant_description().to_owned(),
                 _ => {
                     let title = matches!(name, "ISSUE_DATE" | "REVISION" | "TITLE" | "COMPANY")
                         || name.strip_prefix("COMMENT").is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
@@ -156,10 +158,12 @@ impl Design {
             "#" => return Some(s.number.clone()),
             "##" => return Some(self.sheets.len().to_string()),
             "SHEETPATH" => return Some(s.name.clone()),
+            "VARIANT" | "VARIANTNAME" => return Some(self.variant().to_owned()),
+            "VARIANT_DESC" => return Some(self.variant_description().to_owned()),
             _ => {}
         }
         if let Some((parent, symbol)) = s.parent {
-            let on = &self.page(parent).sheets[symbol];
+            let on = s.own.as_deref().unwrap_or(&self.page(parent).sheets[symbol]);
             let known = match name {
                 "SHEETNAME" => Some(&on.name),
                 "SHEETFILE" => Some(&on.file),

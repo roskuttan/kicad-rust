@@ -26,6 +26,7 @@ mod simulate;
 mod tidy;
 mod trace;
 mod update;
+mod variants;
 mod widths;
 
 use std::process::ExitCode;
@@ -83,6 +84,12 @@ ecad: tools for KiCad boards and schematics
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board
       --delete-extra  --by-reference  --keep-footprints  --locked-too
+  ecad variants SCHEMATIC       the versions of a design, and what is different in each
+  ecad variants SCHEMATIC NAME  make a version of this name, or change it
+      --without PART...  --with PART...         parts that are not fitted, or are
+      --set PART FIELD=VALUE...  --same PART...  another value, or no difference any more
+      --about TEXT  --like NAME  --rename NEW  --delete
+      The commands draw, erc, drc, simulate and fab take --variant NAME.
   ecad fill BOARD [-o FILE]     pour the copper of all zones anew
   ecad drc BOARD                find what breaks the design rules; not all checks are there yet
       --errors                  leave out warnings
@@ -131,6 +138,7 @@ fn main() -> ExitCode {
         ["number", schematic, options @ ..] => number::run(schematic, options),
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["parts", what, words @ ..] => parts::run(what, words),
+        ["variants", schematic, words @ ..] => variants::run(schematic, words),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
         ["drc", board, options @ ..] => drc::run(board, options),

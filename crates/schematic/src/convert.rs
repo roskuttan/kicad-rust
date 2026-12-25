@@ -1,5 +1,7 @@
 //! Turns a symbol from a library into one that a page of another version can hold.
 
+use crate::model::Page;
+use ecad_edit::EditError;
 use ecad_edit::values::{children, yes};
 use ecad_geom::{format_mm, parse_mm};
 use ecad_sexpr::markup::modern_overbars;
@@ -95,6 +97,33 @@ pub(crate) fn convert(doc: &mut Doc, n: NodeId, from: u32, to: u32) {
     if to < PLAIN_FLAGS {
         bare_flags(doc, n);
     }
+}
+
+/// Makes a page of KiCad 8 or 9 one of a later version.
+pub(crate) fn raise(page: &mut Page, to: u32) -> Result<(), EditError> {
+    let from = page.version;
+    let doc = &mut page.doc;
+    let root = doc.root();
+    convert(doc, root, from, to);
+    if from < BODY_STYLES {
+        // A second body needed no words before. It was always called De Morgan.
+        let library = doc.find(root, "lib_symbols");
+        let symbols: Vec<_> = library.into_iter().flat_map(|l| doc.find_all(l, "symbol")).collect();
+        for s in symbols {
+            let second = |u: NodeId| {
+                doc.arg(u, 0).is_some_and(|a| doc.text(a).ends_with("_2")) && doc.args(u).nth(1).is_some()
+            };
+            let has_second = doc.find_all(s, "symbol").any(second);
+            let name = doc.arg(s, 0).filter(|_| has_second && doc.find(s, "body_styles").is_none());
+            if let Some(name) = name {
+                let styles = doc.new_from_text("(body_styles demorgan)")?;
+                doc.insert_after(name, styles);
+            }
+        }
+    }
+    ecad_edit::values::set_value(doc, root, "version", &to.to_string())?;
+    page.version = to;
+    Ok(())
 }
 
 /// The old ways to write a bar over a text, and to write no text at all.

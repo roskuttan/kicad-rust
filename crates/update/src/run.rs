@@ -8,7 +8,7 @@ use ecad_board::{Edit, EditError, Footprint};
 use ecad_edit::values::quoted;
 use ecad_geom::Rect;
 use ecad_library::{Libraries, LibraryError};
-use ecad_schematic::{Component, Terminal};
+use ecad_schematic::{Component, Terminal, Variant};
 use ecad_sexpr::{Doc, NodeId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -81,11 +81,11 @@ struct Source {
     extent: Rect,
 }
 
-struct Run<'a, 'b> {
-    e: &'a mut Edit<'b>,
+pub(crate) struct Run<'a, 'b> {
+    pub e: &'a mut Edit<'b>,
     libraries: &'a Libraries,
-    options: &'a Options,
-    report: Report,
+    pub options: &'a Options,
+    pub report: Report,
     nets: Nets,
     sources: HashMap<String, Result<Source, String>>,
     /// The new footprints with their sheet and size.
@@ -99,6 +99,7 @@ pub fn run(
     e: &mut Edit,
     old: &Joined,
     components: &[Component],
+    variants: &[Variant],
     libraries: &Libraries,
     options: &Options,
 ) -> Result<Report, EditError> {
@@ -138,7 +139,8 @@ pub fn run(
         version,
     };
 
-    let mut known = HashSet::new();
+    run.list_variants(variants)?;
+    let mut known = HashMap::new();
     for (index, c) in components.iter().enumerate() {
         run.index = index;
         let keys: Vec<String> = if options.by_reference {
@@ -150,22 +152,61 @@ pub fn run(
             keys.iter().filter_map(|k| by_key.get(k)).flatten().copied().collect();
         matching.sort();
         matching.dedup();
-        known.extend(keys);
+        known.extend(keys.into_iter().map(|k| (k, index)));
         matching.retain(|&i| !footprints[i].used);
-        let Some(node) = run.footprint_for(c, &mut footprints, &matching)? else { continue };
-        run.update(node, c)?;
-        run.connect(node, c)?;
+        let others = crate::variants::other_footprints(c);
+        let base = run.footprint_for(c, &others, &mut footprints, &matching)?;
+        if let Some(node) = base {
+            run.update(node, c)?;
+            run.connect(node, c)?;
+        }
+        // All that is left of the footprints that the variants name stands beside it.
+        let mut placed: Vec<_> =
+            base.map(|node| (node, c.footprint.as_str())).into_iter().collect();
+        for name in others {
+            let same = |&&i: &&usize| !footprints[i].used && is_same(&footprints[i].lib_id, name);
+            let node = match matching.iter().find(same).copied() {
+                Some(i) => {
+                    footprints[i].used = true;
+                    Some(footprints[i].node)
+                }
+                None => run.add(c, name)?,
+            };
+            let Some(node) = node else { continue };
+            let stand_in = crate::variants::stand_in(c, name);
+            run.update(node, &stand_in)?;
+            run.connect(node, &stand_in)?;
+            placed.push((node, name));
+        }
+        for &(node, name) in &placed {
+            run.vary(node, c, name, placed.len() > 1)?;
+        }
     }
 
     let mut gone = Vec::new();
-    for f in footprints.iter().filter(|f| !f.used && !known.contains(&key(f))) {
+    for f in footprints.iter().filter(|f| !f.used) {
+        let component = known.get(&key(f)).copied();
+        if let Some(index) = component {
+            // It may have been there for a variant.
+            let varies = !components[index].variants.is_empty()
+                || !ecad_board::differences(&run.e.board().doc, f.node).is_empty();
+            if !options.replace_footprints || !varies {
+                continue;
+            }
+        }
+        let is_stale = component.is_some();
+        let delete = options.delete_extra || is_stale;
         let locked = f.locked && !options.override_locks;
-        if options.delete_extra && !f.board_only && !locked {
+        if delete && !f.board_only && !locked {
             run.report.changes.push(Change {
                 component: None,
                 node: Some(f.node),
                 reference: f.reference.clone(),
-                what: What::Removed,
+                what: if is_stale {
+                    What::RemovedVariant { footprint: f.lib_id.clone() }
+                } else {
+                    What::Removed
+                },
             });
             text_pads(run.e.board(), f.node).for_each(|p| {
                 run.nets.pads.remove(&p);
@@ -173,7 +214,7 @@ pub fn run(
             gone.push(f.node);
             continue;
         }
-        if options.delete_extra && !f.board_only {
+        if delete && !f.board_only {
             let (node, reference) = (Some(f.node), f.reference.clone());
             run.report.notes.push(Note {
                 component: None,
@@ -182,7 +223,7 @@ pub fn run(
                 kind: NoteKind::Locked,
             });
         }
-        if !f.path.is_empty() {
+        if !f.path.is_empty() && !is_stale {
             parts::set_text(run.e, f.node, "path", "")?;
             run.report.changes.push(Change {
                 component: None,
@@ -211,7 +252,7 @@ fn text_pads(board: &ecad_board::Board, footprint: NodeId) -> impl Iterator<Item
 }
 
 /// Whether a footprint is the one that the schematic names. It may leave out the library.
-fn is_same(on_board: &str, wanted: &str) -> bool {
+pub(crate) fn is_same(on_board: &str, wanted: &str) -> bool {
     match wanted.contains(':') {
         true => on_board == wanted,
         false => on_board.rsplit(':').next() == Some(wanted),
@@ -219,7 +260,7 @@ fn is_same(on_board: &str, wanted: &str) -> bool {
 }
 
 impl Run<'_, '_> {
-    fn change(&mut self, node: NodeId, reference: &str, what: What) {
+    pub fn change(&mut self, node: NodeId, reference: &str, what: What) {
         self.report.changes.push(Change {
             component: Some(self.index),
             node: Some(node),
@@ -228,7 +269,12 @@ impl Run<'_, '_> {
         });
     }
 
-    fn note(&mut self, node: Option<NodeId>, reference: &str, kind: NoteKind) {
+    /// Whether it was just added.
+    pub fn is_new(&self, footprint: NodeId) -> bool {
+        self.added.last().is_some_and(|(n, ..)| *n == footprint)
+    }
+
+    pub fn note(&mut self, node: Option<NodeId>, reference: &str, kind: NoteKind) {
         let reference = reference.to_owned();
         self.report.notes.push(Note { component: Some(self.index), node, reference, kind });
     }
@@ -244,9 +290,11 @@ impl Run<'_, '_> {
     }
 
     /// The footprint of a component: the one it has, that one changed to another, or a new one.
+    /// `others` are what variants want beside it.
     fn footprint_for(
         &mut self,
         c: &Component,
+        others: &[&str],
         footprints: &mut [Placed],
         matching: &[usize],
     ) -> Result<Option<NodeId>, EditError> {
@@ -256,7 +304,8 @@ impl Run<'_, '_> {
         }
         let same =
             matching.iter().find(|&&i| name.is_empty() || is_same(&footprints[i].lib_id, name));
-        if let Some(&i) = same.or(matching.first()) {
+        let is_other = |i: usize| others.iter().any(|o| is_same(&footprints[i].lib_id, o));
+        if let Some(&i) = same.or(matching.iter().find(|&&i| !is_other(i))) {
             let f = &mut footprints[i];
             f.used = true;
             if same.is_some() || !self.options.replace_footprints {
@@ -280,17 +329,21 @@ impl Run<'_, '_> {
             self.note(None, &c.reference, NoteKind::NoFootprint);
             return Ok(None);
         }
+        self.add(c, name)
+    }
+
+    fn add(&mut self, c: &Component, name: &str) -> Result<Option<NodeId>, EditError> {
         let (doc, extent) = match self.source(name) {
             Ok(s) => (s.doc.clone(), s.extent),
             Err(why) => {
-                let kind = NoteKind::FootprintNotFound { footprint: name.clone(), why };
+                let kind = NoteKind::FootprintNotFound { footprint: name.to_owned(), why };
                 self.note(None, &c.reference, kind);
                 return Ok(None);
             }
         };
         let node = self.e.add_footprint(&doc, name)?;
         self.added.push((node, c.sheet, extent));
-        self.change(node, &c.reference, What::Added { footprint: name.clone() });
+        self.change(node, &c.reference, What::Added { footprint: name.to_owned() });
         Ok(Some(node))
     }
 
@@ -315,7 +368,7 @@ impl Run<'_, '_> {
     /// Everything but the nets.
     fn update(&mut self, f: NodeId, c: &Component) -> Result<(), EditError> {
         let r = c.reference.as_str();
-        let is_new = self.added.last().is_some_and(|(n, ..)| *n == f);
+        let is_new = self.is_new(f);
         let first = self.report.changes.len();
         self.fields(f, c)?;
 
@@ -519,7 +572,7 @@ impl Run<'_, '_> {
 
     fn connect(&mut self, f: NodeId, c: &Component) -> Result<(), EditError> {
         let r = c.reference.as_str();
-        let is_new = self.added.last().is_some_and(|(n, ..)| *n == f);
+        let is_new = self.is_new(f);
         // An own name counts more than one that was made up, where units share a pin.
         let made_up =
             |t: &Terminal| t.net.starts_with("unconnected-(") || t.net.starts_with("Net-(");

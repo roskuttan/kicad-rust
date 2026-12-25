@@ -37,6 +37,33 @@ pub enum What {
         to: String,
     },
     Removed,
+    /// It was there for a variant that no longer wants it.
+    RemovedVariant {
+        footprint: String,
+    },
+    /// The board lists a variant, or lists it with another description.
+    Variant {
+        name: String,
+    },
+    VariantGone {
+        name: String,
+    },
+    /// The same as [`What::Attribute`], in one variant.
+    VariantAttribute {
+        variant: String,
+        name: &'static str,
+        on: bool,
+    },
+    /// Nothing about the part is different in this variant any more.
+    VariantSame {
+        variant: String,
+    },
+    /// The text of a field in one variant.
+    VariantField {
+        variant: String,
+        name: String,
+        to: String,
+    },
     Reference {
         from: String,
     },
@@ -99,6 +126,22 @@ impl fmt::Display for Change {
                 write!(f, "Change the footprint of {r} from {from} to {to}")
             }
             What::Removed => write!(f, "Remove {r}, which is not in the schematic"),
+            What::RemovedVariant { footprint } => {
+                write!(f, "Remove {r} ({footprint}), which no variant uses")
+            }
+            What::Variant { name } => write!(f, "Note the variant {name}"),
+            What::VariantGone { name } => write!(f, "Forget the variant {name}"),
+            What::VariantAttribute { variant, name, on } => {
+                write!(
+                    f,
+                    "In {variant}, {r} is {}: {name}",
+                    if *on { "marked" } else { "not marked" }
+                )
+            }
+            What::VariantSame { variant } => write!(f, "In {variant}, {r} is as usual"),
+            What::VariantField { variant, name, to } => {
+                write!(f, "In {variant}, the field {name} of {r} is '{to}'")
+            }
             What::Reference { from } => write!(f, "Rename {from} to {r}"),
             What::Value { from, to } => {
                 write!(f, "Change the value of {r} from '{from}' to '{to}'")
@@ -170,6 +213,8 @@ pub enum NoteKind {
         footprint: String,
     },
     PinWithoutNumber,
+    /// The board file is too old to hold variants.
+    NoVariants,
     /// A track, via or zone is on a net that the schematic does not have.
     UnknownNet {
         item: &'static str,
@@ -207,6 +252,11 @@ impl fmt::Display for Note {
                 write!(f, "The footprint {footprint} of {r} has no pad for pin {pin}")
             }
             NoteKind::PinWithoutNumber => write!(f, "The symbol of {r} has pins without a number"),
+            NoteKind::NoVariants => write!(
+                f,
+                "The variants stay in the schematic: the board file is from before KiCad 8 and \
+                 cannot hold them until it is saved once by a newer version"
+            ),
             NoteKind::UnknownNet { item, net } => write!(
                 f,
                 "A {item} is on the net {}, which the schematic does not have",

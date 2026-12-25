@@ -1162,7 +1162,8 @@ impl App {
             return false;
         }
         let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
-        let is_alone = asks || self.prefs_open || self.is_at_start();
+        let is_alone =
+            asks || self.prefs_open || self.adding.is_open() || self.is_at_start();
         if key == Key::F6 {
             self.ui.focus_next(mods.shift);
             return true;
