@@ -6,7 +6,8 @@ use ecad_geom::Color;
 use ecad_render::{Paint, look};
 use ecad_scene::{Ink, Scene, Source, Surface};
 use ecad_schematic::{
-    Classes, Design, DrawingKind, Edit, EditError, Field, Item, Nets, Page, Part, Power, unescape,
+    Classes, Design, DrawingKind, EditAll, EditError, Field, Item, Nets, Page, Part, Power,
+    unescape,
 };
 use ecad_sexpr::NodeId;
 use std::collections::HashMap;
@@ -55,15 +56,14 @@ impl Pages {
         Pages { design, sheet: 0, nets, classes, whats: HashMap::new() }
     }
 
-    /// Changes a page and works out the nets again.
+    /// Changes the design and works out the nets again.
     pub(crate) fn edit<R>(
         &mut self,
-        page: usize,
         label: &str,
-        f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
+        f: impl FnOnce(&mut EditAll) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
         let path = self.path().to_owned();
-        let result = self.design.edit(page, label, f)?;
+        let result = self.design.edit_all(label, f)?;
         self.show_again(&path);
         (self.nets, self.classes) = connect(&self.design);
         Ok(result)

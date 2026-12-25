@@ -2,7 +2,7 @@ use crate::Hit;
 use crate::line::{Round, distance, distance_sq, halfway, nearest_on, nearest_points};
 use ecad_geom::{Angle, Arc, Nm, Pt, Rect, Vec2, pt, round};
 use ecad_poly::angle::{normalized, of, rotated, turned};
-use ecad_poly::{Segment, arc_center, arc_sweep, resized};
+use ecad_poly::{Segment, arc_center, arc_points_about, arc_sweep, resized};
 
 /// An arc drawn with a round pen. Angles are in degrees, in file axes.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -80,6 +80,23 @@ impl ArcLine {
     /// Signed, 360 degrees for a circle and 0 for a straight line.
     pub fn sweep(&self) -> Angle {
         Angle(self.sweep)
+    }
+
+    /// The same arc from its other end. The centre and the radius are not calculated again, as
+    /// that could move them by a nanometre.
+    pub fn reversed(&self) -> ArcLine {
+        let Arc { start, mid, end } = self.arc;
+        ArcLine {
+            arc: Arc { start: end, mid, end: start },
+            start_angle: normalized(of(end.vec() - self.center.vec())),
+            sweep: if self.sweep == 360.0 { 360.0 } else { -self.sweep },
+            ..*self
+        }
+    }
+
+    /// Points on the arc, ends included.
+    pub fn points(&self, max_error: Nm) -> Vec<Pt> {
+        arc_points_about(&self.arc, self.center, self.radius, self.width, max_error)
     }
 
     /// Whether the three points are so nearly on a line that KiCad takes the arc for one.
@@ -205,6 +222,13 @@ impl ArcLine {
         let limit = clearance as i64 + extra;
         let distance = (round((d as f64).sqrt()) as i64 - extra).max(0) as Nm;
         (d <= limit * limit).then_some(Hit { distance, at })
+    }
+
+    /// The nearest point in the middle of the pen stroke.
+    pub(crate) fn nearest_on_line(&self, p: Pt) -> Pt {
+        let on_circle = Some(self.round().nearest(p)).filter(|&q| self.faces(q));
+        let all = [Some(self.arc.start), Some(self.arc.end), on_circle].into_iter().flatten();
+        all.min_by_key(|&q| distance_sq(p, q)).unwrap_or(self.arc.start)
     }
 
     /// The point on this arc's edge nearest to a circle, the point on the circle, and their

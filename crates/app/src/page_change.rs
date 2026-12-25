@@ -8,7 +8,7 @@ use crate::pages::{Owner, PAGE_GRID, Pages, What};
 use crate::trial::Attempt;
 use ecad_geom::{Pt, pt};
 use ecad_scene::Source;
-use ecad_schematic::{Design, DrawingKind, Edit, EditError, Mirror};
+use ecad_schematic::{Design, DrawingKind, Edit, EditAll, EditError, Mirror};
 use ecad_sexpr::{NodeId, Style};
 use std::collections::{HashMap, HashSet};
 
@@ -61,6 +61,13 @@ impl Attempt for Route {
             e.tidy()?;
         }
         Ok(nodes)
+    }
+
+    fn settle(&self, all: &mut EditAll, page: usize, new: &[NodeId]) -> Result<(), EditError> {
+        match self.steps.is_empty() {
+            true => Ok(()),
+            false => ecad_scene::keep_fields_beside(all, page, new),
+        }
     }
 
     fn idle(&self) -> Option<Vec<NodeId>> {
@@ -144,10 +151,19 @@ impl Document {
         label: &str,
         f: impl FnOnce(&mut Edit) -> Result<Option<Vec<NodeId>>, EditError>,
     ) -> Result<(), EditError> {
+        self.change_design(label, |all, page| f(&mut all.page(page)))
+    }
+
+    /// The same for changes that need to know the whole design. They get the page as well.
+    pub(crate) fn change_design(
+        &mut self,
+        label: &str,
+        f: impl FnOnce(&mut EditAll, usize) -> Result<Option<Vec<NodeId>>, EditError>,
+    ) -> Result<(), EditError> {
         let kept = self.kept_on_page();
         let Some(pages) = &mut self.pages else { return Ok(()) };
         let page = pages.design.sheets[pages.sheet].page;
-        let chosen = pages.edit(page, label, f)?;
+        let chosen = pages.edit(label, |all| f(all, page))?;
         self.changed_pages(&[page]);
         self.versions.went_on();
         let kept = chosen.map_or(kept, |c| c.into_iter().map(Kept::Node).collect());

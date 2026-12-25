@@ -33,8 +33,7 @@ const NOTE_LIFT: Nm = 250_000;
 /// Turns the page that `sheet` shows into simple shapes, one sheet of them for each ink.
 /// `classes` gives wires their widths and colours.
 pub fn build_page(design: &Design, classes: &Classes, sheet: usize) -> Scene {
-    let page = design.page(sheet);
-    let mut d = Drawer { sink: Sink::new(), design, classes, page, sheet, rules: &design.project.drawing };
+    let mut d = Drawer { classes: Some(classes), ..Drawer::new(design, sheet) };
     d.page();
     Sink::finish(vec![d.sink], LayerSet::EMPTY, &mut Memory::default())
 }
@@ -42,7 +41,7 @@ pub fn build_page(design: &Design, classes: &Classes, sheet: usize) -> Scene {
 pub(crate) struct Drawer<'a> {
     pub sink: Sink,
     pub design: &'a Design,
-    classes: &'a Classes,
+    classes: Option<&'a Classes>,
     pub page: &'a Page,
     pub sheet: usize,
     rules: &'a DrawingRules,
@@ -64,19 +63,19 @@ pub(crate) struct Line<'a> {
 
 /// A symbol's place on the page.
 #[derive(Clone, Copy)]
-struct Place {
-    at: Pt,
-    turn: Turn,
+pub(crate) struct Place {
+    pub at: Pt,
+    pub turn: Turn,
 }
 
 impl Place {
-    const PAGE: Place = Place { at: pt(0, 0), turn: Turn::NONE };
+    pub const PAGE: Place = Place { at: pt(0, 0), turn: Turn::NONE };
 
     fn put(self, p: Pt) -> Pt {
         self.at + self.turn.apply(p)
     }
 
-    fn put_box(self, r: Rect) -> Rect {
+    pub fn put_box(self, r: Rect) -> Rect {
         Rect::of([self.put(r.min), self.put(r.max)])
     }
 
@@ -88,7 +87,7 @@ impl Place {
 
 /// The way from a pin's or label's position to its body.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(crate) enum Side {
     Left,
     Up,
     Right,
@@ -125,7 +124,7 @@ impl Side {
         }
     }
 
-    fn step(self, length: Nm) -> Pt {
+    pub fn step(self, length: Nm) -> Pt {
         self.turn(pt(-length, 0))
     }
 
@@ -143,11 +142,11 @@ fn colored(ink: Ink, color: Option<Color>) -> Surface {
 }
 
 /// The pen for boxes and distances, which does not follow the project.
-fn own_pen(s: &TextStyle) -> Nm {
+pub(crate) fn own_pen(s: &TextStyle) -> Nm {
     pen_width(s.size, s.thickness, s.bold)
 }
 
-fn text_box(text: &str, at: Pt, s: &TextStyle) -> Rect {
+pub(crate) fn text_box(text: &str, at: Pt, s: &TextStyle) -> Rect {
     ecad_text::bounds(text, at, &style(&Line {
         text,
         at,
@@ -199,6 +198,16 @@ fn swap_v(a: VAlign) -> VAlign {
 }
 
 impl<'a> Drawer<'a> {
+    pub fn new(design: &'a Design, sheet: usize) -> Drawer<'a> {
+        let (page, rules) = (design.page(sheet), &design.project.drawing);
+        Drawer { sink: Sink::new(), design, classes: None, page, sheet, rules }
+    }
+
+    /// The pen for lines that do not name one.
+    pub fn line_width(&self) -> Nm {
+        self.rules.line_width
+    }
+
     fn begin(&mut self, node: ecad_sexpr::NodeId) {
         self.sink.begin(Source::Node(node), NetId(0));
     }
@@ -254,7 +263,7 @@ impl<'a> Drawer<'a> {
     }
 
     fn class(&self, item: Item) -> Option<&'a NetClass> {
-        self.classes.of(self.sheet, item).map(|(_, class)| class)
+        self.classes?.of(self.sheet, item).map(|(_, class)| class)
     }
 
     fn wire(&mut self, i: Ink, from: Pt, to: Pt, pen: Pen, class: Option<&NetClass>) {
@@ -327,7 +336,7 @@ impl<'a> Drawer<'a> {
         }
     }
 
-    fn shown(&self, text: &str, fields: &[Field]) -> String {
+    pub fn shown(&self, text: &str, fields: &[Field]) -> String {
         self.design.shown(&unescape(text), self.sheet, fields)
     }
 
@@ -524,7 +533,7 @@ impl<'a> Drawer<'a> {
         let color = class.and_then(|c| c.wire_color);
         let s = colored(i, l.style.color.or(color));
         let side = Side::of(l.vertical, l.style.h_align);
-        let text = self.design.label_value(&unescape(&l.text), self.sheet, l);
+        let text = self.label_text(l);
         let mut shift = pt(0, 0);
         match l.kind {
             LabelKind::Local => {
@@ -560,7 +569,13 @@ impl<'a> Drawer<'a> {
         let line = self.styled(text, l.at + shift, l.vertical, &l.style);
         let pen = line.pen;
         self.text(s, &line);
+        self.sink.polyline(s, self.global_outline(l, side, text), pen);
+        shift
+    }
 
+    fn global_outline(&self, l: &Label, side: Side, text: &str) -> [Pt; 7] {
+        let size = l.style.size;
+        let margin = round(self.rules.label_margin * size.y as f64);
         let half = size.y / 2 + margin;
         let own = own_pen(&l.style);
         let x = text_box(text, l.at, &l.style).size().0 as Nm + 2 * margin + own + 300;
@@ -572,9 +587,7 @@ impl<'a> Drawer<'a> {
             Shape::Passive => (0, 0),
         };
         let outline = [(tip, 0), (0, -y), (-x, -y), (-x - tail, 0), (-x, y), (0, y), (tip, 0)];
-        let outline = outline.map(|(x, y)| l.at + side.turn(pt(x - tip, y)));
-        self.sink.polyline(s, outline, pen);
-        shift
+        outline.map(|(x, y)| l.at + side.turn(pt(x - tip, y)))
     }
 
     /// The text and the outline of a hierarchical label or a sheet pin.
@@ -594,15 +607,32 @@ impl<'a> Drawer<'a> {
     }
 
     /// The room a sheet pin takes.
-    fn port_box(&self, p: &SheetPin, text: &str) -> Rect {
+    pub fn port_box(&self, p: &SheetPin, text: &str) -> Rect {
         let side = Side::of(p.vertical, p.style.h_align);
-        let height = p.style.size.y + own_pen(&p.style) + self.text_offset(&p.style);
-        let length = text_box(text, p.at, &p.style).size().0 as Nm + height;
-        let back = 12 * MIL;
-        Rect::of([pt(back, -height / 2), pt(back - length, height / 2)].map(|k| p.at + side.turn(k)))
+        self.flag_box(p.at, side, &p.style, text)
     }
 
-    fn text_offset(&self, s: &TextStyle) -> Nm {
+    fn flag_box(&self, at: Pt, side: Side, style: &TextStyle, text: &str) -> Rect {
+        let height = style.size.y + own_pen(style) + self.text_offset(style);
+        let length = text_box(text, at, style).size().0 as Nm + height;
+        let back = 12 * MIL;
+        Rect::of([pt(back, -height / 2), pt(back - length, height / 2)].map(|k| at + side.turn(k)))
+    }
+
+    /// The room a global or hierarchical label takes, without its fields.
+    pub fn label_box(&self, l: &Label, text: &str) -> Rect {
+        let side = Side::of(l.vertical, l.style.h_align);
+        match l.kind {
+            LabelKind::Global => Rect::of(self.global_outline(l, side, text)).grown(own_pen(&l.style) / 2),
+            _ => self.flag_box(l.at, side, &l.style, text),
+        }
+    }
+
+    pub fn label_text(&self, l: &Label) -> String {
+        self.design.label_value(&unescape(&l.text), self.sheet, l)
+    }
+
+    pub fn text_offset(&self, s: &TextStyle) -> Nm {
         round(self.rules.text_offset * s.size.y as f64)
     }
 
@@ -663,7 +693,7 @@ impl<'a> Drawer<'a> {
         }
     }
 
-    fn named(&self, f: &Field, value: String) -> String {
+    pub fn named(&self, f: &Field, value: String) -> String {
         if f.show_name { format!("{}: {value}", f.name) } else { value }
     }
 
@@ -799,12 +829,12 @@ impl<'a> Drawer<'a> {
     }
 
     fn symbol_field(&mut self, part: &Part, s: &Symbol, f: &Field, place: Place, power: Power) {
-        let (i, value) = match f.name.as_str() {
-            "Reference" => (Ink::Reference, unescape(&self.design.reference_with_unit(part))),
-            "Value" => (Ink::Value, unescape(&part.value)),
-            _ => (Ink::Field, self.design.symbol_value(s, &unescape(&f.value), self.sheet)),
+        let i = match f.name.as_str() {
+            "Reference" => Ink::Reference,
+            "Value" => Ink::Value,
+            _ => Ink::Field,
         };
-        let text = self.named(f, value);
+        let text = self.field_text(part, s, f);
         if text.is_empty() {
             return;
         }
@@ -821,8 +851,18 @@ impl<'a> Drawer<'a> {
         }
     }
 
+    /// What a field of a symbol says.
+    pub fn field_text(&self, part: &Part, s: &Symbol, f: &Field) -> String {
+        let value = match f.name.as_str() {
+            "Reference" => unescape(&self.design.reference_with_unit(part)),
+            "Value" => unescape(&part.value),
+            _ => self.design.symbol_value(s, &unescape(&f.value), self.sheet),
+        };
+        self.named(f, value)
+    }
+
     /// The room a field takes on the page.
-    fn field_box(&self, f: &Field, text: &str, place: Place) -> Rect {
+    pub fn field_box(&self, f: &Field, text: &str, place: Place) -> Rect {
         let r = text_box(text, pt(0, 0), &f.style);
         let turn = |p: Pt| if f.vertical { pt(p.y, -p.x) } else { p };
         let moved = Place { at: f.at, ..place };
@@ -1010,7 +1050,7 @@ impl<'a> Drawer<'a> {
 }
 
 /// The way from the pin's position to the body, before the symbol is turned.
-fn pin_side(p: &LibPin) -> Side {
+pub(crate) fn pin_side(p: &LibPin) -> Side {
     match p.angle {
         90 => Side::Up,
         180 => Side::Left,
@@ -1027,13 +1067,26 @@ fn pin_extent(p: &LibPin) -> Rect {
 }
 
 /// The room a drawing takes inside its symbol.
-fn extent(d: &Drawing) -> Rect {
+pub(crate) fn extent(d: &Drawing) -> Rect {
     match &d.kind {
         DrawingKind::Figure(f) | DrawingKind::RuleArea(f) => {
-            let r = Rect::of(path(&f.geometry).0);
+            let r = match &f.geometry {
+                Geometry::Circle { center, radius } => Rect::of([*center]).grown(*radius),
+                Geometry::Arc(arc) => {
+                    let mut r = arc.bounds();
+                    // As in KiCad, a filled arc reaches to its middle.
+                    if let (true, Some(c)) = (f.fill != Paint::None, arc.circle()) {
+                        r.add(c.center.round());
+                    }
+                    r
+                }
+                g => Rect::of(path(g).0),
+            };
             let half = f.pen.width.unwrap_or(0).max(0) / 2;
             Rect { min: r.min - pt(half, half), max: r.max + pt(half, half) }
         }
+        // KiCad turns hidden texts of symbols into fields, which do not count.
+        DrawingKind::Note(n) if n.style.hidden => Rect::EMPTY,
         DrawingKind::Note(n) => {
             let r = text_box(&unescape(&n.text), pt(0, 0), &n.style);
             let turn = |p: Pt| n.at + if n.vertical { pt(p.y, -p.x) } else { p };

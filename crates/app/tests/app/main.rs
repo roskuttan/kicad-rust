@@ -6,5 +6,6 @@ mod parts;
 mod person;
 mod project;
 mod schematic;
+mod sketch;
 mod typing;
 mod update;

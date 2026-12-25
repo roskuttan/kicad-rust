@@ -527,14 +527,26 @@ pub fn rect(
 /// The points of an arc, ends included. The error is shared between both sides of the curve.
 /// `width` is that of the line drawn along it.
 pub fn arc_points(arc: &Arc, width: Nm, max_error: Nm) -> Vec<Pt> {
-    let Arc { start, mid, end } = *arc;
-    let center = arc_center(start, mid, end);
-    let from_center = |p: Pt| {
-        Vec2::new((p.x as i64 - center.x as i64) as f64, (p.y as i64 - center.y as i64) as f64)
-    };
-    let a = from_center(start);
+    let center = arc_center(arc.start, arc.mid, arc.end);
+    let a = from_center(center, arc.start);
     let radius = (a.x * a.x + a.y * a.y).sqrt();
-    let first = normalized(angle::of(a));
+    arc_points_about(arc, center, radius, width, max_error)
+}
+
+fn from_center(center: Pt, p: Pt) -> Vec2 {
+    Vec2::new((p.x as i64 - center.x as i64) as f64, (p.y as i64 - center.y as i64) as f64)
+}
+
+/// The same for an arc whose centre and radius are known.
+pub fn arc_points_about(
+    arc: &Arc,
+    center: Pt,
+    radius: f64,
+    width: Nm,
+    max_error: Nm,
+) -> Vec<Pt> {
+    let Arc { start, mid, end } = *arc;
+    let first = normalized(angle::of(from_center(center, start)));
     let sweep = sweep_about(center, arc);
 
     let outer = radius + width as f64 / 2.0;

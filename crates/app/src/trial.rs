@@ -4,7 +4,7 @@ use crate::document::only;
 use crate::joins::{Joints, Rewired};
 use crate::pages::{Pages, What};
 use ecad_scene::{Scene, Source};
-use ecad_schematic::{Edit, EditError, Nets};
+use ecad_schematic::{Edit, EditAll, EditError, Nets};
 use ecad_sexpr::NodeId;
 use std::collections::HashSet;
 
@@ -15,6 +15,18 @@ const NAME: &str = "\u{0}trial";
 pub(crate) trait Attempt {
     /// Makes it, and gives what is new or has moved.
     fn apply(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError>;
+
+    /// Puts right what depends on the page as it is afterwards.
+    fn settle(&self, _: &mut EditAll, _page: usize, _new: &[NodeId]) -> Result<(), EditError> {
+        Ok(())
+    }
+
+    /// All of it, on one page.
+    fn make(&self, all: &mut EditAll, page: usize) -> Result<Vec<NodeId>, EditError> {
+        let new = self.apply(&mut all.page(page))?;
+        self.settle(all, page, &new)?;
+        Ok(new)
+    }
 
     /// If it changes nothing yet, what it is about.
     fn idle(&self) -> Option<Vec<NodeId>> {
@@ -64,7 +76,7 @@ impl Trial {
         self.stale = idle.is_none() && what.is_wired();
         let nodes = match idle {
             Some(nodes) => nodes,
-            None => p.design.edit(page, NAME, |e| what.apply(e))?,
+            None => p.design.edit_all(NAME, |all| what.make(all, page))?,
         };
         p.show_again(&path);
         if !self.stale {

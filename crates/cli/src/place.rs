@@ -25,13 +25,15 @@ pub fn run(schematic: &str, id: &str, place: &[&str]) -> crate::Outcome {
         None => vec![libraries.symbol(id)?],
     };
     let page = design.sheets[0].page;
-    design.edit(page, "Place", |e| {
+    design.edit_all("Place", |all| {
+        let mut new = Vec::new();
+        let mut e = all.page(page);
         for (i, s) in symbols.iter().enumerate() {
             let (column, row) = (i as i32 % 10, i as i32 / 10);
             let at = start + Pt { x: column * 50_800_000, y: row * 50_800_000 };
-            e.add_symbol(&s.doc, &s.id, at, 1)?;
+            new.push(e.add_symbol(&s.doc, &s.id, at, 1)?);
         }
-        Ok(())
+        ecad_scene::place_fields(all, page, &new, false)
     })?;
     let (path, page) = &design.pages[page];
     std::fs::write(path, page.doc.write(Default::default()))?;
