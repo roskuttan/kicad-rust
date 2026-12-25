@@ -71,6 +71,7 @@ impl App {
             }
             self.foot(rooms);
             self.show_script(window);
+            self.show_checks(rooms.checks);
         }
         if let Some((under, command)) = self.tip.take() {
             self.hint(under, command, window);
@@ -379,6 +380,7 @@ impl App {
         self.ui.text(row, Side::Left, grid.trim(), text(theme::SMALL, theme::QUIET));
 
         rest.cut_left(6.0);
+        self.finding_count(&mut rest);
         if self.panels && self.guide.path().is_some() {
             self.way(&mut rest);
         } else {

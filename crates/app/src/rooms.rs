@@ -8,6 +8,7 @@ use crate::ui::Area;
 pub(crate) const BAR: f32 = 40.0;
 pub(crate) const FOOT: f32 = 30.0;
 pub(crate) const SIDE: f32 = 272.0;
+const CHECKS: f32 = 300.0;
 /// The tools with their names, and without.
 const TOOLS: f32 = 136.0;
 const FEW_TOOLS: f32 = 40.0;
@@ -20,6 +21,8 @@ pub(crate) const SEAM: f32 = 1.0;
 pub(crate) struct Rooms {
     pub bar: Area,
     pub tools: Area,
+    /// The list of mistakes.
+    pub checks: Area,
     pub side: Area,
     /// What to do next, above the foot.
     pub prompt: Area,
@@ -48,7 +51,12 @@ impl App {
                 rest.cut_bottom(SEAM);
             }
         }
-        Rooms { bar, tools, side, prompt, foot, design: rest }
+        let mut checks = Area::default();
+        if self.shows_checks() {
+            checks = rest.cut_left(CHECKS.min(rest.w * 0.6));
+            rest.cut_left(SEAM);
+        }
+        Rooms { bar, tools, checks, side, prompt, foot, design: rest }
     }
 
     /// A panel at an edge, with the seams around it.
