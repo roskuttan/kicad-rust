@@ -45,6 +45,8 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, PartialEq, Debug)]
 pub enum Request {
     ChooseFile,
+    /// Wants a name and a place for a new project, as `Event::Create`.
+    NameProject,
     Title(String),
     /// A board was opened, so the list of recent ones is new.
     Recent,
@@ -75,6 +77,7 @@ macro_rules! commands {
 }
 
 commands! {
+    New "New project…" "Ctrl N",
     Open "Open…" "Ctrl O",
     Search "Search" "Ctrl K",
     Save "Save" "Ctrl S",
@@ -123,7 +126,7 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            Open | Search | Units => true,
+            New | Open | Search | Units => true,
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
@@ -154,8 +157,9 @@ impl Command {
     /// Whether it changes the board or the selection, and so ends a move.
     fn edits(self) -> bool {
         use Command::*;
-        let looks = matches!(self, Open | Search | Fit | Flip | Front | Back | Copper | Default)
-            || matches!(self, Units | Panels | Follow | ZoomToSelection);
+        let looks =
+            matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
+                || matches!(self, Units | Panels | Follow | ZoomToSelection);
         !looks
     }
 
@@ -556,6 +560,7 @@ impl App {
             return self.take_tool(tool);
         }
         match command {
+            Command::New => self.requests.push(Request::NameProject),
             Command::Open => self.requests.push(Request::ChooseFile),
             Command::Search => self.palette = Some(Palette::new(self.doc.as_ref())),
             Command::Save => self.save(None),
@@ -724,6 +729,7 @@ impl App {
                 self.file_over = false;
                 self.leave(Next::Open(path));
             }
+            Event::Create(path) => self.create(&path),
             Event::LostFocus => {
                 self.space = false;
                 self.drag = None;
@@ -818,6 +824,7 @@ impl App {
             return;
         }
         let command = match (mods.command, key) {
+            (true, Key::Letter('n')) => Command::New,
             (true, Key::Letter('o')) => Command::Open,
             (true, Key::Letter('k' | 'f' | 'p')) => Command::Search,
             (true, Key::Letter('r')) | (false, Key::F5) => Command::Reload,

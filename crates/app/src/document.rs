@@ -343,7 +343,15 @@ impl Document {
             let corners = s.vertices.iter().map(|v| ecad_geom::pt(v.at[0], v.at[1]));
             s.bars.iter().fold(Rect::of(corners), |r, b| r.union(b.bounds()))
         });
-        if edge.is_empty() { self.scene.bounds } else { edge }
+        match (edge.is_empty(), self.scene.bounds.is_empty()) {
+            (false, _) => edge,
+            (_, false) => self.scene.bounds,
+            // Nothing is there yet: a place in the middle of an A4 page.
+            _ => Rect::of([
+                ecad_geom::pt(98_500_000, 65_000_000),
+                ecad_geom::pt(198_500_000, 145_000_000),
+            ]),
+        }
     }
 
     /// Box around a part without its texts.

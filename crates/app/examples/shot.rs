@@ -1,7 +1,7 @@
 //! Runs the app without a window and saves what it shows.
 //!
 //! `shot BOARD WIDTH HEIGHT SCALE STEP...` where a step is one of
-//! `at X Y`, `press`, `release`, `click`, `middle`, `wheel N`, `key NAME`, `type TEXT`,
+//! `at X Y`, `press`, `release`, `click`, `middle`, `wheel N`, `key NAME`, `type TEXT`, `new FOLDER/NAME`,
 //! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `sleep SECONDS` for work in the background, `save FILE`, `time`, and `took` for the step before
 //! it. Places are in points.
 
@@ -80,6 +80,7 @@ fn main() -> Outcome<()> {
             "alt" => run.send(Event::Mods(Mods { alt: true, ..Mods::default() })),
             "type" => run.send(Event::Text(next()?.to_owned())),
             "key" => run.send(Event::Key(key(next()?)?)),
+            "new" => run.send(Event::Create(next()?.into())),
             "sleep" => {
                 std::thread::sleep(std::time::Duration::from_secs_f64(next()?.parse()?));
                 run.settle(0.1);
