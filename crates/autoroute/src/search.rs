@@ -44,17 +44,25 @@ pub struct Way {
 struct Node {
     cost: f32,
     /// The search it was reached in, and in the lowest bits how: a step in one of eight
-    /// directions, [`START`], or a via from layer `how - VIA`.
+    /// directions, [`START`], or a via from layer `how - VIA`, or [`AGAIN`] more if there was one before.
     mark: u32,
 }
 
 const HOW: u32 = 0x3f;
 const START: u32 = 8;
 const VIA: u32 = 16;
+/// More layers than this are not possible where a via is needed.
+const AGAIN: usize = 24;
 /// Extra cost for turning by 0, 45, 90, 135 and 180 degrees.
 const TURN: [f32; 5] = [0.0, 0.2, 1.5, 8.0, f32::INFINITY];
 /// The same for pairs that turn at their vias.
 const TURN_AT_VIAS: [f32; 5] = [0.0, 0.5, 3.0, 12.0, 20.0];
+
+/// Where a via came from: the layer, with those after another via counted behind all others.
+fn level_before(how: u32, layers: usize) -> usize {
+    let from = (how - VIA) as usize;
+    if from >= AGAIN && layers <= AGAIN { from - AGAIN + layers } else { from }
+}
 
 /// How much worse a small via is than the usual one.
 pub const SMALL_VIA: f32 = 1.3;
@@ -204,6 +212,9 @@ pub struct Query<'a> {
     pub planes: Option<Planes<'a>>,
     /// Whether this is for two lines side by side, which cannot easily turn at vias.
     pub is_pair: bool,
+    /// Whether it must have a via. Then the places after the first one are seen as others than those
+    /// before it.
+    pub needs_via: bool,
     /// Layers that must not be used.
     pub barred: u32,
 }
@@ -294,7 +305,9 @@ impl Query<'_> {
         let (maps, grid) = (self.maps, &self.maps.grid);
         let Window { x0, y0, x1, y1 } = self.window;
         let (w, h) = (x1 - x0, y1 - y0);
-        let size = w * h * grid.layers;
+        let copies = if self.needs_via && grid.layers <= AGAIN { 2 } else { 1 };
+        let single = w * h * grid.layers;
+        let size = copies * single;
         if s.nodes.len() < size {
             s.nodes.resize(size, Node::default());
             s.ends.resize(size, (0, 0.0));
@@ -316,7 +329,7 @@ impl Query<'_> {
         };
         for e in self.ends {
             if let Some(i) = local(e.node) {
-                s.ends[i] = (round, e.cost);
+                s.ends[i + size - single] = (round, e.cost);
             }
         }
         let guess = |layer: usize, x: usize, y: usize| guide.map_or(0.0, |g| g.0.left(layer, x, y));
@@ -374,7 +387,8 @@ impl Query<'_> {
                     best = (cost, i as u32);
                 }
             }
-            let (layer, lx, ly) = (i / (w * h), i % w, i / w % h);
+            let (level, lx, ly) = (i / (w * h), i % w, i / w % h);
+            let (layer, copy) = (level % grid.layers, level / grid.layers);
             let (x, y) = (lx + x0, ly + y0);
             if let Some(planes) = &self.planes
                 && planes.islands.at(layer, x, y).is_some_and(|i| planes.ends[i as usize])
@@ -385,7 +399,7 @@ impl Query<'_> {
             let here = layer * grid.sheet + y * grid.columns + x;
             let how = node.mark & HOW;
             let costs = &self.costs.layers[layer];
-            let before_via = if self.is_pair && how >= VIA { s.nodes[i % (w * h) + (how - VIA) as usize * w * h].mark & HOW } else { START };
+            let before_via = if self.is_pair && how >= VIA { s.nodes[i % (w * h) + level_before(how, grid.layers) * w * h].mark & HOW } else { START };
             for (d, &(dx, dy)) in STEPS.iter().enumerate() {
                 let turn = if how < 8 {
                     let t = (d as i32 - how as i32).unsigned_abs() as usize;
@@ -403,7 +417,7 @@ impl Query<'_> {
                 if nx < 0 || ny < 0 || nx as usize >= w || ny as usize >= h {
                     continue;
                 }
-                let n = (layer * h + ny as usize) * w + nx as usize;
+                let n = (level * h + ny as usize) * w + nx as usize;
                 let old = s.nodes[n];
                 if old.mark >> 7 == round && (old.mark & DONE != 0 || old.cost <= node.cost) {
                     continue;
@@ -429,10 +443,13 @@ impl Query<'_> {
                 if f == f32::INFINITY || !self.keeps_from_own_vias(via_map, at) {
                     continue;
                 }
+                if self.is_pair && self.has_via_near(&s.nodes, i, (w, h)) {
+                    continue;
+                }
                 let history = maps.history[maps.history_at(grid.layers, x, y)];
                 let cost = node.cost + (self.costs.via + (f - 1.0) * self.costs.via.max(4.0)) * (1.0 + history);
                 for l in (0..grid.layers).filter(|&l| l != layer && self.barred >> l & 1 == 0) {
-                    let n = i % (w * h) + l * w * h;
+                    let n = i % (w * h) + (l + (copies - 1) * grid.layers) * w * h;
                     let old = s.nodes[n];
                     if old.mark >> 7 == round && old.cost <= cost {
                         continue;
@@ -442,7 +459,7 @@ impl Query<'_> {
                     if owner != FREE && owner != self.net {
                         continue;
                     }
-                    s.nodes[n] = Node { cost, mark: round << 7 | (VIA + layer as u32) };
+                    s.nodes[n] = Node { cost, mark: round << 7 | (VIA + (layer + copy * AGAIN) as u32) };
                     s.heap.push((cost + guess(l, lx, ly), n as u32));
                 }
             }
@@ -453,11 +470,11 @@ impl Query<'_> {
         let mut nodes = Vec::new();
         let mut i = best.1 as usize;
         loop {
-            let (layer, lx, ly) = (i / (w * h), i % w, i / w % h);
+            let (layer, lx, ly) = (i / (w * h) % grid.layers, i % w, i / w % h);
             nodes.push((layer * grid.sheet + (ly + y0) * grid.columns + lx + x0) as u32);
             match s.nodes[i].mark & HOW {
                 START => break,
-                how if how >= VIA => i = i % (w * h) + (how - VIA) as usize * w * h,
+                how if how >= VIA => i = i % (w * h) + level_before(how, grid.layers) * w * h,
                 how => {
                     let (dx, dy) = STEPS[how as usize];
                     i = (i as i64 - dx as i64 - dy as i64 * w as i64) as usize;
@@ -466,6 +483,26 @@ impl Query<'_> {
         }
         nodes.reverse();
         Some(Way { nodes, cost: best.0 })
+    }
+
+    /// Whether the way to a node has a via that is too close to it for another one.
+    fn has_via_near(&self, nodes: &[Node], node: usize, (w, h): (usize, usize)) -> bool {
+        let step = self.maps.grid.step;
+        let far = (self.via_distance / step).ceil() as usize;
+        let mut i = node;
+        for _ in 0..2 * far {
+            let how = nodes[i].mark & HOW;
+            if how >= VIA {
+                let (dx, dy) = ((i % w).abs_diff(node % w) as f64, (i / w % h).abs_diff(node / w % h) as f64);
+                return dx.hypot(dy) * step < self.via_distance + step;
+            }
+            if how == START {
+                return false;
+            }
+            let (dx, dy) = STEPS[how as usize];
+            i = (i as i64 - dx as i64 - dy as i64 * w as i64) as usize;
+        }
+        false
     }
 
     /// Whether a new via is far enough from the net's other vias. Using one again is fine.

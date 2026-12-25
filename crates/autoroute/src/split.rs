@@ -368,8 +368,9 @@ impl Splitter<'_> {
 
     /// Adds small detours to the shorter line.
     fn make_even(&self, paths: &mut [Vec<Vec<Vec2>>; 2], m: &Middle<'_>, sides: &[f64], half: &dyn Fn(usize) -> f64) {
-        /// The highest detour.
-        const HIGH: f64 = 600_000.0;
+        // The highest detour.
+        let widest = m.legs.iter().map(|l| self.pair.width[l.0]).fold(0.0, f64::max);
+        let highest = (2.5 * widest).max(600_000.0);
         /// What one that is as high as wide and slanted on both sides adds to the length.
         const GAIN: f64 = 2.0 * (std::f64::consts::SQRT_2 - 1.0);
         let long = |paths: &[Vec<Vec<Vec2>>; 2], line: usize| paths[line].iter().map(|p| length(p)).sum::<f64>();
@@ -379,11 +380,12 @@ impl Splitter<'_> {
             return;
         }
         let line = if off < 0.0 { 0 } else { 1 };
-        let least = (off.abs() / (GAIN * HIGH)).ceil().max(1.0) as usize;
-        for count in least..least + 12 {
-            let high = off.abs() / (GAIN * count as f64);
+        let least = (off.abs() / (GAIN * highest)).ceil().max(1.0) as usize;
+        // Rather a few high ones than none, if there is no room for all.
+        let ways = (least..least + 12).map(|count| (count, off.abs() / (GAIN * count as f64)));
+        for (count, high) in ways.chain((1..least).rev().map(|count| (count, highest))) {
             if high < 60_000.0 {
-                break;
+                continue;
             }
             if let Some(new) = self.detours(paths, line, count, high, m, sides, half) {
                 paths[line] = new;
@@ -399,7 +401,7 @@ impl Splitter<'_> {
         for (i, path) in out.iter_mut().enumerate() {
             let layer = m.legs[i].0;
             let half = half(i);
-            let flat = (6.0 * half).max(300_000.0);
+            let flat = (4.0 * half).max(300_000.0);
             let long = 2.0 * high + flat;
             let side = if line == 0 { sides[i] } else { -sides[i] };
             let mut new = vec![path[0]];

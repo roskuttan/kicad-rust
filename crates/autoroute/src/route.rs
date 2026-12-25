@@ -876,6 +876,7 @@ impl<'a> Router<'a> {
                 via_distance: task.classes[class].via.drill + task.hole_gap,
                 planes: islands.map(|islands| Planes { islands, starts: &start_islands, ends: &end_islands }),
                 is_pair: sides.len() > 1,
+                needs_via: false,
                 barred: task.nets[net as usize].barred,
             };
             let far = (from.1 - to.1).length();
@@ -904,13 +905,11 @@ impl<'a> Router<'a> {
                             continue;
                         }
                         (query.starts, query.ends) = (s, e);
+                        query.needs_via = side.is_some_and(|s| s[0] == s[1]);
                     }
                     let Some(mut found) = query.run(scratch) else { continue };
-                    if side.is_some_and(|s| s[0] == s[1]) {
-                        // It needs a via to change sides, and that is not nice.
-                        if !found.nodes.windows(2).any(|s| s[0] as usize / sheet != s[1] as usize / sheet) {
-                            continue;
-                        }
+                    if query.needs_via {
+                        // Changing sides is not nice.
                         found.cost *= 1.2;
                     }
                     if way.as_ref().is_none_or(|w| found.cost < w.0.cost) {
