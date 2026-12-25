@@ -367,7 +367,7 @@ pub(super) fn side_name(side: Layer) -> &'static str {
 }
 
 /// References in the order people count: R2 before R10.
-pub(super) fn by_number(name: &str) -> (String, u64, String) {
+pub(crate) fn by_number(name: &str) -> (String, u64, String) {
     let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
     let number = name[letters.len()..].parse().unwrap_or(0);
     (letters.to_owned(), number, name.to_owned())
