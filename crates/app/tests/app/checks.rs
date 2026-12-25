@@ -4,6 +4,7 @@ use crate::person::Person;
 use ecad_app::app::Command;
 use ecad_app::checks::Decision;
 use ecad_app::input::Key;
+use ecad_guide::Stage;
 use std::time::Duration;
 
 impl Person {
@@ -97,6 +98,17 @@ fn a_board_has_a_list_of_its_own() {
         found.iter().position(|f| f.kind.title() == "Drilled hole too close to other hole")
     };
     let i = near(&mut p).expect("the holes are too close");
+    // The way to a finished board tells of it. KiCad counts this as a warning.
+    let step = |p: &mut Person| {
+        while p.app.guide.is_behind() || p.app.guide.is_checked {
+            std::thread::sleep(Duration::from_millis(1));
+            p.wait(0.01);
+        }
+        p.app.guide.path().unwrap().step(Stage::Check).clone()
+    };
+    let check = step(&mut p);
+    assert!(check.note().ends_with("to look at"));
+    assert!(check.tips.iter().any(|t| t.key == "hole_to_hole" && !t.nodes.is_empty()));
     p.app.show_finding(i);
     p.wait(1.0);
     assert_eq!(p.doc().selection.len(), 2);
@@ -105,4 +117,5 @@ fn a_board_has_a_list_of_its_own() {
     p.clicks(20.7, 20.0);
     p.presses(Key::Delete);
     assert_eq!(near(&mut p), None);
+    assert!(!step(&mut p).tips.iter().any(|t| t.key == "hole_to_hole"));
 }
