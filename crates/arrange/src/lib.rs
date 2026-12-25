@@ -2,7 +2,8 @@
 //!
 //! [`arrange`] reads from the board what belongs together ([`ecad_roles`]), searches many layouts at
 //! once, and gives the best few. In each of them parts keep out of each other's way and on the board
-//! as long as there is room. [`adapt`] makes the others follow after parts were moved by hand, and
+//! as long as there is room. Connectors go to the edge and look outwards, holes go to the corners, and
+//! a board without an outline gets one. [`adapt`] makes the others follow after parts were moved by hand, and
 //! [`place_near`] finds the free place for one part that is nearest to a point.
 //!
 //! ```no_run
@@ -19,6 +20,8 @@
 
 pub mod anneal;
 pub mod cover;
+pub mod edge;
+pub mod frame;
 pub mod measure;
 pub mod moves;
 pub mod problem;
@@ -104,7 +107,7 @@ pub fn adapt(board: &Board, roles: Roles, moved: &[NodeId], options: &Options, g
     options.stay.extend(moved);
     let mut problem = Problem::new(board, roles, &options);
     problem.staying = 0.3;
-    let places = problem.parts.iter().map(|p| p.start).collect();
+    let places = problem.parts.iter().map(|p| p.home).collect();
     find(&problem, &options, Start::From(places), goes_on).pop()
 }
 
@@ -115,7 +118,7 @@ pub fn place_near(board: &Board, roles: Roles, part: NodeId, pad: usize, target:
     let problem = Problem::new(board, roles, &options);
     let i = problem.parts.iter().position(|p| p.node == part && !p.is_fixed)?;
     let pin = problem.parts[i].pads.iter().position(|&p| p as usize == pad)?;
-    let mut state = State::new(&problem, problem.parts.iter().map(|p| p.start).collect());
+    let mut state = State::new(&problem, problem.parts.iter().map(|p| p.home).collect());
     let place = spot::spot_near(&mut state, i, pin, target, false)?;
     Some((place.at, problem.parts[i].angle_at(place)))
 }

@@ -107,6 +107,26 @@ pub fn tidy(problem: &Problem, moves: &Moves, found: &Found, tries: u64, seed: u
             state.undo();
         }
     }
+    to_the_edge(&mut state, moves);
     state.refresh();
     Found { cost: state.cost, places: state.places }
+}
+
+/// Parts that look off the board stand on its edge exactly if they are nearly there.
+fn to_the_edge(state: &mut State, moves: &Moves) {
+    let problem = state.problem;
+    for &i in &moves.movable {
+        let place = state.places[i as usize];
+        let Some(edge) = problem.parts[i as usize].edge.as_ref().filter(|e| e.is_facing) else { continue };
+        if edge.cost(&problem.region, place) > edge.weight * 1.5 {
+            continue;
+        }
+        let before = state.cost;
+        let after = state.try_places(&[(i, edge.at_edge(&problem.region, place, 0))]);
+        if after.overlap <= before.overlap + 1e-9 && after.outside <= before.outside + 1e-9 {
+            state.keep();
+        } else {
+            state.undo();
+        }
+    }
 }

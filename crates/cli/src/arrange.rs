@@ -35,6 +35,10 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
             i + 1, r.movable, r.length, r.vias,
             if r.overflow > r.length * 0.02 { ", tight for this many layers" } else { "" },
         );
+        if let Some(r) = &f.outline {
+            let (w, h) = r.size();
+            println!("  on a new board of {} x {} mm, as none was drawn", w / 1_000_000, h / 1_000_000);
+        }
         let names = f.moves.iter().filter(|m| f.no_room.contains(&m.node)).map(|m| m.reference.as_str());
         let names: Vec<&str> = names.collect();
         if !names.is_empty() {
