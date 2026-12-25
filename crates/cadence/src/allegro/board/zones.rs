@@ -239,8 +239,12 @@ impl Converter<'_> {
 
     pub fn void_areas(&mut self) {
         for (layer, mut all) in std::mem::take(&mut self.voids) {
-            // Copper ends where they begin.
+            // Areas that were poured later can lie across them, so only what is free counts.
             all.simplify();
+            let mut copper = PolySet::new();
+            let fills = self.board.zones.iter().flat_map(|z| &z.fills);
+            fills.filter(|f| f.0 == layer).for_each(|f| copper.push(f.1.clone()));
+            all.subtract(&copper);
             all.inflate(-ROOM, ecad_poly::Corners::ChamferAcute, ERROR as Nm);
             for p in &all.polygons {
                 self.board.zones.push(Zone {

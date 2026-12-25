@@ -27,7 +27,7 @@ fn spots(f: &Footprint, is_front_and_back_only: bool, holes: bool) -> Vec<Spot> 
     for p in &f.pads {
         let mut add = |layer: Option<Layer>, area: PolySet| {
             if !area.is_empty() {
-                out.push(Spot { layer, net: p.net as usize, bounds: area.bounds(), area });
+                out.push(Spot { layer, net: p.net, bounds: area.bounds(), area });
             }
         };
         if holes {

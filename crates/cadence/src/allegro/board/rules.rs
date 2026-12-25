@@ -23,6 +23,9 @@ const OWN_PADS: &str = "B.Type == 'Pad' && A.Parent == B.Parent";
 /// Tracks may be this wide if nobody has set a limit.
 const WIDEST: Nm = 20_000_000;
 
+/// So many exceptions show that a check was off.
+const MANY: usize = 10;
+
 /// How differently the two programs may measure the length of a net.
 const LENGTHS_DIFFER: Nm = 100_000;
 
@@ -468,7 +471,25 @@ impl<'a> Converter<'a> {
         for (by, classes) in &by_widths {
             let title = by.set.map_or("", |i| &sets.widths[i].1);
             let who = Who::classes(if title.is_empty() { &classes[0] } else { title }, classes);
-            width_rules(&sets, by, &tracked, &who, true, &mut out.custom, &mut lowest);
+            let own: Vec<&NetClass> =
+                out.classes.iter().filter(|c| classes.contains(&c.name)).collect();
+            let is_default = own.iter().any(|c| c.name == "Default");
+            let nets: HashSet<&str> =
+                own.iter().flat_map(|c| &c.nets).map(String::as_str).collect();
+            let others: HashSet<&str> =
+                out.classes.iter().flat_map(|c| &c.nets).map(String::as_str).collect();
+            let is_own = |t: &&ecad_import::board::Track| {
+                let net = self.board.nets[t.net].as_str();
+                nets.contains(net) || is_default && !others.contains(net)
+            };
+            let tracks: Vec<(Layer, Nm)> =
+                self.board.tracks.iter().filter(is_own).map(|t| (t.layer, t.width)).collect();
+            let first = out.custom.len();
+            width_rules(&sets, by, &tracked, &who, Some(&tracks), &mut out.custom, &mut lowest);
+            for r in out.custom[first..].iter().filter(|r| !r.comments.is_empty()) {
+                let text = "Many tracks are thinner than the rule for their nets, so it now allows them";
+                self.report.item(Level::Changed, text, r.name.as_str());
+            }
         }
         self.distance_rules(&sets, &by_distances, &base, &used, &mut out.custom, &mut lowest);
         self.pair_rules(&sets, &pairs, &by_widths, &out.classes, &mut out.custom);
@@ -742,7 +763,7 @@ impl<'a> Converter<'a> {
             let (distances, widths) = self.said(sets, t.fields, key);
             let who = Who::region(name);
             if widths != Widths::default() {
-                width_rules(sets, &widths, tracked, &who, false, out, lowest);
+                width_rules(sets, &widths, tracked, &who, None, out, lowest);
             }
             let kinds = self.kinds();
             let kinds: Vec<_> = kinds
@@ -823,16 +844,31 @@ fn class_name(
     name.expect("numbers do not end")
 }
 
+/// Rules for widths. `tracks` are those of the nets, if the rules are for nets.
 fn width_rules(
     sets: &Sets,
     by: &Widths,
     used: &[usize],
     who: &Who,
-    is_class: bool,
+    tracks: Option<&[(Layer, Nm)]>,
     out: &mut Vec<Rule>,
     lowest: &mut Lowest,
 ) {
-    for (layer, w) in sets.by_layer(used, |l| sets.width(by, l)) {
+    let ends = [Layer::F_CU, Layer::B_CU];
+    for (layer, mut w) in sets.by_layer(used, |l| sets.width(by, l)) {
+        let is_here = |l: Layer| match layer {
+            RuleLayer::All => true,
+            RuleLayer::Outer => ends.contains(&l),
+            RuleLayer::Inner => !ends.contains(&l),
+            RuleLayer::One(own) => own == l,
+        };
+        // Where this many are too thin, nobody has checked it.
+        let thin = tracks.unwrap_or_default().iter().filter(|t| is_here(t.0) && t.1 < w.min);
+        let mut comments = Vec::new();
+        if let Some(least) = thin.clone().map(|t| t.1).min().filter(|_| thin.count() >= MANY) {
+            comments.push(format!("It was at least {}.", millimetres(w.min)));
+            w.min = least;
+        }
         if w.min > 0 {
             lowest.width(w.min);
         }
@@ -851,13 +887,13 @@ fn width_rules(
             RuleLayer::Inner => " inside".to_owned(),
             RuleLayer::One(l) => format!(" on {}", l.name()),
         };
-        let what = if is_class { "width" } else { "width in the region" };
+        let what = if tracks.is_some() { "width" } else { "width in the region" };
         out.push(Rule {
             name: format!("{}: {what}{place}", who.name),
             condition: who.one(),
             layer,
             constraints,
-            comments: Vec::new(),
+            comments,
         });
     }
 }
