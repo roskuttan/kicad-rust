@@ -23,6 +23,7 @@ use crate::prefs::{Card, Prefs};
 use crate::project::{Half, LoadingHalf, file_of};
 use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
+use crate::rescue::{LostDoc, Rescue};
 use crate::scripts::Scripts;
 use crate::settings::Setting;
 use crate::space::InSpace;
@@ -381,6 +382,10 @@ pub struct App {
     pub kept: Kept,
     /// The folder in which new projects are made without asking.
     pub home: Option<PathBuf>,
+    /// Keeps what is not saved, if there is a place for that.
+    pub rescue: Option<Rescue>,
+    /// Documents that are still to be opened with what was not saved.
+    pub(crate) recovering: Vec<LostDoc>,
 }
 
 impl App {
@@ -446,6 +451,8 @@ impl App {
             at_start: false,
             kept: Kept::default(),
             home: None,
+            rescue: None,
+            recovering: Vec::new(),
         }
     }
 
@@ -465,8 +472,13 @@ impl App {
         let again = self.doc.as_ref().is_some_and(|d| d.path == path);
         let (send, result) = channel();
         let (wake, file, home) = (self.wake.clone(), path.clone(), self.home.clone());
+        let lost = self.recovered(&path);
         std::thread::spawn(move || {
-            if send.send(arrival::open(&file, home.as_deref())).is_ok() {
+            let read = match lost {
+                Some(lost) => Document::recover(&lost).map(|d| (d, None)),
+                None => arrival::open(&file, home.as_deref()),
+            };
+            if send.send(read).is_ok() {
                 wake();
             }
         });
@@ -494,7 +506,11 @@ impl App {
         let Some(loading) = self.loading.take() else { return };
         match result {
             Ok((doc, imported)) => {
+                let is_back = doc.is_unsaved();
                 self.show(doc, loading.again);
+                if is_back {
+                    self.tell("Your changes are back. Ctrl S saves them".to_owned(), false);
+                }
                 if let Some(new) = imported {
                     self.arrive(new);
                 }
@@ -502,6 +518,7 @@ impl App {
             Err(e) => {
                 let name = loading.path.file_name().unwrap_or_default().to_string_lossy();
                 self.recent.retain(|p| *p != loading.path);
+                self.stays_lost();
                 self.tell(format!("Could not open {name}: {e}"), true);
             }
         }
@@ -866,6 +883,7 @@ impl App {
         self.now = now;
         self.finish_loading();
         self.finish_loading_other();
+        self.keep_work();
         self.follow_path();
         self.finish_script();
         self.camera.advance(dt);
@@ -1570,6 +1588,7 @@ impl App {
         let notice = self.notice.as_ref().map(|n| (n.until - self.now).max(0.0));
         let own = self.time_to_look().into_iter().chain(self.time_to_refine());
         let own = own.chain(self.time_to_keep_scripts()).chain(self.time_to_count());
+        let own = own.chain(self.time_to_keep_work());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }

@@ -46,6 +46,7 @@ pub mod project;
 mod properties;
 pub mod question;
 pub mod recent;
+pub mod rescue;
 mod rooms;
 mod routing;
 pub mod scripts;
