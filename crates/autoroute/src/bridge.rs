@@ -80,8 +80,9 @@ impl Site<'_> {
         let is_in = |p: Vec2| pad.distance(p, self.joint.gap) <= middle;
         let near = pad.bounds.grown(self.joint.gap as i32);
         for &(a, b) in lines.iter().filter(|l| near.contains(l.0.round()) || near.contains(l.1.round())) {
-            if is_in(a) != is_in(b) {
-                let (from, to) = if is_in(a) { (a, b) } else { (b, a) };
+            let (from, to) = if is_in(a) { (a, b) } else { (b, a) };
+            // As with KiCad, tracks to other pads do not count.
+            if is_in(from) && !is_in(to) && fill.contains(to) {
                 spokes.extend(edge(pad, from, to - from, middle));
             }
         }
