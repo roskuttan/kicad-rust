@@ -104,6 +104,9 @@ fn main() {
             eprintln!("{} maps of tracks, {} of vias, {}x{}x{}; set up in {:?}", router.maps.tracks.len(), router.maps.vias.len(), g.columns, g.rows, g.layers, start.elapsed());
         }
         router.run();
+        if router.log {
+            eprintln!("routed in {:?}", start.elapsed());
+        }
         let routed_in = start.elapsed();
         let Outcome { copper: new, open: left, .. } = outcome(&mut router);
         if router.log {

@@ -322,6 +322,18 @@ impl Islands {
         row.get(i).filter(|r| r.from as usize <= x).map(|r| r.island)
     }
 
+    /// The points of the pieces that are wanted, as layer, row, first column and the one after the last.
+    pub fn runs(&self, wanted: &[bool]) -> impl Iterator<Item = (usize, usize, usize, usize)> {
+        let layers = self.layers.iter().enumerate().filter_map(|(l, rows)| Some((l, rows.as_ref()?)));
+        layers.flat_map(move |(l, (first, rows))| {
+            let rows = rows.iter().enumerate();
+            rows.flat_map(move |(i, row)| {
+                let own = row.iter().filter(|r| wanted[r.island as usize]);
+                own.map(move |r| (l, first + i, r.from as usize, r.to as usize))
+            })
+        })
+    }
+
     /// All points of a piece: layer, column and row.
     pub fn points(&self, island: u32) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
         let layers = self.layers.iter().enumerate().filter_map(|(l, rows)| Some((l, rows.as_ref()?)));

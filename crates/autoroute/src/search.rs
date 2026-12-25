@@ -1,6 +1,7 @@
 //! Finds the cheapest way for one connection through the grid.
 
 use crate::grid::{BLOCKED, FREE, Maps, STEP_BITS, STEPS, USE_BITS};
+use crate::guide::Guide;
 use crate::plane::Islands;
 
 /// What things cost, in steps of the grid.
@@ -60,17 +61,18 @@ pub struct Scratch {
     /// The search in which a node is an end, and its cost.
     ends: Vec<(u32, f32)>,
     heap: Heap,
+    guide: Guide,
     round: u32,
     pub visited: u64,
 }
 
 /// A heap with the least first. Four children for each node, as that is kinder to the cache.
 #[derive(Default)]
-struct Heap(Vec<(f32, u32)>);
+pub struct Heap(pub Vec<(f32, u32)>);
 
 impl Heap {
     #[inline]
-    fn push(&mut self, item: (f32, u32)) {
+    pub fn push(&mut self, item: (f32, u32)) {
         let mut i = self.0.len();
         self.0.push(item);
         while i > 0 {
@@ -85,7 +87,7 @@ impl Heap {
     }
 
     #[inline]
-    fn pop(&mut self) -> Option<(f32, u32)> {
+    pub fn pop(&mut self) -> Option<(f32, u32)> {
         let last = self.0.pop()?;
         let Some(&first) = self.0.first() else { return Some(last) };
         let len = self.0.len();
@@ -112,15 +114,9 @@ impl Heap {
     }
 }
 
-#[inline]
-fn octile(dx: i32, dy: i32) -> f32 {
-    let (dx, dy) = (dx.abs() as f32, dy.abs() as f32);
-    dx.max(dy) + 0.414_213_56 * dx.min(dy)
-}
-
 /// The factor for a track of a net through a cell, or infinity.
 #[inline]
-fn factor(cell: u32, net: u32, conflict: f32) -> f32 {
+pub fn factor(cell: u32, net: u32, conflict: f32) -> f32 {
     let owner = cell & BLOCKED;
     if owner != FREE && owner != net {
         return f32::INFINITY;
@@ -185,6 +181,14 @@ pub struct Query<'a> {
 
 impl Query<'_> {
     pub fn run(&self, s: &mut Scratch) -> Option<Way> {
+        let mut guide = std::mem::take(&mut s.guide);
+        let way = guide.find(self).then(|| self.search(s, &guide, true).or_else(|| self.search(s, &guide, false)));
+        s.guide = guide;
+        way.flatten()
+    }
+
+    /// With `near_only` it leaves out starts that are much further away than others.
+    fn search(&self, s: &mut Scratch, guide: &Guide, near_only: bool) -> Option<Way> {
         let (maps, grid) = (self.maps, &self.maps.grid);
         let Window { x0, y0, x1, y1 } = self.window;
         let (w, h) = (x1 - x0, y1 - y0);
@@ -208,32 +212,22 @@ impl Query<'_> {
             let is_in = (x0..x1).contains(&x) && (y0..y1).contains(&y);
             is_in.then(|| (layer * h + y - y0) * w + x - x0)
         };
-        let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         for e in self.ends {
-            let Some(i) = local(e.node) else { continue };
-            s.ends[i] = (round, e.cost);
-            let (x, y) = ((i % w) as i32, (i / w % h) as i32);
-            (left, top) = (left.min(x), top.min(y));
-            (right, bottom) = (right.max(x), bottom.max(y));
+            if let Some(i) = local(e.node) {
+                s.ends[i] = (round, e.cost);
+            }
         }
-        if self.islands.is_some() {
-            (left, top, right, bottom) = (0, 0, w as i32, h as i32);
-        }
-        if left > right {
-            return None;
-        }
-        let least = self.costs.layers.iter().flat_map(|l| [l[0], l[1], l[2]]).fold(f32::INFINITY, f32::min);
-        let guess = |x: i32, y: i32| {
-            let dx = (left - x).max(x - right).max(0);
-            let dy = (top - y).max(y - bottom).max(0);
-            least * octile(dx, dy)
-        };
+        let guess = |layer: usize, x: usize, y: usize| guide.left(layer, x, y);
         for p in self.starts {
             let Some(i) = local(p.node) else { continue };
+            let (layer, x, y) = (i / (w * h), i % w, i / w % h);
+            if near_only && guide.is_far(layer, x, y) {
+                continue;
+            }
             let node = &mut s.nodes[i];
             if node.mark >> 7 != round || p.cost < node.cost {
                 *node = Node { cost: p.cost, mark: round << 7 | START };
-                s.heap.push((p.cost + guess((i % w) as i32, (i / w % h) as i32), i as u32));
+                s.heap.push((p.cost + guess(layer, x, y), i as u32));
             }
         }
 
@@ -302,7 +296,7 @@ impl Query<'_> {
                 let cost = node.cost + long * costs[axis] * f * (1.0 + history) + turn;
                 if old.mark >> 7 != round || cost < old.cost {
                     s.nodes[n] = Node { cost, mark: round << 7 | d as u32 };
-                    s.heap.push((cost + guess(nx, ny), n as u32));
+                    s.heap.push((cost + guess(layer, nx as usize, ny as usize), n as u32));
                 }
             }
             // Vias next to each other on the same way make no sense.
@@ -326,7 +320,7 @@ impl Query<'_> {
                         continue;
                     }
                     s.nodes[n] = Node { cost, mark: round << 7 | (VIA + layer as u32) };
-                    s.heap.push((cost + guess(lx as i32, ly as i32), n as u32));
+                    s.heap.push((cost + guess(l, lx, ly), n as u32));
                 }
             }
         }

@@ -223,6 +223,9 @@ impl<'a> Router<'a> {
 
     /// Routes nets again and again, until none are in the way of others.
     fn negotiate(&mut self, nets: &[u32], rounds: usize) {
+        /// So many rounds without getting better are enough.
+        const PATIENCE: usize = 10;
+        let mut best = (usize::MAX, 0);
         for round in 1..=rounds {
             self.round = round;
             let mut again = Vec::new();
@@ -242,6 +245,12 @@ impl<'a> Router<'a> {
             }
             self.watch.set(self.wanted.saturating_sub(self.missing() + fights as u32), self.wanted);
             if self.watch.is_stopped() {
+                break;
+            }
+            let bad = fights + self.missing() as usize;
+            if bad < best.0 {
+                best = (bad, round);
+            } else if fights > 0 && round > best.1 + PATIENCE {
                 break;
             }
             if fights == 0 {

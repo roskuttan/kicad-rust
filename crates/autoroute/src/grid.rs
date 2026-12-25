@@ -201,6 +201,12 @@ impl Maps {
         layer * self.history_sheet + y / HISTORY_BLOCK * self.history_columns + x / HISTORY_BLOCK
     }
 
+    /// Where in a row of the history a column is.
+    #[inline]
+    pub fn history_column(&self, x: usize) -> usize {
+        x / HISTORY_BLOCK
+    }
+
     fn find_shifts(&mut self, task: &Task, usual: usize) {
         let grid = &self.grid;
         if let Some(track) = self.tracks.get(usual) {
