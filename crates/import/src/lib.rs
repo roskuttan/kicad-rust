@@ -5,6 +5,8 @@
 //! people who know the other program understand.
 
 pub mod board;
+mod copper;
+mod edge;
 mod frame;
 mod join;
 mod library;
@@ -19,7 +21,9 @@ mod tidy;
 mod write;
 
 pub use board::Board;
+pub use copper::{polygon_pad, touch};
 pub use ecad_sexpr::id_from;
+pub use edge::EdgeRepair;
 pub use frame::{FrameLook, frame};
 pub use join::{Circuit, Joined, Place, join};
 pub use library::Library;
@@ -29,6 +33,7 @@ pub use pictures::picture;
 pub use report::{Level, Note, Report};
 pub use rules::{NetClass, Rule, Rules, Severity};
 pub use schematic::Schematic;
+
 pub use write::{Text as Writer, Written, file_name, symbol_doc};
 
 /// A design as it was read, before it is written anywhere.
