@@ -29,6 +29,11 @@ pub fn run(board: &str, folder: &str, options: &[&str]) -> Outcome {
         std::fs::write(Path::new(folder).join(&f.name), &f.text)?;
         println!("{}", f.name);
     }
+    if let Some(map) = ecad_paper::drill_map(&board, &name) {
+        let file = format!("{name}-drill-map.pdf");
+        std::fs::write(Path::new(folder).join(&file), map)?;
+        println!("{file}");
+    }
     let doubts = ecad_finish::doubts(&board, false);
     tell(&doubts);
     Ok(if doubts.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })

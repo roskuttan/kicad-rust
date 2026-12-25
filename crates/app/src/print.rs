@@ -90,6 +90,8 @@ impl Subject {
                     Some(set) => vec![pages::layers(&scene, set, *flipped, style)],
                     None => pages::each_layer(board, &scene, *flipped, style),
                 };
+                // What fills a page has no room for a frame.
+                let all = if w.large { all } else { pages::framed(board, all, w.black) };
                 write(file, &all, w.svg)
             }
         }

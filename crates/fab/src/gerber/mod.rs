@@ -18,6 +18,7 @@ mod stackup;
 mod text;
 mod writer;
 
+use std::borrow::Cow;
 use crate::{File, Job, copper_number};
 use ecad_board::{Board, Layer, LayerSet};
 use ecad_geom::{MM, Pt, round};
@@ -207,7 +208,7 @@ fn revision(job: &Job) -> String {
     let revision = job.board.title_block.iter().find(|(name, _)| name == "REVISION");
     let revision = revision.map_or("", |(_, v)| v);
     // Variables of the board are not looked at.
-    let variable = |name: &str, _| job.board.project.variable(name).map(str::to_owned);
+    let variable = |name: &str, _| job.board.project.variable(name).map(Cow::into_owned);
     ecad_project::expand(revision, 0, &variable)
 }
 

@@ -3,6 +3,8 @@
 //! With `--rules`, compares design rules, with `--fills` the copper of zones and what it connects,
 //! and with `--drc` what the design rule check finds. See `rules.rs`, `fills.rs` and `drc.rs`.
 //!
+//! With `--page-frames`, compares the frames and title blocks around boards.
+//!
 //! Draws every layer of the given boards twice, once with our own code and once with KiCad's
 //! command line tool, and counts the pixels that differ.
 //!
@@ -13,6 +15,7 @@
 
 mod drc;
 mod fills;
+mod frame;
 mod nets;
 mod pages;
 mod probe;
@@ -46,7 +49,7 @@ fn main() -> ExitCode {
     let mut newest = u32::MAX;
     let (mut nets, mut saved, mut pages, mut frames) = (false, false, false, false);
     let (mut with_rules, mut with_fills, mut with_drc, mut answers) = (false, false, false, None);
-    let mut with_spice = false;
+    let (mut with_spice, mut page_frames) = (false, false);
     let mut boards = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -56,6 +59,7 @@ fn main() -> ExitCode {
             "--saved" if with_rules || with_fills || with_drc => answers = args.next().map(PathBuf::from),
             "--saved" => saved = true,
             "--nets" => nets = true,
+            "--page-frames" => page_frames = true,
             "--spice" => with_spice = true,
             "--rules" => with_rules = true,
             "--fills" => with_fills = true,
@@ -100,6 +104,7 @@ fn main() -> ExitCode {
         .map(|b| {
             let save = save.as_deref();
             let result = match pages {
+                _ if page_frames => frame::compare(b, save, &renderer),
                 true => pages::compare(frames, b, newest, save, &renderer),
                 false => compare(b, newest, save, &renderer),
             };

@@ -12,19 +12,22 @@ struct Options<'a> {
     layers: Option<&'a str>,
     back: bool,
     style: pages::Style,
+    /// Without the frame and title block around boards.
+    is_bare: bool,
 }
 
-/// `ecad print FILE OUT [--page N] [--layers A,B] [--back] [--black] [--scale N]`
+/// `ecad print FILE OUT [--page N] [--layers A,B] [--back] [--black] [--scale N] [--no-frame]`
 pub fn run(file: &str, out: &str, words: &[&str]) -> crate::Outcome {
     let (variant, words) = crate::variants::taken(words)?;
     let style = pages::Style { is_black: false, scale: 1.0 };
-    let mut o = Options { page: None, layers: None, back: false, style };
+    let mut o = Options { page: None, layers: None, back: false, style, is_bare: false };
     let mut words = words.into_iter();
     while let Some(word) = words.next() {
         let mut next = || words.next().ok_or(format!("expected something after {word}"));
         match word {
             "--page" => o.page = Some(next()?),
             "--layers" => o.layers = Some(next()?),
+            "--no-frame" => o.is_bare = true,
             "--black" => o.style.is_black = true,
             "--back" => o.back = true,
             "--scale" => o.style.scale = next()?.parse()?,
@@ -53,7 +56,8 @@ pub fn run(file: &str, out: &str, words: &[&str]) -> crate::Outcome {
     }
     let board = crate::variants::board(file.as_ref(), variant)?;
     let scene = ecad_scene::build(&board);
-    write(out, layers(&board, &scene, &o)?)
+    let pages = layers(&board, &scene, &o)?;
+    write(out, if o.is_bare { pages } else { pages::framed(&board, pages, style.is_black) })
 }
 
 fn write(out: &str, pages: Vec<Page>) -> crate::Outcome {

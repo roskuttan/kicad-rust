@@ -1,5 +1,6 @@
+use std::borrow::Cow;
 use crate::sink::Sink;
-use crate::{Surface, TOLERANCE};
+use crate::{PageNames, Surface, TOLERANCE};
 use ecad_board::{Board, Footprint, HAlign, Text, VAlign};
 use ecad_geom::{Angle, Nm};
 use ecad_project::{expand, has_variable};
@@ -43,6 +44,7 @@ impl Names<'_> {
             "EXCLUDE_FROM_POS_FILES" => {
                 return when("exclude_from_pos_files", "Excluded from position files");
             }
+            "EXCLUDE_FROM_SIM" => return when("exclude_from_sim", "Excluded from simulation"),
             "EXCLUDE_FROM_BOARD" => return Some(String::new()),
             _ => {}
         }
@@ -52,6 +54,11 @@ impl Names<'_> {
             let net = &self.board.nets[pad.net.0 as usize];
             match what {
                 "NET_NAME" => return Some(net.clone()),
+                "PIN_NAME" => {
+                    let doc = &self.board.doc;
+                    let name = doc.find(pad.node, "pinfunction").and_then(|n| doc.arg(n, 0));
+                    return Some(name.map(|n| doc.text(n).into_owned()).unwrap_or_default());
+                }
                 "SHORT_NET_NAME" => return net.rsplit('/').next().map(str::to_owned),
                 _ => {}
             }
@@ -89,7 +96,7 @@ impl Names<'_> {
         };
         let value = find(&board.title_block)
             .or_else(title_block)
-            .or_else(|| board.project.variable(name).map(str::to_owned))
+            .or_else(|| board.project.variable(name).map(Cow::into_owned))
             .or_else(|| find(&board.properties))?;
         Some(self.fill_in(&value, None, depth))
     }
@@ -159,4 +166,41 @@ pub fn text_style(t: &Text) -> Style {
         },
         line_spacing: t.line_spacing,
     }
+}
+
+/// `text` as it reads in the frame around the board.
+pub(crate) fn frame_value(board: &Board, text: &str, page: PageNames) -> String {
+    frame_value_at(board, text, page, 0, true)
+}
+
+fn frame_value_at(board: &Board, text: &str, page: PageNames, depth: u32, titles: bool) -> String {
+    let names = Names { board, layer: page.layer };
+    let project = |name: &str| board.project.variable(name).map(Cow::into_owned);
+    expand(text, depth, &|name, depth| {
+        let known = match name {
+            "KICAD_VERSION" => project(name).unwrap_or(concat!("ecad ", env!("CARGO_PKG_VERSION")).to_owned()),
+            "#" => page.number.to_string(),
+            "##" => page.count.to_string(),
+            "SHEETNAME" | "LAYER" => page.layer.to_owned(),
+            "SHEETPATH" => page.sheet.to_owned(),
+            "PAPER" => board.paper.name.clone(),
+            "FILENAME" | "FILEPATH" | "VARIANT" | "VARIANT_DESC" => names.of_board(name, depth)?,
+            _ => {
+                let is_title = matches!(name, "ISSUE_DATE" | "REVISION" | "TITLE" | "COMPANY")
+                    || name.strip_prefix("COMMENT").is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
+                let find = |list: &'_ [(String, String)]| {
+                    list.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())
+                };
+                if !(is_title && titles) {
+                    return project(name).or_else(|| find(&board.properties));
+                }
+                let value = find(&board.title_block).unwrap_or_default();
+                return Some(frame_value_at(board, &value, page, depth, false));
+            }
+        };
+        if !has_variable(&known) {
+            return Some(known);
+        }
+        Some(expand(&known, depth, &|name, _| project(name)))
+    })
 }
