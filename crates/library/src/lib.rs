@@ -17,10 +17,10 @@ mod symbols;
 mod table;
 
 pub use footprints::Footprint;
-pub use places::Places;
+pub use places::{Places, own_folder};
 pub use skim::skim;
 pub use symbols::{Symbol, SymbolInfo, SymbolLibrary};
-pub use table::{Library, Scope};
+pub use table::{Library, OWN_LIBRARY, Scope};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -47,6 +47,8 @@ impl Libraries {
         let mut warnings = Vec::new();
         let mut read = |name| table::read_all(places, name, &mut warnings);
         let (mut footprints, mut symbols) = (read("fp-lib-table"), read("sym-lib-table"));
+        table::add_own(places, &mut footprints, "pretty");
+        table::add_own(places, &mut symbols, "kicad_symdir");
         if places.built_in {
             let pack = pack::built_in();
             table::add_built_in(places, &mut footprints, &pack.footprints);

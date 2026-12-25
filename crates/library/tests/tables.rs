@@ -27,6 +27,7 @@ impl Folder {
                 "MY_PARTS".to_owned(),
                 self.0.join("mine").display().to_string(),
             )]),
+            own: PathBuf::new(),
             built_in: false,
         }
     }

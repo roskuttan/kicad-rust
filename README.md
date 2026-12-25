@@ -32,6 +32,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `library` | All symbols and footprints of the KiCad libraries in one small file inside the program, a search that understands order numbers and typing mistakes, and the libraries of a project |
 | `package` | Footprints from the dimensions of a package and symbols from a pasted table of pins, as datasheets give them |
+| `parts` | The parts of the user: takes over downloaded zips and KiCad files, new and old, and keeps symbol, footprint and 3D model together |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `simulate` | the circuit of a schematic with the models of its parts: as a SPICE netlist, or simulated, with signals such as `P(U1)` and measurements |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
