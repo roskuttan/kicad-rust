@@ -241,8 +241,13 @@ impl Converter<'_> {
                 self.layers.copper(start + i)
             }
         };
-        let present: Vec<(Layer, Copper)> =
+        let mut present: Vec<(Layer, Copper)> =
             (0..).zip(&all).filter_map(|(i, c)| Some((on(i)?, c.clone()?))).collect();
+        if hole.is_some() && !s.plated {
+            // Copper that the drill takes away completely.
+            let gone = |c: &Copper| c.size.x < drill.x && c.size.y < drill.y;
+            present.iter_mut().filter(|(_, c)| gone(c)).for_each(|(_, c)| *c = bare.clone());
+        }
         let Openings { mask, paste } = openings(self.file, s);
         let through = hole.is_some();
         let mut layers: LayerSet = if through {

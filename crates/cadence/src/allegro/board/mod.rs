@@ -3,22 +3,26 @@
 mod dims;
 mod draw;
 mod layers;
+mod library;
 mod models;
 mod pads;
 mod parts;
 mod rules;
 mod silk;
 mod stackup;
+#[cfg(test)]
+mod tests;
 mod zones;
 
-use super::blocks::{Block, Definitions, Key, Letters};
+use super::blocks::{self, Block, Definitions, Key, Letters};
 use super::file::File;
-use ecad_geom::Geometry;
+use ecad_geom::{Geometry, Pt};
 use ecad_import::board::*;
 use ecad_import::models::Body;
 use ecad_import::{Level, Models, Report, Rules};
 use ecad_poly::PolySet;
 use layers::{Layers, class};
+pub use library::footprint;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The numbers of fields.
@@ -116,6 +120,7 @@ impl<'a> Converter<'a> {
             precision: (file.head.unit.ceil() as i32).max(1),
             thickness: 1_600_000,
             tented: (true, true),
+            origin: Some(Pt::default()),
             ..Board::default()
         };
         let mut c = Converter {

@@ -501,7 +501,7 @@ impl<'a> Converter<'a> {
                 self.report.item(Level::Lost, text, file.string(t.name));
             }
         }
-        self.region_rules(&sets, usual.1.set, [&used, &tracked], &mut out.custom, &mut lowest);
+        self.region_rules(&sets, &usual, [&used, &tracked], &mut out.custom, &mut lowest);
         self.own_pads(&mut out.custom, &sets, &usual.0, &used);
         let holes: Vec<Nm> =
             used.iter().flat_map(|l| HOLES.map(|at| sets.distance(&usual.0, at, *l))).collect();
@@ -770,7 +770,7 @@ impl<'a> Converter<'a> {
     fn region_rules(
         &mut self,
         sets: &Sets,
-        usual: Option<usize>,
+        usual: &(Distances, Widths),
         [used, tracked]: [&[usize]; 2],
         out: &mut Vec<Rule>,
         lowest: &mut Lowest,
@@ -788,15 +788,22 @@ impl<'a> Converter<'a> {
             }
             let (distances, mut widths) = self.said(sets, t.fields, key);
             // Tracks keep the widths of their nets where a region has only the usual set.
-            widths.set = widths.set.filter(|i| Some(*i) != usual);
+            widths.set = widths.set.filter(|i| Some(*i) != usual.1.set);
             let who = Who::region(name);
             if widths != Widths::default() {
                 width_rules(sets, &widths, tracked, &who, None, out, lowest);
             }
+            // Copper is poured as near as everywhere else, where a region wants it to be farther
+            // away.
+            let more = |at: usize| {
+                let all = |by: &Distances| used.iter().map(|l| sets.distance(by, at, *l)).max();
+                all(&distances) > all(&usual.0)
+            };
             let kinds = self.kinds();
             let kinds: Vec<_> = kinds
                 .into_iter()
                 .filter(|k| distances.set.is_some() || distances.own.contains_key(&k.2))
+                .filter(|(a, b, at)| ![*a, *b].contains(&Area) || !more(*at))
                 .collect();
             let mut rules = distance_rules(sets, &distances, &kinds, used, &who, false);
             rules.sort_by_key(|(v, _)| *v);

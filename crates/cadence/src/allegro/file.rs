@@ -172,6 +172,48 @@ pub struct File {
     pub gaps: (usize, usize),
 }
 
+#[cfg(test)]
+impl File {
+    /// A file with these things and texts, whose lengths are in micrometres.
+    pub fn made(role: Role, strings: &[(Key, &str)], blocks: Vec<(Key, Block)>) -> File {
+        let none = Chain::default();
+        let head = Head {
+            version: V174,
+            known: true,
+            role,
+            program: String::new(),
+            objects: blocks.len(),
+            nets: none,
+            stacks: none,
+            areas: none,
+            shapes: none,
+            graphics: none,
+            footprints: none,
+            texts: none,
+            constraints: none,
+            films: none,
+            tables: none,
+            marks: none,
+            definitions: none,
+            unit: 1_000.0,
+            layers: vec![0; 28],
+            strings: 0,
+            end_of_27: 0,
+        };
+        let strings = strings.iter().map(|(k, s)| (*k, (*s).to_owned())).collect();
+        let mut file = File {
+            head,
+            blocks: Vec::new(),
+            keys: Vec::new(),
+            by_key: HashMap::new(),
+            strings,
+            gaps: (0, 0),
+        };
+        blocks.into_iter().for_each(|(key, b)| file.add(key, b));
+        file
+    }
+}
+
 impl File {
     pub fn read(data: &[u8]) -> Option<File> {
         if !is_one(data) {
@@ -365,5 +407,82 @@ impl File {
     /// The value of a field with some code.
     pub fn field(&self, first: Key, owner: Key, code: u16) -> Option<&Value> {
         self.fields(first, owner).find(|f| f.code == code).map(|f| &f.value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file of version 17.4 with two nets and a text, whose lengths are in thousandths of a
+    /// millimetre.
+    fn small() -> Vec<u8> {
+        let mut words = vec![0u32; 1152];
+        words[..4].copy_from_slice(&[0x0014_0900, 3, 1, 3]);
+        words[5] = 3;
+        words[6] = u32::from_le_bytes([0x0a, 0x0d, 0x0a, 0]);
+        // The chain of the nets, by the key after its end and that of the first.
+        words[15 + 5 * 2] = 90;
+        words[15 + 5 * 2 + 1] = 10;
+        words[62] = u32::from_le_bytes(*b"made");
+        words[96] = 3;
+        words[101] = 2;
+        words[155] = 1_000;
+        let mut data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        assert_eq!(data.len(), STRINGS);
+        for (key, text) in [(1u32, "GND\0"), (2, "+5V\0")] {
+            data.extend(key.to_le_bytes());
+            data.extend(text.as_bytes());
+        }
+        for (key, next, name) in [(10u32, 11, 1), (11, 90, 2)] {
+            data.extend([0x1b, 0, 0, 0]);
+            data.extend([key, next, name].iter().flat_map(|w| w.to_le_bytes()));
+            data.extend([0; 11 * 4]);
+        }
+        data.extend([0x31, 0, 0, 0]);
+        data.extend([12u32, 0, 0, 0, 5 << 16, 0].iter().flat_map(|w| w.to_le_bytes()));
+        data.extend(b"hello\0\0\0");
+        data
+    }
+
+    #[test]
+    fn head_texts_and_blocks() {
+        let file = File::read(&small()).expect("a file");
+        assert_eq!((file.head.role, file.head.known), (Role::Board, true));
+        assert_eq!((file.head.unit, file.head.program.as_str()), (1_000.0, "made"));
+        let names: Vec<&str> = file
+            .chain(file.head.nets)
+            .map(|(_, b)| if let Block::Net(n) = b { file.string(n.name) } else { "?" })
+            .collect();
+        assert_eq!(names, ["GND", "+5V"]);
+        assert!(matches!(file.get(12), Some(Block::Letters(l)) if l == "hello"));
+        assert_eq!(file.gaps, (0, 0));
+        assert_eq!(file.place([1_000, 2_000]), Pt { x: 1_000_000, y: -2_000_000 });
+    }
+
+    #[test]
+    fn damaged_files() {
+        let data = small();
+        for end in 0..data.len() {
+            File::read(&data[..end]);
+        }
+        for i in (0..data.len()).filter(|i| *i < 700 || *i >= STRINGS) {
+            for value in [0xff, 0x80, 1] {
+                let mut data = data.clone();
+                data[i] ^= value;
+                if let Some(file) = File::read(&data) {
+                    crate::allegro::convert(&file);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn numbers_of_versions() {
+        let mut data = small();
+        assert!(is_one(&data) && !is_too_old(&data));
+        data[..4].copy_from_slice(&0x0012_0600u32.to_le_bytes());
+        assert!(!is_one(&data) && is_too_old(&data));
+        assert!(!is_one(b"") && !is_too_old(b"<?xml version=\"1.0\"?> and so on, for long enough"));
     }
 }

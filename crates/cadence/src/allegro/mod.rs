@@ -5,5 +5,5 @@ mod board;
 pub mod file;
 pub mod reader;
 
-pub use board::{Converted, convert};
+pub use board::{Converted, convert, footprint};
 pub use file::{is_one, is_too_old};

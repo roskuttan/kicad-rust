@@ -12,6 +12,9 @@ use ecad_import::{Level, Sides, file_name, map_geometry};
 use ecad_poly::PolySet;
 use std::collections::HashMap;
 
+/// How far the lines that replace arcs may be off, in nanometres.
+const ROUND: f64 = 2_000.0;
+
 /// The grey of bodies that are only known by their outline and height.
 const BODY: [f64; 3] = [0.25, 0.25, 0.27];
 
@@ -152,7 +155,15 @@ impl<'a> Converter<'a> {
                 Some(Block::Assignment(a)) => self.nets.get(&a.net).copied().unwrap_or(0),
                 _ => 0,
             };
-            let pads = self.pad(s, file.string(pad.name).trim(), pad, net);
+            let number = file.string(pad.name).trim();
+            let mut pads = self.pad(s, number, pad, net);
+            if let Some(Block::PinNumber(n)) = file.get(placed.number)
+                && let Some(Block::PinName(n)) = file.get(n.name)
+                && let Some(first) = pads.first_mut().filter(|p| p.number == number)
+            {
+                let name = file.string(n.name).trim();
+                first.pin_name = if name == number { "" } else { name }.to_owned();
+            }
             f.pads.extend(pads);
         }
         // Parts are turned over from left to right there, and from top to bottom here.
@@ -174,7 +185,7 @@ impl<'a> Converter<'a> {
             f.fields.push(hidden("Device Type", c.device.as_str(), p.back));
         }
         f.fields.extend(c.others.iter().map(|(n, v)| hidden(n, v.as_str(), p.back)));
-        self.texts(&mut f, key, p);
+        self.texts(&mut f, self.file.from(p.texts, key));
         let mut bounds = Vec::new();
         for first in [p.graphics, p.others, p.areas] {
             for (own, b) in file.from(first, key) {
@@ -186,7 +197,13 @@ impl<'a> Converter<'a> {
     }
 
     /// Something that is drawn in a part. Its places are those of the board.
-    fn part_drawing(&mut self, f: &mut Footprint, key: Key, b: &Block, bounds: &mut Vec<Bound>) {
+    pub fn part_drawing(
+        &mut self,
+        f: &mut Footprint,
+        key: Key,
+        b: &Block,
+        bounds: &mut Vec<Bound>,
+    ) {
         let Some(on) = b.on() else { return };
         if !self.drawn.insert(key) || layers::is_noise(on) || self.is_silk_copy(on, b) {
             return;
@@ -221,9 +238,12 @@ impl<'a> Converter<'a> {
             | class::BOUNDARY
             | class::REGION => {
                 for mut z in self.keepout(key, b) {
-                    z.outline
-                        .iter_mut()
-                        .for_each(|c| *c = ecad_import::map_chain(c, &|p| f.local(p)));
+                    // KiCad takes arcs in a part for others than those in its library, only
+                    // because they lie elsewhere. Copper that was poured around them stays outside.
+                    for c in &mut z.outline {
+                        let own = ecad_import::map_chain(c, &|p| f.local(p));
+                        *c = Chain::from_points(own.flat(ROUND));
+                    }
                     f.zones.push(z);
                 }
             }
@@ -252,7 +272,7 @@ impl<'a> Converter<'a> {
 
     /// Makes one courtyard for each side out of the areas that a part takes up, and a body if
     /// their heights are known.
-    fn courtyards(&mut self, f: &mut Footprint, bounds: Vec<Bound>) {
+    pub fn courtyards(&mut self, f: &mut Footprint, bounds: Vec<Bound>) {
         for back in [false, true] {
             let mut all = PolySet::new();
             bounds.iter().filter(|b| b.back == back).for_each(|b| all.union(&b.area));
@@ -279,7 +299,7 @@ impl<'a> Converter<'a> {
         }
     }
 
-    fn finish(&mut self, f: &mut Footprint) {
+    pub fn finish(&mut self, f: &mut Footprint) {
         let bodies = std::mem::take(&mut self.bodies);
         if f.models.is_empty() && !bodies.is_empty() {
             let file = self.models.make(&f.name, bodies);
@@ -318,9 +338,13 @@ impl<'a> Converter<'a> {
 
     /// The texts of a part. For its name and its values, the best place is kept as that of the
     /// field.
-    fn texts(&mut self, f: &mut Footprint, key: Key, p: &blocks::Placed) {
+    pub fn texts<'b>(
+        &mut self,
+        f: &mut Footprint,
+        all: impl IntoIterator<Item = (Key, &'b Block)>,
+    ) {
         let mut own: Vec<(u8, TextPlace, bool, Text)> = Vec::new();
-        for (key, b) in self.file.from(p.texts, key) {
+        for (key, b) in all {
             let Block::Text(t) = b else { continue };
             if !self.drawn.insert(key) || layers::is_noise(t.on) || self.is_silk_copy(t.on, b) {
                 continue;
@@ -383,7 +407,7 @@ impl<'a> Converter<'a> {
 }
 
 /// An area that a part takes up.
-struct Bound {
+pub struct Bound {
     back: bool,
     area: PolySet,
     low: Nm,
