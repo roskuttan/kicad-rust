@@ -3,13 +3,17 @@
 mod clearance;
 mod courtyards;
 mod describe;
+mod edge;
 mod ends;
 mod holes;
 mod kind;
+mod mask;
 mod numbers;
+mod outline;
 mod physical;
 mod report;
 mod sheet;
+mod silk;
 mod site;
 mod sizes;
 mod texts;
@@ -43,6 +47,11 @@ const CHECKS: &[Check] = &[
     (&[Kind::HoleToHole, Kind::HolesCoLocated], holes::near_holes),
     (COURTYARDS, courtyards::courtyards),
     (TEXTS, texts::texts),
+    (&[Kind::CopperEdgeClearance], edge::copper),
+    (&[Kind::CopperOutsideBoard], edge::outside),
+    (&[Kind::SilkEdgeClearance], edge::silk),
+    (&[Kind::InvalidOutline], outline::outline),
+    (&[Kind::SilkOverlap, Kind::SilkOverCopper], silk),
 ];
 
 const COURTYARDS: &[Kind] = &[
@@ -57,6 +66,12 @@ const TEXTS: &[Kind] =
 
 fn distances(site: &Site) -> Vec<Finding<Kind>> {
     let (mut all, more) = rayon::join(|| clearance::clearances(site), || physical::physical(site));
+    all.extend(more);
+    all
+}
+
+fn silk(site: &Site) -> Vec<Finding<Kind>> {
+    let (mut all, more) = rayon::join(|| silk::overlaps(site), || silk::in_openings(site));
     all.extend(more);
     all
 }

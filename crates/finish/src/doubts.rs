@@ -90,16 +90,20 @@ fn loose(board: &Board) -> Vec<[Anchor; 2]> {
 }
 
 /// How many places break the rules, and what lies at the first of them. Without missing
-/// connections, and without copper areas too close to one of `told`. Also whether the rule file has
-/// a mistake.
-fn broken_rules(board: &Board, told: &[NodeId]) -> (usize, Vec<NodeId>, bool) {
+/// connections, and without copper areas too close to one of `told`, nor the outline if something
+/// was said about it. Also whether the rule file has a mistake.
+fn broken_rules(board: &Board, told: &[NodeId], outline_is_told: bool) -> (usize, Vec<NodeId>, bool) {
     let areas: HashSet<NodeId> = board.zones.iter().map(|z| z.node).collect();
     let checked = ecad_drc::check(board.clone(), false);
     let mut errors = checked.findings.iter().filter(|f| {
         let has = |is: &dyn Fn(&NodeId) -> bool| f.items.iter().any(|i| is(&i.node));
-        let is_told = matches!(f.kind, Kind::Clearance | Kind::HoleClearance)
-            && has(&|n| told.contains(n))
-            && has(&|n| areas.contains(n));
+        let is_told = match f.kind {
+            Kind::Clearance | Kind::HoleClearance => {
+                has(&|n| told.contains(n)) && has(&|n| areas.contains(n))
+            }
+            Kind::InvalidOutline => outline_is_told,
+            _ => false,
+        };
         f.severity == Severity::Error
             && f.excluded.is_none()
             && f.kind != Kind::UnconnectedItems
@@ -128,7 +132,8 @@ pub fn doubts(board: &Board, old: bool) -> Vec<Doubt> {
     }
     let loose = loose(board);
     let [empty, touching] = bad_areas(board);
-    let (broken, places, is_unread) = broken_rules(board, &touching);
+    let outline_is_told = !edge.faults.is_empty() || edge.area.is_empty();
+    let (broken, places, is_unread) = broken_rules(board, &touching, outline_is_told);
     if is_unread {
         let text = "The file with the rules has a mistake, so none of its rules are used";
         add(About::Rules, text.to_owned(), Vec::new());

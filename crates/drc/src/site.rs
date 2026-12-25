@@ -2,11 +2,11 @@
 
 use crate::Kind;
 use crate::report::Report;
-use crate::sheet::Sheet;
+use crate::sheet::{Sheet, Thing, is_drawn};
 use ecad_board::{Board, Layer, LayerSet, NetId, PadStack, Track, ViaKind};
 use ecad_connect::Network;
 use ecad_finding::{Finding, Severity};
-use ecad_geom::{Nm, Pt, pt, round};
+use ecad_geom::{Nm, Pt, Rect, pt, round};
 use ecad_rules::{Checker, Item, Limit, Rules, Setup};
 use ecad_shape::closed::board_outline;
 use ecad_shape::item::Outlines;
@@ -35,7 +35,9 @@ pub(crate) struct Site<'a> {
     pub everything: bool,
     /// How many findings there are besides those that the checks give.
     pub left_out: AtomicUsize,
-    board_area: OnceLock<Area>,
+    /// What the board's outline surrounds, and whether the outline is good.
+    board_area: OnceLock<(Area, bool)>,
+    prints: Vec<OnceLock<Vec<Thing<'a>>>>,
 }
 
 impl<'a> Site<'a> {
@@ -62,12 +64,42 @@ impl<'a> Site<'a> {
             everything,
             left_out: AtomicUsize::new(0),
             board_area: OnceLock::new(),
+            prints: (0..Layer::COUNT).map(|_| OnceLock::new()).collect(),
         }
+    }
+
+    fn edge(&self) -> &(Area, bool) {
+        self.board_area.get_or_init(|| {
+            let closed = board_outline(self.board, self.setup.max_error);
+            (closed.area.into(), closed.is_good)
+        })
     }
 
     /// What the board's outline surrounds. Empty if it is not closed.
     pub fn board_area(&self) -> &Area {
-        self.board_area.get_or_init(|| board_outline(self.board, self.setup.max_error).area.into())
+        &self.edge().0
+    }
+
+    /// The same, but only if nothing is wrong with the outline.
+    pub fn good_area(&self) -> Option<&Area> {
+        Some(&self.edge().0).filter(|area| self.edge().1 && !area.is_empty())
+    }
+
+    /// Everything on a layer that is not copper.
+    pub fn prints(&self, layer: Layer) -> &[Thing<'a>] {
+        // Not in parallel: while it waits for the others, a thread takes up any other work, also
+        // some that needs this very list, and would wait for itself.
+        self.prints[layer.index()].get_or_init(|| {
+            let items = Item::all(self.board).filter(|i| is_drawn(self.board, *i, layer));
+            items.map(|i| Thing::new(self.outlines, i, false, layer)).collect()
+        })
+    }
+
+    /// What a pad is made for, such as `pad_prop_heatsink`.
+    pub fn purpose(&self, item: Item) -> Option<String> {
+        let (Item::Pad(..), doc) = (item, &self.board.doc) else { return None };
+        let property = doc.find(item.node()?, "property")?;
+        Some(doc.text(doc.arg(property, 0)?).into_owned())
     }
 
     /// Whether some part of a shape is on the board. All is, as long as the board has no outline.
@@ -195,6 +227,12 @@ impl Section {
     fn one(layer: Layer) -> Section {
         Section { shape: layer, layers: vec![layer], is_same: false, is_inner: false }
     }
+}
+
+/// The middle of a box.
+pub(crate) fn middle(r: &Rect) -> Pt {
+    let half = |a: Nm, b: Nm| ((a as i64 + b as i64) / 2) as Nm;
+    pt(half(r.min.x, r.max.x), half(r.min.y, r.max.y))
 }
 
 /// The middle between the ends of a track.
