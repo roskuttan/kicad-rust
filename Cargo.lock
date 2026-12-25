@@ -780,6 +780,7 @@ dependencies = [
  "ecad-finding",
  "ecad-geom",
  "ecad-library",
+ "ecad-project",
  "ecad-schematic",
  "ecad-sexpr",
  "rayon",

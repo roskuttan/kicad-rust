@@ -1,11 +1,11 @@
-use ecad_board::Board;
 use ecad_drc::{Finding, Kind, Severity};
 use serde_json::{Value, json};
 use std::process::ExitCode;
 
 pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
     let (mut errors_only, mut all, mut as_json) = (false, false, false);
-    for &option in options {
+    let (variant, options) = crate::variants::taken(options)?;
+    for option in options {
         match option {
             "--errors" => errors_only = true,
             "--all" => all = true,
@@ -13,7 +13,7 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
             other => return Err(format!("unknown option {other}").into()),
         }
     }
-    let checked = ecad_drc::check(Board::open(board.as_ref())?, all);
+    let checked = ecad_drc::check(crate::variants::board(board.as_ref(), variant)?, all);
     let mut found = checked.findings;
     found.retain(|f| !errors_only || f.severity == Severity::Error);
     let missing: Vec<Kind> = ecad_drc::unchecked().collect();

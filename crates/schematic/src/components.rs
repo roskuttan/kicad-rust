@@ -9,6 +9,7 @@ use crate::graphics::{Drawing, DrawingKind};
 use crate::model::{LibSymbol, PinKind, Symbol};
 use crate::netlist::natural_order;
 use crate::nets::Nets;
+use crate::variants::{Difference, by_path};
 use ecad_geom::{Geometry, Rect, pt};
 use ecad_sexpr::markup::unescape;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -60,6 +61,21 @@ pub struct Component {
     /// The name of each unit, with its pins.
     pub units: Vec<(String, Vec<String>)>,
     pub terminals: Vec<Terminal>,
+    /// What is different in which variant. Only for boards, which hold all variants.
+    pub variants: Vec<ComponentVariant>,
+}
+
+/// What is different about a component in one variant. `None` where nothing is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ComponentVariant {
+    pub name: String,
+    pub in_bom: Option<bool>,
+    pub in_simulation: Option<bool>,
+    pub in_position_files: Option<bool>,
+    pub dnp: Option<bool>,
+    /// The library symbol in place of the usual one.
+    pub lib_id: Option<String>,
+    pub fields: Vec<(String, String)>,
 }
 
 /// A pin of a component with the net it is on.
@@ -95,14 +111,26 @@ impl Kept {
             fitted: self.fitted && o.fitted,
         }
     }
+
+    /// With what a variant changes.
+    fn varied(self, d: Option<&Difference>) -> Kept {
+        let Some(d) = d else { return self };
+        Kept {
+            board: d.on_board.unwrap_or(self.board),
+            bom: d.in_bom.unwrap_or(self.bom),
+            simulation: d.in_simulation.unwrap_or(self.simulation),
+            fitted: d.dnp.map_or(self.fitted, |dnp| !dnp),
+        }
+    }
 }
 
 /// The areas of a page, with what each says about the symbols in it.
 struct Areas(Vec<(Area, Kept)>);
 
 impl Areas {
-    fn of(design: &Design, sheet: usize) -> Areas {
+    fn of(design: &Design, sheet: usize, variant: &str) -> Areas {
         let page = design.page(sheet);
+        let path = &design.sheets[sheet].path;
         let doc = &page.doc;
         let says = |a: &Area, name: &str, no: &str| {
             let word = doc.find(a.node, name).and_then(|n| doc.arg(n, 0));
@@ -113,6 +141,11 @@ impl Areas {
             bom: says(a, "in_bom", "no"),
             simulation: says(a, "exclude_from_sim", "yes"),
             fitted: says(a, "dnp", "yes"),
+        };
+        let kept = |a: &Area| {
+            let uses = if variant.is_empty() { Vec::new() } else { by_path(doc, a.node, page.version) };
+            let here = uses.iter().find(|(p, _)| p == path);
+            kept(a).varied(here.and_then(|(_, all)| all.iter().find(|d| d.variant == variant)))
         };
         let with_kept = |a: Area| {
             let kept = kept(&a);
@@ -128,6 +161,7 @@ impl Areas {
 
 struct Gatherer<'a> {
     design: &'a Design,
+    variant: &'a str,
     areas: Vec<Areas>,
     /// By sheet, from the sheet symbols above it.
     above: Vec<Kept>,
@@ -151,7 +185,11 @@ impl Design {
                 });
             }
         }
-        let g = Gatherer::new(self);
+        // The board has the parts as they are without a variant, and beside them what differs.
+        let names = if audience == Audience::Board { self.variants() } else { Vec::new() };
+        let chosen = if audience == Audience::Board { "" } else { self.variant() };
+        let g = Gatherer::new(self, chosen);
+        let others: Vec<Gatherer> = names.iter().map(|v| Gatherer::new(self, &v.name)).collect();
         let mut done = HashSet::new();
         let mut all = Vec::new();
         for (sheet, s) in self.sheets.iter().enumerate() {
@@ -175,7 +213,7 @@ impl Design {
             packages.sort_by(|a, b| natural_order(&reference(a), &reference(b)));
             for mut parts in packages {
                 // The symbol with the lowest id stands for the package.
-                let uuid = |i: usize| self.symbol(&self.parts[i]).uuid.as_str();
+                let uuid = |i: usize| g.symbol(i).uuid.as_str();
                 let Some(at) = (0..parts.len()).min_by_key(|&k| uuid(parts[k])) else { continue };
                 let main = parts.remove(at);
                 parts.push(main);
@@ -185,7 +223,9 @@ impl Design {
                     continue;
                 }
                 let own = terminals.get(part.reference.as_str()).cloned().unwrap_or_default();
-                all.push(g.component(sheet, main, parts, several, own));
+                let mut c = g.component(sheet, main, parts, several, own);
+                c.variants = others.iter().filter_map(|o| o.variant_of(main, &c)).collect();
+                all.push(c);
             }
         }
         all
@@ -197,7 +237,7 @@ impl Design {
 
     /// Tells what goes into a simulation.
     pub fn simulated(&self) -> Simulated<'_> {
-        Simulated(Gatherer::new(self))
+        Simulated(Gatherer::new(self, self.variant()))
     }
 }
 
@@ -231,15 +271,80 @@ impl Simulated<'_> {
 }
 
 impl<'a> Gatherer<'a> {
-    fn new(design: &'a Design) -> Gatherer<'a> {
-        let areas: Vec<Areas> = (0..design.sheets.len()).map(|s| Areas::of(design, s)).collect();
+    fn new(design: &'a Design, variant: &'a str) -> Gatherer<'a> {
+        let areas = |s| Areas::of(design, s, variant);
+        let areas: Vec<Areas> = (0..design.sheets.len()).map(areas).collect();
         let mut packages: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, p) in design.parts.iter().enumerate() {
             packages.entry(p.reference.to_lowercase()).or_default().push(i);
         }
-        let mut g = Gatherer { design, areas, above: Vec::new(), packages };
+        let mut g = Gatherer { design, variant, areas, above: Vec::new(), packages };
         g.above = (0..design.sheets.len()).map(|s| g.kept_above(s)).collect();
         g
+    }
+
+    /// A symbol as it is in the chosen variant, or without any.
+    fn symbol(&self, part: usize) -> &'a Symbol {
+        let part = &self.design.parts[part];
+        match self.variant.is_empty() {
+            true => &self.design.page(part.sheet).symbols[part.symbol],
+            false => self.design.symbol(part),
+        }
+    }
+
+    fn value(&self, part: usize) -> &'a str {
+        let part = &self.design.parts[part];
+        part.plain_value.as_ref().filter(|_| self.variant.is_empty()).unwrap_or(&part.value)
+    }
+
+    /// What is different about a component in the variant of this gatherer. `c` is how it is
+    /// without one.
+    fn variant_of(&self, part: usize, c: &Component) -> Option<ComponentVariant> {
+        let design = self.design;
+        let kept = self.kept(part);
+        let differs = |new: bool, old: bool| (new != old).then_some(new);
+        let mut v = ComponentVariant {
+            name: self.variant.to_owned(),
+            in_bom: differs(kept.bom, c.in_bom),
+            in_simulation: differs(kept.simulation, c.in_simulation),
+            dnp: differs(!kept.fitted, c.dnp),
+            ..ComponentVariant::default()
+        };
+        let part = &design.parts[part];
+        let symbol = &design.page(part.sheet).symbols[part.symbol];
+        if let Some(d) = design.difference(part, self.variant) {
+            let placed = d.in_position_files.unwrap_or(c.in_position_files);
+            v.in_position_files = differs(placed, c.in_position_files);
+            v.lib_id = d.symbol.clone();
+            let varied = design.varied(part.sheet, symbol, d);
+            let mut put = |name: &str, value: &str| {
+                let value = design.symbol_value(symbol, value, part.sheet);
+                v.fields.push((unescape(name), unescape(&value)));
+            };
+            let mut own: Vec<_> = d.fields.iter().collect();
+            own.sort();
+            for (name, value) in own.into_iter().filter(|(n, v)| symbol.field(n) != Some(v)) {
+                put(name, value);
+            }
+            let set = |name: &str| d.fields.iter().any(|(n, _)| n == name);
+            for (old, new) in symbol.fields.iter().zip(&varied.fields) {
+                if old.value != new.value && !set(&new.name) {
+                    put(&new.name, &new.value);
+                }
+            }
+            // Fields that only the other library symbol has.
+            let page = design.page(part.sheet);
+            if let Some(lib) = page.lib(&varied).filter(|_| varied.lib != symbol.lib) {
+                for f in page.lib_fields(lib) {
+                    let is_new = symbol.field(&f.name).is_none() && !set(&f.name);
+                    if is_new && !f.value.is_empty() && !f.name.starts_with("ki_") {
+                        put(&f.name, &f.value);
+                    }
+                }
+            }
+        }
+        let same = ComponentVariant { name: v.name.clone(), ..ComponentVariant::default() };
+        (v != same).then_some(v)
     }
 
     fn kept_above(&self, sheet: usize) -> Kept {
@@ -247,6 +352,7 @@ impl<'a> Gatherer<'a> {
         let s = &self.design.page(above).sheets[symbol];
         let own =
             Kept { board: s.on_board, bom: s.in_bom, simulation: s.in_simulation, fitted: !s.dnp };
+        let own = own.varied(self.design.box_difference(above, symbol, self.variant));
         let around = self.areas[above].around(Rect::of([s.at, s.at + s.size]));
         around.fold(own.and(self.kept_above(above)), |k, (_, a)| k.and(*a))
     }
@@ -254,9 +360,10 @@ impl<'a> Gatherer<'a> {
     /// What a part, the areas it is in and the sheets it is on say together.
     fn kept(&self, part: usize) -> Kept {
         let part = &self.design.parts[part];
-        let s = self.design.symbol(part);
+        let s = &self.design.page(part.sheet).symbols[part.symbol];
         let own =
             Kept { board: s.on_board, bom: s.in_bom, simulation: s.in_simulation, fitted: !s.dnp };
+        let own = own.varied(self.design.difference(part, self.variant));
         let around = self.areas_around(part);
         around.fold(own.and(self.above[part.sheet]), |k, (_, a)| k.and(*a))
     }
@@ -277,8 +384,8 @@ impl<'a> Gatherer<'a> {
     ) -> Component {
         let design = self.design;
         let part = &design.parts[main];
-        let symbol = design.symbol(part);
-        let lib = design.lib(part);
+        let symbol = self.symbol(main);
+        let lib = design.page(part.sheet).lib(symbol);
         let kept = self.kept(main);
         // Every unit can have its own fields. The lowest unit that says something counts.
         let mut units = match several {
@@ -287,22 +394,21 @@ impl<'a> Gatherer<'a> {
         };
         let shown = |i: usize, value: &str| {
             let p = &design.parts[i];
-            unescape(&design.symbol_value(design.symbol(p), value, p.sheet))
+            unescape(&design.symbol_value(self.symbol(i), value, p.sheet))
         };
         let mut fields: Vec<(String, String)> = Vec::new();
         for &i in &units {
-            for f in design.symbol(&design.parts[i]).fields.iter().filter(is_own) {
+            for f in self.symbol(i).fields.iter().filter(is_own) {
                 let name = unescape(&f.name);
                 if !fields.iter().any(|(n, _)| *n == name) {
                     fields.push((name, String::new()));
                 }
             }
         }
-        units.sort_by_key(|&i| (design.parts[i].unit, &design.symbol(&design.parts[i]).uuid));
+        units.sort_by_key(|&i| (design.parts[i].unit, &self.symbol(i).uuid));
         let first = |name: &str| {
             let on = |i: usize| {
-                let s: &Symbol = design.symbol(&design.parts[i]);
-                let field = s.fields.iter().find(|f| unescape(&f.name) == name)?;
+                let field = self.symbol(i).fields.iter().find(|f| unescape(&f.name) == name)?;
                 Some(shown(i, &field.value)).filter(|v| !v.is_empty())
             };
             units.iter().find_map(|&i| on(i)).unwrap_or_default()
@@ -313,7 +419,7 @@ impl<'a> Gatherer<'a> {
         let footprint = first("Footprint");
         fields.push(("Footprint".to_owned(), footprint.clone()));
         fields.extend(["Datasheet", "Description"].map(|n| (n.to_owned(), first(n))));
-        let value = units.iter().map(|&i| unescape(&design.parts[i].value)).find(|v| !v.is_empty());
+        let value = units.iter().map(|&i| unescape(self.value(i))).find(|v| !v.is_empty());
         let top = &design.sheets[sheet].path[1..];
         let sheet_path = match top.split_once('/') {
             Some((_, below)) => format!("/{below}/"),
@@ -345,9 +451,10 @@ impl<'a> Gatherer<'a> {
             jumpers: lib.map_or(Vec::new(), |l| l.jumpers.clone()),
             classes: self.classes(&units).into_iter().collect(),
             units: self.units(&parts),
-            ids: parts.iter().map(|&i| design.symbol(&design.parts[i]).uuid.clone()).collect(),
+            ids: parts.iter().map(|&i| self.symbol(i).uuid.clone()).collect(),
             parts,
             terminals,
+            variants: Vec::new(),
         }
     }
 
@@ -368,7 +475,9 @@ impl<'a> Gatherer<'a> {
                 ("Sheetfile".to_owned(), part(path.file_name())),
             ];
         };
-        let fields = &design.page(above).sheets[symbol].fields;
+        let usual = &design.page(above).sheets[symbol];
+        let own = design.sheets[sheet].own.as_deref().filter(|_| !self.variant.is_empty());
+        let fields = &own.unwrap_or(usual).fields;
         let shown = |f: &crate::Field| {
             let name = match f.name.as_str() {
                 "Sheet name" => "Sheetname",
@@ -387,7 +496,7 @@ impl<'a> Gatherer<'a> {
         let mut all = BTreeSet::new();
         for &i in parts {
             let part = &design.parts[i];
-            let symbol = design.symbol(part);
+            let symbol = self.symbol(i);
             for f in symbol.fields.iter().filter(|f| f.name == NAME) {
                 all.insert(unescape(&design.symbol_value(symbol, &f.value, part.sheet)));
             }

@@ -83,6 +83,7 @@ impl Board {
             items.extend(changed);
         } else {
             self.doc.exchange(&mut nodes);
+            self.read_head();
             if let Some(Before { names, nets, warnings }) = before {
                 items.extend(changed);
                 (self.names, self.nets) = (names, nets);

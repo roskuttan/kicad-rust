@@ -7,7 +7,8 @@ use std::process::ExitCode;
 
 pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
     let (mut errors_only, mut all, mut as_json) = (false, false, false);
-    for &option in options {
+    let (variant, options) = crate::variants::taken(options)?;
+    for option in options {
         match option {
             "--errors" => errors_only = true,
             "--all" => all = true,
@@ -15,7 +16,7 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
             other => return Err(format!("unknown option {other}").into()),
         }
     }
-    let design = Design::load(schematic.as_ref())?;
+    let design = crate::variants::design(schematic, variant)?;
     design.warnings.iter().for_each(|w| eprintln!("warning: {w}"));
     let folder = Path::new(schematic).parent().unwrap_or(Path::new(""));
     let libraries = Libraries::for_project(folder);
