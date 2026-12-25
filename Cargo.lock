@@ -709,6 +709,7 @@ dependencies = [
  "ecad-package",
  "ecad-paper",
  "ecad-parts",
+ "ecad-project",
  "ecad-render",
  "ecad-roles",
  "ecad-rules",

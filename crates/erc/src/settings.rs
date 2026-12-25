@@ -111,9 +111,7 @@ impl Default for Settings {
 impl Settings {
     /// Reads them from the project file next to the schematic.
     pub fn of(design: &Design) -> Settings {
-        let file = design.pages.first().map(|(path, _)| path.with_extension("kicad_pro"));
-        let text = file.and_then(|f| std::fs::read(f).ok());
-        let json = text.and_then(|t| serde_json::from_slice(&t).ok());
+        let json = design.pages.first().and_then(|(p, _)| ecad_project::settings_beside(p));
         json.map_or_else(Settings::default, |j| Settings::read(&j))
     }
 

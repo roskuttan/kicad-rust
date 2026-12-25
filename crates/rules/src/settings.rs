@@ -178,10 +178,7 @@ impl Settings {
         if board.path.as_os_str().is_empty() {
             return Settings::new(board, &Value::Null);
         }
-        let json = std::fs::read(board.path.with_extension("kicad_pro")).ok();
-        let json = json.and_then(|b| serde_json::from_slice(&b).ok());
-        let old = || std::fs::read(board.path.with_extension("pro")).ok();
-        let json = json.or_else(|| old().map(|b| from_old_project(&String::from_utf8_lossy(&b))));
+        let json = ecad_project::settings_beside(&board.path);
         Settings::new(board, &json.unwrap_or(Value::Null))
     }
 
@@ -426,40 +423,6 @@ fn class_condition(kind: &str, v: &Value) -> Option<String> {
     })
 }
 
-
-/// The rules in a project of KiCad 5, the way newer ones hold them.
-fn from_old_project(text: &str) -> Value {
-    const SIZES: [(&str, &str); 9] = [
-        ("MinClearance", "min_clearance"),
-        ("MinTrackWidth", "min_track_width"),
-        ("MinViaDiameter", "min_via_diameter"),
-        ("MinViaDrill", "min_through_hole_diameter"),
-        ("MinThroughDrill", "min_through_hole_diameter"),
-        ("MinMicroViaDiameter", "min_microvia_diameter"),
-        ("MinMicroViaDrill", "min_microvia_drill"),
-        ("MinHoleToHole", "min_hole_to_hole"),
-        ("CopperEdgeClearance", "min_copper_edge_clearance"),
-    ];
-    const FLAGS: [(&str, &str); 2] = [
-        ("RequireCourtyardDefinitions", "legacy_no_courtyard_defined"),
-        ("ProhibitOverlappingCourtyards", "legacy_courtyards_overlap"),
-    ];
-    let lines = text.lines().map(str::trim).skip_while(|&l| l != "[pcbnew]").skip(1);
-    let entries = lines.take_while(|l| !l.starts_with('[')).filter_map(|l| l.split_once('='));
-    let entries: HashMap<&str, &str> = entries.collect();
-    let mut json = serde_json::json!({ "rules": {}, "rule_severities": {}, "zones_allow_external_fillets": true });
-    for (old, new) in SIZES {
-        if let Some(mm) = entries.get(old).and_then(|v| v.parse::<f64>().ok()) {
-            json["rules"][new] = mm.into();
-        }
-    }
-    for (old, new) in FLAGS {
-        if let Some(v) = entries.get(old) {
-            json["rule_severities"][new] = (*v != "0").into();
-        }
-    }
-    serde_json::json!({ "board": { "design_settings": json } })
-}
 
 /// Rules that boards themselves held before KiCad 6 gave them to the project.
 #[derive(Default)]
