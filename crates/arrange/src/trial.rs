@@ -50,6 +50,9 @@ impl Trial {
 
 /// So often new layouts are searched while the best one leaves something open.
 const ROUNDS: u64 = 4;
+/// With more parts than this, a layout and its tracks take minutes. Chance evens out over so many
+/// parts, so that one layout is about as good as the best of several.
+const MANY: usize = 400;
 
 /// Places and routes a board: searches layouts as [`arrange`] does, routes them, and searches others
 /// as long as none of them gets all connections. Gives the best ones with their tracks. If `watch` is
@@ -57,15 +60,28 @@ const ROUNDS: u64 = 4;
 pub fn place_and_route(
     board: &Board, roles: &Roles, options: &Options, compute: &Compute, watch: &Watch,
 ) -> Result<Vec<Trial>, EditError> {
+    place_and_route_with(board, roles, options, compute, watch, &|_| Ok(()))
+}
+
+/// Something that is done to a board between placing and routing, such as adding areas on ground.
+pub type Prepare<'a> = &'a (dyn Fn(&mut Board) -> Result<(), EditError> + Sync);
+
+/// The same, but each board is changed with `prepare` once its parts are placed.
+pub fn place_and_route_with(
+    board: &Board, roles: &Roles, options: &Options, compute: &Compute, watch: &Watch, prepare: Prepare,
+) -> Result<Vec<Trial>, EditError> {
     let mut all: Vec<Trial> = Vec::new();
-    for round in 0..ROUNDS {
-        let options = Options { seed: options.seed.wrapping_add(round), ..options.clone() };
+    let is_large = board.footprints.len() > MANY;
+    for round in 0..if is_large { 1 } else { ROUNDS } {
+        let count = if is_large { 1 } else { options.count };
+        let options = Options { seed: options.seed.wrapping_add(round), count, ..options.clone() };
+        watch.begin("placing the parts");
         let search = || arrange(board, roles.clone(), &options, &|_| !watch.is_stopped());
         let layouts = compute.pool.install(search);
         if layouts.is_empty() {
             break;
         }
-        all.extend(try_out(board, layouts, compute, watch)?);
+        all.extend(try_with(board, layouts, compute, watch, prepare)?);
         best_first(&mut all);
         if all[0].left() == 0 || watch.is_stopped() {
             break;
@@ -78,6 +94,13 @@ pub fn place_and_route(
 /// Routes some layouts for a board at once and gives them back with their tracks, the best one first.
 /// If `watch` is stopped, they are compared by what is routed so far.
 pub fn try_out(board: &Board, layouts: Vec<Proposal>, compute: &Compute, watch: &Watch) -> Result<Vec<Trial>, EditError> {
+    try_with(board, layouts, compute, watch, &|_| Ok(()))
+}
+
+fn try_with(
+    board: &Board, layouts: Vec<Proposal>, compute: &Compute, watch: &Watch, prepare: Prepare,
+) -> Result<Vec<Trial>, EditError> {
+    watch.begin("laying tracks");
     let one = |proposal: Proposal| {
         let mut placed = board.clone();
         let old = old_tracks(&placed, &proposal);
@@ -85,6 +108,7 @@ pub fn try_out(board: &Board, layouts: Vec<Proposal>, compute: &Compute, watch: 
             e.delete(&old)?;
             proposal.apply(e)
         })?;
+        prepare(&mut placed)?;
         let rules = Rules::load(&placed, &Places::new(&placed));
         let routed = route(&placed, &rules, compute, &watch.part());
         Ok(Trial { proposal, routed, placed })

@@ -12,7 +12,7 @@
 
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::num::NonZeroUsize;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 /// What the person has chosen.
@@ -67,6 +67,7 @@ struct Counts {
     stopped: AtomicBool,
     done: AtomicU32,
     total: AtomicU32,
+    stage: Mutex<&'static str>,
 }
 
 impl Watch {
@@ -84,6 +85,17 @@ impl Watch {
     pub fn is_stopped(&self) -> bool {
         let is_stopped = |c: &Arc<Counts>| c.stopped.load(Relaxed);
         is_stopped(&self.own) || self.whole.as_ref().is_some_and(is_stopped)
+    }
+
+    /// Says what the work does now, such as "placing the parts".
+    pub fn begin(&self, stage: &'static str) {
+        let counts = self.whole.as_ref().unwrap_or(&self.own);
+        *counts.stage.lock().unwrap() = stage;
+    }
+
+    /// What was said last, or nothing.
+    pub fn stage(&self) -> &'static str {
+        *self.own.stage.lock().unwrap()
     }
 
     /// Says how far the work is.

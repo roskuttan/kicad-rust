@@ -7,6 +7,7 @@ use crate::cover::cover;
 use crate::edge::{EdgeWish, Facing, facing, notch};
 use crate::frame::{frame, holes_to_corners, heaped, rectangle};
 use crate::region::Region;
+use crate::unit::{self, Ride};
 use ecad_board::{Board, Footprint, Layer, LayerSet, NetId, Pad, PadKind, Zone};
 use ecad_congest::{Layout, Net, Pin};
 use ecad_geom::{Angle, MM, Nm, Pt, Rect, pt};
@@ -78,12 +79,15 @@ pub struct Part {
     /// Where it stays if it is fixed, and otherwise the same as `start`.
     pub home: Place,
     pub is_fixed: bool,
+    /// The part whose place decides where this one is. Its pads and its room count for that one.
+    pub ride: Option<Ride>,
     /// Whether it should be at the edge of the board.
     pub edge: Option<EdgeWish>,
     /// The ends of an opening in the board's edge that it draws itself, in its first pose.
     pub notch: Option<[Pt; 2]>,
     pub shapes: Vec<Shape>,
-    /// Its pads that are pins, as places in [`Footprint::pads`].
+    /// Its pads that are pins, as places in [`Footprint::pads`]. Those of a part that rides on it come
+    /// after them, counted on.
     pub pads: Vec<u32>,
     /// Their numbers.
     pub numbers: Vec<String>,
@@ -120,6 +124,8 @@ pub struct Problem {
     /// Channels that repeat, and parts that should stand in rows.
     pub alike: Alike,
     pub roles: Roles,
+    /// How many pads each part has of its own.
+    before: Vec<u32>,
     /// For each net, what kind of signal it carries.
     pub buses: Vec<Bus>,
     /// What a millimetre away from its first place costs a part, in millimetres of track.
@@ -264,6 +270,8 @@ impl Builder {
             let (front, back) = (p.layers.contains(Layer::F_CU), p.layers.contains(Layer::B_CU));
             // Others keep half a clearance themselves.
             let gap = if has_copper { self.half_clearance } else { self.half_clearance.max(self.hole_clearance - self.half_clearance) };
+            // Some want more room for themselves, such as holes for screws.
+            let gap = gap.max(p.clearance.unwrap_or(0) - self.half_clearance);
             let through = p.drill.is_some() || (front && back);
             for on in [FRONT, BACK] {
                 if (has_copper || p.drill.is_some()) && (through || [front, back][on]) {
@@ -474,7 +482,6 @@ impl Problem {
                 loose.iter().for_each(|&i| stays[i] = true);
             }
         }
-        let mut pins: Vec<Pin> = Vec::new();
         let mut parts: Vec<Part> = Vec::with_capacity(board.footprints.len());
         for (f, role) in board.footprints.iter().zip(&roles.parts) {
             let side = if f.side == Layer::B_CU { BACK } else { FRONT };
@@ -487,22 +494,18 @@ impl Problem {
             let turns = if stays { (angle / 90.0).floor() } else { quarters };
             let start = Place { at: f.transform.translate, pose: (turns as u8) % 4 };
             let mut front = facing(f, role.kind).filter(|_| !is_fixed && base == 0.0);
-            let (first, pads) = builder.shape(f, role.kind, Angle(base), side, front.as_mut());
-            let edge = match is_fixed || base != 0.0 {
+            let (mut first, pads) = builder.shape(f, role.kind, Angle(base), side, front.as_mut());
+            let card = unit::card(f, Angle(base)).filter(|_| has_no_outline && !is_fixed);
+            if let Some(card) = card {
+                first.inside.push((side as u8, card));
+            }
+            let edge = match is_fixed || base != 0.0 || card.is_some() {
                 true => None,
                 false => EdgeWish::new(role.kind, front, &first.extent, crate::state::middle(&first.copper), pads.len()),
             };
             let area = |r: &Rect| r.size().0 as f64 * r.size().1 as f64 / f64::from(MM).powi(2);
             let area = first.boxes[side].iter().map(area).sum();
             let shapes = builder.poses(first);
-            let first_pin = pins.len() as u32;
-            let at = &shapes[start.pose as usize];
-            pins.extend(at.pins.iter().zip(&pads).map(|(p, &pad)| Pin {
-                net: Some(f.pads[pad as usize].net.0),
-                at: p.at + start.at,
-                half: p.half,
-                layers: p.layers,
-            }));
             parts.push(Part {
                 node: f.node,
                 kind: role.kind,
@@ -515,12 +518,34 @@ impl Problem {
                 edge,
                 notch: notch(f).filter(|_| base == 0.0),
                 is_fixed: is_fixed || pads.is_empty() && first_is_empty(&shapes[0]),
+                ride: None,
                 shapes,
                 numbers: pads.iter().map(|&p| f.pads[p as usize].number.clone()).collect(),
                 pads,
-                first_pin,
+                first_pin: 0,
                 area,
             });
+        }
+        if options.only.is_none() {
+            join_units(board, &mut parts, has_no_outline);
+        }
+        let mut pins: Vec<Pin> = Vec::new();
+        for i in 0..parts.len() {
+            parts[i].first_pin = pins.len() as u32;
+            let part = &parts[i];
+            let rider = parts.iter().position(|p| p.ride.is_some_and(|r| r.on == i as u32));
+            let own = &board.footprints[i].pads;
+            let net = |pad: u32| match own.get(pad as usize) {
+                Some(p) => p.net.0,
+                None => rider.map_or(0, |r| board.footprints[r].pads[pad as usize - own.len()].net.0),
+            };
+            let at = &part.shapes[usize::from(part.start.pose)];
+            pins.extend(at.pins.iter().zip(&part.pads).map(|(p, &pad)| Pin {
+                net: Some(net(pad)),
+                at: p.at + part.start.at,
+                half: p.half,
+                layers: p.layers,
+            }));
         }
 
         // Without parts on the back, the room of pins there says nothing that the front does not.
@@ -577,6 +602,7 @@ impl Problem {
             owner,
             pins_of,
             alike: Alike::new(board, &parts),
+            before: board.footprints.iter().map(|f| f.pads.len() as u32).collect(),
             parts,
             region,
             layout,
@@ -592,20 +618,23 @@ impl Problem {
     }
 
     fn add_pulls(&mut self) {
+        let on = |part: u32| self.parts[part as usize].ride.map_or(part, |r| r.on);
         let pin = |r: ecad_roles::PadRef| {
-            self.parts[r.part as usize].pads.iter().position(|&p| p == r.pad).map(|i| i as u32)
+            let lead = on(r.part);
+            let pad = if lead == r.part { r.pad } else { self.before[lead as usize] + r.pad };
+            self.parts[lead as usize].pads.iter().position(|&p| p == pad).map(|i| i as u32)
         };
         let pull = |b: &Bond| {
             let back = b.back.and_then(|(a, b)| Some([pin(a)?, pin(b)?]));
             Some(Pull {
                 kind: b.kind,
-                parts: [b.from.part, b.to.part],
+                parts: [on(b.from.part), on(b.to.part)],
                 pins: [pin(b.from)?, pin(b.to)?],
                 back,
                 weight: weight(b.kind),
             })
         };
-        self.pulls = self.roles.bonds.iter().filter_map(pull).collect();
+        self.pulls = self.roles.bonds.iter().filter_map(pull).filter(|p| p.parts[0] != p.parts[1]).collect();
         for (i, p) in self.pulls.iter().enumerate() {
             for part in p.parts {
                 self.pulls_of[part as usize].push(i as u32);
@@ -613,8 +642,66 @@ impl Problem {
         }
     }
 
+    /// Where a part is when the parts are at these places.
+    pub fn place_of(&self, part: usize, places: &[Place]) -> Place {
+        self.parts[part].ride.map_or(places[part], |r| r.place(places[r.on as usize]))
+    }
+
     pub fn shape(&self, part: usize, place: Place) -> &Shape {
         &self.parts[part].shapes[place.pose as usize]
+    }
+}
+
+/// Makes one of parts that belong around the same origin.
+fn join_units(board: &Board, parts: &mut [Part], is_new: bool) {
+    let opening = |i: usize| facing(&board.footprints[i], Kind::Connector).map(|f| f.quarter);
+    let units = unit::units(board, parts, opening);
+    for (i, ride) in units.into_iter().enumerate() {
+        let Some(ride) = ride else { continue };
+        let lead = ride.on as usize;
+        if parts[i].base.0 != 0.0 || parts[lead].base.0 != 0.0 {
+            continue;
+        }
+        match (parts[lead].is_fixed, parts[i].is_fixed) {
+            (true, true) => {}
+            (true, false) => {
+                parts[i].home = ride.place(parts[lead].start);
+                parts[i].is_fixed = true;
+            }
+            (false, true) => {
+                let back = Ride { on: i as u32, turn: (4 - ride.turn) & 3 };
+                parts[lead].home = back.place(parts[i].start);
+                parts[lead].is_fixed = true;
+            }
+            (false, false) => {
+                let own = &mut parts[i];
+                let shapes = std::mem::replace(&mut own.shapes, vec![Shape::default(); POSES]);
+                let (pads, numbers) = (std::mem::take(&mut own.pads), std::mem::take(&mut own.numbers));
+                let area = std::mem::take(&mut own.area);
+                (own.is_fixed, own.ride, own.edge, own.notch) = (true, Some(ride), None, None);
+                let first = board.footprints[lead].pads.len() as u32;
+                let name = own.reference.clone();
+                let part = &mut parts[lead];
+                for pose in 0..POSES {
+                    let place = ride.place(Place { at: pt(0, 0), pose: pose as u8 });
+                    part.shapes[pose].join(&shapes[usize::from(place.pose)]);
+                }
+                part.pads.extend(pads.iter().map(|p| first + p));
+                part.numbers.extend(numbers.iter().map(|n| format!("{n} ({name})")));
+                part.area += area;
+                if let Some(over) = unit::module(&board.footprints[lead], &board.footprints[i]) {
+                    // It is plugged in from above, and lies over the board.
+                    part.edge = None;
+                    if is_new {
+                        let side = part.side as u8;
+                        for pose in 0..POSES {
+                            let (on, r) = if pose < 4 { (side, over) } else { (1 - side, mirrored(over)) };
+                            part.shapes[pose].inside.push((on, turned(r, pose % 4)));
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -2,9 +2,10 @@
 
 use crate::doubts::{About, Doubt, count, doubts};
 use crate::ground::add_ground;
-use ecad_arrange::{Options, Trial, place_and_route};
+use crate::layers::{wanted, with_layers, with_planes};
+use ecad_arrange::{Options, place_and_route_with};
 use ecad_autoroute::route;
-use ecad_board::{Board, EditError};
+use ecad_board::{Board, EditError, Layer};
 use ecad_compute::{Compute, Watch};
 use ecad_library::Libraries;
 use ecad_roles::{Drawn, Roles};
@@ -22,6 +23,8 @@ pub struct Built {
     pub update: Report,
     /// What is left to people. Nothing if the board can be made.
     pub doubts: Vec<Doubt>,
+    /// How many copper layers a new board got and why, if it is more than two.
+    pub layers: Option<String>,
 }
 
 /// Puts all parts of a schematic on a board and connects them. On a board that has parts already,
@@ -34,32 +37,57 @@ pub fn build(
     compute: &Compute,
     watch: &Watch,
 ) -> Result<Built, EditError> {
+    // Nobody began with the copper yet.
+    let is_empty = |b: &Board| b.tracks.is_empty() && b.vias.is_empty() && b.zones.iter().all(|z| z.keepout.is_some());
+    if is_empty(&board) && let Some(marked) = with_planes(&board) {
+        board = marked;
+    }
     let there: HashSet<NodeId> = board.footprints.iter().map(|f| f.node).collect();
     let components = design.components(&Nets::new(design), Audience::Board);
     let (variants, options) = (design.variants(), ecad_update::Options::default());
     let update = ecad_update::apply(&mut board, &components, &variants, libraries, &options)?;
 
+    let mut layers = None;
     let nodes = board.footprints.iter().map(|f| f.node);
     let new: HashSet<NodeId> = nodes.filter(|n| !there.contains(n)).collect();
     if !new.is_empty() {
         let only = (!there.is_empty()).then_some(new);
-        let roles = Roles::with_hints(&board, &Drawn::of(design));
+        let hints = Drawn::of(design);
+        let mut roles = Roles::with_hints(&board, &hints);
+        let is_bare = board.tracks.is_empty() && board.vias.is_empty();
+        let is_simple = board.layers.iter().filter(|l| l.layer.is_copper()).count() == 2;
+        if there.is_empty() && is_simple && !has_outline(&board) {
+            let (count, why) = wanted(&board, &roles);
+            if count > 2 {
+                board = with_layers(&board, count);
+                roles = Roles::with_hints(&board, &hints);
+            }
+            layers = why.map(|why| format!("{count} copper layers, because {why}"));
+        }
+        if is_bare {
+            // If there is an outline already, the parts are placed for the planes that there will be.
+            add_ground(&mut board, &roles)?;
+        }
+        let with_ground = |b: &mut Board| match is_bare {
+            true => add_ground(b, &roles).map(drop),
+            false => Ok(()),
+        };
         let options = Options { only, ..Options::default() };
-        let found = place_and_route(&board, &roles, &options, compute, watch)?;
+        let found = place_and_route_with(&board, &roles, &options, compute, watch, &with_ground)?;
         if let Some(best) = found.first() {
             board = best.finished()?;
-            if there.is_empty() {
-                board = with_ground(best, board, &roles, compute, watch)?;
-            }
         }
     }
     if board.footprints.iter().any(|f| !f.pads.is_empty()) {
+        watch.begin("laying what is still open");
         let rules = Rules::load(&board, &Places::new(&board));
         route(&board, &rules, compute, watch).copper.add_to(&mut board)?;
     }
+    watch.begin("filling the copper areas");
     let poured = ecad_fill::refill(board.clone());
     board.edit("Fill zones", |e| poured.store(e))?;
 
+    watch.begin("checking the board");
     let missing = missing_parts(&update);
     let mut all = Vec::new();
     if !missing.is_empty() {
@@ -68,30 +96,11 @@ pub fn build(
         all.push(Doubt { about: About::Schematic, text, nodes: Vec::new() });
     }
     all.extend(doubts(&board, false));
-    Ok(Built { board, update, doubts: all })
+    Ok(Built { board, update, doubts: all, layers })
 }
 
-/// The board with ground on both sides. With it most tracks to ground are not needed, so all tracks
-/// are searched anew, and taken if no more connections stay open than in `routed`.
-fn with_ground(
-    layout: &Trial,
-    mut routed: Board,
-    roles: &Roles,
-    compute: &Compute,
-    watch: &Watch,
-) -> Result<Board, EditError> {
-    let mut board = layout.placed().clone();
-    if !add_ground(&mut board, roles)? {
-        return Ok(routed);
-    }
-    let rules = Rules::load(&board, &Places::new(&board));
-    let found = route(&board, &rules, compute, watch);
-    if found.open.len() <= layout.routed.open.len() {
-        found.copper.add_to(&mut board)?;
-        return Ok(board);
-    }
-    add_ground(&mut routed, roles)?;
-    Ok(routed)
+fn has_outline(board: &Board) -> bool {
+    board.shapes.iter().any(|s| s.layers.contains(Layer::EDGE))
 }
 
 /// Parts for which there was no footprint.

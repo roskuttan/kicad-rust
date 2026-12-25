@@ -41,8 +41,15 @@ pub fn frame(board: &Board, parts: &[Part]) -> (Rect, bool) {
     let wide = |p: &Part| p.shapes[0].extent.size().0.max(p.shapes[0].extent.size().1) as f64 / mm;
     let taken: f64 = parts.iter().filter(is_facing).map(wide).sum();
     height = height.max(taken / EDGE_USE / 2.0 / (1.0 + ASPECT));
-    let longest = parts.iter().filter(|p| !p.is_fixed).map(wide).fold(0.0, f64::max) + 2.0;
-    let width = (height * ASPECT).max(longest);
+    // Everything has to fit that must be on the board, such as a card that lies over it.
+    let must = |p: &Part| {
+        let r = p.shapes[0].inside.iter().fold(p.shapes[0].extent, |a, b| a.union(b.1));
+        let (w, h) = (r.size().0 as f64 / mm, r.size().1 as f64 / mm);
+        (w.max(h), w.min(h))
+    };
+    let most = parts.iter().filter(|p| !p.is_fixed).map(must).fold((0.0, 0.0), |a: (f64, f64), b| (a.0.max(b.0), a.1.max(b.1)));
+    height = height.max(most.1 + 2.0);
+    let width = (height * ASPECT).max(most.0 + 2.0);
     let half = pt(((width / 2.0).ceil() * mm) as Nm, ((height / 2.0).ceil() * mm) as Nm);
 
     // Around the parts that have their place, or else where the parts are.

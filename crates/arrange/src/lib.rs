@@ -37,10 +37,11 @@ pub mod spot;
 pub mod state;
 pub mod tidy;
 pub mod trial;
+pub mod unit;
 
 pub use measure::Report;
 pub use proposal::{PartMove, Proposal, old_tracks};
-pub use trial::{Trial, place_and_route, try_out};
+pub use trial::{Prepare, Trial, place_and_route, place_and_route_with, try_out};
 
 use anneal::{Found, Plan, Start, search};
 use ecad_board::Board;

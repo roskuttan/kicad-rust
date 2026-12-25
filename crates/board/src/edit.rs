@@ -355,6 +355,7 @@ impl Edit<'_> {
             doc.append(node, id);
         }
         doc.append(doc.root(), node);
+        self.know(node);
         self.changed.insert(node);
         Ok(node)
     }

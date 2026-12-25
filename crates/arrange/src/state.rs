@@ -8,7 +8,7 @@ use ecad_geom::{Nm, Pt, Rect, pt};
 
 /// Boxes as four lists of numbers, to be compared with one box all at once.
 #[derive(Clone, Debug)]
-struct Bounds {
+pub(crate) struct Bounds {
     min_x: Vec<Nm>,
     min_y: Vec<Nm>,
     max_x: Vec<Nm>,
@@ -16,7 +16,7 @@ struct Bounds {
 }
 
 impl Bounds {
-    fn new(count: usize) -> Bounds {
+    pub fn new(count: usize) -> Bounds {
         let empty = Rect::EMPTY;
         Bounds {
             min_x: vec![empty.min.x; count],
@@ -26,12 +26,12 @@ impl Bounds {
         }
     }
 
-    fn set(&mut self, i: usize, r: Rect) {
+    pub fn set(&mut self, i: usize, r: Rect) {
         (self.min_x[i], self.min_y[i], self.max_x[i], self.max_y[i]) = (r.min.x, r.min.y, r.max.x, r.max.y);
     }
 
     /// Collects the boxes that share area with one.
-    fn find(&self, r: &Rect, out: &mut Vec<u32>) {
+    pub fn find(&self, r: &Rect, out: &mut Vec<u32>) {
         const STEP: usize = 32;
         let mut start = 0;
         while start < self.min_x.len() {
