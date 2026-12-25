@@ -33,6 +33,7 @@ use ecad_board::{Layer, NetId};
 use ecad_geom::{Color, Nm, Pt, Rect};
 use ecad_project::Picture;
 use ecad_sexpr::NodeId;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// Curves are drawn with straight pieces that stay this close to the true curve.
@@ -110,6 +111,7 @@ impl Ink {
     }
 }
 
+/// The shapes on one surface, in the order of their items. So each item is one piece of it.
 #[derive(Clone, Debug)]
 pub struct Sheet {
     pub surface: Surface,
@@ -117,6 +119,24 @@ pub struct Sheet {
     pub vertices: Vec<Vertex>,
     /// Three per triangle.
     pub indices: Vec<u32>,
+}
+
+impl Sheet {
+    /// The bars of an item.
+    pub fn bars_of(&self, item: u32) -> Range<usize> {
+        let first = self.bars.partition_point(|b| b.item < item);
+        let count = self.bars[first..].partition_point(|b| b.item == item);
+        first..first + count
+    }
+
+    /// The triangles of an item. Its corners are three times as many indices.
+    pub fn triangles_of(&self, item: u32) -> Range<usize> {
+        let (all, _) = self.indices.as_chunks::<3>();
+        let owner = |t: &[u32; 3]| self.vertices[t[0] as usize].item;
+        let first = all.partition_point(|t| owner(t) < item);
+        let count = all[first..].partition_point(|t| owner(t) == item);
+        first..first + count
+    }
 }
 
 /// Where a shape came from.

@@ -311,6 +311,15 @@ impl Stage {
         picture.drawn = None;
     }
 
+    /// Leaves some items out of a part, which are in order. `scene` is what it shows.
+    pub fn hide(&mut self, part: Part, scene: &Scene, items: &[u32]) {
+        let picture = &mut self.pictures[part as usize];
+        if let Some(model) = &mut picture.model {
+            model.hide(scene, items);
+            picture.drawn = None;
+        }
+    }
+
     /// How long the board took to draw last time.
     pub fn board_cost(&self) -> Option<Duration> {
         let drawn = self.pictures[Part::Board as usize].drawn.as_ref()?;
