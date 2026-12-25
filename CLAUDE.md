@@ -49,11 +49,11 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | The window | [app-window](docs/notes/app-window.md), [guided-path](docs/notes/guided-path.md) |
 | Schematics | [schematic-parts](docs/notes/schematic-parts.md), [neat-schematics](docs/notes/neat-schematics.md), [electrical-checks](docs/notes/electrical-checks.md), [assembly-variants](docs/notes/assembly-variants.md) |
 | Rules, copper fills, design checks | [design-rules](docs/notes/design-rules.md), [design-checks](docs/notes/design-checks.md) |
-| Placing and routing | [part-placement](docs/notes/part-placement.md), [autorouter](docs/notes/autorouter.md), [router](docs/notes/router.md) |
+| Placing and routing | [part-placement](docs/notes/part-placement.md), [autorouter](docs/notes/autorouter.md), [autorouter-tests](docs/notes/autorouter-tests.md), [router](docs/notes/router.md) |
 | Signals, power, EMC | [signal-guide](docs/notes/signal-guide.md) |
 | Simulation | [simulation](docs/notes/simulation.md), [board-simulation](docs/notes/board-simulation.md) |
 | Libraries | [part-library](docs/notes/part-library.md) |
-| Files of other programs and old KiCad | [importers](docs/notes/importers.md), [easyeda-import](docs/notes/easyeda-import.md), [old-kicad-files](docs/notes/old-kicad-files.md) |
+| Files of other programs and old KiCad | [importers](docs/notes/importers.md), [easyeda-import](docs/notes/easyeda-import.md), [easyeda-pro-format](docs/notes/easyeda-pro-format.md), [old-kicad-files](docs/notes/old-kicad-files.md) |
 | Factory files, PDF | [schematic-to-factory](docs/notes/schematic-to-factory.md), [fabrication-output](docs/notes/fabrication-output.md) |
 | 3D | [board-3d](docs/notes/board-3d.md) |
 | Scripts | [scripting](docs/notes/scripting.md) |
@@ -62,11 +62,11 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 
 | Area | Next |
 | --- | --- |
-| Autorouter | Boards of over 500 connections, pairs, equal lengths, blind vias, graphics card |
+| Autorouter | Pairs and equal lengths (in work), supplies planned wide, ground under fast tracks, 12-layer boards, graphics card, blind vias |
 | Router | Dragging pairs and several tracks at once, length tuning, several tracks side by side |
 | Design checks | Footprints against library and schematic; accepted findings; then live while dragging |
 | Simulation | Voltage drop and heat in the copper, results and plots in the window, behaviour over time, interference, digital parts |
-| Importers | EasyEDA (in work), then others by use; DXF in, STEP out |
+| Importers | EasyEDA Pro (in work), then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
 | Window | Kept blocks in the part chooser, fewer clicks |
 | Not started | Heat and power-loss maps, factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
