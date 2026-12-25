@@ -488,3 +488,82 @@ fn wires_do_not_cross_on_labels() {
     assert_eq!(upright.from.x, 22_540_000);
     assert_eq!((p.lines.len(), p.junctions.len()), (4, 0));
 }
+
+/// A top page with two uses of a page below it.
+fn two_pages(test: &str) -> (std::path::PathBuf, Design) {
+    let folder = std::env::temp_dir().join(format!("ecad-schematic-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let sheet = |uuid: &str, name: &str, y: u32| {
+        format!(
+            "(sheet (at 50 {y}) (size 20 20) (uuid \"{uuid}\") (property \"Sheetname\" \"{name}\" (at 50 {y} 0))
+              (property \"Sheetfile\" \"below.kicad_sch\" (at 50 {y} 0)))"
+        )
+    };
+    let page = |uuid: &str, more: &str| {
+        format!("(kicad_sch (version 20260101) (generator \"x\") (uuid \"{uuid}\") (paper \"A4\") (lib_symbols) {more})")
+    };
+    let top = page("a0", &(sheet("a1", "One", 50) + &sheet("a2", "Two", 100)));
+    std::fs::write(folder.join("top.kicad_sch"), top).unwrap();
+    std::fs::write(folder.join("below.kicad_sch"), page("b0", "")).unwrap();
+    std::fs::write(folder.join("more.kicad_sch"), page("c0", "")).unwrap();
+    let design = Design::load(&folder.join("top.kicad_sch")).unwrap();
+    (folder, design)
+}
+
+#[test]
+fn a_change_of_several_pages_is_one_step() {
+    let (folder, mut d) = two_pages("several");
+    let texts = |d: &Design| -> Vec<String> { d.pages.iter().map(|(_, p)| text(p)).collect() };
+    let start = texts(&d);
+    let paths = |d: &Design| -> Vec<String> { d.sheets.iter().map(|s| s.path.clone()).collect() };
+    assert_eq!(paths(&d), ["/a0", "/a0/a1", "/a0/a2"]);
+    d.edit(1, "Draw", |e| e.add_wire(&[pt(0, 0), pt(MIL, 0)], false).map(drop)).unwrap();
+    let one = texts(&d);
+
+    let wire = [pt(0, MIL), pt(MIL, MIL)];
+    d.edit_all("Both", |all| {
+        all.page(0).add_wire(&wire, false)?;
+        let new = all.page(1).add_wire(&wire, false)?;
+        assert_eq!(all.design().pages[1].1.lines.len(), 1);
+        assert_eq!(all.refresh().pages[1].1.lines.len(), 2);
+        // A new sheet with a page that nothing used so far.
+        let file = "(property \"Sheetfile\" \"more.kicad_sch\" (at 0 0 0))";
+        let name = "(property \"Sheetname\" \"More\" (at 0 0 0))";
+        all.page(0).add(&format!("(sheet (at 90 50) (size 9 9) (uuid \"a3\") {name} {file})"))?;
+        assert_eq!(paths(all.refresh()), ["/a0", "/a0/a1", "/a0/a2", "/a0/a3"]);
+        all.page(2).add_wire(&wire, false)?;
+        // What was read again can still change.
+        all.page(1).translate(&new, pt(0, MIL))
+    })
+    .unwrap();
+    assert_eq!(d.pages[1].1.lines[1].from, pt(0, 2 * MIL));
+    let both = texts(&d);
+    assert_eq!((d.next_undo(), d.next_redo()), (Some("Both"), None));
+
+    assert_eq!(d.undo(), Some((vec![0, 1, 2], "Both".to_owned())));
+    assert_eq!((texts(&d)[..2].to_vec(), paths(&d).len()), (one.clone(), 3));
+    assert_eq!(d.undo(), Some((vec![1], "Draw".to_owned())));
+    assert_eq!(texts(&d)[..2], start);
+    assert_eq!(d.redo().unwrap().0, [1]);
+    assert_eq!(d.redo().unwrap().0, [0, 1, 2]);
+    assert_eq!((texts(&d), paths(&d).len()), (both.clone(), 4));
+
+    // One that fails changes nothing, also after a look in between, and can still be redone past.
+    d.undo();
+    let failed = d.edit_all("Bad", |all| {
+        all.page(0).add_wire(&wire, false)?;
+        assert_eq!(all.refresh().pages[0].1.lines.len(), 1);
+        all.page(1).add_wire(&wire, false)?;
+        Err::<(), _>(EditError::Stopped)
+    });
+    assert!(matches!(failed, Err(EditError::Stopped)));
+    assert_eq!(texts(&d)[..2], one);
+    assert_eq!((d.pages[0].1.lines.len(), d.pages[1].1.lines.len()), (0, 1));
+    assert_eq!(d.next_redo(), Some("Both"));
+    // Nothing done is no step.
+    d.edit_all("Nothing", |all| Ok(all.page(0).page().version)).unwrap();
+    assert_eq!((d.next_undo(), d.next_redo()), (Some("Draw"), Some("Both")));
+    d.redo();
+    assert_eq!(texts(&d), both);
+    std::fs::remove_dir_all(folder).unwrap();
+}

@@ -69,18 +69,18 @@ impl Pages {
         Ok(result)
     }
 
-    /// Takes a change back or makes it again, and shows a sheet with its page. Gives the page
-    /// and the name of the change.
-    pub(crate) fn step(&mut self, back: bool) -> Option<(usize, String)> {
+    /// Takes a change back or makes it again, and shows a sheet with one of its pages. Gives the
+    /// pages and the name of the change.
+    pub(crate) fn step(&mut self, back: bool) -> Option<(Vec<usize>, String)> {
         let path = self.path().to_owned();
-        let (page, label) = if back { self.design.undo() } else { self.design.redo() }?;
+        let (pages, label) = if back { self.design.undo() } else { self.design.redo() }?;
         self.show_again(&path);
-        if self.design.sheets[self.sheet].page != page {
-            let on = self.design.sheets.iter().position(|s| s.page == page);
+        if !pages.contains(&self.design.sheets[self.sheet].page) {
+            let on = self.design.sheets.iter().position(|s| pages.contains(&s.page));
             self.sheet = on.unwrap_or(self.sheet);
         }
         (self.nets, self.classes) = connect(&self.design);
-        Some((page, label))
+        Some((pages, label))
     }
 
     /// Says which sheet is shown in a way that outlives changes.
