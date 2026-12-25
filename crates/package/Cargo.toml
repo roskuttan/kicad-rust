@@ -1,6 +1,6 @@
 [package]
 name = "ecad-package"
-description = "Makes footprints from the dimensions of a package, as a datasheet gives them"
+description = "Makes footprints from the dimensions of a package and symbols from a table of pins, as datasheets give them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

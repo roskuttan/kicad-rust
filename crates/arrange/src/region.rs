@@ -19,6 +19,8 @@ pub struct Region {
     free: [Vec<u32>; 2],
     /// The area of one cell in square millimetres.
     pub cell_area: f64,
+    /// The outer edges of the board, without cutouts.
+    outer: Vec<Ring>,
 }
 
 /// Cells of a row that lie between two places, those only touched included.
@@ -43,6 +45,7 @@ impl Region {
             rows,
             free: [Vec::new(), Vec::new()],
             cell_area: (f64::from(cell) / 1e6).powi(2),
+            outer: area.polygons.iter().map(|p| p.outline.clone()).collect(),
         };
         let mut board = vec![false; columns as usize * rows as usize];
         r.fill(area, &mut board, true);
@@ -134,6 +137,53 @@ impl Region {
         let wide = self.columns as usize + 1;
         let at = |x: usize, y: usize| i64::from(self.free[side][y * wide + x]);
         all - (at(x1, y1) + at(x0, y0) - at(x0, y1) - at(x1, y0))
+    }
+
+    /// How far a point has to go in a direction to be on the board's edge with the board behind it, in
+    /// millimetres. The direction is in quarter turns counterclockwise from the right. Less than 0 if
+    /// it has to go back. Cutouts do not count.
+    pub fn to_edge(&self, p: Pt, quarter: u8) -> f64 {
+        // Turned so that the direction is to the right.
+        let turn = |q: Pt| {
+            let (x, y) = (f64::from(q.x) - f64::from(p.x), f64::from(q.y) - f64::from(p.y));
+            match quarter & 3 {
+                0 => (x, y),
+                1 => (-y, x),
+                2 => (-x, -y),
+                _ => (y, -x),
+            }
+        };
+        // The nearest edge ahead, the one after it, and the nearest behind.
+        let (mut ahead, mut next, mut behind, mut is_inside) = (f64::INFINITY, f64::INFINITY, f64::INFINITY, false);
+        for ring in &self.outer {
+            let Some(&last) = ring.last() else { continue };
+            let mut a = turn(last);
+            for &q in ring {
+                let b = turn(q);
+                if (a.1 > 0.0) != (b.1 > 0.0) {
+                    let x = a.0 - (b.0 - a.0) * a.1 / (b.1 - a.1);
+                    if x < 0.0 {
+                        behind = behind.min(-x);
+                    } else {
+                        is_inside = !is_inside;
+                        next = next.min(x.max(ahead));
+                        ahead = ahead.min(x);
+                    }
+                }
+                a = b;
+            }
+        }
+        let far = match (is_inside, behind.min(next)) {
+            (true, _) => ahead,
+            (false, near) if near.is_infinite() => {
+                // Beside the board.
+                let b = &self.bounds;
+                let gap = |v: Nm, min: Nm, max: Nm| (f64::from(min) - f64::from(v)).max(f64::from(v) - f64::from(max)).max(0.0);
+                -gap(p.x, b.min.x, b.max.x) - gap(p.y, b.min.y, b.max.y) - 10e6
+            }
+            (false, near) => if near == behind { -behind } else { next },
+        };
+        far / 1e6
     }
 
     /// The free area on one side in square millimetres.

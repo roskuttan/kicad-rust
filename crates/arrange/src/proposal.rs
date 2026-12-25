@@ -4,8 +4,8 @@ use crate::measure::{Report, measure};
 use crate::problem::{Part, Place, Problem};
 use crate::state::State;
 use ecad_board::{Board, Edit, EditError, NetId};
-use ecad_geom::{Angle, Pt, pt};
-use ecad_roles::BondKind;
+use ecad_geom::{Angle, Nm, Pt, Rect, format_mm, pt};
+use ecad_roles::{BondKind, Kind};
 use ecad_sexpr::NodeId;
 use std::collections::HashSet;
 
@@ -28,8 +28,12 @@ pub struct PartMove {
 
 #[derive(Clone, Debug)]
 pub struct Proposal {
-    /// All parts that were free to move.
+    /// All parts that were free to move, and holes that went to the corners.
     pub moves: Vec<PartMove>,
+    /// The rectangle to draw as the board's edge, if nobody drew one.
+    pub outline: Option<Rect>,
+    /// Where parts open that edge and draw it themselves.
+    notches: Vec<[Pt; 2]>,
     pub report: Report,
     /// Parts for which there was no room, so that they are in the way of others or off the board.
     pub no_room: Vec<NodeId>,
@@ -56,7 +60,8 @@ impl Proposal {
         let mut state = State::new(problem, places.to_vec());
         let report = measure(problem, &mut state);
         let movable = || (0..problem.parts.len()).filter(|&i| !problem.parts[i].is_fixed);
-        let moves = movable().map(|i| {
+        let was_put = |&i: &usize| !problem.parts[i].is_fixed || problem.parts[i].home != problem.parts[i].start;
+        let moves = (0..problem.parts.len()).filter(was_put).map(|i| {
             let (part, place) = (&problem.parts[i], places[i]);
             PartMove {
                 node: part.node,
@@ -72,11 +77,36 @@ impl Proposal {
         let moves = moves.collect();
         let is_bad = |i: &usize| state.outside_of(*i) > 0.0 || !state.in_the_way(*i).is_empty();
         let no_room = movable().filter(is_bad).map(|i| problem.parts[i].node).collect();
-        Proposal { moves, report, no_room }
+        let outline = problem.new_outline();
+        let is_on_edge = |[a, b]: &[Pt; 2]| {
+            let on = |a: Nm, b: Nm, edge: Nm| (a - edge).abs() < NOTCH_GAP && (b - edge).abs() < NOTCH_GAP;
+            outline.is_some_and(|r| {
+                on(a.x, b.x, r.min.x) || on(a.x, b.x, r.max.x) || on(a.y, b.y, r.min.y) || on(a.y, b.y, r.max.y)
+            })
+        };
+        let notches = problem.parts.iter().zip(places).filter_map(|(p, place)| {
+            let over = |p: Pt| if place.pose & 4 != 0 { pt(p.x, -p.y) } else { p };
+            let angle = Angle(90.0 * f64::from(place.pose & 3));
+            p.notch.map(|n| n.map(|p| over(p).rotated(angle) + place.at))
+        });
+        Proposal { moves, outline, notches: notches.filter(is_on_edge).collect(), report, no_room }
     }
 
-    /// Moves the parts of the board that this was made from.
+    /// Moves the parts of the board that this was made from, and draws its edge if there is none.
     pub fn apply(&self, e: &mut Edit) -> Result<(), EditError> {
+        if let Some(r) = &self.outline {
+            let (kind, lines) = match self.notches.is_empty() {
+                true => ("gr_rect", vec![(r.min, r.max)]),
+                false => ("gr_line", self.lines_around(r)),
+            };
+            let fill = if self.notches.is_empty() { "(fill no) " } else { "" };
+            for (a, b) in lines {
+                let [x, y, to_x, to_y] = [a.x, a.y, b.x, b.y].map(format_mm);
+                e.add(&format!(
+                    r#"({kind} (start {x} {y}) (end {to_x} {to_y}) (stroke (width 0.05) (type default)) {fill}(layer "Edge.Cuts"))"#
+                ))?;
+            }
+        }
         for m in &self.moves {
             let node = [m.node];
             let mut old = m.from_angle.0;
@@ -96,6 +126,35 @@ impl Proposal {
     }
 }
 
+/// So near to the edge, a notch opens it.
+const NOTCH_GAP: Nm = 20_000;
+
+impl Proposal {
+    /// The edge of a board from corner to corner, except for the notches.
+    fn lines_around(&self, r: &Rect) -> Vec<(Pt, Pt)> {
+        let corners = [r.min, pt(r.max.x, r.min.y), r.max, pt(r.min.x, r.max.y)];
+        let mut out = Vec::new();
+        for (i, &from) in corners.iter().enumerate() {
+            let to = corners[(i + 1) % 4];
+            let is_here = |p: &Pt| match i % 2 {
+                0 => (p.y - from.y).abs() < NOTCH_GAP,
+                _ => (p.x - from.x).abs() < NOTCH_GAP,
+            };
+            let far = |p: &Pt| p.distance(from);
+            let mut here: Vec<[Pt; 2]> = self.notches.iter().filter(|n| n.iter().all(is_here)).copied().collect();
+            here.iter_mut().for_each(|n| n.sort_by(|a, b| far(a).total_cmp(&far(b))));
+            here.sort_by(|a, b| far(&a[0]).total_cmp(&far(&b[0])));
+            let mut at = from;
+            for [start, end] in here {
+                out.push((at, start));
+                at = end;
+            }
+            out.push((at, to));
+        }
+        out
+    }
+}
+
 /// The tracks and vias that led to parts that move, except for locked ones. They fit no longer.
 pub fn old_tracks(board: &Board, proposal: &Proposal) -> Vec<NodeId> {
     let moved: HashSet<NodeId> = proposal.moves.iter().filter(|m| m.is_change()).map(|m| m.node).collect();
@@ -109,6 +168,16 @@ pub fn old_tracks(board: &Board, proposal: &Proposal) -> Vec<NodeId> {
 /// The strongest bond that brought a part to its place, in words.
 fn reason(problem: &Problem, state: &State, i: usize) -> String {
     let own = &problem.parts[i];
+    if own.is_fixed {
+        return "where it holds the board".into();
+    }
+    if let Some(edge) = own.edge.as_ref().filter(|e| e.cost(&problem.region, state.places[i]) < 2.0 * e.weight) {
+        return match (edge.is_facing, own.kind) {
+            (true, Kind::Connector) => "to the edge, with its opening outwards",
+            (true, Kind::Chip | Kind::Regulator) => "to the edge, with its antenna away from the copper",
+            _ => "to the edge, where it can be reached",
+        }.into();
+    }
     // Bonds lead from the part that belongs to another one.
     let pulls = problem.pulls_of[i].iter().map(|&k| &problem.pulls[k as usize]);
     let pulls = pulls.filter(|p| p.parts[0] as usize == i);
