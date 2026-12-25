@@ -35,6 +35,10 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         if count == 2 {
             ids.sort_unstable();
         }
+        // KiCad tells only the last item of these, we all of them.
+        if is(&[Kind::SkewOutOfRange, Kind::TooManyVias]) {
+            ids.drain(..ids.len().saturating_sub(1));
+        }
         // Of an outline's lines KiCad tells the first that is too close, we the closest.
         let edge = if is_edge && ids.len() > 1 { ids.remove(0).to_owned() } else { String::new() };
         // Markers of courtyards are in the middle of what they share, those of KiCad anywhere there.

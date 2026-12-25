@@ -10,6 +10,7 @@ mod ends;
 mod given;
 mod holes;
 mod kind;
+mod lengths;
 mod lines;
 mod mask;
 mod microvias;
@@ -34,7 +35,7 @@ pub use ecad_finding::{Finding, Involved, Severity};
 pub use kind::Kind;
 
 use ecad_board::Board;
-use ecad_connect::settle_nets;
+use ecad_connect::{Network, Paths, WithPaths, settle_nets};
 use ecad_rules::{RuleError, Rules};
 use ecad_shape::{Places, item::Outlines};
 use rayon::prelude::*;
@@ -76,6 +77,7 @@ const CHECKS: &[Check] = &[
     (&[Kind::UnresolvedVariable, Kind::GenericWarning, Kind::GenericError], variables::variables),
     (&[Kind::AssertionFailure], given::assertions),
     (&[Kind::MissingTuningProfile, Kind::GenericWarning], given::net_classes),
+    (&[Kind::LengthOutOfRange, Kind::SkewOutOfRange, Kind::TooManyVias], lengths::lengths),
     (&[Kind::TrackAngle], lines::track_angles),
     (&[Kind::TrackSegmentLength], lines::track_pieces),
     (&[Kind::CopperSliver], slivers::slivers),
@@ -142,8 +144,11 @@ pub fn check(mut board: Board, everything: bool) -> Checked {
     let rules = Rules::load(&board, &Places::new(&board));
     let places = Places::with_rules(&board, &rules);
     let outlines = Outlines::new(&board, &rules);
+    let network = Network::new(&outlines);
+    let paths = Paths::new(&network);
+    let places = WithPaths { shapes: &places, paths: &paths };
     let check = rules.on(&board, &places);
-    let site = Site::new(&outlines, &check, everything);
+    let site = Site::new(&network, &check, everything);
     let wanted = CHECKS.par_iter().with_max_len(1).filter(|c| c.0.iter().any(|&k| site.wants(k)));
     let mut findings: Vec<_> = wanted.flat_map_iter(|c| c.1(&site)).collect();
     let ids = |f: &Finding<Kind>| f.items.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>();

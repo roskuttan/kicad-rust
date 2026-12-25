@@ -27,7 +27,7 @@ pub(crate) struct Site<'a> {
     pub rules: &'a Rules,
     pub check: &'a Checker<'a>,
     pub setup: &'a Setup,
-    pub network: Network<'a>,
+    pub network: &'a Network<'a>,
     /// The copper layers that the board has.
     pub copper: LayerSet,
     /// Tracks and vias in the order of the file.
@@ -44,16 +44,17 @@ pub(crate) struct Site<'a> {
 }
 
 impl<'a> Site<'a> {
-    pub fn new(outlines: &'a Outlines<'a>, check: &'a Checker<'a>, everything: bool) -> Site<'a> {
+    pub fn new(network: &'a Network<'a>, check: &'a Checker<'a>, everything: bool) -> Site<'a> {
+        let outlines = network.contacts.outlines;
         let board = outlines.board;
         let rules = check.rules;
         let mut tracks: Vec<Item> = board.tracks.iter().map(Item::Track).collect();
         tracks.extend(board.vias.iter().map(Item::Via));
         tracks.sort_by_key(|t| t.node());
         let enabled: LayerSet = board.layers.iter().map(|l| l.layer).collect();
-        let (copper, network) = (enabled & LayerSet::ALL_COPPER, Network::new(outlines));
+        let copper = enabled & LayerSet::ALL_COPPER;
         let layers: Vec<Layer> = copper.iter().collect();
-        let sheets = layers.into_par_iter().map(|l| Sheet::new(outlines, &network, l)).collect();
+        let sheets = layers.into_par_iter().map(|l| Sheet::new(outlines, network, l)).collect();
         Site {
             board,
             outlines,
