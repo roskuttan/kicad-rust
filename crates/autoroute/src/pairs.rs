@@ -36,6 +36,8 @@ pub struct Pair {
     pub gap: Vec<f64>,
     /// How far apart its tracks have to be at least.
     pub clearance: f64,
+    /// Whether its impedance and equal lengths matter. Other pairs should only lie together.
+    pub is_fast: bool,
     /// The width and gap to take on each layer where the lines above find no room.
     pub narrow: Vec<(f64, f64)>,
 }
@@ -126,7 +128,11 @@ pub fn find(board: &Board, intent: &Intent, checker: &Checker<'_>, layers: &[Lay
     let mut out = Vec::new();
     for (p, n) in intent.pairs() {
         let class = checker.rules.net_class(p);
-        let mut pair = Pair { nets: [p.0, n.0], width: Vec::new(), gap: Vec::new(), clearance: 0.0, narrow: Vec::new() };
+        let net = &intent.nets[p.0 as usize];
+        let is_fast = net.ohms.is_some() || net.bus.is_fast();
+        // What KiCad gives to all classes is not anyone's choice.
+        let is_chosen = (class.get(Size::PairWidth), class.get(Size::PairGap)) != (Some(200_000), Some(250_000));
+        let mut pair = Pair { nets: [p.0, n.0], width: Vec::new(), gap: Vec::new(), clearance: 0.0, is_fast, narrow: Vec::new() };
         for (l, &layer) in layers.iter().enumerate() {
             let track = |net: NetId| Track {
                 node: board.doc.root(), start: Default::default(), end: Default::default(), mid: None,
@@ -156,6 +162,9 @@ pub fn find(board: &Board, intent: &Intent, checker: &Checker<'_>, layers: &[Lay
                 if let Some(found) = good(gap, &mut known).or_else(|| good(limit(clearance), &mut known)) {
                     best = found;
                 }
+            }
+            if !is_fast && !is_chosen && !is_ruled {
+                best = (class.get(Size::TrackWidth).unwrap_or(best.0).min(best.0), limit(clearance));
             }
             pair.width.push(best.0.clamp(least, most) as f64);
             pair.gap.push(best.1 as f64);

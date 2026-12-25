@@ -292,10 +292,28 @@ impl<'a> Router<'a> {
         self.route_again(net);
     }
 
-    fn route_again(&mut self, net: u32) {
+    /// Takes everything off that was routed for a net.
+    pub fn clear(&mut self, net: u32) {
         while !self.routes[net as usize].wires.is_empty() {
             self.remove(net, 0);
         }
+    }
+
+    /// Whether the way of a pair is much longer than it would have to be.
+    pub fn has_detour(&self, net: u32) -> bool {
+        /// So much longer, in nanometres and as a part.
+        const MORE: (f64, f64) = (5.0 * MM, 1.4);
+        self.routes[net as usize].wires.iter().any(|w| {
+            let points: Vec<Vec2> = w.nodes.iter().map(|&n| self.maps.place(self.layer(n), n as usize % self.maps.grid.sheet)).collect();
+            let long: f64 = points.windows(2).map(|p| (p[1] - p[0]).length()).sum();
+            let d = points[points.len() - 1] - points[0];
+            let (far, near) = (d.x.abs().max(d.y.abs()), d.x.abs().min(d.y.abs()));
+            long > MORE.0 + MORE.1 * (far - near + near * std::f64::consts::SQRT_2)
+        })
+    }
+
+    fn route_again(&mut self, net: u32) {
+        self.clear(net);
         self.costs.conflict = f32::INFINITY;
         self.route(&[(net, Vec::new())]);
     }

@@ -257,7 +257,9 @@ impl Splitter<'_> {
             *paths[line][count - 1].last_mut().unwrap() = fans[1];
         }
         let halves = |i: usize| self.pair.width[m.legs[i].0] / 2.0;
-        self.make_even(&mut paths, m, &sides, &halves);
+        if self.pair.is_fast {
+            self.make_even(&mut paths, m, &sides, &halves);
+        }
         let mut out: Lines = [Vec::new(), Vec::new()];
         for line in 0..2 {
             for (i, path) in paths[line].iter().enumerate() {

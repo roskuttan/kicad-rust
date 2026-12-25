@@ -136,6 +136,13 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         return Err(again());
     }
     router.improve_plan(&nets(&links));
+    // Pairs that only should lie together are not worth a long way around.
+    let (near, far) = links.into_iter().partition::<Vec<Link>, _>(|l| router.task.pairs[l.pair].is_fast || !router.has_detour(l.net));
+    links = near;
+    if !far.is_empty() {
+        router.say(|| format!("{} pairs would have to go a long way around", far.len()));
+        far.iter().for_each(|l| router.clear(l.net));
+    }
     let mut tidy = tidy::drawn(&mut router, &nets(&links));
     let mut made = split::split(&mut router, &mut tidy, &links);
     router.say(|| format!("{} of {} pairs lie side by side", made.len(), links.len()));
