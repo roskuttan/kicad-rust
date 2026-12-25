@@ -7,6 +7,7 @@ use crate::facts::Unit;
 use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
+use crate::kept::Kept;
 use crate::moving::{Moving, Step};
 use crate::pages::is_fill;
 use crate::panels::Palette;
@@ -59,6 +60,8 @@ pub enum Request {
     /// Wants to know the graphics cards, as `Event::Cards`.
     FindCards,
     Close,
+    /// `App::kept` is another now.
+    Keep,
     /// Puts text on the clipboard.
     Copy(String),
     /// Wants the text of the clipboard, as `Event::Paste`.
@@ -87,6 +90,7 @@ macro_rules! commands {
 commands! {
     New "New project…" "Ctrl N",
     Open "Open…" "Ctrl O",
+    Start "Go to the start screen" "",
     Search "Search" "Ctrl K",
     Save "Save" "Ctrl S",
     Undo "Undo" "Ctrl Z",
@@ -148,7 +152,7 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Search | Units | Preferences => true,
+            New | Open | Start | Search | Units | Preferences => true,
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
@@ -185,7 +189,7 @@ impl Command {
         use Command::*;
         let looks =
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
-                || matches!(self, Units | Preferences | Panels | Loose | Follow)
+                || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
                 || matches!(self, ZoomToSelection | Guide);
         !looks
     }
@@ -326,6 +330,11 @@ pub struct App {
     pub now: f64,
     pub(crate) wake: Wake,
     pub guide: Guide,
+    /// The start screen is seen, although something is open.
+    pub(crate) at_start: bool,
+    pub kept: Kept,
+    /// The folder in which new projects are made without asking.
+    pub home: Option<PathBuf>,
 }
 
 impl App {
@@ -378,6 +387,9 @@ impl App {
             now: 0.0,
             wake,
             guide: Guide::default(),
+            at_start: false,
+            kept: Kept::default(),
+            home: None,
         }
     }
 
@@ -440,12 +452,13 @@ impl App {
             self.views.clear();
             self.other = None;
             self.behind = false;
-            self.forget_path();
+            self.forget_path(&doc.path);
             if doc.is_schematic() && self.camera.flipped() {
                 self.camera.flip();
             }
         }
         self.depth.forget(!again);
+        self.at_start = false;
         self.requests.push(Request::Recent);
         self.recent.retain(|p| *p != doc.path);
         self.recent.insert(0, doc.path.clone());
@@ -650,6 +663,7 @@ impl App {
         match command {
             Command::New => self.requests.push(Request::NameProject),
             Command::Open => self.requests.push(Request::ChooseFile),
+            Command::Start => self.at_start = true,
             Command::Search => self.palette = Some(Palette::new(self.doc.as_ref())),
             Command::Save => self.save(None),
             Command::Undo => self.undo_or_redo(true),
@@ -860,7 +874,7 @@ impl App {
                 self.file_over = false;
                 self.leave(Next::Open(path));
             }
-            Event::Create(path) => self.create(&path),
+            Event::Create(path) => drop(self.create(&path)),
             Event::LostFocus => {
                 self.space = false;
                 self.drag = None;
@@ -944,6 +958,11 @@ impl App {
             if !self.settle() {
                 return;
             }
+        }
+        if self.at_start && self.palette.is_none() && !mods.command {
+            // The project behind the start screen is not for letters now.
+            self.at_start = key != Key::Escape;
+            return;
         }
         if self.palette.is_some() {
             if mods.command && key == Key::Letter('k') {

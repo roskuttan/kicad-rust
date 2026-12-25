@@ -86,3 +86,46 @@ fn f1_opens_the_card_and_escape_closes_a_lesson() {
     p.presses(Key::F1);
     assert!(!p.app.guide.shown);
 }
+
+#[test]
+fn a_course_begins_in_a_project_of_its_own_and_goes_on_there() {
+    let home = std::env::temp_dir().join(format!("ecad-course-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let (mut p, _) = Person::with_schematic("course");
+    p.app.home = Some(home.clone());
+    p.waits_for_the_path();
+    let before = p.doc().path.clone();
+
+    // Escape leads back to what was open.
+    p.app.run(Command::Start);
+    p.wait(0.1);
+    assert!(p.app.is_at_start());
+    p.presses(Key::Escape);
+    assert!(!p.app.is_at_start());
+
+    let light = ecad_guide::course("light").unwrap();
+    let opens = |p: &mut Person| {
+        while p.app.is_loading() || p.app.is_loading_other() {
+            std::thread::sleep(Duration::from_millis(1));
+            p.wait(0.01);
+        }
+        p.waits_for_the_path();
+    };
+    p.app.take_course(light);
+    opens(&mut p);
+    let file = home.join("Light an LED/Light an LED.kicad_sch");
+    assert_eq!(p.doc().path, file);
+    assert_eq!(p.app.kept.courses, [(file.clone(), "light".to_owned())]);
+    assert!(p.app.guide.shown);
+    assert_eq!(p.app.guide.run().unwrap().task().unwrap().0, 0);
+
+    // Another project has no course, and the course is found again.
+    p.app.open(before);
+    opens(&mut p);
+    assert!(p.app.guide.run().is_none() && !p.app.guide.shown);
+    p.app.take_course(light);
+    opens(&mut p);
+    assert_eq!(p.doc().path, file);
+    assert_eq!(p.app.kept.courses.len(), 1);
+    std::fs::remove_dir_all(&home).unwrap();
+}

@@ -92,7 +92,7 @@ fn draw_block(ui: &mut Ui, at: Area, block: &Block, seen: Area, time: f64) -> f3
             if area.bottom() > seen.y && area.y < seen.bottom() {
                 ui.fill(area, 8.0, theme::FIELD);
                 let x = area.x + (area.w - f.size[0]) / 2.0;
-                draw_figure(ui, [x, area.y + 8.0], f, time);
+                draw_figure(ui, [x, area.y + 8.0], f, time, true);
             }
             area.h
         }
@@ -131,8 +131,9 @@ fn ink(p: Pencil) -> Color {
     }
 }
 
-/// Draws a figure with its top left corner at `o`. `time` moves what flows.
-pub(crate) fn draw_figure(ui: &mut Ui, o: [f32; 2], figure: &Figure, time: f64) {
+/// Draws a figure with its top left corner at `o`. `time` moves what flows, if it
+/// is `alive`.
+pub(crate) fn draw_figure(ui: &mut Ui, o: [f32; 2], figure: &Figure, time: f64, alive: bool) {
     let on = |p: &[f32; 2]| [o[0] + p[0], o[1] + p[1]];
     for mark in &figure.marks {
         match mark {
@@ -142,6 +143,9 @@ pub(crate) fn draw_figure(ui: &mut Ui, o: [f32; 2], figure: &Figure, time: f64) 
                 }
             }
             Drawn::Flow { points, pencil } => {
+                if !alive {
+                    continue;
+                }
                 let points: Vec<_> = points.iter().map(on).collect();
                 flow(ui, &points, ink(*pencil), time);
             }
@@ -183,7 +187,7 @@ pub(crate) fn draw_figure(ui: &mut Ui, o: [f32; 2], figure: &Figure, time: f64) 
             }
         }
     }
-    if figure.is_alive() {
+    if alive && figure.is_alive() {
         ui.moving = true;
     }
 }

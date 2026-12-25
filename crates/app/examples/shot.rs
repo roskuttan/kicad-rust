@@ -48,6 +48,9 @@ fn main() -> Outcome<()> {
     let stage = Stage::new(device, queue, texture.format());
     let mut app = App::new(size, scale, Arc::new(|| {}));
     app.depth.folder = std::env::var_os("ECAD_MODELS").map(Into::into);
+    // Where courses put their projects.
+    app.home = std::env::var_os("ECAD_HOME").map(Into::into);
+    app.recent = ecad_app::recent::load();
     let mut run = Run { app, stage, texture, size, now: 0.0, took: 0.0 };
     if board != "-" {
         let from = Instant::now();

@@ -572,9 +572,11 @@ dependencies = [
  "ecad-board",
  "ecad-fab",
  "ecad-geom",
+ "ecad-intent",
  "ecad-library",
  "ecad-render",
  "ecad-roles",
+ "ecad-rules",
  "ecad-scene",
  "ecad-schematic",
  "ecad-script",
@@ -679,6 +681,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-intent"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-schematic",
+ "ecad-sexpr",
+]
+
+[[package]]
 name = "ecad-library"
 version = "0.1.0"
 dependencies = [
@@ -747,6 +761,22 @@ dependencies = [
  "ecad-geom",
  "ecad-schematic",
  "ecad-sexpr",
+]
+
+[[package]]
+name = "ecad-route"
+version = "0.1.0"
+dependencies = [
+ "earcut",
+ "ecad-board",
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-scene",
+ "ecad-sexpr",
+ "ecad-shape",
+ "serde_json",
 ]
 
 [[package]]

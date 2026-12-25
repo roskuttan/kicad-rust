@@ -11,10 +11,13 @@
 //! What to do, in a few sentences.
 //! ```
 //!
+//! A figure before the first task stands for the course, written as in lessons.
+//!
 //! All `goal:` lines of a task must hold, and of the parts of a line between ` or ` one:
 //! `part PATTERN`, `joined END END` where an end is `PATTERN.PIN` or `net:NAME`, `valued PATTERN`,
 //! `net NAME` and `stage NAME`. Patterns take `*` for anything and `|` between choices.
 
+use crate::figure::Figure;
 use crate::on_page::short;
 use crate::path::{Path, Stage, State};
 use ecad_schematic::{Design, Nets, unescape};
@@ -64,6 +67,8 @@ pub struct Course {
     pub minutes: u32,
     /// From 1.
     pub level: u32,
+    /// At most 132 by 88.
+    pub figure: Option<Figure>,
     pub tasks: Vec<Task>,
 }
 
@@ -219,8 +224,16 @@ fn parse(id: &'static str, text: &str) -> Result<Course, String> {
         short: line("short:")?,
         minutes: number("minutes:")?,
         level: number("level:")?,
+        figure: figure(head)?,
         tasks,
     })
+}
+
+fn figure(head: &str) -> Result<Option<Figure>, String> {
+    let mut lines = head.lines();
+    let size = lines.by_ref().find_map(|l| l.strip_prefix("```figure "));
+    let drawn = lines.take_while(|l| !l.starts_with("```"));
+    size.map(|size| Figure::parse(size.trim(), drawn)).transpose()
 }
 
 fn task(text: &str) -> Result<Task, String> {
@@ -255,6 +268,8 @@ mod tests {
     fn every_course_can_be_read() {
         for (id, text) in TEXTS {
             let c = parse(id, text).unwrap_or_else(|e| panic!("{id}: {e}"));
+            let size = c.figure.as_ref().map(|f| f.size);
+            assert!(size.is_some_and(|s| s[0] <= 132.0 && s[1] <= 88.0), "{id}: {size:?}");
             for t in &c.tasks {
                 assert!(t.title.chars().count() <= 44, "{id}: “{}” is long", t.title);
                 assert!(t.says.chars().count() <= 300, "{id}: “{}” says a lot", t.title);

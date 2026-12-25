@@ -10,7 +10,6 @@ use crate::search::{self, Action, Entry};
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
 use ecad_scene::Surface;
-use std::path::PathBuf;
 
 pub const BAR: f32 = 44.0;
 pub const SIDE: f32 = 264.0;
@@ -55,7 +54,9 @@ impl App {
             || self.prefs_open
             || self.question.is_some()
             || self.menu.is_some();
-        if self.doc.is_some() {
+        if self.is_at_start() {
+            self.start(window);
+        } else {
             let bar = self.bar(window);
             if self.panels {
                 // Below the bar if there is no room next to it.
@@ -70,13 +71,13 @@ impl App {
             if self.panels {
                 self.guide(window);
             }
-        } else {
-            self.start(window);
         }
         if let Some((under, command)) = self.tip.take() {
             self.hint(under, command, window);
         }
-        self.lesson_panel(window);
+        if !self.is_at_start() {
+            self.lesson_panel(window);
+        }
         self.progress_note(window);
         self.notices(window);
         self.ui.blocked = false;
@@ -124,8 +125,12 @@ impl App {
         let area = Area::new(theme::MARGIN, theme::MARGIN, fixed + name_width + search, BAR);
         self.ui.panel(area);
         let mut row = area.inset(6.0, 6.0);
-        if self.ui.icon_button("open", row.cut_left(34.0), Icon::Folder, false) {
-            self.run(Command::Open);
+        let place = row.cut_left(34.0);
+        if self.ui.icon_button("start", place, Icon::Folder, false) {
+            self.run(Command::Start);
+        }
+        if self.ui.hovers(place) {
+            self.tip = Some((place, Command::Start));
         }
         row.cut_left(4.0);
         // Before the name, so that it stays under the pointer when the name changes.
@@ -479,62 +484,6 @@ impl App {
             self.run(Command::NextLoose);
         }
         place.right()
-    }
-
-    fn start(&mut self, window: Area) {
-        if self.is_loading() {
-            return;
-        }
-        let recent = self.recent.clone();
-        let height =
-            150.0 + if recent.is_empty() { 0.0 } else { 38.0 + recent.len() as f32 * 44.0 };
-        let (w, h) = (420.0f32.min(window.w - 24.0), height.min(window.h - 24.0));
-        let area = Area::new((window.w - w) / 2.0, (window.h - h) / 2.0, w, h);
-        self.ui.panel(area);
-        let mut rest = area.inset(24.0, 0.0);
-        rest.cut_top(22.0);
-        let head = text(20.0, theme::TEXT).semibold();
-        self.ui.text(rest.cut_top(28.0), Side::Left, "Open a project", head);
-        let hint = "Drop a KiCad project, board or schematic here, or start one.";
-        self.ui.text(rest.cut_top(24.0), Side::Left, hint, text(theme::BODY, theme::QUIET));
-        rest.cut_top(12.0);
-        let mut row = rest.cut_top(34.0);
-        if self.ui.main_button("Choose a file", row.cut_left(130.0)) {
-            self.run(Command::Open);
-        }
-        row.cut_left(8.0);
-        let place = row.cut_left(130.0);
-        self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
-        if self.ui.button("new project", place, "New project", false) {
-            self.run(Command::New);
-        }
-        if recent.is_empty() {
-            return;
-        }
-        rest.cut_top(22.0);
-        let quiet = text(theme::SMALL, theme::QUIET);
-        self.ui.text(rest.cut_top(22.0), Side::Left, "Recent", quiet);
-        let mut open: Option<PathBuf> = None;
-        for (i, path) in recent.iter().enumerate() {
-            let row = rest.cut_top(44.0);
-            let row = Area::new(row.x - 10.0, row.y, row.w + 20.0, row.h);
-            let r = self.ui.sense(id(("recent", i)), row);
-            if r.hovered {
-                self.ui.fill(row, theme::SMALL_RADIUS, theme::HOVER);
-            }
-            let mut inner = row.inset(10.0, 4.0);
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let folder = path.parent().map(|p| p.to_string_lossy()).unwrap_or_default();
-            let style = text(theme::BODY, theme::TEXT).medium();
-            self.ui.text(inner.cut_top(18.0), Side::Left, &name, style);
-            self.ui.text(inner.cut_top(18.0), Side::Left, &folder, quiet);
-            if r.clicked {
-                open = Some(path.clone());
-            }
-        }
-        if let Some(path) = open {
-            self.open(path);
-        }
     }
 
     fn progress_note(&mut self, window: Area) {

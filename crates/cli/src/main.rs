@@ -2,7 +2,9 @@ mod draw;
 mod fab;
 mod files;
 mod info;
+mod intent;
 mod netlist;
+mod number;
 mod place;
 mod roles;
 mod roundtrip;
@@ -21,6 +23,9 @@ ecad: tools for KiCad boards and schematics
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
       --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
   ecad netlist SCHEMATIC        what connects to what, under KiCad's net names
+  ecad number SCHEMATIC         give a number to the parts that have none
+      --all  --regroup          to all parts, and also decide again which units go together
+      --by-rows  --by-columns  --hundreds  --thousands  --after NUMBER  --try
   ecad place SCHEMATIC LIBRARY:NAME [X Y]
                             put a symbol on the first page, or all with LIBRARY:*
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
@@ -29,6 +34,7 @@ ecad: tools for KiCad boards and schematics
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
+  ecad intent BOARD             what each net carries: USB, clocks, supplies and their currents
   ecad widths BOARD [--gap MM]  the layer stack, and track widths for usual impedances
   ecad script FILE SCRIPT       read and change a board or a schematic with a script; \"-\" reads
                             it from the input
@@ -50,10 +56,12 @@ fn main() -> ExitCode {
         ["roundtrip", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, false),
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
         ["netlist", schematic] => netlist::run(schematic),
+        ["number", schematic, options @ ..] => number::run(schematic, options),
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
+        ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),
         ["script", "--guide"] => {
             print!("{}", ecad_script::GUIDE);

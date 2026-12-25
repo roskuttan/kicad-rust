@@ -18,6 +18,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `shape` | The outlines of everything on a board, the distances between them, the board's edge and courtyards |
 | `compute` | How much of the computer heavy work may use |
 | `connect` | What touches what, the nets that copper takes from pads and zones, and connections that are still missing |
+| `route` | Lays and drags tracks and vias that go around others or push them aside, like KiCad's router |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
 | `guide` | What a design still needs and why: open points as tips, short [lessons](crates/guide/lessons/en), and courses that build a real board |
@@ -28,6 +29,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
+| `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings, nets, design rules and connections with those of the real KiCad |
