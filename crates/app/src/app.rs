@@ -5,6 +5,7 @@ use crate::document::{Document, Goal, Preset, Target, is_zone};
 use crate::drawing::{Drawing, Habits, Tool};
 use crate::facts::Unit;
 use crate::gpu::{Frame, Grid, Part, Sample, Stage};
+use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::moving::{Moving, Step};
 use crate::pages::is_fill;
@@ -131,6 +132,7 @@ commands! {
     NextLoose "Go to the next open connection" "J",
     Loose "Hide or show open connections" "K",
     Panels "Hide or show panels" "H",
+    Guide "Show the next step, or hide it" "F1",
     Reload "Read the file again" "F5",
 }
 
@@ -176,7 +178,7 @@ impl Command {
         use Command::*;
         let looks =
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
-                || matches!(self, Units | Panels | Loose | Follow | ZoomToSelection);
+                || matches!(self, Units | Panels | Loose | Follow | ZoomToSelection | Guide);
         !looks
     }
 
@@ -306,6 +308,7 @@ pub struct App {
     title: String,
     pub now: f64,
     pub(crate) wake: Wake,
+    pub guide: Guide,
 }
 
 impl App {
@@ -352,6 +355,7 @@ impl App {
             title: String::new(),
             now: 0.0,
             wake,
+            guide: Guide::default(),
         }
     }
 
@@ -404,6 +408,7 @@ impl App {
             self.views.clear();
             self.other = None;
             self.behind = false;
+            self.forget_path();
             if doc.is_schematic() && self.camera.flipped() {
                 self.camera.flip();
             }
@@ -666,6 +671,7 @@ impl App {
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
+            Command::Guide => self.guide_or_not(),
             Command::Reload => {
                 self.shelves.forget();
                 if let Some(path) = self.doc.as_ref().map(|d| d.path.clone()) {
@@ -713,6 +719,7 @@ impl App {
         self.now = now;
         self.finish_loading();
         self.finish_loading_other();
+        self.follow_path();
         self.camera.advance(dt);
         for e in events {
             let step = matches!(e, Event::Press(_) | Event::Release(_) | Event::Key(_));
@@ -954,6 +961,7 @@ impl App {
             (_, Key::Letter('3')) => Command::Copper,
             (_, Key::Letter('4')) => Command::Default,
             (_, Key::Home) => Command::Fit,
+            (_, Key::F1) => Command::Guide,
             (_, Key::F8) => Command::Update,
             (_, Key::Tab) => Command::Switch,
             (_, Key::Letter('h')) => Command::Panels,
@@ -964,7 +972,7 @@ impl App {
                 return;
             }
             (_, Key::Escape) => {
-                if !self.cancel_move() && self.drag.take().is_none() {
+                if !self.cancel_move() && self.drag.take().is_none() && !self.stop_reading() {
                     self.select(Vec::new());
                 }
                 return;
@@ -1016,6 +1024,7 @@ impl App {
         self.labels();
         self.loose_lines();
         self.draw_mark();
+        self.guide_marks();
         self.selection_box();
         self.interface(window);
         self.canvas();
@@ -1352,7 +1361,7 @@ impl App {
     pub fn next_change(&self) -> Option<f64> {
         let notice = self.notice.as_ref().map(|n| (n.until - self.now).max(0.0));
         let own = self.time_to_look().into_iter().chain(self.time_to_refine());
-        notice.into_iter().chain(own).reduce(f64::min)
+        notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }
 

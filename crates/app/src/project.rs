@@ -93,6 +93,7 @@ impl App {
         }
         self.other = Some(Half { doc, view: old.and_then(|o| o.view) });
         self.changed.all();
+        self.unsettle();
     }
 
     pub fn is_loading_other(&self) -> bool {
@@ -155,7 +156,7 @@ impl App {
     }
 
     /// Selects all of these that are on one sheet, and brings them into view if they are not.
-    fn go_to_all(&mut self, goals: Vec<Goal>) {
+    pub(crate) fn go_to_all(&mut self, goals: Vec<Goal>) {
         let Some(doc) = &self.doc else { return };
         if let Some(pages) = &doc.pages {
             let sheets: Vec<usize> = goals.iter().filter_map(|g| doc.sheet_of(*g)).collect();

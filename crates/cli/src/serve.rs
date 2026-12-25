@@ -3,8 +3,10 @@
 
 use crate::{Outcome, draw};
 use ecad_board::Board;
-use ecad_geom::{MM, Pt, pt, round};
+use ecad_geom::{MM, Nm, Pt, pt, round};
 use ecad_render::{Renderer, View, look};
+use ecad_scene::Scene;
+use ecad_schematic::{Classes, Design, Nets};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -13,10 +15,10 @@ use std::process::ExitCode;
 /// Newest first. A client that asks for another one gets the newest.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Works on a printed circuit board by short scripts. Call `guide` once \
+const INSTRUCTIONS: &str = "Works on a KIND by short scripts. Call `guide` once \
 before writing the first script. `run` runs a script; each is one step that `undo` takes back, and \
 one with a mistake changes nothing. To correct or tune the last script, send only the changed pieces \
-with `edit`. Look at the result with `picture`. The file changes only with `save`.";
+with `edit`. Look at the result with `picture`. Files change only with `save`.";
 
 /// Pixels across a picture.
 const WIDTH: u32 = 1400;
@@ -24,7 +26,7 @@ const WIDTH: u32 = 1400;
 /// What a tool answers: its content, or what went wrong and how to go on.
 type Answer = Result<Value, String>;
 
-/// `ecad serve BOARD`
+/// `ecad serve FILE`
 pub fn run(file: &str) -> Outcome {
     let mut server = Server::open(Path::new(file))?;
     for line in std::io::stdin().lock().lines() {
@@ -60,7 +62,8 @@ fn text(t: &str) -> Value {
     json!({"type": "text", "text": t.trim_end()})
 }
 
-fn tools() -> Value {
+fn tools(work: &Work) -> Value {
+    let what = work.what();
     let tool = |name: &str, what: &str, properties: Value, required: Value| {
         let input = json!({"type": "object", "properties": properties, "required": required});
         json!({"name": name, "description": what, "inputSchema": input})
@@ -71,11 +74,35 @@ fn tools() -> Value {
         "old": string("text that occurs exactly once in the script"),
         "new": string("what replaces it"),
     }});
+    let (picture, view, save, target) = match work {
+        Work::Board(_) => (
+            "A picture of the board: all of it, or the part around x and y.",
+            json!({
+                "x": number("the middle, in mm as in scripts"),
+                "y": number("the middle, in mm as in scripts"),
+                "width": number("how many mm to show from left to right, 20 without it"),
+                "back": {"type": "boolean", "description": "seen from the back"},
+            }),
+            "Writes the board to its file.",
+            json!({"as": string("a new file name in the same folder, to leave the board's own file as it is")}),
+        ),
+        Work::Sheets(_) => (
+            "A picture of a sheet: all of it, or the part around x and y.",
+            json!({
+                "sheet": string("its name, the top one without it"),
+                "x": number("the middle, in grid steps as in scripts"),
+                "y": number("the middle, in grid steps as in scripts"),
+                "width": number("how many steps to show from left to right, 80 without it"),
+            }),
+            "Writes the sheets that changed to their files.",
+            json!({}),
+        ),
+    };
     json!([
         tool("guide", "How to write the scripts. Read it once before the first script.", json!({}), json!([])),
         tool(
             "run",
-            "Runs a script on the board and returns what it prints, or its mistakes with their lines and how to fix them.",
+            &format!("Runs a script on the {what} and returns what it prints, or its mistakes with their lines and how to fix them."),
             json!({"script": string("the script")}),
             json!(["script"]),
         ),
@@ -85,48 +112,110 @@ fn tools() -> Value {
             json!({"edits": {"type": "array", "items": piece}}),
             json!(["edits"]),
         ),
-        tool("undo", "Takes back the last script that changed the board.", json!({}), json!([])),
-        tool(
-            "picture",
-            "A picture of the board: all of it, or the part around x and y.",
-            json!({
-                "x": number("the middle, in mm as in scripts"),
-                "y": number("the middle, in mm as in scripts"),
-                "width": number("how many mm to show from left to right, 20 without it"),
-                "back": {"type": "boolean", "description": "seen from the back"},
-            }),
-            json!([]),
-        ),
-        tool(
-            "save",
-            "Writes the board to its file.",
-            json!({"as": string("a new file name in the same folder, to leave the board's own file as it is")}),
-            json!([]),
-        ),
-        tool("reload", "Reads the file again. Changes that were not saved are lost.", json!({}), json!([])),
+        tool("undo", &format!("Takes back the last script that changed the {what}."), json!({}), json!([])),
+        tool("picture", picture, view, json!([])),
+        tool("save", save, target, json!([])),
+        tool("reload", "Reads the files again. Changes that were not saved are lost.", json!({}), json!([])),
     ])
+}
+
+/// What the scripts work on.
+enum Work {
+    Board(Box<Board>),
+    Sheets(Box<Design>),
+}
+
+impl Work {
+    fn what(&self) -> &'static str {
+        match self {
+            Work::Board(_) => "board",
+            Work::Sheets(_) => "schematic",
+        }
+    }
+
+    fn run(&mut self, script: &str) -> ecad_script::Answer {
+        match self {
+            Work::Board(b) => ecad_script::run(b, script, &[]),
+            Work::Sheets(d) => ecad_script::run_on_sheets(d, script, 0, &[]),
+        }
+    }
+
+    /// The name of the step that was taken back.
+    fn undo(&mut self) -> Option<String> {
+        match self {
+            Work::Board(b) => b.undo(),
+            Work::Sheets(d) => d.undo().map(|(_, label)| label),
+        }
+    }
+
+    fn redo(&mut self) {
+        match self {
+            Work::Board(b) => drop(b.redo()),
+            Work::Sheets(d) => drop(d.redo()),
+        }
+    }
+
+    /// The files, with what they should hold.
+    fn files(&self, file: &Path) -> Files {
+        match self {
+            Work::Board(b) => vec![(file.to_owned(), b.doc.write(Default::default()))],
+            Work::Sheets(d) => {
+                d.pages.iter().map(|(path, p)| (path.clone(), p.doc.write(Default::default()))).collect()
+            }
+        }
+    }
+
+    /// What to draw, and the middle and width of the part that was asked for, as in the file.
+    fn scene(&self, arguments: &Value) -> Result<(Scene, Option<(Pt, f64)>), String> {
+        let number = |k: &str| arguments[k].as_f64().filter(|v| v.is_finite());
+        let middle = match (number("x"), number("y")) {
+            (Some(x), Some(y)) => Some([x, y]),
+            (None, None) => None,
+            _ => return Err("picture needs both x and y, or neither".to_owned()),
+        };
+        let width = |usual: f64, unit: Nm| number("width").unwrap_or(usual).clamp(0.1, 2000.0) * f64::from(unit);
+        Ok(match self {
+            Work::Board(b) => {
+                let at = middle.map(|[x, y]| (in_file(ecad_script::origin(b), x, y), width(20.0, MM)));
+                (ecad_scene::build(b), at)
+            }
+            Work::Sheets(d) => {
+                let sheet = arguments["sheet"].as_str().map_or(Ok(0), |s| ecad_script::sheet_named(d, s))?;
+                let at = middle.map(|m| ecad_script::place_on_sheet(d, sheet, m)).transpose()?;
+                let classes = Classes::new(d, &Nets::new(d));
+                (ecad_scene::build_page(d, &classes, sheet), at.map(|p| (p, width(80.0, ecad_script::STEP))))
+            }
+        })
+    }
 }
 
 /// The script that was sent last.
 struct Last {
     text: String,
-    /// The board has what it did, or what an earlier wording of it did.
+    /// The board or schematic has what it did, or what an earlier wording of it did.
     done: bool,
+}
+
+/// A file when it was read or written.
+struct Held {
+    file: PathBuf,
+    text: String,
+    /// How we would write it, which may be laid out in another way.
+    ours: String,
 }
 
 struct Server {
     file: PathBuf,
-    /// What the file held when it was read or written.
-    on_disk: String,
-    board: Board,
+    on_disk: Vec<Held>,
+    work: Work,
     last: Option<Last>,
     renderer: Option<Renderer>,
 }
 
 impl Server {
     fn open(file: &Path) -> Result<Server, String> {
-        let (board, on_disk) = read(file)?;
-        Ok(Server { file: file.to_owned(), on_disk, board, last: None, renderer: None })
+        let (work, on_disk) = read(file)?;
+        Ok(Server { file: file.to_owned(), on_disk, work, last: None, renderer: None })
     }
 
     /// The answer to a message, if it wants one.
@@ -148,11 +237,11 @@ impl Server {
                     "protocolVersion": version,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "ecad", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": format!("{INSTRUCTIONS} The board is {}.", name(&self.file)),
+                    "instructions": self.instructions(),
                 })
             }
             "ping" => json!({}),
-            "tools/list" => json!({"tools": tools()}),
+            "tools/list" => json!({"tools": tools(&self.work)}),
             "tools/call" => {
                 let tool = params["name"].as_str().unwrap_or_default();
                 match self.call(tool, &params["arguments"]) {
@@ -166,9 +255,20 @@ impl Server {
         Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
     }
 
+    fn instructions(&self) -> String {
+        let (kind, what) = match self.work {
+            Work::Board(_) => ("printed circuit board", "board"),
+            Work::Sheets(_) => ("schematic, all its sheets together,", "schematic"),
+        };
+        format!("{} The {what} is {}.", INSTRUCTIONS.replace("KIND", kind), name(&self.file))
+    }
+
     fn call(&mut self, tool: &str, arguments: &Value) -> Option<Answer> {
         Some(match tool {
-            "guide" => Ok(text(ecad_script::GUIDE)),
+            "guide" => Ok(text(match self.work {
+                Work::Board(_) => ecad_script::GUIDE,
+                Work::Sheets(_) => ecad_script::SHEET_GUIDE,
+            })),
             "run" => match arguments["script"].as_str() {
                 Some(s) => {
                     self.last = Some(Last { text: s.to_owned(), done: false });
@@ -187,13 +287,17 @@ impl Server {
 
     fn run_last(&mut self) -> Answer {
         let Some(last) = &mut self.last else { return Err("there is no script yet".to_owned()) };
-        let took_back = last.done && self.board.undo().is_some();
-        let answer = ecad_script::run(&mut self.board, &last.text, &[]);
+        let took_back = last.done && self.work.undo().is_some();
+        let answer = self.work.run(&last.text);
         if !answer.ok {
             // A script with a mistake changes nothing, so what its earlier wording did comes back.
             if took_back {
-                self.board.redo();
-                return Err(format!("{}the board has what the script did before this edit", answer.text));
+                self.work.redo();
+                return Err(format!(
+                    "{}the {} has what the script did before this edit",
+                    answer.text,
+                    self.work.what()
+                ));
             }
             return Err(answer.text);
         }
@@ -226,7 +330,7 @@ impl Server {
     }
 
     fn undo(&mut self) -> Answer {
-        let label = self.board.undo().ok_or("there is nothing to undo")?;
+        let label = self.work.undo().ok_or("there is nothing to undo")?;
         if let Some(last) = &mut self.last {
             last.done = false;
         }
@@ -234,83 +338,111 @@ impl Server {
     }
 
     fn picture(&mut self, arguments: &Value) -> Answer {
-        let number = |k: &str| arguments[k].as_f64().filter(|v| v.is_finite());
-        let scene = ecad_scene::build(&self.board);
-        let mut view = match (number("x"), number("y")) {
-            (Some(x), Some(y)) => {
-                let width = number("width").unwrap_or(20.0).clamp(0.1, 2000.0);
-                View {
-                    center: in_file(ecad_script::origin(&self.board), x, y),
-                    scale: WIDTH as f64 / (width * MM as f64),
-                    flipped: false,
-                    width: WIDTH,
-                    height: WIDTH * 5 / 8,
-                    thinnest: 1.0,
-                }
-            }
-            (None, None) => {
+        let (scene, part) = self.work.scene(arguments)?;
+        let mut view = match part {
+            Some((center, width)) => View {
+                center,
+                scale: f64::from(WIDTH) / width,
+                flipped: false,
+                width: WIDTH,
+                height: WIDTH * 5 / 8,
+                thinnest: 1.0,
+            },
+            None => {
                 let (w, h) = scene.bounds.size();
-                let height = WIDTH as f64 * h.max(1) as f64 / w.max(1) as f64;
+                let height = f64::from(WIDTH) * h.max(1) as f64 / w.max(1) as f64;
                 let mut view = View::fit(scene.bounds, WIDTH, (height as u32).clamp(200, WIDTH));
                 view.thinnest = 1.0;
                 view
             }
-            _ => return Err("picture needs both x and y, or neither".to_owned()),
         };
-        view.flipped = arguments["back"].as_bool().unwrap_or(false);
+        let is_board = matches!(self.work, Work::Board(_));
+        view.flipped = is_board && arguments["back"].as_bool().unwrap_or(false);
         let cannot = |e: &dyn std::fmt::Display| format!("cannot draw here: {e}");
         if self.renderer.is_none() {
             self.renderer = Some(Renderer::headless().map_err(|e| cannot(&e))?.0);
         }
         let Some(renderer) = &mut self.renderer else { return Err("cannot draw here".to_owned()) };
         let model = renderer.upload(&scene);
-        let paints = look::layers(&scene, view.flipped);
-        let pixels =
-            renderer.image(&model, &view, look::BACKGROUND, &paints).map_err(|e| cannot(&e))?;
+        let (paper, paints) = match is_board {
+            true => (look::BACKGROUND, look::layers(&scene, view.flipped)),
+            false => (look::PAPER, look::inks(&scene)),
+        };
+        let pixels = renderer.image(&model, &view, paper, &paints).map_err(|e| cannot(&e))?;
         let png = draw::png(&pixels, view.width, view.height).map_err(|e| cannot(&e))?;
         Ok(json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}))
     }
 
     fn save(&mut self, other: &Value) -> Answer {
-        let new = self.board.doc.write(Default::default());
+        let new = self.work.files(&self.file);
         if let Some(other) = other.as_str() {
-            let is_plain = Path::new(other).file_name().is_some_and(|n| n == other)
-                && !other.contains(['/', '\\', ':'])
-                && other.ends_with(".kicad_pcb");
-            if !is_plain {
-                return Err("as must be a plain file name that ends in .kicad_pcb".to_owned());
-            }
-            let file = self.file.with_file_name(other);
-            if file.exists() {
-                return Err(format!("{other} exists already\n  fix: use another name"));
-            }
-            write(&file, &new).map_err(|e| format!("cannot write {other}: {e}"))?;
-            return Ok(text(&format!("saved {other}")));
+            let (Work::Board(_), [(_, new)]) = (&self.work, new.as_slice()) else {
+                return Err("a schematic can have several files, so it is saved without as".to_owned());
+            };
+            return self.save_as(other, new);
         }
-        let name = name(&self.file);
-        // Somebody else, such as KiCad, may have saved the file in the meantime.
-        if std::fs::read_to_string(&self.file).is_ok_and(|now| now != self.on_disk) {
-            return Err(format!(
-                "{name} was changed by another program since it was read here\n  fix: save as another file, or reload and run the scripts again"
-            ));
+        let held = |file: &Path| self.on_disk.iter().find(|h| h.file == file);
+        let changed: Files =
+            new.into_iter().filter(|(file, new)| held(file).is_none_or(|h| h.ours != *new)).collect();
+        // Somebody else, such as KiCad, may have saved a file in the meantime.
+        for Held { file, text, .. } in &self.on_disk {
+            if std::fs::read_to_string(file).is_ok_and(|now| now != *text) {
+                let other_way = if self.work.what() == "board" { "save as another file, or " } else { "" };
+                return Err(format!(
+                    "{} was changed by another program since it was read here\n  fix: {other_way}reload and run the scripts again",
+                    name(file)
+                ));
+            }
         }
-        write(&self.file, &new).map_err(|e| format!("cannot write {name}: {e}"))?;
-        self.on_disk = new;
-        Ok(text(&format!("saved {name}")))
+        if changed.is_empty() {
+            return Ok(text("nothing changed"));
+        }
+        let names: Vec<String> = changed.iter().map(|(file, _)| name(file)).collect();
+        for (file, new) in changed {
+            write(&file, &new).map_err(|e| format!("cannot write {}: {e}", name(&file)))?;
+            self.on_disk.retain(|h| h.file != file);
+            self.on_disk.push(Held { file, text: new.clone(), ours: new });
+        }
+        Ok(text(&format!("saved {}", names.join(", "))))
+    }
+
+    fn save_as(&self, other: &str, new: &str) -> Answer {
+        let is_plain = Path::new(other).file_name().is_some_and(|n| n == other)
+            && !other.contains(['/', '\\', ':'])
+            && other.ends_with(".kicad_pcb");
+        if !is_plain {
+            return Err("as must be a plain file name that ends in .kicad_pcb".to_owned());
+        }
+        let file = self.file.with_file_name(other);
+        if file.exists() {
+            return Err(format!("{other} exists already\n  fix: use another name"));
+        }
+        write(&file, new).map_err(|e| format!("cannot write {other}: {e}"))?;
+        Ok(text(&format!("saved {other}")))
     }
 
     fn reload(&mut self) -> Answer {
-        (self.board, self.on_disk) = read(&self.file)?;
+        (self.work, self.on_disk) = read(&self.file)?;
         self.last = None;
         Ok(text(&format!("read {} again", name(&self.file))))
     }
 }
 
-fn read(file: &Path) -> Result<(Board, String), String> {
+type Files = Vec<(PathBuf, String)>;
+
+fn read(file: &Path) -> Result<(Work, Vec<Held>), String> {
     let cannot = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
-    let on_disk = std::fs::read_to_string(file).map_err(|e| cannot(&e))?;
-    let board = Board::open(file).map_err(|e| cannot(&e))?;
-    Ok((board, on_disk))
+    let work = if file.extension().is_some_and(|e| e == "kicad_sch") {
+        Work::Sheets(Box::new(Design::load(file).map_err(|e| cannot(&e))?))
+    } else {
+        Work::Board(Box::new(Board::open(file).map_err(|e| cannot(&e))?))
+    };
+    let held = work.files(file).into_iter().map(|(file, ours)| {
+        let text = std::fs::read_to_string(&file).map_err(|e| cannot(&e))?;
+        Ok(Held { file, text, ours })
+    });
+    let held = held.collect::<Result<_, String>>()?;
+    Ok((work, held))
 }
 
 /// Replaces a file in one step, so that a failure half way leaves the old one.

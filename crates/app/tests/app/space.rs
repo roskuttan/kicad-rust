@@ -5,6 +5,7 @@ use ecad_app::app::Command;
 use ecad_app::document::{Document, Target};
 use ecad_app::input::{Button, Event, Key, Mods};
 use ecad_board::Board;
+use ecad_guide::Stage;
 use ecad_render3d::glam::{Vec2, vec3};
 
 /// A part on each side, whose models are nowhere, so there are boxes in their places.
@@ -153,4 +154,18 @@ fn goes_to_what_is_selected_on_its_side() {
     let seen = at(&p, 30.0, 10.0, -0.8);
     // Between the left edge and the panels on the right.
     assert!((seen[0] - (1200.0 - 276.0) / 2.0).abs() < 60.0, "{seen:?} {:?}", p.app.depth.camera);
+}
+
+#[test]
+fn a_tip_is_shown_on_the_flat_board() {
+    let far = BOARD.replace("(at 10 10)", "(at 90 10)");
+    let mut p = Person::at(Document::new("far.kicad_pcb".into(), Board::parse(&far).unwrap()));
+    p.waits_for_the_path();
+    alt_3(&mut p);
+    p.app.look_at_stage(Stage::Placement);
+    let i = p.open_in(Stage::Placement).iter().position(|t| t == "R1 is not on the board yet");
+    assert!(p.app.in_space());
+    p.app.show_tip(i.expect("it is far away"));
+    assert!(!p.app.in_space());
+    assert_eq!(p.has(), ["Part on the front  R1"]);
 }

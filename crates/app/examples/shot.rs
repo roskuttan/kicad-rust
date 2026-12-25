@@ -110,6 +110,7 @@ fn key(name: &str) -> Outcome<Key> {
         ("escape", ..) => Key::Escape,
         ("enter", ..) => Key::Enter,
         ("tab", ..) => Key::Tab,
+        ("f1", ..) => Key::F1,
         ("f8", ..) => Key::F8,
         ("home", ..) => Key::Home,
         ("delete", ..) => Key::Delete,
@@ -187,11 +188,15 @@ impl Run {
     }
 
     fn save(&mut self, path: &str) -> Outcome<()> {
-        while self.app.is_looking_for_loose() {
+        while self.app.is_looking_for_loose() || self.app.guide.is_asking() {
             std::thread::sleep(std::time::Duration::from_millis(1));
             self.app.update([], self.now);
         }
-        while self.draw() {
+        // Some things never come to rest, such as the drawings in lessons.
+        for _ in 0..240 {
+            if !self.draw() {
+                break;
+            }
             self.finish();
             self.now += 1.0 / 60.0;
             self.app.update([], self.now);

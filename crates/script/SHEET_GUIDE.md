@@ -55,8 +55,8 @@ Few parts in a row: wires. Buses, far apart, on other sheets: labels.
 label or a note has `.text("..")` `.at(x,y)` `.move(dx,dy)` `.rot` `.delete()`. `text("Set to 5 V",x,y,size=2)`, size
 in mm, writes a note. `delete(a,list,...)` deletes many things.
 
-**Sheets** `sheets()`; `sheet()` is the one that new things go on, `on("Power")` chooses another. `.name`
-`.number` `.size` `.box` is what is drawn on, `.parts` `.sheets` below it, `.pins` of its box.
+**Sheets** `sheets()`; `sheet()` is the one that new things go on, at first the top one; `on("Power")`
+chooses another for the rest of the script. `.name` `.number` `.size` `.box` is what is drawn on, `.parts` `.sheets` below it, `.pins` of its box.
 
 ```kern
 # Give each supply pin its capacitor

@@ -168,3 +168,23 @@ fn an_area_goes_to_another_net() {
     doc.set(&[zone], &Setting::Net, "no net", Unit::Millimetre).unwrap();
     assert_eq!(doc.board.zones[0].net, NetId::NONE);
 }
+
+#[test]
+fn a_copper_area_is_pulled_open_or_covers_the_board() {
+    let mut p = person();
+    let corners = |p: &Person| {
+        let zone = p.doc().board.zones.last().unwrap();
+        zone.outline[0].points().to_vec()
+    };
+    p.presses(Key::Letter('p'));
+    p.drags([10.0, 30.0], [60.0, 50.0]);
+    let pulled = [mm(10.0, 30.0), mm(60.0, 30.0), mm(60.0, 50.0), mm(10.0, 50.0)];
+    assert_eq!(corners(&p), pulled);
+    p.presses(Key::Letter('p'));
+    p.presses(Key::Enter);
+    assert_eq!(p.doc().board.zones.len(), 2);
+    assert_eq!(corners(&p), [mm(0.0, 0.0), mm(80.3, 0.0), mm(80.3, 60.0), mm(0.0, 60.0)]);
+    // The large one lies below the small one.
+    let priorities: Vec<u32> = p.doc().board.zones.iter().map(|z| z.priority).collect();
+    assert_eq!(priorities, [1, 0]);
+}

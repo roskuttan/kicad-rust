@@ -520,6 +520,7 @@ impl App {
         (self.typing, self.menu) = (None, None);
         self.drop_begun();
         self.changed.all();
+        self.unsettle();
         self.retitle();
     }
 
