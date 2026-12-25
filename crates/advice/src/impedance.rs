@@ -335,7 +335,7 @@ struct Better {
 }
 
 /// Rounds in even ratios, so that what is about the same is calculated once.
-fn snap(length: Nm, ratio: f64) -> Nm {
+pub(crate) fn snap(length: Nm, ratio: f64) -> Nm {
     let unit = 10_000.0;
     let steps = (f64::from(length.max(10_000)) / unit).ln() / ratio.ln();
     (unit * ratio.powf(steps.round()) / 1000.0).round() as Nm * 1000

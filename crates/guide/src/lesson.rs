@@ -34,7 +34,7 @@ macro_rules! texts {
 const TEXTS: &[(&str, &str)] = texts! {
     "schematic" "net" "open-pin" "reference" "value" "led" "power" "ground" "outputs"
     "footprint" "update" "edge" "layers" "placement" "courtyard"
-    "tracks" "current" "via" "ground-plane" "decoupling" "return-path" "impedance" "pairs"
+    "tracks" "current" "via" "ground-plane" "decoupling" "crystal" "return-path" "impedance" "pairs" "noise"
     "mask" "silkscreen" "checks" "files"
 };
 

@@ -2,7 +2,7 @@
 
 use super::text::Text as Out;
 use super::{lib_name, title_block};
-use crate::ids::id_from;
+use ecad_sexpr::id_from;
 use crate::schematic::*;
 use ecad_geom::{Pt, pt};
 use ecad_sexpr::Doc;

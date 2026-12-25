@@ -14,6 +14,7 @@ use ecad_shape::item::{pad_copper, poured};
 use ecad_shape::{Shape, Tree};
 use ecad_signal::current::{Bar, Barrel, PLATING};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// A stretch of a track between two places where something else touches it.
 #[derive(Clone, Debug)]
@@ -107,7 +108,7 @@ impl Advisor {
             for layer in z.layers.iter().filter(|l| l.is_copper()) {
                 let fill = poured(z, layer).polygons;
                 for (index, p) in fill.into_iter().enumerate() {
-                    let copper = PolySet { polygons: vec![p] }.into();
+                    let copper = Arc::new(PolySet { polygons: vec![p] }.into());
                     zones.push((Piece { zone, net, layer, index, copper }, web.node()));
                 }
             }

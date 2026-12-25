@@ -19,6 +19,7 @@ mod follow;
 pub mod gpu;
 pub mod guide;
 mod guide_view;
+mod hand;
 pub mod icons;
 pub mod index;
 pub mod input;

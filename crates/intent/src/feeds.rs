@@ -111,6 +111,8 @@ impl Finder<'_> {
             if let Some(most) = comes_in(feeds) {
                 feeds.iter_mut().for_each(|f| f.0.amps = f.0.amps.min(most));
             }
+            // Nobody wants to read that 1.4666667 A flow somewhere.
+            feeds.iter_mut().for_each(|f| f.0.amps = (f.0.amps * 100.0).round() / 100.0);
         }
         out
     }

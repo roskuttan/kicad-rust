@@ -4,11 +4,13 @@
 //! not know yet, so a file from a newer KiCad survives an edit. Nodes live in one flat array and
 //! point into one text buffer, which keeps parsing close to the speed of reading the bytes.
 
+mod ids;
 pub mod markup;
 mod parse;
 mod string;
 mod write;
 
+pub use ids::id_from;
 pub use parse::{Error, ErrorKind};
 pub use string::{escape, is_atom, unescape};
 pub use write::Style;

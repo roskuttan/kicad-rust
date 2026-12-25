@@ -886,6 +886,7 @@ dependencies = [
 name = "ecad-legacy"
 version = "0.1.0"
 dependencies = [
+ "ecad-project",
  "ecad-sexpr",
 ]
 
@@ -1046,6 +1047,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-edit",
  "ecad-geom",
+ "ecad-legacy",
  "ecad-project",
  "ecad-sexpr",
  "rayon",

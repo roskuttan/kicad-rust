@@ -20,6 +20,9 @@ pub struct Design {
     pub sheets: Vec<Sheet>,
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
+    /// The file is one of KiCad 5 or older. All pages have the paths that they should be saved
+    /// at, and none is there yet.
+    pub is_converted: bool,
     tops: Vec<Top>,
     /// Pages that are not read from their files. Only while loading.
     known: Vec<(PathBuf, Page)>,
@@ -83,6 +86,8 @@ pub struct PlacedPin<'a> {
 pub enum LoadError {
     Io(PathBuf, std::io::Error),
     Read(PathBuf, ReadError),
+    /// A schematic of KiCad 5 or older.
+    Old(ecad_legacy::Failure),
 }
 
 impl fmt::Display for LoadError {
@@ -90,6 +95,7 @@ impl fmt::Display for LoadError {
         match self {
             LoadError::Io(p, e) => write!(f, "{}: {e}", p.display()),
             LoadError::Read(p, e) => write!(f, "{}: {e}", p.display()),
+            LoadError::Old(e) => write!(f, "{e}"),
         }
     }
 }
@@ -100,6 +106,11 @@ fn load(path: &Path) -> Result<Page, LoadError> {
     let bytes = std::fs::read(path).map_err(|e| LoadError::Io(path.to_owned(), e))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     Page::parse(text).map_err(|e| LoadError::Read(path.to_owned(), e))
+}
+
+/// By its name, whether a file is a schematic of KiCad 5 or older.
+pub fn is_old(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("sch"))
 }
 
 const NO_UUID: &str = "00000000-0000-0000-0000-000000000000";
@@ -113,6 +124,7 @@ impl Design {
             sheets: Vec::new(),
             parts: Vec::new(),
             warnings: Vec::new(),
+            is_converted: false,
             tops: Vec::new(),
             known: Vec::new(),
             undo: Vec::new(),
@@ -132,8 +144,21 @@ impl Design {
         d
     }
 
-    /// Reads the schematic at `path`, its project, and every page below it.
+    /// Reads the schematic at `path`, its project, and every page below it. It may be a `.sch`
+    /// file of KiCad 5 or older, see [`Design::is_converted`].
     pub fn load(path: &Path) -> Result<Design, LoadError> {
+        if is_old(path) {
+            let mut known = Vec::new();
+            for (path, text) in ecad_legacy::schematic(path).map_err(LoadError::Old)? {
+                let page = Page::parse(text).map_err(|e| LoadError::Read(path.clone(), e))?;
+                known.push((path, page));
+            }
+            // The first is the root.
+            let root = known[0].0.clone();
+            let mut design = Design::load_with(&root, known)?;
+            design.is_converted = true;
+            return Ok(design);
+        }
         Design::load_with(path, Vec::new())
     }
 

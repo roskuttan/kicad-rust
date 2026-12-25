@@ -1,6 +1,6 @@
 use super::text::Text as Out;
 use crate::board::*;
-use crate::ids::id_from;
+use ecad_sexpr::id_from;
 use crate::motion::{Sides, map_chain};
 use ecad_geom::{Angle, Chain, Fill, Geometry, HAlign, LineStyle, Pt, VAlign, pt};
 use std::collections::HashMap;

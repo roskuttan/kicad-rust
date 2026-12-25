@@ -1,13 +1,69 @@
 //! Footprints for all parts that have none, without asking for each of them.
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::shelf::{self, Fit};
+use crate::theme;
+use crate::ui::{Area, Side, id, text};
 use ecad_schematic::Audience;
 use ecad_sexpr::NodeId;
 use std::collections::HashMap;
 use std::path::Path;
 
+/// What most circuits begin with, in plain words.
+const FIRST: [(&str, &str); 14] = [
+    ("Resistor", "Device:R"),
+    ("Capacitor", "Device:C"),
+    ("Capacitor +", "Device:C_Polarized"),
+    ("Inductor", "Device:L"),
+    ("Diode", "Device:D"),
+    ("LED", "Device:LED"),
+    ("NPN", "Device:Q_NPN_BCE"),
+    ("N MOSFET", "Device:Q_NMOS_GSD"),
+    ("Crystal", "Device:Crystal"),
+    ("Button", "Switch:SW_Push"),
+    ("2 pins", "Connector_Generic:Conn_01x02"),
+    ("4 pins", "Connector_Generic:Conn_01x04"),
+    ("Ground", "power:GND"),
+    ("+5 V", "power:+5V"),
+];
+/// Of the list.
+const COLUMNS: usize = 2;
+
 impl App {
+    /// How high the list of the usual parts is.
+    pub(crate) const FIRST_PARTS: f32 =
+        theme::ROW * (1 + FIRST.len().div_ceil(COLUMNS)) as f32 + 16.0;
+
+    /// The parts that most circuits begin with, each one click away.
+    pub(crate) fn first_parts(&mut self, area: Area) {
+        let mut rest = area.inset(0.0, 8.0);
+        let head = rest.cut_top(theme::ROW).inset(14.0, 0.0);
+        self.ui.text(head, Side::Left, "Usual parts", text(theme::SMALL, theme::QUIET));
+        let more = format!("{} for all", self.keys_for(Command::Part));
+        self.ui.text(head, Side::Right, &more, text(theme::SMALL, theme::FAINT));
+        let held = self.drawing.as_ref().and_then(|d| d.part.as_ref());
+        let held = held.map(|h| h.id().to_owned());
+        let w = rest.w / COLUMNS as f32;
+        for row in FIRST.chunks(COLUMNS) {
+            let mut line = rest.cut_top(theme::ROW);
+            for (name, part) in row {
+                let place = line.cut_left(w);
+                let r = self.ui.sense(id(("usual part", *part)), place);
+                let is_held = held.as_deref() == Some(*part);
+                if is_held {
+                    self.ui.fill(place, 0.0, self.ui.light);
+                } else if r.hovered {
+                    self.ui.fill(place, 0.0, theme::HOVER);
+                }
+                let ink = if is_held { self.ui.light.ink() } else { theme::TEXT };
+                self.ui.text(place.inset(14.0, 0.0), Side::Left, name, text(theme::BODY, ink));
+                if r.clicked {
+                    self.take_part(part);
+                }
+            }
+        }
+    }
+
     /// Gives every part without a footprint the one that is usual for it: what parts like it have
     /// here already, or a size that can be bought everywhere and soldered by hand.
     pub(crate) fn usual_footprints(&mut self) {
@@ -32,9 +88,17 @@ impl App {
         let mut chosen: HashMap<&str, Option<String>> = HashMap::new();
         let mut given: Vec<(usize, NodeId, String)> = Vec::new();
         let mut open: Vec<String> = Vec::new();
+        let mut lost: Vec<String> = Vec::new();
         let mut count = 0;
         for c in design.components(&pages.nets, Audience::Board) {
-            if c.dnp || !c.footprint.is_empty() {
+            if c.dnp {
+                continue;
+            }
+            if !c.footprint.is_empty() {
+                // One that is named but cannot be found is nothing to rely on.
+                if !shelf.has(&c.footprint) {
+                    lost.push(c.reference.clone());
+                }
                 continue;
             }
             let part = &design.parts[c.part];
@@ -69,16 +133,21 @@ impl App {
             });
         }
         let parts = |n: usize| if n == 1 { "1 part has".into() } else { format!("{n} parts have") };
-        let mut says = match (count, open.is_empty()) {
+        let mut says = match (count, open.is_empty() && lost.is_empty()) {
             (0, true) => "Every part has a footprint already".to_owned(),
             (0, false) => String::new(),
             (n, _) => format!("{} a footprint now. Ctrl Z takes it back", parts(n)),
         };
-        if !open.is_empty() {
-            let more = if open.len() > 4 { " and others" } else { "" };
-            open.truncate(4);
+        for (what, mut list) in
+            [("Choose one yourself for", open), ("No library has the footprint named for", lost)]
+        {
+            if list.is_empty() {
+                continue;
+            }
+            let more = if list.len() > 4 { " and others" } else { "" };
+            list.truncate(4);
             let gap = if says.is_empty() { "" } else { ". " };
-            says += &format!("{gap}Choose one yourself for {}{more}", open.join(", "));
+            says += &format!("{gap}{what} {}{more}", list.join(", "));
         }
         self.tell(says, false);
     }
