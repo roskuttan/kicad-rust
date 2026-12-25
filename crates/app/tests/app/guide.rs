@@ -171,6 +171,29 @@ fn advice_about_a_fast_track_is_taken_with_one_click() {
 }
 
 #[test]
+fn a_capacitor_goes_to_its_chip_with_one_click() {
+    let far = LINE.replacen(
+        "(segment",
+        r#"(footprint "Capacitor_SMD:C_0603" (layer "F.Cu") (at 80 10) (property "Reference" "C1" (at 0 0) (layer "F.SilkS"))
+        (pad "1" smd rect (at -0.8 0) (size 0.8 0.9) (layers "F.Cu") (net "+3V3")) (pad "2" smd rect (at 0.8 0) (size 0.8 0.9) (layers "F.Cu") (net "GND")))
+        (footprint "Package_SO:SOIC-8" (layer "F.Cu") (at 20 10) (property "Reference" "U3" (at 0 0) (layer "F.SilkS"))
+        (pad "1" smd rect (at -2.7 0) (size 1.5 0.6) (layers "F.Cu") (net "GND") (pintype "power_in"))
+        (pad "2" smd rect (at 2.7 0) (size 1.5 0.6) (layers "F.Cu") (net "+3V3") (pintype "power_in"))) (segment"#,
+        1,
+    );
+    let mut p = Person::at(Document::new("far.kicad_pcb".into(), Board::parse(&far).unwrap()));
+    p.waits_for_the_path();
+    p.app.look_at_stage(Stage::Placement);
+    let title = "U3 needs a capacitor closer to its supply pin";
+    let i = p.open_in(Stage::Placement).iter().position(|t| t == title).expect("it is far away");
+    p.app.fix_tip(i);
+    p.waits_for_the_path();
+    assert!(!p.open_in(Stage::Placement).iter().any(|t| t == title));
+    let c = p.doc().board.footprints.iter().find(|f| f.reference() == "C1").unwrap();
+    assert!(c.pads[0].position.x < 30_000_000, "{:?}", c.pads[0].position);
+}
+
+#[test]
 fn everything_on_the_start_screen_can_be_reached_with_keys() {
     let home = std::env::temp_dir().join(format!("ecad-keys-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);

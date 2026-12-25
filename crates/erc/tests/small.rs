@@ -77,3 +77,35 @@ fn the_project_decides() {
         assert_eq!(of_kind(&found, Kind::PinToPin)[0].excluded.as_deref(), Some("on purpose"));
     }
 }
+
+/// What is decided in the program is in the project file afterwards, in the form that the version
+/// of the file asks for, and the rest of the file stays.
+#[test]
+fn decisions_are_saved() {
+    let design = design();
+    for version in [0, 1] {
+        let strange = json!({ "from": "a later version" });
+        let mut file = json!({
+            "board": { "kept": 0.15 },
+            "erc": { "meta": { "version": version }, "erc_exclusions": [strange] },
+        });
+        let mut settings = Settings::read(&file);
+        let found = check(&design, &settings, None);
+        let short = of_kind(&found, Kind::PinToPin)[0];
+        settings.exclude(&design, short, "on purpose");
+        settings.set_severity(Kind::WireDangling, Severity::Ignore);
+        settings.write(&mut file);
+        assert_eq!(file["board"]["kept"], 0.15);
+        let all = file["erc"]["erc_exclusions"].as_array().unwrap();
+        assert_eq!((all.len(), all[0].is_object(), &all[1]), (2, version == 1, &strange));
+
+        let mut settings = Settings::read(&file);
+        let found = check(&design, &settings, None);
+        assert!(of_kind(&found, Kind::WireDangling).is_empty());
+        let short = of_kind(&found, Kind::PinToPin)[0];
+        assert_eq!(short.excluded.as_deref(), Some("on purpose"));
+        settings.include(&design, short);
+        settings.write(&mut file);
+        assert_eq!(file["erc"]["erc_exclusions"], json!([strange]));
+    }
+}

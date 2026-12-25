@@ -1,9 +1,11 @@
 use crate::Kind;
-use ecad_finding::Severity;
+use crate::exclusion::Exclusion;
+use ecad_finding::{Finding, Severity};
 use ecad_geom::Nm;
 use ecad_schematic::{Design, PinKind};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::io;
 
 /// What a project says about electrical rule checks.
 #[derive(Debug, Clone)]
@@ -14,7 +16,11 @@ pub struct Settings {
     /// Pins and the ends of wires belong on this grid.
     pub grid: Nm,
     pub symbols: SymbolRules,
-    pub(crate) excluded: Vec<Exclusion>,
+    excluded: Vec<Exclusion>,
+    /// Exclusions of kinds that we do not know.
+    unknown: Vec<Value>,
+    /// Whether the pin table is not the one that was read.
+    pins_changed: bool,
 }
 
 /// In what a symbol may differ from its library.
@@ -32,16 +38,6 @@ pub struct SymbolRules {
     pub dnp_flag: bool,
     pub bom_flag: bool,
     pub position_file_flag: bool,
-}
-
-/// A finding that someone looked at and decided to keep.
-#[derive(Debug, Clone)]
-pub(crate) struct Exclusion {
-    pub key: String,
-    /// In steps of 100 nm, as files have it.
-    pub at: (i64, i64),
-    pub items: Vec<String>,
-    pub comment: String,
 }
 
 /// In the order of KiCad's table.
@@ -106,6 +102,8 @@ impl Default for Settings {
                 position_file_flag: true,
             },
             excluded: Vec::new(),
+            unknown: Vec::new(),
+            pins_changed: false,
         }
     }
 }
@@ -150,13 +148,79 @@ impl Settings {
         for (key, own) in s.symbols.by_key() {
             *own = rules[key].as_bool().unwrap_or(*own);
         }
-        s.excluded = erc["erc_exclusions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Exclusion::read)
-            .collect();
+        for json in erc["erc_exclusions"].as_array().into_iter().flatten() {
+            match Exclusion::read(json) {
+                Some(e) => s.excluded.push(e),
+                None => s.unknown.push(json.clone()),
+            }
+        }
         s
+    }
+
+    /// Puts severities, the pin table and the exclusions into the content of a project file. All
+    /// else there stays as it is.
+    pub fn write(&self, json: &mut Value) {
+        if !json["erc"].is_object() {
+            json["erc"] = Value::Object(Default::default());
+        }
+        let erc = &mut json["erc"];
+        // Up to KiCad 10, exclusions are texts.
+        if erc["meta"]["version"].is_null() {
+            erc["meta"]["version"] = 0.into();
+        }
+        let is_new = erc["meta"]["version"].as_i64() >= Some(1);
+        if !erc["rule_severities"].is_object() {
+            erc["rule_severities"] = Value::Object(Default::default());
+        }
+        for (kind, severity) in &self.severities {
+            erc["rule_severities"][kind.key()] = severity.name().into();
+        }
+        if self.pins_changed {
+            let number = |s: &Severity| match s {
+                Severity::Ignore => 0,
+                Severity::Warning => 1,
+                Severity::Error => 2,
+            };
+            let rows = self.pins.iter().map(|row| row.iter().map(number).collect::<Vec<i32>>());
+            erc["pin_map"] = rows.collect::<Vec<_>>().into();
+        }
+        let excluded = self.excluded.iter().map(|e| e.write(is_new));
+        erc["erc_exclusions"] = excluded.chain(self.unknown.iter().cloned()).collect();
+    }
+
+    /// Saves them in the project file next to the schematic, and makes one if there is none.
+    pub fn save(&self, design: &Design) -> io::Result<()> {
+        let Some((page, _)) = design.pages.first() else { return Ok(()) };
+        let file = page.with_extension("kicad_pro");
+        let mut json: Value = match std::fs::read(&file) {
+            Ok(text) => serde_json::from_slice(&text)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                serde_json::json!({ "meta": { "filename": name, "version": 3 } })
+            }
+            Err(e) => return Err(e),
+        };
+        self.write(&mut json);
+        // Never leaves half a file behind.
+        let beside = file.with_extension("kicad_pro.new");
+        std::fs::write(&beside, format!("{json:#}\n"))?;
+        std::fs::rename(beside, file)
+    }
+
+    /// Decides that a finding is fine, and why. Later checks still list it, as excluded.
+    pub fn exclude(&mut self, design: &Design, finding: &Finding<Kind>, comment: &str) {
+        self.include(design, finding);
+        self.excluded.push(Exclusion::new(design, finding, comment));
+    }
+
+    /// Takes back that a finding is fine.
+    pub fn include(&mut self, design: &Design, finding: &Finding<Kind>) {
+        self.excluded.retain(|e| !e.fits(design, finding));
+    }
+
+    /// What someone wrote when they decided that a finding is fine, if they did.
+    pub fn excluded(&self, design: &Design, finding: &Finding<Kind>) -> Option<&str> {
+        self.excluded.iter().find(|e| e.fits(design, finding)).map(|e| e.comment.as_str())
     }
 
     pub fn severity(&self, kind: Kind) -> Severity {
@@ -176,6 +240,12 @@ impl Settings {
     pub fn between(&self, a: PinKind, b: PinKind) -> Severity {
         self.pins[place(a)][place(b)]
     }
+
+    pub fn set_between(&mut self, a: PinKind, b: PinKind, severity: Severity) {
+        self.pins[place(a)][place(b)] = severity;
+        self.pins[place(b)][place(a)] = severity;
+        self.pins_changed = true;
+    }
 }
 
 impl SymbolRules {
@@ -194,39 +264,5 @@ impl SymbolRules {
             ("exclude_from_bom_flags", &mut self.bom_flag),
             ("exclude_from_position_file_flags", &mut self.position_file_flag),
         ]
-    }
-}
-
-impl Exclusion {
-    /// `[KEY|X|Y|ITEM|ITEM|SHEETS…, COMMENT]`, or only the first of these.
-    fn read(json: &Value) -> Option<Exclusion> {
-        if json.is_object() {
-            return Exclusion::read_new(json);
-        }
-        let (text, comment) = match json {
-            Value::Array(all) => (all.first()?.as_str()?, all.get(1).and_then(Value::as_str)),
-            text => (text.as_str()?, None),
-        };
-        let mut parts = text.split('|');
-        let key = parts.next()?.to_owned();
-        let at = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-        let is_item = |i: &&str| i.bytes().any(|b| !matches!(b, b'0' | b'-'));
-        let items = parts.take(2).filter(is_item).map(str::to_owned).collect();
-        Some(Exclusion { key, at, items, comment: comment.unwrap_or("").to_owned() })
-    }
-
-    /// As KiCad 11 has them: `{"marker": {"error_type", "position", "items"}, "comment"}`.
-    fn read_new(json: &Value) -> Option<Exclusion> {
-        let marker = &json["marker"];
-        // Large numbers are texts here.
-        let number = |v: &Value| v.as_i64().or_else(|| v.as_str()?.parse().ok()).unwrap_or(0);
-        let place = &marker["position"];
-        let items = marker["items"].as_array().into_iter().flatten();
-        Some(Exclusion {
-            key: crate::kind::of_exclusion(marker["error_type"].as_str()?)?.key().to_owned(),
-            at: (number(&place["x_nm"]) / 100, number(&place["y_nm"]) / 100),
-            items: items.filter_map(|i| Some(i["value"].as_str()?.to_owned())).collect(),
-            comment: json["comment"].as_str().unwrap_or("").to_owned(),
-        })
     }
 }

@@ -5,6 +5,7 @@ use crate::document::{Document, Target, only};
 use crate::update::BLANK as BLANK_BOARD;
 use ecad_board::Board;
 use ecad_geom::{Pt, Rect, pt};
+use ecad_library::passive::Passive;
 use ecad_library::search::{Query, Searchable};
 use ecad_library::{Libraries, Library, Scope, Symbol, SymbolInfo, SymbolLibrary};
 use ecad_render::Paint;
@@ -110,6 +111,8 @@ pub(crate) struct Known {
 pub(crate) struct Hit {
     pub at: Place,
     pub value: Option<String>,
+    /// What more was said about a part with a value, such as its size.
+    pub passive: Option<Arc<Passive>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -168,6 +171,12 @@ fn kind_of_value(word: &str) -> Option<&'static str> {
             _ => None,
         },
     }
+}
+
+/// `R`, `R_US` and `C_Small`, but not `R_Photo`.
+fn is_plain(kind: &str, name: &str) -> bool {
+    let rest = name.strip_prefix(kind);
+    rest.is_some_and(|r| ["", "_US", "_Small", "_Small_US", "_45deg"].contains(&r))
 }
 
 impl Shelf {
@@ -243,7 +252,8 @@ impl Shelf {
         match &known.origin {
             Origin::Library(i, name) => {
                 let from = &self.libraries[*i];
-                if from.scope == Scope::BuiltIn {
+                // Of these, a single symbol is quickly read.
+                if from.scope == Scope::BuiltIn || from.path.as_ref().is_some_and(|p| p.is_dir()) {
                     return from.symbol(name).map_err(|e| e.to_string());
                 }
                 let open = self.open.lock().ok().and_then(|o| o.clone());
@@ -304,7 +314,7 @@ impl Shelf {
         let name = |at: &Place| &self.known(used, *at).text.name;
         all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| name(&a.1).cmp(name(&b.1))));
         all.truncate(MOST);
-        all.into_iter().map(|(_, at)| Hit { at, value: None }).collect()
+        all.into_iter().map(|(_, at)| Hit { at, value: None, passive: None }).collect()
     }
 
     /// What fits, the best first. `used` are the symbols that the design has.
@@ -318,7 +328,7 @@ impl Shelf {
             None => Place::Shelf(i),
         };
         if words.is_empty() {
-            let hit = |at| Hit { at, value: None };
+            let hit = |at| Hit { at, value: None, passive: None };
             let mut hits: Vec<Hit> = Vec::new();
             hits.extend((0..used.len()).filter(|&i| right(&used[i])).map(|i| hit(Place::Used(i))));
             let common = if power { &COMMON_POWER[..] } else { &COMMON };
@@ -332,6 +342,12 @@ impl Shelf {
         let kind = value.and_then(|i| kind_of_value(words[i]));
         let others: Vec<&str> =
             words.iter().enumerate().filter(|(i, _)| Some(*i) != value).map(|(_, w)| *w).collect();
+        // `0603` and `1%` say what the part is like, not what it is called.
+        let passive = value.zip(kind).and_then(|(i, kind)| Passive::read(kind, words[i], &others));
+        let (passive, others) = match passive {
+            Some((passive, others)) => (Some(Arc::new(passive)), others),
+            None => (None, others),
+        };
         let (whole, others) = (Query::new(query), Query::new(&others.join(" ")));
         let search = |whole: &Query, others: &Query| {
             let judge = |k: &Known| -> Option<(i32, bool)> {
@@ -340,6 +356,9 @@ impl Shelf {
                 }
                 let plain = k.score(whole).map(|s| (s, false));
                 let of_kind = kind.filter(|kind| k.info.reference == *kind && k.info.pins == 2);
+                // A size says that it is a chip, which a heater or a trimmer is not.
+                let is_sized = passive.as_ref().is_some_and(|p| !p.summary().is_empty());
+                let of_kind = of_kind.filter(|kind| !is_sized || is_plain(kind, &k.info.name));
                 let valued = of_kind.and_then(|kind| {
                     // Without more words, the plainest part of the kind.
                     let plainest = k.info.name == kind || (kind == "Y" && k.info.name == "Crystal");
@@ -370,7 +389,11 @@ impl Shelf {
             all = search(&whole.loose(), &others.loose());
         }
         let value = value.map(|i| words[i].to_owned());
-        let hit = |(_, valued, at)| Hit { at, value: value.clone().filter(|_| valued) };
+        let hit = |(_, valued, at)| Hit {
+            at,
+            value: value.clone().filter(|_| valued),
+            passive: passive.clone().filter(|_| valued),
+        };
         all.into_iter().map(hit).collect()
     }
 

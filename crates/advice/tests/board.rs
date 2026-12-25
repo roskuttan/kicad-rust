@@ -267,3 +267,76 @@ fn rules_of_the_board_come_first() {
     let sizing = wide.sizes(clock, Layer::F_CU);
     assert_eq!((sizing.width, sizing.reason), (900_000, Reason::Rule("wide".into())));
 }
+
+/// A chip and two capacitors that nothing is drawn to yet. `c` is where the first one is.
+fn placing(layers: usize, c: (f64, f64), supply: &str, more: &str) -> Board {
+    let inner = if layers > 2 { r#"(4 "In1.Cu" signal) (6 "In2.Cu" signal)"# } else { "" };
+    let capacitor = |name: &str, (x, y): (f64, f64)| {
+        format!(
+            r#"(footprint "Capacitor_SMD:C_0603" (layer "F.Cu") (at {x} {y}) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS")) (property "Value" "100n" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -1.5 -0.7) (end 1.5 0.7) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd"))
+            (pad "1" smd rect (at -0.8 0) (size 0.8 0.9) (layers "F.Cu") (net "{supply}") (pintype "passive")) (pad "2" smd rect (at 0.8 0) (size 0.8 0.9) (layers "F.Cu") (net "GND") (pintype "passive")))"#
+        )
+    };
+    let text = format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (general (thickness 1.6))
+        (layers (0 "F.Cu" signal) {inner} (2 "B.Cu" signal) (25 "Edge.Cuts" user) (31 "F.CrtYd" user))
+        (gr_rect (start 0 0) (end 100 60) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+        (footprint "Package_SO:SOIC-8" (layer "F.Cu") (at 20 30) (property "Reference" "U1" (at 0 0) (layer "F.SilkS")) (property "Value" "CHIP" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -3.7 -2.7) (end 3.7 2.7) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd"))
+            (pad "4" smd rect (at -2.7 1.9) (size 1.5 0.6) (layers "F.Cu") (net "GND") (pinfunction "GND") (pintype "power_in"))
+            (pad "8" smd rect (at 2.7 -1.9) (size 1.5 0.6) (layers "F.Cu") (net "+3V3") (pinfunction "VDD") (pintype "power_in")))
+        {} {more})"#,
+        capacitor("C1", c)
+    );
+    Board::parse(text).unwrap()
+}
+
+#[test]
+fn brings_capacitors_to_their_chip() {
+    let places = |board: &Board| advisor(board).places(board);
+    assert!(places(&placing(2, (28.0, 28.0), "+3V3", "")).is_empty());
+    let board = placing(2, (60.0, 28.0), "+3V3", "");
+    let tips = places(&board);
+    assert_eq!(tips.len(), 1, "{tips:#?}");
+    assert_eq!(tips[0].title, "U1 needs a capacitor closer to its supply pin");
+    assert!(tips[0].says.starts_with("C1, the nearest on +3V3, is 37 mm away"), "{}", tips[0].says);
+    assert_eq!(tips[0].fix.as_ref().unwrap().label, "Move C1 to U1");
+    let better = fixed(&board, &tips[0]);
+    assert!(places(&better).is_empty());
+    let (c, u) = (&better.footprints[1], &better.footprints[0]);
+    let away = c.pads[0].position.distance(u.pads[1].position) / 1e6;
+    assert!(away < 4.0, "{away} mm");
+
+    // Once a track leads to it, moving it would tear that off.
+    let track = r#"(segment (start 59.2 28) (end 70 28) (width 0.2) (layer "F.Cu") (net "+3V3"))"#;
+    let tips = places(&placing(2, (60.0, 28.0), "+3V3", track));
+    assert!(tips.len() == 1 && tips[0].fix.is_none(), "{tips:#?}");
+    // Not everything is on the board yet.
+    assert!(places(&placing(2, (160.0, 28.0), "+3V3", "")).is_empty());
+}
+
+#[test]
+fn knows_that_planes_reach_far() {
+    let plane = |net: &str, layer: &str| {
+        format!(
+            r#"(zone (net "{net}") (layer "{layer}") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.2)
+            (fill yes) (polygon (pts {WHOLE})) (filled_polygon (layer "{layer}") (pts {WHOLE})))"#
+        )
+    };
+    let planes = plane("GND", "In1.Cu") + &plane("+3V3", "In2.Cu");
+    let board = placing(4, (60.0, 28.0), "+3V3", &planes);
+    assert!(advisor(&board).places(&board).is_empty());
+    let board = placing(4, (60.0, 28.0), "+3V3", "");
+    assert_eq!(advisor(&board).places(&board).len(), 1);
+}
+
+#[test]
+fn misses_a_capacitor() {
+    let connector = r#"(footprint "Connector:Pin" (layer "F.Cu") (at 50 50) (property "Reference" "J1" (at 0 0) (layer "F.SilkS")) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "+3V3")))"#;
+    let board = placing(2, (28.0, 28.0), "+1V8", connector);
+    let tips = advisor(&board).places(&board);
+    assert_eq!(tips.len(), 1, "{tips:#?}");
+    assert_eq!((tips[0].key, &*tips[0].title), ("no-capacitor", "U1 has no capacitor on +3V3"));
+    assert!(tips[0].says.contains("right at pin 8"), "{}", tips[0].says);
+}
