@@ -26,7 +26,17 @@ pub struct Outline {
 #[derive(Clone, Debug)]
 pub struct Solid {
     pub parts: Vec<Part>,
+    /// Around each part.
+    pub boxes: Vec<Rect>,
     pub bounds: Rect,
+}
+
+/// The point of a line that is closest to `p`.
+pub fn closest(p: Vec2, a: Vec2, b: Vec2) -> Vec2 {
+    let (d, e) = (b - a, p - a);
+    let long = d.dot(d);
+    let t = if long > 0.0 { (e.dot(d) / long).clamp(0.0, 1.0) } else { 0.0 };
+    a + d.scaled(t)
 }
 
 pub fn point_to_side(p: Vec2, a: Vec2, b: Vec2) -> f64 {
@@ -143,7 +153,7 @@ impl Part {
         }
     }
 
-    fn bounds(&self) -> Rect {
+    pub fn bounds(&self) -> Rect {
         match self {
             Part::Bar { a, b, radius } => Rect::of([a.round(), b.round()]).grown(radius.ceil() as Nm),
             Part::Filled(o) => Rect::of(o.sides.iter().map(|s| s.0.round())),
@@ -153,8 +163,9 @@ impl Part {
 
 impl Solid {
     pub fn new(parts: Vec<Part>) -> Solid {
-        let bounds = parts.iter().map(Part::bounds).fold(Rect::EMPTY, Rect::union);
-        Solid { parts, bounds }
+        let boxes: Vec<Rect> = parts.iter().map(Part::bounds).collect();
+        let bounds = boxes.iter().copied().fold(Rect::EMPTY, Rect::union);
+        Solid { parts, boxes, bounds }
     }
 
     pub fn dot(at: Vec2, radius: f64) -> Solid {
@@ -171,12 +182,32 @@ impl Solid {
         self.parts.is_empty()
     }
 
+    /// The least of `measure` over the parts that may be closer than `reach` to a box. If none
+    /// are, some distance that is not less.
+    fn nearest(&self, near: Rect, reach: f64, measure: impl Fn(&Part, f64) -> f64) -> f64 {
+        if let ([part], _) = (&self.parts[..], &self.boxes) {
+            return measure(part, reach);
+        }
+        let mut least = f64::INFINITY;
+        for (part, b) in self.parts.iter().zip(&self.boxes) {
+            let off = |min: Nm, max: Nm, low: Nm, high: Nm| (min as i64 - high as i64).max(low as i64 - max as i64).max(0) as f64;
+            let (x, y) = (off(b.min.x, b.max.x, near.min.x, near.max.x), off(b.min.y, b.max.y, near.min.y, near.max.y));
+            let far = x.max(y);
+            if far < least.min(reach) + 2.0 {
+                least = least.min(measure(part, reach.min(least)));
+            } else {
+                least = least.min(far.max(reach));
+            }
+        }
+        least
+    }
+
     pub fn distance(&self, p: Vec2, reach: f64) -> f64 {
-        self.parts.iter().map(|s| s.distance(p, reach)).fold(f64::INFINITY, f64::min)
+        self.nearest(Rect::of([p.round()]), reach, |s, reach| s.distance(p, reach))
     }
 
     pub fn distance_to_line(&self, a: Vec2, b: Vec2, reach: f64) -> f64 {
-        self.parts.iter().map(|s| s.distance_to_line(a, b, reach)).fold(f64::INFINITY, f64::min)
+        self.nearest(Rect::of([a.round(), b.round()]), reach, |s, reach| s.distance_to_line(a, b, reach))
     }
 
     /// A direction in which the distance grows, and the distance.

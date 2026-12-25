@@ -187,11 +187,16 @@ impl<'a> Reader<'a> {
     fn class_of(&self, net: NetId) -> Class {
         let class = self.checker.rules.net_class(net);
         let size = |s: Size, or: Nm| class.get(s).unwrap_or(or);
-        let (board, layer) = (self.board, self.layers[0]);
-        let track = planned_track(board, Pt::default(), size(Size::TrackWidth, 200_000), layer, net);
-        let limit = self.checker.eval(Kind::TrackWidth, Item::Track(&track), None, Some(layer));
-        let thinnest = limit.as_ref().map_or(0, Limit::min).max(THINNEST);
-        let width = wanted(limit, track.width).max(thinnest);
+        let board = self.board;
+        // One width for all layers, so it has to be good enough for each.
+        let track = |&layer: &Layer| planned_track(board, Pt::default(), size(Size::TrackWidth, 200_000), layer, net);
+        let widths = self.layers.iter().map(|l| {
+            let track = track(l);
+            let limit = self.checker.eval(Kind::TrackWidth, Item::Track(&track), None, Some(*l));
+            let thinnest = limit.as_ref().map_or(0, Limit::min).max(THINNEST);
+            (wanted(limit, track.width).max(thinnest), thinnest)
+        });
+        let (width, thinnest) = widths.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))).unwrap_or((200_000, THINNEST));
         let wish = ViaSize {
             width: size(Size::ViaDiameter, 600_000) as f64,
             drill: size(Size::ViaDrill, 300_000) as f64,
@@ -504,6 +509,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
     let mut holes = Vec::new();
     let front = r.layers[0];
     let board = r.board;
+    let by_layer = r.checker.rules.has_custom(Kind::Clearance);
     for item in Item::all(board) {
         let node = item.node();
         if let Item::Zone(_, z) = item {
@@ -522,11 +528,22 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
         let is_bare = matches!(item, Item::Pad(_, p) if p.kind == PadKind::Mechanical);
         for (layers, solid) in r.copper(item) {
             let at = solid.bounds.min + Pt { x: solid.bounds.size().0 as Nm / 2, y: solid.bounds.size().1 as Nm / 2 };
-            let layer = r.layers[layers.trailing_zeros() as usize];
             let kind = if is_bare { Kind::HoleClearance } else { Kind::Clearance };
-            let gaps = r.gaps_to(kind, Some(item), at, layer);
             let net = if is_bare { 0 } else { net };
-            things.push(Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: !is_bare });
+            // Only custom rules tell layers apart.
+            let on = (0..r.layers.len()).filter(|l| layers >> l & 1 == 1).take(if by_layer { 32 } else { 1 });
+            let mut by_gaps: Vec<(u32, u32)> = Vec::new();
+            for l in on {
+                let gaps = r.gaps_to(kind, Some(item), at, r.layers[l]);
+                match by_gaps.iter_mut().find(|g| g.0 == gaps) {
+                    Some(known) => known.1 |= 1 << l,
+                    None => by_gaps.push((gaps, if by_layer { 1 << l } else { layers })),
+                }
+            }
+            for (gaps, layers) in by_gaps {
+                let solid = solid.clone();
+                things.push(Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: !is_bare });
+            }
         }
         if let Some((line, width)) = hole(item) {
             let (a, b, radius) = (line.a.vec(), line.b.vec(), width as f64 / 2.0);
@@ -553,7 +570,17 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
             things.push(Thing { solid, layers: every, net: 0, gaps, stops_tracks: true, stops_vias: true, is_copper: false });
         }
     }
-    (things, holes)
+    (things.into_iter().flat_map(split).collect(), holes)
+}
+
+/// Long arcs and texts have many parts, and are found faster one by one.
+fn split(thing: Thing) -> Vec<Thing> {
+    const TOGETHER: usize = 3;
+    if thing.solid.parts.len() <= TOGETHER {
+        return vec![thing];
+    }
+    let part = |parts: &[Part]| Thing { solid: Arc::new(Solid::new(parts.to_vec())), ..thing.clone() };
+    thing.solid.parts.chunks(TOGETHER).map(part).collect()
 }
 
 fn plane_zones(board: &Board) -> Vec<&Zone> {

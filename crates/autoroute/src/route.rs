@@ -1,8 +1,9 @@
 //! Routes all nets at once: they may cross at first, and each round makes that more expensive
 //! where it still happens, until every net has a way of its own.
 
-use crate::grid::{BLOCKED, FREE, Maps, Span, USE_BITS};
+use crate::grid::{BLOCKED, FREE, Maps, Span, TrackMap, USE_BITS};
 use crate::plane::{Islands, Sheet, sheets};
+use crate::solid::{Part, closest};
 use crate::search::{Costs, Port, Query, Scratch, Window, thin_steps};
 use crate::task::Task;
 use crate::tidy::Strand;
@@ -792,6 +793,29 @@ pub fn straightened(points: Vec<Vec2>) -> Vec<Vec2> {
     out
 }
 
+/// Finds where tracks can end on a piece of a track, a via or an area that is already there, and
+/// whether that is a bit off its copper.
+fn copper_ports(maps: &Maps, neck: &TrackMap, layer: usize, net: u32, part: &Part, out: &mut Vec<(bool, Port, Landing)>) {
+    let grid = &maps.grid;
+    let near = 1.5 * grid.step;
+    let [x0, y0, x1, y1] = grid.around(&part.bounds(), near);
+    for i in (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * grid.columns + x)) {
+        let node = layer * grid.sheet + i;
+        let owner = neck.cells[node] & BLOCKED;
+        if owner != FREE && owner != net {
+            continue;
+        }
+        let at = maps.place(layer, i);
+        let off = part.distance(at, near);
+        let to = match part {
+            _ if off <= 0.0 => at,
+            Part::Bar { a, b, .. } if off < near => closest(at, *a, *b),
+            _ => continue,
+        };
+        out.push((off > 0.0, Port { node: node as u32, cost: 0.0 }, Landing { at: to, is_thin: true }));
+    }
+}
+
 /// Finds the points of the grid where tracks can end on a pin.
 fn entry(task: &Task, maps: &Maps, world: &World<'_>, pin: usize) -> Entry {
     let p = &task.pins[pin];
@@ -813,8 +837,26 @@ fn entry(task: &Task, maps: &Maps, world: &World<'_>, pin: usize) -> Entry {
             halves.iter().position(|&half| world.fits(&piece(half)))
         };
         let mut near = Vec::new();
-        let [x0, y0, x1, y1] = grid.around(&solid.bounds, 2.0 * grid.step);
-        for i in (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * grid.columns + x)) {
+        if !p.is_pad {
+            for part in &solid.parts {
+                copper_ports(maps, neck, layer, p.net, part, &mut near);
+            }
+            near.sort_by_key(|n| (n.1.node, n.0));
+            near.dedup_by_key(|n| n.1.node);
+            let inside = near.iter().any(|n| !n.0);
+            ports.extend(near.into_iter().filter(|n| !n.0 || !inside).map(|n| (n.1, n.2)));
+            continue;
+        }
+        let mut points = Vec::new();
+        for b in &solid.boxes {
+            let [x0, y0, x1, y1] = grid.around(b, 2.0 * grid.step);
+            points.extend((y0..y1).flat_map(|y| (x0..x1).map(move |x| y * grid.columns + x)));
+        }
+        if solid.boxes.len() > 1 {
+            points.sort_unstable();
+            points.dedup();
+        }
+        for i in points {
             let node = layer * grid.sheet + i;
             let owner = neck.cells[node] & BLOCKED;
             if owner != FREE && owner != p.net {
@@ -844,8 +886,7 @@ fn entry(task: &Task, maps: &Maps, world: &World<'_>, pin: usize) -> Entry {
                 Some(Landing { at: q, is_thin })
             });
             let Some(landing) = landing else { continue };
-            let cost = if p.is_pad { (far / grid.step) as f32 } else { 0.0 };
-            near.push((off > 0.0, Port { node: node as u32, cost }, landing));
+            near.push((off > 0.0, Port { node: node as u32, cost: (far / grid.step) as f32 }, landing));
         }
         let inside = near.iter().any(|n| !n.0);
         ports.extend(near.into_iter().filter(|n| !n.0 || !inside).map(|n| (n.1, n.2)));
