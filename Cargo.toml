@@ -32,6 +32,7 @@ ecad-guide = { path = "crates/guide" }
 ecad-library = { path = "crates/library" }
 ecad-roles = { path = "crates/roles" }
 ecad-update = { path = "crates/update" }
+ecad-signal = { path = "crates/signal" }
 ecad-script = { path = "crates/script" }
 # The language of the scripts, without its modelling kernel.
 kern-script = { git = "https://github.com/roskuttan/PartScript", rev = "313e1607e4995c9f13b70fe4b592a983b02d83c7" }
