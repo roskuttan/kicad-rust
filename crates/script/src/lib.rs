@@ -11,9 +11,11 @@ mod schematic;
 mod values;
 
 pub use board::origin;
+pub use schematic::STEP;
 
 use board::BoardWorld;
 use ecad_board::{Board, EditError};
+use ecad_geom::Pt;
 use ecad_schematic::Design;
 use ecad_sexpr::NodeId;
 use flat::NoSolids;
@@ -87,6 +89,17 @@ fn options() -> Options {
     let mut options = Options::default();
     options.limits.time = Some(LIMIT);
     options
+}
+
+/// The place in [`Design::sheets`] of the sheet that scripts would call this, or what to use
+/// instead.
+pub fn sheet_named(design: &Design, name: &str) -> Result<usize, String> {
+    schematic::named_sheet(design, name).map_err(|(what, fix)| format!("{what}\n  fix: {fix}"))
+}
+
+/// Where a point of a script, in steps of the grid, is in the file.
+pub fn place_on_sheet(design: &Design, sheet: usize, at: [f64; 2]) -> Result<Pt, String> {
+    schematic::place(design, sheet, at).map_err(|(what, fix)| format!("{what}\n  fix: {fix}"))
 }
 
 /// Finds mistakes without a board: spelling, arguments, results that nothing uses. Gives what
