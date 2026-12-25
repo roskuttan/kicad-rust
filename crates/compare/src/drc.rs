@@ -30,6 +30,10 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let is_bridge = is(&[Kind::SolderMaskBridge]);
         let is_free = count == 2 || is_edge || is_silk || is_bridge;
         let (message, actual) = if is_free { without_actual(message) } else { (message.to_owned(), 0.0) };
+        // KiCad names the rule of the pair's first track.
+        let is_gap = is(&[Kind::DiffPairGapOutOfRange]);
+        let (rule, message) =
+            if is_gap { ("", without_rule(&message).to_owned()) } else { (rule, message) };
         // KiCad orders teardrops by where they lie in its memory.
         let mut ids = ids.to_vec();
         if count == 2 {
@@ -62,9 +66,15 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let text = [&*layer.to_string(), rule.as_deref().unwrap_or(""), message];
         add(0, f.kind.key(), [at.x, at.y], &ids, text);
     }
+    let mut pairs: HashSet<[&str; 2]> = HashSet::new();
     for line in theirs.lines() {
         let f: Vec<&str> = line.split('\t').collect();
         let [kind, layer, x, y, items, rule, message] = f[..] else { continue };
+        // KiCad reports some gaps twice, and forgets its tolerance if the rules of layers differ.
+        let is_gap = kind == Kind::DiffPairGapOutOfRange.key();
+        if is_gap && (is_tiny(message) || !pairs.insert([items, without_rule(message)])) {
+            continue;
+        }
         let at = [x, y].map(|v| v.parse().unwrap_or_default());
         if let Some(kind) = ecad_drc::kinds().map(Kind::key).find(|k| *k == kind) {
             let mut ids: Vec<&str> = items.split(',').filter(|i| !i.is_empty()).collect();
@@ -116,6 +126,17 @@ fn without_actual(message: &str) -> (String, f64) {
     let short = |word: &str| word.parse::<f64>().map_or_else(|_| word.to_owned(), |n| n.to_string());
     let start = start.split(' ').map(short).collect::<Vec<_>>().join(" ");
     (format!("{start}actual {end}"), number.parse().unwrap_or(f64::NAN))
+}
+
+/// A message about the gap of a pair from `minimum gap` or `maximum gap` on.
+fn without_rule(message: &str) -> &str {
+    message.find("imum gap ").map_or(message, |i| &message[i - 3..])
+}
+
+/// Whether a gap breaks its limit by less than KiCad tolerates.
+fn is_tiny(message: &str) -> bool {
+    let mut numbers = without_rule(message).split(' ').filter_map(|w| w.parse::<f64>().ok());
+    matches!((numbers.next(), numbers.next()), (Some(a), Some(b)) if (a - b).abs() < 0.0005)
 }
 
 /// Of two zones KiCad tells the first place where they are too close, we the closest one. Zones

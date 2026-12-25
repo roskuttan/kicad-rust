@@ -19,6 +19,9 @@ pub struct ArcLine {
 /// Arcs with a larger radius are measured as two straight lines.
 const MAX_RADIUS: f64 = i32::MAX as f64 / 2.0;
 
+/// Arcs that share less than this, in degrees, do not run side by side.
+const LEAST_SHARED: f64 = 0.001;
+
 impl ArcLine {
     pub fn new(arc: Arc, width: Nm) -> ArcLine {
         let center = arc_center(arc.start, arc.mid, arc.end);
@@ -101,6 +104,33 @@ impl ArcLine {
         let sweep = if self.sweep < 0.0 { forward - 360.0 } else { forward };
         let mid = (turned(start.vec() - self.center.vec(), -sweep / 2.0) + self.center.vec()).round();
         ArcLine::new(Arc { start, mid, end }, self.width)
+    }
+
+    /// The parts of two arcs around nearly the same centre that run side by side, without widths.
+    pub fn side_by_side(&self, other: &ArcLine) -> Option<[ArcLine; 2]> {
+        let largest = self.radius.max(other.radius);
+        let is_alike = (self.radius - other.radius).abs() <= largest * 0.5
+            && self.center.distance(other.center) <= largest * 0.5;
+        if !is_alike || self.is_straight() || other.is_straight() {
+            return None;
+        }
+        // Each from the end where it starts if it turns in the positive direction.
+        let start = |a: &ArcLine| if a.sweep < 0.0 { a.start_angle + a.sweep } else { a.start_angle };
+        let from = start(self);
+        let ahead = normalized(start(other) - from);
+        let spans = [ahead, ahead - 360.0].map(|s| (s.max(0.0), (s + other.sweep.abs()).min(self.sweep.abs())));
+        let (low, high) = spans.into_iter().max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))?;
+        if high - low <= LEAST_SHARED {
+            return None;
+        }
+        let part = |a: &ArcLine| {
+            let (at, sweep) = if a.sweep < 0.0 { (from + high, low - high) } else { (from + low, high - low) };
+            let (sin, cos) = at.to_radians().sin_cos();
+            let start = a.center + pt(round(a.radius * cos), round(a.radius * sin));
+            ArcLine::around(a.center, start, Angle(sweep), 0)
+        };
+        let parts = [part(self), part(other)];
+        parts.iter().all(|p| p.length() >= 1.0).then_some(parts)
     }
 
     /// Where the endless line through two points crosses it.
@@ -296,8 +326,8 @@ impl ArcLine {
         (a, b, distance_sq(a, b))
     }
 
-    /// The same for another arc.
-    pub(crate) fn nearest_to_arc(&self, other: &ArcLine) -> (Pt, Pt, i64) {
+    /// The points of two arcs that are nearest to each other, and their squared distance.
+    pub fn nearest_to_arc(&self, other: &ArcLine) -> (Pt, Pt, i64) {
         let (half1, half2) = (self.width / 2, other.width / 2);
         let less_widths = |(a, b, d): (Pt, Pt, i64)| {
             let a = a + resized(b - a, half1);

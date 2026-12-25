@@ -32,7 +32,7 @@ pub(crate) struct Site<'a> {
     pub copper: LayerSet,
     /// Tracks and vias in the order of the file.
     pub tracks: Vec<Item<'a>>,
-    /// The copper layers from front to back.
+    /// The copper layers by their numbers: the front, the back, then the inner ones.
     pub sheets: Vec<Sheet<'a>>,
     /// Findings that the project ignores are wanted, too.
     pub everything: bool,

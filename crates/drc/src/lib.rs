@@ -18,6 +18,7 @@ mod necks;
 mod numbers;
 mod outline;
 mod pads;
+mod pairs;
 mod physical;
 mod report;
 mod sheet;
@@ -78,6 +79,7 @@ const CHECKS: &[Check] = &[
     (&[Kind::AssertionFailure], given::assertions),
     (&[Kind::MissingTuningProfile, Kind::GenericWarning], given::net_classes),
     (&[Kind::LengthOutOfRange, Kind::SkewOutOfRange, Kind::TooManyVias], lengths::lengths),
+    (PAIRS, pairs::pairs),
     (&[Kind::TrackAngle], lines::track_angles),
     (&[Kind::TrackSegmentLength], lines::track_pieces),
     (&[Kind::CopperSliver], slivers::slivers),
@@ -100,6 +102,7 @@ const MICROVIAS: &[Kind] = &[
     Kind::MalformedMicroviaStackSpan,
 ];
 const PADS: &[Kind] = &[Kind::Padstack, Kind::PadstackInvalid, Kind::ThroughHolePadWithoutHole];
+const PAIRS: &[Kind] = &[Kind::DiffPairGapOutOfRange, Kind::DiffPairUncoupledLengthTooLong];
 const TEXTS: &[Kind] =
     &[Kind::LineWidth, Kind::TextHeight, Kind::MirroredTextOnFrontLayer, Kind::NonmirroredTextOnBackLayer];
 

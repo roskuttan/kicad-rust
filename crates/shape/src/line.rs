@@ -72,6 +72,43 @@ pub fn nearest_points(a: &Segment, b: &Segment) -> (Pt, Pt, i64) {
     best
 }
 
+/// The parts of two parallel lines that run side by side. `None` if there are none, or if the
+/// lines lie on each other.
+pub fn side_by_side(a: &Segment, b: &Segment) -> Option<[Segment; 2]> {
+    let between = |a: Pt, b: Pt| (b.x as i64 - a.x as i64, b.y as i64 - a.y as i64);
+    let dot = |a: (i64, i64), b: (i64, i64)| a.0 * b.0 + a.1 * b.1;
+    let cross = |a: (i64, i64), b: (i64, i64)| a.0 as i128 * b.1 as i128 - a.1 as i128 * b.0 as i128;
+    let (d1, d2, offset) = (between(a.a, a.b), between(b.a, b.b), between(a.a, b.a));
+    // Lines of a nanometre are parallel to anything.
+    if dot(d1, d1) <= 2 || dot(d2, d2) <= 2 {
+        return None;
+    }
+    let (det, t) = (cross(d2, d1), cross(d1, offset));
+    let is_far = |from: i32, step: i64| i32::try_from(from as i128 + t * step as i128 / det).is_err();
+    let is_parallel = if det == 0 { t != 0 } else { is_far(b.a.x, d2.0) || is_far(b.a.y, d2.1) };
+    if !is_parallel {
+        return None;
+    }
+    let along = |p: Pt| dot(d1, between(a.a, p));
+    let (shadow1, shadow2) = (along(project(a, b.a)), along(project(a, b.b)));
+    let length = dot(d1, d1);
+    let (from, to) = (shadow1.min(shadow2).max(0), shadow1.max(shadow2).min(length));
+    if from >= to {
+        return None;
+    }
+    let at = |t: i64| pt(a.a.x + rescale(d1.0, t, length) as i32, a.a.y + rescale(d1.1, t, length) as i32);
+    let own = Segment { a: at(from), b: at(to) };
+    Some([own, Segment { a: project(b, own.a), b: project(b, own.b) }])
+}
+
+/// The point of an endless line that is nearest to another point.
+fn project(line: &Segment, p: Pt) -> Pt {
+    let (dx, dy) = (line.b.x as i64 - line.a.x as i64, line.b.y as i64 - line.a.y as i64);
+    let t = dx * (p.x as i64 - line.a.x as i64) + dy * (p.y as i64 - line.a.y as i64);
+    let length = dx * dx + dy * dy;
+    pt(line.a.x + rescale(t, dx, length) as i32, line.a.y + rescale(t, dy, length) as i32)
+}
+
 /// The point on `a` nearest to `b`.
 pub fn nearest_to(a: &Segment, b: &Segment) -> Pt {
     nearest_points(a, b).0
