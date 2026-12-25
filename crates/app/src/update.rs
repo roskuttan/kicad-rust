@@ -316,8 +316,11 @@ impl App {
         }
         let words = match report.added.len() {
             0 => "The board is up to date".to_owned(),
-            1 => "The new part is selected. Press M to place it".to_owned(),
-            n => format!("The {n} new parts are selected. Press M to place them"),
+            1 => "The new part is selected. M picks it up".to_owned(),
+            n => {
+                let keys = self.keys_for(Command::Arrange);
+                format!("The {n} new parts are selected. {keys} finds places for them")
+            }
         };
         self.tell(words, false);
     }
