@@ -20,7 +20,8 @@
 use crate::figure::Figure;
 use crate::on_page::short;
 use crate::path::{Path, Stage, State};
-use ecad_schematic::{Design, Nets, unescape};
+use ecad_geom::Pt;
+use ecad_schematic::{Design, Net, Nets, Part, unescape};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -166,7 +167,89 @@ impl<'a> Facts<'a> {
     }
 }
 
+/// Where a wire is missing: from one pin to another on the same sheet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Gap {
+    pub sheet: usize,
+    pub from: Pt,
+    pub to: Pt,
+}
+
+/// A pin that may be an end of a wire.
+struct End<'a> {
+    part: &'a str,
+    sheet: usize,
+    at: Pt,
+    net: Option<usize>,
+    /// Something is joined to it already.
+    is_used: bool,
+    /// Connectors are wired from their first pin on.
+    turn: usize,
+}
+
+fn ends<'a>(design: &'a Design, nets: &Nets, end: &str) -> Vec<End<'a>> {
+    let name = end.strip_prefix("net:");
+    let of_part = |part: &'a Part| {
+        let id = design.symbol(part).lib_id.as_str();
+        let (own, pin) = end.rsplit_once('.').unwrap_or((end, "*"));
+        let is_power = part.reference.starts_with('#');
+        let is_it = match name {
+            Some(name) => is_power && fits(name, &part.value),
+            None => !is_power && fits(own, id),
+        };
+        let pins = design.pins(part).into_iter().filter(move |_| is_it).enumerate();
+        pins.filter_map(move |(i, p)| {
+            let pad = design.pad(part, &p.pin.number);
+            let is_named = fits(pin, &pad) || fits(pin, &unescape(&p.pin.name));
+            if name.is_none() && !is_named {
+                return None;
+            }
+            let on =
+                |n: &Net| n.nodes.iter().any(|o| o.reference == part.reference && o.pin == pad);
+            let net = nets.all.iter().position(on);
+            Some(End {
+                part: &part.reference,
+                sheet: part.sheet,
+                at: p.at,
+                net,
+                is_used: !is_power && net.is_some_and(|n| nets.all[n].nodes.len() > 1),
+                turn: if id.starts_with("Connector") { i } else { 0 },
+            })
+        })
+    };
+    design.parts.iter().flat_map(of_part).collect()
+}
+
 impl Course {
+    /// Whether a task is about a step that this path does not have.
+    pub fn is_beside(task: &Task, path: &Path) -> bool {
+        let missing =
+            |g: &Goal| matches!(g, Goal::Stage(s) if path.step(*s).state == State::Missing);
+        task.goals.iter().flatten().all(missing)
+    }
+
+    /// The wire that the first open task asks for next, if both of its ends are there.
+    pub fn gap(&self, design: &Design, nets: &Nets, path: &Path) -> Option<Gap> {
+        let facts = Facts::new(Some((design, nets)), path);
+        let mut goals = self.tasks.iter().flat_map(|t| &t.goals);
+        let ways = goals.find(|ways| !ways.iter().any(|g| facts.holds(g)))?;
+        let of_way = |goal: &Goal| {
+            let Goal::Joined(a, b) = goal else { return None };
+            let (from, to) = (ends(design, nets, a), ends(design, nets, b));
+            let pairs = from.iter().flat_map(|a| to.iter().map(move |b| (a, b)));
+            let new = pairs.filter(|(a, b)| {
+                a.sheet == b.sheet && a.part != b.part && (a.net.is_none() || a.net != b.net)
+            });
+            let (a, b) = new.min_by_key(|(a, b)| {
+                let far =
+                    (a.at.x as i64 - b.at.x as i64).abs() + (a.at.y as i64 - b.at.y as i64).abs();
+                (a.is_used as u8 + b.is_used as u8, a.turn + b.turn, far)
+            })?;
+            Some(Gap { sheet: a.sheet, from: a.at, to: b.at })
+        };
+        ways.iter().find_map(of_way)
+    }
+
     /// Which tasks are done.
     pub fn done(&self, schematic: Option<(&Design, &Nets)>, path: &Path) -> Vec<bool> {
         let facts = Facts::new(schematic, path);

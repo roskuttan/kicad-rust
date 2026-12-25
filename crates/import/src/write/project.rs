@@ -1,4 +1,6 @@
-use crate::{Import, NetClass};
+use super::schematic::page_file;
+use crate::schematic::Schematic;
+use crate::{Import, NetClass, Severity};
 use ecad_geom::Nm;
 use serde_json::{Map, Value, json};
 
@@ -65,6 +67,12 @@ pub fn write(import: &Import, name: &str) -> String {
     let mut classes = vec![class(&first, i32::MAX as usize)];
     classes[0]["name"] = json!("Default");
     classes.extend(others.iter().enumerate().map(|(i, c)| class(c, i)));
+    // Those only marks in the schematic name have nothing to say yet, but must be there.
+    for name in marked_classes(import) {
+        if !classes.iter().any(|c| c["name"] == json!(name)) {
+            classes.push(class(&NetClass { name, ..NetClass::default() }, classes.len() - 1));
+        }
+    }
     let patterns: Vec<Value> = others
         .iter()
         .flat_map(|c| c.nets.iter().map(|n| json!({ "netclass": c.name, "pattern": exactly(n) })))
@@ -72,10 +80,11 @@ pub fn write(import: &Import, name: &str) -> String {
     let variables: Map<String, Value> =
         import.variables.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
 
-    let severities: Map<String, Value> =
-        import.severities.iter().map(|(k, v)| (k.clone(), json!(v.word()))).collect();
-    let project = json!({
-        "board": { "design_settings": { "rule_severities": severities, "rules": limits, "meta": { "version": 2 } } },
+    let severities = |all: &[(String, Severity)]| -> Map<String, Value> {
+        all.iter().map(|(k, v)| (k.clone(), json!(v.word()))).collect()
+    };
+    let mut project = json!({
+        "board": { "design_settings": { "rule_severities": severities(&import.severities), "rules": limits, "meta": { "version": 2 } } },
         "meta": { "filename": format!("{name}.kicad_pro"), "version": 3 },
         "net_settings": {
             "classes": classes,
@@ -84,7 +93,44 @@ pub fn write(import: &Import, name: &str) -> String {
         },
         "text_variables": variables,
     });
+    if let Some(s) = &import.schematic {
+        project["schematic"] = schematic(s, name);
+        project["erc"] = json!({
+            "meta": { "version": 0 },
+            "rule_severities": severities(&import.schematic_severities),
+        });
+    }
     serde_json::to_string_pretty(&project).expect("JSON values can be written") + "\n"
+}
+
+/// The net classes that marks on wires name.
+fn marked_classes(import: &Import) -> Vec<String> {
+    let flags = import.schematic.iter().flat_map(|s| &s.pages).flat_map(|p| &p.flags);
+    let names = flags.flat_map(|f| &f.fields).filter(|f| f.name == "Netclass");
+    names.map(|f| f.value.clone()).filter(|n| !n.is_empty() && !n.contains("${")).collect()
+}
+
+fn schematic(s: &Schematic, name: &str) -> Value {
+    let mut out = json!({ "meta": { "version": 1 } });
+    if s.tops.len() > 1 {
+        let top = |i: &usize| {
+            let (page, file) = (&s.pages[*i], page_file(s, *i, name));
+            json!({ "filename": file, "name": page.name, "uuid": page.id() })
+        };
+        out["top_level_sheets"] = s.tops.iter().map(top).collect();
+    }
+    if !s.aliases.is_empty() {
+        let all: Map<String, Value> =
+            s.aliases.iter().map(|(name, members)| (name.clone(), json!(members))).collect();
+        out["bus_aliases"] = Value::Object(all);
+    }
+    if !s.variants.is_empty() {
+        out["variants"] = s.variants.iter().map(|v| json!({ "name": v })).collect();
+    }
+    if s.frame.is_some() {
+        out["page_layout_descr_file"] = json!(super::FRAME);
+    }
+    out
 }
 
 /// A net's name as a pattern that matches nothing else.

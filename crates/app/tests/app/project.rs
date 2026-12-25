@@ -26,7 +26,7 @@ fn footprint(name: &str, path: &str, x: f64, nets: [&str; 2]) -> String {
     )
 }
 
-fn board() -> String {
+pub fn board() -> String {
     // One of them has lost its path.
     let parts = [
         footprint("R1", "/r1", 20.0, ["/IN", "/IN"]),

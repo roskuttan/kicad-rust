@@ -2,6 +2,7 @@ mod advice;
 mod around;
 mod arrange;
 mod draw;
+mod drc;
 mod erc;
 mod fab;
 mod files;
@@ -60,6 +61,9 @@ ecad: tools for KiCad boards and schematics
       --write                   also change the board
       --delete-extra  --by-reference  --keep-footprints  --locked-too
   ecad fill BOARD [-o FILE]     pour the copper of all zones anew
+  ecad drc BOARD                find what breaks the design rules; not all checks are there yet
+      --errors                  leave out warnings
+      --all  --json             add what the project ignores; print for programs
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
@@ -102,6 +106,7 @@ fn main() -> ExitCode {
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
+        ["drc", board, options @ ..] => drc::run(board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
         ["advice", board] => advice::run(board),

@@ -11,9 +11,10 @@ use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
 use ecad_render::look;
 use ecad_scene::{Ink, Surface};
+use ecad_schematic::{natural_order, unescape};
 
 const SEARCH: f32 = 560.0;
-const RESULT: f32 = 34.0;
+const RESULT: f32 = 32.0;
 /// A button with an icon.
 const TOOL: f32 = 36.0;
 /// The switch between schematic and board.
@@ -54,6 +55,7 @@ impl App {
             || self.chooser.is_some()
             || self.prefs_open
             || self.making.is_some()
+            || self.arrival.is_some()
             || self.numbering.is_some()
             || self.question.is_some()
             || self.menu.is_some();
@@ -89,6 +91,7 @@ impl App {
         self.show_chooser(window);
         self.show_prefs(window);
         self.show_making(window);
+        self.show_arrival(window);
         self.show_numbering(window);
         self.search(window);
         self.ask(window);
@@ -287,7 +290,12 @@ impl App {
             None => self.stack_height(),
         };
         let lays = self.laying().is_some() && !self.is_dragging_copper();
-        let has_facts = !doc.selection.is_empty() || lays;
+        let auto = !doc.is_schematic()
+            && !lays
+            && self.shows_auto()
+            && (self.auto.is_busy() || doc.selection.is_empty());
+        let layouts = !doc.is_schematic() && !lays && self.shows_layouts();
+        let has_facts = !doc.selection.is_empty() || lays || auto || layouts;
         let most = if has_facts { rest.h * 0.56 } else { rest.h };
         let upper = rest.cut_top(list.min(most));
         match sheets {
@@ -302,9 +310,120 @@ impl App {
             }
             if lays {
                 self.track_panel(rest);
+            } else if layouts {
+                self.layouts_panel(rest);
+            } else if auto {
+                self.auto_panel(rest);
             } else {
                 self.facts(rest);
             }
+        } else if self.guide.is_open() && self.guide.run().is_some() {
+            self.tasks(rest);
+        } else if sheets.is_some() {
+            self.parts_list(rest);
+        }
+    }
+
+    /// The tasks of a course, joined by a track as far as they are done.
+    fn tasks(&mut self, area: Area) {
+        let Some(run) = self.guide.run().cloned() else { return };
+        let mut rest = area.inset(0.0, 8.0);
+        let head = rest.cut_top(theme::ROW + 4.0).inset(14.0, 0.0);
+        let style = text(theme::BODY, theme::TEXT).semibold();
+        self.ui.text(head, Side::Left, &run.course.title, style);
+        let current = run.task().map(|t| t.0);
+        let mut read = None;
+        let light = self.ui.light;
+        let own = run.tasks(self.guide.path());
+        let count = own.len();
+        // The pads are drawn with the panel's own colour in them, so the track goes first.
+        let mut pads = Vec::new();
+        let clip = rest;
+        self.ui.scrolled("tasks", rest, |ui, at| {
+            for (n, &i) in own.iter().enumerate() {
+                let task = &run.course.tasks[i];
+                let row = Area::new(at.x, at.y + n as f32 * theme::ROW, at.w, theme::ROW);
+                let is_done = run.done.get(i).is_some_and(|d| *d);
+                let is_current = current == Some(i);
+                let r = ui.sense(id(("task", i)), row);
+                if r.hovered && task.lesson.is_some() {
+                    ui.fill(row, 0.0, theme::HOVER);
+                }
+                if r.clicked {
+                    read = task.lesson.clone();
+                }
+                let mut inner = row.inset(14.0, 0.0);
+                let sign = inner.cut_left(14.0);
+                if n + 1 < count {
+                    let w = if is_done { 3.0 } else { 1.0 };
+                    let x = sign.x + (sign.w - w) / 2.0;
+                    let color = if is_done { theme::QUIET } else { theme::CONTROL };
+                    ui.fill(Area::new(x, row.y + theme::ROW / 2.0, w, theme::ROW), 0.0, color);
+                }
+                let color = match (is_current, is_done) {
+                    (true, _) => light,
+                    (_, true) => theme::QUIET,
+                    _ => theme::CONTROL,
+                };
+                pads.push((sign, is_done || is_current, color));
+                inner.cut_left(10.0);
+                let style = match (is_current, is_done) {
+                    (true, _) => text(theme::BODY, theme::TEXT).semibold(),
+                    (_, true) => text(theme::BODY, theme::QUIET),
+                    _ => text(theme::BODY, theme::TEXT),
+                };
+                ui.text(inner, Side::Left, &task.title, style);
+            }
+            count as f32 * theme::ROW
+        });
+        for (sign, is_full, color) in pads {
+            if sign.y >= clip.y - theme::ROW && sign.bottom() <= clip.bottom() + theme::ROW {
+                self.pad(sign, is_full, color);
+            }
+        }
+        if let Some(lesson) = read {
+            self.read(&lesson);
+        }
+    }
+
+    /// Every part of a schematic, to find it by its name and go there.
+    fn parts_list(&mut self, area: Area) {
+        let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return };
+        let design = &pages.design;
+        let shown = design.parts.iter().filter(|p| !p.reference.starts_with('#'));
+        let mut all: Vec<_> = shown.map(|p| (design.reference_with_unit(p), p)).collect();
+        if all.is_empty() {
+            return;
+        }
+        all.sort_by(|a, b| natural_order(&a.0, &b.0));
+        let mut rest = area.inset(0.0, 8.0);
+        let head = rest.cut_top(theme::ROW).inset(14.0, 0.0);
+        self.ui.text(head, Side::Left, "Parts", text(theme::SMALL, theme::QUIET));
+        let count = all.len().to_string();
+        self.ui.text(head, Side::Right, &count, text(theme::SMALL, theme::FAINT));
+        let mut go = None;
+        self.ui.scrolled("parts list", rest, |ui, at| {
+            for (i, (name, part)) in all.iter().enumerate() {
+                let row = Area::new(at.x, at.y + i as f32 * theme::ROW, at.w, theme::ROW);
+                if row.bottom() < rest.y || row.y > rest.bottom() {
+                    continue;
+                }
+                let r = ui.sense(id(("part row", i)), row);
+                if r.hovered {
+                    ui.fill(row, 0.0, theme::HOVER);
+                }
+                if r.clicked {
+                    go = Some(pages.part_goal(part));
+                }
+                let mut inner = row.inset(14.0, 0.0);
+                ui.text(inner.cut_left(56.0), Side::Left, name, text(theme::BODY, theme::TEXT));
+                let value = unescape(&part.value);
+                ui.text(inner, Side::Left, &value, text(theme::BODY, theme::QUIET));
+            }
+            all.len() as f32 * theme::ROW
+        });
+        if let Some(goal) = go {
+            self.go_to(goal);
         }
     }
 
@@ -380,12 +499,12 @@ impl App {
         self.ui.text(row, Side::Left, grid.trim(), text(theme::SMALL, theme::QUIET));
 
         rest.cut_left(6.0);
-        self.finding_count(&mut rest);
         if self.panels && self.guide.path().is_some() {
             self.way(&mut rest);
         } else {
             self.loose_count(&mut rest);
         }
+        self.finding_count(&mut rest);
 
         let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
         let under = self.moving_note().or_else(|| self.drawing_note());
@@ -527,8 +646,12 @@ impl App {
         rest.h -= 6.0;
 
         if palette.found.is_empty() {
-            let place = rest.cut_top(RESULT);
-            self.ui.text(place, Side::Center, "Nothing found", text(theme::BODY, theme::QUIET));
+            let mut place = rest.cut_top(RESULT).inset(18.0, 0.0);
+            let style = text(theme::BODY, theme::TEXT);
+            let used = self.ui.text(place, Side::Left, "Nothing found.", style);
+            place.cut_left(used + 8.0);
+            let hint = "Try a part like R1, a net like GND, or a word like wire.";
+            self.ui.text(place, Side::Left, hint, text(theme::BODY, theme::QUIET));
         }
         let mut chosen = palette.chosen;
         let moved = self.ui.input.pointer != self.palette_pointer;
@@ -550,8 +673,6 @@ impl App {
                     ui.fill(row, theme::SMALL_RADIUS, theme::PRESSED);
                 }
                 let mut inner = row.inset(12.0, 0.0);
-                let kind = inner.cut_left(76.0);
-                ui.text(kind, Side::Left, e.kind, text(theme::SMALL, theme::FAINT));
                 let title = text(theme::BODY, theme::TEXT).medium();
                 let used = ui.text(inner, Side::Left, &e.title, title);
                 inner.cut_left(used + 12.0);
@@ -560,7 +681,18 @@ impl App {
                         ui.text(inner, Side::Left, &e.also, text(theme::SMALL, theme::QUIET));
                     inner.cut_left(used + 12.0);
                 }
-                ui.text(inner, Side::Right, &e.note, text(theme::BODY, theme::QUIET));
+                // Commands show their key there, everything else what it is.
+                let faint = text(theme::SMALL, theme::FAINT);
+                match e.action {
+                    Action::Run(_) | Action::There(_) => {
+                        ui.text(inner, Side::Right, &e.note, text(theme::BODY, theme::QUIET));
+                    }
+                    _ => {
+                        let used = ui.text(inner, Side::Right, e.kind, faint);
+                        inner.cut_right(used + 12.0);
+                        ui.text(inner, Side::Left, &e.note, text(theme::BODY, theme::QUIET));
+                    }
+                }
             }
             palette.found.len() as f32 * RESULT
         });
@@ -578,6 +710,13 @@ impl App {
             self.hover(None);
             match entry.action {
                 Action::Run(c) => self.run(c),
+                Action::There(c) => {
+                    self.run(Command::Switch);
+                    if c.fits(self.doc.as_ref()) {
+                        self.run(c);
+                    }
+                }
+                Action::Read(id) => self.read(id),
                 Action::Select(t) => self.go_to(t),
                 Action::Layer(s) => {
                     if let Some(doc) = self.doc.as_mut().filter(|d| d.active != Some(s)) {

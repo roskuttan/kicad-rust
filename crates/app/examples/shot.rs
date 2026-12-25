@@ -51,6 +51,9 @@ fn main() -> Outcome<()> {
     // Where courses put their projects.
     app.home = std::env::var_os("ECAD_HOME").map(Into::into);
     app.recent = ecad_app::recent::load();
+    if let Some(folder) = std::env::var_os("ECAD_UNSAVED") {
+        app.rescue = Some(ecad_app::rescue::Rescue::new(folder.as_ref())?);
+    }
     // Scripts that are kept in a file.
     if let Some(file) = std::env::var_os("ECAD_SCRIPTS") {
         app.scripts.load(file.into());
@@ -97,7 +100,7 @@ fn main() -> Outcome<()> {
             // Until the router has answered.
             "router" => {
                 let from = Instant::now();
-                while run.app.is_routing() {
+                while run.app.is_routing() || run.app.is_advising() {
                     run.app.update([], run.now);
                 }
                 println!("router {:7.1} ms", from.elapsed().as_secs_f64() * 1e3);
@@ -129,6 +132,8 @@ fn key(name: &str) -> Outcome<Key> {
         ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,
         ("up", ..) => Key::Up,
+        ("left", ..) => Key::Left,
+        ("right", ..) => Key::Right,
         ("backspace", ..) => Key::Backspace,
         ("pageup", ..) => Key::PageUp,
         ("pagedown", ..) => Key::PageDown,

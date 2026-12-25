@@ -7,6 +7,7 @@ pub enum Icon {
     After,
     Arc,
     Before,
+    Below,
     Bus,
     Circle,
     Line,
@@ -48,6 +49,7 @@ impl Icon {
         match self {
             Icon::After => "M9.5 6 L15.5 12 L9.5 18",
             Icon::Before => "M14.5 6 L8.5 12 L14.5 18",
+            Icon::Below => "M6 9.5 L12 15.5 L18 9.5",
             Icon::Arc => "M4 19 C4 10.7 10.7 4 19 4",
             Icon::Circle => {
                 "M20 12 C20 16.4 16.4 20 12 20 C7.6 20 4 16.4 4 12 C4 7.6 7.6 4 12 4 \

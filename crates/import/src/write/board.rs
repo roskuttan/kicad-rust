@@ -143,24 +143,7 @@ impl Writer<'_> {
             }
         }
         self.out.close();
-        let t = &self.board.title;
-        if *t != TitleBlock::default() {
-            self.out.open("title_block");
-            for (name, text) in [
-                ("title", &t.title),
-                ("date", &t.date),
-                ("rev", &t.revision),
-                ("company", &t.company),
-            ] {
-                if !text.is_empty() {
-                    self.out.str_of(name, text);
-                }
-            }
-            for (i, text) in t.comments.iter().enumerate().filter(|(_, t)| !t.is_empty()) {
-                self.out.open("comment").word(&(i + 1).to_string()).str(text).close();
-            }
-            self.out.close();
-        }
+        super::title_block(&mut self.out, &self.board.title);
     }
 
     fn layers(&mut self) {

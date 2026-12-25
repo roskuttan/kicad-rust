@@ -116,7 +116,7 @@ impl App {
     }
 
     /// Whether new copper would get in the way now.
-    fn has_hands_full(&self) -> bool {
+    pub(crate) fn has_hands_full(&self) -> bool {
         let draws = self.drawing.as_ref().is_some_and(|d| d.is_busy() || d.is_held());
         draws
             || self.moving.is_some()

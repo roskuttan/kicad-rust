@@ -1,29 +1,67 @@
-//! The start screen: a new board, those worked on last, and courses to learn it.
+//! The start screen: a new board, drawings of those worked on last, and courses to learn it.
 
 use crate::app::{App, Command, Request};
 use crate::guide::Run;
-use crate::icons::Icon;
 use crate::lessons::draw_figure;
 use crate::origin::Origin;
 use crate::prefs::Prefs;
-use crate::theme::{self, Color};
+use crate::rooms::SIDE;
+use crate::theme;
 use crate::ui::{Area, Side, id, text};
 use ecad_guide::{Course, course, courses};
 use std::path::{Path, PathBuf};
 
-/// Width of both columns, and between them.
-const COLUMN: f32 = 440.0;
-const GAP: f32 = 40.0;
-const ROW: f32 = 44.0;
-const COURSE: f32 = 116.0;
+/// Tiles are at least so wide, and so far apart.
+const TILE: f32 = 270.0;
+const GAP: f32 = 24.0;
+/// Height of a picture to its width.
+const TALL: f32 = 0.6;
+/// Around the tiles.
+const EDGE: f32 = 32.0;
+/// Below this the two columns stand on each other.
+const NARROW: f32 = 640.0;
 
 /// What a click starts.
 enum Click {
     Run(Command),
     Open(PathBuf),
     Course(&'static Course),
-    Origin(Option<Origin>),
+    Origin(Origin),
     Back,
+}
+
+/// Where tiles go, row by row.
+struct Tiles {
+    room: Area,
+    columns: usize,
+    w: f32,
+    h: f32,
+    next: usize,
+}
+
+impl Tiles {
+    /// Never more than `most` in a row.
+    fn new(room: Area, below: f32, most: usize) -> Tiles {
+        let columns = (((room.w + GAP) / (TILE + GAP)) as usize).clamp(1, most);
+        let w = (room.w - (columns - 1) as f32 * GAP) / columns as f32;
+        Tiles { room, columns, w, h: (w * TALL).round() + below, next: 0 }
+    }
+
+    /// Height of so many tiles.
+    fn height(&self, n: usize) -> f32 {
+        n.div_ceil(self.columns) as f32 * (self.h + GAP)
+    }
+
+    /// The next one: its picture, and what is below that.
+    fn next(&mut self) -> (Area, Area) {
+        let (x, y) = (self.next % self.columns, self.next / self.columns);
+        self.next += 1;
+        let (x, y) = (x as f32 * (self.w + GAP), y as f32 * (self.h + GAP));
+        let mut rest = Area::new(self.room.x + x, self.room.y + y, self.w, self.h);
+        let picture = rest.cut_top((self.w * TALL).round());
+        rest.cut_top(8.0);
+        (picture, rest)
+    }
 }
 
 impl App {
@@ -36,34 +74,15 @@ impl App {
         if self.is_loading() {
             return;
         }
+        self.make_minis();
+        self.ui.light = theme::TEXT;
         self.ui.covered = true;
-        self.ui.fill(window, 0.0, theme::FIELD);
-        let is_wide = window.w >= 2.0 * COLUMN + GAP + 48.0;
-        let w = if is_wide { 2.0 * COLUMN + GAP } else { COLUMN.min(window.w - 48.0) };
-        let recent = self.recent.clone();
-        let origins = if self.prefs.origin.is_none() { 122.0 } else { 26.0 };
-        let left = 190.0
-            + origins
-            + if recent.is_empty() { 0.0 } else { 30.0 + recent.len() as f32 * ROW };
-        let right = 66.0 + courses().len() as f32 * (COURSE + 12.0);
-        let tall = if is_wide { left.max(right) } else { left + right + 20.0 };
-        let top = ((window.h - tall) * 0.42).max(32.0);
-
-        // It scrolls as a whole if the window is small.
-        let mut click = None;
-        let mut offset = 0.0;
-        self.ui.scrolled("start", window, |_, at| {
-            offset = at.y;
-            top + tall + 32.0
-        });
-        let page = Area::new((window.w - w) / 2.0, offset + top, w, tall);
-        let mut own = Area { w: w.min(COLUMN), ..page };
-        click = self.own_projects(&mut own, &recent).or(click);
-        let learn = match is_wide {
-            true => Area { x: page.x + COLUMN + GAP, w: COLUMN, ..page },
-            false => Area { y: page.y + left + 20.0, ..page },
-        };
-        click = self.learn(learn).or(click);
+        self.ui.fill(window, 0.0, theme::GROUND);
+        let mut rest = window;
+        let is_narrow = window.w < NARROW;
+        let desk = if is_narrow { rest.cut_top(150.0) } else { rest.cut_left(SIDE) };
+        let click = self.desk(desk, is_narrow);
+        let click = self.boards(rest).or(click);
         match click {
             None => {}
             Some(Click::Run(c)) => self.run(c),
@@ -73,153 +92,181 @@ impl App {
             }
             Some(Click::Course(c)) => self.take_course(c),
             Some(Click::Origin(origin)) => {
-                self.set_prefs(Prefs { origin, ..self.prefs });
+                self.set_prefs(Prefs { origin: Some(origin), ..self.prefs });
                 self.requests.push(Request::Prefs);
             }
             Some(Click::Back) => self.at_start = false,
         }
     }
 
-    fn own_projects(&mut self, rest: &mut Area, recent: &[PathBuf]) -> Option<Click> {
+    /// What one can begin with, and how one works here.
+    fn desk(&mut self, area: Area, is_low: bool) -> Option<Click> {
+        self.dock(area);
         let mut click = None;
-        let quiet = text(theme::BODY, theme::QUIET);
-        let head = text(28.0, theme::TEXT).semibold();
-        self.ui.text(rest.cut_top(40.0), Side::Left, "Make a board", head);
-        let says = "From the first idea to files that a manufacturer takes. Each step says what \
-                    comes next.";
-        let used = self.ui.paragraph(Area { h: 60.0, ..*rest }, says, 20.0, quiet);
-        rest.cut_top(used + 18.0);
-        let mut row = rest.cut_top(38.0);
-        if self.ui.main_button("New board", row.cut_left(120.0)) {
+        let mut rest = area.inset(theme::PADDING, 16.0);
+        let small = text(theme::SMALL, theme::INK.fade(0.75));
+        let place = rest.cut_top(36.0);
+        if self.ui.main_button_wide("New board", place, 0.0) {
             click = Some(Click::Run(Command::New));
         }
-        row.cut_left(8.0);
-        let place = row.cut_left(120.0);
-        self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
-        if self.ui.button("open a file", place, "Open a file", false) {
+        self.ui.text(place.inset(12.0, 0.0), Side::Right, "Ctrl N", small);
+        rest.cut_top(8.0);
+        let place = rest.cut_top(36.0);
+        if self.ui.side_button("open a file", place, "Open a file") {
             click = Some(Click::Run(Command::Open));
         }
+        let faint = text(theme::SMALL, theme::FAINT);
+        self.ui.text(place.inset(12.0, 0.0), Side::Right, "Ctrl O", faint);
+        rest.cut_top(4.0);
+        let hint = "Or drop one of KiCad or Altium here";
+        self.ui.text(rest.cut_top(24.0), Side::Left, hint, text(theme::SMALL, theme::QUIET));
         if let Some(name) = self.doc.as_ref().map(|d| d.name()) {
-            row.cut_left(8.0);
-            self.ui.frame(row, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
-            if self.ui.button("back", row, &format!("Back to {name}"), false) {
+            rest.cut_top(8.0);
+            let place = rest.cut_top(36.0);
+            if self.ui.side_button("back", place, &format!("Back to {name}")) {
                 click = Some(Click::Back);
             }
         }
-        rest.cut_top(8.0);
-        let small = text(theme::SMALL, theme::FAINT);
-        let hint = "Or drop a KiCad project, board or schematic here.";
-        self.ui.text(rest.cut_top(20.0), Side::Left, hint, small);
-        click = self.origins(rest).or(click);
-        if recent.is_empty() {
+        if is_low {
             return click;
         }
-        rest.cut_top(26.0);
-        let title = text(theme::BODY, theme::TEXT).semibold();
-        self.ui.text(rest.cut_top(28.0), Side::Left, "Go on with", title);
-        for (i, path) in recent.iter().enumerate() {
-            let row = rest.cut_top(ROW);
-            let row = Area::new(row.x - 10.0, row.y, row.w + 20.0, row.h);
-            let r = self.ui.sense(id(("recent", i)), row);
-            if r.hovered {
-                self.ui.fill(row, theme::SMALL_RADIUS, theme::HOVER);
+        let rows = Origin::ALL.len() as f32 * theme::ROW;
+        let mut low = Area { h: area.h - 12.0, ..area };
+        let prefs = low.cut_bottom(30.0);
+        low.cut_bottom(14.0);
+        let mut list = low.cut_bottom(rows);
+        let head = low.cut_bottom(26.0).inset(theme::PADDING + 2.0, 0.0);
+        if head.y < rest.y {
+            return click;
+        }
+        let style = text(theme::SMALL, theme::QUIET);
+        self.ui.text(head, Side::Left, "Keys and names as in", style);
+        let own = self.prefs.origin.unwrap_or(Origin::Here);
+        for origin in Origin::ALL {
+            let place = list.cut_top(theme::ROW);
+            if self.line(place, origin.name(), "", origin == own) {
+                click = Some(Click::Origin(origin));
             }
-            let mut inner = row.inset(10.0, 4.0);
-            let is_schematic = path.extension().is_some_and(|e| e == "kicad_sch");
-            let icon = if is_schematic { Icon::Wire } else { Icon::Part };
-            self.ui.icon(inner.cut_left(18.0), icon, 16.0, theme::FAINT);
-            inner.cut_left(12.0);
-            let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            let folder = path.parent().map(|p| p.to_string_lossy()).unwrap_or_default();
-            let style = text(theme::BODY, theme::TEXT).medium();
-            self.ui.text(inner.cut_top(18.0), Side::Left, &name, style);
-            self.ui.text(inner.cut_top(18.0), Side::Left, &folder, small);
-            if r.clicked {
-                click = Some(Click::Open(path.clone()));
-            }
+        }
+        if self.line(prefs, "Preferences", "Ctrl ,", false) {
+            click = Some(Click::Run(Command::Preferences));
         }
         click
     }
 
-    /// Asks which tool one knows, or says how much of it is found here.
-    fn origins(&mut self, rest: &mut Area) -> Option<Click> {
+    /// A row over the whole width.
+    fn line(&mut self, area: Area, label: &str, keys: &str, lit: bool) -> bool {
+        let r = self.ui.sense(id(("start line", label)), area);
+        let near = self.ui.glide(id(("start line lit", label)), r.hovered as u8 as f32);
+        let back = if lit { theme::PRESSED } else { theme::HOVER.fade(near) };
+        self.ui.fill(area, 0.0, back);
+        let inner = area.inset(theme::PADDING + 2.0, 0.0);
+        let style = text(theme::BODY, theme::TEXT);
+        self.ui.text(inner, Side::Left, label, if lit { style.semibold() } else { style });
+        self.ui.text(inner, Side::Right, keys, text(theme::SMALL, theme::FAINT));
+        r.clicked
+    }
+
+    /// The boards one worked on, as drawings of them, and those one can learn with.
+    fn boards(&mut self, area: Area) -> Option<Click> {
+        const HEAD: f32 = 48.0;
+        const NAMES: f32 = 48.0;
+        const WORDS: f32 = 88.0;
         let mut click = None;
-        let quiet = text(theme::SMALL, theme::QUIET);
-        let Some(origin) = self.prefs.origin else {
-            rest.cut_top(22.0);
-            let head = text(theme::BODY, theme::TEXT).semibold();
-            let asks = "Do you know another tool?";
-            self.ui.text(rest.cut_top(22.0), Side::Left, asks, head);
-            let says = "Its keys will work here, and the search knows its names.";
-            self.ui.text(rest.cut_top(20.0), Side::Left, says, quiet);
-            rest.cut_top(8.0);
-            let mut row = rest.cut_top(28.0);
-            for origin in Origin::ALL.into_iter().skip(1).chain([Origin::Here]) {
-                let name = if origin == Origin::Here { "No" } else { origin.name() };
-                let w = self.ui.width(name, text(theme::BODY, theme::TEXT).medium()) + 20.0;
-                let place = row.cut_left(w);
-                row.cut_left(6.0);
-                self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
-                if self.ui.button(&format!("from {name}"), place, name, false) {
-                    click = Some(Click::Origin(Some(origin)));
+        let recent = self.recent.clone();
+        let mut offset = 0.0;
+        let edge = if area.w < NARROW { 16.0 } else { EDGE };
+        let room = Area { h: 1e5, ..area.inset(edge, 0.0) };
+        // Large, if they are all there is.
+        let most = if recent.is_empty() { 2 } else { 3 };
+        let tiles = Tiles::new(room, NAMES, 3);
+        let lessons = Tiles::new(room, WORDS, most);
+        let mut height = 20.0 + HEAD + 26.0 + lessons.height(courses().len()) + 16.0;
+        if !recent.is_empty() {
+            height += HEAD + tiles.height(recent.len()) + 12.0;
+        }
+        // Everything is drawn inside, so that it is cut off at the edges.
+        self.ui.scrolled("start", area, |_, at| {
+            offset = at.y - area.y;
+            height
+        });
+        let mut rest = Area { y: area.y + offset + 20.0, ..room };
+        let title = text(theme::LARGE, theme::TEXT).semibold();
+        if !recent.is_empty() {
+            self.ui.text(rest.cut_top(HEAD), Side::Left, "Go on with", title);
+            let mut tiles = Tiles::new(rest, NAMES, 3);
+            for path in &recent {
+                let (picture, words) = tiles.next();
+                if self.board_tile(picture, words, path) {
+                    click = Some(Click::Open(path.clone()));
                 }
             }
-            return click;
-        };
-        rest.cut_top(6.0);
-        let mut row = rest.cut_top(20.0);
-        if origin != Origin::Here {
-            let name = origin.name();
-            let says = format!("The keys of {name} work here, and the search knows its names.");
-            let used = self.ui.text(row, Side::Left, &says, quiet);
-            row.cut_left(used + 8.0);
-            if self.ui.button("another tool", row.cut_left(56.0), "Change", false) {
-                click = Some(Click::Origin(None));
-            }
+            rest.cut_top(tiles.height(recent.len()) + 12.0);
         }
-        click
-    }
-
-    fn learn(&mut self, mut rest: Area) -> Option<Click> {
-        let mut click = None;
-        let head = text(theme::TITLE, theme::TEXT).semibold();
-        rest.cut_top(8.0);
-        self.ui.text(rest.cut_top(24.0), Side::Left, "Learn by building a real board", head);
-        let says = "No experience needed. In the end you have files to order.";
-        let quiet = text(theme::BODY, theme::QUIET);
-        self.ui.text(rest.cut_top(22.0), Side::Left, says, quiet);
-        rest.cut_top(12.0);
-        for (i, c) in courses().iter().enumerate() {
-            let area = rest.cut_top(COURSE);
-            rest.cut_top(12.0);
-            let r = self.ui.sense(id(("course", i)), area);
-            let lit = self.ui.glide(id(("course lit", i)), r.hovered as u8 as f32);
-            let edge = theme::PANEL_EDGE.mix(self.ui.light, lit * 0.7);
-            self.ui.frame(area, theme::RADIUS, theme::PANEL.mix(theme::HOVER, lit * 0.6), edge);
-            let mut inner = area.inset(14.0, 14.0);
-            let picture = inner.cut_left(132.0);
-            if let Some(f) = &c.figure {
-                // The current only flows when one looks at it.
-                let time = if r.hovered { self.now } else { 0.0 };
-                draw_figure(&mut self.ui, [picture.x, picture.y], f, time, r.hovered);
-            }
-            inner.cut_left(16.0);
-            let title = text(theme::TITLE, theme::TEXT).semibold();
-            self.ui.text(inner.cut_top(20.0), Side::Left, &c.title, title);
-            let style = text(theme::SMALL, theme::QUIET);
-            self.ui.paragraph(inner.cut_top(50.0), &c.short, 16.0, style);
-            let begun = self.kept.courses.iter().any(|(p, id)| id == c.id && p.is_file());
-            let note = match begun {
-                true => "Go on".to_owned(),
-                false => format!("About {} minutes", c.minutes),
-            };
-            let style = text(theme::SMALL, self.ui.light).medium();
-            self.ui.text(inner.cut_top(18.0), Side::Left, &note, style);
-            if r.clicked {
+        let head = match recent.is_empty() {
+            true => "Build your first board",
+            false => "Learn by building a board",
+        };
+        self.ui.text(rest.cut_top(HEAD), Side::Left, head, title);
+        let says = "No experience needed. You end with files that you can order.";
+        let place = Area { y: rest.y - 10.0, h: 20.0, ..rest };
+        self.ui.text(place, Side::Left, says, text(theme::BODY, theme::QUIET));
+        rest.cut_top(26.0);
+        let mut tiles = Tiles::new(rest, WORDS, most);
+        for c in courses() {
+            let (picture, words) = tiles.next();
+            if self.course_tile(picture, words, c) {
                 click = Some(Click::Course(c));
             }
         }
         click
+    }
+
+    fn board_tile(&mut self, picture: Area, mut words: Area, path: &Path) -> bool {
+        let whole = Area { h: words.bottom() - picture.y, ..picture };
+        let r = self.ui.sense(id(("recent", path)), whole);
+        let lit = self.ui.glide(id(("recent lit", path)), r.hovered as u8 as f32);
+        self.ui.fill(picture, theme::RADIUS, theme::FIELD.mix(theme::HOVER, lit * 0.6));
+        if let Some(mini) = self.mini(path) {
+            mini.draw(&mut self.ui, picture.inset(18.0, 14.0));
+        }
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let folder = path.parent().map(|p| p.to_string_lossy()).unwrap_or_default();
+        let style = text(theme::BODY, theme::TEXT).semibold();
+        self.ui.text(words.cut_top(20.0), Side::Left, &name, style);
+        let quiet = text(theme::SMALL, theme::QUIET);
+        self.ui.text(words.cut_top(18.0), Side::Left, &folder, quiet);
+        r.clicked
+    }
+
+    fn course_tile(&mut self, picture: Area, mut words: Area, c: &'static Course) -> bool {
+        let whole = Area { h: words.bottom() - picture.y, ..picture };
+        let r = self.ui.sense(id(("course", c.id)), whole);
+        let lit = self.ui.glide(id(("course lit", c.id)), r.hovered as u8 as f32);
+        self.ui.fill(picture, theme::RADIUS, theme::FIELD.mix(theme::HOVER, lit * 0.6));
+        if let Some(f) = &c.figure {
+            let inner = picture.inset(18.0, 14.0);
+            let k = (inner.w / f.size[0]).min(inner.h / f.size[1]);
+            let x = inner.x + (inner.w - k * f.size[0]) / 2.0;
+            let y = inner.y + (inner.h - k * f.size[1]) / 2.0;
+            // The current only flows when one looks at it.
+            let time = if r.hovered { self.now } else { 0.0 };
+            draw_figure(&mut self.ui, [x, y], k, f, time, r.hovered);
+        }
+        let begun = self.kept.courses.iter().any(|(p, id)| id == c.id && p.is_file());
+        let note = match begun {
+            true => "Go on".to_owned(),
+            false => format!("About {} minutes", c.minutes),
+        };
+        let mut line = words.cut_top(20.0);
+        let quiet = text(theme::SMALL, theme::QUIET);
+        let w = self.ui.width(&note, quiet);
+        self.ui.text(line.cut_right(w), Side::Left, &note, quiet);
+        line.cut_right(8.0);
+        self.ui.text(line, Side::Left, &c.title, text(theme::BODY, theme::TEXT).semibold());
+        words.cut_top(2.0);
+        self.ui.paragraph(words, &c.short, 17.0, quiet);
+        r.clicked
     }
 
     /// Goes on with a course, or begins it in a new project.
@@ -247,7 +294,7 @@ impl App {
     pub(crate) fn course_of(&self, path: &Path) -> Option<Run> {
         let schematic = path.with_extension("kicad_sch");
         let (_, id) = self.kept.courses.iter().rev().find(|c| c.0 == schematic)?;
-        Some(Run { course: course(id)?, done: Vec::new() })
+        Some(Run { course: course(id)?, done: Vec::new(), gap: None })
     }
 }
 

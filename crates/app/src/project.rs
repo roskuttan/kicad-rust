@@ -47,15 +47,26 @@ impl App {
     /// read before stays.
     pub(crate) fn load_other(&mut self) {
         self.loading_other = None;
-        let path = self.doc.as_ref().and_then(|d| sibling(&d.path));
+        let shown = self.doc.as_ref().map(|d| d.path.as_path());
+        // A file that was lost with the program can come back, too.
+        let is_half = |p: &Path| {
+            shown.is_some_and(|s| s != p && s.with_extension("") == p.with_extension(""))
+        };
+        let lost = self.recovering.iter().map(|d| &d.path).find(|p| is_half(p));
+        let path = shown.and_then(sibling).or_else(|| lost.cloned());
         if self.other.as_ref().is_some_and(|o| Some(&o.doc.path) != path.as_ref()) {
             self.other = None;
         }
         let Some(path) = path else { return };
         let (send, result) = channel();
+        let lost = self.recovered(&path);
         let (wake, file) = (self.wake.clone(), path.clone());
         std::thread::spawn(move || {
-            if send.send(Document::open(&file)).is_ok() {
+            let read = match lost {
+                Some(lost) => Document::recover(&lost),
+                None => Document::open(&file),
+            };
+            if send.send(read).is_ok() {
                 wake();
             }
         });
@@ -78,6 +89,7 @@ impl App {
                 }
             }
             Err(e) => {
+                self.stays_lost();
                 let name = loading.path.file_name().unwrap_or_default().to_string_lossy();
                 self.tell(format!("Could not open {name}: {e}"), true);
             }

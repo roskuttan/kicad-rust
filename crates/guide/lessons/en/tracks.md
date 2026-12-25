@@ -18,4 +18,4 @@ rule: On ordinary copper of 35 µm, 0.25 mm is fine for signals and up to about 
 
 Bends of 45° are usual because they keep things compact. A square corner does no harm at ordinary speeds.
 
-see: via, ground-plane, placement
+see: current, via, ground-plane

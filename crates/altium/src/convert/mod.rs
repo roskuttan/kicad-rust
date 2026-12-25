@@ -21,6 +21,7 @@ use ecad_geom::{Angle, Nm, Pt};
 use ecad_import::board::{Board, Layer, Net, Via};
 use ecad_import::{Level, Models, Report};
 use ecad_poly::PolySet;
+pub use parts::reference;
 pub use rules::{Called, design_rules};
 use std::collections::HashMap;
 

@@ -5,6 +5,7 @@ use crate::document::{Document, Goal, Target};
 use crate::origin::{Origin, Word};
 use crate::pages::Pages;
 use ecad_board::NetId;
+use ecad_guide::lessons;
 use ecad_scene::Surface;
 use ecad_schematic::{Item, unescape};
 
@@ -15,6 +16,10 @@ pub enum Action {
     Run(Command),
     Select(Goal),
     Layer(Surface),
+    /// For the other half of the project: goes there first.
+    There(Command),
+    /// Opens a lesson.
+    Read(&'static str),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -65,7 +70,14 @@ pub fn find(doc: Option<&Document>, names: &Names, query: &str) -> Vec<Entry> {
     let query = query.trim().to_lowercase();
     let mut found: Vec<(i32, Entry)> = Vec::new();
     for &(c, keys) in &names.keys {
-        if !c.fits(doc) {
+        let is_here = c.fits(doc);
+        let place = match doc.map(Document::is_schematic) {
+            _ if is_here => "",
+            Some(true) if c.is_for_board() => "On the board",
+            Some(false) if c.is_for_schematic() => "In the schematic",
+            _ => continue,
+        };
+        if !is_here && query.is_empty() {
             continue;
         }
         let title = c.title(doc).to_owned();
@@ -73,9 +85,26 @@ pub fn find(doc: Option<&Document>, names: &Names, query: &str) -> Vec<Entry> {
         let word = other_word(&query, c, names.origin).filter(|(s, _)| own.is_none_or(|o| o < *s));
         let score = word.as_ref().map(|w| w.0).or(own);
         if let Some(score) = score {
-            let also = word.map_or(String::new(), |w| w.1);
-            let (note, action) = (keys.to_owned(), Action::Run(c));
+            let word = word.map_or(String::new(), |w| w.1);
+            let also = [word.as_str(), place].join("  ").trim().to_owned();
+            let action = if is_here { Action::Run(c) } else { Action::There(c) };
+            let score = if is_here { score } else { score - 200 };
+            let note = keys.to_owned();
             found.push((score, Entry { kind: "Command", title, also, note, action }));
+        }
+    }
+    for lesson in lessons().iter().filter(|_| doc.is_some() && !query.is_empty()) {
+        if let Some(score) = score(&query, &lesson.title).max(score(&query, lesson.id)) {
+            found.push((
+                score - 150,
+                Entry {
+                    kind: "Learn",
+                    title: lesson.title.clone(),
+                    also: String::new(),
+                    note: String::new(),
+                    action: Action::Read(lesson.id),
+                },
+            ));
         }
     }
     if let Some(doc) = doc.filter(|_| !query.is_empty()) {

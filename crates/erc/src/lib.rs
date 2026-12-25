@@ -15,6 +15,7 @@
 
 mod connections;
 mod describe;
+mod exclusion;
 mod facts;
 mod hierarchy;
 mod kind;

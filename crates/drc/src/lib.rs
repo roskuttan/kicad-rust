@@ -1,0 +1,73 @@
+//! Design rule checks for boards. They find what KiCad finds, with the same words and numbers.
+
+mod describe;
+mod ends;
+mod holes;
+mod kind;
+mod numbers;
+mod report;
+mod site;
+mod sizes;
+
+pub use describe::{name, place};
+pub use ecad_finding::{Finding, Involved, Severity};
+pub use kind::Kind;
+
+use ecad_board::Board;
+use ecad_connect::settle_nets;
+use ecad_rules::{RuleError, Rules};
+use ecad_shape::{Places, item::Outlines};
+use rayon::prelude::*;
+use site::Site;
+
+/// The kinds of findings that a check can have, and the check.
+type Check = (&'static [Kind], fn(&Site) -> Vec<Finding<Kind>>);
+
+const CHECKS: &[Check] = &[
+    (&[Kind::UnconnectedItems], ends::gaps),
+    (&[Kind::TrackDangling, Kind::ViaDangling], ends::loose),
+    (&[Kind::TrackNotCenteredOnVia], ends::off_center),
+    (&[Kind::TrackOnPostMachinedLayer], ends::drilled_away),
+    (&[Kind::IsolatedCopper], ends::islands),
+    (&[Kind::TrackWidth], sizes::track_widths),
+    (&[Kind::ViaDiameter], sizes::via_diameters),
+    (&[Kind::DrillOutOfRange, Kind::MicroviaDrillOutOfRange], sizes::hole_sizes),
+    (&[Kind::AnnularWidth], sizes::rings),
+    (&[Kind::HoleToHole, Kind::HolesCoLocated], holes::near_holes),
+];
+
+/// What is wrong with a board.
+#[derive(Debug, Default)]
+pub struct Checked {
+    /// By kind, then from left to right.
+    pub findings: Vec<Finding<Kind>>,
+    /// Why the board's rule file was not used.
+    pub rule_error: Option<RuleError>,
+}
+
+/// The kinds that [`check`] looks for.
+pub fn kinds() -> impl Iterator<Item = Kind> {
+    CHECKS.iter().flat_map(|c| c.0).copied()
+}
+
+/// The kinds that [`check`] does not look for yet. Nothing about them in its findings does not
+/// mean that all is well.
+pub fn unchecked() -> impl Iterator<Item = Kind> {
+    Kind::ALL.iter().copied().filter(|k| !kinds().any(|c| c == *k))
+}
+
+/// Checks a board by the rules of its project. Findings that the project ignores are left out,
+/// unless `everything` is wanted.
+pub fn check(mut board: Board, everything: bool) -> Checked {
+    settle_nets(&mut board);
+    let rules = Rules::load(&board, &Places::new(&board));
+    let places = Places::with_rules(&board, &rules);
+    let outlines = Outlines::new(&board, &rules);
+    let check = rules.on(&board, &places);
+    let site = Site::new(&outlines, &check, everything);
+    let wanted = CHECKS.par_iter().with_max_len(1).filter(|c| c.0.iter().any(|&k| site.wants(k)));
+    let mut findings: Vec<_> = wanted.flat_map_iter(|c| c.1(&site)).collect();
+    let ids = |f: &Finding<Kind>| f.items.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>();
+    findings.sort_by_cached_key(|f| (f.kind, f.at.x, f.at.y, f.layer.clone(), ids(f), f.message.clone()));
+    Checked { findings, rule_error: rules.error }
+}
