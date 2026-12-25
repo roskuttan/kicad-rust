@@ -102,7 +102,7 @@ pub struct Router<'a> {
     pub(crate) action: Action,
     pub(crate) wish: Wish,
     /// Where the track goes on after the via at its end.
-    next_layer: Option<i16>,
+    pub(crate) next_layer: Option<i16>,
     last: Spot,
     /// What can only be moved by hand.
     locked: FastSet<Origin>,
@@ -315,7 +315,7 @@ impl<'a> Router<'a> {
     }
 
     /// Whether the track is complete, so that only [`Router::finish`] is left.
-    pub(crate) fn is_done(&self) -> bool {
+    pub fn is_done(&self) -> bool {
         matches!(&self.action, Action::Route(p) if p.is_done())
     }
 

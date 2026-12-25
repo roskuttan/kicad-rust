@@ -732,6 +732,7 @@ dependencies = [
  "ecad-project",
  "ecad-render",
  "ecad-roles",
+ "ecad-route",
  "ecad-rules",
  "ecad-scene",
  "ecad-schematic",
