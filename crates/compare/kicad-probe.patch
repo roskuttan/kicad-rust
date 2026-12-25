@@ -32,10 +32,10 @@ index 62e423ba..c96f6e88 100644
      DS_PROXY_VIEW_ITEM*        m_drawingSheet;
 diff --git a/pcbnew/ecad_drc.inc b/pcbnew/ecad_drc.inc
 new file mode 100644
-index 00000000..a1421437
+index 00000000..b90cb9f6
 --- /dev/null
 +++ b/pcbnew/ecad_drc.inc
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,62 @@
 +// Writes down everything that the design rule check finds, for a comparison with other programs. Not part of KiCad.
 +namespace ECAD_DRC
 +{
@@ -80,6 +80,22 @@ index 00000000..a1421437
 +    }
 +    DRC_RULE* rule = item->GetViolatingRule();
 +    out << '\t' << ( rule ? clean( rule->m_Name ) : "" ) << '\t' << clean( item->GetErrorMessage( false ) ) << '\n';
++}
++
++/// One line for each way in which a footprint differs from its library: `differs`, its id and the words.
++static void differences( std::ostream& out, BOARD* brd, const std::shared_ptr<DRC_ITEM>& item )
++{
++    auto* f = dynamic_cast<FOOTPRINT*>( brd->ResolveItem( item->GetMainItemID() ) );
++    if( !f || item->GetErrorCode() != DRCE_LIB_FOOTPRINT_MISMATCH ) return;
++    const LIB_ID id = f->GetFPID();
++    FOOTPRINT_LIBRARY_ADAPTER* libraries = PROJECT_PCB::FootprintLibAdapter( brd->GetProject() );
++    std::unique_ptr<FOOTPRINT> lib( libraries->LoadFootprint( id.GetLibNickname(), id.GetLibItemName(), true ) );
++    // KiCad reads past the end of the shorter list if one has more groups.
++    if( !lib || f->GetNetTiePadGroups().size() != lib->GetNetTiePadGroups().size() ) return;
++    WX_STRING_REPORTER words;
++    f->FootprintNeedsUpdate( lib.get(), BOARD_ITEM::COMPARE_FLAGS::DRC, &words );
++    for( const wxString& line : wxSplit( words.GetMessages(), '\n' ) )
++        if( !line.empty() ) out << "differs\t" << f->m_Uuid.AsStdString() << '\t' << clean( line ) << '\n';
 +}
 +}
 diff --git a/pcbnew/ecad_fill.inc b/pcbnew/ecad_fill.inc
@@ -640,7 +656,7 @@ index 051d7022..ef7b9df1 100644
  
      m_parent->SynchronizeNetsAndNetClasses( false );
 diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
-index 49aad308..5bead681 100644
+index 49aad308..184bef6c 100644
 --- a/pcbnew/pcbnew_jobs_handler.cpp
 +++ b/pcbnew/pcbnew_jobs_handler.cpp
 @@ -2924,6 +2924,10 @@ int PCBNEW_JOBS_HANDLER::doFpExportSvg( JOB_FP_EXPORT_SVG* aSvgJob, const FOOTPR
@@ -691,7 +707,7 @@ index 49aad308..5bead681 100644
      std::unique_ptr<DS_PROXY_VIEW_ITEM> drawingSheet( getDrawingSheetProxyView( brd ) );
      drcEngine->SetDrawingSheet( drawingSheet.get() );
      wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetDrawingSheet, nullptr );
-@@ -3114,6 +3142,28 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+@@ -3114,6 +3142,29 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
      if( drcJob->m_refillZones && !fillAllZones( toolManager ) )
          return CLI::EXIT_CODES::ERR_UNKNOWN;
  
@@ -710,6 +726,7 @@ index 49aad308..5bead681 100644
 +                     const std::function<void( PCB_MARKER* )>& )
 +                {
 +                    ECAD_DRC::write( out, aItem, aPos, aLayer );
++                    ECAD_DRC::differences( out, brd, aItem );
 +                } );
 +        drcEngine->RunTests( units, drcJob->m_reportAllTrackErrors, checkParity, &commit );
 +        drcEngine->ClearViolationHandler();

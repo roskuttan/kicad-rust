@@ -117,8 +117,14 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
 
 /// Compares what the two say about each footprint that differs from its library.
 fn compare_details(ours: &[Finding<Kind>], theirs: &str, all: &mut Tallies) {
-    // We tell the numbers, and KiCad other names for layers.
-    let short = |words: &str| words.split([':', '(']).next().unwrap_or("").split(" on ").next().unwrap_or("").to_owned();
+    // We tell the numbers, and KiCad other names for layers and nets.
+    let short = |words: &str| {
+        let words = words.split([':', '(']).next().unwrap_or("").split(" on ").next().unwrap_or("").trim_end();
+        match (words.find(" ["), words.find("] ")) {
+            (Some(start), Some(end)) if start < end => format!("{}{}", &words[..start], &words[end + 1..]),
+            _ => words.to_owned(),
+        }
+    };
     let mut told: BTreeMap<&str, [BTreeSet<String>; 2]> = BTreeMap::new();
     for f in ours.iter().filter(|f| f.kind == Kind::LibFootprintMismatch) {
         let words = f.details.iter().map(|d| short(d.trim_end_matches('.')));
@@ -131,10 +137,37 @@ fn compare_details(ours: &[Finding<Kind>], theirs: &str, all: &mut Tallies) {
             told.entry(id).or_default()[1].insert(short(words.trim_end_matches('.')));
         }
     }
-    for (id, [ours, theirs]) in told {
-        let list = |words: &BTreeSet<String>| words.iter().cloned().collect::<Vec<_>>().join(", ");
-        count(all, "what differs from the library", &list(&ours), &list(&theirs), || format!("footprint {id}"));
+    for (id, both) in told {
+        let [ours, theirs] = both.map(|words| without_consequences(&words).join(", "));
+        count(all, "what differs from the library", &ours, &theirs, || format!("footprint {id}"));
     }
+}
+
+/// The differences without those that only follow from another one. KiCad tells for a pad of
+/// another shape or type also what this shape or type does not have, and it takes the pads by
+/// their order in the file if the numbers are others.
+fn without_consequences(words: &BTreeSet<String>) -> Vec<String> {
+    const RENUMBERED: [&str; 3] = ["has different numbers", "is not in the library", "of the library is missing"];
+    const OF_SHAPE: [&str; 4] =
+        ["orientation differs", "trapezoid delta differs", "rounded corners differ", "shape primitives differ"];
+    let is_renumbered = words.iter().any(|w| RENUMBERED.iter().any(|r| w.ends_with(r)));
+    let follows = |w: &str, all: &[&str], from: &str| {
+        let pad = all.iter().find_map(|end| w.strip_suffix(end));
+        pad.is_some_and(|pad| words.contains(&format!("{pad}{from}")))
+    };
+    let mut left: Vec<String> = Vec::new();
+    for w in words {
+        let is_of_pad = w.starts_with("Pad ") && w != "Pad count differs";
+        if is_renumbered && is_of_pad
+            || follows(w, &OF_SHAPE, "pad shape type differs")
+            || follows(w, &["drill shape differs"], "pad type differs")
+        {
+            continue;
+        }
+        left.push(w.clone());
+    }
+    left.extend(is_renumbered.then(|| "Pads have other numbers".to_owned()));
+    left
 }
 
 /// KiCad's number for the frame around a page.

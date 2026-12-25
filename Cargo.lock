@@ -759,6 +759,7 @@ dependencies = [
  "ecad-drc",
  "ecad-fill",
  "ecad-geom",
+ "ecad-library",
  "ecad-poly",
  "ecad-project",
  "ecad-render",

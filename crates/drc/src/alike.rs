@@ -47,7 +47,23 @@ pub(crate) fn differences(a: &Side, b: &Side, name: &dyn Fn(Item) -> String) -> 
     out.extend(barcodes(a, b, name));
     out.extend(pads(a, b));
     out.extend(zones(a, b, name));
-    out
+    counted(out)
+}
+
+/// Tells each thing once, and how often it was there.
+fn counted(all: Vec<String>) -> Vec<String> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for words in all {
+        match out.iter_mut().find(|(w, _)| *w == words) {
+            Some((_, n)) => *n += 1,
+            None => out.push((words, 1)),
+        }
+    }
+    let with_number = |(words, n): (String, usize)| match n {
+        1 => words,
+        n => format!("{} ({n} times).", words.trim_end_matches('.')),
+    };
+    out.into_iter().map(with_number).collect()
 }
 
 fn count(what: &str, a: usize, b: usize) -> String {
