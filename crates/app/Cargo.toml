@@ -16,9 +16,11 @@ ecad-edit.workspace = true
 ecad-geom.workspace = true
 ecad-library.workspace = true
 ecad-render.workspace = true
+ecad-render3d.workspace = true
 ecad-scene.workspace = true
 ecad-schematic.workspace = true
 ecad-sexpr.workspace = true
+ecad-space.workspace = true
 ecad-update.workspace = true
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 bytemuck = { version = "1", features = ["derive"] }

@@ -1,7 +1,7 @@
 //! Finds what the pointer is at.
 
 use crate::Ray;
-use ecad_space::{Place, Shelf, Space};
+use ecad_space::{Part, Place, Shelf, Space};
 use glam::{Mat3, Vec3};
 
 /// What a ray meets first.
@@ -20,35 +20,64 @@ pub struct Picker<'a> {
 }
 
 impl Picker<'_> {
+    /// A box around the board and the models that are there.
+    pub fn bounds(&self) -> [Vec3; 2] {
+        let half = self.space.body.thickness / 2.0;
+        let [min, max] = self.space.body.bounds;
+        let board = [Vec3::new(min[0], min[1], -half), Vec3::new(max[0], max[1], half)];
+        self.space.parts.iter().filter_map(|p| self.model(p)).fold(board, around)
+    }
+
+    /// A box around the models of a footprint, or around the room that it takes without them.
+    pub fn part(&self, footprint: u32) -> Option<[Vec3; 2]> {
+        let own = || self.space.parts.iter().filter(move |p| p.footprint == footprint);
+        let models = own().filter_map(|p| self.model(p)).reduce(around);
+        models.or_else(|| own().next().map(|p| turned(&p.room.place, [p.room.min, p.room.max])))
+    }
+
+    fn model(&self, p: &Part) -> Option<[Vec3; 2]> {
+        let solid = self.shelf.get(p.source.as_ref()?)??;
+        Some(turned(&p.place, solid.bounds()?))
+    }
+
     /// `left_out` also finds parts that are not to be fitted.
     pub fn hit(&self, ray: &Ray, parts: bool, left_out: bool) -> Option<Hit> {
         let (mut nearest, mut out) = match self.board(ray) {
             Some((along, at, is_back)) => (along, Some(Hit::Board { at, is_back })),
             None => (f32::INFINITY, None),
         };
+        // The boxes that it goes through, the nearest first. Most models behind the first need no
+        // closer look then.
+        let mut boxes: Vec<(f32, &Part, Vec3, Vec3)> = Vec::new();
         for p in self.space.parts.iter().filter(|p| parts && (left_out || !p.is_left_out)) {
             let solid = p.source.as_ref().and_then(|s| self.shelf.get(s)).flatten();
+            let (place, ends) = match solid {
+                Some(solid) => (&p.place, solid.bounds()),
+                None => (&p.room.place, Some([p.room.min, p.room.max])),
+            };
+            let Some(((from, way), [min, max])) = inside(place, ray).zip(ends) else { continue };
+            if let Some(along) = through(from, way, min.into(), max.into()) {
+                boxes.push((along, p, from, way));
+            }
+        }
+        boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (along, p, from, way) in boxes {
+            if along >= nearest {
+                break;
+            }
+            let solid = p.source.as_ref().and_then(|s| self.shelf.get(s)).flatten();
             let along = match solid {
-                Some(solid) => {
-                    let Some((from, way)) = inside(&p.place, ray) else { continue };
-                    let Some([min, max]) = solid.bounds() else { continue };
-                    if !through(from, way, min.into(), max.into()).is_some_and(|a| a < nearest) {
-                        continue;
-                    }
-                    let mut first = nearest;
-                    for piece in &solid.pieces {
-                        for t in &piece.triangles {
+                Some(solid) => solid
+                    .pieces
+                    .iter()
+                    .flat_map(|piece| {
+                        piece.triangles.iter().filter_map(move |t| {
                             let t = t.map(|i| Vec3::from_array(piece.points[i as usize]));
-                            first = first.min(triangle(from, way, t).unwrap_or(first));
-                        }
-                    }
-                    first
-                }
-                None => {
-                    let Some((from, way)) = inside(&p.room.place, ray) else { continue };
-                    let along = through(from, way, p.room.min.into(), p.room.max.into());
-                    along.unwrap_or(f32::INFINITY)
-                }
+                            triangle(from, way, t)
+                        })
+                    })
+                    .fold(nearest, f32::min),
+                None => along,
             };
             if along < nearest {
                 nearest = along;
@@ -69,6 +98,17 @@ impl Picker<'_> {
             along > 0.0 && (min[0]..=max[0]).contains(&at.x) && (min[1]..=max[1]).contains(&at.y);
         on.then_some((along, at, is_back))
     }
+}
+
+fn around(a: [Vec3; 2], b: [Vec3; 2]) -> [Vec3; 2] {
+    [a[0].min(b[0]), a[1].max(b[1])]
+}
+
+/// A box around a box that is turned.
+fn turned(place: &Place, ends: [[f32; 3]; 2]) -> [Vec3; 2] {
+    let corner = |i: usize| place.point(std::array::from_fn(|k| ends[i >> k & 1][k]));
+    let corners = (0..8).map(|i| Vec3::from_array(corner(i)));
+    corners.fold([Vec3::INFINITY, Vec3::NEG_INFINITY], |b, c| around(b, [c, c]))
 }
 
 /// The ray as a model sees it. Lengths along it stay the same.

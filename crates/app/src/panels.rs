@@ -61,7 +61,7 @@ impl App {
                 let top = if beside { 0.0 } else { bar.bottom() };
                 self.side(window, top + theme::MARGIN);
             }
-            if self.panels {
+            if self.panels && !self.in_space() {
                 self.toolbox(window);
             }
             self.status(window);
@@ -101,7 +101,7 @@ impl App {
         let title = text(theme::BODY, theme::TEXT).semibold();
         let name_width = self.ui.width(&name, title).min(300.0);
         let project = !on_board || self.has_other_half();
-        let count = 5 + on_board as u32 + project as u32;
+        let count = 5 + 2 * on_board as u32 + project as u32;
         let buttons = count as f32 * 36.0;
         let halves = if self.has_other_half() { HALVES + 12.0 } else { 0.0 };
         let fixed = 44.0 + 16.0 + halves + 8.0 + buttons + 2.0;
@@ -161,6 +161,7 @@ impl App {
         ];
         if on_board {
             tools.push((Icon::Flip, true, flipped, Command::Flip));
+            tools.push((Icon::Cube, true, self.in_space(), Command::Space));
         }
         if project {
             tools.push((Icon::Update, true, self.behind, Command::Update));
@@ -254,6 +255,7 @@ impl App {
         let list = match sheets {
             Some(1) => 0.0,
             Some(n) => n as f32 * theme::ROW + 46.0,
+            None if self.in_space() => self.space_panel_height(),
             None => doc.layers.len() as f32 * theme::ROW + GAP + 86.0,
         };
         let has_facts = !doc.selection.is_empty();
@@ -262,6 +264,7 @@ impl App {
         match sheets {
             Some(1) => {}
             Some(_) => self.sheets(upper),
+            None if self.in_space() => self.space_panel(upper),
             None => self.layers(upper),
         }
         if has_facts {
@@ -404,7 +407,10 @@ impl App {
         let mut row = area.inset(theme::PADDING, 0.0);
         let number = text(theme::SMALL, theme::TEXT);
         let name = text(theme::SMALL, theme::FAINT);
-        let at = self.pointer.map(|p| self.camera.to_board(p));
+        let at = match self.in_space() {
+            true => self.under_pointer(),
+            false => self.pointer.map(|p| self.camera.to_board(p)),
+        };
         for (axis, i) in [("X", 0), ("Y", 1)] {
             let mut place = row.cut_left(82.0);
             self.ui.text(place.cut_left(14.0), Side::Left, axis, name);
@@ -415,7 +421,10 @@ impl App {
         if self.ui.button("unit", button.inset(0.0, 4.0), unit.name(), false) {
             self.run(Command::Units);
         }
-        let grid = format!("Grid {}", unit.length(self.grid_step()));
+        let grid = match self.in_space() {
+            true => "Drag to turn".to_owned(),
+            false => format!("Grid {}", unit.length(self.grid_step())),
+        };
         self.ui.text(row, Side::Right, &grid, text(theme::SMALL, theme::QUIET));
 
         let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));

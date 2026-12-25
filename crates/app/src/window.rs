@@ -106,6 +106,7 @@ impl Shell {
         });
         let mut app = App::new([config.width, config.height], window.scale_factor(), wake);
         app.recent = recent::load();
+        app.depth.folder = crate::space::models_folder();
         if let Some(file) = &self.file {
             app.open(file.clone());
         }

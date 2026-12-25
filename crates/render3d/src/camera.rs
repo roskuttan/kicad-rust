@@ -99,6 +99,24 @@ impl Camera {
         self.target -= axes.x_axis * by.x - axes.y_axis * by.y;
     }
 
+    /// Brings the target to this height above the middle of the board, so that turning goes around
+    /// what is seen there. The picture stays the same.
+    pub fn land(&mut self, z: f32) {
+        let away = self.axes().z_axis;
+        let near = (self.target.z - z) / away.z;
+        if away.z.abs() > 0.1 && (self.is_flat || near.abs() < 0.9 * self.distance) {
+            self.target -= away * near;
+            if !self.is_flat {
+                self.distance += near;
+            }
+        }
+    }
+
+    /// Whether it sees the back of the board.
+    pub fn is_behind(&self) -> bool {
+        self.tilt > PI / 2.0
+    }
+
     /// Goes nearer for a `factor` below 1. What is seen at `at` stays there, taken to lie on the
     /// board.
     pub fn zoom(&mut self, factor: f32, at: Vec2, size: Vec2) {
@@ -227,6 +245,16 @@ mod tests {
             let p = c.target;
             c.pan(vec2(30.0, -20.0), SIZE);
             assert!(seen(&c, p).abs_diff_eq(SIZE / 2.0 + vec2(30.0, -20.0), 0.1));
+        }
+    }
+
+    #[test]
+    fn lands_on_the_board() {
+        for mut c in some() {
+            let p = vec3(1.0, 5.0, 0.0);
+            let before = seen(&c, p);
+            c.land(0.8);
+            assert!((c.target.z - 0.8).abs() < 1e-4 && seen(&c, p).abs_diff_eq(before, 0.1));
         }
     }
 
