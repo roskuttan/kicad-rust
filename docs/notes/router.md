@@ -58,6 +58,9 @@
 - Single tracks: half under 0.06 ms (KiCad 0.67), 9 in 10 under 4.6 (18.5), 99 in 100 under 171 (501).
 - Pairs, our way: 13 ms on average (KiCad 139), the worst 0.3 s (7.1 s). A pair is shown in 84% of the moves (KiCad 44%), and it reaches the goal in 50% (39%). 72% of the length is coupled (56%).
 - Pushing and walking around stop at 250 ms (KiCad 1 s).
+- Drags of pairs, 114 random ones on 5 demo boards, up to 2 mm: both lines end 0.38 mm from the pointer on average, half of the moves within 0.2 mm. KiCad's way drags only the one line, and that ends as near: 1490 of 2799 moves are within a track's width and 0.1 mm of the pointer there, 1489 here. Half of the moves take under 3 ms, 9 in 10 under 85.
+- Drags of up to five tracks side by side, 150 on the same boards: 0.41 mm on average, 2098 of 3706 moves are that near; 9 in 10 take under 24 ms.
+- After none of these drags was anything too close or loose. Four of them cut a connection that ran through a filled area.
 
 ## Design choices
 - One `Router` belongs to one thread, borrows `Rules`, `Places` and `Board`; loading takes 2 to 20 ms, so build it anew after other edits.
