@@ -54,6 +54,23 @@ pub(crate) struct Menu {
     what: Setting,
     options: Vec<String>,
     chosen: usize,
+    /// Leaves only the options with this in them. For long lists.
+    query: Line,
+}
+
+impl Menu {
+    /// More would have to be scrolled through.
+    const FEW: usize = 12;
+
+    pub fn is_long(&self) -> bool {
+        self.options.len() > Menu::FEW
+    }
+
+    fn shown(&self) -> Vec<String> {
+        let query = self.query.text().trim().to_lowercase();
+        let fits = |o: &&String| o.to_lowercase().contains(&query);
+        self.options.iter().filter(fits).cloned().collect()
+    }
 }
 
 impl Document {
@@ -140,7 +157,7 @@ impl App {
             }
             Control::Choose(options) => {
                 let chosen = options.iter().position(|o| *o == before).unwrap_or(0);
-                self.menu = Some(Menu { under, what, options, chosen });
+                self.menu = Some(Menu { under, what, options, chosen, query: Line::default() });
             }
             control => {
                 let mut line = Line::new(before.clone());
@@ -459,11 +476,18 @@ impl App {
     /// The list that is open, over everything else.
     pub(crate) fn choose_from_menu(&mut self, window: Area) {
         const ROW: f32 = 26.0;
-        const ROWS: f32 = 12.0;
+        const ROWS: f32 = Menu::FEW as f32;
         let Some(mut menu) = self.menu.take() else { return };
         self.ui.covered = true;
-        let count = menu.options.len();
-        let (w, h) = (190.0, (count as f32).min(ROWS) * ROW + 10.0);
+        let (long, mods) = (menu.is_long(), self.ui.input.mods);
+        let typed = std::mem::take(&mut self.ui.input.text);
+        if long && !typed.is_empty() {
+            menu.query.insert(&typed);
+            menu.chosen = 0;
+        }
+        let rows = (menu.options.len() as f32).min(ROWS) * ROW + 10.0;
+        let field = if long { 34.0 } else { 0.0 };
+        let (w, h) = (if long { 240.0 } else { 190.0 }, rows + field);
         let x = (menu.under.right() - w).max(theme::MARGIN);
         let below = menu.under.bottom() + 4.0;
         let y = if below + h > window.h - 8.0 { menu.under.y - 4.0 - h } else { below };
@@ -471,19 +495,35 @@ impl App {
         let mut done = false;
         let mut take = false;
         for key in std::mem::take(&mut self.ui.input.keys) {
+            let last = menu.shown().len().saturating_sub(1);
             match key {
                 Key::Escape => done = true,
                 Key::Enter => take = true,
-                Key::Down => menu.chosen = (menu.chosen + 1).min(count.saturating_sub(1)),
+                Key::Down => menu.chosen = (menu.chosen + 1).min(last),
                 Key::Up => menu.chosen = menu.chosen.saturating_sub(1),
+                key if long && menu.query.key(key, mods) => menu.chosen = 0,
                 _ => {}
             }
             let top = menu.chosen as f32 * ROW;
-            self.ui.reveal("menu", h - 10.0, top, top + ROW);
+            self.ui.reveal("menu", rows - 10.0, top, top + ROW);
         }
+        let shown = menu.shown();
+        let count = shown.len();
         self.ui.panel(area);
-        self.ui.scrolled("menu", area.inset(0.0, 5.0), |ui, at| {
-            for (i, option) in menu.options.iter().enumerate() {
+        let mut rest = area;
+        if long {
+            let place = rest.cut_top(field + 4.0).inset(5.0, 5.0);
+            self.ui.frame(place, theme::SMALL_RADIUS, theme::FIELD, theme::ACCENT.fade(0.8));
+            let inner = place.inset(9.0, 0.0);
+            if menu.query.text().is_empty() {
+                let hint = text(theme::BODY, theme::FAINT);
+                self.ui.text(inner, Side::Left, "Type to find one", hint);
+            }
+            let style = text(theme::BODY, theme::TEXT);
+            self.ui.typed(id("menu query"), inner, &mut menu.query, place.h, style);
+        }
+        self.ui.scrolled("menu", rest.inset(0.0, 5.0), |ui, at| {
+            for (i, option) in shown.iter().enumerate() {
                 let row = Area::new(at.x + 5.0, at.y + i as f32 * ROW, at.w - 10.0, ROW);
                 let r = ui.sense(id(("menu", i)), row);
                 if r.hovered || i == menu.chosen {
@@ -497,7 +537,7 @@ impl App {
             }
             count as f32 * ROW
         });
-        if take && let Some(option) = menu.options.get(menu.chosen) {
+        if take && let Some(option) = shown.get(menu.chosen) {
             self.set(&menu.what, option);
         } else if !done && (self.ui.input.pressed.is_none() || self.ui.hovers(area)) {
             self.menu = Some(menu);

@@ -14,6 +14,7 @@ use crate::trial::{Attempt, Trial};
 use ecad_board::{Board, Edit, EditError, NetId};
 use ecad_geom::{Angle, Pt, Rect, pt};
 use ecad_scene::{Scene, Source, Surface};
+use ecad_schematic::EditAll;
 use ecad_sexpr::NodeId;
 use std::collections::{HashMap, HashSet};
 
@@ -450,7 +451,7 @@ impl App {
         chosen: impl FnOnce(Vec<NodeId>) -> Option<Vec<NodeId>>,
     ) {
         let before = self.doc.as_ref().and_then(|d| d.pages.as_ref().map(Joints::of));
-        self.change_page(label, |e| Ok(chosen(what.apply(e)?)));
+        self.change_design(label, |all, page| Ok(chosen(what.make(all, page)?)));
         let now = self.doc.as_ref().and_then(|d| d.pages.as_ref());
         if let (Some(before), Some(now), true) = (before, now, what.is_wired()) {
             let rewired = what.judge(before.compare(&now.design, &now.nets));
@@ -479,8 +480,17 @@ impl App {
         label: &str,
         f: impl FnOnce(&mut ecad_schematic::Edit) -> Result<Option<Vec<NodeId>>, EditError>,
     ) {
+        self.change_design(label, |all, page| f(&mut all.page(page)));
+    }
+
+    /// The same for changes that need to know the whole design.
+    fn change_design(
+        &mut self,
+        label: &str,
+        f: impl FnOnce(&mut EditAll, usize) -> Result<Option<Vec<NodeId>>, EditError>,
+    ) {
         let Some(doc) = &mut self.doc else { return };
-        if let Err(e) = doc.change_page(label, f) {
+        if let Err(e) = doc.change_design(label, f) {
             self.tell(format!("{label} did not work: {e}"), true);
         }
         self.behind = true;
@@ -538,6 +548,22 @@ impl App {
         moving.anchor = about;
         moving.steps.push(step);
         self.put(label, moving);
+    }
+
+    /// Puts the names and values of the selected symbols where nothing is in the way.
+    pub(crate) fn place_fields(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        let Some(pages) = &doc.pages else { return };
+        let found = doc.editable_on_page(&doc.selection, true).nodes;
+        let is_symbol = |n: &NodeId| pages.page().symbols.iter().any(|s| s.node == *n);
+        let nodes: Vec<NodeId> = found.into_iter().filter(is_symbol).collect();
+        if nodes.is_empty() {
+            return self.tell("Select a part first".to_owned(), false);
+        }
+        self.change_design("Place names and values", |all, page| {
+            ecad_scene::place_fields(all, page, &nodes, true)?;
+            Ok(None)
+        });
     }
 
     fn delete_on_page(&mut self) {

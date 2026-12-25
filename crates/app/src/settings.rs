@@ -4,7 +4,7 @@ use crate::document::{Document, Target};
 use crate::facts::Unit;
 use crate::measure;
 use crate::pages::{Owner, Pages, What};
-use ecad_board::{EditError, Layer, Text};
+use ecad_board::{EditError, Layer, NetId, Text};
 use ecad_edit::values::{format_angle, set_value};
 use ecad_geom::{Angle, Nm, Pt, format_mm, pt};
 use ecad_scene::{Source, Surface};
@@ -30,6 +30,7 @@ pub enum Setting {
     Size,
     Diameter,
     Hole,
+    Net,
     Priority,
     Clearance,
     Thinnest,
@@ -78,6 +79,7 @@ impl Setting {
             Setting::Size => "size",
             Setting::Diameter => "diameter",
             Setting::Hole => "hole",
+            Setting::Net => "net",
             Setting::Priority => "priority",
             Setting::Clearance => "clearance",
             Setting::Thinnest => "thinnest part",
@@ -98,6 +100,7 @@ impl Setting {
 type Rows = Vec<(String, Setting)>;
 
 const TITLE: &str = "";
+pub(crate) const NO_NET: &str = "no net";
 
 fn rows<const N: usize>(all: [(&str, Setting); N]) -> Rows {
     all.into_iter().map(|(name, s)| (name.to_owned(), s)).collect()
@@ -130,6 +133,7 @@ impl Document {
                 }
                 Source::Barcode(_) => rows([(TITLE, Words), ("Layer", Layer)]),
                 Source::Zone(_) => rows([
+                    ("Net", Net),
                     ("Priority", Priority),
                     ("Clearance", Clearance),
                     ("Thinnest part", Thinnest),
@@ -183,6 +187,21 @@ impl Document {
         }
     }
 
+    /// The nets of a board, those with the most pads first.
+    fn nets_by_size(&self) -> Vec<String> {
+        let mut count = vec![0; self.board.nets.len()];
+        for pad in self.board.footprints.iter().flat_map(|f| &f.pads) {
+            if let Some(n) = count.get_mut(pad.net.0 as usize) {
+                *n += 1;
+            }
+        }
+        let mut nets: Vec<usize> = (1..count.len()).collect();
+        nets.sort_by_key(|&i| std::cmp::Reverse(count[i]));
+        let names = nets.into_iter().map(|i| self.net_name(NetId(i as u32)).to_owned());
+        let names = names.filter(|n| !n.is_empty());
+        names.chain([NO_NET.to_owned()]).collect()
+    }
+
     pub fn control(&self, s: &Setting) -> Control {
         match s {
             Setting::Fitted | Setting::InPartsList | Setting::OnBoard => Control::Toggle,
@@ -197,6 +216,7 @@ impl Document {
                 let all = all.filter(|r| !copper || r.is_copper());
                 Control::Choose(all.map(|r| r.name.clone()).collect())
             }
+            Setting::Net => Control::Choose(self.nets_by_size()),
             Setting::Words => {
                 let is_long = |t: &Target| match (&self.pages, *t) {
                     (Some(p), t) => matches!(self.meant(p, t), Meant::Note(_)),
@@ -279,6 +299,8 @@ impl Document {
             Source::Zone(i) => {
                 let z = &b.zones[i as usize];
                 match s {
+                    Setting::Net if z.net == NetId::NONE => Some(NO_NET.to_owned()),
+                    Setting::Net => Some(self.net_name(z.net).to_owned()),
                     Setting::Priority => Some(z.priority.to_string()),
                     Setting::Clearance => length(z.clearance),
                     _ => length(z.min_thickness),
@@ -426,6 +448,7 @@ impl Document {
                     Setting::Angle => e.rotate(&[node], at, Angle(new.angle - turned))?,
                     Setting::Width => e.set_width(node, new.length)?,
                     Setting::Layer => new.layer.map_or(Ok(()), |l| e.set_layer(node, l))?,
+                    Setting::Net => e.set_net(node, &new.text)?,
                     Setting::Diameter => e.change(node, put("size"))??,
                     Setting::Hole => e.change(node, put("drill"))??,
                     Setting::Thinnest => e.change(node, put("min_thickness"))??,
@@ -687,6 +710,11 @@ impl New {
                     Some(Surface::Layer(l)) => new.layer = Some(l),
                     _ => return Err(format!("There is no layer {text}")),
                 }
+            }
+            Setting::Net if text == NO_NET => {}
+            Setting::Net => {
+                let net = doc.net_named(text).ok_or_else(|| format!("There is no net {text}"))?;
+                new.text = doc.board.nets[net.0 as usize].clone();
             }
             Setting::Shape => {
                 let known = SHAPES.iter().find(|n| n.1 == text);
