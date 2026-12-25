@@ -13,7 +13,8 @@ pub fn run(board: &str) -> crate::Outcome {
     let start = Instant::now();
     let advisor = Advisor::new(&board, &rules);
     let ready = start.elapsed();
-    let tips = advisor.board();
+    let mut tips = advisor.places(&board);
+    tips.extend(advisor.board());
     for tip in &tips {
         println!("{:?} {}: {}\n    {}", tip.level, tip.key, tip.title, tip.says);
         if let Some(fix) = &tip.fix {

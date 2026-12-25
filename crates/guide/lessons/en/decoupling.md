@@ -17,7 +17,7 @@ text center quiet 72,26 from the supply
 text center quiet 138,98 100n
 ```
 
-The shorter the way from pin to capacitor and back to ground, the better it works. That matters more than its exact value.
+The shorter the way from pin to capacitor and back to ground, the better it works. That matters more than its exact value. On boards with whole layers for supply and ground it can be farther away, because those lead the current there with next to no delay.
 
 rule: One capacitor of 100 nF for each supply pin of each chip, within 2 to 3 mm, and one of about 10 µF where the supply comes in.
 

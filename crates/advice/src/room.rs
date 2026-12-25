@@ -150,6 +150,22 @@ impl Room {
         &self.sizes[net.0 as usize]
     }
 
+    pub fn is_inside(&self, p: Pt) -> bool {
+        self.inside.contains(p)
+    }
+
+    /// Whether a track or via of a net is joined to a pad there.
+    pub fn has_track(&self, p: Pt, net: NetId) -> bool {
+        let mut found = false;
+        self.tree.visit(&Rect::of([p]), |i| {
+            let t = &self.things[i];
+            let here = Shape::Circle { center: p, radius: MM / 20 };
+            found = net != NetId::NONE && t.net == net && !t.is_pad && t.shape.touches(&here, 0);
+            !found
+        });
+        found
+    }
+
     /// Whether new copper stays clear of all that is there and not of one of `nets`.
     fn is_free(
         &self,
