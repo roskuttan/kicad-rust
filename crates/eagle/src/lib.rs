@@ -174,18 +174,7 @@ fn add_board(out: &mut Import, mut c: Converted, variables: &mut BTreeMap<String
         let text = "Lines in courtyards that enclose nothing moved to the fabrication layer";
         c.report.item(Level::Info, text, name);
     }
-    let edge = c.board.repair_edge();
-    let mut tell = |yes: bool, level, text: &str| {
-        if yes {
-            c.report.add(level, text);
-        }
-    };
-    let text = "Slots that were drawn as wide lines are now cut-outs with their outline";
-    tell(edge.slots > 0, Level::Changed, text);
-    let text = "Lines on the board's edge that enclose nothing moved to the layer for drawings";
-    tell(edge.loose > 0, Level::Changed, text);
-    let text = "The board has no closed outline. Draw one on the layer Edge.Cuts";
-    tell(edge.open, Level::Lost, text);
+    c.board.repair_edge().tell(&mut c.report);
     c.board.allow_mask_bridges();
     c.board.center_on_page();
     out.rules = demands::rules(&c);

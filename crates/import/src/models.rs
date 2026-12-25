@@ -45,7 +45,7 @@ pub struct Tilt {
 type Vector = [f64; 3];
 
 /// How far apart two bodies may be and still count as the same, as parts are turned and rounded.
-const NEAR: f64 = 0.002;
+const NEAR: f64 = 0.005;
 
 fn near(a: &[f64], b: &[f64]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() <= NEAR)

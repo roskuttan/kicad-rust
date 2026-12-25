@@ -48,6 +48,11 @@ pub trait Lay: Debug + Send {
     /// Where the part starts that is not fixed yet, and where it got to.
     fn ends(&self) -> (Pt, Pt);
 
+    /// The same for each line, in the order of the nets.
+    fn all_ends(&self) -> Vec<(Pt, Pt)> {
+        vec![self.ends()]
+    }
+
     /// What is not fixed yet.
     fn lines(&self) -> Vec<Line>;
 
@@ -56,6 +61,11 @@ pub trait Lay: Debug + Send {
 
     /// The branch that the lines are laid on.
     fn current(&self) -> NodeId;
+
+    /// Whether [`Lay::fix`] would keep what is shown.
+    fn is_ok(&self) -> bool {
+        true
+    }
 
     fn is_placing_via(&self) -> bool;
 

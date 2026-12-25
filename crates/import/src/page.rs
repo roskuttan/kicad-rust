@@ -2,7 +2,9 @@
 
 use crate::labels::{Room, part_room, taken};
 use crate::schematic::{Page, Symbol};
+use crate::write::file_name;
 use ecad_geom::{Nm, Pt, Rect, pt};
+use std::collections::HashSet;
 
 /// Pages people print on, on their side: width and height.
 const PAGES: [(Nm, Nm); 5] = [
@@ -17,9 +19,32 @@ const PAGES: [(Nm, Nm); 5] = [
 /// lower edge.
 const SIDE: Nm = 15_000_000;
 const TITLE: Nm = 40_000_000;
+/// What the frame itself takes, and the width of that box.
+const FRAME: Nm = 12_000_000;
+const TITLE_WIDTH: Nm = 125_000_000;
 
 /// Wires stay on their grid when a page moves by this, or several times this.
 const GRID: Nm = 2_540_000;
+
+/// Names that pages have already. They are those of their files, too.
+#[derive(Clone, Debug, Default)]
+pub struct PageNames(HashSet<String>);
+
+impl PageNames {
+    /// The name, or one like it that no other page has.
+    pub fn take(&mut self, name: &str) -> String {
+        let short: String = file_name(name).chars().take(60).collect();
+        let short = short.trim().to_owned();
+        let mut out = short.clone();
+        for i in 2.. {
+            if self.0.insert(out.to_lowercase()) {
+                break;
+            }
+            out = format!("{short} {i}");
+        }
+        out
+    }
+}
 
 impl Page {
     /// The space all that is on it takes.
@@ -65,6 +90,31 @@ impl Page {
         self.texts.iter_mut().for_each(|t| to(&mut t.at));
         self.boxes.iter_mut().for_each(|b| to(&mut b.at));
         self.images.iter_mut().for_each(|i| to(&mut i.at));
+    }
+
+    /// Chooses the size of the paper that had `sheet` as its frame, and leaves everything where it
+    /// was on it. If that would run into the frame that KiCad draws, it is moved, see
+    /// [`Page::fit`]. `space` is what is drawn.
+    pub fn fit_sheet(&mut self, space: Rect, sheet: Rect) {
+        const EDGE: Nm = 1_000_000;
+        let (w, h) = sheet.size();
+        let holds = |s: &Pt| i64::from(s.x) + i64::from(EDGE) >= w && i64::from(s.y + EDGE) >= h;
+        let sizes = PAGES.iter().flat_map(|&(a, b)| [pt(a, b), pt(b, a)]);
+        let Some(size) = sizes.into_iter().find(holds) else { return self.fit(space, false) };
+        let snap = |v: i64| (v as f64 / f64::from(GRID)).round() as Nm * GRID;
+        let start =
+            |room: Nm, need: i64, from: Nm| snap((i64::from(room) - need) / 2 - i64::from(from));
+        let by = pt(start(size.x, w, sheet.min.x), start(size.y, h, sheet.min.y));
+        let (min, max) = (space.min + by, space.max + by);
+        let inside = min.x >= FRAME && min.y >= FRAME;
+        let inside = inside && max.x <= size.x - FRAME && max.y <= size.y - FRAME;
+        let on_title = max.x > size.x - TITLE_WIDTH && max.y > size.y - TITLE;
+        if space.is_empty() || (inside && !on_title) {
+            self.size = size;
+            self.shift(by);
+        } else {
+            self.fit(space, false);
+        }
     }
 
     /// Chooses a size that everything fits on and moves it to its middle. `space` is what is
