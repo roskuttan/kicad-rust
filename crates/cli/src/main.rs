@@ -12,6 +12,7 @@ mod import;
 mod info;
 mod intent;
 mod join;
+mod mistakes;
 mod netlist;
 mod number;
 mod place;
@@ -60,6 +61,7 @@ ecad: tools for KiCad boards and schematics
   ecad join SCHEMATIC CHIP CHIP [INTERFACE]
                             which pins of two chips belong together, such as I2C or USB
       --add                     also connect them
+  ecad mistakes SCHEMATIC       swapped lines, missing pull-ups and levels that are too high
   ecad trace SCHEMATIC NET PAGE.kicad_sch
                             draw one signal through all sheets on a page of its own
   ecad place SCHEMATIC LIBRARY:NAME [X Y]
@@ -134,6 +136,7 @@ fn main() -> ExitCode {
         ["tidy", schematic, options @ ..] => tidy::run(schematic, options),
         ["around", schematic, words @ ..] => around::run(schematic, words),
         ["join", schematic, a, b, words @ ..] => join::run(schematic, a, b, words),
+        ["mistakes", schematic] => mistakes::run(schematic),
         ["trace", schematic, net, page] => trace::run(schematic, net, page),
         ["serve", file] => serve::run(file),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),

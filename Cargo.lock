@@ -864,6 +864,7 @@ name = "ecad-helper"
 version = "0.1.0"
 dependencies = [
  "ecad-edit",
+ "ecad-finding",
  "ecad-geom",
  "ecad-intent",
  "ecad-library",

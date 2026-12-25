@@ -1,6 +1,6 @@
 //! Two chips that are joined over a whole interface.
 
-use ecad_helper::join::{Bus, Link, connect, links};
+use ecad_helper::join::{Bus, Link, Slip, connect, links, slips};
 use ecad_schematic::{Design, Nets, Page};
 use std::path::Path;
 
@@ -105,4 +105,37 @@ fn what_is_in_use_stays_alone() {
     let sensor = [("bidirectional", "SDA"), ("input", "SCL"), ("passive", "Y")];
     assert!(best(&design(&own, &sensor, ""), Bus::I2c).is_some());
     assert_eq!(best(&design(&own, &sensor, ground), Bus::I2c), None);
+}
+
+fn found(d: &Design) -> Vec<Slip> {
+    let mut all: Vec<Slip> = slips(d, &Nets::new(d)).iter().map(|f| f.kind).collect();
+    all.dedup();
+    all
+}
+
+/// Straight wires from the first pins of one chip to those of the other.
+fn straight(pins: usize) -> String {
+    (0..pins)
+        .map(|i| {
+            let y = 63.5 + 2.54 * i as f64;
+            format!(
+                r#"(wire (pts (xy 88.9 {y}) (xy 127 {y})) (stroke (width 0) (type default)) (uuid "40000000-0000-0000-0000-00000000000{i}"))"#
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn sees_swapped_lines() {
+    let own = [("output", "TXD"), ("input", "RXD"), ("bidirectional", "X")];
+    assert_eq!(found(&design(&own, &own, &straight(2))), [Slip::Swapped]);
+    let other = [("input", "RXD"), ("output", "TXD"), ("bidirectional", "X")];
+    assert_eq!(found(&design(&own, &other, &straight(2))), []);
+}
+
+#[test]
+fn sees_a_bus_without_pull_ups() {
+    let own = [("bidirectional", "SDA"), ("output", "SCL"), ("bidirectional", "X")];
+    assert_eq!(found(&design(&own, &own, &straight(2))), [Slip::NoPullUp]);
+    assert_eq!(found(&design(&own, &own, "")), []);
 }
