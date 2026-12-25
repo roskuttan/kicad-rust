@@ -1,5 +1,6 @@
 //! What a person should look at.
 
+use crate::cell::LEAST;
 use crate::element::{Curve, Does};
 use crate::heat::resistor_watts;
 use crate::{Bench, Grade, State, Work, amps, three};
@@ -22,7 +23,8 @@ const HOT: f64 = 110.0;
 
 impl Bench<'_> {
     /// Compares what was found with what parts can take. The worst first.
-    pub fn notes(&self, normal: &State, most: &State) -> Vec<Note> {
+    /// `charging` is the state with the chargers at work, if there are any.
+    pub fn notes(&self, normal: &State, most: &State, charging: Option<&State>) -> Vec<Note> {
         let view = self.view();
         let mut out: Vec<Note> = Vec::new();
         for c in &self.conflicts {
@@ -58,7 +60,7 @@ impl Bench<'_> {
             for s in self.supplies(state) {
                 let Some(wanted) = s.wanted.filter(|w| w.abs() > 0.5) else { continue };
                 let part = s.volts / wanted;
-                if part < 0.93 && !s.from.is_empty() {
+                if part < LEAST && !s.from.is_empty() {
                     let name = view.net_name(s.net);
                     let text = format!(
                         "{name} has only {} V instead of {} V",
@@ -139,6 +141,27 @@ impl Bench<'_> {
                     _ => {}
                 }
             }
+        }
+        // Chargers get slower instead of too hot, which takes time.
+        for part in 0..self.parts.len() as u32 {
+            let does_charge =
+                |e: &crate::Element| e.part == part && matches!(e.does, Does::Charger { .. });
+            let Some(state) = charging.filter(|_| self.elements.iter().any(does_charge)) else {
+                continue;
+            };
+            let celsius = self.celsius(state, part);
+            if celsius > HOT {
+                let text = format!(
+                    "{} would get about {celsius:.0} °C warm while it charges, from {}. Most chargers \
+                     then charge slower instead.",
+                    view.name(part),
+                    self::watts(state.watts[part as usize])
+                );
+                out.push(Note { part: Some(part), net: None, is_bad: false, text });
+            }
+        }
+        for f in self.fades(most).unwrap_or_default() {
+            out.push(self.note_of(&f));
         }
         out
     }

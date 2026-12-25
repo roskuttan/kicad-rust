@@ -1,6 +1,6 @@
 //! Solves the circuit and gives the results back to the board.
 
-use crate::element::{Does, End, Terminals};
+use crate::element::{Does, Element, End, Terminals};
 use crate::input::NOBODY;
 use crate::{Bench, Work};
 use ecad_board::NetId;
@@ -53,7 +53,14 @@ impl State {
 impl Bench<'_> {
     /// The circuit as text that any SPICE simulator reads, and which terminals make up the current
     /// into each end of each element.
-    fn circuit(&self, work: Work) -> (String, Vec<Vec<Terminals>>) {
+    ///
+    /// `cells`: one battery or all of them have this voltage per cell.
+    fn circuit(
+        &self,
+        work: Work,
+        is_charging: bool,
+        cells: Option<(Option<usize>, f64)>,
+    ) -> (String, Vec<Vec<Terminals>>) {
         let view = self.view();
         let mut text = "* A whole board, with stand-ins for its parts\n".to_owned();
         for (i, net) in self.board.nets.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
@@ -61,7 +68,16 @@ impl Bench<'_> {
         }
         let mut ends = Vec::new();
         for (i, e) in self.elements.iter().enumerate() {
-            ends.push(e.write(i, work == Work::Most, &view, &mut text));
+            let changed = cells.and_then(|(only, volts)| {
+                let input =
+                    self.inputs.iter().position(|input| input.element == i && input.cells > 0)?;
+                let Does::Source { ohms, .. } = e.does else { return None };
+                let volts = volts * self.inputs[input].cells as f64;
+                let does = Does::Source { volts, ohms };
+                only.is_none_or(|only| only == input).then(|| Element { does, ..e.clone() })
+            });
+            let e = changed.as_ref().unwrap_or(e);
+            ends.push(e.write(i, work == Work::Most, is_charging, &view, &mut text));
         }
         // Nets that only hang on capacitors and the like are held at zero.
         text.push_str(".options rshunt=1e10\n.op\n.end\n");
@@ -69,12 +85,21 @@ impl Bench<'_> {
     }
 
     pub fn to_spice(&self, work: Work) -> String {
-        self.circuit(work).0
+        self.circuit(work, false, None).0
     }
 
     /// Powers the board up and waits until nothing changes any more.
     pub fn run(&self, work: Work) -> Result<State, String> {
-        let (text, ends) = self.circuit(work);
+        self.run_with(work, false, None)
+    }
+
+    pub(crate) fn run_with(
+        &self,
+        work: Work,
+        is_charging: bool,
+        cells: Option<(Option<usize>, f64)>,
+    ) -> Result<State, String> {
+        let (text, ends) = self.circuit(work, is_charging, cells);
         let netlist = Netlist::parse(&text, Dialect::LTSPICE_PSPICE).map_err(|e| e.to_string())?;
         let simulation = Simulation::new(&netlist).map_err(|e| e.to_string())?;
         let circuit = simulation.circuit();
@@ -132,8 +157,9 @@ impl Bench<'_> {
         let mut out: Vec<Supply> = Vec::new();
         let mut places: HashMap<u32, usize> = HashMap::new();
         for (i, nets) in self.rails.nets.iter().enumerate() {
-            let is_one =
-                nets.iter().any(|&n| crate::stand::is_supply(&view, n) && view.on(n).len() >= 2);
+            let is_one = nets.iter().any(|&n| {
+                crate::stand::is_supply(&view, n) && !view.is_low(n) && view.on(n).len() >= 2
+            });
             if is_one || self.inputs.iter().any(|input| self.rails.of(input.net) == i as u32) {
                 let net = self.rails.main(&view, i as u32);
                 let wanted = self.rails.volts[i];

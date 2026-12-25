@@ -70,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 bench.celsius(&most, p)
             );
         }
-        for n in bench.notes(&normal, &most) {
+        for n in bench.notes(&normal, &most, bench.charging()?.as_ref()) {
             println!("  ! {}", n.text);
         }
         for (p, s) in roles.parts.iter().zip(&bench.parts).filter(|(_, s)| !s.says.is_empty()) {

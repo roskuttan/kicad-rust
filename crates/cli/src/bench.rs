@@ -1,8 +1,9 @@
-use ecad_bench::{Bench, Grade, Settings, State, Work, amps, three};
+use ecad_bench::{Bench, Grade, Settings, State, Switched, Work, amps, three};
 use ecad_board::{Board, NetId};
 use ecad_intent::Intent;
-use ecad_roles::Roles;
+use ecad_roles::{Drawn, Pins, Roles};
 use ecad_rules::{NoShapes, Rules};
+use ecad_schematic::Design;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -100,7 +101,15 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let (variant, options) = crate::variants::taken(options)?;
     let options = Options::read(&options)?;
     let board = crate::variants::board(Path::new(file), variant)?;
-    let roles = Roles::of(&board);
+    // Files that other programs write often have no names of pins.
+    let pins = if board.footprints.iter().any(|f| Pins::are_missing(&board, f)) {
+        let schematic = Path::new(file).with_extension("kicad_sch");
+        let design = schematic.exists().then(|| Design::load(&schematic).ok()).flatten();
+        ecad_bench::pins(&board, design.as_ref())
+    } else {
+        Pins::default()
+    };
+    let roles = Roles::with_pins(&board, &Drawn::default(), &pins);
     let rules = Rules::load(&board, &NoShapes);
     let intent = Intent::of(&board, &roles, &rules);
     let bench = Bench::new(&board, &roles, &intent, &options.settings(&board, &roles)?);
@@ -112,6 +121,7 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
         return Err("no supply was found on this board, so there is nothing to power up".into());
     }
     let (normal, most) = (bench.run(Work::Normal)?, bench.run(Work::Most)?);
+    let charging = bench.charging()?;
     let net = |n: NetId| board.nets[n.0 as usize].as_str();
     let part = |p: u32| {
         let value = board.footprints[p as usize].value();
@@ -159,22 +169,27 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     table(&rows);
 
     println!("\nWarmest parts, at {} °C around them", three(options.around.unwrap_or(25.0)));
+    // Chargers only work while they charge.
+    let hardest = |p: u32| {
+        let charging = charging.as_ref().filter(|s| s.watts[p as usize] > most.watts[p as usize]);
+        charging.unwrap_or(&most)
+    };
     let mut hot: Vec<(f64, u32)> =
-        (0..roles.parts.len() as u32).map(|p| (bench.celsius(&most, p), p)).collect();
+        (0..roles.parts.len() as u32).map(|p| (bench.celsius(hardest(p), p), p)).collect();
     hot.sort_by(|a, b| b.0.total_cmp(&a.0));
     let shown = if options.all { hot.len() } else { 8 };
-    let rows = hot.iter().take(shown).filter(|h| most.watts[h.1 as usize] > 1e-3);
+    let rows = hot.iter().take(shown).filter(|h| hardest(h.1).watts[h.1 as usize] > 1e-3);
     let rows: Vec<Vec<String>> = rows.map(|&(celsius, p)| {
         vec![
             part(p),
             watts(normal.watts[p as usize]),
-            format!("at most {}", watts(most.watts[p as usize])),
+            format!("at most {}", watts(hardest(p).watts[p as usize])),
             format!("up to about {celsius:.0} °C"),
         ]
     }).collect();
     table(&rows);
 
-    let notes = bench.notes(&normal, &most);
+    let notes = bench.notes(&normal, &most, charging.as_ref());
     if !notes.is_empty() {
         println!("\nLook at");
         for i in bench.inputs.iter().filter(|i| i.is_guess && most.amps[i.element][0].abs() > 1e-5) {
@@ -207,6 +222,11 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     if !out.is_empty() {
         println!("Left out");
         list(&out);
+    }
+    if !bench.switched.is_empty() {
+        println!("Taken as on, though a chip on the board decides");
+        let says = |s: &Switched| vec![net(s.net).to_owned(), format!("by {}, which {} turns on", part(s.part), part(s.by))];
+        table(&bench.switched.iter().map(says).collect::<Vec<_>>());
     }
     let programs: Vec<&str> =
         bench.programs().into_iter().map(|p| roles.parts[p as usize].reference.as_str()).collect();
