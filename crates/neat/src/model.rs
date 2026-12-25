@@ -261,6 +261,7 @@ impl Model {
         let mut loose: Vec<(Pt, usize)> = ends_at
             .iter()
             .filter(|(p, n)| **n == 1 && !taken.contains(p) && !dots.contains(p))
+            .filter(|(p, _)| wires.iter().filter(|l| on([l.from, l.to], **p)).count() == 1)
             .filter_map(|(p, _)| Some((*p, wires.iter().position(|l| l.from == *p || l.to == *p)?)))
             .collect();
         loose.sort_by_key(|(p, _)| (p.x, p.y));
@@ -353,15 +354,13 @@ impl Model {
             })
             .collect();
         // Which wires end at a place.
-        let labels: HashSet<Pt> =
-            page.labels.iter().map(|l| l.at).chain(page.directives.iter().map(|d| d.at)).collect();
         let joint_at = |p: Pt| {
             let ends = |l: &&ecad_schematic::Line| l.from == p || l.to == p;
             let passes = |l: &&ecad_schematic::Line| on([l.from, l.to], p);
-            let at = wires.iter().position(|l| ends(&l)).or_else(|| {
-                let joined = dots.contains(&p) || labels.contains(&p);
-                wires.iter().position(|l| joined && passes(&l))
-            });
+            let at = wires
+                .iter()
+                .position(|l| ends(&l))
+                .or_else(|| wires.iter().position(|l| passes(&l)));
             at.map(|w| of_wire[w])
         };
         let buses: Vec<[Pt; 2]> =
@@ -563,26 +562,22 @@ fn settle(groups: &mut [Group], joints: &mut [Joint]) {
 }
 
 /// Which wires touch.
-fn touching(page: &Page, wires: &[&ecad_schematic::Line], _: &[Thing]) -> Sets {
+fn touching(page: &Page, wires: &[&ecad_schematic::Line], things: &[Thing]) -> Sets {
     let mut sets = Sets((0..wires.len()).collect());
-    let mut first: HashMap<Pt, usize> = HashMap::new();
+    // Whatever ends on a wire is joined to it, also between its ends.
+    let mut places: Vec<Pt> = wires.iter().flat_map(|l| [l.from, l.to]).collect();
+    places.extend(page.junctions.iter().map(|j| j.at));
+    places.extend(things.iter().flat_map(|t| &t.ends).map(|e| e.0));
+    places.sort_unstable_by_key(|p| (p.x, p.y));
+    places.dedup();
+    let mut first: Vec<Option<usize>> = vec![None; places.len()];
     for (i, l) in wires.iter().enumerate() {
-        for p in [l.from, l.to] {
-            let f = *first.entry(p).or_insert(i);
-            sets.join(f, i);
-        }
-    }
-    let joining = page.junctions.iter().map(|j| j.at);
-    let joining =
-        joining.chain(page.labels.iter().map(|l| l.at)).chain(page.directives.iter().map(|d| d.at));
-    for p in joining {
-        let mut last = None;
-        for (i, l) in wires.iter().enumerate() {
-            if on([l.from, l.to], p) {
-                if let Some(k) = last {
-                    sets.join(k, i);
-                }
-                last = Some(i);
+        let area = Rect::of([l.from, l.to]);
+        let start = places.partition_point(|p| p.x < area.min.x);
+        for (k, p) in places.iter().enumerate().skip(start).take_while(|(_, p)| p.x <= area.max.x) {
+            if on([l.from, l.to], *p) {
+                let f = *first[k].get_or_insert(i);
+                sets.join(f, i);
             }
         }
     }
