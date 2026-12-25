@@ -2,6 +2,7 @@
 
 use crate::person::Person;
 use ecad_app::app::Command;
+use ecad_app::checks::Decision;
 use ecad_app::input::Key;
 use std::time::Duration;
 
@@ -43,4 +44,65 @@ fn mistakes_come_and_go_with_changes() {
     p.presses(Key::F(7));
     assert!(!p.app.checks.open);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn what_is_fine_leaves_the_list_and_can_come_back() {
+    let (mut p, dir) = Person::with_schematic("fine");
+    p.presses(Key::F(7));
+    let all = p.hears_of_mistakes();
+    assert_eq!(p.app.checks.left_out(), [0, 0]);
+    p.app.decide(Decision::Leave(0));
+    assert_eq!(p.hears_of_mistakes(), all[1..]);
+    assert_eq!(p.app.checks.left_out(), [1, 0]);
+    // It is kept with the project, so another program start knows it.
+    let q = ecad_app::document::Document::open(&dir.join("test.kicad_sch")).unwrap();
+    let mut q = Person::at(q);
+    assert_eq!(q.hears_of_mistakes(), all[1..]);
+
+    p.app.decide(Decision::Mind(0));
+    assert_eq!(p.hears_of_mistakes(), all);
+    p.app.decide(Decision::Hide(0));
+    let left = p.hears_of_mistakes();
+    assert!(left.len() < all.len() && p.app.checks.left_out() == [0, 1]);
+    p.app.decide(Decision::Unhide(0));
+    assert_eq!(p.hears_of_mistakes(), all);
+    assert_eq!(p.app.checks.left_out(), [0, 0]);
+    assert!(!p.doc().is_unsaved(), "the schematic is as it was");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_board_has_a_list_of_its_own() {
+    let mut p = Person::at(ecad_app::document::Document::new("t.kicad_pcb".into(), {
+        let via = |x: f64, net: u8| {
+            format!(
+                r#"(via (at {x} 20) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net {net}) (uuid "v{net}"))"#
+            )
+        };
+        ecad_board::Board::parse(format!(
+            r#"(kicad_pcb (version 20240108) (generator "test")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "") (net 1 "A") (net 2 "B")
+  (gr_rect (start 0 0) (end 80 40) (stroke (width 0.1)) (layer "Edge.Cuts") (uuid "edge"))
+  {} {})"#,
+            via(20.0, 1),
+            via(20.5, 2)
+        ))
+        .unwrap()
+    }));
+    let near = |p: &mut Person| {
+        p.hears_of_mistakes();
+        let found = p.app.checks.found().unwrap();
+        found.iter().position(|f| f.kind.title() == "Drilled hole too close to other hole")
+    };
+    let i = near(&mut p).expect("the holes are too close");
+    p.app.show_finding(i);
+    p.wait(1.0);
+    assert_eq!(p.doc().selection.len(), 2);
+    // One of them moves away.
+    p.presses(Key::Escape);
+    p.clicks(20.7, 20.0);
+    p.presses(Key::Delete);
+    assert_eq!(near(&mut p), None);
 }

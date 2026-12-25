@@ -106,6 +106,13 @@ fn rows<const N: usize>(all: [(&str, Setting); N]) -> Rows {
     all.into_iter().map(|(name, s)| (name.to_owned(), s)).collect()
 }
 
+impl Setting {
+    /// Whether it can only be on or off.
+    pub(crate) fn is_tick(&self) -> bool {
+        matches!(self, Setting::Fitted | Setting::InPartsList | Setting::OnBoard)
+    }
+}
+
 impl Document {
     /// What can be changed about one thing, by the names of the rows in the side panel.
     pub fn settings(&self, t: Target) -> Rows {
@@ -204,7 +211,7 @@ impl Document {
 
     pub fn control(&self, s: &Setting) -> Control {
         match s {
-            Setting::Fitted | Setting::InPartsList | Setting::OnBoard => Control::Toggle,
+            s if s.is_tick() => Control::Toggle,
             Setting::Shape => Control::Choose(SHAPES.iter().map(|n| n.1.to_owned()).collect()),
             Setting::Layer => {
                 let on_copper = |t: &Target| match *t {

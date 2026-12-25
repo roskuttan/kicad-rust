@@ -208,7 +208,7 @@ impl Command {
     pub(crate) fn is_for_schematic(self) -> bool {
         use Command::*;
         matches!(self, Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text)
-            || matches!(self, Number | Tidy | Check | Usual)
+            || matches!(self, Number | Tidy | Usual)
     }
 
     /// The name that fits what is open.
