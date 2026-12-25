@@ -714,22 +714,6 @@ impl Document {
         only(&self.scene, &self.items_of(targets))
     }
 
-    /// Shows `f` the board as it looks without some items.
-    pub(crate) fn with_hidden(&mut self, items: &[u32], f: impl FnOnce(&Scene)) {
-        let mut others: Vec<Option<Sheet>> =
-            self.scene.sheets.par_iter().map(|s| without(s, items)).collect();
-        let swap = |sheets: &mut [Sheet], others: &mut [Option<Sheet>]| {
-            for (s, o) in sheets.iter_mut().zip(others) {
-                if let Some(o) = o {
-                    std::mem::swap(s, o);
-                }
-            }
-        };
-        swap(&mut self.scene.sheets, &mut others);
-        f(&self.scene);
-        swap(&mut self.scene.sheets, &mut others);
-    }
-
     /// What lights up under the pointer. A zone would light up half the board, so it does not,
     /// and what is selected is lit already.
     pub fn lit(&self) -> Option<Target> {
@@ -838,57 +822,6 @@ pub fn footprint_of(s: Source) -> Option<u32> {
     }
 }
 
-/// The triangles of an item, which lie next to each other.
-fn triangles_of(s: &Sheet, item: u32) -> Range<usize> {
-    let owner = |triangle: usize| s.vertices[s.indices[triangle * 3] as usize].item;
-    // The first triangle of this item, or of the next one.
-    let first = |next: bool| {
-        let (mut low, mut high) = (0, s.indices.len() / 3);
-        while low < high {
-            let mid = (low + high) / 2;
-            if owner(mid) > item || (owner(mid) == item && !next) {
-                high = mid
-            } else {
-                low = mid + 1
-            }
-        }
-        low
-    };
-    first(false)..first(true)
-}
-
-/// A sheet without some items, or `None` if it has none of them.
-fn without(s: &Sheet, items: &[u32]) -> Option<Sheet> {
-    let bars_of = |item: u32| {
-        s.bars.partition_point(|b| b.item < item)..s.bars.partition_point(|b| b.item <= item)
-    };
-    let bars: Vec<Range<usize>> = items.iter().map(|&i| bars_of(i)).collect();
-    let triangles: Vec<Range<usize>> =
-        items.iter().map(|&i| triangles_of(s, i)).map(|t| t.start * 3..t.end * 3).collect();
-    if bars.iter().chain(&triangles).all(Range::is_empty) {
-        return None;
-    }
-    // Vertices that no triangle uses do no harm.
-    Some(Sheet {
-        surface: s.surface,
-        bars: gaps(&s.bars, &bars),
-        vertices: s.vertices.clone(),
-        indices: gaps(&s.indices, &triangles),
-    })
-}
-
-/// Everything but these pieces, which are in order.
-fn gaps<T: Copy>(all: &[T], cut: &[Range<usize>]) -> Vec<T> {
-    let mut out = Vec::with_capacity(all.len());
-    let mut from = 0;
-    for r in cut {
-        out.extend_from_slice(&all[from..r.start.max(from)]);
-        from = from.max(r.end);
-    }
-    out.extend_from_slice(&all[from..]);
-    out
-}
-
 /// The shapes of some items, which are in order.
 pub(crate) fn only(scene: &Scene, items: &[u32]) -> Scene {
     let sheets = scene.sheets.par_iter().map(|s| extract(s, items)).collect();
@@ -906,12 +839,11 @@ fn extract(s: &Sheet, items: &[u32]) -> Sheet {
     let mut out =
         Sheet { surface: s.surface, bars: Vec::new(), vertices: Vec::new(), indices: Vec::new() };
     for &item in items {
-        let from = s.bars.partition_point(|b| b.item < item);
-        out.bars.extend(s.bars[from..].iter().take_while(|b| b.item == item));
+        out.bars.extend(&s.bars[s.bars_of(item)]);
         let from = s.vertices.partition_point(|v| v.item < item);
         let base = out.vertices.len();
         out.vertices.extend(s.vertices[from..].iter().take_while(|v| v.item == item));
-        let triangles = triangles_of(s, item);
+        let triangles = s.triangles_of(item);
         let corners = &s.indices[triangles.start * 3..triangles.end * 3];
         out.indices.extend(corners.iter().map(|&i| (i as usize - from + base) as u32));
     }

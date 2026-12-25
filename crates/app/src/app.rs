@@ -1330,7 +1330,8 @@ impl App {
             match &self.moving {
                 _ if trial.is_some() => stage.set(Part::Board, trial.map(|t| &t.scene)),
                 Some(m) if !m.copy => {
-                    doc.with_hidden(&m.items, |s| stage.set(Part::Board, Some(s)));
+                    stage.set(Part::Board, Some(&doc.scene));
+                    stage.hide(Part::Board, &doc.scene, &m.items);
                 }
                 _ => stage.set(Part::Board, Some(&doc.scene)),
             }
