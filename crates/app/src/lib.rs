@@ -2,6 +2,7 @@
 //! card.
 
 pub mod app;
+mod book;
 pub mod camera;
 pub mod change;
 mod create;
@@ -27,6 +28,8 @@ pub mod make;
 mod measure;
 mod moving;
 pub mod names;
+pub mod number;
+pub mod origin;
 mod page_change;
 mod page_facts;
 pub mod pages;

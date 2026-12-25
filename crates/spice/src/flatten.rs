@@ -1,7 +1,7 @@
 //! Expands subcircuits and turns each line into an element with all its values.
 
 use crate::circuit::{
-    Circuit, Element, Kind, Model, Setting, Settings, Shape, Source, Start, Wave,
+    Circuit, Element, Kind, Model, Port, Setting, Settings, Shape, Source, Start, Wave,
 };
 use crate::expr::{Binary, Expr};
 use crate::formula::{Ends, Input, Table};
@@ -40,8 +40,17 @@ struct Names {
     node_places: HashMap<String, usize>,
     elements: HashMap<String, usize>,
     globals: Vec<String>,
-    /// For each frame, its prefix and the nodes its ports are connected to.
-    frames: Vec<(String, HashMap<String, usize>)>,
+    /// For each frame, its prefix and what its ports are connected to.
+    frames: Vec<(String, HashMap<String, Connection>)>,
+    /// The ports of the subcircuits that the netlist itself uses.
+    ports: Vec<Port>,
+}
+
+#[derive(Clone, Copy)]
+struct Connection {
+    node: usize,
+    /// The port of [`Names::ports`] through which it leads there.
+    port: Option<usize>,
 }
 
 impl Netlist {
@@ -187,6 +196,7 @@ impl<'a> Flattener<'a> {
             starts,
             options: settings,
             warnings: std::mem::take(&mut self.warnings),
+            ports: std::mem::take(&mut self.names.ports),
         })
     }
 
@@ -197,7 +207,7 @@ impl<'a> Flattener<'a> {
         user: Option<usize>,
         body: &'a Body,
         given: HashMap<&'a str, (&'a Expr, usize)>,
-        ports: HashMap<&'a str, usize>,
+        ports: HashMap<&'a str, Connection>,
         name: &str,
         outer: Option<usize>,
         count: f64,
@@ -206,7 +216,7 @@ impl<'a> Flattener<'a> {
             Some(user) => format!("{}{name}.", self.scopes.frames[user].prefix),
             None => String::new(),
         };
-        let owned = ports.iter().map(|(port, node)| (port.to_string(), *node)).collect();
+        let owned = ports.iter().map(|(port, to)| (port.to_string(), *to)).collect();
         self.names.frames.push((prefix.clone(), owned));
         self.counts.push(count);
         self.scopes.frames.push(Frame {
@@ -283,12 +293,21 @@ impl<'a> Flattener<'a> {
             ));
         }
         let mut ports = HashMap::new();
+        let mut connect = |port: &'a str, name: &str| {
+            let node = self.names.node(frame, name);
+            let mut through = self.names.port(frame, name);
+            if frame == 0 {
+                through = Some(self.names.ports.len());
+                let (user, name) = (card.name.clone(), port.to_owned());
+                self.names.ports.push(Port { user, name, node, terminals: Vec::new() });
+            }
+            ports.insert(port, Connection { node, port: through });
+        };
         for (port, node) in subcircuit.ports.iter().zip(&words.words) {
-            ports.insert(port.as_str(), self.names.node(frame, &node.text));
+            connect(port, &node.text);
         }
         for (at, (port, node)) in subcircuit.optional.iter().enumerate() {
-            let node = words.words.get(least + at).map_or(node.as_str(), |word| &word.text);
-            ports.insert(port, self.names.node(frame, node));
+            connect(port, words.words.get(least + at).map_or(node.as_str(), |word| &word.text));
         }
         // Defaults are calculated where the subcircuit is, given values where it is used.
         let inner = self.scopes.frames.len();
@@ -500,10 +519,13 @@ impl<'a> Flattener<'a> {
         model: Option<usize>,
     ) -> Result<Element, String> {
         // A substrate may stand in brackets.
-        let node = |node: &&str| {
-            self.names.node(frame, node.trim_start_matches('[').trim_end_matches(']'))
-        };
-        let nodes = nodes.iter().map(node).collect();
+        let plain = nodes.iter().map(|n| n.trim_start_matches('[').trim_end_matches(']'));
+        for (terminal, node) in plain.clone().enumerate() {
+            if let Some(port) = self.names.port(frame, node) {
+                self.names.ports[port].terminals.push((self.elements.len(), terminal));
+            }
+        }
+        let nodes = plain.map(|node| self.names.node(frame, node)).collect();
         Ok(Element {
             name: format!("{}{}", self.scopes.frames[frame].prefix, card.name),
             kind,
@@ -930,8 +952,8 @@ impl Names {
     /// The node with a name, as seen from a frame. It is made if it is new.
     fn node(&mut self, frame: usize, name: &str) -> usize {
         let (prefix, ports) = &self.frames[frame];
-        if let Some(node) = ports.get(name) {
-            return *node;
+        if let Some(to) = ports.get(name) {
+            return to.node;
         }
         let full = match name {
             "0" | "gnd" | "gnd!" => return 0,
@@ -944,6 +966,11 @@ impl Names {
             self.nodes.push(full.clone());
             self.nodes.len() - 1
         })
+    }
+
+    /// The port of the netlist's own subcircuits through which a node is connected.
+    fn port(&self, frame: usize, name: &str) -> Option<usize> {
+        self.frames[frame].1.get(name)?.port
     }
 
     /// The element with a name, as seen from a frame.

@@ -1,6 +1,9 @@
+mod advice;
+mod arrange;
 mod draw;
 mod fab;
 mod files;
+mod fill;
 mod info;
 mod intent;
 mod netlist;
@@ -10,6 +13,7 @@ mod roles;
 mod roundtrip;
 mod script;
 mod serve;
+mod simulate;
 mod update;
 mod widths;
 
@@ -23,6 +27,13 @@ ecad: tools for KiCad boards and schematics
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
       --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
   ecad netlist SCHEMATIC        what connects to what, under KiCad's net names
+  ecad simulate SCHEMATIC       simulate what the schematic or its workbook asks for
+      --run \".tran 1u 10m\"     or an analysis of your own: .op, .dc, .ac or .tran
+      --show \"V(/out)\"         signals to show, such as I(R1), P(U1) or db(V(/out)/V(/in))
+      --measure \"RMS V(/out)\"  also MIN, MAX, AVG, PP, INTEG, FIND, WHEN and TRIG
+      --table FILE.csv          save all values
+      --signals                 list the signals that there are
+      --netlist                 write the netlist for SPICE instead
   ecad number SCHEMATIC         give a number to the parts that have none
       --all  --regroup          to all parts, and also decide again which units go together
       --by-rows  --by-columns  --hundreds  --thousands  --after NUMBER  --try
@@ -31,9 +42,15 @@ ecad: tools for KiCad boards and schematics
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board
       --delete-extra  --by-reference  --keep-footprints  --locked-too
+  ecad fill BOARD [-o FILE]     pour the copper of all zones anew
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
+  ecad advice BOARD             tips about signals, power and noise
+  ecad arrange BOARD [-o FILE]  find the best places for the parts
+      --why                     say for each part why it goes there
+      --all                     also move connectors and holes that are on the board
+      --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
   ecad intent BOARD             what each net carries: USB, clocks, supplies and their currents
   ecad widths BOARD [--gap MM]  the layer stack, and track widths for usual impedances
   ecad script FILE SCRIPT       read and change a board or a schematic with a script; \"-\" reads
@@ -56,11 +73,15 @@ fn main() -> ExitCode {
         ["roundtrip", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, false),
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
         ["netlist", schematic] => netlist::run(schematic),
+        ["simulate", schematic, options @ ..] => simulate::run(schematic, options),
         ["number", schematic, options @ ..] => number::run(schematic, options),
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
+        ["fill", board, options @ ..] => fill::run(board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
+        ["advice", board] => advice::run(board),
+        ["arrange", board, options @ ..] => arrange::run(board, options),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),
         ["script", "--guide"] => {

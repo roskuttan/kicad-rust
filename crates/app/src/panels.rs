@@ -6,7 +6,7 @@ use crate::guide_view::{LINE, STATUS};
 use crate::icons::Icon;
 use crate::input::Key;
 use crate::line::Line;
-use crate::search::{self, Action, Entry};
+use crate::search::{self, Action, Entry, Names};
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
 use ecad_scene::Surface;
@@ -25,6 +25,7 @@ pub struct Palette {
     query: Line,
     chosen: usize,
     found: Vec<Entry>,
+    names: Names,
 }
 
 impl Palette {
@@ -32,15 +33,16 @@ impl Palette {
         &mut self.query
     }
 
-    pub fn new(doc: Option<&Document>) -> Palette {
-        Palette { query: Line::default(), chosen: 0, found: search::find(doc, "") }
+    pub fn new(doc: Option<&Document>, names: Names) -> Palette {
+        let found = search::find(doc, &names, "");
+        Palette { query: Line::default(), chosen: 0, found, names }
     }
 
     fn edit(&mut self, doc: Option<&Document>, change: impl FnOnce(&mut Line)) {
         let before = self.query.text().to_owned();
         change(&mut self.query);
         if self.query.text() != before {
-            self.found = search::find(doc, self.query.text());
+            self.found = search::find(doc, &self.names, self.query.text());
             self.chosen = 0;
         }
     }
@@ -53,6 +55,7 @@ impl App {
             || self.chooser.is_some()
             || self.prefs_open
             || self.making.is_some()
+            || self.numbering.is_some()
             || self.question.is_some()
             || self.menu.is_some();
         if self.is_at_start() {
@@ -77,6 +80,7 @@ impl App {
         if let Some((under, command)) = self.tip.take() {
             self.hint(under, command, window);
         }
+        self.show_pressed(window);
         if !self.is_at_start() {
             self.lesson_panel(window);
         }
@@ -89,6 +93,7 @@ impl App {
         self.show_chooser(window);
         self.show_prefs(window);
         self.show_making(window);
+        self.show_numbering(window);
         self.search(window);
         self.ask(window);
         if self.file_over {
@@ -245,7 +250,7 @@ impl App {
 
     /// Says what a button does, below it.
     fn hint(&mut self, under: Area, command: Command, window: Area) {
-        let (name, keys) = (command.title(self.doc.as_ref()), command.keys());
+        let (name, keys) = (command.title(self.doc.as_ref()), self.keys_for(command));
         let (main, side) = (text(theme::SMALL, theme::TEXT), text(theme::SMALL, theme::FAINT));
         let (a, b) = (self.ui.width(name, main), self.ui.width(keys, side));
         let w = a + b + 32.0;
@@ -605,7 +610,12 @@ impl App {
                 ui.text(kind, Side::Left, e.kind, text(theme::SMALL, theme::FAINT));
                 let title = text(theme::BODY, theme::TEXT).medium();
                 let used = ui.text(inner, Side::Left, &e.title, title);
-                inner.cut_left(used + 16.0);
+                inner.cut_left(used + 12.0);
+                if !e.also.is_empty() {
+                    let used =
+                        ui.text(inner, Side::Left, &e.also, text(theme::SMALL, theme::QUIET));
+                    inner.cut_left(used + 12.0);
+                }
                 ui.text(inner, Side::Right, &e.note, text(theme::BODY, theme::QUIET));
             }
             palette.found.len() as f32 * RESULT

@@ -129,6 +129,13 @@ impl<'a> Scanner<'a> {
         }
         let from = self.at;
         let word = self.word();
+        // The input of a table is followed by `=`, which compares nothing.
+        let end = braces(rest);
+        let after = rest[end..].trim_start();
+        if end > 0 && after.starts_with('=') && !after.starts_with("==") {
+            self.at = from + end;
+            return Value::word(&rest[..end]);
+        }
         match Expr::prefix(rest) {
             Ok((expr, end)) if end >= word.len() => {
                 self.at = from + end;
@@ -137,13 +144,30 @@ impl<'a> Scanner<'a> {
             Ok(_) => Value::word(word),
             Err(error) if word.is_empty() => {
                 // Leaves out a broken expression up to its closing brace.
-                let end = rest[1..].find(['}', '\'']).map_or(rest.len(), |end| end + 2);
                 self.at = from + end;
                 Value { text: rest[..end].to_string(), expr: Err(error), more: Vec::new() }
             }
             Err(_) => Value::word(word),
         }
     }
+}
+
+/// Where the expression ends that stands in braces or quotes at the start of a text. 0 if there
+/// is none.
+fn braces(text: &str) -> usize {
+    if let Some(inner) = text.strip_prefix('\'') {
+        return inner.find('\'').map_or(text.len(), |end| end + 2);
+    }
+    if !text.starts_with('{') {
+        return 0;
+    }
+    let mut depth = 0;
+    let mut chars = text.char_indices();
+    let end = chars.find(|(_, c)| {
+        depth += i32::from(*c == '{') - i32::from(*c == '}');
+        depth == 0
+    });
+    end.map_or(text.len(), |(at, _)| at + 1)
 }
 
 #[cfg(test)]
@@ -158,6 +182,12 @@ mod tests {
             None => value(&item.value),
         };
         scan(text).iter().map(item).collect::<Vec<_>>().join("|")
+    }
+
+    #[test]
+    fn inputs_of_tables() {
+        let items = scan("a b table {(v(c+,d-))*{k}} = (0, 1) (2, 3)");
+        assert!(items[3].value.expr.is_ok() && items.len() == 8);
     }
 
     #[test]

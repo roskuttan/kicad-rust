@@ -19,6 +19,7 @@ ecad-fab.workspace = true
 ecad-geom.workspace = true
 ecad-guide.workspace = true
 ecad-library.workspace = true
+ecad-project.workspace = true
 ecad-render.workspace = true
 ecad-render3d.workspace = true
 ecad-rules.workspace = true
@@ -34,6 +35,7 @@ bytemuck = { version = "1", features = ["derive"] }
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }
 pollster = "0.4"
 rayon.workspace = true
+serde_json = "1"
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 wgpu = "31"
 winit = "0.30.13"

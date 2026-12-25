@@ -12,8 +12,11 @@ path = "src/main.rs"
 
 [dependencies]
 ecad-sexpr.workspace = true
+ecad-advice.workspace = true
+ecad-arrange.workspace = true
 ecad-board.workspace = true
 ecad-fab.workspace = true
+ecad-fill.workspace = true
 ecad-geom.workspace = true
 ecad-scene.workspace = true
 ecad-roles.workspace = true
@@ -22,7 +25,10 @@ ecad-schematic.workspace = true
 ecad-script.workspace = true
 ecad-render.workspace = true
 ecad-intent.workspace = true
+ecad-shape.workspace = true
 ecad-signal.workspace = true
+ecad-sim.workspace = true
+ecad-simulate.workspace = true
 ecad-library.workspace = true
 ecad-update.workspace = true
 png = "0.18"

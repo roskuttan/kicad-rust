@@ -8,7 +8,7 @@ mod nets;
 mod open;
 
 pub use groups::Groups;
-pub use nets::settle_nets;
+pub use nets::{is_real_pad, settle_nets};
 pub use open::{Anchor, Place, anchors, missing};
 
 use ecad_board::{Board, Fill, Layer, LayerSet, NetId, Pad, PadKind, PadShape, Unconnected, Zone};
