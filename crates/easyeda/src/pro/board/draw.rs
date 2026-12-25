@@ -14,11 +14,12 @@ use ecad_import::board::*;
 
 use ecad_poly::PolySet;
 
-/// How large letters are as a part of the size, across and up.
-const LETTERS: (f64, f64) = (0.6, 0.7);
+/// How large letters are as a part of the size, across and up. Measured on the letters that files
+/// have.
+const LETTERS: (f64, f64) = (0.55, 0.6);
 
-/// The same for what parts say about themselves.
-const SMALL_LETTERS: (f64, f64) = (0.55, 0.6);
+/// The same for other fonts, whose letters take more of it.
+const OTHER_LETTERS: (f64, f64) = (0.6, 0.7);
 
 /// Areas that are not filled, by the words of either version.
 fn is_hollow(style: &str) -> bool {
@@ -172,9 +173,10 @@ impl Converter<'_> {
         if content.trim().is_empty() {
             return None;
         }
-        self.has_fonts |= !matches!(r.text("fontFamily").as_ref(), "" | "default");
+        let is_usual = matches!(r.text("fontFamily").as_ref(), "" | "default");
+        self.has_fonts |= !is_usual;
         let own = r.number("fontSize").filter(|v| *v > 0.0).unwrap_or(45.0);
-        let (wide, high) = if r.kind == "ATTR" { SMALL_LETTERS } else { LETTERS };
+        let (wide, high) = if is_usual { LETTERS } else { OTHER_LETTERS };
         let letter = |part: f64| mil(own * part).clamp(50_000, 200_000_000);
         let size = pt(letter(wide), letter(high));
         let pen = r.number("strokeWidth").map(mil).filter(|w| *w > 0);
