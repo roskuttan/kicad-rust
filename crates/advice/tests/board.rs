@@ -169,6 +169,56 @@ fn wants_a_way_for_the_return_current() {
 }
 
 #[test]
+fn covers_a_layer_with_ground() {
+    let mut d = Drawing::good();
+    d.planes.clear();
+    let title = "CLK and 2 other fast signals have no ground";
+    let board = d.board();
+    let tip = only(&board);
+    assert_eq!((tip.key, &*tip.title), ("no-ground", title));
+    assert_eq!(tip.fix.as_ref().unwrap().label, "Cover In1.Cu with GND");
+    let mut better = fixed(&board, &tip);
+    // Until the copper has flowed in, nobody knows.
+    assert!(tips(&better).iter().all(|t| t.key != "no-ground"));
+    let copper = ecad_fill::refill(better.clone());
+    better.edit("Fill", |e| copper.store(e)).unwrap();
+    let left = tips(&better);
+    assert!(left.is_empty(), "{left:#?}");
+
+    // It is best to have it before the first track.
+    d.copper.clear();
+    let tip = only(&d.board());
+    assert_eq!((tip.key, &*tip.title, tip.fix.is_some()), ("no-ground", title, true));
+}
+
+#[test]
+fn sees_where_ground_ends() {
+    let left = "(xy 1 1) (xy 60 1) (xy 60 59) (xy 1 59)";
+    let mut d = Drawing::good();
+    d.planes = vec![("GND", "In1.Cu", left), ("GND", "In2.Cu", left)];
+    let board = d.board();
+    let bare =
+        |all: Vec<Tip>| -> Vec<Tip> { all.into_iter().filter(|t| t.key == "no-ground").collect() };
+    let all = bare(tips(&board));
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].title, "CLK and 2 other fast signals have no ground");
+    assert!(all[0].says.starts_with("For 30 mm there is neither"), "{}", all[0].says);
+    // More of it is no way out here.
+    assert!(all[0].fix.is_none());
+
+    // The same while it is drawn.
+    let clock = d.copper.remove(2);
+    let drawn = board.tracks.iter().filter(|t| board.nets[t.net.0 as usize] == "/CLK");
+    let drawn: Vec<_> = drawn.cloned().collect();
+    assert_eq!(bare(advisor(&d.board()).drawn(&drawn, &[])).len(), 1);
+
+    // A ground track beside it brings the current back as well.
+    d.copper.push(clock + &track("GND", "F.Cu", 0.3, &[(55.0, 31.0), (90.0, 31.0)]));
+    let all = bare(tips(&d.board()));
+    assert_eq!(all[0].title, "USB_D+ and USB_D- have no ground under them");
+}
+
+#[test]
 fn compares_impedances() {
     let mut d = Drawing::good();
     for (i, (net, y)) in [("/USB_D+", 20.0), ("/USB_D-", 20.6)].into_iter().enumerate() {
