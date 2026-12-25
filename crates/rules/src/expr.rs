@@ -186,6 +186,15 @@ impl Expr {
         self.any(|e| matches!(e, Expr::Call(_, f, _) if f.needs_shapes()))
     }
 
+    /// Whether the answer can change when an item only moves.
+    pub fn needs_place(&self) -> bool {
+        use Property::*;
+        let is_place = |p: &Property| {
+            matches!(p, PositionX | PositionY | StartX | StartY | EndX | EndY | CenterX | CenterY | Angle)
+        };
+        self.needs_shapes() || self.any(|e| matches!(e, Expr::Field(_, Field::Property(p)) if is_place(p)))
+    }
+
     pub fn place(&self) -> Option<Place> {
         match self {
             Expr::Item(p) | Expr::Field(p, _) | Expr::Call(p, _, _) => Some(*p),
