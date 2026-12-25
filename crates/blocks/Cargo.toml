@@ -10,13 +10,12 @@ rust-version.workspace = true
 ecad-edit.workspace = true
 ecad-geom.workspace = true
 ecad-helper.workspace = true
+ecad-library.workspace = true
 ecad-neat.workspace = true
 ecad-project.workspace = true
+ecad-scene.workspace = true
 ecad-schematic.workspace = true
 ecad-sexpr.workspace = true
-
-[dev-dependencies]
-ecad-library.workspace = true
 
 [lints]
 workspace = true

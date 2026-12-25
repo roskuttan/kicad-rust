@@ -662,6 +662,7 @@ dependencies = [
  "ecad-library",
  "ecad-neat",
  "ecad-project",
+ "ecad-scene",
  "ecad-schematic",
  "ecad-sexpr",
 ]
