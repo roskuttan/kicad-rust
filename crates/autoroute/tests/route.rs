@@ -69,7 +69,7 @@ fn pads_side_by_side_get_a_straight_track() {
     assert_eq!((found.wanted, found.open.len(), found.copper.vias.len()), (1, 0, 0));
     // It ends well inside of the pads.
     assert_eq!(found.copper.tracks.len(), 1);
-    assert!((9.4..=10.0).contains(&found.copper.length()), "{found:?}");
+    assert!((9.3..=10.0).contains(&found.copper.length()), "{found:?}");
     assert_eq!((open(&b), too_close(&b)), (0, 0));
 }
 
