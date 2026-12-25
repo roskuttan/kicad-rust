@@ -5,6 +5,7 @@
 mod curve;
 mod cut;
 mod file;
+mod knots;
 mod placement;
 mod plain;
 mod style;
@@ -32,7 +33,8 @@ struct Batch {
 pub fn read(bytes: &[u8], fineness: Fineness) -> Result<Solid, Error> {
     // Names in other encodings do not matter to us.
     let text = String::from_utf8_lossy(bytes);
-    let file = File::new(&text)?;
+    let spelled = knots::spell_out(&text);
+    let file = File::new(spelled.as_deref().unwrap_or(&text))?;
     let shown = tree::shown(&file);
     let materials = style::materials(&file);
 

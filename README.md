@@ -19,6 +19,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `connect` | What touches what, and the nets that copper takes from pads and zones |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
+| `space` | The board as a body in space, and where the models of its parts stand |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings, nets, design rules and connections with those of the real KiCad |
 

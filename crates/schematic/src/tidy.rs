@@ -33,7 +33,7 @@ impl Edit<'_> {
     /// dots that join nothing go away. What is connected stays the same.
     /// Call it at the end of an edit that added, moved or deleted wires.
     pub fn tidy(&mut self) -> Result<(), EditError> {
-        self.page.read(false);
+        self.page.read();
         let page = &*self.page;
         let mut gone: Vec<NodeId> =
             page.lines.iter().filter(|l| l.from == l.to).map(|l| l.node).collect();
@@ -44,10 +44,10 @@ impl Edit<'_> {
         let mut seen = HashSet::new();
         gone.extend(page.no_connects.iter().filter(|m| !seen.insert(m.at)).map(|m| m.node));
         self.delete(&gone)?;
-        self.page.read(false);
+        self.page.read();
 
         let hidden = self.join_lines()?;
-        self.page.read(false);
+        self.page.read();
 
         let mut dots = self.page.missing_junctions();
         let old: HashSet<Pt> = self.page.junctions.iter().map(|j| j.at).collect();
