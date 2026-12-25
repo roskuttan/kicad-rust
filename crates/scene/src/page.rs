@@ -255,9 +255,18 @@ impl<'a> Drawer<'a> {
         // Older files leave some dots out. KiCad adds them when it opens one.
         if self.design.version() < NEWEST {
             for at in page.missing_junctions() {
-                let on = page.lines.iter().position(|l| l.from == at || l.to == at).unwrap_or(0);
-                let mark = Mark { node: page.lines[on].node, at, diameter: 0, color: None };
-                self.junction(&mark, self.class(Item::Line(on as u32)));
+                let mark = |node| Mark { node, at, diameter: 0, color: None };
+                if let Some(on) = page.lines.iter().position(|l| l.from == at || l.to == at) {
+                    let class = self.class(Item::Line(on as u32));
+                    self.junction(&mark(page.lines[on].node), class);
+                    continue;
+                }
+                // Only pins meet here.
+                let points = page.connection_points();
+                let is_here = |s: &&Symbol| points.get(&s.node).is_some_and(|p| p.contains(&at));
+                if let Some(s) = page.symbols.iter().find(is_here) {
+                    self.junction(&mark(s.node), None);
+                }
             }
         }
     }

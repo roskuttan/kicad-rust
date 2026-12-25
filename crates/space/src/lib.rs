@@ -7,6 +7,7 @@
 mod body;
 mod find;
 mod look;
+mod made;
 mod parts;
 mod place;
 mod shelf;
@@ -33,6 +34,12 @@ pub struct Space {
     pub parts: Vec<Part>,
     /// What the board calls the models that were not found.
     pub missing: Vec<String>,
+}
+
+/// The body that is made for a part without a model, for this thickness of the board. `None` if the
+/// footprint stands for no part, such as a hole.
+pub fn made_body(board: &Board, footprint: usize, thickness: f32) -> Option<ecad_solid::Solid> {
+    Some(made::Plan::new(board.footprints.get(footprint)?, thickness)?.solid())
 }
 
 impl Space {

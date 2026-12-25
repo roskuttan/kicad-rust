@@ -1,8 +1,8 @@
 use super::text::Text as Out;
 use crate::board::*;
-use ecad_sexpr::id_from;
 use crate::motion::{Sides, map_chain};
 use ecad_geom::{Angle, Chain, Fill, Geometry, HAlign, LineStyle, Pt, VAlign, pt};
+use ecad_sexpr::{Doc, id_from};
 use std::collections::HashMap;
 
 /// The format of KiCad 10, which newer ones read too.
@@ -37,6 +37,8 @@ const PAGES: [(&str, i32, i32); 5] =
 struct Writer<'a> {
     out: Out,
     board: &'a Board,
+    /// What goes before the names of 3D models.
+    models: String,
     /// Files of the library have neither nets nor ids.
     library: bool,
     /// The angle of the footprint that is being written.
@@ -46,10 +48,15 @@ struct Writer<'a> {
     key: String,
 }
 
+fn models_folder() -> String {
+    format!("${{KIPRJMOD}}/{}/", super::MODELS)
+}
+
 pub fn write(board: &Board) -> String {
     let mut w = Writer {
         out: Out::default(),
         board,
+        models: models_folder(),
         library: false,
         turned: Angle::ZERO,
         count: 0,
@@ -65,7 +72,7 @@ pub fn library(board: &Board) -> Vec<(String, String, String)> {
     let (mut all, sides) = (Vec::new(), Sides::of(board));
     for f in &board.footprints {
         if !f.name.is_empty() && seen.insert((&f.library, &f.name), ()).is_none() {
-            let content = footprint_file(board, &f.for_library(&sides));
+            let content = footprint_file(board, &f.for_library(&sides), &models_folder());
             all.push((f.library.clone(), f.name.clone(), content));
         }
     }
@@ -73,10 +80,21 @@ pub fn library(board: &Board) -> Vec<(String, String, String)> {
     all
 }
 
-fn footprint_file(board: &Board, f: &Footprint) -> String {
+/// The footprints of a library by their names. Their models have no folder.
+pub fn library_docs(board: &Board) -> Vec<(String, Doc)> {
+    let sides = Sides::of(board);
+    let doc = |f: &Footprint| {
+        let text = footprint_file(board, &f.for_library(&sides), "");
+        (f.name.clone(), Doc::parse(text).expect("what is written here can be read"))
+    };
+    board.footprints.iter().map(doc).collect()
+}
+
+fn footprint_file(board: &Board, f: &Footprint, models: &str) -> String {
     let mut w = Writer {
         out: Out::default(),
         board,
+        models: models.to_owned(),
         library: true,
         turned: Angle::ZERO,
         count: 0,
@@ -325,7 +343,7 @@ impl Writer<'_> {
         f.zones.iter().for_each(|z| self.zone(z, Some(f)));
         self.out.yes("embedded_fonts", false);
         for m in &f.models {
-            self.out.open("model").str(&format!("${{KIPRJMOD}}/{}/{}", super::MODELS, m.file));
+            self.out.open("model").str(&format!("{}{}", self.models, m.file));
             if m.opacity < 1.0 {
                 self.out.number_of("opacity", m.opacity);
             }

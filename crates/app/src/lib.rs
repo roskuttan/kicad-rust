@@ -4,6 +4,7 @@
 mod advice;
 pub mod app;
 mod arrival;
+mod asked;
 mod auto;
 mod book;
 pub mod camera;
@@ -14,6 +15,7 @@ mod create;
 pub mod document;
 mod drawing;
 mod edges;
+pub mod explain;
 pub mod facts;
 mod filling;
 mod follow;

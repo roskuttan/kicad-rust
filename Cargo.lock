@@ -594,6 +594,7 @@ dependencies = [
  "ecad-script",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-signal",
  "ecad-space",
  "ecad-update",
  "png",
@@ -837,6 +838,7 @@ dependencies = [
  "ecad-fill",
  "ecad-import",
  "ecad-schematic",
+ "ecad-sexpr",
 ]
 
 [[package]]
@@ -863,6 +865,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-edit",
  "ecad-geom",
+ "ecad-intent",
  "ecad-library",
  "ecad-neat",
  "ecad-roles",
@@ -917,6 +920,14 @@ dependencies = [
  "rayon",
  "ruzstd",
  "serde_json",
+]
+
+[[package]]
+name = "ecad-models"
+version = "0.1.0"
+dependencies = [
+ "ecad-solid",
+ "ruzstd",
 ]
 
 [[package]]
@@ -1161,6 +1172,7 @@ dependencies = [
  "ecad-compute",
  "ecad-geom",
  "ecad-library",
+ "ecad-models",
  "ecad-poly",
  "ecad-project",
  "ecad-sexpr",
@@ -4634,7 +4646,9 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "ecad-library",
+ "ecad-models",
  "ecad-sexpr",
+ "ecad-solid",
  "rayon",
  "zstd",
 ]

@@ -75,7 +75,12 @@ impl App {
             self.show_script(window);
             self.show_checks(rooms.checks);
         }
-        if let Some((under, command)) = self.tip.take() {
+        if !self.is_at_start() {
+            let rooms = self.rooms(window);
+            self.show_asked(rooms, window);
+        }
+        self.tipped = self.tip;
+        if let Some((under, command)) = self.tip.take().filter(|_| self.asked.is_none()) {
             self.hint(under, command, window);
         }
         self.show_pressed(window);
@@ -263,6 +268,7 @@ impl App {
             tools.push((Icon::Lock, !only_nets, locked, Command::Lock));
         }
         tools.push((Icon::Delete, !locked, false, Command::Delete));
+        tools.push((Icon::What, true, self.asked.is_some(), Command::What));
         self.tools(row.inset(6.0, 3.0), &tools);
     }
 
