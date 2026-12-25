@@ -100,6 +100,8 @@ pub struct Document {
     pub wide_tracks: Vec<Nameable>,
     /// Item of the first track. The others follow in order.
     pub first_track: u32,
+    /// The item of the first via.
+    pub first_via: u32,
     /// As people read them. Files write some characters as `{slash}` and the like.
     net_names: Vec<String>,
     /// Also lists the layers that nothing is on, to draw on them.
@@ -249,6 +251,7 @@ impl Document {
             wide_pads: Vec::new(),
             wide_tracks: Vec::new(),
             first_track: 0,
+            first_via: 0,
             net_names: Vec::new(),
             all_layers: false,
             versions: Versions::default(),
@@ -309,8 +312,8 @@ impl Document {
         let Drawn { scene, index, parts, bodies, nets } =
             Drawn::new(&self.board, self.pages.as_mut(), &mut self.memory, before);
         (self.wide_pads, self.wide_tracks) = nameable(&self.board);
-        let first_track = scene.items.iter().position(|i| i.source == Source::Track(0));
-        self.first_track = first_track.unwrap_or(0) as u32;
+        let first = |s: Source| scene.items.iter().position(|i| i.source == s).unwrap_or(0) as u32;
+        (self.first_track, self.first_via) = (first(Source::Track(0)), first(Source::Via(0)));
         self.net_names = match &self.pages {
             Some(p) => p.net_names(),
             None => self.board.nets.iter().map(|n| unescape(n)).collect(),

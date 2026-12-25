@@ -77,10 +77,11 @@ fn what_changes_meanwhile_is_kept() {
     p.does(Event::Mods(Mods { command: true, ..Mods::default() }));
     p.presses(Key::Enter);
     assert!(p.app.scripts.is_running());
-    p.does(Event::Mods(Mods::default()));
+    // Before the app looks for an answer again.
     let doc = p.app.doc.as_mut().unwrap();
     let r2 = doc.board.footprints[1].node;
     doc.change("Lock", |e| e.set_locked(r2, true).map(|()| None)).unwrap();
+    p.does(Event::Mods(Mods::default()));
     p.comes_to_an_end();
     let answer = p.app.scripts.answer().unwrap();
     assert!(!answer.ok && answer.text.contains("changed while"), "{}", answer.text);

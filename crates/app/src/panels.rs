@@ -286,7 +286,8 @@ impl App {
             None if self.in_space() => self.space_panel_height(),
             None => self.stack_height(),
         };
-        let has_facts = !doc.selection.is_empty();
+        let lays = self.laying().is_some() && !self.is_dragging_copper();
+        let has_facts = !doc.selection.is_empty() || lays;
         let most = if has_facts { rest.h * 0.56 } else { rest.h };
         let upper = rest.cut_top(list.min(most));
         match sheets {
@@ -299,7 +300,11 @@ impl App {
             if list > 0.0 {
                 self.ui.fill(rest.cut_top(1.0), 0.0, theme::GROUND);
             }
-            self.facts(rest);
+            if lays {
+                self.track_panel(rest);
+            } else {
+                self.facts(rest);
+            }
         }
     }
 

@@ -25,6 +25,7 @@ ecad-neat.workspace = true
 ecad-project.workspace = true
 ecad-render.workspace = true
 ecad-render3d.workspace = true
+ecad-route.workspace = true
 ecad-rules.workspace = true
 ecad-scene.workspace = true
 ecad-schematic.workspace = true

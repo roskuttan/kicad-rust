@@ -17,5 +17,6 @@ mod schematic;
 mod scripts;
 mod sketch;
 mod space;
+mod tracks;
 mod typing;
 mod update;
