@@ -193,6 +193,38 @@ fn libraries_of_altium_become_parts() {
     assert!(folder.libraries().footprint("My_Parts:Pad_One").is_ok());
 }
 
+/// A sensor in two packages, as a library of Eagle.
+const EAGLE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="9.6.2"><drawing><layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="94" name="Symbols" color="4" fill="1" visible="yes" active="yes"/>
+</layers><library><packages>
+<package name="WIDE"><smd name="1" x="-2" y="0" dx="1" dy="1" layer="1"/><smd name="2" x="2" y="0" dx="1" dy="1" layer="1"/></package>
+<package name="SLIM"><smd name="1" x="-1" y="0" dx="1" dy="1" layer="1"/><smd name="2" x="1" y="0" dx="1" dy="1" layer="1"/></package>
+</packages><symbols><symbol name="S">
+<wire x1="-5.08" y1="0" x2="5.08" y2="0" width="0.254" layer="94"/>
+<pin name="A" x="-10.16" y="0" length="middle"/><pin name="B" x="10.16" y="0" length="middle" rot="R180"/>
+</symbol></symbols><devicesets><deviceset name="GAUGE-" prefix="U"><gates><gate name="G$1" symbol="S" x="0" y="0"/></gates><devices>
+<device name="W" package="WIDE"><connects><connect gate="G$1" pin="A" pad="1"/><connect gate="G$1" pin="B" pad="2"/></connects><technologies><technology name=""/></technologies></device>
+<device name="S" package="SLIM"><connects><connect gate="G$1" pin="A" pad="2"/><connect gate="G$1" pin="B" pad="1"/></connects><technologies><technology name=""/></technologies></device>
+</devices></deviceset></devicesets></library></drawing></eagle>"#;
+
+#[test]
+fn libraries_of_eagle_become_parts() {
+    let folder = Folder::new("eagle");
+    let mut found = Found::default();
+    found.add("sensors.lbr", EAGLE.as_bytes());
+    assert!(found.left_out.is_empty(), "{:?}", found.left_out);
+    let added = Store::at(&folder.0).add(&found, Same::KeepBoth).unwrap();
+    let mut names: Vec<_> = added.iter().map(|a| (&*a.name, a.footprint.as_deref())).collect();
+    names.sort();
+    let all =
+        [("My_Parts:GAUGE-S", Some("My_Parts:SLIM")), ("My_Parts:GAUGE-W", Some("My_Parts:WIDE"))];
+    assert_eq!(names, all);
+    assert!(folder.libraries().footprint("My_Parts:SLIM").is_ok());
+}
+
 #[test]
 fn files_of_kicad_in_a_zip_win_over_those_of_others() {
     let own = [
