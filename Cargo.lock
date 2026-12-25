@@ -629,11 +629,13 @@ dependencies = [
  "ecad-autoroute",
  "ecad-board",
  "ecad-compute",
+ "ecad-erc",
  "ecad-fab",
  "ecad-fill",
  "ecad-geom",
  "ecad-intent",
  "ecad-library",
+ "ecad-neat",
  "ecad-render",
  "ecad-roles",
  "ecad-rules",
@@ -710,6 +712,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-erc"
+version = "0.1.0"
+dependencies = [
+ "ecad-finding",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-fab"
 version = "0.1.0"
 dependencies = [
@@ -741,6 +756,14 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "rayon",
+]
+
+[[package]]
+name = "ecad-finding"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-sexpr",
 ]
 
 [[package]]
@@ -779,7 +802,21 @@ version = "0.1.0"
 dependencies = [
  "ecad-project",
  "ecad-sexpr",
+ "rayon",
+ "ruzstd",
  "serde_json",
+]
+
+[[package]]
+name = "ecad-neat"
+version = "0.1.0"
+dependencies = [
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-scene",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "rayon",
 ]
 
 [[package]]
@@ -4408,6 +4445,12 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 [[package]]
 name = "xtask"
 version = "0.1.0"
+dependencies = [
+ "ecad-library",
+ "ecad-sexpr",
+ "rayon",
+ "zstd",
+]
 
 [[package]]
 name = "yazi"
@@ -4496,6 +4539,34 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zstd"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.1+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
 
 [[package]]
 name = "zune-core"

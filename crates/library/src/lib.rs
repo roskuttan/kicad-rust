@@ -1,4 +1,5 @@
-//! The libraries that a project can take footprints and symbols from.
+//! The libraries that a project can take footprints and symbols from: those in its own tables, those
+//! of the user, and the ones that are part of the program ([`pack::built_in`]).
 //!
 //! ```no_run
 //! use ecad_library::Libraries;
@@ -8,12 +9,16 @@
 //! ```
 
 mod footprints;
+pub mod pack;
 mod places;
+pub mod search;
+mod skim;
 mod symbols;
 mod table;
 
 pub use footprints::Footprint;
 pub use places::Places;
+pub use skim::skim;
 pub use symbols::{Symbol, SymbolInfo, SymbolLibrary};
 pub use table::{Library, Scope};
 
@@ -41,7 +46,12 @@ impl Libraries {
     pub fn with(places: &Places) -> Libraries {
         let mut warnings = Vec::new();
         let mut read = |name| table::read_all(places, name, &mut warnings);
-        let (footprints, symbols) = (read("fp-lib-table"), read("sym-lib-table"));
+        let (mut footprints, mut symbols) = (read("fp-lib-table"), read("sym-lib-table"));
+        if places.built_in {
+            let pack = pack::built_in();
+            table::add_built_in(places, &mut footprints, &pack.footprints);
+            table::add_built_in(places, &mut symbols, &pack.symbols);
+        }
         Libraries { footprints, symbols, warnings }
     }
 

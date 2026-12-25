@@ -1,6 +1,7 @@
 mod advice;
 mod arrange;
 mod draw;
+mod erc;
 mod fab;
 mod files;
 mod fill;
@@ -15,6 +16,7 @@ mod roundtrip;
 mod script;
 mod serve;
 mod simulate;
+mod tidy;
 mod update;
 mod widths;
 
@@ -35,9 +37,14 @@ ecad: tools for KiCad boards and schematics
       --table FILE.csv          save all values
       --signals                 list the signals that there are
       --netlist                 write the netlist for SPICE instead
+  ecad erc SCHEMATIC            find electrical mistakes
+      --errors                  leave out warnings
+      --all  --json             add what the project excluded; print for programs
   ecad number SCHEMATIC         give a number to the parts that have none
       --all  --regroup          to all parts, and also decide again which units go together
       --by-rows  --by-columns  --hundreds  --thousands  --after NUMBER  --try
+  ecad tidy SCHEMATIC           make all pages easier to read; what is connected stays the same
+      --try                     only tell what would change
   ecad place SCHEMATIC LIBRARY:NAME [X Y]
                             put a symbol on the first page, or all with LIBRARY:*
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
@@ -79,6 +86,7 @@ fn main() -> ExitCode {
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
         ["netlist", schematic] => netlist::run(schematic),
         ["simulate", schematic, options @ ..] => simulate::run(schematic, options),
+        ["erc", schematic, options @ ..] => erc::run(schematic, options),
         ["number", schematic, options @ ..] => number::run(schematic, options),
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
@@ -99,6 +107,7 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         ["script", board, script, options @ ..] => script::run(board, script, options),
+        ["tidy", schematic, options @ ..] => tidy::run(schematic, options),
         ["serve", file] => serve::run(file),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),
         [] | ["help" | "--help" | "-h", ..] => {
