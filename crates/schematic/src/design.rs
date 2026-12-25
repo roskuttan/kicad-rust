@@ -116,9 +116,9 @@ pub fn is_old(path: &Path) -> bool {
 const NO_UUID: &str = "00000000-0000-0000-0000-000000000000";
 
 impl Design {
-    fn empty(path: &Path) -> Design {
+    fn empty(project: Project) -> Design {
         Design {
-            project: Project::beside(path),
+            project,
             frame: Frame::empty(),
             pages: Vec::new(),
             sheets: Vec::new(),
@@ -135,7 +135,7 @@ impl Design {
     /// A schematic whose only top page is this one. Nothing is read from or written to `path`,
     /// except for the project that may be next to it.
     pub fn new(path: &Path, page: Page) -> Design {
-        let mut d = Design::empty(path);
+        let mut d = Design::empty(Project::beside(path));
         d.pages.push((path.to_owned(), page));
         d.tops.push(Top { page: 0, name: "Root".to_owned(), uuid: String::new(), several: false });
         d.arrange();
@@ -164,7 +164,16 @@ impl Design {
 
     /// The same, but with these pages in place of what is in their files.
     pub fn load_with(path: &Path, known: Vec<(PathBuf, Page)>) -> Result<Design, LoadError> {
-        let mut d = Design::empty(path);
+        Design::assemble(Project::beside(path), path, known)
+    }
+
+    /// The same, but for files that may not be there yet, not even that of the project.
+    pub fn assemble(
+        project: Project,
+        path: &Path,
+        known: Vec<(PathBuf, Page)>,
+    ) -> Result<Design, LoadError> {
+        let mut d = Design::empty(project);
         d.known = known;
         let folder = path.parent().unwrap_or(Path::new("")).to_owned();
         let file = path.file_name().unwrap_or_default();
@@ -174,7 +183,7 @@ impl Design {
         if tops.len() > 1 && named.is_some() {
             for top in tops {
                 let path = folder.join(&top.file);
-                if path.exists() {
+                if path.exists() || d.known.iter().any(|(known, _)| *known == path) {
                     d.add_top(&path, &top.name, &top.uuid, true)?;
                 }
             }

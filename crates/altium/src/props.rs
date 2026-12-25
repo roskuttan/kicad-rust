@@ -98,7 +98,7 @@ impl Props {
     }
 }
 
-fn latin(bytes: &[u8]) -> String {
+pub fn latin(bytes: &[u8]) -> String {
     bytes.iter().map(|b| windows_letter(*b)).collect()
 }
 

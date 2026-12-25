@@ -5,6 +5,7 @@ use ecad_board::Board;
 use ecad_library::Places;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Best first.
 const ENDINGS: [&str; 8] = ["step", "stp", "stpz", "step.gz", "stp.gz", "wrl", "wrz", "wrl.gz"];
@@ -13,7 +14,7 @@ const ENDINGS: [&str; 8] = ["step", "stp", "stpz", "step.gz", "stp.gz", "wrl", "
 #[derive(Debug, Default)]
 pub struct Finder {
     places: Places,
-    known: HashMap<String, Option<PathBuf>>,
+    known: HashMap<String, Option<Source>>,
     /// Files by their plain names, for each folder.
     folders: HashMap<PathBuf, HashMap<String, PathBuf>>,
     /// The folders `*.3dshapes` of KiCad's library.
@@ -37,14 +38,20 @@ impl Finder {
             return Some(Source::Embedded(inside.to_owned(), sum));
         }
         if let Some(found) = self.known.get(name) {
-            return found.clone().map(Source::File);
+            return found.clone();
         }
         let found = self.look(name);
         self.known.insert(name.to_owned(), found.clone());
-        found.map(Source::File)
+        found
     }
 
-    fn look(&mut self, name: &str) -> Option<PathBuf> {
+    /// Files come first, as they may be newer or changed. The program's own models are there when
+    /// KiCad's are not.
+    fn look(&mut self, name: &str) -> Option<Source> {
+        self.file(name).map(Source::File).or_else(|| built_in(name).map(Source::BuiltIn))
+    }
+
+    fn file(&mut self, name: &str) -> Option<PathBuf> {
         if name.is_empty() {
             return None;
         }
@@ -111,6 +118,25 @@ impl Finder {
     }
 }
 
+/// The program's own model of this name, also if it has moved to another library.
+fn built_in(name: &str) -> Option<usize> {
+    static KNOWN: OnceLock<HashMap<String, Vec<(&str, usize)>>> = OnceLock::new();
+    let known = KNOWN.get_or_init(|| {
+        let mut known: HashMap<String, Vec<_>> = HashMap::new();
+        for (i, name) in ecad_models::built_in().names().enumerate() {
+            let (folder, own) = name.split_once('/').unwrap_or(("", name));
+            known.entry(plain(own)).or_default().push((folder, i));
+        }
+        known
+    });
+    let name = name.replace('\\', "/");
+    let mut parts = name.rsplit('/');
+    let all = known.get(&plain(parts.next()?))?;
+    // The names say what a package is, whatever the folder is called.
+    let folder = parts.next().filter(|f| f.ends_with(".3dshapes"))?;
+    Some(all.iter().find(|(f, _)| *f == folder).or(all.first())?.1)
+}
+
 /// A file's name without its ending and without what tends to change.
 fn plain(name: &str) -> String {
     let name = name.to_lowercase();
@@ -122,6 +148,23 @@ fn plain(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn has_models_without_kicad() {
+        let board = Board::parse("(kicad_pcb (version 20240108))").unwrap();
+        let mut finder = Finder::default();
+        let mut find = |name: &str| match finder.find(&board, name) {
+            Some(Source::BuiltIn(i)) => ecad_models::built_in().names().nth(i),
+            _ => None,
+        };
+        let r = Some("Resistor_SMD.3dshapes/R_0603_1608Metric");
+        assert_eq!(find("${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603_1608Metric.step"), r);
+        assert_eq!(find("${KISYS3DMOD}/Resistor_SMD.3dshapes/R_0603_1608Metric.wrl"), r);
+        assert_eq!(find("C:\\old\\Resistors.3dshapes\\R_0603_1608Metric.wrl"), r);
+        assert_eq!(find("/home/me/R_0603_1608Metric.step"), None);
+        assert_eq!(find("${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0604.step"), None);
+        assert_eq!(find(""), None);
+    }
 
     #[test]
     fn finds_moved_and_renamed_files() {

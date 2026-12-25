@@ -1,7 +1,7 @@
 use super::{Converter, PartLink, angle};
 use crate::names;
 use crate::props::Props;
-use ecad_geom::{Pt, pt};
+use ecad_geom::pt;
 use ecad_import::Level;
 use ecad_import::board::*;
 use std::collections::{HashMap, HashSet};
@@ -26,9 +26,7 @@ pub fn reference(name: &str) -> String {
 
 /// A field that is not shown.
 pub fn hidden(name: &str, text: impl Into<String>, back: bool) -> Field {
-    let layer = if back { Layer::B_FAB } else { Layer::F_FAB };
-    let text = Text { visible: false, mirror: back, ..Text::new(text, Pt::default(), layer) };
-    Field { name: name.to_owned(), text }
+    Field { name: name.to_owned(), text: Text::hidden(text, back) }
 }
 
 impl Converter<'_> {

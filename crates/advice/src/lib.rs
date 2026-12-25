@@ -8,6 +8,7 @@
 //! signal to be worth a word.
 
 mod around;
+mod bare;
 mod copper;
 mod crystal;
 mod flow;
@@ -100,7 +101,13 @@ impl Advisor {
     pub fn tracks(&self, board: &Board) -> Vec<Tip> {
         let mut tips = self.supplies(board);
         tips.extend(self.stack());
+        let bare = self.bare(board);
         self.signals(&mut tips);
+        // Ground changes all impedances, so it comes first.
+        if bare.as_ref().is_some_and(|t| t.fix.is_some()) {
+            tips.retain(|t| t.key != "impedance");
+        }
+        tips.extend(bare);
         tips.extend(self.weak_signals());
         tips
     }
@@ -137,6 +144,7 @@ impl Advisor {
         let mut tips = Vec::new();
         for own in &nets {
             tips.extend(self.noise_of(own.net, &own.tracks));
+            tips.extend(self.bare_of(own.net, &own.tracks));
             let it = self.intent.net(own.net);
             if !it.bus.is_fast() {
                 continue;

@@ -5,6 +5,7 @@ use crate::filling::Filling;
 use crate::index::{Hit, Index};
 use crate::loose::{Loose, Search};
 use crate::pages::{Pages, is_fill};
+use crate::project::new_name;
 use ecad_board::{Board, Layer, NetId, PadKind};
 use ecad_geom::{Pt, Rect};
 use ecad_render::{Paint, look};
@@ -115,6 +116,7 @@ pub struct Document {
     pub loose: Option<Loose>,
     pub(crate) search: Search,
     pub(crate) filling: Filling,
+    pub(crate) laid: crate::clip::Laid,
 }
 
 const FRONT: [Layer; 6] = [
@@ -205,10 +207,18 @@ impl Drawn {
 impl Document {
     /// Says in words what is wrong if it cannot.
     pub fn open(path: &Path) -> Result<Document, String> {
-        if path.extension().is_some_and(|e| e == "kicad_sch") {
+        let is_old = ecad_schematic::is_old(path);
+        if is_old || path.extension().is_some_and(|e| e == "kicad_sch") {
             let design = Design::load(path).map_err(|e| e.to_string())?;
-            let mut doc = Document::schematic(path.to_owned(), design);
-            doc.versions.page_stamps = doc.page_stamps();
+            let pages = design.pages.len();
+            let mut doc = Document::schematic(new_name(path), design);
+            if is_old {
+                // Nothing is on disk yet, so the first time all of it is written.
+                doc.touched.extend(0..pages);
+                doc.versions.page_stamps = vec![None; pages];
+            } else {
+                doc.versions.page_stamps = doc.page_stamps();
+            }
             return Ok(doc);
         }
         let stamp = Stamp::of(path);
@@ -260,6 +270,7 @@ impl Document {
             loose: None,
             search: Search::Due,
             filling: Filling::default(),
+            laid: Default::default(),
         };
         doc.redraw();
         doc

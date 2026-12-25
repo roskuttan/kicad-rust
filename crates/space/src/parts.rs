@@ -1,5 +1,6 @@
 //! Where the models of parts stand.
 
+use crate::made::Plan;
 use crate::{Finder, Place, flat};
 use ecad_board::{Board, Footprint, Geometry, Layer, Shape};
 use ecad_geom::{Pt, Rect, Vec2};
@@ -13,6 +14,10 @@ pub enum Source {
     File(PathBuf),
     /// Stored inside the board, under this name. The other text changes with the content.
     Embedded(String, String),
+    /// The program's own, by its number in [`ecad_models::built_in`].
+    BuiltIn(usize),
+    /// There is no model, so a body is made from this footprint. The text changes with it.
+    Made(u32, String),
 }
 
 /// One model of a footprint.
@@ -48,6 +53,7 @@ pub fn parts(
     let mut out = Vec::new();
     let mut missing = Vec::new();
     let mut known: HashMap<String, Option<Source>> = HashMap::new();
+    let mut made: HashMap<String, u32> = HashMap::new();
     for (i, f) in board.footprints.iter().enumerate() {
         let place = footprint(f, origin, thickness);
         let models: Vec<Model> = f
@@ -57,9 +63,6 @@ pub fn parts(
             .filter_map(|(_, n)| Model::read(&board.doc, *n))
             .filter(|m| !m.hidden)
             .collect();
-        if models.is_empty() {
-            continue;
-        }
         let room = room(f, place);
         let part = |source, place, opacity| Part {
             footprint: i as u32,
@@ -70,6 +73,7 @@ pub fn parts(
             is_left_out: f.has_attribute("dnp"),
         };
         let before = out.len();
+        let has_models = !models.is_empty();
         for m in models {
             let source = known.entry(m.name).or_insert_with_key(|name| {
                 let found = finder.find(board, name);
@@ -83,7 +87,12 @@ pub fn parts(
             }
         }
         if out.len() == before {
-            out.push(part(None, place, 1.0));
+            let key = Plan::new(f, thickness).map(|p| p.key());
+            if key.is_some() || has_models {
+                let source =
+                    key.map(|k| Source::Made(*made.entry(k.clone()).or_insert(i as u32), k));
+                out.push(part(source, place, 1.0));
+            }
         }
     }
     (out, missing)
@@ -157,7 +166,7 @@ pub fn reach(g: &Geometry) -> Rect {
 }
 
 /// How large the part may be: as its body is drawn, or its courtyard, or around its pads.
-fn room(f: &Footprint, place: Place) -> Room {
+pub(crate) fn room(f: &Footprint, place: Place) -> Room {
     let is_front = f.side != Layer::B_CU;
     let pick = |front, back| if is_front { front } else { back };
     let mut r = Rect::EMPTY;

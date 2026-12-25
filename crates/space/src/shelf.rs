@@ -1,5 +1,6 @@
 //! Reads models in the background and keeps them, also on the disk for the next time.
 
+use crate::made::Plan;
 use crate::{Source, Space};
 use ecad_board::Board;
 use ecad_compute::Compute;
@@ -66,9 +67,22 @@ impl Shelf {
             }
             self.models.insert(source.clone(), None);
             self.waiting += 1;
+            if let Source::Made(footprint, _) = source {
+                let f = board.footprints.get(*footprint as usize);
+                let plan = f.and_then(|f| Plan::new(f, space.body.thickness));
+                let (sender, wake, source) =
+                    (self.sender.clone(), self.wake.clone(), source.clone());
+                self.compute.pool.spawn(move || {
+                    let solid = plan.map(|p| p.solid()).ok_or(Error::Empty);
+                    // Nobody waits any more if this fails.
+                    let _ = sender.send((source, solid));
+                    wake();
+                });
+                continue;
+            }
             let bytes = match source {
                 Source::Embedded(name, _) => ecad_project::embedded_file(&board.doc, name),
-                Source::File(_) => None,
+                _ => None,
             };
             self.queue.push_back((source.clone(), bytes));
         }
@@ -151,6 +165,9 @@ fn read(source: &Source, bytes: Option<Vec<u8>>, folder: Option<&Path>) -> Resul
             (path.to_string_lossy().into_owned(), format!("{} {changed}", about.len()))
         }
         Source::Embedded(name, sum) => (name.clone(), sum.clone()),
+        // Quickly read, so there is nothing to keep.
+        Source::Made(..) => return Err(Error::Empty),
+        Source::BuiltIn(model) => return ecad_models::built_in().read(*model).map_err(damaged),
     };
     // Without a check sum nothing tells whether the content is the same.
     let kept = folder.filter(|_| !stamp.is_empty());

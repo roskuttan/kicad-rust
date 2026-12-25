@@ -268,6 +268,9 @@ impl Writer<'_> {
             self.out.close();
         }
         if !self.library {
+            if !f.filters.is_empty() {
+                self.out.open("property").str("ki_fp_filters").str(&f.filters.join(" ")).close();
+            }
             if let Some(path) = &f.path {
                 self.out.str_of("path", path);
             }
@@ -288,6 +291,7 @@ impl Writer<'_> {
             (f.board_only, "board_only"),
             (f.not_in_positions, "exclude_from_pos_files"),
             (f.not_in_bom, "exclude_from_bom"),
+            (f.not_fitted, "dnp"),
             (f.mask_bridges, "allow_soldermask_bridges"),
         ]
         .into_iter()
@@ -302,6 +306,15 @@ impl Writer<'_> {
             self.out.close();
         }
         self.out.yes("duplicate_pad_numbers_are_jumpers", false);
+        if !f.units.is_empty() && !self.library {
+            self.out.open("units");
+            for (name, pins) in &f.units {
+                self.out.open("unit").str_of("name", name).open("pins");
+                pins.iter().for_each(|p| _ = self.out.str(p));
+                self.out.close().close();
+            }
+            self.out.close();
+        }
         f.drawings.iter().for_each(|d| self.drawing(d, "fp"));
         f.texts.iter().for_each(|t| self.text(t, "fp"));
         f.barcodes.iter().for_each(|b| {
@@ -407,6 +420,9 @@ impl Writer<'_> {
         self.net(p.net);
         if !p.pin_name.is_empty() && !self.library {
             self.out.str_of("pinfunction", &p.pin_name);
+        }
+        if !p.pin_kind.is_empty() && !self.library {
+            self.out.str_of("pintype", &p.pin_kind);
         }
         if p.die_length != 0 {
             self.out.mm_of("die_length", p.die_length);

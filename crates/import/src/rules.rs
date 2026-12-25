@@ -7,6 +7,9 @@ pub struct Rules {
     pub minimum: Minimum,
     /// The first one is for all nets without another class.
     pub classes: Vec<NetClass>,
+    /// Classes of parts by their designators, for rules that speak of them. This is for designs
+    /// with a schematic, from which the board would lose its own.
+    pub part_classes: Vec<(String, Vec<String>)>,
     /// Weakest first, as KiCad wants them.
     pub custom: Vec<Rule>,
     /// For people who read the file, such as rules that cannot be said here. Each has some lines.

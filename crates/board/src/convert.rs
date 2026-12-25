@@ -407,3 +407,12 @@ fn group_id_name(version: u32) -> &'static str {
 pub(crate) fn id_name(version: u32) -> &'static str {
     if version < PLAIN_FLAGS { "tstamp" } else { "uuid" }
 }
+
+/// The place of a footprint at the origin.
+pub(crate) fn origin(version: u32) -> &'static str {
+    if version >= TRANSFORM {
+        "(transform (translate 0 0) (rotate 0) (scale 1 1))"
+    } else {
+        "(at 0 0)"
+    }
+}

@@ -159,6 +159,7 @@ impl Source<'_> {
             // Pictures, net ties and those that said so.
             not_in_bom: matches!(kind, 2 | 4 | 5),
             not_on_board: kind == 2,
+            not_in_positions: matches!(kind, 2..=4),
             not_fitted: false,
             references: Vec::new(),
             variants: Vec::new(),

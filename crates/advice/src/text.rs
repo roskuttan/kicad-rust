@@ -16,6 +16,12 @@ pub fn size(length: Nm) -> String {
     format!("{} mm", number(f64::from(length) / f64::from(MM), 3))
 }
 
+/// With a large first letter, for the start of a sentence.
+pub fn capital(words: &str) -> String {
+    let mut all = words.chars();
+    all.next().map_or(String::new(), |c| c.to_uppercase().chain(all).collect())
+}
+
 /// Such as `1 track` or `3 tracks`.
 pub fn count(count: usize, what: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { "s" })

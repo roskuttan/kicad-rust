@@ -12,7 +12,7 @@ use ecad_geom::{Rect, pt, round};
 use ecad_library::Places;
 use ecad_render3d::glam::{Vec2, Vec3, vec2, vec3};
 use ecad_render3d::{Camera, Hit, Picker, Renderer, Show};
-use ecad_space::{Finder, Shelf, Space};
+use ecad_space::{Finder, Shelf, Source, Space};
 use std::path::PathBuf;
 use wgpu::ErrorFilter;
 
@@ -139,13 +139,15 @@ impl InSpace {
         self.shelf.as_ref().map_or(0, Shelf::waiting)
     }
 
-    /// Footprints of which no model could be found or read.
+    /// Footprints of which no model could be found or read. Most have an estimated body.
     fn without_model(&self) -> Vec<u32> {
         let (Some(space), Some(shelf)) = (&self.space, &self.shelf) else { return Vec::new() };
         let mut out: Vec<u32> = Vec::new();
         let mut found: Vec<u32> = Vec::new();
         for p in &space.parts {
-            let is_missing = p.source.as_ref().is_none_or(|s| matches!(shelf.get(s), Some(None)));
+            let is_missing = p.source.as_ref().is_none_or(|s| {
+                matches!(s, Source::Made(..)) || matches!(shelf.get(s), Some(None))
+            });
             let list = if is_missing { &mut out } else { &mut found };
             if list.last() != Some(&p.footprint) {
                 list.push(p.footprint);
@@ -676,8 +678,8 @@ impl App {
         if r.hovered {
             self.ui.fill(foot, theme::SMALL_RADIUS, theme::HOVER);
         }
-        let s = if missing.len() == 1 { "part has" } else { "parts have" };
-        let note = format!("{} {s} no 3D model", missing.len());
+        let s = if missing.len() == 1 { "body is an estimate" } else { "bodies are estimates" };
+        let note = format!("{} {s}", missing.len());
         self.ui.text(foot.inset(6.0, 0.0), Side::Left, &note, small);
         self.ui.text(foot.inset(6.0, 0.0), Side::Right, "Select", text(theme::SMALL, theme::FAINT));
         if r.clicked {

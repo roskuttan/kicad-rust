@@ -232,6 +232,6 @@ fn the_board_is_behind_once_wires_change() {
 
 #[test]
 fn checks_and_files_come_last() {
-    let p = path(&design(&[]), None).checked(Vec::new());
+    let p = path(&design(&[]), None).checked(Vec::new(), 0);
     assert_eq!(p.step(Stage::Make).state, State::Ahead);
 }

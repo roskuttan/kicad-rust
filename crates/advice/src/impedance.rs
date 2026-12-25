@@ -5,7 +5,7 @@ use crate::Advisor;
 use crate::around;
 use crate::picture::Piece;
 use crate::signal::{DELAY, FLAW, Net, Path};
-use crate::text::{number, size};
+use crate::text::{capital, number, size};
 use ecad_board::{Layer, NetId};
 use ecad_geom::{MM, Nm, Rect};
 use ecad_guide::{Basis, Fix, Level, Mark, Tip};
@@ -226,7 +226,7 @@ impl Advisor {
         }
         let whose = match &wanted.source {
             Source::Class(name) => format!("The net class {name}"),
-            Source::Bus(bus) => bus.needs().name.to_owned(),
+            Source::Bus(bus) => capital(bus.needs().name),
         };
         let mut says =
             format!("{whose} wants {} to {} Ω.", number(ohms.from, 0), number(ohms.to, 0));

@@ -208,13 +208,13 @@ impl Document {
         pages.map(|(path, _)| Stamp::of(path)).collect()
     }
 
-    /// Whether another program has written a page that is to be saved.
+    /// Whether another program has written a page that is to be saved, or a file with its name.
     pub(crate) fn pages_changed_elsewhere(&self) -> bool {
         let now = self.page_stamps();
         let before = &self.versions.page_stamps;
         let is_new = |p: usize| {
             matches!((now.get(p), before.get(p)),
-            (Some(Some(a)), Some(Some(b))) if a != b)
+            (Some(Some(a)), Some(b)) if Some(a) != b.as_ref())
         };
         self.touched.iter().any(|&p| is_new(p))
     }
@@ -245,6 +245,10 @@ impl Document {
             Target::Part(_) => Kept::Node(self.node(*t)),
         };
         self.selection.iter().map(kept).collect()
+    }
+
+    pub(crate) fn nodes_on_page(&self, nodes: &[NodeId]) -> Vec<Target> {
+        self.found_on_page(&nodes.iter().map(|n| Kept::Node(*n)).collect::<Vec<_>>())
     }
 
     /// Those of these things that are still there.
