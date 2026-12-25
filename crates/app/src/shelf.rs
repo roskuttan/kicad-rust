@@ -252,7 +252,8 @@ impl Shelf {
         match &known.origin {
             Origin::Library(i, name) => {
                 let from = &self.libraries[*i];
-                if from.scope == Scope::BuiltIn {
+                // Of these, a single symbol is quickly read.
+                if from.scope == Scope::BuiltIn || from.path.as_ref().is_some_and(|p| p.is_dir()) {
                     return from.symbol(name).map_err(|e| e.to_string());
                 }
                 let open = self.open.lock().ok().and_then(|o| o.clone());

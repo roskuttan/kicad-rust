@@ -200,3 +200,37 @@ fn own_libraries_stand_in_for_those_of_kicad() {
     // Without a table, everything is there.
     assert!(l.symbol("Device:R").is_ok());
 }
+
+/// A folder is read file by file, with the same result as all at once.
+#[test]
+fn folders_of_symbols_are_read_in_pieces() {
+    let f = Folder::new("pieces");
+    let own = f.0.join("own").join("My_Parts.kicad_symdir");
+    std::fs::create_dir_all(&own).unwrap();
+    let file = |name: &str, inside: &str| {
+        let text = format!("(kicad_symbol_lib (version 20241209) (symbol \"{name}\" {inside}))");
+        std::fs::write(own.join(format!("{name}.kicad_sym")), text).unwrap();
+    };
+    let field = |name: &str, text: &str| format!("(property \"{name}\" \"{text}\" (at 0 0 0))");
+    let pin =
+        "(symbol \"BASE_1_1\" (pin input line (at 0 0 0) (length 1) (name \"A\") (number \"1\")))";
+    file("BASE", &format!("{} {pin}", field("Reference", "U")));
+    file("SECOND", &format!("(extends \"BASE\") {}", field("Description", "Second")));
+    file("THIRD", &format!("(extends \"SECOND\") {}", field("Datasheet", "http://a.b")));
+    file("ORPHAN", "(extends \"NOBODY\")");
+    let l = Libraries::with(&Places { own: f.0.join("own"), ..f.places() });
+    let library = l.symbols.iter().find(|l| l.name == "My_Parts").unwrap();
+    let infos = library.symbol_infos().unwrap();
+    let names: Vec<&str> = infos.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["BASE", "SECOND", "THIRD"]);
+    let whole = library.read_symbols().unwrap();
+    for (name, info) in &infos {
+        assert_eq!(*info, whole.info(name).unwrap());
+        let (one, all) = (library.symbol(name).unwrap(), whole.symbol(name).unwrap());
+        assert!(one.doc.same_tokens(&all.doc), "{name}");
+        assert_eq!(one.id, all.id);
+    }
+    assert_eq!((infos[2].1.pins, infos[2].1.description.as_str()), (1, "Second"));
+    assert!(library.symbol("ORPHAN").is_err());
+    assert!(library.symbol("NOBODY").is_err());
+}
