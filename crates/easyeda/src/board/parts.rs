@@ -4,7 +4,7 @@ use super::layers::number;
 use super::{Converter, head_values, text, values};
 use crate::path::{Path, area};
 use crate::record::{Group, Record, find, plain};
-use ecad_geom::{Angle, Chain, Fill, Geometry, Nm, Pt, pt};
+use ecad_geom::{Angle, Chain, Geometry, Nm, Pt, pt};
 use ecad_import::board::*;
 use ecad_import::{Level, map_geometry};
 use std::collections::HashSet;
@@ -35,7 +35,7 @@ fn hole_pad(at: Pt, size: Nm) -> Pad {
     let size = pt(size, size);
     let layers = LayerSet::ALL_COPPER | LayerSet::of(&[Layer::F_MASK, Layer::B_MASK]);
     Pad {
-        kind: PadKind::Unplated,
+        kind: PadKind::Mechanical,
         hole: Some(Hole { size, slot: false }),
         copper: Stack::Same(Copper { shape: PadShape::Circle, size, offset: Pt::default() }),
         ..Pad::smd("", at, size, layers)
@@ -128,9 +128,7 @@ impl<'a> Converter<'a> {
             let at = f.local(via.position);
             let under = |p: &&Pad| {
                 let on = |l: Layer| p.layers.contains(l) && p.area_on(l).contains(at);
-                !p.number.is_empty()
-                    && p.net == via.net
-                    && (on(Layer::F_CU) || on(Layer::B_CU))
+                !p.number.is_empty() && p.net == via.net && (on(Layer::F_CU) || on(Layer::B_CU))
             };
             match f.pads.iter().find(under).map(|p| p.number.clone()) {
                 Some(number) => f.pads.push(via_pad(&via, at, number)),
@@ -187,9 +185,7 @@ impl<'a> Converter<'a> {
         let mut layers = match layer {
             number::TOP => LayerSet::of(&[Layer::F_CU, Layer::F_MASK, Layer::F_PASTE]),
             number::BOTTOM => LayerSet::of(&[Layer::B_CU, Layer::B_MASK, Layer::B_PASTE]),
-            number::MULTI => {
-                LayerSet::ALL_COPPER | LayerSet::of(&[Layer::F_MASK, Layer::B_MASK])
-            }
+            number::MULTI => LayerSet::ALL_COPPER | LayerSet::of(&[Layer::F_MASK, Layer::B_MASK]),
             _ => self.on(r, 6).into_iter().collect(),
         };
         if layers.is_empty() {
@@ -241,18 +237,16 @@ impl<'a> Converter<'a> {
         let copper = Copper { offset: Pt::default(), ..copper };
         let paste = r.length(17).unwrap_or(0);
         if paste <= NO_PASTE || paste.saturating_mul(2) <= -size.x.min(size.y) {
-            layers.remove(Layer::F_PASTE);
-            layers.remove(Layer::B_PASTE);
+            layers = without(layers, [Layer::F_PASTE, Layer::B_PASTE]);
         }
         let margin = r.length(18);
         if margin.is_some_and(|m| m <= NO_PASTE || m.saturating_mul(2) <= -size.x.min(size.y)) {
-            layers.remove(Layer::F_MASK);
-            layers.remove(Layer::B_MASK);
+            layers = without(layers, [Layer::F_MASK, Layer::B_MASK]);
         }
         let net = self.net(r.text(7));
         let kind = match (through, plated) {
             (true, true) => PadKind::ThroughHole,
-            (true, false) => PadKind::Unplated,
+            (true, false) => PadKind::Mechanical,
             _ => PadKind::Smd,
         };
         if layer != number::MULTI && hole > 0 {
@@ -298,11 +292,9 @@ impl<'a> Converter<'a> {
         let near = edges.map(|e| f64::from(e.distance_to(zero))).fold(room, f64::min);
         let across = if polygon.contains(zero) { (near * 1.8) as Nm } else { 0 };
         let across = across.min(2_000_000).max(hole.x.min(hole.y)).max(1_000);
-        let chain = |p: &ecad_poly::Polygon| {
-            Geometry::Polygon(Chain::from_points(p.outline.clone()))
-        };
-        let shapes =
-            own.polygons.iter().map(|p| Drawing::filled(chain(p), Layer::F_CU)).collect();
+        let chain =
+            |p: &ecad_poly::Polygon| Geometry::Polygon(Chain::from_points(p.outline.clone()));
+        let shapes = own.polygons.iter().map(|p| Drawing::filled(chain(p), Layer::F_CU)).collect();
         let shape = PadShape::Custom { round_anchor: true, shapes };
         Some(Copper { shape, size: pt(across, across), offset: zero })
     }
@@ -332,7 +324,7 @@ impl<'a> Converter<'a> {
         let size = pad.copper.front().size;
         let round = |s: Pt| if s.x == s.y { mm(s.x) } else { format!("{}x{}", mm(s.x), mm(s.y)) };
         let (kind, start, measure) = match pad.hole {
-            Some(h) if pad.kind == PadKind::Unplated => ("Hole", "H", round(h.size)),
+            Some(h) if pad.kind == PadKind::Mechanical => ("Hole", "H", round(h.size)),
             Some(h) => ("PlatedHole", "H", round(h.size)),
             None => ("Pad", "PAD", format!("{}x{}", mm(size.x), mm(size.y))),
         };
@@ -391,6 +383,10 @@ impl<'a> Converter<'a> {
     }
 }
 
+fn without(layers: LayerSet, gone: [Layer; 2]) -> LayerSet {
+    layers.iter().filter(|l| !gone.contains(l)).collect()
+}
+
 /// The shape of a pad that has a name for it.
 fn shape_of(r: &Record, size: Pt) -> Copper {
     let shape = match r.text(1) {
@@ -399,10 +395,4 @@ fn shape_of(r: &Record, size: Pt) -> Copper {
         _ => PadShape::Oval,
     };
     Copper { shape, size, offset: Pt::default() }
-}
-
-/// Whether something is drawn as an area.
-#[allow(dead_code)]
-fn is_filled(d: &Drawing) -> bool {
-    d.fill != Fill::None
 }

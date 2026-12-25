@@ -97,23 +97,24 @@ pub fn plain(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let known = rest[1..].char_indices().take(9).find(|(_, c)| *c == ';').and_then(|(end, _)| {
-            let name = &rest[1..1 + end];
-            let c = match name {
-                "amp" => '&',
-                "lt" => '<',
-                "gt" => '>',
-                "quot" => '"',
-                "apos" => '\'',
-                "nbsp" => ' ',
-                _ => {
-                    let code = name.strip_prefix('#')?;
-                    let hex = code.strip_prefix(['x', 'X']).map(|h| u32::from_str_radix(h, 16));
-                    char::from_u32(hex.unwrap_or_else(|| code.parse()).ok()?)?
-                }
-            };
-            Some((c, end + 2))
-        });
+        let known =
+            rest[1..].char_indices().take(9).find(|(_, c)| *c == ';').and_then(|(end, _)| {
+                let name = &rest[1..1 + end];
+                let c = match name {
+                    "amp" => '&',
+                    "lt" => '<',
+                    "gt" => '>',
+                    "quot" => '"',
+                    "apos" => '\'',
+                    "nbsp" => ' ',
+                    _ => {
+                        let code = name.strip_prefix('#')?;
+                        let hex = code.strip_prefix(['x', 'X']).map(|h| u32::from_str_radix(h, 16));
+                        char::from_u32(hex.unwrap_or_else(|| code.parse()).ok()?)?
+                    }
+                };
+                Some((c, end + 2))
+            });
         let (c, length) = known.unwrap_or(('&', 1));
         out.push(c);
         rest = &rest[length..];

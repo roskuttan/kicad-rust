@@ -502,6 +502,8 @@ pub struct Zone {
     pub outline: Vec<Chain>,
     /// The copper as the other program poured it, holes joined to the outside.
     pub fills: Vec<(Layer, Ring)>,
+    /// It was poured, and nothing was left of it.
+    pub empty: bool,
     pub hatch: Option<Hatch>,
     pub corners: ZoneCorners,
     pub islands: Islands,
@@ -528,6 +530,7 @@ impl Zone {
             spoke_width: 250_000,
             outline,
             fills: Vec::new(),
+            empty: false,
             hatch: None,
             corners: ZoneCorners::Sharp,
             islands: Islands::Remove,

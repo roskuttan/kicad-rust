@@ -81,14 +81,16 @@ impl File {
 
     fn unpack(&mut self, data: &[u8], depth: u32, groups: &mut usize) {
         let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(data)) else { return };
-        let mut names: Vec<String> = archive.file_names().map(str::to_owned).collect();
+        let name = |n: Result<std::borrow::Cow<str>, _>| n.ok().map(std::borrow::Cow::into_owned);
+        let mut names: Vec<(String, usize)> =
+            archive.file_names().enumerate().filter_map(|(i, n)| Some((name(n)?, i))).collect();
         names.sort();
-        for name in names {
+        for (name, at) in names {
             let end = name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
             if !matches!(end.as_str(), "json" | "zip") {
                 continue;
             }
-            let Ok(entry) = archive.by_name(&name) else {
+            let Ok(entry) = archive.by_index(at) else {
                 self.broken.push(name);
                 continue;
             };
@@ -172,10 +174,8 @@ impl Document {
                 let r = crate::record::Record::new(line);
                 number = r.text(0).to_owned();
                 if matches!(r.text(0), "2" | "4") {
-                    origin = Origin {
-                        x: r.number(2).unwrap_or(0.0),
-                        y: r.number(3).unwrap_or(0.0),
-                    };
+                    origin =
+                        Origin { x: r.number(2).unwrap_or(0.0), y: r.number(3).unwrap_or(0.0) };
                     values = crate::record::pairs(r.text(4));
                 }
             }

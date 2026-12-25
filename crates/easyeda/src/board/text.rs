@@ -67,8 +67,8 @@ pub fn text(r: &Record, origin: Origin, layer: Layer) -> Option<Text> {
         }
         if ow > i64::from(nominal) / 4 && w > 0 {
             let wide = f64::from(nominal) * w as f64 / ow as f64 / f64::from(size.y.max(1));
-            size.x = (f64::from(size.y) * wide.clamp(*STRETCH.start(), *STRETCH.end())).round()
-                as Nm;
+            size.x =
+                (f64::from(size.y) * wide.clamp(*STRETCH.start(), *STRETCH.end())).round() as Nm;
         } else {
             size.x = size.y;
         }

@@ -178,7 +178,7 @@ fn is_closed(e: &io::Error) -> bool {
 }
 
 fn has_unpoured(board: &ecad_import::Board) -> bool {
-    board.zones.iter().any(|z| z.keepout.is_none() && z.fills.is_empty())
+    board.zones.iter().any(|z| z.keepout.is_none() && z.fills.is_empty() && !z.empty)
 }
 
 /// Fills the zones that have no copper, such as planes, which other programs store without their

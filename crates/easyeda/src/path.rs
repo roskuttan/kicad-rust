@@ -333,7 +333,10 @@ mod tests {
         assert_eq!(p.lines(ZERO).len(), 8);
         assert_eq!(Path::read("349 247 492 261 457 314").runs[0].steps.len(), 2);
         assert_eq!(Path::points("1 2,3 4 5"), [vec(1.0, 2.0), vec(3.0, 4.0)]);
-        assert_eq!(Path::read("M.5.5L1e1-2").runs[0].steps, [Step::Line(vec(0.5, 0.5), vec(10.0, -2.0))]);
+        assert_eq!(
+            Path::read("M.5.5L1e1-2").runs[0].steps,
+            [Step::Line(vec(0.5, 0.5), vec(10.0, -2.0))]
+        );
         assert!(Path::read("").runs.is_empty() && Path::read("~x").runs.is_empty());
     }
 
