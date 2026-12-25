@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 ecad-board.workspace = true
 ecad-intent.workspace = true
+ecad-library.workspace = true
 ecad-roles.workspace = true
 ecad-schematic.workspace = true
 ecad-sim.workspace = true
