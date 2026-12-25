@@ -26,7 +26,9 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let count = ids.iter().filter(|i| zones.contains(**i)).count();
         let is_edge = is(&[Kind::CopperEdgeClearance, Kind::SilkEdgeClearance, Kind::CopperOutsideBoard]);
         let is_silk = is(&[Kind::SilkOverlap, Kind::SilkOverCopper]);
-        let is_free = count == 2 || is_edge || is_silk;
+        // KiCad takes one of several places that are equally near.
+        let is_bridge = is(&[Kind::SolderMaskBridge]);
+        let is_free = count == 2 || is_edge || is_silk || is_bridge;
         let (message, actual) = if is_free { without_actual(message) } else { (message.to_owned(), 0.0) };
         // KiCad orders teardrops by where they lie in its memory.
         let mut ids = ids.to_vec();
@@ -39,10 +41,11 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let is_shared = is(&[Kind::CourtyardsOverlap, Kind::InvalidOutline]);
         // KiCad knows the layer only for pads, vias and zones, and takes the front for most of them.
         let layer = if is_edge { "any" } else { layer };
-        let has_spot = is_shared || is_free || message.contains(" clearance ") || message.contains("(nets ");
+        let is_meeting = [" clearance ", "(nets ", "Items not allowed"].iter().any(|w| message.contains(w));
+        let has_spot = is_shared || is_free || is_meeting;
         let place = if has_spot { String::new() } else { format!("{} {} ", at[0], at[1]) };
         let what = format!("{layer} {place}{} {rule} {message}", names(&known, ids.iter().copied()));
-        let is_loose = count > 0 || is_shared || is_silk;
+        let is_loose = count > 0 || is_shared || is_silk || is_bridge;
         found.entry((kind, what)).or_default()[side].push(Spot { at, actual, edge, is_loose });
     };
     let ours = ecad_drc::check(board, true);

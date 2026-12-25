@@ -5,7 +5,7 @@ use crate::Kind;
 use crate::numbers::pair;
 use crate::report::{Broken, Report};
 use crate::sheet::{Id, Pour, id_of, with_cells};
-use crate::site::{EPSILON, Site};
+use crate::site::{EPSILON, MOST, Site};
 use crate::sizes::wide_hole;
 use ecad_board::{Layer, LayerSet};
 use ecad_finding::Finding;
@@ -22,9 +22,6 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::atomic::Ordering::Relaxed;
 
-/// More pairs of things that are too close are only counted. A rule that is wider than meant
-/// finds millions of them.
-const MOST: usize = 100_000;
 /// Neighbours in a line may be close to each other until it turns back by more than this.
 const SHARPEST_TURN: f64 = 160.0 * PI / 180.0;
 

@@ -1,8 +1,10 @@
 //! Design rule checks for boards. They find what KiCad finds, with the same words and numbers.
 
+mod bridges;
 mod clearance;
 mod courtyards;
 mod describe;
+mod disallow;
 mod edge;
 mod ends;
 mod holes;
@@ -10,6 +12,7 @@ mod kind;
 mod mask;
 mod numbers;
 mod outline;
+mod pads;
 mod physical;
 mod report;
 mod sheet;
@@ -52,6 +55,11 @@ const CHECKS: &[Check] = &[
     (&[Kind::SilkEdgeClearance], edge::silk),
     (&[Kind::InvalidOutline], outline::outline),
     (&[Kind::SilkOverlap, Kind::SilkOverCopper], silk),
+    (&[Kind::SolderMaskBridge], bridges::bridges),
+    (&[Kind::ItemsNotAllowed], disallow::disallowed),
+    (&[Kind::TextOnEdgeCuts], disallow::texts_on_edge),
+    (FOOTPRINTS, pads::footprints),
+    (PADS, pads::pads),
 ];
 
 const COURTYARDS: &[Kind] = &[
@@ -61,6 +69,8 @@ const COURTYARDS: &[Kind] = &[
     Kind::PthInsideCourtyard,
     Kind::NpthInsideCourtyard,
 ];
+const FOOTPRINTS: &[Kind] = &[Kind::FootprintTypeMismatch, Kind::FootprintScaledWithPads, Kind::Footprint];
+const PADS: &[Kind] = &[Kind::Padstack, Kind::PadstackInvalid, Kind::ThroughHolePadWithoutHole];
 const TEXTS: &[Kind] =
     &[Kind::LineWidth, Kind::TextHeight, Kind::MirroredTextOnFrontLayer, Kind::NonmirroredTextOnBackLayer];
 

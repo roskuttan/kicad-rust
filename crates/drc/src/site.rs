@@ -18,6 +18,9 @@ use std::sync::atomic::AtomicUsize;
 /// Distances that are shorter by less than this do not count.
 pub(crate) const EPSILON: Nm = 500;
 
+/// More findings of one kind are only counted. A rule that is wider than meant finds millions.
+pub(crate) const MOST: usize = 100_000;
+
 pub(crate) struct Site<'a> {
     pub board: &'a Board,
     pub outlines: &'a Outlines<'a>,
