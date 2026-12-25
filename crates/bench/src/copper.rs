@@ -31,8 +31,11 @@ pub struct Copper<'a> {
     celsius: f64,
     known: HashMap<NetId, f64>,
     nets: HashMap<NetId, Option<Net>>,
-    /// What came out last and for how much current, as the next will be close to it.
-    before: HashMap<NetId, (Flow, f64)>,
+    /// What came out last, and for how much current in how much more resistance, as the next will be
+    /// close to it.
+    before: HashMap<NetId, (Flow, f64, f64)>,
+    /// What pads lose, as it came out last.
+    drops: Option<(Work, HashMap<PadRef, f64>)>,
 }
 
 /// Where most is lost.
@@ -176,6 +179,7 @@ impl Bench<'_> {
             known: HashMap::new(),
             nets: HashMap::new(),
             before: HashMap::new(),
+            drops: None,
         }
     }
 
@@ -266,7 +270,10 @@ impl Bench<'_> {
         work: Work,
     ) -> Result<(State, Losses), String> {
         let view = self.view();
-        let mut state = self.run(work)?;
+        let mut state = match &copper.drops {
+            Some((same, drops)) if *same == work => self.run_with(work, false, None, drops)?,
+            _ => self.run(work)?,
+        };
         let mut unfilled = Vec::new();
         let mut done: Vec<Solved> = Vec::new();
         for _ in 0..ROUNDS {
@@ -297,8 +304,8 @@ impl Bench<'_> {
             }
             let mut before = std::mem::take(&mut copper.before);
             let known = takes.into_iter().map(|t| {
-                let close = before.remove(&t.net).map(|(mut flow, amps)| {
-                    flow.volts.iter_mut().for_each(|v| *v *= t.amps() / amps);
+                let close = before.remove(&t.net).map(|(mut flow, amps, more)| {
+                    flow.volts.iter_mut().for_each(|v| *v *= t.amps() / amps / more);
                     flow
                 });
                 (close, t)
@@ -314,7 +321,10 @@ impl Bench<'_> {
                     Some(Solved { takes: t, flow, taken })
                 })
                 .collect();
-            let all = done.iter().map(|s| (s.takes.net, (s.flow.clone(), s.takes.amps())));
+            let all = done.iter().map(|s| {
+                let net = s.takes.net;
+                (net, (s.flow.clone(), s.takes.amps(), copper.more(net)))
+            });
             copper.before = before.into_iter().chain(all).collect();
             done.extend(kept);
 
@@ -323,13 +333,20 @@ impl Bench<'_> {
                 let Some(Some(net)) = copper.nets.get(&t.net) else { continue };
                 let at = |pads: &[PadRef]| mean(net, flow, pads);
                 let source = t.parts.iter().find(|p| p.part == t.from).map_or(0.0, |p| at(&p.pads));
+                let from = t.parts.iter().filter(|p| p.part == t.from).flat_map(|p| &p.pads);
+                let from = from.copied().find(|r| net.pads.contains_key(r));
                 for Share { part, pads, .. } in &t.parts {
+                    // Nothing is known about parts that no copper reaches.
+                    if !pads.iter().any(|&r| from.is_some_and(|from| net.is_joined(r, from))) {
+                        continue;
+                    }
                     let own = view.pads(*part).filter(|&r| view.net(r) == t.net);
                     let volts = at(pads) - source;
                     drops.extend(own.map(|r| (r, volts)));
                 }
             }
             state = self.run_with(work, false, None, &drops)?;
+            copper.drops = Some((work, drops));
         }
         let found: Vec<(Way, Vec<Spot>)> = done
             .into_par_iter()

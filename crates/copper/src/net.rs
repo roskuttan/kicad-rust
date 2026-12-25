@@ -28,6 +28,10 @@ const MOST: f64 = 600_000.0;
 /// The most of the smallest squares that fit into the box around the copper of a layer.
 const MOST_IN_BOX: f64 = 25e6;
 
+/// The part of all currents that may be left over. Drops are right to a much smaller part than what is
+/// known about copper.
+const GOOD: f64 = 1e-6;
+
 /// Inner copper of boards that say nothing about it. Many makers use half of the outer thickness if
 /// nothing else is ordered.
 const INNER: f64 = 0.0175;
@@ -384,8 +388,13 @@ impl Net {
             }
         }
         let mut volts = match before {
-            Some(before) => self.solver.solve_from(before.volts, &amps),
-            None => self.solver.solve(&amps),
+            Some(mut before) => {
+                // Each piece is at zero where it is held.
+                let held: Vec<f64> = self.part.iter().map(|&p| before.volts[p as usize]).collect();
+                before.volts.iter_mut().zip(held).for_each(|(v, held)| *v -= held);
+                self.solver.solve_until(before.volts, &amps, GOOD)
+            }
+            None => self.solver.solve_until(vec![0.0; amps.len()], &amps, GOOD),
         };
         let at_source = volts[source as usize];
         volts.iter_mut().for_each(|v| *v -= at_source);
