@@ -782,6 +782,7 @@ dependencies = [
  "png",
  "rayon",
  "resvg",
+ "serde_json",
 ]
 
 [[package]]
@@ -839,9 +840,11 @@ dependencies = [
  "ecad-project",
  "ecad-rules",
  "ecad-scene",
+ "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
@@ -1213,6 +1216,7 @@ dependencies = [
  "ecad-board",
  "ecad-drc",
  "ecad-edit",
+ "ecad-fill",
  "ecad-geom",
  "ecad-poly",
  "ecad-rules",

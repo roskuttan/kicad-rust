@@ -190,6 +190,7 @@ fn settings(json: &Value) -> Settings {
             CornerMode::Rounded90,
         ][number("corner_mode", 0) as usize],
         hug_limit: json["walkaround_hug_length_threshold"].as_f64().unwrap_or(1.5),
+        drag_pairs: false,
         necks: std::env::var_os("NECKS").is_some(),
         like_kicad: std::env::var_os("AS_KICAD").is_some(),
     }

@@ -1,7 +1,8 @@
 //! Runs one drag or one new track at a time on a board.
 
+use crate::bundle::Bundle;
 use crate::changes::Changes;
-use crate::drag::{Dragger, Moved};
+use crate::drag::{Drag, Dragger, Moved};
 use crate::hash::FastSet;
 use crate::item::{Item, Kinds, LOCKED, Layers, Net, Origin};
 use crate::lay::Lay;
@@ -26,7 +27,7 @@ pub(crate) enum Action {
     #[default]
     None,
     Route(Box<dyn Lay>),
-    Drag(Box<Dragger>),
+    Drag(Box<dyn Drag>),
 }
 
 /// Why no track can start at a place.
@@ -107,8 +108,8 @@ pub struct Router<'a> {
     pub(crate) last: Spot,
     /// What can only be moved by hand.
     locked: FastSet<Origin>,
-    /// Something locked that is being dragged.
-    unlocked: Option<ItemId>,
+    /// Locked things that are being dragged.
+    unlocked: Vec<ItemId>,
 }
 
 impl<'a> Router<'a> {
@@ -128,7 +129,7 @@ impl<'a> Router<'a> {
             wish: Wish::default(),
             next_layer: None,
             last: Spot::default(),
-            unlocked: None,
+            unlocked: Vec::new(),
         }
     }
 
@@ -172,13 +173,33 @@ impl<'a> Router<'a> {
     }
 
     /// Takes hold of a track or via. False if it can't be dragged. `free_angle` lets a corner go
-    /// anywhere.
+    /// anywhere. The other line of a differential pair comes along, unless the settings say no.
     pub fn start_drag(&mut self, from: Spot, free_angle: bool) -> bool {
+        self.start_drag_with(from, &[], free_angle)
+    }
+
+    /// The same with more tracks and vias, which all move by the same distance. False if they can't
+    /// be dragged together.
+    pub fn start_drag_with(&mut self, from: Spot, others: &[ItemId], free_angle: bool) -> bool {
         self.cancel();
         self.last = from;
         let Some(item) = from.item else { return false };
-        self.unlocked = Some(item).filter(|&id| self.world.item(id).is_locked());
-        self.begin_drag(from.at, item, free_angle)
+        let all = std::iter::once(&item).chain(others);
+        self.unlocked = all.copied().filter(|&id| self.world.item(id).is_locked()).collect();
+        let pairs = self.settings.drag_pairs && !self.settings.like_kicad && !free_angle;
+        let together = pairs || !others.is_empty();
+        let bundle = together.then(|| {
+            let settings = self.settings.clone();
+            Bundle::new(&mut self.world, settings, from.at, item, others, pairs)
+        });
+        match bundle.flatten() {
+            Some(mut bundle) => {
+                bundle.set_view(self.view);
+                self.action = Action::Drag(Box::new(bundle));
+                true
+            }
+            None => others.is_empty() && self.begin_drag(from.at, item, free_angle),
+        }
     }
 
     /// Follows the pointer. False if there is no way: a dragged thing then stays where it could
@@ -304,7 +325,7 @@ impl<'a> Router<'a> {
         self.next_layer = None;
         self.world.kill_children(ROOT);
         self.world.clear_ranks(ROOT);
-        if let Some(id) = self.unlocked.take() {
+        for id in std::mem::take(&mut self.unlocked) {
             self.world.item_mut(id).marker |= LOCKED;
         }
     }
@@ -338,7 +359,7 @@ impl<'a> Router<'a> {
         let nets = match &self.action {
             Action::None => Vec::new(),
             Action::Route(p) => p.nets(),
-            Action::Drag(d) => vec![d.net()],
+            Action::Drag(d) => d.nets(),
         };
         nets.into_iter().map(|net| NetId(net.code().unwrap_or(0))).collect()
     }
@@ -552,7 +573,7 @@ impl<'a> Router<'a> {
         for id in locked {
             self.world.item_mut(id).marker |= LOCKED;
         }
-        self.unlocked = None;
+        self.unlocked.clear();
     }
 
     /// What an item is a part of on the board, or takes its looks from.

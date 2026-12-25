@@ -1,8 +1,9 @@
 //! Routing small boards from the start.
 
-use ecad_autoroute::{Outcome, real::gaps, route, strip};
+use ecad_autoroute::{Outcome, real::gaps, route, solid::point_to_side, strip};
 use ecad_board::{Board, Layer};
 use ecad_compute::{Choice, Compute, Watch};
+use ecad_geom::Vec2;
 use ecad_connect::{Contacts, anchors, missing};
 use ecad_rules::{Item, Kind, Rules};
 use ecad_shape::Places;
@@ -239,4 +240,44 @@ fn pads_with_one_spoke_get_another_bridge() {
     let (x, y) = ((t.b.x - 10_000_000).abs(), (t.b.y - 10_000_000).abs());
     assert!(x == y && x > 750_000, "{t:?}");
     assert_eq!(too_close(&b), 0);
+}
+
+/// How long both tracks of a pair are, and how much of the first one is next to the other one.
+fn pair_of(found: &Outcome, board: &Board) -> ([f64; 2], f64) {
+    let of = |name: &str| {
+        let net = board.nets.iter().position(|n| n == name).unwrap();
+        found.copper.tracks.iter().filter(|t| t.net.0 as usize == net).collect::<Vec<_>>()
+    };
+    let lines = ["USB_P", "USB_N"].map(of);
+    let long = lines.each_ref().map(|l| l.iter().map(|t| t.a.distance(t.b)).sum::<f64>() / 1e6);
+    let near = |p: Vec2| lines[1].iter().any(|t| point_to_side(p, t.a.vec(), t.b.vec()) < 0.9e6);
+    let mut beside = 0.0;
+    for t in &lines[0] {
+        for i in 0..50 {
+            let p = t.a.vec() + (t.b - t.a).vec().scaled((i as f64 + 0.5) / 50.0);
+            beside += if near(p) { t.a.distance(t.b) / 50e6 } else { 0.0 };
+        }
+    }
+    (long, beside / long[0])
+}
+
+#[test]
+fn pairs_run_side_by_side_and_are_equally_long() {
+    let mut b = board(&[(3.0, 4.3, "USB_P"), (3.0, 5.7, "USB_N"), (17.0, 14.3, "USB_P"), (17.0, 15.7, "USB_N"), (10.0, 3.0, "B"), (10.0, 17.0, "B")], "");
+    let found = routed(&mut b, 2);
+    assert_eq!((found.wanted, found.open.len()), (3, 0));
+    assert_eq!((open(&b), too_close(&b)), (0, 0));
+    let (long, beside) = pair_of(&found, &b);
+    assert!((long[0] - long[1]).abs() < 0.1, "{long:?}");
+    assert!(beside > 0.7, "{beside}");
+}
+
+#[test]
+fn pairs_that_arrive_turned_around_change_sides_at_vias() {
+    let mut b = board(&[(1.2, 9.3, "USB_P"), (1.2, 10.7, "USB_N"), (18.8, 10.7, "USB_P"), (18.8, 9.3, "USB_N")], "");
+    let found = routed(&mut b, 2);
+    assert_eq!((found.wanted, found.open.len()), (2, 0));
+    assert_eq!((open(&b), too_close(&b)), (0, 0));
+    let (long, beside) = pair_of(&found, &b);
+    assert!(beside > 0.5 && !found.copper.vias.is_empty(), "{beside} {long:?}");
 }
