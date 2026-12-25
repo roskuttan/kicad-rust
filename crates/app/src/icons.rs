@@ -4,6 +4,12 @@ use zeno::{Cap, Join, Mask, Stroke, Transform};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
+    Bus,
+    Label,
+    Pointer,
+    Text,
+    Unused,
+    Wire,
     Close,
     Copy,
     Delete,
@@ -25,6 +31,16 @@ pub enum Icon {
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Icon::Bus => "M4 7 L13 7 L13 20 M4 11 L9 11 L9 20 M17 4 L20 7 M13 12 L17 8 L20 8",
+            Icon::Label => "M3.5 7 L15 7 L20.5 12 L15 17 L3.5 17 Z M8 12 L13 12",
+            Icon::Pointer => "M6 4 L18.5 12.5 L12.6 13.6 L9.5 19 Z",
+            Icon::Text => "M5 7.5 L5 5 L19 5 L19 7.5 M12 5 L12 19 M9.5 19 L14.5 19",
+            Icon::Unused => "M3.5 12 L11 12 M11 7 L20 17 M20 7 L11 17",
+            Icon::Wire => {
+                "M7 18 C7 19.1 6.1 20 5 20 C3.9 20 3 19.1 3 18 C3 16.9 3.9 16 5 16 C6.1 16 7 16.9 7 18 Z \
+                 M21 6 C21 7.1 20.1 8 19 8 C17.9 8 17 7.1 17 6 C17 4.9 17.9 4 19 4 C20.1 4 21 4.9 21 6 Z \
+                 M7 18 L12 18 L12 6 L17 6"
+            }
             Icon::Close => "M6 6 L18 18 M18 6 L6 18",
             Icon::Copy => "M9 9 L20 9 L20 20 L9 20 Z M5.5 15 L4 15 L4 4 L15 4 L15 5.5",
             Icon::Delete => {
@@ -103,7 +119,7 @@ mod tests {
         use Icon::*;
         for icon in [
             Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels, Redo, Save,
-            Search, Turn, Undo,
+            Search, Turn, Undo, Bus, Label, Pointer, Text, Unused, Wire,
         ] {
             assert!(zeno::validate_svg(icon.path()).is_ok(), "{icon:?}");
             let p = icon.pixels(24);

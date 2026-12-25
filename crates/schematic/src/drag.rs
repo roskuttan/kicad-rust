@@ -91,7 +91,7 @@ impl Edit<'_> {
     /// ones stay straight: they push the corner at their other end along, or get new corners
     /// where they touch no other net. Short wires from a pin to a label go along whole.
     pub fn drag(&mut self, nodes: &[NodeId], by: Pt) -> Result<(), EditError> {
-        self.page.read(false);
+        self.page.read();
         let found = self.find(nodes)?;
         let mut moving: HashSet<NodeId> =
             found.iter().filter(|f| f.owner.is_none()).map(|f| f.node).collect();

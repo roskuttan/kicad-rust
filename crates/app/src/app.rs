@@ -2,6 +2,7 @@
 
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::document::{Document, Goal, Preset, Target, is_zone};
+use crate::drawing::{Drawing, Habits, Tool};
 use crate::facts::Unit;
 use crate::gpu::{Frame, Grid, Part, Stage};
 use crate::input::{Button, Cursor, Event, Key, Mods};
@@ -85,6 +86,12 @@ commands! {
     Duplicate "Duplicate" "Ctrl D",
     Delete "Delete" "Del",
     Lock "Lock or unlock" "L",
+    Pointer "Select and move" "Esc",
+    Wire "Draw a wire" "W",
+    Bus "Draw a bus" "B",
+    Label "Name a net with a label" "L",
+    Unused "Mark a pin as unused" "X",
+    Text "Write a text" "T",
     Fit "Show the whole board" "Home",
     ZoomToSelection "Zoom to selection" "Z",
     Edit "Change the name or text" "E",
@@ -116,6 +123,7 @@ impl Command {
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
             Lock | Front | Back | Copper | Default => doc.is_some_and(|d| !d.is_schematic()),
+            Pointer | Wire | Bus | Label | Unused | Text => doc.is_some_and(Document::is_schematic),
             _ => doc.is_some(),
         }
     }
@@ -141,6 +149,17 @@ impl Command {
         let looks = matches!(self, Open | Search | Fit | Flip | Front | Back | Copper | Default)
             || matches!(self, Units | Panels | Follow | ZoomToSelection);
         !looks
+    }
+
+    fn tool(self) -> Option<Tool> {
+        Some(match self {
+            Command::Wire => Tool::Wire,
+            Command::Bus => Tool::Bus,
+            Command::Label => Tool::Label,
+            Command::Unused => Tool::Unused,
+            Command::Text => Tool::Text,
+            _ => return None,
+        })
     }
 }
 
@@ -196,6 +215,9 @@ pub struct App {
     pub palette: Option<Palette>,
     pub question: Option<Question>,
     pub(crate) moving: Option<Moving>,
+    /// The tool in use, if things are drawn and not selected.
+    pub(crate) drawing: Option<Drawing>,
+    pub(crate) habits: Habits,
     /// Tracks stay joined to what moves.
     pub take_tracks: bool,
     pub unit: Unit,
@@ -241,6 +263,8 @@ impl App {
             palette: None,
             question: None,
             moving: None,
+            drawing: None,
+            habits: Habits::default(),
             take_tracks: true,
             unit: Unit::default(),
             panels: true,
@@ -331,7 +355,7 @@ impl App {
             self.tell(format!("{unread} {s} of this file could not be read"), false);
         }
         self.doc = Some(doc);
-        self.moving = None;
+        (self.moving, self.drawing) = (None, None);
         self.after_change();
         self.load_other();
     }
@@ -355,11 +379,13 @@ impl App {
         let k = self.ui.scale as f64;
         let bar = (2.0 * theme::MARGIN + crate::panels::BAR) as f64;
         let side = if self.panels { (crate::panels::SIDE + theme::MARGIN) as f64 } else { 0.0 };
-        [0.0, bar * k, side * k, 40.0 * k]
+        let tools = if self.panels && self.on_schematic() { 46.0 + theme::MARGIN } else { 0.0 };
+        [tools as f64 * k, bar * k, side * k, 40.0 * k]
     }
 
     pub fn select(&mut self, targets: Vec<Target>) {
         self.cancel_move();
+        self.drop_tool();
         if let Some(doc) = &mut self.doc
             && doc.selection != targets
         {
@@ -493,6 +519,19 @@ impl App {
         if self.moving.is_some() && command.edits() && !turns {
             self.cancel_move();
         }
+        if self.drawing.is_some() && command.edits() && command.tool().is_none() {
+            let busy = self.drawing.as_ref().is_some_and(Drawing::is_busy);
+            match command {
+                Command::Undo | Command::Redo | Command::Save => self.drop_begun(),
+                _ => drop(self.drop_tool()),
+            }
+            if busy && command == Command::Undo {
+                return;
+            }
+        }
+        if let Some(tool) = command.tool() {
+            return self.take_tool(tool);
+        }
         match command {
             Command::Open => self.requests.push(Request::ChooseFile),
             Command::Search => self.palette = Some(Palette::new(self.doc.as_ref())),
@@ -509,6 +548,10 @@ impl App {
             Command::Lock => self.lock_or_unlock(),
             Command::Edit => self.begin_with(&[]),
             Command::Value => self.begin_with(&[Setting::Value, Setting::Width, Setting::Words]),
+            Command::Pointer => {
+                self.drop_tool();
+            }
+            Command::Wire | Command::Bus | Command::Label | Command::Unused | Command::Text => {}
             Command::Fit => {
                 let area = self.doc.as_ref().map_or(Rect::EMPTY, Document::outline);
                 self.camera.fly(area, self.insets(), 1.0);
@@ -670,7 +713,7 @@ impl App {
 
     /// Whether letters are typed into something, and are not commands.
     fn takes_text(&self) -> bool {
-        self.palette.is_some() || self.typing.is_some()
+        self.palette.is_some() || self.typing.is_some() || self.asks_for_words()
     }
 
     /// Copies what is picked in the open field, takes it out, or puts something in.
@@ -678,8 +721,11 @@ impl App {
         if key == Key::Letter('v') {
             return self.requests.push(Request::Paste);
         }
-        let palette = self.palette.as_mut().map(|p| p.query_mut());
-        let Some(line) = palette.or(self.typing.as_mut().map(|t| &mut t.line)) else { return };
+        let typing = self.typing.as_mut().map(|t| &mut t.line);
+        let words = self.drawing.as_mut().and_then(Drawing::line);
+        let Some(line) = self.palette.as_mut().map(|p| p.query_mut()).or(typing).or(words) else {
+            return;
+        };
         let picked = line.text()[line.picked()].to_owned();
         if picked.is_empty() {
             return;
@@ -700,7 +746,9 @@ impl App {
         if self.takes_text() && mods.command && clipboard {
             return self.use_clipboard(key);
         }
-        if self.palette.is_none() && (self.typing.is_some() || self.menu.is_some()) {
+        if self.palette.is_none()
+            && (self.typing.is_some() || self.menu.is_some() || self.asks_for_words())
+        {
             let own = !mods.command || !matches!(key, Key::Letter(l) if l != 'a');
             if own {
                 return self.ui.input.keys.push(key);
@@ -708,8 +756,10 @@ impl App {
             self.menu = None;
             if key == Key::Letter('z') {
                 self.typing = None;
+                self.drop_begun();
                 return;
             }
+            self.finish_words();
             // All other commands first take over what was typed.
             if !self.settle() {
                 return;
@@ -721,6 +771,9 @@ impl App {
             } else {
                 self.ui.input.keys.push(key);
             }
+            return;
+        }
+        if !mods.command && self.draw_key(key) {
             return;
         }
         let command = match (mods.command, key) {
@@ -736,8 +789,13 @@ impl App {
             (_, Key::Letter('m')) => Command::Move,
             (_, Key::Letter('r')) if mods.shift => Command::TurnBack,
             (_, Key::Letter('r')) => Command::Turn,
+            (_, Key::Letter('l')) if self.on_schematic() => Command::Label,
             (_, Key::Letter('l')) => Command::Lock,
+            (_, Key::Letter('t')) if self.on_schematic() && self.moving.is_none() => Command::Text,
             (_, Key::Letter('t')) => Command::Follow,
+            (_, Key::Letter('w')) => Command::Wire,
+            (_, Key::Letter('b')) => Command::Bus,
+            (_, Key::Letter('x')) => Command::Unused,
             (_, Key::Delete | Key::Backspace) => Command::Delete,
             (_, Key::Letter('f')) if !mods.shift && self.has_selection() => Command::Swap,
             (_, Key::Letter('/')) => Command::Search,
@@ -799,6 +857,7 @@ impl App {
         self.ui.begin(window, dt);
         self.labels();
         self.wires();
+        self.draw_mark();
         self.selection_box();
         self.interface(window);
         self.canvas();
@@ -829,6 +888,7 @@ impl App {
                 self.follow(p);
                 self.put_down();
             }
+            Some(Button::Left) if free && self.drawing.is_some() => self.draw_down(p),
             Some(Button::Left) if free => self.drag = Some(Drag::Press { start: p }),
             _ => {}
         }
@@ -838,7 +898,9 @@ impl App {
                 self.drag = Some(Drag::Pan { last: p });
             }
             Some(Drag::Press { start }) if (p[0] - start[0]).hypot(p[1] - start[1]) > steady => {
-                if self.starts_move(start) {
+                if self.pull_wire(start) {
+                    self.draw_to(p);
+                } else if self.starts_move(start) {
                     self.pick_up(false, Some(start));
                 } else {
                     self.drag = Some(Drag::Box { start });
@@ -853,6 +915,14 @@ impl App {
         if held == Some(true) && released == Some(Button::Left) {
             self.put_down();
         }
+        if self.drawing.is_some() && self.drag.is_none() {
+            if free || self.drawing.as_ref().is_some_and(Drawing::is_held) {
+                self.draw_to(p);
+            }
+            if released == Some(Button::Left) {
+                self.draw_up();
+            }
+        }
         if released.is_some() {
             match self.drag.take() {
                 Some(Drag::Press { start }) => self.click(start),
@@ -865,9 +935,11 @@ impl App {
             _ if held.is_some() && free => Cursor::Grabbing,
             Some(Drag::Box { .. }) => Cursor::Cross,
             None if free && self.space => Cursor::Hand,
+            None if free => self.draw_cursor(p).unwrap_or(self.ui.cursor),
             _ => self.ui.cursor,
         };
-        if self.drag.is_none() && !self.camera.moving() && self.moving.is_none() {
+        let idle = self.moving.is_none() && self.drawing.is_none();
+        if self.drag.is_none() && !self.camera.moving() && idle {
             // While a list shows something, it decides what is lit.
             if free {
                 let first = self.pick(p).into_iter().next();
@@ -1009,8 +1081,12 @@ impl App {
         if changed.board
             && let Some(doc) = &mut self.doc
         {
+            let trial = match &self.drawing {
+                Some(d) => d.trial.as_ref(),
+                None => self.moving.as_ref().and_then(|m| m.trial.as_ref()),
+            };
             match &self.moving {
-                Some(Moving { trial: Some(t), .. }) => stage.set(Part::Board, Some(&t.scene)),
+                _ if trial.is_some() => stage.set(Part::Board, trial.map(|t| &t.scene)),
                 Some(m) if !m.copy => {
                     doc.with_hidden(&m.items, |s| stage.set(Part::Board, Some(s)));
                 }
@@ -1020,12 +1096,10 @@ impl App {
         if let Some(doc) = &self.doc {
             let shapes = |targets: &[Target]| (!targets.is_empty()).then(|| doc.extract(targets));
             if changed.selection {
-                match &self.moving {
-                    Some(m) => {
-                        let lit = m.trial.as_ref().map_or(&m.shapes, |t| &t.lit);
-                        stage.set(Part::Selection, Some(lit));
-                    }
-                    None => stage.set(Part::Selection, shapes(&doc.selection).as_ref()),
+                match (self.trial(), &self.moving) {
+                    (Some(t), _) => stage.set(Part::Selection, Some(&t.lit)),
+                    (None, Some(m)) => stage.set(Part::Selection, Some(&m.shapes)),
+                    (None, None) => stage.set(Part::Selection, shapes(&doc.selection).as_ref()),
                 }
             }
             if changed.hover {
