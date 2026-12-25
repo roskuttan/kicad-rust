@@ -1,7 +1,7 @@
 //! Runs one drag or one new track at a time on a board.
 
-use crate::changes::Changes;
 use crate::bundle::Bundle;
+use crate::changes::Changes;
 use crate::drag::{Drag, Dragger, Moved};
 use crate::hash::FastSet;
 use crate::item::{Item, Kinds, LOCKED, Layers, Net, Origin};
@@ -178,7 +178,8 @@ impl<'a> Router<'a> {
         self.start_drag_with(from, &[], free_angle)
     }
 
-    /// The same with more tracks and vias, which all move by the same distance.
+    /// The same with more tracks and vias, which all move by the same distance. False if they can't
+    /// be dragged together.
     pub fn start_drag_with(&mut self, from: Spot, others: &[ItemId], free_angle: bool) -> bool {
         self.cancel();
         self.last = from;
@@ -186,21 +187,19 @@ impl<'a> Router<'a> {
         let all = std::iter::once(&item).chain(others);
         self.unlocked = all.copied().filter(|&id| self.world.item(id).is_locked()).collect();
         let pairs = self.settings.drag_pairs && !self.settings.like_kicad && !free_angle;
-        if (pairs || !others.is_empty())
-            && let Some(mut bundle) = Bundle::new(
-                &mut self.world,
-                self.settings.clone(),
-                from.at,
-                item,
-                others,
-                pairs,
-            )
-        {
-            bundle.set_view(self.view);
-            self.action = Action::Drag(Box::new(bundle));
-            return true;
+        let together = pairs || !others.is_empty();
+        let bundle = together.then(|| {
+            let settings = self.settings.clone();
+            Bundle::new(&mut self.world, settings, from.at, item, others, pairs)
+        });
+        match bundle.flatten() {
+            Some(mut bundle) => {
+                bundle.set_view(self.view);
+                self.action = Action::Drag(Box::new(bundle));
+                true
+            }
+            None => others.is_empty() && self.begin_drag(from.at, item, free_angle),
         }
-        self.begin_drag(from.at, item, free_angle)
     }
 
     /// Follows the pointer. False if there is no way: a dragged thing then stays where it could

@@ -373,10 +373,8 @@ mod tests {
 
     #[test]
     fn half_circles_stay() {
-        let arc = ArcLine::new(
-            Arc { start: pt(MM, 0), mid: pt(2 * MM, MM), end: pt(MM, 2 * MM) },
-            100,
-        );
+        let arc =
+            ArcLine::new(Arc { start: pt(MM, 0), mid: pt(2 * MM, MM), end: pt(MM, 2 * MM) }, 100);
         let mut chain = Chain::from([pt(0, 0), pt(MM, 0)]);
         chain.push_arc(&arc);
         chain.push(pt(0, 2 * MM));

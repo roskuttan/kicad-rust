@@ -10,6 +10,7 @@ use ecad_board::{Layer, LayerSet, NetId};
 use ecad_geom::{Nm, Pt, Vec2, pt};
 use ecad_poly::Segment;
 use ecad_shape::Shape;
+use std::collections::HashSet;
 
 /// How far the sides that stand for an arc may be off.
 const FINE: Nm = 50;
@@ -80,9 +81,7 @@ impl Router<'_> {
                 let nets = Some(own).filter(|n| n[0].code().is_some_and(|c| c > 0));
                 Wanted { nets, layer: (!p.is_placing_via()).then_some(p.layer()) }
             }
-            Action::Drag(d) => {
-                Wanted { nets: Some(d.nets()[..1].to_vec()), layer: d.layer() }
-            }
+            Action::Drag(d) => Wanted { nets: Some(d.nets()[..1].to_vec()), layer: d.layer() },
         };
         let item = self.pick(pointer, &wanted).filter(|&id| match &self.action {
             // The pointer would stick to where the dragged thing was.
@@ -99,6 +98,17 @@ impl Router<'_> {
         let is_it = |id: &ItemId| self.world.item(*id).parent == Some(origin);
         let id = self.world.placed().find(is_it)?;
         Some(Spot { at: self.point_on(self.world.item(id), pointer), item: Some(id) })
+    }
+
+    /// What the router has for these things of the board.
+    pub fn items_of(&self, places: &[Place]) -> Vec<ItemId> {
+        let all = self.places.iter().enumerate().filter(|(_, p)| places.contains(p));
+        let origins: HashSet<u32> = all.map(|(i, _)| i as u32).collect();
+        let is_one = |id: &ItemId| {
+            let item = self.world.item(*id);
+            !id.is_hole() && item.parent.is_some_and(|p| origins.contains(&p))
+        };
+        self.world.placed().filter(is_one).collect()
     }
 
     /// The thing on the board that belongs to a spot. None if it is new.

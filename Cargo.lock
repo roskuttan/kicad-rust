@@ -1177,6 +1177,7 @@ dependencies = [
  "ecad-board",
  "ecad-drc",
  "ecad-edit",
+ "ecad-fill",
  "ecad-geom",
  "ecad-poly",
  "ecad-rules",

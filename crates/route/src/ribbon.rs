@@ -102,7 +102,9 @@ impl Ribbon {
         let seen: Vec<Seen> = strands.iter().map(|s| Seen::new(s, along)).collect();
         let own = &seen[0];
         let count = b - a;
-        if strands.iter().any(|s| s.sides.1 - s.sides.0 != count || s.line.layers != first.line.layers)
+        if strands
+            .iter()
+            .any(|s| s.sides.1 - s.sides.0 != count || s.line.layers != first.line.layers)
         {
             return None;
         }
@@ -136,9 +138,8 @@ impl Ribbon {
             let side = |s: &Seen| s.sides.0.wrapping_add_signed(at);
             let from = own.points[side(own)];
             let u = unit(from, own.points[side(own) + 1]);
-            let ends = |s: &Seen| {
-                [side(s), side(s) + 1].map(|i| u.dot(s.points[i].vec() - from.vec()))
-            };
+            let ends =
+                |s: &Seen| [side(s), side(s) + 1].map(|i| u.dot(s.points[i].vec() - from.vec()));
             let start = seen.iter().map(|s| ends(s)[0]).fold(f64::NEG_INFINITY, f64::max);
             let end = seen.iter().map(|s| ends(s)[1]).fold(f64::INFINITY, f64::min);
             (from.vec(), u, start, end)
@@ -249,8 +250,12 @@ impl Ribbon {
         walk.with_same_net = true;
         walk.until = until;
         walk.largest_group = 200;
-        let effort =
-            Effort { merge: true, merge_in_line: true, corners: settings.corners, ..Effort::default() };
+        let effort = Effort {
+            merge: true,
+            merge_in_line: true,
+            corners: settings.corners,
+            ..Effort::default()
+        };
         let mut optimizer = Optimizer::new(world, node, effort);
         optimizer.filter = Some(&counts);
         optimizer.clearance = Some(&clearance);
@@ -349,7 +354,13 @@ impl Ribbon {
             if turn < -0.02 {
                 return None;
             }
-            let part = if turn > 0.9999 { 0.0 } else if turn > 0.7 { 0.25 } else { 2.0 };
+            let part = if turn > 0.9999 {
+                0.0
+            } else if turn > 0.7 {
+                0.25
+            } else {
+                2.0
+            };
             cost += part * self.line.width as f64;
         }
         Some(cost)

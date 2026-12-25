@@ -280,7 +280,9 @@ pub fn ways(
     match part.sides {
         _ if part.ends == [true; 2] => add(points.iter().map(|&p| p + by).collect(), 0.0),
         Some(sides) => {
-            slide(points, sides, part.ends, by, style, guides, &mut add);
+            if !slide(points, sides, part.ends, by, style, guides, &mut add) {
+                bridge(points, sides, part.ends, by, style, &mut add);
+            }
         }
         None if part.ends[0] => {
             let last = points.len() - 1;
@@ -365,6 +367,64 @@ fn slide(
         }
     }
     found
+}
+
+/// Moves the sides as they are, and joins them to where they were with any corners. For when there
+/// is no better way.
+fn bridge(
+    points: &[Pt],
+    (first, last): (usize, usize),
+    ends: [bool; 2],
+    by: Pt,
+    style: &Style,
+    add: &mut impl FnMut(Vec<Pt>, f64),
+) {
+    let mode = match style.is_square {
+        true => crate::dir::CornerMode::Mitered90,
+        false => crate::dir::CornerMode::Mitered45,
+    };
+    let n = points.len() - 1;
+    let starts = [Some(first), first.checked_sub(1).filter(|&i| i >= style.free.0)];
+    let stops = [Some(last + 1), Some(last + 2).filter(|&i| i <= style.free.1)];
+    let moved: Vec<Pt> = points[first..=last + 1].iter().map(|&p| p + by).collect();
+    let joined = |from: Pt, to: Pt| {
+        [false, true].map(|d| Dir::NONE.trace(from, to, d, mode).points().to_vec())
+    };
+    let whole = |i: usize| ends[0] && first == 0 && i == 0;
+    let is_whole = |i: usize| ends[1] && last + 1 == n && i == n;
+    for start in starts.into_iter().flatten() {
+        for stop in stops.into_iter().flatten() {
+            let before = match whole(start) {
+                true => [vec![moved[0]], Vec::new()],
+                false => joined(points[start], moved[0]),
+            };
+            let after = match is_whole(stop) {
+                true => [vec![moved[moved.len() - 1]], Vec::new()],
+                false => joined(moved[moved.len() - 1], points[stop]),
+            };
+            for a in before.iter().filter(|a| !a.is_empty()) {
+                for b in after.iter().filter(|b| !b.is_empty()) {
+                    let mut all = points[..start].to_vec();
+                    all.extend(a);
+                    all.extend(&moved[1..]);
+                    all.extend(&b[1..]);
+                    all.extend(&points[stop..]);
+                    all.dedup();
+                    let sides: Vec<Pt> = all.windows(2).map(|w| w[1] - w[0]).collect();
+                    let turns = sides.windows(2).map(|w| match cosine(w[0], w[1]) {
+                        t if t >= BLUNT => 0.5,
+                        t if t >= SQUARE => 8.0,
+                        t if t > SHARP => 40.0,
+                        _ => f64::INFINITY,
+                    });
+                    let cost = turns.sum::<f64>() * style.width as f64;
+                    if cost.is_finite() {
+                        add(all, cost);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Where the last sides of two leads cross, if they turn by at most a right angle there.
@@ -504,12 +564,10 @@ mod tests {
         let turned = reversed(&points);
         let part = Part { sides: None, ends: [true, false] };
         let found = ways(&turned, &part, pt(200, 500), &style(3), [None; 2]);
-        assert_eq!(reversed(&found[0].points), [
-            pt(0, 0),
-            pt(1000, 0),
-            pt(2200, 1200),
-            pt(2200, 3500)
-        ]);
+        assert_eq!(
+            reversed(&found[0].points),
+            [pt(0, 0), pt(1000, 0), pt(2200, 1200), pt(2200, 3500)]
+        );
         let both = Part { sides: None, ends: [true; 2] };
         let found = ways(&points, &both, pt(5, 6), &style(3), [None; 2]);
         assert_eq!(found[0].points[0], pt(5, 6));

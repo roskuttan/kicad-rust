@@ -27,7 +27,8 @@ impl Dice {
 }
 
 /// What a drag must not add: things that are too close, that are not connected, and loose ends.
-/// Copper fills are as they were before, so they don't count.
+/// Areas are filled again, but not by the same rules as the router's, so they only count for what
+/// is connected. Teardrops are as they were before, and don't count.
 fn faults(board: &Board) -> [Vec<String>; 3] {
     let close = [
         Kind::Clearance,
@@ -36,7 +37,11 @@ fn faults(board: &Board) -> [Vec<String>; 3] {
         Kind::HoleClearance,
         Kind::CopperEdgeClearance,
     ];
-    let found = ecad_drc::check(board.clone(), true).findings;
+    let mut board = board.clone();
+    let poured = ecad_fill::refill(board.clone());
+    board.edit("Fill zones", |e| poured.store(e)).unwrap();
+    board.zones.retain(|z| z.teardrop.is_none());
+    let found = ecad_drc::check(board, true).findings;
     let is_fill = |f: &ecad_drc::Finding<Kind>| f.items.iter().any(|i| i.name.contains("one"));
     let those = |kinds: &[Kind]| {
         let found = found.iter().filter(|f| kinds.contains(&f.kind) && !is_fill(f));
@@ -113,9 +118,8 @@ struct Sums {
 #[ignore = "needs boards"]
 fn drags_what_belongs_together() {
     let files = std::env::var("ROUTE_BOARDS").expect("ROUTE_BOARDS lists boards");
-    let number = |name: &str, or: usize| {
-        std::env::var(name).map_or(or, |v| v.parse().expect("a number"))
-    };
+    let number =
+        |name: &str, or: usize| std::env::var(name).map_or(or, |v| v.parse().expect("a number"));
     let (group, drags) = (number("ROUTE_GROUPS", 1), number("ROUTE_DRAGS", 30));
     let checks = std::env::var_os("ROUTE_CHECK").is_some();
     let is_around = std::env::var_os("ROUTE_AROUND").is_some();
@@ -138,7 +142,8 @@ fn drags_what_belongs_together() {
             if sums.drags == drags || good.is_empty() {
                 break;
             }
-            let place = |i: usize| format!("{} {}", board.tracks[i].start.x, board.tracks[i].start.y);
+            let place =
+                |i: usize| format!("{} {}", board.tracks[i].start.x, board.tracks[i].start.y);
             let picked = good.iter().copied().find(|&i| place(i) == only);
             let i = picked.unwrap_or(good[dice.below(good.len())]);
             let track = &board.tracks[i];
@@ -149,7 +154,8 @@ fn drags_what_belongs_together() {
             let spot = |router: &Router, i: usize| {
                 let shown = LayerSet::ALL_COPPER;
                 let layer = Layer::F_CU;
-                let pointer = Pointer { at: middle, reach: 0, grid: None, snaps: true, layer, shown };
+                let pointer =
+                    Pointer { at: middle, reach: 0, grid: None, snaps: true, layer, shown };
                 router.spot_on(Place::Track(i as u32), &pointer)
             };
             let Some(start) = spot(&router, i) else { continue };
@@ -187,15 +193,19 @@ fn drags_what_belongs_together() {
             let across = Vec2::new(-v.y, v.x).scaled(far * MM / v.length());
             let steps = (far.abs() / 0.05).ceil() as usize;
             let mut is_there = false;
+            // Within so much of the pointer. A track may slip onto a line with its neighbour.
+            let near = 0.1 + f64::from(track.width) / MM;
             for step in 1..=steps {
                 let by = across.scaled(step as f64 / steps as f64).round();
                 let clock = Instant::now();
-                is_there = router.go_to(Spot::from(from + pt(by.x, by.y)));
+                router.go_to(Spot::from(from + pt(by.x, by.y)));
                 sums.times.push(clock.elapsed());
                 let own = tracks_of(&router).into_iter().filter(|t| t.net == track.net);
                 let to = from + pt(by.x, by.y);
                 let off = own.map(|t| ecad_poly::Segment { a: t.start, b: t.end }.distance_to(to));
-                sums.off.push(off.min().map_or(f64::NAN, |d| f64::from(d) / MM));
+                let off = off.min().map_or(f64::INFINITY, |d| f64::from(d) / MM);
+                is_there = off <= near;
+                sums.off.push(off);
                 sums.steps += 1;
                 sums.steps_there += usize::from(is_there);
             }
@@ -247,7 +257,7 @@ fn drags_what_belongs_together() {
     println!("all: {}", all.line());
     all.times.sort_unstable();
     let part = |part: usize| all.times[(all.times.len() - 1) * part / 100];
-    all.off.retain(|d| !d.is_nan());
+    all.off.retain(|d| d.is_finite());
     all.off.sort_unstable_by(f64::total_cmp);
     let far = |part: usize| all.off[(all.off.len() - 1) * part / 100];
     println!(

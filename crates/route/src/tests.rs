@@ -291,20 +291,24 @@ fn both_lines_of_a_pair_are_dragged() {
     let mut board = Board::new();
     board.track(1, &[(0.0, 0.0), (3.0, 0.0), (4.0, 1.0), (16.0, 1.0), (17.0, 0.0), (20.0, 0.0)]);
     let off = 0.5 * (std::f64::consts::SQRT_2 - 1.0);
-    board.track(2, &[
-        (0.0, 0.5),
-        (3.0 - off, 0.5),
-        (4.0 - off, 1.5),
-        (16.0 + off, 1.5),
-        (17.0 + off, 0.5),
-        (20.0, 0.5),
-    ]);
+    board.track(
+        2,
+        &[
+            (0.0, 0.5),
+            (3.0 - off, 0.5),
+            (4.0 - off, 1.5),
+            (16.0 + off, 1.5),
+            (17.0 + off, 0.5),
+            (20.0, 0.5),
+        ],
+    );
     board.track(3, &[(0.0, 3.0), (20.0, 3.0)]);
     for (net, y) in [(1, 0.0), (2, 0.5), (3, 3.0)] {
         for x in [-0.5, 20.5] {
             let center = at(x, y);
             let shape = Shape::Circle { center, radius: MM / 8 };
-            let id = board.world.add(ROOT, Item::solid(center, shape, Net::new(net), Layers::one(0)));
+            let id =
+                board.world.add(ROOT, Item::solid(center, shape, Net::new(net), Layers::one(0)));
             board.tracks.push(id);
         }
         board.track(net, &[(-0.5, y), (0.0, y)]);
@@ -312,15 +316,9 @@ fn both_lines_of_a_pair_are_dragged() {
     }
     board.world.tidy();
     let held = board.tracks[2];
-    let mut bundle = Bundle::new(
-        &mut board.world,
-        grid_settings(Mode::Shove),
-        at(10.0, 1.0),
-        held,
-        &[],
-        true,
-    )
-    .unwrap();
+    let mut bundle =
+        Bundle::new(&mut board.world, grid_settings(Mode::Shove), at(10.0, 1.0), held, &[], true)
+            .unwrap();
     assert_eq!(bundle.nets().len(), 2);
     for step in 1..30 {
         let y = 1.0 + step as f64 / 10.0;

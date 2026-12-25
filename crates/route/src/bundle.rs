@@ -30,6 +30,8 @@ struct Held {
     bent: Bent,
     part: Part,
     style: Style,
+    /// Where the line has to stay from here to its end, on both sides of what moves.
+    pins: [Option<Pt>; 2],
     /// The number of the via that is at one of its ends and moves along.
     via: Option<usize>,
     /// Things that were too close to it right from the start.
@@ -60,6 +62,8 @@ pub struct Bundle {
     shove: Shove,
     /// How far it went the last time that there was a way.
     good: Pt,
+    /// There was no way so far, seen from there.
+    wall: Option<Pt>,
     /// There was no way right from the start, so just show what is in the way.
     marks_obstacles: bool,
     moved: Vec<Moved>,
@@ -150,6 +154,7 @@ impl Held {
             old,
             bent,
             part: Part { sides: None, ends: [false; 2] },
+            pins: [None; 2],
             via: None,
             too_close: Vec::new(),
             beside: None,
@@ -185,7 +190,9 @@ impl Held {
 
     /// Whether the side at an end is held.
     fn holds_end(&self, i: usize) -> bool {
-        self.part.sides.is_some_and(|(a, b)| if i == 0 { a == 0 } else { b + 1 == self.bent.sides() })
+        self.part
+            .sides
+            .is_some_and(|(a, b)| if i == 0 { a == 0 } else { b + 1 == self.bent.sides() })
     }
 
     /// Fixes the line where it touches other things, so that it stays connected to them. Of what
@@ -199,13 +206,17 @@ impl Held {
                 let near = (first..=last).map(|i| (i, self.bent.side(i).nearest(grab)));
                 let Some((side, p)) = near.min_by_key(|n| distance(n.1, grab)) else { return };
                 let at = place(side, p);
-                let (before, after): (Vec<_>, Vec<_>) = taps.partition(|t| t.0 <= at);
+                let ends = [(first, 0), place(last, self.bent.points()[last + 1])];
+                let is_before =
+                    |t: &((usize, Nm), Pt)| t.0 <= ends[0] || t.0 <= at && t.0 < ends[1];
+                let (before, after): (Vec<_>, Vec<_>) = taps.partition(is_before);
                 (before.into_iter().max(), after.into_iter().min())
             }
             (None, [true, false]) => (None, taps.min()),
             (None, [false, true]) => (taps.max(), None),
             _ => return,
         };
+        self.pins = [lower, upper].map(|pin| pin.map(|(_, p)| p));
         let points = |i: usize| self.bent.points()[i];
         // Those further on first, so that the numbers of the others stay the same.
         if let Some(((side, _), p)) = upper {
@@ -334,9 +345,7 @@ impl Bundle {
             let corners = 1..line.bent.sides();
             let corner = corners.min_by_key(|&i| distance(line.bent.points()[i], at));
             let corner = corner.filter(|&i| i == first || i == last + 1);
-            let is_near = |&i: &usize| {
-                last > first || distance(line.bent.points()[i], at) < reach
-            };
+            let is_near = |&i: &usize| last > first || distance(line.bent.points()[i], at) < reach;
             if held.len() == 1
                 && let Some(corner) = corner.filter(is_near)
                 && !line.bent.is_stiff(corner - 1)
@@ -371,6 +380,7 @@ impl Bundle {
             last: None,
             shove: Shove::new(ROOT),
             good: Pt::default(),
+            wall: None,
             marks_obstacles: false,
             moved: Vec::new(),
             is_ok: false,
@@ -504,8 +514,7 @@ impl Bundle {
             let near = (0..i).filter_map(|j| Some((self.lines[i].apart(&self.lines[j])?, j)));
             self.lines[i].beside = near.min().map(|(apart, j)| (j, apart));
             for j in 0..i {
-                let other =
-                    self.placed(j, &self.lines[j].bent.points().to_vec(), Pt::default());
+                let other = self.placed(j, &self.lines[j].bent.points().to_vec(), Pt::default());
                 if world.lines_clash(&line, &other) {
                     self.were_close.push((j, i));
                 }
@@ -528,7 +537,9 @@ impl Bundle {
     /// Lines that leave a row of pads side by side have to turn one after another, so that they
     /// keep their distance. So the first one goes on until the others have room to turn.
     fn leave_room(&mut self) {
-        let Some((first, own)) = self.lines.split_first_mut().map(|(a, b)| (a, &*b)) else { return };
+        let Some((first, own)) = self.lines.split_first_mut().map(|(a, b)| (a, &*b)) else {
+            return;
+        };
         for end in 0..2 {
             if first.part.ends[end] || !first.holds_end(end) {
                 continue;
@@ -538,7 +549,8 @@ impl Bundle {
             let dir = dir.scaled(1.0 / dir.length());
             for (i, side) in [-1.0, 1.0].into_iter().enumerate() {
                 let needs = own.iter().flat_map(|line| {
-                    let ends = [0, 1].into_iter().filter(|&e| line.holds_end(e) && !line.part.ends[e]);
+                    let ends =
+                        [0, 1].into_iter().filter(|&e| line.holds_end(e) && !line.part.ends[e]);
                     ends.filter_map(move |e| {
                         let v = line.way_from(e).vec();
                         let is_along = v.dot(dir) > 0.999 * v.length();
@@ -760,9 +772,7 @@ impl Bundle {
     }
 
     fn is_free(&self, world: &World, node: NodeId, lines: &[Line]) -> bool {
-        lines.iter().enumerate().all(|(i, line)| {
-            !self.is_held_up(world, node, i, line, Kinds::ANY)
-        })
+        lines.iter().enumerate().all(|(i, line)| !self.is_held_up(world, node, i, line, Kinds::ANY))
     }
 
     /// All lines on one way around things of these kinds, if they fit there.
@@ -835,6 +845,12 @@ impl Bundle {
         if is_free(line) {
             return Some(line.clone());
         }
+        // What is fixed beside it stays as it is.
+        let mut whole = line.chain.clone();
+        let pins = self.lines.get(i).map_or([None; 2], |held| held.pins);
+        let [from, to] = pins.map(|pin| pin.and_then(|p| whole.split(p, false)));
+        let (from, to) = (from.unwrap_or(0), to.unwrap_or(whole.len() - 1));
+        let line = &line.along(whole.slice(from, to));
         let mut walk = Walk::new(world, node, self.settings.walk_steps, &[SHORTEST]);
         walk.filter = Some(&counts);
         walk.with_same_net = true;
@@ -859,7 +875,12 @@ impl Bundle {
         way.chain.split(hold, false);
         optimizer.keep = Some(hold);
         optimizer.run(&mut way);
-        way.via = line.via.clone();
+        let mut chain = whole.slice(0, from);
+        chain.append(&way.chain);
+        chain.append(&whole.tail(to));
+        chain.simplify(0);
+        way.chain = chain;
+        way.via = lines[i].via.clone();
         is_free(&way).then_some(way)
     }
 
@@ -887,15 +908,29 @@ impl Bundle {
         for &kinds in kinds.iter().filter(|_| !has_ribbon) {
             if !is_there
                 && !self.is_late()
-                && let Some(lines) = self.led_singly(world, lines.clone(), by, kinds) {
+                && let Some(lines) = self.led_singly(world, lines.clone(), by, kinds)
+            {
                 is_there = self.try_lines(world, lines, by);
             }
         }
         is_there
     }
 
+    /// Whether what the pointer holds has come nearer to it, and not gone back to where it was
+    /// because that is shorter.
+    fn follows(&self, lines: &[Line], by: Pt) -> bool {
+        let Some(line) = lines.first().filter(|_| self.is_track) else { return true };
+        let to = self.grab + by;
+        let off = distance(line.chain.nearest(to, true), to);
+        off <= line.width || off as f64 <= 0.7 * by.vec().length()
+    }
+
     /// Puts lines on the board, if that is possible.
     fn try_lines(&mut self, world: &mut World, lines: Vec<Line>, by: Pt) -> bool {
+        // Some lines can't even be drawn like this, and then there are none.
+        if lines.len() < self.lines.len() || !self.follows(&lines, by) {
+            return false;
+        }
         let from = match self.settings.mode {
             Mode::Shove => {
                 // It is a branch of what the shove may throw away.
@@ -903,12 +938,13 @@ impl Bundle {
                     world.kill(last);
                 }
                 self.shove.clear_heads();
-                let policy = Policy { free_ends: true, ..Policy::default() };
+                let policy = Policy::default();
                 for line in &lines {
                     self.shove.add_head(world, line, policy);
                 }
                 let left = self.until.map(|until| until.saturating_duration_since(Instant::now()));
-                let time = left.map_or(self.settings.shove_time, |t| t.min(self.settings.shove_time));
+                let time =
+                    left.map_or(self.settings.shove_time, |t| t.min(self.settings.shove_time));
                 let settings = Settings { shove_time: time, ..self.settings };
                 if self.shove.run(world, &settings) != Outcome::Done
                     || (0..lines.len()).any(|i| self.shove.is_head_changed(i))
@@ -951,6 +987,13 @@ impl Bundle {
     /// As far as possible on the way to where there is no room.
     fn approach(&mut self, world: &mut World, by: Pt) {
         let (mut near, mut far) = (self.good, by);
+        // Not everything again for each move of the pointer behind a wall.
+        if let Some(wall) = self.wall.take().filter(|_| self.across.is_some()) {
+            let (to_wall, to_end) = ((wall - near).vec(), (by - near).vec());
+            if to_wall.dot(to_end) > 0.0 && to_wall.length() < to_end.length() {
+                far = wall;
+            }
+        }
         let mut is_there = false;
         let step = self.lines.first().map_or(10_000, |l| l.old.width / 10);
         for _ in 0..TRIES {
@@ -962,6 +1005,9 @@ impl Bundle {
             is_there = self.attempt(world, middle);
             *(if is_there { &mut near } else { &mut far }) = middle;
         }
+        if !self.is_late() {
+            self.wall = Some(far);
+        }
         self.until = None;
         if !is_there {
             self.go_back(world);
@@ -969,8 +1015,11 @@ impl Bundle {
     }
 
     fn mark(&mut self, world: &mut World, by: Pt) -> bool {
-        let (lines, _) = self.lines_at(world, by);
-        self.is_ok = self.settings.may_violate() || self.is_free(world, self.base, &lines);
+        let (lines, fits) = self.lines_at(world, by);
+        if lines.len() < self.lines.len() {
+            return false;
+        }
+        self.is_ok = self.settings.may_violate() || fits && self.is_free(world, self.base, &lines);
         self.put(world, self.base, lines, by);
         true
     }
