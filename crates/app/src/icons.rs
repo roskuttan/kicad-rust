@@ -1,0 +1,78 @@
+//! Line icons on a 24 by 24 grid.
+
+use zeno::{Cap, Join, Mask, Stroke, Transform};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Icon {
+    Close,
+    Eye,
+    EyeOff,
+    Fit,
+    Flip,
+    Folder,
+    Panels,
+    Search,
+}
+
+impl Icon {
+    fn path(self) -> &'static str {
+        match self {
+            Icon::Close => "M6 6 L18 18 M18 6 L6 18",
+            Icon::Eye => {
+                "M2.5 12 C5 7.2 8.2 5 12 5 C15.8 5 19 7.2 21.5 12 C19 16.8 15.8 19 12 19 \
+                 C8.2 19 5 16.8 2.5 12 Z M15 12 C15 13.66 13.66 15 12 15 C10.34 15 9 13.66 9 12 \
+                 C9 10.34 10.34 9 12 9 C13.66 9 15 10.34 15 12 Z"
+            }
+            Icon::EyeOff => {
+                "M4 4 L20 20 M9.6 5.3 C10.4 5.1 11.2 5 12 5 C15.8 5 19 7.2 21.5 12 \
+                 C20.8 13.4 20 14.5 19.1 15.5 M15.6 18.3 C14.5 18.8 13.3 19 12 19 \
+                 C8.2 19 5 16.8 2.5 12 C3.6 9.9 4.9 8.3 6.3 7.2"
+            }
+            Icon::Fit => "M4 9 L4 4 L9 4 M15 4 L20 4 L20 9 M20 15 L20 20 L15 20 M9 20 L4 20 L4 15",
+            Icon::Flip => "M12 3 L12 21 M8.5 7 L3 17 L8.5 17 Z M15.5 7 L21 17 L15.5 17 Z",
+            Icon::Folder => {
+                "M3 18 L3 6 C3 5.4 3.4 5 4 5 L9 5 L11.5 8 L20 8 C20.6 8 21 8.4 21 9 L21 18 \
+                 C21 18.6 20.6 19 20 19 L4 19 C3.4 19 3 18.6 3 18 Z"
+            }
+            Icon::Panels => {
+                "M4 5 L20 5 C20.6 5 21 5.4 21 6 L21 18 C21 18.6 20.6 19 20 19 L4 19 \
+                 C3.4 19 3 18.6 3 18 L3 6 C3 5.4 3.4 5 4 5 Z M15 5 L15 19"
+            }
+            Icon::Search => {
+                "M17 11 C17 14.3 14.3 17 11 17 C7.7 17 5 14.3 5 11 C5 7.7 7.7 5 11 5 \
+                 C14.3 5 17 7.7 17 11 Z M15.4 15.4 L20 20"
+            }
+        }
+    }
+
+    /// Coverage of a square picture, row by row.
+    pub fn pixels(self, size: u32) -> Vec<u8> {
+        let mut out = vec![0; (size * size) as usize];
+        let scale = size as f32 / 24.0;
+        let mut pen = Stroke::new(1.7);
+        pen.cap(Cap::Round).join(Join::Round);
+        Mask::new(self.path())
+            .style(pen)
+            .transform(Some(Transform::scale(scale, scale)))
+            .size(size, size)
+            .render_into(&mut out, None);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_draws_inside_its_square() {
+        use Icon::*;
+        for icon in [Close, Eye, EyeOff, Fit, Flip, Folder, Panels, Search] {
+            assert!(zeno::validate_svg(icon.path()).is_ok(), "{icon:?}");
+            let p = icon.pixels(24);
+            assert!(p.iter().any(|&v| v > 200), "{icon:?} is empty");
+            let edge = (0..24).flat_map(|i| [i, 23 * 24 + i, i * 24, i * 24 + 23]);
+            assert!(edge.clone().all(|i| p[i] < 40), "{icon:?} is cut off");
+        }
+    }
+}

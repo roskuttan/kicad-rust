@@ -1,0 +1,730 @@
+//! The app itself, without a window: takes events, gives frames.
+
+use crate::camera::{Camera, Insets, Point};
+use crate::document::{Document, Preset, Target};
+use crate::facts::Unit;
+use crate::gpu::{Frame, Grid, Part, Stage};
+use crate::input::{Button, Cursor, Event, Key, Mods};
+use crate::panels::Palette;
+use crate::text::Letters;
+use crate::theme;
+use crate::ui::{Area, Ui};
+use ecad_board::{Layer, NetId, ReadError};
+use ecad_geom::{Pt, Rect, pt, round};
+use ecad_render::Paint;
+use ecad_scene::Surface;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+/// How far from a shape a click still counts, in points.
+const REACH: f64 = 4.0;
+/// How far the pointer may move during a click, in points.
+const STEADY: f64 = 4.0;
+const DOUBLE_CLICK: f64 = 0.35;
+/// Zoom of one notch of a mouse wheel.
+const NOTCH: f64 = 1.25;
+/// What is left of the board's brightness while a net is shown.
+pub(crate) const DIMMED: f32 = 0.28;
+
+/// Gets the window to draw another frame. May be called from any thread.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Something only the window can do.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Request {
+    ChooseFile,
+    Title(String),
+}
+
+macro_rules! commands {
+    ($($variant:ident $name:literal $keys:literal,)*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum Command { $($variant,)* }
+
+        impl Command {
+            pub const ALL: &[Command] = &[$(Command::$variant,)*];
+
+            pub fn name(self) -> &'static str {
+                match self { $(Command::$variant => $name,)* }
+            }
+
+            pub fn keys(self) -> &'static str {
+                match self { $(Command::$variant => $keys,)* }
+            }
+        }
+    };
+}
+
+commands! {
+    Open "Open board…" "Ctrl O",
+    Search "Search" "Ctrl K",
+    Fit "Show the whole board" "Home",
+    ZoomToSelection "Zoom to selection" "Z",
+    Flip "Flip the board over" "F",
+    SelectNet "Select the whole net" "N",
+    Front "Show front layers" "1",
+    Back "Show back layers" "2",
+    Copper "Show all copper" "3",
+    Default "Show the default layers" "4",
+    Units "Change units" "U",
+    Panels "Hide or show panels" "Tab",
+    Reload "Read the file again" "F5",
+}
+
+impl Command {
+    pub fn needs_board(self) -> bool {
+        !matches!(self, Command::Open | Command::Search | Command::Units)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Drag {
+    /// Moves the board. Holds the pointer's last place.
+    Pan {
+        last: Point,
+    },
+    /// Not yet known whether this will be a click or a box.
+    Press {
+        start: Point,
+    },
+    Box {
+        start: Point,
+    },
+}
+
+struct Loading {
+    path: PathBuf,
+    result: Receiver<Result<Document, ReadError>>,
+    since: f64,
+    /// Keep the view, layers and selection of the open board.
+    again: bool,
+}
+
+pub struct Notice {
+    pub text: String,
+    pub error: bool,
+    pub until: f64,
+}
+
+/// Which parts of the picture need new shapes.
+#[derive(Default)]
+struct Changed {
+    board: bool,
+    selection: bool,
+    hover: bool,
+}
+
+pub struct App {
+    pub ui: Ui,
+    pub camera: Camera,
+    pub doc: Option<Document>,
+    pub palette: Option<Palette>,
+    pub unit: Unit,
+    pub panels: bool,
+    pub notice: Option<Notice>,
+    pub recent: Vec<PathBuf>,
+    pub file_over: bool,
+    /// For the window to pick up.
+    pub requests: Vec<Request>,
+    loading: Option<Loading>,
+    /// In pixels.
+    pub pointer: Option<Point>,
+    drag: Option<Drag>,
+    pub palette_pointer: Option<[f32; 2]>,
+    space: bool,
+    last_click: Option<(f64, Point)>,
+    changed: Changed,
+    pub now: f64,
+    wake: Wake,
+}
+
+impl App {
+    pub fn new(size: [u32; 2], scale: f64, wake: Wake) -> App {
+        let for_letters = wake.clone();
+        let mut ui = Ui::new(Letters::new(move || for_letters()));
+        ui.scale = scale as f32;
+        App {
+            ui,
+            camera: Camera::new(size.map(f64::from)),
+            doc: None,
+            palette: None,
+            unit: Unit::default(),
+            panels: true,
+            notice: None,
+            recent: Vec::new(),
+            file_over: false,
+            requests: Vec::new(),
+            loading: None,
+            pointer: None,
+            drag: None,
+            palette_pointer: None,
+            space: false,
+            last_click: None,
+            changed: Changed::default(),
+            now: 0.0,
+            wake,
+        }
+    }
+
+    pub fn open(&mut self, path: PathBuf) {
+        let again = self.doc.as_ref().is_some_and(|d| d.path == path);
+        let (send, result) = channel();
+        let (wake, file) = (self.wake.clone(), path.clone());
+        std::thread::spawn(move || {
+            if send.send(Document::open(&file)).is_ok() {
+                wake();
+            }
+        });
+        self.loading = Some(Loading { path, result, since: self.now, again });
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
+    /// The file being read and for how long, once that is worth showing.
+    pub fn progress(&self) -> Option<(String, f64)> {
+        let l = self.loading.as_ref()?;
+        let name = l.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        Some((name, self.now - l.since))
+    }
+
+    fn finish_loading(&mut self) {
+        let Some(loading) = &self.loading else { return };
+        let result = match loading.result.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("reading it failed unexpectedly".to_owned()),
+            Ok(r) => r.map_err(|e| e.to_string()),
+        };
+        let Some(loading) = self.loading.take() else { return };
+        match result {
+            Ok(doc) => self.show(doc, loading.again),
+            Err(e) => {
+                let name = loading.path.file_name().unwrap_or_default().to_string_lossy();
+                self.recent.retain(|p| *p != loading.path);
+                self.tell(format!("Could not open {name}: {e}"), true);
+            }
+        }
+    }
+
+    pub fn show(&mut self, mut doc: Document, again: bool) {
+        if let Some(old) = self.doc.as_ref().filter(|_| again) {
+            for r in &mut doc.layers {
+                if let Some(o) = old.layers.iter().find(|o| o.surface == r.surface) {
+                    r.visible = o.visible;
+                }
+            }
+            doc.active = old.active;
+        } else {
+            self.camera.jump(doc.outline(), self.insets());
+        }
+        self.requests.push(Request::Title(doc.name()));
+        self.recent.retain(|p| *p != doc.path);
+        self.recent.insert(0, doc.path.clone());
+        self.recent.truncate(8);
+        let unread = doc.board.warnings.len();
+        if unread > 0 {
+            let s = if unread == 1 { "part" } else { "parts" };
+            self.tell(format!("{unread} {s} of this file could not be read"), false);
+        }
+        self.doc = Some(doc);
+        self.drag = None;
+        self.changed = Changed { board: true, selection: true, hover: true };
+    }
+
+    pub fn tell(&mut self, text: String, error: bool) {
+        self.notice = Some(Notice { text, error, until: self.now + if error { 8.0 } else { 5.0 } });
+    }
+
+    /// Room that the panels take from the board, in pixels.
+    pub fn insets(&self) -> Insets {
+        let k = self.ui.scale as f64;
+        let bar = (2.0 * theme::MARGIN + crate::panels::BAR) as f64;
+        let side = if self.panels { (crate::panels::SIDE + theme::MARGIN) as f64 } else { 0.0 };
+        [0.0, bar * k, side * k, 40.0 * k]
+    }
+
+    pub fn select(&mut self, targets: Vec<Target>) {
+        if let Some(doc) = &mut self.doc
+            && doc.selection != targets
+        {
+            doc.selection = targets;
+            self.changed.selection = true;
+        }
+    }
+
+    pub fn hover(&mut self, target: Option<Target>) {
+        if let Some(doc) = &mut self.doc
+            && doc.hover != target
+        {
+            doc.hover = target;
+            self.changed.hover = true;
+        }
+    }
+
+    /// Selects something and glides to it.
+    pub fn go_to(&mut self, target: Target) {
+        let Some(doc) = &mut self.doc else { return };
+        // What is on a hidden layer would stay hidden.
+        for i in doc.items_of(&[target]).into_iter().take(1) {
+            let on = doc.surfaces_of(i);
+            if !on.iter().any(|s| doc.is_visible(*s))
+                && let Some(s) = on.first()
+            {
+                doc.toggle(*s);
+            }
+        }
+        self.select(vec![target]);
+        self.zoom_to_selection();
+    }
+
+    fn zoom_to_selection(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        let area = doc.bounds_of(&doc.selection);
+        if area.is_empty() {
+            return;
+        }
+        // Room around small things, so that one sees where they are.
+        let (w, h) = area.size();
+        let room = (w.max(h) / 3).clamp(500_000, 20_000_000) as i32;
+        let closest = 60.0 * self.ui.scale as f64 / 1e6;
+        self.camera.fly(area.grown(room), self.insets(), closest);
+    }
+
+    pub fn run(&mut self, command: Command) {
+        if self.doc.is_none() && command.needs_board() {
+            return;
+        }
+        match command {
+            Command::Open => self.requests.push(Request::ChooseFile),
+            Command::Search => self.palette = Some(Palette::new(self.doc.as_ref())),
+            Command::Fit => {
+                let area = self.doc.as_ref().map_or(Rect::EMPTY, Document::outline);
+                self.camera.fly(area, self.insets(), 1.0);
+            }
+            Command::ZoomToSelection => self.zoom_to_selection(),
+            Command::Flip => self.flip(),
+            Command::SelectNet => self.select_net(),
+            Command::Front => self.show_layers(Preset::Front),
+            Command::Back => self.show_layers(Preset::Back),
+            Command::Copper => self.show_layers(Preset::Copper),
+            Command::Default => self.show_layers(Preset::Default),
+            Command::Units => self.unit = self.unit.next(),
+            Command::Panels => self.panels = !self.panels,
+            Command::Reload => {
+                if let Some(path) = self.doc.as_ref().map(|d| d.path.clone()) {
+                    self.open(path);
+                }
+            }
+        }
+    }
+
+    /// Turns the board over around the middle of what is seen.
+    fn flip(&mut self) {
+        let [left, top, right, bottom] = self.insets();
+        let [w, h] = self.camera.size();
+        let middle = [(left + w - right) / 2.0, (top + h - bottom) / 2.0];
+        let under = self.camera.to_board(middle);
+        self.camera.flip();
+        let now = self.camera.to_screen(under);
+        self.camera.pan([middle[0] - now[0], middle[1] - now[1]]);
+    }
+
+    fn select_net(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        let mut nets: Vec<NetId> = doc.selection.iter().map(|t| doc.net_of(*t)).collect();
+        nets.retain(|n| *n != NetId::NONE);
+        nets.sort_unstable_by_key(|n| n.0);
+        nets.dedup();
+        if nets.is_empty() {
+            self.tell("Select a track, pad or via first, then press N".to_owned(), false);
+        } else {
+            self.select(nets.into_iter().map(Target::Net).collect());
+        }
+    }
+
+    fn show_layers(&mut self, preset: Preset) {
+        if let Some(doc) = &mut self.doc {
+            doc.show(preset);
+        }
+    }
+
+    /// Takes events and moves on to the time `now`, in seconds. Draws nothing yet.
+    pub fn update(&mut self, events: impl IntoIterator<Item = Event>, now: f64) {
+        let dt = (now - self.now).clamp(0.0, 0.05);
+        self.now = now;
+        self.finish_loading();
+        self.camera.advance(dt);
+        for e in events {
+            let step = matches!(e, Event::Press(_) | Event::Release(_) | Event::Key(_));
+            self.take(e);
+            if step {
+                // Each of these can change what the next one meets.
+                self.pass(0.0);
+            }
+        }
+        self.pass(dt as f32);
+        if self.notice.as_ref().is_some_and(|n| n.until <= now) {
+            self.notice = None;
+        }
+    }
+
+    fn take(&mut self, e: Event) {
+        let k = self.ui.scale;
+        match e {
+            Event::Pointer(p) => {
+                self.pointer = Some(p);
+                self.ui.input.pointer = Some([p[0] as f32 / k, p[1] as f32 / k]);
+            }
+            Event::PointerLeft => {
+                self.pointer = None;
+                self.ui.input.pointer = None;
+            }
+            Event::Press(b) => self.ui.input.pressed = Some(b),
+            Event::Release(b) => self.ui.input.released = Some(b),
+            Event::Wheel(notches) => {
+                if self.over_ui() {
+                    self.ui.input.scroll += notches as f32 * 60.0;
+                } else if let Some(p) = self.pointer {
+                    self.camera.zoom(NOTCH.powf(notches), p);
+                }
+            }
+            Event::Scroll(by) => {
+                if self.over_ui() {
+                    self.ui.input.scroll += by[1] as f32 / k;
+                } else if let Some(p) = self.pointer.filter(|_| self.ui.input.mods.command) {
+                    self.camera.zoom_now((by[1] * 0.005 / k as f64).exp(), p);
+                } else {
+                    self.camera.pan(by);
+                }
+            }
+            Event::Pinch(factor) => {
+                if let Some(p) = self.pointer.filter(|_| !self.over_ui()) {
+                    self.camera.zoom_now(factor, p);
+                }
+            }
+            Event::Key(key) => self.key(key),
+            Event::KeyUp(Key::Space) => self.space = false,
+            Event::KeyUp(_) => {}
+            Event::Text(t) => {
+                if self.palette.is_some() && !self.ui.input.mods.command {
+                    self.ui.input.text.push_str(&t);
+                }
+            }
+            Event::Mods(m) => self.ui.input.mods = m,
+            Event::Resize(size) => {
+                self.camera.resize(size.map(f64::from));
+            }
+            Event::Scale(s) => self.ui.scale = s as f32,
+            Event::FileOver(over) => self.file_over = over,
+            Event::File(path) => {
+                self.file_over = false;
+                self.open(path);
+            }
+            Event::LostFocus => {
+                self.space = false;
+                self.drag = None;
+                self.ui.input.mods = Mods::default();
+            }
+        }
+    }
+
+    fn over_ui(&self) -> bool {
+        self.ui.covered || self.palette.is_some()
+    }
+
+    fn key(&mut self, key: Key) {
+        let mods = self.ui.input.mods;
+        if self.palette.is_some() {
+            if mods.command && key == Key::Letter('k') {
+                self.palette = None;
+            } else {
+                self.ui.input.keys.push(key);
+            }
+            return;
+        }
+        let command = match (mods.command, key) {
+            (true, Key::Letter('o')) => Command::Open,
+            (true, Key::Letter('k' | 'f' | 'p')) => Command::Search,
+            (true, Key::Letter('r')) | (false, Key::F5) => Command::Reload,
+            (true, _) => return,
+            (_, Key::Letter('/')) => Command::Search,
+            (_, Key::Letter('f')) => Command::Flip,
+            (_, Key::Letter('n')) => Command::SelectNet,
+            (_, Key::Letter('u')) => Command::Units,
+            (_, Key::Letter('z')) => Command::ZoomToSelection,
+            (_, Key::Letter('1')) => Command::Front,
+            (_, Key::Letter('2')) => Command::Back,
+            (_, Key::Letter('3')) => Command::Copper,
+            (_, Key::Letter('4')) => Command::Default,
+            (_, Key::Home) => Command::Fit,
+            (_, Key::Tab) => Command::Panels,
+            (_, Key::Space) => {
+                self.space = true;
+                return;
+            }
+            (_, Key::Escape) => {
+                if self.drag.take().is_none() {
+                    self.select(Vec::new());
+                }
+                return;
+            }
+            (_, Key::PageUp) => return self.activate(Layer::F_CU),
+            (_, Key::PageDown) => return self.activate(Layer::B_CU),
+            _ => return,
+        };
+        self.run(command);
+    }
+
+    fn activate(&mut self, l: Layer) {
+        if let Some(doc) = &mut self.doc {
+            doc.activate(Surface::Layer(l));
+        }
+    }
+
+    /// Lays out one frame and reacts to what happened.
+    fn pass(&mut self, dt: f32) {
+        let k = self.ui.scale;
+        let [w, h] = self.camera.size().map(|v| v as f32 / k);
+        let window = Area::new(0.0, 0.0, w, h);
+        self.ui.letters.begin();
+        self.ui.begin(window, dt);
+        self.labels();
+        self.selection_box();
+        self.interface(window);
+        self.canvas();
+        self.ui.end();
+    }
+
+    fn board_point(&self, p: Point) -> Pt {
+        let [x, y] = self.camera.to_board(p);
+        pt(round(x), round(y))
+    }
+
+    /// The pointer on the board itself.
+    fn canvas(&mut self) {
+        let input = &self.ui.input;
+        let (pressed, released) = (input.pressed, input.released);
+        let free = !self.over_ui() && !self.ui.is_held() && self.doc.is_some();
+        let Some(p) = self.pointer else {
+            if self.drag.is_none() {
+                self.hover(None);
+            }
+            return;
+        };
+        let steady = STEADY * self.ui.scale as f64;
+        match pressed {
+            Some(Button::Middle | Button::Right) if free => self.drag = Some(Drag::Pan { last: p }),
+            Some(Button::Left) if free && self.space => self.drag = Some(Drag::Pan { last: p }),
+            Some(Button::Left) if free => self.drag = Some(Drag::Press { start: p }),
+            _ => {}
+        }
+        match self.drag {
+            Some(Drag::Pan { last }) => {
+                self.camera.pan([p[0] - last[0], p[1] - last[1]]);
+                self.drag = Some(Drag::Pan { last: p });
+            }
+            Some(Drag::Press { start }) if (p[0] - start[0]).hypot(p[1] - start[1]) > steady => {
+                self.drag = Some(Drag::Box { start });
+            }
+            _ => {}
+        }
+        if released.is_some() {
+            match self.drag.take() {
+                Some(Drag::Press { start }) => self.click(start),
+                Some(Drag::Box { start }) => self.take_box(start, p),
+                _ => {}
+            }
+        }
+        self.ui.cursor = match self.drag {
+            Some(Drag::Pan { .. }) => Cursor::Grabbing,
+            Some(Drag::Box { .. }) => Cursor::Cross,
+            None if free && self.space => Cursor::Hand,
+            _ => self.ui.cursor,
+        };
+        if self.drag.is_none() && !self.camera.moving() {
+            // While a list shows something, it decides what is lit.
+            if free {
+                let first = self.pick(p).into_iter().next();
+                self.hover(first);
+            }
+        } else {
+            self.hover(None);
+        }
+    }
+
+    fn pick(&self, p: Point) -> Vec<Target> {
+        let reach = REACH * self.ui.scale as f64 / self.camera.scale();
+        let at = self.board_point(p);
+        self.doc.as_ref().map_or(Vec::new(), |d| d.pick(at, reach, self.camera.flipped()))
+    }
+
+    fn click(&mut self, p: Point) {
+        let steady = STEADY * self.ui.scale as f64;
+        let double = self.last_click.take().is_some_and(|(t, q)| {
+            self.now - t < DOUBLE_CLICK && (p[0] - q[0]).hypot(p[1] - q[1]) <= steady
+        });
+        let found = self.pick(p);
+        let Some(doc) = &self.doc else { return };
+        if double {
+            let net = found.first().map(|t| doc.net_of(*t)).filter(|n| *n != NetId::NONE);
+            if let Some(net) = net {
+                return self.select(vec![Target::Net(net)]);
+            }
+        }
+        self.last_click = Some((self.now, p));
+        let Some(first) = found.first().copied() else {
+            if !self.ui.input.mods.shift {
+                self.select(Vec::new());
+            }
+            return;
+        };
+        let mut selection = doc.selection.clone();
+        if self.ui.input.mods.shift {
+            match selection.iter().position(|t| *t == first) {
+                Some(i) => drop(selection.remove(i)),
+                None => selection.push(first),
+            }
+        } else {
+            // Another click on the same thing goes on to what lies below it.
+            let next = match selection.as_slice() {
+                [only] => found.iter().position(|t| t == only).map_or(0, |i| (i + 1) % found.len()),
+                _ => 0,
+            };
+            selection = vec![found[next]];
+        }
+        self.select(selection);
+    }
+
+    fn take_box(&mut self, from: Point, to: Point) {
+        let area = Rect::of([self.board_point(from), self.board_point(to)]);
+        let flipped = self.camera.flipped();
+        let Some(doc) = &self.doc else { return };
+        // As in KiCad: to the left takes all it touches, to the right what is wholly inside.
+        let mut found = doc.pick_box(area, to[0] < from[0], flipped);
+        if self.ui.input.mods.shift {
+            let mut all = doc.selection.clone();
+            found.retain(|t| !all.contains(t));
+            all.append(&mut found);
+            found = all;
+        }
+        self.select(found);
+    }
+
+    fn selection_box(&mut self) {
+        let (Some(Drag::Box { start }), Some(p)) = (self.drag, self.pointer) else { return };
+        let k = self.ui.scale as f64;
+        let low = [start[0].min(p[0]) / k, start[1].min(p[1]) / k];
+        let size = [(start[0] - p[0]).abs() / k, (start[1] - p[1]).abs() / k];
+        let area = Area::new(low[0] as f32, low[1] as f32, size[0] as f32, size[1] as f32);
+        let color = if p[0] < start[0] { theme::ACCENT } else { theme::TEXT };
+        self.ui.frame(area, 2.0, color.fade(0.08), color.fade(0.9));
+    }
+
+    fn grid(&self) -> Option<Grid> {
+        self.doc.as_ref()?;
+        let step = grid_step(self.unit, self.camera.scale(), self.ui.scale as f64);
+        let [x, y] = self.camera.to_board([0.0, 0.0]);
+        let nearest = [(x / step).round() * step, (y / step).round() * step];
+        Some(Grid {
+            color: [0.55, 0.62, 0.72, 0.28],
+            origin: self.camera.to_screen(nearest).map(|v| v as f32),
+            step: (step * self.camera.scale()) as f32,
+            radius: 0.6 * self.ui.scale,
+        })
+    }
+
+    pub fn grid_step(&self) -> f64 {
+        grid_step(self.unit, self.camera.scale(), self.ui.scale as f64)
+    }
+
+    /// The nets that are shown, with everything else dimmed.
+    pub(crate) fn focus(&self) -> Vec<NetId> {
+        let net = |t: &Target| match t {
+            Target::Net(n) => Some(*n),
+            _ => None,
+        };
+        self.doc.as_ref().map_or(Vec::new(), |d| d.selection.iter().filter_map(net).collect())
+    }
+
+    /// Draws the frame. Gives `true` if another one should follow at once.
+    pub fn draw(&mut self, stage: &mut Stage, output: &wgpu::TextureView) -> bool {
+        let changed = std::mem::take(&mut self.changed);
+        let mut parts: [(Vec<Paint>, f32); 3] = Default::default();
+        if let Some(doc) = &self.doc {
+            let shapes = |targets: &[Target]| (!targets.is_empty()).then(|| doc.extract(targets));
+            if changed.board {
+                stage.set(Part::Board, Some(&doc.scene));
+            }
+            if changed.selection {
+                stage.set(Part::Selection, shapes(&doc.selection).as_ref());
+            }
+            if changed.hover {
+                stage.set(Part::Hover, shapes(doc.lit().as_slice()).as_ref());
+            }
+            let paints = doc.paints(self.camera.flipped());
+            let lit = |by: f32, alpha: f32| -> Vec<Paint> {
+                let light = |p: &Paint| {
+                    let hole = !matches!(p.surface, Surface::Layer(_));
+                    let [r, g, b, a] = p.color;
+                    let up = |v: f32| v + (1.0 - v) * by;
+                    let color = if hole { [r, g, b, a] } else { [up(r), up(g), up(b), alpha] };
+                    Paint { surface: p.surface, color }
+                };
+                paints.iter().map(light).collect()
+            };
+            let focused = !self.focus().is_empty();
+            let selected = lit(if focused { 0.12 } else { 0.55 }, 1.0);
+            let hovered = lit(0.7, 0.55);
+            let board = if focused { DIMMED } else { 1.0 };
+            parts = [
+                (paints, board),
+                (selected, if doc.has_zone() { 0.45 } else { 1.0 }),
+                (hovered, 1.0),
+            ];
+        }
+        let frame = Frame {
+            view: self.camera.view(),
+            grid: self.grid(),
+            parts,
+            quads: &self.ui.quads,
+            patches: std::mem::take(&mut self.ui.letters.patches),
+        };
+        let blurred = stage.draw(output, frame);
+        blurred
+            || self.camera.moving()
+            || self.ui.moving
+            || self.ui.letters.is_full()
+            || self.loading.is_some()
+    }
+
+    /// When something on screen will change on its own, in seconds from now.
+    pub fn next_change(&self) -> Option<f64> {
+        self.notice.as_ref().map(|n| (n.until - self.now).max(0.0))
+    }
+}
+
+/// Distance between grid points in nanometres: 1, 2 or 5 times a power of ten, not too dense.
+fn grid_step(unit: Unit, scale: f64, k: f64) -> f64 {
+    let base = if unit == Unit::Millimetre { 1e6 } else { 25_400.0 };
+    let least = 16.0 * k / scale / base;
+    let power = 10f64.powf(least.log10().floor());
+    let times = [1.0, 2.0, 5.0, 10.0].into_iter().find(|t| t * power >= least).unwrap_or(10.0);
+    times * power * base
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_steps_are_round_and_far_enough_apart() {
+        for i in 0..60 {
+            let scale = 1e-7 * 1.2f64.powi(i);
+            let step = grid_step(Unit::Millimetre, scale, 1.0);
+            assert!(step * scale >= 15.99 && step * scale <= 41.0, "{step} {scale}");
+        }
+        assert!((grid_step(Unit::Millimetre, 2e-5, 1.0) - 1e6).abs() < 1.0);
+    }
+}

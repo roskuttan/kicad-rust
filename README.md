@@ -11,10 +11,12 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `schematic` | Schematic pages, the sheet hierarchy, and nets under KiCad's names |
 | `text` | KiCad's stroke font |
 | `scene`, `render` | Turns a board into shapes and draws them with the GPU |
+| `app` | The desktop window: look around a board, search it, and see what belongs together |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings and nets with those of the real KiCad |
 
 ```sh
+cargo run --release -p ecad-app -- board.kicad_pcb
 cargo run --release -p ecad-cli -- draw board.kicad_pcb board.png
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
 cargo run --release -p ecad-compare -- --nets path/to/projects

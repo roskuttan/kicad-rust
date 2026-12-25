@@ -1,0 +1,74 @@
+//! What the window tells the app, free of any window library.
+
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Key {
+    /// In lower case.
+    Letter(char),
+    Escape,
+    Enter,
+    Tab,
+    Space,
+    Backspace,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    F5,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Mods {
+    /// Control, or Command on a Mac.
+    pub command: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Event {
+    /// In pixels.
+    Pointer([f64; 2]),
+    PointerLeft,
+    Press(Button),
+    Release(Button),
+    /// Notches of a mouse wheel, up is positive.
+    Wheel(f64),
+    /// Two fingers on a touchpad, in pixels.
+    Scroll([f64; 2]),
+    /// Fingers moving apart, as a factor.
+    Pinch(f64),
+    Key(Key),
+    KeyUp(Key),
+    Text(String),
+    Mods(Mods),
+    Resize([u32; 2]),
+    Scale(f64),
+    /// A file is held over the window, or no longer.
+    FileOver(bool),
+    File(PathBuf),
+    LostFocus,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Cursor {
+    #[default]
+    Arrow,
+    Hand,
+    Grabbing,
+    Cross,
+    Text,
+}
