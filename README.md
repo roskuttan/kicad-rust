@@ -69,5 +69,6 @@ cargo run --release -p ecad-compare -- --drc path/to/boards
 cargo run --release -p ecad-sim --example against_ngspice -- circuit.cir
 ```
 
-Licensed under the GNU GPL, version 3 or later, like KiCad. The part libraries inside are by the KiCad
-library team, under [CC-BY-SA 4.0 with an exception for designs](crates/library/data/README.md).
+Licensed under the GNU GPL, version 3 or later, like KiCad. The part libraries inside, and
+their [3D models](crates/models/data/README.md), are by the KiCad library team, under
+[CC-BY-SA 4.0 with an exception for designs](crates/library/data/README.md).

@@ -7,10 +7,10 @@ use ecad_board::Board;
 use ecad_geom::{Pt, Rect, pt};
 use ecad_library::passive::Passive;
 use ecad_library::search::{Query, Searchable};
-use ecad_library::{Libraries, Library, Scope, Symbol, SymbolInfo, SymbolLibrary};
+use ecad_library::{Libraries, Library, OWN_LIBRARY, Scope, Symbol, SymbolInfo, SymbolLibrary};
 use ecad_render::Paint;
 use ecad_scene::{Scene, Source};
-use ecad_schematic::{Design, Page, Power, unescape};
+use ecad_schematic::{Design, Page, Pairing, Power, unescape};
 use ecad_sexpr::{Doc, NodeId};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -132,6 +132,8 @@ pub(crate) struct Sample {
     pub bounds: Rect,
     /// For each unit, where its pins are from its origin.
     pub pins: Vec<Vec<Pt>>,
+    /// How its pins go with the pads of its footprint, if it has one that could be read.
+    pub fit: Option<Pairing>,
 }
 
 impl Known {
@@ -182,9 +184,11 @@ fn is_plain(kind: &str, name: &str) -> bool {
 impl Shelf {
     /// Reads all libraries that a project in this folder can use.
     pub fn read(folder: &Path) -> Shelf {
-        let all = Libraries::for_project(folder);
-        let libraries: Vec<Library> =
-            all.symbols.into_iter().filter(|l| !l.disabled && !l.hidden).collect();
+        let mut all = Libraries::for_project(folder);
+        let libraries: Vec<Library> = std::mem::take(&mut all.symbols)
+            .into_iter()
+            .filter(|l| !l.disabled && !l.hidden)
+            .collect();
         let read = |(i, l): (usize, &Library)| -> Result<Vec<Known>, String> {
             let known = |(name, info): (String, SymbolInfo)| {
                 let id = format!("{}:{name}", l.name);
@@ -193,7 +197,8 @@ impl Shelf {
             Ok(l.symbol_infos().map_err(|e| e.to_string())?.into_iter().map(known).collect())
         };
         let read: Vec<_> = libraries.par_iter().enumerate().map(read).collect();
-        let mut shelf = Shelf { libraries, failed: all.warnings, ..Shelf::default() };
+        let failed = std::mem::take(&mut all.warnings);
+        let mut shelf = Shelf { libraries, failed, tables: all, ..Shelf::default() };
         for outcome in read {
             match outcome {
                 Ok(symbols) => shelf.all.extend(symbols),
@@ -245,6 +250,28 @@ impl Shelf {
             Origin::Footprint => Sample::footprint(&self.tables, known),
             _ => Sample::symbol(self.symbol(known, None)?, known.info.clone()),
         }
+    }
+
+    /// Whether the pins of a symbol have pads in this footprint.
+    pub fn fit(&self, symbol: &Symbol, footprint: &str) -> Option<Pairing> {
+        let footprint = self.tables.footprint(footprint).ok()?;
+        Some(Pairing::new(&symbol.doc, &footprint.doc))
+    }
+
+    /// Whose library it is from, in words.
+    pub fn source(&self, known: &Known) -> Option<&'static str> {
+        let library = known.id.split_once(':')?.0;
+        let from = match known.origin {
+            Origin::Library(i, _) => self.libraries.get(i)?,
+            Origin::Footprint => self.tables.footprints.iter().find(|l| l.name == library)?,
+            _ => return None,
+        };
+        Some(match from.scope {
+            Scope::Project => "This project",
+            Scope::User if from.name == OWN_LIBRARY => "Added by you",
+            Scope::User => "Your libraries",
+            Scope::BuiltIn => "KiCad's library, built in",
+        })
     }
 
     /// Takes a symbol out.
@@ -556,7 +583,15 @@ impl Sample {
         let bounds = doc.bounds_of(&[Target::Part(0)]);
         let paints = doc.paints(false);
         let info = known.info.clone();
-        Ok(Sample { symbol: None, info, scene: doc.scene, paints, bounds, pins: Vec::new() })
+        Ok(Sample {
+            symbol: None,
+            info,
+            scene: doc.scene,
+            paints,
+            bounds,
+            pins: Vec::new(),
+            fit: None,
+        })
     }
 
     /// Puts all units of a symbol next to each other on a page of their own.
@@ -602,7 +637,7 @@ impl Sample {
         let items: Vec<u32> = items.map(|(i, _)| i).collect();
         let scene = only(&doc.scene, &items);
         let paints = doc.paints(false);
-        Ok(Sample { symbol: Some(symbol), info, scene, paints, bounds, pins })
+        Ok(Sample { symbol: Some(symbol), info, scene, paints, bounds, pins, fit: None })
     }
 }
 

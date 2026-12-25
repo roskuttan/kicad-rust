@@ -22,7 +22,7 @@ use ecad_geom::{Pt, pt};
 use ecad_library::Symbol;
 use ecad_library::passive::Passive;
 use ecad_render::View;
-use ecad_schematic::{Design, Edit, EditAll, EditError, Mirror, Renumber, Turn};
+use ecad_schematic::{Design, Edit, EditAll, EditError, Mirror, Pairing, Renumber, Turn};
 use ecad_sexpr::NodeId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -327,6 +327,13 @@ impl Chooser {
         self.pictured.as_ref().and_then(|(_, s)| s.as_ref().ok()).map(|s| &**s)
     }
 
+    /// How the pins of the chosen one go with its footprint, once that is known.
+    fn fit(&self) -> Option<&Pairing> {
+        let at = self.found.get(self.chosen)?.at;
+        let (_, sample) = self.pictured.as_ref().filter(|p| p.0 == at)?;
+        sample.as_ref().ok()?.fit.as_ref().filter(|f| f.joined + f.pins.len() > 0)
+    }
+
     fn search(&mut self, shelf: &Shelf) {
         let query = self.query.text();
         self.found = match &self.kind {
@@ -357,6 +364,9 @@ impl Chooser {
             return;
         }
         let known = shelf.known(&self.used, at).clone();
+        let footprint =
+            self.found.get(self.chosen).and_then(|h| h.passive.as_ref()?.footprint.clone());
+        let footprint = footprint.unwrap_or_else(|| known.info.footprint.clone());
         // What is on a page is quickly taken from there.
         let is_symbol = !matches!(self.kind, Kind::Footprint(_));
         let here = is_symbol && matches!(at, Place::Used(_));
@@ -364,10 +374,15 @@ impl Chooser {
         let (send, answer) = channel();
         let (shelf, wake) = (shelf.clone(), wake.clone());
         compute.pool.spawn(move || {
-            let sample = match here {
+            let mut sample = match here {
                 Some(symbol) => symbol.and_then(|s| Sample::symbol(s, known.info)),
                 None => shelf.sample(&known),
             };
+            if let Ok(sample) = &mut sample
+                && let Some(symbol) = &sample.symbol
+            {
+                sample.fit = shelf.fit(symbol, &footprint);
+            }
             if send.send(sample).is_ok() {
                 wake();
             }
@@ -401,6 +416,20 @@ fn fields_of(passive: &Passive) -> Vec<(String, String)> {
         all.push(("Datasheet".to_owned(), order.datasheet.to_owned()));
     }
     all
+}
+
+/// Says which pins have no pad.
+fn lost_pins(pins: &[String]) -> String {
+    let shown = pins[..pins.len().min(4)].join(", ");
+    match pins.len() {
+        1 => format!("Pin {shown} has no pad in this footprint. Choose another footprint."),
+        n @ 2..=4 => {
+            format!("{n} pins have no pad in this footprint: {shown}. Choose another one.")
+        }
+        n => {
+            format!("{n} pins have no pad in this footprint: {shown} and more. Choose another one.")
+        }
+    }
 }
 
 fn design_of(doc: Option<&Document>) -> Option<&Design> {
@@ -489,6 +518,12 @@ impl App {
             h.value.as_ref().map_or(id.clone(), |v| format!("{id} {v}"))
         };
         c.found.iter().map(name).collect()
+    }
+
+    /// The pins of the chosen part that have no pad in its footprint. `None` while that is not
+    /// known, or if it names no footprint.
+    pub fn pins_without_pad(&self) -> Option<Vec<String>> {
+        Some(self.chooser.as_ref()?.fit()?.pins.clone())
     }
 
     /// Hangs a part on the pointer.
@@ -729,10 +764,17 @@ impl App {
         let passive = hit.passive.as_deref();
         let footprint = passive.and_then(|p| p.footprint.clone());
         let order = passive.and_then(|p| p.order.as_ref());
+        let fit = c.fit();
+        let lost = fit.filter(|f| !f.pins.is_empty()).map(|f| lost_pins(&f.pins));
         for (label, value) in [
             (count, (!info.is_power).then_some(pins)),
             ("Library", library),
+            ("Source", shelf.source(known).map(str::to_owned)),
             ("Footprint", footprint.or_else(|| shown(&info.footprint))),
+            (
+                "Checked",
+                fit.filter(|f| f.pins.is_empty()).map(|_| "Every pin has a pad".to_owned()),
+            ),
             ("Order as", order.map(|o| format!("{} {}", o.maker, o.number))),
             ("Datasheet", shown(order.map_or(&*info.datasheet, |o| o.datasheet))),
         ] {
@@ -744,6 +786,12 @@ impl App {
             let name = text(theme::SMALL, theme::FAINT);
             self.ui.text(row.cut_left(70.0), Side::Left, label, name);
             self.ui.text(row, Side::Left, &value, text(theme::SMALL, theme::TEXT));
+        }
+        if let Some(note) = &lost {
+            rest.cut_top(8.0);
+            let warning = text(theme::SMALL, theme::WARNING);
+            let used = self.ui.paragraph(rest, note, 16.0, warning);
+            rest.cut_top(used);
         }
         if let Some(note) = passive.and_then(|p| p.note.as_ref()) {
             rest.cut_top(8.0);

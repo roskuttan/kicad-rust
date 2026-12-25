@@ -896,6 +896,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-models"
+version = "0.1.0"
+dependencies = [
+ "ecad-solid",
+ "ruzstd",
+]
+
+[[package]]
 name = "ecad-neat"
 version = "0.1.0"
 dependencies = [
@@ -1136,6 +1144,7 @@ dependencies = [
  "ecad-compute",
  "ecad-geom",
  "ecad-library",
+ "ecad-models",
  "ecad-poly",
  "ecad-project",
  "ecad-sexpr",
@@ -4609,7 +4618,9 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "ecad-library",
+ "ecad-models",
  "ecad-sexpr",
+ "ecad-solid",
  "rayon",
  "zstd",
 ]
