@@ -228,6 +228,12 @@ impl<'a> Router<'a> {
         self.routes.iter().map(|r| r.missing - r.hopeless()).sum()
     }
 
+    /// The same for one net.
+    pub fn missing_of(&self, net: u32) -> u32 {
+        let route = &self.routes[net as usize];
+        route.missing - route.hopeless()
+    }
+
     fn is_open(&self, net: u32) -> bool {
         let route = &self.routes[net as usize];
         route.missing > route.hopeless()

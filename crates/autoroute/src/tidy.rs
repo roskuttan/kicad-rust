@@ -100,9 +100,9 @@ fn elbows(a: Vec2, b: Vec2) -> [Vec2; 2] {
 
 /// Makes the final tracks of a routed board.
 pub fn finish<'a>(router: &mut Router<'a>) -> Tidy<'a> {
-    let before = router.missing();
+    let before = router.missing() as usize;
     let mut best = finished(router);
-    let (mut least, mut routes) = (router.missing(), router.routes.clone());
+    let (mut least, mut routes) = (count_open(router), router.routes.clone());
     for _ in 0..5 {
         if least <= before || router.is_stopped() {
             break;
@@ -112,38 +112,27 @@ pub fn finish<'a>(router: &mut Router<'a>) -> Tidy<'a> {
         let nets = router.nets();
         router.rescue(&nets);
         let new = finished(router);
-        if router.missing() < least {
-            (least, routes, best) = (router.missing(), router.routes.clone(), new);
+        let open = count_open(router);
+        if open < least {
+            (least, routes, best) = (open, router.routes.clone(), new);
         }
     }
-    if router.missing() > least {
-        router.restore(routes);
-    }
+    router.restore(routes);
     best
 }
 
 fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     let mut tidy = Tidy::new(router);
     tidy.mend();
-    tidy.run(|net| !router.has_planes(net));
     let nets = router.nets();
     let (with_planes, others): (Vec<u32>, Vec<u32>) = nets.into_iter().partition(|&n| router.has_planes(n));
-    others.iter().for_each(|&n| tidy.tell(router, n));
-    // Tracks that moved may have cut planes in other places than before.
-    for _ in 0..5 {
-        router.mend(&with_planes);
-        if with_planes.iter().all(|&n| router.open(n).is_empty()) {
-            break;
-        }
-    }
-    with_planes.iter().for_each(|&n| tidy.renew(router, n));
-    tidy.mend();
-    with_planes.iter().for_each(|&n| tidy.tell(router, n));
-    let mut open: usize = with_planes.iter().map(|&n| router.open(n).len()).sum();
+    let open = count_open(router);
+    tidy.shorten_nets(router, &others, &with_planes, open);
+    let mut open = count_open(router);
     for &net in &with_planes {
         tidy.run(|n| n == net);
         tidy.tell(router, net);
-        let now = with_planes.iter().map(|&n| router.open(n).len()).sum();
+        let now = count_open(router);
         if now > open {
             tidy.renew(router, net);
             tidy.mend();
@@ -165,6 +154,13 @@ fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     }
     guard(router, &mut tidy);
     tidy
+}
+
+/// The connections that are open where the copper is now.
+fn count_open(router: &mut Router) -> usize {
+    let (with_planes, others): (Vec<u32>, Vec<u32>) = router.nets().into_iter().partition(|&n| router.has_planes(n));
+    let open = with_planes.iter().map(|&n| router.open(n).iter().filter(|o| !o.is_impossible).count()).sum::<usize>();
+    open + others.iter().map(|&n| router.missing_of(n) as usize).sum::<usize>()
 }
 
 /// Makes sure that nothing is too close to anything else: thins tracks that still are, or else
@@ -322,6 +318,36 @@ impl<'a> Tidy<'a> {
             if busy.is_empty() {
                 break;
             }
+        }
+    }
+
+    /// Pulls nets tight, but leaves out those that would cut planes in two that way.
+    fn shorten_nets(&mut self, router: &mut Router<'a>, nets: &[u32], with_planes: &[u32], allowed: usize) {
+        let old = router.routes.clone();
+        self.run(|n| nets.contains(&n));
+        nets.iter().for_each(|&n| self.tell(router, n));
+        // Tracks that moved may have cut planes in other places than before.
+        for _ in 0..5 {
+            router.mend(with_planes);
+            if with_planes.iter().all(|&n| router.open(n).is_empty()) {
+                break;
+            }
+        }
+        with_planes.iter().for_each(|&n| self.renew(router, n));
+        self.mend();
+        with_planes.iter().for_each(|&n| self.tell(router, n));
+        let open = count_open(router);
+        router.say(|| format!("{} nets pulled tight: {open} open, {allowed} before", nets.len()));
+        if open <= allowed || router.is_stopped() {
+            return;
+        }
+        router.restore(old);
+        nets.iter().chain(with_planes).for_each(|&n| self.renew(router, n));
+        self.mend();
+        if nets.len() > 1 {
+            let (a, b) = nets.split_at(nets.len() / 2);
+            self.shorten_nets(router, a, with_planes, allowed);
+            self.shorten_nets(router, b, with_planes, allowed);
         }
     }
 
