@@ -529,6 +529,7 @@ dependencies = [
 name = "ecad-advice"
 version = "0.1.0"
 dependencies = [
+ "ecad-arrange",
  "ecad-board",
  "ecad-geom",
  "ecad-guide",
@@ -536,6 +537,7 @@ dependencies = [
  "ecad-poly",
  "ecad-roles",
  "ecad-rules",
+ "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
  "ecad-signal",

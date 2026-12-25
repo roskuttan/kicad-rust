@@ -206,12 +206,12 @@ impl Path {
         self
     }
 
-    /// Takes in advice about the tracks. It never holds anything up.
-    pub fn advised(mut self, mut tips: Vec<Tip>) -> Path {
+    /// Takes in advice about a step. It never holds anything up.
+    pub fn advised(mut self, stage: Stage, mut tips: Vec<Tip>) -> Path {
         for tip in &mut tips {
             tip.lesson = tip.lesson.filter(|l| crate::lesson(l).is_some());
         }
-        self.steps[Stage::Tracks as usize].tips.extend(tips);
+        self.steps[stage as usize].tips.extend(tips);
         self
     }
 

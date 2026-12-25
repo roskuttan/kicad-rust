@@ -133,3 +133,32 @@ pub(crate) fn of_exclusion(name: &str) -> Option<Kind> {
         other => Kind::parse(&other.to_lowercase())?,
     })
 }
+
+/// The name of a kind in the exclusions of KiCad 11.
+pub(crate) fn for_exclusion(kind: Kind, is_error: bool) -> String {
+    let name = match kind {
+        Kind::DuplicateSheetNames => "DUPLICATE_SHEET_NAME",
+        Kind::PowerPinNotDriven => "POWERPIN_NOT_DRIVEN",
+        Kind::HierLabelMismatch => "HIERARCHICAL_LABEL",
+        Kind::NoConnectConnected => "NOCONNECT_CONNECTED",
+        Kind::NoConnectDangling => "NOCONNECT_NOT_CONNECTED",
+        Kind::LabelDangling => "LABEL_NOT_CONNECTED",
+        Kind::IsolatedPinLabel => "LABEL_SINGLE_PIN",
+        Kind::DifferentUnitFootprint => "DIFFERENT_UNIT_FP",
+        Kind::UnitValueMismatch => "DIFFERENT_UNIT_VALUE",
+        Kind::MissingPowerPin => "MISSING_POWER_INPUT_PIN",
+        Kind::BusDefinitionConflict => "BUS_ALIAS_CONFLICT",
+        Kind::MultipleNetNames => "DRIVER_CONFLICT",
+        Kind::NetNotBusMember => "BUS_ENTRY_CONFLICT",
+        Kind::SimulationModelIssue => "SIMULATION_MODEL",
+        Kind::FootprintFilter => "FOOTPRINT_FILTERS",
+        Kind::StackedPinName => "STACKED_PIN_SYNTAX",
+        Kind::DuplicatePins => "DUPLICATE_PIN_ERROR",
+        Kind::GenericWarning => "GENERIC_WARNING",
+        Kind::GenericError => "GENERIC_ERROR",
+        Kind::PinToPin if is_error => "PIN_TO_PIN_ERROR",
+        Kind::PinToPin => "PIN_TO_PIN_WARNING",
+        _ => return format!("ERCET_{}", kind.key().to_uppercase()),
+    };
+    format!("ERCET_{name}")
+}

@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ecad-arrange.workspace = true
 ecad-board.workspace = true
 ecad-geom.workspace = true
 ecad-guide.workspace = true
@@ -15,6 +16,7 @@ ecad-poly.workspace = true
 ecad-roles.workspace = true
 rayon.workspace = true
 ecad-rules.workspace = true
+ecad-schematic.workspace = true
 ecad-shape.workspace = true
 ecad-signal.workspace = true
 ecad-sexpr.workspace = true

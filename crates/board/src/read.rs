@@ -70,7 +70,12 @@ impl Board {
 
     /// Reads a board and the settings of its project.
     pub fn open(path: &Path) -> Result<Board, ReadError> {
-        let mut board = Board::parse(std::fs::read_to_string(path)?)?;
+        Board::open_as(path, std::fs::read_to_string(path)?)
+    }
+
+    /// The same, but with this text in place of what is in the file.
+    pub fn open_as(path: &Path, text: impl Into<String>) -> Result<Board, ReadError> {
+        let mut board = Board::parse(text)?;
         board.path = path.to_owned();
         board.project = Project::beside(path);
         let old = &board.project.mask;
