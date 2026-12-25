@@ -2,7 +2,7 @@
 //! window need not wait, and then put into the board with one change.
 
 use crate::{Poured, pour};
-use ecad_board::{Board, Edit, EditError, ZoneFill};
+use ecad_board::{Board, Edit, EditError, LayerSet, PadKind, Unconnected, ZoneFill};
 use ecad_connect::settle_nets;
 use ecad_geom::Chain;
 use ecad_rules::Rules;
@@ -15,6 +15,9 @@ use std::collections::HashMap;
 pub struct Refill {
     /// The zones whose copper is not as before, with all of their new copper.
     pub zones: Vec<(NodeId, Vec<ZoneFill>)>,
+    /// Pads and vias that only have copper where something is connected, and are not joined by
+    /// zones as before, with all layers where they are now.
+    pub joins: Vec<(NodeId, LayerSet)>,
 }
 
 /// Finds the copper of all zones, by the rules of the board's project.
@@ -41,11 +44,23 @@ impl Refill {
             let is_same = z.fill_pen == 0 && z.fills == fills;
             (!is_same).then_some((z.node, fills))
         });
-        Refill { zones: zones.collect() }
+        let zones = zones.collect();
+        if !board.can_have_zone_layers() {
+            return Refill { zones, joins: Vec::new() };
+        }
+        let vias = board.vias.iter().map(|v| (v.node, &v.unconnected, v.zone_layers));
+        let pads = board.footprints.iter().flat_map(|f| &f.pads).filter(|p| p.kind == PadKind::ThroughHole);
+        let holes = vias.chain(pads.map(|p| (p.node, &p.unconnected, p.zone_layers)));
+        let joins = holes.filter(|h| *h.1 != Unconnected::Keep).filter_map(|(node, _, before)| {
+            let now = poured.joins.of_hole(node).copper;
+            let is_same = before.map_or(board.zones.is_empty(), |b| b == now);
+            (!is_same).then_some((node, now))
+        });
+        Refill { zones, joins: joins.collect() }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.zones.is_empty()
+        self.zones.is_empty() && self.joins.is_empty()
     }
 
     /// Puts the copper only into the lists of a copy of the board, for all that looks there, such
@@ -57,11 +72,21 @@ impl Refill {
                 (z.fills, z.fill_pen) = ((*fills).clone(), 0);
             }
         }
+        let new: HashMap<_, _> = self.joins.iter().copied().collect();
+        let vias = board.vias.iter_mut().map(|v| (v.node, &mut v.zone_layers));
+        let pads = board.footprints.iter_mut().flat_map(|f| &mut f.pads).map(|p| (p.node, &mut p.zone_layers));
+        for (node, layers) in vias.chain(pads) {
+            if let Some(&now) = new.get(&node) {
+                *layers = Some(now);
+            }
+        }
     }
 
-    /// Puts the copper into the board that was copied. If a zone was deleted since then, this is
-    /// an error, and the copper has to be found again. That is best after any other change, too.
+    /// Puts the copper into the board that was copied. If a zone, pad or via was deleted since
+    /// then, this is an error, and the copper has to be found again. That is best after any other
+    /// change, too.
     pub fn store(&self, edit: &mut Edit) -> Result<(), EditError> {
-        self.zones.iter().try_for_each(|(zone, fills)| edit.set_fills(*zone, fills))
+        self.zones.iter().try_for_each(|(zone, fills)| edit.set_fills(*zone, fills))?;
+        self.joins.iter().try_for_each(|&(hole, layers)| edit.set_zone_layers(hole, layers))
     }
 }

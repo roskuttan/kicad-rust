@@ -197,8 +197,8 @@ pub struct Pad {
     pub stack: PadStack,
     pub margins: Margins,
     pub unconnected: Unconnected,
-    /// Layers where a zone joins the hole, so the copper stays.
-    pub zone_layers: LayerSet,
+    /// Layers where a zone joins the hole, so the copper stays. None if no fill has decided yet.
+    pub zone_layers: Option<LayerSet>,
     pub clearance: Option<Nm>,
 }
 
@@ -320,7 +320,8 @@ pub struct Via {
     /// Overrides [`Board::tented`].
     pub tented: (Option<bool>, Option<bool>),
     pub unconnected: Unconnected,
-    pub zone_layers: LayerSet,
+    /// As in [`Pad::zone_layers`].
+    pub zone_layers: Option<LayerSet>,
     size: Nm,
     /// Diameters on layers that differ from the first.
     pub(crate) sizes: Vec<(LayerSet, Nm)>,
@@ -340,7 +341,7 @@ impl Via {
             locked: false,
             tented: (None, None),
             unconnected: Unconnected::Keep,
-            zone_layers: LayerSet::EMPTY,
+            zone_layers: None,
             size: 0,
             sizes: Vec::new(),
         }

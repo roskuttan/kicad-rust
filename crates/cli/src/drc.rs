@@ -20,6 +20,7 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
     if as_json {
         let report = json!({
             "findings": found.iter().map(to_json).collect::<Vec<_>>(),
+            "left_out": checked.left_out,
             "rule_error": checked.rule_error.as_ref().map(ToString::to_string),
             "not_checked": missing.iter().map(|k| k.key()).collect::<Vec<_>>(),
         });
@@ -30,13 +31,16 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
     if let Some(e) = &checked.rule_error {
         eprintln!("The rule file has a mistake, so none of its rules were used: {e}");
     }
+    if checked.left_out > 0 {
+        eprintln!("{} more things are too close to each other than listed here", checked.left_out);
+    }
     // Nobody should take a board for good that was only half checked.
     let names: Vec<&str> = missing.iter().map(|k| k.title()).collect();
     eprintln!("Not checked yet: {}", names.join(", "));
     let errors = found.iter().filter(|f| f.severity == Severity::Error).count();
     let (done, others) = (ecad_drc::kinds().count(), found.len() - errors);
     eprintln!("{errors} errors, {others} others in {done} of {} kinds of checks", Kind::ALL.len());
-    let is_good = errors == 0 && checked.rule_error.is_none();
+    let is_good = errors == 0 && checked.left_out == 0 && checked.rule_error.is_none();
     Ok(if is_good { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 

@@ -11,6 +11,8 @@ mod fill;
 mod import;
 mod info;
 mod intent;
+mod join;
+mod mistakes;
 mod netlist;
 mod number;
 mod parts;
@@ -57,6 +59,10 @@ ecad: tools for KiCad boards and schematics
   ecad around SCHEMATIC [CHIP...]
                             what is missing around chips, why, and how sure that is
       --add                     also draw it and connect it
+  ecad join SCHEMATIC CHIP CHIP [INTERFACE]
+                            which pins of two chips belong together, such as I2C or USB
+      --add                     also connect them
+  ecad mistakes SCHEMATIC       swapped lines, missing pull-ups and levels that are too high
   ecad trace SCHEMATIC NET PAGE.kicad_sch
                             draw one signal through all sheets on a page of its own
   ecad place SCHEMATIC LIBRARY:NAME [X Y]
@@ -86,6 +92,8 @@ ecad: tools for KiCad boards and schematics
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
   ecad advice BOARD             tips about signals, power and noise
   ecad arrange BOARD [-o FILE]  find the best places for the parts
+      --route                   also route the best few, and take the one that comes out best
+      --seconds NUMBER          stop routing then
       --why                     say for each part why it goes there
       --all                     also move connectors and holes that are on the board
       --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
@@ -144,6 +152,8 @@ fn main() -> ExitCode {
         ["script", board, script, options @ ..] => script::run(board, script, options),
         ["tidy", schematic, options @ ..] => tidy::run(schematic, options),
         ["around", schematic, words @ ..] => around::run(schematic, words),
+        ["join", schematic, a, b, words @ ..] => join::run(schematic, a, b, words),
+        ["mistakes", schematic] => mistakes::run(schematic),
         ["trace", schematic, net, page] => trace::run(schematic, net, page),
         ["serve", file] => serve::run(file),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),

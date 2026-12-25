@@ -8,6 +8,7 @@
 
 pub mod advice;
 pub mod around;
+pub mod join;
 mod place;
 mod room;
 pub mod rules;

@@ -2,6 +2,7 @@
 
 mod add_parts;
 mod arrival;
+mod asked;
 mod auto;
 mod board;
 mod checks;

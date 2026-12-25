@@ -11,6 +11,35 @@ use std::process::ExitCode;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+/// Shows how far some work is, and ends it after some time. Also says whether that was needed.
+pub fn follow<T>(most: Option<Duration>, work: impl FnOnce(&Watch) -> T) -> (T, bool) {
+    let (start, watch) = (Instant::now(), Watch::default());
+    let found = std::thread::scope(|s| {
+        let (finished, wait) = channel::<()>();
+        let watch = &watch;
+        s.spawn(move || {
+            let shows = std::io::stderr().is_terminal();
+            // The channel closes when the work ends, also if it panics.
+            while wait.recv_timeout(Duration::from_millis(200)) == Err(RecvTimeoutError::Timeout) {
+                if most.is_some_and(|s| start.elapsed() > s) {
+                    watch.stop();
+                }
+                if shows {
+                    let (done, total) = watch.progress();
+                    eprint!("\r{done} of {total} connections, {:.0} s ", start.elapsed().as_secs_f32());
+                    let _ = std::io::stderr().flush();
+                }
+            }
+            if shows {
+                eprint!("\r\x1b[K");
+            }
+        });
+        let _finished = finished;
+        work(watch)
+    });
+    (found, watch.is_stopped())
+}
+
 /// `ecad route BOARD [-o FILE] [--again] [--cores N] [--seconds N]`
 pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let (mut out, mut again, mut cores, mut seconds) = (file, false, None, None);
@@ -32,30 +61,7 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let start = Instant::now();
     let rules = Rules::load(&board, &Places::new(&board));
     let compute = Compute::new(Choice { cores });
-    let watch = Watch::default();
-    let found = std::thread::scope(|s| {
-        let (finished, wait) = channel::<()>();
-        let watch = &watch;
-        s.spawn(move || {
-            let shows = std::io::stderr().is_terminal();
-            // The channel closes when the routing ends, also if it panics.
-            while wait.recv_timeout(Duration::from_millis(200)) == Err(RecvTimeoutError::Timeout) {
-                if seconds.is_some_and(|s| start.elapsed() > s) {
-                    watch.stop();
-                }
-                if shows {
-                    let (done, total) = watch.progress();
-                    eprint!("\r{done} of {total} connections, {:.0} s ", start.elapsed().as_secs_f32());
-                    let _ = std::io::stderr().flush();
-                }
-            }
-            if shows {
-                eprint!("\r\x1b[K");
-            }
-        });
-        let _finished = finished;
-        route(&board, &rules, &compute, watch)
-    });
+    let (found, is_stopped) = follow(seconds, |watch| route(&board, &rules, &compute, watch));
     found.copper.add_to(&mut board)?;
     let poured = ecad_fill::refill(board.clone());
     board.edit("Fill zones", |e| poured.store(e))?;
@@ -74,7 +80,7 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     for &Open { net, from, to, is_impossible } in &found.open {
         let why = match is_impossible {
             true => "no way through what is there",
-            false if watch.is_stopped() => "not found in the time",
+            false if is_stopped => "not found in the time",
             false => "no way found next to the other nets",
         };
         println!("  open: {} from {} to {}: {why}", board.nets[net.0 as usize], at(from), at(to));

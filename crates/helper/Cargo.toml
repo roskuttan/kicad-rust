@@ -8,7 +8,9 @@ rust-version.workspace = true
 
 [dependencies]
 ecad-edit.workspace = true
+ecad-finding.workspace = true
 ecad-geom.workspace = true
+ecad-intent.workspace = true
 ecad-library.workspace = true
 ecad-neat.workspace = true
 ecad-roles.workspace = true
