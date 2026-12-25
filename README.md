@@ -27,6 +27,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
+| `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings, nets, design rules and connections with those of the real KiCad |
 

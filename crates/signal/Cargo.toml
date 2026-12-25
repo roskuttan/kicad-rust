@@ -1,0 +1,15 @@
+[package]
+name = "ecad-signal"
+description = "Impedance, delay, crosstalk, current and voltage drop of copper on a board"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-board.workspace = true
+ecad-geom.workspace = true
+ecad-sexpr.workspace = true
+
+[lints]
+workspace = true
