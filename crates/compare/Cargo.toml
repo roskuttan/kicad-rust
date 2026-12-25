@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 ecad-board.workspace = true
 ecad-connect.workspace = true
+ecad-drc.workspace = true
 ecad-fill.workspace = true
 ecad-geom.workspace = true
 ecad-poly.workspace = true

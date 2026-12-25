@@ -161,6 +161,17 @@ impl Rules {
         f.pads.iter().filter(|p| tie_of(groups, p) == Some(own)).collect()
     }
 
+    /// The largest minimum that rules of a kind ask for. `None` if they ask for nothing.
+    pub fn worst(&self, kind: Kind) -> Option<Nm> {
+        let min = |e: &Entry| self.all[e.rule].constraints[e.constraint].range.min;
+        self.by_kind[kind as usize].iter().filter_map(min).max().filter(|&m| m > 0)
+    }
+
+    /// The name that people gave a layer, else its own.
+    pub fn layer_name(&self, layer: Layer) -> &str {
+        self.known.layer_names.of(layer)
+    }
+
     /// The largest distance that some rule, zone or pad asks for. Things further apart than this
     /// cannot be too close.
     pub fn worst_clearance(&self, board: &Board) -> Nm {

@@ -1,0 +1,174 @@
+//! What the checks read about a board, worked out once.
+
+use crate::Kind;
+use crate::report::Report;
+use ecad_board::{Board, Layer, LayerSet, PadStack, Track, ViaKind};
+use ecad_connect::Network;
+use ecad_finding::{Finding, Severity};
+use ecad_geom::{Nm, Pt, pt, round};
+use ecad_rules::{Checker, Item, Limit, Rules, Setup};
+use ecad_shape::Machining;
+use ecad_shape::item::Outlines;
+use rayon::prelude::*;
+
+/// Distances that are shorter by less than this do not count.
+pub(crate) const EPSILON: Nm = 500;
+
+pub(crate) struct Site<'a> {
+    pub board: &'a Board,
+    pub outlines: &'a Outlines<'a>,
+    pub rules: &'a Rules,
+    pub check: &'a Checker<'a>,
+    pub setup: &'a Setup,
+    pub network: Network<'a>,
+    /// The copper layers that the board has.
+    pub copper: LayerSet,
+    /// Tracks and vias in the order of the file.
+    pub tracks: Vec<Item<'a>>,
+    /// Findings that the project ignores are wanted, too.
+    pub everything: bool,
+}
+
+impl<'a> Site<'a> {
+    pub fn new(outlines: &'a Outlines<'a>, check: &'a Checker<'a>, everything: bool) -> Site<'a> {
+        let board = outlines.board;
+        let rules = check.rules;
+        let mut tracks: Vec<Item> = board.tracks.iter().map(Item::Track).collect();
+        tracks.extend(board.vias.iter().map(Item::Via));
+        tracks.sort_by_key(|t| t.node());
+        let enabled: LayerSet = board.layers.iter().map(|l| l.layer).collect();
+        Site {
+            board,
+            outlines,
+            rules,
+            check,
+            setup: &rules.settings.setup,
+            network: Network::new(outlines),
+            copper: enabled & LayerSet::ALL_COPPER,
+            tracks,
+            everything,
+        }
+    }
+
+    /// How bad a finding is: the rule decides, else the project.
+    pub fn severity(&self, kind: Kind, limit: Option<&Limit>) -> Severity {
+        use ecad_rules::Severity as Given;
+        let of_rule = limit.map_or(Given::Undefined, Limit::severity);
+        let given = if of_rule == Given::Undefined { self.rules.settings.severity(kind.key()) } else { of_rule };
+        match given {
+            Given::Ignore => Severity::Ignore,
+            Given::Warning => Severity::Warning,
+            _ => Severity::Error,
+        }
+    }
+
+    pub fn wants(&self, kind: Kind) -> bool {
+        self.everything || self.severity(kind, None) != Severity::Ignore
+    }
+
+    /// The id of an item in the file, for an order that does not change.
+    pub fn id(&self, item: Item<'a>) -> String {
+        item.id(self.board).map_or(String::new(), |id| id.to_ascii_lowercase())
+    }
+
+    pub fn machining(&self) -> &Machining {
+        &self.network.contacts.machining
+    }
+
+    /// Runs a check on each item of a list, on all processors.
+    pub fn each<T: Sync>(
+        &self,
+        list: &[T],
+        check: impl Fn(&mut Report<'_, 'a>, &T) + Sync + Send,
+    ) -> Vec<Finding<Kind>> {
+        let one = |item| {
+            let mut report = Report::new(self);
+            check(&mut report, item);
+            report.found
+        };
+        list.par_iter().with_min_len(16).flat_map_iter(one).collect()
+    }
+
+    /// Pads with their footprints.
+    pub fn pads(&self) -> Vec<Item<'a>> {
+        let parts = self.board.footprints.iter();
+        parts.flat_map(|f| f.pads.iter().map(move |p| Item::Pad(f, p))).collect()
+    }
+
+
+    /// The layers on which rules may ask for different sizes of a pad or via, one list for each
+    /// shape that it has.
+    pub fn stack(&self, item: Item<'a>) -> Vec<Section> {
+        let copper = |layers: LayerSet| layers.iter().map(Section::one).collect();
+        match item {
+            Item::Via(v) if v.sizes().is_empty() => vec![self.whole(item)],
+            Item::Via(v) if v.sizes().iter().any(|s| s.0 == LayerSet::INNER_COPPER) => {
+                let is_through = v.kind == ViaKind::Through;
+                let mut all = Vec::new();
+                if is_through || v.top == Layer::F_CU {
+                    all.push(Section::one(Layer::F_CU));
+                }
+                if is_through || self.copper.len() > 2 {
+                    all.push(Section { is_inner: true, ..Section::one(inner()) });
+                }
+                if is_through || v.bottom == Layer::B_CU {
+                    all.push(Section::one(Layer::B_CU));
+                }
+                all
+            }
+            Item::Via(v) => {
+                let first = std::iter::once(Layer::F_CU);
+                let layers: LayerSet = first.chain(v.sizes().iter().flat_map(|s| s.0.iter())).collect();
+                copper(layers)
+            }
+            Item::Pad(_, p) => match &p.stack {
+                PadStack::Same(_) => vec![self.whole(item)],
+                PadStack::FrontInnerBack { .. } => {
+                    let inner = Section { is_inner: true, ..Section::one(inner()) };
+                    vec![Section::one(Layer::F_CU), inner, Section::one(Layer::B_CU)]
+                }
+                PadStack::Custom(layers) => copper(layers.iter().map(|l| l.0).collect()),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    /// The same shape on all layers.
+    fn whole(&self, item: Item<'a>) -> Section {
+        let Some(node) = item.node() else { return Section::one(Layer::F_CU) };
+        let has_copper = |l: &Layer| self.outlines.has_copper(item, *l);
+        let is_whole = |l: &Layer| *l == Layer::F_CU || self.machining().width(node, *l) == 0;
+        let layers: Vec<Layer> = self.copper.iter().filter(has_copper).filter(is_whole).collect();
+        let layers = if layers.is_empty() { vec![Layer::F_CU] } else { layers };
+        Section { shape: Layer::F_CU, layers, is_same: true, is_inner: false }
+    }
+}
+
+/// Stands for all inner layers.
+fn inner() -> Layer {
+    Layer::inner(1).unwrap_or(Layer::F_CU)
+}
+
+/// A part of a pad or via that has the same shape.
+pub(crate) struct Section {
+    /// Where the shape is described.
+    pub shape: Layer,
+    /// Where rules may ask for something else.
+    pub layers: Vec<Layer>,
+    /// The shape is the same on all layers.
+    pub is_same: bool,
+    /// The shape is that of all inner layers.
+    pub is_inner: bool,
+}
+
+impl Section {
+    fn one(layer: Layer) -> Section {
+        Section { shape: layer, layers: vec![layer], is_same: false, is_inner: false }
+    }
+}
+
+/// The middle between the ends of a track.
+pub(crate) fn halfway(t: &Track) -> Pt {
+    let half = |a: Nm, b: Nm| round((a as f64 + b as f64) / 2.0);
+    pt(half(t.start.x, t.end.x), half(t.start.y, t.end.y))
+}

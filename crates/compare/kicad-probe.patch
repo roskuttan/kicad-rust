@@ -32,10 +32,10 @@ index 62e423ba..c96f6e88 100644
      DS_PROXY_VIEW_ITEM*        m_drawingSheet;
 diff --git a/pcbnew/ecad_drc.inc b/pcbnew/ecad_drc.inc
 new file mode 100644
-index 00000000..e6b0c582
+index 00000000..a1421437
 --- /dev/null
 +++ b/pcbnew/ecad_drc.inc
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,46 @@
 +// Writes down everything that the design rule check finds, for a comparison with other programs. Not part of KiCad.
 +namespace ECAD_DRC
 +{
@@ -45,6 +45,27 @@ index 00000000..e6b0c582
 +    for( char& c : out )
 +        if( c == '\t' || c == '\n' || c == '\r' ) c = ' ';
 +    return out;
++}
++
++/// One line for each item: `item`, its id, its place and what messages call it.
++static void items( std::ostream& out, BOARD* brd, UNITS_PROVIDER* units )
++{
++    auto add = [&]( BOARD_ITEM* i )
++    {
++        out << "item\t" << i->m_Uuid.AsStdString() << '\t' << i->GetPosition().x << '\t' << i->GetPosition().y
++            << '\t' << clean( i->GetItemDescription( units, true ) ) << '\n';
++    };
++    for( PCB_TRACK* t : brd->Tracks() ) add( t );
++    for( ZONE* z : brd->Zones() ) add( z );
++    for( BOARD_ITEM* d : brd->Drawings() ) add( d );
++    for( FOOTPRINT* f : brd->Footprints() )
++    {
++        add( f );
++        for( PAD* p : f->Pads() ) add( p );
++        for( ZONE* z : f->Zones() ) add( z );
++        for( BOARD_ITEM* g : f->GraphicalItems() ) add( g );
++        for( PCB_FIELD* g : f->GetFields() ) add( g );
++    }
 +}
 +
 +/// One line for each finding: kind, layer, place, items, rule and message.
@@ -606,7 +627,7 @@ index 00000000..c88dc5a4
 +}
 +}
 diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
-index 49aad308..37a39137 100644
+index 49aad308..5bead681 100644
 --- a/pcbnew/pcbnew_jobs_handler.cpp
 +++ b/pcbnew/pcbnew_jobs_handler.cpp
 @@ -2924,6 +2924,10 @@ int PCBNEW_JOBS_HANDLER::doFpExportSvg( JOB_FP_EXPORT_SVG* aSvgJob, const FOOTPR
@@ -657,13 +678,20 @@ index 49aad308..37a39137 100644
      std::unique_ptr<DS_PROXY_VIEW_ITEM> drawingSheet( getDrawingSheetProxyView( brd ) );
      drcEngine->SetDrawingSheet( drawingSheet.get() );
      wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetDrawingSheet, nullptr );
-@@ -3114,6 +3142,21 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+@@ -3114,6 +3142,28 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
      if( drcJob->m_refillZones && !fillAllZones( toolManager ) )
          return CLI::EXIT_CODES::ERR_UNKNOWN;
  
 +    if( const char* path = getenv( "ECAD_DRC" ) )
 +    {
-+        std::ofstream out( path );
++        std::ofstream  out( path );
++        UNITS_PROVIDER names( pcbIUScale, units );
++        ECAD_DRC::items( out, brd, &names );
++        if( getenv( "ECAD_DRC_ITEMS_ONLY" ) )
++        {
++            out << "end\n";
++            return CLI::EXIT_CODES::OK;
++        }
 +        drcEngine->SetViolationHandler(
 +                [&]( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos, int aLayer,
 +                     const std::function<void( PCB_MARKER* )>& )

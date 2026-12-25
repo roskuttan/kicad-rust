@@ -659,6 +659,7 @@ dependencies = [
  "ecad-autoroute",
  "ecad-board",
  "ecad-compute",
+ "ecad-drc",
  "ecad-erc",
  "ecad-fab",
  "ecad-fill",
@@ -691,6 +692,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-board",
  "ecad-connect",
+ "ecad-drc",
  "ecad-fill",
  "ecad-geom",
  "ecad-poly",
@@ -729,6 +731,22 @@ dependencies = [
  "ecad-geom",
  "ecad-poly",
  "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
+]
+
+[[package]]
+name = "ecad-drc"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-finding",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-scene",
  "ecad-sexpr",
  "ecad-shape",
  "rayon",
