@@ -226,6 +226,7 @@ name = "ecad-board"
 version = "0.1.0"
 dependencies = [
  "ecad-geom",
+ "ecad-project",
  "ecad-sexpr",
 ]
 
@@ -274,6 +275,14 @@ name = "ecad-geom"
 version = "0.1.0"
 
 [[package]]
+name = "ecad-project"
+version = "0.1.0"
+dependencies = [
+ "ecad-sexpr",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-render"
 version = "0.1.0"
 dependencies = [
@@ -292,6 +301,7 @@ dependencies = [
  "earcut",
  "ecad-board",
  "ecad-geom",
+ "ecad-project",
  "ecad-sexpr",
  "ecad-text",
  "i_overlay",
@@ -303,9 +313,9 @@ name = "ecad-schematic"
 version = "0.1.0"
 dependencies = [
  "ecad-geom",
+ "ecad-project",
  "ecad-sexpr",
  "rayon",
- "serde_json",
 ]
 
 [[package]]

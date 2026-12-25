@@ -4,6 +4,7 @@
 //! not know yet, so a file from a newer KiCad survives an edit. Nodes live in one flat array and
 //! point into one text buffer, which keeps parsing close to the speed of reading the bytes.
 
+pub mod markup;
 mod parse;
 mod string;
 mod write;

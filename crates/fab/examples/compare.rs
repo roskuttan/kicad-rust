@@ -172,7 +172,7 @@ fn find(path: &Path, out: &mut Vec<PathBuf>) {
 type Compared = Vec<(&'static str, String, Option<String>)>;
 
 fn compare(path: &Path, cache: &Path, only: &str) -> Result<Compared, Failure> {
-    let board = Board::parse(std::fs::read_to_string(path)?)?;
+    let board = Board::open(path)?;
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let job = Job { board: &board, name: &name, stamp: &Stamp::now() };
     let unique = path.to_string_lossy().bytes().fold(0u64, |h, b| h.wrapping_mul(31) + b as u64);

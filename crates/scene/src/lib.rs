@@ -2,15 +2,18 @@
 //! draws exactly at any zoom, and triangles.
 
 mod board;
+mod dimension;
 mod flash;
+mod knockout;
 mod pad;
 mod sink;
 mod stroke;
 mod text;
 
 pub use board::build;
+pub use dimension::Drawing as DimensionDrawing;
+pub use text::shown;
 pub use sink::Counts;
-pub use text::resolve;
 
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Nm, Pt, Rect};
@@ -64,10 +67,16 @@ pub enum Source {
     Zone(u32),
     Shape(u32),
     Text(u32),
+    TextBox(u32),
+    Table(u32),
+    Dimension(u32),
     Pad { footprint: u32, pad: u32 },
     FootprintShape { footprint: u32, shape: u32 },
     FootprintText { footprint: u32, text: u32 },
     FootprintZone { footprint: u32, zone: u32 },
+    FootprintTextBox { footprint: u32, text_box: u32 },
+    FootprintTable { footprint: u32, table: u32 },
+    FootprintDimension { footprint: u32, dimension: u32 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

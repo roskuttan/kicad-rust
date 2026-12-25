@@ -1,6 +1,6 @@
 //! Names that stand for several nets: `D[0..7]` and `USB{DP DM}`.
 
-use crate::markup::escape_net_name;
+use ecad_sexpr::markup::escape_net_name;
 
 /// A formatting mark, which makes the brace after it part of the name.
 fn is_mark(c: Option<&char>) -> bool {

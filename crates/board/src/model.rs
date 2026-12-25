@@ -1,6 +1,8 @@
 use crate::layer::{Layer, LayerSet};
 use ecad_geom::{Angle, Arc, Chain, Nm, Pt, Transform};
+use ecad_project::Project;
 use ecad_sexpr::{Doc, NodeId};
+use std::path::PathBuf;
 
 /// Index into [`Board::nets`]. Net 0 is "no net".
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
@@ -29,7 +31,12 @@ pub struct Board {
     pub gap_ratio: f64,
     pub paper: String,
     pub title: String,
-    /// Names usable as `${NAME}` in texts, from the project's or board's own list.
+    /// By the names texts use for them: `TITLE`, `ISSUE_DATE`, `REVISION`, `COMPANY`, `COMMENT1`.
+    pub title_block: Vec<(String, String)>,
+    /// Where the board was read from. Empty if it was not read from a file.
+    pub path: PathBuf,
+    pub project: Project,
+    /// Names usable as `${NAME}` in texts, as the project had them when the board was saved.
     pub properties: Vec<(String, String)>,
     pub layers: Vec<LayerDef>,
     pub nets: Vec<String>,
@@ -39,6 +46,9 @@ pub struct Board {
     pub zones: Vec<Zone>,
     pub shapes: Vec<Shape>,
     pub texts: Vec<Text>,
+    pub text_boxes: Vec<TextBox>,
+    pub tables: Vec<Table>,
+    pub dimensions: Vec<Dimension>,
     /// Items this model does not interpret yet, with their keyword.
     pub others: Vec<(String, NodeId)>,
     pub warnings: Vec<Warning>,
@@ -107,7 +117,23 @@ pub struct Footprint {
     pub pads: Vec<Pad>,
     pub shapes: Vec<Shape>,
     pub zones: Vec<Zone>,
+    pub text_boxes: Vec<TextBox>,
+    pub tables: Vec<Table>,
+    pub dimensions: Vec<Dimension>,
     pub others: Vec<(String, NodeId)>,
+}
+
+impl Board {
+    /// Finds a footprint by its id or its reference.
+    pub fn footprint(&self, name: &str) -> Option<&Footprint> {
+        let by_id = self.footprints.iter().find(|f| self.doc_id(f.node) == Some(name));
+        by_id.or_else(|| self.footprints.iter().find(|f| f.reference().eq_ignore_ascii_case(name)))
+    }
+
+    fn doc_id(&self, node: NodeId) -> Option<&str> {
+        let id = self.doc.find(node, "uuid").or_else(|| self.doc.find(node, "tstamp"))?;
+        Some(self.doc.raw(self.doc.arg(id, 0)?).trim_matches('"'))
+    }
 }
 
 impl Footprint {
@@ -440,4 +466,126 @@ pub struct Text {
     pub font: Option<String>,
     /// The letters of an outline font as KiCad last drew them: outlines, each with its holes.
     pub drawn: Vec<Vec<Chain>>,
+}
+
+/// Text that breaks its lines to fit into a box.
+#[derive(Clone, Debug)]
+pub struct TextBox {
+    /// Its position is where the box and the alignment put it.
+    pub text: Text,
+    /// Seen along the text: top left, top right, bottom right, bottom left.
+    pub corners: [Pt; 4],
+    /// Longest line that fits, not counting the pen.
+    pub column: Nm,
+    pub border: Option<Stroke>,
+    pub locked: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Stroke {
+    pub width: Nm,
+    pub style: LineStyle,
+}
+
+#[derive(Clone, Debug)]
+pub struct Table {
+    pub node: NodeId,
+    pub layer: Layer,
+    pub locked: bool,
+    pub columns: usize,
+    /// Row by row. Cells hidden under a larger neighbour are there too, with a span of 0.
+    pub cells: Vec<Cell>,
+    /// Around the table.
+    pub outline: Option<Stroke>,
+    /// Around the cells of the first row, instead of `row_lines` and `column_lines`.
+    pub header: Option<Stroke>,
+    pub row_lines: Option<Stroke>,
+    pub column_lines: Option<Stroke>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Cell {
+    pub content: TextBox,
+    /// How many columns and rows it covers.
+    pub span: (usize, usize),
+}
+
+/// A measured distance with its arrows. The scene works out the lines and the text.
+#[derive(Clone, Debug)]
+pub struct Dimension {
+    pub node: NodeId,
+    pub kind: DimensionKind,
+    pub start: Pt,
+    pub end: Pt,
+    /// What it says and where it says it are only fixed for some kinds.
+    pub text: Text,
+    pub text_place: TextPlace,
+    /// The text runs along the dimension's line.
+    pub align_text: bool,
+    pub format: DimensionFormat,
+    pub line_width: Nm,
+    pub arrow_length: Nm,
+    /// Arrows point from outside at the measured part.
+    pub inward: bool,
+    /// Gap between the measured point and the line that starts there.
+    pub extension_offset: Nm,
+    /// How far that line goes past the arrows.
+    pub extension_height: Nm,
+    pub locked: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DimensionKind {
+    Aligned { height: Nm },
+    Orthogonal { height: Nm, vertical: bool },
+    Leader { frame: TextFrame },
+    Radial { leader: Nm },
+    Center,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TextFrame {
+    #[default]
+    None,
+    Rect,
+    Circle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TextPlace {
+    #[default]
+    Outside,
+    Inline,
+    Manual,
+}
+
+#[derive(Clone, Debug)]
+pub struct DimensionFormat {
+    pub prefix: String,
+    pub suffix: String,
+    pub units: Units,
+    pub units_style: UnitsStyle,
+    /// Digits after the point.
+    pub precision: usize,
+    /// Written instead of the measured value.
+    pub instead: Option<String>,
+    pub trim_zeroes: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Units {
+    Inch,
+    Mils,
+    Mm,
+    Cm,
+    Um,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UnitsStyle {
+    None,
+    /// `1 mm`
+    Bare,
+    /// `1 (mm)`
+    Parentheses,
 }

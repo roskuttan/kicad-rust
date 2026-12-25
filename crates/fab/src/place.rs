@@ -60,7 +60,7 @@ pub fn place(job: &Job, o: &PlaceOptions) -> File {
         .filter(|f| wanted(f, o))
         .map(|f| Part {
             footprint: f,
-            reference: one_line(&ecad_scene::resolve(f.reference(), job.board, Some(f), "")),
+            reference: one_line(&ecad_scene::shown(f.reference(), job.board, Some(f), "")),
             value: one_line(&unescape(f.value())),
             package: f.lib_id.split_once(':').map_or(&*f.lib_id, |(_, name)| name),
         })

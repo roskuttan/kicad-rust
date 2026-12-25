@@ -33,7 +33,7 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
         println!("{what:<12} {:8.1} ms", clock.elapsed().as_secs_f64() * 1e3);
         clock = Instant::now();
     };
-    let board = Board::parse(std::fs::read_to_string(board)?)?;
+    let board = Board::open(board.as_ref())?;
     lap("read");
     let scene = ecad_scene::build(&board);
     lap("build");

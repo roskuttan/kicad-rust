@@ -69,3 +69,29 @@ fn pens() {
     assert_eq!(pen_width(pt(MM, MM), Some(150_000), true), 240_000);
     assert_eq!(pen_width(pt(MM, MM), Some(900_000), false), 250_000);
 }
+
+#[test]
+fn breaks_lines_at_spaces() {
+    let size = pt(MM, MM);
+    let two = advance("ab cd", size);
+    assert_eq!(wrap("ab cd ef", two, size), "ab cd\nef");
+    assert_eq!(wrap("ab cd\nef", two, size), "ab cd\nef");
+    assert_eq!(wrap("abcdefgh i", MM, size), "abcdefgh\ni");
+    assert_eq!(wrap("~{ab cd} ef", two, size), "~{ab cd}\nef");
+    assert_eq!(wrap("a  b", 100 * MM, size), "a  b");
+}
+
+#[test]
+fn bounds_hold_the_text() {
+    for h_align in [Align::Start, Align::Center, Align::End] {
+        for v_align in [Align::Start, Align::Center, Align::End] {
+            for mirror in [false, true] {
+                let style = Style { h_align, v_align, mirror, ..style() };
+                let text = "Hg\nlonger";
+                let r = ecad_text::bounds(text, pt(0, 0), &style);
+                let (lo, hi) = bounds(text, &style);
+                assert!(r.contains(lo.round()) && r.contains(hi.round()), "{style:?} {r:?}");
+            }
+        }
+    }
+}

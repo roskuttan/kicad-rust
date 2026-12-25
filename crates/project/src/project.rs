@@ -1,8 +1,7 @@
-use crate::BusAlias;
 use serde_json::Value;
 use std::path::Path;
 
-/// What a schematic needs to know from the `.kicad_pro` file next to it.
+/// What schematics and boards need to know from the `.kicad_pro` file next to them.
 #[derive(Debug, Clone)]
 pub struct Project {
     pub name: String,
@@ -15,6 +14,12 @@ pub struct Project {
     pub unit_separator: Option<char>,
     /// The name of the first unit: `A`, `a` or `1`.
     pub first_unit: char,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusAlias {
+    pub name: String,
+    pub members: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,16 +41,37 @@ impl Project {
         }
     }
 
-    /// Reads the project of `schematic`. Without one, or if it is broken, defaults apply.
-    pub fn beside(schematic: &Path) -> Project {
-        let name = schematic.file_stem().unwrap_or_default().to_string_lossy();
+    /// Reads the project of a schematic or board. Without one, or if it is broken, defaults apply.
+    pub fn beside(page: &Path) -> Project {
+        let name = page.file_stem().unwrap_or_default().to_string_lossy();
         let mut project = Project::empty(&name);
-        let file = schematic.with_extension("kicad_pro");
+        let file = page.with_extension("kicad_pro");
         let json = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
         if let Some(json) = json {
             project.take(&json);
+        } else if let Ok(old) = std::fs::read_to_string(page.with_extension("pro")) {
+            project.take_old(&old);
         }
         project
+    }
+
+    /// KiCad 5 and older. Lines after `[text_variables]` read `1=NAME:value`.
+    fn take_old(&mut self, text: &str) {
+        let lines = text.lines().map(str::trim);
+        let lines = lines.skip_while(|&l| l != "[text_variables]").skip(1);
+        for l in lines.take_while(|l| !l.starts_with('[')) {
+            if let Some((name, value)) = l.split_once('=').and_then(|(_, v)| v.split_once(':')) {
+                self.variables.push((name.to_owned(), value.to_owned()));
+            }
+        }
+    }
+
+    /// The value of a text variable that belongs to the project.
+    pub fn variable(&self, name: &str) -> Option<&str> {
+        if name == "PROJECTNAME" {
+            return Some(&self.name);
+        }
+        self.variables.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
     }
 
     fn take(&mut self, json: &Value) {

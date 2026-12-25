@@ -2,7 +2,8 @@ use crate::flash::{Ends, Ring};
 use crate::pad::{mask_growth, paste_growth};
 use crate::sink::Sink;
 use crate::stroke::Dashes;
-use crate::text::resolve;
+use crate::dimension;
+use crate::text::shown;
 use crate::{Scene, Source, Surface, TOLERANCE};
 use ecad_board::*;
 use ecad_geom::Pt;
@@ -61,6 +62,18 @@ impl Builder<'_> {
             sink.begin(Source::Text(i as u32), NetId::NONE);
             self.text(sink, t, None);
         }
+        for (i, b) in board.text_boxes.iter().enumerate() {
+            sink.begin(Source::TextBox(i as u32), NetId::NONE);
+            self.text_box(sink, b, None);
+        }
+        for (i, t) in board.tables.iter().enumerate() {
+            sink.begin(Source::Table(i as u32), NetId::NONE);
+            self.table(sink, t, None);
+        }
+        for (i, d) in board.dimensions.iter().enumerate() {
+            sink.begin(Source::Dimension(i as u32), NetId::NONE);
+            self.dimension(sink, d, None);
+        }
         for (f, fp) in board.footprints.iter().enumerate() {
             let footprint = f as u32;
             for (i, z) in fp.zones.iter().enumerate() {
@@ -80,6 +93,18 @@ impl Builder<'_> {
                     sink.begin(Source::FootprintText { footprint, text: i as u32 }, NetId::NONE);
                     self.text(sink, t, Some(fp));
                 }
+            }
+            for (i, b) in fp.text_boxes.iter().enumerate() {
+                sink.begin(Source::FootprintTextBox { footprint, text_box: i as u32 }, NetId::NONE);
+                self.text_box(sink, b, Some(fp));
+            }
+            for (i, t) in fp.tables.iter().enumerate() {
+                sink.begin(Source::FootprintTable { footprint, table: i as u32 }, NetId::NONE);
+                self.table(sink, t, Some(fp));
+            }
+            for (i, d) in fp.dimensions.iter().enumerate() {
+                sink.begin(Source::FootprintDimension { footprint, dimension: i as u32 }, NetId::NONE);
+                self.dimension(sink, d, Some(fp));
             }
         }
     }
@@ -214,8 +239,85 @@ impl Builder<'_> {
 
     fn text(&self, sink: &mut Sink, t: &Text, fp: Option<&Footprint>) {
         if self.enabled.contains(t.layer) {
-            let text = resolve(&t.text, self.board, fp, &t.layer.name());
-            sink.text(Surface::Layer(t.layer), t, &text, Pt::default());
+            let text = shown(&t.text, self.board, fp, &t.layer.name());
+            if t.knockout {
+                sink.knockout_text(Surface::Layer(t.layer), t, &text);
+            } else {
+                sink.text(Surface::Layer(t.layer), t, &text);
+            }
+        }
+    }
+
+    fn text_box(&self, sink: &mut Sink, b: &TextBox, fp: Option<&Footprint>) {
+        let t = &b.text;
+        if !self.enabled.contains(t.layer) {
+            return;
+        }
+        let s = Surface::Layer(t.layer);
+        let text = shown(&t.text, self.board, fp, &t.layer.name());
+        let pen = ecad_text::pen_width(t.size, t.thickness, t.bold);
+        let text = ecad_text::wrap(&text, b.column.saturating_sub(pen), t.size);
+        if t.knockout {
+            sink.knockout_box(s, b, &text);
+        } else {
+            sink.text(s, t, &text);
+        }
+        if let Some(stroke) = b.border {
+            let [a, .., d] = b.corners;
+            self.edges(sink, s, b.corners.windows(2).map(|w| (w[0], w[1])).chain([(d, a)]), stroke);
+        }
+    }
+
+    fn table(&self, sink: &mut Sink, t: &Table, fp: Option<&Footprint>) {
+        for c in &t.cells {
+            self.text_box(sink, &TextBox { border: None, ..c.content.clone() }, fp);
+        }
+        if !self.enabled.contains(t.layer) {
+            return;
+        }
+        let s = Surface::Layer(t.layer);
+        let rows = t.cells.len() / t.columns;
+        for (i, c) in t.cells.iter().enumerate() {
+            let (row, column) = (i / t.columns, i % t.columns);
+            let [_, b, c1, d] = c.content.corners;
+            let header = t.header.filter(|_| row == 0);
+            if c.span.0 > 0 && column + c.span.0 < t.columns {
+                header.or(t.column_lines).inspect(|&stroke| self.edges(sink, s, [(b, c1)], stroke));
+            }
+            if c.span.1 > 0 && row + c.span.1 < rows {
+                header.or(t.row_lines).inspect(|&stroke| self.edges(sink, s, [(c1, d)], stroke));
+            }
+        }
+        if let Some(stroke) = t.outline {
+            let corner = |cell: usize, i: usize| t.cells[cell].content.corners[i];
+            let last = t.cells.len() - 1;
+            let (a, b) = (corner(0, 0), corner(t.columns - 1, 1));
+            let (c, d) = (corner(last, 2), corner(last + 1 - t.columns, 3));
+            self.edges(sink, s, [(a, b), (b, c), (c, d), (d, a)], stroke);
+        }
+    }
+
+    fn edges(&self, sink: &mut Sink, s: Surface, edges: impl IntoIterator<Item = (Pt, Pt)>, stroke: Stroke) {
+        for (a, b) in edges {
+            let line = Geometry::Line(a, b);
+            sink.drawing(s, &line, stroke.width, stroke.style, Fill::None, self.dashes, 0);
+        }
+    }
+
+    fn dimension(&self, sink: &mut Sink, d: &Dimension, fp: Option<&Footprint>) {
+        let layer = d.text.layer;
+        if !self.enabled.contains(layer) {
+            return;
+        }
+        let s = Surface::Layer(layer);
+        let drawn = dimension::Drawing::new(d, |t| shown(t, self.board, fp, &layer.name()));
+        sink.text(s, &drawn.text, &drawn.text.text);
+        for (a, b) in drawn.lines {
+            sink.line(s, a.vec(), b.vec(), d.line_width as f64);
+        }
+        if let Some((center, radius)) = drawn.circle {
+            let g = Geometry::Circle { center, radius };
+            sink.drawing(s, &g, d.line_width, LineStyle::Solid, Fill::None, self.dashes, 0);
         }
     }
 }

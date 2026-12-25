@@ -1,4 +1,5 @@
 use ecad_geom::{Nm, Pt};
+use ecad_project::BusAlias;
 use ecad_sexpr::{Doc, NodeId};
 
 /// One schematic file. `doc` stays the source of truth, everything else is a view of it.
@@ -301,10 +302,4 @@ pub struct SheetPin {
     pub name: String,
     pub at: Pt,
     pub shape: Shape,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BusAlias {
-    pub name: String,
-    pub members: Vec<String>,
 }

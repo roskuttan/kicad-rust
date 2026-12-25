@@ -1,7 +1,7 @@
 //! Reads schematic pages from KiCad 6 to KiCad 11. Follows `SCH_IO_KICAD_SEXPR_PARSER`.
 
-use crate::markup::modern_overbars;
 use crate::model::*;
+use ecad_project::BusAlias;
 use ecad_geom::{Nm, Pt, parse_mm, pt};
 use ecad_sexpr::{Doc, NodeId};
 use std::collections::HashMap;
@@ -181,7 +181,7 @@ impl Reader<'_> {
     }
 
     fn overbars(&self, s: String) -> String {
-        if self.version <= LAST_TILDE_PAIRS { modern_overbars(&s) } else { s }
+        if self.version <= LAST_TILDE_PAIRS { ecad_sexpr::markup::modern_overbars(&s) } else { s }
     }
 
     fn maybe_empty(&self, s: String) -> String {

@@ -1,7 +1,7 @@
-use crate::markup::escape_net_name;
+use ecad_sexpr::markup::escape_net_name;
 use crate::model::*;
 use crate::netlist::natural_order;
-use crate::project::Project;
+use crate::Project;
 use crate::read::ReadError;
 use ecad_geom::{Pt, pt};
 use std::cmp::Ordering;

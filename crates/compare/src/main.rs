@@ -112,7 +112,7 @@ fn find(path: &Path, out: &mut Vec<PathBuf>) {
 type Compared = Result<Option<Vec<Outcome>>, Box<dyn Error + Send + Sync>>;
 
 fn compare(path: &Path, newest: u32, save: Option<&Path>, renderer: &Mutex<Renderer>) -> Compared {
-    let board = Board::parse(std::fs::read_to_string(path)?)?;
+    let board = Board::open(path)?;
     if board.version > newest {
         return Ok(None);
     }
