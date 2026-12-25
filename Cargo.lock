@@ -586,6 +586,7 @@ dependencies = [
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-migrate",
  "ecad-neat",
  "ecad-package",
  "ecad-paper",
@@ -731,6 +732,7 @@ dependencies = [
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-migrate",
  "ecad-neat",
  "ecad-package",
  "ecad-paper",
@@ -1069,6 +1071,19 @@ dependencies = [
  "rayon",
  "ruzstd",
  "serde_json",
+]
+
+[[package]]
+name = "ecad-migrate"
+version = "0.1.0"
+dependencies = [
+ "ecad-altium",
+ "ecad-formats",
+ "ecad-library",
+ "ecad-parts",
+ "ecad-sexpr",
+ "rayon",
+ "zip",
 ]
 
 [[package]]

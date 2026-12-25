@@ -225,6 +225,26 @@ fn libraries_of_eagle_become_parts() {
     assert!(folder.libraries().footprint("My_Parts:SLIM").is_ok());
 }
 
+/// Nothing is lost when two libraries have other parts of the same names.
+#[test]
+fn libraries_with_the_same_names_are_both_kept() {
+    let folder = Folder::new("same-names");
+    let mut found = Found::default();
+    let other = EAGLE.replace("x=\"-1\" y=\"0\" dx=\"1\"", "x=\"-1.5\" y=\"0\" dx=\"1\"");
+    found.add("sensors.lbr", EAGLE.as_bytes());
+    found.add("others.lbr", other.as_bytes());
+    found.add("copy.lbr", EAGLE.as_bytes());
+    let added = Store::at(&folder.0).add(&found, Same::KeepBoth).unwrap();
+    let mut names: Vec<_> = added.iter().map(|a| (&*a.name, a.footprint.as_deref())).collect();
+    names.sort();
+    let all = [
+        ("My_Parts:GAUGE-S", Some("My_Parts:SLIM")),
+        ("My_Parts:GAUGE-S_2", Some("My_Parts:SLIM_2")),
+        ("My_Parts:GAUGE-W", Some("My_Parts:WIDE")),
+    ];
+    assert_eq!(names, all);
+}
+
 #[test]
 fn files_of_kicad_in_a_zip_win_over_those_of_others() {
     let own = [

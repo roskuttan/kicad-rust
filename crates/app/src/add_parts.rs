@@ -160,7 +160,7 @@ impl App {
         !self.looks_only() && self.doc.as_ref().is_some_and(|d| d.is_schematic())
     }
 
-    fn own_parts(&self) -> Option<Store> {
+    pub(crate) fn own_parts(&self) -> Option<Store> {
         self.own_parts.clone().map(Store::at).or_else(Store::of_user)
     }
 

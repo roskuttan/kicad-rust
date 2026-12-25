@@ -139,7 +139,7 @@ pub fn convert(file: &Archive, board: Option<&Document>, sheets: Option<&Sheets>
         }
         c.letters = doc.all("FONT").collect();
         let poured = zones::Poured::read(doc);
-        let mut regions = HashMap::new();
+        let mut regions = BTreeMap::new();
         for r in &doc.rows {
             c.row(r, &book, &poured, &mut regions);
         }
@@ -313,7 +313,7 @@ impl Converter<'_> {
         r: &Row,
         book: &Book,
         poured: &zones::Poured,
-        regions: &mut HashMap<String, String>,
+        regions: &mut BTreeMap<String, String>,
     ) {
         match r.kind.as_str() {
             "LINE" | "ARC" | "POLY" => self.track(r),
