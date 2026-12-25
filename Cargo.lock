@@ -876,9 +876,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-legacy"
+version = "0.1.0"
+dependencies = [
+ "ecad-sexpr",
+]
+
+[[package]]
 name = "ecad-library"
 version = "0.1.0"
 dependencies = [
+ "ecad-legacy",
  "ecad-project",
  "ecad-sexpr",
  "rayon",

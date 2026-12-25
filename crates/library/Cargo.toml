@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ecad-legacy.workspace = true
 ecad-project.workspace = true
 ecad-sexpr.workspace = true
 rayon.workspace = true
