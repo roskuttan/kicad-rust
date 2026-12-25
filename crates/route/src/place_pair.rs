@@ -684,7 +684,7 @@ impl Legs for PairPlacer {
         let at = world.shown(self.node, at, to)?;
         let (ends, _) = world.ends_at(self.node, to, at)?;
         let is_other = ends.items[P].net == self.nets[P] && ends.at != self.from.at;
-        self.necks_from(world, Some(&ends).filter(|_| is_other)?, sizes)
+        self.necks_from(world, is_other.then_some(&ends)?, sizes)
     }
 
     fn follow(&mut self, world: &mut World, ways: &[Chain], target: Option<(Pt, ItemId)>) -> bool {
