@@ -6,7 +6,7 @@ use ecad_geom::Color;
 use ecad_render::{Paint, look};
 use ecad_scene::{Ink, Scene, Source, Surface};
 use ecad_schematic::{
-    Classes, Design, DrawingKind, EditAll, EditError, Field, Item, Nets, Page, Part, Power,
+    Classes, Design, DrawingKind, EditAll, EditError, Field, Item, Nets, Page, Part, Power, Symbol,
     unescape,
 };
 use ecad_sexpr::NodeId;
@@ -67,6 +67,17 @@ impl Pages {
         self.show_again(&path);
         (self.nets, self.classes) = connect(&self.design);
         Ok(result)
+    }
+
+    /// Shows the design as it is in a variant. Tells whether there is such a one.
+    pub(crate) fn choose_variant(&mut self, name: &str) -> bool {
+        let path = self.path().to_owned();
+        if !self.design.choose_variant(name) {
+            return false;
+        }
+        self.show_again(&path);
+        (self.nets, self.classes) = connect(&self.design);
+        true
     }
 
     /// Goes on with another state of the same design.
@@ -249,7 +260,7 @@ impl Pages {
                 (s.node, &s.fields)
             }
             Owner::Symbol(i) => {
-                let s = &page.symbols[i as usize];
+                let s = self.symbol(i);
                 (s.node, &s.fields)
             }
             Owner::Label(i) => {
@@ -266,6 +277,11 @@ impl Pages {
     /// The part that a symbol on this page is.
     pub fn part(&self, symbol: u32) -> &Part {
         &self.design.parts[self.design.sheets[self.sheet].parts.start + symbol as usize]
+    }
+
+    /// A symbol on this page as it is in the variant that is shown.
+    pub fn symbol(&self, symbol: u32) -> &Symbol {
+        self.design.symbol(self.part(symbol))
     }
 
     /// The sheet behind a sheet symbol on this page.

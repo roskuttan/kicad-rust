@@ -41,6 +41,7 @@ use crate::text::Letters;
 use crate::theme;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
+use crate::variants::Variants;
 use ecad_board::{Board, Layer, NetId};
 use ecad_compute::{Choice, Compute};
 use ecad_formats::Imported;
@@ -188,6 +189,7 @@ commands! {
     Tidy "Tidy up the page" "Shift T",
     Around "Draw what a chip needs, or join two" "Shift A",
     Blocks "Make or place a block" "Shift B",
+    Variants "Choose or make a variant" "Shift V",
     Update "Update the board from the schematic" "F8",
     Arrange "Place all parts, or the selected ones" "Shift M",
     Route "Route all connections" "Shift W",
@@ -273,7 +275,7 @@ impl Command {
             || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer);
         views
             || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
-            || matches!(self, Look | What | Preferences | AddParts | MakePart | Signal)
+            || matches!(self, Look | What | Preferences | AddParts | MakePart | Signal | Variants)
     }
 
     /// Whether it is for the flat board only.
@@ -397,6 +399,7 @@ pub struct App {
     pub(crate) made: Option<Weak<Board>>,
     pub(crate) chooser: Option<Chooser>,
     pub(crate) blocks: Option<Blocks>,
+    pub(crate) variants: Option<Variants>,
     pub(crate) followed: Option<Box<Followed>>,
     pub(crate) shelves: Shelves,
     /// The schematic was changed since the board was updated from it.
@@ -497,6 +500,7 @@ impl App {
             made: None,
             chooser: None,
             blocks: None,
+            variants: None,
             followed: None,
             shelves: Shelves::default(),
             behind: false,
@@ -928,6 +932,7 @@ impl App {
             Command::Tidy => self.tidy_page(),
             Command::Around => self.draw_around(),
             Command::Blocks => self.open_blocks(),
+            Command::Variants => self.open_variants(),
             Command::Usual => self.usual_footprints(),
             Command::Check => self.checks.open = !self.checks.open,
             Command::Fill => self.fill_copper(),
@@ -1169,6 +1174,7 @@ impl App {
             || self.prefs_open
             || self.followed.is_some()
             || self.blocks.is_some()
+            || self.variants.is_some()
             || self.chooser.is_some()
     }
 
@@ -1177,6 +1183,7 @@ impl App {
         self.palette.is_some()
             || self.chooser.is_some()
             || self.blocks.is_some()
+            || self.variants.is_some()
             || self.typing.is_some()
             || self.menu.as_ref().is_some_and(|m| m.is_long())
             || self.asks_for_words()
@@ -1194,6 +1201,7 @@ impl App {
         let query = self.palette.as_mut().map(|p| p.query_mut());
         let query = query.or(self.chooser.as_mut().map(|c| c.query_mut()));
         let query = query.or(self.blocks.as_mut().map(|b| b.query_mut()));
+        let query = query.or(self.variants.as_mut().map(|v| v.query_mut()));
         let query = query.or(self.new_part.line());
         let script = self.scripts.line();
         let Some(line) = query.or(typing).or(words).or(script) else {
@@ -1257,7 +1265,11 @@ impl App {
         if self.takes_text() && mods.command && clipboard {
             return self.use_clipboard(key);
         }
-        if self.chooser.is_some() || self.blocks.is_some() || self.new_part.open {
+        if self.chooser.is_some()
+            || self.blocks.is_some()
+            || self.variants.is_some()
+            || self.new_part.open
+        {
             return self.ui.input.keys.push(key);
         }
         if self.palette.is_none() && self.menu.is_none() && self.scripts.takes(key, mods) {
@@ -1395,6 +1407,7 @@ impl App {
                 return;
             }
             (_, Key::Letter('e')) => Command::Edit,
+            (_, Key::Letter('v')) if mods.shift => Command::Variants,
             (_, Key::Letter('v')) => Command::Value,
             (_, Key::Enter) if self.on_sheet_symbol().is_some() => Command::OpenSheet,
             (_, Key::Enter) => Command::Edit,
@@ -1442,6 +1455,7 @@ impl App {
         }
         self.labels();
         self.loose_lines();
+        self.cross_out();
         self.draw_mark();
         self.draw_hand();
         self.guide_marks();

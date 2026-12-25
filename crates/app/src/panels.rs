@@ -61,6 +61,7 @@ impl App {
             || self.numbering.is_some()
             || self.followed.is_some()
             || self.blocks.is_some()
+            || self.variants.is_some()
             || self.question.is_some()
             || self.menu.is_some();
         if self.is_at_start() {
@@ -106,6 +107,7 @@ impl App {
         self.show_numbering(window);
         self.show_followed(window);
         self.show_blocks(window);
+        self.show_variants(window);
         self.search(window);
         self.ask(window);
         if self.file_over {
@@ -151,6 +153,7 @@ impl App {
             self.halves_switch(row.cut_left(HALVES), on_board);
         }
         row.cut_left(12.0);
+        self.variant_sign(&mut row);
 
         let flipped = self.camera.flipped();
         let looks_only = self.looks_only();

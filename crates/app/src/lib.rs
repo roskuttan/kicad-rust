@@ -77,5 +77,6 @@ mod trial;
 pub mod ui;
 pub mod update;
 mod usual;
+mod variants;
 mod welcome;
 pub mod window;

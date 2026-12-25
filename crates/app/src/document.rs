@@ -117,6 +117,10 @@ pub struct Document {
     pub(crate) search: Search,
     pub(crate) filling: Filling,
     pub(crate) laid: crate::clip::Laid,
+    /// Those there are.
+    pub(crate) variants: Vec<ecad_schematic::Variant>,
+    /// Their names are not in the project file yet.
+    pub(crate) names_changed: bool,
 }
 
 const FRONT: [Layer; 6] = [
@@ -271,6 +275,8 @@ impl Document {
             search: Search::Due,
             filling: Filling::default(),
             laid: Default::default(),
+            variants: Vec::new(),
+            names_changed: false,
         };
         doc.redraw();
         doc
@@ -340,10 +346,12 @@ impl Document {
         self.selection.clear();
         self.hover = None;
         self.search = Search::Due;
+        self.variants = self.find_variants();
     }
 
     /// Shows the same layers or the same sheet as an earlier reading of the file.
     pub fn look_like(&mut self, old: &Document) {
+        self.choose_variant(old.variant());
         self.keep_look(&old.layers, old.active);
         if let (Some(old), Some(new)) = (&old.pages, &self.pages) {
             let same = new.design.sheets.iter().position(|s| s.path == old.path());

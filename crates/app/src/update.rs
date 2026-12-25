@@ -282,6 +282,7 @@ impl App {
             Ok(report) => report,
             Err(e) => return self.tell(format!("The board was not updated: {e}"), true),
         };
+        self.agree_on_variant();
         if self.on_schematic() {
             // What is new on the board is selected there, not what was selected here.
             let new = self.other.as_mut().map(|o| std::mem::take(&mut o.doc.selection));
