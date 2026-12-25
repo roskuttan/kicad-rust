@@ -24,6 +24,7 @@ ecad-erc.workspace = true
 ecad-finding.workspace = true
 ecad-fab.workspace = true
 ecad-fill.workspace = true
+ecad-finish.workspace = true
 ecad-formats.workspace = true
 ecad-geom.workspace = true
 ecad-guide.workspace = true

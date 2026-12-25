@@ -8,6 +8,7 @@ mod gerber;
 mod place;
 mod sorting;
 mod stamp;
+mod tester;
 mod zip;
 
 pub use assembly::{Assembly, assembly};
@@ -20,6 +21,7 @@ pub use gerber::{
 };
 pub use place::{PlaceOptions, Side, place};
 pub use stamp::Stamp;
+pub use tester::test_points;
 pub use zip::zip;
 
 use ecad_board::{Board, Layer};

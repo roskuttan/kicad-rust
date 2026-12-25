@@ -6,6 +6,7 @@ use crate::document::Document;
 use crate::input::Key;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, text};
+pub use ecad_board::BLANK;
 use ecad_board::{Board, EditError};
 use ecad_library::Libraries;
 use ecad_schematic::{Audience, Component, Variant};
@@ -15,38 +16,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const ROW: f32 = 24.0;
-
-/// A board with two copper layers and nothing on it.
-pub const BLANK: &str = r#"(kicad_pcb
-	(version 20240108)
-	(generator "ecad")
-	(general (thickness 1.6) (legacy_teardrops no))
-	(paper "A4")
-	(layers
-		(0 "F.Cu" signal)
-		(31 "B.Cu" signal)
-		(32 "B.Adhes" user "B.Adhesive")
-		(33 "F.Adhes" user "F.Adhesive")
-		(34 "B.Paste" user)
-		(35 "F.Paste" user)
-		(36 "B.SilkS" user "B.Silkscreen")
-		(37 "F.SilkS" user "F.Silkscreen")
-		(38 "B.Mask" user)
-		(39 "F.Mask" user)
-		(40 "Dwgs.User" user "User.Drawings")
-		(41 "Cmts.User" user "User.Comments")
-		(42 "Eco1.User" user "User.Eco1")
-		(43 "Eco2.User" user "User.Eco2")
-		(44 "Edge.Cuts" user)
-		(45 "Margin" user)
-		(46 "B.CrtYd" user "B.Courtyard")
-		(47 "F.CrtYd" user "F.Courtyard")
-		(48 "B.Fab" user)
-		(49 "F.Fab" user)
-	)
-	(setup (pad_to_mask_clearance 0))
-	(net 0 "")
-)"#;
 
 /// What an update would do, shown before it is done.
 pub struct Review {
@@ -81,7 +50,7 @@ impl Row {
 impl Document {
     /// A new board for the schematic at this path. Its file is only written when it is saved.
     pub fn blank_board(schematic: &Path) -> Document {
-        let board = Board::parse(BLANK).expect("the blank board is a board");
+        let board = Board::blank();
         let mut doc = Document::new(schematic.with_extension("kicad_pcb"), board);
         doc.versions = Versions::unsaved();
         doc

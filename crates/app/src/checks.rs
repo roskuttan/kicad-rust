@@ -204,24 +204,6 @@ impl Looked {
     }
 }
 
-/// How many places on a board break its rules, and what lies at the first of them. Without
-/// missing connections, and without copper areas too close to one of `told`.
-pub(crate) fn broken_rules(board: &Board, told: &[NodeId]) -> (usize, Vec<NodeId>) {
-    let errors: Vec<Finding> = Looked::at_board(board).found;
-    let areas: Vec<NodeId> = board.zones.iter().map(|z| z.node).collect();
-    let is_told = |f: &Finding| {
-        let has = |nodes: &[NodeId]| f.items.iter().any(|i| nodes.contains(&i.node));
-        matches!(f.kind, Kind::Board(OnBoard::Clearance | OnBoard::HoleClearance))
-            && has(told)
-            && has(&areas)
-    };
-    let errors = errors.into_iter().filter(|f| f.severity == Severity::Error);
-    let mut errors = errors.filter(|f| !is_told(f));
-    let first = errors.next();
-    let nodes = first.iter().flat_map(|f| f.items.iter().map(|i| i.node)).collect();
-    (first.iter().len() + errors.count(), nodes)
-}
-
 /// What to do about a kind of finding, for those that come up often.
 fn remedy(kind: Kind) -> Option<&'static str> {
     let kind = match kind {

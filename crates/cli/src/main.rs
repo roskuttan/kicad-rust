@@ -12,6 +12,7 @@ mod fill;
 mod import;
 mod info;
 mod intent;
+mod make;
 mod join;
 mod mistakes;
 mod netlist;
@@ -96,8 +97,13 @@ ecad: tools for KiCad boards and schematics
       --footprint LIBRARY:NAME  instead of a package
       --small-pads  --large-pads  --description TEXT  --keywords WORDS  --datasheet LINK
       --reference LETTER  --replace  --to FOLDER
+  ecad make SCHEMATIC           the whole way: a board with all parts placed and connected, checked,
+                                and the files for the factory
+      -o BOARD  --to FOLDER     other places for them
+      --seconds NUMBER          stop placing and connecting then
+      --anyway                  write the files even if something is not finished
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
-      --write                   also change the board
+      --write                   also change the board, or make it if there is none
       --delete-extra  --by-reference  --keep-footprints  --locked-too
   ecad variants SCHEMATIC       the versions of a design, and what is different in each
   ecad variants SCHEMATIC NAME  make a version of this name, or change it
@@ -109,7 +115,8 @@ ecad: tools for KiCad boards and schematics
   ecad drc BOARD                find what breaks the design rules; not all checks are there yet
       --errors                  leave out warnings
       --all  --json             add what the project ignores; print for programs
-  ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
+  ecad fab BOARD FOLDER         Gerbers, drill files, part positions and test points for making a
+                                board
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
   ecad advice BOARD             tips about signals, power and noise
@@ -154,6 +161,7 @@ fn main() -> ExitCode {
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["parts", what, words @ ..] => parts::run(what, words),
         ["variants", schematic, words @ ..] => variants::run(schematic, words),
+        ["make", schematic, options @ ..] => make::run(schematic, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
         ["drc", board, options @ ..] => drc::run(board, options),

@@ -145,6 +145,11 @@ const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "tester",
+        args: &["ipcd356"],
+        ours: |job| vec![test_points(job, origin(job.board))],
+    },
+    Case {
         name: "gerbers",
         args: &["gerbers"],
         ours: |job| gerbers(job, &GerberOptions::default()),
@@ -254,7 +259,9 @@ fn compare(
     write: Option<&Path>,
     only: &str,
 ) -> Result<Compared, Failure> {
-    let board = Board::open(path)?;
+    let mut board = Board::open(path)?;
+    // KiCad does so when it opens a board.
+    ecad_connect::settle_nets(&mut board);
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let job = Job { board: &board, name: &name, stamp: &Stamp::now() };
     let unique = path.to_string_lossy().bytes().fold(0u64, |h, b| h.wrapping_mul(31) + b as u64);
@@ -311,10 +318,10 @@ fn export(path: &Path, case: &Case, dir: &Path) -> Result<(), Failure> {
     }
     let tool = std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into());
     let board = work.join(path.file_name().unwrap_or_default());
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
     // A folder for most, a base name for position files.
     let target = match case.args[0] {
         "pos" => {
-            let name = path.file_stem().unwrap_or_default().to_string_lossy();
             let end = match case.name {
                 "pos-csv" => ".csv",
                 "place-gerber-front" => "-pnp_top.gbr",
@@ -323,6 +330,7 @@ fn export(path: &Path, case: &Case, dir: &Path) -> Result<(), Failure> {
             };
             files.join(format!("{name}{end}"))
         }
+        "ipcd356" => files.join(format!("{name}.d356")),
         _ => files.join(""),
     };
     let mut command = Command::new(tool);

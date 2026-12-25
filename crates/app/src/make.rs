@@ -4,46 +4,21 @@
 use crate::app::{App, Request};
 use crate::facts::Unit;
 use crate::input::Key;
-use crate::loose::Loose;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, text};
-use ecad_board::{Board, LayerSet, NetId};
-use ecad_connect::pieces;
-use ecad_fab::{ExcellonOptions, GerberOptions, Job, Stamp};
+use ecad_board::Board;
+use ecad_finish::{About, Doubt, Output, doubts, files};
 use ecad_guide::{Stage, State};
-use ecad_rules::Item;
-use ecad_sexpr::NodeId;
-use ecad_shape::closed::{FaultKind, board_area};
-use ecad_shape::item::Outlines;
-use rayon::prelude::*;
-use std::collections::HashSet;
+use ecad_shape::closed::board_area;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
 
-/// How far curves may be off when it is worked out what touches.
+/// How far curves may be off when the board's edge is worked out.
 const CURVES: i32 = 5_000;
 /// The folder for the files, next to the board.
 const FOLDER: &str = "fabrication";
 const ROW: f32 = 28.0;
-
-/// Something about the board that is most likely not meant.
-#[derive(Clone, PartialEq, Debug)]
-pub struct Doubt {
-    pub text: String,
-    /// What it is about.
-    nodes: Vec<NodeId>,
-    /// Filling the copper areas puts it right.
-    pub can_fill: bool,
-}
-
-/// A finished file that is not written yet.
-struct Output {
-    name: String,
-    /// What it is for.
-    about: &'static str,
-    bytes: Vec<u8>,
-}
 
 /// Everything there is to know about a board before it is made.
 struct Order {
@@ -70,115 +45,14 @@ fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// Areas that were never filled, and those whose copper touches something of another net because
-/// it was moved or drawn there later.
-fn bad_areas(board: &Board) -> [Vec<NodeId>; 2] {
-    let is_copper = |l: LayerSet| !(l & LayerSet::ALL_COPPER).is_empty();
-    let areas = board.zones.iter().filter(|z| z.keepout.is_none() && is_copper(z.layers));
-    let empty = areas.filter(|z| z.fills.is_empty()).map(|z| z.node).collect();
-
-    let outlines = Outlines::without_rules(board, CURVES);
-    let all = pieces(board);
-    let used: HashSet<_> = all.iter().map(|p| p.layer).collect();
-    let touching = used.into_par_iter().flat_map_iter(|layer| {
-        let others: Vec<_> = outlines
-            .on(layer)
-            .filter_map(|i| match i {
-                // A hole that belongs to no net does no harm.
-                Item::Pad(_, p) if p.net == NetId::NONE => None,
-                Item::Track(t) => Some((t.node, t.net, i)),
-                Item::Via(v) => Some((v.node, v.net, i)),
-                Item::Pad(_, p) => Some((p.node, p.net, i)),
-                _ => None,
-            })
-            .map(|(node, net, i)| {
-                let shape = outlines.shape(i, layer);
-                (node, net, shape.bounds(), shape)
-            })
-            .collect();
-        let here = all.iter().filter(move |p| p.layer == layer);
-        here.flat_map(move |p| {
-            let area = p.copper.bounds();
-            let near = others.iter().filter(move |o| o.1 != p.net && o.2.touches(&area));
-            near.filter(|o| p.copper.touches(&o.3, 0)).map(|o| o.0).collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>()
-    });
-    let mut touching: Vec<NodeId> = touching.collect();
-    touching.sort_unstable();
-    touching.dedup();
-    [empty, touching]
-}
-
-/// `old` if the copper areas may have been filled before the last change.
-fn doubts(board: &Board, old: bool) -> Vec<Doubt> {
-    let mut out = Vec::new();
-    let mut add = |text: String, nodes: Vec<NodeId>, can_fill: bool| {
-        out.push(Doubt { text, nodes, can_fill })
-    };
-    let edge = board_area(board, CURVES);
-    if let Some(fault) = edge.faults.first() {
-        let what = match fault.kind {
-            FaultKind::Open => "The board's outline is not closed",
-            _ => "Lines of the board's outline cross each other",
-        };
-        add(what.to_owned(), fault.drawings.iter().flatten().copied().collect(), false);
-    } else if edge.area.is_empty() {
-        add("The board has no outline yet".to_owned(), Vec::new(), false);
-    }
-    let loose = Loose::of(board).lines;
-    let [empty, touching] = bad_areas(board);
-    let (broken, places) = crate::checks::broken_rules(board, &touching);
-    if broken > 0 {
-        let n = count(broken, "place breaks", "places break");
-        add(format!("{n} the rules of this board. F7 lists them"), places, false);
-    }
-    if let Some(first) = loose.first() {
-        let n = count(loose.len(), "connection is", "connections are");
-        add(format!("{n} missing"), first.ends.map(|e| e.node).to_vec(), false);
-    }
-    if old && empty.is_empty() && touching.is_empty() {
-        let text = "The copper areas may be older than the last changes";
-        add(text.to_owned(), Vec::new(), true);
-    }
-    if !empty.is_empty() {
-        let n = count(empty.len(), "copper area is", "copper areas are");
-        add(format!("{n} not filled, so that copper will be missing"), empty, true);
-    }
-    if !touching.is_empty() {
-        let n = count(touching.len(), "place", "places");
-        add(format!("Copper areas touch another net in {n}"), touching, true);
-    }
-    out
-}
-
 fn order(board: &Board, name: &str, old: bool) -> Order {
-    let stamp = &Stamp::now();
-    let job = Job { board, name, stamp };
-    let (doubts, (plots, holes)) = rayon::join(
-        || doubts(board, old),
-        || {
-            let plots = || ecad_fab::gerbers(&job, &GerberOptions::to_make());
-            rayon::join(plots, || ecad_fab::excellon(&job, &ExcellonOptions::default()))
-        },
-    );
-    let archive: Vec<_> = plots.into_iter().chain(holes).collect();
-    let mut files = vec![Output {
-        name: format!("{name}-gerber.zip"),
-        about: "Copper, mask, silkscreen, outline and holes",
-        bytes: ecad_fab::zip(&archive, stamp),
-    }];
-    let builds = ecad_fab::assembly(&job, Default::default());
-    let parts = builds[0].places.text.lines().count().saturating_sub(1);
-    for b in builds {
-        let both = [(b.places, "Where the machine puts the parts"), (b.parts, "Parts to buy")];
-        for (file, about) in both {
-            // Without a row under its head it says nothing.
-            if file.text.lines().nth(1).is_some() {
-                files.push(Output { name: file.name, about, bytes: file.text.into_bytes() });
-            }
-        }
+    let (mut doubts, files) = rayon::join(|| doubts(board, old), || files(board, name));
+    for d in doubts.iter_mut().filter(|d| d.about == About::Rules && !d.nodes.is_empty()) {
+        d.text += ". F7 lists them";
     }
+    let places = format!("{name}-all-pos.csv");
+    let places = files.iter().find(|f| f.name == places);
+    let parts = places.map_or(0, |f| f.bytes.iter().filter(|b| **b == b'\n').count() - 1);
     let edge = board_area(board, CURVES).area;
     let drilled = board.footprints.iter().flat_map(|f| &f.pads).filter(|p| p.drill.is_some());
     Order {
@@ -243,7 +117,7 @@ impl App {
         (step.state == State::Open && left > 0).then(|| Doubt {
             text: format!("{text} not on the board"),
             nodes: Vec::new(),
-            can_fill: false,
+            about: About::Schematic,
         })
     }
 
@@ -345,7 +219,7 @@ impl App {
                     show = Some(d.nodes.clone());
                 }
             }
-            if d.can_fill && !making.written {
+            if d.about == About::Copper && !making.written {
                 let place = row.cut_right(60.0).inset(0.0, 1.0);
                 fill |= self.ui.button(&format!("fill {i}"), place, "Fill", false);
             }
