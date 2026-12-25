@@ -1,11 +1,11 @@
-//! Compares the nets of schematics with those KiCad finds.
+//! Compares the nets and components of schematics with those KiCad finds.
 //!
 //! `ecad-compare --nets FOLDER...` takes every schematic with a project next to it, and those
 //! without one that no other schematic in the folder uses. With `--saved`, it reads the `.net`
 //! files next to the schematics instead of running KiCad.
 
 use ecad_schematic::{Design, Nets, Page};
-use ecad_sexpr::Doc;
+use ecad_sexpr::{Doc, Kind, NodeId};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::error::Error;
@@ -22,6 +22,8 @@ struct Outcome {
     wrong: Vec<String>,
     /// Nets with the right pads and another name.
     names: Vec<String>,
+    /// What is different about components.
+    parts: Vec<String>,
 }
 
 /// Every schematic below `path` that is not just a page of another one.
@@ -48,7 +50,7 @@ pub fn run(files: &[PathBuf], newest: u32, saved: bool) -> ExitCode {
         .with_max_len(1)
         .map(|f| (f, compare(f, newest, saved)))
         .collect();
-    let (mut checked, mut right, mut named, mut nets, mut pads) = (0, 0, 0, 0, 0);
+    let (mut checked, mut right, mut named, mut nets, mut pads, mut listed) = (0, 0, 0, 0, 0, 0);
     for (file, result) in &results {
         match result {
             Ok(None) => {}
@@ -59,6 +61,13 @@ pub fn run(files: &[PathBuf], newest: u32, saved: bool) -> ExitCode {
                 pads += o.pads;
                 right += o.wrong.is_empty() as usize;
                 named += (o.wrong.is_empty() && o.names.is_empty()) as usize;
+                listed += o.parts.is_empty() as usize;
+                if !o.parts.is_empty() {
+                    println!("{}: components differ", file.display());
+                }
+                for line in o.parts.iter().take(6) {
+                    println!("    {line}");
+                }
                 if !o.wrong.is_empty() || !o.names.is_empty() {
                     let (w, n) = (o.wrong.len(), o.names.len());
                     println!("{}: {w} nets differ, {n} have another name", file.display());
@@ -70,8 +79,8 @@ pub fn run(files: &[PathBuf], newest: u32, saved: bool) -> ExitCode {
         }
     }
     println!("{checked} schematics with {nets} nets and {pads} pads");
-    println!("{right} connect the same, {named} also have the same names");
-    if named == checked { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    println!("{right} connect the same, {named} also have the same names, {listed} the same components");
+    if named == checked && listed == checked { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
 type Compared = Result<Option<Outcome>, Box<dyn Error + Send + Sync>>;
@@ -85,9 +94,10 @@ fn compare(file: &Path, newest: u32, saved: bool) -> Compared {
     if design.pages.iter().any(|(_, p)| p.version > newest) {
         return Ok(None);
     }
-    let ours = pads(&Nets::new(&design).to_netlist())?;
+    let ours = Nets::new(&design).to_netlist(&design);
     let theirs = if saved { std::fs::read_to_string(netlist)? } else { export(file)? };
-    let theirs = pads(&theirs)?;
+    let parts = differing_parts(&ours, &theirs)?;
+    let (ours, theirs) = (pads(&ours)?, pads(&theirs)?);
     // Unnumbered parts share their pads' names, so only whole nets can be compared.
     let by_pads = |nets: &BTreeMap<String, BTreeSet<Pad>>| {
         let mut all: BTreeMap<BTreeSet<Pad>, BTreeSet<String>> = BTreeMap::new();
@@ -100,7 +110,7 @@ fn compare(file: &Path, newest: u32, saved: bool) -> Compared {
         let some: Vec<_> = pads.iter().take(6).map(|(r, p)| format!("{r}.{p}")).collect();
         format!("{}{}", some.join(" "), if pads.len() > 6 { " ..." } else { "" })
     };
-    let mut o = Outcome { nets: theirs.len(), ..Outcome::default() };
+    let mut o = Outcome { nets: theirs.len(), parts, ..Outcome::default() };
     o.pads = theirs.values().map(BTreeSet::len).sum();
     let (ours, theirs) = (by_pads(&ours), by_pads(&theirs));
     for (pads, names) in &theirs {
@@ -131,6 +141,73 @@ fn export(file: &Path) -> Result<String, Box<dyn Error + Send + Sync>> {
         let said = String::from_utf8_lossy(&output.stderr).into_owned();
         format!("KiCad failed: {}", said.lines().last().unwrap_or("")).into()
     })
+}
+
+/// Every difference between the components of two netlists.
+fn differing_parts(
+    ours: &str,
+    theirs: &str,
+) -> Result<Vec<String>, Box<dyn Error + Send + Sync>> {
+    let (ours, theirs) = (parts(ours)?, parts(theirs)?);
+    let references: BTreeSet<_> = ours.keys().chain(theirs.keys()).collect();
+    let mut all = Vec::new();
+    for r in references {
+        let empty = BTreeSet::new();
+        let (own, other) = (ours.get(r).unwrap_or(&empty), theirs.get(r).unwrap_or(&empty));
+        all.extend(other.difference(own).map(|f| format!("{r}: only KiCad: {f}")));
+        all.extend(own.difference(other).map(|f| format!("{r}: only ours:  {f}")));
+    }
+    Ok(all)
+}
+
+/// The lines about each component. Those with the same reference are put together.
+type Parts = BTreeMap<String, BTreeSet<String>>;
+
+fn parts(netlist: &str) -> Result<Parts, Box<dyn Error + Send + Sync>> {
+    fn words(doc: &Doc, n: NodeId, out: &mut Vec<String>) {
+        for c in doc.children(n) {
+            match doc.kind(c) {
+                Kind::List => words(doc, c, out),
+                _ => out.push(doc.text(c).into_owned()),
+            }
+        }
+    }
+    let doc = Doc::parse(netlist)?;
+    let mut all = Parts::new();
+    let list = doc.find(doc.root(), "components").ok_or("no components")?;
+    for c in doc.find_all(list, "comp") {
+        let reference = doc.find(c, "ref").and_then(|r| doc.arg(r, 0));
+        let reference = reference.map_or(String::new(), |a| doc.text(a).into_owned());
+        let lines = all.entry(reference).or_default();
+        for n in doc.args(c) {
+            let head = doc.head(n).unwrap_or("");
+            let of = match head {
+                "fields" | "units" => doc.args(n).collect(),
+                _ => vec![n],
+            };
+            for n in of {
+                let mut line = Vec::new();
+                words(&doc, n, &mut line);
+                line = line.iter().map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+                line.retain(|w| !w.is_empty() && w != "value");
+                // The order of units on a page, and of pins in one place, is left to chance.
+                if matches!(head, "tstamps" | "units") {
+                    line[1..].sort();
+                }
+                // What variants change is not covered yet.
+                if head == "variants" {
+                    continue;
+                }
+                let mut line = line.join(" ");
+                // Without a project, KiCad puts the way to the file into its name.
+                if line.contains("Sheetfile ../") {
+                    line = format!("property name Sheetfile {}", line.rsplit('/').next().unwrap_or(""));
+                }
+                lines.insert(line.trim_end().to_owned());
+            }
+        }
+    }
+    Ok(all)
 }
 
 fn pads(netlist: &str) -> Result<BTreeMap<String, BTreeSet<Pad>>, Box<dyn Error + Send + Sync>> {

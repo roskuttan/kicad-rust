@@ -1,40 +1,145 @@
-//! Writes the nets the way `kicad-cli sch export netlist` does.
+//! Writes netlists the way `kicad-cli sch export netlist` does.
 
+use crate::components::{Audience, Component};
+use crate::design::Design;
 use crate::nets::Nets;
-use ecad_sexpr::Doc;
+use ecad_sexpr::{Doc, NodeId};
 use std::cmp::Ordering;
 
 impl Nets {
-    /// The `(nets …)` part of a KiCad netlist, as a file of its own.
-    pub fn to_netlist(&self) -> String {
+    /// A KiCad netlist with all components for the board and the nets.
+    pub fn to_netlist(&self, design: &Design) -> String {
         let mut doc = match Doc::parse("(export (version \"E\"))") {
             Ok(d) => d,
             Err(_) => return String::new(),
         };
-        let mut nets = vec![doc.new_atom("nets")];
+        let mut w = Writer { doc: &mut doc };
+        let components: Vec<NodeId> =
+            design.components(self, Audience::Board).iter().map(|c| w.component(c)).collect();
+        let components = w.list("components", components);
+        let mut nets = Vec::new();
         for (i, net) in self.all.iter().filter(|n| !n.nodes.is_empty()).enumerate() {
-            let field = |doc: &mut Doc, head: &str, value: &str| {
-                let parts = [doc.new_atom(head), doc.new_str(value)];
-                doc.new_list(&parts)
-            };
-            let mut list = vec![doc.new_atom("net")];
-            list.push(field(&mut doc, "code", &(i + 1).to_string()));
-            list.push(field(&mut doc, "name", &net.name));
+            let mut list =
+                vec![w.field("code", &(i + 1).to_string()), w.field("name", &net.name)];
             for n in &net.nodes {
-                let mut node = vec![doc.new_atom("node")];
-                node.push(field(&mut doc, "ref", &n.reference));
-                node.push(field(&mut doc, "pin", &n.pin));
+                let mut node = vec![w.field("ref", &n.reference), w.field("pin", &n.pin)];
                 if !n.name.is_empty() {
-                    node.push(field(&mut doc, "pinfunction", &n.name));
+                    node.push(w.field("pinfunction", &n.name));
                 }
-                node.push(field(&mut doc, "pintype", n.kind.name()));
-                list.push(doc.new_list(&node));
+                node.push(w.field("pintype", n.kind.name()));
+                list.push(w.list("node", node));
             }
-            nets.push(doc.new_list(&list));
+            nets.push(w.list("net", list));
         }
-        let nets = doc.new_list(&nets);
+        let nets = w.list("nets", nets);
+        doc.append(doc.root(), components);
         doc.append(doc.root(), nets);
         doc.write(Default::default())
+    }
+}
+
+struct Writer<'a> {
+    doc: &'a mut Doc,
+}
+
+impl Writer<'_> {
+    fn list(&mut self, head: &str, items: Vec<NodeId>) -> NodeId {
+        let head = self.doc.new_atom(head);
+        let all: Vec<NodeId> = std::iter::once(head).chain(items).collect();
+        self.doc.new_list(&all)
+    }
+
+    fn field(&mut self, head: &str, value: &str) -> NodeId {
+        let value = self.doc.new_str(value);
+        self.list(head, vec![value])
+    }
+
+    /// `(property (name ...) (value ...))`, where a flag has no value.
+    fn property(&mut self, name: &str, value: Option<&str>) -> NodeId {
+        let mut items = vec![self.field("name", name)];
+        items.extend(value.map(|v| self.field("value", v)));
+        self.list("property", items)
+    }
+
+    fn component(&mut self, c: &Component) -> NodeId {
+        let mut out = vec![self.field("ref", &c.reference), self.field("value", &c.value)];
+        let field = |name: &str| c.fields.iter().find(|(n, _)| n == name).map_or("", |(_, v)| v);
+        for (head, value) in [
+            ("footprint", &*c.footprint),
+            ("datasheet", field("Datasheet")),
+            ("description", field("Description")),
+        ] {
+            if !value.is_empty() {
+                out.push(self.field(head, value));
+            }
+        }
+        let fields = c.fields.iter().map(|(name, value)| {
+            let mut items = vec![self.field("name", name)];
+            if !value.is_empty() {
+                items.push(self.doc.new_str(value));
+            }
+            self.list("field", items)
+        });
+        let fields = fields.collect();
+        out.push(self.list("fields", fields));
+        let (library, name) = c.lib_id.split_once(':').unwrap_or(("", &c.lib_id));
+        let source = vec![
+            self.field("lib", library),
+            self.field("part", name),
+            self.field("description", &c.description),
+        ];
+        out.push(self.list("libsource", source));
+        let own = c.fields.iter().take(c.fields.len().saturating_sub(3));
+        for (name, value) in own.chain(&c.sheet_fields) {
+            out.push(self.property(name, Some(value)));
+        }
+        for (name, given) in [
+            ("exclude_from_bom", !c.in_bom),
+            ("exclude_from_sim", !c.in_simulation),
+            ("exclude_from_pos_files", !c.in_position_files),
+            ("dnp", c.dnp),
+        ] {
+            if given {
+                out.push(self.property(name, None));
+            }
+        }
+        if !c.keywords.is_empty() {
+            out.push(self.property("ki_keywords", Some(&c.keywords)));
+        }
+        if !c.filters.is_empty() {
+            out.push(self.property("ki_fp_filters", Some(&c.filters.join(" "))));
+        }
+        if c.same_number_joined {
+            out.push(self.field("duplicate_pin_numbers_are_jumpers", "1"));
+        }
+        if !c.jumpers.is_empty() {
+            let mut groups = Vec::new();
+            for group in &c.jumpers {
+                let pins = group.iter().map(|p| self.field("pin", p)).collect();
+                groups.push(self.list("group", pins));
+            }
+            out.push(self.list("jumper_pin_groups", groups));
+        }
+        let path = vec![self.field("names", &c.sheet_name), self.field("tstamps", &c.sheet_path)];
+        out.push(self.list("sheetpath", path));
+        if !c.classes.is_empty() {
+            let classes = c.classes.iter().map(|name| self.field("class", name)).collect();
+            out.push(self.list("component_classes", classes));
+        }
+        let ids = c.ids.iter().map(|id| self.doc.new_str(id)).collect();
+        out.push(self.list("tstamps", ids));
+        let mut units = Vec::new();
+        for (name, pins) in &c.units {
+            let mut all = Vec::new();
+            for pin in pins {
+                let number = vec![self.field("num", pin)];
+                all.push(self.list("pin", number));
+            }
+            let unit = vec![self.field("name", name), self.list("pins", all)];
+            units.push(self.list("unit", unit));
+        }
+        out.push(self.list("units", units));
+        self.list("comp", out)
     }
 }
 

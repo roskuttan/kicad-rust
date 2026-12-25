@@ -8,7 +8,7 @@ pub fn run(schematic: &str) -> crate::Outcome {
     let read = start.elapsed();
     let nets = Nets::new(&design);
     let connected = start.elapsed() - read;
-    print!("{}", nets.to_netlist());
+    print!("{}", nets.to_netlist(&design));
     for w in &design.warnings {
         eprintln!("warning: {w}");
     }

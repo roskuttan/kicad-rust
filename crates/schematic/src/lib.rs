@@ -4,8 +4,10 @@
 //! used by several sheet symbols appears several times. [`Nets`] tells what connects to what,
 //! under the names KiCad would give.
 
+mod area;
 mod bends;
 mod classes;
+mod components;
 mod connection;
 mod design;
 mod drag;
@@ -22,13 +24,14 @@ mod tidy;
 mod variables;
 
 pub use classes::Classes;
+pub use components::{Audience, Component, Terminal};
 pub use design::{Design, LoadError, Part, PlacedPin, Sheet};
 pub use ecad_edit::EditError;
 pub use edit::Edit;
 pub use graphics::{
     Drawing, DrawingKind, Figure, Margins, Note, NoteBox, Paint, Pen, Table, TextStyle,
 };
-pub use island::Item;
+pub use island::{Item, stacked_numbers};
 pub use ecad_sexpr::markup::{escape_net_name, unescape};
 pub use model::*;
 pub use netlist::natural_order;

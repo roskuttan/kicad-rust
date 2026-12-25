@@ -58,6 +58,10 @@ pub struct LibSymbol {
     /// Footprints, and the name of the pin map that goes with each. The name can be empty.
     pub footprints: Vec<(String, String)>,
     pub pin_maps: Vec<PinMap>,
+    /// Which footprints fit, such as `R_*`.
+    pub filters: Vec<String>,
+    pub keywords: String,
+    pub description: String,
 }
 
 /// Which pads the pins go to, for footprints that number them in their own way.
@@ -205,6 +209,8 @@ pub struct Symbol {
     pub body: u32,
     pub on_board: bool,
     pub in_bom: bool,
+    pub in_simulation: bool,
+    pub in_position_files: bool,
     pub dnp: bool,
     pub fields: Vec<Field>,
     pub instances: Vec<SymbolInstance>,
@@ -310,6 +316,8 @@ pub struct Field {
     pub vertical: bool,
     pub style: TextStyle,
     pub show_name: bool,
+    /// Kept out of netlists.
+    pub private: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -403,6 +411,8 @@ pub struct SheetSymbol {
     pub pen: Pen,
     pub fill: Paint,
     pub on_board: bool,
+    pub in_bom: bool,
+    pub in_simulation: bool,
     pub dnp: bool,
     pub fields: Vec<Field>,
     pub pins: Vec<SheetPin>,

@@ -5,8 +5,8 @@ use crate::model::*;
 use ecad_edit::History;
 use ecad_project::{BusAlias, Image, Paper, Pictures};
 use ecad_geom::{Nm, Pt, parse_mm, pt};
-use ecad_sexpr::{Doc, NodeId};
-use std::collections::HashMap;
+use ecad_sexpr::{Doc, Kind, NodeId};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 #[derive(Debug)]
@@ -256,7 +256,11 @@ impl Reader<'_> {
 
     fn fields(&self, n: NodeId) -> Vec<Field> {
         let field = |p| {
-            let (name, value) = (self.text(p, 0), self.maybe_empty(self.text(p, 1)));
+            let private = self.doc.arg(p, 0).is_some_and(|a| {
+                self.doc.kind(a) == Kind::Atom && self.doc.raw(a) == "private"
+            });
+            let first = private as usize;
+            let (name, value) = (self.text(p, first), self.maybe_empty(self.text(p, first + 1)));
             let value = if name == "Value" { self.overbars(value) } else { value };
             Field {
                 node: p,
@@ -266,6 +270,7 @@ impl Reader<'_> {
                 vertical: self.is_vertical(p),
                 style: self.text_style(p),
                 show_name: self.flag(p, "show_name", false),
+                private,
             }
         };
         self.doc.find_all(n, "property").map(field).collect()
@@ -310,11 +315,23 @@ impl Reader<'_> {
                     .map(|m| PinMap { name: self.text(m, 0), entries: self.pairs(m, "entry") })
                     .collect()
             }),
+            filters: Vec::new(),
+            keywords: String::new(),
+            description: String::new(),
             name,
         };
         for p in doc.find_all(n, "property") {
-            if self.text(p, 0) == "Reference" {
-                s.reference = self.text(p, 1);
+            match self.text(p, 0).as_str() {
+                "Reference" => s.reference = self.text(p, 1),
+                "ki_keywords" => s.keywords = self.text(p, 1),
+                "Description" | "ki_description" => {
+                    s.description = self.maybe_empty(self.text(p, 1));
+                }
+                "ki_fp_filters" => {
+                    let all = self.text(p, 1);
+                    s.filters = all.split_whitespace().map(ecad_sexpr::markup::unescape).collect();
+                }
+                _ => {}
             }
         }
         s.pins.extend(doc.find_all(n, "pin").map(|p| self.lib_pin(p, 1, 1)));
@@ -382,6 +399,23 @@ impl Reader<'_> {
                 .map(|(p, path)| self.symbol_instance(path, self.text(p, 0)))
                 .collect()
         });
+        let mut fields = self.fields(n);
+        // Fields that once said what `exclude_from_sim` says now.
+        let old = [("Sim.Enable", "0"), ("Spice_Netlist_Enabled", "N")];
+        let left_out = fields.iter().any(|f| old.contains(&(f.name.as_str(), f.value.as_str())));
+        fields.retain(|f| old.iter().all(|(name, _)| f.name != *name));
+        let mut names = HashSet::new();
+        for f in &mut fields {
+            let own = ["Reference", "Value", "Footprint", "Datasheet", "Description"];
+            let own = own.iter().find(|o| o.eq_ignore_ascii_case(&f.name));
+            if let Some(name) = own.filter(|o| !names.contains(**o)) {
+                f.name = (*name).to_owned();
+            } else if own.is_some() || names.contains(&f.name) {
+                let free = (1..).map(|i| format!("{}_{i}", f.name)).find(|n| !names.contains(n));
+                f.name = free.unwrap_or_default();
+            }
+            names.insert(f.name.clone());
+        }
         Symbol {
             node: n,
             uuid: self.text_of(n, "uuid"),
@@ -393,8 +427,10 @@ impl Reader<'_> {
             body: self.int(n, "body_style").or_else(|| self.int(n, "convert")).unwrap_or(1),
             on_board: self.yes(n, "on_board"),
             in_bom: self.yes(n, "in_bom"),
+            in_simulation: !self.flag(n, "exclude_from_sim", false) && !left_out,
+            in_position_files: self.yes(n, "in_pos_files"),
             dnp: self.flag(n, "dnp", false),
-            fields: self.fields(n),
+            fields,
             instances,
             alternates: doc
                 .find_all(n, "pin")
@@ -502,6 +538,8 @@ impl Reader<'_> {
             pen,
             fill: self.paint(n, false, pen),
             on_board: self.yes(n, "on_board"),
+            in_bom: self.yes(n, "in_bom"),
+            in_simulation: !self.flag(n, "exclude_from_sim", false),
             dnp: self.flag(n, "dnp", false),
             pins: doc
                 .find_all(n, "pin")

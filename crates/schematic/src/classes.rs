@@ -1,11 +1,9 @@
 //! Which net and which net classes each item of a schematic belongs to.
 
+use crate::area::Area;
 use crate::design::Design;
-use crate::drag::on_segment;
-use crate::graphics::DrawingKind;
 use crate::island::Item;
 use crate::nets::Nets;
-use ecad_geom::{Geometry, Pt};
 use ecad_project::NetClass;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -22,16 +20,17 @@ pub struct Classes {
 impl Classes {
     pub fn new(design: &Design, nets: &Nets) -> Classes {
         // What the schematic itself says, with labels for net classes.
-        let given: Vec<Vec<Given>> = (0..design.sheets.len()).map(|s| areas(design, s)).collect();
+        let given: Vec<Vec<(Area, Vec<String>)>> =
+            (0..design.sheets.len()).map(|s| areas(design, s)).collect();
         let mut names: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         for net in &nets.all {
             let mut found = BTreeSet::new();
             for &(sheet, item) in &net.items {
                 let on = design.page(sheet);
                 if let Item::Directive(i) = item {
-                    found.extend(classes_on(design, sheet, i as usize));
+                    found.extend(named_on(design, sheet, i as usize, "Netclass"));
                 }
-                for area in &given[sheet] {
+                for (area, classes) in &given[sheet] {
                     let inside = match item {
                         Item::Line(i) => {
                             let l = &on.lines[i as usize];
@@ -45,7 +44,7 @@ impl Classes {
                         _ => false,
                     };
                     if inside {
-                        found.extend(area.classes.iter().cloned());
+                        found.extend(classes.iter().cloned());
                     }
                 }
             }
@@ -89,73 +88,20 @@ impl Classes {
     }
 }
 
-/// An area on a sheet where all nets get more classes.
-struct Given {
-    outline: Vec<Pt>,
-    classes: Vec<String>,
+fn areas(design: &Design, sheet: usize) -> Vec<(Area, Vec<String>)> {
+    let with_classes = |a: Area| {
+        let on = a.directives.iter();
+        let classes: Vec<String> =
+            on.flat_map(|&i| named_on(design, sheet, i, "Netclass")).collect();
+        (!classes.is_empty()).then_some((a, classes))
+    };
+    Area::all_on(design.page(sheet)).into_iter().filter_map(with_classes).collect()
 }
 
-fn areas(design: &Design, sheet: usize) -> Vec<Given> {
-    let page = design.page(sheet);
-    let mut all = Vec::new();
-    for d in &page.drawings {
-        let DrawingKind::RuleArea(f) = &d.kind else { continue };
-        let outline = match &f.geometry {
-            Geometry::Polygon(c) => c.points().to_vec(),
-            Geometry::Rect { a, b, .. } => {
-                vec![*a, Pt { x: b.x, y: a.y }, *b, Pt { x: a.x, y: b.y }]
-            }
-            _ => continue,
-        };
-        let edges = || outline.iter().zip(outline.iter().cycle().skip(1));
-        let classes: Vec<String> = (0..page.directives.len())
-            .filter(|&i| edges().any(|(a, b)| on_segment([*a, *b], page.directives[i].at)))
-            .flat_map(|i| classes_on(design, sheet, i))
-            .collect();
-        if !classes.is_empty() {
-            all.push(Given { outline, classes });
-        }
-    }
-    all
-}
-
-/// The net classes that a flag names.
-fn classes_on(design: &Design, sheet: usize, directive: usize) -> Vec<String> {
+/// What a flag says under this name.
+pub(crate) fn named_on(design: &Design, sheet: usize, directive: usize, name: &str) -> Vec<String> {
     let fields = &design.page(sheet).directives[directive].fields;
-    let named = fields.iter().filter(|f| f.name == "Netclass");
+    let named = fields.iter().filter(|f| f.name == name);
     let all = named.map(|f| design.shown(&crate::unescape(&f.value), sheet, fields));
     all.filter(|c| !c.is_empty()).collect()
-}
-
-fn side(a: Pt, b: Pt, p: Pt) -> i64 {
-    let (d, e) = (b - a, p - a);
-    (d.x as i64 * e.y as i64 - d.y as i64 * e.x as i64).signum()
-}
-
-impl Given {
-    fn edges(&self) -> impl Iterator<Item = (Pt, Pt)> {
-        self.outline.iter().copied().zip(self.outline.iter().copied().cycle().skip(1))
-    }
-
-    /// Whether a point is inside or on the edge.
-    fn has(&self, p: Pt) -> bool {
-        let mut inside = false;
-        for (a, b) in self.edges() {
-            if on_segment([a, b], p) {
-                return true;
-            }
-            if (a.y > p.y) != (b.y > p.y) && (side(a, b, p) > 0) == (b.y > a.y) {
-                inside = !inside;
-            }
-        }
-        inside
-    }
-
-    fn touches(&self, from: Pt, to: Pt) -> bool {
-        self.has(from)
-            || self.has(to)
-            || self.edges().any(|(a, b)| {
-                side(a, b, from) != side(a, b, to) && side(from, to, a) != side(from, to, b)
-            })
-    }
 }
