@@ -171,6 +171,25 @@ fn advice_about_a_fast_track_is_taken_with_one_click() {
 }
 
 #[test]
+fn ground_flows_in_with_one_click() {
+    let zone = LINE.find("(zone").unwrap();
+    let bare = format!("{})", &LINE[..zone]);
+    let mut p = Person::at(Document::new("bare.kicad_pcb".into(), Board::parse(&bare).unwrap()));
+    p.waits_for_the_path();
+    p.app.look_at_stage(Stage::Tracks);
+    let title = "DDR_A3 has no ground under it";
+    let i = p.open_in(Stage::Tracks).iter().position(|t| t == title).expect("there is none");
+    p.app.fix_tip(i);
+    p.waits_for_the_path();
+    let zone = &p.doc().board.zones[0];
+    assert!(!zone.fills.is_empty(), "the copper follows by itself");
+    assert!(!p.open_in(Stage::Tracks).iter().any(|t| t == title));
+    // Both are one step.
+    p.command('z');
+    assert!(p.doc().board.zones.is_empty());
+}
+
+#[test]
 fn a_capacitor_goes_to_its_chip_with_one_click() {
     let far = LINE.replacen(
         "(segment",

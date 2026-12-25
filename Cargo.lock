@@ -532,6 +532,7 @@ dependencies = [
  "ecad-arrange",
  "ecad-board",
  "ecad-connect",
+ "ecad-fill",
  "ecad-geom",
  "ecad-guide",
  "ecad-intent",

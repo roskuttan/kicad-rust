@@ -22,5 +22,8 @@ ecad-shape.workspace = true
 ecad-signal.workspace = true
 ecad-sexpr.workspace = true
 
+[dev-dependencies]
+ecad-fill.workspace = true
+
 [lints]
 workspace = true
