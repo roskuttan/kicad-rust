@@ -448,6 +448,29 @@ fn a_pair_changes_sides_with_two_vias() {
 }
 
 #[test]
+fn a_click_on_a_pad_finds_the_way_around_corners() {
+    let wall = |[a, b, c, d]: [i32; 4], id: usize| {
+        format!(
+            "(segment (start {a} {b}) (end {c} {d}) (width 0.25) (locked yes) (layer \"F.Cu\") (net 3) (uuid \"w{id}\"))\n"
+        )
+    };
+    let walls = [[27, 6, 27, 14], [27, 6, 35, 6], [27, 14, 35, 14], [35, 6, 35, 9]];
+    let walls: String = walls.into_iter().zip(1..).map(|(w, id)| wall(w, id)).collect();
+    let text = BOARD.replace("  (via", &(walls + "  (via"));
+    let mut p = Person::at(Document::new("board.kicad_pcb".into(), Board::parse(&text).unwrap()));
+    p.presses(Key::Letter('w'));
+    p.clicks(10.0, 10.0);
+    p.points(30.0, 10.0);
+    p.waits_for_the_router();
+    assert!(p.app.laid().is_some());
+    p.clicks(30.0, 10.0);
+    p.waits_for_the_router();
+    let new = tracks(&p, 1);
+    assert!(ends_at(&new, mm(10.0, 10.0)) && ends_at(&new, mm(30.0, 10.0)), "{new:?}");
+    assert!(p.app.laid().is_none());
+}
+
+#[test]
 fn a_click_where_the_key_has_started_changes_nothing() {
     let mut p = fast();
     p.points(10.0, 20.0);

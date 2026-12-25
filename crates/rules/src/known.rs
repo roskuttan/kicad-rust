@@ -56,6 +56,7 @@ impl Known {
 pub(crate) struct PairName {
     pub base: String,
     pub other_net: Option<NetId>,
+    pub is_positive: bool,
 }
 
 #[derive(Debug, Default)]
@@ -80,9 +81,9 @@ impl Nets {
         let chains = net_chains(board);
         let ids: HashMap<&str, usize> = board.nets.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
         let net = |name: &String| Net {
-            pair: pair_name(name).map(|(base, other, _)| {
+            pair: pair_name(name).map(|(base, other, is_positive)| {
                 let other_net = ids.get(other.as_str()).map(|&i| NetId(i as u32));
-                PairName { base, other_net }
+                PairName { base, other_net, is_positive }
             }),
             chain: chains.get(name).filter(|c| !c.is_empty()).map(|c| {
                 (c.clone(), settings.net_classes.chain_classes.get(c).cloned())

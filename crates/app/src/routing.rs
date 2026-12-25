@@ -1,7 +1,6 @@
 //! The tool that lays tracks, and drags them. The router itself works beside the window, see
 //! `lane.rs`.
 
-use crate::advice::why;
 use crate::app::{App, DOUBLE_CLICK, STEADY};
 use crate::camera::Point;
 use crate::document::{Document, Target};
@@ -767,7 +766,8 @@ impl App {
         let via = if via.0 > 0 { format!("{} / {}", short(via.0), size(via.1)) } else { size(0) };
 
         let needs = self.needed_sizes().filter(|n| n.sizing.reason != Reason::Class);
-        let needs = needs.map(|n| (n.width, n.sizing.width, why(&n.sizing.reason, doc)));
+        let needs =
+            needs.map(|n| (n.width, n.sizing.width, n.sizing.reason.says(|l| doc.layer_name(l))));
         let mut rest = area;
         let head = rest.cut_top(62.0).inset(theme::PADDING, 0.0);
         let kind = Area { y: head.y + 10.0, h: 18.0, ..head };
