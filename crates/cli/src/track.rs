@@ -73,6 +73,11 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
 /// Makes the changes, pours the areas again that were poured, and saves the board.
 pub fn put(board: &mut Board, label: &str, changes: &Changes, out: &str) -> crate::Outcome {
     board.edit(label, |e| changes.apply(e))?;
+    save(board, out)
+}
+
+/// Pours the areas again that were poured, and saves the board.
+pub fn save(board: &mut Board, out: &str) -> crate::Outcome {
     if board.zones.iter().any(|z| !z.fills.is_empty()) {
         let poured = ecad_fill::refill(board.clone());
         board.edit("Fill zones", |e| poured.store(e))?;

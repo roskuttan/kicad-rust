@@ -218,6 +218,8 @@ struct Known {
     items: HashMap<NodeId, NodeId>,
     net_codes: HashMap<String, i64>,
     last_net: Option<NodeId>,
+    /// The group that each id is in, and its place there.
+    members: Option<HashMap<String, (NodeId, NodeId)>>,
 }
 
 /// From this many searches on it is faster to make a list.
@@ -287,6 +289,7 @@ impl Edit<'_> {
         let doc = &mut self.board.doc;
         self.known.items.clear();
         self.known.searches = 0;
+        self.known.members = None;
         let ids: HashSet<String> = gone.iter().filter_map(|&n| id(doc, n)).collect();
         let parents: HashSet<NodeId> = found.iter().filter_map(|f| f.footprint).collect();
         for &parent in &parents {
@@ -312,6 +315,7 @@ impl Edit<'_> {
 
     /// Makes copies in the same place, with ids of their own. Gives the copies.
     pub fn duplicate(&mut self, nodes: &[NodeId]) -> Result<Vec<NodeId>, EditError> {
+        self.known.members = None;
         let found = self.find(nodes)?;
         if let Some(part) = found.iter().find(|f| f.footprint.is_some()) {
             return Err(EditError::PartOfAnother(part.node));
@@ -355,7 +359,11 @@ impl Edit<'_> {
             doc.append(node, id);
         }
         doc.append(doc.root(), node);
+        if is_group(doc, node) {
+            self.known.members = None;
+        }
         self.changed.insert(node);
+        self.know(node);
         Ok(node)
     }
 
@@ -363,17 +371,21 @@ impl Edit<'_> {
     pub fn join_group(&mut self, node: NodeId, like: NodeId) -> Result<(), EditError> {
         let doc = &mut self.board.doc;
         let (Some(new), Some(old)) = (id(doc, node), id(doc, like)) else { return Ok(()) };
-        let member = |g: NodeId| {
-            let members = doc.find(g, "members")?;
-            let member = doc.args(members).find(|&m| doc.text(m) == *old)?;
-            Some((g, member))
-        };
-        let mut groups = doc.args(doc.root()).filter(|&n| is_group(doc, n));
-        let Some((group, member)) = groups.find_map(member) else { return Ok(()) };
-        drop(groups);
+        let members = self.known.members.get_or_insert_with(|| {
+            let groups = doc.args(doc.root()).filter(|&n| is_group(doc, n));
+            let members = groups.filter_map(|g| Some((g, doc.find(g, "members")?)));
+            let members = members.flat_map(|(g, all)| doc.args(all).map(move |m| (g, m)));
+            let mut by_id = HashMap::new();
+            for (group, member) in members {
+                by_id.entry(doc.text(member).into_owned()).or_insert((group, member));
+            }
+            by_id
+        });
+        let Some(&(group, member)) = members.get(&*old) else { return Ok(()) };
         let copy = doc.copy(member);
         doc.set_str(copy, &new);
         doc.insert_after(member, copy);
+        members.insert(new, (group, copy));
         self.changed.insert(group);
         Ok(())
     }
@@ -560,10 +572,18 @@ impl Edit<'_> {
         f: impl FnOnce(&mut Doc) -> R,
     ) -> Result<R, EditError> {
         self.touch(node)?;
+        if is_group(&self.board.doc, node) {
+            self.known.members = None;
+        }
         Ok(f(&mut self.board.doc))
     }
 
     // ---- help ------------------------------------------------------------------------------
+
+    /// To be called when groups got other members.
+    pub(crate) fn forget_groups(&mut self) {
+        self.known.members = None;
+    }
 
     /// Notes that an item changes.
     pub(crate) fn touch(&mut self, node: NodeId) -> Result<(), EditError> {
