@@ -17,6 +17,8 @@ struct Options<'a> {
     wind: f64,
     picture: Option<&'a str>,
     only_netlist: bool,
+    over_time: bool,
+    table: Option<&'a str>,
     all: bool,
 }
 
@@ -58,6 +60,14 @@ impl<'a> Options<'a> {
                 }
                 ["--netlist", rest @ ..] => {
                     out.only_netlist = true;
+                    rest
+                }
+                ["--over-time", rest @ ..] => {
+                    out.over_time = true;
+                    rest
+                }
+                ["--table", file, rest @ ..] => {
+                    out.table = Some(file);
                     rest
                 }
                 ["--all", rest @ ..] => {
@@ -108,6 +118,10 @@ fn watts(watts: f64) -> String {
     amps(watts).replace('A', "W")
 }
 
+fn seconds(seconds: f64) -> String {
+    amps(seconds).replace('A', "s")
+}
+
 fn volts(volts: f64) -> String {
     amps(volts).replace('A', "V")
 }
@@ -130,7 +144,11 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let intent = Intent::of(&board, &roles, &rules);
     let bench = Bench::new(&board, &roles, &intent, &options.settings(&board, &roles)?);
     if options.only_netlist {
-        print!("{}", bench.to_spice(Work::Normal));
+        let text = match options.over_time {
+            true => bench.story_as_spice(&bench.run(Work::Normal)?, &bench.run(Work::Most)?),
+            false => bench.to_spice(Work::Normal),
+        };
+        print!("{text}");
         return Ok(ExitCode::SUCCESS);
     }
     let body = Body::new(&board).ok_or("this board has no size")?;
@@ -181,6 +199,36 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
         ]);
     }
     table(&rows);
+
+    match &runs.story {
+        Ok(story) => {
+            println!("\nPlugged in, and then all chips take their most at once");
+            let rows = story.courses.iter().filter(|c| options.all || c.rest.abs() > 0.5).map(|c| {
+                vec![
+                    net(c.net).to_owned(),
+                    c.up.map_or("never up".into(), |t| format!("up after {}", seconds(t))),
+                    if c.peak.abs() > 1.05 * c.rest.abs() { format!("jumps to {}", volts(c.peak)) } else { String::new() },
+                    if (c.dip / c.rest) < 0.998 { format!("falls to {} of {}", volts(c.dip), volts(c.rest)) } else { String::new() },
+                ]
+            });
+            table(&rows.collect::<Vec<_>>());
+            for p in story.plugged.iter().filter(|p| options.all || p.peak > 0.01) {
+                println!("  {} takes up to {} at first", net(bench.inputs[p.input].net), amps(p.peak));
+            }
+            if let Some(file) = options.table {
+                let mut text = "seconds".to_owned();
+                for c in &story.courses {
+                    text += &format!(",{}", net(c.net));
+                }
+                for (i, t) in story.times.iter().enumerate() {
+                    text += &format!("\n{t:e}");
+                    story.courses.iter().for_each(|c| text += &format!(",{:.5}", c.volts[i]));
+                }
+                std::fs::write(file, text + "\n")?;
+            }
+        }
+        Err(why) => println!("\nOver time: {why}"),
+    }
 
     let is_shown = |w: &&Way| options.all || w.to.first().is_some_and(|r| r.volts.abs() >= 1e-3);
     let ways: Vec<&Way> = losses.ways.iter().filter(is_shown).collect();
