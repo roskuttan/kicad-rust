@@ -120,6 +120,8 @@ pub struct Hole {
 /// An area that is filled with the copper of a net.
 #[derive(Clone, Debug)]
 pub struct Plane {
+    /// Its place in the board's list of zones.
+    pub zone: usize,
     pub net: u32,
     pub layers: u32,
     pub outline: Outline,
@@ -356,7 +358,7 @@ impl Task {
         for (i, links) in contacts.links.iter().enumerate() {
             links.iter().filter(|&&j| contacts.items[j as usize].net == contacts.items[i].net).for_each(|&j| groups.join(i, j as usize));
         }
-        let zones = plane_zones(board);
+        let zones: Vec<&Zone> = plane_zones(board).map(|z| z.1).collect();
         let mut pins = Vec::new();
         let mut by_name: HashMap<(String, u64), usize> = HashMap::new();
         let custom = [Kind::TrackWidth, Kind::ViaDiameter, Kind::HoleSize, Kind::Clearance].iter().any(|&k| rules.has_custom(k));
@@ -672,16 +674,16 @@ fn split(thing: Thing) -> Vec<Thing> {
     thing.solid.parts.chunks(TOGETHER).map(part).collect()
 }
 
-fn plane_zones(board: &Board) -> Vec<&Zone> {
-    let is_plane = |z: &&Zone| z.keepout.is_none() && z.teardrop.is_none() && z.net != NetId::NONE;
-    let has_ring = |z: &&Zone| z.outline.first().is_some_and(|c| ecad_shape::item::ring_of(c).len() > 2);
-    let on_copper = |z: &&Zone| board.layers.iter().any(|l| l.layer.is_copper() && z.layers.contains(l.layer));
-    board.zones.iter().filter(is_plane).filter(has_ring).filter(on_copper).collect()
+fn plane_zones(board: &Board) -> impl Iterator<Item = (usize, &Zone)> {
+    let is_plane = |z: &Zone| z.keepout.is_none() && z.teardrop.is_none() && z.net != NetId::NONE;
+    let has_ring = |z: &Zone| z.outline.first().is_some_and(|c| ecad_shape::item::ring_of(c).len() > 2);
+    let on_copper = |z: &Zone| board.layers.iter().any(|l| l.layer.is_copper() && z.layers.contains(l.layer));
+    board.zones.iter().enumerate().filter(move |(_, z)| is_plane(z) && has_ring(z) && on_copper(z))
 }
 
 fn planes(r: &Reader<'_>, nets: &mut [Net]) -> Vec<Plane> {
     let mut planes = Vec::new();
-    for z in plane_zones(r.board) {
+    for (zone, z) in plane_zones(r.board) {
         let layers = r.mask(z.layers);
         let mut set = PolySet::new();
         // The first ring is the outline and the others are holes in it.
@@ -692,6 +694,7 @@ fn planes(r: &Reader<'_>, nets: &mut [Net]) -> Vec<Plane> {
             net.planes.push(planes.len() as u32);
         }
         planes.push(Plane {
+            zone,
             net: z.net.0,
             layers,
             bounds: set.bounds(),

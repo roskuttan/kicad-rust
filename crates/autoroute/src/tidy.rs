@@ -1,9 +1,10 @@
 //! Makes tracks out of the steps on the grid: straight and diagonal, as short as they get, and
 //! with the exact clearance to everything else.
 
-use crate::route::{Router, Wire};
+use crate::route::{NetRoute, Router, Wire};
 use crate::task::{SLACK, Task};
 use crate::world::{Handle, Piece, World};
+use ecad_connect::Gap;
 use ecad_geom::{Angle, Vec2};
 use std::collections::{BTreeMap, HashMap};
 
@@ -98,27 +99,38 @@ fn elbows(a: Vec2, b: Vec2) -> [Vec2; 2] {
     [a + step, b - step]
 }
 
-/// Makes the final tracks of a routed board.
-pub fn finish<'a>(router: &mut Router<'a>) -> Tidy<'a> {
-    let before = router.missing() as usize;
-    let mut best = finished(router);
-    let (mut least, mut routes) = (count_open(router), router.routes.clone());
-    for _ in 0..5 {
-        if least <= before || router.is_stopped() {
+/// Makes the final tracks of a routed board. `look` tells which connections are really open with some
+/// tracks, and lets the router learn why. Gives them for the final tracks, too, if it was asked.
+pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<'a>) -> Vec<Gap>) -> (Tidy<'a>, Option<Vec<Gap>>) {
+    const TRIES: usize = 6;
+    let expected = router.routes.iter().map(|r| r.missing as usize).sum();
+    let mut best: Option<(Vec<Gap>, Vec<NetRoute>, Tidy<'a>)> = None;
+    for _ in 0..TRIES {
+        let tidy = finished(router);
+        if router.is_stopped() {
+            match best {
+                None => return (tidy, None),
+                Some(_) => break,
+            }
+        }
+        let gaps = look(router, &tidy);
+        router.say(|| format!("{} connections are really open, {expected} were expected", gaps.len()));
+        let open = gaps.len();
+        if best.as_ref().is_none_or(|b| open < b.0.len()) {
+            best = Some((gaps, router.routes.clone(), tidy));
+        }
+        if open <= expected {
             break;
         }
         // Some ways did not fit after all. Now that it knows where, others may be better.
         router.back_to_grid();
         let nets = router.nets();
+        router.mend(&nets);
         router.rescue(&nets);
-        let new = finished(router);
-        let open = count_open(router);
-        if open < least {
-            (least, routes, best) = (open, router.routes.clone(), new);
-        }
     }
+    let (gaps, routes, tidy) = best.unwrap();
     router.restore(routes);
-    best
+    (tidy, Some(gaps))
 }
 
 fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {

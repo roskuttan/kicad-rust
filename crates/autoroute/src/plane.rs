@@ -7,7 +7,7 @@
 use crate::grid::{BLOCKED, FREE, Grid, Maps, SQUARE, USE_BITS};
 use crate::own::Own;
 use crate::task::{Plane, Task};
-use crate::solid::{Part, Solid};
+use crate::solid::{Outline, Part, Solid};
 use ecad_connect::Groups;
 use ecad_geom::Vec2;
 
@@ -80,7 +80,7 @@ impl Rows {
 #[derive(Clone, Debug)]
 pub struct Sheet {
     net: u32,
-    plane: u32,
+    pub plane: u32,
     pub layer: usize,
     /// The map that says where it fits.
     pub map: usize,
@@ -91,6 +91,46 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    /// Takes away the points and spokes where the real copper is not, though nothing is in its way.
+    /// Gives how many there were. The net itself must not be counted in the maps.
+    pub fn correct(&mut self, maps: &Maps, real: &Outline) -> usize {
+        let grid = &maps.grid;
+        let mut count = 0;
+        for (i, row) in self.rows.rows.iter_mut().enumerate() {
+            let y = self.rows.first + i;
+            let cells = &maps.tracks[self.map].cells[self.layer * grid.sheet + y * grid.columns..];
+            let sides = real.crossings(grid.point(y * grid.columns).y);
+            let has_copper = |x: u16| sides.partition_point(|&s| s <= grid.point(x as usize).x) % 2 == 1;
+            let is_free = |x: u16| {
+                let owner = cells[x as usize] & BLOCKED;
+                (owner == FREE || owner == self.net) && cells[x as usize] >> USE_BITS == 0
+            };
+            let mut runs: Vec<(u16, u16)> = Vec::new();
+            for x in row.iter().flat_map(|r| r.0..r.1) {
+                if is_free(x) && !has_copper(x) {
+                    count += 1;
+                    continue;
+                }
+                match runs.last_mut() {
+                    Some(r) if r.1 == x => r.1 += 1,
+                    _ => runs.push((x, x + 1)),
+                }
+            }
+            *row = runs;
+        }
+        let cells = &maps.tracks[self.map].cells[self.layer * grid.sheet..];
+        self.spokes.retain(|s| {
+            let is_free = |&n: &u32| {
+                let owner = cells[n as usize] & BLOCKED;
+                (owner == FREE || owner == self.net) && cells[n as usize] >> USE_BITS == 0
+            };
+            let is_there = !s.nodes.iter().all(is_free) || s.nodes.iter().all(|&n| real.contains(grid.point(n as usize)));
+            count += !is_there as usize;
+            is_there
+        });
+        count
+    }
+
     /// The points that spokes need: layer, column and row.
     pub fn bridges<'a>(&'a self, grid: &'a Grid) -> impl Iterator<Item = (usize, usize, usize)> + 'a {
         let nodes = self.spokes.iter().flat_map(|s| &s.nodes);

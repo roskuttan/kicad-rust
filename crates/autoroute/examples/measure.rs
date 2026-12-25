@@ -1,11 +1,10 @@
 //! Takes the tracks off finished boards, routes them again, and lets KiCad compare both.
 
-use ecad_autoroute::{Outcome, outcome, route::Router, strip, task::Task};
+use ecad_autoroute::{Outcome, outcome, real::gaps, route::Router, strip, task::Task};
 use ecad_board::Board;
 use ecad_compute::Watch;
-use ecad_connect::Network;
 use ecad_rules::Rules;
-use ecad_shape::{Places, item::Outlines};
+use ecad_shape::Places;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -39,13 +38,8 @@ fn check(board: &Path, before: &HashSet<String>, is_known: bool) -> Option<BTree
 }
 
 /// The connections that are missing once the zones are poured, counted as KiCad does.
-fn gaps(board: &Board, log: bool) -> usize {
-    let mut board = board.clone();
-    let poured = ecad_fill::refill(board.clone());
-    poured.show(&mut board);
-    ecad_connect::settle_nets(&mut board);
-    let outlines = Outlines::without_rules(&board, 5_000);
-    let gaps = Network::new(&outlines).gaps();
+fn count_gaps(board: &Board, rules: &Rules, log: bool) -> usize {
+    let gaps = gaps(board, rules);
     for g in gaps.iter().take(if log { 10 } else { 0 }) {
         eprintln!("gap: {g:?}");
     }
@@ -108,7 +102,7 @@ fn main() {
             eprintln!("routed in {:?}", start.elapsed());
         }
         let routed_in = start.elapsed();
-        let Outcome { copper: new, open: left, .. } = outcome(&mut router);
+        let Outcome { copper: new, open: left, .. } = outcome(&mut router, &board, &rules);
         if router.log {
             eprintln!("step {:.4} mm, tidied in {:?}: {:.0} mm, {} pieces", step / 1e6, start.elapsed() - routed_in, new.length(), new.tracks.len());
             for o in left.iter().take(10) {
@@ -145,7 +139,7 @@ fn main() {
             }
         }
         if !with_drc {
-            open = gaps(&routed, router.log).to_string();
+            open = count_gaps(&routed, &rules, router.log).to_string();
         }
         if router.log && open.split('/').next() != Some(&missing.to_string()) {
             eprintln!("the router thinks that {missing} are open");

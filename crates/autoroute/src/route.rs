@@ -3,12 +3,13 @@
 
 use crate::grid::{BLOCKED, FREE, Maps, SQUARE, Span, TrackMap, USE_BITS};
 use crate::plane::{Islands, Sheet, join_covered, sheets};
-use crate::solid::{Part, closest};
+use crate::solid::{Outline, Part, closest};
 use crate::own::Own;
 use crate::search::{Costs, Planes, Port, Query, Scratch, Window};
 use crate::task::Task;
 use crate::tidy::{PlacedVia, Strand};
 use crate::world::{Piece, World};
+use ecad_board::Layer;
 use ecad_compute::Watch;
 use ecad_connect::Groups;
 use ecad_geom::Vec2;
@@ -586,7 +587,6 @@ impl<'a> Router<'a> {
         out
     }
 
-    /// The pieces of a net's planes, which must not be counted in the maps.
     /// The pieces of a net's planes. `own` says where the net is counted in the maps, if it is.
     fn islands(&self, net: u32, own: Option<&Own>) -> Option<Islands> {
         let sheets = &self.sheets[net as usize];
@@ -1014,6 +1014,19 @@ impl<'a> Router<'a> {
             let is_impossible = region_of.get(&joining) != region_of.get(&part_of[from]);
             open.push(Open { net, from: center(from), to: center(to), is_impossible });
         }
+    }
+
+    /// Learns where the planes of a net really have copper. `real` tells it for a zone and a layer.
+    pub fn correct(&mut self, net: u32, real: impl Fn(usize, Layer) -> Outline) {
+        let spans = self.routes[net as usize].spans.clone();
+        self.maps.count(&spans, false);
+        let mut count = 0;
+        for s in &mut self.sheets[net as usize] {
+            let outline = real(self.task.planes[s.plane as usize].zone, self.task.layers[s.layer]);
+            count += s.correct(&self.maps, &outline);
+        }
+        self.maps.count(&spans, true);
+        self.say(|| format!("the planes of net {net} have no copper at {count} points where it was expected"));
     }
 
     /// Takes away a wire, and what leads nowhere without it.
