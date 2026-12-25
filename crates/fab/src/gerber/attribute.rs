@@ -23,6 +23,19 @@ pub enum Function {
     GlobalFiducial,
     LocalFiducial,
     CastellatedPad,
+    ViaDrill,
+    BackDrill,
+    CastellatedDrill,
+    PressFitDrill,
+    PadDrill,
+    PadSlot,
+    MechanicalDrill,
+    MechanicalSlot,
+    Filling,
+    Capping,
+    Covering,
+    Plugging,
+    Tenting,
 }
 
 impl Function {
@@ -44,7 +57,23 @@ impl Function {
             Function::GlobalFiducial => "FiducialPad,Global",
             Function::LocalFiducial => "FiducialPad,Local",
             Function::CastellatedPad => "CastellatedPad",
+            Function::ViaDrill => "ViaDrill",
+            Function::BackDrill => "BackDrill",
+            Function::CastellatedDrill => "CastellatedDrill",
+            Function::PressFitDrill => "ComponentDrill,PressFit",
+            Function::PadDrill | Function::PadSlot => "ComponentDrill",
+            Function::MechanicalDrill | Function::MechanicalSlot => "MechanicalDrill",
+            Function::Filling => "Other,Filling",
+            Function::Capping => "Other,Capping",
+            Function::Covering => "Other,Covering",
+            Function::Plugging => "Other,Plugging",
+            Function::Tenting => "Other,Tenting",
         }
+    }
+
+    /// Slots are milled, so they must not share an aperture with round holes.
+    pub fn is_slot(self) -> bool {
+        matches!(self, Function::PadSlot | Function::MechanicalSlot)
     }
 }
 

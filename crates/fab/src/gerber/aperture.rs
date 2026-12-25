@@ -140,6 +140,9 @@ impl Apertures {
     pub fn write(&self, out: &mut String) {
         self.write_macros(out);
         for (i, a) in self.list.iter().enumerate() {
+            if a.function.is_slot() {
+                out.push_str("G04 aperture for slot hole*\n");
+            }
             if a.function != Function::None {
                 let _ = writeln!(out, "%TA.AperFunction,{}*%", a.function.name());
             }

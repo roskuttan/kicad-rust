@@ -9,7 +9,7 @@ mod stamp;
 
 pub use drill::{Zeros, report};
 pub use excellon::{ExcellonOptions, excellon};
-pub use gerber::{GerberOptions, gerbers};
+pub use gerber::{GerberDrillOptions, GerberOptions, gerber_drills, gerbers};
 pub use place::{PlaceOptions, Side, place};
 pub use stamp::Stamp;
 

@@ -6,6 +6,7 @@ mod cross;
 mod dash;
 mod ending;
 mod hatch;
+mod holes;
 mod job;
 mod layer;
 mod mask;
@@ -20,6 +21,7 @@ use crate::{File, Job, copper_number};
 use ecad_board::{Board, Layer};
 use ecad_geom::{MM, Pt, round};
 use ecad_scene::Copper;
+pub use holes::{GerberDrillOptions, gerber_drills};
 use rayon::prelude::*;
 use std::fmt::Write;
 
@@ -50,7 +52,9 @@ pub fn gerbers(job: &Job, options: &GerberOptions) -> Vec<File> {
     let layers = plotted_layers(board);
     let plot = |&layer: &Layer| {
         let writer = layer::plot(&shared, layer);
-        File { name: file_name(job, layer), text: writer.finish(header(job, layer)) }
+        let (function, polarity) = function(board, layer);
+        let text = writer.finish(header(job, &function, polarity));
+        File { name: file_name(job, layer), text }
     };
     let mut files: Vec<File> = layers.par_iter().map(plot).collect();
     let listed: Vec<_> = layers.iter().zip(&files).map(|(&l, f)| (l, f.name.as_str())).collect();
@@ -207,14 +211,14 @@ fn registration(board: &Board) -> String {
     format!("PX{:x}PY{:x}", at.x, at.y)
 }
 
-fn header(job: &Job, layer: Layer) -> String {
+/// The lines before the apertures. `function` tells what the file is for.
+fn header(job: &Job, function: &str, polarity: &str) -> String {
     let stamp = job.stamp;
     let mut out = String::new();
     let _ = writeln!(out, "%TF.GenerationSoftware,{0},{0},{1}*%", stamp.program, stamp.version);
     let _ = writeln!(out, "%TF.CreationDate,{}+00:00*%", stamp.time);
     let _ = writeln!(out, "%TF.ProjectId,{}*%", project(job).join(","));
     let _ = writeln!(out, "%TF.SameCoordinates,{}*%", registration(job.board));
-    let (function, polarity) = function(job.board, layer);
     let _ = writeln!(out, "%TF.FileFunction,{function}*%");
     if !polarity.is_empty() {
         let _ = writeln!(out, "%TF.FilePolarity,{polarity}*%");

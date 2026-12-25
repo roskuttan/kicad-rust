@@ -30,7 +30,7 @@ const CASES: &[Case] = &[
         args: &["drill", "--generate-report"],
         ours: |job| {
             let mut files = excellon(job, &ExcellonOptions::default());
-            files.push(report(job, "drl", true));
+            files.push(report(job, ".drl", true));
             files
         },
     },
@@ -55,7 +55,7 @@ const CASES: &[Case] = &[
                 ..Default::default()
             };
             let mut files = excellon(job, &options);
-            files.push(report(job, "drl", false));
+            files.push(report(job, ".drl", false));
             files
         },
     },
@@ -75,6 +75,22 @@ const CASES: &[Case] = &[
                 ..Default::default()
             };
             excellon(job, &options)
+        },
+    },
+    Case {
+        name: "drill-gerber",
+        args: &[
+            "drill",
+            "--format=gerber",
+            "--drill-origin=plot",
+            "--generate-report",
+            "--generate-tenting",
+        ],
+        ours: |job| {
+            let options = GerberDrillOptions { origin: origin(job.board), tenting: true };
+            let mut files = gerber_drills(job, &options);
+            files.push(report(job, "-drl.gbr", false));
+            files
         },
     },
     Case {
@@ -225,6 +241,8 @@ fn compare(
         let mut theirs = BTreeMap::new();
         for file in std::fs::read_dir(&dir)?.flatten() {
             let text = String::from_utf8_lossy(&std::fs::read(file.path())?).into_owned();
+            // KiCad writes a comma where the format wants a dot.
+            let text = text.replace("%TF,FileFunction", "%TF.FileFunction");
             theirs.insert(file.file_name().to_string_lossy().into_owned(), text);
         }
         if theirs.is_empty() {

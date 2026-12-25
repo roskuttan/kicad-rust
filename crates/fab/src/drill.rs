@@ -121,17 +121,18 @@ fn ordered(a: Layer, b: Layer) -> (Layer, Layer) {
     if a.copper_depth() <= b.copper_depth() { (a, b) } else { (b, a) }
 }
 
-/// The item a hole belongs to. Only the Gerber drill files, still to come, name it.
-#[allow(dead_code)]
+/// The item a hole belongs to.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum From<'a> {
     Via(&'a Via),
-    Pad { pad: &'a Pad, footprint: usize },
+    /// Its part, as a place in the board's list.
+    Pad {
+        footprint: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Hole<'a> {
-    #[allow(dead_code)]
     pub from: From<'a>,
     pub plated: bool,
     pub usage: Use,
@@ -335,7 +336,7 @@ fn pads(board: &Board, kind: SpanKind) -> impl Iterator<Item = Hole<'_>> {
             _ => Use::Pad,
         };
         wanted.then(|| Hole {
-            from: From::Pad { pad: p, footprint },
+            from: From::Pad { footprint },
             plated,
             usage,
             at: p.position,
@@ -353,7 +354,7 @@ fn backdrilled(board: &Board, span: Span) -> Vec<Hole<'_>> {
     let depth = drill_depth(board, span.start, span.end);
     let vias = board.vias.iter().map(|v| (v.node, From::Via(v), v.position, Angle::ZERO));
     let pads = all_pads(board)
-        .map(|(footprint, pad)| (pad.node, From::Pad { pad, footprint }, pad.position, pad.angle));
+        .map(|(footprint, pad)| (pad.node, From::Pad { footprint }, pad.position, pad.angle));
     let hole = |(node, from, at, angle)| {
         backdrills(board, node, enabled).filter(|b| b.span == span).map(move |b| Hole {
             from,
@@ -411,16 +412,17 @@ fn drill_depth(board: &Board, from: Layer, to: Layer) -> Nm {
     total
 }
 
-/// Lists all drill files with their tools and hole counts, for people to read. `extension` is
-/// that of the drill files, `merged` tells that all through holes are in one file.
-pub fn report(job: &Job, extension: &str, merged: bool) -> crate::File {
+/// Lists all drill files with their tools and hole counts, for people to read. `ending` is
+/// that of the drill files, such as `.drl` or `-drl.gbr`. `merged` tells that all through holes are
+/// in one file.
+pub fn report(job: &Job, ending: &str, merged: bool) -> crate::File {
     const LINE: &str = "    =============================================================\n";
     let board = job.board;
     let name = |l: Layer| {
         let def = board.layers.iter().find(|d| d.layer == l);
         def.and_then(|d| d.user_name.clone()).unwrap_or_else(|| l.name())
     };
-    let file_name = |s: &Span| format!("{}{}.{extension}", job.name, s.suffix(board));
+    let file_name = |s: &Span| format!("{}{}{ending}", job.name, s.suffix(board));
     let mut out = format!(
         "Drill report for {}.kicad_pcb\nCreated on {}\n\nCopper Layer Stackup:\n{LINE}",
         job.name, job.stamp.time
