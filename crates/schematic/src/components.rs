@@ -67,7 +67,11 @@ pub struct Terminal {
     pub number: String,
     pub net: String,
     pub name: String,
+    /// The name and the number together, `EN_7`, which boards show on the pad.
+    pub function: String,
     pub kind: PinKind,
+    /// A cross on the page says that nothing else belongs on this net.
+    pub no_connect: bool,
 }
 
 /// What the sheet symbols above a sheet say about everything on it.
@@ -140,7 +144,9 @@ impl Design {
                     number: n.pin.clone(),
                     net: net.name.clone(),
                     name: n.name.clone(),
+                    function: n.function.clone(),
                     kind: n.kind,
+                    no_connect: n.no_connect,
                 });
             }
         }
@@ -250,7 +256,7 @@ impl<'a> Gatherer<'a> {
         };
         let mut fields: Vec<(String, String)> = Vec::new();
         for &i in &units {
-            for f in design.symbol(&design.parts[i]).fields.iter().filter(|f| is_own(f)) {
+            for f in design.symbol(&design.parts[i]).fields.iter().filter(is_own) {
                 let name = unescape(&f.name);
                 if !fields.iter().any(|(n, _)| *n == name) {
                     fields.push((name, String::new()));

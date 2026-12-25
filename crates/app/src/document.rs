@@ -343,7 +343,15 @@ impl Document {
             let corners = s.vertices.iter().map(|v| ecad_geom::pt(v.at[0], v.at[1]));
             s.bars.iter().fold(Rect::of(corners), |r, b| r.union(b.bounds()))
         });
-        if edge.is_empty() { self.scene.bounds } else { edge }
+        match (edge.is_empty(), self.scene.bounds.is_empty()) {
+            (false, _) => edge,
+            (_, false) => self.scene.bounds,
+            // Nothing is there yet: a place in the middle of an A4 page.
+            _ => Rect::of([
+                ecad_geom::pt(98_500_000, 65_000_000),
+                ecad_geom::pt(198_500_000, 145_000_000),
+            ]),
+        }
     }
 
     /// Box around a part without its texts.
@@ -566,6 +574,14 @@ impl Document {
             let body = self.bodies[f];
             if shown && body.contains(at) {
                 found.push(((false, 2, 0, area(body)), Target::Part(f as u32)));
+            }
+        }
+        // Between the letters of a text.
+        for (i, r) in (0u32..).zip(&self.index.boxes).filter(|(_, r)| r.contains(at)) {
+            let Source::Text(t) = self.item(i).source else { continue };
+            let on = Surface::Layer(self.board.texts[t as usize].layer);
+            if self.is_visible(on) && !hidden.contains(&on) {
+                found.push(((false, 2, 0, area(*r)), self.target(i)));
             }
         }
         in_order(found)

@@ -135,7 +135,7 @@ pub(crate) fn decode(bytes: Vec<u8>) -> String {
     let text = match bytes {
         bytes if bytes.starts_with(&[0xff, 0xfe]) => {
             let units: Vec<u16> =
-                bytes[2..].chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+                bytes[2..].as_chunks().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
             String::from_utf16_lossy(&units)
         }
         bytes => String::from_utf8(bytes)

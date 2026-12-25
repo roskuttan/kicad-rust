@@ -48,8 +48,6 @@ pub(crate) struct Body {
 pub(crate) struct Card {
     pub name: String,
     pub items: Vec<Item>,
-    /// The line after the name, kept for elements that need more than words.
-    pub text: String,
     pub place: Place,
 }
 
@@ -190,7 +188,6 @@ impl Netlist {
                 _ if command.starts_with(|c: char| c.is_ascii_alphabetic()) => {
                     body.cards.push(Card {
                         items: scan(rest),
-                        text: rest.to_string(),
                         place: place.clone(),
                         name: command,
                     });

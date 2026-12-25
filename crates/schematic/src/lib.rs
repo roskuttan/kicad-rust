@@ -9,9 +9,11 @@ mod bends;
 mod classes;
 mod components;
 mod connection;
+mod convert;
 mod design;
 mod drag;
 mod edit;
+mod edit_all;
 mod graphics;
 mod island;
 mod junction;
@@ -19,6 +21,7 @@ mod model;
 mod motion;
 mod netlist;
 mod nets;
+mod place;
 mod read;
 mod tidy;
 mod variables;
@@ -28,6 +31,7 @@ pub use components::{Audience, Component, Terminal};
 pub use design::{Design, LoadError, Part, PlacedPin, Sheet};
 pub use ecad_edit::EditError;
 pub use edit::Edit;
+pub use edit_all::EditAll;
 pub use graphics::{
     Drawing, DrawingKind, Figure, Margins, Note, NoteBox, Paint, Pen, Table, TextStyle,
 };

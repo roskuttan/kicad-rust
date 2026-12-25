@@ -46,6 +46,8 @@ pub struct Results {
     pub samples: Vec<Samples>,
     /// How often the equations were solved.
     pub rounds: usize,
+    /// What was left out or looks wrong in the netlist.
+    pub warnings: Vec<ecad_spice::Error>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -127,6 +129,7 @@ impl<'a> Simulation<'a> {
         let real = || Samples::Real(Vec::new());
         let mut results =
             Results { samples: probes.iter().map(|_| real()).collect(), ..Results::default() };
+        results.warnings.extend(self.circuit.warnings.iter().chain(&engine.warnings).cloned());
         let mut check = |part: f64| match progress(part) {
             true => Ok(()),
             false => Err(Failure::Stopped),

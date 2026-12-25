@@ -21,16 +21,25 @@ impl Page {
         f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
         self.doc.record_changes();
-        let result = f(&mut Edit { page: self });
-        let mut nodes = self.doc.take_changes();
-        if result.is_err() {
-            self.doc.exchange(&mut nodes);
-            self.read(false);
-        } else if !nodes.is_empty() {
-            self.read(false);
-            self.history.push(label.into(), nodes, HashSet::new());
+        let result = f(&mut Edit { page: self, uses: &[] });
+        if self.end_edit(result.is_ok().then(|| label.into())) {
+            self.read();
         }
         result
+    }
+
+    /// Keeps what changed since the page's file began to record, as one step under this name, or
+    /// takes it back if there is none. Tells whether anything had changed.
+    pub(crate) fn end_edit(&mut self, label: Option<String>) -> bool {
+        let mut nodes = self.doc.take_changes();
+        if nodes.is_empty() {
+            return false;
+        }
+        match label {
+            Some(label) => self.history.push(label, nodes, HashSet::new()),
+            None => self.doc.exchange(&mut nodes),
+        }
+        true
     }
 
     /// Takes the last change back and gives its name.
@@ -48,7 +57,7 @@ impl Page {
         step: for<'a> fn(&'a mut History, &mut Doc) -> Option<Step<'a>>,
     ) -> Option<String> {
         let (label, _) = step(&mut self.history, &mut self.doc)?;
-        self.read(false);
+        self.read();
         Some(label)
     }
 
@@ -59,11 +68,6 @@ impl Page {
 
     pub fn next_redo(&self) -> Option<&str> {
         self.history.next_redo()
-    }
-
-    /// How many changes can be taken back.
-    pub(crate) fn changes(&self) -> usize {
-        self.history.len()
     }
 }
 
@@ -102,6 +106,8 @@ pub(crate) struct Found {
 /// from before the edit.
 pub struct Edit<'a> {
     pub(crate) page: &'a mut Page,
+    /// Project and sheet path of each use of the page.
+    pub(crate) uses: &'a [(String, String)],
 }
 
 impl Edit<'_> {

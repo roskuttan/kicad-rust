@@ -37,9 +37,8 @@ impl Line {
         if impedance <= 0.0 {
             return Err("a line needs an impedance above zero (z0)".to_string());
         }
-        let delay = settings
-            .get("td")
-            .unwrap_or_else(|| settings.or("nl", 0.25) / settings.or("f", 1e9));
+        let delay =
+            settings.get("td").unwrap_or_else(|| settings.or("nl", 0.25) / settings.or("f", 1e9));
         if delay <= 0.0 {
             return Err("a line needs a delay above zero (td)".to_string());
         }
@@ -164,17 +163,15 @@ impl Device for Line {
             self.factors(0.5 * small.omega * self.delay);
         let voltages = Complex::new(0.0, sum_v);
         let currents = Complex::from(-sum_i);
-        for (at, factor) in [voltages, -voltages, voltages, -voltages, currents, currents]
-            .into_iter()
-            .enumerate()
+        for (at, factor) in
+            [voltages, -voltages, voltages, -voltages, currents, currents].into_iter().enumerate()
         {
             small.matrix[self.own[1][at]] += factor;
         }
         let voltages = Complex::from(difference_v);
         let currents = Complex::new(0.0, -difference_i);
-        for (at, factor) in [voltages, -voltages, -voltages, voltages, currents, -currents]
-            .into_iter()
-            .enumerate()
+        for (at, factor) in
+            [voltages, -voltages, -voltages, voltages, currents, -currents].into_iter().enumerate()
         {
             small.matrix[self.own[0][at]] += factor;
         }
@@ -204,8 +201,7 @@ impl Device for Line {
         if count < 3 {
             return;
         }
-        let points =
-            [self.past[count - 2], self.past[count - 1], (sim.time, self.leaving(sim))];
+        let points = [self.past[count - 2], self.past[count - 1], (sim.time, self.leaving(sim))];
         if points[1].0 < sim.time && self.bends(points) {
             *step = step.min(points[1].0 + self.delay - sim.time);
         }
@@ -213,11 +209,11 @@ impl Device for Line {
 
     fn current(&self, sim: &Sim, terminal: usize) -> f64 {
         let current = sim.x[self.currents[terminal / 2 % 2]];
-        if terminal % 2 == 0 { current } else { -current }
+        if terminal.is_multiple_of(2) { current } else { -current }
     }
 
     fn small_current(&self, _: &Sim, _: &SmallSignal, x: &[Complex], terminal: usize) -> Complex {
         let current = x[self.currents[terminal / 2 % 2]];
-        if terminal % 2 == 0 { current } else { -current }
+        if terminal.is_multiple_of(2) { current } else { -current }
     }
 }

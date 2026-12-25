@@ -8,11 +8,13 @@
 //! ```
 
 mod annotate;
+mod convert;
 mod edit;
 mod items;
 mod layer;
 mod model;
 mod motion;
+mod place;
 mod read;
 
 pub use ecad_edit::EditError;

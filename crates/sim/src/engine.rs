@@ -148,8 +148,9 @@ impl Engine {
                 Unknown::Voltage(_) => options.vntol,
                 Unknown::Current(_) => options.abstol,
             };
-            // Written this way so that numbers that are not finite never settle.
-            if !((new - old).abs() <= options.reltol * old.abs().max(new.abs()) + least) {
+            let difference = (new - old).abs();
+            let allowed = options.reltol * old.abs().max(new.abs()) + least;
+            if !difference.is_finite() || difference > allowed {
                 return false;
             }
         }

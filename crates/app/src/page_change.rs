@@ -5,6 +5,7 @@ use crate::document::{Document, Target};
 use crate::joins::Rewired;
 use crate::moving::Step;
 use crate::pages::{Owner, PAGE_GRID, Pages, What};
+use crate::trial::Attempt;
 use ecad_geom::{Pt, pt};
 use ecad_scene::Source;
 use ecad_schematic::{Design, DrawingKind, Edit, EditError, Mirror};
@@ -34,9 +35,9 @@ pub(crate) struct Route {
     pub names: Vec<(NodeId, String, String)>,
 }
 
-impl Route {
+impl Attempt for Route {
     /// Gives what was moved, which are the copies if there are any.
-    pub fn apply(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError> {
+    fn apply(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError> {
         let nodes = if self.copy { self.copies(e)? } else { self.nodes.clone() };
         let still = self.by == pt(0, 0);
         if !still && self.follow && !self.copy {
@@ -62,14 +63,25 @@ impl Route {
         Ok(nodes)
     }
 
-    /// Leaves out what was asked for: things that move without their wires come off their nets.
-    pub fn judge(&self, mut r: Rewired) -> Rewired {
+    fn idle(&self) -> Option<Vec<NodeId>> {
+        let idle = self.by == pt(0, 0) && self.steps.is_empty() && !self.copy;
+        idle.then(|| self.nodes.clone())
+    }
+
+    fn is_wired(&self) -> bool {
+        self.wired
+    }
+
+    /// Things that move without their wires come off their nets.
+    fn judge(&self, mut r: Rewired) -> Rewired {
         if !self.follow || self.copy {
             r.cut.clear();
         }
         r
     }
+}
 
+impl Route {
     fn copies(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError> {
         let mut copies = Vec::new();
         for &node in &self.nodes {
@@ -86,6 +98,15 @@ impl Route {
         }
         Ok(copies)
     }
+}
+
+/// The first reference after `stem` that is not taken.
+pub(crate) fn free_name(stem: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let number = |i: usize| match stem.starts_with('#') {
+        true => format!("{stem}{i:02}"),
+        false => format!("{stem}{i}"),
+    };
+    (1..).map(number).find(|n| !is_taken(n)).unwrap_or_default()
 }
 
 /// References for copies of these symbols that no other part has.
@@ -106,11 +127,7 @@ pub(crate) fn new_names(
             continue;
         }
         let name = new.entry((part.sheet, old)).or_insert_with(|| {
-            let number = |i: usize| match prefix.starts_with('#') {
-                true => format!("{prefix}{i:02}"),
-                false => format!("{prefix}{i}"),
-            };
-            let free = (1..).map(number).find(|n| !taken.contains(n)).unwrap_or_default();
+            let free = free_name(prefix, |n| taken.contains(n));
             taken.insert(free.clone());
             free
         });
@@ -131,25 +148,25 @@ impl Document {
         let Some(pages) = &mut self.pages else { return Ok(()) };
         let page = pages.design.sheets[pages.sheet].page;
         let chosen = pages.edit(page, label, f)?;
-        self.changed_page(page);
+        self.changed_pages(&[page]);
         self.versions.went_on();
         let kept = chosen.map_or(kept, |c| c.into_iter().map(Kept::Node).collect());
         self.selection = self.found_on_page(&kept);
         Ok(())
     }
 
-    /// Takes a change back or makes it again, and shows a sheet with its page.
+    /// Takes a change back or makes it again, and shows a sheet with one of its pages.
     pub(crate) fn step_page(&mut self, back: bool) -> Option<String> {
         let kept = self.kept_on_page();
         let pages = self.pages.as_mut()?;
-        let (page, label) = pages.step(back)?;
-        self.changed_page(page);
+        let (changed, label) = pages.step(back)?;
+        self.changed_pages(&changed);
         self.selection = self.found_on_page(&kept);
         Some(label)
     }
 
-    fn changed_page(&mut self, page: usize) {
-        self.touched.insert(page);
+    fn changed_pages(&mut self, pages: &[usize]) {
+        self.touched.extend(pages);
         self.redraw();
     }
 

@@ -23,8 +23,6 @@ pub struct Flow {
 
 /// A transistor with its sizes, at its temperature. The source is at the lower voltage.
 pub struct Channel {
-    /// 1 for n, -1 for p.
-    pub sign: f64,
     pub length: f64,
     pub width: f64,
     /// The threshold at rest, for the start of the iteration.
@@ -214,7 +212,6 @@ impl Channel {
             _ => return Err(format!("MOSFET models of level {level} are not supported yet")),
         };
         Ok(Channel {
-            sign,
             length,
             width,
             threshold: sign * (flat + sign * gamma * potential.sqrt()),
@@ -230,8 +227,7 @@ impl Channel {
 
     /// The current at voltages from the source, where the one at the drain is not negative.
     pub fn at(&self, gate: f64, drain: f64, body: f64) -> Flow {
-        let voltages =
-            [Dual::variable(gate, 0), Dual::variable(drain, 1), Dual::variable(body, 2)];
+        let voltages = [Dual::variable(gate, 0), Dual::variable(drain, 1), Dual::variable(body, 2)];
         match &self.level {
             Level::One { lambda } => self.one(*lambda, voltages),
             Level::Two(two) => self.two(two, voltages),
@@ -285,8 +281,8 @@ impl Channel {
         let mut spread = 1.0.into();
         if has_weak {
             // Below the threshold the current falls exponentially.
-            spread = 1.0 + two.surface + two.narrow
-                - (gamma * slope_source + gamma_slope * at_source);
+            spread =
+                1.0 + two.surface + two.narrow - (gamma * slope_source + gamma_slope * at_source);
             threshold = threshold + self.vt * spread;
         }
         let off = Flow { current: 0.0.into(), threshold: threshold.value, saturation: 0.0 };
@@ -435,13 +431,7 @@ impl Channel {
 ///
 /// With `x` as the root of the potential at the drain this is an equation of fourth degree. The
 /// smallest positive solution counts.
-fn baum(
-    v1: Number,
-    v2: Number,
-    limit: Number,
-    gamma: Number,
-    at_source: Number,
-) -> Option<Number> {
+fn baum(v1: Number, v2: Number, limit: Number, gamma: Number, at_source: Number) -> Option<Number> {
     let a = gamma / 0.75;
     let b = -2.0 * (v1 + limit);
     let c = -2.0 * gamma * limit;
@@ -523,9 +513,8 @@ mod tests {
             ("eta", 0.2),
             ("kappa", 0.4),
         ];
-        let with = |list: &[(&'static str, f64)], more: &[(&'static str, f64)]| {
-            [list, more].concat()
-        };
+        let with =
+            |list: &[(&'static str, f64)], more: &[(&'static str, f64)]| [list, more].concat();
         vec![
             channel(1, &[("vto", 1.0), ("kp", 5e-5), ("gamma", 0.5), ("lambda", 0.03)]),
             channel(2, &two),

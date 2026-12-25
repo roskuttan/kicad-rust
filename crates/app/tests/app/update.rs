@@ -1,0 +1,76 @@
+//! Taking what the schematic says over to the board.
+
+use crate::person::Person;
+use ecad_app::app::Command;
+use ecad_app::facts::Unit;
+use ecad_app::input::Key;
+use ecad_app::settings::Setting;
+use std::path::Path;
+
+const SMALL: &str = r#"(footprint "Small" (version 20240108) (generator "test") (layer "F.Cu")
+  (property "Reference" "REF**" (at 0 -2 0) (layer "F.SilkS") (effects (font (size 1 1))))
+  (property "Value" "Small" (at 0 2 0) (layer "F.Fab") (effects (font (size 1 1))))
+  (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste"))
+  (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste")))"#;
+
+fn library(dir: &Path) {
+    let folder = dir.join("Parts.pretty");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("Small.kicad_mod"), SMALL).unwrap();
+    let table = r#"(fp_lib_table (version 7)
+  (lib (name "Parts")(type "KiCad")(uri "${KIPRJMOD}/Parts.pretty")(options "")(descr "")))"#;
+    std::fs::write(dir.join("fp-lib-table"), table).unwrap();
+}
+
+#[test]
+fn a_board_is_made_from_a_schematic_and_follows_it() {
+    let (mut p, dir) = Person::with_schematic("update");
+    library(&dir);
+    for (x, y) in [(50.8, 50.8), (76.2, 50.8)] {
+        p.clicks(x, y);
+        let doc = p.app.doc.as_mut().unwrap();
+        let (all, footprint) = (doc.selection.clone(), Setting::Field("Footprint".into()));
+        doc.set(&all, &footprint, "Parts:Small", Unit::default()).unwrap();
+    }
+    // Nothing is made if one thinks better of it.
+    p.presses(Key::F8);
+    assert!(p.app.review.is_some());
+    p.presses(Key::Escape);
+    assert!(p.app.review.is_none() && p.app.other.is_none());
+
+    p.presses(Key::F8);
+    let report = &p.app.review.as_ref().unwrap().report;
+    assert_eq!(
+        report.notes.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
+        ["R3 has no footprint"]
+    );
+    p.presses(Key::Enter);
+    assert!(!p.doc().is_schematic());
+    assert_eq!(p.has(), ["Part on the front  R1", "Part on the front  R2"]);
+    let board = &p.doc().board;
+    let nets: Vec<_> = board.footprints[0].pads.iter().map(|p| p.net).collect();
+    assert_eq!(board.nets[nets[1].0 as usize], "/IN");
+
+    // One step takes it back, and the file is only there once it is saved.
+    p.command('z');
+    assert_eq!(p.doc().board.footprints.len(), 0);
+    p.command('y');
+    assert!(!dir.join("test.kicad_pcb").exists());
+    p.command('s');
+    assert!(std::fs::read_to_string(dir.join("test.kicad_pcb")).unwrap().contains("Parts:Small"));
+
+    // A new value goes over as well.
+    p.presses(Key::Tab);
+    assert!(p.doc().is_schematic());
+    p.presses(Key::Escape);
+    p.clicks(50.8, 50.8);
+    p.presses(Key::Letter('v'));
+    p.types("47k");
+    p.presses(Key::Enter);
+    p.app.run(Command::Update);
+    assert_eq!(p.app.review.as_ref().unwrap().report.changes.len(), 1);
+    p.presses(Key::Enter);
+    let r1 = p.doc().board.footprints.iter().find(|f| f.reference() == "R1").unwrap();
+    assert_eq!(r1.value(), "47k");
+    std::fs::remove_dir_all(dir).unwrap();
+}

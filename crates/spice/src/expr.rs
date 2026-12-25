@@ -122,7 +122,7 @@ impl<'a> Parser<'a> {
     }
 
     fn unexpected(&self, wanted: &str) -> String {
-        match self.rest().trim_start().split_whitespace().next() {
+        match self.rest().split_whitespace().next() {
             Some(found) => format!("expected {wanted}, found `{found}`"),
             None => format!("expected {wanted} at the end of the expression"),
         }

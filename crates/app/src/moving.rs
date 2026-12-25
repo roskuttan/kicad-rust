@@ -10,7 +10,7 @@ use crate::joins::Joints;
 use crate::page_change::{Route, new_names};
 use crate::pages::{Owner, PAGE_GRID, What};
 use crate::theme;
-use crate::trial::Trial;
+use crate::trial::{Attempt, Trial};
 use ecad_board::{Board, Edit, EditError, NetId};
 use ecad_geom::{Angle, Pt, Rect, pt};
 use ecad_scene::{Scene, Source, Surface};
@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 const MOST_PAIRS: usize = 200_000;
 const MOST_WIRES: usize = 400;
 /// Seconds that the pointer rests before the nets are looked at.
-const REST: f64 = 0.06;
+pub(crate) const REST: f64 = 0.06;
 
 /// A change around a fixed point, made before the move itself.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -316,6 +316,12 @@ impl App {
 
     /// Works out what the move does to the nets once the pointer rests.
     pub(crate) fn look_at_nets(&mut self) {
+        if let Some(d) = self.drawing.as_mut().filter(|d| d.look_at <= self.now) {
+            if d.look() {
+                self.pass(0.0);
+            }
+            return;
+        }
         let Some(m) = self.moving.as_mut().filter(|m| m.look_at <= self.now) else { return };
         let route = m.route();
         if let Some(t) = m.trial.as_mut().filter(|t| t.stale) {
@@ -326,8 +332,10 @@ impl App {
 
     /// Seconds until then.
     pub(crate) fn time_to_look(&self) -> Option<f64> {
-        let m = self.moving.as_ref().filter(|m| m.trial.as_ref().is_some_and(|t| t.stale))?;
-        Some((m.look_at - self.now).max(0.0))
+        self.trial().filter(|t| t.stale)?;
+        let at = self.drawing.as_ref().map(|d| d.look_at);
+        let at = at.or(self.moving.as_ref().map(|m| m.look_at))?;
+        Some((at - self.now).max(0.0))
     }
 
     /// Whether tracks stay joined to what moves, from now on.
@@ -417,20 +425,7 @@ impl App {
     fn put(&mut self, label: &str, m: Moving) {
         if self.on_schematic() {
             let route = m.route();
-            let pages = |app: &App| app.doc.as_ref()?.pages.as_ref().map(Joints::of);
-            let before = pages(self);
-            self.change_page(label, |e| {
-                let new = route.apply(e)?;
-                Ok(route.copy.then_some(new))
-            });
-            let now = self.doc.as_ref().and_then(|d| d.pages.as_ref());
-            if let (Some(before), Some(now), true) = (before, now, route.wired) {
-                let rewired = route.judge(before.compare(&now.design, &now.nets));
-                if let Some(words) = rewired.words(true) {
-                    self.tell(format!("{words}. Ctrl Z takes it back"), true);
-                }
-            }
-            return;
+            return self.commit(label, &route, |new| route.copy.then_some(new));
         }
         self.change(label, |e| {
             m.followers.apply(e, &m.way())?;
@@ -444,6 +439,25 @@ impl App {
             }
             Ok(copies)
         });
+    }
+
+    /// Makes a change that was tried out, and says what it did to the nets. `chosen` gives what
+    /// is selected afterwards, or `None` to keep the selection.
+    pub(crate) fn commit(
+        &mut self,
+        label: &str,
+        what: &dyn Attempt,
+        chosen: impl FnOnce(Vec<NodeId>) -> Option<Vec<NodeId>>,
+    ) {
+        let before = self.doc.as_ref().and_then(|d| d.pages.as_ref().map(Joints::of));
+        self.change_page(label, |e| Ok(chosen(what.apply(e)?)));
+        let now = self.doc.as_ref().and_then(|d| d.pages.as_ref());
+        if let (Some(before), Some(now), true) = (before, now, what.is_wired()) {
+            let rewired = what.judge(before.compare(&now.design, &now.nets));
+            if let Some(words) = rewired.words(true) {
+                self.tell(format!("{words}. Ctrl Z takes it back"), true);
+            }
+        }
     }
 
     /// Changes the board and shows the outcome.
@@ -460,7 +474,7 @@ impl App {
     }
 
     /// Changes the page that is shown.
-    fn change_page(
+    pub(crate) fn change_page(
         &mut self,
         label: &str,
         f: impl FnOnce(&mut ecad_schematic::Edit) -> Result<Option<Vec<NodeId>>, EditError>,
@@ -469,11 +483,14 @@ impl App {
         if let Err(e) = doc.change_page(label, f) {
             self.tell(format!("{label} did not work: {e}"), true);
         }
+        self.behind = true;
         self.after_change();
     }
 
     pub(crate) fn after_change(&mut self) {
         self.drag = None;
+        (self.typing, self.menu) = (None, None);
+        self.drop_begun();
         self.changed.all();
         self.retitle();
     }
@@ -597,6 +614,7 @@ impl App {
                 if let Some(before) = before {
                     self.look_at_sheet(&before);
                 }
+                self.behind |= self.on_schematic();
                 self.after_change();
                 self.tell(format!("{word}: {label}"), false);
             }
@@ -633,14 +651,22 @@ impl App {
         self.moving.as_ref().map(|m| (&m.shapes, m.by))
     }
 
-    /// The page as it would be if what moves were put down now.
-    pub fn on_trial(&self) -> Option<&Scene> {
-        self.moving.as_ref()?.trial.as_ref().map(|t| &t.scene)
+    /// What is tried out at the moment.
+    pub(crate) fn trial(&self) -> Option<&Trial> {
+        match &self.drawing {
+            Some(d) => d.trial.as_ref(),
+            None => self.moving.as_ref()?.trial.as_ref(),
+        }
     }
 
-    /// What the move would do to the nets if it ended now.
+    /// The page as it would be if what moves were put down now, or what is drawn were done.
+    pub fn on_trial(&self) -> Option<&Scene> {
+        self.trial().map(|t| &t.scene)
+    }
+
+    /// What the change that is tried out would do to the nets.
     pub fn move_warning(&self) -> Option<String> {
-        self.moving.as_ref()?.trial.as_ref()?.rewired.words(false)
+        self.trial()?.rewired.words(false)
     }
 
     /// What is said about the move in the status line.

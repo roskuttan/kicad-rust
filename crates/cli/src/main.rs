@@ -3,7 +3,11 @@ mod fab;
 mod files;
 mod info;
 mod netlist;
+mod place;
 mod roundtrip;
+mod script;
+mod serve;
+mod update;
 
 use std::process::ExitCode;
 
@@ -15,8 +19,17 @@ ecad: tools for KiCad boards and schematics
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
       --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
   ecad netlist SCHEMATIC        what connects to what, under KiCad's net names
+  ecad place SCHEMATIC LIBRARY:NAME [X Y]
+                            put a symbol on the first page, or all with LIBRARY:*
+  ecad update SCHEMATIC BOARD   what the board needs to match its schematic
+      --write                   also change the board
+      --delete-extra  --by-reference  --keep-footprints  --locked-too
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin
+  ecad script BOARD SCRIPT      read and change a board with a script; \"-\" reads it from the input
+      -o FILE  save there       --try  save nothing
+  ecad script --guide           how to write scripts, also for a language model
+  ecad serve BOARD              a server through which a language model works on the board (MCP)
 ";
 
 type Outcome = Result<ExitCode, Box<dyn std::error::Error>>;
@@ -29,7 +42,15 @@ fn main() -> ExitCode {
         ["roundtrip", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, false),
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
         ["netlist", schematic] => netlist::run(schematic),
+        ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
+        ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
+        ["script", "--guide"] => {
+            print!("{}", ecad_script::GUIDE);
+            Ok(ExitCode::SUCCESS)
+        }
+        ["script", board, script, options @ ..] => script::run(board, script, options),
+        ["serve", board] => serve::run(board),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),
         [] | ["help" | "--help" | "-h", ..] => {
             print!("{HELP}");

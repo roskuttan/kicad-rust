@@ -149,11 +149,6 @@ impl Entries {
         self.places.len() + 1
     }
 
-    /// The entry at a row and a column, if there is one.
-    pub fn find(&self, row: usize, column: usize) -> Option<Entry> {
-        self.places.get(&(row, column)).copied()
-    }
-
     /// The entries of a row with their columns.
     pub fn row(&self, row: usize) -> Vec<(usize, Entry)> {
         let mut entries: Vec<_> =
@@ -554,6 +549,7 @@ impl<T: Scalar> Factors<T> {
     }
 
     /// How many entries the factors have.
+    #[cfg(test)]
     pub fn entries(&self) -> usize {
         self.lower.items.len() + self.upper.items.len() + self.size
     }
@@ -597,9 +593,8 @@ mod tests {
             for value in &mut values[1..] {
                 *value = make(dice.roll(2000) as f64 / 100.0 - 10.0 + 1e-3);
             }
-            if round == 0 {
-                factors = Some(Factors::new(&pattern, &values).unwrap());
-            } else if factors.as_mut().unwrap().again(&values).is_err() {
+            // The first round needs new factors, the others only if the old order fails.
+            if factors.as_mut().is_none_or(|old: &mut Factors<T>| old.again(&values).is_err()) {
                 factors = Some(Factors::new(&pattern, &values).unwrap());
             }
             let solution: Vec<T> = (0..=size).map(|at| make(at as f64 / 7.0 - 3.0)).collect();
@@ -644,7 +639,7 @@ mod tests {
         let pattern = entries.pattern(side * side);
         let mut values = vec![-1.0; entries.count()];
         for at in 1..=side * side {
-            values[entries.find(at, at).unwrap()] = 4.1;
+            values[entries.at(at, at)] = 4.1;
         }
         let factors = Factors::new(&pattern, &values).unwrap();
         // Without a good order it would be about 2 * 1600 * 40.

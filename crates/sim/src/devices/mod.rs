@@ -132,8 +132,6 @@ pub(crate) fn into<T: Default + std::ops::Neg<Output = T>>(terminal: usize, curr
 /// Entries of a branch whose current is an unknown.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Branch {
-    pub a: usize,
-    pub b: usize,
     /// The place of the current among the unknowns.
     pub current: usize,
     ac: Entry,
@@ -250,8 +248,6 @@ impl<'a> Setup<'a> {
         let (a, b, current) = (nodes[0], nodes[1], self.currents[element]);
         let mut at = |row, column| self.entries.at(row, column);
         Branch {
-            a,
-            b,
             current,
             ac: at(a, current),
             bc: at(b, current),

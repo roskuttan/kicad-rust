@@ -387,7 +387,8 @@ pub fn gap(temperature: f64) -> f64 {
 /// How far the potential of a silicon junction moves with temperature.
 fn shift(temperature: f64) -> f64 {
     let vt = BOLTZMANN / CHARGE * temperature;
-    let arg = -gap(temperature) / (2.0 * BOLTZMANN * temperature) + 1.1150877 / (BOLTZMANN * 2.0 * REFERENCE);
+    let arg = -gap(temperature) / (2.0 * BOLTZMANN * temperature)
+        + 1.1150877 / (BOLTZMANN * 2.0 * REFERENCE);
     -2.0 * vt * (1.5 * (temperature / REFERENCE).ln() + CHARGE * arg)
 }
 

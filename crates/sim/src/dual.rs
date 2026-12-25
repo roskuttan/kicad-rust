@@ -66,6 +66,7 @@ impl<const N: usize> Neg for Dual<N> {
 /// and the slopes by both sides.
 macro_rules! operator {
     ($trait:ident, $name:ident, |$a:ident, $b:ident| $value:expr, $by_a:expr, $by_b:expr) => {
+        #[allow(clippy::suspicious_arithmetic_impl)]
         impl<const N: usize> $trait for Dual<N> {
             type Output = Dual<N>;
             fn $name(self, other: Dual<N>) -> Dual<N> {

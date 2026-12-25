@@ -72,8 +72,7 @@ impl Mosfet {
         let sign = if kind == "pmos" { -1.0 } else { 1.0 };
         let warmth = Warmth::new(setup.temperature_of(settings), setup.nominal_temperature(model));
         let options = setup.options;
-        let sizes =
-            [settings.or("l", options.mos_length), settings.or("w", options.mos_width)];
+        let sizes = [settings.or("l", options.mos_length), settings.or("w", options.mos_width)];
 
         let potential = model.or("pb", 0.8);
         let bulk = warmth.potential(potential);
@@ -87,10 +86,8 @@ impl Mosfet {
         let grown = warmth.silicon();
         let density = model.or("js", 0.0) * grown;
         let count = settings.or("m", 1.0);
-        let areas = [
-            settings.or("as", options.mos_source_area),
-            settings.or("ad", options.mos_drain_area),
-        ];
+        let areas =
+            [settings.or("as", options.mos_source_area), settings.or("ad", options.mos_drain_area)];
         let is_by_area = density != 0.0 && areas.iter().all(|&area| area != 0.0);
         let side = |place: usize, whole: &str, edge: &str| {
             let area = areas[place];
@@ -269,11 +266,7 @@ fn meyer(over: f64, across: f64, saturation: f64, potential: f64, oxide: f64) ->
     }
     let rest = saturation - across;
     let square = (saturation + rest) * (saturation + rest);
-    [
-        whole * (1.0 - rest * rest / square),
-        whole * (1.0 - saturation * saturation / square),
-        body,
-    ]
+    [whole * (1.0 - rest * rest / square), whole * (1.0 - saturation * saturation / square), body]
 }
 
 impl Device for Mosfet {
@@ -384,14 +377,17 @@ impl Mosfet {
         add(path, [GATE, path[1]], gate_on, 0.0);
         add(path, path, drain_on, 0.0);
         add(path, [BODY, path[1]], body_on, 0.0);
-        for (node, (conductance, capacitance)) in [source, drain].into_iter().zip(self.small.junctions)
+        for (node, (conductance, capacitance)) in
+            [source, drain].into_iter().zip(self.small.junctions)
         {
             add([BODY, node], [BODY, node], conductance, capacitance);
         }
         for (node, capacitance) in [source, drain, BODY].into_iter().zip(self.small.gate) {
             add([GATE, node], [GATE, node], 0.0, capacitance);
         }
-        for ((outer, inner), conductance) in [(DRAIN, drain), (SOURCE, source)].into_iter().zip(self.series) {
+        for ((outer, inner), conductance) in
+            [(DRAIN, drain), (SOURCE, source)].into_iter().zip(self.series)
+        {
             if inner != outer {
                 add([outer, inner], [outer, inner], conductance, 0.0);
             }

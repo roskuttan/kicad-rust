@@ -125,8 +125,17 @@ pub(crate) fn parse(text: String, many: bool) -> Result<(Doc, Vec<NodeId>), Erro
             None => roots.push(NodeId(id)),
         }
 
+        // Some versions of KiCad forgot the bracket before this one, and read it all the same.
+        let bare = b == b'f'
+            && src[i..].starts_with(b"filter_ratio ")
+            && open.last().is_some_and(|&(list, _)| nodes[list as usize].first != id);
+
         let (start, end, kind);
         match b {
+            _ if bare => {
+                (start, end, kind) = (i, i, Kind::List);
+                open.push((id, NONE));
+            }
             b'(' => {
                 (start, end, kind) = (i, i, Kind::List);
                 open.push((id, NONE));

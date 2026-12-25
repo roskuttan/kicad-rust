@@ -1,0 +1,19 @@
+[package]
+name = "ecad-solid"
+description = "Reads the 3D models of parts, STEP and VRML, as triangles with colours"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+earcut = "0.4"
+flate2 = "1"
+occt-geom = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9fa147ab061a957188bf3bb3e8650a0c9b678bb4" }
+occt-io = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9fa147ab061a957188bf3bb3e8650a0c9b678bb4" }
+occt-mesh = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9fa147ab061a957188bf3bb3e8650a0c9b678bb4" }
+occt-topo = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", rev = "9fa147ab061a957188bf3bb3e8650a0c9b678bb4" }
+rayon.workspace = true
+
+[lints]
+workspace = true

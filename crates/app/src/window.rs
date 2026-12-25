@@ -21,6 +21,7 @@ pub type Error = Box<dyn std::error::Error>;
 enum Call {
     Redraw,
     Open(PathBuf),
+    Create(PathBuf),
 }
 
 /// Opens the window and stays until it is closed.
@@ -59,6 +60,8 @@ struct Open {
     /// Events since the last frame.
     events: Vec<Event>,
     choosing: bool,
+    /// Stays open, as on Linux the text is gone with it.
+    clipboard: Option<arboard::Clipboard>,
     /// The app is done, and nothing would be lost.
     closing: bool,
 }
@@ -114,12 +117,20 @@ impl Shell {
             app,
             events: Vec::new(),
             choosing: false,
+            clipboard: None,
             closing: false,
         })
     }
 }
 
 impl Open {
+    fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
+        if self.clipboard.is_none() {
+            self.clipboard = arboard::Clipboard::new().ok();
+        }
+        self.clipboard.as_mut()
+    }
+
     fn frame(&mut self, now: f64, proxy: &EventLoopProxy<Call>) -> Option<f64> {
         use wgpu::CurrentSurfaceTexture as Got;
         self.app.update(self.events.drain(..), now);
@@ -128,7 +139,19 @@ impl Open {
                 Request::Title(name) => self.window.set_title(&name),
                 Request::Recent => recent::save(&self.app.recent),
                 Request::ChooseFile => self.choose(proxy),
+                Request::NameProject => self.name_project(proxy),
                 Request::Close => self.closing = true,
+                Request::Copy(text) => {
+                    if let Some(clipboard) = self.clipboard() {
+                        let _ = clipboard.set_text(text);
+                    }
+                }
+                Request::Paste => {
+                    if let Some(text) = self.clipboard().and_then(|c| c.get_text().ok()) {
+                        self.events.push(Event::Paste(text));
+                        self.window.request_redraw();
+                    }
+                }
             }
         }
         let texture = match self.surface.get_current_texture() {
@@ -185,6 +208,32 @@ impl Open {
         });
     }
 
+    /// Asks for the name and place of a new project.
+    fn name_project(&mut self, proxy: &EventLoopProxy<Call>) {
+        if self.choosing {
+            return;
+        }
+        self.choosing = true;
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_title("Name the new project")
+            .set_file_name("project")
+            .set_parent(&self.window);
+        // Next to the folder of the project that is open.
+        let folder = self.app.doc.as_ref().and_then(|d| d.path.parent()?.parent());
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        let answer = dialog.save_file();
+        let proxy = proxy.clone();
+        std::thread::spawn(move || {
+            let call = match pollster::block_on(answer) {
+                Some(file) => Call::Create(file.path().to_owned()),
+                None => Call::Open(PathBuf::new()),
+            };
+            let _ = proxy.send_event(call);
+        });
+    }
+
     fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
@@ -214,10 +263,17 @@ impl ApplicationHandler<Call> for Shell {
 
     fn user_event(&mut self, _: &ActiveEventLoop, call: Call) {
         let Some(open) = &mut self.open else { return };
-        if let Call::Open(path) = call {
-            open.choosing = false;
-            if !path.as_os_str().is_empty() {
-                open.events.push(Event::File(path));
+        match call {
+            Call::Redraw => {}
+            Call::Open(path) => {
+                open.choosing = false;
+                if !path.as_os_str().is_empty() {
+                    open.events.push(Event::File(path));
+                }
+            }
+            Call::Create(path) => {
+                open.choosing = false;
+                open.events.push(Event::Create(path));
             }
         }
         open.window.request_redraw();
@@ -329,6 +385,7 @@ fn key(key: &Pressed) -> Option<Key> {
             NamedKey::PageUp => Key::PageUp,
             NamedKey::PageDown => Key::PageDown,
             NamedKey::F5 => Key::F5,
+            NamedKey::F8 => Key::F8,
             _ => return None,
         },
         _ => return None,

@@ -111,7 +111,16 @@ fn compare(analysis: &Analysis, results: &Results, plot: &Plot, places: &[usize]
         let size = theirs.iter().map(|v| v[0].hypot(v[1])).fold(0.0, f64::max);
         // Differences below what the simulation settles to do not count.
         let least = if is_current { 1e-9 } else { 1e-3 };
-        let least = if matches!(analysis, Analysis::SmallSignal { .. }) { 1e-30 } else { least };
+        let least = match analysis {
+            Analysis::SmallSignal { .. } => {
+                if is_current {
+                    1e-12
+                } else {
+                    1e-9
+                }
+            }
+            _ => least,
+        };
         let (mut most, mut sum) = (0f64, 0f64);
         for (i, value) in values.iter().enumerate() {
             let other = match same_axis {

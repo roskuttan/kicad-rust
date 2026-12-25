@@ -79,9 +79,8 @@ impl JunctionFet {
         let potential = model.or("pb", 1.0);
         let (warm, factor) = warmth.junction(potential, 0.5);
         let fraction = model.or("fc", 0.5).min(0.95);
-        let layer = |name: &str| {
-            Depletion::new(area * factor * model.or(name, 0.0), warm, 0.5, fraction)
-        };
+        let layer =
+            |name: &str| Depletion::new(area * factor * model.or(name, 0.0), warm, 0.5, fraction);
         let series = ["rd", "rs"].map(|name| {
             let resistance = model.or(name, 0.0);
             if resistance > 0.0 { area / resistance } else { 0.0 }
@@ -166,8 +165,7 @@ impl JunctionFet {
         let beta = self.beta * (1.0 + self.lambda * across);
         let (shape, by_gate, by_drain) = if over >= across {
             let part = 2.0 * self.square + 3.0 * self.cube * (over - across);
-            let shape =
-                across * (across * (self.cube * across - self.square) + over * part);
+            let shape = across * (across * (self.cube * across - self.square) + over * part);
             (shape, across * (part + 3.0 * self.cube * over), (over - across) * part)
         } else {
             let cube = self.cube * over;
@@ -224,14 +222,14 @@ impl Device for JunctionFet {
         let channel_gd = if ds >= 0.0 { -by_drain } else { -by_gate - by_drain };
         let slopes = [by_gs, by_gd, channel_gs, channel_gd - by_gd];
         let changes = [gs - sim.states[0][state + GS], gd - sim.states[0][state + GD]];
-        for at in 0..2 {
+        for (at, current) in currents.into_iter().enumerate() {
             let old = |place: usize| sim.states[0][state + place];
             let expected = old(CURRENTS + at)
                 + old(SLOPES + 2 * at) * changes[0]
                 + old(SLOPES + 2 * at + 1) * changes[1];
-            let size = expected.abs().max(currents[at].abs());
+            let size = expected.abs().max(current.abs());
             let allowed = sim.options.reltol * size + sim.options.abstol;
-            if (expected - currents[at]).abs() > allowed {
+            if (expected - current).abs() > allowed {
                 sim.unsettled = true;
             }
         }

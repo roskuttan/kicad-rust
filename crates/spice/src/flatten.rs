@@ -720,7 +720,7 @@ impl<'a> Flattener<'a> {
             "table" => {
                 let expr = words.words.get(3).ok_or("the table has no input")?;
                 let expr = expr.expr.as_ref().map_err(String::clone)?.clone();
-                let points = numbers(4)?.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect();
+                let points = numbers(4)?.as_chunks().0.iter().map(|&[x, y]| (x, y)).collect();
                 let count = words.named("m").map_or(Ok(1.0), |m| self.number(frame, m))?;
                 let count = if voltage { 1.0 } else { count * self.counts[frame] };
                 let mut table = Table::new(points, Ends::Hold, 0.1)?;

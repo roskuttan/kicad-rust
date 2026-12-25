@@ -4,6 +4,14 @@ use zeno::{Cap, Join, Mask, Stroke, Transform};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
+    Bus,
+    Check,
+    Update,
+    Label,
+    Pointer,
+    Text,
+    Unused,
+    Wire,
     Close,
     Copy,
     Delete,
@@ -15,6 +23,8 @@ pub enum Icon {
     Lock,
     Move,
     Panels,
+    Part,
+    Power,
     Redo,
     Save,
     Search,
@@ -25,6 +35,21 @@ pub enum Icon {
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Icon::Bus => "M4 7 L13 7 L13 20 M4 11 L9 11 L9 20 M17 4 L20 7 M13 12 L17 8 L20 8",
+            Icon::Check => "M5 12.5 L10 17.5 L19 7",
+            Icon::Update => {
+                "M12 3.5 L12 13 M8 9.5 L12 13.5 L16 9.5 M4 14 L4 19 C4 19.6 4.4 20 5 20 L19 20 \
+                 C19.6 20 20 19.6 20 19 L20 14"
+            }
+            Icon::Label => "M3.5 7 L15 7 L20.5 12 L15 17 L3.5 17 Z M8 12 L13 12",
+            Icon::Pointer => "M6 4 L18.5 12.5 L12.6 13.6 L9.5 19 Z",
+            Icon::Text => "M5 7.5 L5 5 L19 5 L19 7.5 M12 5 L12 19 M9.5 19 L14.5 19",
+            Icon::Unused => "M3.5 12 L11 12 M11 7 L20 17 M20 7 L11 17",
+            Icon::Wire => {
+                "M7 18 C7 19.1 6.1 20 5 20 C3.9 20 3 19.1 3 18 C3 16.9 3.9 16 5 16 C6.1 16 7 16.9 7 18 Z \
+                 M21 6 C21 7.1 20.1 8 19 8 C17.9 8 17 7.1 17 6 C17 4.9 17.9 4 19 4 C20.1 4 21 4.9 21 6 Z \
+                 M7 18 L12 18 L12 6 L17 6"
+            }
             Icon::Close => "M6 6 L18 18 M18 6 L6 18",
             Icon::Copy => "M9 9 L20 9 L20 20 L9 20 Z M5.5 15 L4 15 L4 4 L15 4 L15 5.5",
             Icon::Delete => {
@@ -72,6 +97,10 @@ impl Icon {
                 "M4 5 L20 5 C20.6 5 21 5.4 21 6 L21 18 C21 18.6 20.6 19 20 19 L4 19 \
                  C3.4 19 3 18.6 3 18 L3 6 C3 5.4 3.4 5 4 5 Z M15 5 L15 19"
             }
+            Icon::Part => {
+                "M7 5 L17 5 L17 19 L7 19 Z M3 9 L7 9 M3 15 L7 15 M17 9 L21 9 M17 15 L21 15"
+            }
+            Icon::Power => "M12 3.5 L12 12 M4 12 L20 12 M7.5 16 L16.5 16 M10.5 20 L13.5 20",
             Icon::Search => {
                 "M17 11 C17 14.3 14.3 17 11 17 C7.7 17 5 14.3 5 11 C5 7.7 7.7 5 11 5 \
                  C14.3 5 17 7.7 17 11 Z M15.4 15.4 L20 20"
@@ -102,8 +131,8 @@ mod tests {
     fn every_icon_draws_inside_its_square() {
         use Icon::*;
         for icon in [
-            Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels, Redo, Save,
-            Search, Turn, Undo,
+            Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels, Part, Power,
+            Redo, Save, Search, Turn, Undo, Check, Update, Bus, Label, Pointer, Text, Unused, Wire,
         ] {
             assert!(zeno::validate_svg(icon.path()).is_ok(), "{icon:?}");
             let p = icon.pixels(24);

@@ -28,6 +28,7 @@ pub enum Key {
     PageUp,
     PageDown,
     F5,
+    F8,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -54,12 +55,16 @@ pub enum Event {
     Key(Key),
     KeyUp(Key),
     Text(String),
+    /// What is on the clipboard, after the app asked for it.
+    Paste(String),
     Mods(Mods),
     Resize([u32; 2]),
     Scale(f64),
     /// A file is held over the window, or no longer.
     FileOver(bool),
     File(PathBuf),
+    /// A new project was asked for, at `folder/name`.
+    Create(PathBuf),
     LostFocus,
 }
 

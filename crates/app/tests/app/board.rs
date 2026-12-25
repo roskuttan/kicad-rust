@@ -199,7 +199,7 @@ fn mm(p: ecad_geom::Pt) -> [f64; 2] {
 }
 
 impl Person {
-    fn new() -> Person {
+    pub fn new() -> Person {
         let board = Board::parse(BOARD).expect("the board is valid");
         Person::at(Document::new(PathBuf::from("test.kicad_pcb"), board))
     }
