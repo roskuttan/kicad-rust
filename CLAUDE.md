@@ -51,7 +51,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Rules, copper fills, design checks | [design-rules](docs/notes/design-rules.md), [design-checks](docs/notes/design-checks.md) |
 | Placing and routing | [part-placement](docs/notes/part-placement.md), [autorouter](docs/notes/autorouter.md), [router](docs/notes/router.md) |
 | Signals, power, EMC | [signal-guide](docs/notes/signal-guide.md) |
-| Simulation | [simulation](docs/notes/simulation.md) |
+| Simulation | [simulation](docs/notes/simulation.md), [whole boards](docs/notes/board-simulation.md) |
 | Libraries | [part-library](docs/notes/part-library.md) |
 | Files of other programs and old KiCad | [importers](docs/notes/importers.md), [old-kicad-files](docs/notes/old-kicad-files.md) |
 | Factory files, PDF | [schematic-to-factory](docs/notes/schematic-to-factory.md), [fabrication-output](docs/notes/fabrication-output.md) |
@@ -65,7 +65,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Autorouter | Boards of over 500 connections, pairs, equal lengths, blind vias, graphics card |
 | Router | Pairs in the window, then length tuning, thick tracks into pads, several tracks at once, dragging pairs |
 | Design checks | Lengths, skew and pairs, creepage, footprints against library and schematic; accepted findings; then live while dragging |
-| Simulation | Plots in the window, digital parts, stand-in models, copper and heat |
+| Simulation | Voltage drop and heat in the copper, results and plots in the window, behaviour over time, interference, digital parts |
 | Importers | EasyEDA, then others by use; DXF in, STEP out |
 | Window | Kept blocks in the part chooser, fewer clicks |
 | Not started | Heat and power-loss maps, factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
