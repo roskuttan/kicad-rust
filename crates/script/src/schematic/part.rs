@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::board::by_number;
-use ecad_schematic::{DrawingKind, Mirror, Part, Turn};
+use ecad_schematic::{DrawingKind, Mirror, Part, Renumber, Turn};
 
 /// What stands for a power symbol if no library has it. The first has its pin at the top.
 const GROUND: &str = "(symbol \"GND\" (power) (pin_numbers hide) (pin_names (offset 0) hide) (in_bom yes) (on_board yes)
@@ -260,14 +260,35 @@ impl SheetWorld<'_, '_> {
     /// Names a part, with all of its units.
     fn rename(&mut self, i: usize, to: &str) -> Result<(), Refusal> {
         let units = self.units(i);
-        let (name, _) = free_name(self.edit.design(), to, &units)?;
-        for unit in units {
-            let design = self.edit.design();
-            let p = &design.parts[unit];
-            let sheet = &design.sheets[p.sheet];
-            let (page, node, path) = (sheet.page, design.symbol(p).node, sheet.path.clone());
-            self.change(page).set_reference(node, &path, &name).map_err(failed)?;
+        let letters = checked(self.edit.design(), to, &units)?;
+        let name = match to.ends_with('?') {
+            // With its old number, so that its units are found again.
+            true => {
+                let old = &self.edit.design().parts[i].reference;
+                let number = old.trim_start_matches(|c: char| !c.is_ascii_digit());
+                format!("{letters}{}", if number.is_empty() { "?" } else { number })
+            }
+            false => to.to_owned(),
+        };
+        for &unit in &units {
+            self.name(unit, &name)?;
         }
+        if to.ends_with('?') {
+            let rules = self.design().project.numbers.clone();
+            self.edit.number(&units, Renumber::All, &rules).map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    fn name(&mut self, part: usize, name: &str) -> Result<(), Refusal> {
+        (self.changed, self.joined) = (true, None);
+        self.edit.name(part, name).map_err(failed)
+    }
+
+    /// Gives a symbol a number wherever it has none, by the rules of the project.
+    fn number(&mut self, page: usize, node: NodeId) -> Result<(), Refusal> {
+        (self.changed, self.joined) = (true, None);
+        self.edit.number_symbols(page, &[node], Renumber::New).map_err(failed)?;
         Ok(())
     }
 
@@ -573,7 +594,7 @@ impl SheetWorld<'_, '_> {
                 self.change(page).set_field(node, field, &v).map_err(failed)?;
             }
         }
-        self.design();
+        self.number(page, node)?;
         Ok(self.item(PART, sheet, node))
     }
 
@@ -589,21 +610,9 @@ impl SheetWorld<'_, '_> {
     ) -> Result<NodeId, Refusal> {
         let Stand { sheet, at, quarters, mirror } = stand;
         let page = self.design().sheets[sheet].page;
-        // Every sheet with this page gets a part of its own.
         let design = self.edit.design();
-        let uses: Vec<String> =
-            design.sheets.iter().filter(|s| s.page == page).map(|s| s.path.clone()).collect();
-        let mut names = Vec::new();
-        if is_unit {
-            names = vec![wanted.to_owned(); uses.len()];
-        } else {
-            let mut wanted = wanted.to_owned();
-            for _ in &uses {
-                let (name, next) = free_name_but(design, &wanted, &[], &names)?;
-                names.push(name);
-                wanted = next;
-            }
-        }
+        let letters = if is_unit { wanted } else { checked(design, wanted, &[])? };
+        let free = format!("{letters}?");
         let mut e = self.change(page);
         let node = e.add_symbol(source, id, at, unit).map_err(failed)?;
         if mirror {
@@ -612,8 +621,15 @@ impl SheetWorld<'_, '_> {
         for _ in 0..quarters {
             e.rotate(&[node], at, true).map_err(failed)?;
         }
-        for (path, name) in uses.iter().zip(&names) {
-            e.set_reference(node, path, name).map_err(failed)?;
+        // Every sheet with this page gets a part of its own, which is numbered later.
+        let design = self.design();
+        let is_new = |&i: &usize| {
+            let p = &design.parts[i];
+            design.sheets[p.sheet].page == page && design.symbol(p).node == node
+        };
+        let new: Vec<usize> = (0..design.parts.len()).filter(is_new).collect();
+        for (k, part) in new.into_iter().enumerate() {
+            self.name(part, if k == 0 || is_unit { wanted } else { &free })?;
         }
         self.untidy.insert(page);
         self.added.entry(page).or_default().push(node);
@@ -652,9 +668,9 @@ impl SheetWorld<'_, '_> {
             let node = self.put_symbol(&source, &id, 1, stand, "#PWR?", false)?;
             let page = self.edit.design().sheets[sheet].page;
             self.change(page).set_field(node, "Value", &name).map_err(failed)?;
+            self.number(page, node)?;
             nodes.push((sheet, node));
         }
-        self.design();
         Ok(one_or_list(self.items(PART, nodes)))
     }
 }
@@ -683,40 +699,24 @@ pub(super) fn part_of(p: &PinAt) -> Option<usize> {
     }
 }
 
-/// `R?` becomes the next free name. Gives also the pattern to go on with.
-fn free_name(design: &Design, wanted: &str, own: &[usize]) -> Result<(String, String), Refusal> {
-    free_name_but(design, wanted, own, &[])
-}
-
-fn free_name_but(
-    design: &Design,
-    wanted: &str,
-    own: &[usize],
-    taken: &[String],
-) -> Result<(String, String), Refusal> {
-    let is_taken = |name: &str| {
-        let other = |(i, p): (usize, &Part)| p.reference == name && !own.contains(&i);
-        taken.iter().any(|t| t == name) || design.parts.iter().enumerate().any(other)
-    };
+/// Whether a part can have this reference, `R7` or `R?` for any number. Gives its letters. `own`
+/// are the units of the part itself.
+fn checked<'a>(design: &Design, wanted: &'a str, own: &[usize]) -> Result<&'a str, Refusal> {
     let letters = wanted.trim_end_matches(|c: char| c.is_ascii_digit() || c == '?');
-    let next = format!("{letters}?");
     if letters.is_empty() {
         return refuse(
             format!("{wanted} is no reference"),
             "write letters and a number, such as \"R1\" or \"R?\"",
         );
     }
-    if wanted.ends_with('?') || (taken.contains(&wanted.to_owned())) {
-        let number = |i: usize| {
-            if letters.starts_with('#') { format!("{letters}{i:02}") } else { format!("{letters}{i}") }
-        };
-        let free = (1..).map(number).find(|n| !is_taken(n)).unwrap_or_default();
-        return Ok((free, next));
+    let is_other = |(i, p): (usize, &Part)| p.reference == wanted && !own.contains(&i);
+    if !wanted.ends_with('?') && design.parts.iter().enumerate().any(is_other) {
+        return refuse(
+            format!("{wanted} is taken"),
+            format!("write \"{letters}?\" for the next free number"),
+        );
     }
-    if is_taken(wanted) {
-        return refuse(format!("{wanted} is taken"), format!("write \"{next}\" for the next free number"));
-    }
-    Ok((wanted.to_owned(), next))
+    Ok(letters)
 }
 
 /// The turn as quarters to the left, after a mirroring from left to right.
