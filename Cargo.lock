@@ -989,6 +989,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-heat"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-copper",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-helper"
 version = "0.1.0"
 dependencies = [
