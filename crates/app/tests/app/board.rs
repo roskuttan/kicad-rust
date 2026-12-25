@@ -331,7 +331,7 @@ fn copies_follow_the_pointer_and_are_selected() {
     p.command('d');
     p.clicks(10.0, 15.0);
     assert_eq!(p.doc().board.footprints.len(), 3);
-    assert_eq!(p.has(), ["Part on the front  R1"]);
+    assert_eq!(p.has(), ["Part on the front  R3"], "a copy has a name of its own");
     let [Target::Part(new)] = p.doc().selection[..] else { panic!("one part is selected") };
     assert_eq!(p.part(new as usize), [10.0, 15.0]);
     p.command('z');

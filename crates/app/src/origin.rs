@@ -227,7 +227,7 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (Command::Swap, &[KiCad], &["Flip", "Change Side"]),
     (Command::Swap, &[Eagle, OrCad], &["Mirror"]),
     (Command::Swap, &[Pads], &["Flip Side"]),
-    (Command::Duplicate, &[], &["Copy"]),
+    (Command::Window, &[], &["New window", "Second project"]),
     (Command::Undo, &[OrCad], &["Oops"]),
     (Command::Lock, &[OrCad], &["Fix"]),
     (Command::Lock, &[Pads], &["Glue"]),
