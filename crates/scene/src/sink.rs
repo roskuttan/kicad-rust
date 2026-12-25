@@ -2,6 +2,10 @@ use crate::{Bar, Item, Scene, Sheet, Source, Surface, Vertex};
 use earcut::Earcut;
 use ecad_board::{Layer, LayerSet, NetId};
 use ecad_geom::{Angle, Nm, Pt, Rect, Vec2};
+use i_overlay::core::fill_rule::FillRule;
+use i_overlay::core::overlay::{Overlay, ShapeType};
+use i_overlay::core::overlay_rule::OverlayRule;
+use i_overlay::i_float::int::point::IntPoint;
 use rayon::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -175,6 +179,48 @@ impl Sink {
 fn cut(ear: &mut Earcut<f64>, o: Outline) -> Cut {
     let mut indices = Vec::new();
     ear.earcut(o.points.iter().map(|p| [p.x as f64, p.y as f64]), &o.holes, &mut indices);
-    let bad = ear.last_deviation() > 1e-3;
-    Cut { surface: o.surface, item: o.item, points: o.points, indices, bad }
+    let mut points = o.points;
+    let mut bad = ear.last_deviation() > 1e-4;
+    if bad {
+        // The outline crosses or doubles back on itself. Take it apart, then try again.
+        let clean = untangle(&points, &o.holes);
+        (points, indices, bad) = (Vec::new(), Vec::new(), false);
+        for (part, holes) in clean {
+            let mut triangles: Vec<u32> = Vec::new();
+            ear.earcut(part.iter().map(|p| [p.x as f64, p.y as f64]), &holes, &mut triangles);
+            bad |= ear.last_deviation() > 1e-4;
+            let base = points.len() as u32;
+            points.extend(part);
+            indices.extend(triangles.into_iter().map(|i| i + base));
+        }
+    }
+    Cut { surface: o.surface, item: o.item, points, indices, bad }
+}
+
+/// Splits an outline that crosses itself into simple ones with holes.
+fn untangle(points: &[Pt], holes: &[u32]) -> Vec<(Vec<Pt>, Vec<u32>)> {
+    let mut overlay = Overlay::<i64>::new(points.len());
+    let ends = holes.iter().map(|&h| h as usize).chain([points.len()]);
+    let mut start = 0;
+    for end in ends {
+        let ring: Vec<_> =
+            points[start..end].iter().map(|p| IntPoint::new(p.x as i64, p.y as i64)).collect();
+        overlay.add_contour(&ring, ShapeType::Subject);
+        start = end;
+    }
+    // Holes may be written in either direction, so with holes every second area counts.
+    let rule = if holes.is_empty() { FillRule::NonZero } else { FillRule::EvenOdd };
+    let shapes = overlay.overlay(OverlayRule::Subject, rule);
+    let mut out = Vec::with_capacity(shapes.len());
+    for shape in shapes {
+        let (mut points, mut holes) = (Vec::new(), Vec::new());
+        for ring in shape {
+            if !points.is_empty() {
+                holes.push(points.len() as u32);
+            }
+            points.extend(ring.iter().map(|p| Pt { x: p.x as i32, y: p.y as i32 }));
+        }
+        out.push((points, holes));
+    }
+    out
 }

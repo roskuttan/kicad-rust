@@ -1,4 +1,4 @@
-use crate::flash::Ends;
+use crate::flash::{Ends, Ring};
 use crate::pad::{mask_growth, paste_growth};
 use crate::sink::Sink;
 use crate::stroke::Dashes;
@@ -73,7 +73,7 @@ impl Builder<'_> {
             }
             for (i, p) in fp.pads.iter().enumerate() {
                 sink.begin(Source::Pad { footprint, pad: i as u32 }, p.net);
-                self.pad(sink, p, &p.margins.or(fp.margins).or(board.margins));
+                self.pad(sink, footprint, p, &p.margins.or(fp.margins).or(board.margins));
             }
             for (i, t) in fp.texts.iter().enumerate() {
                 if t.visible {
@@ -117,16 +117,17 @@ impl Builder<'_> {
     fn via(&self, sink: &mut Sink, v: &Via) {
         for l in self.on(v.layers()) {
             let size = v.size_on(l);
-            let copper = self.ends.has_copper(
-                &v.unconnected,
-                v.zone_layers,
-                (v.top, v.bottom),
-                l,
-                v.net,
-                v.position,
+            let ring = Ring {
+                node: v.node,
+                rule: &v.unconnected,
+                zones: v.zone_layers,
+                ends: (v.top, v.bottom),
+                net: v.net,
+                at: v.position,
                 size,
-            );
-            if copper {
+                footprint: None,
+            };
+            if self.ends.has_copper(&ring, l) {
                 sink.disc(Surface::Layer(l), v.position.vec(), size as f64);
             }
         }
@@ -146,7 +147,7 @@ impl Builder<'_> {
         sink.disc(Surface::PlatedHoles, v.position.vec(), v.drill as f64);
     }
 
-    fn pad(&self, sink: &mut Sink, p: &Pad, margins: &Margins) {
+    fn pad(&self, sink: &mut Sink, footprint: u32, p: &Pad, margins: &Margins) {
         for l in self.on(p.layers) {
             let copper = p.stack.on(l);
             let grow = if MASKS.contains(l) {
@@ -156,7 +157,7 @@ impl Builder<'_> {
             } else {
                 Pt::default()
             };
-            if l.is_copper() && !self.pad_has_copper(p, copper, l) {
+            if l.is_copper() && !self.pad_has_copper(footprint, p, copper, l) {
                 continue;
             }
             sink.pad(Surface::Layer(l), p, copper, grow);
@@ -170,7 +171,7 @@ impl Builder<'_> {
         }
     }
 
-    fn pad_has_copper(&self, p: &Pad, copper: &PadCopper, l: Layer) -> bool {
+    fn pad_has_copper(&self, footprint: u32, p: &Pad, copper: &PadCopper, l: Layer) -> bool {
         match (p.kind, p.drill) {
             // A mechanical hole as large as its pad has no copper left.
             (PadKind::Mechanical, Some(d)) => {
@@ -183,15 +184,19 @@ impl Builder<'_> {
                     };
                 !covered
             }
-            (PadKind::ThroughHole, _) => self.ends.has_copper(
-                &p.unconnected,
-                p.zone_layers,
-                (Layer::F_CU, Layer::B_CU),
-                l,
-                p.net,
-                p.position,
-                copper.size.x.max(copper.size.y),
-            ),
+            (PadKind::ThroughHole, _) => {
+                let ring = Ring {
+                    node: p.node,
+                    rule: &p.unconnected,
+                    zones: p.zone_layers,
+                    ends: (Layer::F_CU, Layer::B_CU),
+                    net: p.net,
+                    at: p.position,
+                    size: copper.size.x.max(copper.size.y),
+                    footprint: Some(footprint),
+                };
+                self.ends.has_copper(&ring, l)
+            }
             _ => true,
         }
     }

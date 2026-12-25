@@ -8,9 +8,11 @@ rust-version.workspace = true
 
 [dependencies]
 ecad-board.workspace = true
+ecad-sexpr.workspace = true
 ecad-geom.workspace = true
 ecad-text.workspace = true
 earcut = "0.4"
+i_overlay = "9"
 rayon.workspace = true
 
 [lints]

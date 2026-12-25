@@ -56,7 +56,8 @@ pub fn pen_width(size: Pt, thickness: Option<Nm>, bold: bool) -> Nm {
 pub fn layout(text: &str, at: Pt, style: &Style, mut stroke: impl FnMut(&[Vec2])) {
     let size = style.size;
     let pitch = (size.y as f64 * LINE_PITCH * style.line_spacing) as i32;
-    let lines: Vec<&str> = text.split('\n').collect();
+    // As in KiCad, a line break at the very end does not start another line.
+    let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(text).split('\n').collect();
 
     // The constants here come from KiCad 6, whose text positions every later version keeps.
     let height = (size.y as f64 * 1.17) as i32
