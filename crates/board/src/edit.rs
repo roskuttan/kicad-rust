@@ -5,56 +5,11 @@ use crate::items::is_setting;
 use crate::layer::Layer;
 use crate::model::*;
 use crate::motion::{Frame, Motion};
-use crate::read::ReadError;
+use ecad_edit::values::*;
+use ecad_edit::{EditError, History, Step, id, is_group, new_id, renew_ids, with_members};
 use ecad_geom::{Angle, Nm, Pt, format_mm};
-use ecad_sexpr::{Changes, Doc, Kind, NodeId};
+use ecad_sexpr::{Doc, Kind, NodeId};
 use std::collections::{HashMap, HashSet};
-use std::fmt;
-
-#[derive(Debug)]
-pub enum EditError {
-    /// The node is not an item of the board or of one of its footprints.
-    NotAnItem(NodeId),
-    /// Only the whole footprint can do this.
-    PartOfFootprint(NodeId),
-    /// This cannot be done to this kind of item.
-    Unsupported(NodeId, &'static str),
-    Syntax(ecad_sexpr::Error),
-    Read(ReadError),
-}
-
-impl fmt::Display for EditError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            EditError::NotAnItem(_) => f.write_str("this is not an item of the board"),
-            EditError::PartOfFootprint(_) => f.write_str("only the whole footprint can do this"),
-            EditError::Unsupported(_, why) => f.write_str(why),
-            EditError::Syntax(e) => e.fmt(f),
-            EditError::Read(e) => e.fmt(f),
-        }
-    }
-}
-
-impl std::error::Error for EditError {}
-
-impl From<ecad_sexpr::Error> for EditError {
-    fn from(e: ecad_sexpr::Error) -> Self {
-        EditError::Syntax(e)
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct History {
-    undo: Vec<Change>,
-    redo: Vec<Change>,
-}
-
-#[derive(Clone, Debug)]
-struct Change {
-    label: String,
-    nodes: Changes,
-    items: HashSet<NodeId>,
-}
 
 impl Board {
     /// Makes one change that can be undone, named `label`. If `f` fails, nothing changes.
@@ -75,43 +30,41 @@ impl Board {
             self.doc.exchange(&mut nodes);
         } else if !nodes.is_empty() {
             self.refresh(&items);
-            self.history.undo.push(Change { label: label.into(), nodes, items });
-            self.history.redo.clear();
+            self.history.push(label.into(), nodes, items);
         }
         result
     }
 
     /// Takes the last change back and gives its name.
     pub fn undo(&mut self) -> Option<String> {
-        let change = self.history.undo.pop()?;
-        let change = self.swap(change);
-        let label = change.label.clone();
-        self.history.redo.push(change);
-        Some(label)
+        self.step(History::undo)
     }
 
     /// Makes the last undone change again and gives its name.
     pub fn redo(&mut self) -> Option<String> {
-        let change = self.history.redo.pop()?;
-        let change = self.swap(change);
-        let label = change.label.clone();
-        self.history.undo.push(change);
-        Some(label)
+        self.step(History::redo)
     }
 
-    fn swap(&mut self, mut change: Change) -> Change {
-        self.doc.exchange(&mut change.nodes);
-        self.refresh(&change.items);
-        change
+    fn step(
+        &mut self,
+        step: for<'a> fn(&'a mut History, &mut Doc) -> Option<Step<'a>>,
+    ) -> Option<String> {
+        let mut history = std::mem::take(&mut self.history);
+        let label = step(&mut history, &mut self.doc).map(|(label, items)| {
+            self.refresh(items);
+            label
+        });
+        self.history = history;
+        label
     }
 
     /// The name of the change that [`Board::undo`] would take back.
     pub fn next_undo(&self) -> Option<&str> {
-        self.history.undo.last().map(|c| c.label.as_str())
+        self.history.next_undo()
     }
 
     pub fn next_redo(&self) -> Option<&str> {
-        self.history.redo.last().map(|c| c.label.as_str())
+        self.history.next_redo()
     }
 
     /// The layer in the same place on the other side of the board.
@@ -204,7 +157,7 @@ impl Edit<'_> {
                 continue;
             };
             if matches!(motion, Motion::Mirror { .. }) {
-                return Err(EditError::PartOfFootprint(node));
+                return Err(EditError::PartOfAnother(node));
             }
             let transform = self.footprint_transform(parent);
             self.changed.insert(parent);
@@ -244,13 +197,13 @@ impl Edit<'_> {
     pub fn duplicate(&mut self, nodes: &[NodeId]) -> Result<Vec<NodeId>, EditError> {
         let found = self.find(nodes)?;
         if let Some(part) = found.iter().find(|f| f.footprint.is_some()) {
-            return Err(EditError::PartOfFootprint(part.node));
+            return Err(EditError::PartOfAnother(part.node));
         }
         let mut new_ids = HashMap::new();
         let mut copies = Vec::with_capacity(found.len());
         for Found { node, .. } in found {
             let copy = self.board.doc.copy(node);
-            self.renew_ids(copy, &mut new_ids);
+            renew_ids(&mut self.board.doc, copy, &mut new_ids);
             self.board.doc.insert_after(node, copy);
             self.changed.insert(copy);
             copies.push(copy);
@@ -266,25 +219,6 @@ impl Edit<'_> {
             }
         }
         Ok(copies)
-    }
-
-    fn renew_ids(&mut self, node: NodeId, new_ids: &mut HashMap<String, String>) {
-        let doc = &mut self.board.doc;
-        let mut stack = vec![node];
-        while let Some(n) = stack.pop() {
-            if matches!(doc.head(n), Some("uuid" | "tstamp" | "id"))
-                && let Some(a) = doc.arg(n, 0)
-            {
-                let old = doc.text(a).into_owned();
-                let new = new_ids.entry(old).or_insert_with(new_id).clone();
-                match doc.kind(a) {
-                    Kind::Str => doc.set_str(a, &new),
-                    _ => doc.set_atom(a, &new),
-                }
-                continue;
-            }
-            stack.extend(doc.args(n).filter(|&c| doc.kind(c) == Kind::List));
-        }
     }
 
     /// Adds an item written as in a board file, such as `(segment (start 1 2) ...)`.
@@ -315,7 +249,7 @@ impl Edit<'_> {
         if !has_width && !matches!(doc.head(node), Some("segment" | "arc")) {
             return Err(EditError::Unsupported(node, "this item has no line width"));
         }
-        self.set(within, "width", &format_mm(width))
+        set_value(&mut self.board.doc, within, "width", &format_mm(width))
     }
 
     pub fn set_layer(&mut self, node: NodeId, layer: Layer) -> Result<(), EditError> {
@@ -337,7 +271,7 @@ impl Edit<'_> {
             let bare = doc.kind(n) == Kind::Atom && doc.raw(n) == "locked";
             Some(n) != head && (bare || doc.head(n) == Some("locked"))
         });
-        if locked { self.set(node, "locked", "yes") } else { Ok(()) }
+        if locked { set_value(doc, node, "locked", "yes") } else { Ok(()) }
     }
 
     /// The words of a text, a text box, or a field of a footprint.
@@ -348,7 +282,7 @@ impl Edit<'_> {
             Some("property" | "fp_text") => 1,
             Some("gr_text" | "gr_text_box" | "fp_text_box") => 0,
             Some("barcode") => {
-                return self.set(node, "text", &quoted(text));
+                return set_value(&mut self.board.doc, node, "text", &quoted(text));
             }
             _ => return Err(EditError::Unsupported(node, "this item has no text")),
         };
@@ -381,14 +315,17 @@ impl Edit<'_> {
         }
         let name = quoted(net);
         if !coded {
-            return self.set(node, "net", &name);
+            return set_value(&mut self.board.doc, node, "net", &name);
         }
         let code = self.net_code(net)?;
         if head == "pad" {
-            self.set(node, "net", &format!("{code} {name}"))
+            set_value(&mut self.board.doc, node, "net", &format!("{code} {name}"))
         } else {
-            self.set(node, "net", &code.to_string())?;
-            if head == "zone" { self.set(node, "net_name", &name) } else { Ok(()) }
+            set_value(&mut self.board.doc, node, "net", &code.to_string())?;
+            if head != "zone" {
+                return Ok(());
+            }
+            set_value(&mut self.board.doc, node, "net_name", &name)
         }
     }
 
@@ -436,20 +373,6 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// Gives `(name value)` in `parent` this value, written as in the file.
-    fn set(&mut self, parent: NodeId, name: &str, value: &str) -> Result<(), EditError> {
-        let doc = &mut self.board.doc;
-        let new = doc.new_from_text(&format!("({name} {value})"))?;
-        match doc.find(parent, name) {
-            Some(old) => {
-                doc.insert_after(old, new);
-                doc.remove(parent, old);
-            }
-            None => doc.append(parent, new),
-        }
-        Ok(())
-    }
-
     /// The name of a layer in this file, which may be one of the user's own in old files.
     pub(crate) fn layer_name(&self, layer: Layer) -> String {
         let official = layer.name();
@@ -464,24 +387,7 @@ impl Edit<'_> {
     /// Finds items with the members of groups. Parts of a footprint that is there itself are left
     /// out, so nothing moves twice.
     fn find(&self, nodes: &[NodeId]) -> Result<Vec<Found>, EditError> {
-        let doc = &self.board.doc;
-        let mut wanted: HashSet<NodeId> = nodes.iter().copied().collect();
-        let mut groups: Vec<NodeId> = nodes.iter().copied().filter(|&n| is_group(doc, n)).collect();
-        if !groups.is_empty() {
-            let by_id: HashMap<String, NodeId> =
-                doc.args(doc.root()).filter_map(|n| Some((id(doc, n)?, n))).collect();
-            while let Some(g) = groups.pop() {
-                for m in doc.find(g, "members").into_iter().flat_map(|m| doc.args(m)) {
-                    if let Some(&n) = by_id.get(&*doc.text(m))
-                        && wanted.insert(n)
-                        && is_group(doc, n)
-                    {
-                        groups.push(n);
-                    }
-                }
-            }
-        }
-        self.locate(wanted)
+        self.locate(with_members(&self.board.doc, nodes))
     }
 
     fn locate(&self, mut wanted: HashSet<NodeId>) -> Result<Vec<Found>, EditError> {
@@ -511,33 +417,5 @@ impl Edit<'_> {
             Some(lost) => Err(EditError::NotAnItem(lost)),
             None => Ok(found),
         }
-    }
-}
-
-fn is_group(doc: &Doc, n: NodeId) -> bool {
-    matches!(doc.head(n), Some("group" | "generated"))
-}
-
-fn id(doc: &Doc, n: NodeId) -> Option<String> {
-    let id = ["uuid", "tstamp", "id"].into_iter().find_map(|name| doc.find(n, name))?;
-    Some(doc.text(doc.arg(id, 0)?).into_owned())
-}
-
-fn quoted(text: &str) -> String {
-    format!("\"{}\"", ecad_sexpr::escape(text))
-}
-
-fn new_id() -> String {
-    uuid::Uuid::new_v4().to_string()
-}
-
-/// Replaces a token, quoted if it was quoted.
-pub(crate) fn set_same_kind(doc: &mut Doc, a: NodeId, value: &str) {
-    if doc.text(a) == value {
-        return;
-    }
-    match doc.kind(a) {
-        Kind::Atom if ecad_sexpr::is_atom(value) => doc.set_atom(a, value),
-        _ => doc.set_str(a, value),
     }
 }

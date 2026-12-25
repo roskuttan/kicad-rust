@@ -1,0 +1,247 @@
+//! Edits schematics and looks at what they connect afterwards. Put the paths of more root pages in
+//! a file and name it in `ECAD_SCHEMATICS` to try those as well.
+
+use ecad_geom::{Pt, pt};
+use ecad_schematic::{Design, EditError, Mirror, Nets, Page};
+use ecad_sexpr::{NodeId, Style};
+use std::fmt::Write;
+use std::path::Path;
+
+const PAGE: &str = include_str!("everything.kicad_sch");
+
+fn text(p: &Page) -> String {
+    p.doc.write(Style::Normal)
+}
+
+fn items(p: &Page) -> Vec<NodeId> {
+    let mut all: Vec<NodeId> = p.symbols.iter().map(|s| s.node).collect();
+    all.extend(p.lines.iter().map(|l| l.node));
+    all.extend(p.bus_entries.iter().map(|l| l.node));
+    all.extend(p.junctions.iter().chain(&p.no_connects).map(|m| m.node));
+    all.extend(p.labels.iter().map(|l| l.node));
+    all.extend(p.sheets.iter().map(|l| l.node));
+    let still = |head: &str| matches!(head, "image" | "group" | "net_chain");
+    all.extend(p.others.iter().filter(|(head, _)| !still(head)).map(|(_, n)| *n));
+    all
+}
+
+/// The names of all nets with their pins.
+fn nets(d: &Design) -> String {
+    let mut out = String::new();
+    for net in Nets::new(d).all {
+        let mut nodes: Vec<String> =
+            net.nodes.iter().map(|n| format!("{}.{}", n.reference, n.pin)).collect();
+        nodes.sort();
+        nodes.dedup();
+        writeln!(out, "{} {}", net.name, nodes.join(" ")).unwrap();
+    }
+    out
+}
+
+fn difference(a: &str, b: &str) -> String {
+    let first = a.lines().zip(b.lines()).find(|(a, b)| a != b);
+    let (a, b) = first.unwrap_or(("the start", "is the same"));
+    let short = |s: &str| s.chars().take(150).collect::<String>();
+    format!("{} | {}", short(a), short(b))
+}
+
+const MIL: i32 = 25_400;
+
+fn check(path: &Path) -> Vec<String> {
+    let mut bad = Vec::new();
+    let Ok(mut d) = Design::load(path) else {
+        return vec!["cannot be read".to_owned()];
+    };
+    let before = nets(&d);
+    let mut say = |what: String| bad.push(what);
+    for page in 0..d.pages.len() {
+        let start = text(&d.pages[page].1);
+        let all = items(&d.pages[page].1);
+        if all.is_empty() {
+            continue;
+        }
+        let about = pt(5000 * MIL, 3000 * MIL);
+        let mut same_nets = |d: &Design, what: &str| {
+            let after = nets(d);
+            if after != before {
+                say(format!("page {page}: {what} changes nets: {}", difference(&before, &after)));
+            }
+        };
+        d.edit(page, "Move", |e| e.translate(&all, pt(50 * MIL, -350 * MIL))).unwrap();
+        same_nets(&d, "a move");
+        d.edit(page, "Turn", |e| e.rotate(&all, about, true)).unwrap();
+        same_nets(&d, "a turn");
+        d.edit(page, "Mirror", |e| e.mirror(&all, about, Mirror::LeftRight)).unwrap();
+        same_nets(&d, "a mirror");
+        let end = text(&d.pages[page].1);
+        while d.undo().is_some() {}
+        if text(&d.pages[page].1) != start {
+            say(format!("page {page}: undo does not give the file back"));
+        }
+        while d.redo().is_some() {}
+        if text(&d.pages[page].1) != end {
+            say(format!("page {page}: redo does not repeat the edit"));
+        }
+        while d.undo().is_some() {}
+
+        // Different ways to end up where it started.
+        let p = &mut d.pages[page].1;
+        let model = |p: &Page| {
+            let points: Vec<_> = p.symbols.iter().map(|s| (s.at, s.turn)).collect();
+            let sheets: Vec<_> = p.sheets.iter().map(|s| s.pins.iter().map(|p| p.at)).collect();
+            let sheets: Vec<Vec<Pt>> = sheets.into_iter().map(|s| s.collect()).collect();
+            let labels: Vec<Pt> = p.labels.iter().map(|l| l.at).collect();
+            format!("{points:?}\n{:?}\n{sheets:?}\n{labels:?}\n{:?}", p.lines, p.bus_entries)
+        };
+        let old = model(p);
+        let mut ways = Vec::new();
+        for way in ["left", "right", "mirrors", "turned mirrors"] {
+            p.edit(way, |e| {
+                match way {
+                    "left" | "right" => {
+                        for _ in 0..4 {
+                            e.rotate(&all, about, way == "left")?;
+                        }
+                    }
+                    "mirrors" => {
+                        // The first turns bring angles into the form that is used from then on.
+                        for _ in 0..4 {
+                            e.rotate(&all, about, true)?;
+                        }
+                        for m in [Mirror::LeftRight, Mirror::UpsideDown, Mirror::LeftRight] {
+                            e.mirror(&all, about, m)?;
+                        }
+                        e.mirror(&all, about, Mirror::UpsideDown)?;
+                    }
+                    _ => {
+                        // Mirroring over a slant twice, in two ways.
+                        for left in [true, false, true, true] {
+                            e.rotate(&all, about, left)?;
+                            e.mirror(&all, about, Mirror::UpsideDown)?;
+                        }
+                        e.rotate(&all, about, true)?;
+                        e.rotate(&all, about, true)?;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+            if model(p) != old {
+                say(format!("page {page}: {way}: {}", difference(&old, &model(p))));
+            }
+            ways.push(text(p));
+            p.undo();
+        }
+        for w in &ways[1..] {
+            if *w != ways[0] {
+                say(format!("page {page}: ways differ: {}", difference(&ways[0], w)));
+            }
+        }
+
+        let some: Vec<NodeId> = {
+            let p = &d.pages[page].1;
+            let parts = p.symbols.iter().map(|s| s.node).chain(p.sheets.iter().map(|s| s.node));
+            let ends = p.junctions.iter().map(|s| s.node).chain(p.lines.iter().map(|s| s.node));
+            let pins = p.sheets.iter().flat_map(|s| s.pins.iter().map(|p| p.node));
+            let every = |n: usize| n.div_ceil(12).max(1);
+            let parts: Vec<_> = parts.collect();
+            let ends: Vec<_> = ends.collect();
+            let mut some: Vec<_> = parts.iter().step_by(every(parts.len())).copied().collect();
+            some.extend(ends.iter().step_by(every(ends.len())));
+            some.extend(pins.take(3));
+            some
+        };
+        for (i, n) in some.into_iter().enumerate() {
+            let by = [pt(3, 2), pt(-3, 0), pt(0, 2), pt(-2, -3)][i % 4];
+            let by = pt(by.x * 100_000, by.y * 100_000);
+            d.edit(page, "Drag", |e| e.drag(&[n], by)).unwrap();
+            let after = nets(&d);
+            if after != before {
+                let doc = &d.pages[page].1.doc;
+                let what = doc.head(n).unwrap_or("").to_owned();
+                say(format!(
+                    "page {page}: drag {i} of {what} {n:?} by {by:?}: {}",
+                    difference(&before, &after)
+                ));
+            }
+            d.undo();
+        }
+        if text(&d.pages[page].1) != start {
+            say(format!("page {page}: undo after drags does not give the file back"));
+        }
+    }
+    bad
+}
+
+#[test]
+fn keeps_what_is_connected() {
+    let mut paths = vec![format!("{}/tests/everything.kicad_sch", env!("CARGO_MANIFEST_DIR"))];
+    if let Ok(list) = std::env::var("ECAD_SCHEMATICS") {
+        paths.extend(std::fs::read_to_string(list).unwrap().lines().map(str::to_owned));
+    }
+    let mut all = 0;
+    for path in &paths {
+        for problem in check(Path::new(path)) {
+            println!("{path}: {problem}");
+            all += 1;
+        }
+    }
+    assert_eq!(all, 0);
+}
+
+fn page() -> Page {
+    Page::parse(PAGE).unwrap()
+}
+
+#[test]
+fn a_straight_wire_stays_straight() {
+    let mut p = Page::parse(
+        "(kicad_sch (version 20260710) (uuid \"p\")
+         (wire (pts (xy 0 0) (xy 10 0)) (uuid \"a\"))
+         (wire (pts (xy 10 0) (xy 10 10)) (uuid \"b\"))
+         (label \"L\" (at 0 0 180) (uuid \"l\")))",
+    )
+    .unwrap();
+    let mm = |x: i32, y: i32| pt(x * 1_000_000, y * 1_000_000);
+    let ends = |p: &Page| p.lines.iter().map(|l| (l.from, l.to)).collect::<Vec<_>>();
+    let label = p.labels[0].node;
+    p.edit("Drag", |e| e.drag(&[label], mm(2, 3))).unwrap();
+    assert_eq!(ends(&p), [(mm(2, 3), mm(10, 3)), (mm(10, 3), mm(10, 10))]);
+    // With something at the corner, that stays and the wire gets another corner.
+    p.undo();
+    p.edit("Add", |e| e.add("(label \"M\" (at 10 0 0))")).unwrap();
+    p.edit("Drag", |e| e.drag(&[label], mm(2, 3))).unwrap();
+    assert_eq!(ends(&p), [(mm(2, 3), mm(10, 3)), (mm(10, 3), mm(10, 10))]);
+    assert_eq!(p.labels[1].at, mm(10, 3));
+}
+
+#[test]
+fn values_change() {
+    let mut p = page();
+    let s = p.symbols[0].clone();
+    let path = s.instances[0].path.clone();
+    p.edit("Name", |e| {
+        e.set_reference(s.node, &path, "R77")?;
+        e.set_field(s.node, "Value", "10 \"k\"")?;
+        e.set_field(s.node, "Maker", "Any")
+    })
+    .unwrap();
+    assert_eq!(p.symbols[0].instances[0].reference, "R77");
+    assert_eq!(p.symbols[0].field("Reference"), Some("R77"));
+    assert_eq!(p.symbols[0].field("Value"), Some("10 \"k\""));
+    assert_eq!(p.symbols[0].field("Maker"), Some("Any"));
+    let copy = p.edit("Copy", |e| {
+        let copy = e.duplicate(&[s.node])?[0];
+        e.clear_reference(copy)?;
+        Ok(copy)
+    });
+    let copy = copy.unwrap();
+    let new = p.symbols.iter().find(|s| s.node == copy).unwrap();
+    assert_eq!(new.field("Reference"), Some("R?"));
+    assert_ne!(new.uuid, s.uuid);
+    let value = new.fields.iter().find(|f| f.name == "Value").unwrap().node;
+    let r = p.edit("Delete", |e| e.delete(&[value]));
+    assert!(matches!(r, Err(EditError::Unsupported(..))));
+    while p.undo().is_some() {}
+    assert_eq!(text(&p), text(&page()));
+}

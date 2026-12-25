@@ -1,0 +1,15 @@
+[package]
+name = "ecad-edit"
+description = "What editors of boards and schematics share: undo, errors, and values in a file's tree"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-sexpr.workspace = true
+ecad-geom.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

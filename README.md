@@ -8,7 +8,8 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `sexpr` | Reads and writes KiCad files without losing anything |
 | `geom` | Points, arcs and outlines in whole nanometres |
 | `board` | The board data model |
-| `schematic` | Schematic pages, the sheet hierarchy, and nets under KiCad's names |
+| `edit` | Undo and other things that all editors share |
+| `schematic` | Schematic pages and their editing, the sheet hierarchy, and nets under KiCad's names |
 | `text` | KiCad's stroke font |
 | `scene`, `render` | Turns a board into shapes and draws them with the GPU |
 | `cli` | The `ecad` command |

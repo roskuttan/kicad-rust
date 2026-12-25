@@ -1,8 +1,10 @@
 use ecad_sexpr::markup::escape_net_name;
+use crate::edit::Edit;
 use crate::model::*;
 use crate::netlist::natural_order;
 use crate::Project;
 use crate::read::ReadError;
+use ecad_edit::EditError;
 use ecad_geom::{Pt, pt};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -18,6 +20,20 @@ pub struct Design {
     pub sheets: Vec<Sheet>,
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
+    tops: Vec<Top>,
+    /// Which page each change was made on, for undo and redo.
+    undo: Vec<usize>,
+    redo: Vec<usize>,
+}
+
+/// A page that is on no other page.
+#[derive(Debug, Clone)]
+struct Top {
+    page: usize,
+    name: String,
+    uuid: String,
+    /// Whether there are others.
+    several: bool,
 }
 
 /// One use of a page.
@@ -94,6 +110,9 @@ impl Design {
             sheets: Vec::new(),
             parts: Vec::new(),
             warnings: Vec::new(),
+            tops: Vec::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
         };
         let folder = path.parent().unwrap_or(Path::new("")).to_owned();
         let file = path.file_name().unwrap_or_default();
@@ -111,9 +130,69 @@ impl Design {
             let name = named.map_or(String::new(), |t| t.name);
             d.add_top(path, if name.is_empty() { "Root" } else { &name }, "", false)?;
         }
-        d.sort_sheets();
-        d.place_parts();
+        d.arrange();
         Ok(d)
+    }
+
+    /// Makes one change to a page that can be undone, as [`Page::edit`] does, and brings the
+    /// sheets and parts up to date.
+    pub fn edit<R>(
+        &mut self,
+        page: usize,
+        label: impl Into<String>,
+        f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
+    ) -> Result<R, EditError> {
+        let page_now = &mut self.pages[page].1;
+        let before = page_now.changes();
+        let result = page_now.edit(label, f)?;
+        if page_now.changes() != before {
+            self.undo.push(page);
+            self.redo.clear();
+            self.arrange();
+        }
+        Ok(result)
+    }
+
+    /// Takes the last change back, whatever page it was on. Gives the page and its name.
+    pub fn undo(&mut self) -> Option<(usize, String)> {
+        let page = self.undo.pop()?;
+        let label = self.pages[page].1.undo()?;
+        self.redo.push(page);
+        self.arrange();
+        Some((page, label))
+    }
+
+    /// Makes the last undone change again. Gives the page and its name.
+    pub fn redo(&mut self) -> Option<(usize, String)> {
+        let page = self.redo.pop()?;
+        let label = self.pages[page].1.redo()?;
+        self.undo.push(page);
+        self.arrange();
+        Some((page, label))
+    }
+
+    /// Works out the sheets and parts from the pages.
+    fn arrange(&mut self) {
+        self.sheets.clear();
+        self.warnings.clear();
+        for i in 0..self.tops.len() {
+            let Top { page, name, uuid, several } = self.tops[i].clone();
+            let own = &self.pages[page].1.uuid;
+            let uuid = if uuid.is_empty() || uuid == NO_UUID { own.clone() } else { uuid };
+            let start = if several { format!("/{}/", escape_net_name(&name)) } else { "/".to_owned() };
+            self.add_sheet(Sheet {
+                page,
+                parent: None,
+                path: format!("/{uuid}"),
+                name: start,
+                own_name: name,
+                number: String::new(),
+                depth: 1,
+                parts: 0..0,
+            });
+        }
+        self.sort_sheets();
+        self.place_parts();
     }
 
     pub fn page(&self, sheet: usize) -> &Page {
@@ -185,19 +264,7 @@ impl Design {
 
     fn add_top(&mut self, path: &Path, name: &str, uuid: &str, several: bool) -> Result<(), LoadError> {
         let page = self.open(path)?;
-        let own = &self.pages[page].1.uuid;
-        let uuid = if uuid.is_empty() || uuid == NO_UUID { own.clone() } else { uuid.to_owned() };
-        let sheet = Sheet {
-            page,
-            parent: None,
-            path: format!("/{uuid}"),
-            name: if several { format!("/{}/", escape_net_name(name)) } else { "/".to_owned() },
-            own_name: name.to_owned(),
-            number: String::new(),
-            depth: 1,
-            parts: 0..0,
-        };
-        self.add_sheet(sheet);
+        self.tops.push(Top { page, name: name.to_owned(), uuid: uuid.to_owned(), several });
         Ok(())
     }
 

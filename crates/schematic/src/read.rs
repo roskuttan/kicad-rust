@@ -1,6 +1,7 @@
 //! Reads schematic pages from KiCad 6 to KiCad 11. Follows `SCH_IO_KICAD_SEXPR_PARSER`.
 
 use crate::model::*;
+use ecad_edit::History;
 use ecad_project::BusAlias;
 use ecad_geom::{Nm, Pt, parse_mm, pt};
 use ecad_sexpr::{Doc, NodeId};
@@ -54,7 +55,7 @@ impl Page {
             .and_then(|n| doc.raw(doc.arg(n, 0)?).parse().ok())
             .unwrap_or(0);
         let mut page = Page {
-            doc: doc.clone(),
+            doc,
             version,
             uuid: String::new(),
             paper: String::new(),
@@ -71,56 +72,74 @@ impl Page {
             symbol_instances: Vec::new(),
             page_numbers: Vec::new(),
             others: Vec::new(),
+            history: History::default(),
         };
-        let r = Reader { doc: &doc, version };
-        for n in doc.args(root) {
+        page.read(true);
+        Ok(page)
+    }
+
+    /// Reads all items again after a change, and the library only if it is `new`.
+    pub(crate) fn read(&mut self, new: bool) {
+        self.symbols.clear();
+        self.lines.clear();
+        self.bus_entries.clear();
+        self.junctions.clear();
+        self.no_connects.clear();
+        self.labels.clear();
+        self.sheets.clear();
+        self.bus_aliases.clear();
+        self.symbol_instances.clear();
+        self.page_numbers.clear();
+        self.others.clear();
+        let doc = &self.doc;
+        let r = Reader { doc, version: self.version };
+        for n in doc.args(doc.root()) {
             let Some(head) = doc.head(n) else { continue };
             match head {
                 "version" | "generator" | "generator_version" | "host" => {}
                 "embedded_fonts" | "embedded_files" => {}
-                "uuid" => page.uuid = r.text(n, 0),
-                "paper" | "page" => page.paper = r.text(n, 0),
-                "title_block" => page.title_block = r.title_block(n),
+                "uuid" => self.uuid = r.text(n, 0),
+                "paper" | "page" => self.paper = r.text(n, 0),
+                "title_block" => self.title_block = r.title_block(n),
+                "lib_symbols" if !new => {}
                 "lib_symbols" => {
-                    page.library = doc.find_all(n, "symbol").map(|s| r.lib_symbol(s)).collect();
+                    self.library = doc.find_all(n, "symbol").map(|s| r.lib_symbol(s)).collect();
                 }
-                "symbol" => page.symbols.push(r.symbol(n)),
-                "wire" | "bus" => page.lines.push(r.line(n, head == "bus")),
+                "symbol" => self.symbols.push(r.symbol(n)),
+                "wire" | "bus" => self.lines.push(r.line(n, head == "bus")),
                 "bus_entry" => {
                     let from = r.at(n);
                     let size = doc.find(n, "size").map_or(pt(0, 0), |s| r.point(s));
                     let to = pt(from.x + size.x, from.y + size.y);
-                    page.bus_entries.push(BusEntry { node: n, from, to });
+                    self.bus_entries.push(BusEntry { node: n, from, to });
                 }
-                "junction" => page.junctions.push(Mark { node: n, at: r.at(n) }),
-                "no_connect" => page.no_connects.push(Mark { node: n, at: r.at(n) }),
-                "label" => page.labels.push(r.label(n, LabelKind::Local)),
-                "global_label" => page.labels.push(r.label(n, LabelKind::Global)),
-                "hierarchical_label" => page.labels.push(r.label(n, LabelKind::Hierarchical)),
-                "sheet" => page.sheets.push(r.sheet(n)),
-                "bus_alias" => page.bus_aliases.push(BusAlias {
+                "junction" => self.junctions.push(Mark { node: n, at: r.at(n) }),
+                "no_connect" => self.no_connects.push(Mark { node: n, at: r.at(n) }),
+                "label" => self.labels.push(r.label(n, LabelKind::Local)),
+                "global_label" => self.labels.push(r.label(n, LabelKind::Global)),
+                "hierarchical_label" => self.labels.push(r.label(n, LabelKind::Hierarchical)),
+                "sheet" => self.sheets.push(r.sheet(n)),
+                "bus_alias" => self.bus_aliases.push(BusAlias {
                     name: r.overbars(r.text(n, 0)),
                     members: doc.find(n, "members").map_or(Vec::new(), |m| {
                         doc.args(m).map(|a| r.overbars(doc.text(a).into_owned())).collect()
                     }),
                 }),
                 "symbol_instances" => {
-                    page.symbol_instances =
+                    self.symbol_instances =
                         doc.find_all(n, "path").map(|p| r.symbol_instance(p)).collect();
                 }
-                "sheet_instances" => page.page_numbers = r.page_numbers(n),
-                other => page.others.push((other.to_owned(), n)),
+                "sheet_instances" => self.page_numbers = r.page_numbers(n),
+                other => self.others.push((other.to_owned(), n)),
             }
         }
         let by_name: HashMap<&str, usize> =
-            page.library.iter().enumerate().map(|(i, l)| (l.name.as_str(), i)).collect();
-        for s in &mut page.symbols {
+            self.library.iter().enumerate().map(|(i, l)| (l.name.as_str(), i)).collect();
+        for s in &mut self.symbols {
             // `lib_id` holds the name the page's library knows this symbol by, until here.
             let own = doc.find(s.node, "lib_name").map(|l| no_slash(r.text(l, 0)));
             s.lib = by_name.get(own.as_deref().unwrap_or(&s.lib_id)).copied();
         }
-        page.doc = doc;
-        Ok(page)
     }
 
     /// The library symbol that holds the pins of `symbol`.
@@ -132,6 +151,15 @@ impl Page {
 /// Early files wrote a slash in a library name this way.
 fn no_slash(s: String) -> String {
     if s.contains("{slash}") { s.replace("{slash}", "/") } else { s }
+}
+
+fn step(v: Nm) -> Nm {
+    ((v as i64 + 50 * v.signum() as i64) / 100 * 100) as Nm
+}
+
+/// A point as schematics know it.
+pub(crate) fn on_grid(p: Pt) -> Pt {
+    pt(step(p.x), step(p.y))
 }
 
 struct Reader<'a> {
@@ -164,7 +192,7 @@ impl Reader<'_> {
     /// Schematics work in steps of 100 nm, and points only connect if they are equal.
     fn length(&self, n: NodeId, index: usize) -> Nm {
         let v = self.doc.arg(n, index).and_then(|a| parse_mm(self.doc.raw(a))).unwrap_or(0);
-        ((v as i64 + 50 * v.signum() as i64) / 100 * 100) as Nm
+        step(v)
     }
 
     fn point(&self, n: NodeId) -> Pt {
