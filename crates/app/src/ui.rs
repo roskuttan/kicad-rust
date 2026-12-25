@@ -55,6 +55,12 @@ impl Area {
         strip
     }
 
+    /// Takes a strip off the bottom.
+    pub fn cut_bottom(&mut self, h: f32) -> Area {
+        self.h = (self.h - h).max(0.0);
+        Area::new(self.x, self.bottom(), self.w, h)
+    }
+
     /// Takes a strip off the right.
     pub fn cut_right(&mut self, w: f32) -> Area {
         self.w = (self.w - w).max(0.0);
@@ -150,6 +156,8 @@ pub struct Ui {
     /// Pixels per point.
     pub scale: f32,
     pub cursor: Cursor,
+    /// The colour of what one works on. What is active is lit in it.
+    pub light: Color,
     clips: Vec<Area>,
     /// What the pressed button started on.
     held: Option<Id>,
@@ -168,7 +176,9 @@ pub struct Ui {
 /// How fast small changes of colour and place settle, per second.
 const SETTLE: f32 = 22.0;
 /// Height of a bar over a name, times the letter size.
-const BAR_HEIGHT: f32 = 0.86;
+const BAR_HEIGHT: f32 = 0.84;
+/// Height of a capital letter, times the letter size.
+const CAPITALS: f32 = 0.712;
 
 impl Ui {
     pub fn new(letters: Letters) -> Ui {
@@ -178,6 +188,7 @@ impl Ui {
             input: Input::default(),
             scale: 1.0,
             cursor: Cursor::Arrow,
+            light: theme::TEXT,
             clips: Vec::new(),
             held: None,
             blocked: false,
@@ -303,11 +314,11 @@ impl Ui {
         self.push(area, form, [1.0, 0.0, 0.0, 0.0], color, Color::CLEAR);
     }
 
-    /// A panel that floats over the board and keeps the pointer from it.
+    /// A window over the design and keeps the pointer from it.
     pub fn panel(&mut self, area: Area) {
-        let below = Area { y: area.y + 4.0, ..area };
-        self.shadow(below, theme::RADIUS, 14.0, Color::hex(0).fade(0.4));
-        self.frame(area, theme::RADIUS, theme::PANEL.fade(0.97), theme::PANEL_EDGE);
+        let below = Area { y: area.y + 2.0, ..area };
+        self.shadow(below, theme::RADIUS, 9.0, Color::hex(0).fade(0.5));
+        self.frame(area, theme::RADIUS, theme::PANEL, theme::PANEL_EDGE);
         self.covered |= self.hovers(area);
     }
 
@@ -342,8 +353,8 @@ impl Ui {
             Side::Center => area.x * k + (room - run.width) / 2.0,
             Side::Right => area.right() * k - run.width,
         };
-        // Inter's capitals are 0.727 of its size, and look right when centred.
-        let baseline = (area.y + area.h / 2.0) * k + style.size * k * 0.727 / 2.0;
+        // Capitals look right when centred.
+        let baseline = (area.y + area.h / 2.0) * k + style.size * k * CAPITALS / 2.0;
         self.glyphs(&run, x, baseline, style.color);
         for bar in &name.bars {
             let (from, to) = (run.offset(bar.start), run.offset(bar.end));
@@ -358,7 +369,7 @@ impl Ui {
     pub fn plain(&mut self, x: f32, y: f32, text: &str, style: TextStyle) {
         let run = self.layout(text, style);
         let k = self.scale;
-        self.glyphs(&run, x * k, y * k + style.size * k * 0.727 / 2.0, style.color);
+        self.glyphs(&run, x * k, y * k + style.size * k * CAPITALS / 2.0, style.color);
     }
 
     /// Writes text in as many lines as it needs, `step` apart, but not below the area. Gives the
@@ -433,13 +444,13 @@ impl Ui {
                 let (from, to) = (on(picked.start), on(picked.end));
                 if picked.start < end && picked.end > start {
                     let back = Area::new(x + from, middle - tall / 2.0, to - from, tall);
-                    ui.fill(back, 2.0, theme::ACCENT.fade(0.28));
+                    ui.fill(back, 2.0, ui.light.fade(0.28));
                 }
-                let baseline = middle * k + style.size * k * 0.727 / 2.0;
+                let baseline = middle * k + style.size * k * CAPITALS / 2.0;
                 ui.glyphs(&run, x * k, baseline, style.color);
                 if (start..=end).contains(&caret) {
                     let place = Area::new(x + on(caret), middle - tall / 2.0, 1.5, tall);
-                    ui.fill(place, 0.0, theme::ACCENT);
+                    ui.fill(place, 0.0, ui.light);
                 }
                 start = end + 1;
             }
@@ -476,7 +487,7 @@ impl Ui {
         let k = self.scale;
         let clip = [clip.x * k, clip.y * k, clip.right() * k, clip.bottom() * k];
         let quads = &mut self.quads;
-        let (x, y) = (-(run.width / 2.0).round(), (size * 0.727 / 2.0).round());
+        let (x, y) = (-(run.width / 2.0).round(), (size * CAPITALS / 2.0).round());
         self.letters.place(&run, x, y, |p, cell| {
             // Turn the middle of each letter around the middle of the text.
             let half = [cell.size[0] as f32 / 2.0, cell.size[1] as f32 / 2.0];
@@ -549,8 +560,8 @@ impl Ui {
         let r = self.sense(id, area);
         let lit = self.glide(id, if r.held { 1.0 } else { r.hovered as u8 as f32 * 0.7 });
         self.fill(area, theme::SMALL_RADIUS, theme::PRESSED.fade(lit));
-        let color = if on { theme::ACCENT } else { theme::QUIET.mix(theme::TEXT, lit) };
-        self.icon(area, icon, 17.0, color);
+        let color = if on { self.light } else { theme::QUIET.mix(theme::TEXT, lit) };
+        self.icon(area, icon, 18.0, color);
         r.clicked
     }
 
@@ -578,10 +589,16 @@ impl Ui {
     pub fn main_button_wide(&mut self, label: &str, area: Area, extra: f32) -> bool {
         let r = self.sense(id(("main", label)), area);
         let lit = self.glide(id(("main lit", label)), r.hovered as u8 as f32);
-        self.fill(area, theme::SMALL_RADIUS, theme::ACCENT.mix(theme::TEXT, lit * 0.35));
+        self.fill(area, theme::SMALL_RADIUS, theme::QUIET.mix(theme::TEXT, 0.75 + lit * 0.25));
         let words = Area { w: area.w - extra, ..area };
-        self.text(words, Side::Center, label, text(theme::BODY, theme::ON_ACCENT).semibold());
+        self.text(words, Side::Center, label, text(theme::BODY, theme::INK).semibold());
         r.clicked
+    }
+
+    /// A button beside the main one.
+    pub fn side_button(&mut self, name: &str, area: Area, label: &str) -> bool {
+        self.frame(area, theme::SMALL_RADIUS, Color::CLEAR, theme::CONTROL);
+        self.button(name, area, label, false)
     }
 
     /// A line with a box that can be ticked. Gives `true` if it was clicked.
@@ -589,11 +606,11 @@ impl Ui {
         let r = self.sense(id(("check", name)), area);
         let lit = self.glide(id(("check lit", name)), r.hovered as u8 as f32);
         let square = Area::new(area.x, area.y + (area.h - 16.0) / 2.0, 16.0, 16.0);
-        let edge = theme::PANEL_EDGE.mix(theme::QUIET, lit);
-        let (back, edge) = if on { (theme::ACCENT, theme::ACCENT) } else { (theme::FIELD, edge) };
-        self.frame(square, 4.0, back, edge);
+        let edge = theme::CONTROL.mix(theme::TEXT, lit);
+        let (back, edge) = if on { (theme::TEXT, theme::TEXT) } else { (theme::FIELD, edge) };
+        self.frame(square, theme::SMALL_RADIUS, back, edge);
         if on {
-            self.icon(square, Icon::Check, 12.0, theme::ON_ACCENT);
+            self.icon(square, Icon::Check, 12.0, theme::INK);
         }
         let mut words = area;
         words.cut_left(26.0);

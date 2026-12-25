@@ -125,7 +125,9 @@ fn search_finds_and_goes_there() {
     p.wait(1.0);
     let at = p.app.camera.to_screen([30e6, 10e6]);
     // Between the tools on the left and the panels on the right.
-    let middle = (58.0 + 1200.0 - 276.0) / 2.0;
+    let [left, _, right, _] = p.app.insets();
+    assert!(left > 100.0 && right > 200.0);
+    let middle = (left + 1200.0 - right) / 2.0;
     assert!((at[0] - middle).abs() < 5.0, "{at:?} is not in the middle of the free room");
 }
 
@@ -390,6 +392,11 @@ fn unsaved_work_is_not_lost() {
     assert!(p.app.question.is_none() && p.app.requests.is_empty());
     p.app.leave(Next::Close);
     p.presses(Key::Enter);
+    // The copper of the last change goes into the file, too.
+    while !p.app.requests.contains(&Request::Close) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        p.wait(0.01);
+    }
     assert!(p.app.requests.contains(&Request::Close));
     assert_eq!(std::fs::read_to_string(&file).expect("it was saved"), p.text());
 
@@ -432,6 +439,10 @@ fn a_board_that_cannot_be_saved_says_so() {
     p.clicks(10.0, 10.0);
     p.presses(Key::Letter('r'));
     p.command('s');
+    while p.app.notice.is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        p.wait(0.01);
+    }
     assert!(p.app.notice.as_ref().is_some_and(|n| n.error));
     assert!(p.doc().is_unsaved());
 }

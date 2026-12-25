@@ -778,8 +778,8 @@ impl App {
         let [x, y] = self.camera.to_screen([spot.at.x as f64, spot.at.y as f64]);
         let r = if spot.joins() { 6.0 } else { 2.5 };
         let place = Area::new((x / k) as f32 - r, (y / k) as f32 - r, 2.0 * r, 2.0 * r);
-        let fill = if spot.joins() { theme::ACCENT.fade(0.18) } else { theme::ACCENT };
-        self.ui.frame(place, r, fill, theme::ACCENT);
+        let fill = if spot.joins() { self.ui.light.fade(0.18) } else { self.ui.light };
+        self.ui.frame(place, r, fill, self.ui.light);
     }
 
     /// Whether a drag from here would pull out a wire.
@@ -844,7 +844,7 @@ impl App {
         self.ui.panel(area);
         let mut rest = area.inset(6.0, 6.0);
         let field = rest.cut_top(lines * LINE + 13.0);
-        self.ui.frame(field, theme::SMALL_RADIUS, theme::FIELD, theme::ACCENT.fade(0.8));
+        self.ui.frame(field, theme::SMALL_RADIUS, theme::FIELD, self.ui.light.fade(0.8));
         let style = text(14.0, theme::TEXT);
         let inner = field.inset(10.0, 0.0);
         if words.line.text().is_empty() {
@@ -967,43 +967,64 @@ impl App {
     }
 
     /// The tools on the left.
-    pub(crate) fn toolbox(&mut self, window: Area) {
+    pub(crate) fn toolbox(&mut self, area: Area) {
         use crate::app::Command;
+        if area.w <= 0.0 {
+            return;
+        }
+        self.dock(area);
         let used = self.drawing.as_ref().map(|d| d.tool);
         let tools = [
-            (Icon::Part, Tool::Part, Command::Part),
-            (Icon::Power, Tool::Power, Command::Power),
-            (Icon::Wire, Tool::Wire, Command::Wire),
-            (Icon::Bus, Tool::Bus, Command::Bus),
-            (Icon::Label, Tool::Label, Command::Label),
-            (Icon::Unused, Tool::Unused, Command::Unused),
-            (Icon::Text, Tool::Text, Command::Text),
+            (Icon::Part, Tool::Part, Command::Part, "Part"),
+            (Icon::Power, Tool::Power, Command::Power, "Power"),
+            (Icon::Wire, Tool::Wire, Command::Wire, "Wire"),
+            (Icon::Bus, Tool::Bus, Command::Bus, "Bus"),
+            (Icon::Label, Tool::Label, Command::Label, "Label"),
+            (Icon::Unused, Tool::Unused, Command::Unused, "Not used"),
+            (Icon::Text, Tool::Text, Command::Text, "Text"),
         ];
         let for_boards = [
-            (Icon::Outline, Tool::Outline, Command::Outline),
-            (Icon::Zone, Tool::Zone, Command::Zone),
-            (Icon::Line, Tool::Line, Command::Line),
-            (Icon::Arc, Tool::Arc, Command::Arc),
-            (Icon::Rectangle, Tool::Rectangle, Command::Rectangle),
-            (Icon::Circle, Tool::Circle, Command::Circle),
-            (Icon::Polygon, Tool::Polygon, Command::Polygon),
-            (Icon::Text, Tool::BoardText, Command::BoardText),
+            (Icon::Outline, Tool::Outline, Command::Outline, "Board edge"),
+            (Icon::Zone, Tool::Zone, Command::Zone, "Filled area"),
+            (Icon::Line, Tool::Line, Command::Line, "Line"),
+            (Icon::Arc, Tool::Arc, Command::Arc, "Arc"),
+            (Icon::Rectangle, Tool::Rectangle, Command::Rectangle, "Rectangle"),
+            (Icon::Circle, Tool::Circle, Command::Circle, "Circle"),
+            (Icon::Polygon, Tool::Polygon, Command::Polygon, "Polygon"),
+            (Icon::Text, Tool::BoardText, Command::BoardText, "Text"),
         ];
         let tools: &[_] = if self.on_schematic() { &tools } else { &for_boards };
-        let h = (tools.len() + 1) as f32 * 36.0 + 10.0;
-        let area = Area::new(theme::MARGIN, ((window.h - h) / 2.0).max(68.0), 46.0, h);
-        self.ui.panel(area);
-        let mut rest = area.inset(6.0, 6.0);
-        let first = [(Icon::Pointer, used.is_none(), Command::Pointer)];
-        let all = tools.iter().map(|&(icon, tool, command)| (icon, used == Some(tool), command));
-        for (icon, lit, command) in first.into_iter().chain(all) {
-            let place = rest.cut_top(34.0);
-            rest.cut_top(2.0);
-            if self.ui.icon_button(command.name(), place, icon, lit) {
-                self.run(command);
+        let named = area.w > 60.0;
+        let mut rest = area;
+        rest.cut_top(4.0);
+        let first = [(Icon::Pointer, used.is_none(), Command::Pointer, "Select")];
+        let all = tools.iter().map(|&(icon, tool, c, word)| (icon, used == Some(tool), c, word));
+        for (i, (icon, lit, command, word)) in first.into_iter().chain(all).enumerate() {
+            if i == 1 {
+                rest.cut_top(9.0);
             }
-            if self.ui.hovers(place) {
+            let place = rest.cut_top(30.0);
+            let r = self.ui.sense(id(("tool", command.name())), place);
+            let near = self.ui.glide(id(("tool lit", command.name())), r.hovered as u8 as f32);
+            let (back, ink) = match lit {
+                true => (self.ui.light, self.ui.light.ink()),
+                false => (theme::HOVER.fade(near), theme::QUIET.mix(theme::TEXT, near)),
+            };
+            self.ui.fill(place, 0.0, back);
+            let mut inner = place;
+            self.ui.icon(inner.cut_left(40.0), icon, 18.0, ink);
+            if named {
+                inner.cut_right(10.0);
+                let keys = self.keys_for(command);
+                let faint = if lit { ink } else { theme::FAINT };
+                self.ui.text(inner, Side::Right, keys, text(theme::SMALL, faint));
+                let style = text(theme::BODY, if lit { ink } else { theme::TEXT });
+                self.ui.text(inner, Side::Left, word, if lit { style.semibold() } else { style });
+            } else if self.ui.hovers(place) {
                 self.tip = Some((place, command));
+            }
+            if r.clicked {
+                self.run(command);
             }
         }
     }

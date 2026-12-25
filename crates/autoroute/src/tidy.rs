@@ -1,0 +1,577 @@
+//! Makes tracks out of the steps on the grid: straight and diagonal, as short as they get, and
+//! with the exact clearance to everything else.
+
+use crate::route::{Router, Wire};
+use crate::task::{SLACK, Task};
+use crate::world::{Handle, Piece, World};
+use ecad_geom::{Angle, Vec2};
+use std::collections::{BTreeMap, HashMap};
+
+/// A track with corners, between places that do not move.
+#[derive(Clone, Debug)]
+pub struct Strand {
+    pub net: u32,
+    /// The wire of the net that it belongs to.
+    wire: usize,
+    pub layer: usize,
+    pub half: f64,
+    pub points: Vec<Vec2>,
+    handles: Vec<Handle>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlacedVia {
+    pub net: u32,
+    pub at: Vec2,
+    pub half: f64,
+    pub drill: f64,
+    handle: Option<Handle>,
+}
+
+pub struct Tidy<'a> {
+    task: &'a Task,
+    pub world: World<'a>,
+    pub strands: Vec<Strand>,
+    pub vias: Vec<PlacedVia>,
+}
+
+const NEARLY: f64 = 2.0;
+/// Larger faults are not mended by moving things a bit.
+const MOST_MOVED: f64 = 40_000.0;
+
+/// Something that is too close to something else.
+#[derive(Clone, Copy, Debug)]
+pub struct Fault {
+    pub what: What,
+    pub piece: Piece,
+    pub missing: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum What {
+    /// A strand and which of its sides.
+    Side(usize, usize),
+    Via(usize),
+}
+
+fn is_octilinear(d: Vec2) -> bool {
+    let (x, y) = (d.x.abs(), d.y.abs());
+    x < NEARLY || y < NEARLY || (x - y).abs() < NEARLY
+}
+
+/// What a corner is worth in length, by how far it turns.
+fn corner(a: Vec2, b: Vec2, c: Vec2, half: f64) -> f64 {
+    let (d, e) = (b - a, c - b);
+    let long = d.length() * e.length();
+    if long == 0.0 {
+        return 0.0;
+    }
+    let cos = d.dot(e) / long;
+    let width = 2.0 * half;
+    // 45 degrees, 90, and more.
+    if cos > 0.999_999 {
+        0.0
+    } else if cos > 0.70 {
+        0.1 * width
+    } else if cos > -0.01 {
+        0.5 * width
+    } else {
+        4.0 * width
+    }
+}
+
+/// The length of a track, with something added for corners and odd angles.
+fn cost(points: &[Vec2], half: f64) -> f64 {
+    let sides = points.windows(2).map(|w| {
+        let d = w[1] - w[0];
+        if is_octilinear(d) { d.length() } else { 1.1 * d.length() + 0.1 * half }
+    });
+    sides.sum::<f64>() + points.windows(3).map(|w| corner(w[0], w[1], w[2], half)).sum::<f64>()
+}
+
+/// Two ways of going from one point to another with at most one corner.
+fn elbows(a: Vec2, b: Vec2) -> [Vec2; 2] {
+    let d = b - a;
+    let diagonal = d.x.abs().min(d.y.abs());
+    let step = Vec2::new(diagonal * d.x.signum(), diagonal * d.y.signum());
+    [a + step, b - step]
+}
+
+/// Makes the final tracks of a routed board.
+pub fn finish<'a>(router: &mut Router<'a>) -> Tidy<'a> {
+    let mut tidy = Tidy::new(router);
+    tidy.mend();
+    tidy.run(|net| !router.has_planes(net));
+    let nets = router.nets();
+    let (with_planes, others): (Vec<u32>, Vec<u32>) = nets.into_iter().partition(|&n| router.has_planes(n));
+    others.iter().for_each(|&n| tidy.tell(router, n));
+    // Tracks that moved may have cut planes in other places than before.
+    for _ in 0..5 {
+        router.mend(&with_planes);
+        if with_planes.iter().all(|&n| router.open(n).is_empty()) {
+            break;
+        }
+    }
+    with_planes.iter().for_each(|&n| tidy.renew(router, n));
+    tidy.mend();
+    with_planes.iter().for_each(|&n| tidy.tell(router, n));
+    let mut open: usize = with_planes.iter().map(|&n| router.open(n).len()).sum();
+    for &net in &with_planes {
+        tidy.run(|n| n == net);
+        tidy.tell(router, net);
+        let now = with_planes.iter().map(|&n| router.open(n).len()).sum();
+        if now > open {
+            tidy.renew(router, net);
+            tidy.mend();
+            tidy.tell(router, net);
+        } else {
+            open = now;
+        }
+    }
+    guard(router, &mut tidy);
+    tidy
+}
+
+/// Makes sure that nothing is too close to anything else: thins tracks that still are, or else
+/// takes them away.
+fn guard<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>) {
+    loop {
+        let faults = tidy.mend();
+        let Some(worst) = faults.iter().max_by(|a, b| a.missing.total_cmp(&b.missing)) else { break };
+        let net = worst.piece.net;
+        let at_via = |s: &Strand| s.net == net && s.points.contains(&worst.piece.a);
+        let strand = match worst.what {
+            What::Side(i, _) => Some(i),
+            What::Via(_) => tidy.strands.iter().position(at_via),
+        };
+        let neck = router.task.nets[net as usize].neck / 2.0;
+        match strand {
+            Some(i) if matches!(worst.what, What::Side(..)) && tidy.strands[i].half > neck => {
+                tidy.lift(i);
+                tidy.strands[i].half = neck;
+                tidy.put(i);
+            }
+            _ => {
+                router.remove(net, strand.map_or(0, |i| tidy.strands[i].wire));
+                tidy.renew(router, net);
+            }
+        }
+        tidy.tell(router, net);
+    }
+}
+
+impl<'a> Tidy<'a> {
+    pub fn new(router: &Router<'a>) -> Tidy<'a> {
+        let task = router.task;
+        let mut t = Tidy { task, world: World::new(task), strands: Vec::new(), vias: Vec::new() };
+        (0..router.routes.len()).for_each(|net| t.add(router, net as u32));
+        t
+    }
+
+    fn add(&mut self, router: &Router<'a>, net: u32) {
+        let (strands, vias) = (self.strands.len(), self.vias.len());
+        self.take(router, net, &router.routes[net as usize].wires);
+        (strands..self.strands.len()).for_each(|i| self.put(i));
+        for v in &mut self.vias[vias..] {
+            v.handle = Some(self.world.add(via_piece(self.task, v)));
+        }
+    }
+
+    /// Takes a net from the grid again.
+    pub fn renew(&mut self, router: &Router<'a>, net: u32) {
+        for i in 0..self.strands.len() {
+            if self.strands[i].net == net {
+                self.lift(i);
+            }
+        }
+        self.strands.retain(|s| s.net != net);
+        for v in self.vias.iter_mut().filter(|v| v.net == net) {
+            v.handle.take().into_iter().for_each(|h| self.world.remove(h));
+        }
+        self.vias.retain(|v| v.net != net);
+        self.add(router, net);
+    }
+
+    /// Tells the router where the copper of a net is now.
+    pub fn tell(&self, router: &mut Router<'a>, net: u32) {
+        let strands: Vec<&Strand> = self.strands.iter().filter(|s| s.net == net).collect();
+        let vias: Vec<Vec2> = self.vias.iter().filter(|v| v.net == net).map(|v| v.at).collect();
+        router.set_copper(net, &strands, &vias);
+    }
+
+    /// Cuts the wires of a net where others join them.
+    fn take(&mut self, router: &Router<'a>, net: u32, wires: &[Wire]) {
+        let task = self.task;
+        let n = &task.nets[net as usize];
+        let Some(class) = task.classes.get(n.class) else { return };
+        let sheet = router.maps.grid.sheet;
+        let via_map = router.maps.via_of[n.class] as usize;
+        let mut count: HashMap<u32, u32> = HashMap::new();
+        let mut vias: BTreeMap<u32, Vec2> = BTreeMap::new();
+        for w in wires {
+            w.nodes.iter().for_each(|&i| *count.entry(i).or_default() += 1);
+            for s in w.nodes.windows(2).filter(|s| s[0] as usize / sheet != s[1] as usize / sheet) {
+                let at = s[0] as usize % sheet;
+                vias.insert(at as u32, router.maps.via_place(via_map, at));
+            }
+        }
+        self.vias.extend(vias.values().map(|&at| PlacedVia { net, at, half: class.via.width / 2.0, drill: class.via.drill, handle: None }));
+        // A track that ends on a via or runs over one goes to its middle.
+        let place = |i: u32| {
+            let at = i as usize % sheet;
+            vias.get(&(at as u32)).copied().unwrap_or_else(|| router.maps.place(i as usize / sheet, at))
+        };
+        let is_joint = |i: u32| count[&i] > 1 || vias.contains_key(&(i % sheet as u32));
+        let half = |thin: bool| if thin { n.neck } else { class.width } / 2.0;
+        for (wire, w) in wires.iter().enumerate() {
+            let layer_of = |i: usize| w.nodes[i] as usize / sheet;
+            let last = w.nodes.len() - 1;
+            // Pieces with a layer and a width, from one end to the other.
+            let mut sides: Vec<(usize, f64, Vec2, Vec2, bool)> = Vec::new();
+            if let Some((_, l)) = w.pins[0] {
+                let thin = w.thin[0] && layer_of(0) == layer_of(1) || l.is_thin;
+                sides.push((layer_of(0), half(thin), l.at, place(w.nodes[0]), is_joint(w.nodes[0])));
+            }
+            for (k, &thin) in w.thin.iter().enumerate() {
+                if layer_of(k) == layer_of(k + 1) {
+                    let (a, b) = (w.nodes[k], w.nodes[k + 1]);
+                    sides.push((layer_of(k), half(thin), place(a), place(b), is_joint(b)));
+                }
+            }
+            if let Some((_, l)) = w.pins[1] {
+                let thin = w.thin[last - 1] && layer_of(last) == layer_of(last - 1) || l.is_thin;
+                if is_joint(w.nodes[last]) && let Some(s) = sides.last_mut() {
+                    s.4 = true;
+                }
+                sides.push((layer_of(last), half(thin), place(w.nodes[last]), l.at, true));
+            }
+            let mut points: Vec<Vec2> = Vec::new();
+            for (i, &(layer, half, a, b, ends)) in sides.iter().enumerate() {
+                if points.is_empty() {
+                    points.push(a);
+                }
+                points.push(b);
+                let next = sides.get(i + 1);
+                if ends || next.is_none_or(|n| (n.0, n.1) != (layer, half)) {
+                    self.push(net, wire, layer, half, std::mem::take(&mut points));
+                }
+            }
+        }
+    }
+
+    fn push(&mut self, net: u32, wire: usize, layer: usize, half: f64, points: Vec<Vec2>) {
+        let points = crate::route::straightened(points);
+        if points.len() > 1 {
+            self.strands.push(Strand { net, wire, layer, half, points, handles: Vec::new() });
+        }
+    }
+
+    /// Shortens all tracks until that does not help any more.
+    pub fn run(&mut self, nets: impl Fn(u32) -> bool) {
+        let mut busy: Vec<usize> = (0..self.strands.len()).filter(|&i| nets(self.strands[i].net)).collect();
+        for _ in 0..8 {
+            busy.retain(|&i| self.shorten(i));
+            if busy.is_empty() {
+                break;
+            }
+        }
+    }
+
+    /// Pieces that are too close to others, and by how much.
+    pub fn faults(&mut self) -> Vec<Fault> {
+        let mut out = Vec::new();
+        for (i, s) in self.strands.iter().enumerate() {
+            for (side, w) in s.points.windows(2).enumerate() {
+                let piece = track_piece(s, w[0], w[1]);
+                let missing = self.world.missing(&piece, true);
+                if missing > SLACK {
+                    out.push(Fault { what: What::Side(i, side), piece, missing });
+                }
+            }
+        }
+        for i in 0..self.vias.len() {
+            let piece = via_piece(self.task, &self.vias[i]);
+            // It would find itself.
+            if let Some(h) = self.vias[i].handle.take() {
+                self.world.remove(h);
+            }
+            let missing = self.world.missing(&piece, true);
+            self.vias[i].handle = Some(self.world.add(piece));
+            if missing > SLACK {
+                out.push(Fault { what: What::Via(i), piece, missing });
+            }
+        }
+        out
+    }
+
+    /// Moves things by a few micrometres to where they fit. Gives the faults that are left.
+    pub fn mend(&mut self) -> Vec<Fault> {
+        for _ in 0..4 {
+            let faults = self.faults();
+            if faults.is_empty() {
+                break;
+            }
+            let mut changed = false;
+            for f in faults {
+                if f.missing > MOST_MOVED {
+                    continue;
+                }
+                changed |= match f.what {
+                    What::Via(i) => self.move_joint(f.piece.net, self.vias[i].at, f.missing),
+                    What::Side(i, side) => {
+                        let Some(&[a, b]) = self.strands[i].points.get(side..side + 2) else { continue };
+                        let last = self.strands[i].points.len() - 2;
+                        self.push_side(i, side, f.missing)
+                            || side == 0 && self.move_joint(f.piece.net, a, f.missing)
+                            || side == last && self.move_joint(f.piece.net, b, f.missing)
+                    }
+                };
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.faults()
+    }
+
+    fn lift(&mut self, i: usize) {
+        for h in std::mem::take(&mut self.strands[i].handles) {
+            self.world.remove(h);
+        }
+    }
+
+    fn put(&mut self, i: usize) {
+        self.strands[i].handles = add_pieces(&mut self.world, &self.strands[i]);
+    }
+
+    /// Moves a side of a track by a bit across its direction.
+    fn push_side(&mut self, i: usize, side: usize, missing: f64) -> bool {
+        self.lift(i);
+        let s = &self.strands[i];
+        let p = &s.points;
+        let mut found = None;
+        let (a, b) = (p[side], p[side + 1]);
+        let long = (b - a).length();
+        if long > 1.0 {
+            let across = Vec2::new(a.y - b.y, b.x - a.x).scaled(1.0 / long);
+            'found: for more in [1.05, 1.5, 2.5] {
+                for by in [missing * more + 100.0, -missing * more - 100.0] {
+                    let off = across.scaled(by);
+                    let mut new = p.clone();
+                    // The ends of tracks stay, with a small step next to them.
+                    if side + 2 < p.len() { new[side + 1] = b + off } else { new.insert(side + 1, b + off + (a - b).scaled(by.abs() / long)) }
+                    if side > 0 { new[side] = a + off } else { new.insert(1, a + off + (b - a).scaled(by.abs() / long)) }
+                    if self.fits(s, &new) {
+                        found = Some(new);
+                        break 'found;
+                    }
+                }
+            }
+        }
+        let is_better = found.is_some();
+        if let Some(new) = found {
+            self.strands[i].points = new;
+        }
+        self.put(i);
+        is_better
+    }
+
+    /// Moves a place where tracks of a net end, and the via there.
+    fn move_joint(&mut self, net: u32, at: Vec2, missing: f64) -> bool {
+        let ends = |s: &Strand| [s.points[0] == at, s.points[s.points.len() - 1] == at];
+        let strands: Vec<usize> = (0..self.strands.len()).filter(|&i| self.strands[i].net == net && ends(&self.strands[i]) != [false; 2]).collect();
+        let vias: Vec<usize> = (0..self.vias.len()).filter(|&i| self.vias[i].net == net && self.vias[i].at == at).collect();
+        strands.iter().for_each(|&i| self.lift(i));
+        for &i in &vias {
+            self.vias[i].handle.take().into_iter().for_each(|h| self.world.remove(h));
+        }
+        let old: Vec<Strand> = strands.iter().map(|&i| self.strands[i].clone()).collect();
+        let mut done = false;
+        'found: for more in [1.05, 1.5, 2.5] {
+            for turn in 0..16 {
+                let way = Vec2::new(1.0, 0.0).rotated(Angle(22.5 * turn as f64));
+                let to = at + way.scaled(missing * more + 100.0);
+                for (&i, old) in strands.iter().zip(&old) {
+                    let [first, last] = ends(old);
+                    let points = &mut self.strands[i].points;
+                    points.clone_from(&old.points);
+                    let n = points.len() - 1;
+                    points[0] = if first { to } else { points[0] };
+                    points[n] = if last { to } else { points[n] };
+                }
+                let vias_fit = vias.iter().all(|&i| {
+                    let v = PlacedVia { at: to, ..self.vias[i].clone() };
+                    self.world.fits(&via_piece(self.task, &v))
+                });
+                if vias_fit && strands.iter().all(|&i| self.fits(&self.strands[i], &self.strands[i].points)) {
+                    vias.iter().for_each(|&i| self.vias[i].at = to);
+                    done = true;
+                    break 'found;
+                }
+            }
+        }
+        if !done {
+            for (&i, old) in strands.iter().zip(old) {
+                self.strands[i] = old;
+            }
+        }
+        strands.iter().for_each(|&i| self.put(i));
+        for &i in &vias {
+            self.vias[i].handle = Some(self.world.add(via_piece(self.task, &self.vias[i])));
+        }
+        done
+    }
+
+    fn shorten(&mut self, i: usize) -> bool {
+        let mut s = self.strands[i].clone();
+        for h in s.handles.drain(..) {
+            self.world.remove(h);
+        }
+        let before = s.points.clone();
+        // What does not fit yet may stay, but nothing new that does not fit is added.
+        for _ in 0..20 {
+            let cut = self.cut_corners(&mut s);
+            let slid = self.slide_sides(&mut s);
+            if !cut && !slid {
+                break;
+            }
+        }
+        s.handles = add_pieces(&mut self.world, &s);
+        let changed = s.points != before;
+        self.strands[i] = s;
+        changed
+    }
+
+    fn fits(&self, s: &Strand, points: &[Vec2]) -> bool {
+        points.windows(2).all(|w| w[0] == w[1] || self.world.fits(&track_piece(s, w[0], w[1])))
+    }
+
+    /// What a part of a track costs, with a lot added where it does not fit.
+    fn full_cost(&self, s: &Strand, points: &[Vec2]) -> f64 {
+        cost(points, s.half)
+    }
+
+    /// Replaces parts of a track by ones with one corner.
+    fn cut_corners(&self, s: &mut Strand) -> bool {
+        let mut changed = false;
+        let mut i = 0;
+        while i + 1 < s.points.len() {
+            let mut j = s.points.len() - 1;
+            while j > i {
+                let (a, b) = (s.points[i], s.points[j]);
+                // Corners next to the part count as well.
+                let from = i.saturating_sub(1);
+                let to = (j + 2).min(s.points.len());
+                let old = self.full_cost(s, &s.points[from..to]);
+                let was_bad = !self.fits(s, &s.points[i..=j]);
+                let mut best: Option<(f64, Vec<Vec2>)> = None;
+                for elbow in elbows(a, b) {
+                    let mut middle = vec![a];
+                    if (elbow - a).length() > 1.0 && (elbow - b).length() > 1.0 {
+                        middle.push(elbow);
+                    }
+                    middle.push(b);
+                    let mut all = s.points[from..i].to_vec();
+                    all.extend_from_slice(&middle);
+                    all.extend_from_slice(&s.points[j + 1..to]);
+                    let new = self.full_cost(s, &all);
+                    if (new < old - 1.0 || was_bad) && best.as_ref().is_none_or(|b| new < b.0) && self.fits(s, &middle) {
+                        best = Some((new, middle));
+                    }
+                }
+                if let Some((_, middle)) = best {
+                    s.points.splice(i..=j, middle);
+                    s.points = crate::route::straightened(std::mem::take(&mut s.points));
+                    changed = true;
+                    j = s.points.len();
+                    if i + 1 >= j {
+                        break;
+                    }
+                }
+                j -= 1;
+            }
+            i += 1;
+        }
+        changed
+    }
+
+    /// Moves sides of a track sideways as far as that makes it shorter.
+    fn slide_sides(&self, s: &mut Strand) -> bool {
+        let mut changed = false;
+        let mut k = 0;
+        while k + 3 < s.points.len() {
+            let [a, b, c, d] = [s.points[k], s.points[k + 1], s.points[k + 2], s.points[k + 3]];
+            k += 1;
+            let side = c - b;
+            let long = side.length();
+            if long < 1.0 {
+                continue;
+            }
+            let across = Vec2::new(-side.y, side.x).scaled(1.0 / long);
+            let (up, down) = ((a - b).dot(across), (d - c).dot(across));
+            // Both neighbours must lie on the same side, or moving only shifts length around.
+            if up * down <= 0.0 {
+                continue;
+            }
+            let far = up.abs().min(down.abs());
+            let moved = |by: f64| {
+                let b = b + (a - b).scaled(by / up.abs());
+                let c = c + (d - c).scaled(by / down.abs());
+                [a, b, c, d]
+            };
+            let from = (k - 1).saturating_sub(1);
+            let to = (k + 4).min(s.points.len());
+            let whole = |four: [Vec2; 4]| {
+                let mut all = s.points[from..k - 1].to_vec();
+                all.extend(four);
+                all.extend_from_slice(&s.points[k + 3..to]);
+                crate::route::straightened(all)
+            };
+            let old = self.full_cost(s, &s.points[from..to]);
+            let mut good = 0.0;
+            let works = |by: f64| {
+                let four = moved(by);
+                let turns_back = (four[2] - four[1]).dot(side) < 0.0;
+                !turns_back && self.fits(s, &four)
+            };
+            if works(far) {
+                good = far;
+            } else {
+                let (mut low, mut high) = (0.0, far);
+                while high - low > 2_000.0 {
+                    let middle = (low + high) / 2.0;
+                    if works(middle) {
+                        low = middle;
+                        good = middle;
+                    } else {
+                        high = middle;
+                    }
+                }
+            }
+            if good < 1_000.0 && good < far {
+                continue;
+            }
+            let four = moved(good);
+            if self.full_cost(s, &whole(four)) < old - 10.0 {
+                s.points.splice(k - 1..k + 3, four);
+                s.points = crate::route::straightened(std::mem::take(&mut s.points));
+                changed = true;
+                k = k.saturating_sub(2);
+            }
+        }
+        changed
+    }
+}
+
+fn track_piece(s: &Strand, a: Vec2, b: Vec2) -> Piece {
+    Piece { net: s.net, layers: 1 << s.layer, a, b, half: s.half, drill: 0.0 }
+}
+
+fn via_piece(task: &Task, v: &PlacedVia) -> Piece {
+    let layers = (1u32 << task.layers.len()) - 1;
+    Piece { net: v.net, layers, a: v.at, b: v.at, half: v.half, drill: v.drill }
+}
+
+fn add_pieces(world: &mut World<'_>, s: &Strand) -> Vec<Handle> {
+    s.points.windows(2).map(|w| world.add(track_piece(s, w[0], w[1]))).collect()
+}

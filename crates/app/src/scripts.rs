@@ -4,11 +4,9 @@
 use crate::app::{App, Request};
 use crate::book::{Book, Store, plain, read};
 use crate::document::Target;
-use crate::guide_view::LINE;
 use crate::icons::Icon;
 use crate::input::{Cursor, Key, Mods};
 use crate::line::Line;
-use crate::panels::SIDE;
 use crate::text::Boldness;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, TextStyle, Ui, id, text};
@@ -384,15 +382,7 @@ impl Scripts {
 
     /// Room that it takes above the status line, in points.
     pub(crate) fn height(&self) -> f32 {
-        self.place.filter(|_| self.open).map_or(0.0, |a| a.h + 8.0)
-    }
-
-    pub(crate) fn top(&self) -> Option<f32> {
-        self.place.filter(|_| self.open).map(|a| a.y)
-    }
-
-    pub(crate) fn left(&self) -> Option<f32> {
-        self.place.filter(|_| self.open).map(|a| a.x)
+        self.place.filter(|_| self.open).map_or(0.0, |a| a.h + 1.0)
     }
 
     pub(crate) fn hide(&mut self) {
@@ -698,20 +688,11 @@ impl App {
         }
         let shown = self.on_schematic() as usize;
         self.scripts.shown = shown;
-        let status = window.h - theme::MARGIN - LINE;
-        let bottom = self.guide.top.filter(|_| self.panels).unwrap_or(status) - 8.0;
-        let (mut left, mut right) = (theme::MARGIN, window.w - theme::MARGIN);
-        if self.panels {
-            left += 46.0 + theme::MARGIN;
-            right -= SIDE + theme::MARGIN;
-        }
-        if right - left < 420.0 {
-            (left, right) = (theme::MARGIN, window.w - theme::MARGIN);
-        }
-        let h = (window.h * 0.38).clamp(220.0, 420.0).min((bottom - 68.0).max(HEAD));
-        let area = Area::new(left, bottom - h, right - left, h);
+        let room = self.rooms(window).design;
+        let h = (window.h * 0.38).clamp(220.0, 420.0).min(room.h.max(HEAD));
+        let area = Area::new(room.x, room.bottom() - h, room.w, h);
         self.scripts.place = Some(area);
-        self.ui.panel(area);
+        self.dock(area);
 
         let ui = &mut self.ui;
         if ui.input.pressed.is_some() && !ui.blocked {
@@ -797,12 +778,13 @@ impl App {
         left.cut_left(8.0);
         left.h -= 8.0;
         rest.h -= 8.0;
+        let light = ui.light;
         ui.frame(
             left,
             theme::SMALL_RADIUS,
             theme::FIELD,
             match focused {
-                true => theme::ACCENT.fade(0.5),
+                true => light,
                 false => theme::PANEL_EDGE,
             },
         );
@@ -936,11 +918,11 @@ fn editor(ui: &mut Ui, area: Area, slot: &mut Slot, shown: usize, focused: bool,
                         // A little more shows that the end of the line is picked too.
                         let w = to - from + if picked.end > end { 5.0 } else { 0.0 };
                         let back = Area::new(x + from, y, w, STEP);
-                        ui.fill(back, 0.0, theme::ACCENT.fade(0.24));
+                        ui.fill(back, 0.0, ui.light.fade(0.24));
                     }
                     code(ui, x, middle, row);
                     if focused && (start..=end).contains(&caret) {
-                        ui.fill(Area::new(x + at, y + 1.0, 1.5, STEP - 2.0), 0.0, theme::ACCENT);
+                        ui.fill(Area::new(x + at, y + 1.0, 1.5, STEP - 2.0), 0.0, ui.light);
                     }
                 });
             }
@@ -1013,7 +995,7 @@ fn scripts(ui: &mut Ui, area: Area, slot: &Slot, examples: &[&str]) -> Option<Cl
                 let is_open =
                     matches!(pick, Pick::File(i) if book.file.as_ref() == Some(&book.files[i]));
                 let color = match is_open {
-                    true => theme::ACCENT,
+                    true => ui.light,
                     false => theme::QUIET.mix(theme::TEXT, 0.5 + lit / 2.0),
                 };
                 ui.text(words, Side::Left, name, text(theme::BODY, color));

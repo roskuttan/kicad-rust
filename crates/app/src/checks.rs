@@ -3,9 +3,7 @@
 
 use crate::app::{App, Command};
 use crate::document::Goal;
-use crate::guide_view::LINE;
 use crate::icons::Icon;
-use crate::panels::BAR;
 use crate::theme;
 use crate::ui::{Area, Side, id, text};
 use ecad_erc::{Kind, Settings, Severity};
@@ -16,8 +14,9 @@ use std::sync::{Arc, Weak};
 
 pub type Finding = ecad_erc::Finding<Kind>;
 
-const WIDTH: f32 = 340.0;
-const ROW: f32 = 46.0;
+/// Between lines of a finding, and around it.
+const STEP: f32 = 19.0;
+const GAP: f32 = 7.0;
 
 /// The list, the worst first.
 #[derive(Default)]
@@ -81,12 +80,7 @@ impl App {
         self.checks = Checks { open: self.checks.open, ..Checks::default() };
     }
 
-    /// Room that the list takes next to the tools, in points.
-    pub(crate) fn checks_room(&self) -> f32 {
-        if self.shows_checks() { WIDTH + theme::MARGIN } else { 0.0 }
-    }
-
-    fn shows_checks(&self) -> bool {
+    pub(crate) fn shows_checks(&self) -> bool {
         self.checks.open && self.on_schematic() && !self.is_at_start()
     }
 
@@ -105,92 +99,89 @@ impl App {
         self.go_to_all(goals);
     }
 
-    /// How many findings there are, next to `area`. Gives where that ends.
-    pub(crate) fn finding_count(&mut self, area: Area) -> f32 {
-        let Some(found) = self.checks.found.as_ref().filter(|_| self.on_schematic()) else {
-            return area.right();
-        };
+    /// How many findings there are, at the start of `rest`.
+    pub(crate) fn finding_count(&mut self, rest: &mut Area) {
+        let found = self.checks.found.as_ref().filter(|_| self.on_schematic());
+        let Some(found) = found else { return };
         let (words, color) = match (count(found, Severity::Error), found.len()) {
-            (_, 0) => ("No mistakes found".to_owned(), theme::ACCENT),
-            (0, 1) => ("1 thing to look at".to_owned(), theme::WARNING),
-            (0, n) => (format!("{n} things to look at"), theme::WARNING),
+            (_, 0) => ("No mistakes".to_owned(), theme::WARNING),
+            (0, n) => (format!("{n} to look at"), theme::WARNING),
             (1, _) => ("1 mistake".to_owned(), theme::ERROR),
             (n, _) => (format!("{n} mistakes"), theme::ERROR),
         };
+        let is_good = found.is_empty();
         let style = text(theme::SMALL, theme::TEXT);
-        let w = self.ui.width(&words, style) + 38.0;
-        let place = Area::new(area.right() + 8.0, area.y, w, area.h);
-        self.ui.panel(place);
+        let place = rest.cut_left(self.ui.width(&words, style) + 38.0);
         let r = self.ui.sense(id("findings"), place);
         if r.hovered || self.checks.open {
-            self.ui.fill(place.inset(3.0, 3.0), theme::SMALL_RADIUS, theme::HOVER);
+            self.ui.fill(place.inset(0.0, 3.0), theme::SMALL_RADIUS, theme::HOVER);
         }
-        self.ui.fill(Area::new(place.x + 12.0, place.y + 11.0, 6.0, 6.0), 3.0, color);
-        let mut inner = place;
-        inner.cut_left(26.0);
-        self.ui.text(inner, Side::Left, &words, style);
+        self.pad(Area { w: 26.0, ..place }, is_good, color);
+        self.ui.text(Area { x: place.x + 27.0, ..place }, Side::Left, &words, style);
+        if r.hovered {
+            self.tip = Some((place, Command::Check));
+        }
         if r.clicked {
             self.run(Command::Check);
         }
-        place.right()
     }
 
-    pub(crate) fn show_checks(&mut self, window: Area) {
-        if !self.shows_checks() {
+    pub(crate) fn show_checks(&mut self, area: Area) {
+        if area.w <= 0.0 {
             return;
         }
-        let tools = if self.panels { 46.0 + theme::MARGIN } else { 0.0 };
-        let y = 2.0 * theme::MARGIN + BAR;
-        let bottom = window.h - 2.0 * theme::MARGIN - LINE - self.scripts.height();
-        let empty = Vec::new();
-        let found = self.checks.found.as_ref().unwrap_or(&empty);
-        let h = 42.0 + (found.len().max(1) as f32 * ROW) + 8.0;
-        let area = Area::new(theme::MARGIN + tools, y, WIDTH, h.min(bottom - y).max(42.0 + ROW));
-        self.ui.panel(area);
+        self.dock(area);
         let mut rest = area;
-        let mut head = rest.cut_top(42.0).inset(theme::PADDING, 6.0);
+        let mut head = rest.cut_top(40.0).inset(14.0, 5.0);
         let close = self.ui.icon_button("close checks", head.cut_right(30.0), Icon::Close, false);
         let title = text(theme::BODY, theme::TEXT).semibold();
-        self.ui.text(head, Side::Left, "What to look at", title);
-        rest.h -= 8.0;
+        self.ui.text(head, Side::Left, "Mistakes", title);
         let (body, small) = (text(theme::BODY, theme::TEXT), text(theme::SMALL, theme::QUIET));
+        let empty = Vec::new();
+        let found = self.checks.found.as_ref().unwrap_or(&empty);
         if found.is_empty() {
             let words = match self.checks.found {
-                Some(_) => "Nothing looks wrong",
+                Some(_) => "None found. This list follows each change you make.",
                 None => "Looking at the schematic…",
             };
-            self.ui.text(rest.inset(theme::PADDING, 0.0), Side::Left, words, small);
+            self.ui.paragraph(rest.inset(14.0, 0.0), words, STEP, small);
         }
         let pages = self.doc.as_ref().and_then(|d| d.pages.as_ref());
+        let shown = self.checks.shown;
         let mut go = None;
         self.ui.scrolled("checks", rest, |ui, at| {
+            let mut y = at.y;
             for (i, f) in found.iter().enumerate() {
-                let area = Area::new(at.x + 6.0, at.y + i as f32 * ROW, at.w - 12.0, ROW);
+                let lines = ui.wrapped(&f.message, at.w - 44.0, 3, body);
+                let h = (lines.len() + 1) as f32 * STEP + 2.0 * GAP;
+                let area = Area::new(at.x, y, at.w, h);
+                y += h;
                 if area.bottom() < rest.y || area.y > rest.bottom() {
                     continue;
                 }
                 let r = ui.sense(id(("finding", i)), area);
-                if self.checks.shown == Some(i) {
-                    ui.fill(area, theme::SMALL_RADIUS, theme::PRESSED);
+                if shown == Some(i) {
+                    ui.fill(area, 0.0, theme::PRESSED);
                 } else if r.hovered {
-                    ui.fill(area, theme::SMALL_RADIUS, theme::HOVER);
+                    ui.fill(area, 0.0, theme::HOVER);
                 }
                 if r.clicked {
                     go = Some(i);
                 }
-                let mut inner = area.inset(6.0, 4.0);
+                let mut inner = area.inset(14.0, GAP);
                 let dot = inner.cut_left(16.0);
                 let color = match f.severity {
                     Severity::Error => theme::ERROR,
                     _ => theme::WARNING,
                 };
-                ui.fill(Area::new(dot.x + 2.0, dot.y + 7.0, 6.0, 6.0), 3.0, color);
-                ui.text(inner.cut_top(20.0), Side::Left, &f.message, body);
+                ui.fill(Area::new(dot.x, dot.y + 6.0, 7.0, 7.0), 3.5, color);
+                for line in &lines {
+                    ui.text(inner.cut_top(STEP), Side::Left, line, body);
+                }
                 // Only on another sheet one needs to know which.
                 let other = pages.filter(|p| f.sheet.is_some_and(|s| s != p.sheet));
-                if let Some(name) =
-                    other.and_then(|p| p.design.sheets.get(f.sheet?)).map(|s| &s.own_name)
-                {
+                let other = other.and_then(|p| p.design.sheets.get(f.sheet?));
+                if let Some(name) = other.map(|s| &s.own_name) {
                     let w = ui.width(name, small).min(110.0);
                     ui.text(inner.cut_right(w), Side::Right, name, small);
                     inner.cut_right(8.0);
@@ -198,7 +189,7 @@ impl App {
                 let names: Vec<&str> = f.items.iter().map(|n| n.name.as_str()).collect();
                 ui.text(inner, Side::Left, &names.join(", "), small);
             }
-            found.len() as f32 * ROW
+            y - at.y
         });
         if close {
             self.checks.open = false;

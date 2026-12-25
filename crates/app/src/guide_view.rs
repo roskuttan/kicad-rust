@@ -1,29 +1,30 @@
-//! What the guide shows: the way from schematic to files at the bottom, the card with the next
-//! thing to do above it, and marks where something is open.
+//! What the guide shows: the way from schematic to files at the foot of the window, a line above it
+//! that says what to do next, and marks where something is open.
 
 use crate::app::{App, Command};
 use crate::guide::{Run, points};
 use crate::icons::Icon;
-use crate::panels::SIDE;
+use crate::rooms::Rooms;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, TextStyle, Ui, id, text};
 use ecad_geom::Pt;
 use ecad_guide::{Do, Level, Shape, Stage, State, Tip, lesson};
 
-/// Width of the status line at the left.
-pub(crate) const STATUS: f32 = 330.0;
-/// Its height, and that of the way.
-pub(crate) const LINE: f32 = 28.0;
-const CARD: f32 = 400.0;
-const PAD: f32 = 16.0;
 /// Rows of tips that are seen at once.
-const ROWS: f32 = 5.0;
-const STEP: f32 = 18.0;
+const ROWS: f32 = 8.0;
+/// Between lines of text.
+const STEP: f32 = 19.0;
+/// Around the text.
+const PAD: f32 = 10.0;
+/// Text narrower than this is hard to read, so the buttons go below it.
+const LEAST: f32 = 280.0;
 
-/// What a click on the card starts.
+/// What a click on the prompt starts.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Click {
     Close,
+    /// Shows or hides the list of all that is open.
+    List,
     Run(Command),
     /// Goes to a tip.
     Show(usize),
@@ -38,7 +39,7 @@ pub(crate) enum Click {
     EndCourse,
 }
 
-/// A part of the card.
+/// A part of the prompt.
 enum Piece {
     Head {
         title: String,
@@ -56,34 +57,42 @@ enum Piece {
     Rows(Vec<(Level, String)>, Option<usize>),
 }
 
-const fn title_style() -> TextStyle {
-    text(theme::TITLE, theme::TEXT).semibold()
-}
-
 fn says_style() -> TextStyle {
-    text(theme::BODY, theme::QUIET.mix(theme::TEXT, 0.35))
+    text(theme::BODY, theme::QUIET)
 }
 
 fn color_of(level: Level) -> Color {
     match level {
         Level::Problem => theme::WARNING,
-        Level::Advice => theme::QUIET,
-        Level::Good => theme::ACCENT,
+        Level::Advice | Level::Good => theme::QUIET,
     }
 }
 
-impl Piece {
-    fn height(&self, ui: &mut Ui, w: f32) -> f32 {
-        let lines = |ui: &mut Ui, t: &str, style| ui.wrapped(t, w, 12, style).len() as f32;
-        match self {
-            Piece::Head { .. } => 36.0,
-            Piece::Progress(..) => 14.0,
-            Piece::Part(_) => 28.0,
-            Piece::Title(t) => lines(ui, t, title_style()) * 21.0 + 2.0,
-            Piece::Says(t) => lines(ui, t, says_style()) * STEP + 4.0,
-            Piece::Buttons(_) => 46.0,
-            Piece::Rows(rows, _) => (rows.len() as f32).min(ROWS) * theme::ROW + 15.0,
-        }
+/// The prompt, laid out for a width.
+#[derive(Default)]
+struct Prompt {
+    /// The course that is taken, and how far one is.
+    head: String,
+    progress: Option<(usize, usize)>,
+    title: String,
+    /// Lines of text.
+    says: Vec<String>,
+    part: Option<String>,
+    /// With their widths, and the room for their keys.
+    buttons: Vec<(String, Click, &'static str, f32, f32)>,
+    rows: Vec<(Level, String)>,
+    chosen: Option<usize>,
+    /// Width of all buttons.
+    wide: f32,
+    /// The buttons stand below the text.
+    below: bool,
+}
+
+impl Prompt {
+    fn height(&self) -> f32 {
+        let lines = 1 + self.says.len() + self.part.is_some() as usize;
+        let text = lines as f32 * STEP + 2.0 * PAD;
+        if self.below { text + theme::BUTTON + 6.0 } else { text.max(theme::BUTTON + 2.0 * PAD) }
     }
 }
 
@@ -115,51 +124,18 @@ fn buttons(tip: &Tip, i: usize) -> Vec<(String, Click)> {
 }
 
 impl App {
-    /// Where the way goes: between the status line and the side panel, or above the status line
-    /// if there is too little room.
-    fn way_room(&self, window: Area) -> Area {
-        let y = window.h - theme::MARGIN - LINE;
-        let x = self.guide.left.max(theme::MARGIN + STATUS) + theme::MARGIN;
-        let right = window.w - SIDE - 2.0 * theme::MARGIN;
-        if right - x >= 300.0 {
-            Area::new(x, y, right - x, LINE)
-        } else {
-            let w = (right - theme::MARGIN).max(STATUS);
-            Area::new(theme::MARGIN, y - LINE - 8.0, w, LINE)
-        }
-    }
-
-    /// Room at the bottom left that the way takes, above the status line.
-    pub(crate) fn way_above_status(&self, window: Area) -> f32 {
-        let is_above = self.way_room(window).x == theme::MARGIN;
-        let shown = self.panels && self.guide.path().is_some();
-        if shown && is_above { LINE + 8.0 } else { 0.0 }
-    }
-
-    pub(crate) fn guide(&mut self, window: Area) {
-        self.guide.top = None;
+    /// The steps, joined by a track as far as they are done, and by a thin line where a track is
+    /// still to come. Takes its room off the left of `rest`.
+    pub(crate) fn way(&mut self, rest: &mut Area) {
         let Some(path) = self.guide.path() else { return };
         let current = path.stage();
         let looked_at = self.guide.at().filter(|_| self.guide.shown);
-        let steps: Vec<(Stage, State, String)> =
-            path.steps.iter().map(|s| (s.stage, s.state, s.note())).collect();
-        let room = self.way_room(window);
-        let at = self.way(room, &steps, current, looked_at);
-        self.guide.top = Some(room.y);
-        if self.guide.shown {
-            self.card(at, room, window);
-        }
-    }
-
-    /// The steps in a row. Gives where the step is that is looked at.
-    fn way(
-        &mut self,
-        room: Area,
-        steps: &[(Stage, State, String)],
-        current: Option<Stage>,
-        looked_at: Option<Stage>,
-    ) -> Area {
-        let steps: Vec<_> = steps.iter().filter(|s| s.1 != State::Missing).collect();
+        let steps: Vec<(Stage, State, String)> = path
+            .steps
+            .iter()
+            .filter(|s| s.state != State::Missing)
+            .map(|s| (s.stage, s.state, s.note()))
+            .collect();
         let style = text(theme::SMALL, theme::TEXT).medium();
         let small = text(theme::SMALL, theme::QUIET);
         // As much as fits: all names and notes, then the note of the current step alone, then
@@ -172,39 +148,46 @@ impl App {
         };
         let width = |ui: &mut Ui, (name, note): &(&str, String)| {
             let gap = |w: f32| if w > 0.0 { w + 6.0 } else { 0.0 };
-            34.0 + gap(ui.width(name, style)) + gap(ui.width(note, small))
+            26.0 + gap(ui.width(name, style)) + gap(ui.width(note, small))
         };
+        let joint = 18.0;
         let ui = &mut self.ui;
         let mut total = |tight: u8| -> f32 {
-            steps.iter().map(|s| width(ui, &words(tight, s))).sum::<f32>() + 8.0
+            steps.iter().map(|s| width(ui, &words(tight, s)) + joint).sum::<f32>()
         };
-        let tight = (0..2).find(|t| total(*t) <= room.w).unwrap_or(2);
-        let w = total(tight).min(room.w);
-        let area = Area { x: room.x + (room.w - w) / 2.0, w, ..room };
-        // Beside the status line if it stands above it.
-        let area = if room.x == theme::MARGIN { Area { x: room.x, ..area } } else { area };
-        self.ui.panel(area);
-        let mut row = area.inset(4.0, 3.0);
-        let mut place = area;
+        let tight = (0..2).find(|t| total(*t) <= rest.w).unwrap_or(2);
         let mut go = None;
         for (i, s) in steps.iter().enumerate() {
             let (stage, state, _) = s;
             let shown = words(tight, s);
-            let own = row.cut_left(width(&mut self.ui, &shown));
+            if i > 0 {
+                let line = rest.cut_left(joint).inset(1.0, 0.0);
+                let is_joined = steps[i - 1].1 == State::Done;
+                let thick = if is_joined { 3.0 } else { 1.0 };
+                let y = line.y + ((line.h - thick) / 2.0).floor();
+                let color = if is_joined { theme::QUIET } else { theme::CONTROL };
+                self.ui.fill(Area { y, h: thick, ..line }, thick / 2.0, color);
+            }
+            let own = rest.cut_left(width(&mut self.ui, &shown));
             let (name, note) = shown;
             let r = self.ui.sense(id(("stage", *stage as u8)), own);
             let lit = self.ui.glide(id(("stage lit", *stage as u8)), r.hovered as u8 as f32);
             let is_seen = Some(*stage) == looked_at;
             let back = if is_seen { theme::PRESSED } else { theme::HOVER.fade(lit) };
-            self.ui.fill(own, theme::SMALL_RADIUS, back);
+            self.ui.fill(own.inset(0.0, 3.0), theme::SMALL_RADIUS, back);
             let mut inner = own;
-            inner.cut_left(6.0);
-            let glyph = inner.cut_left(18.0);
-            self.stage_mark(glyph, *stage, *state, Some(*stage) == current);
-            inner.cut_left(5.0);
+            let sign = inner.cut_left(24.0);
+            let is_current = Some(*stage) == current;
             let color = match state {
-                State::Ahead => theme::FAINT.mix(theme::TEXT, lit * 0.6),
-                _ if Some(*stage) == current || is_seen => theme::TEXT,
+                _ if is_current => self.ui.light,
+                State::Open => theme::WARNING,
+                State::Done => theme::QUIET,
+                _ => theme::CONTROL,
+            };
+            self.pad(sign, *state == State::Done || is_current, color);
+            let color = match state {
+                _ if is_current || is_seen => theme::TEXT,
+                State::Ahead => theme::FAINT.mix(theme::TEXT, lit),
                 _ => theme::QUIET.mix(theme::TEXT, lit),
             };
             let used = self.ui.text(inner, Side::Left, name, TextStyle { color, ..style });
@@ -212,9 +195,6 @@ impl App {
                 inner.cut_left(used + 6.0);
             }
             self.ui.text(inner, Side::Left, &note, small);
-            if is_seen || (looked_at.is_none() && i == 0) {
-                place = own;
-            }
             if r.clicked {
                 go = Some(*stage);
             }
@@ -222,36 +202,23 @@ impl App {
         if let Some(stage) = go {
             self.look_at_stage(stage);
         }
-        place
     }
 
-    /// A tick, a ring with a dot for where one is, or a faint ring.
-    fn stage_mark(&mut self, area: Area, stage: Stage, state: State, is_current: bool) {
-        let done =
-            self.ui.glide(id(("stage done", stage as u8)), (state == State::Done) as u8 as f32);
+    /// A pad of a board: a ring around its hole, or only its outline.
+    pub(crate) fn pad(&mut self, area: Area, is_full: bool, color: Color) {
         let ring = |size: f32| {
             let (x, y) = (area.x + (area.w - size) / 2.0, area.y + (area.h - size) / 2.0);
             Area::new(x, y, size, size)
         };
-        let edge = match state {
-            State::Open if is_current => theme::ACCENT,
-            State::Open => theme::WARNING,
-            _ => theme::FAINT.fade(0.7),
-        };
-        if done < 1.0 {
-            self.ui.frame(ring(12.0), 6.0, Color::CLEAR, edge.fade(1.0 - done));
-        }
-        if is_current {
-            self.ui.fill(ring(6.0), 3.0, theme::ACCENT);
-        }
-        if done > 0.0 {
-            let size = 14.0 * done;
-            self.ui.fill(ring(size), size / 2.0, theme::ACCENT.fade(0.22 * done));
-            self.ui.icon(ring(14.0), Icon::Check, 10.0, theme::ACCENT.fade(done));
+        if is_full {
+            self.ui.fill(ring(14.0), 7.0, color);
+            self.ui.fill(ring(5.0), 2.5, theme::PANEL);
+        } else {
+            self.ui.frame(ring(12.0), 6.0, Color::CLEAR, color);
         }
     }
 
-    /// What the card says now.
+    /// What the prompt says now.
     fn pieces(&self) -> Vec<Piece> {
         let Some(path) = self.guide.path() else { return Vec::new() };
         let learn = |id: &'static str| ("Why?".to_owned(), Click::Read(id));
@@ -260,14 +227,14 @@ impl App {
         }
         let Some(stage) = self.guide.at() else {
             return vec![
-                Piece::Head { title: "All steps are done".to_owned(), note: String::new() },
+                Piece::Head { title: String::new(), note: String::new() },
                 Piece::Title("Your board is ready to order".to_owned()),
                 Piece::Says("Send the folder with the files to a manufacturer.".to_owned()),
                 Piece::Buttons(vec![learn(Stage::Make.lesson())]),
             ];
         };
         let step = path.step(stage);
-        let mut all = vec![Piece::Head { title: stage.name().to_owned(), note: step.note() }];
+        let mut all = vec![Piece::Head { title: String::new(), note: String::new() }];
         let next = path.next_in(stage);
         let short = || lesson(stage.lesson()).map_or(String::new(), |l| l.short.clone());
         if let Some((i, tip)) = self.guide.tip().and_then(|i| Some((i, step.tips.get(i)?))) {
@@ -365,34 +332,128 @@ impl App {
         all
     }
 
-    fn card(&mut self, under: Area, room: Area, window: Area) {
-        let mut pieces = self.pieces();
-        let show = self.ui.appear(id("guide card"));
-        let w = CARD.min(window.w - 2.0 * theme::MARGIN);
-        let inner = w - 2.0 * PAD;
-        let heights: Vec<f32> = pieces.iter().map(|p| p.height(&mut self.ui, inner)).collect();
-        let h = heights.iter().sum::<f32>() + 4.0;
-        // Over the step that it is about, but clear of the panels at the sides.
-        let least = theme::MARGIN + if window.w > 900.0 { 46.0 + theme::MARGIN } else { 0.0 };
-        let beside = match self.guide.lesson() {
-            Some(_) => crate::lessons::WIDTH + theme::MARGIN,
-            None => 0.0,
-        };
-        let most = (window.w - SIDE - 2.0 * theme::MARGIN - w - beside).max(least);
-        let x = (under.x + under.w / 2.0 - w / 2.0).clamp(least, most);
-        let y = room.y - h - 10.0 + (1.0 - show) * 8.0;
-        let area = Area::new(x, y, w, h);
-        self.guide.top = Some(y);
-        self.ui.panel(area);
-        let mut rest = area.inset(PAD, 0.0);
+    /// The prompt for so much width.
+    fn laid_out(&mut self, w: f32) -> Prompt {
+        let mut out = Prompt::default();
+        let mut says = String::new();
+        let mut buttons = Vec::new();
+        for piece in self.pieces() {
+            match piece {
+                Piece::Head { title, note } => {
+                    let gap = if note.is_empty() || title.is_empty() { "" } else { ", " };
+                    out.head = format!("{title}{gap}{note}");
+                }
+                Piece::Progress(done, total) => out.progress = Some((done, total)),
+                Piece::Title(t) => out.title = t,
+                Piece::Part(t) => out.part = Some(t),
+                Piece::Says(t) => says = t,
+                Piece::Buttons(all) => buttons = all,
+                Piece::Rows(rows, chosen) => (out.rows, out.chosen) = (rows, chosen),
+            }
+        }
+        if out.rows.len() > 1 {
+            let n = out.chosen.map_or(1, |i| i + 1);
+            let label = format!("{n} of {}", out.rows.len());
+            buttons.push((label, Click::List));
+        }
+        for (i, (label, does)) in buttons.into_iter().enumerate() {
+            let keys = match does {
+                Click::Run(c) | Click::Settle(_, c) if i == 0 => self.keys_for(c),
+                _ => "",
+            };
+            let room = match keys {
+                "" => 0.0,
+                keys => self.ui.width(keys, text(theme::SMALL, theme::INK)) + 10.0,
+            };
+            let own = self.ui.width(&label, text(theme::BODY, theme::TEXT).semibold());
+            let own = own + room + if does == Click::List { 60.0 } else { 26.0 };
+            out.wide += own + 8.0;
+            out.buttons.push((label, does, keys, own, room));
+        }
+        // Room for the sign that closes it.
+        let left = w - 2.0 * theme::PADDING - 30.0;
+        out.below = left - out.wide < LEAST;
+        // Longer lines are hard to follow.
+        let room = if out.below { left } else { left - out.wide - 16.0 }.min(720.0);
+        out.says = self.ui.wrapped(&says, room, 5, says_style());
+        out
+    }
+
+    /// Finds out how high the prompt is, before the window is divided.
+    pub(crate) fn measure_prompt(&mut self, window: Area) {
+        if self.panels && self.guide.is_open() {
+            let w = self.rooms(window).prompt.w;
+            self.guide.height = self.laid_out(w).height();
+        }
+    }
+
+    /// The line that says what to do next.
+    pub(crate) fn prompt(&mut self, rooms: Rooms) {
+        let area = rooms.prompt;
+        if !self.guide.is_open() || area.w <= 0.0 {
+            return;
+        }
+        let all = self.laid_out(area.w);
+        self.dock(area);
+        if let Some((done, total)) = all.progress {
+            let part = done as f32 / total.max(1) as f32;
+            let part = self.ui.glide(id("course progress"), part);
+            self.ui.fill(Area { h: 2.0, w: area.w * part, ..area }, 0.0, self.ui.light);
+        }
+        let mut rest = area.inset(theme::PADDING, PAD);
         let mut click = None;
-        for (piece, h) in pieces.iter_mut().zip(heights) {
-            let place = rest.cut_top(h);
-            click = click.or(self.piece(piece, place));
+        let close = rest.cut_right(24.0);
+        let close = Area::new(close.x, close.y, 28.0, 28.0);
+        if self.ui.icon_button("close guide", close, Icon::Close, false) {
+            click = Some(Click::Close);
+        }
+        rest.cut_right(6.0);
+        let mut row = if all.below {
+            rest.cut_bottom(theme::BUTTON)
+        } else {
+            let own = rest.cut_right(all.wide);
+            Area { y: own.y + (own.h - theme::BUTTON) / 2.0, h: theme::BUTTON, ..own }
+        };
+        let mut line = rest.cut_top(STEP);
+        let style = text(theme::BODY, theme::TEXT).semibold();
+        let used = self.ui.text(line, Side::Left, &all.title, style);
+        line.cut_left(used + 14.0);
+        self.ui.text(line, Side::Left, &all.head, text(theme::SMALL, theme::FAINT));
+        for says in &all.says {
+            self.ui.text(rest.cut_top(STEP), Side::Left, says, says_style());
+        }
+        if let Some(part) = &all.part {
+            let mut line = rest.cut_top(STEP);
+            self.pad(line.cut_left(14.0), false, theme::WARNING);
+            line.cut_left(8.0);
+            self.ui.text(line, Side::Left, part, text(theme::BODY, theme::TEXT));
+        }
+        for (i, (label, does, keys, w, room)) in all.buttons.iter().enumerate() {
+            let place = row.cut_left(*w);
+            row.cut_left(8.0);
+            let is_main = i == 0 && !matches!(does, Click::Read(_) | Click::Course | Click::List);
+            let clicked = if is_main {
+                let clicked = self.ui.main_button_wide(label, place, *room);
+                let small = text(theme::SMALL, theme::INK.fade(0.75));
+                self.ui.text(place.inset(12.0, 0.0), Side::Right, keys, small);
+                clicked
+            } else if *does == Click::List {
+                let clicked = self.tip_steps(place, label, &all, &mut click);
+                if self.guide.list {
+                    click = click.or(self.tip_list(&all, place, rooms));
+                }
+                clicked
+            } else {
+                self.ui.side_button(&format!("guide {label}"), place, label)
+            };
+            if clicked {
+                click = Some(*does);
+            }
         }
         match click {
             None => {}
             Some(Click::Close) => self.guide.shown = false,
+            Some(Click::List) => self.guide.list = !self.guide.list,
             Some(Click::Run(c)) => {
                 if !c.fits(self.doc.as_ref()) {
                     self.run(Command::Switch);
@@ -409,113 +470,61 @@ impl App {
         }
     }
 
-    fn piece(&mut self, piece: &Piece, area: Area) -> Option<Click> {
-        let mut click = None;
-        match piece {
-            Piece::Head { title, note } => {
-                let mut row = Area { h: 28.0, y: area.y + 7.0, ..area };
-                let close = row.cut_right(22.0);
-                if self.ui.icon_button("close guide", close, Icon::Close, false) {
-                    click = Some(Click::Close);
-                }
-                let style = text(theme::SMALL, theme::ACCENT).medium();
-                let used = self.ui.text(row, Side::Left, title, style);
-                row.cut_left(used + 8.0);
-                self.ui.text(row, Side::Left, note, text(theme::SMALL, theme::FAINT));
-            }
-            Piece::Progress(done, total) => {
-                let line = Area { h: 3.0, y: area.y + 1.0, ..area };
-                self.ui.fill(line, 1.5, theme::PRESSED);
-                let part = *done as f32 / (*total).max(1) as f32;
-                let part = self.ui.glide(id("course progress"), part);
-                self.ui.fill(Area { w: line.w * part, ..line }, 1.5, theme::ACCENT);
-            }
-            Piece::Part(t) => {
-                let mut row = Area { y: area.y + 6.0, h: 22.0, ..area };
-                let dot = row.cut_left(14.0);
-                let dot = Area::new(dot.x, dot.y + 8.0, 6.0, 6.0);
-                self.ui.fill(dot, 3.0, theme::WARNING);
-                let style = text(theme::BODY, theme::TEXT).medium();
-                self.ui.text(row, Side::Left, t, style);
-            }
-            Piece::Title(t) => {
-                self.ui.paragraph(area, t, 21.0, title_style());
-            }
-            Piece::Says(t) => {
-                let area = Area { h: area.h + STEP, ..area };
-                self.ui.paragraph(area, t, STEP, says_style());
-            }
-            Piece::Buttons(all) => {
-                let mut row = Area { y: area.y + 6.0, h: 30.0, ..area };
-                for (i, (label, does)) in all.iter().enumerate() {
-                    let style = text(theme::BODY, theme::TEXT).semibold();
-                    let keys = match does {
-                        Click::Run(c) | Click::Settle(_, c) => self.keys_for(*c),
-                        _ => "",
-                    };
-                    let small = text(theme::SMALL, theme::ON_ACCENT.fade(0.65)).medium();
-                    let extra = if keys.is_empty() || i > 0 {
-                        0.0
-                    } else {
-                        self.ui.width(keys, small) + 8.0
-                    };
-                    let is_main = i == 0 && !matches!(does, Click::Read(_) | Click::Course);
-                    let place = row.cut_left(self.ui.width(label, style) + extra + 26.0);
-                    row.cut_left(8.0);
-                    let clicked = if is_main {
-                        self.main_with_keys(label, keys, place, extra)
-                    } else {
-                        let clear = Color::CLEAR;
-                        self.ui.frame(place, theme::SMALL_RADIUS, clear, theme::PANEL_EDGE);
-                        self.ui.button(&format!("guide {label}"), place, label, false)
-                    };
-                    if clicked {
-                        click = Some(*does);
-                    }
-                }
-            }
-            Piece::Rows(rows, chosen) => {
-                let line = Area::new(area.x - PAD + 1.0, area.y, area.w + 2.0 * PAD - 2.0, 1.0);
-                self.ui.fill(line, 0.0, theme::PANEL_EDGE);
-                let list = Area::new(area.x - 8.0, area.y + 6.0, area.w + 16.0, area.h - 11.0);
-                self.ui.scrolled("tips", list, |ui, at| {
-                    for (i, (level, title)) in rows.iter().enumerate() {
-                        let y = at.y + i as f32 * theme::ROW;
-                        let row = Area::new(at.x, y, at.w - 6.0, theme::ROW);
-                        if row.bottom() < list.y || row.y > list.bottom() {
-                            continue;
-                        }
-                        let r = ui.sense(id(("tip", i)), row);
-                        if *chosen == Some(i) {
-                            ui.fill(row, theme::SMALL_RADIUS, theme::PRESSED);
-                        } else if r.hovered {
-                            ui.fill(row, theme::SMALL_RADIUS, theme::HOVER);
-                        }
-                        let mut inner = row.inset(8.0, 0.0);
-                        let dot = inner.cut_left(16.0);
-                        let dot = Area::new(dot.x, dot.y + theme::ROW / 2.0 - 3.0, 6.0, 6.0);
-                        ui.fill(dot, 3.0, color_of(*level));
-                        ui.text(inner, Side::Left, title, text(theme::BODY, theme::TEXT));
-                        if r.clicked {
-                            click = Some(Click::Show(i));
-                        }
-                    }
-                    rows.len() as f32 * theme::ROW
-                });
-            }
+    /// Goes to the tip before or after, and tells which one is seen.
+    fn tip_steps(
+        &mut self,
+        area: Area,
+        label: &str,
+        all: &Prompt,
+        out: &mut Option<Click>,
+    ) -> bool {
+        let last = all.rows.len() - 1;
+        let at = all.chosen.unwrap_or(0);
+        let mut middle = area;
+        let (before, after) = (middle.cut_left(22.0), middle.cut_right(22.0));
+        if self.ui.icon_button("tip before", before, Icon::Before, false) {
+            *out = Some(Click::Show(if at == 0 { last } else { at - 1 }));
         }
-        click
+        if self.ui.icon_button("tip after", after, Icon::After, false) {
+            *out = Some(Click::Show(if at == last { 0 } else { at + 1 }));
+        }
+        self.ui.button("tip list", middle, label, self.guide.list)
     }
 
-    /// The main button, with the key that does the same.
-    fn main_with_keys(&mut self, label: &str, keys: &str, area: Area, extra: f32) -> bool {
-        let clicked = self.ui.main_button_wide(label, area, extra);
-        if extra > 0.0 {
-            let small = text(theme::SMALL, theme::ON_ACCENT.fade(0.65)).medium();
-            let area = area.inset(13.0, 0.0);
-            self.ui.text(area, Side::Right, keys, small);
-        }
-        clicked
+    /// All tips of the step, above the prompt.
+    fn tip_list(&mut self, all: &Prompt, under: Area, rooms: Rooms) -> Option<Click> {
+        let h = (all.rows.len() as f32).min(ROWS) * theme::ROW + 8.0;
+        let w = 380.0f32.min(rooms.design.w - 8.0);
+        let x = (under.right() - w).max(rooms.design.x + 4.0);
+        let area = Area::new(x, rooms.design.bottom() - h - 4.0, w, h);
+        self.ui.panel(area);
+        let list = area.inset(4.0, 4.0);
+        let mut click = None;
+        self.ui.scrolled("tips", list, |ui, at| {
+            for (i, (level, title)) in all.rows.iter().enumerate() {
+                let y = at.y + i as f32 * theme::ROW;
+                let row = Area::new(at.x, y, at.w - 6.0, theme::ROW);
+                if row.bottom() < list.y || row.y > list.bottom() {
+                    continue;
+                }
+                let r = ui.sense(id(("tip", i)), row);
+                if all.chosen == Some(i) {
+                    ui.fill(row, theme::SMALL_RADIUS, theme::PRESSED);
+                } else if r.hovered {
+                    ui.fill(row, theme::SMALL_RADIUS, theme::HOVER);
+                }
+                let mut inner = row.inset(8.0, 0.0);
+                let dot = inner.cut_left(16.0);
+                let dot = Area::new(dot.x, dot.y + theme::ROW / 2.0 - 3.0, 6.0, 6.0);
+                ui.fill(dot, 3.0, color_of(*level));
+                ui.text(inner, Side::Left, title, text(theme::BODY, theme::TEXT));
+                if r.clicked {
+                    click = Some(Click::Show(i));
+                }
+            }
+            all.rows.len() as f32 * theme::ROW
+        });
+        click
     }
 
     /// Marks what is open on what is shown, while the card is about it.
@@ -552,7 +561,7 @@ impl App {
             }
             let ghost = tip.fix.iter().flat_map(|f| &f.ghost).filter(|_| is_chosen);
             let marks = tip.marks.iter().map(|m| (m, color));
-            for (mark, color) in marks.chain(ghost.map(|m| (m, theme::ACCENT))) {
+            for (mark, color) in marks.chain(ghost.map(|m| (m, self.ui.light))) {
                 let mut all: Vec<[f32; 2]> = points(&mark.shape).into_iter().map(on).collect();
                 match mark.shape {
                     Shape::Point(_) => continue,

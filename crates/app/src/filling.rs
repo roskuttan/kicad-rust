@@ -127,6 +127,12 @@ impl App {
             || self.question.is_some()
     }
 
+    /// Whether new copper for the board that is shown will be there soon.
+    pub(crate) fn copper_is_coming(&self) -> bool {
+        let doc = self.doc.as_ref().filter(|d| !d.is_schematic());
+        doc.is_some_and(|d| d.filling.is_busy()) && !self.has_hands_full()
+    }
+
     /// Finds new copper in the background, and takes over what was found.
     pub(crate) fn look_at_copper(&mut self) {
         let full = self.has_hands_full();

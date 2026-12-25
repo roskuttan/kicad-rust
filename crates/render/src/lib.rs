@@ -8,7 +8,7 @@ mod picture;
 
 use bytemuck::{Pod, Zeroable};
 use ecad_geom::{Pt, Rect, pt};
-use ecad_scene::{Scene, Surface};
+use ecad_scene::{Item, Scene, Surface};
 use picture::{GpuTile, Textures};
 use std::fmt;
 use std::mem::{offset_of, size_of};
@@ -98,14 +98,15 @@ struct GpuBar {
     center: [i32; 2],
     along: [f32; 2],
     across_radius: [f32; 2],
-    item: u32,
+    /// How much of its colour it shows.
+    strength: f32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuVertex {
     at: [i32; 2],
-    item: u32,
+    strength: f32,
 }
 
 /// A scene on the graphics card.
@@ -314,6 +315,7 @@ impl Renderer {
                     attribute(0, offset_of!(GpuBar, center), wgpu::VertexFormat::Sint32x2),
                     attribute(1, offset_of!(GpuBar, along), wgpu::VertexFormat::Float32x2),
                     attribute(2, offset_of!(GpuBar, across_radius), wgpu::VertexFormat::Float32x2),
+                    attribute(3, offset_of!(GpuBar, strength), wgpu::VertexFormat::Float32),
                 ],
             })],
             topology: wgpu::PrimitiveTopology::TriangleStrip,
@@ -330,11 +332,10 @@ impl Renderer {
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: size_of::<GpuVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &[attribute(
-                    0,
-                    offset_of!(GpuVertex, at),
-                    wgpu::VertexFormat::Sint32x2,
-                )],
+                attributes: &[
+                    attribute(0, offset_of!(GpuVertex, at), wgpu::VertexFormat::Sint32x2),
+                    attribute(1, offset_of!(GpuVertex, strength), wgpu::VertexFormat::Float32),
+                ],
             })],
             topology: wgpu::PrimitiveTopology::TriangleList,
             samples: SAMPLES,
@@ -423,6 +424,14 @@ impl Renderer {
     }
 
     pub fn upload(&self, scene: &Scene) -> Model {
+        self.upload_with(scene, |_| 1.0)
+    }
+
+    /// The same, where `strength` says how much of its layer's colour an item shows, 0 to 1.
+    /// Where items of a layer cross, the stronger one is seen.
+    pub fn upload_with(&self, scene: &Scene, strength: impl Fn(&Item) -> f32) -> Model {
+        let strength: Vec<f32> = scene.items.iter().map(strength).collect();
+        let strength = |item: u32| strength.get(item as usize).copied().unwrap_or(1.0);
         let buffer = |label, contents: &[u8], usage| {
             (!contents.is_empty()).then(|| {
                 self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -440,11 +449,11 @@ impl Renderer {
                     center: b.center,
                     along: b.along,
                     across_radius: [b.across, b.radius],
-                    item: b.item,
+                    strength: strength(b.item),
                 })
                 .collect();
             let vertices: Vec<GpuVertex> =
-                s.vertices.iter().map(|v| GpuVertex { at: v.at, item: v.item }).collect();
+                s.vertices.iter().map(|v| GpuVertex { at: v.at, strength: strength(v.item) }).collect();
             let vertices =
                 buffer("vertices", bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX);
             let indices =

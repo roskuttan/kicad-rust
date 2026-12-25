@@ -600,6 +600,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-autoroute"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-compute",
+ "ecad-connect",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-barcode"
 version = "0.1.0"
 dependencies = [
@@ -624,7 +640,9 @@ version = "0.1.0"
 dependencies = [
  "ecad-advice",
  "ecad-arrange",
+ "ecad-autoroute",
  "ecad-board",
+ "ecad-compute",
  "ecad-erc",
  "ecad-fab",
  "ecad-fill",
@@ -644,6 +662,7 @@ dependencies = [
  "ecad-signal",
  "ecad-sim",
  "ecad-simulate",
+ "ecad-trace",
  "ecad-update",
  "png",
  "rayon",
@@ -1075,6 +1094,18 @@ version = "0.1.0"
 dependencies = [
  "ecad-geom",
  "memchr",
+]
+
+[[package]]
+name = "ecad-trace"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-neat",
+ "ecad-roles",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "rayon",
 ]
 
 [[package]]
