@@ -20,6 +20,7 @@ mod library;
 mod lines;
 mod mask;
 mod microvias;
+mod near;
 mod necks;
 mod numbers;
 mod outline;
@@ -183,7 +184,18 @@ pub fn check(board: Board, everything: bool) -> Checked {
 }
 
 /// The same, and whether the board has what its schematic asks for: these components.
-pub fn check_against(mut board: Board, components: Option<&[Component]>, everything: bool) -> Checked {
+pub fn check_against(board: Board, components: Option<&[Component]>, everything: bool) -> Checked {
+    let decisions = Decisions::of(&board);
+    check_with(board, components, &decisions, everything)
+}
+
+/// The same with other decisions than those in the project file.
+pub fn check_with(
+    mut board: Board,
+    components: Option<&[Component]>,
+    decisions: &Decisions,
+    everything: bool,
+) -> Checked {
     settle_nets(&mut board);
     let rules = Rules::load(&board, &Places::new(&board));
     let places = Places::with_rules(&board, &rules);
@@ -197,8 +209,7 @@ pub fn check_against(mut board: Board, components: Option<&[Component]>, everyth
     let mut findings: Vec<_> = wanted.flat_map_iter(|c| c.1(&site)).collect();
     let ids = |f: &Finding<Kind>| f.items.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>();
     findings.sort_by_cached_key(|f| (f.kind, f.at.x, f.at.y, f.layer.clone(), ids(f), f.message.clone()));
-    let decisions = Decisions::of(&board);
-    findings.iter_mut().for_each(|f| decisions.mark(f));
+    decisions.mark(&site, &mut findings);
     let left_out = site.left_out.load(Relaxed);
     Checked { findings, hidden: decisions.hidden().collect(), left_out, rule_error: rules.error }
 }

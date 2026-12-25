@@ -772,6 +772,7 @@ dependencies = [
  "png",
  "rayon",
  "resvg",
+ "serde_json",
 ]
 
 [[package]]

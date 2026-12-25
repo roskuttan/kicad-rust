@@ -8,7 +8,7 @@ use ecad_board::{Board, Layer, LayerSet, NetId};
 use ecad_drc::{Decisions, Finding, Kind};
 use ecad_poly::Segment;
 use ecad_rules::{Item, NoShapes, Rules};
-use ecad_schematic::{Audience, Design, Nets};
+use ecad_schematic::{Audience, Component, Design, Nets};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
@@ -75,7 +75,7 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     let components = Design::load(&file.with_extension("kicad_sch")).ok();
     let components = components.map(|d| d.components(&Nets::new(&d), Audience::Board));
     let ours = ecad_drc::check_against(board.clone(), components.as_deref(), true);
-    compare_accepted(&board, &ours.findings, &theirs, &mut all);
+    compare_accepted(&board, components.as_deref(), &theirs, &mut all);
     compare_details(&ours.findings, &theirs, &mut all);
     compare_creepage(board, &ours.findings, &theirs, &mut all);
     for f in ours.findings.iter().filter(|f| f.kind != Kind::Creepage) {
@@ -123,7 +123,7 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
 }
 
 /// Whether we know findings again that someone accepted in KiCad.
-fn compare_accepted(board: &Board, ours: &[Finding<Kind>], theirs: &str, all: &mut Tallies) {
+fn compare_accepted(board: &Board, components: Option<&[Component]>, theirs: &str, all: &mut Tallies) {
     let mut marks: BTreeSet<String> = BTreeSet::new();
     for line in theirs.lines() {
         let [kind, layer, x, y, items, ..] = line.split('\t').collect::<Vec<_>>()[..] else { continue };
@@ -141,14 +141,15 @@ fn compare_accepted(board: &Board, ours: &[Finding<Kind>], theirs: &str, all: &m
             _ => format!("{}|{x}|{y}|{a}|{b}", kind.key()),
         });
     }
-    if marks.len().max(ours.len()) > MOST_ACCEPTED {
+    if marks.len() > MOST_ACCEPTED {
         return;
     }
     let json = serde_json::json!({ "board": { "design_settings": { "drc_exclusions": marks } } });
     let decisions = Decisions::read(board, &json);
-    for f in ours {
-        let is_known = if decisions.excluded(f).is_some() { "known" } else { "new" };
-        count(all, format!("accepted {}", f.kind.key()), is_known, "known", || f.message.clone());
+    for f in ecad_drc::check_with(board.clone(), components, &decisions, true).findings {
+        let is_known = if f.excluded.is_some() { "known" } else { "new" };
+        let what = || format!("{} at {} {} {:?}", f.message, f.at.x, f.at.y, f.items);
+        count(all, format!("accepted {}", f.kind.key()), is_known, "known", what);
     }
 }
 

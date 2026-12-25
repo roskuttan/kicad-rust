@@ -2,12 +2,14 @@
 //! project file next to a board keeps it.
 
 use crate::exclusion::Exclusion;
+use crate::near::Near;
 use crate::numbers::pair;
+use crate::site::Site;
 use crate::{Finding, Kind, Severity};
 use ecad_board::Board;
 use ecad_rules::Settings;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 
 /// The form of board settings in KiCad 7 to 10. From the next one on, exclusions are objects, and
@@ -107,32 +109,32 @@ impl Decisions {
 
     /// Decides that a finding is fine, and why. Later checks still tell it, as excluded.
     pub fn exclude(&mut self, finding: &Finding<Kind>, comment: &str) {
-        self.include(finding);
+        self.excluded.retain(|e| !e.fits(finding) && !(e.has_same_pair(finding) && e.is_outgrown(finding)));
         self.excluded.push(Exclusion::new(finding, comment));
     }
 
     /// Takes back that a finding is fine.
     pub fn include(&mut self, finding: &Finding<Kind>) {
-        self.excluded.retain(|e| !e.fits(finding));
+        self.excluded.retain(|e| !e.fits(finding) && !e.has_same_pair(finding));
     }
 
-    /// What someone wrote when they decided that a finding is fine, if they did, and if it has not
-    /// become worse since.
-    pub fn excluded(&self, finding: &Finding<Kind>) -> Option<&str> {
-        let fits = |e: &&Exclusion| e.fits(finding) && !e.is_outgrown(finding);
-        self.excluded.iter().find(fits).map(|e| e.comment.as_str())
-    }
-
-    /// Notes in a finding what was decided about it.
-    pub(crate) fn mark(&self, finding: &mut Finding<Kind>) {
-        finding.excluded = self.excluded(finding).map(str::to_owned);
-        if finding.excluded.is_some() {
-            return;
+    /// Notes in findings what was decided about them. Those that became worse since are open again.
+    pub(crate) fn mark(&self, site: &Site, findings: &mut [Finding<Kind>]) {
+        let near = Near::new(site);
+        let mut by_kind: HashMap<Kind, Vec<&Exclusion>> = HashMap::new();
+        for e in &self.excluded {
+            by_kind.entry(e.kind()).or_default().push(e);
         }
-        let before = self.excluded.iter().find(|e| e.fits(finding)).and_then(|e| e.actual);
-        if let Some((then, now)) = before.zip(finding.actual) {
-            let [then, _] = pair(then, now);
-            finding.details.push(format!("Someone decided that {then} is fine here. It is worse now"));
+        for f in findings {
+            let Some(all) = by_kind.get(&f.kind) else { continue };
+            let is_same = |e: &Exclusion| e.fits(f) || (e.has_same_pair(f) && near.is_at(f, e.at()));
+            let same: Vec<&&Exclusion> = all.iter().filter(|e| is_same(e)).collect();
+            if let Some(e) = same.iter().find(|e| !e.is_outgrown(f)) {
+                f.excluded = Some(e.comment.clone());
+            } else if let Some((then, now)) = same.first().and_then(|e| e.actual).zip(f.actual) {
+                let [then, _] = pair(then, now);
+                f.details.push(format!("Someone decided that {then} is fine here. It is worse now"));
+            }
         }
     }
 

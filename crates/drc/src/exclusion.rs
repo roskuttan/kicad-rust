@@ -67,9 +67,8 @@ impl Mark {
         format!("{:08x}", self.write_old().bytes().chain(says).fold(0x811c_9dc5, add))
     }
 
-    /// Whether this one, which a file has, is that of a finding.
-    fn fits(&self, found: &Mark) -> bool {
-        let near = if self.in_frame { NEAR_IN_FRAME } else { NEAR };
+    /// Whether this one, which a file has, is that of a finding, but for the place.
+    fn has_same(&self, found: &Mark) -> bool {
         // Connections are missing between items, on whatever layer.
         let any_layer = self.kind == Kind::UnconnectedItems || self.layer.is_none();
         // Older files only name the first two.
@@ -78,9 +77,13 @@ impl Mark {
         self.kind == found.kind
             && self.in_frame == found.in_frame
             && self.says == found.says
-            && self.at.distance(found.at) <= f64::from(near)
             && (any_layer || self.layer == found.layer)
             && (self.in_frame || (has_all && self.items.iter().all(|i| found.items.contains(i))))
+    }
+
+    fn is_near(&self, found: &Mark) -> bool {
+        let near = if self.in_frame { NEAR_IN_FRAME } else { NEAR };
+        self.at.distance(found.at) <= f64::from(near)
     }
 
     /// `KEY|X|Y|ITEM|ITEM`, and for some kinds the layer.
@@ -314,8 +317,23 @@ impl Exclusion {
         }
     }
 
+    pub fn kind(&self) -> Kind {
+        self.mark.kind
+    }
+
+    pub fn at(&self) -> Pt {
+        self.mark.at
+    }
+
     pub fn fits(&self, finding: &Finding<Kind>) -> bool {
-        self.mark.kind == finding.kind && self.mark.fits(&Mark::of(finding))
+        let found = Mark::of(finding);
+        self.mark.has_same(&found) && self.mark.is_near(&found)
+    }
+
+    /// Whether it is about the same two things, wherever they are too close to each other. KiCad
+    /// may have another place for them, or copper was poured anew since.
+    pub fn has_same_pair(&self, finding: &Finding<Kind>) -> bool {
+        finding.items.len() > 1 && self.mark.has_same(&Mark::of(finding))
     }
 
     /// Whether the same has become worse since. A track can grow towards its neighbour while the
@@ -392,11 +410,15 @@ mod tests {
         let own = Exclusion::new(&f, "");
         let mut moved = f.clone();
         moved.at.x += 2 * NEAR;
-        assert!(own.fits(&f) && !own.fits(&moved));
-        assert!(!own.fits(&finding(Kind::StarvedThermal, Some(Layer::B_CU), &[ID, OTHER])));
-        assert!(!own.fits(&finding(Kind::StarvedThermal, Some(Layer::F_CU), &[ID])));
-        assert!(!own.fits(&finding(Kind::StarvedThermal, Some(Layer::F_CU), &[ID, ID])));
-        assert!(!own.fits(&finding(Kind::Clearance, Some(Layer::F_CU), &[ID, OTHER])));
+        assert!(own.fits(&f) && !own.fits(&moved) && own.has_same_pair(&moved));
+        for other in [
+            finding(Kind::StarvedThermal, Some(Layer::B_CU), &[ID, OTHER]),
+            finding(Kind::StarvedThermal, Some(Layer::F_CU), &[ID]),
+            finding(Kind::StarvedThermal, Some(Layer::F_CU), &[ID, ID]),
+            finding(Kind::Clearance, Some(Layer::F_CU), &[ID, OTHER]),
+        ] {
+            assert!(!own.fits(&other) && !own.has_same_pair(&other), "{other:?}");
+        }
     }
 
     #[test]
