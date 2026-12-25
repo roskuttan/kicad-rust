@@ -130,6 +130,12 @@ impl Rules {
     }
 
 
+    /// Whether what rules say about something can change when an item only moves.
+    pub fn needs_place(&self, kind: Kind) -> bool {
+        let mut rules = self.by_kind[kind as usize].iter().map(|e| &self.all[e.rule]);
+        rules.any(|r| r.condition.as_ref().is_some_and(Expr::needs_place))
+    }
+
     pub fn net_class(&self, net: NetId) -> &NetClass {
         self.known.nets.class(net)
     }
@@ -141,6 +147,11 @@ impl Rules {
 
     pub fn component_classes(&self, f: &Footprint) -> &[String] {
         self.known.classes_of(f)
+    }
+
+    /// Groups of pads, by number, that a footprint joins on purpose.
+    pub fn net_ties(&self, f: &Footprint) -> &[Vec<String>] {
+        self.known.locals.footprint(f).map_or(&[], |l| &l.net_ties)
     }
 
     /// Gets ready to answer questions about the items of a board, which must be the one that the

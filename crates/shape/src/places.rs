@@ -124,9 +124,22 @@ impl<'a> Places<'a> {
             Item::Footprint(_) => return true,
             Item::Zone(_, z) => return self.rooms.get(&z.node).is_none_or(|r| r.bounds.touches(place)),
             Item::Track(t) if t.arc().is_none() => Rect::of([t.start, t.end]).grown(t.width / 2 + 1),
-            _ => self.bounds.get((node, layer), || self.outlines.shape(item, layer).bounds()),
+            _ => {
+                let bounds = || self.outlines.shape(item, layer).bounds();
+                if self.is_new(node) { bounds() } else { self.bounds.get((node, layer), bounds) }
+            }
         };
         bounds.touches(place)
+    }
+
+    /// Tracks and vias that are only planned have the board itself as their node. Many of them
+    /// share it, so nothing can be remembered about them.
+    fn is_new(&self, node: NodeId) -> bool {
+        node == self.outlines.board.doc.root()
+    }
+
+    fn answer(&self, question: Question, work: impl FnOnce() -> bool) -> bool {
+        if self.is_new(question.item) { work() } else { self.answers.get(question, work) }
     }
 
     fn courtyard(&self, f: &Footprint, side: Layer) -> Option<&Courtyard> {
@@ -179,7 +192,7 @@ impl Shapes for Places<'_> {
         let (Some(node), Item::Zone(_, zone)) = (item.node(), area) else { return false };
         let Some(room) = self.rooms.get(&zone.node) else { return false };
         let ask = |test, layer, answer: &dyn Fn() -> bool| {
-            self.answers.get(Question { test, item: node, of: zone.node, layer }, answer)
+            self.answer(Question { test, item: node, of: zone.node, layer }, answer)
         };
         match item {
             _ if part == Part::Hole => {
@@ -216,7 +229,7 @@ impl Shapes for Places<'_> {
         if !self.is_near(item, node, on, &room.bounds) {
             return false;
         }
-        self.answers.get(Question { test: Test::Enclosed, item: node, of: zone.node, layer }, || {
+        self.answer(Question { test: Test::Enclosed, item: node, of: zone.node, layer }, || {
             let mut rest = match item {
                 Item::Zone(_, z) => self.rooms.get(&z.node).map_or_else(PolySet::new, |r| r.outline.clone()),
                 Item::Footprint(f) => {
@@ -239,7 +252,7 @@ impl Shapes for Places<'_> {
         let test = if side.is_back() { Test::InBack } else { Test::InFront };
         !c.is_empty
             && self.is_near(item, node, layer.unwrap_or_else(|| any_layer(item)), &c.bounds)
-            && self.answers.get(Question { test, item: node, of: of.node, layer }, || {
+            && self.answer(Question { test, item: node, of: of.node, layer }, || {
                 c.area.touches(&self.room_or_shape(item, layer), 0)
             })
     }
@@ -284,6 +297,8 @@ fn stacked(board: &Board) -> HashSet<NodeId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ecad_board::Track;
+    use ecad_geom::pt;
 
     const BOARD: &str = r#"(kicad_pcb (version 20241229) (generator "x")
         (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal))
@@ -313,6 +328,19 @@ mod tests {
         assert_eq!([0, 1, 2].map(inside), [true, true, false]);
         let enclosed = |i| places.enclosed(track(i), area, Some(Layer::F_CU));
         assert_eq!([0, 1, 2].map(enclosed), [true, false, false]);
+    }
+
+    #[test]
+    fn looks_again_at_planned_tracks() {
+        let board = Board::parse(BOARD).unwrap();
+        let places = Places::new(&board);
+        let area = Item::Zone(None, &board.zones[0]);
+        let is_inside = |x: Nm| {
+            let node = board.doc.root();
+            let track = Track { node, start: pt(x, 0), end: pt(x + 1000, 0), ..board.tracks[0].clone() };
+            places.in_area(Item::Track(&track), Part::Copper, area, LayerSet::of(&[Layer::F_CU]), false)
+        };
+        assert_eq!([5_000_000, 50_000_000, 5_000_000].map(is_inside), [true, false, true]);
     }
 
     #[test]

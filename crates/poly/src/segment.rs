@@ -186,7 +186,7 @@ impl Segment {
     }
 
     /// Whether a point is on the line, or within `distance` of it.
-    pub(crate) fn hits(&self, p: Pt, distance: i32) -> bool {
+    pub fn hits(&self, p: Pt, distance: i32) -> bool {
         let (a, b) = (self.a, self.b);
         let (min, max) = (pt(a.x.min(b.x), a.y.min(b.y)), pt(a.x.max(b.x), a.y.max(b.y)));
         if min.y - p.y > distance
