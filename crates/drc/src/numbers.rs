@@ -1,0 +1,48 @@
+//! Numbers as KiCad writes them in its messages.
+
+/// A single length.
+pub(crate) fn distance(v: f64) -> String {
+    short(v) + " mm"
+}
+
+/// A length in nanometres.
+fn short(v: f64) -> String {
+    let mm = v / 1e6;
+    let text = format!("{mm:.4}");
+    // Tiny lengths would look like nothing.
+    let is_blank = !text.bytes().any(|b| (b'1'..=b'9').contains(&b));
+    if mm != 0.0 && is_blank { scientific(mm) } else { text }
+}
+
+fn scientific(v: f64) -> String {
+    let text = format!("{v:.3e}");
+    let (digits, power) = text.split_once('e').unwrap_or((&text, "0"));
+    let power: i32 = power.parse().unwrap_or(0);
+    format!("{digits}e{}{:02}", if power < 0 { '-' } else { '+' }, power.abs())
+}
+
+fn exact(v: f64) -> String {
+    let text = format!("{:.10}", v / 1e6);
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// Two lengths that are not the same. If they would look alike, both get more digits.
+pub(crate) fn pair(a: impl Into<f64>, b: impl Into<f64>) -> [String; 2] {
+    let all = [a.into(), b.into()];
+    let texts = all.map(short);
+    let texts = if texts[0] == texts[1] { all.map(exact) } else { texts };
+    texts.map(|t| t + " mm")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lengths_look_as_in_kicad() {
+        assert_eq!(pair(200_000, 150_000), ["0.2000 mm", "0.1500 mm"]);
+        assert_eq!(pair(300_000, 1), ["0.3000 mm", "1.000e-06 mm"]);
+        assert_eq!(pair(200_000, 199_999), ["0.2 mm", "0.199999 mm"]);
+        assert_eq!(pair(0, -1_250_000), ["0.0000 mm", "-1.2500 mm"]);
+    }
+}

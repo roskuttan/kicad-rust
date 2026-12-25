@@ -355,6 +355,16 @@ impl Via {
         self.sizes.iter().find(|(set, _)| set.contains(layer)).map_or(self.size, |(_, s)| *s)
     }
 
+    /// The layers whose size is set on its own. A via that only tells the front, the back and what
+    /// is between apart has [`LayerSet::INNER_COPPER`] among them.
+    pub fn sizes(&self) -> &[(LayerSet, Nm)] {
+        &self.sizes
+    }
+
+    pub fn largest_size(&self) -> Nm {
+        self.sizes.iter().fold(self.size, |all, s| all.max(s.1))
+    }
+
     pub fn layers(&self) -> LayerSet {
         LayerSet::copper_span(self.top, self.bottom)
     }
