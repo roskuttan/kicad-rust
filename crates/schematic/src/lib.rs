@@ -7,21 +7,18 @@
 mod bus;
 mod connection;
 mod design;
-mod formula;
 mod island;
-mod markup;
 mod model;
 mod netlist;
 mod nets;
-mod project;
 mod read;
 mod variables;
 
 pub use design::{Design, LoadError, Part, PlacedPin, Sheet};
 pub use island::Item;
-pub use markup::{escape_net_name, unescape};
+pub use ecad_sexpr::markup::{escape_net_name, unescape};
 pub use model::*;
 pub use netlist::natural_order;
 pub use nets::{Net, Nets, Node};
-pub use project::Project;
+pub use ecad_project::{BusAlias, Project};
 pub use read::ReadError;

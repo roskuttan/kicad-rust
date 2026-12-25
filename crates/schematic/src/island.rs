@@ -2,7 +2,7 @@
 
 use crate::bus;
 use crate::design::{Design, PlacedPin};
-use crate::markup::escape_net_name;
+use ecad_sexpr::markup::escape_net_name;
 use crate::model::*;
 use ecad_geom::{Nm, Pt};
 use std::collections::HashMap;

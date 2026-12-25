@@ -5,7 +5,7 @@
 
 use crate::BusAlias;
 use crate::bus;
-use crate::markup::{escape_net_name, unescape};
+use ecad_sexpr::markup::{escape_net_name, unescape};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ConnId(u32);

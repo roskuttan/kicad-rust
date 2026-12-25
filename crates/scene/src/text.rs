@@ -2,67 +2,100 @@ use crate::sink::Sink;
 use crate::{Surface, TOLERANCE};
 use ecad_board::{Board, Footprint, HAlign, Text, VAlign};
 use ecad_geom::Angle;
+use ecad_project::{expand, has_variable};
+use ecad_sexpr::markup::unescape;
 use ecad_text::{Align, Style};
 
-/// Fills in `${NAME}`. Unknown names stay as they are, as in KiCad.
-pub(crate) fn resolve(text: &str, board: &Board, fp: Option<&Footprint>, layer: &str) -> String {
-    let mut out = text.to_owned();
-    // A value can hold more names, but not for ever.
-    for _ in 0..8 {
-        if !out.contains("${") {
-            break;
-        }
-        let mut next = String::with_capacity(out.len());
-        let mut rest = out.as_str();
-        let mut changed = false;
-        while let Some(start) = rest.find("${") {
-            next.push_str(&rest[..start]);
-            let after = &rest[start + 2..];
-            let Some(end) = after.find('}') else {
-                rest = &rest[start..];
-                break;
-            };
-            match lookup(&after[..end], board, fp, layer) {
-                Some(value) => {
-                    next.push_str(&value);
-                    changed = true;
-                }
-                None => next.push_str(&rest[start..start + end + 3]),
-            }
-            rest = &after[end + 1..];
-        }
-        next.push_str(rest);
-        out = next;
-        if !changed {
-            break;
-        }
+/// The text as it is drawn: escaped characters, `${NAME}` and formulas filled in. `fp` is the
+/// footprint it belongs to, if any. Unknown names stay as they are, as in KiCad.
+pub fn shown(text: &str, board: &Board, fp: Option<&Footprint>, layer: &str) -> String {
+    let text = unescape(text);
+    if !has_variable(&text) {
+        return text;
     }
-    out
+    Names { board, layer }.fill_in(&text, fp, 0)
 }
 
-fn lookup(name: &str, board: &Board, fp: Option<&Footprint>, layer: &str) -> Option<String> {
-    let same = |a: &str| a.eq_ignore_ascii_case(name);
-    if let Some(fp) = fp {
-        let field = fp.texts.iter().find(|t| t.field.as_deref().is_some_and(same));
-        if let Some(t) = field {
-            return Some(t.text.clone());
-        }
+struct Names<'a> {
+    board: &'a Board,
+    layer: &'a str,
+}
+
+impl Names<'_> {
+    fn fill_in(&self, text: &str, fp: Option<&Footprint>, depth: u32) -> String {
+        expand(text, depth, &|name, depth| match name {
+            "LAYER" => Some(self.layer.to_owned()),
+            _ => fp.and_then(|fp| self.of_footprint(name, fp, depth)).or_else(|| self.of_board(name, depth)),
+        })
+    }
+
+    fn of_footprint(&self, name: &str, fp: &Footprint, depth: u32) -> Option<String> {
+        let when = |attribute, text: &str| {
+            Some(if fp.has_attribute(attribute) { text.to_owned() } else { String::new() })
+        };
         match name {
-            "LAYER" => return Some(layer.to_owned()),
-            "FOOTPRINT_LIBRARY" => return fp.lib_id.split_once(':').map(|(l, _)| l.to_owned()),
+            "FOOTPRINT_LIBRARY" => {
+                return Some(fp.lib_id.split_once(':').map_or("", |(l, _)| l).to_owned());
+            }
             "FOOTPRINT_NAME" => return fp.lib_id.rsplit(':').next().map(str::to_owned),
+            "DNP" => return when("dnp", "DNP"),
+            "EXCLUDE_FROM_BOM" => return when("exclude_from_bom", "Excluded from BOM"),
+            "EXCLUDE_FROM_POS_FILES" => {
+                return when("exclude_from_pos_files", "Excluded from position files");
+            }
+            "EXCLUDE_FROM_BOARD" => return Some(String::new()),
             _ => {}
         }
+        if let Some((what, number)) = name.strip_suffix(')').and_then(|n| n.split_once('('))
+            && let Some(pad) = fp.pads.iter().find(|p| p.number == number)
+        {
+            let net = &self.board.nets[pad.net.0 as usize];
+            match what {
+                "NET_NAME" => return Some(net.clone()),
+                "SHORT_NET_NAME" => return net.rsplit('/').next().map(str::to_owned),
+                _ => {}
+            }
+        }
+        let same = |t: &&Text| t.field.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(name));
+        let field = fp.texts.iter().find(same)?;
+        Some(self.fill_in(&unescape(&field.text), Some(fp), depth))
     }
-    match name {
-        "LAYER" => Some(layer.to_owned()),
-        "TITLE" => Some(board.title.clone()),
-        _ => board.properties.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()),
+
+    fn of_board(&self, name: &str, depth: u32) -> Option<String> {
+        let board = self.board;
+        if let Some((owner, name)) = name.split_once(':') {
+            let fp = board.footprint(owner);
+            let known = fp.and_then(|fp| {
+                self.of_footprint(name, fp, depth).or_else(|| self.of_board(name, depth))
+            });
+            let owner = fp.map_or(owner, |fp| fp.reference());
+            return Some(known.unwrap_or_else(|| format!("<Unresolved: {owner}:{name}>")));
+        }
+        match name {
+            "FILENAME" => {
+                return Some(board.path.file_name().unwrap_or_default().to_string_lossy().into_owned());
+            }
+            "FILEPATH" => return Some(board.path.to_string_lossy().into_owned()),
+            "VARIANT" | "VARIANT_DESC" => return Some(String::new()),
+            _ => {}
+        }
+        let find = |list: &'_ [(String, String)]| {
+            list.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())
+        };
+        let title_block = || match name {
+            "TITLE" | "ISSUE_DATE" | "REVISION" | "COMPANY" => Some(String::new()),
+            _ => None,
+        };
+        let value = find(&board.title_block)
+            .or_else(title_block)
+            .or_else(|| board.project.variable(name).map(str::to_owned))
+            .or_else(|| find(&board.properties))?;
+        Some(self.fill_in(&value, None, depth))
     }
 }
 
 impl Sink {
-    pub fn text(&mut self, s: Surface, t: &Text, text: &str, dx: ecad_geom::Pt) {
+    pub fn text(&mut self, s: Surface, t: &Text, text: &str) {
         if !t.drawn.is_empty() {
             for letter in &t.drawn {
                 let mut points = Vec::new();
@@ -71,46 +104,49 @@ impl Sink {
                     if !points.is_empty() {
                         holes.push(points.len() as u32);
                     }
-                    chain.flatten(TOLERANCE, |p| points.push(p + dx));
+                    chain.flatten(TOLERANCE, |p| points.push(p));
                 }
                 self.polygon_with_holes(s, points, holes);
             }
             return;
         }
-        let pen = ecad_text::pen_width(t.size, t.thickness, t.bold);
-        let style = Style {
-            size: t.size,
-            pen,
-            angle: drawn_angle(t),
-            mirror: t.mirror,
-            italic: t.italic,
-            h_align: match t.h_align {
-                HAlign::Left => Align::Start,
-                HAlign::Center => Align::Center,
-                HAlign::Right => Align::End,
-            },
-            v_align: match t.v_align {
-                VAlign::Top => Align::Start,
-                VAlign::Center => Align::Center,
-                VAlign::Bottom => Align::End,
-            },
-            line_spacing: t.line_spacing,
-        };
-        ecad_text::layout(text, t.position + dx, &style, |stroke| {
+        let style = style(t);
+        ecad_text::layout(text, t.position, &style, |stroke| {
             if let [p] = stroke {
-                self.disc(s, *p, pen as f64);
+                self.disc(s, *p, style.pen as f64);
             }
             for w in stroke.windows(2) {
-                self.line(s, w[0], w[1], pen as f64);
+                self.line(s, w[0], w[1], style.pen as f64);
             }
         });
     }
 }
 
-fn drawn_angle(t: &Text) -> Angle {
+pub(crate) fn drawn_angle(t: &Text) -> Angle {
     let mut a = t.angle.normalized().0;
     if t.keep_upright && a > 90.0 && a <= 270.0 {
         a -= 180.0;
     }
     Angle(a)
+}
+
+pub(crate) fn style(t: &Text) -> Style {
+    Style {
+        size: t.size,
+        pen: ecad_text::pen_width(t.size, t.thickness, t.bold),
+        angle: drawn_angle(t),
+        mirror: t.mirror,
+        italic: t.italic,
+        h_align: match t.h_align {
+            HAlign::Left => Align::Start,
+            HAlign::Center => Align::Center,
+            HAlign::Right => Align::End,
+        },
+        v_align: match t.v_align {
+            VAlign::Top => Align::Start,
+            VAlign::Center => Align::Center,
+            VAlign::Bottom => Align::End,
+        },
+        line_spacing: t.line_spacing,
+    }
 }

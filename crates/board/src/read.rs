@@ -4,12 +4,15 @@
 use crate::layer::{self, Layer, LayerSet};
 use crate::model::*;
 use ecad_geom::{Angle, Arc, Chain, MM, Nm, Pt, Transform, parse_mm, pt, round};
+use ecad_project::Project;
 use ecad_sexpr::{Doc, Kind, NodeId};
 use std::collections::HashMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub enum ReadError {
+    File(std::io::Error),
     Syntax(ecad_sexpr::Error),
     /// The file is something else. Holds its first word.
     NotABoard(String),
@@ -20,6 +23,7 @@ pub enum ReadError {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ReadError::File(e) => e.fmt(f),
             ReadError::Syntax(e) => e.fmt(f),
             ReadError::NotABoard(what) => write!(f, "expected a board but found '{what}'"),
             ReadError::TooOld(v) => write!(f, "board format {v} is too old to read"),
@@ -29,6 +33,12 @@ impl fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
+impl From<std::io::Error> for ReadError {
+    fn from(e: std::io::Error) -> Self {
+        ReadError::File(e)
+    }
+}
+
 impl From<ecad_sexpr::Error> for ReadError {
     fn from(e: ecad_sexpr::Error) -> Self {
         ReadError::Syntax(e)
@@ -37,6 +47,8 @@ impl From<ecad_sexpr::Error> for ReadError {
 
 /// Format dates where the meaning of a token changed.
 mod since {
+    /// Up to this date `~RESET~` put a bar over a word.
+    pub const LAST_TILDE_PAIRS: u32 = 20210605;
     pub const LAYER_USER_NAME: u32 = 20200922;
     pub const NO_FILL_PEN: u32 = 20250210;
     /// Bold text stores the width of its regular weight.
@@ -47,11 +59,19 @@ mod since {
 }
 
 const DEFAULT_LINE_WIDTH: Nm = 200_000;
-const DEFAULT_TEXT_SIZE: Nm = 1_524_000;
+pub(crate) const DEFAULT_TEXT_SIZE: Nm = 1_524_000;
 
 impl Board {
     pub fn parse(text: impl Into<String>) -> Result<Board, ReadError> {
         Board::from_doc(Doc::parse(text)?)
+    }
+
+    /// Reads a board and the settings of its project.
+    pub fn open(path: &Path) -> Result<Board, ReadError> {
+        let mut board = Board::parse(std::fs::read_to_string(path)?)?;
+        board.path = path.to_owned();
+        board.project = Project::beside(path);
+        Ok(board)
     }
 
     pub fn from_doc(doc: Doc) -> Result<Board, ReadError> {
@@ -77,6 +97,9 @@ impl Board {
             gap_ratio: 3.0,
             paper: String::new(),
             title: String::new(),
+            title_block: Vec::new(),
+            path: PathBuf::new(),
+            project: Project::empty(""),
             properties: Vec::new(),
             layers: Vec::new(),
             nets: vec![String::new()],
@@ -86,6 +109,9 @@ impl Board {
             zones: Vec::new(),
             shapes: Vec::new(),
             texts: Vec::new(),
+            text_boxes: Vec::new(),
+            tables: Vec::new(),
+            dimensions: Vec::new(),
             others: Vec::new(),
             warnings: Vec::new(),
             doc,
@@ -103,6 +129,7 @@ impl Board {
         let mut footprints = Vec::new();
         let (mut tracks, mut vias, mut zones) = (Vec::new(), Vec::new(), Vec::new());
         let (mut shapes, mut texts, mut others) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut text_boxes, mut tables, mut dimensions) = (Vec::new(), Vec::new(), Vec::new());
         for n in r.doc.args(root) {
             let Some(head) = r.doc.head(n) else { continue };
             match head {
@@ -116,6 +143,7 @@ impl Board {
                 "paper" | "page" => board.paper = r.text(n, 0),
                 "title_block" => {
                     board.title = r.doc.find(n, "title").map_or(String::new(), |t| r.text(t, 0));
+                    board.title_block = r.title_block(n);
                 }
                 "property" => board.properties.push((r.text(n, 0), r.text(n, 1))),
                 "setup" => {
@@ -150,6 +178,9 @@ impl Board {
                 "via" => vias.push(r.via(n)),
                 "zone" => zones.push(r.zone(n, None)),
                 "gr_text" => texts.push(r.text_item(n, None)),
+                "gr_text_box" => text_boxes.extend(r.text_box(n, None)),
+                "table" => tables.extend(r.table(n, None)),
+                "dimension" => dimensions.extend(r.dimension(n, None)),
                 _ if head.starts_with("gr_") => match r.shape(n, None) {
                     Some(s) => shapes.push(s),
                     None => others.push((head.to_owned(), n)),
@@ -160,13 +191,14 @@ impl Board {
         (board.nets, board.warnings) = (r.nets, r.warnings);
         (board.footprints, board.tracks, board.vias) = (footprints, tracks, vias);
         (board.zones, board.shapes, board.texts, board.others) = (zones, shapes, texts, others);
+        (board.text_boxes, board.tables, board.dimensions) = (text_boxes, tables, dimensions);
         Ok(board)
     }
 }
 
-struct Reader<'a> {
-    doc: &'a Doc,
-    version: u32,
+pub(crate) struct Reader<'a> {
+    pub doc: &'a Doc,
+    pub version: u32,
     /// Names from the board's own layer table, for boards that name layers freely.
     layer_names: HashMap<String, Layer>,
     net_codes: HashMap<i64, NetId>,
@@ -176,21 +208,21 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn warn(&mut self, node: NodeId, message: impl Into<String>) {
+    pub fn warn(&mut self, node: NodeId, message: impl Into<String>) {
         self.warnings.push(Warning { node, message: message.into() });
     }
 
     // ---- values ----------------------------------------------------------------------------
 
-    fn text(&self, n: NodeId, i: usize) -> String {
+    pub fn text(&self, n: NodeId, i: usize) -> String {
         self.doc.arg(n, i).map_or(String::new(), |a| self.doc.text(a).into_owned())
     }
 
-    fn word(&self, n: NodeId, i: usize) -> &'a str {
+    pub fn word(&self, n: NodeId, i: usize) -> &'a str {
         self.doc.arg(n, i).map_or("", |a| self.doc.raw(a))
     }
 
-    fn number(&self, n: NodeId, i: usize) -> Option<f64> {
+    pub fn number(&self, n: NodeId, i: usize) -> Option<f64> {
         self.word(n, i).parse().ok().filter(|v: &f64| v.is_finite())
     }
 
@@ -206,11 +238,11 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn point(&mut self, n: NodeId) -> Pt {
+    pub fn point(&mut self, n: NodeId) -> Pt {
         pt(self.mm(n, 0), self.mm(n, 1))
     }
 
-    fn length(&mut self, parent: NodeId, head: &str) -> Option<Nm> {
+    pub fn length(&mut self, parent: NodeId, head: &str) -> Option<Nm> {
         self.doc.find(parent, head).map(|n| self.mm(n, 0))
     }
 
@@ -221,7 +253,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Handles `word`, `(word)`, `(word yes)` and `(word no)`.
-    fn flag(&self, parent: NodeId, name: &str) -> bool {
+    pub fn flag(&self, parent: NodeId, name: &str) -> bool {
         self.doc.args(parent).any(|c| match self.doc.kind(c) {
             Kind::Atom => self.doc.raw(c) == name,
             Kind::Str => false,
@@ -280,6 +312,20 @@ impl<'a> Reader<'a> {
         set
     }
 
+    fn title_block(&self, n: NodeId) -> Vec<(String, String)> {
+        let value = |name| self.doc.find(n, name).map_or(String::new(), |c| self.text(c, 0));
+        let mut out: Vec<(String, String)> =
+            [("TITLE", "title"), ("ISSUE_DATE", "date"), ("REVISION", "rev"), ("COMPANY", "company")]
+                .map(|(name, head)| (name.to_owned(), value(head)))
+                .into();
+        for i in 1..=9 {
+            let mut comments = self.doc.find_all(n, "comment");
+            let found = comments.find(|&c| self.word(c, 0) == i.to_string());
+            out.push((format!("COMMENT{i}"), found.map_or(String::new(), |c| self.text(c, 1))));
+        }
+        out
+    }
+
     // ---- layers and nets -------------------------------------------------------------------
 
     fn layers(&mut self, n: NodeId) -> Vec<LayerDef> {
@@ -331,7 +377,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn layer(&mut self, parent: NodeId) -> Option<Layer> {
+    pub fn layer(&mut self, parent: NodeId) -> Option<Layer> {
         let n = self.doc.find(parent, "layer")?;
         let name = self.text(n, 0);
         Some(self.find_layer(n, &name))
@@ -442,6 +488,9 @@ impl<'a> Reader<'a> {
             pads: Vec::new(),
             shapes: Vec::new(),
             zones: Vec::new(),
+            text_boxes: Vec::new(),
+            tables: Vec::new(),
+            dimensions: Vec::new(),
             others: Vec::new(),
         };
         for n in doc.args(node) {
@@ -452,6 +501,9 @@ impl<'a> Reader<'a> {
                 }
                 "pad" => fp.pads.extend(self.pad(n, &transform)),
                 "fp_text" => fp.texts.push(self.text_item(n, Some(&transform))),
+                "fp_text_box" => fp.text_boxes.extend(self.text_box(n, Some(&transform))),
+                "table" => fp.tables.extend(self.table(n, Some(&transform))),
+                "dimension" => fp.dimensions.extend(self.dimension(n, Some(&transform))),
                 // Before KiCad 8 a property was a plain name and value and not an item.
                 "property" if doc.find(n, "at").is_some() => {
                     fp.texts.push(self.text_item(n, Some(&transform)));
@@ -706,7 +758,7 @@ impl<'a> Reader<'a> {
         via
     }
 
-    fn chain(&mut self, pts: NodeId) -> Chain {
+    pub fn chain(&mut self, pts: NodeId) -> Chain {
         let doc = self.doc;
         let mut chain = Chain::default();
         for p in doc.args(pts) {
@@ -865,19 +917,8 @@ impl<'a> Reader<'a> {
             _ => return None,
         };
 
-        let stroke = doc.find(node, "stroke");
-        let mut width = match stroke {
-            Some(s) => self.length(s, "width"),
-            None => self.length(node, "width"),
-        }
-        .unwrap_or(0);
-        let style = match stroke.and_then(|s| doc.find(s, "type")).map(|t| self.word(t, 0)) {
-            Some("dash") => LineStyle::Dash,
-            Some("dot") => LineStyle::Dot,
-            Some("dash_dot") => LineStyle::DashDot,
-            Some("dash_dot_dot") => LineStyle::DashDotDot,
-            _ => LineStyle::Solid,
-        };
+        let (width, style) = self.stroke(node);
+        let mut width = width.unwrap_or(0);
         let layers = self.any_layers(node);
         let fill = match doc.find(node, "fill") {
             Some(f) => {
@@ -917,8 +958,23 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// Width and style from `(stroke ...)`, or an older `(width ...)`.
+    pub fn stroke(&mut self, node: NodeId) -> (Option<Nm>, LineStyle) {
+        let stroke = self.doc.find(node, "stroke");
+        let width = self.length(stroke.unwrap_or(node), "width");
+        let kind = stroke.and_then(|s| self.doc.find(s, "type"));
+        let style = match kind.map(|t| self.word(t, 0)) {
+            Some("dash") => LineStyle::Dash,
+            Some("dot") => LineStyle::Dot,
+            Some("dash_dot") => LineStyle::DashDot,
+            Some("dash_dot_dot") => LineStyle::DashDotDot,
+            _ => LineStyle::Solid,
+        };
+        (width, style)
+    }
+
     /// `gr_text`, `fp_text` or `property`.
-    fn text_item(&mut self, node: NodeId, fp: Option<&Transform>) -> Text {
+    pub fn text_item(&mut self, node: NodeId, fp: Option<&Transform>) -> Text {
         let doc = self.doc;
         let head = doc.head(node).unwrap_or("");
         let args: Vec<NodeId> = doc
@@ -965,10 +1021,22 @@ impl<'a> Reader<'a> {
             font: None,
             drawn: Vec::new(),
         };
+        self.text_style(node, fp, &mut t);
+        t
+    }
+
+    /// Reads font, alignment and drawn letters, which all kinds of text share.
+    pub fn text_style(&mut self, node: NodeId, fp: Option<&Transform>, t: &mut Text) {
+        let doc = self.doc;
         for p in doc.find(node, "render_cache").into_iter().flat_map(|c| doc.find_all(c, "polygon")) {
             t.drawn.push(doc.find_all(p, "pts").map(|pts| self.chain(pts)).collect());
         }
-        let Some(effects) = doc.find(node, "effects") else { return t };
+        let Some(effects) = doc.find(node, "effects") else { return };
+        if self.version <= since::LAST_TILDE_PAIRS {
+            t.text = ecad_sexpr::markup::modern_overbars(&t.text);
+        }
+        // Centred text says nothing about its alignment.
+        (t.h_align, t.v_align) = (HAlign::Center, VAlign::Center);
         if fp.is_some() && self.flag(effects, "hide") {
             t.visible = false;
         }
@@ -1003,7 +1071,6 @@ impl<'a> Reader<'a> {
             t.size = pt(fp.apply_length(t.size.x), fp.apply_length(t.size.y));
             t.thickness = t.thickness.map(|w| fp.apply_length(w));
         }
-        t
     }
 }
 

@@ -3,8 +3,11 @@
 
 mod font;
 mod markup;
+mod wrap;
 
-use ecad_geom::{Angle, Nm, Pt, Vec2, pt, round};
+pub use wrap::wrap;
+
+use ecad_geom::{Angle, Nm, Pt, Rect, Vec2, pt, round};
 use markup::Event;
 
 const ITALIC_TILT: f64 = 1.0 / 8.0;
@@ -16,6 +19,8 @@ const SUBSCRIPT_DROP: f64 = 0.15;
 const SUPERSCRIPT_DROP: f64 = -0.35;
 const TAB_COLUMNS: i32 = 4;
 const BOLD: f64 = 1.6;
+/// Room after each letter, times the letter width.
+const LETTER_GAP: f64 = 0.2;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Align {
@@ -90,19 +95,57 @@ pub fn layout(text: &str, at: Pt, style: &Style, mut stroke: impl FnMut(&[Vec2])
             Align::End => -(advance(line, size).saturating_add(offset.x)),
         };
         let y = offset.y.saturating_add(pitch.saturating_mul(i32::try_from(i).unwrap_or(i32::MAX)));
-        run(line, at + pt(x, y), size, style.italic, Some(&mut place));
+        run(line, at + pt(x, y), size, style.italic, Some(&mut place), None);
     }
 }
 
 /// Width of one line of text.
 pub fn advance(line: &str, size: Pt) -> Nm {
-    run(line, Pt::default(), size, false, None).x
+    run(line, Pt::default(), size, false, None, None).x
+}
+
+/// The box KiCad keeps free around `text`, before it is turned by the style's angle. It is not
+/// the tightest one: there is always room for the pen and for letters below the line.
+pub fn bounds(text: &str, at: Pt, style: &Style) -> Rect {
+    let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(text).split('\n').collect();
+    let height = style.size.y;
+    let limits = |line: &str| {
+        let mut r = Rect::EMPTY;
+        run(line, Pt::default(), style.size, style.italic, None, Some(&mut r));
+        let (w, h) = r.size();
+        let pen = 2 * round(style.pen as f64 * 1.5);
+        pt((w as Nm).saturating_add(pen), (h as Nm).saturating_add(pen))
+    };
+    let first = limits(lines[0]);
+    let below = round(first.y as f64 * 0.17);
+    let mut size = pt(first.x, first.y + below);
+    for line in &lines[1..] {
+        size.x = size.x.max(limits(line).x);
+    }
+    let pitch = round(height as f64 * LINE_PITCH * style.line_spacing);
+    size.y = size.y.saturating_add(pitch.saturating_mul(lines.len() as Nm - 1));
+    if lines[0].contains("~{") {
+        size.y += first.y / 6;
+    }
+    let slant = if style.italic { round(height as f64 * ITALIC_TILT) } else { 0 };
+    let mut corner = at;
+    corner.x -= match (style.h_align, style.mirror) {
+        (Align::Start, false) | (Align::End, true) => 0,
+        (Align::Center, _) => (size.x - slant) / 2,
+        _ => size.x - slant,
+    };
+    corner.y -= match style.v_align {
+        Align::Start => below,
+        Align::Center => size.y / 2,
+        Align::End => size.y - below,
+    };
+    Rect { min: corner, max: corner + size }
 }
 
 type Place<'a> = &'a mut dyn FnMut(&mut dyn Iterator<Item = Vec2>);
 
 /// Draws one line from `start`, the left end of its baseline, and returns where it ends.
-fn run(line: &str, start: Pt, size: Pt, italic: bool, mut place: Option<Place>) -> Pt {
+fn run(line: &str, start: Pt, size: Pt, italic: bool, mut place: Option<Place>, mut extent: Option<&mut Rect>) -> Pt {
     let font = font::get();
     let mut cursor = start;
     let mut open: Vec<(markup::Kind, Pt)> = Vec::new();
@@ -167,6 +210,10 @@ fn run(line: &str, start: Pt, size: Pt, italic: bool, mut place: Option<Place>) 
                         }
                     }
                     column = column.saturating_add(1);
+                }
+                if let Some(extent) = extent.as_mut() {
+                    extent.add(cursor);
+                    extent.add(pt(pen.x - round(letter.x * LETTER_GAP), pen.y - round(letter.y)));
                 }
                 cursor.x = pen.x;
             }
