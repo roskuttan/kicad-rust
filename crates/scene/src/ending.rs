@@ -35,7 +35,7 @@ fn depth(e: &Option<LineEnd>, pen: Nm) -> f64 {
 }
 
 /// The line without the parts its ends stand on. `None` if nothing is left.
-pub(crate) fn body(g: &Geometry, ends: &Ends, pen: Nm) -> Option<Geometry> {
+pub fn body(g: &Geometry, ends: &Ends, pen: Nm) -> Option<Geometry> {
     let [from, to] = [depth(&ends[0], pen), depth(&ends[1], pen)];
     if from + to <= 0.0 {
         return Some(g.clone());
@@ -122,49 +122,63 @@ fn tips(g: &Geometry, ends: &Ends, pen: Nm) -> Option<[(Pt, Vec2); 2]> {
     })
 }
 
+/// What stands at the end of a line.
+#[derive(Clone, Debug)]
+pub struct LineFigure {
+    pub points: Vec<Pt>,
+    /// Closed and filled, not only drawn as a line.
+    pub filled: bool,
+    /// Width of its own line, or 0.
+    pub pen: Nm,
+}
+
+/// The figures at both ends of a line that is drawn with `pen`.
+pub fn figures(g: &Geometry, ends: &Ends, pen: Nm) -> Vec<LineFigure> {
+    if ends.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    let tips = tips(g, ends, pen).into_iter().flatten();
+    ends.iter().zip(tips).filter_map(|(e, (tip, out))| Some(figure(e.as_ref()?, tip, out, pen))).collect()
+}
+
+fn figure(e: &LineEnd, tip: Pt, out: Vec2, pen: Nm) -> LineFigure {
+    let (length, width) = size(e, pen);
+    let (l, w) = (length as f64, (width / 2) as f64);
+    let half = (length / 2) as f64;
+    let points = match e.shape {
+        EndShape::Arrow | EndShape::OpenArrow => {
+            vec![Vec2::new(-l, -w), Vec2::new(0.0, 0.0), Vec2::new(-l, w)]
+        }
+        EndShape::Square => {
+            vec![Vec2::new(half, w), Vec2::new(half, -w), Vec2::new(-half, -w), Vec2::new(-half, w)]
+        }
+        EndShape::Circle => {
+            let n = circle_segments(half.max(w), TOLERANCE);
+            let at = |i| (TAU * i as f64 / n as f64).sin_cos();
+            (0..n).map(|i| Vec2::new(half * at(i).1, w * at(i).0)).collect()
+        }
+    };
+    let length = out.length();
+    let u = if length > 0.0 { out.scaled(1.0 / length) } else { Vec2::new(1.0, 0.0) };
+    let side = Vec2::new(-u.y, u.x);
+    let points = points.iter().map(|p| (tip.vec() + u.scaled(p.x) + side.scaled(p.y)).round()).collect();
+    let filled = e.shape != EndShape::OpenArrow;
+    LineFigure { points, filled, pen: if e.pen <= 0 && !filled { pen } else { e.pen } }
+}
+
 impl Sink {
     /// Draws the figures at both ends of a line that is drawn with `pen`.
     pub fn line_ends(&mut self, s: Surface, g: &Geometry, ends: &Ends, pen: Nm) {
-        if ends.iter().all(Option::is_none) {
-            return;
-        }
-        let Some(tips) = tips(g, ends, pen) else { return };
-        for (end, (tip, out)) in ends.iter().zip(tips) {
-            if let Some(end) = end {
-                self.line_end(s, end, tip, out, pen);
+        for f in figures(g, ends, pen) {
+            if !f.filled {
+                self.polyline(s, f.points, f.pen);
+                continue;
             }
-        }
-    }
-
-    fn line_end(&mut self, s: Surface, e: &LineEnd, tip: Pt, out: Vec2, pen: Nm) {
-        let (length, width) = size(e, pen);
-        let (l, w) = (length as f64, (width / 2) as f64);
-        let half = (length / 2) as f64;
-        let points = match e.shape {
-            EndShape::Arrow | EndShape::OpenArrow => {
-                vec![Vec2::new(-l, -w), Vec2::new(0.0, 0.0), Vec2::new(-l, w)]
+            if f.pen > 0 {
+                self.polyline(s, f.points.iter().copied().chain([f.points[0]]), f.pen);
             }
-            EndShape::Square => {
-                vec![Vec2::new(half, w), Vec2::new(half, -w), Vec2::new(-half, -w), Vec2::new(-half, w)]
-            }
-            EndShape::Circle => {
-                let n = circle_segments(half.max(w), TOLERANCE);
-                let at = |i| (TAU * i as f64 / n as f64).sin_cos();
-                (0..n).map(|i| Vec2::new(half * at(i).1, w * at(i).0)).collect()
-            }
-        };
-        let length = out.length();
-        let u = if length > 0.0 { out.scaled(1.0 / length) } else { Vec2::new(1.0, 0.0) };
-        let side = Vec2::new(-u.y, u.x);
-        let points: Vec<Pt> =
-            points.iter().map(|p| (tip.vec() + u.scaled(p.x) + side.scaled(p.y)).round()).collect();
-        if e.shape == EndShape::OpenArrow {
-            return self.polyline(s, points, if e.pen > 0 { e.pen } else { pen });
+            self.polygon(s, f.points);
         }
-        if e.pen > 0 {
-            self.polyline(s, points.iter().copied().chain([points[0]]), e.pen);
-        }
-        self.polygon(s, points);
     }
 }
 

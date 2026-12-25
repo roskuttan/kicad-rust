@@ -1,0 +1,19 @@
+[package]
+name = "ecad-shape"
+description = "Distances between copper shapes, as KiCad measures them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-geom.workspace = true
+ecad-board.workspace = true
+ecad-poly.workspace = true
+ecad-rules.workspace = true
+ecad-scene.workspace = true
+ecad-sexpr.workspace = true
+ecad-text.workspace = true
+
+[lints]
+workspace = true

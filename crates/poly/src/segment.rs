@@ -174,7 +174,7 @@ impl Segment {
     }
 
     /// Whether both ends of the shorter one are within `distance` of the longer one's line.
-    pub(crate) fn nearly_in_line(&self, other: &Segment, distance: i32) -> bool {
+    pub fn nearly_in_line(&self, other: &Segment, distance: i32) -> bool {
         let long = |s: &Segment| dot(s.along(), s.along());
         let (a, b) = if long(self) < long(other) { (other, self) } else { (self, other) };
         let length = long(a);
