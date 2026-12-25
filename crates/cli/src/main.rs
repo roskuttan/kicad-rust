@@ -1,3 +1,4 @@
+mod arrange;
 mod draw;
 mod fab;
 mod files;
@@ -34,6 +35,10 @@ ecad: tools for KiCad boards and schematics
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
+  ecad arrange BOARD [-o FILE]  find the best places for the parts
+      --why                     say for each part why it goes there
+      --all                     also move connectors and holes that are on the board
+      --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
   ecad intent BOARD             what each net carries: USB, clocks, supplies and their currents
   ecad widths BOARD [--gap MM]  the layer stack, and track widths for usual impedances
   ecad script FILE SCRIPT       read and change a board or a schematic with a script; \"-\" reads
@@ -61,6 +66,7 @@ fn main() -> ExitCode {
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
+        ["arrange", board, options @ ..] => arrange::run(board, options),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),
         ["script", "--guide"] => {

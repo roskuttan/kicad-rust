@@ -4,6 +4,8 @@ use crate::app::{App, Command, Request};
 use crate::guide::Run;
 use crate::icons::Icon;
 use crate::lessons::draw_figure;
+use crate::origin::Origin;
+use crate::prefs::Prefs;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
 use ecad_guide::{Course, course, courses};
@@ -20,6 +22,7 @@ enum Click {
     Run(Command),
     Open(PathBuf),
     Course(&'static Course),
+    Origin(Option<Origin>),
     Back,
 }
 
@@ -38,7 +41,10 @@ impl App {
         let is_wide = window.w >= 2.0 * COLUMN + GAP + 48.0;
         let w = if is_wide { 2.0 * COLUMN + GAP } else { COLUMN.min(window.w - 48.0) };
         let recent = self.recent.clone();
-        let left = 190.0 + if recent.is_empty() { 0.0 } else { 30.0 + recent.len() as f32 * ROW };
+        let origins = if self.prefs.origin.is_none() { 122.0 } else { 26.0 };
+        let left = 190.0
+            + origins
+            + if recent.is_empty() { 0.0 } else { 30.0 + recent.len() as f32 * ROW };
         let right = 66.0 + courses().len() as f32 * (COURSE + 12.0);
         let tall = if is_wide { left.max(right) } else { left + right + 20.0 };
         let top = ((window.h - tall) * 0.42).max(32.0);
@@ -66,6 +72,10 @@ impl App {
                 self.leave(crate::question::Next::Open(path));
             }
             Some(Click::Course(c)) => self.take_course(c),
+            Some(Click::Origin(origin)) => {
+                self.set_prefs(Prefs { origin, ..self.prefs });
+                self.requests.push(Request::Prefs);
+            }
             Some(Click::Back) => self.at_start = false,
         }
     }
@@ -100,6 +110,7 @@ impl App {
         let small = text(theme::SMALL, theme::FAINT);
         let hint = "Or drop a KiCad project, board or schematic here.";
         self.ui.text(rest.cut_top(20.0), Side::Left, hint, small);
+        click = self.origins(rest).or(click);
         if recent.is_empty() {
             return click;
         }
@@ -125,6 +136,45 @@ impl App {
             self.ui.text(inner.cut_top(18.0), Side::Left, &folder, small);
             if r.clicked {
                 click = Some(Click::Open(path.clone()));
+            }
+        }
+        click
+    }
+
+    /// Asks which tool one knows, or says how much of it is found here.
+    fn origins(&mut self, rest: &mut Area) -> Option<Click> {
+        let mut click = None;
+        let quiet = text(theme::SMALL, theme::QUIET);
+        let Some(origin) = self.prefs.origin else {
+            rest.cut_top(22.0);
+            let head = text(theme::BODY, theme::TEXT).semibold();
+            let asks = "Do you know another tool?";
+            self.ui.text(rest.cut_top(22.0), Side::Left, asks, head);
+            let says = "Its keys will work here, and the search knows its names.";
+            self.ui.text(rest.cut_top(20.0), Side::Left, says, quiet);
+            rest.cut_top(8.0);
+            let mut row = rest.cut_top(28.0);
+            for origin in Origin::ALL.into_iter().skip(1).chain([Origin::Here]) {
+                let name = if origin == Origin::Here { "No" } else { origin.name() };
+                let w = self.ui.width(name, text(theme::BODY, theme::TEXT).medium()) + 20.0;
+                let place = row.cut_left(w);
+                row.cut_left(6.0);
+                self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
+                if self.ui.button(&format!("from {name}"), place, name, false) {
+                    click = Some(Click::Origin(Some(origin)));
+                }
+            }
+            return click;
+        };
+        rest.cut_top(6.0);
+        let mut row = rest.cut_top(20.0);
+        if origin != Origin::Here {
+            let name = origin.name();
+            let says = format!("The keys of {name} work here, and the search knows its names.");
+            let used = self.ui.text(row, Side::Left, &says, quiet);
+            row.cut_left(used + 8.0);
+            if self.ui.button("another tool", row.cut_left(56.0), "Change", false) {
+                click = Some(Click::Origin(None));
             }
         }
         click
