@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
 /// Endings of files that hold parts, or something of a part.
-pub(crate) const ENDINGS: [&str; 16] = [
+pub(crate) const ENDINGS: [&str; 20] = [
     "zip",
     "json",
     "kicad_sym",
@@ -30,6 +30,10 @@ pub(crate) const ENDINGS: [&str; 16] = [
     "lbr",
     "olb",
     "stpz",
+    "elibz",
+    "elibz2",
+    "esym",
+    "efoo",
 ];
 
 const ROW: f32 = 44.0;

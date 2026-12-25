@@ -12,6 +12,6 @@
 - Crate `ecad-models`: 7,255 of KiCad's 3D models in 14.7 MB (`crates/models/data/models.pack`). Rebuild: `cargo run --release -p xtask --features pack -- models <kicad-packages3D>`, about 17 min on 4 cores; a few large Würth coils take minutes each.
 - `crates/space/src/made.rs`: estimated bodies for footprints without a model. Check: `cargo run --release -p ecad-space --example made -- 12` (74 % of heights within 10 %).
 - `ecad_schematic::Pairing`: pins without a pad; 78 of KiCad's 18,242 symbols with a footprint have some. The chooser warns.
-- PR 113, 119: `ecad parts find|add|make|packages`; in the window `add_parts.rs` (dropped files) and `make_part.rs` (form). Questions per package: `ecad_package::Form`. Altium and Eagle libraries work (tested end to end); EasyEDA next through `ecad_formats::read_library`.
+- PR 113, 119: `ecad parts find|add|make|packages`; in the window `add_parts.rs` (dropped files) and `make_part.rs` (form). Questions per package: `ecad_package::Form`. Altium and Eagle libraries work (tested end to end), EasyEDA Standard since PR 140; EasyEDA Pro next, all through `ecad_formats::read_library`.
 - Plan: one place to manage own parts; more open sources. PR 121: sides with places without a pin (SOT-23 with 3 or 5 pins); 529 of 541 now equal KiCad's. Cannot be made yet: leads of different widths or a wide tab (SOT-223, SOT-89, TO-252).
 - Pictures without a window (`shot`) need the apt package `mesa-vulkan-drivers`.

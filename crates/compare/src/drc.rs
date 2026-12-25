@@ -148,8 +148,14 @@ fn compare_details(ours: &[Finding<Kind>], theirs: &str, all: &mut Tallies) {
 /// their order in the file if the numbers are others.
 fn without_consequences(words: &BTreeSet<String>) -> Vec<String> {
     const RENUMBERED: [&str; 3] = ["has different numbers", "is not in the library", "of the library is missing"];
-    const OF_SHAPE: [&str; 4] =
-        ["orientation differs", "trapezoid delta differs", "rounded corners differ", "shape primitives differ"];
+    const OF_SHAPE: [&str; 6] = [
+        "orientation differs",
+        "trapezoid delta differs",
+        "rounded corners differ",
+        "chamfered corners differ",
+        "chamfered corner sizes differ",
+        "shape primitives differ",
+    ];
     let is_renumbered = words.iter().any(|w| RENUMBERED.iter().any(|r| w.ends_with(r)));
     let follows = |w: &str, all: &[&str], from: &str| {
         let pad = all.iter().find_map(|end| w.strip_suffix(end));

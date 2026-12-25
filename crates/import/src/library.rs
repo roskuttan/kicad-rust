@@ -169,6 +169,8 @@ impl Import {
                 }
                 own.name = format!("{first}_{i}");
             }
+            own.not_in_bom = parts.iter().all(|p| p.not_in_bom);
+            own.not_on_board = parts.iter().all(|p| p.not_on_board);
             // What all of them say is a part of the symbol.
             for f in parts[0].fields.iter().filter(|f| f.name != "Reference") {
                 let same = parts.iter().all(|p| p.field(&f.name) == f.value);

@@ -1,17 +1,19 @@
 //! Schematics.
 
-mod known;
-mod look;
+pub mod build;
+pub mod known;
+pub mod look;
 mod page;
 mod part;
 
 use crate::document::Document;
 use crate::record::{Group, Record};
+use build::Port;
 use ecad_geom::{Pt, pt};
-use ecad_import::schematic::{Label, LabelKind, Power, Schematic, Symbol};
-use ecad_import::{Level, PageNames, Report, labels};
+use ecad_import::schematic::{Direction, Schematic, Symbol};
+use ecad_import::{Level, PageNames, Report};
 use known::{Library, Placed};
-use page::{Maker, Port};
+use page::Maker;
 use part::{Drawn, Flag};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -60,7 +62,8 @@ impl<'a> Sheet<'a> {
                     Flag::Power(p) => out.power.push(*p),
                     Flag::Port { name, .. } if name.is_empty() => {}
                     Flag::Port { name, at, way, style } => {
-                        out.ports.push(Port { name, at, way, style });
+                        let direction = Direction::Bidirectional;
+                        out.ports.push(Port { name, at, way, direction, style });
                     }
                     Flag::Probe => out.probes += 1,
                 },
@@ -168,28 +171,7 @@ pub fn draw(docs: &[&Document], setting: &Setting) -> (Schematic, Report) {
         }
     }
 
-    // Names count for all sheets. KiCad wants to see which ones do so.
-    let mut users: BTreeMap<String, HashSet<usize>> = BTreeMap::new();
-    let everywhere = usize::MAX;
-    for (i, page) in pages.iter().enumerate() {
-        for Label { kind, name, .. } in &page.labels {
-            let of = users.entry(name.clone()).or_default();
-            of.insert(i);
-            if *kind == LabelKind::Global {
-                of.insert(everywhere);
-            }
-        }
-        for p in page.parts.iter().filter(|p| symbols.all[p.symbol].power != Power::No) {
-            users.entry(p.field("Value").to_owned()).or_default().insert(everywhere);
-        }
-    }
-    let shared: HashSet<String> =
-        users.into_iter().filter(|(_, u)| u.len() > 1).map(|(n, _)| n).collect();
-    for page in &mut pages {
-        labels::move_to_ends(page, &symbols.all);
-        labels::raise(page, &symbols.all, &shared, LabelKind::Global);
-    }
-
+    build::connect(&mut pages, &symbols.all);
     let mut schematic = Schematic {
         tops: (0..pages.len()).collect(),
         pages,

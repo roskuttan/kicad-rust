@@ -106,7 +106,7 @@ impl Found {
         if self.size > MOST_IN_ALL {
             return self.leave(file, TOO_LARGE);
         }
-        if bytes.starts_with(b"PK\x03\x04") {
+        if bytes.starts_with(b"PK\x03\x04") && !ecad_formats::is_archive(bytes) {
             return self.add_zip(file, bytes, depth);
         }
         let plain = file.rsplit(['/', '\\']).next().unwrap_or(file);
@@ -148,7 +148,8 @@ impl Found {
                 self.leave(file, "Holds no part. It may be a model for simulation");
             }
             "mod" => self.leave(file, "A footprint in the format of KiCad before version 4"),
-            "schlib" | "pcblib" | "intlib" | "lbr" | "asc" | "dra" | "psm" | "olb" | "pad" => {
+            "schlib" | "pcblib" | "intlib" | "lbr" | "asc" | "dra" | "psm" | "olb" | "pad"
+            | "elibz" | "elibz2" | "epro" | "epro2" | "esym" | "efoo" => {
                 match ecad_formats::read_library(plain, bytes) {
                     Some(library) => {
                         self.foreign.push((file.to_owned(), library));
@@ -160,7 +161,7 @@ impl Found {
                 }
             }
             // Many programs write such files, and those of others are of no interest.
-            "json" => {
+            "json" | "zip" => {
                 if let Some(library) = ecad_formats::read_library(plain, bytes) {
                     self.foreign.push((file.to_owned(), library));
                     if !self.is_in_zip {
@@ -407,6 +408,12 @@ fn is_of_use(name: &str) -> bool {
         "lbr",
         "olb",
         "json",
+        "elibz",
+        "elibz2",
+        "epro",
+        "epro2",
+        "esym",
+        "efoo",
     ];
     !is_shadow && KNOWN.contains(&ending.as_str())
 }
