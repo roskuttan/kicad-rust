@@ -48,16 +48,17 @@ fn value(b: u8) -> i32 {
 
 impl Glyph {
     pub fn width(&self) -> f64 {
-        (value(self.code[1]) - value(self.code[0])) as f64 * UNIT
+        // The last bit decides about roundings, so this is calculated like in KiCad.
+        value(self.code[1]) as f64 * UNIT - value(self.code[0]) as f64 * UNIT
     }
 
     /// Pen strokes, in letter sizes: a capital is 1 high, from 1/21 below the origin upwards.
     pub fn strokes(self) -> impl Iterator<Item = impl Iterator<Item = Vec2>> {
-        let left = value(self.code[0]);
+        let left = value(self.code[0]) as f64 * UNIT;
         let (pairs, _) = self.code[2..].as_chunks::<2>();
         pairs.split(|p| p == b" R").map(move |stroke| {
             stroke.iter().map(move |&[x, y]| {
-                Vec2::new((value(x) - left) as f64 * UNIT, (value(y) - BASELINE) as f64 * UNIT)
+                Vec2::new(value(x) as f64 * UNIT - left, (value(y) - BASELINE) as f64 * UNIT)
             })
         })
     }

@@ -22,6 +22,7 @@ ecad-scene = { path = "crates/scene" }
 ecad-render = { path = "crates/render" }
 ecad-fab = { path = "crates/fab" }
 ecad-poly = { path = "crates/poly" }
+ecad-shape = { path = "crates/shape" }
 memchr = "2"
 rayon = "1"
 uuid = { version = "1", features = ["v4"] }

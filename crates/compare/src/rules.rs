@@ -10,12 +10,14 @@
 
 use ecad_board::{Board, DimensionKind, Layer, LayerSet, NetId, ViaKind};
 use ecad_rules::{
-    Checker, Disallow, Expr, Item, Kind, Limit, NoShapes, Options, Property, PropertyValue, Range, Rule, Rules,
+    Checker, Disallow, Expr, Item, Kind, Limit, Options, Property, PropertyValue, Range, Rule, Rules,
     Severity, Size, Source, Units, ZoneConnection,
 };
+use ecad_shape::{Places, Shape, item::Outlines};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
+use std::rc::Rc;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -91,8 +93,9 @@ fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     let theirs = ask_kicad(file, saved)?;
     let board = Board::open(file)?;
     let text = String::from_utf8_lossy(&std::fs::read(file)?).into_owned();
-    let rules = Rules::load(&board, &NoShapes);
-    let mut c = Comparison::new(&board, &text, &rules);
+    let rules = Rules::load(&board, &Places::new(&board));
+    let places = Places::with_rules(&board, &rules);
+    let mut c = Comparison::new(&board, &text, &rules, &places);
     theirs.lines().for_each(|l| c.take(l));
     c.finish();
     Ok(c.all)
@@ -158,10 +161,12 @@ struct Comparison<'a> {
     constraint: usize,
     conditions: Vec<(Expr, Kind, String, String)>,
     all: Tallies,
+    outlines: Outlines<'a>,
+    shapes: HashMap<(usize, Layer), Rc<Shape>>,
 }
 
 impl<'a> Comparison<'a> {
-    fn new(board: &'a Board, text: &'a str, rules: &'a Rules) -> Comparison<'a> {
+    fn new(board: &'a Board, text: &'a str, rules: &'a Rules, places: &'a Places<'a>) -> Comparison<'a> {
         let mut by_id = HashMap::new();
         for item in Item::all(board) {
             if let Some(id) = item.id(board) {
@@ -173,7 +178,7 @@ impl<'a> Comparison<'a> {
             board,
             text,
             rules,
-            check: rules.on(board, &NoShapes),
+            check: rules.on(board, places),
             by_id,
             items: Vec::new(),
             rule: 0,
@@ -182,6 +187,8 @@ impl<'a> Comparison<'a> {
             constraint: 0,
             conditions: Vec::new(),
             all: Tallies::new(),
+            outlines: Outlines::new(board, rules),
+            shapes: HashMap::new(),
         }
     }
 
@@ -327,8 +334,66 @@ impl<'a> Comparison<'a> {
                     self.conditions.push((e, kind, f[2].to_owned(), f[5].to_owned()));
                 }
             }
+            "shape" => {
+                let (Some(item), Some(layer)) = (self.item(f[1]), layer_of(f[2])) else { return };
+                let shape = self.shape(f[1], layer);
+                let empty = if f[4] == "0 0 0 0" { f[4] } else { "-" };
+                let ours = if shape.is_empty() { empty.to_owned() } else { corners(shape.bounds()) };
+                let topic = format!("shape of {}", kind_of(item));
+                count(&mut self.all, topic, &ours, f[4], || format!("{} on {}", describe(self.board, item), layer.name()));
+            }
+            "hit" => {
+                let (Some(a), Some(b)) = (self.item(f[1]), self.item(f[2])) else { return };
+                let Some(layer) = layer_of(f[3]) else { return };
+                let clearance = f[4].parse().unwrap_or(0);
+                let hit = self.shape(f[1], layer).hit(&self.shape(f[2], layer), clearance);
+                let ours = hit.map_or("0\t0\t0 0".to_owned(), |h| format!("1\t{}\t{} {}", h.distance, h.at.x, h.at.y));
+                let topic = format!("{} to {}", kind_of(a), kind_of(b));
+                let same_place = |s: &str| s.rsplit_once('\t').map(|(d, _)| d.to_owned()).unwrap_or_default();
+                let what = || format!("{} / {} on {} below {clearance}", describe(self.board, a), describe(self.board, b), layer.name());
+                let theirs = f[5..].join("\t");
+                count(&mut self.all, format!("distance, {topic}"), &same_place(&ours), &same_place(&theirs), what);
+                count(&mut self.all, "nearest point", &ours, &theirs, what);
+            }
+            "hole" => {
+                let Some(item) = self.item(f[1]) else { return };
+                let ours = ecad_shape::item::hole(item).map_or("none".to_owned(), |(s, width)| {
+                    format!("{} {} {} {} {width}", s.a.x, s.a.y, s.b.x, s.b.y)
+                });
+                count(&mut self.all, "holes", &ours, f[2], || describe(self.board, item));
+            }
+            "court" => {
+                let Some(item @ Item::Footprint(fp)) = self.item(f[1]) else { return };
+                let Some(layer) = layer_of(f[2]) else { return };
+                let area = ecad_shape::closed::courtyard(fp, layer).area;
+                // KiCad adds the width of most lines to the box around a courtyard, not to its area.
+                let mut widths: BTreeMap<i32, usize> = BTreeMap::new();
+                fp.shapes.iter().filter(|s| s.layers.contains(layer)).for_each(|s| {
+                    *widths.entry(s.width).or_default() += 1;
+                });
+                let width = widths.iter().rev().max_by_key(|w| w.1).map_or(0, |w| *w.0);
+                let width = if width == 0 { 50_000 } else { width };
+                let bounds = area.polygons.first().map_or("-".to_owned(), |first| {
+                    let first = ecad_geom::Rect::of(first.outline.iter().copied()).grown(width);
+                    corners(first.union(area.bounds()))
+                });
+                let ours = format!("{}\t{}\t{bounds}", area.polygons.len(), area.rings().map(Vec::len).sum::<usize>());
+                count(&mut self.all, "courtyards", &ours, &f[3..].join("\t"), || describe(self.board, item));
+            }
             _ => {}
         }
+    }
+
+    fn item(&self, number: &str) -> Option<Item<'a>> {
+        self.items[number.parse::<usize>().unwrap_or(0)]
+    }
+
+    /// The shape of an item that exists.
+    fn shape(&mut self, number: &str, layer: Layer) -> Rc<Shape> {
+        let i = number.parse().unwrap_or(0);
+        let outlines = &self.outlines;
+        let new = || Rc::new(self.items[i].map_or(Shape::Group(Vec::new()), |item| outlines.shape(item, layer)));
+        self.shapes.entry((i, layer)).or_insert_with(new).clone()
     }
 
     /// `one kind a layer ...` or `two kind a b layer ...`.
@@ -355,6 +420,12 @@ impl<'a> Comparison<'a> {
             return;
         }
         let theirs = &f[at + 1..];
+        // Areas that forbid vias forbid all of them. KiCad forgets some kinds.
+        let limit = limit.map(|l| {
+            let some_vias = Disallow::BLIND_VIAS.0 | Disallow::BURIED_VIAS.0 | Disallow::MICRO_VIAS.0;
+            let left_out = if is_keepout { some_vias } else { 0 };
+            Limit { disallow: Disallow(l.disallow.0 & !left_out), ..l }
+        });
         let (ours, mut theirs) = match limit {
             None => ("nothing".to_owned(), if theirs[0] == "0" { "nothing".to_owned() } else { theirs.join("\t") }),
             Some(l) => (show(&l), theirs.join("\t")),
@@ -544,4 +615,33 @@ fn setup(rules: &Rules) -> String {
         flag(s.mask_bridges_in_footprints),
     ]
     .join(" ")
+}
+
+/// KiCad also asks about numbers that no layer has.
+fn layer_of(number: &str) -> Option<Layer> {
+    let i = number.parse().ok()?;
+    Layer::from_index(i).filter(|l| l.is_copper() || i % 2 == 1)
+}
+
+fn corners(r: ecad_geom::Rect) -> String {
+    format!("{} {} {} {}", r.min.x, r.min.y, r.max.x, r.max.y)
+}
+
+fn kind_of(item: Item<'_>) -> &'static str {
+    match item {
+        Item::Pad(..) => "pad",
+        Item::Track(_) => "track",
+        Item::Via(_) => "via",
+        Item::Zone(..) => "zone",
+        Item::Shape(..) => "drawing",
+        Item::Text(..) => "text",
+        Item::TextBox(..) => "text box",
+        Item::Table(..) => "table",
+        Item::Dimension(..) => "dimension",
+        Item::Barcode(..) => "barcode",
+        Item::Target(_) => "target",
+        Item::Footprint(_) => "footprint",
+        Item::Other(..) => "image or group",
+        Item::Board => "board",
+    }
 }

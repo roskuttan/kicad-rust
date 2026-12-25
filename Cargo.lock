@@ -557,6 +557,7 @@ dependencies = [
  "ecad-scene",
  "ecad-schematic",
  "ecad-sexpr",
+ "ecad-shape",
  "png",
  "rayon",
  "resvg",
@@ -671,6 +672,19 @@ name = "ecad-sexpr"
 version = "0.1.0"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "ecad-shape"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-scene",
+ "ecad-sexpr",
+ "ecad-text",
 ]
 
 [[package]]

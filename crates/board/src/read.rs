@@ -1156,12 +1156,17 @@ impl<'a> Reader<'a> {
 
         let at = doc.find(node, "at");
         let position = at.map_or(Pt::default(), |n| self.point(n));
+        let position = match fp {
+            Some(fp) if self.version < since::LIB_FRAME_ZONES => old_text_position(fp, position),
+            Some(fp) => fp.apply(position),
+            None => position,
+        };
         let layer_node = doc.find(node, "layer");
         let mut t = Text {
             node,
             field,
             text,
-            position: fp.map_or(position, |fp| fp.apply(position)),
+            position,
             angle: Angle(at.and_then(|n| self.number(n, 2)).unwrap_or(0.0)),
             keep_upright: fp.is_some()
                 && !self.flag(node, "unlocked")
@@ -1231,6 +1236,14 @@ impl<'a> Reader<'a> {
             t.thickness = t.thickness.map(|w| fp.apply_length(w));
         }
     }
+}
+
+/// Where KiCad puts a footprint's text from an older file. It goes from the board to the footprint
+/// and back several times, and rounds each time.
+fn old_text_position(fp: &Transform, p: Pt) -> Pt {
+    let turned = fp.apply(fp.invert(p)).rotated(fp.rotate);
+    let moved = fp.apply(fp.invert(turned)) + fp.translate;
+    fp.apply(fp.invert(moved))
 }
 
 /// Moves a footprint's drawing onto the board.

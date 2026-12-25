@@ -11,6 +11,7 @@ pub use chain::Chain;
 pub use drawing::{Color, EndShape, Fill, Geometry, HAlign, LineEnd, LineStyle, Stroke, VAlign};
 pub use num::{format_mm, parse_mm};
 
+use std::f64::consts::FRAC_1_SQRT_2;
 use std::ops::{Add, AddAssign, Neg, Sub};
 
 /// A length or coordinate in nanometres. The range is a little over 2 m either way.
@@ -160,6 +161,11 @@ impl Angle {
             90.0 => (1.0, 0.0),
             180.0 => (0.0, -1.0),
             270.0 => (-1.0, 0.0),
+            // As in KiCad, so that the last bit is the same.
+            45.0 => (FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+            135.0 => (FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
+            225.0 => (-FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
+            315.0 => (-FRAC_1_SQRT_2, FRAC_1_SQRT_2),
             a => a.to_radians().sin_cos(),
         }
     }

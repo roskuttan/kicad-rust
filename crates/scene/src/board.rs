@@ -5,6 +5,7 @@ use crate::stroke::{Dashes, Look};
 use crate::{dimension, ending};
 use crate::text::{shown, text_pen};
 use crate::{Scene, Source, Surface, TOLERANCE};
+use crate::table::table_lines;
 use ecad_board::*;
 use ecad_geom::{Angle, Pt, pt};
 use rayon::prelude::*;
@@ -331,24 +332,8 @@ impl Builder<'_> {
             return;
         }
         let s = Surface::Layer(t.layer);
-        let rows = t.cells.len() / t.columns;
-        for (i, c) in t.cells.iter().enumerate() {
-            let (row, column) = (i / t.columns, i % t.columns);
-            let [_, b, c1, d] = c.content.corners;
-            let header = t.header.filter(|_| row == 0);
-            if c.span.0 > 0 && column + c.span.0 < t.columns {
-                header.or(t.column_lines).inspect(|&stroke| self.edges(sink, s, [(b, c1)], stroke));
-            }
-            if c.span.1 > 0 && row + c.span.1 < rows {
-                header.or(t.row_lines).inspect(|&stroke| self.edges(sink, s, [(c1, d)], stroke));
-            }
-        }
-        if let Some(stroke) = t.outline {
-            let corner = |cell: usize, i: usize| t.cells[cell].content.corners[i];
-            let last = t.cells.len() - 1;
-            let (a, b) = (corner(0, 0), corner(t.columns - 1, 1));
-            let (c, d) = (corner(last, 2), corner(last + 1 - t.columns, 3));
-            self.edges(sink, s, [(a, b), (b, c), (c, d), (d, a)], stroke);
+        for (a, b, stroke) in table_lines(t) {
+            self.edges(sink, s, [(a, b)], stroke);
         }
     }
 

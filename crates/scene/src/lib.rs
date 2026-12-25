@@ -13,14 +13,18 @@ mod pad;
 mod page;
 mod sink;
 mod stroke;
+mod table;
 mod text;
 
+pub use barcode::BarcodeDrawing;
 pub use board::{build, build_again};
 pub use dimension::Drawing as DimensionDrawing;
+pub use ending::{LineFigure, body as line_body, figures as line_figures};
 pub use flash::Copper;
 pub use pad::{mask_growth, paste_growth};
 pub use page::build_page;
 pub use sink::{Counts, Memory};
+pub use table::table_lines;
 pub use text::{shown, text_angle, text_pen, text_style};
 
 use ecad_board::{Layer, NetId};

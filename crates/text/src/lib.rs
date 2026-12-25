@@ -80,7 +80,7 @@ pub fn layout(text: &str, at: Pt, style: &Style, mut stroke: impl FnMut(&[Vec2])
         buffer.clear();
         for mut p in points {
             if style.mirror {
-                p.x = 2.0 * at.x as f64 - p.x;
+                p.x = at.x as f64 - (p.x - at.x as f64);
             }
             buffer.push((p - at.vec()).rotated(style.angle) + at.vec());
         }

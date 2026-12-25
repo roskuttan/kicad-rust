@@ -33,6 +33,7 @@ mod settings;
 mod shapes;
 mod value;
 
+pub use context::side;
 pub use dru::RuleError;
 pub use engine::{Checker, Rules};
 pub use expr::{Expr, ExprError, Units};
