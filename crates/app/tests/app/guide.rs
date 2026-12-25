@@ -4,6 +4,7 @@ use crate::person::Person;
 use ecad_app::app::Command;
 use ecad_app::document::Document;
 use ecad_app::input::Key;
+use ecad_app::origin::Origin;
 use ecad_board::Board;
 use ecad_guide::{Stage, State};
 use std::time::Duration;
@@ -167,4 +168,63 @@ fn advice_about_a_fast_track_is_taken_with_one_click() {
     assert_eq!(p.doc().board.vias.len(), 1);
     p.waits_for_the_path();
     assert_eq!(p.open_in(Stage::Tracks), ["DDR_A3 needs a GND via beside it"]);
+}
+
+#[test]
+fn a_capacitor_goes_to_its_chip_with_one_click() {
+    let far = LINE.replacen(
+        "(segment",
+        r#"(footprint "Capacitor_SMD:C_0603" (layer "F.Cu") (at 80 10) (property "Reference" "C1" (at 0 0) (layer "F.SilkS"))
+        (pad "1" smd rect (at -0.8 0) (size 0.8 0.9) (layers "F.Cu") (net "+3V3")) (pad "2" smd rect (at 0.8 0) (size 0.8 0.9) (layers "F.Cu") (net "GND")))
+        (footprint "Package_SO:SOIC-8" (layer "F.Cu") (at 20 10) (property "Reference" "U3" (at 0 0) (layer "F.SilkS"))
+        (pad "1" smd rect (at -2.7 0) (size 1.5 0.6) (layers "F.Cu") (net "GND") (pintype "power_in"))
+        (pad "2" smd rect (at 2.7 0) (size 1.5 0.6) (layers "F.Cu") (net "+3V3") (pintype "power_in"))) (segment"#,
+        1,
+    );
+    let mut p = Person::at(Document::new("far.kicad_pcb".into(), Board::parse(&far).unwrap()));
+    p.waits_for_the_path();
+    p.app.look_at_stage(Stage::Placement);
+    let title = "U3 needs a capacitor closer to its supply pin";
+    let i = p.open_in(Stage::Placement).iter().position(|t| t == title).expect("it is far away");
+    p.app.fix_tip(i);
+    p.waits_for_the_path();
+    assert!(!p.open_in(Stage::Placement).iter().any(|t| t == title));
+    let c = p.doc().board.footprints.iter().find(|f| f.reference() == "C1").unwrap();
+    assert!(c.pads[0].position.x < 30_000_000, "{:?}", c.pads[0].position);
+}
+
+#[test]
+fn everything_on_the_start_screen_can_be_reached_with_keys() {
+    let home = std::env::temp_dir().join(format!("ecad-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let (mut p, _) = Person::with_schematic("keys");
+    p.app.home = Some(home.clone());
+    p.app.recent.clear();
+    p.app.run(Command::Start);
+    p.wait(0.1);
+    p.presses(Key::Tab);
+    let first = p.app.ui.focus().expect("the first button");
+    let mut stops = 1;
+    loop {
+        p.presses(Key::Tab);
+        if p.app.ui.focus() == Some(first) {
+            break;
+        }
+        stops += 1;
+    }
+    // New, open, back, tools one may know, preferences, and the courses.
+    assert_eq!(stops, 3 + Origin::ALL.len() + 1 + ecad_guide::courses().len());
+
+    // From "Open" to the right is the first course.
+    p.presses(Key::Down);
+    p.presses(Key::Right);
+    p.presses(Key::Enter);
+    p.wait(0.1);
+    while p.app.is_loading() || p.app.is_loading_other() {
+        std::thread::sleep(Duration::from_millis(1));
+        p.wait(0.01);
+    }
+    assert_eq!(p.app.kept.courses[0].1, "light");
+    assert!(!p.app.is_at_start());
+    std::fs::remove_dir_all(&home).unwrap();
 }

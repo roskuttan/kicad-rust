@@ -331,7 +331,7 @@ impl Document {
     }
 
     /// What was drawn for a pad, track or via.
-    fn item_at(&self, node: NodeId) -> Option<Target> {
+    pub(crate) fn item_at(&self, node: NodeId) -> Option<Target> {
         let mut items = (0u32..).zip(&self.scene.items);
         let is_it = |(i, item): &(u32, &ecad_scene::Item)| {
             let conducts =

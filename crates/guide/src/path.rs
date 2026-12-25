@@ -102,6 +102,8 @@ impl Step {
         };
         match (self.state, self.stage) {
             (State::Missing | State::Ahead, _) => String::new(),
+            // It holds nothing up, but there is something to read.
+            (State::Done, _) if !self.tips.is_empty() => of(self.tips.len(), "tip", "tips"),
             (State::Done, Stage::Schematic) => "complete".to_owned(),
             (State::Done, Stage::Parts) => "all on the board".to_owned(),
             (State::Done, Stage::Placement) => "all in place".to_owned(),
@@ -204,12 +206,12 @@ impl Path {
         self
     }
 
-    /// Takes in advice about the tracks. It never holds anything up.
-    pub fn advised(mut self, mut tips: Vec<Tip>) -> Path {
+    /// Takes in advice about a step. It never holds anything up.
+    pub fn advised(mut self, stage: Stage, mut tips: Vec<Tip>) -> Path {
         for tip in &mut tips {
             tip.lesson = tip.lesson.filter(|l| crate::lesson(l).is_some());
         }
-        self.steps[Stage::Tracks as usize].tips.extend(tips);
+        self.steps[stage as usize].tips.extend(tips);
         self
     }
 

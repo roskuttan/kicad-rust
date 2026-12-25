@@ -51,6 +51,32 @@ pub(crate) fn read_all(places: &Places, name: &str, warnings: &mut Vec<String>) 
     out
 }
 
+/// The library with the parts that the user added.
+pub const OWN_LIBRARY: &str = "My_Parts";
+
+/// Adds the parts of the user if there are any, before all but the libraries of the project.
+pub(crate) fn add_own(places: &Places, list: &mut Vec<Library>, ending: &str) {
+    let path = places.own.join(format!("{OWN_LIBRARY}.{ending}"));
+    let is_there = !places.own.as_os_str().is_empty() && path.is_dir();
+    if !is_there || list.iter().any(|l| l.name == OWN_LIBRARY) {
+        return;
+    }
+    let at = list.iter().take_while(|l| l.scope == Scope::Project).count();
+    list.insert(
+        at,
+        Library {
+            name: OWN_LIBRARY.to_owned(),
+            uri: path.to_string_lossy().into_owned(),
+            kind: "KiCad".to_owned(),
+            description: "Parts that you added".to_owned(),
+            scope: Scope::User,
+            disabled: false,
+            hidden: false,
+            path: Some(path),
+        },
+    );
+}
+
 /// Adds the libraries of the program that no table has. They also stand in for those that KiCad
 /// installs, so that everybody has the same and newest ones, and for those that are not there.
 pub(crate) fn add_built_in(places: &Places, list: &mut Vec<Library>, own: &[PackedLibrary]) {

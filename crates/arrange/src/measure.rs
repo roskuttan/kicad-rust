@@ -14,6 +14,8 @@ pub struct Report {
     pub outside: usize,
     /// Expected track in millimetres.
     pub length: f64,
+    /// The part of it that belongs to fast signals.
+    pub fast: f64,
     /// How often tracks would cross on one layer.
     pub crossings: f64,
     pub vias: f64,
@@ -37,9 +39,11 @@ impl Report {
 
 pub fn measure(problem: &Problem, state: &mut State) -> Report {
     let score = state.estimate().score();
+    let fast = (0..problem.buses.len()).filter(|&n| problem.buses[n].is_fast());
     let mut report = Report {
         parts: problem.parts.len(),
         length: score.length,
+        fast: fast.map(|n| f64::from(state.estimate().net_length(n as u32)) / 1e6).sum(),
         crossings: score.crossings,
         vias: score.vias,
         overflow: score.overflow,

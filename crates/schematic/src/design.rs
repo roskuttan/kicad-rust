@@ -21,6 +21,8 @@ pub struct Design {
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
     tops: Vec<Top>,
+    /// Pages that are not read from their files. Only while loading.
+    known: Vec<(PathBuf, Page)>,
     /// Which pages each change was made on, for undo and redo.
     pub(crate) undo: Vec<Vec<usize>>,
     pub(crate) redo: Vec<Vec<usize>>,
@@ -112,6 +114,7 @@ impl Design {
             parts: Vec::new(),
             warnings: Vec::new(),
             tops: Vec::new(),
+            known: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -131,7 +134,13 @@ impl Design {
 
     /// Reads the schematic at `path`, its project, and every page below it.
     pub fn load(path: &Path) -> Result<Design, LoadError> {
+        Design::load_with(path, Vec::new())
+    }
+
+    /// The same, but with these pages in place of what is in their files.
+    pub fn load_with(path: &Path, known: Vec<(PathBuf, Page)>) -> Result<Design, LoadError> {
         let mut d = Design::empty(path);
+        d.known = known;
         let folder = path.parent().unwrap_or(Path::new("")).to_owned();
         let file = path.file_name().unwrap_or_default();
         // The other top pages only belong to it if the project knows this page at all.
@@ -151,6 +160,7 @@ impl Design {
         d.arrange();
         let docs: Vec<_> = d.tops.iter().map(|t| &d.pages[t.page].1.doc).collect();
         d.frame = Frame::load(&d.project.page_frame, &folder, &d.project, &docs);
+        d.known.clear();
         Ok(d)
     }
 
@@ -266,7 +276,10 @@ impl Design {
         if let Some(i) = self.pages.iter().position(|(p, _)| *p == path) {
             return Ok(i);
         }
-        let page = load(&path)?;
+        let page = match self.known.iter().position(|(p, _)| *p == path) {
+            Some(i) => self.known.swap_remove(i).1,
+            None => load(&path)?,
+        };
         self.pages.push((path, page));
         Ok(self.pages.len() - 1)
     }

@@ -48,6 +48,7 @@ lesson: net
 Click the end of a pin, then the end of the other one. The first pin of the connector is our plus.
 
 ## Join the resistor and the LED
+goal: joined Device:R*.* Device:LED*.A or joined Connector*:*|Device:Battery*.* Device:LED*.A
 goal: joined Device:R*.* Device:LED*.*
 do: wire
 lesson: led
@@ -76,19 +77,19 @@ Everything that is still open is listed below, on the step Schematic.
 goal: stage Parts
 do: next
 lesson: footprint
-Each part needs its form for the board. For soldering by hand take parts with legs (THT) or size 0805.
+Each part needs its form for the board. The usual ones can be soldered by hand, and you can choose others.
 
-## Give the board an edge, and place the parts
+## Outline the board, place parts
 goal: stage Placement
 do: next
 lesson: placement
-Bring the parts close together so that the thin lines are short, with the connector at the edge.
+Let the app find good places, choose the layout you like, then move with M what you want elsewhere.
 
 ## Connect everything with copper
 goal: stage Tracks
 do: next
 lesson: tracks
-Follow the thin lines from pad to pad. This board needs no more than one side.
+Press {Track} and follow the thin lines from pad to pad, or let the app lay all tracks at once.
 
 ## Check it
 goal: stage Check

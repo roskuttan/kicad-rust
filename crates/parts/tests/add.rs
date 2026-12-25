@@ -1,0 +1,176 @@
+//! Downloads as part sites give them, and what is in the library afterwards.
+
+use ecad_library::{Libraries, Places};
+use ecad_parts::{Found, Same, Store};
+use std::io::{Cursor, Write};
+use std::path::PathBuf;
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let path = std::env::temp_dir().join(format!("ecad-parts-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Folder(path)
+    }
+
+    fn libraries(&self) -> Libraries {
+        Libraries::with(&Places { own: self.0.clone(), ..Places::default() })
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn zip(files: &[(&str, &str)]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, text) in files {
+        zip.start_file(*name, options).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn symbol(name: &str, footprint: &str, pins: &[u32]) -> String {
+    let mut text = format!(
+        "(kicad_symbol_lib (version 20211014) (generator site) (symbol \"{name}\" (in_bom yes) \
+         (on_board yes) (property \"Reference\" \"U\" (id 0) (at 0 0 0) (effects (font (size 1.27 1.27)))) \
+         (property \"Footprint\" \"{footprint}\" (id 2) (at 0 0 0) (effects (font (size 1.27 1.27)) hide)) \
+         (symbol \"{name}_1_1\""
+    );
+    for n in pins {
+        text += &format!(
+            "(pin input line (at 0 {n} 0) (length 2.54) (name \"P{n}\" (effects (font (size 1.27 1.27)))) \
+             (number \"{n}\" (effects (font (size 1.27 1.27)))))"
+        );
+    }
+    text + ")))"
+}
+
+fn footprint(name: &str, model: &str) -> String {
+    let model = if model.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "(model \"{model}\" (offset (xyz 0 0 1)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 90)))"
+        )
+    };
+    format!(
+        "(module \"{name}\" (layer F.Cu) (pad 1 smd rect (at 0 0) (size 1 1) (layers F.Cu)) \
+         (pad 2 smd rect (at 2 0) (size 1 1) (layers F.Cu)) {model})"
+    )
+}
+
+const OLD: &str = "EESchema-LIBRARY Version 2.3\n#encoding utf-8\n#SITE\nDEF ABC-1/X U 0 30 Y Y 1 F N\n\
+    F0 \"U\" 0 100 50 H V L CNN\nF1 \"ABC-1/X\" 0 200 50 H V L CNN\nF2 \"SOT95\" 0 0 50 H I L CNN\n\
+    F3 \"http://a.b/c.pdf\" 0 0 50 H I L CNN \"Datasheet\"\nF4 \"Two pins\" 0 0 50 H I L CNN \"Description\"\n\
+    F5 \"ACME \\\"Inc\\\"\" 0 0 50 H I L CNN \"Manufacturer_Name\"\nDRAW\nX ~EN 1 0 0 200 R 50 50 0 0 I\n\
+    X OUT 2 0 -100 200 R 50 50 0 0 O\nP 5 0 1 6 200 100 600 100 600 -200 200 -200 200 100 N\nENDDRAW\nENDDEF\n#\n#End Library\n";
+
+#[test]
+fn a_zip_becomes_a_part() {
+    let folder = Folder::new("zip");
+    let bytes = zip(&[
+        ("LIB_ABC/how-to-import.htm", "<html>"),
+        ("LIB_ABC/__MACOSX/._ABC.kicad_sym", "junk"),
+        ("LIB_ABC/KiCad/ABC.kicad_sym", &symbol("ABC", "SOT95", &[1, 2, 3])),
+        ("LIB_ABC/KiCad/SOT95.kicad_mod", &footprint("SOT95", "ABC.stp")),
+        ("LIB_ABC/3D/ABC.stp", "ISO-10303-21;"),
+        ("LIB_ABC/Altium/ABC.SchLib", "other"),
+    ]);
+    let mut found = Found::default();
+    found.add("LIB_ABC.zip", &bytes);
+    assert_eq!(found.left_out.len(), 1, "{:?}", found.left_out);
+    let store = Store::at(&folder.0);
+    let added = store.add(&found, Same::KeepBoth).unwrap();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].symbol.as_deref(), Some("My_Parts:ABC"));
+    assert_eq!(added[0].footprint.as_deref(), Some("My_Parts:SOT95"));
+    assert_eq!(added[0].without_pad, ["3"]);
+    assert!(!added[0].was_there);
+
+    let libraries = folder.libraries();
+    let info = libraries.symbols[0].symbol_infos().unwrap().remove(0).1;
+    assert_eq!((info.footprint.as_str(), info.pins), ("My_Parts:SOT95", 3));
+    let doc = libraries.footprint("My_Parts:SOT95").unwrap().doc;
+    let model = doc.find(doc.root(), "model").unwrap();
+    let path = doc.text(doc.arg(model, 0).unwrap()).into_owned();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "ISO-10303-21;");
+    assert!(doc.write(Default::default()).contains("(xyz 0 0 90)"));
+
+    // The same file once more changes nothing.
+    let again = store.add(&found, Same::KeepBoth).unwrap();
+    assert!(again[0].was_there);
+    assert_eq!(folder.libraries().symbols[0].symbol_infos().unwrap().len(), 1);
+}
+
+#[test]
+fn old_files_work_and_new_ones_win() {
+    let folder = Folder::new("old");
+    let mut found = Found::default();
+    let files =
+        [("a/ABC.lib", OLD), ("a/SOT95.kicad_mod", &footprint("SOT95", "")), ("b/x.STEP", "S")];
+    found.add("a.zip", &zip(&files));
+    let added = Store::at(&folder.0).add(&found, Same::KeepBoth).unwrap();
+    assert_eq!(added[0].symbol.as_deref(), Some("My_Parts:ABC-1/X"));
+    assert_eq!(added[0].models.len(), 1);
+    let library = &folder.libraries().symbols[0];
+    let (name, info) = library.symbol_infos().unwrap().remove(0);
+    assert_eq!(info.description, "Two pins");
+    assert_eq!(info.datasheet, "http://a.b/c.pdf");
+    let text = library.symbol(&name).unwrap().doc.write(Default::default());
+    assert!(text.contains("ACME \\\"Inc\\\"") && text.contains("~{EN}"), "{text}");
+    // A symbol in the new format of the same name stands in for the old one.
+    found.add("ABC.kicad_sym", symbol("ABC-1/X", "", &[1, 2]).as_bytes());
+    assert_eq!(found.symbols.len(), 1);
+    assert!(!found.symbols["ABC-1/X"].write(Default::default()).contains("ACME"));
+}
+
+#[test]
+fn another_part_of_the_same_name_is_kept_unless_told() {
+    let folder = Folder::new("same");
+    let store = Store::at(&folder.0);
+    let part = |pins: &[u32]| {
+        let mut found = Found::default();
+        found.add("X.kicad_sym", symbol("X", "Package_SO:SOIC-8", pins).as_bytes());
+        found
+    };
+    store.add(&part(&[1, 2]), Same::KeepBoth).unwrap();
+    let second = store.add(&part(&[1, 2, 3]), Same::KeepBoth).unwrap();
+    assert_eq!(second[0].symbol.as_deref(), Some("My_Parts:X_2"));
+    // A footprint of another library stays.
+    assert_eq!(second[0].footprint.as_deref(), Some("Package_SO:SOIC-8"));
+    let pins = |name: &str| {
+        let all = folder.libraries().symbols[0].symbol_infos().unwrap();
+        all.into_iter().find(|(n, _)| n == name).map(|(_, i)| i.pins)
+    };
+    assert_eq!((pins("X"), pins("X_2")), (Some(2), Some(3)));
+    store.add(&part(&[1, 2, 3, 4]), Same::Replace).unwrap();
+    assert_eq!(pins("X"), Some(4));
+}
+
+#[test]
+fn bad_files_do_no_harm() {
+    let folder = Folder::new("bad");
+    let mut found = Found::default();
+    found.add("cut.zip", &zip(&[("a.kicad_sym", "(")])[..30]);
+    found.add("a.kicad_sym", b"(kicad_symbol_lib (symbol");
+    found.add("b.kicad_mod", b"(kicad_pcb)");
+    found.add("c.lib", b"EESchema-LIBRARY Version 2.4\nDEF X U 0 40\nDRAW\nX A 1 a b\nENDDEF\n");
+    found.add("d.lib", b".subckt x 1 2\n.ends");
+    assert!(found.is_empty());
+    assert_eq!(found.left_out.len(), 5, "{:?}", found.left_out);
+    // A name cannot lead out of the folder.
+    found.add("e.kicad_sym", symbol("../../evil", "", &[1]).as_bytes());
+    found.add("../../../f.kicad_mod", footprint("f", "").as_bytes());
+    let store = Store::at(folder.0.join("own"));
+    store.add(&found, Same::KeepBoth).unwrap();
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(folder.0.join("own")).unwrap().count(), 2);
+}

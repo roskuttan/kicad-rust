@@ -11,9 +11,11 @@ mod impedance;
 mod picture;
 mod room;
 mod route;
+mod ruled;
 mod run;
 mod sheet;
 mod signal;
+mod supply;
 mod text;
 
 pub use impedance::{Reason, Sizing};
@@ -27,6 +29,7 @@ use ecad_rules::Rules;
 use ecad_signal::{Known, Lines, Stack};
 use picture::{Hole, Picture, Piece};
 use room::Room;
+use ruled::Ruled;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -48,6 +51,7 @@ pub struct Advisor {
     ends: Vec<Vec<route::End>>,
     /// Widths and gaps that the board's settings give for nets and layers.
     profiles: HashMap<(NetId, Layer), (Nm, Nm)>,
+    ruled: HashMap<(NetId, Layer), Ruled>,
     least_width: Nm,
 }
 
@@ -73,6 +77,7 @@ impl Advisor {
             room: Room::of(board, rules, inside),
             ends: route::ends(board, &roles),
             profiles: profiles(board, rules),
+            ruled: ruled::of(board, rules, &intent),
             names: board.nets.clone(),
             least_width: rules.settings.setup.track_width.max(75_000),
             intent,

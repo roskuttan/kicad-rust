@@ -1,0 +1,13 @@
+[package]
+name = "ecad-legacy"
+description = "Reads schematics and symbol libraries of KiCad 5 and older"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-sexpr.workspace = true
+
+[lints]
+workspace = true

@@ -126,6 +126,11 @@ fn doubts(board: &Board, old: bool) -> Vec<Doubt> {
         add("The board has no outline yet".to_owned(), Vec::new(), false);
     }
     let loose = Loose::of(board).lines;
+    let (broken, places) = crate::checks::broken_rules(board);
+    if broken > 0 {
+        let n = count(broken, "place breaks", "places break");
+        add(format!("{n} the rules of this board. F7 lists them"), places, false);
+    }
     if let Some(first) = loose.first() {
         let n = count(loose.len(), "connection is", "connections are");
         add(format!("{n} missing"), first.ends.map(|e| e.node).to_vec(), false);
@@ -352,7 +357,7 @@ impl App {
         let words = if making.written { "They are in" } else { "They go to" };
         let words = format!("{words} the folder “{FOLDER}” next to the board");
         self.ui.text(place, Side::Left, &words, small);
-        let words = "Distances between copper are not checked yet";
+        let words = "Some kinds of mistakes are not checked yet. F7 lists which";
         self.ui.text(rest.cut_top(24.0), Side::Left, words, text(theme::SMALL, theme::FAINT));
 
         rest.cut_top(20.0);

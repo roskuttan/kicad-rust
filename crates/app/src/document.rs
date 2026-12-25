@@ -405,7 +405,7 @@ impl Document {
             return all;
         }
         let middle = crate::change::middle(all);
-        let half = ecad_geom::pt(60_000_000, 42_000_000);
+        let half = ecad_geom::pt(42_000_000, 29_000_000);
         Rect::of([middle - half, middle + half])
     }
 

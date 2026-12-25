@@ -215,7 +215,8 @@ impl Drawing {
 
     /// Whether something is begun and not done.
     pub fn is_busy(&self) -> bool {
-        let drawn = self.sketch.as_ref().is_some_and(Sketch::is_busy);
+        let drawn = self.sketch.as_ref().is_some_and(Sketch::is_busy)
+            || self.laying.as_ref().is_some_and(|t| t.is_on);
         let laid = self.laying.as_ref().is_some_and(|t| t.is_on);
         drawn || laid || !self.points.is_empty() || self.words.is_some()
     }

@@ -149,3 +149,12 @@ fn lessons_and_courses_name_keys_of_commands_that_exist() {
     assert_eq!(known.app.names().with_keys("Press {Part}, then {Wire}."), "Press P P, then P W.");
     assert_eq!(own.app.names().with_keys("Press {Part}."), "Press A.");
 }
+
+#[test]
+fn what_belongs_to_the_other_half_is_found_too_and_so_are_lessons() {
+    let (p, _) = Person::with_schematic("other-half");
+    let of = |q: &str| p.finds(q);
+    assert!(of("fill").iter().any(|(_, also)| also.contains("On the board")), "{:?}", of("fill"));
+    let via = &lessons().iter().find(|l| l.id == "via").unwrap().title;
+    assert!(of("via").iter().any(|(title, _)| title == via));
+}

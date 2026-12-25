@@ -1,6 +1,8 @@
 //! The app itself, without a window: takes events, gives frames.
 
+use crate::advice::Advice;
 use crate::arrival::{self, Arrival};
+use crate::auto::Auto;
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::checks::Checks;
 use crate::document::{Document, Goal, Preset, Target, is_zone};
@@ -10,7 +12,9 @@ use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
+use crate::lay::Layouts;
 use crate::make::Making;
+use crate::mini::Minis;
 use crate::moving::{Moving, Step};
 use crate::neat::Tidying;
 use crate::number::Numbering;
@@ -22,6 +26,7 @@ use crate::prefs::{Card, Prefs};
 use crate::project::{Half, LoadingHalf, file_of};
 use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
+use crate::rescue::{LostDoc, Rescue};
 use crate::scripts::Scripts;
 use crate::settings::Setting;
 use crate::space::InSpace;
@@ -118,7 +123,7 @@ commands! {
     Follow "Take tracks along, or leave them" "T",
     Duplicate "Duplicate" "Ctrl D",
     Delete "Delete" "Del",
-    Lock "Lock or unlock" "L",
+    Lock "Lock or unlock" "Shift L",
     Pointer "Select and move" "Esc",
     Part "Place a part" "A",
     Power "Place a power symbol" "P",
@@ -127,15 +132,15 @@ commands! {
     Label "Name a net with a label" "L",
     Unused "Mark a pin as unused" "X",
     Text "Write a text" "T",
-    Track "Lay a track" "X",
+    Track "Lay a track" "W",
     Outline "Draw the board's outline" "O",
     Zone "Fill an area with copper" "P",
     Line "Draw a line" "D",
-    Arc "Draw an arc" "A",
+    Arc "Draw an arc" "Shift D",
     Rectangle "Draw a rectangle" "S",
     Circle "Draw a circle" "C",
     Polygon "Draw a filled shape" "G",
-    BoardText "Write a text" "Shift T",
+    BoardText "Write a text" "T",
     Fit "Show the whole board" "Home",
     ZoomToSelection "Zoom to selection" "Z",
     Closer "Zoom in" "+",
@@ -161,8 +166,11 @@ commands! {
     Switch "Go to the schematic" "Tab",
     Number "Number the parts" "Shift N",
     Check "Look for mistakes" "F7",
+    Usual "Choose the usual footprints for all parts" "Shift U",
     Tidy "Tidy up the page" "Shift T",
     Update "Update the board from the schematic" "F8",
+    Arrange "Place all parts, or the selected ones" "Shift M",
+    Route "Route all connections" "Shift W",
     Fill "Fill all copper areas again" "B",
     Make "Make the files for the board house" "Ctrl M",
     NextLoose "Go to the next open connection" "J",
@@ -184,13 +192,23 @@ impl Command {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
-            Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline | Zone | Line
-            | Arc | Rectangle | Circle | Polygon | BoardText | Track | NextLoose | Loose | Make
-            | Fill => doc.is_some_and(|d| !d.is_schematic()),
-            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text | Number
-            | Tidy | Check => doc.is_some_and(Document::is_schematic),
+            c if c.is_for_board() => doc.is_some_and(|d| !d.is_schematic()),
+            c if c.is_for_schematic() => doc.is_some_and(Document::is_schematic),
             _ => doc.is_some(),
         }
+    }
+
+    pub(crate) fn is_for_board(self) -> bool {
+        use Command::*;
+        matches!(self, Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline)
+            || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
+            || matches!(self, Track | Route | Arrange | NextLoose | Loose | Make | Fill)
+    }
+
+    pub(crate) fn is_for_schematic(self) -> bool {
+        use Command::*;
+        matches!(self, Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text)
+            || matches!(self, Number | Tidy | Usual)
     }
 
     /// The name that fits what is open.
@@ -216,7 +234,7 @@ impl Command {
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
                 || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
                 || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-                || matches!(self, Guide | Script | Check);
+                || matches!(self, Guide | Script | Check | Route | Arrange);
         !looks
     }
 
@@ -322,6 +340,10 @@ pub struct App {
     pub review: Option<Review>,
     pub(crate) making: Option<Making>,
     pub(crate) tidying: Option<Tidying>,
+    /// Footprints are to be given to all parts once the libraries are there.
+    pub(crate) usual: bool,
+    pub auto: Auto,
+    pub(crate) layouts: Layouts,
     pub(crate) arrival: Option<Arrival>,
     /// Saving that waits, and what comes after it.
     pub(crate) saving: Option<Option<Next>>,
@@ -334,6 +356,8 @@ pub struct App {
     /// The schematic was changed since the board was updated from it.
     pub(crate) behind: bool,
     pub(crate) moving: Option<Moving>,
+    /// About the tracks that are laid.
+    pub(crate) advice: Advice,
     /// The tool in use, if things are drawn and not selected.
     pub(crate) drawing: Option<Drawing>,
     pub(crate) habits: Habits,
@@ -371,6 +395,7 @@ pub struct App {
     title: String,
     pub now: f64,
     pub(crate) wake: Wake,
+    pub(crate) minis: Minis,
     pub guide: Guide,
     pub scripts: Scripts,
     /// The start screen is seen, although something is open.
@@ -378,6 +403,10 @@ pub struct App {
     pub kept: Kept,
     /// The folder in which new projects are made without asking.
     pub home: Option<PathBuf>,
+    /// Keeps what is not saved, if there is a place for that.
+    pub rescue: Option<Rescue>,
+    /// Documents that are still to be opened with what was not saved.
+    pub(crate) recovering: Vec<LostDoc>,
 }
 
 impl App {
@@ -401,6 +430,9 @@ impl App {
             review: None,
             making: None,
             tidying: None,
+            usual: false,
+            auto: Auto::default(),
+            layouts: Layouts::default(),
             arrival: None,
             saving: None,
             checks: Checks::default(),
@@ -410,6 +442,7 @@ impl App {
             shelves: Shelves::default(),
             behind: false,
             moving: None,
+            advice: Advice::default(),
             drawing: None,
             habits: Habits::default(),
             take_tracks: true,
@@ -437,11 +470,14 @@ impl App {
             title: String::new(),
             now: 0.0,
             wake,
+            minis: Minis::default(),
             guide: Guide::default(),
             scripts: Scripts::default(),
             at_start: false,
             kept: Kept::default(),
             home: None,
+            rescue: None,
+            recovering: Vec::new(),
         }
     }
 
@@ -461,8 +497,13 @@ impl App {
         let again = self.doc.as_ref().is_some_and(|d| d.path == path);
         let (send, result) = channel();
         let (wake, file, home) = (self.wake.clone(), path.clone(), self.home.clone());
+        let lost = self.recovered(&path);
         std::thread::spawn(move || {
-            if send.send(arrival::open(&file, home.as_deref())).is_ok() {
+            let read = match lost {
+                Some(lost) => Document::recover(&lost).map(|d| (d, None)),
+                None => arrival::open(&file, home.as_deref()),
+            };
+            if send.send(read).is_ok() {
                 wake();
             }
         });
@@ -490,7 +531,11 @@ impl App {
         let Some(loading) = self.loading.take() else { return };
         match result {
             Ok((doc, imported)) => {
+                let is_back = doc.is_unsaved();
                 self.show(doc, loading.again);
+                if is_back {
+                    self.tell("Your changes are back. Ctrl S saves them".to_owned(), false);
+                }
                 if let Some(new) = imported {
                     self.arrive(new);
                 }
@@ -498,6 +543,7 @@ impl App {
             Err(e) => {
                 let name = loading.path.file_name().unwrap_or_default().to_string_lossy();
                 self.recent.retain(|p| *p != loading.path);
+                self.stays_lost();
                 self.tell(format!("Could not open {name}: {e}"), true);
             }
         }
@@ -531,6 +577,8 @@ impl App {
         self.doc = Some(doc);
         self.forget_checks();
         self.saving = None;
+        self.auto = Auto::default();
+        self.layouts = Layouts::default();
         if !again {
             self.camera.jump(view, self.insets());
         }
@@ -795,8 +843,11 @@ impl App {
             Command::Make => self.make_files(),
             Command::Number => self.number_parts(),
             Command::Tidy => self.tidy_page(),
+            Command::Usual => self.usual_footprints(),
             Command::Check => self.checks.open = !self.checks.open,
             Command::Fill => self.fill_copper(),
+            Command::Route => self.route_all(),
+            Command::Arrange => self.place_all(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
@@ -860,6 +911,8 @@ impl App {
         self.now = now;
         self.finish_loading();
         self.finish_loading_other();
+        self.keep_work();
+        self.give_usual();
         self.follow_path();
         self.finish_script();
         self.camera.advance(dt);
@@ -882,8 +935,11 @@ impl App {
         self.look_at_nets();
         self.look_for_loose();
         self.hear_router();
+        self.look_for_advice();
         self.look_at_copper();
         self.save_at_last();
+        self.look_at_layouts();
+        self.look_at_auto();
         self.finish_tidying();
         self.look_at_checks();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
@@ -1037,8 +1093,39 @@ impl App {
         self.requests.push(Request::Copy(picked));
     }
 
+    /// Goes through what can be pressed, where the keys have nothing better to do: on the start
+    /// screen, in windows that ask something, and in the panels after F6.
+    fn steps(&mut self, key: Key) -> bool {
+        let mods = self.ui.input.mods;
+        if mods.command || mods.alt || self.takes_text() || self.palette.is_some() {
+            return false;
+        }
+        let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
+        let is_alone = asks || self.prefs_open || self.is_at_start();
+        if key == Key::F6 {
+            self.ui.focus_next(mods.shift);
+            return true;
+        }
+        let has_focus = self.ui.focus().is_some();
+        match key {
+            Key::Tab if is_alone || has_focus => self.ui.focus_next(mods.shift),
+            Key::Up if has_focus => self.ui.focus_towards([0.0, -1.0]),
+            Key::Down if has_focus => self.ui.focus_towards([0.0, 1.0]),
+            Key::Left if has_focus => self.ui.focus_towards([-1.0, 0.0]),
+            Key::Right if has_focus => self.ui.focus_towards([1.0, 0.0]),
+            Key::Down | Key::Right if self.is_at_start() && !asks => self.ui.focus_next(false),
+            Key::Enter | Key::Space if has_focus => self.ui.press_focus(),
+            Key::Escape if has_focus && !is_alone => self.ui.unfocus(),
+            _ => return false,
+        }
+        true
+    }
+
     fn key(&mut self, key: Key) {
         let mods = self.ui.input.mods;
+        if self.steps(key) {
+            return;
+        }
         let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
         if asks || self.arrival.is_some() || self.numbering.is_some() || self.prefs_open {
             self.ui.input.keys.push(key);
@@ -1108,17 +1195,19 @@ impl App {
             (true, Key::Letter(',')) => Command::Preferences,
             (true, Key::Letter('m')) => Command::Make,
             (true, _) => return,
+            (_, Key::Letter('m')) if mods.shift => Command::Arrange,
             (_, Key::Letter('m')) => Command::Move,
             (_, Key::Letter('r')) if mods.shift => Command::TurnBack,
             (_, Key::Letter('r')) => Command::Turn,
             (_, Key::Letter('l')) if self.on_schematic() => Command::Label,
-            (_, Key::Letter('l')) => Command::Lock,
+            (_, Key::Letter('l')) if mods.shift => Command::Lock,
             (_, Key::Letter('t')) if mods.shift && self.on_schematic() => Command::Tidy,
-            (_, Key::Letter('t')) if self.on_schematic() && self.moving.is_none() => Command::Text,
-            (_, Key::Letter('t')) if mods.shift => Command::BoardText,
-            (_, Key::Letter('t')) => Command::Follow,
-            (_, Key::Letter('a')) if self.on_schematic() => Command::Part,
-            (_, Key::Letter('a')) => Command::Arc,
+            (_, Key::Letter('t')) if self.moving.is_some() => Command::Follow,
+            (_, Key::Letter('t')) if self.on_schematic() => Command::Text,
+            (_, Key::Letter('t')) if self.has_selection() => Command::Follow,
+            (_, Key::Letter('t')) => Command::BoardText,
+            (_, Key::Letter('a')) => Command::Part,
+            (_, Key::Letter('d')) if mods.shift => Command::Arc,
             (_, Key::Letter('p')) if !self.on_schematic() => Command::Zone,
             (_, Key::Letter('o')) if self.on_schematic() => Command::Fields,
             (_, Key::Letter('o')) => Command::Outline,
@@ -1128,10 +1217,11 @@ impl App {
             (_, Key::Letter('g')) => Command::Polygon,
             (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) => Command::Power,
-            (_, Key::Letter('w')) => Command::Wire,
+            (_, Key::Letter('w')) if self.on_schematic() => Command::Wire,
+            (_, Key::Letter('w')) if mods.shift => Command::Route,
+            (_, Key::Letter('w')) => Command::Track,
             (_, Key::Letter('b')) if !self.on_schematic() => Command::Fill,
             (_, Key::Letter('b')) => Command::Bus,
-            (_, Key::Letter('x')) if !self.on_schematic() => Command::Track,
             (_, Key::Letter('x')) => Command::Unused,
             (_, Key::Delete | Key::Backspace) => Command::Delete,
             (_, Key::Letter('f')) if !mods.shift && self.has_selection() => Command::Swap,
@@ -1139,6 +1229,7 @@ impl App {
             (_, Key::Letter('f')) => Command::Flip,
             (_, Key::Letter('n')) if mods.shift && self.on_schematic() => Command::Number,
             (_, Key::Letter('n')) => Command::SelectNet,
+            (_, Key::Letter('u')) if mods.shift => Command::Usual,
             (_, Key::Letter('u')) => Command::Units,
             (_, Key::Letter('z')) => Command::ZoomToSelection,
             (_, Key::Letter('3')) if mods.alt => Command::Space,
@@ -1561,7 +1652,8 @@ impl App {
     pub fn next_change(&self) -> Option<f64> {
         let notice = self.notice.as_ref().map(|n| (n.until - self.now).max(0.0));
         let own = self.time_to_look().into_iter().chain(self.time_to_refine());
-        let own = own.chain(self.time_to_keep_scripts());
+        let own = own.chain(self.time_to_keep_scripts()).chain(self.time_to_count());
+        let own = own.chain(self.time_to_keep_work()).chain(self.time_to_lay());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }

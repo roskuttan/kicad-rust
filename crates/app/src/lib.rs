@@ -1,8 +1,10 @@
 //! The desktop app: a window that shows a board, with its own interface drawn on the graphics
 //! card.
 
+mod advice;
 pub mod app;
 mod arrival;
+mod auto;
 mod book;
 pub mod camera;
 pub mod change;
@@ -24,12 +26,14 @@ mod joins;
 pub mod kept;
 mod labels;
 mod lane;
+mod lay;
 mod lessons;
 mod line;
 mod link;
 pub mod loose;
 pub mod make;
 mod measure;
+mod mini;
 mod moving;
 pub mod names;
 mod neat;
@@ -45,6 +49,7 @@ pub mod project;
 mod properties;
 pub mod question;
 pub mod recent;
+pub mod rescue;
 mod rooms;
 mod routing;
 pub mod scripts;
@@ -60,5 +65,6 @@ pub mod theme;
 mod trial;
 pub mod ui;
 pub mod update;
+mod usual;
 mod welcome;
 pub mod window;

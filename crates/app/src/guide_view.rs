@@ -4,11 +4,12 @@
 use crate::app::{App, Command};
 use crate::guide::{Run, points};
 use crate::icons::Icon;
+use crate::lessons::flow;
 use crate::rooms::Rooms;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, TextStyle, Ui, id, text};
 use ecad_geom::Pt;
-use ecad_guide::{Do, Level, Shape, Stage, State, Tip, lesson};
+use ecad_guide::{Do, Gap, Level, Shape, Stage, State, Tip, lesson};
 
 /// Rows of tips that are seen at once.
 const ROWS: f32 = 8.0;
@@ -61,7 +62,14 @@ fn says_style() -> TextStyle {
     text(theme::BODY, theme::QUIET)
 }
 
-fn color_of(level: Level) -> Color {
+/// Dots and lines over the design that show what tips are about.
+pub(crate) struct Marks {
+    /// The chosen ones have a title.
+    dots: Vec<([f32; 2], Color, Option<String>)>,
+    lines: Vec<(Vec<[f32; 2]>, Color)>,
+}
+
+pub(crate) fn color_of(level: Level) -> Color {
     match level {
         Level::Problem => theme::WARNING,
         Level::Advice | Level::Good => theme::QUIET,
@@ -114,6 +122,12 @@ fn buttons(tip: &Tip, i: usize) -> Vec<(String, Click)> {
         _ => {}
     }
     all.extend(own.map(|(label, c)| (label.to_owned(), Click::Settle(i, c))));
+    if matches!(tip.key, "no-edge" | "outside") {
+        all.insert(0, ("Place all parts".to_owned(), Click::Run(Command::Arrange)));
+    }
+    if tip.key == "no-footprint" {
+        all.insert(0, ("Take the usual ones".to_owned(), Click::Run(Command::Usual)));
+    }
     all.extend(tip.fix.as_ref().map(|f| (f.label.clone(), Click::Fix(i))));
     let is_somewhere = !tip.nodes.is_empty() || tip.at.is_some() || !tip.marks.is_empty();
     if all.is_empty() && is_somewhere {
@@ -134,7 +148,10 @@ impl App {
             .steps
             .iter()
             .filter(|s| s.state != State::Missing)
-            .map(|s| (s.stage, s.state, s.note()))
+            .map(|s| {
+                let is_done = s.state == State::Done && s.tips.is_empty();
+                (s.stage, s.state, if is_done { String::new() } else { s.note() })
+            })
             .collect();
         let style = text(theme::SMALL, theme::TEXT).medium();
         let small = text(theme::SMALL, theme::QUIET);
@@ -143,7 +160,7 @@ impl App {
         let words = |tight: u8, s: &(Stage, State, String)| {
             let is_current = Some(s.0) == current;
             let name = tight < 2 || is_current || Some(s.0) == looked_at;
-            let note = s.1 == State::Open && (tight == 0 || is_current);
+            let note = tight == 0 || is_current;
             (if name { s.0.name() } else { "" }, if note { s.2.clone() } else { String::new() })
         };
         let width = |ui: &mut Ui, (name, note): &(&str, String)| {
@@ -277,7 +294,8 @@ impl App {
     /// The task of a course that comes next.
     fn course_pieces(&self, run: &Run) -> Vec<Piece> {
         let head = |note| Piece::Head { title: run.course.title.clone(), note };
-        let total = run.done.len();
+        let own = run.tasks(self.guide.path());
+        let total = if run.done.is_empty() { 0 } else { own.len() };
         let Some((i, task)) = run.task() else {
             if total == 0 {
                 return vec![head(String::new())];
@@ -289,9 +307,13 @@ impl App {
                 Piece::Progress(total, total),
                 Piece::Title("You made it".to_owned()),
                 Piece::Says(says.to_owned()),
-                Piece::Buttons(vec![("Finish the course".to_owned(), Click::EndCourse)]),
+                Piece::Buttons(vec![
+                    ("Finish the course".to_owned(), Click::EndCourse),
+                    ("See it in 3D".to_owned(), Click::Run(Command::Space)),
+                ]),
             ];
         };
+        let i = own.iter().filter(|o| **o < i).count();
         let mut all = vec![
             head(format!("step {} of {total}", i + 1)),
             Piece::Progress(i, total),
@@ -539,10 +561,41 @@ impl App {
         // While parts are put down, that their pins are open goes without saying.
         let task = self.guide.run.as_ref().filter(|_| self.guide.stage.is_none());
         let act = task.and_then(Run::task).map(|(_, t)| &t.act);
+        // The one wire that is asked for says more than all pins that are open.
+        if let Some(gap) = task.and_then(|r| r.gap)
+            && sheet == Some(gap.sheet)
+        {
+            return self.show_gap(gap);
+        }
         if !matches!(act, None | Some(Do::Next | Do::Wire)) {
             return;
         }
         let chosen = self.guide.tip().filter(|_| act != Some(&Do::Wire));
+        let tips = path.step(stage).tips.iter().enumerate();
+        let here = tips.filter(|(_, t)| t.sheet == sheet);
+        let marks = self.marks_of(here.map(|(i, t)| (t, chosen == Some(i))));
+        self.mark(marks);
+    }
+
+    /// Shows from where to where a wire goes: two rings, and dots that run from one to the other.
+    fn show_gap(&mut self, gap: Gap) {
+        let k = self.ui.scale as f64;
+        let [a, b] = [gap.from, gap.to].map(|p| {
+            let at = self.camera.to_screen([p.x as f64, p.y as f64]);
+            at.map(|v| (v / k) as f32)
+        });
+        let color = self.ui.light;
+        for [x, y] in [a, b] {
+            let ring = Area::new(x - 8.0, y - 8.0, 16.0, 16.0);
+            self.ui.frame(ring, 8.0, color.fade(0.15), color);
+        }
+        // Around the corner, as the wire will be.
+        flow(&mut self.ui, &[a, [b[0], a[1]], b], color, self.now);
+        self.ui.moving = true;
+    }
+
+    /// Where the marks of tips are now, each with whether it is chosen.
+    pub(crate) fn marks_of<'a>(&self, tips: impl Iterator<Item = (&'a Tip, bool)>) -> Marks {
         let k = self.ui.scale as f64;
         let on = |p: Pt| {
             let at = self.camera.to_screen([p.x as f64, p.y as f64]);
@@ -550,11 +603,7 @@ impl App {
         };
         let mut dots = Vec::new();
         let mut lines: Vec<(Vec<[f32; 2]>, Color)> = Vec::new();
-        for (i, tip) in path.step(stage).tips.iter().enumerate() {
-            if tip.sheet != sheet {
-                continue;
-            }
-            let is_chosen = chosen == Some(i);
+        for (tip, is_chosen) in tips {
             let color = color_of(tip.level);
             if let Some(at) = tip.at {
                 dots.push((on(at), color, is_chosen.then(|| tip.title.clone())));
@@ -571,6 +620,10 @@ impl App {
                 lines.push((all, color));
             }
         }
+        Marks { dots, lines }
+    }
+
+    pub(crate) fn mark(&mut self, Marks { dots, lines }: Marks) {
         for (all, color) in lines {
             for pair in all.windows(2) {
                 self.ui.line(pair[0], pair[1], 2.0, color.fade(0.9));
