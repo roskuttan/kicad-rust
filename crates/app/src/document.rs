@@ -1,6 +1,7 @@
 //! An open board or schematic with everything the window needs to show it and find things on it.
 
 use crate::change::{Stamp, Versions, nearest};
+use crate::filling::Filling;
 use crate::index::{Hit, Index};
 use crate::loose::{Loose, Search};
 use crate::pages::{Pages, is_fill};
@@ -111,6 +112,7 @@ pub struct Document {
     /// What was not connected when it was last looked at.
     pub loose: Option<Loose>,
     pub(crate) search: Search,
+    pub(crate) filling: Filling,
 }
 
 const FRONT: [Layer; 6] = [
@@ -254,6 +256,7 @@ impl Document {
             memory: Memory::default(),
             loose: None,
             search: Search::Due,
+            filling: Filling::default(),
         };
         doc.redraw();
         doc
