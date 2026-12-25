@@ -564,6 +564,7 @@ dependencies = [
  "ecad-project",
  "ecad-render",
  "ecad-render3d",
+ "ecad-route",
  "ecad-rules",
  "ecad-scene",
  "ecad-schematic",

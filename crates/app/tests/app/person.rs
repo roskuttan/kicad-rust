@@ -31,6 +31,13 @@ impl Person {
         }
     }
 
+    /// Until the router has done all that was asked for.
+    pub fn waits_for_the_router(&mut self) {
+        while self.app.is_routing() {
+            self.wait(0.01);
+        }
+    }
+
     /// Points at a place on the board, in millimetres.
     pub fn points(&mut self, x: f64, y: f64) {
         let at = self.app.camera.to_screen([x * 1e6, y * 1e6]);
