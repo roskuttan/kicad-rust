@@ -274,6 +274,7 @@ impl Reader<'_> {
                 style: self.text_style(p),
                 show_name: self.flag(p, "show_name", false),
                 private,
+                fixed: self.flag(p, "do_not_autoplace", false),
             }
         };
         self.doc.find_all(n, "property").map(field).collect()
@@ -434,6 +435,7 @@ impl Reader<'_> {
             in_position_files: self.yes(n, "in_pos_files"),
             dnp: self.flag(n, "dnp", false),
             fields,
+            fields_placed: ecad_edit::values::yes(doc, n, "fields_autoplaced"),
             instances,
             alternates: doc
                 .find_all(n, "pin")

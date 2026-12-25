@@ -220,7 +220,8 @@ impl<'a> Item<'a> {
         }
     }
 
-    pub(crate) fn is_on_copper(self, board: &Board) -> bool {
+    /// Whether it is or could be copper. Bare holes are not.
+    pub fn is_on_copper(self, board: &Board) -> bool {
         match self {
             Item::Pad(_, p) => p.layers.iter().any(Layer::is_copper) && !is_bare_hole(p),
             Item::Zone(_, z) => z.layers.iter().any(Layer::is_copper),

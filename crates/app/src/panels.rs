@@ -1,6 +1,6 @@
 //! The panels around the board: the bar on top, layers, facts, search, and the status line.
 
-use crate::app::{App, Command, Request};
+use crate::app::{App, Command};
 use crate::document::{Document, Goal, Target};
 use crate::icons::Icon;
 use crate::input::Key;
@@ -61,7 +61,7 @@ impl App {
                 let top = if beside { 0.0 } else { bar.bottom() };
                 self.side(window, top + theme::MARGIN);
             }
-            if self.panels && self.on_schematic() {
+            if self.panels {
                 self.toolbox(window);
             }
             self.status(window);
@@ -393,6 +393,7 @@ impl App {
                 (true, false) => doc.toggle(surface),
                 (false, false) => doc.activate(surface),
             }
+            self.keep_sketch_layer(true);
         }
     }
 
@@ -445,18 +446,18 @@ impl App {
         rest.cut_top(22.0);
         let head = text(20.0, theme::TEXT).semibold();
         self.ui.text(rest.cut_top(28.0), Side::Left, "Open a project", head);
-        let hint = "Drop a KiCad project, board or schematic here, or choose one.";
+        let hint = "Drop a KiCad project, board or schematic here, or start one.";
         self.ui.text(rest.cut_top(24.0), Side::Left, hint, text(theme::BODY, theme::QUIET));
         rest.cut_top(12.0);
-        let place = Area { w: 130.0, ..rest.cut_top(34.0) };
-        let r = self.ui.sense(id("choose"), place);
-        let lit = self.ui.glide(id("choose lit"), r.hovered as u8 as f32);
-        let back = theme::ACCENT.mix(theme::TEXT, lit * 0.35);
-        self.ui.fill(place, theme::SMALL_RADIUS, back);
-        let style = text(theme::BODY, theme::ON_ACCENT).semibold();
-        self.ui.text(place, Side::Center, "Choose a file", style);
-        if r.clicked {
-            self.requests.push(Request::ChooseFile);
+        let mut row = rest.cut_top(34.0);
+        if self.ui.main_button("Choose a file", row.cut_left(130.0)) {
+            self.run(Command::Open);
+        }
+        row.cut_left(8.0);
+        let place = row.cut_left(130.0);
+        self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
+        if self.ui.button("new project", place, "New project", false) {
+            self.run(Command::New);
         }
         if recent.is_empty() {
             return;

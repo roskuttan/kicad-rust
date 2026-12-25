@@ -1,0 +1,13 @@
+[package]
+name = "ecad-sim"
+description = "Circuit simulation with ngspice's device models and methods"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ecad-spice.workspace = true

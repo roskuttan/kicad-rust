@@ -309,6 +309,10 @@ impl Document {
             }
             Source::Zone(i) => {
                 let z = &board.zones[i as usize];
+                let net = match z.net {
+                    NetId::NONE => crate::settings::NO_NET.to_owned(),
+                    net => self.net_name(net).to_owned(),
+                };
                 Facts {
                     kind: "Zone".to_owned(),
                     title: if z.name.is_empty() {
@@ -317,6 +321,7 @@ impl Document {
                         z.name.clone()
                     },
                     rows: vec![
+                        ("Net", net),
                         ("Layers", self.layer_names(z.layers)),
                         ("Priority", z.priority.to_string()),
                         ("Clearance", unit.length(z.clearance as f64)),

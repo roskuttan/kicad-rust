@@ -327,7 +327,8 @@ pub struct Via {
 }
 
 impl Via {
-    pub(crate) fn new(node: NodeId) -> Via {
+    /// A through via without a size.
+    pub fn new(node: NodeId) -> Via {
         Via {
             node,
             kind: ViaKind::Through,
@@ -345,7 +346,8 @@ impl Via {
         }
     }
 
-    pub(crate) fn set_size(&mut self, size: Nm) {
+    /// Sets the size on the layers that do not have their own.
+    pub fn set_size(&mut self, size: Nm) {
         self.size = size;
     }
 

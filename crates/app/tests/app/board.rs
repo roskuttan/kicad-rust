@@ -124,7 +124,9 @@ fn search_finds_and_goes_there() {
     assert_eq!(p.has(), ["Part on the front  R2"]);
     p.wait(1.0);
     let at = p.app.camera.to_screen([30e6, 10e6]);
-    assert!((at[0] - 462.0).abs() < 5.0, "{at:?} is not in the middle of the free room");
+    // Between the tools on the left and the panels on the right.
+    let middle = (58.0 + 1200.0 - 276.0) / 2.0;
+    assert!((at[0] - middle).abs() < 5.0, "{at:?} is not in the middle of the free room");
 }
 
 #[test]

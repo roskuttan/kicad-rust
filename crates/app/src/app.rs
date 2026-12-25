@@ -45,6 +45,8 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, PartialEq, Debug)]
 pub enum Request {
     ChooseFile,
+    /// Wants a name and a place for a new project, as `Event::Create`.
+    NameProject,
     Title(String),
     /// A board was opened, so the list of recent ones is new.
     Recent,
@@ -75,6 +77,7 @@ macro_rules! commands {
 }
 
 commands! {
+    New "New project…" "Ctrl N",
     Open "Open…" "Ctrl O",
     Search "Search" "Ctrl K",
     Save "Save" "Ctrl S",
@@ -96,8 +99,17 @@ commands! {
     Label "Name a net with a label" "L",
     Unused "Mark a pin as unused" "X",
     Text "Write a text" "T",
+    Outline "Draw the board's outline" "O",
+    Zone "Fill an area with copper" "P",
+    Line "Draw a line" "D",
+    Arc "Draw an arc" "A",
+    Rectangle "Draw a rectangle" "S",
+    Circle "Draw a circle" "C",
+    Polygon "Draw a filled shape" "G",
+    BoardText "Write a text" "Shift T",
     Fit "Show the whole board" "Home",
     ZoomToSelection "Zoom to selection" "Z",
+    Fields "Put the name and value beside the part" "O",
     Edit "Change the name or text" "E",
     Value "Change the value" "V",
     Footprint "Choose a footprint" "Shift P",
@@ -123,13 +135,14 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            Open | Search | Units => true,
+            New | Open | Search | Units => true,
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
-            Lock | Front | Back | Copper | Default => doc.is_some_and(|d| !d.is_schematic()),
-            Footprint | Part | Power | Pointer | Wire | Bus | Label | Unused | Text => {
+            Lock | Front | Back | Copper | Default | Outline | Zone | Line | Arc | Rectangle
+            | Circle | Polygon | BoardText => doc.is_some_and(|d| !d.is_schematic()),
+            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text => {
                 doc.is_some_and(Document::is_schematic)
             }
             _ => doc.is_some(),
@@ -154,8 +167,9 @@ impl Command {
     /// Whether it changes the board or the selection, and so ends a move.
     fn edits(self) -> bool {
         use Command::*;
-        let looks = matches!(self, Open | Search | Fit | Flip | Front | Back | Copper | Default)
-            || matches!(self, Units | Panels | Follow | ZoomToSelection);
+        let looks =
+            matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
+                || matches!(self, Units | Panels | Follow | ZoomToSelection);
         !looks
     }
 
@@ -168,6 +182,14 @@ impl Command {
             Command::Label => Tool::Label,
             Command::Unused => Tool::Unused,
             Command::Text => Tool::Text,
+            Command::Outline => Tool::Outline,
+            Command::Zone => Tool::Zone,
+            Command::Line => Tool::Line,
+            Command::Arc => Tool::Arc,
+            Command::Rectangle => Tool::Rectangle,
+            Command::Circle => Tool::Circle,
+            Command::Polygon => Tool::Polygon,
+            Command::BoardText => Tool::BoardText,
             _ => return None,
         })
     }
@@ -402,7 +424,7 @@ impl App {
         let k = self.ui.scale as f64;
         let bar = (2.0 * theme::MARGIN + crate::panels::BAR) as f64;
         let side = if self.panels { (crate::panels::SIDE + theme::MARGIN) as f64 } else { 0.0 };
-        let tools = if self.panels && self.on_schematic() { 46.0 + theme::MARGIN } else { 0.0 };
+        let tools = if self.panels { 46.0 + theme::MARGIN } else { 0.0 };
         [tools as f64 * k, bar * k, side * k, 40.0 * k]
     }
 
@@ -556,6 +578,7 @@ impl App {
             return self.take_tool(tool);
         }
         match command {
+            Command::New => self.requests.push(Request::NameProject),
             Command::Open => self.requests.push(Request::ChooseFile),
             Command::Search => self.palette = Some(Palette::new(self.doc.as_ref())),
             Command::Save => self.save(None),
@@ -577,12 +600,15 @@ impl App {
             // These are tools, see above.
             Command::Part | Command::Power | Command::Wire | Command::Bus => {}
             Command::Label | Command::Unused | Command::Text => {}
+            Command::Outline | Command::Zone | Command::Line | Command::Arc => {}
+            Command::Rectangle | Command::Circle | Command::Polygon | Command::BoardText => {}
             Command::Fit => {
                 let area = self.doc.as_ref().map_or(Rect::EMPTY, Document::outline);
                 self.camera.fly(area, self.insets(), 1.0);
             }
             Command::ZoomToSelection => self.zoom_to_selection(),
             Command::Footprint => self.choose_footprint(),
+            Command::Fields => self.place_fields(),
             Command::Flip if self.on_schematic() => self.turn_or_flip(Step::Over),
             Command::Flip => self.flip(),
             Command::SelectNet => self.select_net(),
@@ -636,6 +662,7 @@ impl App {
         if let Some(doc) = &mut self.doc {
             doc.show(preset);
         }
+        self.keep_sketch_layer(false);
     }
 
     /// Takes events and moves on to the time `now`, in seconds. Draws nothing yet.
@@ -724,6 +751,7 @@ impl App {
                 self.file_over = false;
                 self.leave(Next::Open(path));
             }
+            Event::Create(path) => self.create(&path),
             Event::LostFocus => {
                 self.space = false;
                 self.drag = None;
@@ -749,6 +777,7 @@ impl App {
         self.palette.is_some()
             || self.chooser.is_some()
             || self.typing.is_some()
+            || self.menu.as_ref().is_some_and(|m| m.is_long())
             || self.asks_for_words()
     }
 
@@ -818,6 +847,7 @@ impl App {
             return;
         }
         let command = match (mods.command, key) {
+            (true, Key::Letter('n')) => Command::New,
             (true, Key::Letter('o')) => Command::Open,
             (true, Key::Letter('k' | 'f' | 'p')) => Command::Search,
             (true, Key::Letter('r')) | (false, Key::F5) => Command::Reload,
@@ -833,8 +863,17 @@ impl App {
             (_, Key::Letter('l')) if self.on_schematic() => Command::Label,
             (_, Key::Letter('l')) => Command::Lock,
             (_, Key::Letter('t')) if self.on_schematic() && self.moving.is_none() => Command::Text,
+            (_, Key::Letter('t')) if mods.shift => Command::BoardText,
             (_, Key::Letter('t')) => Command::Follow,
-            (_, Key::Letter('a')) => Command::Part,
+            (_, Key::Letter('a')) if self.on_schematic() => Command::Part,
+            (_, Key::Letter('a')) => Command::Arc,
+            (_, Key::Letter('p')) if !self.on_schematic() => Command::Zone,
+            (_, Key::Letter('o')) if self.on_schematic() => Command::Fields,
+            (_, Key::Letter('o')) => Command::Outline,
+            (_, Key::Letter('d')) => Command::Line,
+            (_, Key::Letter('s')) => Command::Rectangle,
+            (_, Key::Letter('c')) => Command::Circle,
+            (_, Key::Letter('g')) => Command::Polygon,
             (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) => Command::Power,
             (_, Key::Letter('w')) => Command::Wire,
@@ -891,6 +930,7 @@ impl App {
         if let Some(doc) = &mut self.doc {
             doc.activate(Surface::Layer(l));
         }
+        self.keep_sketch_layer(true);
     }
 
     /// Lays out one frame and reacts to what happened.
@@ -1144,7 +1184,12 @@ impl App {
         }
         if let Some(doc) = &self.doc {
             let shapes = |targets: &[Target]| (!targets.is_empty()).then(|| doc.extract(targets));
-            if changed.selection {
+            let sketch = self.drawing.as_ref().and_then(|d| d.sketch.as_ref());
+            if changed.selection
+                && let Some(sketch) = sketch
+            {
+                stage.set(Part::Selection, sketch.shown.as_ref());
+            } else if changed.selection {
                 match (self.trial(), &self.moving) {
                     (Some(t), _) => stage.set(Part::Selection, Some(&t.lit)),
                     (None, Some(m)) => stage.set(Part::Selection, Some(&m.shapes)),

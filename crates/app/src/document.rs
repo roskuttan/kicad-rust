@@ -99,6 +99,8 @@ pub struct Document {
     pub first_track: u32,
     /// As people read them. Files write some characters as `{slash}` and the like.
     net_names: Vec<String>,
+    /// Also lists the layers that nothing is on, to draw on them.
+    all_layers: bool,
     pub(crate) versions: Versions,
     /// Pages of a schematic that were changed since they were read or saved.
     pub(crate) touched: HashSet<usize>,
@@ -151,7 +153,8 @@ impl Drawn {
             let is_text = |s| pages.is_field(s);
             return Drawn::sort(scene, index, count, |s| pages.part_of(s), is_text);
         }
-        let scene = ecad_scene::build_again(board, memory);
+        let mut scene = ecad_scene::build_again(board, memory);
+        crate::edges::add(board, &mut scene);
         let index = shapes(&scene);
         let count = [board.footprints.len(), board.nets.len()];
         let is_text = |s| matches!(s, Source::FootprintText { .. });
@@ -240,6 +243,7 @@ impl Document {
             wide_tracks: Vec::new(),
             first_track: 0,
             net_names: Vec::new(),
+            all_layers: false,
             versions: Versions::default(),
             touched: HashSet::new(),
             memory: Memory::default(),
@@ -301,7 +305,7 @@ impl Document {
             Some(p) => p.net_names(),
             None => self.board.nets.iter().map(|n| unescape(n)).collect(),
         };
-        let layers = rows(&self.board, &scene);
+        let layers = rows(&self.board, &scene, self.all_layers);
         let before = std::mem::replace(&mut self.layers, layers);
         self.keep_look(&before, self.active);
         self.scene = scene;
@@ -320,6 +324,14 @@ impl Document {
             let same = new.design.sheets.iter().position(|s| s.path == old.path());
             self.show_sheet(same.unwrap_or(0));
         }
+    }
+
+    /// Lists all layers that the board has, or only those with something on them.
+    pub(crate) fn list_all_layers(&mut self, all: bool) {
+        self.all_layers = all;
+        let layers = rows(&self.board, &self.scene, all);
+        let before = std::mem::replace(&mut self.layers, layers);
+        self.keep_look(&before, self.active);
     }
 
     /// Shows the same layers as before.
@@ -343,7 +355,15 @@ impl Document {
             let corners = s.vertices.iter().map(|v| ecad_geom::pt(v.at[0], v.at[1]));
             s.bars.iter().fold(Rect::of(corners), |r, b| r.union(b.bounds()))
         });
-        if edge.is_empty() { self.scene.bounds } else { edge }
+        match (edge.is_empty(), self.scene.bounds.is_empty()) {
+            (false, _) => edge,
+            (_, false) => self.scene.bounds,
+            // Nothing is there yet: a place in the middle of an A4 page.
+            _ => Rect::of([
+                ecad_geom::pt(98_500_000, 65_000_000),
+                ecad_geom::pt(198_500_000, 145_000_000),
+            ]),
+        }
     }
 
     /// Box around a part without its texts.
@@ -861,7 +881,7 @@ fn extract(s: &Sheet, items: &[u32]) -> Sheet {
     out
 }
 
-fn rows(board: &Board, scene: &Scene) -> Vec<LayerRow> {
+fn rows(board: &Board, scene: &Scene, all: bool) -> Vec<LayerRow> {
     let used = |s: &Sheet| !s.bars.is_empty() || !s.indices.is_empty();
     let start = look::layers(scene, false);
     let mut rows: Vec<LayerRow> = scene
@@ -880,6 +900,15 @@ fn rows(board: &Board, scene: &Scene) -> Vec<LayerRow> {
             _ => None,
         })
         .collect();
+    if all {
+        for def in &board.layers {
+            let surface = Surface::Layer(def.layer);
+            if !rows.iter().any(|r| r.surface == surface) {
+                let name = def.user_name.clone().unwrap_or_else(|| def.layer.name());
+                rows.push(LayerRow { surface, name, color: look::color(surface), visible: true });
+            }
+        }
+    }
     let place = |l: Layer| {
         let side = |set: &[Layer]| set.iter().position(|x| *x == l).map(|i| i as u32);
         match (l.copper_depth(), side(&FRONT), side(&BACK)) {

@@ -17,11 +17,15 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `poly` | Joins, cuts and grows polygons, with the same points as KiCad |
 | `shape` | The outlines of everything on a board, the distances between them, the board's edge and courtyards |
 | `connect` | What touches what, and the nets that copper takes from pads and zones |
+| `roles` | What the parts and nets of a board are for, and which parts belong together |
+| `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
 | `script` | Scripts that read and change boards, in [PartScript](https://github.com/roskuttan/PartScript). Its [guide](crates/script/GUIDE.md) is also for language models |
 | `space` | The board as a body in space, and where the models of its parts stand |
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
+| `spice` | SPICE netlists and model libraries, read as ngspice reads them |
+| `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings, nets, design rules and connections with those of the real KiCad |
 
@@ -30,11 +34,13 @@ cargo run --release -p ecad-app -- project.kicad_pro
 cargo run --release -p ecad-cli -- draw board.kicad_pcb board.png
 cargo run --release -p ecad-cli -- draw project.kicad_sch page.png
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
+cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
 cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language model (MCP)
 cargo run --release -p ecad-compare -- --nets path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards
 cargo run --release -p ecad-compare -- --fills path/to/boards
+cargo run --release -p ecad-sim --example against_ngspice -- circuit.cir
 ```
 
 Licensed under the GNU GPL, version 3 or later, like KiCad.

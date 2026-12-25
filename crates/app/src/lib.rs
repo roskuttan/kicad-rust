@@ -4,8 +4,10 @@
 pub mod app;
 pub mod camera;
 pub mod change;
+mod create;
 pub mod document;
 mod drawing;
+mod edges;
 pub mod facts;
 mod follow;
 pub mod gpu;
@@ -31,6 +33,7 @@ pub mod recent;
 pub mod search;
 pub mod settings;
 mod shelf;
+mod sketch;
 mod spots;
 pub mod text;
 pub mod theme;

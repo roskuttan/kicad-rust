@@ -26,7 +26,10 @@ ecad-shape = { path = "crates/shape" }
 ecad-solid = { path = "crates/solid" }
 ecad-space = { path = "crates/space" }
 ecad-connect = { path = "crates/connect" }
+ecad-congest = { path = "crates/congest" }
+ecad-spice = { path = "crates/spice" }
 ecad-library = { path = "crates/library" }
+ecad-roles = { path = "crates/roles" }
 ecad-update = { path = "crates/update" }
 ecad-script = { path = "crates/script" }
 # The language of the scripts, without its modelling kernel.
