@@ -6,6 +6,7 @@ use crate::plane::{Islands, Sheet, join_covered, sheets};
 use crate::solid::{Outline, Part, closest};
 use crate::joined::{ByNode, Joined};
 use crate::own::Own;
+use crate::pairs::Gate;
 use crate::search::{Costs, Planes, Port, Query, Scratch, Window};
 use crate::task::Task;
 use crate::tidy::{PlacedVia, Strand};
@@ -58,6 +59,15 @@ pub struct Entry {
     pub ports: Vec<Port>,
     /// For each port.
     pub landings: Vec<Landing>,
+    /// For each port of a pair, on which side the positive line is, seen from its pads.
+    pub sides: Vec<bool>,
+}
+
+impl Entry {
+    /// The places of the ports, of a pair only those with the positive line on one side.
+    fn of_side(&self, side: Option<bool>) -> impl Iterator<Item = usize> {
+        (0..self.ports.len()).filter(move |&i| side.is_none_or(|s| self.sides.get(i) == Some(&s)))
+    }
 }
 
 /// The place on a pin where a track ends that comes from a point of the grid.
@@ -208,6 +218,60 @@ impl<'a> Router<'a> {
             }
         }
         self.rescue(&nets);
+    }
+
+    /// Goes on from the ways that another router found for almost the same board.
+    pub fn run_from(&mut self, old: &Router<'_>) {
+        let nets = self.nets();
+        self.wanted = nets.iter().map(|&n| self.connections(n)).sum();
+        self.watch.set(0, self.wanted);
+        let (a, b) = (&self.maps.grid, &old.maps.grid);
+        let is_same = (a.columns, a.rows, a.layers, a.corner) == (b.columns, b.rows, b.layers, b.corner);
+        let pin_of: HashMap<_, u32> = self.task.pins.iter().enumerate().filter_map(|(i, p)| Some((p.node?, i as u32))).collect();
+        let mut kept: Vec<(u32, Vec<Wire>)> = nets.iter().map(|&n| (n, Vec::new())).collect();
+        for (net, kept) in kept.iter_mut().filter(|_| is_same) {
+            for w in &old.routes[*net as usize].wires {
+                let mut w = w.clone();
+                let mut is_known = true;
+                for p in w.pins.iter_mut().flatten() {
+                    let new = old.task.pins[p.0 as usize].node.and_then(|n| pin_of.get(&n));
+                    is_known &= new.is_some();
+                    p.0 = new.copied().unwrap_or(p.0);
+                }
+                if is_known && self.is_free(*net, &w) {
+                    kept.push(w);
+                }
+            }
+        }
+        for (l, costs) in self.costs.layers.iter_mut().enumerate() {
+            *costs = [if self.task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 }; 3];
+        }
+        self.route(&kept);
+        self.say(|| format!("{} missing after the pairs, {:.0} mm", self.missing(), self.length()));
+        self.costs.conflict = f32::INFINITY;
+        self.settle_fights(&nets);
+        self.rescue(&nets);
+        self.price_again();
+        if !self.watch.is_stopped() {
+            self.improve(&nets);
+            self.mend(&nets);
+            self.rescue(&nets);
+        }
+    }
+
+    /// Whether nothing that does not move is in the way of a wire.
+    fn is_free(&self, net: u32, w: &Wire) -> bool {
+        let (wide, neck) = self.maps.of_net[net as usize];
+        let sheet = self.maps.grid.sheet;
+        let vias = self.maps.via_of[self.task.nets[net as usize].class];
+        let is_open = |cell: u32| cell & BLOCKED == FREE || cell & BLOCKED == net;
+        w.nodes.windows(2).zip(&w.thin).all(|(s, &thin)| {
+            if s[0] as usize / sheet != s[1] as usize / sheet {
+                return is_open(self.maps.vias[vias[thin as usize] as usize].cells[s[0] as usize % sheet]);
+            }
+            let cells = &self.maps.tracks[if thin { neck } else { wide } as usize].cells;
+            s.iter().all(|&n| is_open(cells[n as usize]))
+        })
     }
 
     /// Finds what the wires cost with the current costs.
@@ -563,8 +627,19 @@ impl<'a> Router<'a> {
                 }
             }
         }
+        for g in self.gates_of(wires) {
+            for p in g.reserved.iter().flat_map(|r| r.windows(2)) {
+                self.maps.cover_line(self.task, class, g.half, g.layer, p[0], p[1], &mut spans);
+            }
+        }
         Maps::settle(&mut spans);
         spans
+    }
+
+    /// The gates that wires of pairs start and end at.
+    pub fn gates_of(&self, wires: &[Wire]) -> impl Iterator<Item = &Gate> {
+        let ends = wires.iter().flat_map(|w| w.pins).flatten();
+        ends.flat_map(|(p, l)| self.task.pins[p as usize].gates.iter().filter(move |g| g.at == l.at))
     }
 
     /// The vias and tracks of a wire, as they lie on the board.
@@ -672,11 +747,16 @@ impl<'a> Router<'a> {
             let Some((from, to)) = next else { break separate() };
             // It looks from the end first, which should be the smaller part.
             let is_start = |i: usize| part_of[i] == part_of[to.0];
+            // The lines of a pair must not cross, so the positive one leaves on one side and arrives on
+            // the other, seen from the pads there.
+            let sides: &[Option<bool>] = if task.pins[pins[0] as usize].gates.is_empty() { &[None] } else { &[Some(false), Some(true)] };
             let mut starts = Vec::new();
             let mut ends = Vec::new();
-            for (i, &p) in pins.iter().enumerate() {
-                let ports = &self.entries[p as usize].ports;
-                if is_start(i) { starts.extend(ports) } else { ends.extend(ports) }
+            if sides.len() == 1 {
+                for (i, &p) in pins.iter().enumerate() {
+                    let ports = &self.entries[p as usize].ports;
+                    if is_start(i) { starts.extend(ports) } else { ends.extend(ports) }
+                }
             }
             let mut vias = Vec::new();
             for (i, w) in wires.iter().enumerate() {
@@ -714,17 +794,45 @@ impl<'a> Router<'a> {
             };
             let far = (from.1 - to.1).length();
             let near = ecad_geom::Rect::of([from.1.round(), to.1.round()]);
-            let mut way = None;
+            let mut way: Option<(crate::search::Way, Option<bool>)> = None;
             let mut saw_all = false;
             // Before it looks at more of the board, it makes sure that neither side is shut in. Other
             // nets that must not be crossed can do that, too, and then the room may be larger.
             let more = if self.costs.conflict.is_finite() { 0 } else { 500_000 };
-            for (wider, few) in [(1.0, 20_000), (4.0, more), (1e9, 0)] {
+            for (&side, (wider, few)) in sides.iter().flat_map(|s| [(1.0, 20_000), (4.0, more), (1e9, 0)].map(|t| (s, t))) {
+                if side.is_some() && way.as_ref().is_some_and(|w| w.1 == side) {
+                    continue;
+                }
+                let mut query = query;
+                let ports_of = |at_start: bool| -> Vec<Port> {
+                    let own = pins.iter().enumerate().filter(|(i, _)| is_start(*i) == at_start);
+                    own.flat_map(|(_, &p)| {
+                        let e = &self.entries[p as usize];
+                        e.of_side(side.map(|s| s == at_start)).map(|i| e.ports[i])
+                    }).collect()
+                };
+                let of_side = side.map(|_| [ports_of(true), ports_of(false)]);
+                if let Some([s, e]) = &of_side {
+                    if s.is_empty() || e.is_empty() {
+                        saw_all = true;
+                        continue;
+                    }
+                    (query.starts, query.ends) = (s, e);
+                }
                 let margin = ((3.0 * MM + 0.3 * far) + self.margin as f64 * grid.step) * wider;
                 let [x0, y0, x1, y1] = grid.around(&near, margin);
                 let window = Window { x0: x0 / SQUARE * SQUARE, y0: y0 / SQUARE * SQUARE, x1, y1 };
-                way = Query { window, ..query }.run(scratch);
+                let found = Query { window, ..query }.run(scratch);
                 saw_all = (x0, y0, x1, y1) == (0, 0, grid.columns, grid.rows);
+                if side.is_some() {
+                    if let Some(found) = found
+                        && way.as_ref().is_none_or(|w| found.cost < w.0.cost)
+                    {
+                        way = Some((found, side));
+                    }
+                    continue;
+                }
+                way = found.map(|w| (w, None));
                 if way.is_some() || saw_all {
                     break;
                 }
@@ -738,7 +846,7 @@ impl<'a> Router<'a> {
                 // Every part has a pin or a piece of a plane, and they come first.
                 lost.push((part_of[from.0], part_of[to.0]));
             };
-            let Some(way) = way else {
+            let Some((way, side)) = way else {
                 if saw_all && self.costs.conflict.is_finite() {
                     // Other nets were no obstacle, so it will never work.
                     let own = |part: usize| part_of[..pins.len()].iter().filter(|&&p| p == part).count();
@@ -759,7 +867,7 @@ impl<'a> Router<'a> {
                 let own = pins.iter().enumerate().filter(|(i, _)| is_start(*i) == at_start);
                 own.map(|(_, &p)| p).find_map(|p| {
                     let entry = &self.entries[p as usize];
-                    let i = entry.ports.iter().position(|q| q.node == node)?;
+                    let i = entry.of_side(side.map(|s| s == at_start)).find(|&i| entry.ports[i].node == node)?;
                     Some((p, entry.landings[i]))
                 })
             };
@@ -1184,6 +1292,23 @@ fn entry(task: &Task, maps: &Maps, world: &World<'_>, pin: usize) -> Entry {
     let (wide_map, neck_map) = maps.of_net[p.net as usize];
     let halves = [maps.tracks[wide_map as usize].half, maps.tracks[neck_map as usize].half];
     let neck = &maps.tracks[neck_map as usize];
+    if !p.gates.is_empty() {
+        let mut out = Entry::default();
+        for g in &p.gates {
+            let [x0, y0, x1, y1] = grid.around(&ecad_geom::Rect::of([g.at.round()]), 2.0 * grid.step);
+            for i in (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * grid.columns + x)) {
+                let node = g.layer * grid.sheet + i;
+                let at = maps.place(g.layer, i);
+                let is_free = neck.cells[node] & BLOCKED == FREE && (at - g.at).dot(g.way) > -0.3 * grid.step;
+                if is_free && world.fits(&Piece { net: p.net, layers: 1 << g.layer, a: at, b: g.at, half: halves[0], drill: 0.0 }) {
+                    out.ports.push(Port { node: node as u32, cost: ((at - g.at).length() / grid.step) as f32 });
+                    out.landings.push(Landing { at: g.at, is_thin: false });
+                    out.sides.push(g.side());
+                }
+            }
+        }
+        return out;
+    }
     // Larger pads can be entered anywhere.
     let is_small = p.is_pad && p.width < 4.0 * halves[0];
     let mut ports = Vec::new();
@@ -1251,5 +1376,5 @@ fn entry(task: &Task, maps: &Maps, world: &World<'_>, pin: usize) -> Entry {
         ports.extend(near.into_iter().filter(|n| !n.0 || !inside).map(|n| (n.1, n.2)));
     }
     let (ports, landings) = ports.into_iter().unzip();
-    Entry { ports, landings }
+    Entry { ports, landings, sides: Vec::new() }
 }

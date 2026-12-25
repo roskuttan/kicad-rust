@@ -39,6 +39,8 @@ pub struct Tidy<'a> {
     pub world: World<'a>,
     pub strands: Vec<Strand>,
     pub vias: Vec<PlacedVia>,
+    /// What pairs need between their pads and gates, by their nets.
+    fans: Vec<(u32, Handle)>,
 }
 
 const NEARLY: f64 = 2.0;
@@ -139,7 +141,7 @@ pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<
     (tidy, Some(seen.gaps))
 }
 
-fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
+pub(crate) fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     let mut tidy = Tidy::new(router);
     tidy.mend();
     let nets = router.nets();
@@ -229,7 +231,7 @@ fn guard<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>) -> Vec<u32> {
 impl<'a> Tidy<'a> {
     pub fn new(router: &Router<'a>) -> Tidy<'a> {
         let task = router.task;
-        let mut t = Tidy { task, world: World::new(task), strands: Vec::new(), vias: Vec::new() };
+        let mut t = Tidy { task, world: World::new(task), strands: Vec::new(), vias: Vec::new(), fans: Vec::new() };
         (0..router.routes.len()).for_each(|net| t.add(router, net as u32));
         t
     }
@@ -241,6 +243,23 @@ impl<'a> Tidy<'a> {
         for v in &mut self.vias[vias..] {
             v.handle = Some(self.world.add(via_piece(self.task, v)));
         }
+        self.drop_fans(net);
+        for g in router.gates_of(&router.routes[net as usize].wires) {
+            for p in g.reserved.iter().flat_map(|r| r.windows(2)) {
+                let piece = Piece { net, layers: 1 << g.layer, a: p[0], b: p[1], half: g.half, drill: 0.0 };
+                self.fans.push((net, self.world.add(piece)));
+            }
+        }
+    }
+
+    pub(crate) fn drop_fans(&mut self, net: u32) {
+        let world = &mut self.world;
+        self.fans.retain(|f| {
+            if f.0 == net {
+                world.remove(f.1);
+            }
+            f.0 != net
+        });
     }
 
     /// Adds a track to a plane if it fits.
@@ -260,7 +279,7 @@ impl<'a> Tidy<'a> {
         self.add(router, net);
     }
 
-    fn take_off(&mut self, nets: impl Fn(u32) -> bool) {
+    pub(crate) fn take_off(&mut self, nets: impl Fn(u32) -> bool) {
         for i in 0..self.strands.len() {
             if nets(self.strands[i].net) {
                 self.lift(i);

@@ -1,6 +1,7 @@
 //! What there is to route, taken from the board itself: pins, obstacles, and the sizes and
 //! clearances that the design rules ask for.
 
+use crate::pairs::{self, Gate, Pair};
 use crate::solid::{Outline, Part, Solid};
 use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadCopper, PadKind, PadShape, Track, Via, Zone};
 use ecad_connect::Contacts;
@@ -91,6 +92,8 @@ pub struct Pin {
     pub group: u32,
     /// How planes join it. Where nothing is said, copper that touches is connected.
     pub joints: Vec<Joint>,
+    /// The places where a pair of lines can start, for the pins of such pairs.
+    pub gates: Vec<Gate>,
 }
 
 /// The part of a pad that is far enough from its edges: a line in long ones, a dot in small round or
@@ -213,6 +216,7 @@ pub struct Task {
     pub no_planes: Vec<(u32, Solid)>,
     pub area: Outline,
     pub bounds: Rect,
+    pub pairs: Vec<Pair>,
 }
 
 struct Reader<'a> {
@@ -472,7 +476,7 @@ impl Task {
                 _ => None,
             };
             let node = if let Item::Pad(_, p) = c.item { Some(p.node) } else { None };
-            pins.push(Pin { net: c.net.0, node, copper, center, width, is_pad, middle, group: groups.of(i) as u32, joints });
+            pins.push(Pin { net: c.net.0, node, copper, center, width, is_pad, middle, group: groups.of(i) as u32, joints, gates: Vec::new() });
         }
         merge_classes(&mut r, &mut nets);
 
@@ -532,17 +536,20 @@ impl Task {
             no_planes,
             area,
             bounds,
+            pairs: Vec::new(),
         };
+        let roles = Roles::of(board);
+        let intent = Intent::of(board, &roles, rules);
+        let with_planes = task.planes.iter().fold(task.plane_layers, |l, p| l | p.layers);
+        task.pairs = pairs::find(board, &intent, &r.checker, &task.layers, stack, with_planes);
         task.find_necks();
-        task.find_power(board, rules);
+        task.find_power(board, &roles, &intent);
         task.find_widths();
         task
     }
 
     /// Finds out what supplies and grounds carry.
-    fn find_power(&mut self, board: &Board, rules: &Rules) {
-        let roles = Roles::of(board);
-        let intent = Intent::of(board, &roles, rules);
+    fn find_power(&mut self, board: &Board, roles: &Roles, intent: &Intent) {
         let known = self.pins.iter().enumerate().filter_map(|(i, p)| Some((p.node?, i as u32)));
         let known: HashMap<NodeId, u32> = known.collect();
         use ecad_roles::Kind::*;

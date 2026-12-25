@@ -186,6 +186,7 @@ fn step_factor((wide, neck): (View<'_>, View<'_>), thinner: f32, here: usize, th
     (f, false)
 }
 
+#[derive(Clone, Copy)]
 pub struct Query<'a> {
     pub maps: &'a Maps,
     pub own: &'a Own,

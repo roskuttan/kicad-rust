@@ -22,12 +22,14 @@ pub mod current;
 pub mod guide;
 pub mod joined;
 pub mod own;
+pub mod pairs;
 pub mod plane;
 pub mod polish;
 pub mod real;
 pub mod route;
 pub mod search;
 pub mod solid;
+pub mod split;
 pub mod task;
 pub mod tidy;
 pub mod widen;
@@ -74,14 +76,65 @@ pub fn route(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> 
         if task.layers.is_empty() || task.pins.is_empty() {
             return Outcome::default();
         }
+        route_task(task, board, rules, watch, false)
+    })
+}
+
+/// Does a task that was made of a board. `log` tells on the way what is going on.
+pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool) -> Outcome {
+    with_pairs(task, board, rules, watch, log).unwrap_or_else(|task| {
         let mut router = Router::new(&task, task.grid_step(), watch);
+        router.log = log;
         router.run();
         outcome(&mut router, board, rules)
     })
 }
 
+/// Routes pairs side by side along with all others, and then the rest again around their lines.
+/// Gives the task back if there are none.
+fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool) -> Result<Outcome, Task> {
+    if task.pairs.is_empty() {
+        return Err(task);
+    }
+    let links = task.join_pairs();
+    let again = || Task::new(board, rules, &Places::new(board));
+    if links.is_empty() {
+        return Err(again());
+    }
+    let mut router = Router::new(&task, task.grid_step(), watch);
+    router.log = log;
+    router.run();
+    if router.is_stopped() {
+        return Err(again());
+    }
+    let mut tidy = tidy::finished(&mut router);
+    let made = split::split(&router, &mut tidy, &links);
+    router.say(|| format!("{} of {} pairs lie side by side", made.len(), links.len()));
+    if made.is_empty() {
+        return Err(again());
+    }
+    let mut lines = Copper::default();
+    for p in made.iter().flat_map(|m| m.1.iter().flatten()) {
+        lines.add(p, &task);
+    }
+    let mut paired = board.clone();
+    if lines.add_to(&mut paired).is_err() {
+        return Err(again());
+    }
+    let rest = Task::new(&paired, rules, &Places::new(&paired));
+    let mut second = Router::new(&rest, rest.grid_step(), watch);
+    second.log = log;
+    second.run_from(&router);
+    let mut out = outcome(&mut second, &paired, rules);
+    out.wanted += 2 * made.len() as u32;
+    lines.tracks.append(&mut out.copper.tracks);
+    lines.vias.append(&mut out.copper.vias);
+    out.copper = lines;
+    Ok(out)
+}
+
 /// Turns what the router found into tracks.
-pub fn outcome(router: &mut Router<'_>, board: &Board, rules: &Rules) -> Outcome {
+fn outcome(router: &mut Router<'_>, board: &Board, rules: &Rules) -> Outcome {
     let (tidy, gaps) = tidy::finish(router, |router, tidy| real::look(router, tidy, board, rules));
     let mut open = Vec::new();
     for net in router.nets() {
@@ -158,6 +211,15 @@ impl Copper {
             e.set_net(node, &names[v.net.0 as usize])?;
         }
         Ok(())
+    }
+
+    fn add(&mut self, p: &world::Piece, task: &Task) {
+        let (a, b, width) = (p.a.round(), p.b.round(), (2.0 * p.half).round() as Nm);
+        if p.drill > 0.0 {
+            self.vias.push(NewVia { at: a, width, drill: p.drill.round() as Nm, net: NetId(p.net) });
+        } else if a != b {
+            self.tracks.push(NewTrack { a, b, width, layer: task.layers[p.layers.trailing_zeros() as usize], net: NetId(p.net) });
+        }
     }
 
     /// Millimetres of track.

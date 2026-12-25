@@ -1,0 +1,422 @@
+//! Makes the two lines of a pair out of the one wide track that was routed for both.
+
+use crate::pairs::{Gate, Link, Pair, via_pitch};
+use crate::route::{Router, straightened};
+use crate::solid::side_to_side;
+use crate::task::{SLACK, Task, ViaSize};
+use crate::tidy::{Tidy, is_octilinear};
+use crate::world::{Piece, World};
+use ecad_geom::{Angle, Vec2};
+
+/// A track or via of one of the lines.
+pub type Lines = [Vec<Piece>; 2];
+
+/// The wide track: the middle between the lines on each layer, and the vias between these parts.
+struct Middle<'a> {
+    legs: Vec<(usize, Vec<Vec2>)>,
+    vias: Vec<(Vec2, bool)>,
+    gates: [&'a Gate; 2],
+}
+
+/// Joins to a via or the like are looked for in steps of this.
+const STEP: f64 = 50_000.0;
+/// So far back from it.
+const BACK: f64 = 1_500_000.0;
+/// Lines that differ by less in length are as good as equal.
+const EVEN: f64 = 60_000.0;
+
+/// Makes lines of all pairs that were routed, takes the wide tracks off and puts the lines on. Gives
+/// the links that worked and what they became.
+pub fn split(router: &Router<'_>, tidy: &mut Tidy<'_>, links: &[Link]) -> Vec<(Link, Lines)> {
+    let task = router.task;
+    let mut out = Vec::new();
+    for link in links {
+        let pair = &task.pairs[link.pair];
+        let middle = middle_of(router, tidy, link.net);
+        tidy.take_off(|n| n == link.net);
+        tidy.drop_fans(link.net);
+        let Some(middle) = middle else {
+            router.say(|| format!("no way for pair {:?}", pair.nets));
+            continue;
+        };
+        let work = Splitter { task, world: &tidy.world, pair };
+        match work.lines(&middle) {
+            Ok(lines) => {
+                lines.iter().flatten().for_each(|p| {
+                    tidy.world.add(*p);
+                });
+                out.push((link.clone(), lines));
+            }
+            Err(why) => router.say(|| format!("pair {:?} cannot be split: {why}", pair.nets)),
+        }
+    }
+    out
+}
+
+/// Follows the tracks of a net from its first gate to the second one.
+fn middle_of<'a>(router: &'a Router<'_>, tidy: &Tidy<'_>, net: u32) -> Option<Middle<'a>> {
+    let route = &router.routes[net as usize];
+    let [wire] = &route.wires[..] else { return None };
+    let [Some((p, from)), Some((q, to))] = wire.pins else { return None };
+    let gate = |pin: u32, at: Vec2| router.task.pins[pin as usize].gates.iter().find(|g| g.at == at);
+    let gates = [gate(p, from.at)?, gate(q, to.at)?];
+    let mut left: Vec<(usize, Vec<Vec2>)> = tidy.strands.iter().filter(|s| s.net == net).map(|s| (s.layer, s.points.clone())).collect();
+    let vias: Vec<(Vec2, bool)> = tidy.vias.iter().filter(|v| v.net == net).map(|v| (v.at, v.is_small)).collect();
+    let mut legs: Vec<(usize, Vec<Vec2>)> = vec![(gates[0].layer, vec![from.at])];
+    let mut used = Vec::new();
+    while !left.is_empty() {
+        let (layer, points) = legs.last_mut()?;
+        let at = points[points.len() - 1];
+        let via = vias.iter().find(|v| v.0 == at);
+        let next = left.iter().position(|(l, p)| (*l == *layer || via.is_some()) && (p[0] == at || p[p.len() - 1] == at))?;
+        let (l, mut more) = left.swap_remove(next);
+        if more[0] != at { more.reverse() }
+        if l == *layer {
+            points.extend_from_slice(&more[1..]);
+        } else {
+            used.push(*via?);
+            legs.push((l, more));
+        }
+    }
+    let (layer, points) = legs.last()?;
+    if *layer != gates[1].layer || points[points.len() - 1] != to.at || used.len() != vias.len() {
+        return None;
+    }
+    legs.iter_mut().for_each(|l| l.1 = straightened(std::mem::take(&mut l.1)));
+    legs.iter().all(|l| l.1.len() > 1).then_some(Middle { legs, vias: used, gates })
+}
+
+fn unit(v: Vec2) -> Vec2 {
+    v.scaled(1.0 / v.length().max(1.0))
+}
+
+/// To the left of a direction, as [`Gate::side`] counts.
+fn left(way: Vec2) -> Vec2 {
+    Vec2::new(-way.y, way.x)
+}
+
+/// A line beside another one, with directions at its ends that may differ from its own.
+fn beside(path: &[Vec2], first: Vec2, last: Vec2, by: f64) -> Option<Vec<Vec2>> {
+    let mut ways = vec![first];
+    ways.extend(path.windows(2).map(|w| unit(w[1] - w[0])));
+    ways.push(last);
+    let mut points = path.to_vec();
+    // Sides that vanish inside of a bend are left out.
+    for _ in 0..path.len() {
+        let new: Vec<Vec2> = points.iter().enumerate().map(|(i, &p)| {
+            let (a, b) = (left(ways[i]), left(ways[i + 1]));
+            let sum = a + b;
+            // At a corner, the lines through both sides meet here.
+            p + sum.scaled(by / (sum.dot(a)).max(0.05))
+        }).collect();
+        let turned = (1..points.len()).find(|&i| (new[i] - new[i - 1]).dot(ways[i]) < 0.0);
+        let Some(i) = turned else { return Some(new) };
+        // The sides before and after it meet instead.
+        if i == 1 || i + 1 >= points.len() {
+            return None;
+        }
+        let (a, d, b, e) = (points[i - 2], ways[i - 1], points[i + 1], ways[i + 1]);
+        let turn = d.cross(e);
+        if turn.abs() < 0.01 {
+            return None;
+        }
+        points[i - 1] = a + d.scaled((b - a).cross(e) / turn);
+        points.remove(i);
+        ways.remove(i);
+    }
+    None
+}
+
+fn length(p: &[Vec2]) -> f64 {
+    p.windows(2).map(|w| (w[1] - w[0]).length()).sum()
+}
+
+struct Splitter<'a> {
+    task: &'a Task,
+    world: &'a World<'a>,
+    pair: &'a Pair,
+}
+
+impl Splitter<'_> {
+    fn piece(&self, line: usize, layer: usize, half: f64, a: Vec2, b: Vec2) -> Piece {
+        Piece { net: self.pair.nets[line], layers: 1 << layer, a, b, half, drill: 0.0 }
+    }
+
+    fn fits(&self, line: usize, layer: usize, half: f64, path: &[Vec2]) -> bool {
+        path.windows(2).all(|w| self.world.fits(&self.piece(line, layer, half, w[0], w[1])))
+    }
+
+    fn lines(&self, m: &Middle<'_>) -> Result<Lines, String> {
+        let class = &self.task.classes[self.task.nets[self.pair.nets[0] as usize].class];
+        let count = m.legs.len();
+        // The positive line stays on the same side all the way.
+        let side = if m.gates[0].side() { 1.0 } else { -1.0 };
+        let mut paths: [Vec<Vec<Vec2>>; 2] = [Vec::new(), Vec::new()];
+        for (i, (layer, points)) in m.legs.iter().enumerate() {
+            let own = |k: usize| unit(points[k + 1] - points[k]);
+            let first = if i == 0 { m.gates[0].way } else { own(0) };
+            let last = if i + 1 == count { m.gates[1].way.scaled(-1.0) } else { own(points.len() - 2) };
+            for (line, sign) in [(0, side), (1, -side)] {
+                let path = beside(points, first, last, sign * self.pair.pitch(*layer) / 2.0).ok_or("too tight a bend")?;
+                paths[line].push(path);
+            }
+        }
+        // From the pads to the gates.
+        for line in 0..2 {
+            for (g, i) in [(0, 0), (1, count - 1)] {
+                let path = &mut paths[line][i];
+                if g == 1 { path.reverse() }
+                let mut fan = m.gates[g].fans[line].clone();
+                let end = fan.pop().unwrap();
+                let way = m.gates[g].way;
+                if (path[0] - end).cross(way).abs() > 10.0 || fan.last().is_some_and(|f| (path[0] - *f).dot(way) < 0.0) {
+                    return Err(format!("the end at gate {g} is off by {:.0}", (path[0] - end).cross(way)));
+                }
+                fan.append(path);
+                *path = fan;
+                if g == 1 { path.reverse() }
+            }
+        }
+        let mut vias: Vec<([Vec2; 2], ViaSize)> = Vec::new();
+        for (i, &(at, is_small)) in m.vias.iter().enumerate() {
+            let size = class.small_via.filter(|_| is_small).unwrap_or(class.via);
+            let places = self.join(&mut paths, i, at, size, [m.legs[i].0, m.legs[i + 1].0]).ok_or("no room for its vias")?;
+            vias.push((places, size));
+        }
+        for path in paths.iter_mut().flatten() {
+            *path = straightened(path.iter().map(|p| p.round().vec()).collect());
+        }
+        let halves = |i: usize| self.pair.width[m.legs[i].0] / 2.0;
+        self.make_even(&mut paths, m, &halves);
+        let mut out: Lines = [Vec::new(), Vec::new()];
+        for line in 0..2 {
+            for (i, path) in paths[line].iter().enumerate() {
+                let layer = m.legs[i].0;
+                for w in path.windows(2) {
+                    let half = self.half_at(m, line, i, w[0], w[1]).unwrap_or(halves(i));
+                    out[line].push(self.piece(line, layer, half, w[0], w[1]));
+                }
+            }
+            for (at, size) in &vias {
+                let layers = (1u32 << self.task.layers.len()) - 1;
+                out[line].push(Piece { net: self.pair.nets[line], layers, a: at[line], b: at[line], half: size.width / 2.0, drill: size.drill });
+            }
+        }
+        if let Some(p) = out.iter().flatten().find(|p| !self.world.fits(p)) {
+            return Err(format!("{:.0} nm are missing for {p:?}", self.world.missing(p, true)));
+        }
+        if let Some((a, b, gap)) = self.too_close(&out) {
+            return Err(format!("its lines come as close as {gap:.0} at {:?} and {:?}", a.a, b.a));
+        }
+        Ok(out)
+    }
+
+    /// The width of fans, where it differs.
+    fn half_at(&self, m: &Middle<'_>, line: usize, leg: usize, a: Vec2, b: Vec2) -> Option<f64> {
+        let ends = [(0, 0), (1, m.legs.len() - 1)];
+        let gate = ends.iter().filter(|e| e.1 == leg).map(|e| m.gates[e.0]).find(|g| {
+            let fan = &g.fans[line];
+            let is_on = |p: Vec2| fan.windows(2).any(|w| crate::solid::point_to_side(p, w[0], w[1]) < 1_000.0);
+            is_on(a) && is_on(b)
+        })?;
+        Some(gate.half)
+    }
+
+    /// Two pieces of different lines that are closer than the rules allow, and their gap.
+    fn too_close(&self, lines: &Lines) -> Option<(Piece, Piece, f64)> {
+        let class = self.task.nets[self.pair.nets[0] as usize].class;
+        let clearance = self.task.between[class][class];
+        for a in &lines[0] {
+            for b in &lines[1] {
+                if a.layers & b.layers == 0 {
+                    continue;
+                }
+                let need = if a.drill > 0.0 && b.drill > 0.0 {
+                    clearance.via.max((a.drill + b.drill) / 2.0 + self.task.hole_gap - a.half - b.half)
+                } else if a.drill > 0.0 || b.drill > 0.0 {
+                    let hole = a.drill.max(b.drill) / 2.0 + self.task.hole_to_copper - a.half.max(b.half);
+                    clearance.via.max(hole)
+                } else {
+                    let layer = a.layers.trailing_zeros() as usize;
+                    clearance.track.min(self.pair.gap[layer])
+                };
+                let gap = side_to_side(a.a, a.b, b.a, b.b) - a.half - b.half;
+                if gap < need - SLACK - 1.0 {
+                    return Some((*a, *b, gap));
+                }
+            }
+        }
+        None
+    }
+
+    /// Finds places for both vias between two legs, and leads the lines there.
+    fn join(&self, paths: &mut [Vec<Vec<Vec2>>; 2], i: usize, at: Vec2, size: ViaSize, layers: [usize; 2]) -> Option<[Vec2; 2]> {
+        const FEW: usize = 12;
+        let class = self.task.nets[self.pair.nets[0] as usize].class;
+        let clearance = self.task.between[class][class];
+        let pitch = self.pair.pitch(layers[0]).max(self.pair.pitch(layers[1]));
+        let apart = via_pitch(size, clearance.via, self.task.hole_gap, pitch);
+        let every = (1u32 << self.task.layers.len()) - 1;
+        let mut best: Option<(f64, [Vec2; 2], [[Vec<Vec2>; 2]; 2])> = None;
+        for turn in 0..16 {
+            let way = Vec2::new(1.0, 0.0).rotated(Angle(22.5 * turn as f64)).scaled(apart / 2.0 + 500.0);
+            let places = [(at + way).round().vec(), (at - way).round().vec()];
+            let via = |line: usize| Piece { net: self.pair.nets[line], layers: every, a: places[line], b: places[line], half: size.width / 2.0, drill: size.drill };
+            if !(0..2).all(|line| self.world.fits(&via(line))) {
+                continue;
+            }
+            // For each of both legs, a way for each line that keeps clear of the other one.
+            let mut both: [Option<(f64, [Vec<Vec2>; 2])>; 2] = [None, None];
+            for (k, found) in both.iter_mut().enumerate() {
+                let layer = layers[k];
+                let half = self.pair.width[layer] / 2.0;
+                let ways: [Vec<(f64, Vec<Vec2>)>; 2] = [0, 1].map(|line| {
+                    let mut path = paths[line][i + k].clone();
+                    if k == 1 { path.reverse() }
+                    let other = places[1 - line];
+                    let mut ways = leads(&path, places[line], half);
+                    ways.retain(|w| {
+                        let keeps_off = w.1.windows(2).all(|s| side_to_side(s[0], s[1], other, other) >= half + size.width / 2.0 + clearance.via);
+                        keeps_off
+                    });
+                    let mut good = Vec::new();
+                    for w in ways {
+                        if self.fits(line, layer, half, &w.1) {
+                            good.push(w);
+                            if good.len() == FEW {
+                                break;
+                            }
+                        }
+                    }
+                    good
+                });
+                for a in &ways[0] {
+                    for b in &ways[1] {
+                        let cost = a.0 + b.0 + 0.5 * (length(&a.1) - length(&b.1)).abs();
+                        let need = 2.0 * half + self.pair.gap[layer].min(clearance.track) - 1.0;
+                        let is_clear = || a.1.windows(2).all(|s| b.1.windows(2).all(|t| side_to_side(s[0], s[1], t[0], t[1]) >= need));
+                        if found.as_ref().is_none_or(|f| cost < f.0) && is_clear() {
+                            *found = Some((cost, [a.1.clone(), b.1.clone()]));
+                        }
+                    }
+                }
+            }
+            let [Some(a), Some(b)] = both else { continue };
+            let cost = a.0 + b.0;
+            if best.as_ref().is_none_or(|b| cost < b.0) {
+                best = Some((cost, places, [a.1, b.1]));
+            }
+        }
+        let (_, places, ways) = best?;
+        for (k, lines) in ways.into_iter().enumerate() {
+            for (line, mut path) in lines.into_iter().enumerate() {
+                if k == 1 { path.reverse() }
+                paths[line][i + k] = path;
+            }
+        }
+        Some(places)
+    }
+
+    /// Adds small detours to the shorter line.
+    fn make_even(&self, paths: &mut [Vec<Vec<Vec2>>; 2], m: &Middle<'_>, half: &dyn Fn(usize) -> f64) {
+        /// The highest detour.
+        const HIGH: f64 = 600_000.0;
+        /// What one that is as high as wide and slanted on both sides adds to the length.
+        const GAIN: f64 = 2.0 * (std::f64::consts::SQRT_2 - 1.0);
+        let long = |paths: &[Vec<Vec<Vec2>>; 2], line: usize| paths[line].iter().map(|p| length(p)).sum::<f64>();
+        let off = long(paths, 0) - long(paths, 1);
+        if off.abs() < EVEN {
+            return;
+        }
+        let line = if off < 0.0 { 0 } else { 1 };
+        let least = (off.abs() / (GAIN * HIGH)).ceil().max(1.0) as usize;
+        for count in least..least + 12 {
+            let high = off.abs() / (GAIN * count as f64);
+            if high < 60_000.0 {
+                break;
+            }
+            if let Some(new) = self.detours(paths, line, count, high, m, half) {
+                paths[line] = new;
+                return;
+            }
+        }
+    }
+
+    /// Puts some detours of one height into a line, away from the other line.
+    fn detours(&self, paths: &[Vec<Vec<Vec2>>; 2], line: usize, count: usize, high: f64, m: &Middle<'_>, half: &dyn Fn(usize) -> f64) -> Option<Vec<Vec<Vec2>>> {
+        let mut out = paths[line].clone();
+        let mut left_over = count;
+        let side = if m.gates[0].side() == (line == 0) { 1.0 } else { -1.0 };
+        for (i, path) in out.iter_mut().enumerate() {
+            let layer = m.legs[i].0;
+            let half = half(i);
+            let flat = (6.0 * half).max(300_000.0);
+            let long = 2.0 * high + flat;
+            let mut new = vec![path[0]];
+            for (k, w) in path.windows(2).enumerate() {
+                let d = w[1] - w[0];
+                let whole = d.length();
+                let way = unit(d);
+                let out_way = left(way).scaled(side * high);
+                // Not right at corners, nor on pads.
+                let mut at = flat;
+                let is_end = (i == 0 && k == 0) || (i + 1 == paths[line].len() && k + 2 == path.len());
+                while left_over > 0 && !is_end && at + long + flat <= whole {
+                    let p = |t: f64| w[0] + way.scaled(t);
+                    let bump = [p(at), p(at + high) + out_way, p(at + high + flat) + out_way, p(at + long)].map(|p| p.round().vec());
+                    if self.fits(line, layer, half, &bump) {
+                        new.extend(bump);
+                        left_over -= 1;
+                        at += long + flat;
+                    } else {
+                        at += STEP;
+                    }
+                }
+                new.push(w[1]);
+            }
+            *path = new;
+        }
+        (left_over == 0).then_some(out)
+    }
+}
+
+/// Ways to lead the end of a line to a place next to it, the best first.
+fn leads(path: &[Vec2], to: Vec2, half: f64) -> Vec<(f64, Vec<Vec2>)> {
+    let mut out: Vec<(f64, Vec<Vec2>)> = Vec::new();
+    let whole = length(path);
+    for i in 0..=(BACK.min(0.9 * whole) / STEP) as usize {
+        // The line without its last bit.
+        let mut back = i as f64 * STEP;
+        let mut kept = path.to_vec();
+        while kept.len() > 1 {
+            let (a, b) = (kept[kept.len() - 2], kept[kept.len() - 1]);
+            let long = (b - a).length();
+            if long > back {
+                *kept.last_mut().unwrap() = b + (a - b).scaled(back / long);
+                break;
+            }
+            back -= long;
+            kept.pop();
+        }
+        if kept.len() < 2 {
+            break;
+        }
+        let from = kept[kept.len() - 1];
+        let mut ways: Vec<Vec<Vec2>> = crate::tidy::elbows(from, to).into_iter().map(|e| vec![e, to]).collect();
+        if is_octilinear(to - from) {
+            ways = vec![vec![to]];
+        }
+        for more in ways {
+            let mut all = kept.clone();
+            all.extend(more);
+            let all = straightened(all);
+            let bends: f64 = all.windows(3).map(|w| crate::tidy::corner(w[0], w[1], w[2], half)).sum();
+            let is_sharp = all.windows(3).any(|w| unit(w[1] - w[0]).dot(unit(w[2] - w[1])) < -0.01);
+            if !is_sharp {
+                out.push((length(&all) + bends, all));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
