@@ -51,6 +51,10 @@ fn main() -> Outcome<()> {
     // Where courses put their projects.
     app.home = std::env::var_os("ECAD_HOME").map(Into::into);
     app.recent = ecad_app::recent::load();
+    // Scripts that are kept in a file.
+    if let Some(file) = std::env::var_os("ECAD_SCRIPTS") {
+        app.scripts.load(file.into());
+    }
     let mut run = Run { app, stage, texture, size, now: 0.0, took: 0.0 };
     if board != "-" {
         let from = Instant::now();
@@ -113,9 +117,6 @@ fn key(name: &str) -> Outcome<Key> {
         ("escape", ..) => Key::Escape,
         ("enter", ..) => Key::Enter,
         ("tab", ..) => Key::Tab,
-        ("f1", ..) => Key::F1,
-        ("f8", ..) => Key::F8,
-        ("f9", ..) => Key::F9,
         ("home", ..) => Key::Home,
         ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,
@@ -123,7 +124,9 @@ fn key(name: &str) -> Outcome<Key> {
         ("backspace", ..) => Key::Backspace,
         ("pageup", ..) => Key::PageUp,
         ("pagedown", ..) => Key::PageDown,
+        ("space", ..) => Key::Space,
         (_, Some(c), None) => Key::Letter(c),
+        (_, Some('f'), _) => Key::F(name[1..].parse()?),
         _ => return Err(format!("unknown key '{name}'").into()),
     })
 }

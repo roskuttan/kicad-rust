@@ -1,0 +1,567 @@
+//! What the search works on: parts as boxes and pins, the room they have, and what they should be
+//! near to. Everything is worked out once for each way a part can lie.
+
+use crate::Options;
+use crate::cover::cover;
+use crate::region::Region;
+use ecad_board::{Board, Footprint, Layer, LayerSet, NetId, Pad, PadKind, Zone};
+use ecad_congest::{Layout, Net, Pin};
+use ecad_geom::{Angle, MM, Nm, Pt, Rect, pt};
+use ecad_poly::{PolySet, Ring};
+use ecad_roles::{Bond, BondKind, Kind, NetKind, Roles};
+use ecad_rules::{NoShapes, Rules, Size};
+use ecad_sexpr::NodeId;
+use ecad_shape::closed::{board_area, courtyard};
+use ecad_shape::item::{drawing, pad_copper, ring_of};
+
+pub const FRONT: usize = 0;
+pub const BACK: usize = 1;
+
+/// Quarter turns, and the same again on the other side of the board.
+pub const POSES: usize = 8;
+
+const MAX_ERROR: Nm = 10_000;
+/// Around parts that say nothing about the room they need.
+const AROUND: Nm = 250_000;
+
+/// KiCad makes courtyards smaller by this much before it compares them.
+const YARD_SLACK: Nm = 5_000;
+
+/// Where a part is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Place {
+    pub at: Pt,
+    /// Quarter turns beyond [`Part::base`], and 4 more on the other side than [`Part::side`].
+    pub pose: u8,
+}
+
+/// A part in one of its poses, around its origin.
+#[derive(Clone, Debug, Default)]
+pub struct Shape {
+    /// The room it takes on the front and on the back.
+    pub boxes: [Vec<Rect>; 2],
+    pub bounds: [Rect; 2],
+    /// What has to be on the board, on either side.
+    pub inside: Vec<(u8, Rect)>,
+    /// In the order of [`Part::pads`].
+    pub pins: Vec<PinShape>,
+    /// Around all of it.
+    pub extent: Rect,
+    /// Around its pads, or around all of it if it has none.
+    pub copper: Rect,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PinShape {
+    pub at: Pt,
+    pub half: (Nm, Nm),
+    pub layers: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub node: NodeId,
+    pub kind: Kind,
+    pub reference: String,
+    /// The angle of the first pose.
+    pub base: Angle,
+    /// The angle it had.
+    pub angle: Angle,
+    /// The side it was on, [`FRONT`] or [`BACK`].
+    pub side: usize,
+    pub start: Place,
+    pub is_fixed: bool,
+    pub shapes: Vec<Shape>,
+    /// Its pads that are pins, as places in [`Footprint::pads`].
+    pub pads: Vec<u32>,
+    /// Their numbers.
+    pub numbers: Vec<String>,
+    /// Where its pins start in [`Layout::pins`].
+    pub first_pin: u32,
+    /// In square millimetres, on the side it is on.
+    pub area: f64,
+}
+
+/// Two pins that should be near each other, as places in [`Layout::pins`].
+#[derive(Clone, Copy, Debug)]
+pub struct Pull {
+    pub kind: BondKind,
+    pub parts: [u32; 2],
+    /// As places in [`Part::pads`].
+    pub pins: [u32; 2],
+    pub back: Option<[u32; 2]>,
+    /// How many millimetres of ordinary track a millimetre between them is worth.
+    pub weight: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Problem {
+    pub parts: Vec<Part>,
+    pub region: Region,
+    pub layout: Layout,
+    pub pulls: Vec<Pull>,
+    /// For each part, its places in `pulls`.
+    pub pulls_of: Vec<Vec<u32>>,
+    /// For each pin, its part and its place there.
+    pub owner: Vec<(u32, u32)>,
+    /// For each net, its pins. Empty for nets that a plane feeds.
+    pub pins_of: Vec<Vec<u32>>,
+    pub roles: Roles,
+    /// What a millimetre away from its first place costs a part, in millimetres of track.
+    pub staying: f64,
+    /// The board has no closed outline, so a rectangle stands for it.
+    pub has_no_outline: bool,
+}
+
+fn weight(kind: BondKind) -> f64 {
+    match kind {
+        BondKind::HotLoop => 8.0,
+        BondKind::Switching => 5.0,
+        BondKind::Clock => 4.0,
+        BondKind::ClockLoad => 4.0,
+        BondKind::Decoupling => 4.0,
+        BondKind::Bridge => 3.0,
+        BondKind::Sensitive => 3.0,
+        BondKind::Protection => 3.0,
+        BondKind::Filter => 2.0,
+        BondKind::Bulk => 1.5,
+    }
+}
+
+/// Turns a box by quarter turns, counterclockwise as seen on the screen.
+fn turned(r: Rect, quarters: usize) -> Rect {
+    let angle = Angle(90.0 * quarters as f64);
+    Rect::of([r.min.rotated(angle), r.max.rotated(angle)])
+}
+
+/// Turned over top to bottom, as flipping a part changes its own coordinates.
+fn mirrored(r: Rect) -> Rect {
+    Rect { min: pt(r.min.x, -r.max.y), max: pt(r.max.x, -r.min.y) }
+}
+
+pub fn shifted(r: &Rect, by: Pt) -> Rect {
+    Rect { min: r.min + by, max: r.max + by }
+}
+
+struct Builder {
+    /// Half of the least clearance between copper.
+    half_clearance: Nm,
+    edge_clearance: Nm,
+    /// How many copper layers hold tracks.
+    track_layers: u32,
+}
+
+impl Builder {
+    /// The bits of a pad's copper among the layers for tracks.
+    fn layer_bits(&self, pad: &Pad) -> u32 {
+        if pad.layers.contains(Layer::F_CU) && pad.layers.contains(Layer::B_CU) {
+            return (1 << self.track_layers) - 1;
+        }
+        if pad.layers.contains(Layer::B_CU) { 1 << (self.track_layers - 1) } else { 1 }
+    }
+
+    /// The pad's copper around the part's origin, turned to the first pose.
+    fn pad_box(&self, f: &Footprint, base: Angle, pad: &Pad) -> Rect {
+        let on = if pad.layers.contains(Layer::F_CU) { Layer::F_CU } else { Layer::B_CU };
+        let shapes = pad_copper(pad, pad.stack.on(on), MAX_ERROR);
+        let mut points = Vec::new();
+        for s in &shapes {
+            let b = s.bounds();
+            points.extend([b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)]);
+        }
+        let hole = pad.drill.map_or(0, |d| d.size.x.max(d.size.y) / 2);
+        points.extend([pad.position - pt(hole, hole), pad.position + pt(hole, hole)]);
+        // Corners of a pad that lies aslant would be too far out if its box were turned back.
+        let level = (pad.angle.0 - f.transform.rotate.0 + base.0).rem_euclid(90.0) == 0.0;
+        if level && !shapes.is_empty() && f.transform.rotate.0.rem_euclid(90.0) != base.0.rem_euclid(90.0) {
+            let copper = pad.stack.on(on);
+            let own = Angle(pad.angle.0 - f.transform.rotate.0 + base.0);
+            let at = f.transform.invert(ecad_shape::item::pad_center(pad, copper)).rotated(base);
+            let half = pt(copper.size.x / 2, copper.size.y / 2).rotated(own);
+            return Rect::of([at - half, at + half]);
+        }
+        Rect::of(points.into_iter().map(|p| f.transform.invert(p).rotated(base)))
+    }
+
+    fn courtyard(&self, f: &Footprint, base: Angle, side: Layer) -> Vec<Rect> {
+        let closed = courtyard(f, side);
+        if !closed.is_good {
+            return Vec::new();
+        }
+        let local = |ring: &Ring| -> Ring {
+            ring.iter().map(|&p| f.transform.invert(p).rotated(base)).collect()
+        };
+        let boxes = closed.area.polygons.iter().flat_map(|p| cover(&local(&p.outline)));
+        boxes.map(|b| b.grown(YARD_SLACK)).collect()
+    }
+
+    /// What is drawn of a part without a courtyard.
+    fn body(&self, f: &Footprint, base: Angle) -> Rect {
+        let drawn = f.shapes.iter().filter(|s| {
+            [Layer::F_FAB, Layer::B_FAB, Layer::F_SILK, Layer::B_SILK].iter().any(|&l| s.layers.contains(l))
+        });
+        let shapes = drawn.flat_map(|s| drawing(&s.geometry, s.width, false, MAX_ERROR));
+        let corners = shapes.flat_map(|s| {
+            let b = s.bounds();
+            [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)]
+        });
+        Rect::of(corners.map(|p| f.transform.invert(p).rotated(base)))
+    }
+
+    /// The first pose of a part, on the side it is on.
+    fn shape(&self, f: &Footprint, kind: Kind, base: Angle, side: usize) -> (Shape, Vec<u32>) {
+        let mut shape = Shape::default();
+        if kind == Kind::Graphic {
+            return (shape, Vec::new());
+        }
+        let layers = [Layer::F_COURTYARD, Layer::B_COURTYARD];
+        for on in [FRONT, BACK] {
+            shape.boxes[on] = self.courtyard(f, base, layers[on]);
+        }
+        let mut pads = Vec::new();
+        let mut copper = Rect::EMPTY;
+        let has_courtyard = !shape.boxes[side].is_empty();
+        let mut loose = Vec::new();
+        for (i, p) in f.pads.iter().enumerate() {
+            let has_copper = !(p.layers & LayerSet::ALL_COPPER).is_empty() && p.kind != PadKind::Mechanical;
+            let size = self.pad_box(f, base, p);
+            let (front, back) = (p.layers.contains(Layer::F_CU), p.layers.contains(Layer::B_CU));
+            let through = p.drill.is_some() || (front && back);
+            for on in [FRONT, BACK] {
+                if (has_copper || p.drill.is_some()) && (through || [front, back][on]) {
+                    let grown = size.grown(self.half_clearance);
+                    let held = shape.boxes[on].iter().any(|b| b.contains(grown.min) && b.contains(grown.max));
+                    if !held {
+                        loose.push((on, grown));
+                    }
+                }
+            }
+            if has_copper || p.drill.is_some() {
+                copper = copper.union(size);
+            }
+            if has_copper && p.net != NetId::NONE {
+                pads.push(i as u32);
+                let middle = pt(size.min.x / 2 + size.max.x / 2, size.min.y / 2 + size.max.y / 2);
+                let (w, h) = size.size();
+                shape.pins.push(PinShape {
+                    at: middle,
+                    half: ((w / 2) as Nm, (h / 2) as Nm),
+                    layers: self.layer_bits(p),
+                });
+            }
+        }
+        if !has_courtyard && kind != Kind::MountingHole {
+            let all = self.body(f, base).union(copper).grown(AROUND / 2);
+            if !all.is_empty() {
+                shape.boxes[side].push(all);
+            }
+        } else {
+            // Rows of pads outside a courtyard are rare, and one box for all of a side will do unless
+            // it is on the other side, where only the holes are.
+            for on in [FRONT, BACK] {
+                let boxes = loose.iter().filter(|l| l.0 == on).map(|l| l.1);
+                shape.boxes[on].extend(boxes);
+            }
+        }
+        if !has_courtyard {
+            shape.boxes[1 - side].extend(loose.iter().filter(|l| l.0 != side).map(|l| l.1));
+        }
+        for on in [FRONT, BACK] {
+            shape.boxes[on] = joined(std::mem::take(&mut shape.boxes[on]));
+            shape.inside.extend(shape.boxes[on].iter().map(|b| (on as u8, *b)));
+        }
+        // Such as the room around an antenna. It may hang over the edge.
+        for (area, sides) in f.zones.iter().filter_map(keep_out) {
+            for on in [FRONT, BACK].into_iter().filter(|&on| sides[on]) {
+                let ring = |r: &Ring| r.iter().map(|&p| f.transform.invert(p).rotated(base)).collect::<Ring>();
+                shape.boxes[on].extend(area.polygons.iter().flat_map(|p| cover(&ring(&p.outline))));
+            }
+        }
+        for on in [FRONT, BACK] {
+            shape.bounds[on] = shape.boxes[on].iter().fold(Rect::EMPTY, |a, b| a.union(*b));
+            shape.extent = shape.extent.union(shape.bounds[on]);
+        }
+        let near_edge = copper.grown(self.edge_clearance);
+        if !copper.is_empty() && !shape.boxes[side].iter().any(|b| b.contains(near_edge.min) && b.contains(near_edge.max)) {
+            shape.inside.push((side as u8, near_edge));
+        }
+        shape.copper = if copper.is_empty() { shape.extent } else { copper };
+        (shape, pads)
+    }
+
+    fn poses(&self, first: Shape) -> Vec<Shape> {
+        let turn = |s: &Shape, q: usize| {
+            let pin = |p: &PinShape| PinShape {
+                at: p.at.rotated(Angle(90.0 * q as f64)),
+                half: if q % 2 == 1 { (p.half.1, p.half.0) } else { p.half },
+                ..*p
+            };
+            Shape {
+                boxes: [0, 1].map(|on| s.boxes[on].iter().map(|b| turned(*b, q)).collect()),
+                bounds: s.bounds.map(|b| if b.is_empty() { b } else { turned(b, q) }),
+                inside: s.inside.iter().map(|(on, b)| (*on, turned(*b, q))).collect(),
+                pins: s.pins.iter().map(pin).collect(),
+                extent: if s.extent.is_empty() { s.extent } else { turned(s.extent, q) },
+                copper: if s.copper.is_empty() { s.copper } else { turned(s.copper, q) },
+            }
+        };
+        let all = (1u32 << self.track_layers) - 1;
+        let other_side = |bits: u32| (bits.reverse_bits() >> (32 - self.track_layers)) & all;
+        let flip = |b: &Rect| if b.is_empty() { *b } else { mirrored(*b) };
+        let over = Shape {
+            boxes: [1, 0].map(|on| first.boxes[on].iter().map(flip).collect()),
+            bounds: [flip(&first.bounds[1]), flip(&first.bounds[0])],
+            inside: first.inside.iter().map(|(on, b)| (1 - on, flip(b))).collect(),
+            pins: first.pins.iter().map(|p| PinShape {
+                at: pt(p.at.x, -p.at.y),
+                half: p.half,
+                layers: other_side(p.layers),
+            }).collect(),
+            extent: flip(&first.extent),
+            copper: flip(&first.copper),
+        };
+        (0..POSES).map(|i| if i < 4 { turn(&first, i) } else { turn(&over, i - 4) }).collect()
+    }
+}
+
+/// Leaves out boxes that lie in others.
+fn joined(boxes: Vec<Rect>) -> Vec<Rect> {
+    let holds = |a: &Rect, b: &Rect| a.contains(b.min) && a.contains(b.max);
+    let mut out: Vec<Rect> = Vec::new();
+    for b in boxes {
+        if !out.iter().any(|o| holds(o, &b)) {
+            out.retain(|o| !holds(&b, o));
+            out.push(b);
+        }
+    }
+    out
+}
+
+/// The nets that a plane or a large fill feeds, and how many copper layers are left for tracks.
+fn planes(board: &Board, roles: &Roles, copper: &[Layer], area: f64) -> (Vec<bool>, u32) {
+    let mut is_plane = vec![false; board.nets.len()];
+    let mut covered = vec![0.0; copper.len()];
+    let mut has_fills = false;
+    for z in board.zones.iter().filter(|z| z.keepout.is_none() && z.teardrop.is_none()) {
+        let Some(outline) = z.outline.first() else { continue };
+        let size = ecad_poly::ring_area(&ring_of(outline)).abs() / area.max(1.0);
+        let power = roles.kind(z.net) != NetKind::Signal;
+        if z.net != NetId::NONE && power && size > 0.3 {
+            is_plane[z.net.0 as usize] = true;
+            has_fills = true;
+            for (i, _) in copper.iter().enumerate().filter(|(_, l)| z.layers.contains(**l)) {
+                covered[i] += size;
+            }
+        }
+    }
+    let inner = |i: usize| i > 0 && i + 1 < copper.len();
+    let is_power = |l: &Layer| board.layers.iter().any(|d| d.layer == *l && d.kind == "power");
+    let mut taken = (0..copper.len()).filter(|&i| inner(i) && (covered[i] > 0.6 || is_power(&copper[i]))).count();
+    if !has_fills {
+        // A board that is only starting. Ground gets a fill on nearly every board, and with inner
+        // layers the main supply does too.
+        for (net, on) in is_plane.iter_mut().enumerate() {
+            *on = roles.kind(NetId(net as u32)) == NetKind::Ground && copper.len() > 1;
+        }
+        if copper.len() >= 4 {
+            let supplies = (0..board.nets.len()).filter(|&n| roles.kind(NetId(n as u32)) == NetKind::Supply);
+            if let Some(main) = supplies.max_by_key(|&n| roles.nets[n].pads.len()) {
+                is_plane[main] = true;
+            }
+            taken = taken.max(copper.len() / 2 - 1).min(copper.len() - 2);
+        }
+    }
+    (is_plane, (copper.len() - taken).clamp(1, 31) as u32)
+}
+
+/// Around everything if nobody drew a board: a rectangle with enough room for the parts.
+fn stand_in(board: &Board, parts: f64) -> PolySet {
+    let all = Rect::of(board.footprints.iter().map(|f| f.transform.translate));
+    let middle = if all.is_empty() { pt(0, 0) } else { pt(all.min.x / 2 + all.max.x / 2, all.min.y / 2 + all.max.y / 2) };
+    let height = ((parts * 2.5 / 1.5).sqrt().max(10.0) * f64::from(MM)) as Nm;
+    let half = pt(height * 3 / 4, height / 2);
+    let r = Rect { min: middle - half, max: middle + half };
+    vec![r.min, pt(r.max.x, r.min.y), r.max, pt(r.min.x, r.max.y)].into()
+}
+
+impl Problem {
+    pub fn new(board: &Board, roles: Roles, options: &Options) -> Problem {
+        let rules = Rules::load(board, &NoShapes);
+        let setup = &rules.settings.setup;
+        let copper: Vec<Layer> = {
+            let mut all: Vec<Layer> = board.layers.iter().map(|l| l.layer).filter(|l| l.is_copper()).collect();
+            all.sort_by_key(|l| l.copper_depth());
+            all
+        };
+        let closed = board_area(board, MAX_ERROR);
+        let has_no_outline = !closed.is_good || closed.area.is_empty();
+        let size = if has_no_outline { f64::MAX } else { closed.area.area().abs() };
+        let (is_plane, track_layers) = planes(board, &roles, &copper, size);
+        let class = |net: usize| rules.net_class(NetId(net as u32));
+        let clearance = class(0).get(Size::Clearance).unwrap_or(200_000).max(setup.clearance);
+        let builder = Builder {
+            half_clearance: clearance / 2,
+            edge_clearance: setup.edge_clearance.max(0),
+            track_layers,
+        };
+
+        let stays = what_stays(board, &roles, options, (!has_no_outline).then_some(&closed.area));
+        let mut pins: Vec<Pin> = Vec::new();
+        let mut parts: Vec<Part> = Vec::with_capacity(board.footprints.len());
+        for (f, role) in board.footprints.iter().zip(&roles.parts) {
+            let side = if f.side == Layer::B_CU { BACK } else { FRONT };
+            let is_fixed = stays[parts.len()];
+            let angle = f.transform.rotate.normalized().0;
+            // A part that lies aslant stays so if it stays, and is put straight if it moves.
+            let quarters = (angle / 90.0).round();
+            let stays = is_fixed || options.keep_angles;
+            let base = if stays { angle - (angle / 90.0).floor() * 90.0 } else { 0.0 };
+            let turns = if stays { (angle / 90.0).floor() } else { quarters };
+            let start = Place { at: f.transform.translate, pose: (turns as u8) % 4 };
+            let (first, pads) = builder.shape(f, role.kind, Angle(base), side);
+            let area = |r: &Rect| r.size().0 as f64 * r.size().1 as f64 / f64::from(MM).powi(2);
+            let area = first.boxes[side].iter().map(area).sum();
+            let shapes = builder.poses(first);
+            let first_pin = pins.len() as u32;
+            let at = &shapes[start.pose as usize];
+            pins.extend(at.pins.iter().zip(&pads).map(|(p, &pad)| Pin {
+                net: Some(f.pads[pad as usize].net.0),
+                at: p.at + start.at,
+                half: p.half,
+                layers: p.layers,
+            }));
+            parts.push(Part {
+                node: f.node,
+                kind: role.kind,
+                reference: role.reference.clone(),
+                base: Angle(base),
+                angle: Angle(angle),
+                side,
+                start,
+                is_fixed: is_fixed || pads.is_empty() && first_is_empty(&shapes[0]),
+                shapes,
+                numbers: pads.iter().map(|&p| f.pads[p as usize].number.clone()).collect(),
+                pads,
+                first_pin,
+                area,
+            });
+        }
+
+        // Without parts on the back, the room of pins there says nothing that the front does not.
+        for side in [FRONT, BACK] {
+            let lives = |p: &Part| p.side == side && p.kind != Kind::MountingHole && !p.shapes[0].boxes[side].is_empty();
+            if !options.both_sides && !parts.iter().any(lives) {
+                for shape in parts.iter_mut().flat_map(|p| &mut p.shapes) {
+                    shape.boxes[side].clear();
+                    shape.bounds[side] = Rect::EMPTY;
+                }
+            }
+        }
+
+        let area = match has_no_outline {
+            true => stand_in(board, parts.iter().map(|p| p.area).sum()),
+            false => closed.area,
+        };
+        let fixed = board.footprints.iter().zip(&parts).filter(|(_, p)| p.is_fixed);
+        let zones = board.zones.iter().chain(fixed.flat_map(|(f, _)| &f.zones));
+        let blocked: Vec<_> = zones.filter_map(keep_out).collect();
+        let region = Region::new(&area, &blocked);
+        let nets = (0..board.nets.len()).map(|n| Net {
+            pitch: class(n).get(Size::TrackWidth).unwrap_or(200_000).max(setup.track_width)
+                + class(n).get(Size::Clearance).unwrap_or(200_000).max(setup.clearance),
+            plane: is_plane[n],
+        });
+        let layout = Layout {
+            outline: area.rings().cloned().collect(),
+            layers: track_layers,
+            nets: nets.collect(),
+            pins,
+            blocks: Vec::new(),
+        };
+        let own = |(i, p): (usize, &Part)| (0..p.pads.len()).map(move |k| (i as u32, k as u32)).collect::<Vec<_>>();
+        let owner = parts.iter().enumerate().flat_map(own).collect();
+        let mut pins_of = vec![Vec::new(); layout.nets.len()];
+        for (i, pin) in layout.pins.iter().enumerate() {
+            if let Some(net) = pin.net.filter(|&n| !layout.nets[n as usize].plane) {
+                pins_of[net as usize].push(i as u32);
+            }
+        }
+        let mut problem = Problem {
+            pulls_of: vec![Vec::new(); parts.len()],
+            owner,
+            pins_of,
+            parts,
+            region,
+            layout,
+            pulls: Vec::new(),
+            roles,
+            staying: 0.0,
+            has_no_outline,
+        };
+        problem.add_pulls();
+        problem
+    }
+
+    fn add_pulls(&mut self) {
+        let pin = |r: ecad_roles::PadRef| {
+            self.parts[r.part as usize].pads.iter().position(|&p| p == r.pad).map(|i| i as u32)
+        };
+        let pull = |b: &Bond| {
+            let back = b.back.and_then(|(a, b)| Some([pin(a)?, pin(b)?]));
+            Some(Pull {
+                kind: b.kind,
+                parts: [b.from.part, b.to.part],
+                pins: [pin(b.from)?, pin(b.to)?],
+                back,
+                weight: weight(b.kind),
+            })
+        };
+        self.pulls = self.roles.bonds.iter().filter_map(pull).collect();
+        for (i, p) in self.pulls.iter().enumerate() {
+            for part in p.parts {
+                self.pulls_of[part as usize].push(i as u32);
+            }
+        }
+    }
+
+    pub fn shape(&self, part: usize, place: Place) -> &Shape {
+        &self.parts[part].shapes[place.pose as usize]
+    }
+}
+
+/// Which parts are not to be moved.
+fn what_stays(board: &Board, roles: &Roles, options: &Options, area: Option<&PolySet>) -> Vec<bool> {
+    let is_on_board = |f: &Footprint| {
+        let middle = |p: &Pad| p.position;
+        let points: Vec<Pt> = f.pads.iter().map(middle).collect();
+        let points = if points.is_empty() { vec![f.transform.translate] } else { points };
+        // Most pads are enough, as some connectors hang over the edge.
+        area.is_some_and(|a| points.iter().filter(|&&p| a.contains(p)).count() * 2 > points.len())
+    };
+    let stays = |(f, role): (&Footprint, &ecad_roles::Part)| {
+        if f.locked || options.stay.contains(&f.node) {
+            return true;
+        }
+        if let Some(only) = &options.only {
+            return !only.contains(&f.node);
+        }
+        if role.kind == Kind::Graphic {
+            return true;
+        }
+        let is_for_hands = matches!(role.kind, Kind::Connector | Kind::Switch | Kind::Battery);
+        (role.kind.is_mechanical() || (is_for_hands && !options.move_connectors)) && is_on_board(f)
+    };
+    board.footprints.iter().zip(&roles.parts).map(stays).collect()
+}
+
+fn first_is_empty(s: &Shape) -> bool {
+    s.extent.is_empty()
+}
+
+/// An area where parts or their pads are forbidden, with the sides that it is on.
+fn keep_out(z: &Zone) -> Option<(PolySet, [bool; 2])> {
+    let forbids = z.keepout.is_some_and(|k| k.footprints || k.pads);
+    let sides = [z.layers.contains(Layer::F_CU), z.layers.contains(Layer::B_CU)];
+    let outline = z.outline.first().filter(|_| forbids)?;
+    Some((ring_of(outline).into(), sides))
+}

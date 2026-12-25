@@ -25,6 +25,6 @@ Supply symbols such as +5V and GND are names for nets: all symbols with the same
 
 rule: A linear regulator turns the voltage it takes away into heat: 5 V to 3.3 V at 0.5 A is 0.85 W, and that is already hot for a small part.
 
-try: Press P to place a supply or ground symbol.
+try: Press {Power} to place a supply or ground symbol.
 
 see: ground, decoupling

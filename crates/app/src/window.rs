@@ -7,7 +7,7 @@ use crate::kept::Kept;
 use crate::prefs::{self, Card};
 use crate::question::Next;
 use crate::recent;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -24,6 +24,7 @@ enum Call {
     Redraw,
     Open(PathBuf),
     Create(PathBuf),
+    SaveScript(PathBuf),
     Cards(Vec<Card>),
 }
 
@@ -115,6 +116,9 @@ impl Shell {
         app.depth.folder = crate::space::models_folder();
         app.set_prefs(prefs::load());
         app.kept = Kept::load();
+        if let Some(file) = recent::own_file("scripts.json", "XDG_STATE_HOME", ".local/state") {
+            app.scripts.load(file);
+        }
         app.home = crate::welcome::home();
         if let Some(file) = &self.file {
             app.open(file.clone());
@@ -136,10 +140,33 @@ impl Shell {
     }
 }
 
+fn script_dialog(dialog: rfd::AsyncFileDialog, folder: Option<PathBuf>) -> rfd::AsyncFileDialog {
+    let dialog = dialog.add_filter("Script", &["kern"]);
+    match folder {
+        Some(folder) => dialog.set_directory(folder),
+        None => dialog,
+    }
+}
+
 fn card_of(adapter: &wgpu::Adapter, draws: bool) -> Card {
     let info = adapter.get_info();
     let software = info.device_type == wgpu::DeviceType::Cpu;
     Card { name: info.name, software, draws }
+}
+
+/// Opens a folder in the file manager of the system.
+fn show_folder(folder: &Path) -> std::io::Result<()> {
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(program).arg(folder).spawn()?;
+    // Nobody else waits for it to end.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 impl Open {
@@ -159,8 +186,23 @@ impl Open {
                 Request::Recent => recent::save(&self.app.recent),
                 Request::Prefs => prefs::save(&self.app.prefs),
                 Request::FindCards => self.find_cards(proxy),
+                Request::Show(folder) => {
+                    if let Err(e) = show_folder(&folder) {
+                        self.app.tell(format!("The folder cannot be shown: {e}"), true);
+                    }
+                }
                 Request::Keep => self.app.kept.save(),
                 Request::ChooseFile => self.choose(proxy),
+                Request::ChooseScript(folder) => {
+                    let dialog = rfd::AsyncFileDialog::new().set_title("Open a script");
+                    self.ask(proxy, script_dialog(dialog, folder), false);
+                }
+                Request::NameScript(folder, name) => {
+                    let dialog = rfd::AsyncFileDialog::new().set_title("Save the script");
+                    let dialog = dialog.set_file_name(format!("{name}.kern"));
+                    self.ask(proxy, script_dialog(dialog, folder), true);
+                }
+                Request::KeepScripts => self.app.scripts.keep(),
                 Request::NameProject => self.name_project(proxy),
                 Request::Close => self.closing = true,
                 Request::Copy(text) => {
@@ -246,6 +288,26 @@ impl Open {
         });
     }
 
+    /// Asks for a script, or for a file to save one in.
+    fn ask(&mut self, proxy: &EventLoopProxy<Call>, dialog: rfd::AsyncFileDialog, save: bool) {
+        if self.choosing {
+            return;
+        }
+        self.choosing = true;
+        let dialog = dialog.set_parent(&self.window);
+        let proxy = proxy.clone();
+        let answer: std::pin::Pin<Box<dyn Future<Output = _> + Send>> =
+            if save { Box::pin(dialog.save_file()) } else { Box::pin(dialog.pick_file()) };
+        std::thread::spawn(move || {
+            let file = pollster::block_on(answer).map(|f| f.path().to_owned());
+            let call = match file {
+                Some(file) if save => Call::SaveScript(file),
+                file => Call::Open(file.unwrap_or_default()),
+            };
+            let _ = proxy.send_event(call);
+        });
+    }
+
     /// Asks for the name and place of a new project.
     fn name_project(&mut self, proxy: &EventLoopProxy<Call>) {
         if self.choosing {
@@ -299,6 +361,12 @@ impl ApplicationHandler<Call> for Shell {
         }
     }
 
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if let Some(open) = &mut self.open {
+            open.app.scripts.keep();
+        }
+    }
+
     fn user_event(&mut self, _: &ActiveEventLoop, call: Call) {
         let Some(open) = &mut self.open else { return };
         match call {
@@ -312,6 +380,10 @@ impl ApplicationHandler<Call> for Shell {
             Call::Create(path) => {
                 open.choosing = false;
                 open.events.push(Event::Create(path));
+            }
+            Call::SaveScript(path) => {
+                open.choosing = false;
+                open.events.push(Event::SaveScript(path));
             }
             Call::Cards(cards) => open.events.push(Event::Cards(cards)),
         }
@@ -423,10 +495,18 @@ fn key(key: &Pressed) -> Option<Key> {
             NamedKey::End => Key::End,
             NamedKey::PageUp => Key::PageUp,
             NamedKey::PageDown => Key::PageDown,
-            NamedKey::F1 => Key::F1,
-            NamedKey::F5 => Key::F5,
-            NamedKey::F8 => Key::F8,
-            NamedKey::F9 => Key::F9,
+            NamedKey::F1 => Key::F(1),
+            NamedKey::F2 => Key::F(2),
+            NamedKey::F3 => Key::F(3),
+            NamedKey::F4 => Key::F(4),
+            NamedKey::F5 => Key::F(5),
+            NamedKey::F6 => Key::F(6),
+            NamedKey::F7 => Key::F(7),
+            NamedKey::F8 => Key::F(8),
+            NamedKey::F9 => Key::F(9),
+            NamedKey::F10 => Key::F(10),
+            NamedKey::F11 => Key::F(11),
+            NamedKey::F12 => Key::F(12),
             _ => return None,
         },
         _ => return None,

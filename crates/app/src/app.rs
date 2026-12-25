@@ -8,7 +8,10 @@ use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
+use crate::make::Making;
 use crate::moving::{Moving, Step};
+use crate::number::Numbering;
+use crate::origin::{Heard, Stroke};
 use crate::pages::is_fill;
 use crate::panels::Palette;
 use crate::parts::{Chooser, Shelves};
@@ -23,15 +26,15 @@ use crate::text::Letters;
 use crate::theme;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
-use ecad_board::{Layer, NetId};
+use ecad_board::{Board, Layer, NetId};
 use ecad_compute::{Choice, Compute};
 use ecad_geom::{Pt, Rect, pt, round};
 use ecad_render::{Paint, View};
 use ecad_scene::Surface;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Weak};
 
 /// How far from a shape a click still counts, in points.
 const REACH: f64 = 4.0;
@@ -60,7 +63,15 @@ pub enum Request {
     Prefs,
     /// Wants to know the graphics cards, as `Event::Cards`.
     FindCards,
+    /// Opens a folder in the file manager.
+    Show(PathBuf),
     Close,
+    /// Wants a script to open, as `Event::File`. Starts in this folder.
+    ChooseScript(Option<PathBuf>),
+    /// Wants a file for a script, as `Event::SaveScript`. With a folder and a name to start with.
+    NameScript(Option<PathBuf>, String),
+    /// `App::scripts` is to be written down.
+    KeepScripts,
     /// `App::kept` is another now.
     Keep,
     /// Puts text on the clipboard.
@@ -122,6 +133,8 @@ commands! {
     BoardText "Write a text" "Shift T",
     Fit "Show the whole board" "Home",
     ZoomToSelection "Zoom to selection" "Z",
+    Closer "Zoom in" "+",
+    Further "Zoom out" "-",
     Fields "Put the name and value beside the part" "O",
     Edit "Change the name or text" "E",
     Value "Change the value" "V",
@@ -135,11 +148,15 @@ commands! {
     Front "Show front layers" "1",
     Back "Show back layers" "2",
     Copper "Show all copper" "3",
+    OnFront "Work on the front" "Page Up",
+    OnBack "Work on the back" "Page Down",
     Default "Show the default layers" "4",
     Space "Show the board in 3D, or flat again" "Alt 3",
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
+    Number "Number the parts" "Shift N",
     Update "Update the board from the schematic" "F8",
+    Make "Make the files for the board house" "Ctrl M",
     NextLoose "Go to the next open connection" "J",
     Loose "Hide or show open connections" "K",
     Panels "Hide or show panels" "H",
@@ -159,11 +176,11 @@ impl Command {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
-            Lock | Front | Back | Copper | Default | Outline | Zone | Line | Arc | Rectangle
-            | Circle | Polygon | BoardText | NextLoose | Loose => {
+            Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline | Zone | Line
+            | Arc | Rectangle | Circle | Polygon | BoardText | NextLoose | Loose | Make => {
                 doc.is_some_and(|d| !d.is_schematic())
             }
-            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text => {
+            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text | Number => {
                 doc.is_some_and(Document::is_schematic)
             }
             _ => doc.is_some(),
@@ -192,7 +209,8 @@ impl Command {
         let looks =
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
                 || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
-                || matches!(self, ZoomToSelection | Guide | Script);
+                || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
+                || matches!(self, Guide | Script);
         !looks
     }
 
@@ -291,6 +309,10 @@ pub struct App {
     /// Pixels in a point, as the system wants it.
     system_scale: f32,
     pub review: Option<Review>,
+    pub(crate) making: Option<Making>,
+    pub(crate) numbering: Option<Numbering>,
+    /// The board whose files were written last.
+    pub(crate) made: Option<Weak<Board>>,
     pub(crate) chooser: Option<Chooser>,
     pub(crate) shelves: Shelves,
     /// The schematic was changed since the board was updated from it.
@@ -308,6 +330,8 @@ pub struct App {
     /// A setting that is being typed in the side panel.
     pub(crate) typing: Option<Typing>,
     pub(crate) menu: Option<Menu>,
+    /// Keys that began a row of them, as Altium has.
+    pub(crate) pressed: Vec<Stroke>,
     /// The key that opened a field. The letter it types is not for the field.
     opened_by: Option<Key>,
     pub notice: Option<Notice>,
@@ -359,6 +383,9 @@ impl App {
             compute: Compute::new(Choice::default()),
             system_scale: scale as f32,
             review: None,
+            making: None,
+            numbering: None,
+            made: None,
             chooser: None,
             shelves: Shelves::default(),
             behind: false,
@@ -371,6 +398,7 @@ impl App {
             loose: true,
             typing: None,
             menu: None,
+            pressed: Vec::new(),
             opened_by: None,
             notice: None,
             recent: Vec::new(),
@@ -672,7 +700,7 @@ impl App {
                 self.at_start = true;
                 self.scripts.let_go();
             }
-            Command::Search => self.palette = Some(Palette::new(self.doc.as_ref())),
+            Command::Search => self.palette = Some(Palette::new(self.doc.as_ref(), self.names())),
             Command::Save => self.save(None),
             Command::Undo => self.undo_or_redo(true),
             Command::Redo => self.undo_or_redo(false),
@@ -700,6 +728,10 @@ impl App {
                 self.camera.fly(area, self.insets(), 1.0);
             }
             Command::ZoomToSelection => self.zoom_to_selection(),
+            Command::Closer => self.zoom_by(NOTCH * NOTCH),
+            Command::Further => self.zoom_by(1.0 / (NOTCH * NOTCH)),
+            Command::OnFront => self.activate(Layer::F_CU),
+            Command::OnBack => self.activate(Layer::B_CU),
             Command::Footprint => self.choose_footprint(),
             Command::Fields => self.place_fields(),
             Command::Flip if self.on_schematic() => self.turn_or_flip(Step::Over),
@@ -726,6 +758,8 @@ impl App {
             Command::Preferences => self.open_prefs(),
             Command::Switch => self.switch(),
             Command::Update => self.review_update(),
+            Command::Make => self.make_files(),
+            Command::Number => self.number_parts(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
@@ -737,6 +771,17 @@ impl App {
                     self.leave(Next::Open(path));
                 }
             }
+        }
+    }
+
+    /// Around the pointer, or else the middle.
+    fn zoom_by(&mut self, factor: f64) {
+        let [w, h] = self.camera.size();
+        let at = self.pointer.unwrap_or([w / 2.0, h / 2.0]);
+        if self.in_space() {
+            self.zoom_space(factor.ln(), at);
+        } else {
+            self.camera.zoom(factor, at);
         }
     }
 
@@ -796,6 +841,7 @@ impl App {
             // What is said about a move, and its lines, were laid out before it went on.
             self.pass(0.0);
         }
+        self.watch_scripts();
         self.look_at_nets();
         self.look_for_loose();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
@@ -878,10 +924,14 @@ impl App {
                 self.system_scale = s as f32;
                 self.set_prefs(self.prefs);
             }
+            Event::SaveScript(file) => self.save_script(file, true),
             Event::Cards(cards) => self.cards = Some(cards),
             Event::FileOver(over) => self.file_over = over,
             Event::File(path) => {
                 self.file_over = false;
+                if path.extension().is_some_and(|e| e == "kern") {
+                    return self.open_script(&path);
+                }
                 self.leave(Next::Open(path));
             }
             Event::Create(path) => drop(self.create(&path)),
@@ -902,6 +952,8 @@ impl App {
             || self.question.is_some()
             || self.menu.is_some()
             || self.review.is_some()
+            || self.making.is_some()
+            || self.numbering.is_some()
             || self.prefs_open
             || self.chooser.is_some()
     }
@@ -941,7 +993,8 @@ impl App {
 
     fn key(&mut self, key: Key) {
         let mods = self.ui.input.mods;
-        if self.question.is_some() || self.review.is_some() || self.prefs_open {
+        let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
+        if asks || self.numbering.is_some() || self.prefs_open {
             self.ui.input.keys.push(key);
             return;
         }
@@ -987,6 +1040,12 @@ impl App {
             }
             return;
         }
+        match self.hear(key) {
+            Heard::Run(command) if self.turn_drawn(command) => return,
+            Heard::Run(command) => return self.run(command),
+            Heard::Taken => return,
+            Heard::Nothing => {}
+        }
         if !mods.command && self.draw_key(key) {
             return;
         }
@@ -1001,6 +1060,7 @@ impl App {
             (true, Key::Letter('y')) => Command::Redo,
             (true, Key::Letter('d')) => Command::Duplicate,
             (true, Key::Letter(',')) => Command::Preferences,
+            (true, Key::Letter('m')) => Command::Make,
             (true, _) => return,
             (_, Key::Letter('m')) => Command::Move,
             (_, Key::Letter('r')) if mods.shift => Command::TurnBack,
@@ -1028,6 +1088,7 @@ impl App {
             (_, Key::Letter('f')) if !mods.shift && self.has_selection() => Command::Swap,
             (_, Key::Letter('/')) => Command::Search,
             (_, Key::Letter('f')) => Command::Flip,
+            (_, Key::Letter('n')) if mods.shift && self.on_schematic() => Command::Number,
             (_, Key::Letter('n')) => Command::SelectNet,
             (_, Key::Letter('u')) => Command::Units,
             (_, Key::Letter('z')) => Command::ZoomToSelection,
@@ -1061,8 +1122,10 @@ impl App {
             (_, Key::Up) if mods.alt => Command::SheetAbove,
             (_, Key::PageUp) if self.on_schematic() => Command::PreviousSheet,
             (_, Key::PageDown) if self.on_schematic() => Command::NextSheet,
-            (_, Key::PageUp) => return self.activate(Layer::F_CU),
-            (_, Key::PageDown) => return self.activate(Layer::B_CU),
+            (_, Key::PageUp) => Command::OnFront,
+            (_, Key::PageDown) => Command::OnBack,
+            (_, Key::Letter('+' | '=')) => Command::Closer,
+            (_, Key::Letter('-')) => Command::Further,
             _ => return,
         };
         self.run(command);
@@ -1404,8 +1467,11 @@ impl App {
                 (hovered, 1.0),
             ];
         }
+        let was_in_space = self.in_space();
         let space = self.draw_space(stage);
-        let goes_on = space.as_ref().is_some_and(|s| s.1);
+        // The interface was laid out for 3D, so it needs another frame if that failed.
+        let has_left = was_in_space && !self.in_space();
+        let goes_on = has_left || space.as_ref().is_some_and(|s| s.1);
         if space.is_some() {
             parts = Default::default();
         }
@@ -1439,6 +1505,7 @@ impl App {
     pub fn next_change(&self) -> Option<f64> {
         let notice = self.notice.as_ref().map(|n| (n.until - self.now).max(0.0));
         let own = self.time_to_look().into_iter().chain(self.time_to_refine());
+        let own = own.chain(self.time_to_keep_scripts());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }

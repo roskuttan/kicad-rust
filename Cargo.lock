@@ -517,6 +517,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-advice"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-guide",
+ "ecad-intent",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-app"
 version = "0.1.0"
 dependencies = [
@@ -527,24 +544,45 @@ dependencies = [
  "ecad-compute",
  "ecad-connect",
  "ecad-edit",
+ "ecad-fab",
  "ecad-geom",
  "ecad-guide",
  "ecad-library",
+ "ecad-project",
  "ecad-render",
  "ecad-render3d",
+ "ecad-rules",
  "ecad-scene",
  "ecad-schematic",
  "ecad-script",
  "ecad-sexpr",
+ "ecad-shape",
  "ecad-space",
  "ecad-update",
  "png",
  "pollster 0.4.0",
  "rayon",
  "rfd",
+ "serde_json",
  "wgpu",
  "winit",
  "zeno",
+]
+
+[[package]]
+name = "ecad-arrange"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-congest",
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
 ]
 
 [[package]]
@@ -570,6 +608,8 @@ dependencies = [
 name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
+ "ecad-arrange",
  "ecad-board",
  "ecad-fab",
  "ecad-geom",
@@ -583,7 +623,10 @@ dependencies = [
  "ecad-schematic",
  "ecad-script",
  "ecad-sexpr",
+ "ecad-shape",
  "ecad-signal",
+ "ecad-sim",
+ "ecad-simulate",
  "ecad-update",
  "png",
  "rayon",
@@ -660,6 +703,7 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-text",
+ "flate2",
  "rayon",
  "serde",
  "serde_json",
@@ -897,8 +941,10 @@ dependencies = [
  "ecad-library",
  "ecad-project",
  "ecad-schematic",
+ "ecad-sim",
  "ecad-spice",
  "ecad-text",
+ "serde_json",
 ]
 
 [[package]]

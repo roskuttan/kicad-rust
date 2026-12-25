@@ -26,6 +26,6 @@ Start with what must be at one place: connectors at the edge, screw holes, butto
 
 Turn a part before you give up on it. A quarter turn often untangles its lines.
 
-try: Click a part, then drag it. Press R while you hold it to rotate it.
+try: Click a part, then drag it. Press {Turn} while you hold it to rotate it.
 
 see: decoupling, courtyard, tracks

@@ -132,12 +132,14 @@ struct Snapshot {
     schematic: Option<(Design, Arc<Nets>)>,
     board: Option<Arc<Board>>,
     course: Option<&'static Course>,
+    /// The files of this board are there.
+    made: bool,
 }
 
 impl Snapshot {
     fn look(&self) -> Found {
         let schematic = self.schematic.as_ref().map(|(d, n)| (d, &**n));
-        look(schematic, self.board.as_deref(), self.course)
+        look(schematic, self.board.as_deref(), self.course, self.made)
     }
 }
 
@@ -145,8 +147,10 @@ fn look(
     schematic: Option<(&Design, &Nets)>,
     board: Option<&Board>,
     course: Option<&Course>,
+    made: bool,
 ) -> Found {
     let path = Path::of(schematic, board).unchecked();
+    let path = if made { path.made() } else { path };
     let done = course.map_or(Vec::new(), |c| c.done(schematic, &path));
     Found { path, done }
 }
@@ -192,6 +196,7 @@ impl App {
             schematic: schematic.map(|p| (p.design.clone(), p.nets.clone())),
             board: board.map(|d| d.board.clone()),
             course: self.guide.run.as_ref().map(|r| r.course),
+            made: self.has_made_files(),
         };
         let (send, asked) = channel();
         let wake = self.wake.clone();
@@ -219,7 +224,7 @@ impl App {
             let board = self.halves().find(|d| !d.is_schematic());
             let schematic = schematic.map(|p| (&p.design, &*p.nets));
             let course = self.guide.run.as_ref().map(|r| r.course);
-            look(schematic, board.map(|d| &*d.board), course)
+            look(schematic, board.map(|d| &*d.board), course, self.has_made_files())
         };
         (self.guide.due, self.guide.asked) = (None, None);
         self.guide.take(new);
@@ -401,7 +406,8 @@ impl App {
             Act::PlacePart => ("Place a part", Command::Part),
             Act::UpdateBoard => ("Update the board", Command::Update),
             Act::RouteAll => ("Next connection", Command::NextLoose),
-            Act::Tip(_) | Act::PlaceAll | Act::Check | Act::Make => return None,
+            Act::Make => ("Make the files", Command::Make),
+            Act::Tip(_) | Act::PlaceAll | Act::Check => return None,
         })
     }
 }
