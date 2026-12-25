@@ -377,7 +377,9 @@ impl Scripts {
     /// Whether this key is for the script, and not a command.
     pub(crate) fn takes(&self, key: Key, mods: Mods) -> bool {
         let is_command = mods.command && matches!(key, Key::Letter(l) if l != 'a');
-        self.has_focus() && !is_command && !matches!(key, Key::F1 | Key::F5 | Key::F8 | Key::F9)
+        self.has_focus()
+            && !is_command
+            && !matches!(key, Key::F1 | Key::F5 | Key::F(7) | Key::F8 | Key::F9)
     }
 
     /// Room that it takes above the status line, in points.

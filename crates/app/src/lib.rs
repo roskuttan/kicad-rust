@@ -5,6 +5,7 @@ pub mod app;
 mod book;
 pub mod camera;
 pub mod change;
+pub mod checks;
 mod create;
 pub mod document;
 mod drawing;

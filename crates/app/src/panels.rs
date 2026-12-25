@@ -76,6 +76,7 @@ impl App {
                 self.guide(window);
             }
             self.show_script(window);
+            self.show_checks(window);
         }
         if let Some((under, command)) = self.tip.take() {
             self.hint(under, command, window);
@@ -447,7 +448,7 @@ impl App {
         };
         self.ui.text(row, Side::Right, &grid, text(theme::SMALL, theme::QUIET));
 
-        let after = self.loose_count(area);
+        let after = self.loose_count(area).max(self.finding_count(area));
 
         let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
         let under = self.moving_note().or_else(|| self.drawing_note());
