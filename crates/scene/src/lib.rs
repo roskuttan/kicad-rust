@@ -3,6 +3,7 @@
 
 mod board;
 mod dimension;
+mod ending;
 mod flash;
 mod knockout;
 mod pad;
@@ -70,6 +71,7 @@ pub enum Source {
     TextBox(u32),
     Table(u32),
     Dimension(u32),
+    Target(u32),
     Pad { footprint: u32, pad: u32 },
     FootprintShape { footprint: u32, shape: u32 },
     FootprintText { footprint: u32, text: u32 },

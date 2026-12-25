@@ -49,6 +49,7 @@ pub struct Board {
     pub text_boxes: Vec<TextBox>,
     pub tables: Vec<Table>,
     pub dimensions: Vec<Dimension>,
+    pub targets: Vec<Target>,
     /// Items this model does not interpret yet, with their keyword.
     pub others: Vec<(String, NodeId)>,
     pub warnings: Vec<Warning>,
@@ -275,6 +276,8 @@ pub struct Track {
     pub locked: bool,
     /// The solder mask is open along the track.
     pub mask_opening: bool,
+    /// How much wider that opening is on each side. `None` asks the board.
+    pub mask_margin: Option<Nm>,
 }
 
 impl Track {
@@ -387,6 +390,41 @@ pub struct Shape {
     pub layers: LayerSet,
     pub net: NetId,
     pub locked: bool,
+    /// Grows the solder mask opening over the shape. `None` asks the board.
+    pub mask_margin: Option<Nm>,
+    /// What stands at the start and at the end of a line or curve.
+    pub ends: [Option<LineEnd>; 2],
+}
+
+/// An arrowhead or another figure at the end of a line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LineEnd {
+    pub shape: EndShape,
+    /// Size along the line and across it. 0 follows the other one, or the line's width.
+    pub length: Nm,
+    pub width: Nm,
+    /// Width of its own outline.
+    pub pen: Nm,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EndShape {
+    Arrow,
+    OpenArrow,
+    Circle,
+    Square,
+}
+
+/// A cross in a circle, for lining up films.
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub node: NodeId,
+    pub position: Pt,
+    pub size: Nm,
+    pub width: Nm,
+    pub layer: Layer,
+    /// The cross is an X instead of a plus.
+    pub diagonal: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]

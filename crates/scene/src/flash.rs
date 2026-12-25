@@ -20,6 +20,9 @@ struct Hole {
     node: NodeId,
     at: Pt,
     radius: i32,
+    drill: i32,
+    rule: Unconnected,
+    ends: (Layer, Layer),
     layers: LayerSet,
     footprint: Option<u32>,
 }
@@ -35,7 +38,19 @@ pub(crate) struct Ring<'a> {
     pub net: NetId,
     pub at: Pt,
     pub size: i32,
+    pub drill: i32,
     pub footprint: Option<u32>,
+}
+
+impl Hole {
+    /// Whether its copper on `layer` depends on what touches it there.
+    fn may_go(&self, layer: Layer) -> bool {
+        match self.rule {
+            Unconnected::Keep => false,
+            Unconnected::KeepEnds | Unconnected::EndsOnly => layer != self.ends.0 && layer != self.ends.1,
+            _ => true,
+        }
+    }
 }
 
 impl Ends {
@@ -60,6 +75,9 @@ impl Ends {
                 node: v.node,
                 at: v.position,
                 radius: v.size_on(v.top) / 2,
+                drill: v.drill / 2,
+                rule: v.unconnected.clone(),
+                ends: (v.top, v.bottom),
                 layers: v.layers(),
                 footprint: None,
             };
@@ -72,6 +90,9 @@ impl Ends {
                     node: p.node,
                     at: p.position,
                     radius: size.x.min(size.y) / 2,
+                    drill: p.drill.map_or(0, |d| d.size.x.min(d.size.y) / 2),
+                    rule: p.unconnected.clone(),
+                    ends: (Layer::F_CU, Layer::B_CU),
                     layers: p.layers,
                     footprint: Some(f as u32),
                 };
@@ -103,7 +124,8 @@ impl Ends {
                 .get(&(r.net, layer, x, y))
                 .is_some_and(|ends| ends.iter().any(|&p| p.distance(r.at) <= radius as f64))
         });
-        // Rings of the same net that touch keep each other. "No net" connects nothing.
+        // A hole of the same net that reaches this one keeps the ring. Rings that may go do not
+        // count, only their holes do. "No net" connects nothing.
         track
             || (r.net != NetId::NONE
                 && cells(r.at, radius + self.reach).any(|(x, y)| {
@@ -112,7 +134,9 @@ impl Ends {
                             h.node != r.node
                                 && h.layers.contains(layer)
                                 && (h.footprint.is_none() || h.footprint != r.footprint)
-                                && h.at.distance(r.at) < (h.radius + radius) as f64
+                                && !(h.footprint.is_some() && r.footprint.is_some() && h.may_go(layer))
+                                && h.at.distance(r.at)
+                                    < (if h.may_go(layer) { h.drill } else { h.radius } + r.drill / 2) as f64
                         })
                     })
                 }))

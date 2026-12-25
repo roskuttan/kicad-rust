@@ -1,5 +1,5 @@
 use crate::sink::Sink;
-use crate::stroke::{Dashes, path, rounded};
+use crate::stroke::{Dashes, Look, path, rounded};
 use crate::Surface;
 use ecad_board::{Fill, Geometry, LineStyle, Pad, PadCopper, PadShape};
 use ecad_geom::{Pt, Transform, Vec2, pt};
@@ -87,8 +87,9 @@ impl Sink {
                         }
                     };
                     let fill = if filled { Fill::Solid } else { Fill::None };
-                    let none = Dashes { dash: 0.0, gap: 0.0 };
-                    self.drawing(s, &geometry, shape.width, LineStyle::Solid, fill, none, grow.x);
+                    let dashes = Dashes { dash: 0.0, gap: 0.0 };
+                    let style = LineStyle::Solid;
+                    self.drawing(s, &geometry, Look { width: shape.width, style, fill, dashes, grow: grow.x });
                 }
             }
         }

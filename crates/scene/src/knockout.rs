@@ -24,7 +24,9 @@ fn letters(t: &Text, text: &str) -> Vec<Vec<Ring>> {
     let style = crate::text::style(t);
     let pen = style.pen as f64;
     let mut out = Vec::new();
-    ecad_text::layout(text, t.position, &style, |stroke| {
+    // KiCad places cut out letters by the width in the file, not by the one it draws with.
+    let place = ecad_text::Style { pen: t.thickness.unwrap_or(0), ..style };
+    ecad_text::layout(text, t.position, &place, |stroke| {
         let ends = stroke.windows(2).map(|w| (w[0], w[1]));
         let dot = (stroke.len() == 1).then(|| (stroke[0], stroke[0]));
         out.extend(ends.chain(dot).map(|(a, b)| vec![ring(capsule(a, b, pen))]));
