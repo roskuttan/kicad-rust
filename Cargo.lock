@@ -517,6 +517,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-altium"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "ecad-text",
+ "flate2",
+]
+
+[[package]]
 name = "ecad-app"
 version = "0.1.0"
 dependencies = [
@@ -664,6 +675,17 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-update",
+]
+
+[[package]]
+name = "ecad-import"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-sexpr",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,0 +1,17 @@
+[package]
+name = "ecad-altium"
+description = "Reads designs of Altium Designer and its relatives"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-geom.workspace = true
+ecad-import.workspace = true
+ecad-poly.workspace = true
+ecad-text.workspace = true
+flate2 = "1"
+
+[lints]
+workspace = true
