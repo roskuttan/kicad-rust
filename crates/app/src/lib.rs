@@ -14,6 +14,8 @@ pub mod input;
 mod labels;
 mod moving;
 pub mod names;
+mod page_facts;
+pub mod pages;
 mod panels;
 pub mod question;
 pub mod recent;

@@ -488,6 +488,7 @@ dependencies = [
  "ecad-geom",
  "ecad-render",
  "ecad-scene",
+ "ecad-schematic",
  "ecad-sexpr",
  "png",
  "pollster 0.4.0",

@@ -5,7 +5,9 @@ struct View {
     scale: vec2<f32>,
     // Picture size in pixels.
     size: vec2<f32>,
-    pad: vec2<f32>,
+    // Lines are at least this wide, in pixels.
+    thinnest: f32,
+    pad: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -42,13 +44,14 @@ fn bar_vertex(
         x = axis / length;
     }
     let y = vec2(-x.y, x.x);
-    let half = vec2(length, across_radius.x * scale);
+    let more = max(view.thinnest * 0.5 - across_radius.x * scale, 0.0);
+    let half = vec2(length, across_radius.x * scale) + more;
     let corner = vec2(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
     var out: Bar;
     // One pixel of room for the soft edge.
     out.at = corner * (half + 1.0);
     out.half = half;
-    out.radius = across_radius.y * scale;
+    out.radius = across_radius.y * scale + more;
     out.clip = to_clip(to_pixels(center) + x * out.at.x + y * out.at.y);
     return out;
 }

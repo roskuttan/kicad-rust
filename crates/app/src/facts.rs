@@ -1,6 +1,6 @@
 //! What the side panel says about something on the board.
 
-use crate::document::{Document, Target, track_length};
+use crate::document::{Document, Goal, Target, track_length};
 use ecad_board::{BarcodeKind, Layer, LayerSet, NetId, PadKind, PadShape, Text, ViaKind};
 use ecad_geom::Nm;
 use ecad_scene::Source;
@@ -76,7 +76,7 @@ impl Unit {
 pub struct Link {
     pub label: String,
     pub note: String,
-    pub target: Target,
+    pub target: Goal,
 }
 
 #[derive(Clone, PartialEq, Default, Debug)]
@@ -84,6 +84,8 @@ pub struct Facts {
     pub kind: String,
     pub title: String,
     pub rows: Vec<(&'static str, String)>,
+    /// More rows, under names that people chose.
+    pub fields: Vec<(String, String)>,
     pub links_title: String,
     pub links: Vec<Link>,
 }
@@ -103,9 +105,11 @@ impl Document {
     /// A few words for the status bar.
     pub fn brief(&self, t: Target) -> String {
         let f = self.facts(t, Unit::Millimetre);
-        let net = self.net_name(self.net_of(t));
+        let net = connected(self.net_name(self.net_of(t)));
         match t {
-            Target::Item(_) if !net.is_empty() => format!("{}  {}  {net}", f.kind, f.title),
+            Target::Item(_) if !net.is_empty() && net != f.title => {
+                format!("{}  {}  {net}", f.kind, f.title)
+            }
             _ => format!("{}  {}", f.kind, f.title),
         }
         .trim()
@@ -113,6 +117,9 @@ impl Document {
     }
 
     pub fn facts(&self, t: Target, unit: Unit) -> Facts {
+        if let Some(pages) = &self.pages {
+            return self.page_facts(pages, t, unit);
+        }
         match t {
             Target::Part(f) => self.part_facts(f, unit),
             Target::Net(n) => self.net_facts(n, unit),
@@ -134,8 +141,9 @@ impl Document {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    fn net_link(&self, n: NetId) -> Link {
-        Link { label: self.net_name(n).to_owned(), note: String::new(), target: Target::Net(n) }
+    pub(crate) fn net_link(&self, n: NetId) -> Link {
+        let target = Goal::Here(Target::Net(n));
+        Link { label: self.net_name(n).to_owned(), note: String::new(), target }
     }
 
     fn part_facts(&self, f: u32, unit: Unit) -> Facts {
@@ -162,7 +170,7 @@ impl Document {
                 Some(Link {
                     label: p.number.clone(),
                     note: self.net_name(p.net).to_owned(),
-                    target: Target::Item(self.pad_item(f, i as u32)?),
+                    target: Goal::Here(Target::Item(self.pad_item(f, i as u32)?)),
                 })
             })
             .collect();
@@ -172,6 +180,7 @@ impl Document {
             rows,
             links_title: "Pads".to_owned(),
             links,
+            ..Facts::default()
         }
     }
 
@@ -185,7 +194,7 @@ impl Document {
                     links.push(Link {
                         label: format!("{}  {}", fp.reference(), fp.pads[pad as usize].number),
                         note: fp.value().to_owned(),
-                        target: Target::Item(i),
+                        target: Goal::Here(Target::Item(i)),
                     });
                 }
                 Source::Track(_) => tracks += 1,
@@ -207,6 +216,7 @@ impl Document {
             rows,
             links_title: "Pads".to_owned(),
             links,
+            ..Facts::default()
         }
     }
 
@@ -219,7 +229,7 @@ impl Document {
                 vec![Link {
                     label: fp.reference().to_owned(),
                     note: fp.value().to_owned(),
-                    target: Target::Part(f),
+                    target: Goal::Here(Target::Part(f)),
                 }],
             )
         };
@@ -294,6 +304,7 @@ impl Document {
                     rows,
                     links_title: "Part".to_owned(),
                     links,
+                    ..Facts::default()
                 }
             }
             Source::Zone(i) => {
@@ -412,7 +423,12 @@ impl Document {
     }
 }
 
-fn degrees(a: f64) -> String {
+/// KiCad gives pins without a wire a net of their own with a long name.
+pub(crate) fn connected(net: &str) -> &str {
+    if net.starts_with("unconnected-(") { "not connected" } else { net }
+}
+
+pub(crate) fn degrees(a: f64) -> String {
     let s = format!("{:.2}", a.rem_euclid(360.0));
     format!("{}°", s.trim_end_matches('0').trim_end_matches('.'))
 }
