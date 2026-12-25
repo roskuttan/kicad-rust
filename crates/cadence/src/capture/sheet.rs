@@ -14,17 +14,23 @@ use ecad_import::schematic::{
 use ecad_import::{Builder, Level, Port, Report, Symbols};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// How the names of nets are written. Capture does not tell small letters from capital ones.
+/// How the names of nets are written. Capture does not tell small letters from capital ones. Names
+/// that only differ in their numbers are written alike, since they can be those of a bus.
 #[derive(Default)]
 pub struct Names(HashMap<String, String>);
+
+/// A name without the number or range at its end.
+fn base(name: &str) -> &str {
+    let name = name.split_once('[').map_or(name, |n| n.0);
+    name.trim_end_matches(|c: char| c.is_ascii_digit())
+}
 
 impl Names {
     /// The way each name is written most often.
     pub fn of(designs: &[Design]) -> Names {
         let mut count: BTreeMap<String, usize> = BTreeMap::new();
-        let mut add = |name: &str| *count.entry(net_name(name)).or_default() += 1;
+        let mut add = |name: &str| *count.entry(base(&net_name(name)).to_owned()).or_default() += 1;
         for page in designs.iter().flat_map(|d| &d.folders).flat_map(|f| &f.pages) {
-            page.nets.iter().for_each(|n| add(&n.1));
             page.wires.iter().flat_map(|w| &w.aliases).for_each(|a| add(&a.name));
             let signs = [&page.ports, &page.powers, &page.links];
             signs.into_iter().flatten().for_each(|g| add(&g.name));
@@ -43,14 +49,16 @@ impl Names {
 
     pub fn get(&self, name: &str) -> String {
         let name = net_name(name);
-        self.0.get(&name.to_lowercase()).cloned().unwrap_or(name)
+        let base = base(&name);
+        let known = self.0.get(&base.to_lowercase());
+        known.map_or(name.clone(), |k| format!("{k}{}", &name[base.len()..]))
     }
 }
 
 /// What the symbols of a page are.
 #[derive(Default)]
 pub struct Placements {
-    parts: Vec<Option<Found>>,
+    pub parts: Vec<Option<Found>>,
     powers: Vec<(Found, Pt)>,
 }
 
@@ -126,12 +134,15 @@ fn is_left_out(name: &str, value: &str) -> bool {
     const YES: [&str; 5] = ["yes", "true", "y", "1", "x"];
     const NO: [&str; 7] = ["ni", "no", "false", "n", "0", "notinstalled", "notfitted"];
     let is_not = |s: &str| NOT.contains(&s);
+    if is_not(&value) {
+        return true;
+    }
     if is_not(&name) {
-        return is_not(&value) || YES.contains(&value.as_str());
+        return YES.contains(&value.as_str());
     }
     let asks = ["installed", "installedcomponent", "installedcomponents", "installedproperty"];
     (asks.contains(&name.as_str()) || matches!(name.as_str(), "fitted" | "populate" | "populated"))
-        && (is_not(&value) || NO.contains(&value.as_str()))
+        && NO.contains(&value.as_str())
 }
 
 struct Maker<'a> {
@@ -153,6 +164,7 @@ pub fn draw(job: &Job, report: &mut Report) -> Sheet {
     m.graphics();
     m.title();
     let mut page = m.to.page;
+    page.number = job.page.number().map(|n| n.to_string()).unwrap_or_default();
     let paper = &job.page.paper;
     let unit = if paper.metric { 1_000.0 } else { 25_400.0 };
     let long = |v: u32| (f64::from(v) * unit / 1e5).round().clamp(1_000.0, 20_000.0) as i32;
@@ -232,7 +244,7 @@ impl Maker<'_> {
                 field("Datasheet", &plain(of("Datasheet")), &["Datasheet"], look::PROPERTY),
                 field("Description", &plain(of("Description")), &["Description"], look::PROPERTY),
             ];
-            let mut left_out = false;
+            let mut left_out = is_left_out("Value", text);
             for (name, value) in &props {
                 let value = value.trim();
                 // Empty places of a template.
@@ -511,13 +523,12 @@ impl Maker<'_> {
 
     /// The box with the title is drawn as it was. What it says is in the values of the page.
     fn title(&mut self) {
-        let settings = &self.job.design.settings;
-        for g in &self.job.page.titles {
+        let (page, settings) = (self.job.page, &self.job.design.settings);
+        for g in &page.titles {
             let drawn = self.job.shelf.named(&g.symbol).map(|d| self.job.shelf.drawing(d));
             let drawn = drawn.or(g.drawing.as_deref());
             let Some(drawn) = drawn else { continue };
-            let (a, b) = drawn.frame();
-            let corner = g.corner(b - a);
+            let corner = g.corners.0;
             let mut drawing =
                 Drawing { settings, color: color(g.color), upright: false, things: Vec::new() };
             drawing.add(&drawn.items, corner);
@@ -526,14 +537,24 @@ impl Maker<'_> {
             let of = |name: &str| {
                 let own = value(&g.props, name).trim();
                 let own = if own.is_empty() { value(&drawn.props, name).trim() } else { own };
-                if own.trim_matches(['<', '>']).eq_ignore_ascii_case(name) { "" } else { own }
+                let is_unset = own == "?" || own.trim_matches(['<', '>']) == name;
+                let theirs = if is_unset { "" } else { own };
+                let day = match name {
+                    "Page Modify Date" | "Schematic Modify Date" => page.paper.modified,
+                    "Page Create Date" | "Schematic Create Date" => page.paper.created,
+                    "Design Modify Date" => settings.modified,
+                    "Design Create Date" => settings.created,
+                    "Page Size" | "SIZE" => return page.size.clone(),
+                    _ => 0,
+                };
+                if day == 0 { plain(theirs) } else { date(day) }
             };
             let title = &mut self.to.page.title;
-            title.title = plain(of("Title"));
-            title.revision = plain(of("RevCode"));
-            title.company = plain(of("OrgName"));
-            title.date = plain(of("Page Modify Date"));
-            title.comments = vec![plain(of("Doc"))];
+            title.title = of("Title");
+            title.revision = of("RevCode");
+            title.company = of("OrgName");
+            title.date = of("Page Modify Date");
+            title.comments = vec![of("Doc")];
             for s in g.shown.iter().filter(|s| s.is_visible()) {
                 let known = match s.name.as_str() {
                     "Title" => "${TITLE}",
@@ -543,15 +564,13 @@ impl Maker<'_> {
                     "Doc" => "${COMMENT1}",
                     "Page Number" => "${#}",
                     "Page Count" => "${##}",
-                    "Page Size" => "${PAPER}",
                     _ => "",
                 };
                 let own = of(&s.name);
-                let is_number =
-                    matches!(s.name.as_str(), "Page Number" | "Page Count" | "Page Size");
+                let is_number = matches!(s.name.as_str(), "Page Number" | "Page Count");
                 let text = match (known.is_empty(), own.is_empty() && !is_number) {
                     (_, true) => continue,
-                    (true, _) => plain(own),
+                    (true, _) => own,
                     _ => known.to_owned(),
                 };
                 let (at, vertical, mut style) = beside(settings, s, corner, look::PROPERTY);
@@ -560,6 +579,42 @@ impl Maker<'_> {
             }
         }
     }
+}
+
+/// A day as Capture writes it, from the seconds since 1970.
+fn date(seconds: u32) -> String {
+    const DAYS: [&str; 7] =
+        ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
+    const MONTHS: [(&str, u32); 12] = [
+        ("January", 31),
+        ("February", 28),
+        ("March", 31),
+        ("April", 30),
+        ("May", 31),
+        ("June", 30),
+        ("July", 31),
+        ("August", 31),
+        ("September", 30),
+        ("October", 31),
+        ("November", 30),
+        ("December", 31),
+    ];
+    let mut day = seconds / 86_400;
+    let name = DAYS[day as usize % 7];
+    // Long enough for 32 bits, until 2106.
+    let is_leap = |year: u32| year % 4 == 0 && year != 2100;
+    let mut year = 1970;
+    while day >= 365 + u32::from(is_leap(year)) {
+        day -= 365 + u32::from(is_leap(year));
+        year += 1;
+    }
+    let mut month = 0;
+    let long = |month: usize| MONTHS[month].1 + u32::from(month == 1 && is_leap(year));
+    while day >= long(month) {
+        day -= long(month);
+        month += 1;
+    }
+    format!("{name}, {} {:02}, {year}", MONTHS[month].0, day + 1)
 }
 
 /// The place on a wire that is nearest to its name.
@@ -642,11 +697,21 @@ mod tests {
     }
 
     #[test]
+    fn dates() {
+        assert_eq!(date(1), "Thursday, January 01, 1970");
+        assert_eq!(date(951_782_400), "Tuesday, February 29, 2000");
+        assert_eq!(date(1_458_086_400), "Wednesday, March 16, 2016");
+        assert_eq!(date(1_798_675_200), "Thursday, December 31, 2026");
+    }
+
+    #[test]
     fn left_out() {
         assert!(is_left_out("NotFitted", "not fitted"));
         assert!(!is_left_out("NotFitted", "part of pcb"));
         assert!(is_left_out("Installed Component", "NI"));
         assert!(is_left_out("DNP", "Yes"));
+        assert!(is_left_out("Rating", "NO FIT"));
+        assert!(!is_left_out("Value", "No"));
         assert!(!is_left_out("Fitted", "yes"));
         assert!(!is_left_out("Tolerance", "1"));
     }

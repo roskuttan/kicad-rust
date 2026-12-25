@@ -15,6 +15,11 @@ fn grid(x: i32, y: i32) -> Pt {
     pt(x * GRID, y * GRID)
 }
 
+/// Whether the name is one of a bus. Slashes in names are written in braces.
+fn is_bus(name: &str) -> bool {
+    bus::is_bus(&name.replace("{slash}", "/"))
+}
+
 /// One of the pages in a [`Page::group`].
 #[derive(Clone, Debug, Default)]
 pub struct Member {
@@ -46,7 +51,7 @@ impl Page {
                 style: p.style.clone(),
             });
             let from = at + Way::Left.point(2 * GRID);
-            page.wires.push(Wire { from, to: at, bus: bus::is_bus(&p.name), pen: Pen::default() });
+            page.wires.push(Wire { from, to: at, bus: is_bus(&p.name), pen: Pen::default() });
             page.no_connects.push(from);
         }
         page
@@ -67,7 +72,7 @@ impl Page {
         let wire = |from: Pt, to: Pt, name: &str| Wire {
             from,
             to,
-            bus: bus::is_bus(name),
+            bus: is_bus(name),
             pen: Pen::default(),
         };
         let room = |names: &mut dyn Iterator<Item = &String>| {
@@ -159,5 +164,6 @@ mod tests {
         }
         let missing = Page::stand_in("Gone", 3, std::slice::from_ref(&page));
         assert_eq!(missing.labels.len(), 2);
+        assert!(!is_bus("PTA1{slash}TDI") && is_bus("D[0..3]"));
     }
 }

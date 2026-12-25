@@ -5,6 +5,7 @@ use super::records::{Block, Entry, Graphic, Part, Wire, block, entry, graphic, p
 use super::symbol::Parts;
 use ecad_import::Compound;
 use ecad_import::letters::latin;
+use ecad_schematic::natural_order;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default)]
@@ -32,6 +33,9 @@ pub struct Paper {
     pub border: bool,
     pub zones_shown: bool,
     pub title_shown: bool,
+    /// Seconds since 1970, or 0.
+    pub created: u32,
+    pub modified: u32,
 }
 
 /// What belongs to all of a file.
@@ -39,6 +43,7 @@ pub struct Paper {
 pub struct Settings {
     pub version: (u16, u16),
     pub design: bool,
+    pub created: u32,
     pub modified: u32,
     pub fonts: Vec<Font>,
     /// Numbers in the list of fonts for what has no font of its own.
@@ -77,6 +82,27 @@ pub struct Folder {
     pub pages: Vec<Page>,
 }
 
+impl Page {
+    /// The number of the page in the whole design, if it was numbered.
+    pub fn number(&self) -> Option<u32> {
+        let props = self.titles.iter().flat_map(|t| &t.props);
+        let numbers =
+            props.filter(|p| p.0 == "Page Number").filter_map(|p| p.1.trim().parse().ok());
+        numbers.into_iter().find(|n| *n > 0)
+    }
+}
+
+impl Folder {
+    /// Capture shows the pages by their names. Their numbers count more if all have one.
+    fn sort(&mut self) {
+        let small = |p: &Page| p.name.to_lowercase();
+        self.pages.sort_by(|a, b| natural_order(&small(a), &small(b)));
+        if self.pages.iter().all(|p| p.number().is_some()) {
+            self.pages.sort_by_key(Page::number);
+        }
+    }
+}
+
 /// One use of a folder: what its parts and nets are called there.
 #[derive(Clone, Debug, Default)]
 pub struct Scope {
@@ -107,12 +133,10 @@ pub struct Design {
     pub gaps: Vec<(String, usize)>,
 }
 
-fn paper(b: &mut Bytes) -> Option<(Paper, u32)> {
-    b.skip(4)?;
-    let modified = b.u32()?;
+fn paper(b: &mut Bytes) -> Option<Paper> {
+    let mut out = Paper { created: b.u32()?, modified: b.u32()?, ..Paper::default() };
     b.skip(16)?;
-    let mut out =
-        Paper { width: b.u32()?, height: b.u32()?, pin_to_pin: b.u32()?, ..Paper::default() };
+    (out.width, out.height, out.pin_to_pin) = (b.u32()?, b.u32()?, b.u32()?);
     b.skip(2)?;
     out.zones = (b.u16()?, b.u16()?);
     // How wide the zones are, and which of them have letters.
@@ -125,7 +149,7 @@ fn paper(b: &mut Bytes) -> Option<(Paper, u32)> {
     out.border = flags[1] || flags[2];
     out.zones_shown = flags[3] || flags[4];
     out.title_shown = flags[5] || flags[6];
-    Some((out, modified))
+    Some(out)
 }
 
 fn font(b: &mut Bytes) -> Option<Font> {
@@ -156,7 +180,8 @@ impl Settings {
         for _ in 0..8 {
             b.text()?;
         }
-        out.modified = paper(&mut b)?.1;
+        let paper = paper(&mut b)?;
+        (out.created, out.modified) = (paper.created, paper.modified);
         let count = if version.0 < 3 { b.u16()? as usize } else { b.u32()? as usize };
         for _ in 0..count {
             out.strings.push(b.text()?);
@@ -195,7 +220,7 @@ impl Page {
         }
         let mut out = Page { name: b.text()?, size: b.text()?, ..Page::default() };
         out.props = frame.props;
-        out.paper = paper(b)?.0;
+        out.paper = paper(b)?;
         out.titles = b.list(graphic)?;
         if b.old() {
             for _ in 0..b.count()? {
@@ -346,16 +371,6 @@ fn called(stream: &str) -> String {
     stream.replace('\u{2}', "/").replace('\u{3}', ":")
 }
 
-fn page_order(b: &mut Bytes) -> Option<Vec<String>> {
-    b.frame()?;
-    b.text()?;
-    b.skip(4)?;
-    let count = b.count()?;
-    let mut names = (0..count).map(|_| b.text()).collect::<Option<Vec<_>>>()?;
-    names.reverse();
-    Some(names)
-}
-
 fn folder_order(b: &mut Bytes) -> Option<Vec<String>> {
     b.skip(4)?;
     let mut names = Vec::new();
@@ -415,17 +430,15 @@ impl Design {
         sort_like(&mut folders, &order.unwrap_or_default());
         for name in &folders {
             let path = format!("Views/{name}");
-            let mut pages = file.list(&format!("{path}/Pages"));
-            let order = open(&format!("{path}/Schematic")).and_then(|mut b| page_order(&mut b));
-            sort_like(&mut pages, &order.unwrap_or_default());
             let mut folder = Folder { name: called(name), pages: Vec::new() };
-            for page in pages {
+            for page in file.list(&format!("{path}/Pages")) {
                 let path = format!("{path}/Pages/{page}");
                 let Some(mut b) = open(&path) else { continue };
                 let page = Page::read(&mut b);
                 out.note(&path, &b, page.is_some());
                 folder.pages.extend(page);
             }
+            folder.sort();
             out.folders.push(folder);
         }
         let is_top = |f: &Folder| f.name.eq_ignore_ascii_case(&out.settings.top);

@@ -38,6 +38,7 @@ pub struct Builder<'a> {
     spots: Spots,
     /// How many parts have a pin at a place.
     pins: HashMap<Pt, usize>,
+
     keys: HashSet<String>,
     unknown: BTreeMap<String, usize>,
 }
@@ -80,6 +81,7 @@ impl<'a> Builder<'a> {
             page: Page::default(),
             spots: Spots::default(),
             pins: HashMap::new(),
+
             keys: HashSet::new(),
             unknown: BTreeMap::new(),
         }

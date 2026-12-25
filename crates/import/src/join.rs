@@ -51,6 +51,12 @@ impl Import {
 }
 
 impl Circuit {
+    /// The net of a pin of the symbol with this path, `/id/id/id`.
+    pub fn net(&self, path: &str, number: &str) -> Option<&str> {
+        let part = &self.components[*self.by_id.get(path)?];
+        part.terminals.iter().find(|t| t.number == number).map(|t| t.net.as_str())
+    }
+
     fn find(&self, schematic: &Schematic, paths: &[String], place: Place) -> Option<usize> {
         let path = &paths[place.0];
         let page = &schematic.pages[schematic.page_at(path)?];

@@ -4,8 +4,9 @@ pub mod allegro;
 pub mod capture;
 
 use allegro::file::{File, Role};
+use capture::Design;
 use ecad_import::board::Islands;
-use ecad_import::{Import, Level, Library, Report, Severity};
+use ecad_import::{Compound, Import, Level, Library, Report, Severity};
 
 pub const PROGRAM: &str = "Allegro";
 
@@ -47,8 +48,17 @@ pub fn import_library(name: &str, data: &[u8]) -> Option<Library> {
     Some(out)
 }
 
-/// A board. `None` if the file is something else.
-pub fn import(name: &str, data: &[u8]) -> Option<Import> {
+/// A board or a schematic. `None` if the file is something else. `files` finds others by the
+/// paths in this one, as a program on Windows writes them.
+pub fn import(name: &str, data: &[u8], files: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Import> {
+    let compound = || Compound::read(data).filter(|f| Design::is_one(f));
+    if let Some(file) = compound() {
+        return capture::import(name, Design::read(&file)?, files);
+    }
+    board(name, data)
+}
+
+fn board(name: &str, data: &[u8]) -> Option<Import> {
     let mut out = Import { name: name.to_owned(), source: PROGRAM.to_owned(), ..Import::default() };
     if allegro::is_too_old(data) {
         out.report.add(Level::Lost, TOO_OLD);

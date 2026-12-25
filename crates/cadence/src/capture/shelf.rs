@@ -320,6 +320,15 @@ impl<'a> Shelf<'a> {
         (found, corner)
     }
 
+    /// The number of a pin of a part, and whether it is one that is connected by its name without
+    /// being seen.
+    pub fn number(&self, found: &Found, slot: usize) -> Option<(String, bool)> {
+        let units = found.package.map(|p| &self.package(p).units);
+        let unit = units.and_then(|u| u.get(found.unit as usize - 1));
+        let lead = self.drawing(found.drawn).pins.iter().find(|l| l.slot == slot);
+        Some((number(unit, slot)?, lead.is_some_and(is_supply)))
+    }
+
     /// The drawing of a sign of a net, if it says where it connects.
     fn sign(&self, g: &Graphic) -> Option<&'a Drawn> {
         self.named(&g.symbol).map(|d| self.drawing(d)).filter(|s| !s.pins.is_empty())
@@ -385,6 +394,20 @@ fn fields(s: &Drawn, package: Option<&Package>, settings: &Settings) -> Vec<Fiel
     ]
 }
 
+/// Whether a pin is one for a supply that is not shown. It is on the net that is called like it.
+fn is_supply(l: &Lead) -> bool {
+    l.look & 0x80 != 0 && l.root == l.tip && l.kind == 7
+}
+
+/// The number of a pin in a unit. `None` if the unit leaves it out.
+fn number(unit: Option<&Unit>, slot: usize) -> Option<String> {
+    match unit.map(|u| u.pins.get(slot.wrapping_sub(1))) {
+        Some(Some(Some((_, true)))) => None,
+        Some(Some(Some((number, _)))) => Some(number.trim().replace(' ', "_")),
+        _ => Some(slot.to_string()),
+    }
+}
+
 /// The pins of a drawing with the numbers they have in a unit.
 fn leads(s: &Drawn, unit: Option<&Unit>) -> Vec<Pin> {
     let flags = s.flags.unwrap_or(1);
@@ -392,11 +415,7 @@ fn leads(s: &Drawn, unit: Option<&Unit>) -> Vec<Pin> {
     let (a, b) = s.frame();
     let from = middle(s);
     let lead = |l: &Lead| {
-        let number = match unit.map(|u| u.pins.get(l.slot - 1)) {
-            Some(Some(Some((_, true)))) => return None,
-            Some(Some(Some((number, _)))) => number.trim().replace(' ', "_"),
-            _ => l.slot.to_string(),
-        };
+        let number = number(unit, l.slot)?;
         let d = l.root - l.tip;
         // Pins without a length point into the box.
         let sides = [
@@ -408,7 +427,7 @@ fn leads(s: &Drawn, unit: Option<&Unit>) -> Vec<Pin> {
         let inwards = sides.into_iter().min_by_key(|(d, _)| d.abs()).map_or(Way::Right, |s| s.1);
         let is_point = d == Pt::default();
         let own = |name: &str| l.shown.iter().find(|x| x.name == name).map(|x| x.is_visible());
-        let is_hidden = l.look & 0x80 != 0 && is_point && l.kind == 7;
+
         let shows = |name: &str, usual: bool| {
             if own(name).unwrap_or(usual) { USUAL } else { 0 }
         };
@@ -434,7 +453,7 @@ fn leads(s: &Drawn, unit: Option<&Unit>) -> Vec<Pin> {
             at: place(l.tip - from),
             way: if is_point { inwards } else { Way::of(d) },
             length: d.x.abs().max(d.y.abs()) * UNIT,
-            hidden: is_hidden,
+            hidden: is_supply(l),
             name_size: shows("Name", names),
             number_size: shows("Number", numbers),
         })
