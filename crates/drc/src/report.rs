@@ -64,13 +64,13 @@ impl<'s, 'a> Report<'s, 'a> {
         at: Pt,
         layer: Option<Layer>,
         items: &[Item<'a>],
-    ) {
+    ) -> Option<&mut Finding<Kind>> {
         let Broken { source, name, wanted, actual, more } = broken;
         let [to_have, is] = pair(wanted, actual);
         let detail = format!("({source} {name} {to_have}; actual {is}{more})");
-        if let Some(f) = self.add(kind, Some(limit), &detail, at, layer, items) {
-            (f.wanted, f.actual) = (Some(wanted), Some(actual));
-        }
+        let f = self.add(kind, Some(limit), &detail, at, layer, items)?;
+        (f.wanted, f.actual) = (Some(wanted), Some(actual));
+        Some(f)
     }
 
     fn involved(&self, item: Item<'a>) -> Option<Involved> {

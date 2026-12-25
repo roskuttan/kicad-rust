@@ -149,6 +149,7 @@ fn renamed<A, B>(f: ecad_finding::Finding<A>, kind: B) -> ecad_finding::Finding<
         rule: f.rule,
         wanted: f.wanted,
         actual: f.actual,
+        path: f.path,
         excluded: f.excluded,
     }
 }

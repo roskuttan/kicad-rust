@@ -4,7 +4,7 @@ use crate::Kind;
 use crate::pile::{Gap, Pile, between, pieces_of};
 use crate::report::{Broken, Report};
 use crate::sheet::Sheet;
-use crate::site::Site;
+use crate::site::{MOST, Site};
 use crate::surface::{Corner, FINE, Surface};
 use ecad_board::{Layer, NetId};
 use ecad_finding::Finding;
@@ -14,6 +14,10 @@ use ecad_shape::{Shape, Tree};
 use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::atomic::Ordering::Relaxed;
+
+/// How far apart the points of a path are where it bends slowly.
+const SHORT_STEP: f64 = 50_000.0;
 
 /// Copper on one layer for which the same rules apply: that of a net, or of a single item if rules
 /// ask for more than nets.
@@ -37,7 +41,16 @@ struct Short<'a> {
     layer: Layer,
     distance: Nm,
     limit: Limit<'a>,
-    ends: [(Pt, Item<'a>); 2],
+    items: [Item<'a>; 2],
+    path: Vec<Pt>,
+}
+
+/// The shortest ways from a group around corners.
+struct Around {
+    /// To each other group, with the last corner.
+    gaps: HashMap<u32, (Gap, u32)>,
+    /// The corner before each one, if there is any.
+    before: HashMap<u32, Option<u32>>,
 }
 
 struct Ground {
@@ -53,13 +66,20 @@ pub(crate) fn creepage(site: &Site) -> Vec<Finding<Kind>> {
     let ground = Ground { surface, ways };
     let mut found: Vec<Short> = site.sheets.iter().flat_map(|s| on_layer(site, &ground, s, worst)).collect();
     found.sort_by_key(|s| (s.nets.map(|n| n.0), s.layer.copper_depth()));
-    let mut report = Report::new(site);
     let mut seen = HashSet::new();
-    for Short { layer, distance, limit, ends: [from, to], .. } in found {
-        // What goes through the board is often too close on all layers.
-        if seen.insert([from.1.node(), to.1.node()]) {
-            let size = Broken { source: &limit.title(), name: "creepage", wanted: limit.min(), actual: distance, more: "" };
-            report.add_size(Kind::Creepage, &limit, size, to.0, Some(layer), &[to.1, from.1]);
+    // What goes through the board is often too close on all layers.
+    found.retain(|s| seen.insert(s.items.map(|i| i.node())));
+    if found.len() > MOST {
+        site.left_out.fetch_add(found.len() - MOST, Relaxed);
+        found.truncate(MOST);
+    }
+    let mut report = Report::new(site);
+    for Short { layer, distance, limit, items, path, .. } in found {
+        let Some(&at) = path.first() else { continue };
+        let source = &limit.title();
+        let size = Broken { source, name: "creepage", wanted: limit.min(), actual: distance, more: "" };
+        if let Some(finding) = report.add_size(Kind::Creepage, &limit, size, at, Some(layer), &items) {
+            finding.path = path;
         }
     }
     report.found
@@ -82,16 +102,19 @@ fn on_layer<'a>(site: &Site<'a>, ground: &Ground, sheet: &Sheet<'a>, worst: Nm) 
         let around = around(ground, &seen, &starts[i], &near[i]);
         let mut found = Vec::new();
         for (j, limit) in &near[i] {
-            let around = around.get(j).copied();
-            let reach = around.map_or(f64::from(limit.min()), |g| g.distance);
+            let bent = around.gaps.get(j);
+            let reach = bent.map_or(f64::from(limit.min()), |g| g.0.distance);
             let is_open = |a: Pt, b: Pt| ground.surface.is_open(a, b);
             let other = &groups[*j as usize];
-            let Some(gap) = groups[i].copper.gap(&other.copper, reach, is_open).or(around) else { continue };
+            let straight = groups[i].copper.gap(&other.copper, reach, is_open).map(|g| (g, None));
+            let Some((gap, corner)) = straight.or(bent.map(|b| (b.0, Some(b.1)))) else { continue };
             let distance = round(gap.distance);
             if distance < limit.min() {
+                let [(start, first), (end, last)] = gap.ends;
                 let nets = [groups[i].net, other.net];
-                let ends = gap.ends.map(|(at, owner)| (at, items[owner as usize]));
-                found.push(Short { nets, layer: sheet.layer, distance, limit: limit.clone(), ends });
+                let items = [items[last as usize], items[first as usize]];
+                let path = around.path(&ground.surface, [end, start], corner);
+                found.push(Short { nets, layer: sheet.layer, distance, limit: limit.clone(), items, path });
             }
         }
         found
@@ -183,33 +206,51 @@ fn from_corners(ground: &Ground, groups: &[Group], is_used: &[bool], reach: f64)
 }
 
 /// The shortest ways from a group around corners to others.
-fn around(ground: &Ground, seen: &[Vec<Seen>], starts: &[(u32, Seen)], others: &[(u32, Limit)]) -> HashMap<u32, Gap> {
-    let mut found: HashMap<u32, Gap> = HashMap::new();
+fn around(ground: &Ground, seen: &[Vec<Seen>], starts: &[(u32, Seen)], others: &[(u32, Limit)]) -> Around {
+    let mut gaps: HashMap<u32, (Gap, u32)> = HashMap::new();
     let limits: HashMap<u32, f64> = others.iter().map(|o| (o.0, f64::from(o.1.min()))).collect();
     let reach = limits.values().copied().fold(0.0, f64::max);
     // The nearest corners come first. Positive numbers have the same order as their bits.
     let mut queue = BinaryHeap::new();
     for (i, (corner, start)) in starts.iter().enumerate().filter(|s| s.1.1.distance < reach) {
-        queue.push(Reverse((start.distance.to_bits(), *corner, i)));
+        queue.push(Reverse((start.distance.to_bits(), *corner, None, i)));
     }
-    let mut done = HashSet::new();
-    while let Some(Reverse((bits, corner, i))) = queue.pop() {
-        if !done.insert(corner) {
+    let mut before = HashMap::new();
+    while let Some(Reverse((bits, corner, previous, i))) = queue.pop() {
+        if before.contains_key(&corner) {
             continue;
         }
+        before.insert(corner, previous);
         let far = f64::from_bits(bits);
         for end in &seen[corner as usize] {
             let Some(limit) = limits.get(&end.group) else { continue };
             let distance = far + end.distance;
-            if distance < *limit && found.get(&end.group).is_none_or(|g| distance < g.distance) {
-                found.insert(end.group, Gap { distance, ends: [starts[i].1.end, end.end] });
+            if distance < *limit && gaps.get(&end.group).is_none_or(|g| distance < g.0.distance) {
+                gaps.insert(end.group, (Gap { distance, ends: [starts[i].1.end, end.end] }, corner));
             }
         }
         for (next, way) in &ground.ways[corner as usize] {
-            if far + way < reach && !done.contains(next) {
-                queue.push(Reverse(((far + way).to_bits(), *next, i)));
+            if far + way < reach && !before.contains_key(next) {
+                queue.push(Reverse(((far + way).to_bits(), *next, Some(corner), i)));
             }
         }
     }
-    found
+    Around { gaps, before }
+}
+
+impl Around {
+    /// The points of a way, back from its last corner.
+    fn path(&self, surface: &Surface, [end, start]: [Pt; 2], mut corner: Option<u32>) -> Vec<Pt> {
+        let mut path = vec![end];
+        while let Some(c) = corner {
+            let at = surface.corners[c as usize].at;
+            corner = self.before.get(&c).copied().flatten();
+            // Curves have more corners than anyone can see.
+            if path.len() < 2 || corner.is_none() || path[path.len() - 1].distance(at) > SHORT_STEP {
+                path.push(at);
+            }
+        }
+        path.push(start);
+        path
+    }
 }

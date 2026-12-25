@@ -66,6 +66,7 @@ fn print(f: &Finding<Kind>) {
 fn to_json(f: &Finding<Kind>) -> Value {
     let at = |p: ecad_geom::Pt| json!({ "x": mm(p.x), "y": mm(p.y) });
     let items = f.items.iter().map(|i| json!({ "name": i.name, "uuid": i.uuid, "at": at(i.at) }));
+    let path = f.path.iter().map(|p| at(*p)).collect::<Vec<_>>();
     json!({
         "kind": f.kind.key(),
         "severity": f.severity.name(),
@@ -76,5 +77,6 @@ fn to_json(f: &Finding<Kind>) -> Value {
         "rule": f.rule,
         "wanted": f.wanted.map(mm),
         "actual": f.actual.map(mm),
+        "path": path,
     })
 }
