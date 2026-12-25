@@ -2,6 +2,7 @@
 
 mod archive;
 mod board;
+mod library;
 mod look;
 mod row;
 mod shape;
@@ -13,6 +14,7 @@ use archive::{Archive, Document, Sheets};
 use board::Drawn;
 use ecad_import::board::Footprint;
 use ecad_import::{Board, Import, Level, PageNames, Place, Report, Schematic, Severity, join};
+pub use library::import_library;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
@@ -53,6 +55,11 @@ fn designs(file: &Archive) -> Vec<Design<'_>> {
         (d.board.is_none(), Reverse(d.board.map_or(on_sheets, parts)))
     });
     out
+}
+
+/// Whether a file holds a design, and not only parts of a library.
+pub fn has_design(data: &[u8]) -> bool {
+    Archive::read("", data).is_some_and(|f| library::has_design(&f))
 }
 
 /// Reads a project, or a single drawing. `None` if the file is not one of EasyEDA Pro.

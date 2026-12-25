@@ -58,10 +58,7 @@ impl<'a> Component<'a> {
 
     /// Which footprint it needs.
     pub fn need(&self) -> Need {
-        let (title, model) = (self.value("3D Model Title"), self.value("3D Model"));
-        let height = (!title.is_empty() || !model.is_empty())
-            .then(|| bodies::height(&title, &self.value("3D Model Transform")));
-        Need { footprint: self.value("Footprint"), height }
+        need(&|name| self.value(name))
     }
 
     /// What is said about it that is of use to people, by name.
@@ -87,6 +84,14 @@ impl<'a> Component<'a> {
 pub struct Need {
     pub footprint: String,
     pub height: Option<i64>,
+}
+
+/// The footprint of a part that has these values.
+pub fn need(value: &dyn Fn(&str) -> String) -> Need {
+    let (title, model) = (value("3D Model Title"), value("3D Model"));
+    let height = (!title.is_empty() || !model.is_empty())
+        .then(|| bodies::height(&title, &value("3D Model Transform")));
+    Need { footprint: value("Footprint"), height }
 }
 
 /// A footprint of the file as we have it.

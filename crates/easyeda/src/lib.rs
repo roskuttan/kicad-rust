@@ -45,8 +45,8 @@ pub fn import(name: &str, data: &[u8]) -> Option<Import> {
 
 /// Whether a file holds a design, and not only parts of a library.
 pub fn has_design(data: &[u8]) -> bool {
-    File::read(data)
-        .is_some_and(|f| f.documents.iter().any(|d| matches!(d.kind, Kind::Board | Kind::Sheet)))
+    let has = |f: File| f.documents.iter().any(|d| matches!(d.kind, Kind::Board | Kind::Sheet));
+    pro::has_design(data) || File::read(data).is_some_and(has)
 }
 
 /// A schematic and its board, or one of them.

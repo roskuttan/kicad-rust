@@ -18,7 +18,8 @@ use ecad_geom::{Geometry, Nm};
 use ecad_import::board::*;
 use ecad_import::{Level, Models, PageNames, Report, Rules, Sides, file_name};
 use layers::{Layers, number};
-use parts::{Component, Need, Template};
+use parts::{Component, Template};
+pub use parts::{Need, need};
 use rules::{Book, Openings};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -221,14 +222,24 @@ impl Converter<'_> {
         let mut used: Vec<(Need, usize)> = used.into_iter().collect();
         used.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
         let mut names = PageNames::default();
+        let mut titles: HashMap<String, Vec<usize>> = HashMap::new();
         let mut out = HashMap::new();
         for (need, _) in used {
             let Some(doc) = file.footprints.get(&need.footprint) else { continue };
             let title = file_name(doc.title.trim());
-            let name = names.take(if title.is_empty() { "Unnamed" } else { &title });
-            let (f, pads) = self.footprint(doc, &need, name);
-            out.insert(need, Template { at: self.board.templates.len(), pads });
-            self.board.templates.push(f);
+            let title = if title.is_empty() { "Unnamed".to_owned() } else { title };
+            let (mut f, pads) = self.footprint(doc, &need, title.clone());
+            // Projects often have the same footprint several times.
+            let same = |at: &&usize| is_same(&self.board.templates[**at], &f);
+            let known = titles.get(&title).and_then(|all| all.iter().find(same)).copied();
+            let at = known.unwrap_or_else(|| {
+                let at = self.board.templates.len();
+                rename(&mut f, names.take(&title));
+                self.board.templates.push(f);
+                titles.entry(title).or_default().push(at);
+                at
+            });
+            out.insert(need, Template { at, pads });
         }
         out
     }
@@ -420,5 +431,20 @@ impl Converter<'_> {
         };
         let (top, bottom) = if a.copper_depth() <= b.copper_depth() { (a, b) } else { (b, a) };
         Via { top, bottom, ..via }
+    }
+}
+
+fn rename(f: &mut Footprint, name: String) {
+    f.key.clone_from(&name);
+    f.fields[1].text.text.clone_from(&name);
+    f.name = name;
+}
+
+/// Whether footprints differ in nothing but their names.
+fn is_same(a: &Footprint, b: &Footprint) -> bool {
+    a.pads.len() == b.pads.len() && a.drawings.len() == b.drawings.len() && {
+        let mut b = b.clone();
+        rename(&mut b, a.name.clone());
+        *a == b
     }
 }
