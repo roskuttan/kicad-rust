@@ -14,6 +14,7 @@ ecad-geom = { path = "crates/geom" }
 ecad-edit = { path = "crates/edit" }
 ecad-project = { path = "crates/project" }
 ecad-barcode = { path = "crates/barcode" }
+ecad-bench = { path = "crates/bench" }
 ecad-board = { path = "crates/board" }
 ecad-schematic = { path = "crates/schematic" }
 ecad-route = { path = "crates/route" }
@@ -56,6 +57,7 @@ ecad-script = { path = "crates/script" }
 ecad-import = { path = "crates/import" }
 ecad-altium = { path = "crates/altium" }
 ecad-eagle = { path = "crates/eagle" }
+ecad-easyeda = { path = "crates/easyeda" }
 ecad-formats = { path = "crates/formats" }
 ecad-neat = { path = "crates/neat" }
 ecad-trace = { path = "crates/trace" }

@@ -1,7 +1,7 @@
 //! Small repairs for what other programs allow and ours would call wrong.
 
 use crate::board::{Board, Footprint, Layer, LayerSet, Net};
-use crate::motion::same_geometry;
+use crate::motion::{NEAR, same_geometry};
 use crate::outline::ERROR;
 use ecad_geom::{Geometry, Nm, Pt};
 use ecad_poly::{Corners, PolySet};
@@ -29,7 +29,8 @@ impl Footprint {
         let mut own: Vec<usize> = Vec::new();
         let mut twice: Vec<usize> = Vec::new();
         for (i, d) in self.drawings.iter().enumerate().filter(|(_, d)| d.layers == on) {
-            let same = own.iter().any(|o| same_geometry(&self.drawings[*o].geometry, &d.geometry));
+            let same =
+                own.iter().any(|o| same_geometry(&self.drawings[*o].geometry, &d.geometry, NEAR));
             if same { twice.push(i) } else { own.push(i) }
         }
         let open: Vec<(usize, [Pt; 2])> =

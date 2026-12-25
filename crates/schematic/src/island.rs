@@ -131,8 +131,8 @@ impl<'a> Lines<'a> {
     /// The lines that have the point between their ends.
     fn through(&self, p: Pt) -> impl Iterator<Item = u32> + '_ {
         let steps = [-100, 0, 100];
-        let level = steps.into_iter().filter_map(move |d| self.level.get(&(p.y + d))).flatten();
-        let upright = steps.into_iter().filter_map(move |d| self.upright.get(&(p.x + d))).flatten();
+        let level = steps.into_iter().filter_map(move |d| self.level.get(&p.y.saturating_add(d))).flatten();
+        let upright = steps.into_iter().filter_map(move |d| self.upright.get(&p.x.saturating_add(d))).flatten();
         let near = level.chain(upright).chain(&self.slanted).copied();
         near.filter(move |&i| is_inside(&self.all[i as usize], p))
     }

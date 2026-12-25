@@ -17,7 +17,7 @@ use ecad_import::schematic::{
     Direction, Field, LabelKind, Page, Pen, Power, Schematic, Sheet, SheetPin, Symbol, SymbolThing,
     TextStyle, VAlign, Way,
 };
-use ecad_import::{FrameLook, Level, Report, Symbols, file_name, frame};
+use ecad_import::{FrameLook, Level, PageNames, Report, Symbols, frame};
 use look::turn;
 use page::Maker;
 use scope::{Bus, Common, Scope};
@@ -44,7 +44,7 @@ struct Artist<'a, 'b> {
     /// The pages of modules, once they are drawn.
     of_module: HashMap<&'a str, usize>,
     connected: Vec<Connected>,
-    names: HashSet<String>,
+    names: PageNames,
     /// How much is added to the numbers of the parts of a module, by the page and the key of its box.
     offsets: HashMap<(usize, String), i64>,
 }
@@ -73,7 +73,7 @@ pub fn draw(drawing: &Node, footprint: FootprintNames) -> Option<Drawn> {
         pages: Vec::new(),
         of_module: HashMap::new(),
         connected: Vec::new(),
-        names: HashSet::new(),
+        names: PageNames::default(),
         offsets: HashMap::new(),
     };
     let sheets: Vec<&Node> = node.list("sheets", "sheet").collect();
@@ -84,7 +84,8 @@ pub fn draw(drawing: &Node, footprint: FootprintNames) -> Option<Drawn> {
         let name = sheet.child("description").map(|d| description(&d.text)).unwrap_or_default();
         let name = if name.is_empty() { format!("Sheet {}", i + 1) } else { name };
         let (page, connected) = artist.sheet(&scope, sheet, i, i);
-        artist.pages[i] = Page { name: artist.unique(&name), number: (i + 1).to_string(), ..page };
+        artist.pages[i] =
+            Page { name: artist.names.take(&name), number: (i + 1).to_string(), ..page };
         artist.connected[i] = connected;
     }
 
@@ -190,20 +191,6 @@ fn in_module(name: &str, module: &str, offset: i64) -> String {
 }
 
 impl<'a> Artist<'a, '_> {
-    /// A name no other page has, also as a file.
-    fn unique(&mut self, name: &str) -> String {
-        let short: String = file_name(name).chars().take(60).collect();
-        let short = short.trim().to_owned();
-        let mut out = short.clone();
-        for i in 2.. {
-            if self.names.insert(out.to_lowercase()) {
-                break;
-            }
-            out = format!("{short} {i}");
-        }
-        out
-    }
-
     /// Draws a sheet, which is number `index` in its scope and goes to a page.
     fn sheet(
         &mut self,
@@ -304,7 +291,7 @@ impl<'a> Artist<'a, '_> {
             let text = "Modules with several sheets have them side by side on one page";
             self.common.report.item(Level::Changed, text, name);
         }
-        whole.name = self.unique(name);
+        whole.name = self.names.take(name);
         self.pages[page] = whole;
         page
     }

@@ -3,7 +3,7 @@ use crate::model::*;
 use crate::netlist::natural_order;
 use crate::Project;
 use crate::read::ReadError;
-use ecad_geom::{Pt, pt};
+use ecad_geom::Pt;
 use ecad_project::{Frame, has_variable};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -564,6 +564,6 @@ impl Symbol {
             (n, *k, *s)
         });
         let at = self.turn.apply(pin.at);
-        PlacedPin { pin, index, at: pt(self.at.x + at.x, self.at.y + at.y), name, kind, shape }
+        PlacedPin { pin, index, at: self.at + at, name, kind, shape }
     }
 }

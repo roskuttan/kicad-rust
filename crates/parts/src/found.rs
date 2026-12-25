@@ -159,6 +159,17 @@ impl Found {
                     None => self.leave(file, "A library of another program"),
                 }
             }
+            // Many programs write such files, and those of others are of no interest.
+            "json" => {
+                if let Some(library) = ecad_formats::read_library(plain, bytes) {
+                    self.foreign.push((file.to_owned(), library));
+                    if !self.is_in_zip {
+                        self.take_foreign();
+                    }
+                } else if !self.is_in_zip {
+                    self.leave(file, "Holds no part");
+                }
+            }
             _ => {}
         }
     }
@@ -395,6 +406,7 @@ fn is_of_use(name: &str) -> bool {
         "intlib",
         "lbr",
         "olb",
+        "json",
     ];
     !is_shadow && KNOWN.contains(&ending.as_str())
 }
