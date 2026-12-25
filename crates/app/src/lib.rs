@@ -8,6 +8,7 @@ mod around;
 mod arrival;
 mod asked;
 mod auto;
+mod blocks;
 mod book;
 pub mod camera;
 pub mod change;

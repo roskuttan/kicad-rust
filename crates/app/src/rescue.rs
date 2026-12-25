@@ -419,6 +419,7 @@ impl Document {
         let mut touched: Vec<usize> = self.touched.iter().copied().collect();
         touched.sort_unstable();
         let page = |i: usize| {
+            pages.design.is_used(i).then_some(())?;
             let (path, page) = pages.design.pages.get(i)?;
             let stamp = self.versions.page_stamps.get(i).copied().flatten();
             Some((path.clone(), stamp, page.doc.clone()))

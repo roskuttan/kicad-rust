@@ -60,6 +60,7 @@ impl App {
             || self.new_part.open
             || self.numbering.is_some()
             || self.followed.is_some()
+            || self.blocks.is_some()
             || self.question.is_some()
             || self.menu.is_some();
         if self.is_at_start() {
@@ -104,6 +105,7 @@ impl App {
         self.show_new_part(window);
         self.show_numbering(window);
         self.show_followed(window);
+        self.show_blocks(window);
         self.search(window);
         self.ask(window);
         if self.file_over {

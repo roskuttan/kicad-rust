@@ -5,6 +5,7 @@ mod around;
 mod arrival;
 mod asked;
 mod auto;
+mod blocks;
 mod board;
 mod checks;
 mod clip;

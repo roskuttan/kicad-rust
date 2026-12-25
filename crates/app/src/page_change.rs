@@ -216,7 +216,11 @@ impl Document {
             matches!((now.get(p), before.get(p)),
             (Some(Some(a)), Some(b)) if Some(a) != b.as_ref())
         };
-        self.touched.iter().any(|&p| is_new(p))
+        self.touched.iter().any(|&p| self.is_in_design(p) && is_new(p))
+    }
+
+    fn is_in_design(&self, page: usize) -> bool {
+        self.pages.as_ref().is_some_and(|p| p.design.is_used(page))
     }
 
     /// Writes the pages that were changed. What could not be written stays unsaved.
@@ -226,6 +230,10 @@ impl Document {
         let mut touched: Vec<usize> = self.touched.iter().copied().collect();
         touched.sort_unstable();
         for page in touched {
+            // Its sheet was taken back. It may come again, so it is not forgotten.
+            if !pages.design.is_used(page) {
+                continue;
+            }
             let (path, content) = &pages.design.pages[page];
             let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
             write(&path, content.doc.write(Style::Normal).as_bytes())?;
