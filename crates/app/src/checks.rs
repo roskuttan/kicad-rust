@@ -555,7 +555,7 @@ impl App {
     }
 
     pub(crate) fn show_checks(&mut self, area: Area) {
-        if area.w <= 0.0 {
+        if area.w <= 0.0 || !self.shows_checks() {
             return;
         }
         self.dock(area);

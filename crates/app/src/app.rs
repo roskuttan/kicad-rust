@@ -29,6 +29,7 @@ use crate::origin::{Heard, Stroke};
 use crate::pages::is_fill;
 use crate::panels::Palette;
 use crate::parts::{Chooser, Shelves};
+use crate::power::Power;
 use crate::prefs::{Card, Prefs};
 use crate::print::{Printing, Wishes};
 use crate::project::{Half, LoadingHalf, file_of};
@@ -192,6 +193,7 @@ commands! {
     Switch "Go to the schematic" "Tab",
     Number "Number the parts" "Shift N",
     Check "Look for mistakes" "F7",
+    Simulate "Power the board up, and see how warm it gets" "F10",
     Usual "Choose the usual footprints for all parts" "Shift U",
     Tidy "Tidy up the page" "Shift T",
     Around "Draw what a chip needs, or join two" "Shift A",
@@ -236,6 +238,7 @@ impl Command {
         matches!(self, Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline)
             || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
             || matches!(self, Track | Pair | Route | Arrange | NextLoose | Loose | Make | Fill)
+            || self == Simulate
     }
 
     pub(crate) fn is_for_schematic(self) -> bool {
@@ -269,7 +272,7 @@ impl Command {
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
             || matches!(self, What | AddParts | Bring | MakePart | Guide | Script | Check)
-            || matches!(self, Route | Arrange | Look | Signal | Print);
+            || matches!(self, Route | Arrange | Look | Signal | Print | Simulate);
         !looks
     }
 
@@ -279,7 +282,7 @@ impl Command {
         let views = matches!(self, Fit | Flip | Front | Back | Copper | Default | Space | Switch)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack | Panels)
             || matches!(self, OpenSheet | SheetAbove | NextSheet | PreviousSheet | SelectNet)
-            || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer);
+            || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer | Simulate);
         views
             || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
             || matches!(
@@ -407,6 +410,7 @@ pub struct App {
     /// Saving that waits, and what comes after it.
     pub(crate) saving: Option<Option<Next>>,
     pub checks: Checks,
+    pub power: Power,
     pub(crate) numbering: Option<Numbering>,
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
@@ -514,6 +518,7 @@ impl App {
             own_parts: None,
             saving: None,
             checks: Checks::default(),
+            power: Power::default(),
             numbering: None,
             made: None,
             chooser: None,
@@ -668,6 +673,7 @@ impl App {
         let view = doc.first_view();
         self.doc = Some(doc);
         self.forget_checks();
+        self.forget_power();
         self.saving = None;
         self.auto = Auto::default();
         self.layouts = Layouts::default();
@@ -969,7 +975,13 @@ impl App {
             Command::Blocks => self.open_blocks(),
             Command::Variants => self.open_variants(),
             Command::Usual => self.usual_footprints(),
-            Command::Check => self.checks.open = !self.checks.open,
+            Command::Check => {
+                self.checks.open = !self.checks.open;
+                if self.checks.open && self.power.open {
+                    self.power_up_or_not();
+                }
+            }
+            Command::Simulate => self.power_up_or_not(),
             Command::Fill => self.fill_copper(),
             Command::Route => self.route_all(),
             Command::Arrange => self.place_all(),
@@ -1080,6 +1092,7 @@ impl App {
         self.finish_tidying();
         self.look_around();
         self.look_at_checks();
+        self.look_at_power();
         self.look_at_new_parts();
         self.look_at_bringing();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
@@ -1230,6 +1243,7 @@ impl App {
             || self.menu.as_ref().is_some_and(|m| m.is_long())
             || self.asks_for_words()
             || self.scripts.has_focus()
+            || self.power.is_typing()
             || self.new_part.open
     }
 
@@ -1312,6 +1326,9 @@ impl App {
             return;
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
+        if self.power.is_typing() && self.palette.is_none() && (!mods.command || clipboard) {
+            return self.ui.input.keys.push(key);
+        }
         if self.takes_text() && mods.command && clipboard {
             return self.use_clipboard(key);
         }
@@ -1444,6 +1461,7 @@ impl App {
             (_, Key::F8) if mods.shift => Command::Whole,
             (_, Key::F8) => Command::Update,
             (_, Key::F9) => Command::Script,
+            (_, Key::F(10)) => Command::Simulate,
             (_, Key::Tab) => Command::Switch,
             (_, Key::Letter('h')) => Command::Panels,
             (_, Key::Letter('j')) => Command::NextLoose,
@@ -1509,6 +1527,7 @@ impl App {
         self.labels();
         self.loose_lines();
         self.measured_way();
+        self.mark_warmest();
         self.cross_out();
         self.draw_mark();
         self.draw_hand();
@@ -1745,7 +1764,7 @@ impl App {
     /// Draws the frame. Gives `true` if another one should follow at once.
     pub fn draw(&mut self, stage: &mut Stage, output: &wgpu::TextureView) -> bool {
         let changed = std::mem::take(&mut self.changed);
-        let mut parts: [(Vec<Paint>, f32); 3] = Default::default();
+        let mut parts: [(Vec<Paint>, f32); 4] = Default::default();
         if let Some(c) = self.chooser.as_mut().filter(|c| c.fresh) {
             c.fresh = false;
             stage.set(Part::Sample, c.sample().map(|s| &s.scene));
@@ -1755,6 +1774,9 @@ impl App {
         }
         if self.new_part.open && std::mem::take(&mut self.new_part.fresh) {
             stage.set(Part::Sample, self.new_part.sample().map(|s| &s.scene));
+        }
+        if let Some(scene) = self.new_map() {
+            stage.set(Part::Map, Some(scene));
         }
         if let Some(doc) = &self.doc {
             let trial = self.trial();
@@ -1791,7 +1813,11 @@ impl App {
                 let laid = self.laying().and_then(|t| t.laid.as_ref());
                 stage.set(Part::Hover, laid.map(|l| &l.pushed).or(shown.as_ref()));
             }
-            let paints = self.paints();
+            let mut paints = self.paints();
+            let has_map = self.shows_map();
+            if has_map {
+                paints = self.over_map(&paints);
+            }
             let lit = |by: f32, alpha: f32| -> Vec<Paint> {
                 let light = |p: &Paint| {
                     let hole = matches!(p.surface, Surface::PlatedHoles | Surface::BareHoles);
@@ -1825,6 +1851,7 @@ impl App {
             let hovered = if moves { lit(0.4, 0.9) } else { lit(0.7, 0.55) };
             let board = if focused { DIMMED } else { 1.0 };
             parts = [
+                (App::map_paints(), if has_map { 1.0 } else { 0.0 }),
                 (paints, board),
                 (selected, if doc.has_zone() { 0.45 } else { 1.0 }),
                 (hovered, 1.0),

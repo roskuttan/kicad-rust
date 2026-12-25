@@ -24,6 +24,7 @@ mod old;
 mod origin;
 mod parts;
 mod person;
+mod power;
 mod prefs;
 mod print;
 mod project;

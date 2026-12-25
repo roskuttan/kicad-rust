@@ -65,7 +65,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Design checks | Footprints against the schematic; accepted findings; then live while dragging |
 | Autorouter | Pairs and equal lengths (in work), supplies planned wide, ground under fast tracks, 12-layer boards, graphics card, blind vias |
 | Router | Dragging pairs and several tracks at once, length tuning, several tracks side by side |
-| Simulation | Results and plots in the window, behaviour over time, interference, digital parts |
+| Simulation | Behaviour over time, lost voltage in colours, interference, digital parts |
 | Importers | EasyEDA Pro (in work), then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
 | Window | Kept blocks in the part chooser, fewer clicks |
