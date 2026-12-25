@@ -60,7 +60,8 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     for z in ours.zones.iter().filter(|z| z.teardrop.is_none()) {
         // Some old boards have the same id twice.
         let net = |b: &Board, z: &Zone| b.nets[z.net.0 as usize].clone();
-        let is_same = |o: &&Zone| id(&ours, z).is_some_and(|i| Some(i) == id(&theirs, o)) && net(&ours, z) == net(&theirs, o);
+        let has_id = |o: &Zone| id(&ours, z).is_some_and(|i| Some(i) == id(&theirs, o));
+        let is_same = |o: &&Zone| has_id(o) && net(&ours, z) == net(&theirs, o);
         let same_id = others().find(is_same);
         let same = same_id.or_else(|| others().find(|o| o.outline == z.outline && o.layers == z.layers));
         match same {

@@ -656,7 +656,7 @@ index 051d7022..ef7b9df1 100644
  
      m_parent->SynchronizeNetsAndNetClasses( false );
 diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
-index 49aad308..00a88cdd 100644
+index 49aad308..e0269298 100644
 --- a/pcbnew/pcbnew_jobs_handler.cpp
 +++ b/pcbnew/pcbnew_jobs_handler.cpp
 @@ -2924,6 +2924,10 @@ int PCBNEW_JOBS_HANDLER::doFpExportSvg( JOB_FP_EXPORT_SVG* aSvgJob, const FOOTPR
@@ -707,7 +707,17 @@ index 49aad308..00a88cdd 100644
      std::unique_ptr<DS_PROXY_VIEW_ITEM> drawingSheet( getDrawingSheetProxyView( brd ) );
      drcEngine->SetDrawingSheet( drawingSheet.get() );
      wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetDrawingSheet, nullptr );
-@@ -3114,6 +3142,36 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+@@ -3111,9 +3139,46 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+ 
+     wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetSchematicNetlist, nullptr );
+ 
++    // Without this, teardrops keep away from the copper of net ties until the first fill.
++    if( getenv( "ECAD_REFILL" ) )
++    {
++        for( FOOTPRINT* footprint : brd->Footprints() )
++            footprint->BuildNetTieCache();
++    }
++
      if( drcJob->m_refillZones && !fillAllZones( toolManager ) )
          return CLI::EXIT_CODES::ERR_UNKNOWN;
  

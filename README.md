@@ -19,6 +19,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `compute` | How much of the computer heavy work may use |
 | `connect` | What touches what, the nets that copper takes from pads and zones, and connections that are still missing |
 | `fill` | Pours the copper of zones, with the same points as KiCad |
+| `teardrop` | Copper that widens the ends of tracks towards pads, vias and wider tracks, in the same places and shapes as KiCad |
 | `drc` | Finds what breaks the design rules of a board, with KiCad's words and numbers |
 | `route` | Lays and drags tracks, vias and differential pairs that go around others or push them aside, like KiCad's router |
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
@@ -52,7 +53,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `formats` | Knows the files of other programs and turns them into projects |
 | `migrate` | Brings over whole folders of other programs: every design becomes a project, every library one of the user's own |
 | `cli` | The `ecad` command |
-| `compare` | Compares our drawings, nets, design rules, connections, copper and what the design check finds with those of the real KiCad |
+| `compare` | Compares our drawings, nets, design rules, connections, copper, teardrops and what the design check finds with those of the real KiCad |
 
 ```sh
 cargo run --release -p ecad-app -- project.kicad_pro

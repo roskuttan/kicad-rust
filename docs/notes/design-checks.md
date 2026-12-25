@@ -10,7 +10,7 @@ Rules, shapes and fills: `design-rules.md`.
 - Then: accepted findings, and checks while something moves, see below.
 - 77 of 78 kinds are there. For the last one, the track geometry of tuning profiles, KiCad has no check either. Next, in this order:
   1. Severities and limits against plain `kicad-cli pcb drc --format json`.
-  2. Teardrops made anew before a refill, as KiCad does; refill of only some zones.
+  2. A command and a place in the app to switch teardrops on and off; refill of only some zones.
 - `ecad_drc::check(board, everything)` gives findings, `unchecked()` the kinds it does not look for yet. Show that list, never a bare "0 errors". `left_out` counts what is above 100,000 findings of one careless rule.
 - All checks together take 2 to 3 s on the largest demo boards.
 - How long a connection is and how fast a signal gets there (`Lengths`), and the way between two pads (`Paths`) are in `ecad-connect`. The app can show both.

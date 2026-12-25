@@ -137,7 +137,7 @@ ecad: tools for KiCad boards and schematics
       --set PART FIELD=VALUE...  --same PART...  another value, or no difference any more
       --about TEXT  --like NAME  --rename NEW  --delete
       The commands draw, erc, drc, simulate and fab take --variant NAME.
-  ecad fill BOARD [-o FILE]     pour the copper of all zones anew
+  ecad fill BOARD [-o FILE]     pour the copper of all zones anew, and make the teardrops
   ecad drc BOARD                find what breaks the design rules, and what differs from the
                                 schematic next to it
       --errors  --no-schematic  leave out warnings, or the schematic

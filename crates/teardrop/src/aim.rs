@@ -74,7 +74,10 @@ impl<'a> Aim<'a> {
     /// Whether a point is on it, on any layer.
     pub fn holds(&self, p: Pt) -> bool {
         match (self.item, &self.pad) {
-            (_, Some(pad)) => pad.is_near(p) && (pad.own.contains(p) || pad.others.iter().any(|o| o.contains(p)) || self.is_in_hole(p)),
+            (_, Some(pad)) => {
+                let mut copper = std::iter::once(&pad.own).chain(&pad.others);
+                pad.is_near(p) && (copper.any(|o| o.contains(p)) || self.is_in_hole(p))
+            }
             (Item::Via(v), _) => distance_sq(p, v.position) <= ((v.largest_size() / 2) as i64).pow(2),
             (Item::Track(t), _) => holds(t, p),
             _ => false,
@@ -154,8 +157,8 @@ pub(crate) fn holds(t: &Track, p: Pt) -> bool {
     if (length(p - line.center) as f64 - line.radius).abs() > reach {
         return false;
     }
-    let from_start = angle::of(p.vec() - line.center.vec()) - angle::normalized(angle::of(t.start.vec() - line.center.vec()));
-    let from_start = angle::normalized(from_start);
+    let [at, start] = [p, t.start].map(|p| angle::of(p.vec() - line.center.vec()));
+    let from_start = angle::normalized(at - angle::normalized(start));
     let turn = turn(&line);
     if turn < 0.0 { from_start >= 360.0 + turn } else { from_start <= turn }
 }
