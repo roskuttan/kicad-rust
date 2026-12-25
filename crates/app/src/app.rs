@@ -15,7 +15,9 @@ use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
 use crate::lay::Layouts;
+use crate::looking::Looking;
 use crate::make::Making;
+use crate::make_part::NewPart;
 use crate::mini::Minis;
 use crate::moving::{Moving, Step};
 use crate::neat::Tidying;
@@ -137,6 +139,7 @@ commands! {
     Pointer "Select and move" "Esc",
     Part "Place a part" "A",
     AddParts "Add downloaded parts…" "",
+    MakePart "Make a part from its datasheet…" "",
     Power "Place a power symbol" "P",
     Wire "Draw a wire" "W",
     Bus "Draw a bus" "B",
@@ -191,6 +194,7 @@ commands! {
     Guide "Show the next step, or hide it" "F1",
     Script "Write and run a script" "F9",
     Reload "Read the file again" "F5",
+    Look "Only look, or allow changes" "Ctrl L",
     Preferences "Preferences" "Ctrl ,",
 }
 
@@ -199,7 +203,9 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Window | Start | Search | Units | Preferences | AddParts => true,
+            New | Open | Window | Start | Search | Units | Preferences | AddParts | MakePart => {
+                true
+            }
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
@@ -247,9 +253,21 @@ impl Command {
             New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-            || matches!(self, What | AddParts | Guide | Script | Check)
-            || matches!(self, Route | Arrange);
+            || matches!(self, What | AddParts | MakePart | Guide | Script | Check)
+            || matches!(self, Route | Arrange | Look);
         !looks
+    }
+
+    /// Whether it leaves the design as it is, so that it can be used where one only looks.
+    fn only_looks(self) -> bool {
+        use Command::*;
+        let views = matches!(self, Fit | Flip | Front | Back | Copper | Default | Space | Switch)
+            || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack | Panels)
+            || matches!(self, OpenSheet | SheetAbove | NextSheet | PreviousSheet | SelectNet)
+            || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer);
+        views
+            || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
+            || matches!(self, Look | What | Preferences | AddParts | MakePart)
     }
 
     /// Whether it is for the flat board only.
@@ -361,6 +379,7 @@ pub struct App {
     pub(crate) layouts: Layouts,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
+    pub(crate) new_part: NewPart,
     /// Where the user's own parts are, if not in the usual folder.
     pub own_parts: Option<PathBuf>,
     /// Saving that waits, and what comes after it.
@@ -424,6 +443,8 @@ pub struct App {
     /// The start screen is seen, although something is open.
     pub(crate) at_start: bool,
     pub kept: Kept,
+    /// Whether one only looks, and nothing can be changed.
+    pub looking: Looking,
     /// The folder in which new projects are made without asking.
     pub home: Option<PathBuf>,
     /// Keeps what is not saved, if there is a place for that.
@@ -458,6 +479,7 @@ impl App {
             layouts: Layouts::default(),
             arrival: None,
             adding: Adding::default(),
+            new_part: NewPart::default(),
             own_parts: None,
             saving: None,
             checks: Checks::default(),
@@ -503,6 +525,7 @@ impl App {
             scripts: Scripts::default(),
             at_start: false,
             kept: Kept::default(),
+            looking: Looking::No,
             home: None,
             rescue: None,
             recovering: Vec::new(),
@@ -599,7 +622,7 @@ impl App {
         self.requests.push(Request::Recent);
         let file = file_of(doc.path.clone());
         self.recent.retain(|p| *p != file);
-        self.recent.insert(0, file);
+        self.recent.insert(0, file.clone());
         self.recent.truncate(crate::recent::MOST);
         let warnings = doc.pages.as_ref().map_or(0, |p| p.design.warnings.len());
         let unread = doc.board.warnings.len() + warnings;
@@ -617,6 +640,7 @@ impl App {
             self.camera.jump(view, self.insets());
         }
         (self.moving, self.drawing) = (None, None);
+        self.look_at_seal(&file);
         self.after_change();
         self.load_other();
     }
@@ -783,6 +807,9 @@ impl App {
         if !command.fits(self.doc.as_ref()) {
             return;
         }
+        if !command.only_looks() && self.refuses() {
+            return;
+        }
         if command != Command::What {
             self.stop_asking();
         }
@@ -880,6 +907,7 @@ impl App {
                 self.requests.push(Request::Prefs);
             }
             Command::Preferences => self.open_prefs(),
+            Command::Look => self.look_or_not(),
             Command::Switch => self.switch(),
             Command::Update => self.review_update(),
             Command::Make => self.make_files(),
@@ -895,7 +923,8 @@ impl App {
             Command::Loose => self.loose = !self.loose,
             Command::What => self.ask_what(),
             Command::Guide => self.guide_or_not(),
-            Command::AddParts => self.requests.push(Request::ChooseParts),
+            Command::AddParts => self.choose_part_files(),
+            Command::MakePart => self.make_part(),
             Command::Script => self.script_or_not(),
             Command::Reload => {
                 self.shelves.forget();
@@ -1116,6 +1145,7 @@ impl App {
             || self.making.is_some()
             || self.arrival.is_some()
             || self.adding.is_open()
+            || self.new_part.open
             || self.numbering.is_some()
             || self.prefs_open
             || self.chooser.is_some()
@@ -1129,6 +1159,7 @@ impl App {
             || self.menu.as_ref().is_some_and(|m| m.is_long())
             || self.asks_for_words()
             || self.scripts.has_focus()
+            || self.new_part.open
     }
 
     /// Copies what is picked in the open field, takes it out, or puts something in.
@@ -1140,6 +1171,7 @@ impl App {
         let words = self.drawing.as_mut().and_then(Drawing::line);
         let query = self.palette.as_mut().map(|p| p.query_mut());
         let query = query.or(self.chooser.as_mut().map(|c| c.query_mut()));
+        let query = query.or(self.new_part.line());
         let script = self.scripts.line();
         let Some(line) = query.or(typing).or(words).or(script) else {
             return;
@@ -1162,8 +1194,7 @@ impl App {
             return false;
         }
         let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
-        let is_alone =
-            asks || self.prefs_open || self.adding.is_open() || self.is_at_start();
+        let is_alone = asks || self.prefs_open || self.adding.is_open() || self.is_at_start();
         if key == Key::F6 {
             self.ui.focus_next(mods.shift);
             return true;
@@ -1202,7 +1233,7 @@ impl App {
         if self.takes_text() && mods.command && clipboard {
             return self.use_clipboard(key);
         }
-        if self.chooser.is_some() {
+        if self.chooser.is_some() || self.new_part.open {
             return self.ui.input.keys.push(key);
         }
         if self.palette.is_none() && self.menu.is_none() && self.scripts.takes(key, mods) {
@@ -1271,6 +1302,7 @@ impl App {
             (true, Key::Letter('v')) => Command::Paste,
             (true, Key::Letter(',')) => Command::Preferences,
             (true, Key::Letter('m')) => Command::Make,
+            (true, Key::Letter('l')) => Command::Look,
             (true, _) => return,
             (_, Key::Letter('m')) if mods.shift => Command::Arrange,
             (_, Key::Letter('m')) => Command::Move,
@@ -1426,7 +1458,10 @@ impl App {
                 self.drag = Some(Drag::Pan { last: p });
             }
             Some(Drag::Press { start }) if (p[0] - start[0]).hypot(p[1] - start[1]) > steady => {
-                if self.pull_wire(start) {
+                if self.looks_only() {
+                    // There is nothing to move, so the page itself does.
+                    self.drag = Some(Drag::Pan { last: p });
+                } else if self.pull_wire(start) {
                     self.draw_to(p);
                 } else if self.starts_move(start) {
                     self.pick_up(false, Some(start));
@@ -1620,6 +1655,9 @@ impl App {
             c.fresh = false;
             stage.set(Part::Sample, c.sample().map(|s| &s.scene));
         }
+        if self.new_part.open && std::mem::take(&mut self.new_part.fresh) {
+            stage.set(Part::Sample, self.new_part.sample().map(|s| &s.scene));
+        }
         if let Some(doc) = &self.doc {
             let trial = self.trial();
             if changed.board {
@@ -1705,7 +1743,7 @@ impl App {
         // The lines of a schematic would fade away from afar.
         let thinnest = if self.on_schematic() { self.ui.scale } else { 0.0 };
         let sample = self.sample_view().and_then(|(view, corner)| {
-            let paints = self.chooser.as_ref()?.sample()?.paints.clone();
+            let paints = self.shown_sample()?.0.paints.clone();
             Some(Sample { view, corner, paints })
         });
         let frame = Frame {

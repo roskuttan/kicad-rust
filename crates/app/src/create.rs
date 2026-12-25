@@ -63,6 +63,7 @@ impl App {
             Ok(schematic) => {
                 // The guide says how to begin.
                 self.guide.greets = Some(schematic.clone());
+                self.looking = crate::looking::Looking::No;
                 self.leave(Next::Open(schematic.clone()));
                 Some(schematic)
             }
