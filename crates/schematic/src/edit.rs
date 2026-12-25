@@ -356,6 +356,84 @@ impl Edit<'_> {
         }
     }
 
+    pub(crate) fn knows_sheet(&self, symbol: NodeId, path: &str) -> bool {
+        let doc = &self.page.doc;
+        let is_here = |&p: &NodeId| doc.arg(p, 0).is_some_and(|a| doc.text(a) == path);
+        instances(doc, symbol).iter().any(is_here)
+    }
+
+    /// [`Edit::set_reference`] that adds the sheet to the symbol if it does not know it yet.
+    pub(crate) fn name_on_sheet(
+        &mut self,
+        symbol: NodeId,
+        path: &str,
+        reference: &str,
+        unit: u32,
+    ) -> Result<(), EditError> {
+        self.is_symbol(symbol)?;
+        if !self.knows_sheet(symbol, path) {
+            let doc = &mut self.page.doc;
+            let project = self.uses.iter().find(|(_, p)| p == path).map_or("", |(p, _)| p);
+            let all = match doc.find(symbol, "instances") {
+                Some(all) => all,
+                None => {
+                    let all = doc.new_from_text("(instances)")?;
+                    doc.append(symbol, all);
+                    all
+                }
+            };
+            let is_ours = |&p: &NodeId| doc.arg(p, 0).is_some_and(|a| doc.text(a) == project);
+            let ours = doc.find_all(all, "project").find(is_ours);
+            let ours = match ours {
+                Some(ours) => ours,
+                None => {
+                    let ours = doc.new_from_text(&format!("(project {})", quoted(project)))?;
+                    doc.append(all, ours);
+                    ours
+                }
+            };
+            let new = format!("(path {} (reference \"\") (unit {unit}))", quoted(path));
+            let new = doc.new_from_text(&new)?;
+            doc.append(ours, new);
+        }
+        self.set_reference(symbol, path, reference)
+    }
+
+    /// Names a symbol in the list for all pages that files before KiCad 7 have.
+    pub(crate) fn name_in_list(
+        &mut self,
+        path: &str,
+        reference: &str,
+        unit: u32,
+    ) -> Result<(), EditError> {
+        let doc = &mut self.page.doc;
+        let root = doc.root();
+        let list = match doc.find(root, "symbol_instances") {
+            Some(list) => list,
+            None => {
+                let list = doc.new_from_text("(symbol_instances)")?;
+                doc.append(root, list);
+                list
+            }
+        };
+        let is_it = |&p: &NodeId| doc.arg(p, 0).is_some_and(|a| doc.text(a) == path);
+        let known = doc.find_all(list, "path").find(is_it);
+        if let Some(known) = known {
+            return set_value(doc, known, "reference", &quoted(reference));
+        }
+        let new = format!("(path {} (reference {}) (unit {unit}))", quoted(path), quoted(reference));
+        let new = doc.new_from_text(&new)?;
+        doc.append(list, new);
+        Ok(())
+    }
+
+    pub(crate) fn show_reference(&mut self, symbol: NodeId, reference: &str) {
+        let doc = &mut self.page.doc;
+        if let Some(a) = reference_value(doc, symbol) {
+            doc.set_str(a, reference);
+        }
+    }
+
     /// The field shows the reference on the first sheet, as KiCad writes it.
     fn show_first_reference(&mut self, symbol: NodeId) {
         let doc = &mut self.page.doc;
