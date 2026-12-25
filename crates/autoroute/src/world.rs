@@ -129,7 +129,10 @@ impl<'a> World<'a> {
                 return true;
             }
             let gap = task.gap(t, class);
-            let need = p.half + if is_via { gap.via } else { gap.track };
+            let mut need = p.half + if is_via { gap.via } else { gap.track };
+            if is_via && t.is_copper {
+                need = need.max(p.drill / 2.0 + task.hole_to_copper);
+            }
             worst = worst.max(need - t.solid.distance_to_line(p.a, p.b, need));
             all || worst <= SLACK
         });

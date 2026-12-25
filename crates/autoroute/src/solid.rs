@@ -65,6 +65,10 @@ impl Outline {
         Outline { sides, tree }
     }
 
+    pub fn sides(&self) -> &[(Vec2, Vec2)] {
+        &self.sides
+    }
+
     pub fn contains(&self, p: Vec2) -> bool {
         let mut inside = false;
         let mut look = |(a, b): (Vec2, Vec2)| {

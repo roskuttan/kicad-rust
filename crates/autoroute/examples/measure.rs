@@ -1,6 +1,6 @@
 //! Takes the tracks off finished boards, routes them again, and lets KiCad compare both.
 
-use ecad_autoroute::{copper, route::Router, strip, task::Task, tidy::Tidy};
+use ecad_autoroute::{copper, route::Router, strip, task::Task, tidy::finish};
 use ecad_board::Board;
 use ecad_rules::Rules;
 use ecad_shape::Places;
@@ -21,14 +21,20 @@ fn check(board: &Path) -> Option<BTreeMap<String, usize>> {
     for list in ["violations", "unconnected_items"] {
         for v in json[list].as_array()? {
             if v["severity"] == "error" || list == "unconnected_items" {
-                *found.entry(v["type"].as_str()?.to_owned()).or_default() += 1;
+                let kind = v["type"].as_str()?;
+                *found.entry(kind.to_owned()).or_default() += 1;
+                let of_tracks = |i: &serde_json::Value| i["description"].as_str().is_some_and(|d| d.starts_with("Track") || d.contains("Via "));
+                if OURS.contains(&kind) && v["items"].as_array()?.iter().any(of_tracks) {
+                    *found.entry(WRONG.to_owned()).or_default() += 1;
+                }
             }
         }
     }
     Some(found)
 }
 
-/// What a router can be blamed for.
+const WRONG: &str = "with tracks or vias";
+/// What a router can be blamed for, if a track or via is in it.
 const OURS: &[&str] = &[
     "clearance", "tracks_crossing", "shorting_items", "hole_clearance", "copper_edge_clearance", "track_width",
     "via_diameter", "annular_width", "drill_out_of_range", "hole_to_hole", "items_not_allowed", "zones_intersect", "holes_co_located",
@@ -67,19 +73,21 @@ fn main() {
         }
         router.run();
         let routed_in = start.elapsed();
-        let mut tidy = Tidy::new(&router);
-        let faults = tidy.faults().len();
-        let before = copper(&tidy, &task);
-        tidy.run();
+        let mut tidy = finish(&mut router);
         let new = copper(&tidy, &task);
         if router.log {
             let left = tidy.faults();
-            eprintln!("tidied in {:?}: {:.0} mm to {:.0} mm, {} pieces to {}, {faults} faults to {}", start.elapsed() - routed_in, before.length(), new.length(), before.tracks.len(), new.tracks.len(), left.len());
-            for (p, m) in left.iter().take(10) {
+            eprintln!("tidied in {:?}: {:.0} mm, {} pieces, {} faults", start.elapsed() - routed_in, new.length(), new.tracks.len(), left.len());
+            for (p, m) in left.iter().take(10).map(|f| (f.piece, f.missing)) {
                 eprintln!("  {} misses {:.4} mm at {:?} {:?} of {}", board.nets[p.net as usize], m / 1e6, p.a.scaled(1e-6), p.b.scaled(1e-6), p.half / 5e5);
             }
         }
         let missing: u32 = router.routes.iter().map(|r| r.missing).sum();
+        if router.log {
+            for (n, r) in router.routes.iter().enumerate().filter(|r| r.1.missing > 0) {
+                eprintln!("{} is missing {} connections", board.nets[n], r.missing);
+            }
+        }
         let seconds = start.elapsed().as_secs_f64();
         let folder = out.join(&name);
         let _ = std::fs::create_dir_all(&folder);
@@ -100,7 +108,7 @@ fn main() {
             let (ours, theirs) = rayon::join(|| check(&file), || check(&original));
             let (ours, theirs) = (ours.unwrap_or_default(), theirs.unwrap_or_default());
             let open_in = |m: &BTreeMap<String, usize>| m.get("unconnected_items").copied().unwrap_or(0);
-            let wrong_in = |m: &BTreeMap<String, usize>| OURS.iter().filter_map(|k| m.get(*k)).sum::<usize>();
+            let wrong_in = |m: &BTreeMap<String, usize>| m.get(WRONG).copied().unwrap_or(0);
             open = format!("{}/{}", open_in(&ours), open_in(&theirs));
             wrong = format!("{}/{}", wrong_in(&ours), wrong_in(&theirs));
             if router.log {

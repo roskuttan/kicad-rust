@@ -136,8 +136,9 @@ fn step_factor(cells: (&[u32], &[u32]), net: u32, costs: &Costs, here: usize, th
     let step = 1u32 << (STEP_BITS + (d as u32 & 3));
     let wall = if d < 4 { here } else { there };
     let mut f = f32::INFINITY;
+    // Where it comes from there may only have been room for a thin track.
     if cells.0[wall] & step == 0 {
-        f = factor(cells.0[there], net, costs.conflict);
+        f = factor(cells.0[there], net, costs.conflict).max(factor(cells.0[here], net, costs.conflict));
     }
     if f > costs.neck && cells.1[wall] & step == 0 {
         let thin = costs.neck * factor(cells.1[there], net, costs.conflict);

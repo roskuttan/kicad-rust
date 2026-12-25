@@ -6,7 +6,9 @@
 
 use crate::grid::{BLOCKED, FREE, Grid, Maps, USE_BITS};
 use crate::task::{Plane, Task};
+use crate::solid::{Part, Solid};
 use ecad_connect::Groups;
+use ecad_geom::Vec2;
 
 /// Points of one layer, row by row, as the first column and the one after the last.
 #[derive(Clone, Debug, Default)]
@@ -33,6 +35,32 @@ impl Rows {
         Rows { first: y0, rows: (y0..y1).map(row).collect() }
     }
 
+    fn contains(&self, x: usize, y: usize) -> bool {
+        let row = y.checked_sub(self.first).and_then(|r| self.rows.get(r));
+        row.is_some_and(|r| r.iter().any(|r| (r.0 as usize..r.1 as usize).contains(&x)))
+    }
+
+    /// Takes away the points closer than `reach` to something.
+    fn cut(&mut self, maps: &Maps, layer: usize, solid: &Solid, reach: f64) {
+        let grid = &maps.grid;
+        let [x0, y0, x1, y1] = grid.around(&solid.bounds, reach + grid.step);
+        for y in y0.max(self.first)..y1.min(self.first + self.rows.len()) {
+            let is_near = |x: &usize| solid.distance(maps.place(layer, y * grid.columns + x), reach) < reach;
+            let mut x = x0;
+            while let Some(from) = (x..x1).find(is_near) {
+                let to = (from..x1).find(|x| !is_near(x)).unwrap_or(x1);
+                self.cut_row(y - self.first, from as u16, to as u16);
+                x = to;
+            }
+        }
+    }
+
+    fn cut_row(&mut self, row: usize, from: u16, to: u16) {
+        let row = &mut self.rows[row];
+        let cut = |&(p, q): &(u16, u16)| [(p, q.min(from)), (p.max(to), q)];
+        *row = row.iter().flat_map(cut).filter(|r| r.0 < r.1).collect();
+    }
+
     /// Takes away everything closer than `by` points to `other`.
     fn subtract(&mut self, other: &Rows, by: usize) {
         for (i, row) in self.rows.iter_mut().enumerate() {
@@ -54,6 +82,25 @@ pub struct Sheet {
     /// The map that says where it fits.
     pub map: usize,
     rows: Rows,
+    spokes: Vec<Spoke>,
+    /// Pieces without pins stay if they have more points than this.
+    keeps: Option<f64>,
+}
+
+impl Sheet {
+    /// The points that spokes need: layer, column and row.
+    pub fn bridges<'a>(&'a self, grid: &'a Grid) -> impl Iterator<Item = (usize, usize, usize)> + 'a {
+        let nodes = self.spokes.iter().flat_map(|s| &s.nodes);
+        nodes.map(|&n| (self.layer, n as usize % grid.columns, n as usize / grid.columns))
+    }
+}
+
+/// A bridge of copper from a pad to the plane around it.
+#[derive(Clone, Debug)]
+struct Spoke {
+    pin: u32,
+    /// Points of the layer from the pad's edge to the plane. All must be free.
+    nodes: Vec<u32>,
 }
 
 /// The sheets of each net.
@@ -71,10 +118,57 @@ pub fn sheets(task: &Task, maps: &Maps) -> Vec<Vec<Sheet>> {
                     rows.subtract(&outlines[j], by.ceil() as usize);
                 }
             }
-            out[p.net as usize].push(Sheet { layer, map: maps.plane_maps[i] as usize, rows });
+            // The copper reaches to the outline, and the maps are for the middle of its least width.
+            for &(a, b) in p.outline.sides() {
+                rows.cut(maps, layer, &Solid::new(vec![Part::Bar { a, b, radius: 0.0 }]), p.min_width / 2.0);
+            }
+            for (_, solid) in task.no_planes.iter().filter(|n| n.0 >> layer & 1 == 1) {
+                rows.cut(maps, layer, solid, p.min_width / 2.0);
+            }
+            // Spokes end where the plane's area ends.
+            let whole = rows.clone();
+            let mut spokes = Vec::new();
+            for &pin in &task.nets[p.net as usize].pins {
+                let Some(solid) = task.pins[pin as usize].on(layer) else { continue };
+                for joint in task.pins[pin as usize].joints.iter().filter(|j| (j.plane, j.layer) == (i as u32, layer)) {
+                    rows.cut(maps, layer, solid, joint.gap + p.min_width / 2.0);
+                    let own = joint.spokes.iter().filter_map(|&(a, b)| spoke(grid, pin, solid, a, b));
+                    spokes.extend(own.filter(|s| s.nodes.iter().all(|&n| whole.contains(n as usize % grid.columns, n as usize / grid.columns))));
+                }
+            }
+            let keeps = p.keeps.map(|k| k / (grid.step * grid.step));
+            out[p.net as usize].push(Sheet { layer, map: maps.plane_maps[i] as usize, rows, spokes, keeps });
         }
     }
     out
+}
+
+fn spoke(grid: &Grid, pin: u32, solid: &Solid, from: Vec2, to: Vec2) -> Option<Spoke> {
+    let far = (to - from).length();
+    let steps = (far / (0.5 * grid.step)).ceil().max(1.0);
+    let mut nodes = Vec::new();
+    for k in 0..=steps as usize {
+        let p = from + (to - from).scaled(k as f64 / steps);
+        if solid.distance(p, grid.step) <= 0.0 {
+            continue;
+        }
+        let place = |v: f64| (v / grid.step).round();
+        let (x, y) = (place(p.x - grid.corner.x), place(p.y - grid.corner.y));
+        if x < 0.0 || y < 0.0 || x >= grid.columns as f64 || y >= grid.rows as f64 {
+            return None;
+        }
+        nodes.push(y as u32 * grid.columns as u32 + x as u32);
+    }
+    // The end may lie on a point just inside of the gap, so one more is needed.
+    let way = (to - from).scaled(0.75 * grid.step / far);
+    let p = to + way;
+    let (x, y) = (((p.x - grid.corner.x) / grid.step).round(), ((p.y - grid.corner.y) / grid.step).round());
+    if x < 0.0 || y < 0.0 || x >= grid.columns as f64 || y >= grid.rows as f64 {
+        return None;
+    }
+    nodes.push(y as u32 * grid.columns as u32 + x as u32);
+    nodes.dedup();
+    Some(Spoke { pin, nodes })
 }
 
 /// The pieces that the planes of a net fall into, each with a number.
@@ -84,6 +178,10 @@ pub struct Islands {
     layers: Vec<Option<(usize, Vec<Vec<Run>>)>>,
     /// Points in each piece.
     pub sizes: Vec<u32>,
+    /// Pins that spokes join to pieces.
+    pub joined: Vec<(u32, u32)>,
+    /// Pieces that stay even if no pin is on them.
+    pub kept: Vec<bool>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -168,7 +266,31 @@ impl Islands {
             r.island = *name;
             sizes[*name as usize] += (r.to - r.from) as u32;
         }
-        Islands { layers, sizes }
+        let mut islands = Islands { layers, kept: vec![false; sizes.len()], sizes, joined: Vec::new() };
+        for s in sheets {
+            let cells = &maps.tracks[s.map].cells[s.layer * grid.sheet..];
+            for spoke in &s.spokes {
+                let free = |&n: &u32| {
+                    let cell = cells[n as usize];
+                    let owner = cell & BLOCKED;
+                    (owner == FREE || owner == net) && cell >> USE_BITS == 0
+                };
+                let end = *spoke.nodes.last().unwrap() as usize;
+                if let Some(island) = islands.at(s.layer, end % grid.columns, end / grid.columns)
+                    && spoke.nodes.iter().all(free)
+                {
+                    islands.joined.push((spoke.pin, island));
+                }
+            }
+            if let (Some(least), Some((_, rows))) = (s.keeps, &islands.layers[s.layer]) {
+                for run in rows.iter().flatten() {
+                    // Very small ones are only there because the maps are not exact.
+                    let size = islands.sizes[run.island as usize] as f64;
+                    islands.kept[run.island as usize] |= size > least.max(20.0);
+                }
+            }
+        }
+        islands
     }
 
     #[inline]

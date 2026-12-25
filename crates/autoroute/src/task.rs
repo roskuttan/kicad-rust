@@ -2,11 +2,11 @@
 //! clearances that the design rules ask for.
 
 use crate::solid::{Outline, Part, Solid};
-use ecad_board::{Board, Layer, LayerSet, NetId, PadKind, Track, Via};
+use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadKind, PadShape, Track, Via, Zone};
 use ecad_connect::Contacts;
-use ecad_geom::{Nm, Pt, Rect, Vec2};
+use ecad_geom::{Angle, Nm, Pt, Rect, Vec2};
 use ecad_poly::PolySet;
-use ecad_rules::{Checker, Item, Kind, Limit, Rules, Size};
+use ecad_rules::{Checker, Item, Kind, Limit, Rules, Size, ZoneConnection};
 use ecad_shape::item::{Outlines, hole, pad_center};
 use ecad_shape::{Shape, closed};
 use std::collections::HashMap;
@@ -55,6 +55,19 @@ pub struct Pin {
     pub is_pad: bool,
     /// Pins of the same group are connected already.
     pub group: u32,
+    /// How planes join it. Where nothing is said, copper that touches is connected.
+    pub joints: Vec<Joint>,
+}
+
+/// How a plane joins a pad on a layer.
+#[derive(Clone, Debug)]
+pub struct Joint {
+    pub plane: u32,
+    pub layer: usize,
+    /// The distance between them, with nothing or only spokes across it.
+    pub gap: f64,
+    /// Lines from the middle of the pad to where the plane has to be for a spoke.
+    pub spokes: Vec<(Vec2, Vec2)>,
 }
 
 impl Pin {
@@ -85,6 +98,8 @@ pub struct Thing {
     pub gaps: u32,
     pub stops_tracks: bool,
     pub stops_vias: bool,
+    /// Copper, which holes have to stay away from as well.
+    pub is_copper: bool,
 }
 
 /// A hole that is already there. Others need some distance whatever net they are on.
@@ -106,6 +121,8 @@ pub struct Plane {
     pub clearance: f64,
     pub min_width: f64,
     pub priority: u32,
+    /// Pieces without pins stay if they are larger than this, in square nanometres.
+    pub keeps: Option<f64>,
 }
 
 pub struct Task {
@@ -126,6 +143,8 @@ pub struct Task {
     pub holes: Vec<Hole>,
     pub gaps: Vec<Vec<Gap>>,
     pub planes: Vec<Plane>,
+    /// Areas without planes, and their layers.
+    pub no_planes: Vec<(u32, Solid)>,
     pub area: Outline,
     pub bounds: Rect,
 }
@@ -224,6 +243,59 @@ impl<'a> Reader<'a> {
         solids.filter(|s| !s.1.is_empty()).collect()
     }
 
+    /// How planes join a pad. As with KiCad, spokes go from the middle of the pad to just outside of
+    /// the gap around it.
+    fn joints(&self, f: &'a Footprint, p: &'a Pad, zones: &[&'a Zone]) -> Vec<Joint> {
+        let mut out = Vec::new();
+        for (plane, z) in zones.iter().enumerate().filter(|(_, z)| z.net == p.net) {
+            for (l, &layer) in self.layers.iter().enumerate() {
+                if !z.layers.contains(layer) || !p.layers.contains(layer) {
+                    continue;
+                }
+                let (pad, zone) = (Item::Pad(f, p), Item::Zone(None, z));
+                let min = |kind| self.checker.eval(kind, pad, Some(zone), Some(layer));
+                match self.checker.zone_connection(f, p, zone, layer).zone_connection {
+                    Some(ZoneConnection::Solid) => {}
+                    Some(ZoneConnection::None) => {
+                        let gap = min(Kind::Clearance).map_or(0, |l| l.min()).max(z.clearance) as f64;
+                        out.push(Joint { plane: plane as u32, layer: l, gap, spokes: Vec::new() });
+                    }
+                    _ => {
+                        let gap = min(Kind::ThermalGap).map_or(0, |l| l.min()) as f64;
+                        let copper = p.stack.on(layer);
+                        let width = wanted(min(Kind::ThermalSpokeWidth), 0).min(copper.size.x).min(copper.size.y);
+                        let mut spokes = Vec::new();
+                        if width >= z.min_thickness {
+                            let mut center = pad_center(p, copper).vec();
+                            let is_round = matches!(copper.shape, PadShape::Circle | PadShape::Custom { round_anchor: true, .. });
+                            let own = self.board.doc.find(p.node, "thermal_bridge_angle");
+                            let own = own.and_then(|n| self.board.doc.arg(n, 0)).and_then(|a| self.board.doc.text(a).parse().ok());
+                            let angle: f64 = own.unwrap_or(if is_round { 45.0 } else { 90.0 });
+                            let more = gap + z.min_thickness as f64 / 2.0;
+                            let mut half = Vec2::new(copper.size.x as f64 / 2.0 + more, copper.size.y as f64 / 2.0 + more);
+                            let mut turned = p.angle;
+                            if matches!(copper.shape, PadShape::Custom { .. }) {
+                                let b = self.outlines.shape(pad, layer).bounds();
+                                center = (b.min.vec() + b.max.vec()).scaled(0.5);
+                                half = (b.max.vec() - b.min.vec()).scaled(0.5) + Vec2::new(more, more);
+                                turned = Angle(0.0);
+                            }
+                            for quarter in 0..4 {
+                                let turn = Angle(angle + 90.0 * quarter as f64);
+                                let way = Vec2::new(1.0, 0.0).rotated(turn);
+                                // As far as the box around the pad, but round pads count as if not turned.
+                                let long = if matches!(copper.shape, PadShape::Circle) { half.x } else { (half.x / way.x.abs()).min(half.y / way.y.abs()) };
+                                spokes.push((center, center + way.scaled(long).rotated(turned)));
+                            }
+                        }
+                        out.push(Joint { plane: plane as u32, layer: l, gap, spokes });
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn mask(&self, layers: LayerSet) -> u32 {
         self.layers.iter().enumerate().fold(0, |m, (i, l)| m | (layers.contains(*l) as u32) << i)
     }
@@ -250,6 +322,7 @@ impl Task {
         for (i, links) in contacts.links.iter().enumerate() {
             links.iter().filter(|&&j| contacts.items[j as usize].net == contacts.items[i].net).for_each(|&j| groups.join(i, j as usize));
         }
+        let zones = plane_zones(board);
         let mut pins = Vec::new();
         let mut by_name: HashMap<(String, u64), usize> = HashMap::new();
         let custom = [Kind::TrackWidth, Kind::ViaDiameter, Kind::HoleSize, Kind::Clearance].iter().any(|&k| rules.has_custom(k));
@@ -283,7 +356,11 @@ impl Task {
                 }
             };
             nets[net].pins.push(pins.len() as u32);
-            pins.push(Pin { net: c.net.0, copper, center, width, is_pad, group: groups.of(i) as u32 });
+            let joints = match c.item {
+                Item::Pad(f, p) => r.joints(f, p, &zones),
+                _ => Vec::new(),
+            };
+            pins.push(Pin { net: c.net.0, copper, center, width, is_pad, group: groups.of(i) as u32, joints });
         }
         merge_classes(&mut r, &mut nets);
 
@@ -303,6 +380,13 @@ impl Task {
 
         let (things, holes) = obstacles(&mut r, every);
         let planes = planes(&r, &mut nets);
+        let bare = Item::all(board).filter_map(|item| match item {
+            Item::Zone(_, z) if z.keepout.is_some_and(|k| k.copper) => {
+                Some((r.mask(z.layers), Solid::of(&outlines.shape(item, r.layers[0]))))
+            }
+            _ => None,
+        });
+        let no_planes = bare.collect();
         let edge = closed::board_area(board, 5_000);
         let mut bounds = edge.area.bounds();
         let area = if edge.is_good && !edge.area.is_empty() {
@@ -331,6 +415,7 @@ impl Task {
             holes,
             gaps: r.gaps,
             planes,
+            no_planes,
             area,
             bounds,
         };
@@ -340,6 +425,12 @@ impl Task {
 
     pub fn gap(&self, thing: &Thing, class: usize) -> Gap {
         self.gaps[thing.gaps as usize][class]
+    }
+
+    /// How far the middle of a via has to stay away from something.
+    pub fn via_reach(&self, thing: &Thing, class: usize, size: ViaSize) -> f64 {
+        let ring = size.width / 2.0 + self.gap(thing, class).via;
+        if thing.is_copper { ring.max(size.drill / 2.0 + self.hole_to_copper) } else { ring }
     }
 
     pub fn class(&self, net: usize) -> &Class {
@@ -420,7 +511,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
                 let solid = Arc::new(Solid::of(&r.outlines.shape(item, front)));
                 let gaps = r.known_gaps(vec![Gap { track: 0.0, via: 0.0 }; r.classes.len()]);
                 let layers = r.mask(z.layers);
-                things.push(Thing { solid, layers, net: 0, gaps, stops_tracks: k.tracks, stops_vias: k.vias });
+                things.push(Thing { solid, layers, net: 0, gaps, stops_tracks: k.tracks, stops_vias: k.vias, is_copper: false });
             }
             continue;
         }
@@ -435,14 +526,14 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
             let kind = if is_bare { Kind::HoleClearance } else { Kind::Clearance };
             let gaps = r.gaps_to(kind, Some(item), at, layer);
             let net = if is_bare { 0 } else { net };
-            things.push(Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true });
+            things.push(Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: !is_bare });
         }
         if let Some((line, width)) = hole(item) {
             let (a, b, radius) = (line.a.vec(), line.b.vec(), width as f64 / 2.0);
             let gaps = r.gaps_to(Kind::HoleClearance, Some(item), line.a, front);
             let solid = Arc::new(Solid::new(vec![Part::Bar { a, b, radius }]));
             let net = if is_bare { 0 } else { net };
-            things.push(Thing { solid, layers: every, net, gaps, stops_tracks: true, stops_vias: true });
+            things.push(Thing { solid, layers: every, net, gaps, stops_tracks: true, stops_vias: true, is_copper: false });
             let gap = r.min(Kind::HoleToHole, item, Some(item), None);
             holes.push(Hole { a, b, radius, gap: gap.max(r.checker.rules.settings.setup.hole_to_hole as f64) });
         }
@@ -459,24 +550,27 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
             let least = if r.checker.rules.settings.setup.edge_clearance < 0 { s.width as f64 / 2.0 } else { 0.0 };
             let gaps = r.gaps[gaps as usize].iter().map(|g| Gap { track: g.track.max(least), via: g.via.max(least) });
             let gaps = r.known_gaps(gaps.collect());
-            things.push(Thing { solid, layers: every, net: 0, gaps, stops_tracks: true, stops_vias: true });
+            things.push(Thing { solid, layers: every, net: 0, gaps, stops_tracks: true, stops_vias: true, is_copper: false });
         }
     }
     (things, holes)
 }
 
+fn plane_zones(board: &Board) -> Vec<&Zone> {
+    let is_plane = |z: &&Zone| z.keepout.is_none() && z.teardrop.is_none() && z.net != NetId::NONE;
+    let has_ring = |z: &&Zone| z.outline.first().is_some_and(|c| ecad_shape::item::ring_of(c).len() > 2);
+    let on_copper = |z: &&Zone| board.layers.iter().any(|l| l.layer.is_copper() && z.layers.contains(l.layer));
+    board.zones.iter().filter(is_plane).filter(has_ring).filter(on_copper).collect()
+}
+
 fn planes(r: &Reader<'_>, nets: &mut [Net]) -> Vec<Plane> {
     let mut planes = Vec::new();
-    let own = r.board.zones.iter().filter(|z| z.keepout.is_none() && z.teardrop.is_none() && z.net != NetId::NONE);
-    for z in own {
+    for z in plane_zones(r.board) {
         let layers = r.mask(z.layers);
         let mut set = PolySet::new();
         // The first ring is the outline and the others are holes in it.
         let mut rings = z.outline.iter().map(ecad_shape::item::ring_of);
         let Some(first) = rings.next() else { continue };
-        if layers == 0 || first.len() < 3 {
-            continue;
-        }
         set.polygons.push(ecad_poly::Polygon { outline: first, holes: rings.collect() });
         if let Some(net) = nets.get_mut(z.net.0 as usize) {
             net.planes.push(planes.len() as u32);
@@ -489,6 +583,11 @@ fn planes(r: &Reader<'_>, nets: &mut [Net]) -> Vec<Plane> {
             clearance: z.clearance as f64,
             min_width: z.min_thickness as f64,
             priority: z.priority,
+            keeps: match z.islands {
+                Islands::Remove => None,
+                Islands::Keep => Some(0.0),
+                Islands::RemoveBelow(area) => Some(area),
+            },
         });
     }
     planes

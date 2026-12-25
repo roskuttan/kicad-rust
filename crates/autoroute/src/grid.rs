@@ -90,6 +90,8 @@ pub struct Maps {
     history_sheet: usize,
 }
 
+/// The outlines of planes have corners instead of arcs, which takes a bit off their copper.
+const PLANE_ROUNDING: f64 = 20_000.0;
 /// Points along each side of a block with a common history.
 const HISTORY_BLOCK: usize = 2;
 
@@ -151,7 +153,7 @@ impl Maps {
             if n.pins.len() < 2 { (0, 0) } else { (map_of(n.class, width, 0.0, 0), map_of(n.class, n.neck, 0.0, n.pins.len())) }
         });
         let of_net = of_net.collect();
-        let planes = task.planes.iter().map(|p| map_of(task.nets[p.net as usize].class, p.min_width, p.clearance, 0));
+        let planes = task.planes.iter().map(|p| map_of(task.nets[p.net as usize].class, p.min_width + PLANE_ROUNDING, p.clearance, 0));
         let plane_maps = planes.collect();
         let mut vias: Vec<ViaMap> = Vec::new();
         let via_of = (0..task.classes.len()).map(|class| {
@@ -208,7 +210,7 @@ impl Maps {
         }
         for via in &mut self.vias {
             let walls = task.things.iter().filter(|t| t.stops_vias);
-            let walls = walls.map(|t| (t, task.gap(t, via.class).via + via.size.width / 2.0));
+            let walls = walls.map(|t| (t, task.via_reach(t, via.class, via.size)));
             via.shift = find_shifts(grid, walls.collect(), 0.72);
         }
     }
@@ -234,7 +236,7 @@ impl Maps {
         }
         for via in &mut self.vias {
             let things = task.things.iter().filter(|t| t.stops_vias);
-            let reach = |t| vec![task.gap(t, via.class).via + via.size.width / 2.0 - SLACK];
+            let reach = |t| vec![task.via_reach(t, via.class, via.size) - SLACK];
             let walls: Vec<Wall> = things.map(|thing| Wall { thing, reach: reach(thing) }).collect();
             draw_walls(grid, &via.shift, &walls, vec![&mut via.cells], false);
             // Holes keep a distance even on the same net.
