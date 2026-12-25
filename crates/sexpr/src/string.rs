@@ -5,7 +5,7 @@ pub(crate) fn is_space(b: u8) -> bool {
 }
 
 /// True if `s` reads back as exactly one unquoted token.
-pub(crate) fn is_atom(s: &str) -> bool {
+pub fn is_atom(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with(['"', '#'])
         && !s.bytes().any(|b| is_space(b) || b == b'(' || b == b')')

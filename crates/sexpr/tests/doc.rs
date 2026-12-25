@@ -96,3 +96,43 @@ fn reads_rule_files() {
     assert_eq!(roots.iter().map(|&r| d.head(r).unwrap()).collect::<Vec<_>>(), ["version", "rule", "rule"]);
     assert_eq!(Doc::parse_many("(a) b").unwrap_err().kind, ErrorKind::ExpectedList);
 }
+
+#[test]
+fn edits_can_be_taken_back_and_repeated() {
+    let mut doc = Doc::parse("(a (b 1) (c 2) (d 3) (e 4))").unwrap();
+    let before = doc.write(Style::default());
+    let root = doc.root();
+    let (b, c, d) = (
+        doc.find(root, "b").unwrap(),
+        doc.find(root, "c").unwrap(),
+        doc.find(root, "d").unwrap(),
+    );
+
+    doc.record_changes();
+    let one = doc.arg(b, 0).unwrap();
+    doc.set_atom(one, "10");
+    doc.set_atom(one, "11");
+    doc.remove_where(root, |_, n| n == c || n == d);
+    let copy = doc.copy(b);
+    doc.append(root, copy);
+    let mut changes = doc.take_changes();
+    let after = doc.write(Style::default());
+    assert!(doc.same_tokens(&Doc::parse("(a (b 11) (e 4) (b 11))").unwrap()));
+
+    for _ in 0..2 {
+        doc.exchange(&mut changes);
+        assert_eq!(doc.write(Style::default()), before);
+        doc.exchange(&mut changes);
+        assert_eq!(doc.write(Style::default()), after);
+    }
+}
+
+#[test]
+fn the_ends_of_a_list_can_be_removed() {
+    let mut doc = Doc::parse("(a 1 2 3 4 5)").unwrap();
+    let root = doc.root();
+    doc.remove_where(root, |doc, n| matches!(doc.raw(n), "a" | "3" | "5"));
+    assert!(doc.same_tokens(&Doc::parse("(1 2 4)").unwrap()));
+    doc.remove_where(root, |_, _| true);
+    assert!(doc.same_tokens(&Doc::parse("()").unwrap()));
+}

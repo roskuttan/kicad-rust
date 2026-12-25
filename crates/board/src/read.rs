@@ -1,6 +1,8 @@
 //! Reads boards from KiCad 4 to KiCad 11. Follows `PCB_IO_KICAD_SEXPR_PARSER`, except that
 //! something odd in one item gives a warning instead of refusing the file.
 
+use crate::edit::History;
+use crate::items::Items;
 use crate::layer::{self, Layer, LayerSet};
 use crate::model::*;
 use ecad_geom::{Angle, Arc, Chain, MM, Nm, Pt, Transform, parse_mm, pt, round};
@@ -46,7 +48,7 @@ impl From<ecad_sexpr::Error> for ReadError {
 }
 
 /// Format dates where the meaning of a token changed.
-mod since {
+pub(crate) mod since {
     /// Up to this date `~RESET~` put a bar over a word.
     pub const LAST_TILDE_PAIRS: u32 = 20210605;
     pub const LAYER_USER_NAME: u32 = 20200922;
@@ -116,6 +118,8 @@ impl Board {
             targets: Vec::new(),
             others: Vec::new(),
             warnings: Vec::new(),
+            names: Names::default(),
+            history: History::default(),
             doc,
         };
         let mut r = Reader {
@@ -128,11 +132,7 @@ impl Board {
             warnings: Vec::new(),
         };
         // Nets and layers come before everything that names them, in every version.
-        let mut footprints = Vec::new();
-        let (mut tracks, mut vias, mut zones) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut shapes, mut texts, mut others) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut text_boxes, mut tables, mut dimensions) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut targets, mut barcodes) = (Vec::new(), Vec::new());
+        let mut items = Items::default();
         for n in r.doc.args(root) {
             let Some(head) = r.doc.head(n) else { continue };
             match head {
@@ -176,31 +176,18 @@ impl Board {
                 }
                 "layers" => board.layers = r.layers(n),
                 "net" => r.declare_net(n),
-                "footprint" | "module" => footprints.push(r.footprint(n)),
-                "segment" | "arc" => tracks.extend(r.track(n)),
-                "via" => vias.push(r.via(n)),
-                "zone" => zones.push(r.zone(n, None)),
-                "gr_text" => texts.push(r.text_item(n, None)),
-                "gr_text_box" => text_boxes.extend(r.text_box(n, None)),
-                "table" => tables.extend(r.table(n, None)),
-                "dimension" => dimensions.extend(r.dimension(n)),
-                "barcode" => barcodes.extend(r.barcode(n, None)),
-                "target" => targets.extend(r.target(n)),
-                _ if head.starts_with("gr_") => match r.shape(n, None) {
-                    Some(s) => shapes.push(s),
-                    None => others.push((head.to_owned(), n)),
-                },
-                _ => others.push((head.to_owned(), n)),
+                _ => items.read(&mut r, n, head),
             }
         }
+        board.names = Names {
+            layers: r.layer_names,
+            codes: r.net_codes,
+        };
         if board.layers.is_empty() {
             board.layers = usual_layers();
         }
         (board.nets, board.warnings) = (r.nets, r.warnings);
-        (board.footprints, board.tracks, board.vias) = (footprints, tracks, vias);
-        (board.zones, board.shapes, board.texts, board.others) = (zones, shapes, texts, others);
-        (board.text_boxes, board.tables, board.dimensions) = (text_boxes, tables, dimensions);
-        (board.targets, board.barcodes) = (targets, barcodes);
+        items.put_in(&mut board);
         Ok(board)
     }
 }
@@ -219,6 +206,13 @@ fn usual_layers() -> Vec<LayerDef> {
         .collect()
 }
 
+/// What the reader has to know again to read an item later.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Names {
+    pub layers: HashMap<String, Layer>,
+    pub codes: HashMap<i64, NetId>,
+}
+
 pub(crate) struct Reader<'a> {
     pub doc: &'a Doc,
     pub version: u32,
@@ -231,6 +225,39 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    /// Goes on with the names a board already has. Give them back with [`Reader::finish`].
+    pub fn resume(doc: &'a Doc, version: u32, names: Names, nets: Vec<String>) -> Reader<'a> {
+        let net_names = nets
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.clone(), NetId(i as u32)))
+            .collect();
+        let Names {
+            layers: layer_names,
+            codes: net_codes,
+        } = names;
+        Reader {
+            doc,
+            version,
+            layer_names,
+            net_codes,
+            net_names,
+            nets,
+            warnings: Vec::new(),
+        }
+    }
+
+    pub fn finish(self) -> (Names, Vec<String>, Vec<Warning>) {
+        (
+            Names {
+                layers: self.layer_names,
+                codes: self.net_codes,
+            },
+            self.nets,
+            self.warnings,
+        )
+    }
+
     pub fn warn(&mut self, node: NodeId, message: impl Into<String>) {
         self.warnings.push(Warning { node, message: message.into() });
     }
@@ -452,7 +479,7 @@ impl<'a> Reader<'a> {
     }
 
     /// `(net 3 "GND")` at the top of files before KiCad 10.
-    fn declare_net(&mut self, n: NodeId) {
+    pub fn declare_net(&mut self, n: NodeId) {
         let name = self.net_name(n, 1);
         match self.word(n, 0).parse() {
             Ok(code) => {
@@ -489,7 +516,8 @@ impl<'a> Reader<'a> {
 
     // ---- items -----------------------------------------------------------------------------
 
-    fn footprint(&mut self, node: NodeId) -> Footprint {
+    /// Where a footprint is.
+    pub fn transform(&mut self, node: NodeId) -> Transform {
         let doc = self.doc;
         let mut transform = Transform::default();
         if let Some(t) = doc.find(node, "transform") {
@@ -507,7 +535,12 @@ impl<'a> Reader<'a> {
             transform.translate = self.point(at);
             transform.rotate = Angle(self.number(at, 2).unwrap_or(0.0));
         }
+        transform
+    }
 
+    pub fn footprint(&mut self, node: NodeId) -> Footprint {
+        let doc = self.doc;
+        let transform = self.transform(node);
         let mut fp = Footprint {
             node,
             lib_id: self.text(node, 0),
@@ -537,7 +570,7 @@ impl<'a> Reader<'a> {
                 "fp_text_box" => fp.text_boxes.extend(self.text_box(n, Some(&transform))),
                 "table" => fp.tables.extend(self.table(n, Some(&transform))),
                 "dimension" => fp.dimensions.extend(self.dimension(n)),
-                "barcode" => fp.barcodes.extend(self.barcode(n, Some(&transform))),
+                "barcode" => fp.barcodes.extend(self.barcode(n)),
                 // Before KiCad 8 a property was a plain name and value and not an item.
                 "property" if doc.find(n, "at").is_some() => {
                     fp.texts.push(self.text_item(n, Some(&transform)));
@@ -601,18 +634,31 @@ impl<'a> Reader<'a> {
             None => PadStack::Same(front),
         };
         if !fp.has_unit_scale() {
-            let relative = (angle - fp.rotate).normalized().0;
-            let (sx, sy) = match relative {
-                90.0 | 270.0 => (fp.scale.1, fp.scale.0),
-                0.0 | 180.0 => fp.scale,
-                _ => {
-                    self.warn(node, "a turned pad in a stretched footprint is only approximate");
-                    let s = (fp.scale.0 * fp.scale.1).sqrt();
-                    (s, s)
+            // A pad does not lean over: each of its sides takes its share of both scales.
+            let (sin, cos) = (angle - fp.rotate).sin_cos();
+            let (sx, sy) = fp.scale;
+            let scale = (sx * cos * cos + sy * sin * sin, sx * sin * sin + sy * cos * cos);
+            let own = Transform { scale, ..Transform::default() };
+            let round_scale = (sx + sy) / 2.0;
+            let round = Transform { scale: (round_scale, round_scale), ..Transform::default() };
+            if let Some(d) = &mut drill {
+                d.size = if d.slot { &own } else { &round }.apply(d.size);
+            }
+            let fix = |c: &mut PadCopper| {
+                let is_round = matches!(c.shape, PadShape::Circle);
+                c.size = if is_round { &round } else { &own }.apply(c.size);
+                c.offset = own.apply(c.offset);
+                match &mut c.shape {
+                    PadShape::Custom { shapes, .. } => {
+                        for s in shapes {
+                            s.geometry = place(s.geometry.clone(), &own);
+                            s.width = own.apply_length(s.width);
+                        }
+                    }
+                    PadShape::Trapezoid { delta } => *delta = own.apply(*delta),
+                    _ => {}
                 }
             };
-            let grow = |p: Pt| pt(round(p.x as f64 * sx), round(p.y as f64 * sy));
-            let fix = |c: &mut PadCopper| (c.size, c.offset) = (grow(c.size), grow(c.offset));
             match &mut stack {
                 PadStack::Same(c) => fix(c),
                 PadStack::FrontInnerBack { front, inner, back } => {
@@ -728,7 +774,7 @@ impl<'a> Reader<'a> {
         PadStack::Custom(all)
     }
 
-    fn track(&mut self, node: NodeId) -> Option<Track> {
+    pub fn track(&mut self, node: NodeId) -> Option<Track> {
         let doc = self.doc;
         let (Some(start), Some(end)) = (doc.find(node, "start"), doc.find(node, "end")) else {
             self.warn(node, "a track needs a start and an end");
@@ -757,7 +803,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn via(&mut self, node: NodeId) -> Via {
+    pub fn via(&mut self, node: NodeId) -> Via {
         let doc = self.doc;
         let mut via = Via::new(node);
         for a in doc.args(node) {
@@ -850,7 +896,7 @@ impl<'a> Reader<'a> {
         arc
     }
 
-    fn zone(&mut self, node: NodeId, fp: Option<&Transform>) -> Zone {
+    pub fn zone(&mut self, node: NodeId, fp: Option<&Transform>) -> Zone {
         let doc = self.doc;
         let layers = self.any_layers(node);
         let mut net = self.net(node);
@@ -932,7 +978,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Any `gr_*` or `fp_*` drawing. `None` if it is of a kind this reader does not know.
-    fn shape(&mut self, node: NodeId, fp: Option<&Transform>) -> Option<Shape> {
+    pub fn shape(&mut self, node: NodeId, fp: Option<&Transform>) -> Option<Shape> {
         let doc = self.doc;
         let kind = doc.head(node)?.split_once('_')?.1;
         let mut get = |name| doc.find(node, name).map(|p| self.point(p));
@@ -1045,7 +1091,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn target(&mut self, node: NodeId) -> Option<Target> {
+    pub fn target(&mut self, node: NodeId) -> Option<Target> {
         let doc = self.doc;
         let at = doc.find(node, "at")?;
         Some(Target {
@@ -1213,7 +1259,8 @@ fn place(g: Geometry, fp: &Transform) -> Geometry {
             center: fp.apply(center),
             major: fp.apply_length(major),
             minor: fp.apply_length(minor),
-            rotation: rotation + fp.rotate,
+            // This angle counts the other way round.
+            rotation: rotation - fp.rotate,
             arc,
         },
     }

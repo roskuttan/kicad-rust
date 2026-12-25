@@ -34,7 +34,8 @@ fn plain_text(node: NodeId, text: String, layer: Layer) -> Text {
 }
 
 impl Reader<'_> {
-    pub fn barcode(&mut self, node: NodeId, fp: Option<&Transform>) -> Option<Barcode> {
+    /// Its place is on the board, even in a footprint.
+    pub fn barcode(&mut self, node: NodeId) -> Option<Barcode> {
         let doc = self.doc;
         let at = doc.find(node, "at")?;
         let word = |name| doc.find(node, name).map_or("", |n| self.word(n, 0));
@@ -67,7 +68,7 @@ impl Reader<'_> {
         Some(Barcode {
             kind,
             text,
-            position: fp.map_or(position, |fp| fp.apply(position)),
+            position,
             angle: Angle(self.number(at, 2).unwrap_or(0.0)),
             size: doc.find(node, "size").map_or(pt(40 * MM, 40 * MM), |n| self.point(n)),
             layer,
@@ -87,7 +88,8 @@ impl Reader<'_> {
         let layer = self.layer(node).unwrap_or(Layer::F_SILK);
         let knockout = self.flag(node, "knockout");
         let mut text = Text { angle, knockout, ..plain_text(node, content, layer) };
-        self.text_style(node, fp, &mut text);
+        // Unlike other text it does not stretch with its footprint.
+        self.text_style(node, None, &mut text);
 
         let mut point = |name| doc.find(node, name).map(|n| self.point(n));
         let corners = if let (Some(start), Some(end)) = (point("start"), point("end")) {
@@ -170,7 +172,7 @@ impl Reader<'_> {
         })
     }
 
-    /// The same for a footprint: its dimensions are stored by where they are on the board.
+    /// Its place is on the board, even in a footprint.
     pub fn dimension(&mut self, node: NodeId) -> Option<Dimension> {
         let doc = self.doc;
         let text = match doc.find(node, "gr_text") {

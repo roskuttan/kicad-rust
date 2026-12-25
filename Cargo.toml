@@ -22,6 +22,7 @@ ecad-fab = { path = "crates/fab" }
 ecad-poly = { path = "crates/poly" }
 memchr = "2"
 rayon = "1"
+uuid = { version = "1", features = ["v4"] }
 
 [workspace.lints.rust]
 unsafe_code = "warn"

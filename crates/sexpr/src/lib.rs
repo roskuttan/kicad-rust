@@ -10,7 +10,7 @@ mod string;
 mod write;
 
 pub use parse::{Error, ErrorKind};
-pub use string::{escape, unescape};
+pub use string::{escape, is_atom, unescape};
 pub use write::Style;
 
 use std::borrow::Cow;
@@ -56,6 +56,26 @@ pub struct Doc {
     /// `#` lines before the first list, without their line ends.
     comments: Vec<String>,
     trailing: Option<Error>,
+    log: Option<Log>,
+}
+
+/// Nodes as they were before they were changed.
+#[derive(Clone, Debug)]
+struct Log {
+    /// Nodes from here on are new and need no record.
+    new_from: usize,
+    old: Vec<(NodeId, Node)>,
+}
+
+/// What a series of edits changed in a [`Doc`]. Applying it with [`Doc::exchange`] takes the
+/// edits back, and applying it again repeats them.
+#[derive(Clone, Debug, Default)]
+pub struct Changes(Vec<(NodeId, Node)>);
+
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 impl Doc {
@@ -149,6 +169,38 @@ impl Doc {
 
     // ---- editing -------------------------------------------------------------------------
 
+    /// Starts recording edits. They are kept until [`Doc::take_changes`].
+    pub fn record_changes(&mut self) {
+        self.log = Some(Log {
+            new_from: self.nodes.len(),
+            old: Vec::new(),
+        });
+    }
+
+    /// Stops recording and gives what was changed since [`Doc::record_changes`].
+    pub fn take_changes(&mut self) -> Changes {
+        let mut old = self.log.take().map_or(Vec::new(), |l| l.old);
+        // Only the first state of each node counts, and the sort keeps their order.
+        old.sort_by_key(|(id, _)| *id);
+        old.dedup_by_key(|(id, _)| *id);
+        Changes(old)
+    }
+
+    /// Puts the recorded nodes back and records the current ones in their place.
+    pub fn exchange(&mut self, changes: &mut Changes) {
+        for (id, node) in &mut changes.0 {
+            std::mem::swap(&mut self.nodes[id.index()], node);
+        }
+    }
+
+    fn change(&mut self, id: NodeId) -> &mut Node {
+        let node = &mut self.nodes[id.index()];
+        if let Some(log) = self.log.as_mut().filter(|l| id.index() < l.new_from) {
+            log.old.push((id, *node));
+        }
+        node
+    }
+
     fn push_text(&mut self, s: &str) -> (u32, u32) {
         let start = self.text.len();
         self.text.push_str(s);
@@ -181,9 +233,9 @@ impl Doc {
         let id = self.push_node(at, at, Kind::List);
         let mut prev = None;
         for &c in children {
-            self.nodes[c.index()].next = NONE;
+            self.change(c).next = NONE;
             match prev {
-                None => self.nodes[id.index()].first = c.0,
+                None => self.change(id).first = c.0,
                 Some(p) => self.link(p, c),
             }
             prev = Some(c);
@@ -195,6 +247,33 @@ impl Doc {
     pub fn new_from_text(&mut self, src: &str) -> Result<NodeId, Error> {
         let other = Doc::parse(src)?;
         Ok(self.import(&other, other.root))
+    }
+
+    /// Makes a detached copy of a node and everything in it.
+    pub fn copy(&mut self, id: NodeId) -> NodeId {
+        let copy = |doc: &mut Doc, from: NodeId| {
+            let Node {
+                start, end, kind, ..
+            } = doc.nodes[from.index()];
+            doc.push_node(start, end, kind)
+        };
+        let root = copy(self, id);
+        let mut stack = vec![(id, root)];
+        while let Some((from, to)) = stack.pop() {
+            let (mut next, mut prev) = (self.nodes[from.index()].first, NONE);
+            while next != NONE {
+                let new = copy(self, NodeId(next));
+                match prev {
+                    NONE => self.nodes[to.index()].first = new.0,
+                    p => self.nodes[p as usize].next = new.0,
+                }
+                if self.nodes[next as usize].kind == Kind::List {
+                    stack.push((NodeId(next), new));
+                }
+                (prev, next) = (new.0, self.nodes[next as usize].next);
+            }
+        }
+        root
     }
 
     /// Copies a node of another document into this one as a detached node.
@@ -225,7 +304,7 @@ impl Doc {
     }
 
     fn link(&mut self, prev: NodeId, next: NodeId) {
-        self.nodes[prev.index()].next = next.0;
+        self.change(prev).next = next.0;
     }
 
     /// Replaces a token's value in place. The node keeps its place in the tree.
@@ -233,14 +312,14 @@ impl Doc {
         assert!(string::is_atom(s), "{s:?} is not a valid unquoted token");
         assert!(self.kind(id) != Kind::List, "cannot turn a list into a token");
         let (a, b) = self.push_text(s);
-        let n = &mut self.nodes[id.index()];
+        let n = self.change(id);
         (n.start, n.end, n.kind) = (a, b, Kind::Atom);
     }
 
     pub fn set_str(&mut self, id: NodeId, value: &str) {
         assert!(self.kind(id) != Kind::List, "cannot turn a list into a token");
         let (a, b) = self.push_text(&escape(value));
-        let n = &mut self.nodes[id.index()];
+        let n = self.change(id);
         (n.start, n.end, n.kind) = (a, b, Kind::Str);
     }
 
@@ -248,32 +327,64 @@ impl Doc {
         match self.children(list).last() {
             Some(last) => self.insert_after(last, child),
             None => {
-                self.nodes[child.index()].next = NONE;
-                self.nodes[list.index()].first = child.0;
+                self.change(child).next = NONE;
+                self.change(list).first = child.0;
             }
         }
     }
 
     /// Puts a detached node right after `sibling`.
     pub fn insert_after(&mut self, sibling: NodeId, child: NodeId) {
-        self.nodes[child.index()].next = self.nodes[sibling.index()].next;
+        self.change(child).next = self.nodes[sibling.index()].next;
         self.link(sibling, child);
+    }
+
+    /// Takes all children out of `list` for which `gone` is true.
+    pub fn remove_where(&mut self, list: NodeId, mut gone: impl FnMut(&Doc, NodeId) -> bool) {
+        let mut kept: Option<NodeId> = None;
+        let mut next = self.nodes[list.index()].first;
+        // The last kept child does not point at `next` while children between them go.
+        let mut gap = false;
+        while next != NONE {
+            let child = NodeId(next);
+            next = self.nodes[next as usize].next;
+            if gone(self, child) {
+                gap = true;
+                self.change(child).next = NONE;
+                continue;
+            }
+            if gap {
+                self.point(list, kept, child.0);
+                gap = false;
+            }
+            kept = Some(child);
+        }
+        if gap {
+            self.point(list, kept, NONE);
+        }
+    }
+
+    fn point(&mut self, list: NodeId, kept: Option<NodeId>, next: u32) {
+        match kept {
+            Some(k) => self.change(k).next = next,
+            None => self.change(list).first = next,
+        }
     }
 
     /// Takes `child` out of `list`. Returns false if it is not a direct child.
     pub fn remove(&mut self, list: NodeId, child: NodeId) -> bool {
         let next = self.nodes[child.index()].next;
         if self.nodes[list.index()].first == child.0 {
-            self.nodes[list.index()].first = next;
+            self.change(list).first = next;
         } else {
             let Some(prev) =
                 self.children(list).find(|p| self.nodes[p.index()].next == child.0)
             else {
                 return false;
             };
-            self.nodes[prev.index()].next = next;
+            self.change(prev).next = next;
         }
-        self.nodes[child.index()].next = NONE;
+        self.change(child).next = NONE;
         true
     }
 

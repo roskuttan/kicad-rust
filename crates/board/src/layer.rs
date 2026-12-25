@@ -82,6 +82,31 @@ impl Layer {
         TECHNICAL.iter().any(|(id, name)| *id == self.0 && name.starts_with("B."))
     }
 
+    /// One of the layers without a fixed use, `User.1` and on.
+    pub fn is_user(self) -> bool {
+        self.0 > Layer::RESCUE.0 && !self.is_copper()
+    }
+
+    pub(crate) fn next_user(self) -> Option<Layer> {
+        self.0
+            .checked_add(2)
+            .filter(|&n| n < 128 && self.is_user())
+            .map(Layer)
+    }
+
+    /// The layer in the same place on the other side, if its name alone tells which that is.
+    pub(crate) fn opposite(self, copper_layers: u32) -> Option<Layer> {
+        let name = self.name();
+        if let Some(name) = name.strip_prefix("F.") {
+            return Layer::from_name(&format!("B.{name}"));
+        }
+        if let Some(name) = name.strip_prefix("B.") {
+            return Layer::from_name(&format!("F.{name}"));
+        }
+        let depth = self.copper_depth()?;
+        Layer::inner((copper_layers.checked_sub(1)?).checked_sub(depth)?)
+    }
+
     pub fn is_outer_copper(self) -> bool {
         self == Layer::F_CU || self == Layer::B_CU
     }

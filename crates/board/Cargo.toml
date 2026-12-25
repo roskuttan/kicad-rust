@@ -11,6 +11,7 @@ ecad-barcode.workspace = true
 ecad-sexpr.workspace = true
 ecad-geom.workspace = true
 ecad-project.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

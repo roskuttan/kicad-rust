@@ -1,5 +1,7 @@
-pub use ecad_barcode::{Correction, Kind as BarcodeKind};
+use crate::edit::History;
 use crate::layer::{Layer, LayerSet};
+use crate::read::Names;
+pub use ecad_barcode::{Correction, Kind as BarcodeKind};
 use ecad_geom::{Angle, Arc, Chain, Nm, Pt, Transform};
 use ecad_project::Project;
 use ecad_sexpr::{Doc, NodeId};
@@ -55,6 +57,8 @@ pub struct Board {
     /// Items this model does not interpret yet, with their keyword.
     pub others: Vec<(String, NodeId)>,
     pub warnings: Vec<Warning>,
+    pub(crate) names: Names,
+    pub(crate) history: History,
 }
 
 /// How much larger than the copper the openings are. `None` asks the next level up: pad, then
@@ -89,7 +93,7 @@ pub enum Unconnected {
     EndsOnly,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Warning {
     pub node: NodeId,
     pub message: String,

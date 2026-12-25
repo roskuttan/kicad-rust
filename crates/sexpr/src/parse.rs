@@ -166,5 +166,5 @@ pub(crate) fn parse(text: String, many: bool) -> Result<(Doc, Vec<NodeId>), Erro
         return Err(error(ErrorKind::Empty, src, 0));
     };
     let trailing = trailing.map(|at| error(ErrorKind::TrailingText, src, at));
-    Ok((Doc { text, nodes, root, comments, trailing }, roots))
+    Ok((Doc { text, nodes, root, comments, trailing, log: None }, roots))
 }
