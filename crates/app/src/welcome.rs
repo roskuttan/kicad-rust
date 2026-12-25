@@ -108,7 +108,7 @@ impl App {
         }
         rest.cut_top(8.0);
         let small = text(theme::SMALL, theme::FAINT);
-        let hint = "Or drop a KiCad project, board or schematic here.";
+        let hint = "Or drop a design of KiCad or Altium here.";
         self.ui.text(rest.cut_top(20.0), Side::Left, hint, small);
         click = self.origins(rest).or(click);
         if recent.is_empty() {
