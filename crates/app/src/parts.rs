@@ -20,6 +20,7 @@ use crate::ui::{Area, Side, id, text};
 use ecad_compute::Compute;
 use ecad_geom::{Pt, pt};
 use ecad_library::Symbol;
+use ecad_library::passive::Passive;
 use ecad_render::View;
 use ecad_schematic::{Design, Edit, EditAll, EditError, Mirror, Renumber, Turn};
 use ecad_sexpr::NodeId;
@@ -74,6 +75,8 @@ pub(crate) struct Held {
     sample: Arc<Sample>,
     value: Option<String>,
     footprint: Option<String>,
+    /// More fields with their values.
+    fields: Vec<(String, String)>,
     unit: u32,
     steps: Vec<Step>,
     /// The reference on each sheet that shows the page.
@@ -87,6 +90,7 @@ struct NewSymbol {
     unit: u32,
     value: Option<String>,
     footprint: Option<String>,
+    fields: Vec<(String, String)>,
     steps: Vec<Step>,
     names: Vec<(String, String)>,
 }
@@ -119,6 +123,9 @@ impl Attempt for NewSymbol {
         }
         if let Some(footprint) = &self.footprint {
             e.set_field(node, "Footprint", footprint)?;
+        }
+        for (name, value) in &self.fields {
+            e.set_field(node, name, value)?;
         }
         for (path, name) in &self.names {
             // Files before KiCad 7 have no place for this. There it stays `R?`.
@@ -169,7 +176,8 @@ fn open_wire(e: &mut Edit, a: Pt, b: Pt) -> Result<(), EditError> {
 
 impl Held {
     fn new(sample: Arc<Sample>, value: Option<String>, footprint: Option<String>) -> Held {
-        Held { sample, value, footprint, unit: 1, steps: Vec::new(), names: Vec::new() }
+        let (fields, steps, names) = (Vec::new(), Vec::new(), Vec::new());
+        Held { sample, value, footprint, fields, unit: 1, steps, names }
     }
 
     pub fn at(&self, at: Pt) -> Box<dyn Attempt> {
@@ -179,6 +187,7 @@ impl Held {
             unit: self.unit,
             value: self.value.clone(),
             footprint: self.footprint.clone(),
+            fields: self.fields.clone(),
             steps: self.steps.clone(),
             names: self.names.clone(),
         })
@@ -376,6 +385,18 @@ impl Chooser {
     }
 }
 
+/// What is written into the symbol.
+fn fields_of(passive: &Passive) -> Vec<(String, String)> {
+    let mut all: Vec<_> =
+        passive.fields.iter().map(|(name, value)| ((*name).to_owned(), value.clone())).collect();
+    if let Some(order) = &passive.order {
+        all.push(("Manufacturer".to_owned(), order.maker.to_owned()));
+        all.push(("MPN".to_owned(), order.number.clone()));
+        all.push(("Datasheet".to_owned(), order.datasheet.to_owned()));
+    }
+    all
+}
+
 fn design_of(doc: Option<&Document>) -> Option<&Design> {
     doc.and_then(|d| d.pages.as_ref()).map(|p| &p.design)
 }
@@ -479,8 +500,12 @@ impl App {
                 self.drag = None;
                 let tool =
                     if matches!(chooser.kind, Kind::Power) { Tool::Power } else { Tool::Part };
-                self.drawing =
-                    Some(Drawing::holding(tool, Held::new(sample, hit.value.clone(), footprint)));
+                let mut held = Held::new(sample, hit.value.clone(), footprint);
+                if let Some(p) = &hit.passive {
+                    held.footprint = p.footprint.clone().or(held.footprint);
+                    held.fields = fields_of(p);
+                }
+                self.drawing = Some(Drawing::holding(tool, held));
                 if let Some(p) = self.pointer {
                     self.draw_to(p);
                 }
@@ -568,7 +593,7 @@ impl App {
         let mut field = rest.cut_top(52.0);
         let (icon, hint) = match c.kind {
             Kind::Part => {
-                (Icon::Part, "Find a part by name, use or value, such as LM358, op amp or 10k")
+                (Icon::Part, "Find a part by name, use or value, such as LM358, op amp or 10k 0603")
             }
             Kind::Power => (Icon::Power, "Find a power symbol, such as GND or +3V3"),
             Kind::Footprint(_) => (Icon::Part, "Find a footprint, such as 0603 or SOIC-8"),
@@ -629,7 +654,10 @@ impl App {
                 let wide = ui.text(first, Side::Left, &known.info.name, title);
                 if let Some(value) = &hit.value {
                     first.cut_left(wide + 8.0);
-                    ui.text(first, Side::Left, value, text(theme::BODY, ui.light).medium());
+                    let more = hit.passive.as_ref().map_or(String::new(), |p| p.summary());
+                    let value = format!("{value} {more}");
+                    let style = text(theme::BODY, ui.light).medium();
+                    ui.text(first, Side::Left, value.trim_end(), style);
                 }
                 let quiet = text(theme::SMALL, theme::QUIET);
                 ui.text(inner.cut_top(16.0), Side::Left, &known.info.description, quiet);
@@ -691,11 +719,15 @@ impl App {
         let count = if matches!(c.kind, Kind::Footprint(_)) { "Pads" } else { "Pins" };
         let shown = |s: &str| (!s.is_empty()).then(|| s.to_owned());
         let library = known.id.split_once(':').map(|(l, _)| l.to_owned());
+        let passive = hit.passive.as_deref();
+        let footprint = passive.and_then(|p| p.footprint.clone());
+        let order = passive.and_then(|p| p.order.as_ref());
         for (label, value) in [
             (count, (!info.is_power).then_some(pins)),
             ("Library", library),
-            ("Footprint", shown(&info.footprint)),
-            ("Datasheet", shown(&info.datasheet)),
+            ("Footprint", footprint.or_else(|| shown(&info.footprint))),
+            ("Order as", order.map(|o| format!("{} {}", o.maker, o.number))),
+            ("Datasheet", shown(order.map_or(&*info.datasheet, |o| o.datasheet))),
         ] {
             let Some(value) = value else { continue };
             let mut row = rest.cut_top(20.0);
@@ -705,6 +737,10 @@ impl App {
             let name = text(theme::SMALL, theme::FAINT);
             self.ui.text(row.cut_left(70.0), Side::Left, label, name);
             self.ui.text(row, Side::Left, &value, text(theme::SMALL, theme::TEXT));
+        }
+        if let Some(note) = passive.and_then(|p| p.note.as_ref()) {
+            rest.cut_top(8.0);
+            self.ui.paragraph(rest, note, 16.0, text(theme::SMALL, theme::WARNING));
         }
         if shelf.all.is_empty() && !self.is_reading_libraries() {
             let words = "KiCad's libraries were not found on this computer, so only the \

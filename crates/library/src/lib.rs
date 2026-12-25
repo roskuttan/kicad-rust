@@ -10,6 +10,7 @@
 
 mod footprints;
 pub mod pack;
+pub mod passive;
 mod places;
 pub mod search;
 mod skim;
