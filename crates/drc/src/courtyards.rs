@@ -4,10 +4,10 @@ use crate::Kind;
 use crate::numbers::pair;
 use crate::report::Report;
 use crate::sheet::{Id, id_of};
-use crate::site::Site;
+use crate::site::{Site, middle};
 use ecad_board::{Footprint, Layer, PadKind};
 use ecad_finding::Finding;
-use ecad_geom::{Nm, Pt, Rect, pt};
+use ecad_geom::{Pt, Rect};
 use ecad_poly::PolySet;
 use ecad_rules::{self as rules, Item, Limit};
 use ecad_shape::closed::{Closed, FaultKind, courtyard};
@@ -116,9 +116,7 @@ fn shared(a: &PolySet, b: &PolySet) -> Option<Pt> {
     let mut both = a.clone();
     both.intersect(b);
     let largest = both.polygons.iter().max_by(|a, b| a.area().total_cmp(&b.area()))?;
-    let Rect { min, max } = Rect::of(largest.outline.iter().copied());
-    let half = |a: Nm, b: Nm| ((a as i64 + b as i64) / 2) as Nm;
-    Some(pt(half(min.x, max.x), half(min.y, max.y)))
+    Some(middle(&Rect::of(largest.outline.iter().copied())))
 }
 
 /// Holes of pads in the room of another part. Something goes through them, unlike through vias.
@@ -131,7 +129,10 @@ fn holes<'a>(report: &mut Report<'_, 'a>, parts: &[Part<'a>], own: usize, trees:
             _ => continue,
         };
         let item = Item::Pad(part.footprint, pad);
-        let Some((line, width)) = hole(item).filter(|_| site.wants(kind) && !is_heatsink(site, item)) else { continue };
+        let Some((line, width)) = hole(item).filter(|_| site.wants(kind)) else { continue };
+        if site.purpose(item).as_deref() == Some("pad_prop_heatsink") {
+            continue;
+        }
         let hole = Shape::Track { line, width };
         let mut near: Vec<usize> = trees.iter().flat_map(|t| t.find(&hole.bounds())).filter(|&j| j != own).collect();
         near.sort_unstable();
@@ -148,8 +149,3 @@ fn holes<'a>(report: &mut Report<'_, 'a>, parts: &[Part<'a>], own: usize, trees:
     }
 }
 
-fn is_heatsink(site: &Site, pad: Item) -> bool {
-    let property = pad.node().and_then(|n| site.board.doc.find(n, "property"));
-    let name = property.and_then(|n| site.board.doc.arg(n, 0)).map(|a| site.board.doc.text(a));
-    name.as_deref() == Some("pad_prop_heatsink")
-}

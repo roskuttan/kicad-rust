@@ -50,7 +50,8 @@ fn too_many_findings_are_counted() {
     // Each of 450 lines is too close to all others.
     let lines: String = (0..450).map(|i| line("F.SilkS", f64::from(i) * 1e-4)).collect();
     let found = checked("many", ROOM, &lines);
-    assert_eq!((found.findings.len(), found.left_out), (100_000, 450 * 449 / 2 - 100_000));
+    let pairs = found.findings.iter().filter(|f| f.kind == Kind::Clearance).count();
+    assert_eq!((pairs, found.left_out), (100_000, 450 * 449 / 2 - 100_000));
 }
 
 #[test]

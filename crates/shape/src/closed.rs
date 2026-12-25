@@ -151,7 +151,31 @@ struct Closer<'a> {
     faults: Vec<Fault>,
 }
 
-impl Closer<'_> {
+impl<'a> Closer<'a> {
+    fn new(shapes: &'a [&'a Shape], max_error: Nm, gap: Nm) -> Closer<'a> {
+        let ends = shapes.iter().map(|s| ends(&s.geometry, max_error)).collect();
+        Closer { shapes, ends, max_error, gap, owners: HashMap::new(), faults: Vec::new() }
+    }
+
+    /// Joins the drawings to outlines, and tells which are closed.
+    fn rings(&mut self) -> Vec<(Ring, bool)> {
+        let near = Ends::new(&self.ends, self.gap);
+        let mut used = vec![false; self.shapes.len()];
+        let mut rings = Vec::new();
+        for (i, shape) in self.shapes.iter().enumerate() {
+            if std::mem::replace(&mut used[i], true) {
+                continue;
+            }
+            if let Some(ring) = whole(&shape.geometry, self.max_error) {
+                self.own(&ring, i);
+                rings.push((ring, true));
+            } else {
+                rings.push(self.follow(i, &near, &mut used));
+            }
+        }
+        rings
+    }
+
     fn fault(&mut self, kind: FaultKind, a: Option<usize>, b: Option<usize>, at: Pt) {
         let drawings = [a, b].map(|s| s.map(|s| self.shapes[s].node));
         self.faults.push(Fault { kind, drawings, at });
@@ -331,28 +355,12 @@ pub fn close(shapes: &[&Shape], max_error: Nm, gap: Nm, several: bool) -> Closed
     if shapes.is_empty() {
         return Closed { is_good: true, ..Closed::default() };
     }
-    let ends: Vec<_> = shapes.iter().map(|s| ends(&s.geometry, max_error)).collect();
-    let near = Ends::new(&ends, gap);
-    let mut c = Closer { shapes, ends, max_error, gap, owners: HashMap::new(), faults: Vec::new() };
-    let mut used = vec![false; shapes.len()];
-    let mut rings = Vec::new();
-    let mut is_closed = true;
-    for i in 0..shapes.len() {
-        if std::mem::replace(&mut used[i], true) {
-            continue;
-        }
-        if let Some(ring) = whole(&shapes[i].geometry, max_error) {
-            c.own(&ring, i);
-            rings.push(ring);
-        } else {
-            let (ring, closed) = c.follow(i, &near, &mut used);
-            is_closed &= closed;
-            rings.push(ring);
-        }
-    }
-    if !is_closed {
+    let mut c = Closer::new(shapes, max_error, gap);
+    let rings = c.rings();
+    if rings.iter().any(|r| !r.1) {
         return Closed { faults: c.faults, ..Closed::default() };
     }
+    let rings: Vec<Ring> = rings.into_iter().map(|r| r.0).collect();
     let Some(area) = nested(&mut c, &rings, several) else {
         return Closed { faults: c.faults, ..Closed::default() };
     };
@@ -369,7 +377,7 @@ fn nested(c: &mut Closer<'_>, rings: &[Ring], several: bool) -> Option<PolySet> 
         Some((0..rings.len()).filter(holds).collect())
     };
     let around: Vec<Option<Vec<usize>>> = (0..rings.len()).map(around).collect();
-    let crossing = crossing_rings(rings, &boxes);
+    let crossing: BTreeSet<usize> = crossing_rings(rings, &boxes).into_iter().flat_map(|c| [c.0, c.1]).collect();
     let mut area = PolySet::new();
     let mut place = HashMap::new();
     for (i, parents) in around.iter().enumerate() {
@@ -415,22 +423,18 @@ fn nested(c: &mut Closer<'_>, rings: &[Ring], several: bool) -> Option<PolySet> 
     Some(area)
 }
 
-/// The outlines that share a point with another one.
-fn crossing_rings(rings: &[Ring], boxes: &[Rect]) -> BTreeSet<usize> {
-    let mut out = BTreeSet::new();
+/// The pairs of outlines that share a point, and where.
+fn crossing_rings(rings: &[Ring], boxes: &[Rect]) -> Vec<(usize, usize, Pt)> {
+    let mut out = Vec::new();
     for i in 0..rings.len() {
         for j in i + 1..rings.len() {
             if !boxes[i].touches(&boxes[j]) {
                 continue;
             }
             let near: Vec<Segment> = edges(&rings[j]).filter(|s| Rect::of([s.a, s.b]).touches(&boxes[i])).collect();
-            let meets = |a: &Segment| {
-                let r = Rect::of([a.a, a.b]);
-                r.touches(&boxes[j]) && near.iter().any(|b| crossing(a, b).is_some())
-            };
-            if edges(&rings[i]).any(|a| meets(&a)) {
-                out.extend([i, j]);
-            }
+            let meets = |a: Segment| near.iter().find_map(|b| crossing(&a, b));
+            let sides = edges(&rings[i]).filter(|s| Rect::of([s.a, s.b]).touches(&boxes[j]));
+            out.extend(sides.filter_map(meets).next().map(|at| (i, j, at)));
         }
     }
     out
@@ -472,6 +476,21 @@ fn crossing_inside(a: &Segment, b: &Segment) -> Option<Pt> {
         a.a == b.a || a.a == b.b || a.b == b.a || a.b == b.b
     };
     (!shares_end).then_some(at)
+}
+
+/// The outlines on `Edge.Cuts` that share a point. The first drawing of each stands for it.
+pub fn touching_outlines(board: &Board, max_error: Nm) -> Vec<Fault> {
+    let own = board.footprints.iter().flat_map(|f| &f.shapes).chain(&board.shapes);
+    let shapes: Vec<&Shape> = own.filter(|s| s.layers.contains(Layer::EDGE)).collect();
+    let mut c = Closer::new(&shapes, max_error, EDGE_GAP);
+    let rings: Vec<Ring> = c.rings().into_iter().filter(|r| r.1).map(|r| r.0).collect();
+    let boxes: Vec<Rect> = rings.iter().map(|r| Rect::of(r.iter().copied())).collect();
+    c.faults.clear();
+    for (i, j, at) in crossing_rings(&rings, &boxes) {
+        let [a, b] = [i, j].map(|r| edges(&rings[r]).next().and_then(|s| c.owner(&s)));
+        c.fault(FaultKind::Crossing, a, b, at);
+    }
+    c.faults
 }
 
 /// The board's area, from the drawings on `Edge.Cuts`.

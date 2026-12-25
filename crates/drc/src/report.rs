@@ -76,7 +76,7 @@ impl<'s, 'a> Report<'s, 'a> {
     fn involved(&self, item: Item<'a>) -> Option<Involved> {
         let site = self.site;
         Some(Involved {
-            node: item.node()?,
+            node: item.node().or(matches!(item, Item::Board).then(|| site.board.doc.root()))?,
             uuid: site.id(item),
             sheet: None,
             at: describe::place(item),
