@@ -670,6 +670,8 @@ name = "ecad-bench"
 version = "0.1.0"
 dependencies = [
  "ecad-board",
+ "ecad-copper",
+ "ecad-geom",
  "ecad-intent",
  "ecad-library",
  "ecad-roles",
@@ -677,6 +679,7 @@ dependencies = [
  "ecad-schematic",
  "ecad-sim",
  "ecad-spice",
+ "rayon",
 ]
 
 [[package]]
@@ -761,6 +764,7 @@ dependencies = [
  "ecad-drc",
  "ecad-fill",
  "ecad-geom",
+ "ecad-library",
  "ecad-poly",
  "ecad-project",
  "ecad-render",
@@ -803,6 +807,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-copper"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-drc"
 version = "0.1.0"
 dependencies = [
@@ -810,6 +829,7 @@ dependencies = [
  "ecad-connect",
  "ecad-finding",
  "ecad-geom",
+ "ecad-library",
  "ecad-poly",
  "ecad-project",
  "ecad-rules",

@@ -49,6 +49,8 @@ impl Kind {
 
 pub type Finding = ecad_finding::Finding<Kind>;
 
+/// So many of the things that are different are listed.
+const MOST_DETAILS: usize = 8;
 /// Between lines of a finding, and around it.
 const STEP: f32 = 19.0;
 const GAP: f32 = 7.0;
@@ -150,6 +152,7 @@ fn renamed<A, B>(f: ecad_finding::Finding<A>, kind: B) -> ecad_finding::Finding<
         wanted: f.wanted,
         actual: f.actual,
         path: f.path,
+        details: f.details,
         excluded: f.excluded,
     }
 }
@@ -294,6 +297,13 @@ fn remedy_on_board(kind: OnBoard) -> Option<&'static str> {
         }
         OnBoard::SilkOverlap => "Two prints lie on each other. Move one to keep both readable.",
         OnBoard::InvalidOutline => "The outline has to be one closed line. Join its open ends.",
+        OnBoard::LibFootprintIssues => {
+            "So nobody can tell whether this footprint is up to date. The board can be made \
+             without it."
+        }
+        OnBoard::LibFootprintMismatch => {
+            "Fine if you changed it on purpose. Otherwise the library may have a newer one."
+        }
         _ => return None,
     })
 }
@@ -586,7 +596,7 @@ impl App {
                 let (kind, from) = (group[0].kind, start);
                 start += group.len();
                 // Those of a kind stand together, under what is wrong with them.
-                let lines = ui.wrapped(kind.title(), at.w - 74.0, 3, body);
+                let lines = ui.wrapped(kind.title(), at.w - 80.0, 3, body.medium());
                 let h = lines.len() as f32 * STEP + 2.0 * GAP;
                 let mut inner = Area::new(at.x, y, at.w, h).inset(14.0, GAP);
                 y += h;
@@ -620,6 +630,12 @@ impl App {
                             (None, _) => f.message.clone(),
                         };
                         help = ui.wrapped(&words, wide, 8, small);
+                        for detail in f.details.iter().take(MOST_DETAILS) {
+                            help.extend(ui.wrapped(detail, wide, 3, small));
+                        }
+                        if f.details.len() > MOST_DETAILS {
+                            help.push(format!("And {} more.", f.details.len() - MOST_DETAILS));
+                        }
                     }
                     let tall = (lines.len() + help.len()) as f32 * STEP;
                     let choices = if pages.is_some() { theme::BUTTON + GAP } else { 0.0 };

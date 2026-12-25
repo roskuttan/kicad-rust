@@ -7,7 +7,7 @@ use ecad_board::NetId;
 use ecad_roles::PadRef;
 use ecad_sim::{Probe, Samples, Simulation};
 use ecad_spice::{Dialect, Netlist};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 /// Everything at rest.
@@ -19,6 +19,8 @@ pub struct State {
     pub amps: Vec<Vec<f64>>,
     /// What each part turns into heat, in watts, by its place in [`ecad_roles::Roles::parts`].
     pub watts: Vec<f64>,
+    /// How the voltages at pads differ from those of their nets, if the copper was looked at.
+    pub drops: HashMap<PadRef, f64>,
 }
 
 /// A supply with everything that takes from it.
@@ -36,6 +38,12 @@ pub struct Supply {
 }
 
 impl State {
+    /// The voltage at a pad.
+    pub fn at(&self, bench: &Bench, r: PadRef) -> f64 {
+        let net = bench.view().net(r);
+        self.volts[net.0 as usize] + self.drops.get(&r).unwrap_or(&0.0)
+    }
+
     /// The current that a pad takes out of its net.
     pub fn at_pads(&self, bench: &Bench) -> HashMap<PadRef, f64> {
         let mut out = HashMap::new();
@@ -54,17 +62,25 @@ impl Bench<'_> {
     /// The circuit as text that any SPICE simulator reads, and which terminals make up the current
     /// into each end of each element.
     ///
-    /// `cells`: one battery or all of them have this voltage per cell.
+    /// `cells`: one battery or all of them have this voltage per cell. `drops`: how the voltages at
+    /// pads differ from those of their nets.
     fn circuit(
         &self,
         work: Work,
         is_charging: bool,
         cells: Option<(Option<usize>, f64)>,
+        drops: &HashMap<PadRef, f64>,
     ) -> (String, Vec<Vec<Terminals>>) {
         let view = self.view();
         let mut text = "* A whole board, with stand-ins for its parts\n".to_owned();
         for (i, net) in self.board.nets.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
             let _ = writeln!(text, "* n{i} is {}", net.replace(['\n', '\r'], " "));
+        }
+        let own = self.elements.iter().flat_map(|e| &e.ends);
+        let own = own.filter_map(|&end| Some((end, end.drop(&view, drops)?)));
+        for (end, volts) in own.collect::<BTreeMap<_, _>>() {
+            let (at, net) = (end.node(&view, drops), end.node(&view, &HashMap::new()));
+            let _ = writeln!(text, "V{at} {at} {net} {volts:e}");
         }
         let mut ends = Vec::new();
         for (i, e) in self.elements.iter().enumerate() {
@@ -77,7 +93,8 @@ impl Bench<'_> {
                 only.is_none_or(|only| only == input).then(|| Element { does, ..e.clone() })
             });
             let e = changed.as_ref().unwrap_or(e);
-            ends.push(e.write(i, work == Work::Most, is_charging, &view, &mut text));
+            let nodes: Vec<String> = e.ends.iter().map(|end| end.node(&view, drops)).collect();
+            ends.push(e.write(i, work == Work::Most, is_charging, &nodes, &mut text));
         }
         // Nets that only hang on capacitors and the like are held at zero.
         text.push_str(".options rshunt=1e10\n.op\n.end\n");
@@ -85,12 +102,12 @@ impl Bench<'_> {
     }
 
     pub fn to_spice(&self, work: Work) -> String {
-        self.circuit(work, false, None).0
+        self.circuit(work, false, None, &HashMap::new()).0
     }
 
     /// Powers the board up and waits until nothing changes any more.
     pub fn run(&self, work: Work) -> Result<State, String> {
-        self.run_with(work, false, None)
+        self.run_with(work, false, None, &HashMap::new())
     }
 
     pub(crate) fn run_with(
@@ -98,8 +115,9 @@ impl Bench<'_> {
         work: Work,
         is_charging: bool,
         cells: Option<(Option<usize>, f64)>,
+        drops: &HashMap<PadRef, f64>,
     ) -> Result<State, String> {
-        let (text, ends) = self.circuit(work, is_charging, cells);
+        let (text, ends) = self.circuit(work, is_charging, cells, drops);
         let netlist = Netlist::parse(&text, Dialect::LTSPICE_PSPICE).map_err(|e| e.to_string())?;
         let simulation = Simulation::new(&netlist).map_err(|e| e.to_string())?;
         let circuit = simulation.circuit();
@@ -126,13 +144,14 @@ impl Bench<'_> {
             .collect();
         let (at_nodes, mut currents) = values.split_at(circuit.nodes.len());
         let view = self.view();
-        let volts_at = |end: End| nodes.get(&*end.node(&view)).map_or(0.0, |&n| at_nodes[n]);
+        let volts_at = |end: End| nodes.get(&*end.node(&view, drops)).map_or(0.0, |&n| at_nodes[n]);
         let mut state = State {
             volts: (0..self.board.nets.len() as u32)
                 .map(|n| volts_at(End::Net(NetId(n))))
                 .collect(),
             amps: Vec::new(),
             watts: vec![0.0; self.roles.parts.len()],
+            drops: drops.clone(),
         };
         for (e, ends) in self.elements.iter().zip(&ends) {
             let mut amps = Vec::new();
@@ -141,6 +160,7 @@ impl Bench<'_> {
                 amps.push(own.iter().sum());
                 currents = rest;
             }
+            crate::copper::ground_of(&e.does, &mut amps);
             let is_source = matches!(e.does, Does::Source { .. });
             if e.part != NOBODY && !is_source {
                 let power = e.ends.iter().zip(&amps).map(|(&end, a): (_, &f64)| volts_at(end) * a);

@@ -1,5 +1,6 @@
 //! Design rule checks for boards. They find what KiCad finds, with the same words and numbers.
 
+mod alike;
 mod bridges;
 mod chains;
 mod clearance;
@@ -13,6 +14,7 @@ mod given;
 mod holes;
 mod kind;
 mod lengths;
+mod library;
 mod lines;
 mod mask;
 mod microvias;
@@ -90,6 +92,7 @@ const CHECKS: &[Check] = &[
     (&[Kind::TrackSegmentLength], lines::track_pieces),
     (&[Kind::CopperSliver], slivers::slivers),
     (&[Kind::ViaStitchOverlap], stitches::overlaps),
+    (&[Kind::LibFootprintIssues, Kind::LibFootprintMismatch], library::footprints),
 ];
 
 const COURTYARDS: &[Kind] = &[

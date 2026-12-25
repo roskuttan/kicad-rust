@@ -114,7 +114,7 @@ pub(crate) fn outputs(v: &View, rails: &Rails, part: u32) -> Vec<Output> {
             for far in v.pads(r.part).filter(|&far| v.net(far) != switching) {
                 let net = v.net(far);
                 if net != NetId::NONE && v.roles.kind(net) != NetKind::Ground {
-                    add(End::Net(net), net, true, true);
+                    add(End::Pad(far), net, true, true);
                 }
             }
         }
