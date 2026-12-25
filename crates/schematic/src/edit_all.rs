@@ -1,9 +1,9 @@
 //! Changes to the pages of a design, each one step to undo, whatever pages it is on.
 
-use crate::{Design, Page};
 use crate::edit::Edit;
+use crate::{Design, Page};
 use ecad_edit::EditError;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The ways to change a design, inside [`Design::edit_all`].
 pub struct EditAll<'a> {
@@ -16,6 +16,8 @@ pub struct EditAll<'a> {
     arranged: bool,
     /// Project and sheet path of each use of the page that was asked for last.
     uses: Vec<(String, String)>,
+    /// What [`EditAll::add_page`] wrote over.
+    replaced: Vec<(usize, Page)>,
 }
 
 impl EditAll<'_> {
@@ -39,6 +41,25 @@ impl EditAll<'_> {
         Edit { page: &mut design.pages[page].1, uses: &self.uses }
     }
 
+    /// Adds a page that is a file of its own, which nothing shows until a sheet symbol names it.
+    /// Gives its place in [`Design::pages`]. Undo takes the symbol away and leaves the page there,
+    /// where it does no harm: see [`Design::is_used`]. The file is not written.
+    ///
+    /// `None` if there already is a page or a file with this path.
+    pub fn add_page(&mut self, path: &Path, page: Page) -> Option<usize> {
+        let path = full(path);
+        if !self.design.can_add_page(&path) {
+            return None;
+        }
+        let design = &mut *self.design;
+        let Some(i) = design.pages.iter().position(|(p, _)| *p == path) else {
+            design.pages.push((path, page));
+            return Some(design.pages.len() - 1);
+        };
+        self.replaced.push((i, std::mem::replace(&mut design.pages[i].1, page)));
+        Some(i)
+    }
+
     /// Brings all lists up to date with what was done so far, so that the edit can go on from it.
     pub fn refresh(&mut self) -> &Design {
         if !self.old.is_empty() {
@@ -52,7 +73,34 @@ impl EditAll<'_> {
     }
 }
 
+/// The path as [`Design::pages`] has it, also if there is no such file yet.
+fn full(path: &Path) -> PathBuf {
+    if let Ok(path) = path.canonicalize() {
+        return path;
+    }
+    let folder = path.parent().and_then(|f| f.canonicalize().ok());
+    folder.zip(path.file_name()).map_or(path.to_owned(), |(folder, name)| folder.join(name))
+}
+
 impl Design {
+    /// Whether a new page can have this path: no page has it, except one whose making was undone
+    /// for good, and there is no such file.
+    pub fn can_add_page(&self, path: &Path) -> bool {
+        let path = full(path);
+        match self.pages.iter().position(|(p, _)| *p == path) {
+            Some(i) => {
+                !self.is_used(i) && self.made.iter().any(|m| m.0 == i && m.1 > self.undo.len())
+            }
+            None => !path.exists(),
+        }
+    }
+
+    /// Whether any sheet shows this page. Pages that none shows are not part of the design, and
+    /// need no file: undo took their sheet away.
+    pub fn is_used(&self, page: usize) -> bool {
+        self.sheets.iter().any(|s| s.page == page)
+    }
+
     /// Makes one change to a page that can be undone, as [`Page::edit`](crate::Page::edit) does,
     /// and brings the sheets and parts up to date.
     pub fn edit<R>(
@@ -72,20 +120,45 @@ impl Design {
         f: impl FnOnce(&mut EditAll) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
         let (pages, old, uses) = Default::default();
-        let mut all = EditAll { design: self, pages, old, arranged: false, uses };
+        let count = self.pages.len();
+        let replaced = Vec::new();
+        let mut all = EditAll { design: self, pages, old, arranged: false, uses, replaced };
         let result = f(&mut all);
-        let EditAll { mut pages, old, arranged, .. } = all;
+        let EditAll { mut pages, old, arranged, replaced, .. } = all;
         let label = result.is_ok().then(|| label.into());
+        let new: Vec<usize> =
+            replaced.iter().map(|r| r.0).chain(count..self.pages.len()).collect();
+        if label.is_none() {
+            // No list of changes knows these.
+            for &page in pages.iter().filter(|p| new.contains(p)) {
+                self.pages[page].1.end_edit(None);
+            }
+            pages.retain(|p| !new.contains(p));
+            replaced.into_iter().rev().for_each(|(i, page)| self.pages[i].1 = page);
+            // The sheets still name the pages that go, until they are arranged again.
+            if !new.is_empty() && pages.is_empty() && arranged {
+                self.pages.truncate(count);
+                self.arrange();
+            }
+        }
         pages.retain(|&p| self.pages[p].1.end_edit(label.clone()));
         // What is kept and was read since is up to date. What was taken back is not.
         let is_old = |p: &&usize| label.is_none() || old.contains(p);
         for &page in pages.iter().filter(is_old) {
             self.pages[page].1.read();
         }
+        if label.is_none() {
+            self.pages.truncate(count);
+        }
         if !pages.is_empty() && (label.is_some() || arranged) {
             self.arrange();
         }
         if label.is_some() && !pages.is_empty() {
+            // What was undone before this cannot come back.
+            let depth = self.undo.len();
+            self.made.retain(|m| !new.contains(&m.0));
+            self.made.iter_mut().filter(|m| m.1 > depth).for_each(|m| m.1 = usize::MAX);
+            self.made.extend(new.iter().map(|&page| (page, depth + 1)));
             self.undo.push(pages);
             self.redo.clear();
         }

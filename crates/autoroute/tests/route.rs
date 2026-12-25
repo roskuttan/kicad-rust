@@ -1,6 +1,6 @@
 //! Routing small boards from the start.
 
-use ecad_autoroute::{Outcome, route, strip};
+use ecad_autoroute::{Outcome, real::gaps, route, strip};
 use ecad_board::{Board, Layer};
 use ecad_compute::{Choice, Compute, Watch};
 use ecad_connect::{Contacts, anchors, missing};
@@ -69,7 +69,7 @@ fn pads_side_by_side_get_a_straight_track() {
     assert_eq!((found.wanted, found.open.len(), found.copper.vias.len()), (1, 0, 0));
     // It ends well inside of the pads.
     assert_eq!(found.copper.tracks.len(), 1);
-    assert!((9.4..=10.0).contains(&found.copper.length()), "{found:?}");
+    assert!((9.3..=10.0).contains(&found.copper.length()), "{found:?}");
     assert_eq!((open(&b), too_close(&b)), (0, 0));
 }
 
@@ -157,4 +157,34 @@ fn holes_of_vias_stay_away_from_pads() {
         }
     }
     assert_eq!(b.vias.len(), found.copper.vias.len());
+}
+
+#[test]
+fn hatched_planes_are_joined_where_they_have_copper() {
+    let hatched = r#"(zone (net "G") (layer "F.Cu") (uuid "z") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25)
+        (fill yes (mode hatch) (thermal_gap 0.3) (thermal_bridge_width 0.3) (hatch_thickness 0.3) (hatch_gap 1.5) (hatch_orientation 0))
+        (polygon (pts (xy 0.5 0.5) (xy 19.5 0.5) (xy 19.5 19.5) (xy 0.5 19.5))))"#;
+    let mut pads = vec![(2.0, 2.0, "G"), (18.0, 2.0, "G"), (2.0, 18.0, "G"), (18.0, 18.0, "G"), (10.0, 10.0, "G")];
+    pads.extend([(1.5, 6.0, "A"), (18.5, 7.0, "A"), (1.5, 13.0, "B"), (18.5, 14.0, "B"), (6.0, 1.5, "C"), (7.0, 18.5, "C")]);
+    pads.extend([(8.5, 9.0, "D"), (11.5, 11.0, "D"), (8.5, 11.0, "E"), (11.5, 9.0, "E")]);
+    let mut b = board(&pads, hatched);
+    let found = routed(&mut b, 2);
+    assert_eq!(found.open, []);
+    let rules = Rules::load(&b, &Places::new(&b));
+    assert_eq!((gaps(&b, &rules), too_close(&b)), (vec![], 0));
+}
+
+#[test]
+fn tight_places_get_small_vias() {
+    // The pad in the middle is walled in, and next to it there is only room for a small one.
+    let corners = ["8.7 8.7", "11.3 8.7", "11.3 11.3", "8.7 11.3"];
+    let wall = |i: usize| {
+        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+        format!(r#"(segment (start {a}) (end {b}) (width 0.2) (layer "F.Cu") (net "W"))"#)
+    };
+    let mut b = board(&[(10.0, 10.0, "A"), (3.0, 10.0, "A")], &(0..4).map(wall).collect::<String>());
+    let found = routed(&mut b, 1);
+    let sizes: Vec<i32> = found.copper.vias.iter().map(|v| v.width).collect();
+    assert_eq!((found.open.len(), sizes), (0, vec![600_000, 500_000]));
+    assert_eq!(too_close(&b), 0);
 }

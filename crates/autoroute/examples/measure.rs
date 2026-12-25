@@ -1,22 +1,24 @@
 //! Takes the tracks off finished boards, routes them again, and lets KiCad compare both.
 
-use ecad_autoroute::{Outcome, outcome, route::Router, strip, task::Task};
+use ecad_autoroute::{Outcome, outcome, real::gaps, route::Router, strip, task::Task};
 use ecad_board::Board;
 use ecad_compute::Watch;
 use ecad_rules::Rules;
 use ecad_shape::Places;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-/// What KiCad finds wrong on a board, by kind.
-fn check(board: &Path) -> Option<BTreeMap<String, usize>> {
+/// What KiCad finds wrong on a board, by kind. Tracks that were there before are not to blame.
+fn check(board: &Path, before: &HashSet<String>, is_known: bool) -> Option<BTreeMap<String, usize>> {
     let report = board.with_extension("json");
-    let cli = std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into());
-    let mut cmd = Command::new(cli);
-    cmd.args(["pcb", "drc", "--format", "json", "--severity-all", "--refill-zones", "-o"]).arg(&report).arg(board);
-    cmd.output().ok()?;
+    if !(is_known && report.exists()) {
+        let cli = std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into());
+        let mut cmd = Command::new(cli);
+        cmd.args(["pcb", "drc", "--format", "json", "--severity-all", "--refill-zones", "-o"]).arg(&report).arg(board);
+        cmd.output().ok()?;
+    }
     let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&report).ok()?).ok()?;
     let mut found = BTreeMap::new();
     for list in ["violations", "unconnected_items"] {
@@ -24,7 +26,8 @@ fn check(board: &Path) -> Option<BTreeMap<String, usize>> {
             if v["severity"] == "error" || list == "unconnected_items" {
                 let kind = v["type"].as_str()?;
                 *found.entry(kind.to_owned()).or_default() += 1;
-                let of_tracks = |i: &serde_json::Value| i["description"].as_str().is_some_and(|d| d.starts_with("Track") || d.contains("Via "));
+                let is_track = |i: &serde_json::Value| i["description"].as_str().is_some_and(|d| d.starts_with("Track") || d.contains("Via "));
+                let of_tracks = |i: &serde_json::Value| is_track(i) && i["uuid"].as_str().is_none_or(|u| !before.contains(u));
                 if OURS.contains(&kind) && v["items"].as_array()?.iter().any(of_tracks) {
                     *found.entry(WRONG.to_owned()).or_default() += 1;
                 }
@@ -32,6 +35,15 @@ fn check(board: &Path) -> Option<BTreeMap<String, usize>> {
         }
     }
     Some(found)
+}
+
+/// The connections that are missing once the zones are poured, counted as KiCad does.
+fn count_gaps(board: &Board, rules: &Rules, log: bool) -> usize {
+    let gaps = gaps(board, rules);
+    for g in gaps.iter().take(if log { 10 } else { 0 }) {
+        eprintln!("gap: {g:?}");
+    }
+    gaps.len()
 }
 
 const WRONG: &str = "with tracks or vias";
@@ -55,8 +67,13 @@ fn main() {
             }
         };
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let human = (board.tracks.iter().map(|t| t.start.distance(t.end)).sum::<f64>() / 1e6, board.vias.len());
+        let sum = |board: &Board| (board.tracks.iter().map(|t| t.start.distance(t.end)).sum::<f64>() / 1e6, board.vias.len());
+        let all = sum(&board);
         strip(&mut board).unwrap();
+        let kept = sum(&board);
+        let human = (all.0 - kept.0, all.1 - kept.1);
+        let nodes = board.tracks.iter().map(|t| t.node).chain(board.vias.iter().map(|v| v.node));
+        let before: HashSet<String> = nodes.filter_map(|n| Some(board.doc.text(board.doc.arg(board.doc.find(n, "uuid")?, 0)?).into_owned())).collect();
         let watch = std::sync::Arc::new(Watch::default());
         if let Some(s) = std::env::var("STOP").ok().and_then(|s| s.parse().ok()) {
             let watch = watch.clone();
@@ -81,8 +98,11 @@ fn main() {
             eprintln!("{} maps of tracks, {} of vias, {}x{}x{}; set up in {:?}", router.maps.tracks.len(), router.maps.vias.len(), g.columns, g.rows, g.layers, start.elapsed());
         }
         router.run();
+        if router.log {
+            eprintln!("routed in {:?}", start.elapsed());
+        }
         let routed_in = start.elapsed();
-        let Outcome { copper: new, open: left, .. } = outcome(&mut router);
+        let Outcome { copper: new, open: left, .. } = outcome(&mut router, &board, &rules);
         if router.log {
             eprintln!("step {:.4} mm, tidied in {:?}: {:.0} mm, {} pieces", step / 1e6, start.elapsed() - routed_in, new.length(), new.tracks.len());
             for o in left.iter().take(10) {
@@ -100,14 +120,15 @@ fn main() {
         for ext in ["kicad_pro", "kicad_dru"] {
             let _ = std::fs::copy(path.with_extension(ext), file.with_extension(ext));
         }
-        let (mut open, mut wrong) = (missing.to_string(), String::new());
+        let (mut open, mut wrong) = (String::new(), String::new());
         if with_drc {
             let original = folder.join("human.kicad_pcb");
+            // The check of the finished board is needed only once.
             std::fs::copy(&path, &original).unwrap();
             for ext in ["kicad_pro", "kicad_dru"] {
                 let _ = std::fs::copy(path.with_extension(ext), original.with_extension(ext));
             }
-            let (ours, theirs) = rayon::join(|| check(&file), || check(&original));
+            let (ours, theirs) = rayon::join(|| check(&file, &before, false), || check(&original, &HashSet::new(), true));
             let (ours, theirs) = (ours.unwrap_or_default(), theirs.unwrap_or_default());
             let open_in = |m: &BTreeMap<String, usize>| m.get("unconnected_items").copied().unwrap_or(0);
             let wrong_in = |m: &BTreeMap<String, usize>| m.get(WRONG).copied().unwrap_or(0);
@@ -116,6 +137,12 @@ fn main() {
             if router.log {
                 eprintln!("ours {ours:?}\ntheirs {theirs:?}");
             }
+        }
+        if !with_drc {
+            open = count_gaps(&routed, &rules, router.log).to_string();
+        }
+        if router.log && open.split('/').next() != Some(&missing.to_string()) {
+            eprintln!("the router thinks that {missing} are open");
         }
         println!("{name:28} {conns:5} {:6} {open:>12} {:>13} {:>11} {wrong:>11} {seconds:7.1}", task.layers.len(), format!("{:.0}/{:.0}", new.length(), human.0), format!("{}/{}", new.vias.len(), human.1));
     }

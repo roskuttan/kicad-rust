@@ -3,7 +3,7 @@
 use crate::task::{SLACK, Task};
 use ecad_geom::{Nm, Rect, Vec2};
 use ecad_shape::Tree;
-use crate::solid::side_to_side;
+use crate::solid::{closest, side_to_side};
 
 /// A straight track, or a via.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -15,6 +15,17 @@ pub struct Piece {
     pub half: f64,
     /// Of a via. 0 for tracks.
     pub drill: f64,
+}
+
+/// The point of a track that is closest to something convex.
+fn closest_place(p: &Piece, distance: impl Fn(Vec2) -> f64) -> Vec2 {
+    let at = |t: f64| p.a + (p.b - p.a).scaled(t);
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..24 {
+        let (l, h) = (low + (high - low) * 0.4, low + (high - low) * 0.6);
+        if distance(at(l)) <= distance(at(h)) { high = h } else { low = l }
+    }
+    at((low + high) / 2.0)
 }
 
 impl Piece {
@@ -110,6 +121,43 @@ impl<'a> World<'a> {
 
     pub fn fits(&self, p: &Piece) -> bool {
         self.missing(p, false) <= SLACK
+    }
+
+    /// Where a track is most too close to something, and the way from there that leads away from it.
+    pub fn worst_place(&self, p: &Piece) -> Option<(Vec2, Vec2)> {
+        let task = self.task;
+        let class = task.nets[p.net as usize].class;
+        let mut worst: Option<(f64, Vec2, Vec2)> = None;
+        let near = p.bounds();
+        self.things.visit(&near.grown((p.half + self.widest_wall) as Nm + 1), |i| {
+            let t = &task.things[i];
+            if (t.net != p.net || t.net == 0) && t.layers & p.layers != 0 && t.stops_tracks {
+                let need = p.half + task.gap(t, class).track;
+                let missing = need - t.solid.distance_to_line(p.a, p.b, need);
+                if missing > SLACK && worst.is_none_or(|w| missing > w.0) {
+                    let at = closest_place(p, |q| t.solid.distance(q, need));
+                    worst = Some((missing, at, t.solid.away(at, need).0));
+                }
+            }
+            true
+        });
+        let (xs, ys) = self.squares_of(&near, p.half + self.reach);
+        for h in ys.flat_map(|y| xs.clone().flat_map(move |x| &self.squares[y * self.columns + x])) {
+            let Some(o) = self.pieces[*h as usize].as_ref().filter(|o| o.net != p.net && o.layers & p.layers != 0) else { continue };
+            let gap = task.between[class][task.nets[o.net as usize].class];
+            let mut need = p.half + o.half + if o.drill > 0.0 { gap.via } else { gap.track };
+            if o.drill > 0.0 {
+                need = need.max(o.drill / 2.0 + task.hole_to_copper + p.half);
+            }
+            let missing = need - side_to_side(p.a, p.b, o.a, o.b);
+            if missing > SLACK && worst.is_none_or(|w| missing > w.0) {
+                let at = closest_place(p, |q| side_to_side(q, q, o.a, o.b));
+                let from = at - closest(at, o.a, o.b);
+                let far = from.length();
+                worst = Some((missing, at, if far > 0.0 { from.scaled(1.0 / far) } else { from }));
+            }
+        }
+        worst.map(|w| (w.1, w.2)).filter(|w| w.1 != Vec2::default())
     }
 
     /// How many nanometres are missing to the clearance of what is closest. 0 or less if all is
