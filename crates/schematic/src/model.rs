@@ -1,7 +1,7 @@
 use crate::graphics::{Drawing, Paint, Pen, TextStyle};
 use ecad_geom::{Color, Nm, Pt};
 use ecad_edit::History;
-use ecad_project::{BusAlias, Paper};
+use ecad_project::{BusAlias, Paper, Pictures};
 use ecad_sexpr::{Doc, NodeId};
 
 /// One schematic file. `doc` stays the source of truth, everything else is a view of it.
@@ -32,6 +32,7 @@ pub struct Page {
     /// Things we keep but do not interpret yet.
     pub others: Vec<(String, NodeId)>,
     pub(crate) history: History,
+    pub(crate) pictures: Pictures,
 }
 
 /// A symbol as the page's own copy of the library has it.

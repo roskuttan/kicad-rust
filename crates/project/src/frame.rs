@@ -1,10 +1,11 @@
 //! The frame and title block around a page: what KiCad calls a drawing sheet, a `.kicad_wks` file.
 
-use crate::Project;
+use crate::{Picture, Project};
 use crate::variables::expand;
 use ecad_geom::{Color, HAlign, VAlign, Vec2};
 use ecad_sexpr::{Doc, NodeId, markup::modern_overbars};
 use std::path::Path;
+use std::sync::Arc;
 
 /// Lengths here are in millimetres, as in the file.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +37,8 @@ pub enum FrameKind {
     /// Corners around the position.
     Polygons(Vec<Vec<Vec2>>),
     Text(FrameText),
+    /// Around the position, with its scale.
+    Picture(Arc<Picture>, f64),
 }
 
 /// A point, measured from a corner of the page towards the inside.
@@ -170,6 +173,13 @@ impl Frame {
                     }
                     FrameKind::Text(text)
                 }
+                Some("bitmap") => {
+                    let old = doc.find(n, "pngdata").and_then(|d| Picture::read_old(&doc, d));
+                    let Some(picture) = old.or_else(|| Picture::read(&doc, n)) else { continue };
+                    let scale = doc.find(n, "scale").and_then(|s| doc.arg(s, 0));
+                    let scale = scale.map_or(1.0, |s| number(&doc, s));
+                    FrameKind::Picture(Arc::new(picture), scale)
+                }
                 _ => continue,
             };
             let start = if matches!(kind, FrameKind::Line(_) | FrameKind::Rect(_)) {
@@ -218,7 +228,7 @@ impl Frame {
         match item.kind {
             _ if item.line_width != 0.0 => item.line_width,
             FrameKind::Text(_) => self.text_pen,
-            FrameKind::Polygons(_) => 0.0,
+            FrameKind::Polygons(_) | FrameKind::Picture(..) => 0.0,
             _ => self.line_width,
         }
     }

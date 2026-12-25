@@ -8,6 +8,7 @@ use crate::motion::{Frame, Motion};
 use ecad_edit::values::*;
 use ecad_edit::{EditError, History, Step, id, is_group, new_id, renew_ids, with_members};
 use ecad_geom::{Angle, Nm, Pt, format_mm};
+use ecad_project::Image;
 use ecad_sexpr::{Doc, Kind, NodeId};
 use std::collections::{HashMap, HashSet};
 
@@ -56,6 +57,19 @@ impl Board {
         });
         self.history = history;
         label
+    }
+
+    /// The pictures on the board, with their layers. Those in footprints are for whoever edits
+    /// the footprint, and not among them.
+    pub fn images(&self) -> Vec<(Layer, Image)> {
+        let doc = &self.doc;
+        let all = self.others.iter().filter(|(kind, _)| kind == "image");
+        let read = |(_, n): &(String, NodeId)| {
+            let name = doc.text(doc.arg(doc.find(*n, "layer")?, 0)?);
+            let layer = self.layers.iter().find(|l| l.layer.name() == name)?.layer;
+            Some((layer, self.pictures.image(doc, *n, self.version, true)?))
+        };
+        all.filter_map(read).collect()
     }
 
     /// The name of the change that [`Board::undo`] would take back.

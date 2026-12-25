@@ -1,7 +1,8 @@
-use crate::{Bar, Item, Scene, Sheet, Source, Surface, Vertex};
+use crate::{Bar, Item, Scene, Sheet, Source, Surface, Tile, Vertex};
 use earcut::Earcut;
 use ecad_board::{Layer, LayerSet, NetId};
 use ecad_geom::{Angle, Nm, Pt, Rect, Vec2};
+use ecad_project::Picture;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay::{Overlay, ShapeType};
 use i_overlay::core::overlay_rule::OverlayRule;
@@ -74,11 +75,12 @@ pub(crate) struct Sink {
     /// The surfaces of a schematic, after those of boards.
     inks: Vec<Surface>,
     outlines: Vec<Outline>,
+    tiles: Vec<Tile>,
 }
 
 impl Sink {
     pub fn new() -> Sink {
-        Sink { items: Vec::new(), bars: vec![Vec::new(); SURFACES], inks: Vec::new(), outlines: Vec::new() }
+        Sink { items: Vec::new(), bars: vec![Vec::new(); SURFACES], inks: Vec::new(), outlines: Vec::new(), tiles: Vec::new() }
     }
 
     fn slot(&mut self, s: Surface) -> usize {
@@ -123,6 +125,25 @@ impl Sink {
         };
         let slot = self.slot(s);
         self.bars[slot].push(bar);
+    }
+
+    /// A picture around `center`, turned by `angle`.
+    pub fn picture(&mut self, surface: Surface, center: Pt, angle: Angle, opacity: f32, scale: f64, picture: &Arc<Picture>) {
+        // Makes sure that the surface is there.
+        self.slot(surface);
+        let half = picture.size(scale).scaled(0.5);
+        let across = Vec2::new(half.x, 0.0).rotated(angle);
+        let down = Vec2::new(0.0, half.y).rotated(angle);
+        let pair = |v: Vec2| [v.x as f32, v.y as f32];
+        self.tiles.push(Tile {
+            surface,
+            center: [center.x, center.y],
+            across: pair(across),
+            down: pair(down),
+            opacity,
+            picture: picture.clone(),
+            item: self.item(),
+        });
     }
 
     pub fn disc(&mut self, s: Surface, center: Vec2, diameter: f64) {
@@ -179,11 +200,13 @@ impl Sink {
         }
         let mut firsts = Vec::with_capacity(parts.len());
         let mut items = Vec::with_capacity(parts.iter().map(|p| p.items.len()).sum());
+        let mut tiles = Vec::new();
         let mut outlines = Vec::with_capacity(parts.iter().map(|p| p.outlines.len()).sum());
         for part in &mut parts {
             let first = items.len() as u32;
             firsts.push(first);
             items.append(&mut part.items);
+            tiles.extend(part.tiles.drain(..).map(|t| Tile { item: t.item + first, ..t }));
             outlines.extend(part.outlines.drain(..).map(|o| Outline { item: o.item + first, ..o }));
         }
 
@@ -216,13 +239,14 @@ impl Sink {
             .into_par_iter()
             .enumerate()
             .with_max_len(1)
-            .filter_map(|(i, cuts)| sheet(i, &parts, &firsts, cuts, layers))
+            .filter_map(|(i, cuts)| sheet(i, &parts, &firsts, cuts, layers, &tiles))
             .collect();
-        let bounds = sheets.iter().fold(Rect::EMPTY, |all, (_, b)| all.union(*b));
+        let bounds = sheets.iter().map(|s| s.1).chain(tiles.iter().map(Tile::bounds));
+        let bounds = bounds.fold(Rect::EMPTY, |all, b| all.union(b));
         let sheets = sheets.into_iter().map(|(s, _)| s).collect();
         // Giving back this much memory takes a while too.
         parts.into_par_iter().for_each(drop);
-        Scene { sheets, items, bounds, bad_outlines }
+        Scene { sheets, tiles, items, bounds, bad_outlines }
     }
 }
 
@@ -232,6 +256,7 @@ fn sheet(
     firsts: &[u32],
     cuts: Vec<Cut>,
     layers: LayerSet,
+    tiles: &[Tile],
 ) -> Option<(Sheet, Rect)> {
     let surface = match i {
         Layer::COUNT => Surface::PlatedHoles,
@@ -250,7 +275,8 @@ fn sheet(
         vertices.extend(c.corners().iter().map(|p| Vertex { at: [p.x, p.y], item: c.item }));
         indices.extend(c.triangles.indices.iter().map(|i| i + base));
     }
-    let known = matches!(surface, Surface::Layer(l) if layers.contains(l));
+    let known = matches!(surface, Surface::Layer(l) if layers.contains(l))
+        || tiles.iter().any(|t| t.surface == surface);
     if bars.is_empty() && indices.is_empty() && !known {
         return None;
     }

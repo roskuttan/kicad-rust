@@ -301,6 +301,7 @@ mod tests {
         let vertices = vertices.map(|at| Vertex { at, item: 1001 }).to_vec();
         let item = |i| Item { source: Source::Track(i), net: NetId::NONE };
         Scene {
+            tiles: Vec::new(),
             sheets: vec![Sheet { surface: ON, bars, vertices, indices: vec![0, 1, 2] }],
             items: (0..1002).map(item).collect(),
             bounds: Rect::EMPTY,

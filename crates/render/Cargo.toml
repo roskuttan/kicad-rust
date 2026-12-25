@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 ecad-scene.workspace = true
 ecad-geom.workspace = true
+ecad-project.workspace = true
 ecad-board.workspace = true
 wgpu = "31"
 bytemuck = { version = "1", features = ["derive"] }

@@ -4,7 +4,7 @@ use crate::sink::{Memory, Sink};
 use crate::stroke::{Dashes, Look, bezier, path};
 use crate::{Ink, Scene, Source, Surface, ending};
 use ecad_board::{LayerSet, NetId};
-use ecad_geom::{Arc, Chain, Color, Fill, Geometry, HAlign, LineStyle, Nm, Pt, Rect, VAlign, Vec2, pt, round};
+use ecad_geom::{Angle, Arc, Chain, Color, Fill, Geometry, HAlign, LineStyle, Nm, Pt, Rect, VAlign, Vec2, pt, round};
 use ecad_project::DrawingRules;
 use ecad_schematic::{
     Classes, Design, Directive, Drawing, DrawingKind, Field, Figure, FlagShape, Item, Label, LabelKind, LibPin,
@@ -206,6 +206,11 @@ impl<'a> Drawer<'a> {
     fn page(&mut self) {
         self.frame();
         let page = self.page;
+        for i in page.images() {
+            self.begin(i.node);
+            let s = Surface::Ink(Ink::Picture, None);
+            self.sink.picture(s, i.at, Angle(i.angle), i.opacity, i.scale, &i.picture);
+        }
         for d in &page.drawings {
             self.page_drawing(d);
         }

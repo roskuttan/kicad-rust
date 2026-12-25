@@ -6,7 +6,7 @@ use crate::{dimension, ending};
 use crate::text::{shown, text_pen};
 use crate::{Scene, Source, Surface, TOLERANCE};
 use ecad_board::*;
-use ecad_geom::{Pt, pt};
+use ecad_geom::{Angle, Pt, pt};
 use rayon::prelude::*;
 
 const MASKS: LayerSet = LayerSet::of(&[Layer::F_MASK, Layer::B_MASK]);
@@ -112,6 +112,13 @@ impl Builder<'_> {
             sink.begin(Source::Barcode(i), NetId::NONE);
             self.barcode(sink, b, None);
         });
+        jobs.push(Box::new(|sink| {
+            for (layer, i) in board.images() {
+                sink.begin(Source::Node(i.node), NetId::NONE);
+                let s = Surface::Layer(layer);
+                sink.picture(s, i.at, Angle(i.angle), i.opacity, i.scale, &i.picture);
+            }
+        }));
         each(&mut jobs, &board.footprints, 8, |sink, i, fp| self.footprint(sink, i, fp));
         jobs.into_par_iter()
             .with_max_len(1)

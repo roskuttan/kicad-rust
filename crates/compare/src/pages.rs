@@ -76,8 +76,8 @@ pub fn compare(
         let ours: Vec<u8> = {
             let mut r = renderer.lock().map_err(|_| "the renderer failed earlier")?;
             let model = r.upload(&scene);
-            let pixels = r.image(&model, &view, [0.0, 0.0, 0.0, 1.0], &paints)?;
-            pixels.chunks_exact(4).map(|p| p[0]).collect()
+            let pixels = r.image(&model, &view, [0.0; 4], &paints)?;
+            pixels.chunks_exact(4).map(|p| p[3]).collect()
         };
         let name = format!("{} {}", sheet.number, sheet.own_name);
         out.push(judge(&ours, &theirs, &view, name, save.map(|d| (d, stem.as_str())))?);

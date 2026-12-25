@@ -618,7 +618,7 @@ impl Document {
     pub fn extract(&self, targets: &[Target]) -> Scene {
         let items = self.items_of(targets);
         let sheets = self.scene.sheets.par_iter().map(|s| extract(s, &items)).collect();
-        Scene { sheets, items: Vec::new(), bounds: Rect::EMPTY, bad_outlines: Vec::new() }
+        Scene { sheets, tiles: Vec::new(), items: Vec::new(), bounds: Rect::EMPTY, bad_outlines: Vec::new() }
     }
 
     /// Shows `f` the board as it looks without some items.

@@ -83,3 +83,18 @@ fn pages_have_a_frame() {
     let empty = r#"{"schematic": {"page_layout_descr_file": "empty.kicad_wks"}}"#;
     assert!(draw("bare", &page(""), empty).bounds.is_empty());
 }
+
+#[test]
+fn pictures_have_their_place() {
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let text = format!(
+        "(kicad_pcb (version 20260710) (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal))
+         (image (at 10 20) (layer \"F.Cu\") (rotate 90) (scale 300) (data \"{dot}\")))"
+    );
+    let scene = ecad_scene::build(&ecad_board::Board::parse(&text).unwrap());
+    let [tile] = &scene.tiles[..] else { panic!("{:?}", scene.tiles) };
+    // One pixel at 300 per inch, 300 times as large. Its right edge now points up.
+    assert_eq!((tile.center, tile.down[1].round()), ([10_000_000, 20_000_000], 0.0));
+    assert_eq!(tile.across[1].round(), -12_700_000.0);
+    assert_eq!(scene.bounds.size(), (25_400_000, 25_400_000));
+}
