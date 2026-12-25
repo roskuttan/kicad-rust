@@ -13,6 +13,7 @@ ecad-erc.workspace = true
 ecad-fill.workspace = true
 ecad-import.workspace = true
 ecad-schematic.workspace = true
+ecad-sexpr.workspace = true
 
 [lints]
 workspace = true

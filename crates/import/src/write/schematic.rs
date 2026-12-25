@@ -1,11 +1,11 @@
 //! Pages and symbol libraries.
 
 use super::text::Text as Out;
-use super::{lib_name, title_block};
-use ecad_sexpr::id_from;
+use super::{library_name, title_block};
 use crate::schematic::*;
 use ecad_geom::{Pt, pt};
 use ecad_sexpr::Doc;
+use ecad_sexpr::id_from;
 use std::collections::{HashMap, HashSet};
 
 /// The formats of KiCad 10, which newer ones read too.
@@ -360,10 +360,10 @@ impl Writer<'_> {
     }
 
     fn symbol(&mut self, s: &Symbol) {
-        let name = lib_name(&s.name);
+        let name = library_name(&s.name);
         let full = match self.library {
             "" => name.clone(),
-            library => format!("{}:{name}", lib_name(library)),
+            library => format!("{}:{name}", library_name(library)),
         };
         self.out.open("symbol").str(&full);
         match s.power {
@@ -507,8 +507,10 @@ impl Writer<'_> {
         let id = page.part_id(p);
         self.key = id.clone();
         self.count = 0;
-        let library = lib_name(self.library);
-        self.out.open("symbol").str_of("lib_id", &format!("{library}:{}", lib_name(&symbol.name)));
+        let library = library_name(self.library);
+        self.out
+            .open("symbol")
+            .str_of("lib_id", &format!("{library}:{}", library_name(&symbol.name)));
         let (degrees, mirror) = p.turn.parts();
         self.at(p.at, degrees);
         match mirror {

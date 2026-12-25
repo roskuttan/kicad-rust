@@ -3,7 +3,7 @@
 
 use crate::board::TitleBlock;
 pub use ecad_geom::{Color, HAlign, LineStyle, VAlign};
-use ecad_geom::{Nm, Pt, pt};
+use ecad_geom::{Nm, Pt, Rect, pt};
 pub use ecad_schematic::{
     FlagShape, LabelKind, Mirror, PinKind, PinShape, Shape as Direction, Turn,
 };
@@ -343,6 +343,16 @@ pub enum Shape {
 }
 
 impl Shape {
+    pub fn bounds(&self) -> Rect {
+        match self {
+            Shape::Lines(all) => Rect::of(all.iter().copied()),
+            Shape::Rect { a, b, .. } => Rect::of([*a, *b]),
+            Shape::Circle { center, radius } => Rect::of([*center]).grown(*radius),
+            Shape::Arc { start, mid, end } => Rect::of([*start, *mid, *end]),
+            Shape::Bezier(all) => Rect::of(*all),
+        }
+    }
+
     pub fn map(&mut self, f: impl Fn(Pt) -> Pt) {
         match self {
             Shape::Lines(all) => all.iter_mut().for_each(|p| *p = f(*p)),

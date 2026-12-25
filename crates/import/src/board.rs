@@ -103,7 +103,7 @@ pub enum StackKind {
 
 /// Parts of a footprint are measured from its position before it is turned, with y down. On the
 /// back they are already mirrored, so they are where one sees them from the front.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Footprint {
     /// What this part's ids are made from. It has to differ from all others.
     pub key: String,
