@@ -12,6 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 ecad-sexpr.workspace = true
+ecad-board.workspace = true
+ecad-geom.workspace = true
 rayon.workspace = true
 
 [lints]

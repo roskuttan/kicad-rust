@@ -1,0 +1,392 @@
+use crate::layer::{Layer, LayerSet};
+use ecad_geom::{Angle, Arc, Chain, Nm, Pt, Transform};
+use ecad_sexpr::{Doc, NodeId};
+
+/// Index into [`Board::nets`]. Net 0 is "no net".
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
+pub struct NetId(pub u32);
+
+impl NetId {
+    pub const NONE: NetId = NetId(0);
+}
+
+/// A board. All positions are in board coordinates, including those of parts of footprints.
+///
+/// Every item knows its node in [`Board::doc`], which still holds the whole file, so what this
+/// model does not cover is never lost on save.
+#[derive(Clone, Debug)]
+pub struct Board {
+    pub doc: Doc,
+    /// The file format's date, such as 20241229.
+    pub version: u32,
+    pub generator: String,
+    pub thickness: Nm,
+    pub paper: String,
+    pub title: String,
+    pub layers: Vec<LayerDef>,
+    pub nets: Vec<String>,
+    pub footprints: Vec<Footprint>,
+    pub tracks: Vec<Track>,
+    pub vias: Vec<Via>,
+    pub zones: Vec<Zone>,
+    pub shapes: Vec<Shape>,
+    pub texts: Vec<Text>,
+    /// Items this model does not interpret yet, with their keyword.
+    pub others: Vec<(String, NodeId)>,
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Warning {
+    pub node: NodeId,
+    pub message: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct LayerDef {
+    pub layer: Layer,
+    pub user_name: Option<String>,
+    /// `signal`, `power`, `mixed`, `jumper` or `user` and its variants.
+    pub kind: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Footprint {
+    pub node: NodeId,
+    /// `Library:Name`.
+    pub lib_id: String,
+    pub transform: Transform,
+    /// `F.Cu` or `B.Cu`.
+    pub side: Layer,
+    pub locked: bool,
+    /// Words from `(attr ...)`: `smd`, `through_hole`, `dnp`, `exclude_from_bom` and so on.
+    pub attributes: Vec<String>,
+    /// Reference and value are in here too.
+    pub texts: Vec<Text>,
+    pub pads: Vec<Pad>,
+    pub shapes: Vec<Shape>,
+    pub zones: Vec<Zone>,
+    pub others: Vec<(String, NodeId)>,
+}
+
+impl Footprint {
+    pub fn field(&self, name: &str) -> Option<&str> {
+        self.texts
+            .iter()
+            .find(|t| t.field.as_deref() == Some(name))
+            .map(|t| t.text.as_str())
+    }
+
+    pub fn reference(&self) -> &str {
+        self.field("Reference").unwrap_or("")
+    }
+
+    pub fn value(&self) -> &str {
+        self.field("Value").unwrap_or("")
+    }
+
+    pub fn has_attribute(&self, name: &str) -> bool {
+        self.attributes.iter().any(|a| a == name)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PadKind {
+    ThroughHole,
+    Smd,
+    /// Edge connector contact: no paste.
+    Connector,
+    /// Copper that belongs to the footprint but not to the part.
+    NonComponent,
+    /// Unplated hole.
+    Mechanical,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pad {
+    pub node: NodeId,
+    pub number: String,
+    pub kind: PadKind,
+    pub position: Pt,
+    /// Measured on the board, not relative to the footprint.
+    pub angle: Angle,
+    pub layers: LayerSet,
+    pub drill: Option<Drill>,
+    pub net: NetId,
+    pub stack: PadStack,
+    pub mask_margin: Option<Nm>,
+    pub paste_margin: Option<Nm>,
+    pub paste_ratio: Option<f64>,
+    pub clearance: Option<Nm>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Drill {
+    pub size: Pt,
+    /// A slot with round ends instead of a round hole.
+    pub slot: bool,
+}
+
+/// The pad's copper on each layer.
+#[derive(Clone, Debug)]
+pub enum PadStack {
+    Same(PadCopper),
+    FrontInnerBack { front: PadCopper, inner: PadCopper, back: PadCopper },
+    /// The first entry is the front layer's and stands in for layers that are not listed.
+    Custom(Vec<(Layer, PadCopper)>),
+}
+
+impl PadStack {
+    pub fn on(&self, layer: Layer) -> &PadCopper {
+        match self {
+            PadStack::Same(c) => c,
+            PadStack::FrontInnerBack { front, inner, back } => match layer {
+                Layer::B_CU | Layer::B_MASK | Layer::B_PASTE => back,
+                l if l.is_copper() && l != Layer::F_CU => inner,
+                _ => front,
+            },
+            PadStack::Custom(layers) => {
+                let copper = match layer {
+                    Layer::B_MASK | Layer::B_PASTE => Layer::B_CU,
+                    l if l.is_copper() => l,
+                    _ => Layer::F_CU,
+                };
+                let found = layers.iter().find(|(l, _)| *l == copper).or(layers.first());
+                // The reader always stores the front layer.
+                &found.expect("a pad stack is never empty").1
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PadCopper {
+    pub shape: PadShape,
+    pub size: Pt,
+    /// Distance from the hole to the middle of the copper, before the pad is turned.
+    pub offset: Pt,
+}
+
+#[derive(Clone, Debug)]
+pub enum PadShape {
+    Circle,
+    Rect,
+    Oval,
+    /// How much longer one side is than the other.
+    Trapezoid { delta: Pt },
+    RoundRect { radius_ratio: f64 },
+    ChamferedRect { radius_ratio: f64, chamfer_ratio: f64, corners: Corners },
+    /// Drawings joined with a small round or square pad, in the pad's own coordinates.
+    Custom { round_anchor: bool, shapes: Vec<Shape> },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Corners {
+    pub top_left: bool,
+    pub top_right: bool,
+    pub bottom_left: bool,
+    pub bottom_right: bool,
+}
+
+impl Corners {
+    pub fn any(self) -> bool {
+        self.top_left || self.top_right || self.bottom_left || self.bottom_right
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Track {
+    pub node: NodeId,
+    pub start: Pt,
+    pub end: Pt,
+    /// Set for a curved track.
+    pub mid: Option<Pt>,
+    pub width: Nm,
+    pub layer: Layer,
+    pub net: NetId,
+    pub locked: bool,
+    /// The solder mask is open along the track.
+    pub mask_opening: bool,
+}
+
+impl Track {
+    pub fn arc(&self) -> Option<Arc> {
+        self.mid.map(|mid| Arc { start: self.start, mid, end: self.end })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ViaKind {
+    Through,
+    Blind,
+    Buried,
+    Micro,
+}
+
+#[derive(Clone, Debug)]
+pub struct Via {
+    pub node: NodeId,
+    pub kind: ViaKind,
+    pub position: Pt,
+    pub drill: Nm,
+    pub top: Layer,
+    pub bottom: Layer,
+    pub net: NetId,
+    pub locked: bool,
+    size: Nm,
+    /// Diameters on layers that differ from the first.
+    pub(crate) sizes: Vec<(LayerSet, Nm)>,
+}
+
+impl Via {
+    pub(crate) fn new(node: NodeId) -> Via {
+        Via {
+            node,
+            kind: ViaKind::Through,
+            position: Pt::default(),
+            drill: 0,
+            top: Layer::F_CU,
+            bottom: Layer::B_CU,
+            net: NetId::NONE,
+            locked: false,
+            size: 0,
+            sizes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn set_size(&mut self, size: Nm) {
+        self.size = size;
+    }
+
+    pub fn size_on(&self, layer: Layer) -> Nm {
+        self.sizes.iter().find(|(set, _)| set.contains(layer)).map_or(self.size, |(_, s)| *s)
+    }
+
+    pub fn layers(&self) -> LayerSet {
+        LayerSet::copper_span(self.top, self.bottom)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Zone {
+    pub node: NodeId,
+    pub name: String,
+    pub net: NetId,
+    pub layers: LayerSet,
+    pub priority: u32,
+    pub min_thickness: Nm,
+    pub clearance: Nm,
+    /// Outline first, then its holes.
+    pub outline: Vec<Chain>,
+    /// Copper as last poured. Holes are joined to the outside by a cut of zero width.
+    pub fills: Vec<ZoneFill>,
+    /// Set for an area that forbids things instead of holding copper.
+    pub keepout: Option<Keepout>,
+    /// Old boards drew the fill's edge with a pen this wide, so the copper is larger than `fills`.
+    pub fill_pen: Nm,
+}
+
+#[derive(Clone, Debug)]
+pub struct ZoneFill {
+    pub layer: Layer,
+    pub island: bool,
+    pub outline: Chain,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Keepout {
+    pub tracks: bool,
+    pub vias: bool,
+    pub pads: bool,
+    pub copper: bool,
+    pub footprints: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Shape {
+    pub node: NodeId,
+    pub geometry: Geometry,
+    pub width: Nm,
+    pub style: LineStyle,
+    pub fill: Fill,
+    pub layers: LayerSet,
+    pub net: NetId,
+    pub locked: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Geometry {
+    Line(Pt, Pt),
+    /// Opposite corners, and a corner radius. `angle` turns it around the first corner.
+    Rect { a: Pt, b: Pt, radius: Nm, angle: Angle },
+    Circle { center: Pt, radius: Nm },
+    Arc(Arc),
+    Polygon(Chain),
+    Bezier([Pt; 4]),
+    /// `arc` gives start and end angles when it is not a whole ellipse.
+    Ellipse { center: Pt, major: Nm, minor: Nm, rotation: Angle, arc: Option<(Angle, Angle)> },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LineStyle {
+    #[default]
+    Solid,
+    Dash,
+    Dot,
+    DashDot,
+    DashDotDot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Fill {
+    #[default]
+    None,
+    Solid,
+    Hatch,
+    ReverseHatch,
+    CrossHatch,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum HAlign {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum VAlign {
+    Top,
+    #[default]
+    Center,
+    Bottom,
+}
+
+#[derive(Clone, Debug)]
+pub struct Text {
+    pub node: NodeId,
+    /// `Reference`, `Value` or another field's name. `None` for plain text.
+    pub field: Option<String>,
+    pub text: String,
+    pub position: Pt,
+    /// Measured on the board.
+    pub angle: Angle,
+    /// Turned by 180° where it would otherwise be upside down.
+    pub keep_upright: bool,
+    pub layer: Layer,
+    pub visible: bool,
+    pub knockout: bool,
+    /// Width and height of a letter.
+    pub size: Pt,
+    /// `None` lets the size decide.
+    pub thickness: Option<Nm>,
+    pub bold: bool,
+    pub italic: bool,
+    pub mirror: bool,
+    pub h_align: HAlign,
+    pub v_align: VAlign,
+    pub line_spacing: f64,
+    /// `None` for KiCad's own stroke font.
+    pub font: Option<String>,
+}
