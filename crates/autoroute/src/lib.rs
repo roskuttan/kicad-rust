@@ -17,7 +17,10 @@
 //! ```
 
 pub mod grid;
+pub mod guide;
+pub mod own;
 pub mod plane;
+pub mod real;
 pub mod route;
 pub mod search;
 pub mod solid;
@@ -68,20 +71,26 @@ pub fn route(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> 
         }
         let mut router = Router::new(&task, task.grid_step(), watch);
         router.run();
-        outcome(&mut router)
+        outcome(&mut router, board, rules)
     })
 }
 
 /// Turns what the router found into tracks.
-pub fn outcome(router: &mut Router<'_>) -> Outcome {
-    let tidy = tidy::finish(router);
-    let open = router.nets().into_iter().flat_map(|net| router.open(net)).map(|o| Open {
-        net: NetId(o.net),
-        from: o.from.round(),
-        to: o.to.round(),
-        is_impossible: o.is_impossible,
-    });
-    let open: Vec<Open> = open.collect();
+pub fn outcome(router: &mut Router<'_>, board: &Board, rules: &Rules) -> Outcome {
+    let look = |router: &mut Router<'_>, tidy: &tidy::Tidy<'_>| real::look(router, board, rules, &copper(tidy, router.task));
+    let (tidy, gaps) = tidy::finish(router, look);
+    let mut open = Vec::new();
+    for net in router.nets() {
+        let of_router = router.open(net).into_iter();
+        let of_router = of_router.map(|o| Open { net: NetId(net), from: o.from.round(), to: o.to.round(), is_impossible: o.is_impossible });
+        let of_router: Vec<Open> = of_router.collect();
+        // The router knows why something is open, but only has an estimate of the planes.
+        let real = gaps.as_ref().map(|gaps| {
+            let own = gaps.iter().filter(|g| g.net == NetId(net));
+            own.map(|g| Open { net: g.net, from: g.ends[0].at, to: g.ends[1].at, is_impossible: false }).collect::<Vec<_>>()
+        });
+        open.extend(real.filter(|r| r.len() != of_router.len()).unwrap_or(of_router));
+    }
     Outcome { copper: copper(&tidy, router.task), open, wanted: router.wanted }
 }
 

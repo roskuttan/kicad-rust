@@ -8,7 +8,7 @@
 //! that are only as wide as a track are found although they are not on the grid.
 
 use crate::solid::point_to_side;
-use crate::task::{SLACK, Task, ViaSize};
+use crate::task::{SLACK, Task, Thing, ViaSize};
 use ecad_geom::{Nm, Rect, Vec2};
 use ecad_shape::Tree;
 use rayon::prelude::*;
@@ -27,8 +27,12 @@ pub const ONE_USE: u32 = 1 << USE_BITS;
 /// they start at, and the others in the cell that they end at.
 pub const STEPS: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
 
+/// Points along each side of the squares that searches look at first.
+pub const SQUARE: usize = 4;
 /// Shifts are kept in this many nanometres.
 const SHIFT_UNIT: f64 = 4.0;
+/// How much closer than allowed a step may lead past a corner, at most.
+const MOST_CUT: f64 = 10_000.0;
 /// Rows that are worked on together.
 const BAND: usize = 64;
 
@@ -41,6 +45,8 @@ pub struct Grid {
     pub layers: usize,
     /// Points on one layer.
     pub sheet: usize,
+    pub square_columns: usize,
+    pub square_rows: usize,
 }
 
 /// Where tracks of one width and class can be.
@@ -48,9 +54,12 @@ pub struct Grid {
 pub struct TrackMap {
     pub class: usize,
     pub half: f64,
-    /// The least clearance, for the copper of planes.
-    pub floor: f64,
+    /// The least clearance, for the copper of planes. Tracks have none.
+    pub floor: Option<f64>,
     pub cells: Vec<u32>,
+    /// For each square, the least number of nets in the way at points for all nets, or
+    /// [`SHUT`](Rough::SHUT). Planes have none.
+    pub rough: Vec<Rough>,
 }
 
 /// Where vias of one kind can be.
@@ -59,16 +68,19 @@ pub struct ViaMap {
     pub class: usize,
     pub size: ViaSize,
     pub cells: Vec<u32>,
+    /// As for tracks.
+    pub rough: Vec<Rough>,
     pub shift: Vec<[i16; 2]>,
 }
 
 /// Cells next to each other in one row of a map.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Span {
-    map: u16,
-    row: u16,
-    from: u16,
-    to: u16,
+    /// Counts the layers of the maps of tracks, and then the maps of vias.
+    pub map: u16,
+    pub row: u16,
+    pub from: u16,
+    pub to: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -82,14 +94,36 @@ pub struct Maps {
     pub of_net: Vec<(u16, u16)>,
     /// For each plane, the map that says where its copper is.
     pub plane_maps: Vec<u16>,
-    /// For each class.
-    pub via_of: Vec<u16>,
+    /// For each class, the maps of its usual and its small via.
+    pub via_of: Vec<[u16; 2]>,
+    /// For each net, the squares with points that only it can use: the map, tracks before vias, and
+    /// the square, counting through the layers.
+    pub squares_of: Vec<Vec<(u16, u32)>>,
     /// How much each block of points was fought over, layer by layer, then the same for vias.
     pub history: Vec<f32>,
     pub history_columns: usize,
     history_sheet: usize,
 }
 
+/// More nets in the way of a square are not told apart.
+const MOST_COUNTED: u32 = 250;
+
+/// How much is in the way in a square: each a number of other nets.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Rough {
+    /// At the point where the fewest are, or [`SHUT`](Rough::SHUT).
+    pub least: u8,
+    /// Summed over the steps through the square from side to side, and down.
+    pub across: u8,
+    pub down: u8,
+}
+
+impl Rough {
+    /// No point of the square can be used.
+    pub const SHUT: Rough = Rough { least: 255, across: 255, down: 255 };
+    /// Stands for the same as for all nets.
+    pub const SAME: Rough = Rough { least: 254, ..Rough::SHUT };
+}
 /// The outlines of planes have corners instead of arcs, which takes a bit off their copper.
 const PLANE_ROUNDING: f64 = 20_000.0;
 /// Points along each side of a block with a common history.
@@ -99,6 +133,41 @@ impl Grid {
     pub fn point(&self, i: usize) -> Vec2 {
         let (x, y) = (i % self.columns, i / self.columns);
         self.corner + Vec2::new(x as f64 * self.step, y as f64 * self.step)
+    }
+
+    /// The points of a square, counting through the layers as squares do.
+    #[inline]
+    pub fn in_square(&self, i: usize, mut f: impl FnMut(usize)) {
+        let (line, x) = (i / self.square_columns, i % self.square_columns * SQUARE);
+        let (layer, y) = (line / self.square_rows, line % self.square_rows * SQUARE);
+        for y in y..(y + SQUARE).min(self.rows) {
+            let row = (layer * self.rows + y) * self.columns;
+            (row + x..row + (x + SQUARE).min(self.columns)).for_each(&mut f);
+        }
+    }
+
+    /// Sums a square up. `others` says how many nets are in the way at a point, if it can be used.
+    pub fn rough(&self, i: usize, others: impl Fn(usize) -> Option<u32>) -> Rough {
+        const NONE: u32 = u32::MAX;
+        let (mut columns, mut rows) = ([NONE; SQUARE], [NONE; SQUARE]);
+        let left = i % self.square_columns * SQUARE;
+        let mut row = 0;
+        self.in_square(i, |cell| {
+            let x = cell % self.columns - left;
+            if let Some(n) = others(cell) {
+                columns[x] = columns[x].min(n);
+                rows[row] = rows[row].min(n);
+            }
+            if cell % self.columns + 1 == ((left + SQUARE).min(self.columns)) {
+                row += 1;
+            }
+        });
+        let least = columns.into_iter().min().unwrap_or(NONE);
+        if least == NONE {
+            return Rough::SHUT;
+        }
+        let sum = |all: [u32; SQUARE]| all.into_iter().filter(|&n| n != NONE).sum::<u32>().min(MOST_COUNTED) as u8;
+        Rough { least: least.min(MOST_COUNTED) as u8, across: sum(columns), down: sum(rows) }
     }
 
     /// The columns and rows near a box, as far as they are on the grid.
@@ -134,14 +203,23 @@ impl Maps {
         let rest = |size: i64, count: usize| (size as f64 - (count - 1) as f64 * step) / 2.0;
         let corner = task.bounds.min.vec() + Vec2::new(rest(size.0, columns), rest(size.1, rows));
         let layers = task.layers.len();
-        let grid = Grid { step, corner, columns, rows, layers, sheet: columns * rows };
+        let grid = Grid {
+            step,
+            corner,
+            columns,
+            rows,
+            layers,
+            sheet: columns * rows,
+            square_columns: columns.div_ceil(SQUARE),
+            square_rows: rows.div_ceil(SQUARE),
+        };
 
         let mut tracks: Vec<TrackMap> = Vec::new();
         let mut uses: Vec<usize> = Vec::new();
-        let mut map_of = |class: usize, width: f64, floor: f64, pins: usize| {
+        let mut map_of = |class: usize, width: f64, floor: Option<f64>, pins: usize| {
             let known = tracks.iter().position(|t| (t.class, t.half, t.floor) == (class, width / 2.0, floor));
             let i = known.unwrap_or_else(|| {
-                tracks.push(TrackMap { class, half: width / 2.0, floor, cells: Vec::new() });
+                tracks.push(TrackMap { class, half: width / 2.0, floor, cells: Vec::new(), rough: Vec::new() });
                 uses.push(0);
                 tracks.len() - 1
             });
@@ -150,20 +228,20 @@ impl Maps {
         };
         let of_net = task.nets.iter().map(|n| {
             let width = task.classes.get(n.class).map_or(0.0, |c| c.width);
-            if n.pins.len() < 2 { (0, 0) } else { (map_of(n.class, width, 0.0, 0), map_of(n.class, n.neck, 0.0, n.pins.len())) }
+            if n.pins.len() < 2 { (0, 0) } else { (map_of(n.class, width, None, 0), map_of(n.class, n.neck, None, n.pins.len())) }
         });
         let of_net = of_net.collect();
-        let planes = task.planes.iter().map(|p| map_of(task.nets[p.net as usize].class, p.min_width + PLANE_ROUNDING, p.clearance, 0));
+        let planes = task.planes.iter().map(|p| map_of(task.nets[p.net as usize].class, p.min_width + PLANE_ROUNDING, Some(p.clearance), 0));
         let plane_maps = planes.collect();
         let mut vias: Vec<ViaMap> = Vec::new();
-        let via_of = (0..task.classes.len()).map(|class| {
-            let size = task.classes[class].via;
+        let mut via_map_of = |class: usize, size: ViaSize| {
             let known = vias.iter().position(|v| v.size == size && task.between[v.class] == task.between[class]);
             known.unwrap_or_else(|| {
-                vias.push(ViaMap { class, size, cells: Vec::new(), shift: Vec::new() });
+                vias.push(ViaMap { class, size, cells: Vec::new(), rough: Vec::new(), shift: Vec::new() });
                 vias.len() - 1
             }) as u16
-        });
+        };
+        let via_of = task.classes.iter().enumerate().map(|(i, c)| [c.via, c.small_via.unwrap_or(c.via)].map(|size| via_map_of(i, size)));
         let via_of = via_of.collect();
         let usual = (0..tracks.len()).max_by_key(|&i| uses[i]).unwrap_or(0);
 
@@ -180,10 +258,41 @@ impl Maps {
             of_net,
             plane_maps,
             via_of,
+            squares_of: Vec::new(),
         };
         maps.find_shifts(task, usual);
         maps.find_walls(task);
+        maps.find_squares();
         maps
+    }
+
+    fn find_squares(&mut self) {
+        let grid = &self.grid;
+        let look = |cells: &[u32], layers: usize| -> (Vec<Rough>, Vec<(u32, u32)>) {
+            let all = (0..layers * grid.square_rows * grid.square_columns).into_par_iter().map(|i| {
+                let mut nets = Vec::new();
+                grid.in_square(i, |cell| match cells[cell] & BLOCKED {
+                    FREE | BLOCKED => {}
+                    net if nets.contains(&(net, i as u32)) => {}
+                    net => nets.push((net, i as u32)),
+                });
+                (grid.rough(i, |cell| (cells[cell] & BLOCKED == FREE).then_some(cells[cell] >> USE_BITS)), nets)
+            });
+            let (rough, nets): (Vec<Rough>, Vec<_>) = all.unzip();
+            (rough, nets.into_iter().flatten().collect())
+        };
+        let mut of = vec![Vec::new(); self.of_net.len()];
+        for (k, map) in self.tracks.iter_mut().enumerate().filter(|m| m.1.floor.is_none()) {
+            let (rough, nets) = look(&map.cells, grid.layers);
+            map.rough = rough;
+            nets.into_iter().for_each(|(net, i)| of[net as usize].push((k as u16, i)));
+        }
+        for (k, map) in self.vias.iter_mut().enumerate() {
+            let (rough, nets) = look(&map.cells, 1);
+            map.rough = rough;
+            nets.into_iter().for_each(|(net, i)| of[net as usize].push(((self.tracks.len() + k) as u16, i)));
+        }
+        self.squares_of = of;
     }
 
     /// Where a point of a layer really is.
@@ -197,6 +306,19 @@ impl Maps {
 
     pub fn history_at(&self, layer: usize, x: usize, y: usize) -> usize {
         layer * self.history_sheet + y / HISTORY_BLOCK * self.history_columns + x / HISTORY_BLOCK
+    }
+
+    /// The least history in a square of a layer, or of vias.
+    #[inline]
+    pub fn least_history(&self, layer: usize, i: usize) -> f32 {
+        let (x, y) = (i % self.grid.square_columns * SQUARE, i / self.grid.square_columns * SQUARE);
+        let mut least = f32::INFINITY;
+        for y in (y..(y + SQUARE).min(self.grid.rows)).step_by(HISTORY_BLOCK) {
+            for x in (x..(x + SQUARE).min(self.grid.columns)).step_by(HISTORY_BLOCK) {
+                least = least.min(self.history[self.history_at(layer, x, y)]);
+            }
+        }
+        least
     }
 
     fn find_shifts(&mut self, task: &Task, usual: usize) {
@@ -227,7 +349,13 @@ impl Maps {
         }
         for layer in 0..grid.layers {
             let things = task.things.iter().filter(|t| t.stops_tracks && t.layers >> layer & 1 == 1);
-            let reach = |t| self.tracks.iter().map(|m| task.gap(t, m.class).track.max(if t.stops_vias { m.floor } else { 0.0 }) + m.half - SLACK).collect();
+            let reach = |t: &Thing| {
+                let reach = |m: &TrackMap| match m.floor {
+                    Some(_) if t.is_area => 0.0,
+                    floor => task.gap(t, m.class).track.max(floor.unwrap_or(0.0)) + m.half - SLACK,
+                };
+                self.tracks.iter().map(reach).collect()
+            };
             let walls: Vec<Wall> = things.map(|thing| Wall { thing, reach: reach(thing) }).collect();
             let sheet = layer * grid.sheet..(layer + 1) * grid.sheet;
             let shift = &self.shift[sheet.clone()];
@@ -266,7 +394,7 @@ impl Maps {
 
     pub fn track_reach(&self, task: &Task, class: usize, half: f64, map: usize) -> f64 {
         let m = &self.tracks[map];
-        half + m.half + task.between[class][m.class].track.max(m.floor) - SLACK
+        half + m.half + task.between[class][m.class].track.max(m.floor.unwrap_or(0.0)) - SLACK
     }
 
     /// Everything that a track is in the way of.
@@ -288,7 +416,7 @@ impl Maps {
     pub fn cover_via(&self, task: &Task, map: usize, class: usize, at: Vec2, out: &mut Vec<Span>) {
         let size = self.vias[map].size;
         for (k, m) in self.tracks.iter().enumerate() {
-            let ring = size.width / 2.0 + task.between[class][m.class].via.max(m.floor);
+            let ring = size.width / 2.0 + task.between[class][m.class].via.max(m.floor.unwrap_or(0.0));
             let reach = m.half + ring.max(size.drill / 2.0 + task.hole_to_copper) - SLACK;
             for layer in 0..self.grid.layers {
                 let shift = &self.shift[layer * self.grid.sheet..];
@@ -334,6 +462,27 @@ impl Maps {
                 &mut self.vias[map - tracks].cells[row + s.from as usize..row + s.to as usize]
             };
             cells.iter_mut().for_each(|c| *c = c.wrapping_add(one));
+        }
+        // The squares that they are in, each once.
+        let tracks = self.tracks.len() * self.grid.layers;
+        let matters = |s: &&Span| s.map as usize >= tracks || self.tracks[s.map as usize / self.grid.layers].floor.is_none();
+        let square = |v: u16| v / SQUARE as u16;
+        let squares = spans.iter().filter(matters).map(|s| Span { map: s.map, row: square(s.row), from: square(s.from), to: square(s.to - 1) + 1 });
+        let mut squares: Vec<Span> = squares.collect();
+        Maps::settle(&mut squares);
+        for s in squares {
+            let (map, layers) = (s.map as usize, self.grid.layers);
+            let (cells, rough, layer) = if map < tracks {
+                let m = &mut self.tracks[map / layers];
+                (&m.cells, &mut m.rough, map % layers)
+            } else {
+                let m = &mut self.vias[map - tracks];
+                (&m.cells, &mut m.rough, 0)
+            };
+            let row = (layer * self.grid.square_rows + s.row as usize) * self.grid.square_columns;
+            for (i, rough) in rough.iter_mut().enumerate().take(row + s.to as usize).skip(row + s.from as usize) {
+                *rough = self.grid.rough(i, |cell| (cells[cell] & BLOCKED == FREE).then_some(cells[cell] >> USE_BITS));
+            }
         }
     }
 }
@@ -523,6 +672,9 @@ fn draw_walls(grid: &Grid, shift: &[[i16; 2]], walls: &[Wall<'_>], maps: Vec<&mu
                             let new = if old == FREE || old == net { net } else { BLOCKED };
                             *cell = *cell & !BLOCKED | new;
                         } else if with_steps && d < reach + grid.step {
+                            // A step between two points at the same distance to a corner cuts it a
+                            // bit. The exact tracks go around it.
+                            let cut = (grid.step * grid.step / (4.0 * reach)).min(MOST_CUT);
                             for (bit, (dx, dy)) in STEPS[..4].iter().enumerate() {
                                 let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                                 if nx < 0 || nx as usize >= grid.columns || ny as usize >= grid.rows {
@@ -530,7 +682,7 @@ fn draw_walls(grid: &Grid, shift: &[[i16; 2]], walls: &[Wall<'_>], maps: Vec<&mu
                                 }
                                 let n = ny as usize * grid.columns + nx as usize;
                                 let q = shifted(grid.point(n), shift[n]);
-                                if solid.distance(q, reach) >= reach && solid.distance_to_line(p, q, reach) < reach {
+                                if solid.distance(q, reach) >= reach && solid.distance_to_line(p, q, reach) < reach - cut {
                                     *cell |= 1 << (STEP_BITS + bit as u32);
                                 }
                             }
