@@ -204,6 +204,7 @@ impl Footprint {
         if self.zones.len() == new.zones.len() {
             self.zones = new.zones;
         }
+        self.models = new.models;
     }
 
     fn mirror(&mut self, sides: &Sides) {
@@ -257,7 +258,7 @@ impl Footprint {
         let (a, b) = (self.for_library(sides), other.for_library(sides));
         let texts = |f: &Footprint| f.texts.iter().filter(|t| !t.text.contains("${")).count();
         a.zones.len() == b.zones.len()
-            && a.models == b.models
+            && pair_up(&a.models, &b.models, same_model)
             && texts(&a) == texts(&b)
             && pair_up(&a.pads, &b.pads, same_pad)
             && pair_up(&a.drawings, &b.drawings, same_drawing)
@@ -325,6 +326,15 @@ fn same_drawing(p: &Drawing, q: &Drawing) -> bool {
         && p.style == q.style
         && (p.width - q.width).abs() <= NEAR
         && same_geometry(&p.geometry, &q.geometry)
+}
+
+fn same_model(a: &Model, b: &Model) -> bool {
+    let near = |a: &[f64; 3], b: &[f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-3);
+    a.file == b.file
+        && a.scale == b.scale
+        && a.opacity == b.opacity
+        && near(&a.offset, &b.offset)
+        && a.rotate.iter().zip(&b.rotate).all(|(a, b)| same_angle(Angle(*a), Angle(*b)))
 }
 
 fn same_angle(a: Angle, b: Angle) -> bool {

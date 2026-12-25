@@ -1,5 +1,6 @@
 //! Makes a board of what is in a file.
 
+mod bodies;
 mod copper;
 mod dimensions;
 mod edge;
@@ -18,7 +19,7 @@ use crate::rules::RuleBook;
 use crate::scope::Classes;
 use ecad_geom::{Angle, Nm, Pt};
 use ecad_import::board::{Board, Layer, Net, Via};
-use ecad_import::{Level, Report};
+use ecad_import::{Level, Models, Report};
 use ecad_poly::PolySet;
 pub use rules::{Called, design_rules};
 use std::collections::HashMap;
@@ -37,6 +38,7 @@ pub struct Converted {
     pub variables: Vec<String>,
     /// For each part of the board: the ids of its sheet and symbol in the schematic.
     pub links: Vec<PartLink>,
+    pub models: Models,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -78,6 +80,7 @@ struct Converter<'a> {
     masks: HashMap<usize, Vec<(bool, PadLayer)>>,
     /// How many parts were made for pads without one, by the start of their name.
     free_pads: HashMap<&'static str, u32>,
+    models: Models,
 }
 
 /// Where a drawing goes.
@@ -119,6 +122,7 @@ pub fn convert(doc: &Document) -> Converted {
         pins: vec![0; doc.components.len()],
         masks: HashMap::new(),
         free_pads: HashMap::new(),
+        models: Models::default(),
     };
     let origin = |k: &str| doc.board.length(k).unwrap_or(0);
     c.board.origin = Some(Pt { x: origin("ORIGINX"), y: -origin("ORIGINY") });
@@ -152,6 +156,7 @@ pub fn convert(doc: &Document) -> Converted {
     c.finish_zones();
     c.finish_keepouts();
     c.read_rooms();
+    c.read_bodies();
     c.finish_parts();
     c.read_dimensions();
     Converted {
@@ -163,6 +168,7 @@ pub fn convert(doc: &Document) -> Converted {
         layers: c.layers,
         variables: c.variables,
         links: c.links,
+        models: c.models,
     }
 }
 

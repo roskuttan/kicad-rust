@@ -34,7 +34,7 @@ pub fn import_board(name: &str, file: &Compound) -> Option<Import> {
         source: dialect.name().to_owned(),
         board: Some(c.board),
         rules,
-        models: Vec::new(),
+        models: c.models.into_files(),
         variables,
         // Altium looks at the bodies of parts instead.
         severities: vec![("courtyards_overlap".to_owned(), Severity::Warning)],

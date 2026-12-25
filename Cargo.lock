@@ -705,6 +705,7 @@ dependencies = [
  "ecad-geom",
  "ecad-poly",
  "ecad-sexpr",
+ "ecad-solid",
  "serde_json",
 ]
 

@@ -6,6 +6,7 @@
 
 pub mod board;
 mod ids;
+pub mod models;
 mod motion;
 pub mod outline;
 mod report;
@@ -15,6 +16,7 @@ mod write;
 
 pub use board::Board;
 pub use ids::id_from;
+pub use models::Models;
 pub use motion::{Sides, map_chain, map_geometry, same_geometry};
 pub use report::{Level, Note, Report};
 pub use rules::{NetClass, Rule, Rules, Severity};
