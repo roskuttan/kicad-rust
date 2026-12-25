@@ -477,10 +477,10 @@ name = "ecad-board"
 version = "0.1.0"
 dependencies = [
  "ecad-barcode",
+ "ecad-edit",
  "ecad-geom",
  "ecad-project",
  "ecad-sexpr",
- "uuid",
 ]
 
 [[package]]
@@ -510,6 +510,15 @@ dependencies = [
  "png",
  "rayon",
  "resvg",
+]
+
+[[package]]
+name = "ecad-edit"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-sexpr",
+ "uuid",
 ]
 
 [[package]]
@@ -555,6 +564,7 @@ dependencies = [
 name = "ecad-schematic"
 version = "0.1.0"
 dependencies = [
+ "ecad-edit",
  "ecad-geom",
  "ecad-project",
  "ecad-sexpr",

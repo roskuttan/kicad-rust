@@ -1,4 +1,5 @@
 use ecad_geom::{Nm, Pt};
+use ecad_edit::History;
 use ecad_project::BusAlias;
 use ecad_sexpr::{Doc, NodeId};
 
@@ -26,6 +27,7 @@ pub struct Page {
     pub page_numbers: Vec<(String, String)>,
     /// Things we keep but do not interpret yet.
     pub others: Vec<(String, NodeId)>,
+    pub(crate) history: History,
 }
 
 /// A symbol as the page's own copy of the library has it.
@@ -206,6 +208,32 @@ impl Turn {
             None => {}
         }
         t
+    }
+
+    /// The angle and the mirroring that [`Turn::new`] makes this from, as KiCad picks them.
+    pub fn parts(self) -> (i32, Option<Mirror>) {
+        let ways = [None, Some(Mirror::UpsideDown), Some(Mirror::LeftRight)];
+        let all = ways.into_iter().flat_map(|m| [0, 90, 180, 270].map(|a| (a, m)));
+        // Upside down and turned by half is the same as left to right, which is easier to read.
+        let all = all.filter(|w| *w != (180, Some(Mirror::UpsideDown)));
+        all.into_iter().find(|&(a, m)| Turn::new(a, m) == self).unwrap_or((0, None))
+    }
+
+    /// This turn, and then another one on the page.
+    pub fn then(self, next: Turn) -> Turn {
+        let row = |(a, b): (i8, i8)| {
+            (a * self.x.0 + b * self.y.0, a * self.x.1 + b * self.y.1)
+        };
+        Turn { x: row(next.x), y: row(next.y) }
+    }
+
+    /// The turn that takes this one back.
+    pub fn back(self) -> Turn {
+        Turn { x: (self.x.0, self.y.0), y: (self.x.1, self.y.1) }
+    }
+
+    pub fn is_mirrored(self) -> bool {
+        self.x.0 * self.y.1 - self.x.1 * self.y.0 < 0
     }
 
     pub fn apply(self, p: Pt) -> Pt {

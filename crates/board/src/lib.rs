@@ -15,7 +15,8 @@ mod model;
 mod motion;
 mod read;
 
-pub use edit::{Edit, EditError};
+pub use ecad_edit::EditError;
+pub use edit::Edit;
 pub use layer::{Layer, LayerSet};
 pub use model::*;
 pub use read::ReadError;
