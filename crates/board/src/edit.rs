@@ -325,7 +325,11 @@ impl Edit<'_> {
             return Err(EditError::NotAnItem(node));
         }
         if id(doc, node).is_none() {
-            let id = format!("(uuid \"{}\")", new_id());
+            // KiCad 7 and older know it by another name.
+            let id = match self.board.version {
+                ..20231231 => format!("(tstamp {})", new_id()),
+                _ => format!("(uuid \"{}\")", new_id()),
+            };
             let id = doc.new_from_text(&id)?;
             doc.append(node, id);
         }

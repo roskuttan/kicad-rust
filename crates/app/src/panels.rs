@@ -61,7 +61,7 @@ impl App {
                 let top = if beside { 0.0 } else { bar.bottom() };
                 self.side(window, top + theme::MARGIN);
             }
-            if self.panels && self.on_schematic() {
+            if self.panels {
                 self.toolbox(window);
             }
             self.status(window);
@@ -393,6 +393,7 @@ impl App {
                 (true, false) => doc.toggle(surface),
                 (false, false) => doc.activate(surface),
             }
+            self.keep_sketch_layer(true);
         }
     }
 

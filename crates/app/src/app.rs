@@ -99,6 +99,14 @@ commands! {
     Label "Name a net with a label" "L",
     Unused "Mark a pin as unused" "X",
     Text "Write a text" "T",
+    Outline "Draw the board's outline" "O",
+    Zone "Fill an area with copper" "P",
+    Line "Draw a line" "D",
+    Arc "Draw an arc" "A",
+    Rectangle "Draw a rectangle" "S",
+    Circle "Draw a circle" "C",
+    Polygon "Draw a filled shape" "G",
+    BoardText "Write a text" "Shift T",
     Fit "Show the whole board" "Home",
     ZoomToSelection "Zoom to selection" "Z",
     Edit "Change the name or text" "E",
@@ -131,8 +139,9 @@ impl Command {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
-            Lock | Front | Back | Copper | Default => doc.is_some_and(|d| !d.is_schematic()),
-            Footprint | Part | Power | Pointer | Wire | Bus | Label | Unused | Text => {
+            Lock | Front | Back | Copper | Default | Outline | Zone | Line | Arc | Rectangle
+            | Circle | Polygon | BoardText => doc.is_some_and(|d| !d.is_schematic()),
+            Footprint | Part | Power | Wire | Bus | Label | Unused | Text => {
                 doc.is_some_and(Document::is_schematic)
             }
             _ => doc.is_some(),
@@ -172,6 +181,14 @@ impl Command {
             Command::Label => Tool::Label,
             Command::Unused => Tool::Unused,
             Command::Text => Tool::Text,
+            Command::Outline => Tool::Outline,
+            Command::Zone => Tool::Zone,
+            Command::Line => Tool::Line,
+            Command::Arc => Tool::Arc,
+            Command::Rectangle => Tool::Rectangle,
+            Command::Circle => Tool::Circle,
+            Command::Polygon => Tool::Polygon,
+            Command::BoardText => Tool::BoardText,
             _ => return None,
         })
     }
@@ -406,7 +423,7 @@ impl App {
         let k = self.ui.scale as f64;
         let bar = (2.0 * theme::MARGIN + crate::panels::BAR) as f64;
         let side = if self.panels { (crate::panels::SIDE + theme::MARGIN) as f64 } else { 0.0 };
-        let tools = if self.panels && self.on_schematic() { 46.0 + theme::MARGIN } else { 0.0 };
+        let tools = if self.panels { 46.0 + theme::MARGIN } else { 0.0 };
         [tools as f64 * k, bar * k, side * k, 40.0 * k]
     }
 
@@ -582,6 +599,8 @@ impl App {
             // These are tools, see above.
             Command::Part | Command::Power | Command::Wire | Command::Bus => {}
             Command::Label | Command::Unused | Command::Text => {}
+            Command::Outline | Command::Zone | Command::Line | Command::Arc => {}
+            Command::Rectangle | Command::Circle | Command::Polygon | Command::BoardText => {}
             Command::Fit => {
                 let area = self.doc.as_ref().map_or(Rect::EMPTY, Document::outline);
                 self.camera.fly(area, self.insets(), 1.0);
@@ -641,6 +660,7 @@ impl App {
         if let Some(doc) = &mut self.doc {
             doc.show(preset);
         }
+        self.keep_sketch_layer(false);
     }
 
     /// Takes events and moves on to the time `now`, in seconds. Draws nothing yet.
@@ -840,8 +860,16 @@ impl App {
             (_, Key::Letter('l')) if self.on_schematic() => Command::Label,
             (_, Key::Letter('l')) => Command::Lock,
             (_, Key::Letter('t')) if self.on_schematic() && self.moving.is_none() => Command::Text,
+            (_, Key::Letter('t')) if mods.shift => Command::BoardText,
             (_, Key::Letter('t')) => Command::Follow,
-            (_, Key::Letter('a')) => Command::Part,
+            (_, Key::Letter('a')) if self.on_schematic() => Command::Part,
+            (_, Key::Letter('a')) => Command::Arc,
+            (_, Key::Letter('p')) if !self.on_schematic() => Command::Zone,
+            (_, Key::Letter('o')) => Command::Outline,
+            (_, Key::Letter('d')) => Command::Line,
+            (_, Key::Letter('s')) => Command::Rectangle,
+            (_, Key::Letter('c')) => Command::Circle,
+            (_, Key::Letter('g')) => Command::Polygon,
             (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) => Command::Power,
             (_, Key::Letter('w')) => Command::Wire,
@@ -898,6 +926,7 @@ impl App {
         if let Some(doc) = &mut self.doc {
             doc.activate(Surface::Layer(l));
         }
+        self.keep_sketch_layer(true);
     }
 
     /// Lays out one frame and reacts to what happened.
@@ -1151,7 +1180,12 @@ impl App {
         }
         if let Some(doc) = &self.doc {
             let shapes = |targets: &[Target]| (!targets.is_empty()).then(|| doc.extract(targets));
-            if changed.selection {
+            let sketch = self.drawing.as_ref().and_then(|d| d.sketch.as_ref());
+            if changed.selection
+                && let Some(sketch) = sketch
+            {
+                stage.set(Part::Selection, sketch.shown.as_ref());
+            } else if changed.selection {
                 match (self.trial(), &self.moving) {
                     (Some(t), _) => stage.set(Part::Selection, Some(&t.lit)),
                     (None, Some(m)) => stage.set(Part::Selection, Some(&m.shapes)),
