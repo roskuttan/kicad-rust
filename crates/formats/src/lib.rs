@@ -20,7 +20,7 @@ pub struct Imported {
 }
 
 /// The endings of files we may know, for choosing them. Others can be opened too.
-pub const ENDINGS: &[&str] = &["PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc"];
+pub const ENDINGS: &[&str] = &["PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc"];
 
 /// The report, in the folder of the project.
 const NOTES: &str = "import-notes.txt";
@@ -29,8 +29,36 @@ const NOTES: &str = "import-notes.txt";
 pub fn read(path: &Path) -> io::Result<Option<Import>> {
     let data = fs::read(path)?;
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let files = |other: &str| fs::read(find(folder, other)?).ok();
+    if let Some(design) = ecad_altium::import_sheet(&name, &data, &files) {
+        return Ok(Some(design));
+    }
     let Some(file) = Compound::read(&data) else { return Ok(None) };
     Ok(ecad_altium::import_board(&name, &file))
+}
+
+/// A file by its path as a program on Windows wrote it, where neither slashes nor capital letters
+/// make a difference.
+fn find(folder: &Path, path: &str) -> Option<PathBuf> {
+    let mut at = folder.to_owned();
+    for part in path.split(['\\', '/']).filter(|p| !p.is_empty() && *p != ".") {
+        if part == ".." {
+            at = at.parent()?.to_owned();
+            continue;
+        }
+        let exact = at.join(part);
+        at = if exact.exists() {
+            exact
+        } else {
+            let all = fs::read_dir(&at).ok()?.filter_map(Result::ok);
+            let mut same = all.map(|f| f.path()).filter(|p| {
+                p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(part))
+            });
+            same.next()?
+        };
+    }
+    at.is_file().then_some(at)
 }
 
 /// Where the project goes.

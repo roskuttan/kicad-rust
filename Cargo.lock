@@ -540,6 +540,7 @@ dependencies = [
  "ecad-geom",
  "ecad-import",
  "ecad-poly",
+ "ecad-project",
  "ecad-text",
  "flate2",
 ]
@@ -821,8 +822,11 @@ dependencies = [
  "ecad-board",
  "ecad-geom",
  "ecad-poly",
+ "ecad-project",
+ "ecad-schematic",
  "ecad-sexpr",
  "ecad-solid",
+ "png",
  "serde_json",
 ]
 
