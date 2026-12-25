@@ -6,6 +6,7 @@ mod netlist;
 mod place;
 mod roundtrip;
 mod script;
+mod serve;
 mod update;
 
 use std::process::ExitCode;
@@ -28,6 +29,7 @@ ecad: tools for KiCad boards and schematics
   ecad script BOARD SCRIPT      read and change a board with a script; \"-\" reads it from the input
       -o FILE  save there       --try  save nothing
   ecad script --guide           how to write scripts, also for a language model
+  ecad serve BOARD              a server through which a language model works on the board (MCP)
 ";
 
 type Outcome = Result<ExitCode, Box<dyn std::error::Error>>;
@@ -48,6 +50,7 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         ["script", board, script, options @ ..] => script::run(board, script, options),
+        ["serve", board] => serve::run(board),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),
         [] | ["help" | "--help" | "-h", ..] => {
             print!("{HELP}");
