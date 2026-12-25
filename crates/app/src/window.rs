@@ -164,7 +164,7 @@ fn card_of(adapter: &wgpu::Adapter, draws: bool) -> Card {
     Card { name: info.name, software, draws }
 }
 
-/// Opens a folder in the file manager of the system.
+/// Opens a file, or a folder in the file manager of the system.
 fn open_another() -> std::io::Result<()> {
     let mut child = std::process::Command::new(std::env::current_exe()?).spawn()?;
     std::thread::spawn(move || child.wait());
@@ -204,7 +204,7 @@ impl Open {
                 Request::FindCards => self.find_cards(proxy),
                 Request::Show(folder) => {
                     if let Err(e) = show_folder(&folder) {
-                        self.app.tell(format!("The folder cannot be shown: {e}"), true);
+                        self.app.tell(format!("This cannot be shown: {e}"), true);
                     }
                 }
                 Request::Keep => self.app.kept.save(),

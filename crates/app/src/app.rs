@@ -29,6 +29,7 @@ use crate::pages::is_fill;
 use crate::panels::Palette;
 use crate::parts::{Chooser, Shelves};
 use crate::prefs::{Card, Prefs};
+use crate::print::{Printing, Wishes};
 use crate::project::{Half, LoadingHalf, file_of};
 use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
@@ -80,7 +81,7 @@ pub enum Request {
     Prefs,
     /// Wants to know the graphics cards, as `Event::Cards`.
     FindCards,
-    /// Opens a folder in the file manager.
+    /// Opens a file, or a folder in the file manager.
     Show(PathBuf),
     Close,
     /// Opens the app again beside this window.
@@ -143,6 +144,7 @@ commands! {
     Pointer "Select and move" "Esc",
     Part "Place a part" "A",
     AddParts "Add downloaded parts…" "",
+    Print "Print or export a PDF" "Ctrl P",
     MakePart "Make a part from its datasheet…" "",
     Power "Place a power symbol" "P",
     Wire "Draw a wire" "W",
@@ -191,6 +193,7 @@ commands! {
     Blocks "Make or place a block" "Shift B",
     Variants "Choose or make a variant" "Shift V",
     Update "Update the board from the schematic" "F8",
+    Whole "Make the whole board from the schematic" "Shift F8",
     Arrange "Place all parts, or the selected ones" "Shift M",
     Route "Route all connections" "Shift W",
     Fill "Fill all copper areas again" "B",
@@ -262,7 +265,7 @@ impl Command {
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
             || matches!(self, What | AddParts | MakePart | Guide | Script | Check)
-            || matches!(self, Route | Arrange | Look | Signal);
+            || matches!(self, Route | Arrange | Look | Signal | Print);
         !looks
     }
 
@@ -275,7 +278,10 @@ impl Command {
             || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer);
         views
             || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
-            || matches!(self, Look | What | Preferences | AddParts | MakePart | Signal | Variants)
+            || matches!(
+                self,
+                Look | What | Preferences | AddParts | MakePart | Signal | Variants | Print
+            )
     }
 
     /// Whether it is for the flat board only.
@@ -380,6 +386,8 @@ pub struct App {
     system_scale: f32,
     pub review: Option<Review>,
     pub(crate) making: Option<Making>,
+    pub(crate) printing: Option<Printing>,
+    pub(crate) wishes: Wishes,
     pub(crate) tidying: Option<Tidying>,
     pub(crate) around: Around,
     /// Footprints are to be given to all parts once the libraries are there.
@@ -404,6 +412,8 @@ pub struct App {
     pub(crate) shelves: Shelves,
     /// The schematic was changed since the board was updated from it.
     pub(crate) behind: bool,
+    /// Once the board is updated, its new parts are to be placed and joined as well.
+    pub(crate) whole: bool,
     pub(crate) moving: Option<Moving>,
     /// About the tracks that are laid.
     pub(crate) advice: Advice,
@@ -485,6 +495,8 @@ impl App {
             system_scale: scale as f32,
             review: None,
             making: None,
+            printing: None,
+            wishes: Wishes::default(),
             tidying: None,
             around: Around::default(),
             usual: false,
@@ -504,6 +516,7 @@ impl App {
             followed: None,
             shelves: Shelves::default(),
             behind: false,
+            whole: false,
             moving: None,
             advice: Advice::default(),
             drawing: None,
@@ -926,8 +939,13 @@ impl App {
             Command::Preferences => self.open_prefs(),
             Command::Look => self.look_or_not(),
             Command::Switch => self.switch(),
-            Command::Update => self.review_update(),
+            Command::Update => {
+                self.whole = false;
+                self.review_update();
+            }
+            Command::Whole => self.make_whole(),
             Command::Make => self.make_files(),
+            Command::Print => self.print(),
             Command::Number => self.number_parts(),
             Command::Tidy => self.tidy_page(),
             Command::Around => self.draw_around(),
@@ -1167,6 +1185,7 @@ impl App {
             || self.menu.is_some()
             || self.review.is_some()
             || self.making.is_some()
+            || self.printing.is_some()
             || self.arrival.is_some()
             || self.adding.is_open()
             || self.new_part.open
@@ -1224,7 +1243,10 @@ impl App {
         if mods.command || mods.alt || self.takes_text() || self.palette.is_some() {
             return false;
         }
-        let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
+        let asks = self.question.is_some()
+            || self.review.is_some()
+            || self.making.is_some()
+            || self.printing.is_some();
         let is_alone = asks || self.prefs_open || self.adding.is_open() || self.is_at_start();
         if key == Key::F6 {
             self.ui.focus_next(mods.shift);
@@ -1250,7 +1272,10 @@ impl App {
         if self.steps(key) {
             return;
         }
-        let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
+        let asks = self.question.is_some()
+            || self.review.is_some()
+            || self.making.is_some()
+            || self.printing.is_some();
         if asks
             || self.adding.is_open()
             || self.arrival.is_some()
@@ -1326,7 +1351,7 @@ impl App {
             (true, Key::Letter('n')) if mods.shift => Command::Window,
             (true, Key::Letter('n')) => Command::New,
             (true, Key::Letter('o')) => Command::Open,
-            (true, Key::Letter('k' | 'f' | 'p')) => Command::Search,
+            (true, Key::Letter('k' | 'f')) => Command::Search,
             (true, Key::Letter('r')) | (false, Key::F5) => Command::Reload,
             (true, Key::Letter('s')) => Command::Save,
             (true, Key::Letter('z')) if mods.shift => Command::Redo,
@@ -1338,6 +1363,7 @@ impl App {
             (true, Key::Letter('v')) => Command::Paste,
             (true, Key::Letter(',')) => Command::Preferences,
             (true, Key::Letter('m')) => Command::Make,
+            (true, Key::Letter('p')) => Command::Print,
             (true, Key::Letter('l')) => Command::Look,
             (true, _) => return,
             (_, Key::Letter('m')) if mods.shift => Command::Arrange,
@@ -1389,6 +1415,7 @@ impl App {
             (_, Key::F1) => Command::Guide,
             (_, Key::Letter('?')) => Command::What,
             (_, Key::F(7)) => Command::Check,
+            (_, Key::F8) if mods.shift => Command::Whole,
             (_, Key::F8) => Command::Update,
             (_, Key::F9) => Command::Script,
             (_, Key::Tab) => Command::Switch,

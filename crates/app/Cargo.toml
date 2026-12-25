@@ -33,6 +33,7 @@ ecad-helper.workspace = true
 ecad-neat.workspace = true
 ecad-project.workspace = true
 ecad-package.workspace = true
+ecad-paper.workspace = true
 ecad-parts.workspace = true
 ecad-render.workspace = true
 ecad-roles.workspace = true
