@@ -299,10 +299,7 @@ mod tests {
 
     #[test]
     fn finds_a_split() {
-        let sheet = sheet(vec![
-            Poly::new(square(0, 0, 10, 20)),
-            Poly::new(square(11, 0, 10, 20)),
-        ]);
+        let sheet = sheet(vec![Poly::new(square(0, 0, 10, 20)), Poly::new(square(11, 0, 10, 20))]);
         let gaps = sheet.gaps(&ring(&[(5, 10), (15, 10)]));
         assert_eq!(gaps.len(), 1);
         assert!((gaps[0].length() - 1.0).abs() < 1e-6);

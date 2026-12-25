@@ -267,12 +267,16 @@ impl Open {
             return;
         }
         self.choosing = true;
+        let ours = ["kicad_pro", "kicad_pcb", "kicad_sch"].map(str::to_owned);
+        // Some systems tell large and small letters apart.
+        let others = ecad_formats::ENDINGS
+            .iter()
+            .flat_map(|e| [(*e).to_owned(), e.to_lowercase(), e.to_uppercase()]);
+        let all: Vec<String> = ours.iter().cloned().chain(others).collect();
         let mut dialog = rfd::AsyncFileDialog::new()
-            .set_title("Open a board or schematic")
-            .add_filter(
-                "KiCad project, board or schematic",
-                &["kicad_pro", "kicad_pcb", "kicad_sch"],
-            )
+            .set_title("Open a design")
+            .add_filter("Designs of KiCad and other programs", &all)
+            .add_filter("KiCad project, board or schematic", &ours)
             .set_parent(&self.window);
         if let Some(dir) = self.app.doc.as_ref().and_then(|d| d.path.parent()) {
             dialog = dialog.set_directory(dir);

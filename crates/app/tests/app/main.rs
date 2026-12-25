@@ -1,5 +1,6 @@
 //! Uses the app as a person would, without a window.
 
+mod arrival;
 mod auto;
 mod board;
 mod checks;

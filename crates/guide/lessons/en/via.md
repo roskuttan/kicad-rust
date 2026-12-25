@@ -17,4 +17,6 @@ Each via costs a little room on both sides, but no money. Use them freely for or
 
 rule: 0.3 mm hole and 0.6 mm copper is made everywhere at no extra cost, and carries about 1 A.
 
-see: layers, tracks
+A fast signal that changes layers wants a ground via close by, so that its way back can change over as well.
+
+see: layers, tracks, return-path

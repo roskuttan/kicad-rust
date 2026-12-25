@@ -22,6 +22,9 @@ pub struct Imported {
 /// The endings of files we may know, for choosing them. Others can be opened too.
 pub const ENDINGS: &[&str] = &["PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc"];
 
+/// The report, in the folder of the project.
+const NOTES: &str = "import-notes.txt";
+
 /// Reads a design. `None` if it is not one of another program.
 pub fn read(path: &Path) -> io::Result<Option<Import>> {
     let data = fs::read(path)?;
@@ -30,22 +33,51 @@ pub fn read(path: &Path) -> io::Result<Option<Import>> {
     Ok(ecad_altium::import_board(&name, &file))
 }
 
-/// Reads a design and writes it as a project into `folder`, or into a new one next to the file.
-/// `None` if it is not one of another program.
-pub fn import(path: &Path, folder: Option<&Path>) -> io::Result<Option<Imported>> {
+/// Where the project goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Goal<'a> {
+    /// This folder, which must be new or empty.
+    Folder(&'a Path),
+    /// A new folder next to the file, or in the second place if nothing can be written there.
+    Beside(Option<&'a Path>),
+}
+
+/// Reads a design and writes it as a project. `None` if it is not one of another program.
+pub fn import(path: &Path, goal: Goal) -> io::Result<Option<Imported>> {
     let Some(design) = read(path)? else { return Ok(None) };
-    let written = design.write();
-    let folder = match folder {
-        Some(f) => f.to_owned(),
-        None => free_folder(path.parent().unwrap_or(Path::new("")), &written.name),
+    let mut written = design.write();
+    if !design.report.notes.is_empty() {
+        written.files.insert(NOTES.into(), design.report.to_string().into_bytes());
+    }
+    let folder = match goal {
+        Goal::Folder(f) => {
+            written.save(f)?;
+            f.to_owned()
+        }
+        Goal::Beside(other) => {
+            let place = path.parent().unwrap_or(Path::new(""));
+            let folder = free_folder(place, &written.name);
+            match (written.save(&folder), other) {
+                (Err(e), Some(other)) if is_closed(&e) => {
+                    let folder = free_folder(other, &written.name);
+                    written.save(&folder)?;
+                    folder
+                }
+                (done, _) => done.map(|()| folder)?,
+            }
+        }
     };
-    written.save(&folder)?;
     let board = folder.join(format!("{}.kicad_pcb", written.name));
     if design.board.as_ref().is_some_and(has_unpoured) {
         pour(&board)?;
     }
     let project = folder.join(format!("{}.kicad_pro", written.name));
     Ok(Some(Imported { folder, project, source: design.source, report: design.report }))
+}
+
+/// Whether nothing can be written to a place, as on a disc or in someone else's folder.
+fn is_closed(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem)
 }
 
 fn has_unpoured(board: &ecad_import::Board) -> bool {

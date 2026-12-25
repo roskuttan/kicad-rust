@@ -2,7 +2,9 @@
 
 use crate::person::Person;
 use ecad_app::app::Command;
+use ecad_app::document::Document;
 use ecad_app::input::Key;
+use ecad_board::Board;
 use ecad_guide::{Stage, State};
 use std::time::Duration;
 
@@ -128,4 +130,41 @@ fn a_course_begins_in_a_project_of_its_own_and_goes_on_there() {
     assert_eq!(p.doc().path, file);
     assert_eq!(p.app.kept.courses.len(), 1);
     std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// A memory line that changes layers, with the only ground via far from there.
+const LINE: &str = r#"(kicad_pcb (version 20260206) (generator "x") (general (thickness 1.6))
+    (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+    (gr_rect (start 0 0) (end 100 60) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+    (footprint "Package_DFN:QFN-56" (layer "F.Cu") (at 10 30) (property "Reference" "U1" (at 0 0) (layer "F.SilkS"))
+        (pad "1" smd rect (at 0 0) (size 0.3 0.2) (layers "F.Cu") (net "/DDR_A3")) (pad "2" thru_hole circle (at 0 20) (size 1 1) (drill 0.5) (layers "*.Cu") (net "GND")))
+    (footprint "Package_DFN:QFN-56" (layer "B.Cu") (at 90 30) (property "Reference" "U2" (at 0 0) (layer "B.SilkS"))
+        (pad "1" smd rect (at 0 0) (size 0.3 0.2) (layers "B.Cu") (net "/DDR_A3")) (pad "2" thru_hole circle (at 0 20) (size 1 1) (drill 0.5) (layers "*.Cu") (net "GND")))
+    (segment (start 10 30) (end 50 30) (width 0.2) (layer "F.Cu") (net "/DDR_A3"))
+    (via (at 50 30) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "/DDR_A3"))
+    (segment (start 50 30) (end 90 30) (width 0.2) (layer "B.Cu") (net "/DDR_A3"))
+    (zone (net "GND") (layers "In1.Cu" "In2.Cu") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.2) (fill yes)
+        (polygon (pts (xy 1 1) (xy 99 1) (xy 99 59) (xy 1 59)))
+        (filled_polygon (layer "In1.Cu") (pts (xy 1 1) (xy 99 1) (xy 99 59) (xy 1 59)))
+        (filled_polygon (layer "In2.Cu") (pts (xy 1 1) (xy 99 1) (xy 99 59) (xy 1 59)))))"#;
+
+#[test]
+fn advice_about_a_fast_track_is_taken_with_one_click() {
+    let mut p = Person::at(Document::new("line.kicad_pcb".into(), Board::parse(LINE).unwrap()));
+    p.waits_for_the_path();
+    p.app.look_at_stage(Stage::Tracks);
+    assert_eq!(p.open_in(Stage::Tracks), ["DDR_A3 needs a GND via beside it"]);
+    // Advice holds nothing up.
+    assert_eq!(p.app.guide.path().unwrap().step(Stage::Tracks).state, State::Done);
+    p.app.show_tip(0);
+    p.wait(1.0);
+    p.app.fix_tip(0);
+    assert_eq!(p.doc().board.vias.len(), 2);
+    assert!(p.open_in(Stage::Tracks).is_empty());
+    p.waits_for_the_path();
+    assert!(p.open_in(Stage::Tracks).is_empty());
+    p.command('z');
+    assert_eq!(p.doc().board.vias.len(), 1);
+    p.waits_for_the_path();
+    assert_eq!(p.open_in(Stage::Tracks), ["DDR_A3 needs a GND via beside it"]);
 }

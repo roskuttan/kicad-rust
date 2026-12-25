@@ -20,6 +20,29 @@ pub struct Note {
     pub items: Vec<String>,
 }
 
+impl Note {
+    /// The note with what it is about, in one line. Long lists are cut short.
+    pub fn line(&self) -> String {
+        const SHOWN: usize = 12;
+        let mut items: Vec<&str> = Vec::new();
+        for i in &self.items {
+            if !items.contains(&i.as_str()) && items.len() <= SHOWN {
+                items.push(i);
+            }
+        }
+        let more = items.len() > SHOWN;
+        items.truncate(SHOWN);
+        match (items.is_empty(), more) {
+            (true, _) => self.text.clone(),
+            (_, false) => format!("{}: {}", self.text, items.join(", ")),
+            _ => {
+                let n = self.items.len();
+                format!("{}: {} and more ({n} in all)", self.text, items.join(", "))
+            }
+        }
+    }
+}
+
 /// What did not come over as it was.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Report {
@@ -48,6 +71,10 @@ impl Report {
         self.notes.iter().any(|n| n.level == Level::Lost)
     }
 
+    /// What people read above the notes of a level, from the most important on.
+    pub const TITLES: [(Level, &str); 3] =
+        [(Level::Lost, "Missing"), (Level::Changed, "Changed"), (Level::Info, "Good to know")];
+
     pub fn append(&mut self, other: Report) {
         for n in other.notes {
             if n.items.is_empty() {
@@ -61,31 +88,13 @@ impl Report {
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const SHOWN: usize = 12;
-        let titles =
-            [(Level::Lost, "Missing"), (Level::Changed, "Changed"), (Level::Info, "Good to know")];
-        for (level, title) in titles {
+        for (level, title) in Report::TITLES {
             let mut notes = self.notes.iter().filter(|n| n.level == level).peekable();
             if notes.peek().is_some() {
                 writeln!(f, "{title}:")?;
             }
             for n in notes {
-                write!(f, "  {}", n.text)?;
-                if !n.items.is_empty() {
-                    let mut items: Vec<&str> = Vec::new();
-                    for i in &n.items {
-                        if !items.contains(&i.as_str()) && items.len() <= SHOWN {
-                            items.push(i);
-                        }
-                    }
-                    let more = items.len() > SHOWN;
-                    items.truncate(SHOWN);
-                    write!(f, ": {}", items.join(", "))?;
-                    if more {
-                        write!(f, " and more ({} in all)", n.items.len())?;
-                    }
-                }
-                writeln!(f)?;
+                writeln!(f, "  {}", n.line())?;
             }
         }
         Ok(())
