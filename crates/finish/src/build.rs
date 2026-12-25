@@ -1,11 +1,11 @@
 //! Makes a board of a schematic, or brings one up to date, with all parts placed and connected.
 
-use crate::doubts::{About, CURVES, Doubt, count, doubts};
+use crate::doubts::{About, Doubt, count, doubts};
 use crate::ground::add_ground;
 use crate::layers::{wanted, with_layers, with_planes};
 use ecad_arrange::{Options, place_and_route_with};
 use ecad_autoroute::route;
-use ecad_board::{Board, EditError, Layer, NetId, PadKind};
+use ecad_board::{Board, EditError, Layer};
 use ecad_compute::{Compute, Watch};
 use ecad_library::Libraries;
 use ecad_roles::{Drawn, Roles};
@@ -13,7 +13,6 @@ use ecad_rules::Rules;
 use ecad_schematic::{Audience, Design, Nets};
 use ecad_sexpr::NodeId;
 use ecad_shape::Places;
-use ecad_shape::closed::board_area;
 use ecad_update::Report;
 use std::collections::HashSet;
 
@@ -73,7 +72,7 @@ pub fn build(
             true => add_ground(b, &roles).map(drop),
             false => Ok(()),
         };
-        let options = Options { only, both_sides: has_both_sides(&board), ..Options::default() };
+        let options = Options { only, ..Options::default() };
         let found = place_and_route_with(&board, &roles, &options, compute, watch, &with_ground)?;
         if let Some(best) = found.first() {
             board = best.finished()?;
@@ -98,17 +97,6 @@ pub fn build(
     }
     all.extend(doubts(&board, false));
     Ok(Built { board, update, doubts: all, layers })
-}
-
-/// Whether parts that machines solder have their place on both sides already. Then the factory has to
-/// turn the board over anyway, and more parts there cost next to nothing.
-fn has_both_sides(board: &Board) -> bool {
-    let area = board_area(board, CURVES).area;
-    let on = |side: Layer| {
-        let parts = board.footprints.iter().filter(|f| f.side == side && area.contains(f.transform.translate));
-        parts.filter(|f| f.pads.iter().any(|p| p.kind == PadKind::Smd && p.net != NetId::NONE)).count()
-    };
-    on(Layer::F_CU) > 0 && on(Layer::B_CU) > 0
 }
 
 fn has_outline(board: &Board) -> bool {
