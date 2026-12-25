@@ -716,6 +716,7 @@ dependencies = [
  "ecad-geom",
  "ecad-import",
  "ecad-poly",
+ "flate2",
 ]
 
 [[package]]
@@ -973,6 +974,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-altium",
  "ecad-board",
+ "ecad-cadence",
  "ecad-eagle",
  "ecad-easyeda",
  "ecad-erc",

@@ -6,8 +6,8 @@ use crate::path::{Path, area};
 use crate::record::{Group, LARGEST, Record, find, plain};
 use ecad_geom::{Angle, Chain, Geometry, Nm, Pt, pt};
 use ecad_import::board::*;
-use ecad_import::{Level, Report, file_name, map_geometry};
-use std::collections::{HashMap, HashSet};
+use ecad_import::{Level, file_name, map_geometry};
+use std::collections::HashMap;
 
 /// Less paste than this means none at all.
 const NO_PASTE: Nm = -10_000_000;
@@ -352,48 +352,6 @@ pub fn custom(ring: Vec<Pt>, center: Pt, turn: Angle, hole: Pt) -> Option<Copper
     let shapes = own.polygons.iter().map(|p| Drawing::filled(chain(p), Layer::F_CU)).collect();
     let shape = PadShape::Custom { round_anchor: true, shapes };
     Some(Copper { shape, size: pt(across, across), offset: zero })
-}
-
-/// Makes ids and designators differ from each other.
-pub fn name_parts(board: &mut Board, report: &mut Report) {
-    let mut keys = HashSet::new();
-    let real = |f: &Footprint| !f.board_only;
-    let given = board.footprints.iter().filter(|f| real(f));
-    let mut taken: HashSet<String> = given.map(|f| f.reference().to_owned()).collect();
-    let mut twice = HashSet::new();
-    let mut number = 0;
-    for (i, f) in board.footprints.iter_mut().enumerate() {
-        if !keys.insert(f.key.clone()) {
-            f.key = format!("{} {i}", f.key);
-            keys.insert(f.key.clone());
-        }
-        let own = f.reference().to_owned();
-        if real(f) && !own.is_empty() {
-            if !twice.insert(own.clone()) {
-                let text = "Designators that several parts have, in the original too";
-                report.item(Level::Info, text, own);
-            }
-            continue;
-        }
-        // Those of holes are ours, so they give way.
-        if !real(f) && taken.insert(own.clone()) {
-            continue;
-        }
-        let start = own.trim_end_matches(|c: char| c.is_ascii_digit());
-        let start = if start.is_empty() { "UNK" } else { start };
-        let free = loop {
-            number += 1;
-            let name = format!("{start}{number}");
-            if taken.insert(name.clone()) {
-                break name;
-            }
-        };
-        if real(f) {
-            let text = "Parts without a designator got one";
-            report.item(Level::Info, text, free.as_str());
-        }
-        f.fields[0].text.text = free;
-    }
 }
 
 pub fn without(layers: LayerSet, gone: [Layer; 2]) -> LayerSet {

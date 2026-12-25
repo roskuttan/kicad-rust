@@ -208,6 +208,15 @@ pub struct Constraints {
     pub vias: Vec<String>,
 }
 
+/// Distances between the kinds of copper, for each copper layer.
+#[derive(Clone, Debug)]
+pub struct Spacing {
+    pub next: Key,
+    pub name: Key,
+    pub fields: Key,
+    pub layers: Vec<Vec<i32>>,
+}
+
 /// An indirection to what a thing belongs to.
 #[derive(Clone, Debug)]
 pub struct Member {
@@ -380,6 +389,7 @@ pub enum Block {
     Net(Net),
     Stack(Box<Stack>),
     Constraints(Box<Constraints>),
+    Spacing(Spacing),
     /// The type of something we only hand on, its number, and what is in it.
     Raw(u8, u16, Vec<u8>),
     Member(Member),
@@ -426,6 +436,7 @@ impl Block {
             Block::Net(b) => b.next,
             Block::Stack(b) => b.next,
             Block::Constraints(b) => b.next,
+            Block::Spacing(b) => b.next,
             Block::Area(b) => b.next,
             Block::Footprint(b) => b.next,
             Block::Table(b) => b.next,
@@ -749,18 +760,22 @@ pub fn read(r: &mut Reader, kind: u8, last: usize) -> Read<(Key, Block)> {
         }
         0x1f => {
             r.bytes(3)?;
-            let (key, next) = (r.word()?, r.word()?);
-            r.skip(3)?;
+            let (key, next, name, fields) = (r.word()?, r.word()?, r.word()?, r.word()?);
+            r.skip(1)?;
             r.short()?;
             let count = usize::from(r.short()?);
             let size = match r.version {
-                v if v >= V175 => count * 384 + 8,
-                v if v >= V172 => count * 280 + 8,
-                v if v >= V162 => count * 280 + 4,
-                _ => count * 240 + 4,
+                v if v >= V175 => 96,
+                v if v >= V162 => 70,
+                _ => 60,
             };
-            r.bytes(size)?;
-            (key, Block::Other(kind, next))
+            let mut layers = Vec::new();
+            for _ in 0..count {
+                layers.push(words(r, size)?.into_iter().map(|w| w as i32).collect());
+            }
+            r.skip(1)?;
+            r.skip_since(V172, 1)?;
+            (key, Block::Spacing(Spacing { next, name, fields, layers }))
         }
         0x20 => {
             r.bytes(3)?;

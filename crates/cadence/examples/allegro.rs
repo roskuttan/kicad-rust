@@ -133,6 +133,85 @@ fn main() {
                         }
                     }
                 }
+                "rules" => {
+                    let name = |key: u32, fields: u32, owner: u32| {
+                        let all: Vec<String> = f
+                            .fields(fields, owner)
+                            .map(|f| format!("{:x}={:?}", f.code, f.value))
+                            .collect();
+                        format!("{key:x} {:?} [{}]", f.string(key), all.join(", "))
+                    };
+                    for (key, b) in f.chain(f.head.constraints) {
+                        match b {
+                            Block::Constraints(c) => {
+                                println!("physical {}", name(c.name, c.fields, key));
+                                let mut last = None;
+                                for (i, l) in c.layers.iter().enumerate() {
+                                    if last != Some(l) {
+                                        println!("  {i} {l:?}");
+                                    }
+                                    last = Some(l);
+                                }
+                                let vias: Vec<&String> =
+                                    c.vias.iter().filter(|v| !v.is_empty()).collect();
+                                println!("  {vias:?}");
+                            }
+                            Block::Spacing(c) => {
+                                println!("spacing {}", name(c.name, c.fields, key));
+                                let mut last = None;
+                                for (i, l) in c.layers.iter().enumerate() {
+                                    if last != Some(l) {
+                                        println!("  {i} {l:?}");
+                                    }
+                                    last = Some(l);
+                                }
+                            }
+                            _ => println!("other"),
+                        }
+                    }
+                }
+                "stacks" => {
+                    let mut all: BTreeMap<_, (usize, Vec<String>)> = BTreeMap::new();
+                    for (_, b) in f.all() {
+                        let Block::Stack(s) = b else { continue };
+                        let own =
+                            s.layers.iter().flat_map(|l| [(100, l[0]), (101, l[1]), (102, l[2])]);
+                        let fixed = s.fixed.iter().enumerate().map(|(i, s)| (i, *s));
+                        for (slot, shape) in fixed.chain(own) {
+                            let e = all.entry((slot, shape.kind)).or_default();
+                            e.0 += 1;
+                            let text = format!(
+                                "{}:{:?}/{}/{:?}/{:x}",
+                                f.string(s.name),
+                                shape.size,
+                                shape.corner,
+                                shape.offset,
+                                shape.drawing
+                            );
+                            if e.1.len() < 3 && !e.1.contains(&text) {
+                                e.1.push(text);
+                            }
+                        }
+                    }
+                    for ((slot, kind), (n, texts)) in all {
+                        println!("{slot} {kind:x} {n} {}", texts.join(" "));
+                    }
+                    for (_, b) in f.all() {
+                        let Block::Stack(s) = b else { continue };
+                        println!(
+                            "stack {} start {} layers {} drill {} slot {:?} offset {:?} plated {} kind {:?} array {:?}",
+                            f.string(s.name),
+                            s.start,
+                            s.layers.len(),
+                            s.drill,
+                            s.slot,
+                            s.offset,
+                            s.plated,
+                            s.kind,
+                            s.array
+                        );
+                    }
+                }
                 "raw" => {
                     for (k, b) in f.all() {
                         let (name, data) = match b {

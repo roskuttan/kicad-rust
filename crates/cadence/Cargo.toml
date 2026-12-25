@@ -10,6 +10,7 @@ rust-version.workspace = true
 ecad-geom.workspace = true
 ecad-import.workspace = true
 ecad-poly.workspace = true
+flate2 = "1"
 
 [dev-dependencies]
 ecad-board.workspace = true

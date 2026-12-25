@@ -320,6 +320,11 @@ impl File {
         Pt { x: self.length(x.into()), y: self.length(-f64::from(y)) }
     }
 
+    /// The same without rounding.
+    pub fn place_exact(&self, [x, y]: [f64; 2]) -> (f64, f64) {
+        (x * self.head.unit, -y * self.head.unit)
+    }
+
     /// The names of the layers that a class of drawings has.
     pub fn layer_names(&self, class: u8) -> &[LayerName] {
         let key = self.head.layers.get(usize::from(class)).copied().unwrap_or(0);

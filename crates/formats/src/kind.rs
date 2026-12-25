@@ -86,7 +86,9 @@ pub fn kind(path: &Path) -> io::Result<Option<Kind>> {
         "sch" | "brd" => {
             let head = head()?;
             let is_board = ending == "brd";
-            if ecad_eagle::is_one(&head) {
+            if ecad_cadence::is_one(&head) {
+                Kind::Design(Files { with: Vec::new(), order: 1 })
+            } else if ecad_eagle::is_one(&head) {
                 let twin = path.with_extension("sch");
                 let twin = twin.file_name().filter(|_| is_board).unwrap_or_default();
                 let with = find(folder, &twin.to_string_lossy()).into_iter().collect();
