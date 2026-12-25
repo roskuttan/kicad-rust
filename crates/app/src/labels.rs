@@ -178,7 +178,10 @@ impl App {
             let name = short(doc.net_name(t.net));
             let item = doc.first_track + n.index.0;
             let moves = self.moving.as_ref().filter(|m| !m.copy);
-            if moves.is_some_and(|m| m.items.binary_search(&item).is_ok()) {
+            let is_moved = |items: &[u32]| items.binary_search(&item).is_ok();
+            if moves.is_some_and(|m| is_moved(&m.items))
+                || self.laying().is_some_and(|t| is_moved(&t.hidden))
+            {
                 continue;
             }
             let lit = selected.contains(&Target::Item(item));

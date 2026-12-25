@@ -36,7 +36,10 @@ pub(crate) struct Sketch {
 impl Tool {
     pub(crate) fn is_for_boards(self) -> bool {
         use Tool::*;
-        matches!(self, Line | Arc | Rectangle | Circle | Polygon | Outline | Zone | BoardText)
+        matches!(
+            self,
+            Track | Line | Arc | Rectangle | Circle | Polygon | Outline | Zone | BoardText
+        )
     }
 
     /// How many clicks it takes. `None` if one can go on for as long as one likes.
@@ -302,6 +305,9 @@ impl App {
     /// Draws on the layer that was brought to the top, if `take` says that one was chosen and it
     /// is one for this tool. Otherwise shows the layer that is drawn on.
     pub(crate) fn keep_sketch_layer(&mut self, take: bool) {
+        if self.laying().is_some() {
+            return self.keep_track_layer(take);
+        }
         let Some(d) = &mut self.drawing else { return };
         let (Some(s), Some(doc)) = (&mut d.sketch, &mut self.doc) else { return };
         let fits = |l: Layer| match d.tool {

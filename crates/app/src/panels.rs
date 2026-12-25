@@ -71,6 +71,7 @@ impl App {
             }
             self.foot(rooms);
             self.show_script(window);
+            self.show_checks(rooms.checks);
         }
         if let Some((under, command)) = self.tip.take() {
             self.hint(under, command, window);
@@ -285,7 +286,8 @@ impl App {
             None if self.in_space() => self.space_panel_height(),
             None => self.stack_height(),
         };
-        let has_facts = !doc.selection.is_empty();
+        let lays = self.laying().is_some() && !self.is_dragging_copper();
+        let has_facts = !doc.selection.is_empty() || lays;
         let most = if has_facts { rest.h * 0.56 } else { rest.h };
         let upper = rest.cut_top(list.min(most));
         match sheets {
@@ -298,7 +300,11 @@ impl App {
             if list > 0.0 {
                 self.ui.fill(rest.cut_top(1.0), 0.0, theme::GROUND);
             }
-            self.facts(rest);
+            if lays {
+                self.track_panel(rest);
+            } else {
+                self.facts(rest);
+            }
         }
     }
 
@@ -374,6 +380,7 @@ impl App {
         self.ui.text(row, Side::Left, grid.trim(), text(theme::SMALL, theme::QUIET));
 
         rest.cut_left(6.0);
+        self.finding_count(&mut rest);
         if self.panels && self.guide.path().is_some() {
             self.way(&mut rest);
         } else {

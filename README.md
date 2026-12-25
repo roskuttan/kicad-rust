@@ -13,7 +13,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `rules` | Net classes and design rules, and what they mean for actual items |
 | `text` | KiCad's stroke font |
 | `scene`, `render` | Turns boards and schematic pages into shapes and draws them with the GPU |
-| `app` | The desktop window: look around boards and schematics, search them, change and save them, and go from one to the other |
+| `app` | The desktop window: look around boards and schematics, search them, change and save them, lay tracks, and go from one to the other |
 | `poly` | Joins, cuts and grows polygons, with the same points as KiCad |
 | `shape` | The outlines of everything on a board, the distances between them, the board's edge and courtyards |
 | `compute` | How much of the computer heavy work may use |
@@ -43,7 +43,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `altium` | Reads designs of Altium Designer |
 | `formats` | Knows the files of other programs and turns them into projects |
 | `cli` | The `ecad` command |
-| `compare` | Compares our drawings, nets, design rules, connections and copper with those of the real KiCad |
+| `compare` | Compares our drawings, nets, design rules, connections, copper and what the design check finds with those of the real KiCad |
 
 ```sh
 cargo run --release -p ecad-app -- project.kicad_pro
@@ -63,6 +63,7 @@ cargo run --release -p ecad-compare -- --nets path/to/projects
 cargo run --release -p ecad-compare -- --spice path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards
 cargo run --release -p ecad-compare -- --fills path/to/boards
+cargo run --release -p ecad-compare -- --drc path/to/boards
 cargo run --release -p ecad-sim --example against_ngspice -- circuit.cir
 ```
 

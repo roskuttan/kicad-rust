@@ -1,6 +1,7 @@
 //! Uses the app as a person would, without a window.
 
 mod board;
+mod checks;
 mod drawing;
 mod filling;
 mod guide;
@@ -16,5 +17,6 @@ mod schematic;
 mod scripts;
 mod sketch;
 mod space;
+mod tracks;
 mod typing;
 mod update;

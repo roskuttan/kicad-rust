@@ -1,6 +1,7 @@
 //! The app itself, without a window: takes events, gives frames.
 
 use crate::camera::{Camera, Insets, Point, Pose};
+use crate::checks::Checks;
 use crate::document::{Document, Goal, Preset, Target, is_zone};
 use crate::drawing::{Drawing, Habits, Tool};
 use crate::facts::Unit;
@@ -40,7 +41,7 @@ use std::sync::{Arc, Weak};
 /// How far from a shape a click still counts, in points.
 const REACH: f64 = 4.0;
 /// How far the pointer may move during a click, in points.
-const STEADY: f64 = 4.0;
+pub(crate) const STEADY: f64 = 4.0;
 pub(crate) const DOUBLE_CLICK: f64 = 0.35;
 /// Zoom of one notch of a mouse wheel.
 const NOTCH: f64 = 1.25;
@@ -124,6 +125,7 @@ commands! {
     Label "Name a net with a label" "L",
     Unused "Mark a pin as unused" "X",
     Text "Write a text" "T",
+    Track "Lay a track" "X",
     Outline "Draw the board's outline" "O",
     Zone "Fill an area with copper" "P",
     Line "Draw a line" "D",
@@ -156,6 +158,7 @@ commands! {
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
     Number "Number the parts" "Shift N",
+    Check "Look for mistakes" "F7",
     Tidy "Tidy up the page" "Shift T",
     Update "Update the board from the schematic" "F8",
     Fill "Fill all copper areas again" "B",
@@ -180,11 +183,10 @@ impl Command {
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
             Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline | Zone | Line
-            | Arc | Rectangle | Circle | Polygon | BoardText | NextLoose | Loose | Make | Fill => {
-                doc.is_some_and(|d| !d.is_schematic())
-            }
+            | Arc | Rectangle | Circle | Polygon | BoardText | Track | NextLoose | Loose | Make
+            | Fill => doc.is_some_and(|d| !d.is_schematic()),
             Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text | Number
-            | Tidy => doc.is_some_and(Document::is_schematic),
+            | Tidy | Check => doc.is_some_and(Document::is_schematic),
             _ => doc.is_some(),
         }
     }
@@ -212,7 +214,7 @@ impl Command {
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
                 || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
                 || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-                || matches!(self, Guide | Script);
+                || matches!(self, Guide | Script | Check);
         !looks
     }
 
@@ -231,6 +233,7 @@ impl Command {
             Command::Label => Tool::Label,
             Command::Unused => Tool::Unused,
             Command::Text => Tool::Text,
+            Command::Track => Tool::Track,
             Command::Outline => Tool::Outline,
             Command::Zone => Tool::Zone,
             Command::Line => Tool::Line,
@@ -281,13 +284,17 @@ pub struct Notice {
 #[derive(Default)]
 pub(crate) struct Changed {
     pub board: bool,
+    /// Other items of it are hidden now.
+    pub hidden: bool,
     pub selection: bool,
     pub hover: bool,
 }
 
 impl Changed {
+    pub const ALL: Changed = Changed { board: true, hidden: true, selection: true, hover: true };
+
     pub fn all(&mut self) {
-        *self = Changed { board: true, selection: true, hover: true };
+        *self = Changed::ALL;
     }
 }
 
@@ -313,6 +320,9 @@ pub struct App {
     pub review: Option<Review>,
     pub(crate) making: Option<Making>,
     pub(crate) tidying: Option<Tidying>,
+    /// Saving that waits, and what comes after it.
+    pub(crate) saving: Option<Option<Next>>,
+    pub checks: Checks,
     pub(crate) numbering: Option<Numbering>,
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
@@ -388,6 +398,8 @@ impl App {
             review: None,
             making: None,
             tidying: None,
+            saving: None,
+            checks: Checks::default(),
             numbering: None,
             made: None,
             chooser: None,
@@ -507,6 +519,8 @@ impl App {
         }
         let view = doc.first_view();
         self.doc = Some(doc);
+        self.forget_checks();
+        self.saving = None;
         if !again {
             self.camera.jump(view, self.insets());
         }
@@ -683,6 +697,12 @@ impl App {
         if self.moving.is_some() && command.edits() && !turns {
             self.cancel_move();
         }
+        if command == Command::Undo && self.track_back() {
+            return;
+        }
+        if command.edits() && command != Command::Track {
+            self.settle_track();
+        }
         if self.drawing.is_some() && command.edits() && command.tool().is_none() {
             let busy = self.drawing.as_ref().is_some_and(Drawing::is_busy);
             match command {
@@ -724,6 +744,7 @@ impl App {
             Command::Part | Command::Power | Command::Wire | Command::Bus => {}
             Command::Label | Command::Unused | Command::Text => {}
             Command::Outline | Command::Zone | Command::Line | Command::Arc => {}
+            Command::Track => {}
             Command::Rectangle | Command::Circle | Command::Polygon | Command::BoardText => {}
             Command::Fit if self.in_space() => self.fit_space(),
             Command::Fit => {
@@ -764,6 +785,7 @@ impl App {
             Command::Make => self.make_files(),
             Command::Number => self.number_parts(),
             Command::Tidy => self.tidy_page(),
+            Command::Check => self.checks.open = !self.checks.open,
             Command::Fill => self.fill_copper(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
@@ -849,8 +871,11 @@ impl App {
         self.watch_scripts();
         self.look_at_nets();
         self.look_for_loose();
+        self.hear_router();
         self.look_at_copper();
+        self.save_at_last();
         self.finish_tidying();
+        self.look_at_checks();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
             self.notice = None;
         }
@@ -947,6 +972,9 @@ impl App {
                 self.drag = None;
                 if self.moving.as_ref().is_some_and(|m| m.held) {
                     self.cancel_move();
+                }
+                if self.is_dragging_copper() {
+                    self.drop_tool();
                 }
                 self.ui.input.mods = Mods::default();
             }
@@ -1092,6 +1120,7 @@ impl App {
             (_, Key::Letter('w')) => Command::Wire,
             (_, Key::Letter('b')) if !self.on_schematic() => Command::Fill,
             (_, Key::Letter('b')) => Command::Bus,
+            (_, Key::Letter('x')) if !self.on_schematic() => Command::Track,
             (_, Key::Letter('x')) => Command::Unused,
             (_, Key::Delete | Key::Backspace) => Command::Delete,
             (_, Key::Letter('f')) if !mods.shift && self.has_selection() => Command::Swap,
@@ -1108,6 +1137,7 @@ impl App {
             (_, Key::Letter('4')) => Command::Default,
             (_, Key::Home) => Command::Fit,
             (_, Key::F1) => Command::Guide,
+            (_, Key::F(7)) => Command::Check,
             (_, Key::F8) => Command::Update,
             (_, Key::F9) => Command::Script,
             (_, Key::Tab) => Command::Switch,
@@ -1408,20 +1438,15 @@ impl App {
             c.fresh = false;
             stage.set(Part::Sample, c.sample().map(|s| &s.scene));
         }
-        if changed.board
-            && let Some(doc) = &mut self.doc
-        {
-            let trial = match &self.drawing {
-                Some(d) => d.trial.as_ref(),
-                None => self.moving.as_ref().and_then(|m| m.trial.as_ref()),
-            };
-            match &self.moving {
-                _ if trial.is_some() => stage.set(Part::Board, trial.map(|t| &t.scene)),
-                Some(m) if !m.copy => {
-                    stage.set(Part::Board, Some(&doc.scene));
-                    stage.hide(Part::Board, &doc.scene, &m.items);
-                }
-                _ => stage.set(Part::Board, Some(&doc.scene)),
+        if let Some(doc) = &self.doc {
+            let trial = self.trial();
+            if changed.board {
+                stage.set(Part::Board, Some(trial.map_or(&doc.scene, |t| &t.scene)));
+            }
+            if (changed.board || changed.hidden) && trial.is_none() {
+                let moving = self.moving.as_ref().filter(|m| !m.copy).map(|m| &m.items);
+                let hidden = moving.or(self.laying().map(|t| &t.hidden));
+                stage.hide(Part::Board, &doc.scene, hidden.map_or(&[], Vec::as_slice));
             }
         }
         if let Some(doc) = &self.doc {
@@ -1431,6 +1456,10 @@ impl App {
                 && let Some(sketch) = sketch
             {
                 stage.set(Part::Selection, sketch.shown.as_ref());
+            } else if changed.selection
+                && let Some(t) = self.laying()
+            {
+                stage.set(Part::Selection, t.laid.as_ref().map(|l| &l.head));
             } else if changed.selection {
                 match (self.trial(), &self.moving) {
                     (Some(t), _) => stage.set(Part::Selection, Some(&t.lit)),
@@ -1441,7 +1470,8 @@ impl App {
             if changed.hover {
                 let following = self.moving.as_ref().and_then(Moving::following);
                 let shown = following.or_else(|| shapes(doc.lit().as_slice()));
-                stage.set(Part::Hover, shown.as_ref());
+                let laid = self.laying().and_then(|t| t.laid.as_ref());
+                stage.set(Part::Hover, laid.map(|l| &l.pushed).or(shown.as_ref()));
             }
             let paints = self.paints();
             let lit = |by: f32, alpha: f32| -> Vec<Paint> {
@@ -1467,8 +1497,14 @@ impl App {
                 paints.iter().map(light).collect()
             };
             let focused = !self.focus().is_empty();
-            let selected = lit(if focused { 0.12 } else { 0.55 }, 1.0);
-            let hovered = if self.moving.is_some() { lit(0.4, 0.9) } else { lit(0.7, 0.55) };
+            let mut selected = lit(if focused { 0.12 } else { 0.55 }, 1.0);
+            if self.laying().and_then(|t| t.laid.as_ref()).is_some_and(|l| !l.is_ok) {
+                // What cannot stay there.
+                let theme::Color(bad) = theme::ERROR;
+                selected.iter_mut().for_each(|p| p.color = bad);
+            }
+            let moves = self.moving.is_some() || self.is_laying();
+            let hovered = if moves { lit(0.4, 0.9) } else { lit(0.7, 0.55) };
             let board = if focused { DIMMED } else { 1.0 };
             parts = [
                 (paints, board),

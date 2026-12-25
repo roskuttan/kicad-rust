@@ -299,6 +299,22 @@ impl<'a> Router<'a> {
         Some(NetId(net.code().unwrap_or(0)))
     }
 
+    /// The sizes of the track that is being laid, or of one that would start at `from`.
+    pub fn sizes(&self, from: Spot, layer: Layer) -> Sizes {
+        let (net, layer) = match &self.action {
+            Action::Route(p) => return p.sizes(),
+            _ => (
+                from.item.map_or(Net::NONE, |id| self.world.item(id).net),
+                self.layers.number(layer).unwrap_or(0),
+            ),
+        };
+        let layer = match from.item.map(|id| self.world.item(id).layers) {
+            Some(layers) if !layers.has(layer) => layers.start,
+            _ => layer,
+        };
+        self.sizes_for(from.at, from.item, net, layer)
+    }
+
     /// Where the part of the track starts that is not fixed yet, and where it got to.
     pub fn ends(&self) -> Option<(Pt, Pt)> {
         if let Action::Route(p) = &self.action { Some(p.ends()) } else { None }

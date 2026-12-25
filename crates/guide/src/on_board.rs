@@ -2,10 +2,11 @@
 
 use crate::tip::{Fix, Level, Mark, Shape, Tip};
 use ecad_board::{Board, EditError, Footprint, Layer, NetId, Pad, PadKind};
-use ecad_connect::{Anchor, anchors, missing};
+use ecad_connect::Network;
 use ecad_geom::{MM, Nm, Pt, Rect, format_mm, pt};
 use ecad_poly::PolySet;
 use ecad_shape::closed::{Closed, board_area, courtyard};
+use ecad_shape::item::Outlines;
 use ecad_shape::{Shape as Body, Tree};
 use std::collections::{HashMap, HashSet};
 
@@ -241,10 +242,7 @@ pub(crate) struct Joined {
 }
 
 pub(crate) fn joined(board: &Board) -> Joined {
-    let left: usize = anchors(board, MAX_ERROR, None)
-        .into_values()
-        .map(|all| missing(&all.iter().map(Anchor::place).collect::<Vec<_>>()).len())
-        .sum();
+    let left = Network::new(&Outlines::without_rules(board, MAX_ERROR)).gaps().len();
     let mut pads: HashMap<NetId, usize> = HashMap::new();
     for p in board.footprints.iter().flat_map(|f| &f.pads).filter(|p| p.net != NetId::NONE) {
         *pads.entry(p.net).or_default() += 1;
