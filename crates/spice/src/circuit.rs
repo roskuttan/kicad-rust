@@ -16,6 +16,23 @@ pub struct Circuit {
     pub options: Settings,
     /// Things that were left out or guessed.
     pub warnings: Vec<Error>,
+    /// Where the subcircuits are connected that the netlist itself uses. Those inside of other
+    /// subcircuits are not listed.
+    pub ports: Vec<Port>,
+}
+
+/// A connection of a subcircuit.
+#[derive(Clone, Debug)]
+pub struct Port {
+    /// Where the subcircuit is used, such as `xu1`.
+    pub user: String,
+    /// What the subcircuit calls it.
+    pub name: String,
+    /// By its place in [`Circuit::nodes`].
+    pub node: usize,
+    /// What it leads to inside: elements by their place in [`Circuit::elements`], with the
+    /// terminal.
+    pub terminals: Vec<(usize, usize)>,
 }
 
 /// One element, such as a resistor.

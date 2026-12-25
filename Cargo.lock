@@ -604,6 +604,8 @@ dependencies = [
  "ecad-script",
  "ecad-sexpr",
  "ecad-signal",
+ "ecad-sim",
+ "ecad-simulate",
  "ecad-update",
  "png",
  "rayon",
@@ -906,8 +908,10 @@ dependencies = [
  "ecad-library",
  "ecad-project",
  "ecad-schematic",
+ "ecad-sim",
  "ecad-spice",
  "ecad-text",
+ "serde_json",
 ]
 
 [[package]]
