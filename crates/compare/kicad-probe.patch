@@ -626,6 +626,19 @@ index 00000000..c88dc5a4
 +    std::_Exit( 0 );
 +}
 +}
+diff --git a/pcbnew/netinfo_list.cpp b/pcbnew/netinfo_list.cpp
+index 051d7022..ef7b9df1 100644
+--- a/pcbnew/netinfo_list.cpp
++++ b/pcbnew/netinfo_list.cpp
+@@ -222,6 +222,8 @@ void NETINFO_LIST::buildListOfNets()
+         auto ip1 = preservedPad1.find( net->GetNetCode() );
+         if( ip1 != preservedPad1.end() )
+             net->SetTerminalPadUuid( 1, ip1->second );
++
++        net->ResolveTerminalPads( m_parent );
+     }
+ 
+     m_parent->SynchronizeNetsAndNetClasses( false );
 diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
 index 49aad308..5bead681 100644
 --- a/pcbnew/pcbnew_jobs_handler.cpp

@@ -5,7 +5,7 @@ Order: `rules`, `shape`, `connect`, `fill`, `drc`.
 - 2026-12-25: on main are `ecad-rules` (PR 5), `ecad-shape` (PR 11: outlines, distances, board edge, courtyards), zone settings in `ecad-board` (PR 14), `ecad-connect` (PR 17: what touches what, nets settled as KiCad does on load; PR 71: `Network::gaps`, open connections), `ecad-fill` (PR 59: zone fills; PR 111: a refill remembers which pads and vias a zone joins). The design rule checks (`ecad-drc`) have their own note: `design-checks.md`.
 - `ecad_fill::refill(board.clone())` finds the copper; `Refill::store` puts it into a board as one step that can be undone, `Refill::show` only into the lists of a copy. Under 1 s for most boards, 6 to 15 s for the largest. Not there yet: filling only some zones, teardrops made anew.
 - `ecad_shape::Places` answers rules about areas and courtyards; pass it instead of `NoShapes`. Make a new one after items moved.
-- Still missing: `fromTo()` never holds; `ecad-connect` can now answer it.
+- `fromTo()` holds only if the rules are asked with `ecad_connect::WithPaths`, which knows the ways between pads; `ecad-drc` does so. Other answers about shapes come from `Places` inside it.
 - The router must use `ecad-rules` and `ecad-shape`, not its own outlines.
 - The schematic rule check (`ecad-erc`) has findings of the same shape as ours.
 

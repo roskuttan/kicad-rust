@@ -6,16 +6,20 @@
 
 mod delaunay;
 mod groups;
+mod length;
 mod nets;
 mod network;
 mod open;
+mod path;
 mod ratsnest;
 mod sort;
 
 pub use groups::Groups;
+pub use length::{Delay, Length, Lengths, track_delay};
 pub use nets::{is_free_pad, is_real_pad, settle_nets};
 pub use network::{Network, Part};
 pub use open::{Anchor, Place, anchors, anchors_in, missing};
+pub use path::{Paths, WithPaths};
 pub use ratsnest::{Gap, GapEnd};
 
 use ecad_board::{Board, Fill, Layer, LayerSet, NetId, Pad, PadKind, PadShape, Unconnected, Zone};
