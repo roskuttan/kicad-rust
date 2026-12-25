@@ -694,6 +694,9 @@ impl App {
                 let what = if is_pair { "both vias" } else { "the via" };
                 format!("{name}No room for {what} here, point somewhere else   V none")
             }
+            Some(l) if !l.is_ok => {
+                format!("{name}No room for both lines here   Shift W narrower   B one line")
+            }
             Some(l) if l.places_via && is_pair => {
                 format!("{name}Click puts the vias down, V takes them away")
             }

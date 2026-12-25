@@ -402,9 +402,14 @@ impl<'a> Router<'a> {
         })
     }
 
-    /// Whether [`Router::finish`] would accept a drag as it is, without errors.
+    /// Whether [`Router::fix`] would keep what is shown, or [`Router::finish`] accept a drag as it
+    /// is. If not, it is only there to show where there is no room.
     pub fn is_ok(&self) -> bool {
-        !matches!(&self.action, Action::Drag(d) if !d.is_ok())
+        match &self.action {
+            Action::None => true,
+            Action::Route(p) => p.is_ok(),
+            Action::Drag(d) => d.is_ok(),
+        }
     }
 
     /// Things that the head is too close to. Only if they are not avoided.

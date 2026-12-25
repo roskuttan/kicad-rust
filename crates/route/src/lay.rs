@@ -62,6 +62,11 @@ pub trait Lay: Debug + Send {
     /// The branch that the lines are laid on.
     fn current(&self) -> NodeId;
 
+    /// Whether [`Lay::fix`] would keep what is shown.
+    fn is_ok(&self) -> bool {
+        true
+    }
+
     fn is_placing_via(&self) -> bool;
 
     /// Whether it is complete.

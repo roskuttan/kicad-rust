@@ -721,6 +721,10 @@ impl Lay for PairPlacer {
         self.node
     }
 
+    fn is_ok(&self) -> bool {
+        self.is_free || self.settings.may_violate() || !self.trace.has_both()
+    }
+
     fn is_placing_via(&self) -> bool {
         self.with_via
     }

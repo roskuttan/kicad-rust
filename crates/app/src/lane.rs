@@ -82,7 +82,7 @@ pub(crate) struct Laid {
     pub has_room: bool,
     /// One, or both of a pair with the positive one first.
     pub lines: Vec<LaidLine>,
-    /// False if what is dragged is too close to something.
+    /// False if it is too close to something and cannot stay there.
     pub is_ok: bool,
     /// Tracks and vias that are not where they were.
     pub hidden: Vec<Place>,
