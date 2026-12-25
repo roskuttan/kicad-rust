@@ -1,6 +1,6 @@
 use ecad_geom::{Pt, parse_mm};
 use ecad_library::Libraries;
-use ecad_schematic::{Design, Renumber};
+use ecad_schematic::Renumber;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -13,7 +13,7 @@ pub fn run(schematic: &str, id: &str, place: &[&str]) -> crate::Outcome {
     if start.x.abs().max(start.y.abs()) > 2_000_000_000 {
         return Err("a page ends at 2000 mm".into());
     }
-    let mut design = Design::load(schematic.as_ref())?;
+    let mut design = crate::convert::load_to_change(schematic.as_ref())?;
     let folder = Path::new(schematic).parent().unwrap_or(Path::new(""));
     let libraries = Libraries::for_project(folder);
     let symbols = match id.strip_suffix(":*") {

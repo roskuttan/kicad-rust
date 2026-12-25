@@ -39,7 +39,7 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
         println!("{what:<12} {:8.1} ms", clock.elapsed().as_secs_f64() * 1e3);
         clock = Instant::now();
     };
-    let is_page = board.ends_with(".kicad_sch");
+    let is_page = board.ends_with(".kicad_sch") || ecad_schematic::is_old(board.as_ref());
     let scene = if is_page {
         let design = Design::load(board.as_ref())?;
         let sheet = match page {
