@@ -1,5 +1,6 @@
 //! Finds where power comes into a board, and connects it there.
 
+use crate::cell::USUAL;
 use crate::element::{Curve, Does, Element, End};
 use crate::stand::{Builder, is_supply};
 use crate::view::{Rails, View, is_called};
@@ -18,6 +19,8 @@ pub struct Input {
     pub volts: f64,
     /// Whether the voltage is a guess.
     pub is_guess: bool,
+    /// How many cells of a battery that can be charged are in a row. None if it is something else.
+    pub cells: u32,
 }
 
 /// Resistors up to this many ohms still pass power on.
@@ -25,19 +28,30 @@ const PASSES: f64 = 200.0;
 
 /// Up to so many ohms can be in front of a supply pin that takes nearly nothing.
 const TRICKLES: f64 = 1e4;
+/// The most that such a pin may lose in them, in volts.
+const LOSES: f64 = 0.3;
+
+/// The resistance of a supply with its cable, in ohms.
+const CABLE: f64 = 0.01;
+/// That of a cell with its contacts and what is inside.
+const CELL: f64 = 0.08;
 
 /// The rails that an element passes power between, and whether it does so both ways.
 fn passes(b: &Builder, rails: &Rails, e: &Element) -> Option<(u32, u32, bool)> {
-    let is_pin = |end: End| {
-        let net = end.net(&b.view).filter(|&n| b.view.on(n).len() <= 5);
-        let takes =
-            |e: &Element| matches!(e.does, Does::Load { .. }) && e.ends[0].net(&b.view) == net;
-        net.is_some_and(|n| b.view.roles.kind(n) == NetKind::Signal) && b.elements.iter().any(takes)
+    let is_pin = |end: End, ohms: f64| {
+        let Some(net) = end.net(&b.view).filter(|&n| b.view.on(n).len() <= 5) else { return false };
+        let takes = b.elements.iter().filter(|e| e.ends[0].net(&b.view) == Some(net));
+        let takes = takes.filter_map(|e| match e.does {
+            Does::Load { normal, .. } => Some(normal),
+            _ => None,
+        });
+        let (count, amps) = takes.fold((0, 0.0), |sum, amps| (sum.0 + 1, sum.1 + amps));
+        count > 0 && (b.view.roles.kind(net) == NetKind::Signal || amps * ohms < LOSES)
     };
     let (from, to, is_both) = match e.does {
         Does::Resistor { ohms } if ohms <= PASSES => (0, 1, true),
-        Does::Resistor { ohms } if ohms <= TRICKLES && is_pin(e.ends[1]) => (0, 1, false),
-        Does::Resistor { ohms } if ohms <= TRICKLES && is_pin(e.ends[0]) => (1, 0, false),
+        Does::Resistor { ohms } if ohms <= TRICKLES && is_pin(e.ends[1], ohms) => (0, 1, false),
+        Does::Resistor { ohms } if ohms <= TRICKLES && is_pin(e.ends[0], ohms) => (1, 0, false),
         Does::Diode(Curve::Light(_) | Curve::Zener(_)) => return None,
         Does::Diode(_) | Does::Switch { .. } => (0, 1, false),
         Does::Linear { .. } | Does::Switching { .. } => (0, 1, false),
@@ -141,8 +155,16 @@ fn battery_volts(text: &str) -> f64 {
     } else if is(&["AAA", "AA_", "AA-", "_AA", "MIGNON"]) {
         1.5
     } else {
-        3.7
+        USUAL
     }
+}
+
+/// Whether a battery is plugged in at a connector.
+fn is_cell(v: &View, r: PadRef) -> bool {
+    let text = v.about(r.part);
+    v.by_number(r.part).len() <= 3
+        && (["BATT", "LI-ION", "LIION", "LIPO", "18650", "21700"].iter().any(|w| text.contains(w))
+            || is_called(&v.net_name(v.net(r)).to_uppercase(), &["VBAT", "BAT", "BATT", "+BATT"]))
 }
 
 /// What hangs on a rail, also behind what passes its power on.
@@ -171,7 +193,7 @@ fn behind(b: &Builder, rails: &Rails, rail: u32) -> Behind {
     let mut out = Behind { volts, least: 0.0, has_amplifiers: false };
     for e in &b.elements {
         let least = match e.does {
-            Does::Linear { volts, drop } if on(e.ends[0]) => volts.abs() + drop + 0.3,
+            Does::Linear { volts, drop, .. } if on(e.ends[0]) => volts.abs() + drop.max(0.2) + 0.3,
             Does::Switching { volts, is_up: false, .. } if on(e.ends[0]) => volts.abs() + 1.0,
             Does::Switching { .. } if on(e.ends[0]) => 3.5,
             Does::Amplifier | Does::Comparator if on(e.ends[3]) => {
@@ -216,11 +238,12 @@ fn guess(b: &Builder, rails: &Rails, rail: u32, entry: Option<(Kind, &str)>) -> 
 }
 
 /// Rails that something takes power from, whether or not they are called supplies.
-fn wanted(b: &Builder, rails: &Rails) -> (BTreeSet<u32>, BTreeSet<u32>) {
+pub(crate) fn wanted(b: &Builder, rails: &Rails) -> (BTreeSet<u32>, BTreeSet<u32>) {
     let v = &b.view;
     let (mut all, mut before) = (BTreeSet::new(), BTreeSet::new());
     let mut add = |end: End, is_before: bool| {
-        if let Some(net) = end.net(v).filter(|&n| v.roles.kind(n) != NetKind::Ground) {
+        let is_upper = |n: &NetId| v.roles.kind(*n) != NetKind::Ground && !v.is_low(*n);
+        if let Some(net) = end.net(v).filter(is_upper) {
             all.insert(rails.of(net));
             if is_before {
                 before.insert(rails.of(net));
@@ -317,9 +340,16 @@ impl Builder<'_> {
                 .unwrap_or_else(|| guess(self, rails, rail, Some((v.part(r.part).kind, &about))));
             rails.learn(v.net(r), volts);
             let element = self.elements.len();
-            self.add(r.part, Does::Source { volts }, [End::Pad(r), v.ground(r.part)]);
+            let is_battery = v.part(r.part).kind == Kind::Battery || is_cell(&v, r);
+            let ohms = if is_battery { CELL } else { CABLE };
+            self.add(r.part, Does::Source { volts, ohms }, [End::Pad(r), v.ground(r.part)]);
             let (net, part) = (rails.main(&v, rail), Some(r.part));
-            inputs.push(Input { element, net, part, volts, is_guess: told.is_none() });
+            let cells = if is_battery && battery_volts(&about) == USUAL {
+                (volts / USUAL).round().max(1.0) as u32
+            } else {
+                0
+            };
+            inputs.push(Input { element, net, part, volts, is_guess: told.is_none(), cells });
             fed.insert(rail);
         }
         if !is_last {
@@ -341,8 +371,15 @@ impl Builder<'_> {
             let volts = told.unwrap_or_else(|| guess(self, rails, rail, None));
             rails.learn(net, volts);
             let element = self.elements.len();
-            self.add(NOBODY, Does::Source { volts }, [End::Net(net), End::Ground]);
-            inputs.push(Input { element, net, part: None, volts, is_guess: told.is_none() });
+            self.add(NOBODY, Does::Source { volts, ohms: CABLE }, [End::Net(net), End::Ground]);
+            inputs.push(Input {
+                element,
+                net,
+                part: None,
+                volts,
+                is_guess: told.is_none(),
+                cells: 0,
+            });
             fed.insert(rail);
             spread(self, rails, &mut fed);
         }

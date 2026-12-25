@@ -1,7 +1,7 @@
 # What chips take from their supply, in milliamperes: normally, and at most. Typical figures of data
 # sheets for the whole family, rounded. The start of the name decides, the longest one wins.
 # program: does what its firmware says. chip: anything else. ampN: N operational amplifiers.
-# compN: N comparators with open collectors.
+# protector: watches a battery and drives its transistors. compN: N comparators with open collectors.
 ESP32 program 80 500
 ESP32-C program 60 350
 ESP32-S3 program 90 500
@@ -161,6 +161,8 @@ DP83848 chip 80 110
 DP83 chip 90 250
 TLK110 chip 80 110
 SX127 chip 12 120
+SX128 chip 8 45
+TAS58 chip 30 60
 SX126 chip 5 118
 RFM9 chip 12 120
 RFM69 chip 16 130
@@ -263,7 +265,9 @@ IS31 chip 5 200
 TLC59 chip 10 20
 WS28 chip 3 45
 SK68 chip 3 45
-APA10 chip 3 45
+SK98 chip 3 60
+APA10 chip 3 60
+IM69D chip 1 1.3
 SSD1306 chip 12 25
 A4988 chip 5 8
 DRV8 chip 4 12
@@ -297,9 +301,28 @@ MAX6675 chip 0.7 1.5
 MAX318 chip 1 2
 BQ27 chip 0.1 0.2
 BQ76 chip 0.1 0.3
-BQ77 chip 0.01 0.1
+BQ77 protector 0.01 0.1
 MAX17 chip 0.05 0.1
-DW01 chip 0.003 0.01
+DW01 protector 0.003 0.01
+S-8261 protector 0.0035 0.007
+S8261 protector 0.0035 0.007
+AP9101 protector 0.003 0.006
+BQ297 protector 0.004 0.007
+FS312 protector 0.003 0.006
+HY2113 protector 0.003 0.006
+HY2110 protector 0.003 0.006
+TPS3839 chip 0.0002 0.0005
+TPS38 chip 0.01 0.03
+TPS37 chip 0.005 0.02
+TLV803 chip 0.009 0.015
+TLV809 chip 0.009 0.015
+APX8 chip 0.015 0.04
+MAX809 chip 0.017 0.06
+MAX810 chip 0.017 0.06
+MAX803 chip 0.012 0.05
+STM809 chip 0.006 0.015
+BD48 chip 0.001 0.003
+BD49 chip 0.001 0.003
 DS18B20 chip 0.01 1.5
 AS5 chip 10 16
 A13 chip 5 10

@@ -321,6 +321,14 @@ impl App {
         if let Some(p) = pulls {
             lines.extend(p.lines.iter().map(|l| (*l, 1.25, self.ui.light.fade(0.85))));
         }
+        self.draw_lines(lines);
+    }
+
+    /// Draws lines between places on the board, with their widths on screen.
+    pub(crate) fn draw_lines(
+        &mut self,
+        lines: impl IntoIterator<Item = ([Pt; 2], f32, theme::Color)>,
+    ) {
         let k = self.ui.scale;
         let [w, h] = self.camera.size();
         for (ends, width, color) in lines {

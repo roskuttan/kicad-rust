@@ -295,6 +295,9 @@ impl<L: Legs> Saved<L> {
     }
 }
 
+/// The necks at a place, or None if it needs none.
+type Found = Option<Arc<[Neck]>>;
+
 /// How the track starts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Start {
@@ -330,7 +333,7 @@ pub struct Necked<L> {
     /// Those that something is in the way of.
     blocked: Vec<usize>,
     /// Those of the last target. None if it needs none.
-    ends: Option<(Pt, ItemId, Option<Arc<[Neck]>>)>,
+    ends: Option<(Pt, ItemId, Found)>,
     /// How sharp the corner is when it goes from this start to this one of them, one way or the
     /// other. None if it does not get there.
     tried: Vec<(Start, usize, bool, Option<u8>)>,
@@ -396,7 +399,7 @@ impl<L: Legs> Necked<L> {
         self.starts.get_or_insert_with(find).clone()
     }
 
-    fn ends(&mut self, world: &World, to: Pt, target: Option<ItemId>) -> Option<Arc<[Neck]>> {
+    fn ends(&mut self, world: &World, to: Pt, target: Option<ItemId>) -> Found {
         let target = target.filter(|&t| self.narrows && !self.with_via && world.exists(t))?;
         if let Some((_, _, known)) = self.ends.as_ref().filter(|e| (e.0, e.1) == (to, target)) {
             return known.clone();

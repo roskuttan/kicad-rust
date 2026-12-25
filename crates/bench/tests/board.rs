@@ -1,34 +1,13 @@
 //! A small board on which nothing is set up: USB, a regulator, a processor and a light.
 
+mod common;
+
+use common::{board, part, two};
 use ecad_bench::{Bench, Does, Grade, Settings, Work};
 use ecad_board::{Board, NetId};
 use ecad_intent::Intent;
 use ecad_roles::Roles;
 use ecad_rules::{NoShapes, Rules};
-
-type Pads<'a> = &'a [(&'a str, &'a str, &'a str, &'a str)];
-
-fn part(lib: &str, name: &str, value: &str, pads: Pads) -> String {
-    let pads: String = pads.iter().zip(0..).map(|((number, net, function, kind), x)| format!(
-        r#"(pad "{number}" smd rect (at {x} 0) (size 0.5 0.5) (layers "F.Cu") (net "{net}") (pinfunction "{function}") (pintype "{kind}"))"#
-    )).collect();
-    format!(
-        r#"(footprint "{lib}" (layer "F.Cu") (at 10 10) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS"))
-        (property "Value" "{value}" (at 0 0) (layer "F.Fab")) {pads})"#
-    )
-}
-
-fn two(lib: &str, name: &str, value: &str, a: &str, b: &str) -> String {
-    part(lib, name, value, &[("1", a, "1", "passive"), ("2", b, "2", "passive")])
-}
-
-fn board(parts: &[String]) -> Board {
-    let text = format!(
-        r#"(kicad_pcb (version 20260206) (generator "test") (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) {})"#,
-        parts.concat()
-    );
-    Board::parse(text).unwrap()
-}
 
 /// `regulator` stands between `+5V` and `+3V3`.
 fn usual(regulator: String, more: &[String]) -> Board {
@@ -100,7 +79,11 @@ fn power_up(board: &Board, change: impl Fn(&mut Settings, &dyn Fn(&str) -> NetId
     let bench = Bench::new(board, &roles, &intent, &settings);
     let normal = bench.run(Work::Normal).unwrap();
     let most = bench.run(Work::Most).unwrap();
-    let notes = bench.notes(&normal, &most).into_iter().map(|n| n.text).collect();
+    let notes = bench
+        .notes(&normal, &most, bench.charging().unwrap().as_ref())
+        .into_iter()
+        .map(|n| n.text)
+        .collect();
     let references: Vec<String> = roles.parts.iter().map(|p| p.reference.clone()).collect();
     let place = move |name: &str| references.iter().position(|r| r == name).unwrap();
     let (place, parts) = (std::rc::Rc::new(place), bench.parts.clone());
