@@ -180,6 +180,13 @@ fn ground_flows_in_with_one_click() {
     let title = "DDR_A3 has no ground under it";
     let i = p.open_in(Stage::Tracks).iter().position(|t| t == title).expect("there is none");
     p.app.fix_tip(i);
+    for _ in 0..5_000 {
+        if !p.doc().board.zones[0].fills.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        p.wait(0.01);
+    }
     p.waits_for_the_path();
     let zone = &p.doc().board.zones[0];
     assert!(!zone.fills.is_empty(), "the copper follows by itself");
