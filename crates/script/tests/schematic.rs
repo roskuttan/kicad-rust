@@ -151,6 +151,32 @@ wires() = []
 }
 
 #[test]
+fn numbers_follow_the_rules_of_the_project() {
+    let mut p = project("numbers", true);
+    let rules = r#"{"schematic": {"annotation": {"method": 0}, "annotate_start_num": 100}}"#;
+    std::fs::write(p.folder.join("top.kicad_pro"), rules).unwrap();
+    p.design = Design::load(&p.folder.join("top.kicad_sch")).unwrap();
+    let said = p.says(
+        "a=add(\"My:Two\",\"U?\",20,40)
+b=add(\"My:Two\",\"U?\",20,60,unit=2)
+[a,b]
+a.ref(\"X?\")
+[a,b]
+add(\"My:R\",\"R5\",40,40).ref
+on(\"One\")
+add(\"My:R\",\"R?\",40,40).ref
+parts(\"R*\")",
+    );
+    assert_eq!(said, "\
+[a,b] = [U101A,U101B]
+[a,b] = [X101A,X101B]
+R5
+R101
+parts(\"R*\") = [R5,R101,R102]
+");
+}
+
+#[test]
 fn units_belong_together() {
     let mut p = project("units", false);
     let said = p.says(

@@ -16,6 +16,8 @@ pub struct Grid {
     /// The corner of the first cell and the size of all cells, in micrometres.
     corner: (i32, i32),
     size: i32,
+    /// One over the size.
+    scale: f32,
     pub columns: usize,
     pub rows: usize,
     /// Room for tracks with their clearance on all layers, in square micrometres.
@@ -40,6 +42,7 @@ impl Grid {
         let mut grid = Grid {
             corner: (min.0, min.1),
             size,
+            scale: 1.0 / size as f32,
             columns: columns as usize,
             rows: rows as usize,
             room: vec![0; (columns * rows) as usize],
@@ -94,35 +97,35 @@ impl Grid {
     }
 
     /// The cells from `from` to `to` along one axis, each with the part of the way that is in it.
+    /// What lies beyond the board counts for the cell at the edge.
     #[inline]
-    fn parts(&self, from: i32, to: i32, corner: i32, count: usize) -> Parts {
+    fn parts(&self, from: i32, to: i32, corner: i32, count: usize, parts: &mut Parts) {
         let last = count as i32 - 1;
-        let first = ((from - corner).div_euclid(self.size)).clamp(0, last);
-        let end = ((to - corner).div_euclid(self.size)).clamp(first, last);
+        // Not more than one cell off where a cell ends, which does no harm.
+        let cell = |v: i32| ((v - corner) as f32 * self.scale) as i32;
+        let first = cell(from).clamp(0, last);
+        let end = cell(to).clamp(first, last);
+        (parts.first, parts.count) = (first as usize, (end - first) as usize + 1);
+        if first == end {
+            parts.share[0] = 1.0;
+            return;
+        }
         let scale = 1.0 / (to - from).max(1) as f32;
-        Parts { from, to, first, end, corner, size: self.size, scale }
+        let inside = self.size as f32 * scale;
+        parts.share[..parts.count].fill(inside);
+        parts.share[0] = (corner + (first + 1) * self.size - from) as f32 * scale;
+        parts.share[parts.count - 1] = (to - corner - end * self.size) as f32 * scale;
     }
 }
 
-#[derive(Clone, Copy)]
 struct Parts {
-    from: i32,
-    to: i32,
-    first: i32,
-    end: i32,
-    corner: i32,
-    size: i32,
-    scale: f32,
+    first: usize,
+    count: usize,
+    share: [f32; CELLS as usize + 1],
 }
 
 impl Parts {
-    /// The part in a cell. What lies beyond the board counts for the cell at the edge.
-    #[inline]
-    fn part(&self, i: i32) -> f32 {
-        let from = if i == self.first { self.from } else { self.corner + i * self.size };
-        let to = if i == self.end { self.to } else { self.corner + (i + 1) * self.size };
-        (to - from) as f32 * self.scale
-    }
+    const EMPTY: Parts = Parts { first: 0, count: 0, share: [0.0; CELLS as usize + 1] };
 }
 
 fn on_board(outline: &[Vec<Pt>], p: Pt) -> bool {
@@ -139,123 +142,167 @@ fn on_board(outline: &[Vec<Pt>], p: Pt) -> bool {
     inside
 }
 
-/// What is in a cell.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-struct Cell {
-    /// Square micrometres of pads and tracks beyond the room that there is.
-    beyond: i64,
-    /// Micrometres of track across and down.
-    across: i64,
-    down: i64,
-}
+/// Areas are kept in units of this many square micrometres, so that they fit.
+const UNIT: i64 = 16;
 
 /// What takes room in the cells.
 #[derive(Clone, Debug)]
 pub struct Load {
-    cells: Vec<Cell>,
+    /// Pads and tracks beyond the room that there is, in units.
+    beyond: Vec<i32>,
+    /// Micrometres of track across and down.
+    across: Vec<i32>,
+    down: Vec<i32>,
     room: Vec<i64>,
+    columns: usize,
+    sum: Sum,
+    /// 1024 over the area of a cell.
+    crossing_scale: f32,
+    /// Rows of cells as they were before they changed, and the sums before that.
+    old: Vec<Row>,
+    values: Vec<i32>,
+    old_sum: Option<Sum>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Sum {
     over: i64,
     /// In 1024ths.
     crossings: i64,
-    /// 1024 over the area of a cell.
-    crossing_scale: f64,
-    /// Cells as they were before they changed.
-    old: Vec<(u32, Cell)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Row {
+    start: u32,
+    count: u32,
+    /// Only pads changed.
+    is_pad: bool,
 }
 
 impl Load {
     pub fn new(grid: &Grid) -> Load {
-        let cells = grid.room.iter().map(|&room| Cell { beyond: -room, ..Cell::default() });
+        let count = grid.room.len();
         Load {
-            cells: cells.collect(),
+            beyond: grid.room.iter().map(|&room| -((room / UNIT) as i32)).collect(),
+            across: vec![0; count],
+            down: vec![0; count],
             room: grid.room.clone(),
-            over: 0,
-            crossings: 0,
-            crossing_scale: 1024.0 / (grid.size as f64).powi(2),
+            columns: grid.columns,
+            sum: Sum::default(),
+            crossing_scale: (1024.0 / (grid.size as f64).powi(2)) as f32,
             old: Vec::new(),
+            values: Vec::new(),
+            old_sum: None,
         }
     }
 
     pub fn keep(&mut self) {
         self.old.clear();
+        self.values.clear();
+        self.old_sum = None;
     }
 
     pub fn undo(&mut self) {
-        while let Some((i, old)) = self.old.pop() {
-            self.put(i as usize, old);
+        while let Some(row) = self.old.pop() {
+            let (start, count) = (row.start as usize, row.count as usize);
+            let mut back = |cells: &mut [i32]| {
+                let from = self.values.len() - count;
+                cells[start..start + count].copy_from_slice(&self.values[from..]);
+                self.values.truncate(from);
+            };
+            if !row.is_pad {
+                back(&mut self.down);
+                back(&mut self.across);
+            }
+            back(&mut self.beyond);
         }
-    }
-
-    #[inline]
-    fn put(&mut self, i: usize, new: Cell) {
-        let old = std::mem::replace(&mut self.cells[i], new);
-        self.over += new.beyond.max(0) - old.beyond.max(0);
-        self.crossings += self.crossed(&new) - self.crossed(&old);
-    }
-
-    #[inline]
-    fn crossed(&self, c: &Cell) -> i64 {
-        ((c.across * c.down) as f64 * self.crossing_scale) as i64
+        self.sum = self.old_sum.take().unwrap_or(self.sum);
     }
 
     pub fn over(&self) -> i64 {
-        self.over
+        self.sum.over * UNIT
     }
 
     pub fn over_in(&self, cell: usize) -> i64 {
-        self.cells[cell].beyond.max(0)
+        i64::from(self.beyond[cell].max(0)) * UNIT
     }
 
     pub fn density(&self, cell: usize) -> f64 {
         let room = self.room[cell];
-        (self.cells[cell].beyond + room) as f64 / room.max(1) as f64
+        (i64::from(self.beyond[cell]) * UNIT + room) as f64 / room.max(1) as f64
     }
 
     pub fn crossings(&self) -> f64 {
-        self.crossings as f64 / 1024.0
+        self.sum.crossings as f64 / 1024.0
     }
 
     /// Spreads a track over the cells it may pass, or takes it away with a `sign` of -1. Gives its
     /// length in micrometres.
-    pub fn track(&mut self, grid: &Grid, a: Pt, b: Pt, pitch: Nm, sign: i64) -> i64 {
+    pub fn track(&mut self, grid: &Grid, a: Pt, b: Pt, pitch: Nm, sign: i32) -> i64 {
         let (a, b, pitch) = ((a.x / 1000, a.y / 1000), (b.x / 1000, b.y / 1000), pitch / 1000);
         let (dx, dy) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
         let long = length(dx, dy);
         let half = pitch / 2 + 1;
-        let across = (a.0.min(b.0) - half, a.0.max(b.0) + half);
-        let down = (a.1.min(b.1) - half, a.1.max(b.1) + half);
-        let amount = (long as f32 * pitch as f32, dx as f32, dy as f32);
-        self.spread(grid, across, down, amount, sign);
+        let (mut columns, mut rows) = (Parts::EMPTY, Parts::EMPTY);
+        grid.parts(a.0.min(b.0) - half, a.0.max(b.0) + half, grid.corner.0, grid.columns, &mut columns);
+        grid.parts(a.1.min(b.1) - half, a.1.max(b.1) + half, grid.corner.1, grid.rows, &mut rows);
+        let amount = (long as f32 * pitch as f32 / UNIT as f32, dx as f32, dy as f32);
+        self.old_sum.get_or_insert(self.sum);
+        for (row, share) in rows.share[..rows.count].iter().enumerate() {
+            self.track_row(rows.first + row, &columns, (amount.0 * share, amount.1 * share, amount.2 * share), sign);
+        }
         long as i64
     }
 
+    #[inline]
+    fn track_row(&mut self, row: usize, columns: &Parts, amount: (f32, f32, f32), sign: i32) {
+        let (start, count) = (row * self.columns + columns.first, columns.count);
+        self.old.push(Row { start: start as u32, count: count as u32, is_pad: false });
+        let share = &columns.share[..count];
+        let beyond = &mut self.beyond[start..start + count];
+        let across = &mut self.across[start..start + count];
+        let down = &mut self.down[start..start + count];
+        self.values.extend_from_slice(beyond);
+        self.values.extend_from_slice(across);
+        self.values.extend_from_slice(down);
+        let scale = self.crossing_scale;
+        let crossed = |a: i32, d: i32| (a as f32 * d as f32 * scale) as i32;
+        let (mut over, mut crossings) = (0i64, 0i64);
+        for i in 0..count {
+            let old = beyond[i];
+            beyond[i] += sign * (amount.0 * share[i]) as i32;
+            over += i64::from(beyond[i].max(0) - old.max(0));
+            let old = crossed(across[i], down[i]);
+            across[i] += sign * (amount.1 * share[i]) as i32;
+            down[i] += sign * (amount.2 * share[i]) as i32;
+            crossings += i64::from(crossed(across[i], down[i]) - old);
+        }
+        self.sum.over += over;
+        self.sum.crossings += crossings;
+    }
+
     /// A pad and the clearance around it.
-    pub fn pad(&mut self, grid: &Grid, pin: &Pin, sign: i64) {
+    pub fn pad(&mut self, grid: &Grid, pin: &Pin, sign: i32) {
         let (x, y) = (pin.at.x / 1000, pin.at.y / 1000);
         // Tracks next to pads keep about this distance.
         let (w, h) = (pin.half.0 / 1000 + 100, pin.half.1 / 1000 + 100);
         let area = 4.0 * w as f32 * h as f32 * pin.layers.count_ones() as f32;
         // There is room for tracks between pads only when they do not stand close.
-        self.spread(grid, (x - w, x + w), (y - h, y + h), (area * 0.6, 0.0, 0.0), sign);
-    }
-
-    fn spread(&mut self, grid: &Grid, x: (i32, i32), y: (i32, i32), amount: (f32, f32, f32), sign: i64) {
-        let columns = grid.parts(x.0, x.1, grid.corner.0, grid.columns);
-        let rows = grid.parts(y.0, y.1, grid.corner.1, grid.rows);
-        for row in rows.first..=rows.end {
-            let part = rows.part(row);
-            let start = grid.cell(0, row as usize);
-            for column in columns.first..=columns.end {
-                let part = part * columns.part(column);
-                let i = start + column as usize;
-                let old = self.cells[i];
-                self.old.push((i as u32, old));
-                let new = Cell {
-                    beyond: old.beyond + sign * (amount.0 * part) as i64,
-                    across: old.across + sign * (amount.1 * part) as i64,
-                    down: old.down + sign * (amount.2 * part) as i64,
-                };
-                self.put(i, new);
+        let amount = area * 0.6 / UNIT as f32;
+        let (mut columns, mut rows) = (Parts::EMPTY, Parts::EMPTY);
+        grid.parts(x - w, x + w, grid.corner.0, grid.columns, &mut columns);
+        grid.parts(y - h, y + h, grid.corner.1, grid.rows, &mut rows);
+        self.old_sum.get_or_insert(self.sum);
+        let count = columns.count;
+        for (row, share) in rows.share[..rows.count].iter().enumerate() {
+            let start = (rows.first + row) * self.columns + columns.first;
+            self.old.push(Row { start: start as u32, count: count as u32, is_pad: true });
+            let beyond = &mut self.beyond[start..start + count];
+            self.values.extend_from_slice(beyond);
+            for (cell, part) in beyond.iter_mut().zip(&columns.share[..count]) {
+                let old = *cell;
+                *cell += sign * (amount * share * part) as i32;
+                self.sum.over += i64::from((*cell).max(0) - old.max(0));
             }
         }
     }

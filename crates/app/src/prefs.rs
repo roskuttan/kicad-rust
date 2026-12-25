@@ -4,6 +4,7 @@
 use crate::app::{App, Request};
 use crate::facts::Unit;
 use crate::input::Key;
+use crate::origin::Origin;
 use crate::recent::own_file;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
@@ -16,6 +17,8 @@ const SIZES: [u32; 7] = [80, 90, 100, 110, 125, 150, 200];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Prefs {
+    /// The tool that one knows: its keys work here. Nobody was asked yet if there is none.
+    pub origin: Option<Origin>,
     pub unit: Unit,
     /// Of the whole interface, in percent of what the system wants.
     pub size: u32,
@@ -25,7 +28,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { unit: Unit::default(), size: 100, compute: Choice::default() }
+        Prefs { origin: None, unit: Unit::default(), size: 100, compute: Choice::default() }
     }
 }
 
@@ -49,6 +52,7 @@ impl Prefs {
                     let unit = Unit::ALL.into_iter().find(|u| u.name() == value);
                     p.unit = unit.unwrap_or(p.unit);
                 }
+                "keys" => p.origin = Origin::ALL.into_iter().find(|o| o.code() == value),
                 "size" => p.size = value.parse().ok().filter(|s| SIZES.contains(s)).unwrap_or(100),
                 "cores" => p.compute.cores = value.parse().ok(),
                 _ => {}
@@ -59,7 +63,8 @@ impl Prefs {
 
     pub fn write(&self) -> String {
         let cores = self.compute.cores.map_or("automatic".to_owned(), |n| n.to_string());
-        format!("unit {}\nsize {}\ncores {cores}\n", self.unit.name(), self.size)
+        let keys = self.origin.map_or(String::new(), |o| format!("keys {}\n", o.code()));
+        format!("{keys}unit {}\nsize {}\ncores {cores}\n", self.unit.name(), self.size)
     }
 }
 
@@ -102,7 +107,7 @@ impl App {
         let mut new = self.prefs;
         let cards = self.cards.clone();
         let rows = cards.as_ref().map_or(1, |c| c.len().max(1)) as f32;
-        let (w, h) = (520.0f32.min(window.w - 24.0), 350.0 + rows * 24.0);
+        let (w, h) = (520.0f32.min(window.w - 24.0), 424.0 + rows * 24.0);
         let area = Area::new((window.w - w) / 2.0, ((window.h - h) * 0.4).max(8.0), w, h);
         // A click next to the page closes it too.
         let around = self.ui.sense(id("around the preferences"), window);
@@ -130,6 +135,15 @@ impl App {
             new.size = SIZES[i];
         }
         self.ui.text(row, Side::Left, "Size of the interface", body);
+
+        rest.cut_top(16.0);
+        self.ui.text(rest.cut_top(20.0), Side::Left, "Keys as in", head);
+        rest.cut_top(6.0);
+        let names = Origin::ALL.map(|o| (o.name().to_owned(), o));
+        let now = new.origin.unwrap_or(Origin::Here);
+        if let Some(origin) = self.one_of("keys as in", rest.cut_top(32.0), &names, now) {
+            new.origin = Some(origin);
+        }
 
         rest.cut_top(20.0);
         self.ui.text(rest.cut_top(20.0), Side::Left, "Work in the background", head);
@@ -181,7 +195,7 @@ impl App {
     }
 
     /// Words next to each other, one of which is chosen.
-    fn one_of<T: Copy + PartialEq>(
+    pub(crate) fn one_of<T: Copy + PartialEq>(
         &mut self,
         name: &str,
         mut area: Area,
@@ -227,11 +241,14 @@ mod tests {
     #[test]
     fn what_is_written_can_be_read() {
         let compute = Choice { cores: NonZeroUsize::new(3) };
-        for p in [Prefs::default(), Prefs { unit: Unit::Inch, size: 125, compute }] {
+        for p in [
+            Prefs::default(),
+            Prefs { origin: Some(Origin::EasyEda), unit: Unit::Inch, size: 125, compute },
+        ] {
             assert_eq!(Prefs::read(&p.write()), p);
         }
         // From another version of the app, or changed by hand.
-        let odd = Prefs::read("unit furlong\nsize 7\ncores 0\nnonsense\ntheme light\n");
+        let odd = Prefs::read("unit furlong\nsize 7\nkeys quill\ncores 0\nnonsense\ntheme light\n");
         assert_eq!(odd, Prefs::default());
     }
 }

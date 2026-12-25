@@ -224,7 +224,8 @@ impl App {
 
     /// Whether the files on the disk are those of the board as it is now.
     pub fn has_made_files(&self) -> bool {
-        let board = self.doc.as_ref().map(|d| Arc::downgrade(&d.board));
+        let board = self.halves().find(|d| !d.is_schematic());
+        let board = board.map(|d| Arc::downgrade(&d.board));
         board.zip(self.made.as_ref()).is_some_and(|(now, made)| Weak::ptr_eq(&now, made))
     }
 
@@ -265,6 +266,7 @@ impl App {
             }
             making.written = true;
             self.made = self.doc.as_ref().map(|d| Arc::downgrade(&d.board));
+            self.unsettle();
         }
         self.ui.covered = true;
         self.ui.fill(window, 0.0, Color::hex(0).fade(0.45));
