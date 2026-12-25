@@ -29,6 +29,7 @@ ecad-helper.workspace = true
 ecad-blocks.workspace = true
 ecad-scene.workspace = true
 ecad-roles.workspace = true
+ecad-route.workspace = true
 ecad-rules.workspace = true
 ecad-schematic.workspace = true
 ecad-script.workspace = true
