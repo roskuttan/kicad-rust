@@ -26,7 +26,7 @@ pub fn purposes(layers: usize) -> Vec<Purpose> {
         _ if i == 0 || i + 1 >= layers || layers < 4 => Purpose::Tracks,
         middle if i == middle => Purpose::Supply,
         middle if i < middle && i % 2 == 1 => Purpose::Ground,
-        middle if i > middle && (layers - i) % 2 == 0 => Purpose::Ground,
+        middle if i > middle && (layers - i).is_multiple_of(2) => Purpose::Ground,
         _ => Purpose::Tracks,
     };
     (0..layers).map(purpose).collect()

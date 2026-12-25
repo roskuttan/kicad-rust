@@ -191,6 +191,41 @@ struct Builder {
     hole_clearance: Nm,
     /// How many copper layers hold tracks.
     track_layers: u32,
+    /// The room that a via takes with its clearance, if there is to be room for vias beside pads.
+    via: Option<Nm>,
+}
+
+/// So many millimetres of a chip's side for a pin need no room for vias of their own.
+const FINE: f64 = 0.66;
+/// Room for vias is only left if the parts with it do not cover more than this of a drawn board.
+const CROWDED: f64 = 0.55;
+
+/// The room for vias beside the pads of a part: at the ends of small parts, so that one via fits between
+/// two of them, and along the sides of chips with fine pins, where a via for each pin takes more than
+/// one row.
+fn way_out(kind: Kind, pins: &[PinShape], copper: Rect, via: Nm) -> Vec<Rect> {
+    let (w, h) = copper.size();
+    if pins.len() == 2 && kind.is_passive() {
+        let by = if w > h { pt(via / 2, 0) } else { pt(0, via / 2) };
+        return vec![Rect { min: copper.min - by, max: copper.max + by }];
+    }
+    let mut out = Vec::new();
+    for quarter in 0..4 {
+        // Turned so that the side is on the right.
+        let turn = Angle(90.0 * f64::from(quarter));
+        let edge = turned(copper, quarter as usize).max.x;
+        let half = |p: &PinShape| if quarter % 2 == 1 { (p.half.1, p.half.0) } else { p.half };
+        let on_side = pins.iter().map(|p| (p.at.rotated(turn), half(p))).filter(|(at, half)| at.x + half.0 > edge - MM / 5);
+        let along: Vec<Nm> = on_side.map(|(at, _)| at.y).collect();
+        let (Some(&low), Some(&high)) = (along.iter().min(), along.iter().max()) else { continue };
+        let pitch = f64::from(high - low) / (along.len().max(2) - 1) as f64;
+        if along.len() >= 4 && pitch > 0.0 && pitch < FINE * f64::from(MM) {
+            let deep = (f64::from(via) * f64::from(via) / pitch) as Nm;
+            let strip = Rect { min: pt(edge, low), max: pt(edge + deep, high) };
+            out.push(turned(strip, (4 - quarter as usize) % 4));
+        }
+    }
+    out
 }
 
 impl Builder {
@@ -326,6 +361,13 @@ impl Builder {
         for on in [FRONT, BACK] {
             shape.boxes[on] = joined(std::mem::take(&mut shape.boxes[on]));
             shape.inside.extend(shape.boxes[on].iter().map(|b| (on as u8, *b)));
+        }
+        if let Some(via) = self.via.filter(|_| !copper.is_empty()) {
+            let room = way_out(kind, &shape.pins, copper, via);
+            match (shape.boxes[side].as_mut_slice(), room.as_slice()) {
+                ([own], [room]) if kind.is_passive() => *own = own.union(*room),
+                _ => shape.boxes[side].extend(room),
+            }
         }
         // Such as the K beside a diode's cathode, which is not to be printed on another part's pads.
         let own_names: Vec<NodeId> = names_of(f).map(|t| t.node).collect();
@@ -480,7 +522,9 @@ impl Problem {
             edge_clearance: setup.edge_clearance.max(0),
             hole_clearance: setup.hole_clearance,
             track_layers,
+            via: None,
         };
+        let via = class(0).get(Size::ViaDiameter).unwrap_or(600_000).max(setup.via_diameter) + clearance;
 
         let mut stays = what_stays(board, &roles, options, (!has_no_outline).then_some(&closed.area));
         let cuts = |f: &Footprint| f.shapes.iter().any(|s| s.layers.contains(Layer::EDGE));
@@ -495,49 +539,10 @@ impl Problem {
                 loose.iter().for_each(|&i| stays[i] = true);
             }
         }
-        let mut parts: Vec<Part> = Vec::with_capacity(board.footprints.len());
-        for (f, role) in board.footprints.iter().zip(&roles.parts) {
-            let side = if f.side == Layer::B_CU { BACK } else { FRONT };
-            let is_fixed = stays[parts.len()];
-            let angle = f.transform.rotate.normalized().0;
-            // A part that lies aslant stays so if it stays, and is put straight if it moves.
-            let quarters = (angle / 90.0).round();
-            let stays = is_fixed || options.keep_angles;
-            let base = if stays { angle - (angle / 90.0).floor() * 90.0 } else { 0.0 };
-            let turns = if stays { (angle / 90.0).floor() } else { quarters };
-            let start = Place { at: f.transform.translate, pose: (turns as u8) % 4 };
-            let mut front = facing(f, role.kind).filter(|_| !is_fixed && base == 0.0);
-            let (mut first, pads) = builder.shape(f, role.kind, Angle(base), side, front.as_mut());
-            let card = unit::card(f, Angle(base)).filter(|_| has_no_outline && !is_fixed);
-            if let Some(card) = card {
-                first.inside.push((side as u8, card));
-            }
-            let edge = match is_fixed || base != 0.0 || card.is_some() {
-                true => None,
-                false => EdgeWish::new(role.kind, front, &first.extent, crate::state::middle(&first.copper), pads.len()),
-            };
-            let area = |r: &Rect| r.size().0 as f64 * r.size().1 as f64 / f64::from(MM).powi(2);
-            let area = first.boxes[side].iter().map(area).sum();
-            let shapes = builder.poses(first);
-            parts.push(Part {
-                node: f.node,
-                kind: role.kind,
-                reference: role.reference.clone(),
-                base: Angle(base),
-                angle: Angle(angle),
-                side,
-                start,
-                home: start,
-                edge,
-                notch: notch(f).filter(|_| base == 0.0),
-                is_fixed: is_fixed || pads.is_empty() && first_is_empty(&shapes[0]),
-                ride: None,
-                shapes,
-                numbers: pads.iter().map(|&p| f.pads[p as usize].number.clone()).collect(),
-                pads,
-                first_pin: 0,
-                area,
-            });
+        let mut parts = parts_of(board, &roles, options, &stays, &Builder { via: Some(via), ..builder }, has_no_outline);
+        let covered = |side: usize| parts.iter().filter(|p| p.side == side).map(|p| p.area).sum::<f64>();
+        if covered(FRONT).max(covered(BACK)) > CROWDED * size / f64::from(MM).powi(2) {
+            parts = parts_of(board, &roles, options, &stays, &builder, has_no_outline);
         }
         if options.only.is_none() {
             join_units(board, &mut parts, has_no_outline);
@@ -663,6 +668,55 @@ impl Problem {
     pub fn shape(&self, part: usize, place: Place) -> &Shape {
         &self.parts[part].shapes[place.pose as usize]
     }
+}
+
+/// The parts as they are before any of them moves.
+fn parts_of(board: &Board, roles: &Roles, options: &Options, stays: &[bool], builder: &Builder, is_new: bool) -> Vec<Part> {
+    let mut parts: Vec<Part> = Vec::with_capacity(board.footprints.len());
+    for (f, role) in board.footprints.iter().zip(&roles.parts) {
+        let side = if f.side == Layer::B_CU { BACK } else { FRONT };
+        let is_fixed = stays[parts.len()];
+        let angle = f.transform.rotate.normalized().0;
+        // A part that lies aslant stays so if it stays, and is put straight if it moves.
+        let quarters = (angle / 90.0).round();
+        let stays = is_fixed || options.keep_angles;
+        let base = if stays { angle - (angle / 90.0).floor() * 90.0 } else { 0.0 };
+        let turns = if stays { (angle / 90.0).floor() } else { quarters };
+        let start = Place { at: f.transform.translate, pose: (turns as u8) % 4 };
+        let mut front = facing(f, role.kind).filter(|_| !is_fixed && base == 0.0);
+        let (mut first, pads) = builder.shape(f, role.kind, Angle(base), side, front.as_mut());
+        let card = unit::card(f, Angle(base)).filter(|_| is_new && !is_fixed);
+        if let Some(card) = card {
+            first.inside.push((side as u8, card));
+        }
+        let edge = match is_fixed || base != 0.0 || card.is_some() {
+            true => None,
+            false => EdgeWish::new(role.kind, front, &first.extent, crate::state::middle(&first.copper), pads.len()),
+        };
+        let area = |r: &Rect| r.size().0 as f64 * r.size().1 as f64 / f64::from(MM).powi(2);
+        let area = first.boxes[side].iter().map(area).sum();
+        let shapes = builder.poses(first);
+        parts.push(Part {
+            node: f.node,
+            kind: role.kind,
+            reference: role.reference.clone(),
+            base: Angle(base),
+            angle: Angle(angle),
+            side,
+            start,
+            home: start,
+            edge,
+            notch: notch(f).filter(|_| base == 0.0),
+            is_fixed: is_fixed || pads.is_empty() && first_is_empty(&shapes[0]),
+            ride: None,
+            shapes,
+            numbers: pads.iter().map(|&p| f.pads[p as usize].number.clone()).collect(),
+            pads,
+            first_pin: 0,
+            area,
+        });
+    }
+    parts
 }
 
 /// Makes one of parts that belong around the same origin.

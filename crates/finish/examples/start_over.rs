@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let board = Board::open(from)?;
     fs::create_dir_all(to)?;
     copy_schematic(from.parent().unwrap_or(Path::new(".")), to)?;
-    let names = write_library(&board, to)?;
+    let names = write_library(&board, &wanted(to)?, to)?;
     let kept = if options.iter().any(|o| o == "--free") {
         0
     } else {
@@ -53,15 +53,39 @@ fn copy_schematic(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Writes each kind of footprint once, as it would be in a library.
-fn write_library(board: &Board, to: &Path) -> Result<usize, Box<dyn Error>> {
+/// The footprints that the schematics in a folder ask for.
+fn wanted(folder: &Path) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let mut out = BTreeSet::new();
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            out.extend(wanted(&path)?);
+        } else if path.extension().is_some_and(|e| e == "kicad_sch") {
+            let text = fs::read_to_string(&path)?;
+            let ids = text.split("(property \"Footprint\" \"").skip(1).filter_map(|t| t.split('"').next());
+            out.extend(ids.filter(|id| id.contains(':')).map(String::from));
+        }
+    }
+    Ok(out)
+}
+
+/// Writes each kind of footprint once, as it would be in a library. The schematic may know it from
+/// another library than the board does.
+fn write_library(board: &Board, wanted: &BTreeSet<String>, to: &Path) -> Result<usize, Box<dyn Error>> {
     let mut kinds: BTreeMap<String, &Footprint> = BTreeMap::new();
     for f in &board.footprints {
         kinds.entry(f.lib_id.clone()).or_insert(f);
     }
+    let name = |id: &str| id.split_once(':').map_or(id, |(_, name)| name).to_string();
+    let by_name: BTreeMap<String, &Footprint> = kinds.iter().map(|(id, f)| (name(id), *f)).collect();
+    for id in wanted {
+        if let Some(f) = by_name.get(&name(id)) {
+            kinds.entry(id.clone()).or_insert(f);
+        }
+    }
     let mut straight = board.clone();
     straight.edit("Straighten", |e| {
-        for f in kinds.values() {
+        for f in kinds.values().map(|f| (f.node, f)).collect::<BTreeMap<_, _>>().values() {
             if f.side == Layer::B_CU {
                 e.flip_upright(&[f.node], f.transform.translate)?;
             }
