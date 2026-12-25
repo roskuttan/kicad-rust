@@ -274,6 +274,7 @@ impl Reader<'_> {
                 style: self.text_style(p),
                 show_name: self.flag(p, "show_name", false),
                 private,
+                fixed: self.flag(p, "do_not_autoplace", false),
             }
         };
         self.doc.find_all(n, "property").map(field).collect()

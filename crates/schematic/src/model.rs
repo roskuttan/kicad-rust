@@ -318,6 +318,8 @@ pub struct Field {
     pub show_name: bool,
     /// Kept out of netlists.
     pub private: bool,
+    /// Stays where it is when the fields of the symbol are placed again.
+    pub fixed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
