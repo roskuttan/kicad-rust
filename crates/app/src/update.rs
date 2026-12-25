@@ -6,6 +6,7 @@ use crate::document::Document;
 use crate::input::Key;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, text};
+pub use ecad_board::BLANK;
 use ecad_board::{Board, EditError};
 use ecad_library::Libraries;
 use ecad_schematic::{Audience, Component, Variant};
@@ -15,38 +16,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const ROW: f32 = 24.0;
-
-/// A board with two copper layers and nothing on it.
-pub const BLANK: &str = r#"(kicad_pcb
-	(version 20240108)
-	(generator "ecad")
-	(general (thickness 1.6) (legacy_teardrops no))
-	(paper "A4")
-	(layers
-		(0 "F.Cu" signal)
-		(31 "B.Cu" signal)
-		(32 "B.Adhes" user "B.Adhesive")
-		(33 "F.Adhes" user "F.Adhesive")
-		(34 "B.Paste" user)
-		(35 "F.Paste" user)
-		(36 "B.SilkS" user "B.Silkscreen")
-		(37 "F.SilkS" user "F.Silkscreen")
-		(38 "B.Mask" user)
-		(39 "F.Mask" user)
-		(40 "Dwgs.User" user "User.Drawings")
-		(41 "Cmts.User" user "User.Comments")
-		(42 "Eco1.User" user "User.Eco1")
-		(43 "Eco2.User" user "User.Eco2")
-		(44 "Edge.Cuts" user)
-		(45 "Margin" user)
-		(46 "B.CrtYd" user "B.Courtyard")
-		(47 "F.CrtYd" user "F.Courtyard")
-		(48 "B.Fab" user)
-		(49 "F.Fab" user)
-	)
-	(setup (pad_to_mask_clearance 0))
-	(net 0 "")
-)"#;
 
 /// What an update would do, shown before it is done.
 pub struct Review {
@@ -81,7 +50,7 @@ impl Row {
 impl Document {
     /// A new board for the schematic at this path. Its file is only written when it is saved.
     pub fn blank_board(schematic: &Path) -> Document {
-        let board = Board::parse(BLANK).expect("the blank board is a board");
+        let board = Board::blank();
         let mut doc = Document::new(schematic.with_extension("kicad_pcb"), board);
         doc.versions = Versions::unsaved();
         doc
@@ -92,7 +61,7 @@ impl Document {
         !self.is_schematic() && !self.path.exists() && self.board.next_undo().is_none()
     }
 
-    fn components(&self) -> Vec<Component> {
+    pub(crate) fn components(&self) -> Vec<Component> {
         let Some(pages) = &self.pages else { return Vec::new() };
         pages.design.components(&pages.nets, Audience::Board)
     }
@@ -263,10 +232,35 @@ impl App {
         }
     }
 
+    /// Brings the board up to date, then places what is new and lays all tracks.
+    pub(crate) fn make_whole(&mut self) {
+        if self.refuses() {
+            return;
+        }
+        self.whole = true;
+        self.review_update();
+        self.whole &= self.review.is_some() || self.loading_other.is_some();
+    }
+
+    /// Goes on with the parts that are selected now, which are new, or with the tracks alone.
+    fn finish_board(&mut self, has_new: bool) {
+        if !std::mem::take(&mut self.whole) {
+            return;
+        }
+        if self.on_schematic() {
+            self.switch();
+        }
+        match has_new {
+            true => self.place_and_route(),
+            false => self.route_all(),
+        }
+    }
+
     /// Shows what an update of the board from the schematic would do.
     pub(crate) fn review_update(&mut self) {
         if let Some(loading) = &mut self.loading_other {
-            loading.then = Some(Command::Update);
+            let whole = std::mem::take(&mut self.whole);
+            loading.then = Some(if whole { Command::Whole } else { Command::Update });
             return;
         }
         let Some(doc) = &self.doc else { return };
@@ -280,6 +274,7 @@ impl App {
         let Some((board, schematic)) = self.board_and_schematic() else { return };
         let folder: PathBuf = board.path.parent().map(Path::to_owned).unwrap_or_default();
         let is_new = board.board.footprints.is_empty();
+        let has_parts = !is_new;
         let mut review = Review {
             report: Report::default(),
             options: Options::default(),
@@ -292,7 +287,10 @@ impl App {
             Err(e) => self.tell(format!("The board cannot be updated: {e}"), true),
             Ok(()) if review.report.is_empty() && review.rows.is_empty() => {
                 self.behind = false;
-                self.tell("The board matches the schematic".to_owned(), false);
+                match self.whole && has_parts {
+                    true => self.finish_board(false),
+                    false => self.tell("The board matches the schematic".to_owned(), false),
+                }
             }
             // On an empty board there is nothing to lose, so there is nothing to ask.
             Ok(()) if is_new && review.is_plain() => {
@@ -313,6 +311,7 @@ impl App {
             Ok(report) => report,
             Err(e) => return self.tell(format!("The board was not updated: {e}"), true),
         };
+        self.agree_on_variant();
         if self.on_schematic() {
             // What is new on the board is selected there, not what was selected here.
             let new = self.other.as_mut().map(|o| std::mem::take(&mut o.doc.selection));
@@ -326,6 +325,9 @@ impl App {
         self.behind = false;
         if self.has_selection() {
             self.zoom_to_selection();
+        }
+        if self.whole {
+            return self.finish_board(!report.added.is_empty());
         }
         let words = match report.added.len() {
             0 => "The board is up to date".to_owned(),
@@ -352,8 +354,8 @@ impl App {
         }
         let w = 640.0f32.min(window.w - 24.0);
         let tall: f32 = review.rows.iter().map(Row::height).sum();
-        let list = tall.max(ROW).min((window.h - 290.0).max(ROW));
-        let h = 72.0 + list + 14.0 + 3.0 * 28.0 + 70.0;
+        let list = tall.max(ROW).min((window.h - 318.0).max(ROW));
+        let h = 72.0 + list + 14.0 + 4.0 * 28.0 + 70.0;
         let area = Area::new((window.w - w) / 2.0, ((window.h - h) * 0.4).max(8.0), w, h);
         self.ui.panel(area);
         let mut rest = area.inset(24.0, 18.0);
@@ -411,21 +413,36 @@ impl App {
                 again = true;
             }
         }
+        let label = "Then place the new parts and lay all tracks";
+        if self.ui.check(label, rest.cut_top(28.0), label, self.whole) {
+            self.whole = !self.whole;
+        }
         rest.cut_top(18.0);
         let mut row = rest.cut_top(34.0);
+        let mut tracks = false;
         if review.report.is_empty() {
+            if self.whole {
+                tracks = self.ui.main_button("Lay the tracks", row.cut_right(150.0)) || go;
+                go = false;
+                row.cut_right(8.0);
+            }
             let place = row.cut_right(90.0);
             self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
             close |= self.ui.button("Close", place, "Close", false) || go;
             go = false;
         } else {
-            go |= self.ui.main_button("Update the board", row.cut_right(150.0));
+            let label = if self.whole { "Make the board" } else { "Update the board" };
+            go |= self.ui.main_button(label, row.cut_right(150.0));
             row.cut_right(8.0);
             let place = row.cut_right(90.0);
             self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
             close |= self.ui.button("Cancel", place, "Cancel", false);
         }
+        if tracks {
+            return self.finish_board(false);
+        }
         if close {
+            self.whole = false;
             // A board that was only made for this goes again.
             if self.other.as_ref().is_some_and(|o| o.doc.is_blank()) {
                 self.other = None;

@@ -129,6 +129,12 @@ pub struct Shove {
     pub keep_corners: bool,
     /// The part of the board on the screen. Lines out of sight are not tidied up.
     pub view: Option<Rect>,
+    /// Push lines this far apart, whatever the rules say.
+    pub clearance: Option<Nm>,
+    /// Nothing with these nets is ever in the way.
+    pub skipped: [Net; 2],
+    /// Give up then, even within a step. One around many hulls can take seconds.
+    until: Option<Instant>,
     pub steps: usize,
 }
 
@@ -210,6 +216,9 @@ impl Shove {
             are_heads_changed: false,
             keep_corners: false,
             view: None,
+            clearance: None,
+            skipped: [Net::NONE; 2],
+            until: None,
             steps: 0,
         }
     }
@@ -247,10 +256,6 @@ impl Shove {
 
     pub fn head_via(&self, i: usize) -> Option<ViaSpot> {
         self.heads[i].via
-    }
-
-    pub fn set_default_policy(&mut self, policy: Policy) {
-        self.default_policy = policy;
     }
 
     pub fn set_policy(&mut self, world: &World, line: &Line, policy: Policy) {
@@ -491,6 +496,9 @@ impl Shove {
 
     /// The distance to keep, also from holes.
     fn gap(&self, world: &World, a: &Thing, b: &Thing) -> Nm {
+        if let Some(clearance) = self.clearance {
+            return clearance;
+        }
         let search = Search { with_epsilon: false, ..Search::default() };
         let gap = |a: &Thing, b: &Thing| world.clearance(a, b, &search);
         let mut most = gap(a, b);
@@ -577,6 +585,9 @@ impl Shove {
             }
             let before = line.chain.clone();
             let walked = (0..hulls.len()).all(|i| {
+                if self.until.is_some_and(|until| Instant::now() > until) {
+                    return false;
+                }
                 match walk_around(&line.chain, order(i), clockwise) {
                     Some(chain) => line.chain = chain.tidied(),
                     None => return false,
@@ -1004,7 +1015,10 @@ impl Shove {
     }
 
     fn nearest(&self, world: &World, line: &Line) -> Option<Obstacle> {
-        let filter = |id: ItemId, _: &Thing| {
+        let filter = |id: ItemId, thing: &Thing| {
+            if thing.net().is_some() && self.skipped.contains(&thing.net()) {
+                return false;
+            }
             let is_linked = !id.is_hole() && world.kind(id) != Kinds::SOLID;
             let history = is_linked.then(|| self.by_uid.get(&world.item(id).uid)).flatten();
             !history.map_or(self.default_policy, |&h| self.histories[h].policy).ignore
@@ -1095,16 +1109,15 @@ impl Shove {
 
     fn settle(&mut self, world: &mut World, settings: &Settings) -> Outcome {
         self.area = None;
-        let start = Instant::now();
+        let until = Instant::now() + settings.shove_time;
+        self.until = Some(until);
         let mut outcome = Outcome::Done;
         let mut steps = 0;
         while !self.stack.is_empty() {
             outcome = self.step(world, settings);
             steps += 1;
             self.steps += 1;
-            if outcome == Outcome::Failed
-                || steps >= settings.shove_steps
-                || start.elapsed() > settings.shove_time
+            if outcome == Outcome::Failed || steps >= settings.shove_steps || Instant::now() > until
             {
                 return Outcome::Failed;
             }
@@ -1240,7 +1253,7 @@ impl Shove {
         self.steps = 0;
         self.stack.clear();
         self.queue.clear();
-        if self.stages.is_empty() {
+        if self.stages.is_empty() && !settings.like_kicad {
             // Where all goes back to. In KiCad what the first step has pushed stays there.
             let vias = self.heads.iter().map(|h| h.via).collect();
             self.stages.push(Stage { node: self.root, vias, area: None, is_locked: false });

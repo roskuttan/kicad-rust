@@ -1,7 +1,7 @@
 //! Wires, and what touches them.
 
+use crate::schematic::{Pen, Wire};
 use ecad_geom::{Pt, pt};
-use ecad_import::schematic::{Pen, Wire};
 use std::collections::HashMap;
 
 /// Things this near to each other are at the same place: about a thousandth of a millimetre.

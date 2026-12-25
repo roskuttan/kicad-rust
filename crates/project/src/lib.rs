@@ -6,6 +6,7 @@ mod embedded;
 mod formula;
 mod frame;
 mod numbers;
+mod old;
 mod picture;
 mod project;
 mod variables;
@@ -16,7 +17,11 @@ pub use embedded::{embedded_file, embedded_file_in};
 pub use formula::evaluate;
 pub use frame::{Anchor, Frame, FrameItem, FrameKind, FrameText, Paper};
 pub use numbers::{NumberOrder, NumberRange, NumberRules};
+pub use old::from_old_project;
 pub use picture::{Image, Picture, Pictures};
-pub use project::{BusAlias, DrawingRules, MaskRules, Project, SheetRefs, TopSheet, change_file};
+pub use project::{
+    BusAlias, DrawingRules, MaskRules, Project, SheetRefs, TopSheet, change_file, new_beside,
+    settings_beside,
+};
 pub use variables::{expand, has_variable};
 pub use variants::{Setting, Variant, Vary};

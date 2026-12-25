@@ -94,10 +94,21 @@ pub(crate) fn with_cells(item: Item<'_>) -> impl Iterator<Item = (Item<'_>, bool
     std::iter::once((item, false)).chain(shown.map(move |c| (Item::TextBox(footprint, &c.content), true)))
 }
 
+/// Whether an item puts something on a layer, not only a hole through it.
+pub(crate) fn is_drawn(board: &Board, item: Item, layer: Layer) -> bool {
+    match item {
+        Item::Pad(_, p) => p.layers.contains(layer),
+        Item::Zone(_, z) => z.keepout.is_none() && z.layers.contains(layer),
+        _ => is_on(board, item, layer),
+    }
+}
+
 fn is_on(board: &Board, item: Item, layer: Layer) -> bool {
     match item {
         // A hole goes through all layers.
         Item::Pad(_, p) => p.layers.contains(layer) || item.has_hole(),
+        // Values and names of parts vanish with their layer.
+        Item::Text(Some(_), t) if t.field.is_some() && !board.layers.iter().any(|l| l.layer == layer) => false,
         Item::Text(Some(_), t) => t.visible && t.layer == layer,
         Item::Footprint(_) | Item::Zone(..) | Item::Target(_) | Item::Other(..) | Item::Board => false,
         _ => item.layers(board).contains(layer),
@@ -105,7 +116,7 @@ fn is_on(board: &Board, item: Item, layer: Layer) -> bool {
 }
 
 impl<'a> Thing<'a> {
-    fn new(outlines: &Outlines<'a>, item: Item<'a>, is_cell: bool, layer: Layer) -> Thing<'a> {
+    pub fn new(outlines: &Outlines<'a>, item: Item<'a>, is_cell: bool, layer: Layer) -> Thing<'a> {
         let is_plain = !matches!(item, Item::Pad(..) | Item::Via(_));
         let has_copper = is_plain || outlines.has_copper(item, layer);
         let shape = outlines.shape_with(item, layer, has_copper);

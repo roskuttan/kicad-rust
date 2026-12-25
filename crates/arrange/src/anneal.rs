@@ -47,7 +47,9 @@ pub fn scatter(problem: &Problem, random: &mut Random) -> Vec<Place> {
         let at = bounds.min + pt((random.part() * w as f64) as Nm, (random.part() * h as f64) as Nm);
         Place { at: on_grid(at), pose: (p.start.pose & 4) | random.below(4) as u8 }
     };
-    problem.parts.iter().map(place).collect()
+    let mut places: Vec<Place> = problem.parts.iter().map(place).collect();
+    problem.alike.scatter(&bounds, random, &mut places);
+    places
 }
 
 /// Where a search begins.
@@ -195,7 +197,7 @@ impl<'a> Chain<'a> {
         }
         self.state.refresh();
         if to == 1.0 && !self.state.cost.is_legal() {
-            make_legal(self.state.problem, &mut self.state, moves.both_sides);
+            make_legal(self.state.problem, &mut self.state, moves.both_sides, &|| goes_on(1.0));
         }
         remember(&mut self.best, &self.state);
         if to < 1.0 {

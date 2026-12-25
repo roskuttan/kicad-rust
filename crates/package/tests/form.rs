@@ -42,7 +42,12 @@ fn says_which_answer_is_wrong() {
         why(Form::Chip, &[("length", "")]),
         "length: This is missing. It looks like 1.5..1.7"
     );
-    assert!(why(Form::TwoSides, &[("pins", "7")]).starts_with("pins: "));
+    assert!(why(Form::TwoSides, &[("pins", "7")]).starts_with("pins: One side"));
+    let odd = [("pins", "7"), ("without", "9")];
+    assert_eq!(why(Form::TwoSides, &odd), "Place 9 cannot be empty: there are only 8 places.");
+    let twice = [("pins", "6"), ("without", "7 7")];
+    assert_eq!(why(Form::TwoSides, &twice), "Place 7 is named twice.");
+    assert!(why(Form::TwoSides, &[("without", "A1")]).starts_with("without: 'A1'"));
     assert!(why(Form::FourSides, &[("pins", "50")]).contains("10 x 6"));
     assert!(why(Form::TwoSides, &[("body", "3.9 x wide")]).starts_with("body: 'wide'"));
     assert!(why(Form::Header, &[("pins", "3 x 5")]).starts_with("pins: "));
@@ -57,11 +62,15 @@ fn knows_the_names_of_packages() {
         ("VQFN", Form::NoLeadFour),
         ("WLCSP", Form::Balls),
         ("PDIP", Form::Through),
+        ("SOT-23-5", Form::TwoSides),
+        ("SC70", Form::TwoSides),
     ] {
         assert_eq!(Form::named(name), Some(shape));
     }
     assert!(Form::ALL.iter().all(|s| Form::named(s.name()) == Some(*s)));
     assert_eq!(Form::named("TO-220"), None);
+    // Its fourth lead is a wide one.
+    assert_eq!(Form::named("SOT-223"), None);
 }
 
 #[test]
@@ -74,4 +83,41 @@ fn the_metal_area_is_a_pin_of_the_table() {
     let mut some = pins("1\tVIN\n2\tGND\n3\tFB\n6\tOUT");
     let lone = match_pads(&mut some, &made);
     assert_eq!((lone.pins, lone.pads), (vec!["6".into()], vec!["4".into(), "5".into()]));
+}
+
+#[test]
+fn sides_can_have_places_without_a_pin() {
+    let sot = |family, pins| {
+        let answer = |key: &str| match key {
+            "pins" => pins,
+            "body" => "1.6 x 2.9",
+            "span" => "2.8",
+            "lead" => "0.3..0.6",
+            "width" => "0.3..0.5",
+            "pitch" => "0.95",
+            _ => "",
+        };
+        Form::TwoSides.footprint(family, Density::default(), answer).unwrap()
+    };
+    // Where each pad is: its number, left or right, above or below.
+    let places = |m: &ecad_package::Made| -> Vec<(String, i32, i32)> {
+        let side = |v: f64| if v.abs() < 0.01 { 0 } else { v.signum() as i32 };
+        m.pads.iter().map(|(n, a)| (n.clone(), side(a.at.0), side(a.at.1))).collect()
+    };
+    let of = |n: &str, x, y| (n.to_owned(), x, y);
+    let five = sot("SOT-23", "5");
+    let all = [of("1", -1, -1), of("2", -1, 0), of("3", -1, 1), of("4", 1, 1), of("5", 1, -1)];
+    assert_eq!(places(&five), all);
+    assert_eq!(places(&sot("SOT-23", "3")), [of("1", -1, -1), of("2", -1, 1), of("3", 1, 0)]);
+    assert_eq!(five.name, "SOT-23-5_1.6x2.9mm_P0.95mm");
+    assert_eq!(sot("SOT-23-5", "5").name, five.name);
+
+    let numbers = |answers: &[_]| {
+        let made = make(Form::TwoSides, answers).unwrap();
+        made.pads.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(" ")
+    };
+    let seven = [("pins", "7"), ("without", "7")];
+    assert_eq!(numbers(&seven), "1 2 3 4 5 6 7");
+    let skipping = [seven[0], seven[1], ("skip", "yes"), ("pad", "2 x 3")];
+    assert_eq!(numbers(&skipping), "1 2 3 4 5 6 8 9");
 }

@@ -1,0 +1,30 @@
+[package]
+name = "ecad-finish"
+description = "From a schematic to the files for the factory, and what is not finished yet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-arrange.workspace = true
+ecad-autoroute.workspace = true
+ecad-board.workspace = true
+ecad-compute.workspace = true
+ecad-connect.workspace = true
+ecad-drc.workspace = true
+ecad-fab.workspace = true
+ecad-fill.workspace = true
+ecad-geom.workspace = true
+ecad-poly.workspace = true
+ecad-library.workspace = true
+ecad-roles.workspace = true
+ecad-rules.workspace = true
+ecad-schematic.workspace = true
+ecad-sexpr.workspace = true
+ecad-shape.workspace = true
+ecad-update.workspace = true
+rayon.workspace = true
+
+[lints]
+workspace = true

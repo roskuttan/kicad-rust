@@ -583,7 +583,7 @@ impl App {
     }
 
     fn run_script(&mut self) {
-        if self.scripts.running.is_some() {
+        if self.scripts.running.is_some() || self.refuses() {
             return;
         }
         // A file that is edited in another program is run as it is there.

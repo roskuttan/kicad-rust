@@ -2,7 +2,9 @@
 
 use crate::drag::Dragger;
 use crate::item::{Item, Kinds, Layers, Net, Thing};
+use crate::lay::Lay;
 use crate::place::Placer;
+use crate::place_pair::{PairPlacer, Start};
 use crate::seg::seg;
 use crate::settings::{Mode, Settings, Sizes};
 use crate::world::{ItemId, NodeId, ROOT, Rules, Search, World};
@@ -19,6 +21,11 @@ impl Rules for OneGap {
     fn clearance(&self, a: &Thing, b: &Thing, _: bool) -> Nm {
         if a.net() == b.net() { -1 } else { GAP }
     }
+
+    fn pair(&self, net: Net) -> Option<[Net; 2]> {
+        let pair = [Net::new(1), Net::new(2)];
+        pair.contains(&net).then_some(pair)
+    }
 }
 
 fn at(x: f64, y: f64) -> Pt {
@@ -30,6 +37,8 @@ fn sizes() -> Sizes {
         width: MM / 4,
         is_width_chosen: false,
         min_width: MM / 5,
+        gap: MM / 5,
+        via_gap: MM / 5,
         via_diameter: 6 * MM / 10,
         via_drill: 3 * MM / 10,
         via_layers: Layers::new(0, 1),
@@ -134,6 +143,101 @@ fn new_track_goes_around_or_pushes() {
         assert!(board.length(ROOT, 1) < 26.0 * MM as f64);
         board.check(ROOT);
     }
+}
+
+/// Pads of a pair at both ends of the board, and more pads of another net in between.
+fn pair_board(between: &[(f64, f64)]) -> (Board, [ItemId; 2]) {
+    let mut board = Board::new();
+    let [start, _, end, _] = [(1, 0.0, -0.75), (2, 0.0, 0.75), (1, 20.0, -0.75), (2, 20.0, 0.75)]
+        .map(|(net, x, y)| board.pad(net, x, y));
+    for &(x, y) in between {
+        board.pad(3, x, y);
+    }
+    board.world.tidy();
+    (board, [start, end])
+}
+
+fn pair_placer(board: &mut Board, mode: Mode, start: ItemId) -> PairPlacer {
+    let from = at(0.0, -0.75);
+    let (ends, ids) = board.world.ends_at(ROOT, from, start).unwrap();
+    let settings = Settings { mode, ..Settings::default() };
+    PairPlacer::new(&mut board.world, settings, sizes(), from, Start { ends, ids }, 0)
+}
+
+/// The lengths of both lines. They have to be free.
+fn check_pair(board: &mut Board, placer: &mut PairPlacer, end: Option<ItemId>) -> [f64; 2] {
+    // It is only complete if it got to the other pads.
+    assert_eq!(placer.fix(&mut board.world, end, false), end.is_some());
+    let node = placer.finish(&mut board.world).unwrap();
+    board.check(node);
+    board.world.commit(node);
+    [1, 2].map(|net| board.length(ROOT, net) / MM as f64)
+}
+
+#[test]
+fn new_pair_goes_around_things() {
+    let wall: Vec<_> = (0..8).map(|i| (8.0, i as f64 * 1.1 - 6.0)).collect();
+    for mode in [Mode::WalkAround, Mode::Shove] {
+        let (mut board, [start, end]) = pair_board(&wall);
+        let mut placer = pair_placer(&mut board, mode, start);
+        for step in 1..=36 {
+            let is_there = placer.go_to(&mut board.world, at(step as f64 / 2.0, 0.0), None);
+            // The mouse is on the wall at times. Then the pair ends next to it.
+            assert!(is_there || (12..20).contains(&step), "{mode:?} {step}");
+            assert_eq!(placer.lines().len(), 2);
+        }
+        assert!(placer.go_to(&mut board.world, at(20.0, -0.75), Some(end)), "{mode:?}");
+        let [p, n] = check_pair(&mut board, &mut placer, Some(end));
+        assert!(p > 20.0 && p < 28.0 && (p - n).abs() < 2.0, "{p} {n}");
+    }
+}
+
+#[test]
+fn new_pair_pushes_tracks() {
+    let (mut board, [start, end]) = pair_board(&[]);
+    board.track(4, &[(5.0, 0.0), (15.0, 0.0)]);
+    board.world.tidy();
+    let mut placer = pair_placer(&mut board, Mode::Shove, start);
+    assert!(placer.go_to(&mut board.world, at(20.0, -0.75), Some(end)));
+    check_pair(&mut board, &mut placer, Some(end));
+}
+
+#[test]
+fn pair_keeps_off_its_old_tracks() {
+    for mode in [Mode::WalkAround, Mode::Shove] {
+        let (mut board, [start, end]) = pair_board(&[]);
+        // The negative net has a branch in the way that stays.
+        board.track(2, &[(10.0, -3.0), (10.0, 1.0)]);
+        board.pad(2, 10.0, -3.0);
+        board.pad(2, 10.0, 1.0);
+        board.world.tidy();
+        let mut placer = pair_placer(&mut board, mode, start);
+        assert!(placer.go_to(&mut board.world, at(20.0, -0.75), Some(end)), "{mode:?}");
+        check_pair(&mut board, &mut placer, Some(end));
+    }
+}
+
+#[test]
+fn pair_goes_as_far_as_it_can() {
+    // No gap is wide enough for both lines.
+    let wall: Vec<_> = (0..80).map(|i| (8.0, i as f64 * 1.3 - 52.0)).collect();
+    let (mut board, [start, _]) = pair_board(&wall);
+    let mut placer = pair_placer(&mut board, Mode::WalkAround, start);
+    assert!(!placer.go_to(&mut board.world, at(15.0, 0.0), None));
+    let [p, _] = check_pair(&mut board, &mut placer, None);
+    assert!(p > 5.0 && p < 8.0, "{p}");
+}
+
+#[test]
+fn pair_ends_in_two_vias() {
+    let (mut board, [start, _]) = pair_board(&[(8.0, 0.0), (15.0, 0.2)]);
+    let mut placer = pair_placer(&mut board, Mode::WalkAround, start);
+    placer.set_via(true);
+    assert!(placer.go_to(&mut board.world, at(14.0, 0.0), None));
+    let vias: Vec<Pt> = placer.lines().iter().map(|l| l.chain.last()).collect();
+    let apart = (vias[0] - vias[1]).vec().length();
+    assert!(apart >= (sizes().via_diameter + sizes().via_gap) as f64, "{vias:?}");
+    check_pair(&mut board, &mut placer, None);
 }
 
 #[test]

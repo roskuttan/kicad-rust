@@ -569,6 +569,7 @@ dependencies = [
  "ecad-altium",
  "ecad-arrange",
  "ecad-autoroute",
+ "ecad-blocks",
  "ecad-board",
  "ecad-compute",
  "ecad-connect",
@@ -578,11 +579,15 @@ dependencies = [
  "ecad-fab",
  "ecad-fill",
  "ecad-finding",
+ "ecad-finish",
  "ecad-formats",
  "ecad-geom",
  "ecad-guide",
+ "ecad-helper",
  "ecad-library",
  "ecad-neat",
+ "ecad-package",
+ "ecad-paper",
  "ecad-parts",
  "ecad-project",
  "ecad-render",
@@ -597,6 +602,7 @@ dependencies = [
  "ecad-shape",
  "ecad-signal",
  "ecad-space",
+ "ecad-trace",
  "ecad-update",
  "png",
  "pollster 0.4.0",
@@ -655,6 +661,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-blocks"
+version = "0.1.0"
+dependencies = [
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-helper",
+ "ecad-library",
+ "ecad-neat",
+ "ecad-project",
+ "ecad-scene",
+ "ecad-schematic",
+ "ecad-sexpr",
+]
+
+[[package]]
 name = "ecad-board"
 version = "0.1.0"
 dependencies = [
@@ -672,12 +693,15 @@ dependencies = [
  "ecad-advice",
  "ecad-arrange",
  "ecad-autoroute",
+ "ecad-blocks",
  "ecad-board",
  "ecad-compute",
+ "ecad-connect",
  "ecad-drc",
  "ecad-erc",
  "ecad-fab",
  "ecad-fill",
+ "ecad-finish",
  "ecad-formats",
  "ecad-geom",
  "ecad-helper",
@@ -685,7 +709,9 @@ dependencies = [
  "ecad-library",
  "ecad-neat",
  "ecad-package",
+ "ecad-paper",
  "ecad-parts",
+ "ecad-project",
  "ecad-render",
  "ecad-roles",
  "ecad-rules",
@@ -771,6 +797,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-eagle"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "ecad-project",
+ "ecad-sexpr",
+ "ecad-text",
+]
+
+[[package]]
 name = "ecad-edit"
 version = "0.1.0"
 dependencies = [
@@ -799,6 +837,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-barcode",
  "ecad-board",
+ "ecad-connect",
  "ecad-geom",
  "ecad-poly",
  "ecad-project",
@@ -836,11 +875,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-finish"
+version = "0.1.0"
+dependencies = [
+ "ecad-arrange",
+ "ecad-autoroute",
+ "ecad-board",
+ "ecad-compute",
+ "ecad-connect",
+ "ecad-drc",
+ "ecad-fab",
+ "ecad-fill",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-update",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-formats"
 version = "0.1.0"
 dependencies = [
  "ecad-altium",
  "ecad-board",
+ "ecad-eagle",
  "ecad-erc",
  "ecad-fill",
  "ecad-import",
@@ -894,6 +958,7 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-solid",
+ "ecad-text",
  "png",
  "serde_json",
 ]
@@ -957,6 +1022,17 @@ dependencies = [
  "ecad-library",
  "ecad-sexpr",
  "serde_yaml_ng",
+]
+
+[[package]]
+name = "ecad-paper"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-scene",
+ "ecad-schematic",
+ "flate2",
 ]
 
 [[package]]

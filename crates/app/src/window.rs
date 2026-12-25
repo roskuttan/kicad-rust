@@ -4,6 +4,7 @@ use crate::app::{App, Request, Wake};
 use crate::gpu::Stage;
 use crate::input::{self, Event, Key};
 use crate::kept::Kept;
+use crate::looking::Looking;
 use crate::prefs::{self, Card};
 use crate::question::Next;
 use crate::recent;
@@ -31,12 +32,13 @@ enum Call {
 }
 
 /// Opens the window and stays until it is closed.
-pub fn run(file: Option<PathBuf>) -> Result<(), Error> {
+pub fn run(file: Option<PathBuf>, looks_only: bool) -> Result<(), Error> {
     let events = EventLoop::<Call>::with_user_event().build()?;
     let mut shell = Shell {
         proxy: events.create_proxy(),
         display: events.owned_display_handle(),
         file,
+        looks_only,
         started: Instant::now(),
         open: None,
         failed: None,
@@ -52,6 +54,7 @@ struct Shell {
     proxy: EventLoopProxy<Call>,
     display: winit::event_loop::OwnedDisplayHandle,
     file: Option<PathBuf>,
+    looks_only: bool,
     started: Instant,
     open: Option<Open>,
     failed: Option<Error>,
@@ -124,6 +127,9 @@ impl Shell {
         app.home = crate::welcome::home();
         app.rescue = recent::own_file("unsaved", "XDG_STATE_HOME", ".local/state")
             .and_then(|folder| Rescue::new(&folder).ok());
+        if self.looks_only {
+            app.looking = Looking::Chosen;
+        }
         if let Some(file) = &self.file {
             app.open(file.clone());
         }
@@ -158,7 +164,7 @@ fn card_of(adapter: &wgpu::Adapter, draws: bool) -> Card {
     Card { name: info.name, software, draws }
 }
 
-/// Opens a folder in the file manager of the system.
+/// Opens a file, or a folder in the file manager of the system.
 fn open_another() -> std::io::Result<()> {
     let mut child = std::process::Command::new(std::env::current_exe()?).spawn()?;
     std::thread::spawn(move || child.wait());
@@ -198,7 +204,7 @@ impl Open {
                 Request::FindCards => self.find_cards(proxy),
                 Request::Show(folder) => {
                     if let Err(e) = show_folder(&folder) {
-                        self.app.tell(format!("The folder cannot be shown: {e}"), true);
+                        self.app.tell(format!("This cannot be shown: {e}"), true);
                     }
                 }
                 Request::Keep => self.app.kept.save(),

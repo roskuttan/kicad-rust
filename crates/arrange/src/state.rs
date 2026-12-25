@@ -84,9 +84,11 @@ pub struct State<'a> {
     bounds: [Bounds; 2],
     estimate: Estimate,
     pull_costs: Vec<f64>,
+    row_costs: Vec<f64>,
     // What it takes to go back.
     old_places: Vec<(u32, Place)>,
     old_pulls: Vec<(u32, f64)>,
+    old_rows: Vec<(u32, f64)>,
     old_cost: Cost,
     // Kept to not ask for memory again and again.
     found: Vec<u32>,
@@ -96,7 +98,7 @@ pub struct State<'a> {
 const MM: f64 = 1e6;
 
 /// Parts may overlap by this much, as numbers in files are rounded.
-const SLACK: Nm = 1_000;
+pub const SLACK: Nm = 1_000;
 
 /// Whether they share area.
 #[inline]
@@ -137,8 +139,10 @@ impl<'a> State<'a> {
             bounds: [Bounds::new(count), Bounds::new(count)],
             estimate: Estimate::new(&layout),
             pull_costs: vec![0.0; problem.pulls.len()],
+            row_costs: Vec::new(),
             old_places: Vec::new(),
             old_pulls: Vec::new(),
+            old_rows: Vec::new(),
             old_cost: Cost::default(),
             found: Vec::new(),
             moves: Vec::new(),
@@ -154,6 +158,8 @@ impl<'a> State<'a> {
         }
         s.cost.pulls = s.pull_costs.iter().sum();
         s.cost.pulls += (0..count).map(|i| s.alone(i, s.places[i])).sum::<f64>();
+        s.row_costs = (0..problem.alike.row_count()).map(|r| problem.alike.row_cost(r, &s.places)).collect();
+        s.cost.pulls += s.row_costs.iter().sum::<f64>();
         s.cost.wires = s.estimate.score().total;
         s.old_cost = s.cost;
         s
@@ -360,6 +366,15 @@ impl<'a> State<'a> {
                 self.cost.pulls += cost - old;
             }
         }
+        let (alike, from) = (&self.problem.alike, self.old_rows.len());
+        for &r in new.iter().flat_map(|&(part, _)| alike.rows_of(part as usize)) {
+            if !self.old_rows[from..].iter().any(|o| o.0 == r) {
+                let cost = alike.row_cost(r as usize, &self.places);
+                let old = std::mem::replace(&mut self.row_costs[r as usize], cost);
+                self.old_rows.push((r, old));
+                self.cost.pulls += cost - old;
+            }
+        }
         self.cost
     }
 
@@ -385,6 +400,7 @@ impl<'a> State<'a> {
         self.estimate.keep();
         self.old_places.clear();
         self.old_pulls.clear();
+        self.old_rows.clear();
         self.old_cost = self.cost;
     }
 
@@ -396,6 +412,9 @@ impl<'a> State<'a> {
         }
         while let Some((k, old)) = self.old_pulls.pop() {
             self.pull_costs[k as usize] = old;
+        }
+        while let Some((r, old)) = self.old_rows.pop() {
+            self.row_costs[r as usize] = old;
         }
         self.cost = self.old_cost;
     }

@@ -30,6 +30,9 @@ pub struct Board {
     /// The first one is empty.
     pub nets: Vec<String>,
     pub footprints: Vec<Footprint>,
+    /// How footprints lie in their libraries, by the same names. Of others, the first one on the
+    /// board becomes the one in the library.
+    pub templates: Vec<Footprint>,
     pub tracks: Vec<Track>,
     pub vias: Vec<Via>,
     pub zones: Vec<Zone>,

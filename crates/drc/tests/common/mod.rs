@@ -1,0 +1,26 @@
+//! Small boards for tests.
+
+use ecad_board::Board;
+use ecad_drc::{Finding, Kind, check};
+use std::path::Path;
+
+const LAYERS: &str = r#"(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user)
+    (5 "F.SilkS" user) (7 "B.SilkS" user) (25 "Edge.Cuts" user) (35 "F.Fab" user))"#;
+
+/// What is found on a board that has a file with these rules next to it.
+pub fn findings(name: &str, rules: &str, items: &str, wanted: &[Kind]) -> Vec<Finding<Kind>> {
+    let mut board = Board::parse(format!("(kicad_pcb (version 20260206) {LAYERS} {items})")).unwrap();
+    board.path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name).with_extension("kicad_pcb");
+    std::fs::write(board.path.with_extension("kicad_dru"), format!("(version 1) {rules}")).unwrap();
+    let checked = check(board, true);
+    assert!(checked.rule_error.is_none());
+    checked.findings.into_iter().filter(|f| wanted.contains(&f.kind)).collect()
+}
+
+pub fn messages(found: &[Finding<Kind>]) -> Vec<&str> {
+    found.iter().map(|f| &f.message[..]).collect()
+}
+
+pub fn at(found: &Finding<Kind>) -> (i32, i32) {
+    (found.at.x, found.at.y)
+}

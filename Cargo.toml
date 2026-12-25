@@ -22,8 +22,10 @@ ecad-text = { path = "crates/text" }
 ecad-scene = { path = "crates/scene" }
 ecad-render = { path = "crates/render" }
 ecad-fab = { path = "crates/fab" }
+ecad-paper = { path = "crates/paper" }
 ecad-poly = { path = "crates/poly" }
 ecad-fill = { path = "crates/fill" }
+ecad-finish = { path = "crates/finish" }
 ecad-shape = { path = "crates/shape" }
 ecad-solid = { path = "crates/solid" }
 ecad-models = { path = "crates/models" }
@@ -53,10 +55,12 @@ ecad-advice = { path = "crates/advice" }
 ecad-script = { path = "crates/script" }
 ecad-import = { path = "crates/import" }
 ecad-altium = { path = "crates/altium" }
+ecad-eagle = { path = "crates/eagle" }
 ecad-formats = { path = "crates/formats" }
 ecad-neat = { path = "crates/neat" }
 ecad-trace = { path = "crates/trace" }
 ecad-helper = { path = "crates/helper" }
+ecad-blocks = { path = "crates/blocks" }
 # The language of the scripts, without its modelling kernel.
 kern-script = { git = "https://github.com/roskuttan/PartScript", rev = "313e1607e4995c9f13b70fe4b592a983b02d83c7" }
 memchr = "2"

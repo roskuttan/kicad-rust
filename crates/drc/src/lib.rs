@@ -1,16 +1,25 @@
 //! Design rule checks for boards. They find what KiCad finds, with the same words and numbers.
 
+mod bridges;
 mod clearance;
+mod courtyards;
 mod describe;
+mod disallow;
+mod edge;
 mod ends;
 mod holes;
 mod kind;
+mod mask;
 mod numbers;
+mod outline;
+mod pads;
 mod physical;
 mod report;
 mod sheet;
+mod silk;
 mod site;
 mod sizes;
+mod texts;
 
 pub use describe::{name, place};
 pub use ecad_finding::{Finding, Involved, Severity};
@@ -39,10 +48,40 @@ const CHECKS: &[Check] = &[
     (&[Kind::DrillOutOfRange, Kind::MicroviaDrillOutOfRange], sizes::hole_sizes),
     (&[Kind::AnnularWidth], sizes::rings),
     (&[Kind::HoleToHole, Kind::HolesCoLocated], holes::near_holes),
+    (COURTYARDS, courtyards::courtyards),
+    (TEXTS, texts::texts),
+    (&[Kind::CopperEdgeClearance], edge::copper),
+    (&[Kind::CopperOutsideBoard], edge::outside),
+    (&[Kind::SilkEdgeClearance], edge::silk),
+    (&[Kind::InvalidOutline], outline::outline),
+    (&[Kind::SilkOverlap, Kind::SilkOverCopper], silk),
+    (&[Kind::SolderMaskBridge], bridges::bridges),
+    (&[Kind::ItemsNotAllowed], disallow::disallowed),
+    (&[Kind::TextOnEdgeCuts], disallow::texts_on_edge),
+    (FOOTPRINTS, pads::footprints),
+    (PADS, pads::pads),
 ];
+
+const COURTYARDS: &[Kind] = &[
+    Kind::MalformedCourtyard,
+    Kind::MissingCourtyard,
+    Kind::CourtyardsOverlap,
+    Kind::PthInsideCourtyard,
+    Kind::NpthInsideCourtyard,
+];
+const FOOTPRINTS: &[Kind] = &[Kind::FootprintTypeMismatch, Kind::FootprintScaledWithPads, Kind::Footprint];
+const PADS: &[Kind] = &[Kind::Padstack, Kind::PadstackInvalid, Kind::ThroughHolePadWithoutHole];
+const TEXTS: &[Kind] =
+    &[Kind::LineWidth, Kind::TextHeight, Kind::MirroredTextOnFrontLayer, Kind::NonmirroredTextOnBackLayer];
 
 fn distances(site: &Site) -> Vec<Finding<Kind>> {
     let (mut all, more) = rayon::join(|| clearance::clearances(site), || physical::physical(site));
+    all.extend(more);
+    all
+}
+
+fn silk(site: &Site) -> Vec<Finding<Kind>> {
+    let (mut all, more) = rayon::join(|| silk::overlaps(site), || silk::in_openings(site));
     all.extend(more);
     all
 }

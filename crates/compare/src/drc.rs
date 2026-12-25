@@ -22,17 +22,31 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     let mut found: BTreeMap<(&str, String), [Vec<Spot>; 2]> = BTreeMap::new();
     let mut add = |side: usize, kind: &'static str, at: [i32; 2], ids: &[&str], text: [&str; 3]| {
         let [layer, rule, message] = text;
+        let is = |kinds: &[Kind]| kinds.iter().any(|k| k.key() == kind);
         let count = ids.iter().filter(|i| zones.contains(**i)).count();
-        let (message, actual) = if count == 2 { without_actual(message) } else { (message.to_owned(), 0.0) };
+        let is_edge = is(&[Kind::CopperEdgeClearance, Kind::SilkEdgeClearance, Kind::CopperOutsideBoard]);
+        let is_silk = is(&[Kind::SilkOverlap, Kind::SilkOverCopper]);
+        // KiCad takes one of several places that are equally near.
+        let is_bridge = is(&[Kind::SolderMaskBridge]);
+        let is_free = count == 2 || is_edge || is_silk || is_bridge;
+        let (message, actual) = if is_free { without_actual(message) } else { (message.to_owned(), 0.0) };
         // KiCad orders teardrops by where they lie in its memory.
         let mut ids = ids.to_vec();
         if count == 2 {
             ids.sort_unstable();
         }
-        let has_spot = message.contains(" clearance ") || message.contains("(nets ");
+        // Of an outline's lines KiCad tells the first that is too close, we the closest.
+        let edge = if is_edge && ids.len() > 1 { ids.remove(0).to_owned() } else { String::new() };
+        // Markers of courtyards are in the middle of what they share, those of KiCad anywhere there.
+        let is_shared = is(&[Kind::CourtyardsOverlap, Kind::InvalidOutline]);
+        // KiCad knows the layer only for pads, vias and zones, and takes the front for most of them.
+        let layer = if is_edge { "any" } else { layer };
+        let is_meeting = [" clearance ", "(nets ", "Items not allowed"].iter().any(|w| message.contains(w));
+        let has_spot = is_shared || is_free || is_meeting;
         let place = if has_spot { String::new() } else { format!("{} {} ", at[0], at[1]) };
         let what = format!("{layer} {place}{} {rule} {message}", names(&known, ids.iter().copied()));
-        found.entry((kind, what)).or_default()[side].push(Spot { at, actual, in_zone: count > 0 });
+        let is_loose = count > 0 || is_shared || is_silk || is_bridge;
+        found.entry((kind, what)).or_default()[side].push(Spot { at, actual, edge, is_loose });
     };
     let ours = ecad_drc::check(board, true);
     for f in &ours.findings {
@@ -47,7 +61,12 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let [kind, layer, x, y, items, rule, message] = f[..] else { continue };
         let at = [x, y].map(|v| v.parse().unwrap_or_default());
         if let Some(kind) = ecad_drc::kinds().map(Kind::key).find(|k| *k == kind) {
-            add(1, kind, at, &items.split(',').collect::<Vec<_>>(), [layer, rule, message]);
+            let mut ids: Vec<&str> = items.split(',').collect();
+            // KiCad fills up some of its lists to four with empty ids.
+            if let [_, _, "00000000-0000-0000-0000-000000000000", _] = ids[..] {
+                ids.truncate(2);
+            }
+            add(1, kind, at, &ids, [layer, rule, message]);
         }
     }
     for ((kind, what), [ours, theirs]) in found {
@@ -65,9 +84,12 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
 /// Where a finding is.
 struct Spot {
     at: [i32; 2],
-    /// How far zones are apart there.
+    /// How far the two things are apart there, for zones, silkscreen and the board's edge.
     actual: f64,
-    in_zone: bool,
+    /// The line of the outline that is too close.
+    edge: String,
+    /// The two may differ.
+    is_loose: bool,
 }
 
 /// A message about two zones without the distance they have, and that distance. The other numbers
@@ -84,9 +106,9 @@ fn without_actual(message: &str) -> (String, f64) {
 /// often keep the same distance all around something, so markers near them can be anywhere there.
 fn compare_spots(what: &str, ours: &Spot, theirs: &Spot, all: &mut Tallies) {
     if ours.actual > theirs.actual {
-        count(all, "zone gaps", &ours.actual.to_string(), &theirs.actual.to_string(), || what.to_owned());
+        count(all, "gaps", &ours.actual.to_string(), &theirs.actual.to_string(), || what.to_owned());
     }
-    if ours.in_zone {
+    if ours.is_loose || ours.actual < theirs.actual || ours.edge != theirs.edge {
         return;
     }
     let is_near = (0..2).all(|i| ours.at[i].abs_diff(theirs.at[i]) <= 2);
@@ -94,14 +116,15 @@ fn compare_spots(what: &str, ours: &Spot, theirs: &Spot, all: &mut Tallies) {
     count(all, "markers", &format!("{at:?}"), &format!("{:?}", theirs.at), || what.to_owned());
 }
 
-/// The ids of a board's items. KiCad makes up ids for items that have none in the file, or the
-/// same as another one, so these do not count as known.
+/// The ids of a board's items. KiCad makes up ids for items that have none in the file, a broken
+/// one, or the same as another one, so these do not count as known.
 fn known_ids(board: &Board) -> HashSet<String> {
     let mut times: HashMap<String, usize> = HashMap::new();
     for id in Item::all(board).filter_map(|i| i.id(board)) {
         *times.entry(id.to_ascii_lowercase()).or_default() += 1;
     }
-    times.into_iter().filter(|t| t.1 == 1).map(|t| t.0).collect()
+    let is_whole = |id: &str| matches!(id.chars().filter(|&c| c != '-').count(), 8 | 32);
+    times.into_iter().filter(|t| t.1 == 1 && is_whole(&t.0)).map(|t| t.0).collect()
 }
 
 /// Whether we and KiCad call the items of a board the same and say that they are at the same place.

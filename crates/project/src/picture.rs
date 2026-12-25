@@ -66,6 +66,11 @@ impl Picture {
         })
     }
 
+    /// The file it came from, such as a PNG.
+    pub fn file(&self) -> &[u8] {
+        &self.file
+    }
+
     /// In nanometres, at `scale`.
     pub fn size(&self, scale: f64) -> Vec2 {
         let pixel = 25.4e6 / self.per_inch as f64 * scale;

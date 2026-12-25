@@ -1,9 +1,10 @@
 //! Putting parts on a page: the window to choose a symbol or a footprint, and the part that
 //! hangs on the pointer.
 
-use crate::app::{App, Command, Request, Wake};
+use crate::app::{App, Command, Wake};
 use crate::document::{Document, Target};
 use crate::drawing::{Drawing, Tool, only_named};
+use crate::exchange;
 use crate::icons::Icon;
 use crate::input::Key;
 use crate::joins::Rewired;
@@ -455,6 +456,9 @@ impl App {
 
     /// Hangs a part on the pointer as soon as the libraries have been read.
     pub(crate) fn take_part(&mut self, id: &str) {
+        if self.refuses() {
+            return;
+        }
         self.ui.unfocus();
         self.choose_part(id.starts_with("power:"));
         if let Some(c) = &mut self.chooser {
@@ -493,7 +497,20 @@ impl App {
     pub(crate) fn choose_footprint(&mut self) {
         self.cancel_move();
         let Some(doc) = &self.doc else { return };
-        let Some(pages) = &doc.pages else { return };
+        let folder = doc.path.parent().map(Path::to_owned).unwrap_or_default();
+        let Some(pages) = &doc.pages else {
+            let parts = doc.chosen_parts();
+            if parts.is_empty() {
+                return self.tell("Select a part first".to_owned(), false);
+            }
+            let kind = Kind::Footprint(exchange::fit(&doc.board, &parts));
+            let counts = exchange::used(&doc.board);
+            self.shelves.want(&folder, true, &self.compute, &self.wake);
+            self.drop_tool();
+            self.select(parts.into_iter().map(Target::Part).collect());
+            let used = self.shelves.shelf(&kind).named(&counts);
+            return self.choose(kind, used);
+        };
         let owner = |t: &Target| match *t {
             Target::Part(p) => Some(p),
             Target::Item(i) => doc.part_of(i),
@@ -511,7 +528,6 @@ impl App {
         let nodes: Vec<NodeId> = parts.iter().map(|p| p.1).collect();
         let fit = Fit::new(&pages.design, pages.design.sheets[pages.sheet].page, &nodes);
         let counts = shelf::footprints(&pages.design, None);
-        let folder = doc.path.parent().map(Path::to_owned).unwrap_or_default();
         self.shelves.want(&folder, true, &self.compute, &self.wake);
         self.drop_tool();
         self.select(parts.into_iter().map(|p| Target::Part(p.0)).collect());
@@ -604,7 +620,12 @@ impl App {
     pub(crate) fn put_part(&mut self, at: Spot) {
         let Some(held) = self.drawing.as_ref().and_then(|d| d.part.as_ref()) else { return };
         let (what, label) = (held.at(at.at), format!("Place {}", held.sample.info.name));
-        self.commit(&label, &*what, |_| Some(Vec::new()));
+        let mut new = None;
+        self.commit(&label, &*what, |nodes| {
+            new = nodes.first().copied();
+            Some(Vec::new())
+        });
+        self.has_put(new);
         let pages = self.doc.as_ref().and_then(|d| d.pages.as_ref());
         if let (Some(d), Some(pages)) = (&mut self.drawing, pages) {
             // The next one is shown once the pointer goes on.
@@ -629,8 +650,12 @@ impl App {
         if self.shelves.arrive() {
             let chosen = c.found.get(c.chosen).map(|h| h.at);
             let shelf = self.shelves.shelf(&c.kind);
-            if let (Kind::Footprint(_), Some(doc)) = (&c.kind, design_of(self.doc.as_ref())) {
-                c.used = shelf.named(&shelf::footprints(doc, None));
+            if let (Kind::Footprint(_), Some(doc)) = (&c.kind, &self.doc) {
+                let counts = match &doc.pages {
+                    Some(pages) => shelf::footprints(&pages.design, None),
+                    None => exchange::used(&doc.board),
+                };
+                c.used = shelf.named(&counts);
             }
             c.search(&shelf);
             // It may have been missing only until now.
@@ -647,7 +672,7 @@ impl App {
         let shelf = self.shelves.shelf(&c.kind);
         self.ui.covered = true;
         self.ui.fill(window, 0.0, Color::hex(0).fade(0.35));
-        let (mut go, mut close) = (None, false);
+        let (mut go, mut close, mut make) = (None, false, false);
         let typed = std::mem::take(&mut self.ui.input.text);
         let before = c.query.text().to_owned();
         c.query.insert(&typed);
@@ -707,11 +732,16 @@ impl App {
             foot = foot.inset(12.0, 0.0);
             foot.cut_top(6.0);
             let more = foot.cut_right(150.0);
-            if self.ui.side_button("add parts", more, "Add downloaded parts") {
-                self.requests.push(Request::ChooseParts);
+            if self.ui.side_button("make part", more, "Make from datasheet") {
+                make = true;
+            }
+            foot.cut_right(8.0);
+            let more = foot.cut_right(110.0);
+            if self.ui.side_button("add parts", more, "Add from file") {
+                self.choose_part_files();
             }
             let quiet = text(theme::SMALL, theme::QUIET);
-            let words = "Not here? Drop a part file on the window";
+            let words = "Not here? Drop its file on the window";
             self.ui.text(foot, Side::Left, words, quiet);
         }
         let list = rest;
@@ -776,10 +806,16 @@ impl App {
         if self.ui.input.pressed.is_some() && !self.ui.hovers(area) {
             close = true;
         }
-        if let Some(hit) = go {
+        if make {
+            let query = c.query.text().trim().to_owned();
+            self.make_part_named(&query);
+        } else if let Some(hit) = go {
             if let Kind::Footprint(_) = c.kind {
                 let id = shelf.known(&c.used, hit.at).id.clone();
-                self.set(&Setting::Field("Footprint".to_owned()), &id);
+                match self.on_schematic() {
+                    true => drop(self.set(&Setting::Field("Footprint".to_owned()), &id)),
+                    false => self.exchange_footprints(&id),
+                }
             } else {
                 self.hold(&mut c, &hit);
             }
@@ -869,13 +905,21 @@ impl App {
         }
     }
 
+    /// The part that a window shows, and where.
+    pub(crate) fn shown_sample(&self) -> Option<(&Sample, Area)> {
+        if let Some(frame) = self.new_part.frame() {
+            return Some((self.new_part.sample()?, frame));
+        }
+        let c = self.chooser.as_ref().filter(|c| c.frame.w > 0.0)?;
+        Some((c.sample()?, c.frame))
+    }
+
     /// How the picture of the chosen part is drawn, and its corner in pixels.
     pub(crate) fn sample_view(&self) -> Option<(View, [f32; 2])> {
-        let c = self.chooser.as_ref().filter(|c| c.frame.w > 0.0)?;
-        let sample = c.sample()?;
+        let (sample, frame) = self.shown_sample()?;
         let k = self.ui.scale;
-        let corner = [(c.frame.x * k).round(), (c.frame.y * k).round()];
-        let size = [(c.frame.w * k) as u32, (c.frame.h * k) as u32];
+        let corner = [(frame.x * k).round(), (frame.y * k).round()];
+        let size = [(frame.w * k) as u32, (frame.h * k) as u32];
         let mut view = View::fit(sample.bounds, size[0], size[1]);
         // Small ones do not fill it.
         let most = if sample.symbol.is_some() { 12e-6 } else { 60e-6 };

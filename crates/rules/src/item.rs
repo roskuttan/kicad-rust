@@ -208,7 +208,7 @@ impl<'a> Item<'a> {
     }
 
     /// The one layer that stands for it, if there is one.
-    pub(crate) fn main_layer(self, board: &Board) -> Option<Layer> {
+    pub fn main_layer(self, board: &Board) -> Option<Layer> {
         match self {
             Item::Footprint(f) => Some(f.side),
             Item::Other(_, "grid_item", _) => None,

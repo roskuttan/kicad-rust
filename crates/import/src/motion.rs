@@ -152,7 +152,7 @@ impl Footprint {
             t.angle = (t.angle - self.angle).normalized();
         }
         if self.back {
-            f.mirror(sides);
+            f.flip(sides);
         }
         for field in &mut f.fields {
             match field.name.as_str() {
@@ -174,7 +174,7 @@ impl Footprint {
     fn adopt(&mut self, library: &Footprint, sides: &Sides) {
         let mut new = library.clone();
         if self.back {
-            new.mirror(sides);
+            new.flip(sides);
         }
         let pads = partners(&new.pads, &self.pads, same_pad);
         let drawings = partners(&new.drawings, &self.drawings, same_drawing);
@@ -207,7 +207,8 @@ impl Footprint {
         self.models = new.models;
     }
 
-    fn mirror(&mut self, sides: &Sides) {
+    /// Puts it on the other side of the board. Its own frame is mirrored from top to bottom.
+    pub fn flip(&mut self, sides: &Sides) {
         let side = |l: Layer| sides.other(l);
         self.back = !self.back;
         for t in self.fields.iter_mut().map(|f| &mut f.text).chain(&mut self.texts) {

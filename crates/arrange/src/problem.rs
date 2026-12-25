@@ -2,6 +2,7 @@
 //! near to. Everything is worked out once for each way a part can lie.
 
 use crate::Options;
+use crate::alike::Alike;
 use crate::cover::cover;
 use crate::edge::{EdgeWish, Facing, facing, notch};
 use crate::frame::{frame, holes_to_corners, heaped, rectangle};
@@ -116,6 +117,8 @@ pub struct Problem {
     pub owner: Vec<(u32, u32)>,
     /// For each net, its pins. Empty for nets that a plane feeds.
     pub pins_of: Vec<Vec<u32>>,
+    /// Channels that repeat, and parts that should stand in rows.
+    pub alike: Alike,
     pub roles: Roles,
     /// For each net, what kind of signal it carries.
     pub buses: Vec<Bus>,
@@ -573,6 +576,7 @@ impl Problem {
             pulls_of: vec![Vec::new(); parts.len()],
             owner,
             pins_of,
+            alike: Alike::new(board, &parts),
             parts,
             region,
             layout,

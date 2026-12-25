@@ -2,8 +2,9 @@
 
 use crate::person::Person;
 use ecad_app::app::Command;
+use ecad_app::document::Target;
 use ecad_app::facts::Unit;
-use ecad_app::input::Key;
+use ecad_app::input::{Event, Key, Mods};
 use ecad_app::settings::Setting;
 use std::path::Path;
 
@@ -78,5 +79,80 @@ fn a_board_is_made_from_a_schematic_and_follows_it() {
     p.presses(Key::Enter);
     let r1 = p.doc().board.footprints.iter().find(|f| f.reference() == "R1").unwrap();
     assert_eq!(r1.value(), "47k");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_whole_board_is_made_in_one_go() {
+    let (mut p, dir) = Person::with_schematic("whole");
+    library(&dir);
+    for (x, y) in [(50.8, 50.8), (76.2, 50.8)] {
+        p.clicks(x, y);
+        let doc = p.app.doc.as_mut().unwrap();
+        let (all, footprint) = (doc.selection.clone(), Setting::Field("Footprint".into()));
+        doc.set(&all, &footprint, "Parts:Small", Unit::default()).unwrap();
+    }
+    p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
+    p.presses(Key::F8);
+    p.does(Event::Mods(Mods::default()));
+    // One part has no footprint, so it asks.
+    assert!(p.app.review.is_some());
+    p.presses(Key::Enter);
+    p.waits_until("it is placed", |p| !p.doc().is_schematic() && !p.doc().board.shapes.is_empty());
+    p.waits_until("it is routed", |p| !p.doc().board.tracks.is_empty());
+    let places: Vec<_> = p.doc().board.footprints.iter().map(|f| f.transform.translate).collect();
+    assert!(places.len() == 2 && places[0] != places[1]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_footprint_is_changed_on_the_board_and_the_schematic_follows() {
+    let (mut p, dir) = Person::with_schematic("exchange");
+    library(&dir);
+    let wide = SMALL.replace("Small", "Wide").replace(r#"(pad "2""#, r#"(pad "3""#);
+    std::fs::write(dir.join("Parts.pretty/Wide.kicad_mod"), wide).unwrap();
+    for (x, y) in [(50.8, 50.8), (76.2, 50.8)] {
+        p.clicks(x, y);
+        let doc = p.app.doc.as_mut().unwrap();
+        let (all, footprint) = (doc.selection.clone(), Setting::Field("Footprint".into()));
+        doc.set(&all, &footprint, "Parts:Small", Unit::default()).unwrap();
+    }
+    p.presses(Key::F8);
+    p.presses(Key::Enter);
+    p.waits_until("the board is there", |p| !p.doc().is_schematic());
+    p.wait(0.1);
+    let f = &p.doc().board.footprints[0];
+    let (name, at) = (f.reference().to_owned(), f.transform.translate);
+    p.app.doc.as_mut().unwrap().selection = vec![Target::Part(0)];
+
+    p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
+    p.presses(Key::Letter('p'));
+    p.does(Event::Mods(Mods::default()));
+    p.waits_until("the libraries are read", |p| !p.app.is_reading_libraries());
+    p.types("wide");
+    p.wait(0.05);
+    assert_eq!(p.app.offered_parts()[0], "Parts:Wide");
+    p.presses(Key::Enter);
+    let id = |p: &Person| {
+        let all = &p.doc().board.footprints;
+        let f = all.iter().find(|f| f.reference() == name).unwrap();
+        (f.lib_id.clone(), f.transform.translate)
+    };
+    assert_eq!(id(&p), ("Parts:Wide".to_owned(), at));
+    let said = &p.app.notice.as_ref().unwrap().text;
+    assert_eq!(*said, format!("Wide has no pad for {name}.2. Ctrl Z takes it back"));
+
+    // The schematic says the same.
+    let noted = |p: &mut Person| {
+        p.app.run(Command::Switch);
+        let page = p.doc().pages.as_ref().unwrap().page();
+        let has = page.symbols.iter().filter(|s| s.field("Footprint") == Some("Parts:Wide"));
+        let count = has.count();
+        p.app.run(Command::Switch);
+        count
+    };
+    assert_eq!(noted(&mut p), 1);
+    p.command('z');
+    assert_eq!(id(&p).0, "Parts:Small");
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -2,9 +2,11 @@
 
 use crate::add_parts::{self, Adding};
 use crate::advice::Advice;
+use crate::around::Around;
 use crate::arrival::{self, Arrival};
 use crate::asked::Asked;
 use crate::auto::Auto;
+use crate::blocks::Blocks;
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::checks::Checks;
 use crate::document::{Document, Goal, Preset, Target, is_zone};
@@ -15,7 +17,9 @@ use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
 use crate::lay::Layouts;
+use crate::looking::Looking;
 use crate::make::Making;
+use crate::make_part::NewPart;
 use crate::mini::Minis;
 use crate::moving::{Moving, Step};
 use crate::neat::Tidying;
@@ -25,17 +29,20 @@ use crate::pages::is_fill;
 use crate::panels::Palette;
 use crate::parts::{Chooser, Shelves};
 use crate::prefs::{Card, Prefs};
+use crate::print::{Printing, Wishes};
 use crate::project::{Half, LoadingHalf, file_of};
 use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
 use crate::rescue::{LostDoc, Rescue};
 use crate::scripts::Scripts;
 use crate::settings::Setting;
+use crate::signal::Followed;
 use crate::space::InSpace;
 use crate::text::Letters;
 use crate::theme;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
+use crate::variants::Variants;
 use ecad_board::{Board, Layer, NetId};
 use ecad_compute::{Choice, Compute};
 use ecad_formats::Imported;
@@ -53,7 +60,7 @@ const REACH: f64 = 4.0;
 pub(crate) const STEADY: f64 = 4.0;
 pub(crate) const DOUBLE_CLICK: f64 = 0.35;
 /// Zoom of one notch of a mouse wheel.
-const NOTCH: f64 = 1.25;
+pub(crate) const NOTCH: f64 = 1.25;
 const PAGE_GRID: f64 = 1.27e6;
 /// What is left of the board's brightness while a net is shown.
 pub(crate) const DIMMED: f32 = 0.28;
@@ -74,7 +81,7 @@ pub enum Request {
     Prefs,
     /// Wants to know the graphics cards, as `Event::Cards`.
     FindCards,
-    /// Opens a folder in the file manager.
+    /// Opens a file, or a folder in the file manager.
     Show(PathBuf),
     Close,
     /// Opens the app again beside this window.
@@ -137,6 +144,8 @@ commands! {
     Pointer "Select and move" "Esc",
     Part "Place a part" "A",
     AddParts "Add downloaded parts…" "",
+    Print "Print or export a PDF" "Ctrl P",
+    MakePart "Make a part from its datasheet…" "",
     Power "Place a power symbol" "P",
     Wire "Draw a wire" "W",
     Bus "Draw a bus" "B",
@@ -162,6 +171,7 @@ commands! {
     Footprint "Choose a footprint" "Shift P",
     Flip "Flip the board over" "Shift F",
     SelectNet "Select the whole net" "N",
+    Signal "Follow a signal through all sheets" "S",
     OpenSheet "Open the selected sheet" "Enter",
     SheetAbove "Go to the sheet above" "Alt Up",
     NextSheet "Go to the next sheet" "Page Down",
@@ -179,7 +189,11 @@ commands! {
     Check "Look for mistakes" "F7",
     Usual "Choose the usual footprints for all parts" "Shift U",
     Tidy "Tidy up the page" "Shift T",
+    Around "Draw what a chip needs, or join two" "Shift A",
+    Blocks "Make or place a block" "Shift B",
+    Variants "Choose or make a variant" "Shift V",
     Update "Update the board from the schematic" "F8",
+    Whole "Make the whole board from the schematic" "Shift F8",
     Arrange "Place all parts, or the selected ones" "Shift M",
     Route "Route all connections" "Shift W",
     Fill "Fill all copper areas again" "B",
@@ -191,6 +205,7 @@ commands! {
     Guide "Show the next step, or hide it" "F1",
     Script "Write and run a script" "F9",
     Reload "Read the file again" "F5",
+    Look "Only look, or allow changes" "Ctrl L",
     Preferences "Preferences" "Ctrl ,",
 }
 
@@ -199,7 +214,9 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Window | Start | Search | Units | Preferences | AddParts => true,
+            New | Open | Window | Start | Search | Units | Preferences | AddParts | MakePart => {
+                true
+            }
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
@@ -219,8 +236,8 @@ impl Command {
 
     pub(crate) fn is_for_schematic(self) -> bool {
         use Command::*;
-        matches!(self, Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text)
-            || matches!(self, Number | Tidy | Usual)
+        matches!(self, Fields | Part | Power | Wire | Bus | Label | Unused | Text)
+            || matches!(self, Number | Tidy | Usual | Around | Signal | Blocks)
     }
 
     /// The name that fits what is open.
@@ -247,9 +264,24 @@ impl Command {
             New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-            || matches!(self, What | AddParts | Guide | Script | Check)
-            || matches!(self, Route | Arrange);
+            || matches!(self, What | AddParts | MakePart | Guide | Script | Check)
+            || matches!(self, Route | Arrange | Look | Signal | Print);
         !looks
+    }
+
+    /// Whether it leaves the design as it is, so that it can be used where one only looks.
+    fn only_looks(self) -> bool {
+        use Command::*;
+        let views = matches!(self, Fit | Flip | Front | Back | Copper | Default | Space | Switch)
+            || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack | Panels)
+            || matches!(self, OpenSheet | SheetAbove | NextSheet | PreviousSheet | SelectNet)
+            || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer);
+        views
+            || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
+            || matches!(
+                self,
+                Look | What | Preferences | AddParts | MakePart | Signal | Variants | Print
+            )
     }
 
     /// Whether it is for the flat board only.
@@ -354,13 +386,17 @@ pub struct App {
     system_scale: f32,
     pub review: Option<Review>,
     pub(crate) making: Option<Making>,
+    pub(crate) printing: Option<Printing>,
+    pub(crate) wishes: Wishes,
     pub(crate) tidying: Option<Tidying>,
+    pub(crate) around: Around,
     /// Footprints are to be given to all parts once the libraries are there.
     pub(crate) usual: bool,
     pub auto: Auto,
     pub(crate) layouts: Layouts,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
+    pub(crate) new_part: NewPart,
     /// Where the user's own parts are, if not in the usual folder.
     pub own_parts: Option<PathBuf>,
     /// Saving that waits, and what comes after it.
@@ -370,9 +406,14 @@ pub struct App {
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
     pub(crate) chooser: Option<Chooser>,
+    pub(crate) blocks: Option<Blocks>,
+    pub(crate) variants: Option<Variants>,
+    pub(crate) followed: Option<Box<Followed>>,
     pub(crate) shelves: Shelves,
     /// The schematic was changed since the board was updated from it.
     pub(crate) behind: bool,
+    /// Once the board is updated, its new parts are to be placed and joined as well.
+    pub(crate) whole: bool,
     pub(crate) moving: Option<Moving>,
     /// About the tracks that are laid.
     pub(crate) advice: Advice,
@@ -424,6 +465,8 @@ pub struct App {
     /// The start screen is seen, although something is open.
     pub(crate) at_start: bool,
     pub kept: Kept,
+    /// Whether one only looks, and nothing can be changed.
+    pub looking: Looking,
     /// The folder in which new projects are made without asking.
     pub home: Option<PathBuf>,
     /// Keeps what is not saved, if there is a place for that.
@@ -452,20 +495,28 @@ impl App {
             system_scale: scale as f32,
             review: None,
             making: None,
+            printing: None,
+            wishes: Wishes::default(),
             tidying: None,
+            around: Around::default(),
             usual: false,
             auto: Auto::default(),
             layouts: Layouts::default(),
             arrival: None,
             adding: Adding::default(),
+            new_part: NewPart::default(),
             own_parts: None,
             saving: None,
             checks: Checks::default(),
             numbering: None,
             made: None,
             chooser: None,
+            blocks: None,
+            variants: None,
+            followed: None,
             shelves: Shelves::default(),
             behind: false,
+            whole: false,
             moving: None,
             advice: Advice::default(),
             drawing: None,
@@ -503,6 +554,7 @@ impl App {
             scripts: Scripts::default(),
             at_start: false,
             kept: Kept::default(),
+            looking: Looking::No,
             home: None,
             rescue: None,
             recovering: Vec::new(),
@@ -599,7 +651,7 @@ impl App {
         self.requests.push(Request::Recent);
         let file = file_of(doc.path.clone());
         self.recent.retain(|p| *p != file);
-        self.recent.insert(0, file);
+        self.recent.insert(0, file.clone());
         self.recent.truncate(crate::recent::MOST);
         let warnings = doc.pages.as_ref().map_or(0, |p| p.design.warnings.len());
         let unread = doc.board.warnings.len() + warnings;
@@ -617,6 +669,7 @@ impl App {
             self.camera.jump(view, self.insets());
         }
         (self.moving, self.drawing) = (None, None);
+        self.look_at_seal(&file);
         self.after_change();
         self.load_other();
     }
@@ -696,7 +749,7 @@ impl App {
     }
 
     /// The sheet behind the sheet symbol that is selected.
-    fn on_sheet_symbol(&self) -> Option<usize> {
+    pub(crate) fn on_sheet_symbol(&self) -> Option<usize> {
         let doc = self.doc.as_ref()?;
         match (&doc.pages, doc.selection.as_slice()) {
             (Some(pages), [Target::Part(p)]) => pages.below(pages.owner(*p)),
@@ -767,7 +820,11 @@ impl App {
             return self.look_at_selection();
         }
         let Some(doc) = &self.doc else { return };
-        let area = doc.bounds_of(&doc.selection);
+        self.zoom_to(doc.bounds_of(&doc.selection));
+    }
+
+    pub(crate) fn zoom_to(&mut self, area: Rect) {
+        let Some(doc) = &self.doc else { return };
         if area.is_empty() {
             return;
         }
@@ -781,6 +838,9 @@ impl App {
 
     pub fn run(&mut self, command: Command) {
         if !command.fits(self.doc.as_ref()) {
+            return;
+        }
+        if !command.only_looks() && self.refuses() {
             return;
         }
         if command != Command::What {
@@ -826,7 +886,11 @@ impl App {
             Command::Redo => self.undo_or_redo(false),
             Command::Move => self.pick_up(false, None),
             Command::Follow => self.follow_or_not(),
-            Command::Duplicate => self.pick_up(true, None),
+            Command::Duplicate => {
+                if !self.repeat_sheets() {
+                    self.pick_up(true, None);
+                }
+            }
             Command::Copy => drop(self.copy()),
             Command::Cut => self.cut(),
             Command::Paste => self.requests.push(Request::Paste),
@@ -862,6 +926,7 @@ impl App {
             Command::Flip if self.in_space() => self.flip_space(),
             Command::Flip => self.flip(),
             Command::SelectNet => self.select_net(),
+            Command::Signal => self.follow_signal(),
             Command::OpenSheet => self.open_selected_sheet(),
             Command::SheetAbove => self.show_sheet_above(),
             Command::NextSheet => self.step_sheet(1),
@@ -880,11 +945,20 @@ impl App {
                 self.requests.push(Request::Prefs);
             }
             Command::Preferences => self.open_prefs(),
+            Command::Look => self.look_or_not(),
             Command::Switch => self.switch(),
-            Command::Update => self.review_update(),
+            Command::Update => {
+                self.whole = false;
+                self.review_update();
+            }
+            Command::Whole => self.make_whole(),
             Command::Make => self.make_files(),
+            Command::Print => self.print(),
             Command::Number => self.number_parts(),
             Command::Tidy => self.tidy_page(),
+            Command::Around => self.draw_around(),
+            Command::Blocks => self.open_blocks(),
+            Command::Variants => self.open_variants(),
             Command::Usual => self.usual_footprints(),
             Command::Check => self.checks.open = !self.checks.open,
             Command::Fill => self.fill_copper(),
@@ -895,7 +969,8 @@ impl App {
             Command::Loose => self.loose = !self.loose,
             Command::What => self.ask_what(),
             Command::Guide => self.guide_or_not(),
-            Command::AddParts => self.requests.push(Request::ChooseParts),
+            Command::AddParts => self.choose_part_files(),
+            Command::MakePart => self.make_part(),
             Command::Script => self.script_or_not(),
             Command::Reload => {
                 self.shelves.forget();
@@ -980,6 +1055,9 @@ impl App {
             // What is said about a move, and its lines, were laid out before it went on.
             self.pass(0.0);
         }
+        if let Some(f) = &mut self.followed {
+            f.advance(dt);
+        }
         self.watch_scripts();
         self.look_at_nets();
         self.look_for_loose();
@@ -990,6 +1068,7 @@ impl App {
         self.look_at_layouts();
         self.look_at_auto();
         self.finish_tidying();
+        self.look_around();
         self.look_at_checks();
         self.look_at_new_parts();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
@@ -1114,10 +1193,15 @@ impl App {
             || self.menu.is_some()
             || self.review.is_some()
             || self.making.is_some()
+            || self.printing.is_some()
             || self.arrival.is_some()
             || self.adding.is_open()
+            || self.new_part.open
             || self.numbering.is_some()
             || self.prefs_open
+            || self.followed.is_some()
+            || self.blocks.is_some()
+            || self.variants.is_some()
             || self.chooser.is_some()
     }
 
@@ -1125,10 +1209,13 @@ impl App {
     pub(crate) fn takes_text(&self) -> bool {
         self.palette.is_some()
             || self.chooser.is_some()
+            || self.blocks.is_some()
+            || self.variants.is_some()
             || self.typing.is_some()
             || self.menu.as_ref().is_some_and(|m| m.is_long())
             || self.asks_for_words()
             || self.scripts.has_focus()
+            || self.new_part.open
     }
 
     /// Copies what is picked in the open field, takes it out, or puts something in.
@@ -1140,6 +1227,9 @@ impl App {
         let words = self.drawing.as_mut().and_then(Drawing::line);
         let query = self.palette.as_mut().map(|p| p.query_mut());
         let query = query.or(self.chooser.as_mut().map(|c| c.query_mut()));
+        let query = query.or(self.blocks.as_mut().map(|b| b.query_mut()));
+        let query = query.or(self.variants.as_mut().map(|v| v.query_mut()));
+        let query = query.or(self.new_part.line());
         let script = self.scripts.line();
         let Some(line) = query.or(typing).or(words).or(script) else {
             return;
@@ -1161,9 +1251,11 @@ impl App {
         if mods.command || mods.alt || self.takes_text() || self.palette.is_some() {
             return false;
         }
-        let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
-        let is_alone =
-            asks || self.prefs_open || self.adding.is_open() || self.is_at_start();
+        let asks = self.question.is_some()
+            || self.review.is_some()
+            || self.making.is_some()
+            || self.printing.is_some();
+        let is_alone = asks || self.prefs_open || self.adding.is_open() || self.is_at_start();
         if key == Key::F6 {
             self.ui.focus_next(mods.shift);
             return true;
@@ -1188,10 +1280,14 @@ impl App {
         if self.steps(key) {
             return;
         }
-        let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
+        let asks = self.question.is_some()
+            || self.review.is_some()
+            || self.making.is_some()
+            || self.printing.is_some();
         if asks
             || self.adding.is_open()
             || self.arrival.is_some()
+            || self.followed.is_some()
             || self.numbering.is_some()
             || self.prefs_open
         {
@@ -1202,7 +1298,11 @@ impl App {
         if self.takes_text() && mods.command && clipboard {
             return self.use_clipboard(key);
         }
-        if self.chooser.is_some() {
+        if self.chooser.is_some()
+            || self.blocks.is_some()
+            || self.variants.is_some()
+            || self.new_part.open
+        {
             return self.ui.input.keys.push(key);
         }
         if self.palette.is_none() && self.menu.is_none() && self.scripts.takes(key, mods) {
@@ -1259,7 +1359,7 @@ impl App {
             (true, Key::Letter('n')) if mods.shift => Command::Window,
             (true, Key::Letter('n')) => Command::New,
             (true, Key::Letter('o')) => Command::Open,
-            (true, Key::Letter('k' | 'f' | 'p')) => Command::Search,
+            (true, Key::Letter('k' | 'f')) => Command::Search,
             (true, Key::Letter('r')) | (false, Key::F5) => Command::Reload,
             (true, Key::Letter('s')) => Command::Save,
             (true, Key::Letter('z')) if mods.shift => Command::Redo,
@@ -1271,6 +1371,8 @@ impl App {
             (true, Key::Letter('v')) => Command::Paste,
             (true, Key::Letter(',')) => Command::Preferences,
             (true, Key::Letter('m')) => Command::Make,
+            (true, Key::Letter('p')) => Command::Print,
+            (true, Key::Letter('l')) => Command::Look,
             (true, _) => return,
             (_, Key::Letter('m')) if mods.shift => Command::Arrange,
             (_, Key::Letter('m')) => Command::Move,
@@ -1283,21 +1385,24 @@ impl App {
             (_, Key::Letter('t')) if self.on_schematic() => Command::Text,
             (_, Key::Letter('t')) if self.has_selection() => Command::Follow,
             (_, Key::Letter('t')) => Command::BoardText,
+            (_, Key::Letter('a')) if mods.shift && self.on_schematic() => Command::Around,
             (_, Key::Letter('a')) => Command::Part,
             (_, Key::Letter('d')) if mods.shift => Command::Arc,
+            (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) if !self.on_schematic() => Command::Zone,
             (_, Key::Letter('o')) if self.on_schematic() => Command::Fields,
             (_, Key::Letter('o')) => Command::Outline,
             (_, Key::Letter('d')) => Command::Line,
+            (_, Key::Letter('s')) if self.on_schematic() => Command::Signal,
             (_, Key::Letter('s')) => Command::Rectangle,
             (_, Key::Letter('c')) => Command::Circle,
             (_, Key::Letter('g')) => Command::Polygon,
-            (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) => Command::Power,
             (_, Key::Letter('w')) if self.on_schematic() => Command::Wire,
             (_, Key::Letter('w')) if mods.shift => Command::Route,
             (_, Key::Letter('w')) => Command::Track,
             (_, Key::Letter('b')) if !self.on_schematic() => Command::Fill,
+            (_, Key::Letter('b')) if mods.shift => Command::Blocks,
             (_, Key::Letter('b')) => Command::Bus,
             (_, Key::Letter('x')) => Command::Unused,
             (_, Key::Delete | Key::Backspace) => Command::Delete,
@@ -1318,6 +1423,7 @@ impl App {
             (_, Key::F1) => Command::Guide,
             (_, Key::Letter('?')) => Command::What,
             (_, Key::F(7)) => Command::Check,
+            (_, Key::F8) if mods.shift => Command::Whole,
             (_, Key::F8) => Command::Update,
             (_, Key::F9) => Command::Script,
             (_, Key::Tab) => Command::Switch,
@@ -1336,6 +1442,7 @@ impl App {
                 return;
             }
             (_, Key::Letter('e')) => Command::Edit,
+            (_, Key::Letter('v')) if mods.shift => Command::Variants,
             (_, Key::Letter('v')) => Command::Value,
             (_, Key::Enter) if self.on_sheet_symbol().is_some() => Command::OpenSheet,
             (_, Key::Enter) => Command::Edit,
@@ -1383,6 +1490,7 @@ impl App {
         }
         self.labels();
         self.loose_lines();
+        self.cross_out();
         self.draw_mark();
         self.draw_hand();
         self.guide_marks();
@@ -1426,7 +1534,10 @@ impl App {
                 self.drag = Some(Drag::Pan { last: p });
             }
             Some(Drag::Press { start }) if (p[0] - start[0]).hypot(p[1] - start[1]) > steady => {
-                if self.pull_wire(start) {
+                if self.looks_only() {
+                    // There is nothing to move, so the page itself does.
+                    self.drag = Some(Drag::Pan { last: p });
+                } else if self.pull_wire(start) {
                     self.draw_to(p);
                 } else if self.starts_move(start) {
                     self.pick_up(false, Some(start));
@@ -1620,6 +1731,12 @@ impl App {
             c.fresh = false;
             stage.set(Part::Sample, c.sample().map(|s| &s.scene));
         }
+        if let Some(scene) = self.followed.as_mut().and_then(|f| f.new_scene()) {
+            stage.set(Part::Sample, Some(scene));
+        }
+        if self.new_part.open && std::mem::take(&mut self.new_part.fresh) {
+            stage.set(Part::Sample, self.new_part.sample().map(|s| &s.scene));
+        }
         if let Some(doc) = &self.doc {
             let trial = self.trial();
             if changed.board {
@@ -1704,8 +1821,10 @@ impl App {
         }
         // The lines of a schematic would fade away from afar.
         let thinnest = if self.on_schematic() { self.ui.scale } else { 0.0 };
-        let sample = self.sample_view().and_then(|(view, corner)| {
-            let paints = self.chooser.as_ref()?.sample()?.paints.clone();
+        let followed = self.followed.as_ref().and_then(|f| f.sample(self.ui.scale));
+        let sample = followed.or_else(|| {
+            let (view, corner) = self.sample_view()?;
+            let paints = self.shown_sample()?.0.paints.clone();
             Some(Sample { view, corner, paints })
         });
         let frame = Frame {
@@ -1722,6 +1841,7 @@ impl App {
         blurred
             || goes_on
             || self.camera.moving()
+            || self.followed.as_ref().is_some_and(|f| f.is_moving())
             || self.ui.moving
             || self.ui.letters.is_full()
             || self.loading.is_some()

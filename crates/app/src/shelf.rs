@@ -440,8 +440,8 @@ impl Shelf {
 #[derive(Default)]
 pub(crate) struct Fit {
     /// Names with `*` and `?`, as the symbol gives them.
-    filters: Vec<String>,
-    pins: usize,
+    pub filters: Vec<String>,
+    pub pins: usize,
     /// What parts with the same symbol have.
     alike: HashSet<String>,
 }

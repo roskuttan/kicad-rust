@@ -1,0 +1,18 @@
+[package]
+name = "ecad-eagle"
+description = "Reads designs and libraries of Autodesk Eagle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-geom.workspace = true
+ecad-import.workspace = true
+ecad-poly.workspace = true
+ecad-project.workspace = true
+ecad-sexpr.workspace = true
+ecad-text.workspace = true
+
+[lints]
+workspace = true

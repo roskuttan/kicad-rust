@@ -162,8 +162,13 @@ fn finds_a_free_place_near_a_point() {
 
 #[test]
 fn undo_goes_back_exactly() {
-    let board = board();
-    let problem = Problem::new(&board, Roles::of(&board), &Options { both_sides: true, ..Options::default() });
+    for board in [board(), channels()] {
+        undo_goes_back_on(&board);
+    }
+}
+
+fn undo_goes_back_on(board: &Board) {
+    let problem = Problem::new(board, Roles::of(board), &Options { both_sides: true, ..Options::default() });
     let moves = Moves::new(&problem, true);
     let mut random = Random::new(3);
     let mut now = State::new(&problem, anneal::scatter(&problem, &mut random));
@@ -335,4 +340,65 @@ fn layouts_are_judged_by_their_tracks() {
     // The board that was given stays as it was.
     let place = |b: &Board| b.footprints.iter().map(|f| f.pads[0].position).collect::<Vec<_>>();
     assert_ne!(place(&finished), place(&board));
+}
+
+/// Three times the same sheet, each with a chip, its capacitor, a resistor and two knobs, and a
+/// connector that all of them lead to.
+fn channels() -> Board {
+    let mut text = String::from(
+        r#"(kicad_pcb (version 20250114) (generator "test") (general (thickness 1.6)) (paper "A4")
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (31 "F.CrtYd" user "F.Courtyard")
+        (35 "F.Fab" user) (25 "Edge.Cuts" user)) (net 0 "")
+        (gr_rect (start 0 0) (end 80 60) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))"#,
+    );
+    let mut part = |name: &str, value: &str, path: &str, (w, h): (f64, f64), nets: &[String]| {
+        let pads: String = nets.iter().enumerate().map(|(i, net)| format!(
+            r#"(pad "{}" thru_hole circle (at {} 0) (size 1.2 1.2) (drill 0.7) (layers "*.Cu") (net "{net}"))"#,
+            i + 1, (i as f64 - (nets.len() - 1) as f64 / 2.0) * 2.0,
+        )).collect();
+        text += &format!(
+            r#"(footprint "test:{value}" (layer "F.Cu") (at 90 10) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS"))
+            (property "Value" "{value}" (at 0 0) (layer "F.Fab")) (path "{path}")
+            (fp_rect (start -{w} -{h}) (end {w} {h}) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd")) {pads})"#
+        );
+    };
+    let net = |c: usize, n: &str| format!("/CH{c}/{n}");
+    for c in 1..=3 {
+        let (sheet, gnd, vcc) = (format!("/sheet-{c}"), "GND".to_owned(), "VCC".to_owned());
+        let at = |symbol: &str| format!("{sheet}/{symbol}");
+        part(&format!("U{c}"), "LM358", &at("u"), (5.0, 3.0), &[net(c, "a"), net(c, "b"), gnd.clone(), vcc.clone()]);
+        part(&format!("C{c}"), "100n", &at("c"), (2.0, 1.0), &[vcc.clone(), gnd.clone()]);
+        part(&format!("R{c}"), "10k", &at("r"), (2.0, 1.0), &[net(c, "a"), net(c, "x")]);
+        part(&format!("RV{}", 2 * c), "knob", &at("v"), (5.0, 5.0), &[net(c, "x"), net(c, "b"), gnd.clone()]);
+        part(&format!("RV{}", 2 * c + 1), "knob", &at("w"), (5.0, 5.0), &[net(c, "b"), net(c, "out"), gnd]);
+    }
+    part("J1", "plug", "/j", (6.0, 2.0), &[net(1, "out"), net(2, "out"), net(3, "out"), "GND".into(), "VCC".into()]);
+    Board::parse(text + ")").unwrap()
+}
+
+#[test]
+fn channels_look_alike() {
+    let mut board = channels();
+    let options = Options { count: 1, ..Options::default() };
+    let best = arrange(&board, Roles::of(&board), &options, &|_| true).remove(0);
+    assert!(best.no_room.is_empty());
+    board.edit("Place", |e| best.apply(e)).unwrap();
+    let at = |name: &str| {
+        let f = board.footprint(name).unwrap();
+        (f.transform.translate, f.transform.rotate.normalized())
+    };
+    let names = |c: usize| [format!("U{c}"), format!("C{c}"), format!("R{c}"), format!("RV{}", 2 * c), format!("RV{}", 2 * c + 1)];
+    let mut apart = Vec::new();
+    for c in 2..=3 {
+        let by: Vec<_> = names(1).iter().zip(&names(c)).map(|(a, b)| {
+            assert_eq!(at(a).1, at(b).1, "{b} is turned another way than {a}");
+            at(b).0 - at(a).0
+        }).collect();
+        assert!(by.iter().all(|b| *b == by[0]), "channel {c}: {by:?}");
+        apart.push(by[0]);
+    }
+    // They stand in a row or a column, or in an angle.
+    let in_line = |p: &ecad_geom::Pt| p.x == 0 || p.y == 0;
+    let last = apart[1] - apart[0];
+    assert!([apart[0], apart[1], last].iter().filter(|p| in_line(p)).count() >= 2, "{apart:?}");
 }
