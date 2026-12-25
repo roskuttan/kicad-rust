@@ -384,6 +384,8 @@ pub struct App {
     pub(crate) loading_other: Option<LoadingHalf>,
     /// In pixels.
     pub pointer: Option<Point>,
+    /// Where the arrow keys point to, while they do.
+    pub hand: Option<Pt>,
     pub(crate) drag: Option<Drag>,
     pub palette_pointer: Option<[f32; 2]>,
     /// The button that the pointer rests on, which says what it does.
@@ -461,6 +463,7 @@ impl App {
             other: None,
             loading_other: None,
             pointer: None,
+            hand: None,
             drag: None,
             palette_pointer: None,
             tip: None,
@@ -916,7 +919,12 @@ impl App {
         self.follow_path();
         self.finish_script();
         self.camera.advance(dt);
+        self.keep_hand();
         for e in events {
+            if e == Event::Key(Key::Enter) && self.hand_clicks() {
+                self.click_at_hand();
+                continue;
+            }
             let step = matches!(e, Event::Press(_) | Event::Release(_) | Event::Key(_));
             self.take(e);
             if step {
@@ -951,6 +959,7 @@ impl App {
         let k = self.ui.scale;
         match e {
             Event::Pointer(p) => {
+                self.drop_hand();
                 self.pointer = Some(p);
                 self.ui.input.pointer = Some([p[0] as f32 / k, p[1] as f32 / k]);
             }
@@ -1048,8 +1057,12 @@ impl App {
     }
 
     pub(crate) fn over_ui(&self) -> bool {
-        self.ui.covered
-            || self.palette.is_some()
+        self.ui.covered || self.in_window()
+    }
+
+    /// Whether something lies over the design and wants an answer first.
+    pub(crate) fn in_window(&self) -> bool {
+        self.palette.is_some()
             || self.question.is_some()
             || self.menu.is_some()
             || self.review.is_some()
@@ -1061,7 +1074,7 @@ impl App {
     }
 
     /// Whether letters are typed into something, and are not commands.
-    fn takes_text(&self) -> bool {
+    pub(crate) fn takes_text(&self) -> bool {
         self.palette.is_some()
             || self.chooser.is_some()
             || self.typing.is_some()
@@ -1173,6 +1186,9 @@ impl App {
             }
             return;
         }
+        if self.point_key(key, mods) {
+            return;
+        }
         match self.hear(key) {
             Heard::Run(command) if self.turn_drawn(command) => return,
             Heard::Run(command) => return self.run(command),
@@ -1251,6 +1267,7 @@ impl App {
                 return;
             }
             (_, Key::Escape) => {
+                self.drop_hand();
                 if !self.cancel_move() && self.drag.take().is_none() && !self.stop_reading() {
                     self.select(Vec::new());
                 }
@@ -1305,6 +1322,7 @@ impl App {
         self.labels();
         self.loose_lines();
         self.draw_mark();
+        self.draw_hand();
         self.guide_marks();
         self.selection_box();
         self.interface(window);

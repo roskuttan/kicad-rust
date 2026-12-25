@@ -3,9 +3,12 @@
 
 mod library;
 mod lines;
+mod page;
+mod project;
 mod write;
 
 pub use library::{Library, Symbol};
+pub use project::{Failure, schematic};
 use std::fmt;
 
 /// What is wrong with a file, and where.

@@ -1,6 +1,7 @@
 mod advice;
 mod around;
 mod arrange;
+mod convert;
 mod draw;
 mod drc;
 mod erc;
@@ -32,6 +33,8 @@ ecad: tools for KiCad boards and schematics
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
   ecad info PATH...             what is on a board, or what we cannot read on many
   ecad import FILE [FOLDER]     make a project of a design from another program: Altium boards
+  ecad convert FILE...          make files of today from .sch and .lib files of KiCad 5 and older
+      --replace                 even if there are such files already
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
       --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
   ecad netlist SCHEMATIC        what connects to what, under KiCad's net names
@@ -99,6 +102,7 @@ fn main() -> ExitCode {
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
         ["import", file] => import::run(file, None),
         ["import", file, folder] => import::run(file, Some(folder)),
+        ["convert", files @ ..] if !files.is_empty() => convert::run(files),
         ["netlist", schematic] => netlist::run(schematic),
         ["simulate", schematic, options @ ..] => simulate::run(schematic, options),
         ["erc", schematic, options @ ..] => erc::run(schematic, options),

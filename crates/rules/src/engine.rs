@@ -448,13 +448,15 @@ impl<'c, 'a> Question<'c, 'a> {
             Kind::Clearance | Kind::HoleClearance => {
                 let mut best = (0, String::new());
                 let items = [Some(self.cx.a), self.cx.b];
-                for (item, other_off_copper) in items.into_iter().zip([self.off_copper[1], self.off_copper[0]]) {
+                let others_off_copper = [self.off_copper[1], self.off_copper[0]];
+                for (i, (item, other_off_copper)) in items.into_iter().zip(others_off_copper).enumerate() {
                     let Some(Item::Pad(f, p)) = item.filter(|_| !other_off_copper) else { continue };
                     let of_footprint = || locals.footprint(f).and_then(|l| l.clearance);
                     let wish = p.clearance.map(|c| (c, "pad".to_owned()));
                     let wish = wish.or_else(|| Some((of_footprint()?, format!("footprint {}", f.reference()))));
+                    // Imported boards have wishes below zero. Of the second item, such a wish is ignored.
                     if let Some(wish) = wish
-                        && (wish.0 > best.0 || best.1.is_empty())
+                        && (i == 0 || wish.0 > best.0)
                     {
                         best = wish;
                     }

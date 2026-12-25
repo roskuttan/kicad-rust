@@ -8,9 +8,8 @@
 use crate::Advisor;
 use crate::mm;
 use crate::text::{count, number};
-use ecad_arrange::place_near;
 use ecad_board::{Board, NetId};
-use ecad_geom::{Angle, MM, Nm, Pt, pt};
+use ecad_geom::{MM, Nm, Pt, pt};
 use ecad_guide::{Basis, Fix, Level, Mark, Tip};
 use ecad_roles::{BondKind, Kind, NetKind, Pad, PadRef};
 use ecad_schematic::PinKind;
@@ -80,6 +79,7 @@ impl Advisor {
             let nodes: Vec<NodeId> = nodes.collect();
             tips.push(self.far_away(worst, rest.len() - 1, &at).about(nodes));
         }
+        tips.extend(self.crystals(board));
         tips
     }
 
@@ -263,19 +263,13 @@ impl Advisor {
                 && self.ground_pad(b.from.part).is_some()
         };
         let own = self.roles.bonds.iter().filter(is_for_this).map(|b| b.from);
-        let free = own.filter(|r| {
-            let part = &board.footprints[r.part as usize];
-            !part.locked && !part.pads.iter().any(|p| self.room.has_track(p.position, p.net))
-        });
+        let free = own.filter(|r| self.is_free(board, r.part));
         let capacitor = free.min_by(|a, b| {
             mm(at(*a), at(rail.pin)).total_cmp(&mm(at(*b), at(rail.pin))).then(a.cmp(b))
         })?;
-        let part = &board.footprints[capacitor.part as usize];
         let target = at(rail.pin);
-        let (to, angle) =
-            place_near(board, self.roles.clone(), part.node, capacitor.pad as usize, target)?;
-        let turn = Angle(angle.0 - part.transform.rotate.0).normalized();
-        let moved = (at(capacitor) - part.transform.translate).rotated(turn) + to;
+        let shift = self.bring(board, capacitor, target)?;
+        let moved = shift.moved(at(capacitor));
         let across = self.ground_pad(capacitor.part).map_or(0.0, |g| mm(at(g), at(capacitor)));
         let inductance = self.loop_through(rail.net, [target, moved], across);
         let better = Nearest { pad: capacitor, away: mm(moved, target), inductance };
@@ -287,13 +281,7 @@ impl Advisor {
             self.roles.part(capacitor).reference,
             self.roles.part(rail.pin).reference
         );
-        let (node, from) = ([part.node], part.transform.translate);
-        let change = move |e: &mut ecad_board::Edit| {
-            if turn.0 != 0.0 {
-                e.rotate(&node, from, turn)?;
-            }
-            e.translate(&node, pt(to.x - from.x, to.y - from.y))
-        };
+        let change = move |e: &mut ecad_board::Edit| shift.apply(e);
         Some(Fix::board(&label, change).with_ghost(vec![Mark::point(moved)]))
     }
 }

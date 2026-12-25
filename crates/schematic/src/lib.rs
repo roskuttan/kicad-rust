@@ -31,7 +31,7 @@ mod wiring;
 
 pub use classes::Classes;
 pub use components::{Audience, Component, Simulated, Terminal};
-pub use design::{Design, LoadError, Part, PlacedPin, Sheet};
+pub use design::{Design, is_old, LoadError, Part, PlacedPin, Sheet};
 pub use ecad_edit::EditError;
 pub use edit::Edit;
 pub use edit_all::EditAll;
