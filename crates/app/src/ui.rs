@@ -354,6 +354,13 @@ impl Ui {
         run.width / k
     }
 
+    /// Writes text as it is, without marks for names, around the height `y`.
+    pub fn plain(&mut self, x: f32, y: f32, text: &str, style: TextStyle) {
+        let run = self.layout(text, style);
+        let k = self.scale;
+        self.glyphs(&run, x * k, y * k + style.size * k * 0.727 / 2.0, style.color);
+    }
+
     /// Writes text in as many lines as it needs, `step` apart, but not below the area. Gives the
     /// height that was used.
     pub fn paragraph(&mut self, area: Area, text: &str, step: f32, style: TextStyle) -> f32 {

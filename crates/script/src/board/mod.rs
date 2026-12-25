@@ -48,7 +48,7 @@ pub static WORDS: LazyLock<Words> = LazyLock::new(|| {
 board board
 selected list
 part(ref:str) part
-parts(pattern:str=,side:str=,value:str=,net:net|str=) list
+parts(pattern:str|list=,side:str=,value:str=,net:net|str=) list
 add(footprint:str,ref:str,x:num|list=,y:num=,rot:num=,side:str=,value:str=) +part
 footprints(pattern:str) list
 net(name:str,new:bool=) net

@@ -228,6 +228,7 @@ impl App {
     /// Opens the card, or closes it.
     pub(crate) fn guide_or_not(&mut self) {
         self.guide.shown = !self.guide.shown;
+        self.scripts.hide();
         (self.guide.stage, self.guide.chosen) = (None, None);
     }
 
@@ -238,6 +239,7 @@ impl App {
             return;
         }
         (self.guide.shown, self.guide.stage, self.guide.chosen) = (true, Some(stage), None);
+        self.scripts.hide();
         match stage {
             Stage::Schematic => self.go_to_half(true),
             Stage::Placement | Stage::Tracks | Stage::Check => self.go_to_half(false),
@@ -399,7 +401,8 @@ impl App {
             Act::PlacePart => ("Place a part", Command::Part),
             Act::UpdateBoard => ("Update the board", Command::Update),
             Act::RouteAll => ("Next connection", Command::NextLoose),
-            Act::Tip(_) | Act::PlaceAll | Act::Check | Act::Make => return None,
+            Act::Make => ("Make the files", Command::Make),
+            Act::Tip(_) | Act::PlaceAll | Act::Check => return None,
         })
     }
 }
