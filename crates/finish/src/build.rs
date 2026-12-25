@@ -1,7 +1,8 @@
 //! Makes a board of a schematic, or brings one up to date, with all parts placed and connected.
 
 use crate::doubts::{About, Doubt, count, doubts};
-use ecad_arrange::{Options, place_and_route};
+use crate::ground::add_ground;
+use ecad_arrange::{Options, Trial, place_and_route};
 use ecad_autoroute::route;
 use ecad_board::{Board, EditError};
 use ecad_compute::{Compute, Watch};
@@ -47,6 +48,9 @@ pub fn build(
         let found = place_and_route(&board, &roles, &options, compute, watch)?;
         if let Some(best) = found.first() {
             board = best.finished()?;
+            if there.is_empty() {
+                board = with_ground(best, board, &roles, compute, watch)?;
+            }
         }
     }
     if board.footprints.iter().any(|f| !f.pads.is_empty()) {
@@ -65,6 +69,29 @@ pub fn build(
     }
     all.extend(doubts(&board, false));
     Ok(Built { board, update, doubts: all })
+}
+
+/// The board with ground on both sides. With it most tracks to ground are not needed, so all tracks
+/// are searched anew, and taken if no more connections stay open than in `routed`.
+fn with_ground(
+    layout: &Trial,
+    mut routed: Board,
+    roles: &Roles,
+    compute: &Compute,
+    watch: &Watch,
+) -> Result<Board, EditError> {
+    let mut board = layout.placed().clone();
+    if !add_ground(&mut board, roles)? {
+        return Ok(routed);
+    }
+    let rules = Rules::load(&board, &Places::new(&board));
+    let found = route(&board, &rules, compute, watch);
+    if found.open.len() <= layout.routed.open.len() {
+        found.copper.add_to(&mut board)?;
+        return Ok(board);
+    }
+    add_ground(&mut routed, roles)?;
+    Ok(routed)
 }
 
 /// Parts for which there was no footprint.

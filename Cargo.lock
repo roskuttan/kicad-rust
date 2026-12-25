@@ -883,6 +883,7 @@ dependencies = [
  "ecad-fill",
  "ecad-geom",
  "ecad-library",
+ "ecad-poly",
  "ecad-roles",
  "ecad-rules",
  "ecad-schematic",
