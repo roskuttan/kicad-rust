@@ -94,6 +94,9 @@ impl Searchable {
         let usual = match library.as_str() {
             "device" => 260,
             "power" | "connector_generic" | "switch" => 60,
+            // Nothing that can be bought.
+            "simulation_spice" => -500,
+            l if l.ends_with("_ieee") => -80,
             // The sizes that are soldered most.
             _ if has("_0603_") => 60,
             _ if has("_0805_") => 55,

@@ -173,6 +173,13 @@ fn symbols_are_found_the_way_people_type() {
     );
 }
 
+#[test]
+fn real_parts_come_before_models() {
+    let all = searchable(&built_in().symbols);
+    assert!(find(&all, "opamp")[0].starts_with("Amplifier_Operational:"));
+    assert!(find(&all, "74hc00")[0].starts_with("74xx:"));
+}
+
 /// A part that no library has must not turn into another one.
 #[test]
 fn other_numbers_are_other_parts() {
