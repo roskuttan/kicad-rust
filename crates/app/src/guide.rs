@@ -28,6 +28,8 @@ pub struct Guide {
     /// When to look at the design again.
     due: Option<f64>,
     asked: Option<Receiver<Found>>,
+    /// The board was checked, and the path does not know of it yet.
+    pub is_checked: bool,
     known: Known,
     /// The advice as it was the last time.
     advice: Advice,
@@ -198,6 +200,9 @@ enum From {
     Kept(Advice),
 }
 
+/// What a check of the board has found: a tip for each kind, and in how many places.
+pub(crate) type Checked = (Vec<Tip>, usize);
+
 /// A project as it was at one moment.
 struct Snapshot {
     schematic: Option<(Design, Arc<Nets>)>,
@@ -208,12 +213,13 @@ struct Snapshot {
     known: Known,
     /// The advice of the last time.
     advice: Advice,
+    checked: Option<Checked>,
 }
 
 impl Snapshot {
     fn look(&self, advice: From) -> Found {
         let schematic = self.schematic.as_ref().map(|(d, n)| (d, &**n));
-        look(schematic, self.board.as_deref(), self.course, self.made, advice)
+        look(schematic, self.board.as_deref(), self.course, self.made, self.checked.clone(), advice)
     }
 }
 
@@ -222,6 +228,7 @@ fn look(
     board: Option<&Board>,
     course: Option<&Course>,
     made: bool,
+    checked: Option<Checked>,
     advice: From,
 ) -> Found {
     let is_early = matches!(advice, From::Kept(_));
@@ -229,7 +236,12 @@ fn look(
         From::Kept(advice) => advice,
         From::Anew(known) => board.map_or(Advice::default(), |b| Advice::of(b, &known)),
     };
-    let path = Path::of(schematic, board).unchecked();
+    let path = Path::of(schematic, board);
+    let path = match checked {
+        Some((tips, places)) => path.checked(tips, places),
+        // That comes as soon as the board is seen.
+        None => path,
+    };
     let path = path.advised(Stage::Placement, advice.places.clone());
     let path = path.advised(Stage::Tracks, advice.tracks.clone());
     let path = if made { path.made() } else { path };
@@ -272,10 +284,13 @@ impl App {
             }
         }
         let is_time = self.guide.due.is_some_and(|due| due <= self.now);
-        if !is_time || self.loading_other.is_some() || self.doc.is_none() {
+        // The advice still holds after a check, so only the rest is worked out again.
+        let is_idle = self.guide.due.is_none() && self.guide.asked.is_none();
+        let is_checked = is_idle && self.guide.is_checked;
+        if !(is_time || is_checked) || self.loading_other.is_some() || self.doc.is_none() {
             return;
         }
-        self.guide.due = None;
+        (self.guide.due, self.guide.is_checked) = (None, false);
         let schematic = self.halves().find_map(|d| d.pages.as_ref());
         let board = self.halves().find(|d| !d.is_schematic());
         let now = Snapshot {
@@ -285,6 +300,7 @@ impl App {
             made: self.has_made_files(),
             known: self.guide.known.clone(),
             advice: self.guide.advice.clone(),
+            checked: self.mistakes(),
         };
         let (send, asked) = channel();
         let wake = self.wake.clone();
@@ -296,6 +312,9 @@ impl App {
                 return;
             }
             wake();
+            if is_checked {
+                return;
+            }
             let whole = pool.install(|| now.look(From::Anew(now.known.clone())));
             if send.send(whole).is_ok() {
                 wake();
@@ -332,8 +351,8 @@ impl App {
             let schematic = schematic.map(|p| (&p.design, &*p.nets));
             let board = board.map(|d| &*d.board);
             let course = self.guide.run.as_ref().map(|r| r.course);
-            let made = self.has_made_files();
-            self.compute.pool.install(|| look(schematic, board, course, made, advice))
+            let (made, checked) = (self.has_made_files(), self.mistakes());
+            self.compute.pool.install(|| look(schematic, board, course, made, checked, advice))
         };
         self.guide.take(new);
     }
@@ -518,7 +537,8 @@ impl App {
             Act::RouteAll => ("Route all", Command::Route),
             Act::Make => ("Make the files", Command::Make),
             Act::PlaceAll => ("Place all parts", Command::Arrange),
-            Act::Tip(_) | Act::Check => return None,
+            Act::Check => ("Show the list", Command::Check),
+            Act::Tip(_) => return None,
         })
     }
 }
