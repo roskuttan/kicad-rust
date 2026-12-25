@@ -5,6 +5,7 @@ use crate::document::{Document, Target};
 use crate::joins::Rewired;
 use crate::moving::Step;
 use crate::pages::{Owner, PAGE_GRID, Pages, What};
+use crate::trial::Attempt;
 use ecad_geom::{Pt, pt};
 use ecad_scene::Source;
 use ecad_schematic::{Design, DrawingKind, Edit, EditError, Mirror};
@@ -34,9 +35,9 @@ pub(crate) struct Route {
     pub names: Vec<(NodeId, String, String)>,
 }
 
-impl Route {
+impl Attempt for Route {
     /// Gives what was moved, which are the copies if there are any.
-    pub fn apply(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError> {
+    fn apply(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError> {
         let nodes = if self.copy { self.copies(e)? } else { self.nodes.clone() };
         let still = self.by == pt(0, 0);
         if !still && self.follow && !self.copy {
@@ -62,14 +63,25 @@ impl Route {
         Ok(nodes)
     }
 
-    /// Leaves out what was asked for: things that move without their wires come off their nets.
-    pub fn judge(&self, mut r: Rewired) -> Rewired {
+    fn idle(&self) -> Option<Vec<NodeId>> {
+        let idle = self.by == pt(0, 0) && self.steps.is_empty() && !self.copy;
+        idle.then(|| self.nodes.clone())
+    }
+
+    fn is_wired(&self) -> bool {
+        self.wired
+    }
+
+    /// Things that move without their wires come off their nets.
+    fn judge(&self, mut r: Rewired) -> Rewired {
         if !self.follow || self.copy {
             r.cut.clear();
         }
         r
     }
+}
 
+impl Route {
     fn copies(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError> {
         let mut copies = Vec::new();
         for &node in &self.nodes {

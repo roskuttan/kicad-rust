@@ -57,6 +57,9 @@ impl App {
                 let top = if beside { 0.0 } else { bar.bottom() };
                 self.side(window, top + theme::MARGIN);
             }
+            if self.panels && self.on_schematic() {
+                self.toolbox(window);
+            }
             self.status(window);
         } else {
             self.start(window);
@@ -67,6 +70,7 @@ impl App {
         self.progress_note(window);
         self.notices(window);
         self.ui.blocked = false;
+        self.ask_for_words(window);
         self.choose_from_menu(window);
         self.search(window);
         self.ask(window);
@@ -220,7 +224,11 @@ impl App {
         let w = a + b + 32.0;
         let most = window.w - theme::MARGIN - w;
         let x = (under.x + under.w / 2.0 - w / 2.0).min(most).max(theme::MARGIN);
-        let area = Area::new(x, under.bottom() + 12.0, w, 26.0);
+        let mut area = Area::new(x, under.bottom() + 12.0, w, 26.0);
+        // Next to the tools on the left.
+        if under.right() < 60.0 && under.y > BAR + theme::MARGIN {
+            area = Area { x: under.right() + 14.0, y: under.y + 4.0, ..area };
+        }
         self.ui.frame(area, theme::SMALL_RADIUS, theme::HOVER, theme::PANEL_EDGE);
         let inner = area.inset(10.0, 0.0);
         self.ui.text(inner, Side::Left, name, main);
@@ -399,7 +407,7 @@ impl App {
         self.ui.text(row, Side::Right, &grid, text(theme::SMALL, theme::QUIET));
 
         let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
-        let under = self.moving_note().or_else(hovered);
+        let under = self.moving_note().or_else(|| self.drawing_note()).or_else(hovered);
         let lines = [(under, theme::TEXT), (self.move_warning(), theme::WARNING)];
         let mut place = Area::new(area.right() + 8.0, area.y, 0.0, 28.0);
         for (line, color) in lines {
