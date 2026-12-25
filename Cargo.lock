@@ -631,11 +631,13 @@ dependencies = [
 name = "ecad-autoroute"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
  "ecad-board",
  "ecad-compute",
  "ecad-connect",
  "ecad-fill",
  "ecad-geom",
+ "ecad-guide",
  "ecad-poly",
  "ecad-rules",
  "ecad-sexpr",

@@ -87,6 +87,8 @@ pub struct Router<'a> {
     round: usize,
     /// Whether the last few rounds were in vain.
     is_stuck: bool,
+    /// How often something did not fit: its net, layers and place on the grid.
+    did_not_fit: HashMap<(u32, u32, ecad_geom::Pt), u32>,
     pub log: bool,
     started: std::time::Instant,
 }
@@ -155,6 +157,7 @@ impl<'a> Router<'a> {
             first_ones: 0,
             round: 0,
             is_stuck: false,
+            did_not_fit: HashMap::new(),
             log: false,
             started: std::time::Instant::now(),
         }
@@ -185,6 +188,7 @@ impl<'a> Router<'a> {
         self.say(|| format!("{} connections are impossible", self.routes.iter().map(|r| r.hopeless()).sum::<u32>()));
         self.negotiate(&nets, 60);
         self.settle_fights(&nets);
+        self.rescue(&nets);
         for (l, costs) in self.costs.layers.iter_mut().enumerate() {
             *costs = [if self.task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 }; 3];
         }
@@ -255,7 +259,7 @@ impl<'a> Router<'a> {
             self.maps.history.copy_from_slice(&learned);
             self.negotiate(nets, 40);
             for (l, (new, bias)) in learned.iter_mut().zip(self.maps.history.iter().zip(&self.bias)) {
-                *l = bias + (new - bias) * 0.5;
+                *l = bias + (new - bias) * 0.8;
             }
             self.settle_fights(nets);
             self.mend(nets);
@@ -291,10 +295,17 @@ impl<'a> Router<'a> {
         }
     }
 
-    /// Makes a place more expensive for good, as something did not fit there.
+    /// Makes a place more expensive for good, as something did not fit there, and closes it if that
+    /// happens again and again.
     pub fn avoid(&mut self, p: &Piece) {
+        const TOO_OFTEN: u32 = 3;
+        let middle = (p.a + p.b).scaled(0.5 / self.maps.grid.step).round();
+        let often = self.did_not_fit.entry((p.net, p.layers, middle)).or_default();
+        *often += 1;
+        let is_closed = *often >= TOO_OFTEN;
         let grid = &self.maps.grid;
         let [x0, y0, x1, y1] = grid.around(&ecad_geom::Rect::of([p.a.round(), p.b.round()]), grid.step);
+        let mut closed = Vec::new();
         let layers: Vec<usize> = if p.drill > 0.0 { vec![grid.layers] } else { (0..grid.layers).filter(|l| p.layers >> l & 1 == 1).collect() };
         for (x, y) in (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))) {
             if (closest(grid.point(y * grid.columns + x), p.a, p.b) - grid.point(y * grid.columns + x)).length() > grid.step {
@@ -305,13 +316,25 @@ impl<'a> Router<'a> {
                 self.bias[i] += 5.0;
                 self.maps.history[i] += 5.0;
             }
+            if is_closed && p.net != 0 {
+                let span = |map: usize| Span { map: map as u16, row: y as u16, from: x as u16, to: x as u16 + 1 };
+                let count = self.maps.grid.layers;
+                let all = self.maps.tracks.len() * count;
+                if p.drill > 0.0 {
+                    closed.extend(self.maps.via_of[self.task.nets[p.net as usize].class].map(|v| span(all + v as usize)));
+                } else {
+                    let (wide, neck) = self.maps.of_net[p.net as usize];
+                    closed.extend(layers.iter().flat_map(|l| [wide, neck].map(|m| span(m as usize * count + l))));
+                }
+            }
         }
+        self.maps.block(&closed);
     }
 
     /// Routes nets again and again, until none are in the way of others.
     fn negotiate(&mut self, nets: &[u32], rounds: usize) {
         /// So many rounds without getting better are enough.
-        const PATIENCE: usize = 10;
+        const PATIENCE: usize = 6;
         let mut best = (usize::MAX, 0);
         for round in 1..=rounds {
             self.round = round;
@@ -501,7 +524,7 @@ impl<'a> Router<'a> {
                     again.push(job);
                     continue;
                 }
-                self.remember_fights(net, 0.4);
+                self.remember_fights(net, if self.is_stuck { 2.0 } else { 0.4 });
             }
             again.append(&mut queue);
             queue = again;
@@ -691,7 +714,10 @@ impl<'a> Router<'a> {
             let near = ecad_geom::Rect::of([from.1.round(), to.1.round()]);
             let mut way = None;
             let mut saw_all = false;
-            for wider in [1.0, 4.0, 1e9] {
+            // Before it looks at more of the board, it makes sure that neither side is shut in. Other
+            // nets that must not be crossed can do that, too, and then the room may be larger.
+            let more = if self.costs.conflict.is_finite() { 0 } else { 500_000 };
+            for (wider, few) in [(1.0, 20_000), (4.0, more), (1e9, 0)] {
                 let margin = ((3.0 * MM + 0.3 * far) + self.margin as f64 * grid.step) * wider;
                 let [x0, y0, x1, y1] = grid.around(&near, margin);
                 let window = Window { x0: x0 / SQUARE * SQUARE, y0: y0 / SQUARE * SQUARE, x1, y1 };
@@ -701,7 +727,7 @@ impl<'a> Router<'a> {
                     break;
                 }
                 let all = Window { x0: 0, y0: 0, x1: grid.columns, y1: grid.rows };
-                if wider == 1.0 && (Query { window: all, ..query }).is_shut_in(scratch) {
+                if few > 0 && (Query { window: all, ..query }).is_shut_in(scratch, few) {
                     saw_all = true;
                     break;
                 }

@@ -495,7 +495,8 @@ impl Task {
         let tree = ecad_shape::Tree::new(&boxes);
         for n in 0..self.nets.len() {
             let net = &self.nets[n];
-            let class = &self.classes[net.class];
+            // Without pins it has none.
+            let Some(class) = self.classes.get(net.class) else { continue };
             let mut neck = class.width;
             for pin in net.pins.iter().map(|&p| &self.pins[p as usize]).filter(|p| p.is_pad) {
                 let reach = class.width / 2.0 + 1_000_000.0;

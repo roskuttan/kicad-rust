@@ -26,10 +26,47 @@ pub struct Guide {
     round: u32,
     columns: usize,
     rows: usize,
-    /// Squares that were not reached cost at least this.
+    /// Ways to the starts over squares that were not reached cost at least this.
     front: f32,
+    goal: Goal,
     /// Squares of the whole grid with starts on planes.
     pub on_planes: Vec<u32>,
+}
+
+/// Where the starts are, and what it costs at least to get there with nothing in the way.
+#[derive(Clone, Copy, Default)]
+struct Goal {
+    /// The first and last column and row of squares.
+    x: (u32, u32),
+    y: (u32, u32),
+    /// Across, down and diagonally over one square.
+    costs: [f32; 3],
+}
+
+impl Goal {
+    fn new(q: &Query<'_>, columns: usize, rows: usize, starts: &[(u32, f32)]) -> Goal {
+        let least = |axis: usize| q.costs.layers.iter().map(|l| l[axis]).fold(f32::INFINITY, f32::min) * SQUARE as f32;
+        let (across, down) = (least(0), least(1));
+        let costs = [across, down, (least(2) * std::f32::consts::SQRT_2).min(across + down)];
+        let has_planes = q.planes.as_ref().is_some_and(|p| p.starts.contains(&true));
+        if has_planes || starts.is_empty() {
+            return Goal { x: (0, u32::MAX), y: (0, u32::MAX), costs };
+        }
+        let mut goal = Goal { x: (u32::MAX, 0), y: (u32::MAX, 0), costs };
+        for (i, _) in starts {
+            let (x, y) = (i % columns as u32, i / columns as u32 % rows as u32);
+            goal.x = (goal.x.0.min(x), goal.x.1.max(x));
+            goal.y = (goal.y.0.min(y), goal.y.1.max(y));
+        }
+        goal
+    }
+
+    #[inline]
+    fn far(&self, x: usize, y: usize) -> f32 {
+        let far = |v: usize, side: (u32, u32)| (side.0.saturating_sub(v as u32) + (v as u32).saturating_sub(side.1)) as f32;
+        let (x, y) = (far(x, self.x), far(y, self.y));
+        x.min(y) * self.costs[2] + (x - y).max(0.0) * self.costs[0] + (y - x).max(0.0) * self.costs[1]
+    }
 }
 
 impl Guide {
@@ -42,7 +79,7 @@ impl Guide {
     #[inline]
     pub fn left(&self, layer: usize, x: usize, y: usize) -> f32 {
         let s = self.at(layer, x, y);
-        let left = if s.round == self.round && s.is_done { s.left } else { self.front };
+        let left = if s.round == self.round && s.is_done { s.left } else { self.front - self.goal.far(x / SQUARE, y / SQUARE) };
         (left - ROUGH).max(0.0)
     }
 
@@ -66,7 +103,8 @@ impl Guide {
     fn reach(&mut self, look: &Look<'_>, i: usize, cost: f32) {
         if let Some(s) = self.open(look, i).filter(|s| cost < s.left) {
             s.left = cost;
-            self.heap.push((cost, i as u32));
+            let (x, y) = (i % self.columns, i / self.columns % self.rows);
+            self.heap.push((cost + self.goal.far(x, y), i as u32));
         }
     }
 
@@ -93,19 +131,6 @@ impl Guide {
             let (x, y) = (i % grid.columns, i / grid.columns);
             ((x0..x1).contains(&x) && (y0..y1).contains(&y)).then(|| square(layer, x, y))
         };
-        for e in q.ends {
-            if let Some(i) = of_node(e.node) {
-                self.reach(&look, i, e.cost);
-            }
-        }
-        if let Some(planes) = &q.planes {
-            for (layer, y, from, to) in planes.islands.runs(planes.ends) {
-                let (from, to) = (from.max(x0), to.min(x1));
-                if from < to && (y0..y1).contains(&y) {
-                    (square(layer, from, y)..=square(layer, to - 1, y)).for_each(|i| self.reach(&look, i, 0.0));
-                }
-            }
-        }
         // What the starts cost by themselves.
         let mut starts: Vec<(u32, f32)> = Vec::new();
         for p in q.starts {
@@ -119,20 +144,36 @@ impl Guide {
         starts.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         starts.dedup_by_key(|s| s.0);
 
+        self.goal = Goal::new(q, columns, rows, &starts);
+        for e in q.ends {
+            if let Some(i) = of_node(e.node) {
+                self.reach(&look, i, e.cost);
+            }
+        }
+        if let Some(planes) = &q.planes {
+            for (layer, y, from, to) in planes.islands.runs(planes.ends) {
+                let (from, to) = (from.max(x0), to.min(x1));
+                if from < to && (y0..y1).contains(&y) {
+                    (square(layer, from, y)..=square(layer, to - 1, y)).for_each(|i| self.reach(&look, i, 0.0));
+                }
+            }
+        }
+
         // It goes on for a bit after the first start, as the search looks around as well.
         let mut enough = f32::INFINITY;
         self.front = f32::INFINITY;
         self.on_planes.clear();
-        while let Some((cost, i)) = self.heap.pop() {
+        while let Some((total, i)) = self.heap.pop() {
             let i = i as usize;
             if self.squares[i].is_done {
                 continue;
             }
-            if cost > enough {
-                self.front = cost;
+            if total > enough {
+                self.front = total;
                 break;
             }
             self.squares[i].is_done = true;
+            let cost = self.squares[i].left;
             if let Ok(s) = starts.binary_search_by_key(&(i as u32), |s| s.0) {
                 enough = enough.min((cost + starts[s].1) * 1.15 + 40.0);
             }
@@ -158,7 +199,8 @@ impl Guide {
                 let cost = cost + long * q.costs.layers[layer][axis] * (along(s.factors) + along(own)) / 2.0;
                 if cost < s.left {
                     s.left = cost;
-                    self.heap.push((cost, n as u32));
+                    let total = cost + self.goal.far(nx as usize, ny as usize);
+                    self.heap.push((total, n as u32));
                 }
             }
             let via = look.via_cost(i % sheet);
@@ -242,6 +284,6 @@ impl<'q> Look<'q> {
             return f;
         }
         let via = self.q.costs.via;
-        via * (1.0 + self.q.maps.least_history(self.q.maps.grid.layers, i)) + (f - 1.0) * via.max(4.0)
+        (via + (f - 1.0) * via.max(4.0)) * (1.0 + self.q.maps.least_history(self.q.maps.grid.layers, i))
     }
 }

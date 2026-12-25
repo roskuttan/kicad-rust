@@ -339,11 +339,14 @@ impl<'a> Tidy<'a> {
         self.run(|n| nets.contains(&n));
         nets.iter().for_each(|&n| self.tell(router, n));
         // Tracks that moved may have cut planes in other places than before.
+        let mut open = usize::MAX;
         for _ in 0..5 {
             router.mend(with_planes);
-            if with_planes.iter().all(|&n| router.open(n).is_empty()) {
+            let now = count_open(router);
+            if now <= allowed || now >= open {
                 break;
             }
+            open = now;
         }
         with_planes.iter().for_each(|&n| self.renew(router, n));
         self.mend();

@@ -188,3 +188,11 @@ fn tight_places_get_small_vias() {
     assert_eq!((found.open.len(), sizes), (0, vec![600_000, 500_000]));
     assert_eq!(too_close(&b), 0);
 }
+
+#[test]
+fn boards_without_connections_are_fine() {
+    let found = routed(&mut board(&[], ""), 1);
+    assert_eq!((found.wanted, found.copper.tracks.len()), (0, 0));
+    let found = routed(&mut board(&[(5.0, 5.0, "A"), (10.0, 10.0, "B")], ""), 1);
+    assert_eq!((found.wanted, found.copper.tracks.len()), (0, 0));
+}
