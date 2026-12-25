@@ -35,6 +35,21 @@ impl Board {
         result
     }
 
+    /// Like [`Board::edit`], but the change becomes a part of the last one, and is taken back with
+    /// it. This is for what follows from a change, such as copper that flows around a part that was
+    /// moved. `label` counts only if there is no change that it could belong to.
+    pub fn edit_along<R>(
+        &mut self,
+        label: impl Into<String>,
+        f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
+    ) -> Result<R, EditError> {
+        let (result, nodes, items) = self.attempt(f, true);
+        if result.is_ok() && !nodes.is_empty() {
+            self.history.extend(label.into(), nodes, items);
+        }
+        result
+    }
+
     /// Finds out what a change would do. The board stays as it is, whatever `f` does.
     pub fn try_out<R>(
         &mut self,

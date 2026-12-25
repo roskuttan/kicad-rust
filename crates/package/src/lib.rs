@@ -1,0 +1,503 @@
+//! Makes the footprint of any common package from the dimensions in its datasheet.
+//!
+//! ```
+//! use ecad_package::{Package, Pins};
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let made = Package::GullWing {
+//!     name: "SOIC".to_owned(),
+//!     body: ["3.9".parse()?, "4.9".parse()?],
+//!     span: ["5.8..6.2".parse()?; 2],
+//!     lead_length: "0.4..1.27".parse()?,
+//!     lead_width: "0.31..0.51".parse()?,
+//!     pitch: 1.27,
+//!     pins: Pins { rows: 4, columns: 0 },
+//!     middle: None,
+//!     is_flat: false,
+//! }
+//! .footprint(Default::default())?;
+//! assert_eq!(made.name, "SOIC-8_3.9x4.9mm_P1.27mm");
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! Pads have the same places and sizes as those that KiCad's library team makes for the same
+//! dimensions, and names follow their rules, so that a part that the library has already is found.
+
+mod draw;
+mod size;
+mod solder;
+
+pub use draw::Area;
+pub use size::{NotASize, Size};
+pub use solder::Density;
+
+use draw::{Drawing, Pad, Shape};
+use solder::{Lead, Rows, Solder, ball_pad};
+use std::fmt;
+
+/// How many pins there are at each side.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Pins {
+    /// At the left, and the same at the right.
+    pub rows: u32,
+    /// At the bottom, and the same at the top. 0 for a part with pins at two sides.
+    pub columns: u32,
+}
+
+/// A package with its dimensions in millimetres. The first pin is at the top left.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Package {
+    /// Leads that stand out at the sides: SOIC, SSOP, TSSOP, SOT-23, QFP.
+    GullWing {
+        /// Such as `SOIC`.
+        name: String,
+        /// Width and height.
+        body: [Size; 2],
+        /// From the tip of a lead to that of the one on the other side, across and down.
+        span: [Size; 2],
+        /// The part of a lead that lies on the board.
+        lead_length: Size,
+        lead_width: Size,
+        pitch: f64,
+        pins: Pins,
+        /// The size of the metal area under the part.
+        middle: Option<[Size; 2]>,
+        /// The leads leave the body flat on the board, without a bend.
+        is_flat: bool,
+    },
+    /// Contacts under the edge of the body: QFN, DFN, SON.
+    NoLead {
+        name: String,
+        body: [Size; 2],
+        /// Of the contacts at the left and right, and of those at the top and bottom.
+        lead_length: [Size; 2],
+        lead_width: Size,
+        /// From the edge of the body to the contact. Mostly 0.
+        inset: Size,
+        pitch: f64,
+        pins: Pins,
+        middle: Option<[Size; 2]>,
+    },
+    /// Balls in a grid: BGA, CSP.
+    Balls {
+        name: String,
+        body: [Size; 2],
+        ball: Size,
+        /// Across and down.
+        pitch: [f64; 2],
+        columns: u32,
+        rows: u32,
+        /// Places without a ball, such as `A1`.
+        without: Vec<String>,
+    },
+    /// Two contacts at the ends: resistors, capacitors.
+    Chip {
+        name: String,
+        /// Along the part.
+        length: Size,
+        width: Size,
+        /// Of one contact, along the part.
+        contact: Size,
+        /// Whether it matters which way round it is, as for diodes.
+        has_first: bool,
+    },
+    /// Leads through the board in one or two rows: DIP, SIP, pin headers.
+    Through {
+        name: String,
+        body: [Size; 2],
+        /// The thickest a lead gets, corner to corner.
+        lead: f64,
+        pitch: f64,
+        /// Pins in one row.
+        rows: u32,
+        /// From one row to the other. `None` for a single row.
+        between: Option<f64>,
+        /// Counts across the rows, as pin headers do, and not around the part.
+        in_pairs: bool,
+    },
+}
+
+/// A footprint that was made.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Made {
+    /// By the rules of KiCad's library, such as `SOIC-8_3.9x4.9mm_P1.27mm`.
+    pub name: String,
+    pub description: String,
+    /// The file, which KiCad 8 and later reads.
+    pub text: String,
+    /// The number of each pad, and where it is.
+    pub pads: Vec<(String, Area)>,
+}
+
+/// What is wrong with the dimensions, in words for the person who typed them.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Wrong(pub String);
+
+impl fmt::Display for Wrong {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Wrong {}
+
+fn wrong<T>(why: impl Into<String>) -> Result<T, Wrong> {
+    Err(Wrong(why.into()))
+}
+
+/// More pins than any package has.
+const MOST: u32 = 5000;
+
+/// Letters for the rows of a grid. Those that look like digits are left out.
+const LETTERS: &[u8] = b"ABCDEFGHJKLMNPRTUVWY";
+
+/// `A` for 0, `Y` for 19 and `AA` for 20.
+pub fn row_name(mut row: u32) -> String {
+    let n = LETTERS.len() as u32;
+    let mut name = Vec::new();
+    loop {
+        name.insert(0, LETTERS[(row % n) as usize]);
+        match (row / n).checked_sub(1) {
+            Some(next) => row = next,
+            None => return String::from_utf8_lossy(&name).into_owned(),
+        }
+    }
+}
+
+/// Without zeros at the end.
+fn short(value: f64) -> String {
+    let text = format!("{value:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn two(size: [Size; 2]) -> String {
+    format!("{}x{}", short(size[0].nominal), short(size[1].nominal))
+}
+
+/// What all kinds have in common once their pads are known.
+struct Plan {
+    name: String,
+    what: String,
+    body: Area,
+    pads: Vec<Pad>,
+    room: f64,
+    has_first: bool,
+}
+
+impl Package {
+    pub fn footprint(&self, density: Density) -> Result<Made, Wrong> {
+        self.check()?;
+        let plan = match self {
+            Package::GullWing { .. } | Package::NoLead { .. } => self.leads(density)?,
+            Package::Balls { .. } => self.balls(density)?,
+            Package::Chip { .. } => self.chip(density),
+            Package::Through { .. } => self.through()?,
+        };
+        plan.check()?;
+        let description = format!("{}, made from its dimensions with pads by IPC-7351B", plan.what);
+        let drawing = Drawing {
+            name: &plan.name,
+            description: &description,
+            tags: self.kind(),
+            body: plan.body,
+            pads: &plan.pads,
+            room: plan.room,
+            has_first: plan.has_first,
+        };
+        let text = drawing.write();
+        let pads = plan.pads.into_iter().map(|p| (p.number, p.area)).collect();
+        Ok(Made { name: plan.name, description, text, pads })
+    }
+
+    fn kind(&self) -> &str {
+        match self {
+            Package::GullWing { name, .. }
+            | Package::NoLead { name, .. }
+            | Package::Balls { name, .. }
+            | Package::Chip { name, .. }
+            | Package::Through { name, .. } => name,
+        }
+    }
+
+    fn check(&self) -> Result<(), Wrong> {
+        let mut sizes: Vec<(&str, Size)> = Vec::new();
+        let (count, pitch) = match self {
+            Package::GullWing {
+                body, span, lead_length, lead_width, pitch, pins, middle, ..
+            } => {
+                sizes.extend([("body width", body[0]), ("body height", body[1])]);
+                sizes.extend([("lead length", *lead_length), ("lead width", *lead_width)]);
+                if pins.rows > 0 {
+                    sizes.push(("width over the leads", span[0]));
+                    if span[0].max < body[0].min {
+                        return wrong("The width over the leads is smaller than the body.");
+                    }
+                }
+                if pins.columns > 0 {
+                    sizes.push(("height over the leads", span[1]));
+                    if span[1].max < body[1].min {
+                        return wrong("The height over the leads is smaller than the body.");
+                    }
+                }
+                let middle = middle.iter().flatten().map(|m| ("pad in the middle", *m));
+                sizes.extend(middle);
+                (2 * pins.rows as u64 + 2 * pins.columns as u64, [*pitch; 2])
+            }
+            Package::NoLead { body, lead_length, lead_width, pitch, pins, middle, .. } => {
+                sizes.extend([("body width", body[0]), ("body height", body[1])]);
+                sizes.extend([("contact width", *lead_width), ("contact length", lead_length[0])]);
+                sizes.push(("contact length", lead_length[1]));
+                let middle = middle.iter().flatten().map(|m| ("pad in the middle", *m));
+                sizes.extend(middle);
+                (2 * pins.rows as u64 + 2 * pins.columns as u64, [*pitch; 2])
+            }
+            Package::Balls { body, ball, pitch, columns, rows, .. } => {
+                sizes.extend([("body width", body[0]), ("body height", body[1]), ("ball", *ball)]);
+                (*columns as u64 * *rows as u64, *pitch)
+            }
+            Package::Chip { length, width, contact, .. } => {
+                sizes.extend([("length", *length), ("width", *width), ("contact", *contact)]);
+                if contact.nominal * 2.0 >= length.nominal {
+                    return wrong("The two contacts together are longer than the part.");
+                }
+                (2, [1.0; 2])
+            }
+            Package::Through { body, lead, pitch, rows, between, .. } => {
+                sizes.extend([("body width", body[0]), ("body height", body[1])]);
+                sizes.push(("lead", Size::exact(*lead)));
+                sizes.extend(between.map(|b| ("distance of the rows", Size::exact(b))));
+                (*rows as u64 * if between.is_some() { 2 } else { 1 }, [*pitch; 2])
+            }
+        };
+        for (what, size) in sizes {
+            if !size.is_real() || size.nominal <= 0.0 {
+                return wrong(format!("The {what} has to be more than 0 and at most 500 mm."));
+            }
+        }
+        if !pitch.iter().all(|p| p.is_finite() && (0.05..=100.0).contains(p)) {
+            return wrong("The pitch has to be between 0.05 and 100 mm.");
+        }
+        if count == 0 || count > MOST as u64 {
+            return wrong(format!("There have to be 1 to {MOST} pins."));
+        }
+        Ok(())
+    }
+
+    /// Pads in rows at two or four sides, counted from the top left against the clock.
+    fn leads(&self, density: Density) -> Result<Plan, Wrong> {
+        let (name, body, pitch, pins, middle, solder, across, down) = match self {
+            Package::GullWing {
+                name,
+                body,
+                span,
+                lead_length,
+                lead_width,
+                pitch,
+                pins,
+                middle,
+                is_flat,
+            } => {
+                let lead =
+                    if *is_flat { Lead::Flat } else { Lead::GullWing { is_fine: *pitch < 0.625 } };
+                let solder = Solder::of(lead, density);
+                let rows = |i: usize| {
+                    let gap = span[i] - *lead_length * 2.0;
+                    Rows::new(&solder, span[i], gap, *lead_width)
+                };
+                (name, body, *pitch, *pins, middle, solder, rows(0), rows(1))
+            }
+            Package::NoLead { name, body, lead_length, lead_width, inset, pitch, pins, middle } => {
+                let lead = if inset.nominal > 0.0 { Lead::NonePulledBack } else { Lead::None };
+                let solder = Solder::of(lead, density);
+                let rows = |i: usize| {
+                    let span = body[i] - *inset * 2.0;
+                    Rows::new(&solder, span, span - lead_length[i] * 2.0, *lead_width)
+                };
+                (name, body, *pitch, *pins, middle, solder, rows(0), rows(1))
+            }
+            _ => unreachable!("only these two have leads in rows"),
+        };
+        for (count, side) in [(pins.rows, body[1]), (pins.columns, body[0])] {
+            let long = (count.max(1) - 1) as f64 * pitch;
+            if long > side.max {
+                return wrong(format!(
+                    "{count} pins with a pitch of {} mm are {} mm long, but the body has only {} mm.",
+                    short(pitch),
+                    short(long),
+                    short(side.max)
+                ));
+            }
+        }
+        let size = middle.map(|m| [m[0].nominal, m[1].nominal]).unwrap_or_default();
+        let (across, down) = (across.clear_of(size[0]), down.clear_of(size[1]));
+        let mut pads = Vec::new();
+        let mut side = |count: u32, place: &dyn Fn(f64) -> Area| {
+            for i in 0..count {
+                let along = (i as f64 - (count - 1) as f64 / 2.0) * pitch;
+                let number = (pads.len() + 1).to_string();
+                let shape = Shape::Rounded;
+                pads.push(Pad { number, area: place(along), shape, drill: None, paste: None });
+            }
+        };
+        let upright = (across.length(), across.width);
+        let flat = (down.width, down.length());
+        side(pins.rows, &|v| Area { at: (-across.at(), v), size: upright });
+        side(pins.columns, &|v| Area { at: (v, down.at()), size: flat });
+        side(pins.rows, &|v| Area { at: (across.at(), -v), size: upright });
+        side(pins.columns, &|v| Area { at: (-v, -down.at()), size: flat });
+        let count = pads.len();
+        let mut full = format!("{name}-{count}");
+        if middle.is_some() {
+            // One opening for paste in each 1.5 mm.
+            let parts = |v: f64| (v / 1.5).ceil().clamp(1.0, 20.0) as u32;
+            pads.push(Pad {
+                number: (count + 1).to_string(),
+                area: Area::centred(size[0], size[1]),
+                shape: Shape::Rect,
+                drill: None,
+                paste: Some((parts(size[0]), parts(size[1]))),
+            });
+            full.push_str("-1EP");
+        }
+        full.push_str(&format!("_{}mm_P{}mm", two(*body), short(pitch)));
+        if let Some(m) = middle {
+            full.push_str(&format!("_EP{}mm", two(*m)));
+        }
+        Ok(Plan {
+            what: format!("{name}, {count} pins, {} mm, pitch {} mm", two(*body), short(pitch)),
+            name: full,
+            body: Area::centred(body[0].nominal, body[1].nominal),
+            pads,
+            room: solder.courtyard,
+            has_first: true,
+        })
+    }
+
+    fn balls(&self, density: Density) -> Result<Plan, Wrong> {
+        let Package::Balls { name, body, ball, pitch, columns, rows, without } = self else {
+            unreachable!("only called for these")
+        };
+        let size = ball_pad(ball.nominal, density);
+        let mut pads = Vec::new();
+        for (row, column) in (0..*rows).flat_map(|r| (0..*columns).map(move |c| (r, c))) {
+            let number = format!("{}{}", row_name(row), column + 1);
+            if without.iter().any(|w| w.trim().eq_ignore_ascii_case(&number)) {
+                continue;
+            }
+            let along = |i: u32, n: u32, pitch: f64| (i as f64 - (n - 1) as f64 / 2.0) * pitch;
+            let at = (along(column, *columns, pitch[0]), along(row, *rows, pitch[1]));
+            let area = Area { at, size: (size, size) };
+            pads.push(Pad { number, area, shape: Shape::Round, drill: None, paste: None });
+        }
+        let count = pads.len();
+        let step = match pitch {
+            [x, y] if x == y => short(*x),
+            [x, y] => format!("{}x{}", short(*x), short(*y)),
+        };
+        Ok(Plan {
+            name: format!("{name}-{count}_{}mm_Layout{columns}x{rows}_P{step}mm", two(*body)),
+            what: format!("{name}, {count} balls, {} mm, pitch {step} mm", two(*body)),
+            body: Area::centred(body[0].nominal, body[1].nominal),
+            pads,
+            // Room for the tool that takes the part off again.
+            room: [0.5, 1.0, 2.0][density as usize],
+            has_first: true,
+        })
+    }
+
+    fn chip(&self, density: Density) -> Plan {
+        let Package::Chip { name, length, width, contact, has_first } = self else {
+            unreachable!("only called for these")
+        };
+        let solder = Solder::of(Lead::Chip { is_small: length.nominal < 1.6 }, density);
+        let rows = Rows::new(&solder, *length, *length - *contact * 2.0, *width);
+        let pad = |number: &str, at: f64| Pad {
+            number: number.to_owned(),
+            area: Area { at: (at, 0.0), size: (rows.length(), rows.width) },
+            shape: Shape::Rounded,
+            drill: None,
+            paste: None,
+        };
+        let size = two([*length, *width]);
+        Plan {
+            name: format!("{name}_{size}mm"),
+            what: format!("{name}, 2 contacts, {size} mm"),
+            body: Area::centred(length.nominal, width.nominal),
+            pads: vec![pad("1", -rows.at()), pad("2", rows.at())],
+            room: solder.courtyard,
+            has_first: *has_first,
+        }
+    }
+
+    fn through(&self) -> Result<Plan, Wrong> {
+        let Package::Through { name, body, lead, pitch, rows, between, in_pairs } = self else {
+            unreachable!("only called for these")
+        };
+        // 0.2 mm more than the lead, so that it goes in easily, in steps of 0.1 mm as drills are.
+        let drill = ((lead + 0.2) * 10.0 - 1e-6).ceil() / 10.0;
+        // The ring is 0.4 mm, or less where pads would come closer than 0.25 mm.
+        let nearest = between.map_or(*pitch, |b| b.min(*pitch));
+        let size = (drill + 0.8).min(nearest - 0.25);
+        if size < drill + 0.3 {
+            return wrong(
+                "The leads are too thick for this pitch: no copper is left around the holes.",
+            );
+        }
+        let count = rows * if between.is_some() { 2 } else { 1 };
+        let across = between.unwrap_or(0.0);
+        let pad = |i: u32| {
+            let (row, is_right) = match between {
+                None => (i, false),
+                Some(_) if *in_pairs => (i / 2, i % 2 == 1),
+                Some(_) if i < *rows => (i, false),
+                Some(_) => (count - 1 - i, true),
+            };
+            // The first pin is the origin, as in KiCad's library.
+            let at = (if is_right { across } else { 0.0 }, row as f64 * pitch);
+            let shape = if i == 0 { Shape::Rect } else { Shape::Round };
+            let area = Area { at, size: (size, size) };
+            Pad { number: (i + 1).to_string(), area, shape, drill: Some(drill), paste: None }
+        };
+        let middle = (across / 2.0, (rows - 1) as f64 * pitch / 2.0);
+        let row = between.map_or(String::new(), |b| format!("_W{}mm", short(b)));
+        Ok(Plan {
+            name: format!("{name}-{count}_{}mm_P{}mm{row}", two(*body), short(*pitch)),
+            what: format!("{name}, {count} pins through the board, pitch {} mm", short(*pitch)),
+            body: Area { at: middle, size: (body[0].nominal, body[1].nominal) },
+            pads: (0..count).map(pad).collect(),
+            room: 0.5,
+            has_first: true,
+        })
+    }
+}
+
+impl Plan {
+    /// Finds dimensions that cannot belong to one part, which are mostly slips.
+    fn check(&self) -> Result<(), Wrong> {
+        for p in &self.pads {
+            if p.area.size.0 <= 0.0 || p.area.size.1 <= 0.0 {
+                return wrong(
+                    "The leads leave no room for a pad. Please check their length and width.",
+                );
+            }
+        }
+        // From left to right, only near ones have to be compared.
+        let mut order: Vec<&Pad> = self.pads.iter().collect();
+        let left = |p: &Pad| p.area.at.0 - p.area.size.0 / 2.0;
+        order.sort_by(|a, b| left(a).total_cmp(&left(b)));
+        for (i, a) in order.iter().enumerate() {
+            let right = a.area.at.0 + a.area.size.0 / 2.0;
+            for b in order[i + 1..].iter().take_while(|b| left(b) < right - 1e-6) {
+                let apart =
+                    (a.area.at.1 - b.area.at.1).abs() - (a.area.size.1 + b.area.size.1) / 2.0;
+                if apart < -1e-6 {
+                    return wrong(format!(
+                        "Pads {} and {} would touch. Please check the pitch, the lead width and the number of pins.",
+                        a.number, b.number
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}

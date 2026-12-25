@@ -534,6 +534,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-altium"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "ecad-text",
+ "flate2",
+]
+
+[[package]]
 name = "ecad-app"
 version = "0.1.0"
 dependencies = [
@@ -545,9 +556,11 @@ dependencies = [
  "ecad-connect",
  "ecad-edit",
  "ecad-fab",
+ "ecad-fill",
  "ecad-geom",
  "ecad-guide",
  "ecad-library",
+ "ecad-neat",
  "ecad-project",
  "ecad-render",
  "ecad-render3d",
@@ -614,6 +627,7 @@ dependencies = [
  "ecad-erc",
  "ecad-fab",
  "ecad-fill",
+ "ecad-formats",
  "ecad-geom",
  "ecad-intent",
  "ecad-library",
@@ -750,6 +764,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-formats"
+version = "0.1.0"
+dependencies = [
+ "ecad-altium",
+ "ecad-board",
+ "ecad-fill",
+ "ecad-import",
+]
+
+[[package]]
 name = "ecad-geom"
 version = "0.1.0"
 
@@ -765,6 +789,18 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-update",
+]
+
+[[package]]
+name = "ecad-import"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-sexpr",
+ "ecad-solid",
+ "serde_json",
 ]
 
 [[package]]
@@ -800,6 +836,15 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "rayon",
+]
+
+[[package]]
+name = "ecad-package"
+version = "0.1.0"
+dependencies = [
+ "ecad-library",
+ "ecad-sexpr",
+ "serde_yaml_ng",
 ]
 
 [[package]]
@@ -3121,6 +3166,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ryu"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3198,6 +3249,19 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_yaml_ng"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b4db627b98b36d4203a7b458cf3573730f2bb591b28871d916dfa9efabfd41f"
+dependencies = [
+ "indexmap",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
 ]
 
 [[package]]
@@ -3641,6 +3705,12 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "usvg"

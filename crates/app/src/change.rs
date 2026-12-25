@@ -33,6 +33,17 @@ impl Versions {
         }
         self.now += 1;
     }
+
+    pub fn now(&self) -> usize {
+        self.now
+    }
+
+    /// More was added to the last change.
+    pub fn became_another(&mut self) {
+        if matches!(self.saved, Saved::At(v) if v == self.now) {
+            self.saved = Saved::Lost;
+        }
+    }
 }
 
 impl Versions {
@@ -69,7 +80,7 @@ impl Stamp {
 
 /// Something selected, by a name that outlives a change.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Kept {
+pub(crate) enum Kept {
     Node(NodeId),
     Net(NetId),
 }
@@ -197,7 +208,7 @@ impl Document {
         Ok(())
     }
 
-    fn kept(&self) -> Vec<Kept> {
+    pub(crate) fn kept(&self) -> Vec<Kept> {
         let kept = |t: &Target| match *t {
             Target::Net(n) => Kept::Net(n),
             _ => Kept::Node(self.node(*t)),
@@ -206,7 +217,7 @@ impl Document {
     }
 
     /// Those of these things that are still there.
-    fn found(&self, kept: &[Kept]) -> Vec<Target> {
+    pub(crate) fn found(&self, kept: &[Kept]) -> Vec<Target> {
         let wanted: HashSet<Kept> = kept.iter().copied().collect();
         if wanted.is_empty() {
             return Vec::new();

@@ -10,6 +10,7 @@ use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
 use crate::make::Making;
 use crate::moving::{Moving, Step};
+use crate::neat::Tidying;
 use crate::number::Numbering;
 use crate::origin::{Heard, Stroke};
 use crate::pages::is_fill;
@@ -155,7 +156,9 @@ commands! {
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
     Number "Number the parts" "Shift N",
+    Tidy "Tidy up the page" "Shift T",
     Update "Update the board from the schematic" "F8",
+    Fill "Fill all copper areas again" "B",
     Make "Make the files for the board house" "Ctrl M",
     NextLoose "Go to the next open connection" "J",
     Loose "Hide or show open connections" "K",
@@ -177,12 +180,11 @@ impl Command {
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
             Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline | Zone | Line
-            | Arc | Rectangle | Circle | Polygon | BoardText | NextLoose | Loose | Make => {
+            | Arc | Rectangle | Circle | Polygon | BoardText | NextLoose | Loose | Make | Fill => {
                 doc.is_some_and(|d| !d.is_schematic())
             }
-            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text | Number => {
-                doc.is_some_and(Document::is_schematic)
-            }
+            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text | Number
+            | Tidy => doc.is_some_and(Document::is_schematic),
             _ => doc.is_some(),
         }
     }
@@ -310,6 +312,7 @@ pub struct App {
     system_scale: f32,
     pub review: Option<Review>,
     pub(crate) making: Option<Making>,
+    pub(crate) tidying: Option<Tidying>,
     pub(crate) numbering: Option<Numbering>,
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
@@ -384,6 +387,7 @@ impl App {
             system_scale: scale as f32,
             review: None,
             making: None,
+            tidying: None,
             numbering: None,
             made: None,
             chooser: None,
@@ -760,6 +764,8 @@ impl App {
             Command::Update => self.review_update(),
             Command::Make => self.make_files(),
             Command::Number => self.number_parts(),
+            Command::Tidy => self.tidy_page(),
+            Command::Fill => self.fill_copper(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
@@ -844,6 +850,8 @@ impl App {
         self.watch_scripts();
         self.look_at_nets();
         self.look_for_loose();
+        self.look_at_copper();
+        self.finish_tidying();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
             self.notice = None;
         }
@@ -1067,6 +1075,7 @@ impl App {
             (_, Key::Letter('r')) => Command::Turn,
             (_, Key::Letter('l')) if self.on_schematic() => Command::Label,
             (_, Key::Letter('l')) => Command::Lock,
+            (_, Key::Letter('t')) if mods.shift && self.on_schematic() => Command::Tidy,
             (_, Key::Letter('t')) if self.on_schematic() && self.moving.is_none() => Command::Text,
             (_, Key::Letter('t')) if mods.shift => Command::BoardText,
             (_, Key::Letter('t')) => Command::Follow,
@@ -1082,6 +1091,7 @@ impl App {
             (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) => Command::Power,
             (_, Key::Letter('w')) => Command::Wire,
+            (_, Key::Letter('b')) if !self.on_schematic() => Command::Fill,
             (_, Key::Letter('b')) => Command::Bus,
             (_, Key::Letter('x')) => Command::Unused,
             (_, Key::Delete | Key::Backspace) => Command::Delete,

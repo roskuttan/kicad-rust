@@ -38,6 +38,7 @@ ecad-guide = { path = "crates/guide" }
 ecad-sim = { path = "crates/sim" }
 ecad-simulate = { path = "crates/simulate" }
 ecad-library = { path = "crates/library" }
+ecad-package = { path = "crates/package" }
 ecad-roles = { path = "crates/roles" }
 ecad-arrange = { path = "crates/arrange" }
 ecad-update = { path = "crates/update" }
@@ -45,6 +46,9 @@ ecad-signal = { path = "crates/signal" }
 ecad-intent = { path = "crates/intent" }
 ecad-advice = { path = "crates/advice" }
 ecad-script = { path = "crates/script" }
+ecad-import = { path = "crates/import" }
+ecad-altium = { path = "crates/altium" }
+ecad-formats = { path = "crates/formats" }
 ecad-neat = { path = "crates/neat" }
 ecad-trace = { path = "crates/trace" }
 # The language of the scripts, without its modelling kernel.

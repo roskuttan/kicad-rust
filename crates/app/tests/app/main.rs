@@ -2,6 +2,7 @@
 
 mod board;
 mod drawing;
+mod filling;
 mod guide;
 mod loose;
 mod make;
