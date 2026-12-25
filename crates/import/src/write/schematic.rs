@@ -1,11 +1,11 @@
 //! Pages and symbol libraries.
 
 use super::text::Text as Out;
-use super::{lib_name, title_block};
-use crate::ids::id_from;
+use super::{library_name, title_block};
 use crate::schematic::*;
 use ecad_geom::{Pt, pt};
 use ecad_sexpr::Doc;
+use ecad_sexpr::id_from;
 use std::collections::{HashMap, HashSet};
 
 /// The formats of KiCad 10, which newer ones read too.
@@ -360,10 +360,10 @@ impl Writer<'_> {
     }
 
     fn symbol(&mut self, s: &Symbol) {
-        let name = lib_name(&s.name);
+        let name = library_name(&s.name);
         let full = match self.library {
             "" => name.clone(),
-            library => format!("{}:{name}", lib_name(library)),
+            library => format!("{}:{name}", library_name(library)),
         };
         self.out.open("symbol").str(&full);
         match s.power {
@@ -507,8 +507,10 @@ impl Writer<'_> {
         let id = page.part_id(p);
         self.key = id.clone();
         self.count = 0;
-        let library = lib_name(self.library);
-        self.out.open("symbol").str_of("lib_id", &format!("{library}:{}", lib_name(&symbol.name)));
+        let library = library_name(self.library);
+        self.out
+            .open("symbol")
+            .str_of("lib_id", &format!("{library}:{}", library_name(&symbol.name)));
         let (degrees, mirror) = p.turn.parts();
         self.at(p.at, degrees);
         match mirror {
@@ -521,8 +523,11 @@ impl Writer<'_> {
             self.out.word_of("body_style", &p.style.to_string());
         }
         self.out.yes("exclude_from_sim", false).yes("in_bom", !p.not_in_bom);
-        self.out.yes("on_board", !p.not_on_board).yes("dnp", p.not_fitted);
-        self.out.str_of("uuid", &id);
+        self.out.yes("on_board", !p.not_on_board);
+        if p.not_in_positions {
+            self.out.yes("in_pos_files", false);
+        }
+        self.out.yes("dnp", p.not_fitted).str_of("uuid", &id);
         for f in &p.fields {
             let (vertical, style) = f.style.before(p.turn, f.vertical);
             self.field(f, vertical, &style, false);
@@ -542,7 +547,7 @@ impl Writer<'_> {
         for u in uses {
             self.out.open("path").str(&u.path).str_of("reference", s.reference(p, &u.path));
             self.out.word_of("unit", &p.unit.to_string());
-            for v in &p.variants {
+            for v in p.variants.iter().filter(|v| v.path.as_ref().is_none_or(|p| *p == u.path)) {
                 self.out.open("variant").str_of("name", &v.name);
                 if v.not_fitted != p.not_fitted {
                     self.out.yes("dnp", v.not_fitted);

@@ -292,18 +292,22 @@ impl<'a> Outlines<'a> {
 
     /// Whether a pad or via has copper on a layer. Otherwise only its hole counts there.
     pub fn has_copper(&self, item: Item<'_>, layer: Layer) -> bool {
-        // Mask layers follow the copper next to them.
-        let copper = match layer {
-            Layer::F_MASK | Layer::F_PASTE => Layer::F_CU,
-            Layer::B_MASK | Layer::B_PASTE => Layer::B_CU,
-            l => l,
-        };
         match item {
+            Item::Pad(_, p) if !p.layers.contains(layer) => false,
+            // Openings in the mask are there even where the copper is not.
+            Item::Pad(_, p) if MASKS.contains(layer) && p.kind == PadKind::ThroughHole => true,
+            Item::Pad(_, p) if !layer.is_copper() && p.kind == PadKind::Mechanical => true,
             Item::Pad(f, p) => {
+                let copper = match layer {
+                    Layer::F_MASK | Layer::F_PASTE | Layer::F_SILK | Layer::F_ADHES => Layer::F_CU,
+                    Layer::B_MASK | Layer::B_PASTE | Layer::B_SILK | Layer::B_ADHES => Layer::B_CU,
+                    l => l,
+                };
                 let number = self.numbers.get(&f.node).copied().unwrap_or(u32::MAX);
-                p.layers.contains(layer) && self.copper.has_pad(number, p, copper)
+                self.copper.has_pad(number, p, copper)
             }
-            Item::Via(v) => v.layers().contains(copper) && self.copper.has_via(v, copper),
+            Item::Via(_) if !layer.is_copper() => item.layers(self.board).contains(layer),
+            Item::Via(v) => v.layers().contains(layer) && self.copper.has_via(v, layer),
             _ => false,
         }
     }

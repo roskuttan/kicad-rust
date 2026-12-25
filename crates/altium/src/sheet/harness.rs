@@ -29,7 +29,6 @@ impl Harnesses {
     }
 
     /// Reads a file with types, one in each line: `SPI=MISO,MOSI,SCK`.
-    #[allow(dead_code, reason = "for project files, which come next")]
     pub fn read(&mut self, text: &str) {
         for line in text.lines() {
             if let Some((kind, members)) = line.trim().split_once('=') {

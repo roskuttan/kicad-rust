@@ -1,5 +1,7 @@
 mod advice;
+mod around;
 mod arrange;
+mod convert;
 mod draw;
 mod drc;
 mod erc;
@@ -9,6 +11,8 @@ mod fill;
 mod import;
 mod info;
 mod intent;
+mod join;
+mod mistakes;
 mod netlist;
 mod number;
 mod place;
@@ -31,6 +35,8 @@ ecad: tools for KiCad boards and schematics
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
   ecad info PATH...             what is on a board, or what we cannot read on many
   ecad import FILE [FOLDER]     make a project of a design from another program: Altium boards
+  ecad convert FILE...          make files of today from .sch and .lib files of KiCad 5 and older
+      --replace                 even if there are such files already
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
       --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
   ecad netlist SCHEMATIC        what connects to what, under KiCad's net names
@@ -49,6 +55,13 @@ ecad: tools for KiCad boards and schematics
       --by-rows  --by-columns  --hundreds  --thousands  --after NUMBER  --try
   ecad tidy SCHEMATIC           make all pages easier to read; what is connected stays the same
       --try                     only tell what would change
+  ecad around SCHEMATIC [CHIP...]
+                            what is missing around chips, why, and how sure that is
+      --add                     also draw it and connect it
+  ecad join SCHEMATIC CHIP CHIP [INTERFACE]
+                            which pins of two chips belong together, such as I2C or USB
+      --add                     also connect them
+  ecad mistakes SCHEMATIC       swapped lines, missing pull-ups and levels that are too high
   ecad trace SCHEMATIC NET PAGE.kicad_sch
                             draw one signal through all sheets on a page of its own
   ecad place SCHEMATIC LIBRARY:NAME [X Y]
@@ -97,6 +110,7 @@ fn main() -> ExitCode {
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
         ["import", file] => import::run(file, None),
         ["import", file, folder] => import::run(file, Some(folder)),
+        ["convert", files @ ..] if !files.is_empty() => convert::run(files),
         ["netlist", schematic] => netlist::run(schematic),
         ["simulate", schematic, options @ ..] => simulate::run(schematic, options),
         ["erc", schematic, options @ ..] => erc::run(schematic, options),
@@ -122,6 +136,9 @@ fn main() -> ExitCode {
         }
         ["script", board, script, options @ ..] => script::run(board, script, options),
         ["tidy", schematic, options @ ..] => tidy::run(schematic, options),
+        ["around", schematic, words @ ..] => around::run(schematic, words),
+        ["join", schematic, a, b, words @ ..] => join::run(schematic, a, b, words),
+        ["mistakes", schematic] => mistakes::run(schematic),
         ["trace", schematic, net, page] => trace::run(schematic, net, page),
         ["serve", file] => serve::run(file),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),

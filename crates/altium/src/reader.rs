@@ -55,6 +55,10 @@ impl<'a> Reader<'a> {
         u16::from_le_bytes(self.array())
     }
 
+    pub fn i16(&mut self) -> i16 {
+        i16::from_le_bytes(self.array())
+    }
+
     pub fn u32(&mut self) -> u32 {
         u32::from_le_bytes(self.array())
     }

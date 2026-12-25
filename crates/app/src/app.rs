@@ -2,6 +2,7 @@
 
 use crate::advice::Advice;
 use crate::arrival::{self, Arrival};
+use crate::asked::Asked;
 use crate::auto::Auto;
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::checks::Checks;
@@ -75,6 +76,8 @@ pub enum Request {
     /// Opens a folder in the file manager.
     Show(PathBuf),
     Close,
+    /// Opens the app again beside this window.
+    Window,
     /// Wants a script to open, as `Event::File`. Starts in this folder.
     ChooseScript(Option<PathBuf>),
     /// Wants a file for a script, as `Event::SaveScript`. With a folder and a name to start with.
@@ -111,6 +114,7 @@ macro_rules! commands {
 commands! {
     New "New project…" "Ctrl N",
     Open "Open…" "Ctrl O",
+    Window "Open another window" "Ctrl Shift N",
     Start "Go to the start screen" "",
     Search "Search" "Ctrl K",
     Save "Save" "Ctrl S",
@@ -122,6 +126,9 @@ commands! {
     Swap "Move to the other side" "F",
     Follow "Take tracks along, or leave them" "T",
     Duplicate "Duplicate" "Ctrl D",
+    Copy "Copy" "Ctrl C",
+    Cut "Cut" "Ctrl X",
+    Paste "Paste" "Ctrl V",
     Delete "Delete" "Del",
     Lock "Lock or unlock" "Shift L",
     Pointer "Select and move" "Esc",
@@ -176,6 +183,7 @@ commands! {
     NextLoose "Go to the next open connection" "J",
     Loose "Hide or show open connections" "K",
     Panels "Hide or show panels" "H",
+    What "What is this?" "?",
     Guide "Show the next step, or hide it" "F1",
     Script "Write and run a script" "F9",
     Reload "Read the file again" "F5",
@@ -187,7 +195,7 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Start | Search | Units | Preferences => true,
+            New | Open | Window | Start | Search | Units | Preferences => true,
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
@@ -230,18 +238,20 @@ impl Command {
     /// Whether it changes the board or the selection, and so ends a move.
     fn edits(self) -> bool {
         use Command::*;
-        let looks =
-            matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
-                || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
-                || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-                || matches!(self, Guide | Script | Check | Route | Arrange);
+        let looks = matches!(
+            self,
+            New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
+        ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
+            || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
+            || matches!(self, What | Guide | Script | Check | Route | Arrange);
         !looks
     }
 
     /// Whether it is for the flat board only.
     fn is_flat(self) -> bool {
         use Command::*;
-        self.tool().is_some() || matches!(self, Move | Duplicate | SelectNet | NextLoose | Loose)
+        self.tool().is_some()
+            || matches!(self, Move | Duplicate | Paste | SelectNet | NextLoose | Loose)
     }
 
     fn tool(self) -> Option<Tool> {
@@ -390,6 +400,9 @@ pub struct App {
     pub palette_pointer: Option<[f32; 2]>,
     /// The button that the pointer rests on, which says what it does.
     pub(crate) tip: Option<(Area, Command)>,
+    /// The same in the frame before.
+    pub(crate) tipped: Option<(Area, Command)>,
+    pub(crate) asked: Option<Asked>,
     pub(crate) space: bool,
     pub(crate) last_click: Option<(f64, Point)>,
     pub(crate) changed: Changed,
@@ -467,6 +480,8 @@ impl App {
             drag: None,
             palette_pointer: None,
             tip: None,
+            tipped: None,
+            asked: None,
             space: false,
             last_click: None,
             changed: Changed::default(),
@@ -535,9 +550,14 @@ impl App {
         match result {
             Ok((doc, imported)) => {
                 let is_back = doc.is_unsaved();
+                let is_old = doc.pages.as_ref().is_some_and(|p| p.design.is_converted);
                 self.show(doc, loading.again);
                 if is_back {
                     self.tell("Your changes are back. Ctrl S saves them".to_owned(), false);
+                } else if is_old {
+                    let text =
+                        "From an old KiCad. Ctrl S writes it as new files, the old ones stay";
+                    self.tell(text.to_owned(), false);
                 }
                 if let Some(new) = imported {
                     self.arrive(new);
@@ -567,9 +587,10 @@ impl App {
         self.depth.forget(!again);
         self.at_start = false;
         self.requests.push(Request::Recent);
-        self.recent.retain(|p| *p != doc.path);
-        self.recent.insert(0, doc.path.clone());
-        self.recent.truncate(8);
+        let file = file_of(doc.path.clone());
+        self.recent.retain(|p| *p != file);
+        self.recent.insert(0, file);
+        self.recent.truncate(crate::recent::MOST);
         let warnings = doc.pages.as_ref().map_or(0, |p| p.design.warnings.len());
         let unread = doc.board.warnings.len() + warnings;
         if unread > 0 {
@@ -620,6 +641,7 @@ impl App {
             && doc.selection != targets
         {
             doc.selection = targets;
+            self.asked = None;
             self.changed.selection = true;
             (self.typing, self.menu) = (None, None);
         }
@@ -751,6 +773,9 @@ impl App {
         if !command.fits(self.doc.as_ref()) {
             return;
         }
+        if command != Command::What {
+            self.stop_asking();
+        }
         if command.is_flat() {
             self.leave_space();
         }
@@ -780,6 +805,7 @@ impl App {
         match command {
             Command::New => self.requests.push(Request::NameProject),
             Command::Open => self.requests.push(Request::ChooseFile),
+            Command::Window => self.requests.push(Request::Window),
             Command::Start => {
                 self.at_start = true;
                 self.scripts.let_go();
@@ -791,6 +817,9 @@ impl App {
             Command::Move => self.pick_up(false, None),
             Command::Follow => self.follow_or_not(),
             Command::Duplicate => self.pick_up(true, None),
+            Command::Copy => drop(self.copy()),
+            Command::Cut => self.cut(),
+            Command::Paste => self.requests.push(Request::Paste),
             Command::Turn => self.turn_or_flip(Step::Turn(1)),
             Command::TurnBack => self.turn_or_flip(Step::Turn(-1)),
             Command::Swap => self.turn_or_flip(Step::Flip),
@@ -854,6 +883,7 @@ impl App {
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
+            Command::What => self.ask_what(),
             Command::Guide => self.guide_or_not(),
             Command::Script => self.script_or_not(),
             Command::Reload => {
@@ -1011,6 +1041,8 @@ impl App {
             Event::Paste(t) => {
                 if self.takes_text() {
                     self.ui.input.text.push_str(&t);
+                } else {
+                    self.paste(&t);
                 }
             }
             Event::KeyUp(Key::Space) => self.space = false,
@@ -1186,6 +1218,9 @@ impl App {
             }
             return;
         }
+        if key == Key::Escape && self.stop_asking() {
+            return;
+        }
         if self.point_key(key, mods) {
             return;
         }
@@ -1199,6 +1234,7 @@ impl App {
             return;
         }
         let command = match (mods.command, key) {
+            (true, Key::Letter('n')) if mods.shift => Command::Window,
             (true, Key::Letter('n')) => Command::New,
             (true, Key::Letter('o')) => Command::Open,
             (true, Key::Letter('k' | 'f' | 'p')) => Command::Search,
@@ -1208,6 +1244,9 @@ impl App {
             (true, Key::Letter('z')) => Command::Undo,
             (true, Key::Letter('y')) => Command::Redo,
             (true, Key::Letter('d')) => Command::Duplicate,
+            (true, Key::Letter('c')) => Command::Copy,
+            (true, Key::Letter('x')) => Command::Cut,
+            (true, Key::Letter('v')) => Command::Paste,
             (true, Key::Letter(',')) => Command::Preferences,
             (true, Key::Letter('m')) => Command::Make,
             (true, _) => return,
@@ -1255,6 +1294,7 @@ impl App {
             (_, Key::Letter('4')) => Command::Default,
             (_, Key::Home) => Command::Fit,
             (_, Key::F1) => Command::Guide,
+            (_, Key::Letter('?')) => Command::What,
             (_, Key::F(7)) => Command::Check,
             (_, Key::F8) => Command::Update,
             (_, Key::F9) => Command::Script,

@@ -1,7 +1,7 @@
 //! Footprints from libraries: onto a board, or in the place of another one.
 
 use crate::Edit;
-use crate::convert::{self, FIELD_ITEMS, TRANSFORM, field_name, field_text, id_name, knows};
+use crate::convert::{self, FIELD_ITEMS, field_name, field_text, id_name, knows};
 use crate::layer::Layer;
 use crate::model::*;
 use crate::read::Reader;
@@ -81,12 +81,7 @@ impl Edit<'_> {
         renew_ids(doc, node, &mut new_ids);
         rename_members(doc, node, &new_ids);
 
-        let place = if to >= TRANSFORM {
-            "(transform (translate 0 0) (rotate 0) (scale 1 1))"
-        } else {
-            "(at 0 0)"
-        };
-        let place = doc.new_from_text(place)?;
+        let place = doc.new_from_text(convert::origin(to))?;
         let own_id = doc.new_from_text(&format!("({} \"{}\")", id_name(to), new_id()))?;
         let layer = match doc.find(node, "layer") {
             Some(layer) => layer,
@@ -281,7 +276,7 @@ fn through_all(doc: &mut Doc, pad: NodeId) {
     }
 }
 
-fn rename_members(doc: &mut Doc, node: NodeId, new_ids: &HashMap<String, String>) {
+pub(crate) fn rename_members(doc: &mut Doc, node: NodeId, new_ids: &HashMap<String, String>) {
     let mut stack = vec![node];
     while let Some(n) = stack.pop() {
         if matches!(doc.head(n), Some("members" | "member")) {

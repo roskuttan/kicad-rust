@@ -1,8 +1,8 @@
 use super::text::Text as Out;
 use crate::board::*;
-use crate::ids::id_from;
 use crate::motion::{Sides, map_chain};
 use ecad_geom::{Angle, Chain, Fill, Geometry, HAlign, LineStyle, Pt, VAlign, pt};
+use ecad_sexpr::{Doc, id_from};
 use std::collections::HashMap;
 
 /// The format of KiCad 10, which newer ones read too.
@@ -37,6 +37,8 @@ const PAGES: [(&str, i32, i32); 5] =
 struct Writer<'a> {
     out: Out,
     board: &'a Board,
+    /// What goes before the names of 3D models.
+    models: String,
     /// Files of the library have neither nets nor ids.
     library: bool,
     /// The angle of the footprint that is being written.
@@ -46,10 +48,15 @@ struct Writer<'a> {
     key: String,
 }
 
+fn models_folder() -> String {
+    format!("${{KIPRJMOD}}/{}/", super::MODELS)
+}
+
 pub fn write(board: &Board) -> String {
     let mut w = Writer {
         out: Out::default(),
         board,
+        models: models_folder(),
         library: false,
         turned: Angle::ZERO,
         count: 0,
@@ -65,7 +72,7 @@ pub fn library(board: &Board) -> Vec<(String, String, String)> {
     let (mut all, sides) = (Vec::new(), Sides::of(board));
     for f in &board.footprints {
         if !f.name.is_empty() && seen.insert((&f.library, &f.name), ()).is_none() {
-            let content = footprint_file(board, &f.for_library(&sides));
+            let content = footprint_file(board, &f.for_library(&sides), &models_folder());
             all.push((f.library.clone(), f.name.clone(), content));
         }
     }
@@ -73,10 +80,21 @@ pub fn library(board: &Board) -> Vec<(String, String, String)> {
     all
 }
 
-fn footprint_file(board: &Board, f: &Footprint) -> String {
+/// The footprints of a library by their names. Their models have no folder.
+pub fn library_docs(board: &Board) -> Vec<(String, Doc)> {
+    let sides = Sides::of(board);
+    let doc = |f: &Footprint| {
+        let text = footprint_file(board, &f.for_library(&sides), "");
+        (f.name.clone(), Doc::parse(text).expect("what is written here can be read"))
+    };
+    board.footprints.iter().map(doc).collect()
+}
+
+fn footprint_file(board: &Board, f: &Footprint, models: &str) -> String {
     let mut w = Writer {
         out: Out::default(),
         board,
+        models: models.to_owned(),
         library: true,
         turned: Angle::ZERO,
         count: 0,
@@ -268,6 +286,9 @@ impl Writer<'_> {
             self.out.close();
         }
         if !self.library {
+            if !f.filters.is_empty() {
+                self.out.open("property").str("ki_fp_filters").str(&f.filters.join(" ")).close();
+            }
             if let Some(path) = &f.path {
                 self.out.str_of("path", path);
             }
@@ -288,6 +309,7 @@ impl Writer<'_> {
             (f.board_only, "board_only"),
             (f.not_in_positions, "exclude_from_pos_files"),
             (f.not_in_bom, "exclude_from_bom"),
+            (f.not_fitted, "dnp"),
             (f.mask_bridges, "allow_soldermask_bridges"),
         ]
         .into_iter()
@@ -302,6 +324,15 @@ impl Writer<'_> {
             self.out.close();
         }
         self.out.yes("duplicate_pad_numbers_are_jumpers", false);
+        if !f.units.is_empty() && !self.library {
+            self.out.open("units");
+            for (name, pins) in &f.units {
+                self.out.open("unit").str_of("name", name).open("pins");
+                pins.iter().for_each(|p| _ = self.out.str(p));
+                self.out.close().close();
+            }
+            self.out.close();
+        }
         f.drawings.iter().for_each(|d| self.drawing(d, "fp"));
         f.texts.iter().for_each(|t| self.text(t, "fp"));
         f.barcodes.iter().for_each(|b| {
@@ -312,7 +343,7 @@ impl Writer<'_> {
         f.zones.iter().for_each(|z| self.zone(z, Some(f)));
         self.out.yes("embedded_fonts", false);
         for m in &f.models {
-            self.out.open("model").str(&format!("${{KIPRJMOD}}/{}/{}", super::MODELS, m.file));
+            self.out.open("model").str(&format!("{}{}", self.models, m.file));
             if m.opacity < 1.0 {
                 self.out.number_of("opacity", m.opacity);
             }
@@ -407,6 +438,9 @@ impl Writer<'_> {
         self.net(p.net);
         if !p.pin_name.is_empty() && !self.library {
             self.out.str_of("pinfunction", &p.pin_name);
+        }
+        if !p.pin_kind.is_empty() && !self.library {
+            self.out.str_of("pintype", &p.pin_kind);
         }
         if p.die_length != 0 {
             self.out.mm_of("die_length", p.die_length);

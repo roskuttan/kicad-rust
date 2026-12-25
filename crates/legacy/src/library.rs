@@ -26,6 +26,9 @@ pub struct Symbol {
     head: String,
     fields: Vec<Field>,
     locked: bool,
+    is_power: bool,
+    /// The name of the first pin, if it is a hidden power input.
+    supply: Option<String>,
     filters: Vec<String>,
     /// The parts of the drawing by unit and body style.
     drawing: BTreeMap<(i32, i32), Vec<String>>,
@@ -140,6 +143,11 @@ pub fn escape_name(name: &str) -> String {
 }
 
 impl Symbol {
+    /// Old supply symbols name the net by their hidden pin. Since KiCad 8 the value does that.
+    pub fn net(&self) -> Option<&str> {
+        self.supply.as_deref().filter(|_| self.is_power)
+    }
+
     /// The whole symbol as part of a file, under the name `title`, with what is known about
     /// `name`, which is its own name or an alias.
     pub fn write(&self, title: &str, name: &str) -> String {
@@ -195,7 +203,7 @@ fn read_symbol(mut line: Line, lines: &mut Lines, version: (u32, u32)) -> Result
     let name = unescape(line.need()?);
     let prefix = line.need()?;
     line.need()?;
-    let offset = line.number()?;
+    let offset = line.mils()?;
     let mut yes = || Ok(line.need()? == "Y");
     let (numbers, names) = (yes()?, yes()?);
     let units = line.number()?.clamp(1, 1000);
@@ -210,10 +218,11 @@ fn read_symbol(mut line: Line, lines: &mut Lines, version: (u32, u32)) -> Result
     head.push_str(if numbers { "" } else { "(pin_numbers (hide yes))" });
     let hide = if names { "" } else { " (hide yes)" };
     // KiCad leaves out what is as usual.
+    const USUAL: i32 = 20 * MIL;
     match (offset, names) {
-        (20, true) => {}
-        (20, false) => head.push_str("(pin_names (hide yes))"),
-        _ => write!(head, "(pin_names (offset {}){hide})", mm(offset * MIL)).unwrap(),
+        (USUAL, true) => {}
+        (USUAL, false) => head.push_str("(pin_names (hide yes))"),
+        _ => write!(head, "(pin_names (offset {}){hide})", mm(offset)).unwrap(),
     }
     head.push_str(" (exclude_from_sim no) (in_bom yes) (on_board yes)");
 
@@ -229,6 +238,8 @@ fn read_symbol(mut line: Line, lines: &mut Lines, version: (u32, u32)) -> Result
         head,
         fields,
         locked,
+        is_power,
+        supply: None,
         filters: Vec::new(),
         drawing: BTreeMap::new(),
         notes: HashMap::new(),
@@ -274,8 +285,8 @@ fn read_field(s: &mut Symbol, mut line: Line) -> Result<(), Error> {
     let mut f = Field::new("");
     let text = line.quoted()?;
     f.text = if text == "~" { String::new() } else { modern_overbars(&text) };
-    f.at = [line.number()? * MIL, line.number()? * MIL];
-    f.look.size = line.number()? * MIL;
+    f.at = line.point()?;
+    f.look.size = line.mils()?;
     f.turned = line.letter()? == 'V';
     f.look.hidden = line.letter()? == 'I';
     if !line.is_empty() && !line.rest().starts_with('"') {
@@ -327,7 +338,7 @@ fn read_drawing(s: &mut Symbol, lines: &mut Lines, version: (u32, u32)) -> Resul
             "A" => read_arc(&mut line)?,
             "C" => {
                 let [x, y] = point(&mut line)?;
-                let radius = mm(line.number()? * MIL);
+                let radius = mm(line.mils()?);
                 let (at, pen) = pen(&mut line)?;
                 let fill = fill(&mut line)?;
                 (at, format!("(circle (center {x} {y}) (radius {radius}) {pen} {fill})"))
@@ -351,7 +362,14 @@ fn read_drawing(s: &mut Symbol, lines: &mut Lines, version: (u32, u32)) -> Resul
                 (at, format!("({name} (pts{points}) {pen} {fill})"))
             }
             "T" => read_text(&mut line, version)?,
-            "X" => read_pin(&mut line)?,
+            "X" => {
+                let (at, item, supply) = read_pin(&mut line)?;
+                let is_first = !s.drawing.values().flatten().any(|i| i.starts_with("(pin "));
+                if is_first {
+                    s.supply = supply;
+                }
+                (at, item)
+            }
             _ if word.starts_with('#') => continue,
             _ => return Err(line.error("unknown part of a symbol")),
         };
@@ -361,13 +379,13 @@ fn read_drawing(s: &mut Symbol, lines: &mut Lines, version: (u32, u32)) -> Resul
 
 /// A place in mm.
 fn point(line: &mut Line) -> Result<[String; 2], Error> {
-    Ok([mm(line.number()? * MIL), mm(line.number()? * MIL)])
+    Ok(line.point()?.map(mm))
 }
 
 /// Unit, body style and the width of the pen.
 fn pen(line: &mut Line) -> Result<((i32, i32), String), Error> {
     let at = (line.number()?, line.number()?);
-    let width = mm(line.number()? * MIL);
+    let width = mm(line.mils()?);
     Ok((at, format!("(stroke (width {width}) (type solid))")))
 }
 
@@ -385,7 +403,7 @@ fn fill(line: &mut Line) -> Result<String, Error> {
 fn read_text(line: &mut Line, version: (u32, u32)) -> Result<((i32, i32), String), Error> {
     let angle = line.number()?;
     let [x, y] = point(line)?;
-    let mut look = Look::sized(line.number()? * MIL);
+    let mut look = Look::sized(line.mils()?);
     look.hidden = line.number()? != 0;
     let at = (line.number()?, line.number()?);
     let text = match line.rest().starts_with('"') {
@@ -405,19 +423,23 @@ fn read_text(line: &mut Line, version: (u32, u32)) -> Result<((i32, i32), String
     Ok((at, format!("(text {text} (at {x} {y} {angle}) {})", look.write())))
 }
 
-fn read_pin(line: &mut Line) -> Result<((i32, i32), String), Error> {
-    let name = quote(&modern_overbars(line.need()?));
+/// Unit and body style, the text, and the name if it is a hidden power input.
+type Pin = ((i32, i32), String, Option<String>);
+
+fn read_pin(line: &mut Line) -> Result<Pin, Error> {
+    let own_name = modern_overbars(line.need()?);
+    let name = quote(&own_name);
     let number = quote(&modern_overbars(line.need()?));
     let [x, y] = point(line)?;
-    let length = mm(line.number()? * MIL);
+    let length = mm(line.mils()?);
     let angle = match line.need()? {
         "U" => 90,
         "L" => 180,
         "D" => 270,
         _ => 0,
     };
-    let number_look = Look::sized(line.number()? * MIL).write();
-    let name_look = Look::sized(line.number()? * MIL).write();
+    let number_look = Look::sized(line.mils()?).write();
+    let name_look = Look::sized(line.mils()?).write();
     let at = (line.number()?, line.number()?);
     let kind = match line.need()? {
         "I" => "input",
@@ -452,15 +474,17 @@ fn read_pin(line: &mut Line) -> Result<((i32, i32), String), Error> {
         "(pin {kind} {shape} (at {x} {y} {angle}) (length {length}){hide} (name {name} {name_look}) \
          (number {number} {number_look}))"
     );
-    Ok((at, text))
+    let is_supply = kind == "power_in" && has('N');
+    Ok((at, text, is_supply.then_some(own_name)))
 }
 
 /// Arcs have their ends and their angles. The ends count, but which way the arc goes from one to
 /// the other depends on the angles, in the way that the first versions of KiCad drew them.
 fn read_arc(line: &mut Line) -> Result<((i32, i32), String), Error> {
     // Everything is y down here, as KiCad has it.
-    let center = [line.number()? * MIL, -line.number()? * MIL];
-    let radius = (line.number()? * MIL) as f64;
+    let turned = |[x, y]: [i32; 2]| [x, -y];
+    let center = turned(line.point()?);
+    let radius = line.mils()? as f64;
     let angles = [line.number()?.rem_euclid(3600), line.number()?.rem_euclid(3600)];
     let (at, pen) = pen(line)?;
     let fill = fill(line)?;
@@ -473,10 +497,7 @@ fn read_arc(line: &mut Line) -> Result<((i32, i32), String), Error> {
             };
             (place(angles[0]), place(angles[1]))
         }
-        false => {
-            let mut place = || Ok([line.number()? * MIL, -line.number()? * MIL]);
-            (place()?, place()?)
-        }
+        false => (turned(line.point()?), turned(line.point()?)),
     };
     if is_swapped(angles) {
         (start, end) = (end, start);

@@ -253,6 +253,7 @@ impl Converter<'_> {
             die_length: p.die_length,
             die_delay: p.die_delay * 1e12,
             pin_name: String::new(),
+            pin_kind: String::new(),
         };
         let mask_layers = |l: Layer| match l {
             Layer::F_CU => mask[0].map(|_| Layer::F_MASK),

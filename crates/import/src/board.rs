@@ -103,7 +103,7 @@ pub enum StackKind {
 
 /// Parts of a footprint are measured from its position before it is turned, with y down. On the
 /// back they are already mirrored, so they are where one sees them from the front.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Footprint {
     /// What this part's ids are made from. It has to differ from all others.
     pub key: String,
@@ -121,10 +121,15 @@ pub struct Footprint {
     pub board_only: bool,
     pub not_in_bom: bool,
     pub not_in_positions: bool,
+    pub not_fitted: bool,
     /// The way to its symbol: ids of the sheets and of the symbol.
     pub path: Option<String>,
     pub sheet_name: String,
     pub sheet_file: String,
+    /// Which footprints fit its symbol.
+    pub filters: Vec<String>,
+    /// The name of each unit of its symbol, with its pins.
+    pub units: Vec<(String, Vec<String>)>,
     pub pads: Vec<Pad>,
     pub drawings: Vec<Drawing>,
     pub texts: Vec<Text>,
@@ -187,7 +192,35 @@ pub struct Pad {
     pub die_length: Nm,
     /// In picoseconds.
     pub die_delay: f64,
+    /// The name and the kind of its pin, as KiCad writes them.
     pub pin_name: String,
+    pub pin_kind: String,
+}
+
+impl Pad {
+    /// A pad without a hole that follows the board in all else.
+    pub fn smd(number: impl Into<String>, position: Pt, size: Pt, layers: LayerSet) -> Pad {
+        Pad {
+            number: number.into(),
+            kind: PadKind::Smd,
+            position,
+            angle: Angle::ZERO,
+            layers,
+            hole: None,
+            net: 0,
+            copper: Stack::Same(Copper { shape: PadShape::Rect, size, offset: Pt::default() }),
+            mask_margin: None,
+            paste_margin: None,
+            clearance: None,
+            connect: None,
+            thermal: None,
+            unconnected: Unconnected::Keep,
+            die_length: 0,
+            die_delay: 0.0,
+            pin_name: String::new(),
+            pin_kind: String::new(),
+        }
+    }
 }
 
 /// How a zone reaches a pad.
@@ -348,6 +381,12 @@ pub struct Frame {
 }
 
 impl Text {
+    /// A field of a part that is not shown.
+    pub fn hidden(text: impl Into<String>, back: bool) -> Text {
+        let layer = if back { Layer::B_FAB } else { Layer::F_FAB };
+        Text { visible: false, mirror: back, ..Text::new(text, Pt::default(), layer) }
+    }
+
     pub fn new(text: impl Into<String>, position: Pt, layer: Layer) -> Text {
         Text {
             text: text.into(),

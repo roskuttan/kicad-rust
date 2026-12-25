@@ -89,6 +89,59 @@ impl SheetFile {
         Some(sheet)
     }
 
+    /// The symbols of a library, and the record that is about all of it. `None` if the file is
+    /// none.
+    pub fn library(file: &Compound) -> Option<(Props, Vec<SheetFile>)> {
+        let header = Props::parse(Reader::new(file.stream("FileHeader")?).part().bytes_left());
+        if !header.text("HEADER").contains("Schematic Library") {
+            return None;
+        }
+        let images = images(file.stream("Storage").unwrap_or_default());
+        let symbol = |folder: &str| {
+            let stream = |name: &str| file.stream(&format!("{folder}/{name}"));
+            let mut symbol = SheetFile::symbol(stream("Data")?)?;
+            // Pins store only whole steps by themselves.
+            let mut pins: Vec<&mut Props> = symbol
+                .records
+                .iter_mut()
+                .filter(|r| r.kind == kind::PIN)
+                .map(|r| &mut r.props)
+                .collect();
+            for (pin, data) in packed(stream("PinFrac").unwrap_or_default()) {
+                let mut r = Reader::new(&data);
+                let Some(p) = pins.get_mut(pin) else { continue };
+                for key in ["LOCATION.X_FRAC", "LOCATION.Y_FRAC", "PINLENGTH_FRAC"] {
+                    p.set(key, r.i32());
+                }
+            }
+            if symbol.of_kind(kind::IMAGE).next().is_some() {
+                symbol.images.clone_from(&images);
+            }
+            Some(symbol)
+        };
+        let symbols = file.list("").into_iter().filter_map(symbol).collect();
+        Some((header, symbols))
+    }
+
+    /// The records of one symbol. The first one is the part itself, which all others belong to
+    /// unless they name another one.
+    fn symbol(data: &[u8]) -> Option<SheetFile> {
+        let mut out = SheetFile::default();
+        let mut r = Reader::new(data);
+        while !r.is_empty() {
+            let (mark, mut part) = r.marked_part();
+            let props = match mark {
+                0 => Props::parse(part.bytes_left()),
+                _ => packed_pin(&mut part)?,
+            };
+            let kind = props.int("RECORD").unwrap_or(-1);
+            let owner = props.int("OWNERINDEX").and_then(|o| usize::try_from(o).ok()).unwrap_or(0);
+            let owner = (!out.records.is_empty()).then_some(owner);
+            out.records.push(Record { kind, props, owner });
+        }
+        (out.records.first()?.kind == kind::COMPONENT).then_some(out)
+    }
+
     /// Adds the records of a stream and returns its first one, which is about the stream itself.
     fn list(&mut self, data: &[u8]) -> Props {
         let mut r = Reader::new(data);
@@ -155,6 +208,53 @@ impl SheetFile {
     pub fn of_kind(&self, kind: i64) -> impl Iterator<Item = (usize, &Record)> {
         self.all(move |r| r.kind == kind)
     }
+}
+
+/// A pin of a symbol in a library, which is not written as text.
+fn packed_pin(r: &mut Reader) -> Option<Props> {
+    let mut p = Props::default();
+    p.set("RECORD", r.i32());
+    r.skip(1);
+    p.set("OWNERPARTID", r.i16());
+    for key in [
+        "OWNERPARTDISPLAYMODE",
+        "SYMBOL_INNEREDGE",
+        "SYMBOL_OUTEREDGE",
+        "SYMBOL_INNER",
+        "SYMBOL_OUTER",
+    ] {
+        p.set(key, r.u8());
+    }
+    p.set("DESCRIPTION", r.short_text());
+    r.skip(1);
+    p.set("ELECTRICAL", r.u8());
+    p.set("PINCONGLOMERATE", r.u8());
+    for key in ["PINLENGTH", "LOCATION.X", "LOCATION.Y"] {
+        p.set(key, r.i16());
+    }
+    p.set("COLOR", r.i32());
+    for key in ["NAME", "DESIGNATOR"] {
+        p.set(key, r.short_text());
+    }
+    (!r.failed).then_some(p)
+}
+
+/// More about the pins of a symbol: the number of each and its data.
+fn packed(data: &[u8]) -> Vec<(usize, Vec<u8>)> {
+    let mut r = Reader::new(data);
+    // What the stream is and how much it has.
+    r.part();
+    let mut all = Vec::new();
+    while !r.is_empty() {
+        let mut one = r.part();
+        one.skip(1);
+        let pin = one.short_text().trim().parse();
+        let content = one.part().bytes_left();
+        if let (Ok(pin), Some(data)) = (pin, inflate(content)) {
+            all.push((pin, data));
+        }
+    }
+    all
 }
 
 /// Packed files with their names.

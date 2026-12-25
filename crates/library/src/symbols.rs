@@ -81,6 +81,19 @@ impl Library {
     }
 }
 
+fn read(path: &Path) -> Result<String, LibraryError> {
+    let bytes = std::fs::read(path).map_err(|e| LibraryError::File(path.to_owned(), e))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The text of a `.lib` file of KiCad 5 or older as that of a `.kicad_sym` file. These have the
+/// descriptions in a `.dcm` file beside them.
+pub fn converted(path: &Path) -> Result<String, LibraryError> {
+    let notes = read(&path.with_extension("dcm")).ok();
+    let old = ecad_legacy::Library::parse(&read(path)?, notes.as_deref());
+    Ok(old.map_err(|e| LibraryError::Old(path.to_owned(), e))?.write())
+}
+
 /// The files of a library that is a folder.
 fn files_in(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
     let all = std::fs::read_dir(folder)?.filter_map(|f| Some(f.ok()?.path()));
@@ -253,17 +266,8 @@ impl SymbolLibrary {
     }
 
     fn add(&mut self, path: &Path) -> Result<(), LibraryError> {
-        let read = |path: &Path| {
-            let bytes = std::fs::read(path).map_err(|e| LibraryError::File(path.to_owned(), e))?;
-            Ok(String::from_utf8_lossy(&bytes).into_owned())
-        };
-        let mut text = read(path)?;
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lib")) {
-            // Of KiCad 5 or older. These have the descriptions in a file of their own.
-            let notes = read(&path.with_extension("dcm")).ok();
-            let old = ecad_legacy::Library::parse(&text, notes.as_deref());
-            text = old.map_err(|e| LibraryError::Old(path.to_owned(), e))?.write();
-        }
+        let is_old = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lib"));
+        let text = if is_old { converted(path)? } else { read(path)? };
         self.add_text(path, text)
     }
 

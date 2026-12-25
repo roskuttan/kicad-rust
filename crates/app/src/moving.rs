@@ -483,6 +483,9 @@ impl App {
         self.change(label, |e| {
             m.followers.apply(e, &m.way())?;
             let copies = if m.copy { Some(e.duplicate(&m.nodes)?) } else { None };
+            if let Some(copies) = &copies {
+                e.number_copies(copies)?;
+            }
             let nodes = copies.as_deref().unwrap_or(&m.nodes);
             for step in &m.steps {
                 step.apply(e, nodes, m.anchor)?;

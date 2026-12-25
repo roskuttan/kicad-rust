@@ -3,9 +3,13 @@
 use ecad_altium::Compound;
 use ecad_board::Board;
 pub use ecad_import::{Import, Level, Note, Report};
+use ecad_schematic::Design;
+pub use library::{Library, read_library};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+mod library;
 
 /// A design that became a project.
 #[derive(Clone, Debug)]
@@ -20,22 +24,55 @@ pub struct Imported {
 }
 
 /// The endings of files we may know, for choosing them. Others can be opened too.
-pub const ENDINGS: &[&str] = &["PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc"];
+pub const ENDINGS: &[&str] = &["PrjPcb", "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc"];
 
 /// The report, in the folder of the project.
 const NOTES: &str = "import-notes.txt";
 
-/// Reads a design. `None` if it is not one of another program.
+/// Reads a design. `None` if it is not one of another program. A file that belongs to a project
+/// brings the whole project along.
 pub fn read(path: &Path) -> io::Result<Option<Import>> {
     let data = fs::read(path)?;
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let folder = path.parent().unwrap_or(Path::new(""));
     let files = |other: &str| fs::read(find(folder, other)?).ok();
-    if let Some(design) = ecad_altium::import_sheet(&name, &data, &files) {
+    if let Some(design) = ecad_altium::import_project(&name, &data, &files) {
         return Ok(Some(design));
     }
-    let Some(file) = Compound::read(&data) else { return Ok(None) };
-    Ok(ecad_altium::import_board(&name, &file))
+    let sheet = ecad_altium::import_sheet(&name, &data, &files);
+    let design =
+        sheet.or_else(|| ecad_altium::import_board(&name, &Compound::read(&data)?, &files));
+    if design.is_some()
+        && let Some(project) = project_of(path)
+        && let Some(mut design) = read(&project)?
+    {
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let text =
+            format!("{file} belongs to the project {}, so all of it was brought over", design.name);
+        design.report.add(Level::Info, text);
+        return Ok(Some(design));
+    }
+    Ok(design)
+}
+
+/// The project a file belongs to: one next to it or in the folder above that names it.
+fn project_of(path: &Path) -> Option<PathBuf> {
+    let same = |a: &Path| a.canonicalize().ok() == path.canonicalize().ok();
+    for folder in path.canonicalize().ok()?.ancestors().skip(1).take(2) {
+        let all = fs::read_dir(folder).ok()?.filter_map(Result::ok).map(|f| f.path());
+        let mut projects: Vec<PathBuf> = all
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("PrjPcb")))
+            .collect();
+        projects.sort();
+        for project in projects {
+            let files = fs::read(&project).ok().and_then(|d| ecad_altium::project_files(&d));
+            let mut files = files.into_iter().flatten().filter_map(|f| find(folder, &f));
+            if files.any(|f| same(&f)) {
+                return Some(project);
+            }
+        }
+    }
+    None
 }
 
 /// A file by its path as a program on Windows wrote it, where neither slashes nor capital letters
@@ -73,10 +110,8 @@ pub enum Goal<'a> {
 /// Reads a design and writes it as a project. `None` if it is not one of another program.
 pub fn import(path: &Path, goal: Goal) -> io::Result<Option<Imported>> {
     let Some(design) = read(path)? else { return Ok(None) };
-    let mut written = design.write();
-    if !design.report.notes.is_empty() {
-        written.files.insert(NOTES.into(), design.report.to_string().into_bytes());
-    }
+    let mut report = design.report.clone();
+    let written = design.write();
     let folder = match goal {
         Goal::Folder(f) => {
             written.save(f)?;
@@ -99,8 +134,38 @@ pub fn import(path: &Path, goal: Goal) -> io::Result<Option<Imported>> {
     if design.board.as_ref().is_some_and(has_unpoured) {
         pour(&board)?;
     }
+    if design.schematic.is_some() {
+        accept_designators(&folder.join(format!("{}.kicad_sch", written.name)), &mut report)?;
+    }
+    if !report.notes.is_empty() {
+        fs::write(folder.join(NOTES), report.to_string())?;
+    }
     let project = folder.join(format!("{}.kicad_pro", written.name));
-    Ok(Some(Imported { folder, project, source: design.source, report: design.report }))
+    Ok(Some(Imported { folder, project, source: design.source, report }))
+}
+
+/// KiCad takes designators that end in a letter, such as `C10C`, for unfinished ones. The names
+/// stay, because they are on the board and in parts lists.
+fn accept_designators(path: &Path, report: &mut Report) -> io::Result<()> {
+    let design = Design::load(path).map_err(io::Error::other)?;
+    let odd = |r: &str| {
+        !r.starts_with('#')
+            && r.contains(|c: char| c.is_ascii_digit())
+            && r.ends_with(char::is_alphabetic)
+    };
+    let names: Vec<&str> =
+        design.parts.iter().map(|p| p.reference.as_str()).filter(|r| odd(r)).collect();
+    let Some(one) = names.first() else { return Ok(()) };
+    let text = "Designators that end in a letter count as unfinished here. They stay as they are, and the check of them is told so";
+    report.item(Level::Info, text, format!("{one} and others like it"));
+    let mut settings = ecad_erc::Settings::of(&design);
+    let found = ecad_erc::check(&design, &settings, None);
+    // The check stops at the first one, so this is one finding at most.
+    let known = |message: &str| names.iter().any(|n| message.contains(&format!(" {n}?")));
+    for f in found.iter().filter(|f| f.kind == ecad_erc::Kind::Unannotated && known(&f.message)) {
+        settings.exclude(&design, f, "The designator is meant to end in a letter");
+    }
+    settings.save(&design)
 }
 
 /// Whether nothing can be written to a place, as on a disc or in someone else's folder.
@@ -159,7 +224,7 @@ mod tests {
         // The way it is written in the box makes no difference.
         fs::write(folder.join("BELOW.SCHDOC"), format!("{head}{below}")).unwrap();
         let done = import(&folder.join("Top.SchDoc"), Goal::Beside(None)).unwrap().unwrap();
-        let design = ecad_schematic::Design::load(&done.folder.join("Top.kicad_sch")).unwrap();
+        let design = Design::load(&done.folder.join("Top.kicad_sch")).unwrap();
         let nets = ecad_schematic::Nets::new(&design);
         let parts = design.components(&nets, ecad_schematic::Audience::Board);
         assert_eq!((parts.len(), parts[0].reference.as_str()), (1, "R1"));
@@ -167,6 +232,25 @@ mod tests {
         let nets: Vec<(&str, &str)> =
             parts[0].terminals.iter().map(|t| (t.number.as_str(), t.net.as_str())).collect();
         assert_eq!(nets, [("1", "/SIGNAL"), ("2", "unconnected-(R1-Pad2)")]);
+
+        // With a project, any of its sheets brings all of it, also from a folder below.
+        fs::create_dir_all(folder.join("Sheets")).unwrap();
+        fs::rename(folder.join("Top.SchDoc"), folder.join("Sheets/Top.SchDoc")).unwrap();
+        let below = below.replace("TEXT=R1", "TEXT=R1C");
+        fs::write(folder.join("Sheets/Below.SchDoc"), format!("{head}{below}")).unwrap();
+        let list = "[Design]\nHierarchyMode=0\n[Document1]\nDocumentPath=Sheets\\Top.SchDoc\n\
+            [Document2]\nDocumentPath=Sheets\\Below.SchDoc\n";
+        fs::write(folder.join("All.PrjPcb"), list).unwrap();
+        let done = import(&folder.join("Sheets/Below.SchDoc"), Goal::Beside(None)).unwrap();
+        let done = done.unwrap();
+        assert_eq!(done.project, folder.join("Sheets/All/All.kicad_pro"));
+        let design = Design::load(&done.folder.join("All.kicad_sch")).unwrap();
+        assert_eq!((design.sheets.len(), design.parts[0].reference.as_str()), (2, "R1C"));
+        let notes = fs::read_to_string(done.folder.join(NOTES)).unwrap();
+        assert!(notes.contains("Below.SchDoc belongs to the project All"), "{notes}");
+        assert!(notes.contains("R1C and others like it"), "{notes}");
+        let project = fs::read_to_string(&done.project).unwrap();
+        assert!(project.contains("The designator is meant to end in a letter"), "{project}");
         fs::remove_dir_all(&folder).unwrap();
     }
 

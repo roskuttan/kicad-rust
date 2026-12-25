@@ -1,0 +1,25 @@
+[package]
+name = "ecad-helper"
+description = "Knows which parts belong around a chip, from what its pins are called and from what hangs on them in finished designs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-edit.workspace = true
+ecad-finding.workspace = true
+ecad-geom.workspace = true
+ecad-intent.workspace = true
+ecad-library.workspace = true
+ecad-neat.workspace = true
+ecad-roles.workspace = true
+ecad-scene.workspace = true
+ecad-schematic.workspace = true
+ecad-sexpr.workspace = true
+
+[dev-dependencies]
+rayon.workspace = true
+
+[lints]
+workspace = true

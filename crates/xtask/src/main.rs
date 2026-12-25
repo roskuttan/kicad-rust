@@ -4,7 +4,10 @@
 //!     cargo run --release -p xtask --features pack -- pack ../kicad-symbols ../kicad-footprints
 //!
 //! The second one makes the libraries that are part of the program, from checkouts of
-//! <https://gitlab.com/kicad/libraries/kicad-symbols> and `kicad-footprints`.
+//! <https://gitlab.com/kicad/libraries/kicad-symbols> and `kicad-footprints`. The 3D models come
+//! from `kicad-packages3D`:
+//!
+//!     cargo run --release -p xtask --features pack -- models ../kicad-packages3D
 
 use std::error::Error;
 use std::path::Path;
@@ -14,7 +17,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["stroke-font", kicad] => stroke_font(Path::new(kicad)),
         ["pack", symbols, footprints] => pack(Path::new(symbols), Path::new(footprints)),
-        _ => Err("usage: xtask stroke-font KICAD_SOURCE | pack SYMBOLS FOOTPRINTS".into()),
+        ["models", folder] => models(Path::new(folder)),
+        _ => Err("usage: xtask stroke-font KICAD_SOURCE | pack SYMBOLS FOOTPRINTS | models MODELS"
+            .into()),
     }
 }
 
@@ -86,14 +91,7 @@ fn pack(symbols: &Path, footprints: &Path) -> Result<(), Box<dyn Error>> {
         let files = files(folder, "kicad_mod")?;
         packer.add_footprints(&library.name, &library.description, &files)?;
     }
-    let bytes = packer.write(|piece| {
-        let compress = || {
-            let mut c = zstd::bulk::Compressor::new(22)?;
-            c.window_log(22)?;
-            c.compress(piece)
-        };
-        compress().expect("memory is enough")
-    });
+    let bytes = packer.write(compress);
 
     let pack = Pack::open(bytes.clone().leak())?;
     let count = |l: &[ecad_library::pack::PackedLibrary]| l.iter().map(|l| l.parts.len()).sum();
@@ -126,5 +124,171 @@ fn pack(symbols: &Path, footprints: &Path) -> Result<(), Box<dyn Error>> {
     let to = Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/data/parts.pack");
     std::fs::write(&to, &bytes)?;
     println!("{} symbols, {} footprints, {} bytes", counts[0], counts[1], bytes.len());
+    Ok(())
+}
+
+#[cfg(feature = "pack")]
+fn compress(piece: &[u8]) -> Vec<u8> {
+    let compress = || {
+        let mut c = zstd::bulk::Compressor::new(22)?;
+        c.window_log(22)?;
+        c.compress(piece)
+    };
+    compress().expect("memory is enough")
+}
+
+#[cfg(not(feature = "pack"))]
+fn models(_: &Path) -> Result<(), Box<dyn Error>> {
+    Err("this needs `--features pack`".into())
+}
+
+/// Packs KiCad's 3D models. Every one is taken out again and compared.
+#[cfg(feature = "pack")]
+fn models(folder: &Path) -> Result<(), Box<dyn Error>> {
+    use ecad_library::pack::files;
+    use ecad_models::{Models, Packer, Ready};
+    use rayon::prelude::*;
+
+    let mut all = Vec::new();
+    for library in files(folder, "3dshapes")? {
+        let name = library.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        for file in files(&library, "step")? {
+            let own = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            all.push((format!("{name}/{own}"), file));
+        }
+    }
+    let mut read = read_models(&all);
+    let mut packer = Packer::default();
+    let mut taken = Vec::new();
+    for (i, (name, _)) in all.iter().enumerate() {
+        match read.remove(&i).unwrap_or_else(|| Err("takes too long to read".into())) {
+            Ok((solid, ready)) => {
+                packer.add(ready);
+                taken.push(solid);
+            }
+            Err(why) => println!("left out: {name}: {why}"),
+        }
+    }
+    let bytes = packer.write(compress);
+    let pack = Models::open(bytes.clone().leak())?;
+    let names: Vec<&str> = pack.names().collect();
+    taken.par_iter().enumerate().try_for_each(|(i, was)| {
+        let now = pack.read(i).map_err(|e| e.to_string())?;
+        same(&now, was).map_err(|e| format!("{}: {e}", names[i]))
+    })?;
+    let triangles: usize = taken.iter().map(|s| s.triangle_count()).sum();
+    let to = Path::new(env!("CARGO_MANIFEST_DIR")).join("../models/data/models.pack");
+    std::fs::write(&to, &bytes)?;
+    println!("{} models, {triangles} triangles, {} bytes", names.len(), bytes.len());
+    Ok(())
+}
+
+#[cfg(feature = "pack")]
+type Model = Result<(ecad_solid::Solid, ecad_models::Ready), String>;
+
+/// Reads these models, by their numbers. Some keep the kernel busy for ever, and are not there.
+#[cfg(feature = "pack")]
+fn read_models(all: &[(String, std::path::PathBuf)]) -> std::collections::HashMap<usize, Model> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, mpsc};
+
+    let read = |name: &str, file: &Path| -> Model {
+        let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+        let mut solid = ecad_solid::read("model.step", &bytes, Default::default())
+            .map_err(|e| e.to_string())?;
+        for w in std::mem::take(&mut solid.warnings) {
+            // A small hole is better than no model.
+            let numbers = w.split_once(" surfaces").and_then(|(n, _)| n.split_once(" of "));
+            let numbers = numbers.and_then(|(n, of)| Some((n.parse().ok()?, of.parse().ok()?)));
+            let is_small = numbers.is_some_and(|(n, of): (f64, f64)| n / of < 0.02);
+            println!("{name}: {w}");
+            if !is_small {
+                return Err("too much is missing".into());
+            }
+        }
+        let ready = ecad_models::Ready::new(name, &solid);
+        Ok((solid, ready))
+    };
+    let all: Arc<Vec<_>> = Arc::new(all.to_vec());
+    let next = Arc::new(AtomicUsize::new(0));
+    let (sender, done) = mpsc::channel();
+    let start = || {
+        let (all, next, sender) = (all.clone(), next.clone(), sender.clone());
+        std::thread::spawn(move || {
+            loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some((name, file)) = all.get(i) else { return };
+                if sender.send((i, read(name, file))).is_err() {
+                    return;
+                }
+            }
+        });
+    };
+    (0..std::thread::available_parallelism().map_or(4, |n| n.get())).for_each(|_| start());
+    let mut out = std::collections::HashMap::new();
+    let mut quiet = 0;
+    while out.len() < all.len() && quiet < 20 {
+        match done.recv_timeout(std::time::Duration::from_secs(12)) {
+            Ok((i, model)) => {
+                out.insert(i, model);
+                quiet = 0;
+            }
+            // All are busy with slow ones, so another goes on with the rest.
+            Err(_) => {
+                quiet += 1;
+                if next.load(Ordering::Relaxed) < all.len() {
+                    start();
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether each triangle has one of the same material at the same place, facing the same way.
+#[cfg(feature = "pack")]
+fn same(now: &ecad_solid::Solid, was: &ecad_solid::Solid) -> Result<(), String> {
+    use std::collections::HashMap;
+    const NEAR: f64 = ecad_models::EXACT;
+    type Corners = [[f64; 3]; 3];
+    for (from, to) in [(now, was), (was, now)] {
+        for piece in &from.pieces {
+            let corners = |p: &ecad_solid::Piece, t: &[u32; 3]| -> Corners {
+                t.map(|i| p.points[i as usize].map(|c| c as f64))
+            };
+            let middle = |c: &Corners| -> [f64; 3] {
+                std::array::from_fn(|i| (c[0][i] + c[1][i] + c[2][i]) / 3.0)
+            };
+            let cell = |m: [f64; 3], by: [f64; 3]| -> [i64; 3] {
+                std::array::from_fn(|i| ((m[i] + by[i]) / (4.0 * NEAR)).floor() as i64)
+            };
+            let mut there: HashMap<[i64; 3], Vec<Corners>> = HashMap::new();
+            for other in to.pieces.iter().filter(|o| o.material == piece.material) {
+                for c in other.triangles.iter().map(|t| corners(other, t)) {
+                    there.entry(cell(middle(&c), [0.0; 3])).or_default().push(c);
+                }
+            }
+            for t in &piece.triangles {
+                let own = corners(piece, t);
+                let near = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < NEAR);
+                // Those without an area are left out.
+                if near(own[0], own[1]) || near(own[1], own[2]) || near(own[2], own[0]) {
+                    continue;
+                }
+                let mut found = false;
+                for corner in 0..8 {
+                    let by =
+                        std::array::from_fn(|i| if corner >> i & 1 == 1 { NEAR } else { -NEAR });
+                    let all = there.get(&cell(middle(&own), by));
+                    let turned =
+                        |c: &Corners| (0..3).any(|q| (0..3).all(|i| near(own[i], c[(i + q) % 3])));
+                    found |= all.is_some_and(|all| all.iter().any(turned));
+                }
+                if !found {
+                    return Err(format!("a triangle at {:?} is not the same", middle(&own)));
+                }
+            }
+        }
+    }
     Ok(())
 }

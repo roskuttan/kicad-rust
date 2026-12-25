@@ -2,7 +2,8 @@
 
 use crate::Kind;
 use crate::report::Report;
-use ecad_board::{Board, Layer, LayerSet, PadStack, Track, ViaKind};
+use crate::sheet::Sheet;
+use ecad_board::{Board, Layer, LayerSet, NetId, PadStack, Track, ViaKind};
 use ecad_connect::Network;
 use ecad_finding::{Finding, Severity};
 use ecad_geom::{Nm, Pt, pt, round};
@@ -10,6 +11,7 @@ use ecad_rules::{Checker, Item, Limit, Rules, Setup};
 use ecad_shape::Machining;
 use ecad_shape::item::Outlines;
 use rayon::prelude::*;
+use std::sync::atomic::AtomicUsize;
 
 /// Distances that are shorter by less than this do not count.
 pub(crate) const EPSILON: Nm = 500;
@@ -25,8 +27,12 @@ pub(crate) struct Site<'a> {
     pub copper: LayerSet,
     /// Tracks and vias in the order of the file.
     pub tracks: Vec<Item<'a>>,
+    /// The copper layers from front to back.
+    pub sheets: Vec<Sheet<'a>>,
     /// Findings that the project ignores are wanted, too.
     pub everything: bool,
+    /// How many findings there are besides those that the checks give.
+    pub left_out: AtomicUsize,
 }
 
 impl<'a> Site<'a> {
@@ -37,16 +43,21 @@ impl<'a> Site<'a> {
         tracks.extend(board.vias.iter().map(Item::Via));
         tracks.sort_by_key(|t| t.node());
         let enabled: LayerSet = board.layers.iter().map(|l| l.layer).collect();
+        let (copper, network) = (enabled & LayerSet::ALL_COPPER, Network::new(outlines));
+        let layers: Vec<Layer> = copper.iter().collect();
+        let sheets = layers.into_par_iter().map(|l| Sheet::new(outlines, &network, l)).collect();
         Site {
             board,
             outlines,
             rules,
             check,
             setup: &rules.settings.setup,
-            network: Network::new(outlines),
-            copper: enabled & LayerSet::ALL_COPPER,
+            network,
+            copper,
             tracks,
+            sheets,
             everything,
+            left_out: AtomicUsize::new(0),
         }
     }
 
@@ -71,15 +82,19 @@ impl<'a> Site<'a> {
         item.id(self.board).map_or(String::new(), |id| id.to_ascii_lowercase())
     }
 
+    pub fn net_name(&self, net: NetId) -> &'a str {
+        self.board.nets.get(net.0 as usize).map_or("", String::as_str)
+    }
+
     pub fn machining(&self) -> &Machining {
         &self.network.contacts.machining
     }
 
     /// Runs a check on each item of a list, on all processors.
-    pub fn each<T: Sync>(
-        &self,
-        list: &[T],
-        check: impl Fn(&mut Report<'_, 'a>, &T) + Sync + Send,
+    pub fn each<'s, T: Sync>(
+        &'s self,
+        list: &'s [T],
+        check: impl Fn(&mut Report<'s, 'a>, &'s T) + Sync + Send,
     ) -> Vec<Finding<Kind>> {
         let one = |item| {
             let mut report = Report::new(self);

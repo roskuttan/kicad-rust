@@ -262,8 +262,7 @@ impl State {
         // Better wires alone cannot make up for a place that is much worse.
         let place = if fits { self.place_cost(set, &joints) } else { i32::MAX };
         let done = (fits && place <= hope.saturating_sub(WORTH)).then(|| {
-            for i in 0..before.trees.len() {
-                let (j, old, _) = &before.trees[i];
+            for (j, old, _) in &before.trees {
                 let (j, old) = (*j, old.clone());
                 let tree = self.follow(j, &old, set, by)?;
                 self.grid.put_tree(&tree, j);

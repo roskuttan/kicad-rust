@@ -48,7 +48,7 @@ pub fn run(board: &str, script: &str, mut options: &[&str]) -> Outcome {
 }
 
 fn on_sheets(top: &str, script: &str, only_try: bool) -> Outcome {
-    let mut design = Design::load(Path::new(top))?;
+    let mut design = crate::convert::load_to_change(Path::new(top))?;
     let texts = |d: &Design| -> Vec<String> {
         d.pages.iter().map(|(_, p)| p.doc.write(Default::default())).collect()
     };

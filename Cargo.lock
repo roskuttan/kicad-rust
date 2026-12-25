@@ -532,6 +532,7 @@ dependencies = [
  "ecad-arrange",
  "ecad-board",
  "ecad-connect",
+ "ecad-fill",
  "ecad-geom",
  "ecad-guide",
  "ecad-intent",
@@ -593,6 +594,7 @@ dependencies = [
  "ecad-script",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-signal",
  "ecad-space",
  "ecad-update",
  "png",
@@ -674,6 +676,7 @@ dependencies = [
  "ecad-fill",
  "ecad-formats",
  "ecad-geom",
+ "ecad-helper",
  "ecad-intent",
  "ecad-library",
  "ecad-neat",
@@ -831,9 +834,11 @@ version = "0.1.0"
 dependencies = [
  "ecad-altium",
  "ecad-board",
+ "ecad-erc",
  "ecad-fill",
  "ecad-import",
  "ecad-schematic",
+ "ecad-sexpr",
 ]
 
 [[package]]
@@ -852,6 +857,23 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-update",
+]
+
+[[package]]
+name = "ecad-helper"
+version = "0.1.0"
+dependencies = [
+ "ecad-edit",
+ "ecad-finding",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-library",
+ "ecad-neat",
+ "ecad-roles",
+ "ecad-scene",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "rayon",
 ]
 
 [[package]]
@@ -885,6 +907,7 @@ dependencies = [
 name = "ecad-legacy"
 version = "0.1.0"
 dependencies = [
+ "ecad-project",
  "ecad-sexpr",
 ]
 
@@ -898,6 +921,14 @@ dependencies = [
  "rayon",
  "ruzstd",
  "serde_json",
+]
+
+[[package]]
+name = "ecad-models"
+version = "0.1.0"
+dependencies = [
+ "ecad-solid",
+ "ruzstd",
 ]
 
 [[package]]
@@ -1045,6 +1076,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-edit",
  "ecad-geom",
+ "ecad-legacy",
  "ecad-project",
  "ecad-sexpr",
  "rayon",
@@ -1141,6 +1173,7 @@ dependencies = [
  "ecad-compute",
  "ecad-geom",
  "ecad-library",
+ "ecad-models",
  "ecad-poly",
  "ecad-project",
  "ecad-sexpr",
@@ -4614,7 +4647,9 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "ecad-library",
+ "ecad-models",
  "ecad-sexpr",
+ "ecad-solid",
  "rayon",
  "zstd",
 ]

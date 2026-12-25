@@ -5,12 +5,13 @@ use super::file::{Record, SheetFile, kind};
 use super::look::{Fonts, Frame, nm, raw, size};
 use crate::convert::reference;
 use crate::names;
+use crate::props::Props;
 use ecad_geom::Pt;
-use ecad_import::Report;
 use ecad_import::schematic::{
     Direction, Field, Image, Mirror, Part, Pin, PinKind, PinShape, Symbol, SymbolItem, SymbolThing,
     TextStyle, Turn, Way,
 };
+use ecad_import::{Level, Report};
 use std::collections::HashMap;
 
 /// All symbols of a design, each once.
@@ -51,6 +52,34 @@ pub struct Source<'a> {
     pub frame: Frame,
     /// Turns the names of values that parts do not have themselves into variables.
     pub global: &'a dyn Fn(&str) -> String,
+    /// This is not a part on a sheet but a symbol in a library.
+    pub library: bool,
+}
+
+/// A symbol of a library, with the record that is about all of it.
+pub fn library_symbol(file: &SheetFile, header: &Props, report: &mut Report) -> Symbol {
+    let fonts = Fonts::read(header);
+    let source = Source {
+        file,
+        fonts: &fonts,
+        frame: Frame { origin: (0.0, 0.0), at: Pt::default() },
+        global: &|name| format!("${{{name}}}"),
+        library: true,
+    };
+    let mut symbols = Symbols::default();
+    let placed = source.part(0, &mut symbols, report);
+    let mut symbol = symbols.all.swap_remove(placed.part.symbol);
+    if !placed.images.is_empty() {
+        let text = "Symbols have no pictures here, so those in them are missing";
+        report.item(Level::Lost, text, symbol.name.as_str());
+    }
+    for f in symbol.fields.iter_mut().filter(|f| f.name == "Footprint" && !f.value.is_empty()) {
+        f.value = ecad_import::file_name(&f.value);
+    }
+    // Texts of a symbol that went from a sheet to a library can still be where the sheet had them.
+    let p = &file.records[0].props;
+    symbol.bring_texts(source.frame.around(size(p, "LOCATION.X", "LOCATION.Y")).at);
+    symbol
 }
 
 /// A part, what it needs from the page, and what is not told in KiCad's terms.
@@ -67,13 +96,20 @@ impl Source<'_> {
     pub fn part(&self, index: usize, symbols: &mut Symbols, report: &mut Report) -> Placed {
         let record = &self.file.records[index];
         let p = &record.props;
-        let origin = size(p, "LOCATION.X", "LOCATION.Y");
-        let frame = self.frame.around(origin);
+        // Where it was before it went into the library means nothing.
+        let (frame, turn) = if self.library {
+            (self.frame, Turn::new(0, None))
+        } else {
+            let mirror = p.yes("ISMIRRORED").then_some(Mirror::LeftRight);
+            let turn = Turn::new(p.int("ORIENTATION").unwrap_or(0) as i32 * 90, mirror);
+            (self.frame.around(size(p, "LOCATION.X", "LOCATION.Y")), turn)
+        };
         let at = frame.at;
-        let mirror = p.yes("ISMIRRORED").then_some(Mirror::LeftRight);
-        let turn = Turn::new(p.int("ORIENTATION").unwrap_or(0) as i32 * 90, mirror);
         let own = Fields::read(self, index, &frame);
-        let name = own.reference.value.clone();
+        let name = match self.library {
+            true => p.text("LIBREFERENCE").to_owned(),
+            false => own.reference.value.clone(),
+        };
 
         let mut symbol = Symbol {
             name: match p.text("LIBREFERENCE").trim() {
@@ -159,6 +195,7 @@ impl Source<'_> {
             // Pictures, net ties and those that said so.
             not_in_bom: matches!(kind, 2 | 4 | 5),
             not_on_board: kind == 2,
+            not_in_positions: matches!(kind, 2..=4),
             not_fitted: false,
             references: Vec::new(),
             variants: Vec::new(),
@@ -404,6 +441,7 @@ impl Fields {
 
         // Footprints, the one in use first.
         out.footprint = hidden("Footprint", "");
+        let first = s.library;
         for (list, _) in s.file.parts(index).filter(|(_, r)| r.kind == kind::IMPLEMENTATIONS) {
             for (_, r) in s.file.parts(list).filter(|(_, r)| r.kind == kind::IMPLEMENTATION) {
                 let name = r.props.text("MODELNAME").trim();
@@ -413,7 +451,8 @@ impl Fields {
                 if !out.footprints.iter().any(|f| f == name) {
                     out.footprints.push(name.to_owned());
                 }
-                if r.props.yes("ISCURRENT") {
+                // Libraries do not always say which one is used.
+                if r.props.yes("ISCURRENT") || first && out.footprint.value.is_empty() {
                     name.clone_into(&mut out.footprint.value);
                     let library = names::file_of(r.props.text("MODELDATAFILE0"));
                     out.footprint_library =

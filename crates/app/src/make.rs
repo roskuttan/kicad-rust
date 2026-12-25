@@ -127,7 +127,8 @@ fn doubts(board: &Board, old: bool) -> Vec<Doubt> {
         add("The board has no outline yet".to_owned(), Vec::new(), false);
     }
     let loose = Loose::of(board).lines;
-    let (broken, places) = crate::checks::broken_rules(board);
+    let [empty, touching] = bad_areas(board);
+    let (broken, places) = crate::checks::broken_rules(board, &touching);
     if broken > 0 {
         let n = count(broken, "place breaks", "places break");
         add(format!("{n} the rules of this board. F7 lists them"), places, false);
@@ -136,7 +137,6 @@ fn doubts(board: &Board, old: bool) -> Vec<Doubt> {
         let n = count(loose.len(), "connection is", "connections are");
         add(format!("{n} missing"), first.ends.map(|e| e.node).to_vec(), false);
     }
-    let [empty, touching] = bad_areas(board);
     if old && empty.is_empty() && touching.is_empty() {
         let text = "The copper areas may be older than the last changes";
         add(text.to_owned(), Vec::new(), true);

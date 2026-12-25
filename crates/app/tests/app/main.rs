@@ -1,9 +1,11 @@
 //! Uses the app as a person would, without a window.
 
 mod arrival;
+mod asked;
 mod auto;
 mod board;
 mod checks;
+mod clip;
 mod drawing;
 mod filling;
 mod guide;
@@ -12,11 +14,13 @@ mod lay;
 mod loose;
 mod make;
 mod number;
+mod old;
 mod origin;
 mod parts;
 mod person;
 mod prefs;
 mod project;
+mod quick;
 mod rescue;
 mod schematic;
 mod scripts;

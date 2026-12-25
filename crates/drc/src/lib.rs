@@ -1,11 +1,14 @@
 //! Design rule checks for boards. They find what KiCad finds, with the same words and numbers.
 
+mod clearance;
 mod describe;
 mod ends;
 mod holes;
 mod kind;
 mod numbers;
+mod physical;
 mod report;
+mod sheet;
 mod site;
 mod sizes;
 
@@ -19,11 +22,13 @@ use ecad_rules::{RuleError, Rules};
 use ecad_shape::{Places, item::Outlines};
 use rayon::prelude::*;
 use site::Site;
+use std::sync::atomic::Ordering::Relaxed;
 
 /// The kinds of findings that a check can have, and the check.
 type Check = (&'static [Kind], fn(&Site) -> Vec<Finding<Kind>>);
 
 const CHECKS: &[Check] = &[
+    (&[Kind::Clearance, Kind::ShortingItems, Kind::TracksCrossing, Kind::HoleClearance], distances),
     (&[Kind::UnconnectedItems], ends::gaps),
     (&[Kind::TrackDangling, Kind::ViaDangling], ends::loose),
     (&[Kind::TrackNotCenteredOnVia], ends::off_center),
@@ -36,11 +41,19 @@ const CHECKS: &[Check] = &[
     (&[Kind::HoleToHole, Kind::HolesCoLocated], holes::near_holes),
 ];
 
+fn distances(site: &Site) -> Vec<Finding<Kind>> {
+    let (mut all, more) = rayon::join(|| clearance::clearances(site), || physical::physical(site));
+    all.extend(more);
+    all
+}
+
 /// What is wrong with a board.
 #[derive(Debug, Default)]
 pub struct Checked {
     /// By kind, then from left to right.
     pub findings: Vec<Finding<Kind>>,
+    /// How many more there are. A rule can find more than anyone wants to read.
+    pub left_out: usize,
     /// Why the board's rule file was not used.
     pub rule_error: Option<RuleError>,
 }
@@ -69,5 +82,6 @@ pub fn check(mut board: Board, everything: bool) -> Checked {
     let mut findings: Vec<_> = wanted.flat_map_iter(|c| c.1(&site)).collect();
     let ids = |f: &Finding<Kind>| f.items.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>();
     findings.sort_by_cached_key(|f| (f.kind, f.at.x, f.at.y, f.layer.clone(), ids(f), f.message.clone()));
-    Checked { findings, rule_error: rules.error }
+    let left_out = site.left_out.load(Relaxed);
+    Checked { findings, left_out, rule_error: rules.error }
 }
