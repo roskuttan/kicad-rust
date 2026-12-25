@@ -10,6 +10,7 @@ use crate::line::Line;
 use crate::moving::{REST, Step};
 use crate::pages::{PAGE_GRID, Pages};
 use crate::parts::Held;
+use crate::routing::{Laying, Ways};
 use crate::sketch::Sketch;
 use crate::spots::{self, On, Spot, Wish, way};
 use crate::theme;
@@ -47,6 +48,8 @@ pub enum Tool {
     /// A filled shape with any number of corners.
     Polygon,
     BoardText,
+    /// Lays tracks and vias, and drags them.
+    Track,
     /// The edge of the board, as a rectangle.
     Outline,
     /// An area of copper.
@@ -59,6 +62,8 @@ pub(crate) struct Drawing {
     pub part: Option<Held>,
     /// What is drawn on a board.
     pub sketch: Option<Sketch>,
+    /// The track that is laid or dragged.
+    pub laying: Option<Laying>,
     /// The corners of a wire so far.
     points: Vec<Spot>,
     /// Where the pointer is, or what it has jumped to.
@@ -71,7 +76,7 @@ pub(crate) struct Drawing {
     /// Something that needs words, at its place.
     pub words: Option<Words>,
     /// The tool goes away once this is done.
-    once: bool,
+    pub once: bool,
     pub trial: Option<Trial>,
     /// When the effect on the nets is worked out.
     pub look_at: f64,
@@ -94,13 +99,15 @@ pub(crate) struct Habits {
     pub label: LabelKind,
     /// The layer that was drawn on last.
     pub layer: Option<Layer>,
+    /// How tracks are laid.
+    pub ways: Ways,
     /// The last name that was given.
     name: String,
 }
 
 impl Default for Habits {
     fn default() -> Habits {
-        Habits { label: LabelKind::Local, layer: None, name: String::new() }
+        Habits { label: LabelKind::Local, layer: None, ways: Ways::default(), name: String::new() }
     }
 }
 
@@ -179,6 +186,7 @@ impl Drawing {
             tool,
             part: None,
             sketch: None,
+            laying: None,
             points: Vec::new(),
             at: None,
             wish: Wish { level: true, flip: false, back: pt(0, 0) },
@@ -196,6 +204,10 @@ impl Drawing {
         Drawing { sketch: Some(sketch), ..Drawing::new(tool) }
     }
 
+    pub fn laying(laying: Laying) -> Drawing {
+        Drawing { laying: Some(laying), ..Drawing::new(Tool::Track) }
+    }
+
     /// A tool that places this part.
     pub fn holding(tool: Tool, part: Held) -> Drawing {
         Drawing { part: Some(part), ..Drawing::new(tool) }
@@ -204,7 +216,8 @@ impl Drawing {
     /// Whether something is begun and not done.
     pub fn is_busy(&self) -> bool {
         let drawn = self.sketch.as_ref().is_some_and(Sketch::is_busy);
-        drawn || !self.points.is_empty() || self.words.is_some()
+        let laid = self.laying.as_ref().is_some_and(|t| t.is_on);
+        drawn || laid || !self.points.is_empty() || self.words.is_some()
     }
 
     pub fn is_held(&self) -> bool {
@@ -413,6 +426,9 @@ impl App {
         if tool.is_for_boards() != !self.on_schematic() {
             return;
         }
+        if tool == Tool::Track {
+            return self.take_track();
+        }
         let same = self.drawing.as_ref().is_some_and(|d| d.tool == tool && !d.once);
         if tool.is_for_boards() && !same {
             return self.take_sketch(tool);
@@ -449,6 +465,10 @@ impl App {
         if let Some(sketch) = had.as_ref().and_then(|d| d.sketch.as_ref()) {
             self.end_sketch(sketch);
         }
+        if let Some((laying, once)) = had.as_ref().and_then(|d| Some((d.laying.as_ref()?, d.once)))
+        {
+            self.end_laying(laying, once);
+        }
         had.is_some()
     }
 
@@ -460,6 +480,10 @@ impl App {
             s.clear();
             self.changed.selection = true;
             return;
+        }
+        if let Some(t) = &mut d.laying {
+            t.clear();
+            self.changed.all();
         }
         if d.trial.take().is_some() {
             self.changed.all();
@@ -514,6 +538,9 @@ impl App {
     pub(crate) fn draw_to(&mut self, p: Point) {
         if self.sketches() {
             return self.sketch_to(p);
+        }
+        if self.laying().is_some() {
+            return self.track_to(p);
         }
         let spot = self.spot(p);
         let Some(d) = &mut self.drawing else { return };
@@ -572,6 +599,9 @@ impl App {
         if self.sketches() {
             return self.sketch_down(p);
         }
+        if self.laying().is_some() {
+            return self.track_down(p);
+        }
         self.draw_to(p);
         let Some(d) = &mut self.drawing else { return };
         let Some(at) = d.at else { return };
@@ -592,6 +622,9 @@ impl App {
     pub(crate) fn draw_up(&mut self) {
         if self.sketches() {
             return self.sketch_up();
+        }
+        if self.laying().is_some() {
+            return self.track_up();
         }
         let Some(d) = self.drawing.as_mut().filter(|d| d.held) else { return };
         d.held = false;
@@ -703,6 +736,12 @@ impl App {
             Command::Flip => Step::Over,
             _ => return false,
         };
+        if self.is_laying() {
+            if !self.is_dragging_copper() {
+                self.route(crate::lane::Ask::Flip);
+            }
+            return true;
+        }
         let Some(d) = self.drawing.as_mut().filter(|d| d.sketch.is_none()) else { return false };
         let bends = d.is_busy();
         match &mut d.part {
@@ -718,6 +757,9 @@ impl App {
     pub(crate) fn draw_key(&mut self, key: Key) -> bool {
         if self.sketches() {
             return self.sketch_key(key);
+        }
+        if self.laying().is_some() {
+            return self.track_key(key);
         }
         let shift = self.ui.input.mods.shift;
         let Some(d) = &mut self.drawing else { return false };
@@ -764,6 +806,9 @@ impl App {
         if self.sketches() {
             return self.sketch_mark();
         }
+        if self.laying().is_some() {
+            return self.track_mark();
+        }
         let spot = match &self.drawing {
             Some(d) if d.part.is_some() => d.at.filter(Spot::joins),
             Some(d) if d.words.is_none() => d.at,
@@ -796,6 +841,9 @@ impl App {
         }
         if d.sketch.is_some() {
             return self.sketch_note();
+        }
+        if d.laying.is_some() {
+            return self.track_note();
         }
         let words = match (d.tool, d.is_busy()) {
             (Tool::Wire, false) => "Wire   Click where it starts   Esc puts the tool away",
@@ -973,7 +1021,7 @@ impl App {
             return;
         }
         self.dock(area);
-        let used = self.drawing.as_ref().map(|d| d.tool);
+        let used = self.drawing.as_ref().filter(|_| !self.is_dragging_copper()).map(|d| d.tool);
         let tools = [
             (Icon::Part, Tool::Part, Command::Part, "Part"),
             (Icon::Power, Tool::Power, Command::Power, "Power"),
@@ -984,6 +1032,7 @@ impl App {
             (Icon::Text, Tool::Text, Command::Text, "Text"),
         ];
         let for_boards = [
+            (Icon::Track, Tool::Track, Command::Track, "Track"),
             (Icon::Outline, Tool::Outline, Command::Outline, "Board edge"),
             (Icon::Zone, Tool::Zone, Command::Zone, "Filled area"),
             (Icon::Line, Tool::Line, Command::Line, "Line"),

@@ -182,3 +182,33 @@ fn some_places_are_refused() {
         None
     });
 }
+
+#[test]
+fn what_the_first_step_pushed_comes_back() {
+    let board = &mut Board::parse(BOARD).unwrap();
+    route(board, Mode::Shove, |r| {
+        let start = r.spot(&pointer(at(10.0, 10.0)));
+        r.start_route(start, Layer::F_CU, Wish::default()).unwrap();
+        let mut hidden = |p| {
+            r.go_to(Spot::from(p));
+            r.changes().hidden().count()
+        };
+        // At once into the track of net C, as with a fast mouse.
+        assert_eq!(hidden(at(14.0, 14.0)), 1);
+        assert_eq!(hidden(at(12.0, 10.0)), 0);
+        None
+    });
+}
+
+#[test]
+fn a_thing_can_be_taken_by_name() {
+    let board = &mut Board::parse(BOARD).unwrap();
+    route(board, Mode::Shove, |r| {
+        // The pointer is nearer to the pad.
+        let spot = r.spot_on(Place::Track(0), &pointer(at(10.4, 10.3))).unwrap();
+        assert_eq!(r.place(spot.item.unwrap()), Some(Place::Track(0)));
+        assert_eq!(r.sizes(spot, Layer::F_CU).width, 200_000);
+        assert!(r.spot_on(Place::Track(9), &pointer(at(10.4, 10.3))).is_none());
+        None
+    });
+}

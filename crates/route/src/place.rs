@@ -217,6 +217,11 @@ impl Placer {
         self.trail.flip();
     }
 
+    /// As they are now. The width can be that of a track that this one goes on with.
+    pub fn sizes(&self) -> Sizes {
+        Sizes { width: self.head.width, ..self.sizes }
+    }
+
     pub fn set_sizes(&mut self, sizes: Sizes, world: &World) {
         self.sizes = sizes;
         if self.is_done {

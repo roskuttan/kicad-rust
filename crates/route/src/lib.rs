@@ -39,5 +39,5 @@ pub use dir::CornerMode;
 pub use pick::{Grid, Pointer, Spot};
 pub use places::Place;
 pub use router::{Refusal, Router, Wish};
-pub use settings::{Mode, Settings, Tidying};
+pub use settings::{Mode, Settings, Sizes, Tidying};
 pub use world::ItemId;

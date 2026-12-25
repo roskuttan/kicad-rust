@@ -1240,6 +1240,11 @@ impl Shove {
         self.steps = 0;
         self.stack.clear();
         self.queue.clear();
+        if self.stages.is_empty() {
+            // Where all goes back to. In KiCad what the first step has pushed stays there.
+            let vias = self.heads.iter().map(|h| h.via).collect();
+            self.stages.push(Stage { node: self.root, vias, area: None, is_locked: false });
+        }
         let shape = |head: &Head| match (&head.via, &head.line) {
             (Some(via), _) => {
                 let id = via.find(world, self.current)?;

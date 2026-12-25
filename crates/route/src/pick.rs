@@ -92,6 +92,14 @@ impl Router<'_> {
         Spot { at: self.point_on(self.world.item(id), pointer), item }
     }
 
+    /// The point of a certain thing that is nearest to the pointer, to drag it from there.
+    pub fn spot_on(&self, place: Place, pointer: &Pointer) -> Option<Spot> {
+        let origin = self.places.iter().position(|&p| p == place)? as u32;
+        let is_it = |id: &ItemId| self.world.item(*id).parent == Some(origin);
+        let id = self.world.placed().find(is_it)?;
+        Some(Spot { at: self.point_on(self.world.item(id), pointer), item: Some(id) })
+    }
+
     /// The thing on the board that belongs to a spot. None if it is new.
     pub fn place(&self, item: ItemId) -> Option<Place> {
         self.world.item(item).parent.map(|p| self.places[p as usize])
