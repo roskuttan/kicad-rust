@@ -5,6 +5,7 @@ use super::look::{
     Words, anchor, bounds, color, figures, letters, place, points, standing, turn, words,
 };
 use crate::board::{content, values};
+use crate::document::Document;
 use crate::path::Path;
 use crate::record::{Group, Origin, Record, find, length, pairs};
 use ecad_geom::{Nm, Pt, VAlign, pt};
@@ -75,61 +76,82 @@ fn said(text: &str) -> bool {
     !matches!(text.trim(), "" | "?" | "." | "-" | "NULL" | "null" | "undefined")
 }
 
-/// Reads a part.
+/// Reads a part on a sheet.
 pub fn part(g: &Group, origin: Origin) -> Drawn {
     let head = &g.head;
-    let params = pairs(head.text(3));
-    let mut out = Drawn {
-        package: find(&params, "package").trim().to_owned(),
-        not_in_bom: head.text(12) == "no",
-        ..Drawn::new(head.text(6), place(head, 1, origin), turn(head.number(4)))
-    };
+    let mut out = Drawn::new(head.text(6), place(head, 1, origin), turn(head.number(4)));
+    out.read(&pairs(head.text(3)), &g.lines, origin);
     out.not_on_board = head.text(11) == "no" || matches!(out.package.as_str(), "" | "NONE");
-    for line in &g.lines {
+    out.not_in_bom = head.text(12) == "no";
+    out
+}
+
+/// Reads a symbol of a library.
+pub fn symbol(doc: &Document) -> Drawn {
+    let mut out = Drawn::new("", Pt::default(), Turn::NONE);
+    let lines: Vec<&str> = doc.shapes.iter().map(String::as_str).collect();
+    out.read(&doc.values, &lines, doc.origin);
+    if said(&doc.title) {
+        out.name = one_line(&doc.title);
+    }
+    out
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl Drawn {
+    fn read(&mut self, params: &[(String, String)], lines: &[&str], origin: Origin) {
+        for line in lines {
+            self.line(line, origin);
+        }
+        let find = |name: &str| find(params, name).trim().to_owned();
+        self.package = find("package");
+        let names = [
+            find("spiceSymbolName"),
+            find("Manufacturer Part"),
+            find("BOM_Manufacturer Part"),
+            find("name"),
+            self.value.text.text.clone(),
+            self.package.clone(),
+        ];
+        let name = names.into_iter().find(|n| said(n)).unwrap_or_else(|| "Part".to_owned());
+        self.name = one_line(&name);
+        let letters = |t: &str| t.chars().take_while(|c| c.is_alphabetic() || *c == '_').collect();
+        let prefix: String = [self.reference.text.text.as_str(), &find("pre"), &find("spicePre")]
+            .into_iter()
+            .map(letters)
+            .find(|p: &String| !p.is_empty())
+            .unwrap_or_else(|| "U".to_owned());
+        self.prefix = prefix;
+        self.values = values(params);
+    }
+
+    fn line(&mut self, line: &str, origin: Origin) {
         let r = Record::new(line);
         match r.kind() {
             "" => {}
-            "P" => out.pin(line, origin),
+            "P" => self.pin(line, origin),
             "T" => {
                 let words = words(&r, origin);
                 match r.text(1) {
-                    "N" => out.value = words,
-                    "P" => out.reference = words,
+                    "N" => self.value = words,
+                    "P" => self.reference = words,
                     _ if words.visible && !words.text.text.trim().is_empty() => {
-                        out.body.texts.push(words.text);
+                        self.body.texts.push(words.text);
                     }
                     _ => {}
                 }
             }
-            "Pimage" | "I" => out.left_out.push("a picture".to_owned()),
+            "Pimage" | "I" => self.left_out.push("a picture".to_owned()),
             kind => match figures(&r, origin) {
-                Some(all) => out.body.figures.extend(all),
-                None => out.left_out.push(kind.to_owned()),
+                Some(all) => self.body.figures.extend(all),
+                None => self.left_out.push(kind.to_owned()),
             },
         }
     }
-    let find = |name: &str| find(&params, name).trim().to_owned();
-    let names = [
-        find("spiceSymbolName"),
-        find("Manufacturer Part"),
-        find("BOM_Manufacturer Part"),
-        out.value.text.text.clone(),
-        out.package.clone(),
-    ];
-    let name = names.into_iter().find(|n| said(n)).unwrap_or_else(|| "Part".to_owned());
-    out.name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let letters = |t: &str| t.chars().take_while(|c| c.is_alphabetic() || *c == '_').collect();
-    let prefix: String = [out.reference.text.text.as_str(), &find("pre"), &find("spicePre")]
-        .into_iter()
-        .map(letters)
-        .find(|p: &String| !p.is_empty())
-        .unwrap_or_else(|| "U".to_owned());
-    out.prefix = prefix;
-    out.values = values(&params);
-    out
-}
 
-impl Drawn {
     /// Adds a pin. Its line has several parts: the pin, its place, its line, its name, its number,
     /// a dot and a clock mark.
     fn pin(&mut self, line: &str, origin: Origin) {
@@ -172,11 +194,12 @@ impl Drawn {
         };
         let is_marked = |i: usize| part(i).text(0) == "1";
         self.body.pins.push(Pin {
-            name: content(name.text(4)),
+            // KiCad has no spaces in them.
+            name: content(name.text(4)).replace(' ', "_"),
             number: [number.text(4), head.text(3)]
                 .into_iter()
                 .find(|n| !n.is_empty())
-                .map(content)
+                .map(|n| content(n).replace(' ', "_"))
                 .unwrap_or_default(),
             kind: match head.text(2) {
                 "1" => PinKind::Input,

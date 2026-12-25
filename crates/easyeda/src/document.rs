@@ -1,8 +1,9 @@
 //! The documents in a file: boards, sheets, and parts of libraries. A file has one of them, all
 //! sheets of a schematic, or a whole project as an archive.
 
-use crate::record::Origin;
+use crate::record::{Group, Origin, Record};
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
 /// Larger files are not read out of an archive.
@@ -192,6 +193,29 @@ impl Document {
             _ => return None,
         };
         Some(Document { kind, title, group, origin, content, shapes, values })
+    }
+
+    /// The names of all parts. Units of a part count as the part, too.
+    pub fn designators(&self) -> HashSet<String> {
+        let mut out = HashSet::new();
+        for line in self.shapes.iter().filter(|l| l.starts_with("LIB~")) {
+            for l in &Group::new(line).lines {
+                let r = Record::new(l);
+                let name = match (r.kind(), r.text(1)) {
+                    ("T", "P") => r.text(12),
+                    ("TEXT", "P") => r.text(10),
+                    _ => continue,
+                };
+                if !name.contains(|c: char| c.is_ascii_digit()) {
+                    continue;
+                }
+                if let Some((part, _)) = name.rsplit_once('.') {
+                    out.insert(part.to_owned());
+                }
+                out.insert(name.to_owned());
+            }
+        }
+        out
     }
 
     /// The lines of a list, such as `layers`.

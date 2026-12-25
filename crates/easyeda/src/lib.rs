@@ -2,6 +2,7 @@
 
 mod board;
 mod document;
+mod library;
 mod path;
 mod record;
 mod sheet;
@@ -9,9 +10,10 @@ mod sheet;
 use board::Converted;
 use document::{Document, File, Kind};
 use ecad_import::schematic::Power;
-use ecad_import::{Board, Import, Level, Place, Schematic, Severity, join};
+use ecad_import::{Board, Import, Level, PageNames, Place, Schematic, Severity, join};
+pub use library::import_library;
 use sheet::Setting;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const PROGRAM: &str = "EasyEDA";
 
@@ -19,27 +21,85 @@ const PROGRAM: &str = "EasyEDA";
 /// of EasyEDA.
 pub fn import(name: &str, data: &[u8]) -> Option<Import> {
     let file = File::read(data)?;
-    let mut out = Import { name: name.to_owned(), source: PROGRAM.to_owned(), ..Import::default() };
+    let all = designs(&file);
+    let (first, others) = all.split_first()?;
+    let mut out = read_design(name, first);
     for b in &file.broken {
         out.report.item(Level::Lost, "Files that could not be read", b.as_str());
     }
-    let board = file.all(Kind::Board).next();
-    let sheets: Vec<&Document> = file.all(Kind::Sheet).collect();
-    if board.is_none() && sheets.is_empty() {
-        return None;
+    let mut names = PageNames::default();
+    names.take(name);
+    for d in others {
+        let title = d.board.or(d.sheets.first().copied()).map_or("", |d| d.title.as_str());
+        let title = names.take(if title.is_empty() { "Design" } else { title });
+        out.more.push(read_design(&title, d));
     }
-    let mut board = board.map(board::convert);
+    Some(out)
+}
+
+/// Whether a file holds a design, and not only parts of a library.
+pub fn has_design(data: &[u8]) -> bool {
+    File::read(data)
+        .is_some_and(|f| f.documents.iter().any(|d| matches!(d.kind, Kind::Board | Kind::Sheet)))
+}
+
+/// A schematic and its board, or one of them.
+#[derive(Clone, Debug, Default)]
+struct Design<'a> {
+    sheets: Vec<&'a Document>,
+    board: Option<&'a Document>,
+}
+
+/// The designs in a file, the one with the most parts first. A schematic can have several boards.
+fn designs(file: &File) -> Vec<Design<'_>> {
+    let mut schematics: Vec<(Vec<&Document>, HashSet<String>)> = Vec::new();
+    let mut group = None;
+    for d in file.all(Kind::Sheet) {
+        if group != Some(d.group) {
+            schematics.push(Default::default());
+            group = Some(d.group);
+        }
+        let last = schematics.last_mut().expect("it was just added");
+        last.0.push(d);
+        last.1.extend(d.designators());
+    }
+    let mut used = HashSet::new();
+    let boards: Vec<&Document> = file.all(Kind::Board).collect();
+    let only = boards.len() == 1 && schematics.len() == 1;
+    let mut out: Vec<(usize, Design)> = Vec::new();
+    for board in boards {
+        let own = board.designators();
+        let shared = schematics.iter().map(|(_, s)| own.intersection(s).count());
+        let best = shared.enumerate().max_by_key(|(i, n)| (*n, std::cmp::Reverse(*i)));
+        let best = best.filter(|(_, n)| only || (*n > 0 && *n * 2 >= own.len()));
+        used.extend(best.map(|(i, _)| i));
+        let sheets = best.map_or(Vec::new(), |(i, _)| schematics[i].0.clone());
+        out.push((own.len(), Design { sheets, board: Some(board) }));
+    }
+    for (i, (sheets, own)) in schematics.into_iter().enumerate() {
+        if !used.contains(&i) {
+            out.push((own.len(), Design { sheets, board: None }));
+        }
+    }
+    out.sort_by_key(|(parts, d)| (d.board.is_none(), std::cmp::Reverse(*parts)));
+    out.into_iter().map(|(_, d)| d).collect()
+}
+
+fn read_design(name: &str, d: &Design) -> Import {
+    let mut out = Import { name: name.to_owned(), source: PROGRAM.to_owned(), ..Import::default() };
+    let sheets = &d.sheets;
+    let mut board = d.board.map(board::convert);
     if let Some(c) = &mut board {
         c.board.footprints.iter_mut().for_each(|f| f.library.clone_from(&out.name));
         c.board.name_variants();
     }
     if !sheets.is_empty() {
-        add_schematic(&mut out, &sheets, board.as_mut());
+        add_schematic(&mut out, sheets, board.as_mut());
     }
     if let Some(c) = board {
         add_board(&mut out, c);
     }
-    Some(out)
+    out
 }
 
 /// Adds a schematic, and ties the board to it.

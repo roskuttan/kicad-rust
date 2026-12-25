@@ -39,8 +39,8 @@ ecad: tools for KiCad boards and schematics
 
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
   ecad info PATH...             what is on a board, or what we cannot read on many
-  ecad import FILE [FOLDER]     make a project of a design from another program: Altium, and
-                                schematics and boards of Eagle
+  ecad import FILE [FOLDER]     make a project of a design from another program: Altium, Eagle,
+                                or EasyEDA (the .json files it exports, or a zip of them)
   ecad convert FILE...          make files of today from .sch and .lib files of KiCad 5 and older
       --replace                 even if there are such files already
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
@@ -92,8 +92,8 @@ ecad: tools for KiCad boards and schematics
                             put a symbol on the first page, or all with LIBRARY:*
   ecad parts find WORDS...      look for a part in all libraries, also those inside the program
       --footprints  --project FOLDER
-  ecad parts add FILE...        add parts from zips of part sites, and libraries of KiCad, Altium
-                                and Eagle
+  ecad parts add FILE...        add parts from zips of part sites, and libraries of KiCad, Altium,
+                                Eagle and EasyEDA
       --replace                 instead of parts with the same name
       --to FOLDER               and not to the library of your own
   ecad parts make NAME          make a part from its datasheet

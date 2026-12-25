@@ -7,7 +7,8 @@ mod part;
 
 use crate::document::Document;
 use crate::record::{Group, Record};
-use ecad_import::schematic::{Label, LabelKind, Power, Schematic};
+use ecad_geom::{Pt, pt};
+use ecad_import::schematic::{Label, LabelKind, Power, Schematic, Symbol};
 use ecad_import::{Level, PageNames, Report, labels};
 use known::{Library, Placed};
 use page::{Maker, Port};
@@ -198,6 +199,78 @@ pub fn draw(docs: &[&Document], setting: &Setting) -> (Schematic, Report) {
     schematic.number_power();
     (schematic, report)
 }
+
+/// The symbols of a library. Those with several units have a document for each.
+pub fn symbols(
+    docs: &[&Document],
+    footprint: &dyn Fn(&str) -> Option<String>,
+    report: &mut Report,
+) -> Vec<Symbol> {
+    let all: Vec<(usize, Drawn)> = docs.iter().map(|d| (d.group, part::symbol(d))).collect();
+    let mut parts: Vec<Vec<(u32, &Drawn)>> = Vec::new();
+    let mut units: HashMap<(usize, &str), usize> = HashMap::new();
+    for (group, d) in &all {
+        // The document of the whole part has no drawing then.
+        if d.body.pins.is_empty() && d.body.figures.is_empty() {
+            continue;
+        }
+        let unit = d.name.rsplit_once('.').and_then(|(name, unit)| {
+            let unit = unit.parse().ok().filter(|u| (1..=256).contains(u))?;
+            let several = all.iter().filter(|(g, o)| g == group && of(&o.name, name)).count() > 1;
+            several.then_some((name, unit))
+        });
+        let Some((name, unit)) = unit else {
+            parts.push(vec![(1, d)]);
+            continue;
+        };
+        match units.get(&(*group, name)) {
+            Some(at) => parts[*at].push((unit, d)),
+            None => {
+                units.insert((*group, name), parts.len());
+                parts.push(vec![(unit, d)]);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for units in parts {
+        let mut library = Library::default();
+        library.place(&units, false);
+        let (symbols, _) = library.finish();
+        let first = units[0].1;
+        for kind in units.iter().flat_map(|(_, d)| &d.left_out) {
+            let text = "Things inside of symbols that have no place here";
+            report.item(Level::Lost, text, format!("{kind} in {}", first.name));
+        }
+        for mut s in symbols.all {
+            // Far away, so that they go next to the symbol.
+            s.fields.iter_mut().filter(|f| f.at == Pt::default()).for_each(|f| f.at = FAR);
+            s.bring_texts(Pt::default());
+            let link = footprint(&first.package);
+            let package = [("Package".to_owned(), first.package.clone())];
+            let package = package.into_iter().filter(|(_, p)| link.is_none() && !p.is_empty());
+            let link = [("Footprint".to_owned(), link.clone().unwrap_or_default())];
+            for (name, value) in link.into_iter().chain(first.values.iter().cloned()).chain(package)
+            {
+                match s.fields.iter_mut().find(|f| f.name.eq_ignore_ascii_case(&name)) {
+                    Some(f) => f.value = value,
+                    None => s.fields.push(known::hidden(&name, value, Pt::default())),
+                }
+            }
+            s.description = s.fields[4].value.clone();
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Whether a name is that of a unit of a part.
+fn of(name: &str, part: &str) -> bool {
+    let unit = name.strip_prefix(part).and_then(|u| u.strip_prefix('.'));
+    unit.is_some_and(|u| !u.is_empty() && u.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// No symbol is as large.
+const FAR: Pt = pt(1_000_000_000, 1_000_000_000);
 
 /// The color most wires have. It is that of the person's theme, not one with a meaning.
 fn usual_color(docs: &[&Document]) -> String {

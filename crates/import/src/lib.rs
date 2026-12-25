@@ -64,4 +64,6 @@ pub struct Import {
     /// The same for schematics.
     pub schematic_severities: Vec<(String, Severity)>,
     pub report: Report,
+    /// Other designs that were in the same file.
+    pub more: Vec<Import>,
 }
