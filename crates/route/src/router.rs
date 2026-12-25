@@ -46,6 +46,17 @@ pub enum Refusal {
     NoOtherHalf,
 }
 
+/// Where the two lines of a pair would start.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Starts {
+    /// Where the user points, and at the other net.
+    pub at: [Pt; 2],
+    /// What is there.
+    pub items: [ItemId; 2],
+    /// Both are near each other, and either both or none of them have a track already.
+    pub is_likely: bool,
+}
+
 /// The sizes the user wants, where they don't come from the rules.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Wish {
@@ -118,6 +129,13 @@ impl<'a> Router<'a> {
             last: Spot::default(),
             unlocked: None,
         }
+    }
+
+    /// Makes nets pairs that KiCad does not see as such by their names. The positive one of each
+    /// comes first.
+    pub fn add_pairs(&mut self, pairs: impl IntoIterator<Item = (NetId, NetId)>) {
+        let pairs = pairs.into_iter().map(|(p, n)| [Net::new(p.0), Net::new(n.0)]);
+        self.world.rules.add_pairs(&pairs.collect::<Vec<_>>());
     }
 
     // What the user does
@@ -359,9 +377,39 @@ impl<'a> Router<'a> {
         if let Action::Route(p) = &self.action { Some(p.ends()) } else { None }
     }
 
-    /// Whether [`Router::finish`] would accept a drag as it is, without errors.
+    /// The same for each line that is being laid, in the order of the nets.
+    pub fn all_ends(&self) -> Vec<(Pt, Pt)> {
+        if let Action::Route(p) = &self.action { p.all_ends() } else { Vec::new() }
+    }
+
+    /// Where a pair would start if the user points at one of its nets here.
+    pub fn starts_of_pair(&self, from: Spot) -> Option<Starts> {
+        const NEAR: i64 = 5_000_000;
+        let id = from.item?;
+        let (ends, ids) = self.world.ends_at(ROOT, from.at, id)?;
+        let own = if ends.items[P].net == self.world.item(id).net { P } else { N };
+        let both = [own, 1 - own];
+        let has_track = |i: usize| {
+            let joint = self.world.joint_of(ROOT, ends.at[i], self.world.item(ids[i]));
+            joint.is_some_and(|j| j.links.len() > 1)
+        };
+        let is_alike = ends.is_midway || has_track(P) == has_track(N);
+        let is_near = distance_sq(ends.at[P], ends.at[N]) <= NEAR * NEAR;
+        Some(Starts {
+            at: both.map(|i| ends.at[i]),
+            items: both.map(|i| ids[i]),
+            is_likely: is_alike && is_near,
+        })
+    }
+
+    /// Whether [`Router::fix`] would keep what is shown, or [`Router::finish`] accept a drag as it
+    /// is. If not, it is only there to show where there is no room.
     pub fn is_ok(&self) -> bool {
-        !matches!(&self.action, Action::Drag(d) if !d.is_ok())
+        match &self.action {
+            Action::None => true,
+            Action::Route(p) => p.is_ok(),
+            Action::Drag(d) => d.is_ok(),
+        }
     }
 
     /// Things that the head is too close to. Only if they are not avoided.
@@ -636,6 +684,12 @@ impl<'a> Router<'a> {
         let ruled = |kind| best(self.checker.eval(kind, a, Some(b), Some(on)));
         let connected = item.filter(|_| wish.as_connected);
         let connected = connected.and_then(|id| self.world.width_and_gap(ROOT, id));
+        // The rules let the lines of a pair come nearer to each other only if its names tell them.
+        let is_known =
+            net.code().is_some_and(|c| self.checker.rules.coupled_net(NetId(c)).is_some());
+        let [a, b] = tracks.each_ref().map(Thing::Track);
+        let apart = self.checker.eval(Kind::Clearance, a, Some(b), Some(on));
+        let apart = apart.filter(|_| !is_known).map_or(0, |l| l.min());
         let width = wish.width.or(connected.map(|c| c.0));
         let width =
             width.unwrap_or_else(|| ruled(Kind::TrackWidth).unwrap_or(0).max(setup.track_width));
@@ -655,7 +709,7 @@ impl<'a> Router<'a> {
         let via_gap = wish.gap.unwrap_or(ruled_gap).max(clearance);
         Sizes {
             width,
-            gap: wish.gap.unwrap_or(gap),
+            gap: wish.gap.unwrap_or(gap).max(apart),
             via_gap: via_gap.max(between_holes - 2 * ring).max(to_hole - ring),
             ..sizes
         }

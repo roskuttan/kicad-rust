@@ -428,7 +428,7 @@ impl App {
             return;
         }
         if tool == Tool::Track {
-            return self.take_track();
+            return self.take_track(false);
         }
         let same = self.drawing.as_ref().is_some_and(|d| d.tool == tool && !d.once);
         if tool.is_for_boards() && !same {

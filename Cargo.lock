@@ -584,6 +584,7 @@ dependencies = [
  "ecad-geom",
  "ecad-guide",
  "ecad-helper",
+ "ecad-intent",
  "ecad-library",
  "ecad-neat",
  "ecad-package",

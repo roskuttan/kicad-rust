@@ -58,7 +58,7 @@ pub struct Pointer {
 
 /// What to look for.
 struct Wanted {
-    net: Option<Net>,
+    nets: Option<Vec<Net>>,
     layer: Option<i16>,
 }
 
@@ -70,16 +70,17 @@ impl Router<'_> {
             return free();
         }
         let wanted = match &self.action {
-            Action::None => Wanted { net: None, layer: None },
+            Action::None => Wanted { nets: None, layer: None },
             Action::Route(p) => {
-                let own = p.nets()[0];
-                let net = Some(own).filter(|n| n.code().is_some_and(|c| c > 0));
-                if net.is_none() && self.settings.mode != Mode::MarkObstacles && own == Net::NONE {
+                let own = p.nets();
+                let ignores = self.settings.mode == Mode::MarkObstacles;
+                if !ignores && own[0] == Net::NONE {
                     return free();
                 }
-                Wanted { net, layer: (!p.is_placing_via()).then_some(p.layer()) }
+                let nets = Some(own).filter(|n| n[0].code().is_some_and(|c| c > 0));
+                Wanted { nets, layer: (!p.is_placing_via()).then_some(p.layer()) }
             }
-            Action::Drag(d) => Wanted { net: Some(d.net()), layer: d.layer() },
+            Action::Drag(d) => Wanted { nets: Some(vec![d.net()]), layer: d.layer() },
         };
         let item = self.pick(pointer, &wanted).filter(|&id| match &self.action {
             // The pointer would stick to where the dragged thing was.
@@ -125,7 +126,7 @@ impl Router<'_> {
                     }
                 };
                 let distance = |p: Pt| distance_sq(p, pointer.at);
-                if wanted.net.is_none_or(|n| n == item.net) {
+                if wanted.nets.as_ref().is_none_or(|n| n.contains(&item.net)) {
                     let (class, distance) = if item.is_track() {
                         (1, distance(item.anchor(0)).min(distance(item.anchor(1))))
                     } else {

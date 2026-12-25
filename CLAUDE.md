@@ -63,7 +63,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Area | Next |
 | --- | --- |
 | Autorouter | Boards of over 500 connections, pairs, equal lengths, blind vias, graphics card |
-| Router | Pairs in the window, then length tuning, thick tracks into pads, several tracks at once, dragging pairs |
+| Router | A command for tracks, dragging pairs and several tracks at once, length tuning, thick tracks into pads |
 | Design checks | Lengths, skew and pairs, creepage, footprints against library and schematic; accepted findings; then live while dragging |
 | Simulation | Whole boards without setup: supplies at rest first, then copper and heat, plots in the window |
 | Importers | EasyEDA (in work), then others by use; DXF in, STEP out |

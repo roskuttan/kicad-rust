@@ -320,4 +320,12 @@ impl Rules for BoardRules<'_> {
     fn pair(&self, net: Net) -> Option<[Net; 2]> {
         self.pairs.get(&net).copied()
     }
+
+    fn add_pairs(&mut self, pairs: &[[Net; 2]]) {
+        for &pair in pairs {
+            if pair.iter().all(|n| !self.pairs.contains_key(n)) {
+                self.pairs.extend(pair.map(|n| (n, pair)));
+            }
+        }
+    }
 }

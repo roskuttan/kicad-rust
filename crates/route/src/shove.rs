@@ -775,6 +775,7 @@ impl Shove {
         use crate::walk::{SHORTEST, Status, Walk};
         let mut walk = Walk::new(world, self.current, settings.walk_steps, &[SHORTEST]);
         walk.only = Some(only);
+        walk.until = self.until;
         let [_, _, way] = walk.route(line);
         let mut line = way.line;
         line.links.clear();
