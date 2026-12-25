@@ -2,14 +2,15 @@
 //! `autoplace_fields.cpp`, down to its rounding, so both programs put them at the same places.
 
 use crate::page::{Drawer, Place, extent, own_pen, pin_side, text_box};
+use ecad_edit::{EditError, with_members};
 use ecad_geom::{HAlign, Nm, Pt, Rect, VAlign, pt, round};
 use ecad_schematic::{
-    Design, Drawing, DrawingKind, Field, Label, LabelKind, LibPin, LibSymbol, Mirror, Part, PinShape,
-    Symbol, TextStyle,
+    Design, Drawing, DrawingKind, EditAll, Field, Label, LabelKind, LibPin, LibSymbol, Mirror,
+    Part, PinShape, Symbol, TextStyle,
 };
 use ecad_sexpr::NodeId;
 
-/// Where a field should be, and how its text should lie there.
+/// Where a field should be, and how its text should lie there. It is always centred across.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldPlace {
     pub field: NodeId,
@@ -19,7 +20,6 @@ pub struct FieldPlace {
     pub vertical: bool,
     /// As stored: symbols that are turned or mirrored swap left and right.
     pub h_align: HAlign,
-    pub v_align: VAlign,
 }
 
 /// Places for the visible fields of the part with this index in [`Design::parts`].
@@ -34,6 +34,58 @@ pub fn field_places(design: &Design, part: usize, avoid: bool) -> Vec<FieldPlace
     Placer::new(&d, part, symbol, lib).map_or(Vec::new(), |mut p| p.run(avoid))
 }
 
+/// Puts the fields of symbols beside them, for symbols that were just added or for those a person
+/// chose. See [`field_places`] for `avoid`.
+pub fn place_fields(
+    all: &mut EditAll,
+    page: usize,
+    symbols: &[NodeId],
+    avoid: bool,
+) -> Result<(), EditError> {
+    settle(all, page, symbols, |_| Some(avoid))
+}
+
+/// Places the fields of symbols that were turned or mirrored again, if a person did not move them.
+pub fn keep_fields_beside(
+    all: &mut EditAll,
+    page: usize,
+    symbols: &[NodeId],
+) -> Result<(), EditError> {
+    settle(all, page, symbols, |s| s.fields_placed.then_some(false))
+}
+
+fn settle(
+    all: &mut EditAll,
+    page: usize,
+    symbols: &[NodeId],
+    how: impl Fn(&Symbol) -> Option<bool>,
+) -> Result<(), EditError> {
+    let design = all.refresh();
+    let mut left = with_members(&design.pages[page].1.doc, symbols);
+    let mut found = Vec::new();
+    for (i, part) in design.parts.iter().enumerate() {
+        let s = design.symbol(part);
+        // A page can be used more than once. Its fields can only suit the first use.
+        if design.sheets[part.sheet].page == page
+            && left.remove(&s.node)
+            && let Some(avoid) = how(s)
+        {
+            found.push((i, s.node, avoid));
+        }
+    }
+    for (i, symbol, avoid) in found {
+        // With `avoid`, the next symbol has to see where the fields of this one went.
+        let design = if avoid { all.refresh() } else { all.design() };
+        let places = field_places(design, i, avoid);
+        let mut edit = all.page(page);
+        for p in places {
+            edit.put_field(p.field, p.at, p.vertical, p.h_align)?;
+        }
+        edit.mark_fields_placed(symbol)?;
+    }
+    Ok(())
+}
+
 // KiCad counts in units of 100 nm on schematics, and its roundings show in the results.
 const UNIT: Nm = 100;
 const MIL: i32 = 254;
@@ -45,7 +97,11 @@ const PIN_TARGET: i32 = 15 * MIL;
 
 fn units(r: Rect) -> Rect {
     let to = |v: Nm| round(v as f64 / UNIT as f64);
-    if r.is_empty() { r } else { Rect { min: pt(to(r.min.x), to(r.min.y)), max: pt(to(r.max.x), to(r.max.y)) } }
+    if r.is_empty() {
+        r
+    } else {
+        Rect { min: pt(to(r.min.x), to(r.min.y)), max: pt(to(r.max.x), to(r.max.y)) }
+    }
 }
 
 /// The size of a text, with the roundings that KiCad's units make.
@@ -134,32 +190,44 @@ struct Placer<'a> {
 }
 
 impl<'a> Placer<'a> {
-    fn new(d: &'a Drawer<'a>, part: &Part, symbol: &'a Symbol, lib: &LibSymbol) -> Option<Placer<'a>> {
+    fn new(
+        d: &'a Drawer<'a>,
+        part: &Part,
+        symbol: &'a Symbol,
+        lib: &LibSymbol,
+    ) -> Option<Placer<'a>> {
         let place = Place { at: symbol.at, turn: symbol.turn };
         let is_power = part.reference.starts_with('#');
         let texts: Vec<Text> = symbol
             .fields
             .iter()
             .filter(|f| !f.fixed && is_seen(part, f))
-            .map(|field| {
-                Text { field, size: text_size(&d.field_text(part, symbol, field), &field.style) }
+            .map(|field| Text {
+                field,
+                size: text_size(&d.field_text(part, symbol, field), &field.style),
             })
             .collect();
         if texts.is_empty() {
             return None;
         }
         let used = used_by(part.unit, symbol.body);
-        let pins = lib
-            .pins
-            .iter()
-            .filter(|p| used(p.unit, p.body) && (!p.hidden || is_power))
-            .map(|p| {
-                let out = -symbol.turn.apply(pin_side(p).step(1));
-                let side = Side::ALL.into_iter().find(|s| s.way() == out).unwrap_or(Side::Left);
-                let own = pin_room(lib, p);
-                (side, units(place.put_box(Rect { min: scaled(own.min, UNIT), max: scaled(own.max, UNIT) })))
-            })
-            .collect();
+        let pins =
+            lib.pins
+                .iter()
+                .filter(|p| used(p.unit, p.body) && (!p.hidden || is_power))
+                .map(|p| {
+                    let out = -symbol.turn.apply(pin_side(p).step(1));
+                    let side = Side::ALL.into_iter().find(|s| s.way() == out).unwrap_or(Side::Left);
+                    let own = pin_room(lib, p);
+                    (
+                        side,
+                        units(place.put_box(Rect {
+                            min: scaled(own.min, UNIT),
+                            max: scaled(own.max, UNIT),
+                        })),
+                    )
+                })
+                .collect();
         let size = room(&texts, true);
         let body = units(place.put_box(symbol_room(lib, part.unit, symbol.body, false)));
         Some(Placer { d, symbol, is_power, body, pins, texts, size })
@@ -208,7 +276,6 @@ impl<'a> Placer<'a> {
                 at: scaled(at, UNIT),
                 vertical,
                 h_align,
-                v_align: VAlign::Center,
             });
         }
         places
@@ -283,9 +350,13 @@ impl<'a> Placer<'a> {
             off.y += ABOVE;
         }
         let way = side.way();
-        middle = middle + pt(way.x * off.x, way.y * off.y);
+        middle += pt(way.x * off.x, way.y * off.y);
         let mut at = middle - pt(self.size.x / 2, self.size.y / 2);
-        let pins = self.pins.iter().filter(|(s, _)| *s == side).fold(Rect::EMPTY, |all, (_, r)| all.union(*r));
+        let pins = self
+            .pins
+            .iter()
+            .filter(|(s, _)| *s == side)
+            .fold(Rect::EMPTY, |all, (_, r)| all.union(*r));
         if !pins.is_empty() {
             if side.is_level() {
                 at.y = pins.min.y - (self.size.y + 2 * ABOVE);
@@ -353,7 +424,11 @@ impl<'a> Placer<'a> {
         }
         let pen = d.line_width();
         for m in &page.junctions {
-            areas.push(Rect::of([m.at]).grown(if m.diameter > 0 { m.diameter / 2 } else { 18 * 25_400 }));
+            areas.push(Rect::of([m.at]).grown(if m.diameter > 0 {
+                m.diameter / 2
+            } else {
+                18 * 25_400
+            }));
         }
         for m in &page.no_connects {
             areas.push(Rect::of([m.at]).grown((48 * 25_400 + pen) / 2));
@@ -387,14 +462,18 @@ impl<'a> Placer<'a> {
                 None => areas.push(extent(o)),
             }
         }
-        let wide = |l: &ecad_schematic::Line| l.pen.width.filter(|&w| w > 0).unwrap_or(if l.is_bus { 2 * pen } else { pen });
+        let wide = |l: &ecad_schematic::Line| {
+            l.pen.width.filter(|&w| w > 0).unwrap_or(if l.is_bus { 2 * pen } else { pen })
+        };
         lines.extend(page.lines.iter().map(|l| (l.from, l.to, wide(l))));
 
-        let mut all: Vec<Obstacle> =
-            areas.into_iter().map(|r| Obstacle { area: units(r), level: None, is_line: false }).collect();
+        let mut all: Vec<Obstacle> = areas
+            .into_iter()
+            .map(|r| Obstacle { area: units(r), level: None, is_line: false })
+            .collect();
         all.extend(lines.into_iter().map(|(a, b, pen)| {
             let mut area = units(Rect::of([a, b]).grown(pen / 2));
-            area.max = area.max + pt(1, 1);
+            area.max += pt(1, 1);
             Obstacle { area, level: (a.y == b.y).then_some(a.y / UNIT), is_line: true }
         }));
         all
@@ -402,7 +481,10 @@ impl<'a> Placer<'a> {
 
     fn note_fields(&self, fields: &[Field]) -> Vec<Rect> {
         let seen = fields.iter().filter(|f| !f.style.hidden && !f.value.is_empty());
-        seen.map(|f| self.d.field_box(f, &self.d.named(f, self.d.shown(&f.value, fields)), Place::PAGE)).collect()
+        seen.map(|f| {
+            self.d.field_box(f, &self.d.named(f, self.d.shown(&f.value, fields)), Place::PAGE)
+        })
+        .collect()
     }
 
     fn label_room(&self, l: &Label) -> Rect {

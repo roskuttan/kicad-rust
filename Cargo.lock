@@ -704,6 +704,7 @@ dependencies = [
  "earcut",
  "ecad-barcode",
  "ecad-board",
+ "ecad-edit",
  "ecad-geom",
  "ecad-poly",
  "ecad-project",

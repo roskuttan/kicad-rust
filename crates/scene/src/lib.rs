@@ -21,7 +21,7 @@ pub use barcode::BarcodeDrawing;
 pub use board::{build, build_again};
 pub use dimension::Drawing as DimensionDrawing;
 pub use ending::{LineFigure, body as line_body, figures as line_figures};
-pub use fields::{FieldPlace, field_places};
+pub use fields::{FieldPlace, field_places, keep_fields_beside, place_fields};
 pub use flash::Copper;
 pub use pad::{mask_growth, paste_growth};
 pub use page::build_page;

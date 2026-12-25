@@ -213,6 +213,8 @@ pub struct Symbol {
     pub in_position_files: bool,
     pub dnp: bool,
     pub fields: Vec<Field>,
+    /// The program chose the places of the fields, and may choose again.
+    pub fields_placed: bool,
     pub instances: Vec<SymbolInstance>,
     /// Pin number and the name of the alternate function chosen for it.
     pub alternates: Vec<(String, String)>,

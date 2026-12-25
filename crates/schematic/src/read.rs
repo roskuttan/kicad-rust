@@ -435,6 +435,7 @@ impl Reader<'_> {
             in_position_files: self.yes(n, "in_pos_files"),
             dnp: self.flag(n, "dnp", false),
             fields,
+            fields_placed: ecad_edit::values::yes(doc, n, "fields_autoplaced"),
             instances,
             alternates: doc
                 .find_all(n, "pin")
