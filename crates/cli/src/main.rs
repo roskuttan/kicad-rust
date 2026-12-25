@@ -29,6 +29,7 @@ mod bench;
 mod simulate;
 mod tidy;
 mod trace;
+mod track;
 mod update;
 mod variants;
 mod widths;
@@ -145,6 +146,15 @@ ecad: tools for KiCad boards and schematics
       --again                   take the old tracks off first, but for locked ones
       --seconds NUMBER          stop then, with what is good so far
       --cores NUMBER            use only so many processor cores
+  ecad track BOARD FROM TO...   lay a track between pads and points such as U1.3 and 120.5,80, and
+                                push others aside; \"via\" after a point changes sides there, or
+                                goes to the layer that follows, as in 120.5,80 via In2.Cu
+      --pair  --single          both lines of a differential pair, or only one; if left out, both
+                                where they start next to each other
+      --width MM  --gap MM      other sizes than the signal or current needs
+      --layer NAME              where to start if the first pad goes through the board
+      --around                  don't push anything
+      -o FILE  --try            save it there, or nothing
   ecad intent BOARD             what each net carries: USB, clocks, supplies and their currents
   ecad widths BOARD [--gap MM]  the layer stack, and track widths for usual impedances
   ecad script FILE SCRIPT       read and change a board or a schematic with a script; \"-\" reads
@@ -187,6 +197,7 @@ fn main() -> ExitCode {
         ["advice", board] => advice::run(board),
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["route", board, options @ ..] => route::run(board, options),
+        ["track", board, words @ ..] => track::run(board, words),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),
         ["script", "--guide"] => {

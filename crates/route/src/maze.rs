@@ -35,12 +35,23 @@ pub struct Path {
 
 /// The ways between places next to each other are smooth: they turn by 45 degrees at most.
 const SMOOTH: u8 = Turn::Obtuse as u8 | Turn::Straight as u8;
-/// How many places a side may have.
-const MOST: Nm = 160;
 /// How far from a port the grid is joined, in steps.
 const REACH: i32 = 2;
 const DIRS: usize = 8;
 const NOWHERE: u32 = u32::MAX;
+
+/// What the grid is like.
+#[derive(Clone, Copy, Debug)]
+pub struct Fineness {
+    /// Its steps are not finer than this.
+    pub finest: Nm,
+    /// A side has at most so many steps.
+    pub most: Nm,
+    /// It covers at least so much around the places that it is for.
+    pub margin: Nm,
+    /// Turns are at least so far apart.
+    pub run: Nm,
+}
 
 pub struct Maze<'a> {
     world: &'a World<'a>,
@@ -68,17 +79,16 @@ struct Link {
 }
 
 impl<'a> Maze<'a> {
-    /// The grid covers all of these places and some room around them. Its steps are not finer
-    /// than `finest`, and turns are at least `run` apart.
+    /// The grid covers all of these places and some room around them.
     pub fn new(
         world: &'a World<'a>,
         node: NodeId,
         search: Search<'a>,
         line: &'a Line,
         places: impl Iterator<Item = Pt>,
-        finest: Nm,
-        run: Nm,
+        fineness: Fineness,
     ) -> Maze<'a> {
+        let run = fineness.run;
         let mut places = places.peekable();
         let first = places.peek().copied().unwrap_or(pt(0, 0));
         let area = places.fold(Rect { min: first, max: first }, |r, p| Rect {
@@ -86,9 +96,9 @@ impl<'a> Maze<'a> {
             max: pt(r.max.x.max(p.x), r.max.y.max(p.y)),
         });
         let size = area.max - area.min;
-        let margin = (size.x.max(size.y) / 2).max(8 * line.width);
+        let margin = (size.x.max(size.y) / 2).max(8 * line.width).max(fineness.margin);
         let size = pt(size.x + 2 * margin, size.y + 2 * margin);
-        let step = finest.max(size.x.max(size.y) / MOST).max(1);
+        let step = fineness.finest.max(size.x.max(size.y) / fineness.most).max(1);
         // The first place is on the grid, so that narrow ways straight ahead are not missed.
         let before = |from: Nm, first: Nm| first - (first - from + margin) / step * step;
         let origin = pt(before(area.min.x, first.x), before(area.min.y, first.y));
@@ -355,7 +365,8 @@ mod tests {
         let end = Port { at: pt(10 * MM, 0), dir: east.opposite(), cost: 0 };
         let places = [start.at, end.at].into_iter();
         let search = Search::any(Kinds::ANY);
-        let maze = Maze::new(&world, ROOT, search, &line, places, MM / 20, MM / 4);
+        let fineness = Fineness { finest: MM / 20, most: 160, margin: 0, run: MM / 4 };
+        let maze = Maze::new(&world, ROOT, search, &line, places, fineness);
         let path = maze.find(&[start], &[end], end.at).unwrap();
         assert!(maze.is_free(&path.chain), "{:?}", path.chain);
         path

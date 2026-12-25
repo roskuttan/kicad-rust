@@ -6,7 +6,7 @@ use crate::around;
 use crate::picture::Piece;
 use crate::signal::{DELAY, FLAW, Net, Path};
 use crate::text::{capital, number, size};
-use ecad_board::{Layer, NetId};
+use ecad_board::{Layer, NetId, Pad};
 use ecad_geom::{MM, Nm, Rect};
 use ecad_guide::{Basis, Fix, Level, Mark, Tip};
 use ecad_intent::{Source, Wanted};
@@ -32,6 +32,16 @@ pub struct Sizing {
     pub reason: Reason,
 }
 
+impl Sizing {
+    /// The width for a track that starts at a pad. What carries a current is wide, but should not
+    /// reach the pads next to it.
+    pub fn width_at(&self, pad: &Pad, layer: Layer) -> Nm {
+        let size = pad.stack.on(layer).size;
+        let is_wide = matches!(self.reason, Reason::Amps { .. });
+        if is_wide { self.width.min(size.x.min(size.y)) } else { self.width }
+    }
+}
+
 /// Where sizes come from.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Reason {
@@ -45,6 +55,25 @@ pub enum Reason {
     Ohms { ohms: f64, bus: &'static str, over: Option<Layer> },
     /// The supply can give this current, which warms such a track by so many degrees.
     Amps { amps: f64, degrees: f64 },
+}
+
+impl Reason {
+    /// In a few words. `name` gives the names of layers.
+    pub fn says(&self, name: impl Fn(Layer) -> String) -> String {
+        match self {
+            Reason::Class => "From the net class".to_owned(),
+            Reason::Profile => "From the impedance table of the board".to_owned(),
+            Reason::Rule(name) => format!("From the rule {name}"),
+            Reason::Ohms { ohms, bus, over } => {
+                let over = over.map_or(String::new(), |l| format!(" over {}", name(l)));
+                match *bus {
+                    "signal" => format!("{ohms} Ω{over}"),
+                    bus => format!("{ohms} Ω for {bus}{over}"),
+                }
+            }
+            Reason::Amps { amps, degrees } => format!("{amps} A warm it by {degrees} °C"),
+        }
+    }
 }
 
 /// A place along a path.
