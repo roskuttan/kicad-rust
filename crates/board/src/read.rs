@@ -52,6 +52,8 @@ pub(crate) mod since {
     /// Up to this date `~RESET~` put a bar over a word.
     pub const LAST_TILDE_PAIRS: u32 = 20210605;
     pub const LAYER_USER_NAME: u32 = 20200922;
+    /// Pads and vias note the layers where a zone joins them.
+    pub const ZONE_LAYERS: u32 = 20221018;
     pub const NO_FILL_PEN: u32 = 20250210;
     /// Bold text stores the width of its regular weight.
     pub const REGULAR_WIDTH: u32 = 20260826;
@@ -71,6 +73,11 @@ impl Board {
     /// Reads a board and the settings of its project.
     pub fn open(path: &Path) -> Result<Board, ReadError> {
         Board::open_as(path, std::fs::read_to_string(path)?)
+    }
+
+    /// Whether its version of the format can note where zones join pads and vias.
+    pub fn can_have_zone_layers(&self) -> bool {
+        self.version >= since::ZONE_LAYERS
     }
 
     /// The same, but with this text in place of what is in the file.
@@ -370,15 +377,15 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn zone_layers(&mut self, node: NodeId) -> LayerSet {
+    fn zone_layers(&mut self, node: NodeId) -> Option<LayerSet> {
         let doc = self.doc;
-        let Some(n) = doc.find(node, "zone_layer_connections") else { return LayerSet::EMPTY };
+        let n = doc.find(node, "zone_layer_connections")?;
         let mut set = LayerSet::EMPTY;
         for i in 0..doc.args(n).count() {
             let name = self.text(n, i);
             set.insert(self.find_layer(n, &name));
         }
-        set
+        Some(set)
     }
 
     fn title_block(&self, n: NodeId) -> Vec<(String, String)> {

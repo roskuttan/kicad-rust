@@ -1,6 +1,6 @@
 //! Fills the zones of small boards of 20 x 20 mm.
 
-use ecad_board::{Board, ZoneFill};
+use ecad_board::{Board, Layer, LayerSet, ZoneFill};
 use ecad_fill::refill;
 use ecad_geom::{MM, Pt, pt};
 use ecad_poly::ring_contains;
@@ -147,4 +147,33 @@ fn copper_for_a_zone_that_is_gone_is_an_error() {
     let zone = b.zones[0].node;
     b.edit("Delete", |e| e.delete(&[zone])).unwrap();
     assert!(b.edit("Fill zones", |e| new.store(e)).is_err());
+}
+
+#[test]
+fn holes_note_where_zones_join_them() {
+    let via = |x: f64, net: &str| {
+        let size = "(size 0.8) (drill 0.4)";
+        format!(r#"(via (at {x} 10) {size} (layers "F.Cu" "B.Cu") (remove_unused_layers yes) (net "{net}"))"#)
+    };
+    let items = [solid("GND", (1.0, 12.0)), via(5.0, "GND"), via(8.0, "A"), via(15.0, "GND")];
+    let layers = |b: &Board| b.vias.iter().map(|v| v.zone_layers).collect::<Vec<_>>();
+    let mut b = board(&items);
+    assert_eq!(layers(&b), [None; 3]);
+    let mut shown = b.clone();
+    refill(b.clone()).show(&mut shown);
+    fill(&mut b);
+    let front = LayerSet::of(&[Layer::F_CU]);
+    assert_eq!(layers(&b), [Some(front), Some(LayerSet::EMPTY), Some(LayerSet::EMPTY)]);
+    assert_eq!(layers(&b), layers(&shown));
+    let text = b.doc.write(Style::Normal);
+    assert_eq!(text.matches(r#"(zone_layer_connections "F.Cu")"#).count(), 1);
+    let read = Board::parse(text).unwrap();
+    assert_eq!(layers(&read), layers(&b));
+    assert!(refill(read).is_empty());
+
+    // Programs that read older files do not know the note.
+    let mut old = board_of(20211014, &items);
+    fill(&mut old);
+    assert!(!old.doc.write(Style::Normal).contains("zone_layer_connections"));
+    assert!(refill(old).is_empty());
 }

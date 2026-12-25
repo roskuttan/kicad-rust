@@ -11,6 +11,7 @@ use ecad_rules::{Checker, Item, Limit, Rules, Setup};
 use ecad_shape::Machining;
 use ecad_shape::item::Outlines;
 use rayon::prelude::*;
+use std::sync::atomic::AtomicUsize;
 
 /// Distances that are shorter by less than this do not count.
 pub(crate) const EPSILON: Nm = 500;
@@ -30,6 +31,8 @@ pub(crate) struct Site<'a> {
     pub sheets: Vec<Sheet<'a>>,
     /// Findings that the project ignores are wanted, too.
     pub everything: bool,
+    /// How many findings there are besides those that the checks give.
+    pub left_out: AtomicUsize,
 }
 
 impl<'a> Site<'a> {
@@ -54,6 +57,7 @@ impl<'a> Site<'a> {
             tracks,
             sheets,
             everything,
+            left_out: AtomicUsize::new(0),
         }
     }
 
