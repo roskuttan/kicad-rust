@@ -26,26 +26,24 @@ impl Tidy<'_> {
         for joint in self.joints(nets) {
             joints.entry(joint.net).or_default().push(joint);
         }
-        let mut done: BTreeSet<usize> = BTreeSet::new();
-        let mut new: Vec<Strand> = Vec::new();
-        for &net in nets {
-            let (Some(power), Some(joints)) = (&self.task.nets[net as usize].power, joints.get(&net)) else { continue };
+        let task = self.task;
+        // Those that carry most come first, as they take room from others.
+        let amps = |n: u32| task.nets[n as usize].power.as_ref().and_then(|p| p.amps).unwrap_or(0.0);
+        let mut order: Vec<u32> = nets.iter().copied().collect();
+        order.sort_by(|&a, &b| amps(b).total_cmp(&amps(a)));
+        for net in order {
+            let (Some(power), Some(joints)) = (&task.nets[net as usize].power, joints.get(&net)) else { continue };
             for (i, amps) in self.loads(net, power, joints) {
-                if let Some(parts) = self.widened(&self.strands[i], amps, area) {
-                    done.insert(i);
-                    new.extend(parts);
+                let Some(mut parts) = self.widened(&self.strands[i], amps, area) else { continue };
+                self.lift(i);
+                // Its number stays, as joints know it.
+                self.strands[i] = parts.swap_remove(0);
+                self.put(i);
+                for s in parts {
+                    self.strands.push(s);
+                    self.put(self.strands.len() - 1);
                 }
             }
-        }
-        done.iter().for_each(|&i| self.lift(i));
-        let mut i = 0;
-        self.strands.retain(|_| {
-            i += 1;
-            !done.contains(&(i - 1))
-        });
-        for s in new {
-            self.strands.push(s);
-            self.put(self.strands.len() - 1);
         }
     }
 
