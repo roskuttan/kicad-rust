@@ -38,6 +38,7 @@ ecad-guide = { path = "crates/guide" }
 ecad-sim = { path = "crates/sim" }
 ecad-simulate = { path = "crates/simulate" }
 ecad-library = { path = "crates/library" }
+ecad-package = { path = "crates/package" }
 ecad-roles = { path = "crates/roles" }
 ecad-arrange = { path = "crates/arrange" }
 ecad-update = { path = "crates/update" }
