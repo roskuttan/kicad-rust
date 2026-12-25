@@ -42,7 +42,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `altium` | Reads designs of Altium Designer |
 | `formats` | Knows the files of other programs and turns them into projects |
 | `cli` | The `ecad` command |
-| `compare` | Compares our drawings, nets, design rules, connections and copper with those of the real KiCad |
+| `compare` | Compares our drawings, nets, design rules, connections, copper and what the design check finds with those of the real KiCad |
 
 ```sh
 cargo run --release -p ecad-app -- project.kicad_pro
@@ -62,6 +62,7 @@ cargo run --release -p ecad-compare -- --nets path/to/projects
 cargo run --release -p ecad-compare -- --spice path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards
 cargo run --release -p ecad-compare -- --fills path/to/boards
+cargo run --release -p ecad-compare -- --drc path/to/boards
 cargo run --release -p ecad-sim --example against_ngspice -- circuit.cir
 ```
 
