@@ -151,22 +151,21 @@ pub fn fixed_volts(name: &str) -> Option<f64> {
     if let Some(code) = word.strip_prefix("XC6206P").and_then(|rest| rest.get(..2)) {
         return code.parse::<f64>().ok().map(|v| v / 10.0);
     }
-    // `LV33`, `C33`, `-33`: only voltages that are usual, as other digits mean anything.
-    let end = word.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-    let volts = match end.get(end.len().checked_sub(2)?..)? {
-        "12" => 1.2,
-        "15" => 1.5,
-        "18" => 1.8,
-        "25" => 2.5,
-        "28" => 2.8,
-        "30" => 3.0,
-        "33" => 3.3,
-        "50" => 5.0,
-        _ => return None,
-    };
-    let before = end[..end.len() - 2].chars().next_back()?;
-    let is_apart = before.is_ascii_alphabetic() || before == '-';
-    (is_apart && end[..end.len() - 2].contains(digits)).then_some(volts)
+    // `LV33`, `C33`, `-33GB`: the last two digits that stand alone behind the number of the type.
+    // Only voltages that are usual, as other digits mean anything.
+    let runs: Vec<&str> =
+        word.split(|c: char| !c.is_ascii_digit()).filter(|run| !run.is_empty()).collect();
+    match runs.iter().skip(1).rfind(|run| run.len() == 2).copied()? {
+        "12" => Some(1.2),
+        "15" => Some(1.5),
+        "18" => Some(1.8),
+        "25" => Some(2.5),
+        "28" => Some(2.8),
+        "30" => Some(3.0),
+        "33" => Some(3.3),
+        "50" => Some(5.0),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

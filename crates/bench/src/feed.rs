@@ -231,7 +231,12 @@ fn by_feedback(b: &Builder, rails: &Rails, o: &Output, known: known::Regulator) 
 fn is_off(v: &View, part: u32) -> bool {
     v.pads(part).any(|r| {
         let name = v.pin(r);
-        let turns_on = matches!(&*name, "EN" | "ENABLE" | "CE" | "ON");
+        let is_inverted = v.roles.pad(r).function.contains("~{");
+        let turns_on = match &*name {
+            "EN" | "ENABLE" | "CE" | "ON" => !is_inverted,
+            "SHDN" | "SD" | "SHUTDOWN" => is_inverted,
+            _ => false,
+        };
         turns_on && v.kind(r) == NetKind::Ground
     })
 }
@@ -379,6 +384,7 @@ impl Builder<'_> {
         };
         if is_off(&v, part) {
             self.say(part, Grade::Value, "off, as its enable pin is at ground");
+            self.off.push((part, o.sense));
             return true;
         }
         self.add(part, does, [End::Pad(input), o.out, v.ground(part), End::Net(o.sense)]);

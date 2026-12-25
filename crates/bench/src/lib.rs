@@ -116,6 +116,8 @@ pub struct Bench<'a> {
     pub parts: Vec<Stand>,
     pub inputs: Vec<Input>,
     pub conflicts: Vec<Conflict>,
+    /// Regulators that are turned off, and what they would make.
+    pub off: Vec<(u32, NetId)>,
     rails: Rails,
 }
 
@@ -129,7 +131,7 @@ impl<'a> Bench<'a> {
         let view = View { board, roles, intent };
         let plain = Stand { grade: Grade::Value, says: String::new() };
         let parts = vec![plain; roles.parts.len()];
-        let mut b = Builder { view, elements: Vec::new(), parts };
+        let mut b = Builder { view, elements: Vec::new(), parts, off: Vec::new() };
         let count = roles.parts.len() as u32;
         // Modules with a processor are plugged into connectors.
         let is_chip = |part: u32| match view.part_kind(part) {
@@ -187,7 +189,7 @@ impl<'a> Bench<'a> {
                 *volts = (above - at(e.ends[1]).unwrap_or(0.0)).abs().max(0.5);
             }
         }
-        let Builder { elements, parts, .. } = b;
+        let Builder { elements, parts, off, .. } = b;
         Bench {
             board,
             roles,
@@ -197,8 +199,20 @@ impl<'a> Bench<'a> {
             parts,
             inputs,
             conflicts,
+            off,
             rails,
         }
+    }
+
+    /// Parts that do what their program says, which is not simulated.
+    pub fn programs(&self) -> Vec<u32> {
+        let view = self.view();
+        let is_one = |part: &u32| {
+            let known = known::chip(&view.names(*part));
+            self.elements.iter().any(|e| e.part == *part)
+                && known.is_some_and(|k| k.kind == known::ChipKind::Program)
+        };
+        (0..self.parts.len() as u32).filter(is_one).collect()
     }
 
     pub(crate) fn view(&self) -> View<'a> {

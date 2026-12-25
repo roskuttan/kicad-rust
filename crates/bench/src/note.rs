@@ -35,6 +35,13 @@ impl Bench<'_> {
             );
             out.push(Note { part: Some(c.part), net: Some(c.net), is_bad: true, text });
         }
+        for &(part, net) in &self.off {
+            let (name, made) = (view.name(part), view.net_name(net));
+            let text = format!(
+                "{name} is off, as its enable pin is at ground. {made} has no power from it."
+            );
+            out.push(Note { part: Some(part), net: Some(net), is_bad: true, text });
+        }
         for (state, work) in [(normal, Work::Normal), (most, Work::Most)] {
             let when = if work == Work::Normal { "" } else { " when all chips take their most" };
             let mut add = |part: Option<u32>, net: Option<NetId>, text: String| {

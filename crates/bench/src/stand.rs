@@ -145,6 +145,8 @@ pub(crate) struct Builder<'a> {
     pub view: View<'a>,
     pub elements: Vec<Element>,
     pub parts: Vec<Stand>,
+    /// Regulators that are turned off, and what they would make.
+    pub off: Vec<(u32, NetId)>,
 }
 
 impl Builder<'_> {

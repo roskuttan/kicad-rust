@@ -263,6 +263,8 @@ impl Builder<'_> {
             };
             fed.extend(out.net(&v).map(|n| rails.of(n)));
         }
+        // And what one makes that is off has none.
+        fed.extend(self.off.iter().map(|&(_, n)| rails.of(n)));
         let made = fed.clone();
         let (all, before) = wanted(self, rails);
         // Bipolar transistors and resistors rather belong to signals.

@@ -704,6 +704,7 @@ dependencies = [
  "ecad-advice",
  "ecad-arrange",
  "ecad-autoroute",
+ "ecad-bench",
  "ecad-blocks",
  "ecad-board",
  "ecad-compute",
