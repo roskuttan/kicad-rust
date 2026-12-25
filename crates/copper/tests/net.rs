@@ -143,3 +143,25 @@ fn pads_without_a_way_are_named() {
     assert_eq!(flow.apart, [PADS[1]]);
     assert!(flow.volts.iter().all(|v| v.abs() < 1e-12));
 }
+
+#[test]
+fn warmth_is_where_the_current_is() {
+    // One millimetre wide on the front, then through two vias and back on the other side.
+    let copper = track((0.0, 0.0), (20.0, 0.0), 1.0, "F.Cu")
+        + &via(20.0, 0.0)
+        + &track((20.0, 0.0), (20.0, 10.0), 0.5, "B.Cu")
+        + &via(20.0, 10.0)
+        + &track((20.0, 10.0), (50.0, 10.0), 1.0, "F.Cu")
+        + &track((50.0, 10.0), (50.0, 0.0), 1.0, "F.Cu");
+    let net = net(&board(&copper));
+    let takes = [(PADS[1], 2.0)];
+    let flow = net.flow(&takes, PADS[0], None);
+    let warms = net.warms(&flow);
+    let all: f64 = warms.iter().map(|w| w.2).sum();
+    assert!((all / net.watts(&takes, &flow) - 1.0).abs() < 0.03, "{all}");
+    let back: f64 = warms.iter().filter(|w| w.0 == Layer::B_CU).map(|w| w.2).sum();
+    // 10 mm of 0.5 mm, and half of two vias.
+    let track = RESISTIVITY * 10.0 / 0.5 / THICK;
+    let via = RESISTIVITY * 1.565 / (std::f64::consts::PI * 0.28 * 0.02);
+    assert!((back / 4.0 / (track + via) - 1.0).abs() < 0.04, "{back} {track} {via}");
+}

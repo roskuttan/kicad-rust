@@ -12,6 +12,7 @@ use crate::trail::Trail;
 use crate::walk::{SHORTEST, Status, Walk};
 use crate::world::{ItemId, NodeId, ROOT, Search, World};
 use ecad_geom::{Nm, Pt, Rect, round};
+use std::fmt::Debug;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum What {
@@ -27,6 +28,35 @@ enum What {
 pub enum Moved {
     Line(Line),
     Via(Box<Item>),
+}
+
+/// What single things and several at once have in common while they are dragged.
+pub trait Drag: Debug + Send {
+    /// Moves what is held to a point. False if that is not possible. Then it stays where it was,
+    /// or gets as near as it can.
+    fn go_to(&mut self, world: &mut World, to: Pt) -> bool;
+
+    /// The branch to make part of the board. `force` takes it even with errors.
+    fn finish(&mut self, world: &mut World, force: bool) -> Option<NodeId>;
+
+    fn node(&self) -> NodeId;
+
+    /// That of what the pointer holds comes first.
+    fn nets(&self) -> Vec<Net>;
+
+    /// The layer of a dragged track. None for vias.
+    fn layer(&self) -> Option<i16>;
+
+    /// Whether something was moved, or was joined to a via that was.
+    fn is_origin(&self, world: &World, id: ItemId) -> bool;
+
+    /// What is being dragged.
+    fn moved(&self) -> &[Moved];
+
+    /// Whether the last move led to a board without new errors.
+    fn is_ok(&self) -> bool;
+
+    fn set_view(&mut self, view: Option<Rect>);
 }
 
 #[derive(Clone, Debug)]
@@ -65,7 +95,7 @@ fn is_bad_corner(chain: &Chain, i: usize) -> bool {
 }
 
 /// The point of a line to hold on to when the mouse is at `p`.
-fn hold_point(chain: &Chain, p: Pt) -> Pt {
+pub fn hold_point(chain: &Chain, p: Pt) -> Pt {
     let nearest = chain.nearest(p, true);
     let Some(at) = chain.find(nearest).filter(|&i| is_bad_corner(chain, i)) else {
         return nearest;
@@ -127,43 +157,6 @@ impl Dragger {
             is_ok: false,
             last_ok: at,
         })
-    }
-
-    pub fn set_view(&mut self, view: Option<Rect>) {
-        self.shove.view = view;
-    }
-
-    pub fn node(&self) -> NodeId {
-        self.last.unwrap_or(ROOT)
-    }
-
-    pub fn net(&self) -> Net {
-        self.via.map_or(self.line.net, |v| v.net)
-    }
-
-    /// The layer of a dragged track. None for vias.
-    pub fn layer(&self) -> Option<i16> {
-        (!matches!(self.what, What::Via(_))).then(|| self.line.layer())
-    }
-
-    /// Whether something was moved, or was joined to a via that was.
-    pub fn is_origin(&self, world: &World, id: ItemId) -> bool {
-        match self.what {
-            What::Via(via) => world
-                .joint(ROOT, via.pos, via.layers.start, via.net)
-                .is_some_and(|j| j.links.contains(&id)),
-            _ => self.line.links.contains(&id),
-        }
-    }
-
-    /// What is being dragged.
-    pub fn moved(&self) -> &[Moved] {
-        &self.moved
-    }
-
-    /// Whether the last move led to a board without new errors.
-    pub fn is_ok(&self) -> bool {
-        self.is_ok
     }
 
     fn new_branch(&mut self, world: &mut World) -> NodeId {
@@ -380,10 +373,10 @@ impl Dragger {
         self.is_ok = is_ok;
         is_ok
     }
+}
 
-    /// Moves what is held to a point. False if that is not possible. Then the board stays as it
-    /// was the last time.
-    pub fn go_to(&mut self, world: &mut World, to: Pt) -> bool {
+impl Drag for Dragger {
+    fn go_to(&mut self, world: &mut World, to: Pt) -> bool {
         self.trail.add(to);
         let is_first = self.last.is_none();
         let marks = self.free_angle || self.marks_obstacles;
@@ -411,13 +404,45 @@ impl Dragger {
         ok
     }
 
-    /// The branch to make part of the board. `force` takes it even with errors.
-    pub fn finish(&mut self, world: &mut World, force: bool) -> Option<NodeId> {
+    fn finish(&mut self, world: &mut World, force: bool) -> Option<NodeId> {
         self.last?;
         if !self.is_ok && !self.marks_obstacles {
             self.go_to(world, self.last_ok);
         }
         self.last.filter(|_| self.is_ok || (force && self.marks_obstacles))
+    }
+
+    fn node(&self) -> NodeId {
+        self.last.unwrap_or(ROOT)
+    }
+
+    fn nets(&self) -> Vec<Net> {
+        vec![self.via.map_or(self.line.net, |v| v.net)]
+    }
+
+    fn layer(&self) -> Option<i16> {
+        (!matches!(self.what, What::Via(_))).then(|| self.line.layer())
+    }
+
+    fn is_origin(&self, world: &World, id: ItemId) -> bool {
+        match self.what {
+            What::Via(via) => world
+                .joint(ROOT, via.pos, via.layers.start, via.net)
+                .is_some_and(|j| j.links.contains(&id)),
+            _ => self.line.links.contains(&id),
+        }
+    }
+
+    fn moved(&self) -> &[Moved] {
+        &self.moved
+    }
+
+    fn is_ok(&self) -> bool {
+        self.is_ok
+    }
+
+    fn set_view(&mut self, view: Option<Rect>) {
+        self.shove.view = view;
     }
 }
 

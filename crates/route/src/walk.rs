@@ -47,6 +47,8 @@ pub struct Walk<'a> {
     pub clearance: Option<Override<'a>>,
     /// Go around groups of things at once.
     pub in_groups: bool,
+    /// Groups of more things than this are not gone around at once.
+    pub largest_group: usize,
     /// Groups may have tracks of one net side by side.
     pub with_same_net: bool,
     /// Gives up after this.
@@ -80,6 +82,7 @@ impl<'a> Walk<'a> {
             filter: None,
             clearance: None,
             in_groups: true,
+            largest_group: MOST_IN_CLUSTER,
             with_same_net: false,
             until: None,
         }
@@ -165,7 +168,7 @@ impl<'a> Walk<'a> {
             layer: line.layer(),
             skip: line.net,
             clearance: Some(margin),
-            most: Some(MOST_IN_CLUSTER),
+            most: Some(self.largest_group),
             with_exempt: self.with_same_net,
             growth: None,
         };

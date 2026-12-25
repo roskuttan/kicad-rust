@@ -296,3 +296,31 @@ fn writes_a_netlist() {
         bench.elements.iter().any(|e| matches!(e.does, Does::Linear { volts, .. } if volts == 3.3))
     );
 }
+
+#[test]
+fn a_lamp_at_a_connector_has_power() {
+    // Nothing here is a chip, so nothing says that it takes a supply.
+    let lamp = |name: &str, lib: &str, value: &str| {
+        let b = board(&[
+            two(lib, "J1", value, name, "GND"),
+            two("Resistor_SMD:R_0603_1608Metric", "R1", "150", name, "Net-(D1-A)"),
+            two("LED_SMD:LED_0603_1608Metric", "D1", "Red", "GND", "Net-(D1-A)"),
+        ]);
+        let roles = Roles::of(&b);
+        let intent = Intent::of(&b, &roles, &Rules::load(&b, &NoShapes));
+        let bench = Bench::new(&b, &roles, &intent, &Settings::default());
+        let state = bench.run(Work::Most).unwrap();
+        bench.inputs.first().map(|i| (i.volts, i.is_guess, state.amps[i.element][0].abs()))
+    };
+    let header = "Connector_JST:JST_XH_1x02";
+    let (volts, is_guess, amps) = lamp("+5V", header, "Conn_01x02").unwrap();
+    assert!(volts == 5.0 && !is_guess && (0.018..0.024).contains(&amps), "{amps}");
+    let (volts, is_guess, _) = lamp("Net-(J1-Pin_1)", header, "Power").unwrap();
+    assert!(volts == 5.0 && is_guess);
+    let (volts, _, amps) = lamp("Net-(BT1-+)", "Battery:BatteryHolder_1xAA", "AA").unwrap();
+    assert!(volts == 1.5 && amps < 0.001, "{volts} {amps}");
+    let (volts, ..) = lamp("Net-(BT1-+)", "Battery:BatteryHolder_2xAA", "AA").unwrap();
+    assert_eq!(volts, 3.0);
+    // A connector for anything is no supply.
+    assert_eq!(lamp("/A", header, "Conn_01x02"), None);
+}

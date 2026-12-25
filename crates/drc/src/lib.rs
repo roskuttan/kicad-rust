@@ -6,23 +6,28 @@ mod chains;
 mod clearance;
 mod courtyards;
 mod creepage;
+mod decisions;
 mod describe;
 mod disallow;
 mod edge;
 mod ends;
+mod exclusion;
 mod given;
 mod holes;
 mod kind;
 mod lengths;
 mod library;
 mod lines;
+mod live;
 mod mask;
 mod microvias;
+mod near;
 mod necks;
 mod numbers;
 mod outline;
 mod pads;
 mod pairs;
+mod parity;
 mod physical;
 mod pile;
 mod report;
@@ -37,13 +42,17 @@ mod texts;
 mod thermal;
 mod variables;
 
+pub use decisions::{Decisions, usual};
 pub use describe::{name, place};
 pub use ecad_finding::{Finding, Involved, Severity};
+pub use exclusion::{code, is_same};
 pub use kind::Kind;
+pub use live::Live;
 
 use ecad_board::Board;
 use ecad_connect::{Network, Paths, WithPaths, settle_nets};
 use ecad_rules::{RuleError, Rules};
+use ecad_schematic::Component;
 use ecad_shape::{Places, item::Outlines};
 use rayon::prelude::*;
 use site::Site;
@@ -93,6 +102,18 @@ const CHECKS: &[Check] = &[
     (&[Kind::CopperSliver], slivers::slivers),
     (&[Kind::ViaStitchOverlap], stitches::overlaps),
     (&[Kind::LibFootprintIssues, Kind::LibFootprintMismatch], library::footprints),
+    (PARITY, parity::parity),
+];
+
+/// What only a comparison with the schematic finds.
+pub const PARITY: &[Kind] = &[
+    Kind::MissingFootprint,
+    Kind::DuplicateFootprints,
+    Kind::ExtraFootprint,
+    Kind::NetConflict,
+    Kind::FootprintSymbolMismatch,
+    Kind::FootprintFiltersMismatch,
+    Kind::FootprintSymbolFieldMismatch,
 ];
 
 const COURTYARDS: &[Kind] = &[
@@ -137,8 +158,10 @@ fn silk(site: &Site) -> Vec<Finding<Kind>> {
 /// What is wrong with a board.
 #[derive(Debug, Default)]
 pub struct Checked {
-    /// By kind, then from left to right.
+    /// By kind, then from left to right. Those that someone decided to keep are marked.
     pub findings: Vec<Finding<Kind>>,
+    /// The kinds that this project does not want to hear of, and others usually do.
+    pub hidden: Vec<Kind>,
     /// How many more there are. A rule can find more than anyone wants to read.
     pub left_out: usize,
     /// Why the board's rule file was not used.
@@ -158,20 +181,47 @@ pub fn unchecked() -> impl Iterator<Item = Kind> {
 
 /// Checks a board by the rules of its project. Findings that the project ignores are left out,
 /// unless `everything` is wanted.
-pub fn check(mut board: Board, everything: bool) -> Checked {
+pub fn check(board: Board, everything: bool) -> Checked {
+    check_against(board, None, everything)
+}
+
+/// The same, and whether the board has what its schematic asks for: these components.
+pub fn check_against(board: Board, components: Option<&[Component]>, everything: bool) -> Checked {
+    let decisions = Decisions::of(&board);
+    check_with(board, components, &decisions, everything)
+}
+
+/// The same with other decisions than those in the project file.
+pub fn check_with(
+    mut board: Board,
+    components: Option<&[Component]>,
+    decisions: &Decisions,
+    everything: bool,
+) -> Checked {
     settle_nets(&mut board);
-    let rules = Rules::load(&board, &Places::new(&board));
-    let places = Places::with_rules(&board, &rules);
-    let outlines = Outlines::new(&board, &rules);
+    check_settled(&board, components, decisions, everything)
+}
+
+/// The same for a board whose tracks and vias have the nets that they should have.
+pub fn check_settled(
+    board: &Board,
+    components: Option<&[Component]>,
+    decisions: &Decisions,
+    everything: bool,
+) -> Checked {
+    let rules = Rules::load(board, &Places::new(board));
+    let places = Places::with_rules(board, &rules);
+    let outlines = Outlines::new(board, &rules);
     let network = Network::new(&outlines);
     let paths = Paths::new(&network);
     let places = WithPaths { shapes: &places, paths: &paths };
-    let check = rules.on(&board, &places);
-    let site = Site::new(&network, &check, everything);
+    let check = rules.on(board, &places);
+    let site = Site::new(&network, &check, components, everything);
     let wanted = CHECKS.par_iter().with_max_len(1).filter(|c| c.0.iter().any(|&k| site.wants(k)));
     let mut findings: Vec<_> = wanted.flat_map_iter(|c| c.1(&site)).collect();
     let ids = |f: &Finding<Kind>| f.items.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>();
     findings.sort_by_cached_key(|f| (f.kind, f.at.x, f.at.y, f.layer.clone(), ids(f), f.message.clone()));
+    decisions.mark(&site, &mut findings);
     let left_out = site.left_out.load(Relaxed);
-    Checked { findings, left_out, rule_error: rules.error }
+    Checked { findings, hidden: decisions.hidden().collect(), left_out, rule_error: rules.error }
 }

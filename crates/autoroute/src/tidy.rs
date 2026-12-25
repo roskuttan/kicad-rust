@@ -1,6 +1,7 @@
 //! Makes tracks out of the steps on the grid: straight and diagonal, as short as they get, and
 //! with the exact clearance to everything else.
 
+use crate::current::Planes;
 use crate::real::Seen;
 use crate::route::{NetRoute, Router, Wire};
 use crate::task::{SLACK, Task};
@@ -38,6 +39,10 @@ pub struct Tidy<'a> {
     pub world: World<'a>,
     pub strands: Vec<Strand>,
     pub vias: Vec<PlacedVia>,
+    /// What pairs need between their pads and gates, by their nets.
+    fans: Vec<(u32, Handle)>,
+    /// Where tracks of a net end in a plane.
+    plane_ends: Vec<(u32, Vec2)>,
 }
 
 const NEARLY: f64 = 2.0;
@@ -138,7 +143,25 @@ pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<
     (tidy, Some(seen.gaps))
 }
 
-fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
+/// Draws the tracks of some nets as well as it goes, and those of all others only on the grid.
+pub(crate) fn drawn<'a>(router: &mut Router<'a>, nets: &[u32]) -> Tidy<'a> {
+    let mut tidy = Tidy::new(router);
+    draw(router, &mut tidy, nets);
+    tidy
+}
+
+/// Makes tracks of the ways of some nets on the grid.
+pub(crate) fn draw<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>, nets: &[u32]) {
+    let board = router.task.bounds.grown(1_000_000);
+    tidy.mend();
+    tidy.run(|n| nets.contains(&n));
+    nets.iter().for_each(|&n| tidy.tell(router, n));
+    guard(router, tidy);
+    let open = count_open(router);
+    tidy.change(router, nets, open, board, "polished", &|t, nets, area| t.polish(nets, area));
+}
+
+pub(crate) fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     let mut tidy = Tidy::new(router);
     tidy.mend();
     let nets = router.nets();
@@ -176,7 +199,10 @@ fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     tidy.change(router, &nets, open, board, "polished", &|t, nets, area| t.polish(nets, area));
     let power: Vec<u32> = nets.into_iter().filter(|&n| router.task.nets[n as usize].power.is_some()).collect();
     let open = count_open(router);
-    tidy.change(router, &power, open, board, "widened", &|t, nets, area| t.widen(nets, area));
+    let planes = Planes::new(router, &power);
+    tidy.change(router, &power, open, board, "widened", &|t, nets, area| t.widen(&planes, nets, area));
+    let open = count_open(router);
+    tidy.change(router, &power, open, board, "given more vias", &|t, nets, area| t.strengthen(&planes, nets, area));
     tidy
 }
 
@@ -225,7 +251,7 @@ fn guard<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>) -> Vec<u32> {
 impl<'a> Tidy<'a> {
     pub fn new(router: &Router<'a>) -> Tidy<'a> {
         let task = router.task;
-        let mut t = Tidy { task, world: World::new(task), strands: Vec::new(), vias: Vec::new() };
+        let mut t = Tidy { task, world: World::new(task), strands: Vec::new(), vias: Vec::new(), fans: Vec::new(), plane_ends: Vec::new() };
         (0..router.routes.len()).for_each(|net| t.add(router, net as u32));
         t
     }
@@ -237,6 +263,23 @@ impl<'a> Tidy<'a> {
         for v in &mut self.vias[vias..] {
             v.handle = Some(self.world.add(via_piece(self.task, v)));
         }
+        self.drop_fans(net);
+        for g in router.gates_of(&router.routes[net as usize].wires) {
+            for (a, b, half) in g.pieces() {
+                let piece = Piece { net, layers: 1 << g.layer, a, b, half, drill: 0.0 };
+                self.fans.push((net, self.world.add(piece)));
+            }
+        }
+    }
+
+    pub(crate) fn drop_fans(&mut self, net: u32) {
+        let world = &mut self.world;
+        self.fans.retain(|f| {
+            if f.0 == net {
+                world.remove(f.1);
+            }
+            f.0 != net
+        });
     }
 
     /// Adds a track to a plane if it fits.
@@ -256,7 +299,7 @@ impl<'a> Tidy<'a> {
         self.add(router, net);
     }
 
-    fn take_off(&mut self, nets: impl Fn(u32) -> bool) {
+    pub(crate) fn take_off(&mut self, nets: impl Fn(u32) -> bool) {
         for i in 0..self.strands.len() {
             if nets(self.strands[i].net) {
                 self.lift(i);
@@ -299,13 +342,23 @@ impl<'a> Tidy<'a> {
             let size = class.small_via.filter(|_| is_small).unwrap_or(class.via);
             PlacedVia { net, cell, at, half: size.width / 2.0, drill: size.drill, is_small, handle: None }
         }));
+        // All other tracks that end somewhere without a pin end in planes there.
+        let mut ends: BTreeMap<u32, u32> = BTreeMap::new();
+        for w in wires {
+            for (_, node) in w.pins.iter().zip([w.nodes.first(), w.nodes.last()]).filter(|(p, _)| p.is_none()) {
+                node.into_iter().for_each(|&n| *ends.entry(n).or_default() += 1);
+            }
+        }
+        ends.retain(|n, ends| count[n] == *ends && !vias.contains_key(&(n % sheet as u32)));
+        self.plane_ends.retain(|e| e.0 != net);
+        self.plane_ends.extend(ends.keys().map(|&n| (net, router.maps.place(n as usize / sheet, n as usize % sheet))));
         // A track that ends on a via or runs over one goes to its middle.
         let place = |i: u32| {
             let at = i as usize % sheet;
             vias.get(&(at as u32)).map_or_else(|| router.maps.place(i as usize / sheet, at), |v| v.1)
         };
         let is_joint = |i: u32| count[&i] > 1 || vias.contains_key(&(i % sheet as u32));
-        let half = |thin: bool| if thin { n.neck } else { class.width } / 2.0;
+        let half = |thin: bool| if thin { n.neck } else { n.width } / 2.0;
         for (wire, w) in wires.iter().enumerate() {
             let layer_of = |i: usize| w.nodes[i] as usize / sheet;
             let last = w.nodes.len() - 1;
@@ -564,6 +617,10 @@ impl<'a> Tidy<'a> {
         found.is_some()
     }
 
+    pub(crate) fn is_plane_end(&self, net: u32, at: Vec2) -> bool {
+        self.plane_ends.contains(&(net, at))
+    }
+
     /// Moves a place where tracks of a net end, and the via there.
     fn move_joint(&mut self, net: u32, at: Vec2, missing: f64) -> bool {
         let ends = |s: &Strand| [s.points[0] == at, s.points[s.points.len() - 1] == at];
@@ -593,6 +650,7 @@ impl<'a> Tidy<'a> {
                 });
                 if vias_fit && strands.iter().all(|&i| self.fits(&self.strands[i], &self.strands[i].points)) {
                     vias.iter().for_each(|&i| self.vias[i].at = to);
+                    self.plane_ends.iter_mut().filter(|e| e.0 == net && e.1 == at).for_each(|e| e.1 = to);
                     done = true;
                     break 'found;
                 }

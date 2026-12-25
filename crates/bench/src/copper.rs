@@ -9,6 +9,7 @@ use crate::{Bench, State, Work};
 use ecad_board::{Layer, NetId};
 use ecad_copper::{Flow, Net, Picture};
 use ecad_geom::{MM, Nm, Pt, pt};
+use ecad_heat::Spot;
 use ecad_roles::{Kind, NetKind, PadRef};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
@@ -20,11 +21,15 @@ const WARMER: f64 = 20.0;
 /// Currents that change by less than this part of all in a net are settled.
 const SETTLED: f64 = 0.003;
 const ROUNDS: usize = 4;
+/// Nets that are this many degrees warmer than thought are worth a new round.
+const DEGREES: f64 = 3.0;
 
 /// The copper of the nets that carry current, made when it is first needed.
 pub struct Copper<'a> {
     picture: Picture<'a>,
+    /// How warm nets are taken to be, and those of which that is known better.
     celsius: f64,
+    known: HashMap<NetId, f64>,
     nets: HashMap<NetId, Option<Net>>,
     /// What came out last and for how much current, as the next will be close to it.
     before: HashMap<NetId, (Flow, f64)>,
@@ -75,6 +80,35 @@ pub struct Losses {
     pub ways: Vec<Way>,
     /// Nets with areas that were never filled. They are taken as perfect.
     pub unfilled: Vec<NetId>,
+    /// Where all of it warms the board.
+    pub spots: Vec<(NetId, Vec<Spot>)>,
+}
+
+/// How much more copper resists when it is this much warmer, for each degree.
+const PER_DEGREE: f64 = 0.00393;
+
+impl Copper<'_> {
+    /// How warm a net is.
+    fn celsius(&self, net: NetId) -> f64 {
+        self.known.get(&net).copied().unwrap_or(self.celsius)
+    }
+
+    /// Takes the warmth of nets from that of the places where they lose most. Returns whether that
+    /// changes anything worth a new round.
+    pub(crate) fn learn(&mut self, warm: impl Iterator<Item = (NetId, f64)>) -> bool {
+        let mut is_new = false;
+        for (net, celsius) in warm {
+            is_new |= (celsius - self.celsius(net)).abs() > DEGREES;
+            self.known.insert(net, celsius);
+        }
+        is_new
+    }
+
+    /// How much more a net loses than at the temperature that its copper was made for.
+    fn more(&self, net: NetId) -> f64 {
+        let ohms = |celsius: f64| 1.0 + PER_DEGREE * (celsius - 20.0);
+        ohms(self.celsius(net)) / ohms(self.celsius)
+    }
 }
 
 /// What parts take out of a net.
@@ -139,6 +173,7 @@ impl Bench<'_> {
         Copper {
             picture: Picture::new(self.board),
             celsius: self.around + WARMER,
+            known: HashMap::new(),
             nets: HashMap::new(),
             before: HashMap::new(),
         }
@@ -273,7 +308,9 @@ impl Bench<'_> {
                 .into_par_iter()
                 .filter_map(|(before, t)| {
                     let net = copper.nets.get(&t.net)?.as_ref()?;
-                    let (flow, taken) = self.flow(&t, net, before);
+                    let (mut flow, taken) = self.flow(&t, net, before);
+                    let more = copper.more(t.net);
+                    flow.volts.iter_mut().for_each(|v| *v *= more);
                     Some(Solved { takes: t, flow, taken })
                 })
                 .collect();
@@ -294,16 +331,26 @@ impl Bench<'_> {
             }
             state = self.run_with(work, false, None, &drops)?;
         }
-        let mut ways: Vec<Way> = done
+        let found: Vec<(Way, Vec<Spot>)> = done
             .into_par_iter()
             .filter_map(|s| {
                 let net = copper.nets.get(&s.takes.net)?.as_ref()?;
-                Some(self.way(copper, net, &s))
+                let way = self.way(copper, net, &s);
+                let warms = net.warms(&s.flow);
+                let all: f64 = warms.iter().map(|w| w.2).sum();
+                let part = way.watts / all.max(1e-12);
+                let spot = |(layer, at, watts)| Spot { at, layer, watts: watts * part };
+                Some((way, warms.into_iter().map(spot).collect()))
             })
             .collect();
+        let (mut ways, mut spots) = (Vec::new(), Vec::new());
+        for (way, own) in found {
+            spots.push((way.net, own));
+            ways.push(way);
+        }
         let lost = |w: &Way| w.to.first().map_or(0.0, |r| r.volts.abs());
         ways.sort_by(|a, b| lost(b).total_cmp(&lost(a)));
-        Ok((state, Losses { ways, unfilled }))
+        Ok((state, Losses { ways, unfilled, spots }))
     }
 
     fn flow(&self, t: &Takes, net: &Net, before: Option<Flow>) -> (Flow, Vec<(PadRef, f64)>) {

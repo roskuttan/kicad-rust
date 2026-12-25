@@ -24,6 +24,7 @@ ecad-sexpr.workspace = true
 ecad-simulate.workspace = true
 ecad-render.workspace = true
 rayon.workspace = true
+serde_json = "1"
 png = "0.18"
 resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
 

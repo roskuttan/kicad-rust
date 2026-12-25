@@ -114,6 +114,14 @@ impl Rules {
         &self.all
     }
 
+    /// The pads that conditions ask for a way between, see [`crate::Shapes::on_path`].
+    pub fn ways(&self) -> Vec<(String, String)> {
+        let mut all: Vec<_> = self.all.iter().filter_map(|r| r.condition.as_ref()).flat_map(Expr::ways).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
     pub fn has(&self, kind: Kind) -> bool {
         !self.by_kind[kind as usize].is_empty()
     }
@@ -586,7 +594,11 @@ impl<'c, 'a> Question<'c, 'a> {
     fn applies(&self, rule: &'a Rule, constraint: &Constraint) -> bool {
         let cx = &self.cx;
         let keepout = match &rule.source {
-            Source::Keepout(node) => self.checker.keepouts.get(node),
+            // It may be on a part of the board that is not looked at.
+            Source::Keepout(node) => match self.checker.keepouts.get(node) {
+                None => return false,
+                found => found,
+            },
             _ => None,
         };
         match cx.kind {
