@@ -1,17 +1,22 @@
 //! Changes to a board. Every change is made to the file's own tree, so what the model does not
 //! know survives, and undo gives back exactly the bytes from before.
 
+use crate::convert::PLAIN_FLAGS;
 use crate::items::is_setting;
 use crate::layer::Layer;
 use crate::model::*;
 use crate::motion::{Frame, Motion};
-use crate::read::Names;
+use crate::read::{Names, since};
 use ecad_edit::values::*;
 use ecad_edit::{EditError, History, Step, id, is_group, new_id, renew_ids, with_members};
 use ecad_geom::{Angle, Nm, Pt, format_mm};
 use ecad_project::Image;
 use ecad_sexpr::{Changes, Doc, Kind, NodeId};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
+
+/// Curves in the copper of a zone become lines that stay this close to them.
+const TOLERANCE: f64 = 500.0;
 
 impl Board {
     /// Makes one change that can be undone, named `label`. If `f` fails, nothing changes.
@@ -474,6 +479,49 @@ impl Edit<'_> {
         self.known.last_net = Some(new);
         self.changed.insert(new);
         Ok(code)
+    }
+
+    /// Puts new copper into a zone, in the place of what it held.
+    pub fn set_fills(&mut self, zone: NodeId, fills: &[ZoneFill]) -> Result<(), EditError> {
+        self.touch(zone)?;
+        if self.board.doc.head(zone) != Some("zone") {
+            return Err(EditError::Unsupported(zone, "this item cannot be filled"));
+        }
+        let version = self.board.version;
+        let island = if version < PLAIN_FLAGS { "(island)" } else { "(island yes)" };
+        let mut copper = Vec::with_capacity(fills.len());
+        for f in fills {
+            let mut text = format!("(filled_polygon (layer {})", quoted(&self.layer_name(f.layer)));
+            text.push_str(if f.island { island } else { "" });
+            text.push_str("(pts");
+            for p in f.outline.flat(TOLERANCE) {
+                let _ = write!(text, "(xy {} {})", format_mm(p.x), format_mm(p.y));
+            }
+            text.push_str("))");
+            copper.push(self.board.doc.new_from_text(&text)?);
+        }
+        let doc = &mut self.board.doc;
+        // Very old files hold the copper as lines.
+        let old = ["filled_polygon", "fill_segments"];
+        doc.remove_where(zone, |doc, n| doc.head(n).is_some_and(|h| old.contains(&h)));
+        if version < since::NO_FILL_PEN {
+            set_value(doc, zone, "filled_areas_thickness", "no")?;
+        }
+        let fill = child(doc, zone, "fill");
+        match doc.arg(fill, 0).filter(|&a| doc.kind(a) == Kind::Atom) {
+            Some(word) => doc.set_atom(word, "yes"),
+            None => {
+                let (head, yes) = (doc.children(fill).next(), doc.new_atom("yes"));
+                doc.insert_after(head.unwrap_or(fill), yes);
+            }
+        }
+        let polygons = doc.find_all(zone, "polygon").last();
+        let mut last = polygons.unwrap_or(fill);
+        for c in copper {
+            doc.insert_after(last, c);
+            last = c;
+        }
+        Ok(())
     }
 
     /// Changes anything else about an item, directly in the file's tree.

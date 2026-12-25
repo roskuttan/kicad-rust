@@ -961,9 +961,11 @@ impl<'a> Reader<'a> {
                     let Some(pts) = doc.find(n, "pts") else { continue };
                     let mut chain = self.chain(pts);
                     // Older footprints stored these on the board, newer ones in the footprint.
-                    if let Some(fp) = fp
-                        && self.version >= since::LIB_FRAME_ZONES
-                    {
+                    // KiCad moves the old ones there and back, and rounds twice.
+                    if let Some(fp) = fp {
+                        if self.version < since::LIB_FRAME_ZONES {
+                            chain.map(|p| fp.invert(p));
+                        }
                         chain.transform(fp);
                     }
                     zone.outline.push(chain);

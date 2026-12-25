@@ -3,6 +3,7 @@ mod arrange;
 mod draw;
 mod fab;
 mod files;
+mod fill;
 mod info;
 mod intent;
 mod netlist;
@@ -41,6 +42,7 @@ ecad: tools for KiCad boards and schematics
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board
       --delete-extra  --by-reference  --keep-footprints  --locked-too
+  ecad fill BOARD [-o FILE]     pour the copper of all zones anew
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
@@ -75,6 +77,7 @@ fn main() -> ExitCode {
         ["number", schematic, options @ ..] => number::run(schematic, options),
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
+        ["fill", board, options @ ..] => fill::run(board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
         ["advice", board] => advice::run(board),
