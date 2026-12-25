@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 ecad-board.workspace = true
+ecad-edit.workspace = true
 ecad-geom.workspace = true
 ecad-render.workspace = true
 ecad-scene.workspace = true

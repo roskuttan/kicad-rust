@@ -1,4 +1,4 @@
-//! An first(false)..first(true)pen board with everything the window needs to show it and find things on it.
+//! An open board with everything the window needs to show it and find things on it.
 
 use crate::change::{Stamp, Versions};
 use crate::index::{Hit, Index};
@@ -499,10 +499,16 @@ impl Document {
         swap(&mut self.scene.sheets, &mut others);
     }
 
-    /// What lights up under the pointer. A zone would light up half the board, so it does not.
+    /// What lights up under the pointer. A zone would light up half the board, so it does not,
+    /// and what is selected is lit already.
     pub fn lit(&self) -> Option<Target> {
         self.hover.filter(|t| match *t {
-            Target::Item(i) => !is_zone(self.item(i).source),
+            _ if self.selection.contains(t) => false,
+            Target::Item(i) => {
+                let source = self.item(i).source;
+                let part = footprint_of(source).map(Target::Footprint);
+                !is_zone(source) && !part.is_some_and(|p| self.selection.contains(&p))
+            }
             _ => true,
         })
     }

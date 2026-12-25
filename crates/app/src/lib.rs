@@ -6,6 +6,7 @@ pub mod camera;
 pub mod change;
 pub mod document;
 pub mod facts;
+mod follow;
 pub mod gpu;
 pub mod icons;
 pub mod index;

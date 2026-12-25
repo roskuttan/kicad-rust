@@ -497,3 +497,76 @@ fn a_board_that_cannot_be_saved_says_so() {
     assert!(p.app.notice.as_ref().is_some_and(|n| n.error));
     assert!(p.doc().is_unsaved());
 }
+
+impl Person {
+    /// The tracks on a layer, each with the lower end first.
+    fn tracks(&self, on: Layer) -> Vec<[[f64; 2]; 2]> {
+        let tracks = self.doc().board.tracks.iter().filter(|t| t.layer == on);
+        let mut all: Vec<_> = tracks
+            .map(|t| {
+                let (a, b) = (mm(t.start), mm(t.end));
+                if a <= b { [a, b] } else { [b, a] }
+            })
+            .collect();
+        all.sort_by(|a, b| a.partial_cmp(b).expect("places are numbers"));
+        all
+    }
+}
+
+#[test]
+fn tracks_follow_a_part_and_bend() {
+    let mut p = Person::new();
+    let before = p.text();
+    p.clicks(10.0, 10.0);
+    p.wait(1.0);
+    p.drags([10.0, 10.0], [10.0, 13.0]);
+    assert_eq!(p.tracks(Layer::F_CU), [[[12.0, 13.0], [15.0, 10.0]], [[15.0, 10.0], [28.0, 10.0]]]);
+    let [a, .., b] = &p.doc().board.tracks[..] else { panic!("there are three tracks") };
+    assert_eq!((a.width, a.net), (b.width, a.net));
+    p.command('z');
+    assert_eq!(p.text(), before);
+
+    // T leaves them where they are, also while something moves.
+    p.presses(Key::Letter('m'));
+    p.presses(Key::Letter('t'));
+    p.clicks(10.0, 13.0);
+    assert_eq!(p.part(0), [10.0, 13.0]);
+    assert_eq!(p.tracks(Layer::F_CU), [[[12.0, 10.0], [28.0, 10.0]]]);
+}
+
+#[test]
+fn tracks_follow_a_turn_but_not_to_the_other_side() {
+    let mut p = Person::new();
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('r'));
+    // The pad is above the part now.
+    assert_eq!(p.tracks(Layer::F_CU), [[[10.0, 8.0], [12.0, 10.0]], [[12.0, 10.0], [28.0, 10.0]]]);
+    p.command('z');
+    p.presses(Key::Letter('f'));
+    assert_eq!(p.tracks(Layer::F_CU), [[[12.0, 10.0], [28.0, 10.0]]]);
+}
+
+#[test]
+fn a_track_between_two_moving_parts_goes_along() {
+    let mut p = Person::new();
+    p.drags([-1.0, -1.0], [34.0, 13.0]);
+    p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
+    p.clicks(20.0, 10.0);
+    p.does(Event::Mods(Mods::default()));
+    assert_eq!(p.has(), ["Part on the front  R1", "Part on the front  R2"]);
+    p.presses(Key::Letter('m'));
+    p.clicks(20.0, 13.0);
+    assert_eq!(p.part(0), [10.0, 13.0]);
+    assert_eq!(p.tracks(Layer::F_CU), [[[12.0, 13.0], [28.0, 13.0]]]);
+}
+
+#[test]
+fn a_track_pulled_off_its_pads_stays_joined() {
+    let mut p = Person::new();
+    p.clicks(20.0, 10.0);
+    p.wait(1.0);
+    p.drags([20.0, 10.0], [20.0, 12.0]);
+    let joined =
+        [[[12.0, 10.0], [12.0, 12.0]], [[12.0, 12.0], [28.0, 12.0]], [[28.0, 10.0], [28.0, 12.0]]];
+    assert_eq!(p.tracks(Layer::F_CU), joined);
+}

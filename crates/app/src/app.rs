@@ -71,6 +71,7 @@ commands! {
     Turn "Rotate" "R",
     TurnBack "Rotate the other way" "Shift R",
     Swap "Move to the other side" "F",
+    Follow "Take tracks along, or leave them" "T",
     Duplicate "Duplicate" "Ctrl D",
     Delete "Delete" "Del",
     Lock "Lock or unlock" "L",
@@ -96,7 +97,7 @@ impl Command {
     fn edits(self) -> bool {
         use Command::*;
         let looks = matches!(self, Open | Search | Fit | Flip | Front | Back | Copper | Default)
-            || matches!(self, Units | Panels);
+            || matches!(self, Units | Panels | Follow);
         !looks
     }
 }
@@ -151,6 +152,8 @@ pub struct App {
     pub palette: Option<Palette>,
     pub question: Option<Question>,
     pub(crate) moving: Option<Moving>,
+    /// Tracks stay joined to what moves.
+    pub take_tracks: bool,
     pub unit: Unit,
     pub panels: bool,
     pub notice: Option<Notice>,
@@ -186,6 +189,7 @@ impl App {
             palette: None,
             question: None,
             moving: None,
+            take_tracks: true,
             unit: Unit::default(),
             panels: true,
             notice: None,
@@ -352,6 +356,7 @@ impl App {
             Command::Undo => self.undo_or_redo(true),
             Command::Redo => self.undo_or_redo(false),
             Command::Move => self.pick_up(false, None),
+            Command::Follow => self.follow_or_not(),
             Command::Duplicate => self.pick_up(true, None),
             Command::Turn => self.turn_or_flip(Step::Turn(1)),
             Command::TurnBack => self.turn_or_flip(Step::Turn(-1)),
@@ -524,6 +529,7 @@ impl App {
             (_, Key::Letter('r')) if mods.shift => Command::TurnBack,
             (_, Key::Letter('r')) => Command::Turn,
             (_, Key::Letter('l')) => Command::Lock,
+            (_, Key::Letter('t')) => Command::Follow,
             (_, Key::Delete | Key::Backspace) => Command::Delete,
             (_, Key::Letter('f')) if !mods.shift && self.has_selection() => Command::Swap,
             (_, Key::Letter('/')) => Command::Search,
@@ -782,7 +788,9 @@ impl App {
                 }
             }
             if changed.hover {
-                stage.set(Part::Hover, shapes(doc.lit().as_slice()).as_ref());
+                let following = self.moving.as_ref().and_then(Moving::following);
+                let shown = following.or_else(|| shapes(doc.lit().as_slice()));
+                stage.set(Part::Hover, shown.as_ref());
             }
             let paints = doc.paints(self.camera.flipped());
             let lit = |by: f32, alpha: f32| -> Vec<Paint> {
@@ -804,7 +812,7 @@ impl App {
             };
             let focused = !self.focus().is_empty();
             let selected = lit(if focused { 0.12 } else { 0.55 }, 1.0);
-            let hovered = lit(0.7, 0.55);
+            let hovered = if self.moving.is_some() { lit(0.4, 0.9) } else { lit(0.7, 0.55) };
             let board = if focused { DIMMED } else { 1.0 };
             parts = [
                 (paints, board),
