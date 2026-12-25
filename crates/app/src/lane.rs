@@ -78,6 +78,8 @@ pub(crate) struct Laid {
     pub is_drag: bool,
     pub layer: Layer,
     pub places_via: bool,
+    /// The vias fit where the track got to.
+    pub has_room: bool,
     /// One, or both of a pair with the positive one first.
     pub lines: Vec<LaidLine>,
     /// False if what is dragged is too close to something.
@@ -464,6 +466,7 @@ impl Hand<'_> {
             let is_own = !is_drag && nets.contains(&copper_net(copper));
             if is_own { own.push(copper.clone()) } else { pushed.push(copper.clone()) }
         }
+        let has_room = head.iter().any(|c| matches!(c, Copper::Via(_)));
         head.append(&mut own);
         // All that a net has got, less what went away for it.
         let length = |net: NetId| {
@@ -496,6 +499,7 @@ impl Hand<'_> {
             is_drag,
             layer: self.router.layer().unwrap_or(Layer::F_CU),
             places_via: self.router.is_placing_via(),
+            has_room,
             lines,
             is_ok: self.router.is_ok(),
             hidden: changes.hidden().collect(),

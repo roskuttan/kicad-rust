@@ -78,45 +78,50 @@ pub struct Found {
 impl Wide<'_> {
     /// The best way there. The directions are those of the tracks where the pair starts.
     pub fn route(&self, starts: &Gates, dirs: [Dir; 2], goal: &Goal) -> Found {
+        /// So many places for vias are tried if there is no way to the nearest ones.
+        const PLACES: usize = 4;
         let starts = self.exits(starts, dirs, false);
+        let (left, right): (Vec<_>, Vec<_>) = starts.iter().cloned().partition(|e| e.is_left);
         let mut out = Found::default();
-        let vias;
-        let (ends, to) = match goal {
-            Goal::Point(to) => {
-                self.connect(&starts, None, *to, &mut out);
-                return out;
-            }
-            Goal::Gates(all, dirs, to) => (self.exits(all, *dirs, true), *to),
-            Goal::Vias(to) => {
-                vias = self.places_for_vias(*to);
-                (self.exits(&vias, [Dir::NONE; 2], true), *to)
-            }
-        };
-        let (left, right) = starts.into_iter().partition(|e| e.is_left);
-        let (to_left, to_right) = ends.into_iter().partition(|e| e.is_left);
         // The lines can't change sides on the way, and both ends look outwards.
-        for (starts, ends) in [(left, to_right), (right, to_left)] {
-            let (starts, ends): (Vec<Exit>, Vec<Exit>) = (starts, ends);
-            self.connect(&starts, Some(&ends), to, &mut out);
+        let mut connect = |ends: Vec<Exit>, to: Pt| {
+            let (to_left, to_right): (Vec<_>, Vec<_>) = ends.into_iter().partition(|e| e.is_left);
+            self.connect(&left, Some(&to_right), to, &mut out);
+            self.connect(&right, Some(&to_left), to, &mut out);
+            out.whole.is_some()
+        };
+        match goal {
+            Goal::Point(to) => self.connect(&starts, None, *to, &mut out),
+            Goal::Gates(all, dirs, to) => drop(connect(self.exits(all, *dirs, true), *to)),
+            Goal::Vias(to) => {
+                let is_there = self.places_for_vias(*to).take(PLACES).any(|gates| {
+                    let ends = self.exits(&gates, [Dir::NONE; 2], true);
+                    !ends.is_empty() && connect(ends, *to)
+                });
+                if !is_there {
+                    // It still shows how far it gets.
+                    connect(Vec::new(), *to);
+                }
+            }
         }
         out
     }
 
-    /// Two vias side by side at a point, or as near to it as they fit.
-    fn places_for_vias(&self, to: Pt) -> Gates {
-        const RINGS: Nm = 6;
+    /// Places for two vias side by side in rings around a point, the nearest first.
+    fn places_for_vias(&self, to: Pt) -> impl Iterator<Item = Gates> {
+        const RINGS: Nm = 16;
         let dims = self.pair.dims;
-        for ring in 0..=RINGS {
-            let off = (dims.via_diameter + dims.via_gap) / 4 * ring;
+        (0..=RINGS).filter_map(move |ring| {
+            let off = f64::from((dims.via_diameter + dims.via_gap) / 4 * ring);
+            let count = if ring == 0 { 1 } else { 8 * ring.min(3) };
             let mut gates = Gates::new(dims);
-            for dir in Dir::all().take(if ring == 0 { 1 } else { 8 }) {
-                gates.add_vias(to + resized(dir.vector(), off));
+            for i in 0..count {
+                let (y, x) = (f64::from(i) / f64::from(count) * std::f64::consts::TAU).sin_cos();
+                gates.add_vias(to + pt((x * off).round() as Nm, (y * off).round() as Nm));
             }
-            if gates.all.iter().any(|gate| self.has_room_for_vias(gate) && self.is_open(gate)) {
-                return gates;
-            }
-        }
-        Gates::new(dims)
+            let is_open = |gate: &Gate| self.has_room_for_vias(gate) && self.is_open(gate);
+            gates.all.iter().any(is_open).then_some(gates)
+        })
     }
 
     /// Finds the best way from one of the exits to one of others, or to a point.
@@ -145,7 +150,13 @@ impl Wide<'_> {
             let path = maze.find(&begins, &goals, to)?;
             let start = &starts[path.start];
             let end = path.end.and_then(|end| ends?.get(end));
-            let pair = self.shortened(start, end, &line.along(path.chain));
+            let mut chain = path.chain;
+            let mut pair = self.shortened(start, end, &line.along(chain.clone()));
+            // On the way to the nearest point it may turn back, but it gets near before that.
+            while pair.is_none() && path.end.is_none() && chain.sides() > 1 {
+                chain.pop();
+                pair = self.shortened(start, end, &line.along(chain.clone()));
+            }
             // If it gets in its own way, it has to leave to another side.
             begins.iter_mut().filter(|b| b.dir == start.dir).for_each(|b| b.cost = i64::MAX);
             pair.map(|pair| (pair, path.end.is_some()))

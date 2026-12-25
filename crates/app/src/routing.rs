@@ -668,7 +668,8 @@ impl App {
             let r = if caught { 6.0 } else { 2.5 };
             let fill = if caught { self.ui.light.fade(0.18) } else { self.ui.light };
             let place = Area::new((x / k) as f32 - r, (y / k) as f32 - r, 2.0 * r, 2.0 * r);
-            self.ui.frame(place, r, fill, self.ui.light);
+            // On copper of its own layer, its colour could not be seen.
+            self.ui.frame(place, r, fill, if caught { theme::TEXT } else { self.ui.light });
         }
     }
 
@@ -689,6 +690,10 @@ impl App {
                 format!("{name}Too close here, it would go back   Esc cancels")
             }
             Some(l) if l.is_drag => format!("{name}Others move aside   Esc cancels"),
+            Some(l) if l.places_via && !l.has_room => {
+                let what = if is_pair { "both vias" } else { "the via" };
+                format!("{name}No room for {what} here, point somewhere else   V none")
+            }
             Some(l) if l.places_via && is_pair => {
                 format!("{name}Click puts the vias down, V takes them away")
             }
