@@ -12,10 +12,10 @@ mod sink;
 mod stroke;
 mod text;
 
-pub use board::build;
+pub use board::{build, build_again};
 pub use dimension::Drawing as DimensionDrawing;
 pub use text::shown;
-pub use sink::Counts;
+pub use sink::{Counts, Memory};
 
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Nm, Pt, Rect};
