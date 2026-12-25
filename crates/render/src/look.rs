@@ -2,7 +2,7 @@
 
 use crate::Paint;
 use ecad_board::Layer;
-use ecad_scene::{Scene, Surface};
+use ecad_scene::{Ink, Scene, Surface};
 
 pub const BACKGROUND: [f32; 4] = hex(0x0E1116, 1.0);
 
@@ -18,6 +18,8 @@ pub fn color(s: Surface) -> [f32; 4] {
     match s {
         Surface::PlatedHoles => hex(0x0E1116, 1.0),
         Surface::BareHoles => hex(0x26303B, 1.0),
+        Surface::Ink(_, Some(c)) => c.0.map(|v| v as f32 / 255.0),
+        Surface::Ink(i, None) => ink(i),
         Surface::Layer(l) => match l {
             Layer::F_CU => hex(0xE2574C, 0.82),
             Layer::B_CU => hex(0x4C8DE2, 0.82),
@@ -62,4 +64,44 @@ pub fn layers(scene: &Scene, from_back: bool) -> Vec<Paint> {
     order.extend(copper.into_iter().map(layer));
     order.extend([Surface::PlatedHoles, Surface::BareHoles, layer(near), layer(Layer::EDGE)]);
     order.into_iter().map(|surface| Paint { surface, color: color(surface) }).collect()
+}
+
+pub const PAPER: [f32; 4] = hex(0xF7F5F0, 1.0);
+
+fn ink(i: Ink) -> [f32; 4] {
+    match i {
+        Ink::Frame => hex(0x6B6F76, 1.0),
+        Ink::SheetFill => hex(0xFFFFFF, 0.0),
+        Ink::BodyFill => hex(0xFFF3C4, 1.0),
+        Ink::NoteFill => hex(0xFFFFFF, 0.0),
+        Ink::RuleArea => hex(0xC2413B, 1.0),
+        Ink::Note => hex(0x2B4C9B, 1.0),
+        Ink::Sheet | Ink::Body | Ink::Pin => hex(0x8C2F2B, 1.0),
+        Ink::SheetName | Ink::Reference | Ink::Value => hex(0x0F6B70, 1.0),
+        Ink::SheetFile | Ink::SheetPin | Ink::SheetLabel => hex(0x7A5C12, 1.0),
+        Ink::SheetField | Ink::Field => hex(0x7B2E86, 1.0),
+        Ink::Bus => hex(0x1F3C99, 1.0),
+        Ink::Wire | Ink::Junction => hex(0x1D8A4E, 1.0),
+        Ink::PinName => hex(0x0F6B70, 1.0),
+        Ink::PinNumber => hex(0xA63A34, 1.0),
+        Ink::LocalLabel => hex(0x23272E, 1.0),
+        Ink::GlobalLabel => hex(0xA03030, 1.0),
+        Ink::Flag => hex(0x55606E, 1.0),
+        Ink::NoConnect => hex(0x1F3C99, 1.0),
+        Ink::NotFitted => hex(0xDC2F35, 0.8),
+    }
+}
+
+/// Everything on a page of a schematic, from the bottom up.
+pub fn inks(scene: &Scene) -> Vec<Paint> {
+    let mut surfaces: Vec<(Ink, Surface)> = scene
+        .sheets
+        .iter()
+        .filter_map(|s| match s.surface {
+            Surface::Ink(i, _) => Some((i, s.surface)),
+            _ => None,
+        })
+        .collect();
+    surfaces.sort_by_key(|(i, _)| *i);
+    surfaces.into_iter().map(|(_, surface)| Paint { surface, color: color(surface) }).collect()
 }

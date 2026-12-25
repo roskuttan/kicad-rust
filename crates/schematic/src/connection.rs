@@ -4,7 +4,7 @@
 //! the sheets are linked. So they live in one arena and are named by index.
 
 use crate::BusAlias;
-use crate::bus;
+use ecad_project::bus;
 use ecad_sexpr::markup::{escape_net_name, unescape};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

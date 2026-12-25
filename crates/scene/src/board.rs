@@ -26,7 +26,7 @@ pub fn build_again(board: &Board, memory: &mut Memory) -> Scene {
         board,
         enabled,
         copper: Copper::new(board),
-        dashes: Dashes { dash: board.dash_ratio, gap: board.gap_ratio },
+        dashes: Dashes { dash: board.dash_ratio, gap: board.gap_ratio, restart: true },
         mask: board.margins.mask.unwrap_or(0),
     };
     Sink::finish(b.run(), enabled, memory)

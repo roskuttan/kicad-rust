@@ -1,8 +1,9 @@
 //! Reads schematic pages from KiCad 6 to KiCad 11. Follows `SCH_IO_KICAD_SEXPR_PARSER`.
 
+use crate::graphics::Drawing;
 use crate::model::*;
 use ecad_edit::History;
-use ecad_project::BusAlias;
+use ecad_project::{BusAlias, Paper};
 use ecad_geom::{Nm, Pt, parse_mm, pt};
 use ecad_sexpr::{Doc, NodeId};
 use std::collections::HashMap;
@@ -38,6 +39,10 @@ impl From<ecad_sexpr::Error> for ReadError {
 const LAST_TILDE_PAIRS: u32 = 20210605;
 /// Up to this format, a lone `~` meant an empty text.
 const LAST_TILDE_IS_EMPTY: u32 = 20250317;
+/// What files leave out.
+const NAME_OFFSET: Nm = 508_000;
+const PIN_TEXT: Nm = 1_270_000;
+const FLAG_LENGTH: Nm = 2_540_000;
 
 impl Page {
     pub fn parse(text: impl Into<String>) -> Result<Page, ReadError> {
@@ -58,7 +63,7 @@ impl Page {
             doc,
             version,
             uuid: String::new(),
-            paper: String::new(),
+            paper: Paper::default(),
             title_block: Vec::new(),
             library: Vec::new(),
             symbols: Vec::new(),
@@ -67,7 +72,9 @@ impl Page {
             junctions: Vec::new(),
             no_connects: Vec::new(),
             labels: Vec::new(),
+            directives: Vec::new(),
             sheets: Vec::new(),
+            drawings: Vec::new(),
             bus_aliases: Vec::new(),
             symbol_instances: Vec::new(),
             page_numbers: Vec::new(),
@@ -86,7 +93,9 @@ impl Page {
         self.junctions.clear();
         self.no_connects.clear();
         self.labels.clear();
+        self.directives.clear();
         self.sheets.clear();
+        self.drawings.clear();
         self.bus_aliases.clear();
         self.symbol_instances.clear();
         self.page_numbers.clear();
@@ -99,7 +108,7 @@ impl Page {
                 "version" | "generator" | "generator_version" | "host" => {}
                 "embedded_fonts" | "embedded_files" => {}
                 "uuid" => self.uuid = r.text(n, 0),
-                "paper" | "page" => self.paper = r.text(n, 0),
+                "paper" | "page" => self.paper = Paper::read(r.doc, n),
                 "title_block" => self.title_block = r.title_block(n),
                 "lib_symbols" if !new => {}
                 "lib_symbols" => {
@@ -111,13 +120,14 @@ impl Page {
                     let from = r.at(n);
                     let size = doc.find(n, "size").map_or(pt(0, 0), |s| r.point(s));
                     let to = pt(from.x + size.x, from.y + size.y);
-                    self.bus_entries.push(BusEntry { node: n, from, to });
+                    self.bus_entries.push(BusEntry { node: n, from, to, pen: r.pen(n) });
                 }
-                "junction" => self.junctions.push(Mark { node: n, at: r.at(n) }),
-                "no_connect" => self.no_connects.push(Mark { node: n, at: r.at(n) }),
+                "junction" => self.junctions.push(r.mark(n)),
+                "no_connect" => self.no_connects.push(r.mark(n)),
                 "label" => self.labels.push(r.label(n, LabelKind::Local)),
                 "global_label" => self.labels.push(r.label(n, LabelKind::Global)),
                 "hierarchical_label" => self.labels.push(r.label(n, LabelKind::Hierarchical)),
+                "netclass_flag" | "directive_label" => self.directives.push(r.directive(n)),
                 "sheet" => self.sheets.push(r.sheet(n)),
                 "bus_alias" => self.bus_aliases.push(BusAlias {
                     name: r.overbars(r.text(n, 0)),
@@ -127,10 +137,13 @@ impl Page {
                 }),
                 "symbol_instances" => {
                     self.symbol_instances =
-                        doc.find_all(n, "path").map(|p| r.symbol_instance(p)).collect();
+                        doc.find_all(n, "path").map(|p| r.symbol_instance(p, String::new())).collect();
                 }
                 "sheet_instances" => self.page_numbers = r.page_numbers(n),
-                other => self.others.push((other.to_owned(), n)),
+                other => match r.drawing(n, false) {
+                    Some(d) => self.drawings.push(d),
+                    None => self.others.push((other.to_owned(), n)),
+                },
             }
         }
         let by_name: HashMap<&str, usize> =
@@ -162,27 +175,27 @@ pub(crate) fn on_grid(p: Pt) -> Pt {
     pt(step(p.x), step(p.y))
 }
 
-struct Reader<'a> {
-    doc: &'a Doc,
-    version: u32,
+pub(crate) struct Reader<'a> {
+    pub doc: &'a Doc,
+    pub version: u32,
 }
 
 impl Reader<'_> {
-    fn text(&self, n: NodeId, index: usize) -> String {
+    pub fn text(&self, n: NodeId, index: usize) -> String {
         self.doc.arg(n, index).map_or(String::new(), |a| self.doc.text(a).into_owned())
     }
 
     /// The text of the first argument of the child called `head`.
-    fn text_of(&self, n: NodeId, head: &str) -> String {
+    pub fn text_of(&self, n: NodeId, head: &str) -> String {
         self.doc.find(n, head).map_or(String::new(), |c| self.text(c, 0))
     }
 
-    fn int(&self, n: NodeId, head: &str) -> Option<u32> {
+    pub fn int(&self, n: NodeId, head: &str) -> Option<u32> {
         self.doc.raw(self.doc.arg(self.doc.find(n, head)?, 0)?).parse().ok()
     }
 
     /// `(hide yes)`, `(hide)` or a bare `hide`.
-    fn flag(&self, n: NodeId, head: &str, default: bool) -> bool {
+    pub fn flag(&self, n: NodeId, head: &str, default: bool) -> bool {
         if let Some(c) = self.doc.find(n, head) {
             return self.doc.arg(c, 0).is_none_or(|a| matches!(self.doc.raw(a), "yes" | "true"));
         }
@@ -190,12 +203,12 @@ impl Reader<'_> {
     }
 
     /// Schematics work in steps of 100 nm, and points only connect if they are equal.
-    fn length(&self, n: NodeId, index: usize) -> Nm {
+    pub fn length(&self, n: NodeId, index: usize) -> Nm {
         let v = self.doc.arg(n, index).and_then(|a| parse_mm(self.doc.raw(a))).unwrap_or(0);
         step(v)
     }
 
-    fn point(&self, n: NodeId) -> Pt {
+    pub fn point(&self, n: NodeId) -> Pt {
         pt(self.length(n, 0), self.length(n, 1))
     }
 
@@ -203,12 +216,12 @@ impl Reader<'_> {
         self.doc.find(n, "at").map_or(pt(0, 0), |a| self.point(a))
     }
 
-    fn degrees(&self, n: NodeId) -> i32 {
+    pub fn degrees(&self, n: NodeId) -> i32 {
         let angle = self.doc.find(n, "at").and_then(|a| self.doc.arg(a, 2));
         angle.and_then(|a| self.doc.raw(a).parse::<f64>().ok()).unwrap_or(0.0).round() as i32
     }
 
-    fn overbars(&self, s: String) -> String {
+    pub fn overbars(&self, s: String) -> String {
         if self.version <= LAST_TILDE_PAIRS { ecad_sexpr::markup::modern_overbars(&s) } else { s }
     }
 
@@ -239,7 +252,15 @@ impl Reader<'_> {
         let field = |p| {
             let (name, value) = (self.text(p, 0), self.maybe_empty(self.text(p, 1)));
             let value = if name == "Value" { self.overbars(value) } else { value };
-            Field { node: p, name, value }
+            Field {
+                node: p,
+                name,
+                value,
+                at: self.at(p),
+                vertical: self.is_vertical(p),
+                style: self.text_style(p),
+                show_name: self.flag(p, "show_name", false),
+            }
         };
         self.doc.find_all(n, "property").map(field).collect()
     }
@@ -252,6 +273,7 @@ impl Reader<'_> {
             Some(p) if self.text(p, 0) == "local" => Power::Local,
             Some(_) => Power::Global,
         };
+        let (names, numbers) = (doc.find(n, "pin_names"), doc.find(n, "pin_numbers"));
         let mut s = LibSymbol {
             node: n,
             extends: doc.find(n, "extends").map(|e| no_slash(self.text(e, 0))),
@@ -260,6 +282,12 @@ impl Reader<'_> {
             units: 1,
             unit_names: Vec::new(),
             pins: Vec::new(),
+            drawings: Vec::new(),
+            name_offset: names
+                .and_then(|c| doc.find(c, "offset"))
+                .map_or(NAME_OFFSET, |o| self.length(o, 0)),
+            names_hidden: names.is_some_and(|c| self.flag(c, "hide", false)),
+            numbers_hidden: numbers.is_some_and(|c| self.flag(c, "hide", false)),
             same_number_joined: self.flag(n, "duplicate_pin_numbers_are_jumpers", false),
             jumpers: doc.find(n, "jumper_pin_groups").map_or(Vec::new(), |g| {
                 doc.args(g)
@@ -284,6 +312,7 @@ impl Reader<'_> {
             }
         }
         s.pins.extend(doc.find_all(n, "pin").map(|p| self.lib_pin(p, 1, 1)));
+        s.drawings.extend(doc.args(n).filter_map(|d| self.drawing(d, true)));
         for part in doc.find_all(n, "symbol") {
             // The name ends in the unit and the body style, such as `LM358_1_1`.
             let part_name = self.text(part, 0);
@@ -295,6 +324,8 @@ impl Reader<'_> {
                 s.unit_names.push((unit, self.text(u, 0)));
             }
             s.pins.extend(doc.find_all(part, "pin").map(|p| self.lib_pin(p, unit, body)));
+            let drawings = doc.args(part).filter_map(|d| self.drawing(d, true));
+            s.drawings.extend(drawings.map(|d| Drawing { unit, body, ..d }));
         }
         s
     }
@@ -308,6 +339,8 @@ impl Reader<'_> {
         let doc = self.doc;
         let kind = |s: &str| PinKind::parse(s).unwrap_or(PinKind::Unspecified);
         let label = |head| self.overbars(self.maybe_empty(self.text_of(n, head)));
+        let size = |head| doc.find(n, head).map_or(PIN_TEXT, |c| self.text_style(c).size.y);
+        let shape = |s: &str| PinShape::parse(s).unwrap_or(PinShape::Line);
         let at = self.at(n);
         LibPin {
             node: n,
@@ -318,11 +351,14 @@ impl Reader<'_> {
             angle: self.degrees(n).rem_euclid(360) as u16,
             length: doc.find(n, "length").map_or(0, |l| self.length(l, 0)),
             hidden: self.flag(n, "hide", false),
+            shape: shape(&self.text(n, 1)),
+            name_size: size("name"),
+            number_size: size("number"),
             unit,
             body,
             alternates: doc
                 .find_all(n, "alternate")
-                .map(|a| (self.text(a, 0), kind(&self.text(a, 1))))
+                .map(|a| (self.text(a, 0), kind(&self.text(a, 1)), shape(&self.text(a, 2))))
                 .collect(),
         }
     }
@@ -336,8 +372,8 @@ impl Reader<'_> {
         };
         let instances = doc.find(n, "instances").map_or(Vec::new(), |i| {
             doc.find_all(i, "project")
-                .flat_map(|p| doc.find_all(p, "path"))
-                .map(|p| self.symbol_instance(p))
+                .flat_map(|p| doc.find_all(p, "path").map(move |path| (p, path)))
+                .map(|(p, path)| self.symbol_instance(path, self.text(p, 0)))
                 .collect()
         });
         Symbol {
@@ -374,8 +410,9 @@ impl Reader<'_> {
         self.doc.find(n, head).is_none_or(|_| self.flag(n, head, true))
     }
 
-    fn symbol_instance(&self, path: NodeId) -> SymbolInstance {
+    fn symbol_instance(&self, path: NodeId, project: String) -> SymbolInstance {
         SymbolInstance {
+            project,
             path: self.text(path, 0),
             reference: self.text_of(path, "reference"),
             unit: self.int(path, "unit").unwrap_or(1),
@@ -392,7 +429,29 @@ impl Reader<'_> {
     fn line(&self, n: NodeId, is_bus: bool) -> Line {
         let mut points = self.doc.find(n, "pts").into_iter().flat_map(|p| self.doc.args(p));
         let mut next = || points.next().map_or(pt(0, 0), |p| self.point(p));
-        Line { node: n, from: next(), to: next(), is_bus }
+        Line { node: n, from: next(), to: next(), is_bus, pen: self.pen(n) }
+    }
+
+    fn mark(&self, n: NodeId) -> Mark {
+        let diameter = self.doc.find(n, "diameter").map_or(0, |d| self.length(d, 0));
+        Mark { node: n, at: self.at(n), diameter, color: self.color(n) }
+    }
+
+    fn directive(&self, n: NodeId) -> Directive {
+        Directive {
+            node: n,
+            at: self.at(n),
+            shape: match self.text_of(n, "shape").as_str() {
+                "dot" => FlagShape::Dot,
+                "diamond" => FlagShape::Diamond,
+                "rectangle" => FlagShape::Rectangle,
+                _ => FlagShape::Round,
+            },
+            length: self.doc.find(n, "length").map_or(FLAG_LENGTH, |l| self.length(l, 0)),
+            vertical: self.is_vertical(n),
+            style: self.text_style(n),
+            fields: self.fields(n),
+        }
     }
 
     fn shape(&self, word: &str) -> Shape {
@@ -413,6 +472,8 @@ impl Reader<'_> {
             text: self.overbars(self.text(n, 0)),
             at: self.at(n),
             shape: self.shape(&self.text_of(n, "shape")),
+            vertical: self.is_vertical(n),
+            style: self.text_style(n),
             fields: self.fields(n),
         }
     }
@@ -420,6 +481,7 @@ impl Reader<'_> {
     fn sheet(&self, n: NodeId) -> SheetSymbol {
         let doc = self.doc;
         let fields = self.fields(n);
+        let pen = self.pen(n);
         let field = |names: [&str; 2]| {
             let found = fields.iter().find(|f| names.contains(&f.name.as_str()));
             found.map_or(String::new(), |f| f.value.clone())
@@ -429,7 +491,12 @@ impl Reader<'_> {
             uuid: self.text_of(n, "uuid"),
             name: field(["Sheetname", "Sheet name"]),
             file: field(["Sheetfile", "Sheet file"]),
+            at: self.at(n),
+            size: doc.find(n, "size").map_or(pt(0, 0), |s| self.point(s)),
+            pen,
+            fill: self.paint(n, false, pen),
             on_board: self.yes(n, "on_board"),
+            dnp: self.flag(n, "dnp", false),
             pins: doc
                 .find_all(n, "pin")
                 .map(|p| SheetPin {
@@ -438,6 +505,8 @@ impl Reader<'_> {
                     name: self.overbars(self.text(p, 0)),
                     at: self.at(p),
                     shape: self.shape(&self.text(p, 1)),
+                    vertical: self.is_vertical(p),
+                    style: self.text_style(p),
                 })
                 .collect(),
             page_numbers: doc.find(n, "instances").map_or(Vec::new(), |i| {

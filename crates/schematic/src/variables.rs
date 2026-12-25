@@ -1,8 +1,11 @@
 //! Text variables, `${NAME}`, and formulas, `@{1 + 2}`, as far as they can be part of a net's name.
 
 use crate::design::Design;
-use crate::{Field, Symbol};
+use crate::{Field, Label, LabelKind, Shape, Symbol};
 use ecad_project::{expand, has_variable};
+
+/// What a frame shows as the program that made it.
+const PROGRAM: &str = concat!("ecad ", env!("CARGO_PKG_VERSION"));
 
 impl Design {
     /// `text` as it reads on the sheet `sheet`, on an item with these fields.
@@ -23,7 +26,70 @@ impl Design {
         })
     }
 
-    pub(crate) fn symbol_value(&self, symbol: &Symbol, value: &str, sheet: usize) -> String {
+    /// `text` as it reads on a label.
+    pub fn label_value(&self, text: &str, sheet: usize, label: &Label) -> String {
+        if !has_variable(text) {
+            return text.to_owned();
+        }
+        self.label_value_at(text, sheet, label, 0)
+    }
+
+    fn label_value_at(&self, text: &str, sheet: usize, label: &Label, depth: u32) -> String {
+        expand(text, depth, &|name, depth| {
+            match name {
+                "INTERSHEET_REFS" if label.kind == LabelKind::Global => {
+                    return Some(self.other_sheets(sheet, label, depth));
+                }
+                "CONNECTION_TYPE" if label.kind != LabelKind::Local => {
+                    let kind = match label.shape {
+                        Shape::Input => "Input",
+                        Shape::Output => "Output",
+                        Shape::Bidirectional => "Bidirectional",
+                        Shape::TriState => "Tri-State",
+                        Shape::Passive => "Passive",
+                    };
+                    return Some(kind.to_owned());
+                }
+                // Voltages of a simulation. There is none yet.
+                _ if is_voltage(name) => return Some("--".to_owned()),
+                _ => {}
+            }
+            match label.fields.iter().find(|f| f.name == name) {
+                Some(f) => Some(self.label_value_at(&f.value, sheet, label, depth)),
+                None => self.sheet_variable(name, sheet, depth),
+            }
+        })
+    }
+
+    /// The numbers of the pages with the same global label, as `[1,3]`.
+    fn other_sheets(&self, sheet: usize, label: &Label, depth: u32) -> String {
+        let rules = &self.project.drawing.sheet_refs;
+        let mut pages = Vec::new();
+        // A label that shows this very list would never end.
+        let known = depth < 3 || !has_variable(&label.text);
+        if known {
+            let text = self.label_value_at(&label.text, sheet, label, depth + 1);
+            for (i, s) in self.sheets.iter().enumerate() {
+                let globals = self.page(i).labels.iter().filter(|l| l.kind == LabelKind::Global);
+                let same = |l: &Label| match has_variable(&l.text) {
+                    true => self.label_value_at(&l.text, i, l, depth + 1) == text,
+                    false => l.text == text,
+                };
+                if (rules.own_page || i != sheet) && globals.into_iter().any(same) {
+                    pages.push(s.number.as_str());
+                }
+            }
+        }
+        let list = match pages[..] {
+            _ if !known => "?".to_owned(),
+            [first, _, .., last] if rules.short => format!("{first}..{last}"),
+            _ => pages.join(","),
+        };
+        format!("{}{list}{}", rules.prefix, rules.suffix)
+    }
+
+    /// `value` as it reads on a symbol: its own fields come first.
+    pub fn symbol_value(&self, symbol: &Symbol, value: &str, sheet: usize) -> String {
         if !has_variable(value) {
             return value.to_owned();
         }
@@ -36,6 +102,45 @@ impl Design {
                 }
                 _ => self.sheet_variable(name, sheet, depth),
             }
+        })
+    }
+
+    /// `text` as it reads in the frame around a sheet.
+    pub fn frame_value(&self, text: &str, sheet: usize) -> String {
+        self.frame_value_at(text, sheet, 0, true)
+    }
+
+    fn frame_value_at(&self, text: &str, sheet: usize, depth: u32, titles: bool) -> String {
+        let s = &self.sheets[sheet];
+        let project = |v: String, depth| {
+            if !has_variable(&v) {
+                return v;
+            }
+            expand(&v, depth, &|name, _| self.project.variable(name).map(str::to_owned))
+        };
+        expand(text, depth, &|name, depth| {
+            let known = match name {
+                "KICAD_VERSION" => self.project.variable(name).unwrap_or(PROGRAM).to_owned(),
+                "#" => s.number.clone(),
+                "##" => self.sheets.len().to_string(),
+                "SHEETNAME" => s.own_name.clone(),
+                "SHEETPATH" => s.name.clone(),
+                "FILENAME" => self.pages[s.page].0.file_name()?.to_string_lossy().into_owned(),
+                "FILEPATH" => self.pages[s.page].0.to_string_lossy().into_owned(),
+                "PAPER" => self.page(sheet).paper.name.clone(),
+                "LAYER" | "VARIANT" | "VARIANT_DESC" => String::new(),
+                _ => {
+                    let title = matches!(name, "ISSUE_DATE" | "REVISION" | "TITLE" | "COMPANY")
+                        || name.strip_prefix("COMMENT").is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
+                    if !(title && titles) {
+                        return self.project.variable(name).map(str::to_owned);
+                    }
+                    let mut all = self.page(sheet).title_block.iter();
+                    let value = all.find(|(k, _)| k == name).map_or("", |(_, v)| v);
+                    return Some(self.frame_value_at(value, sheet, depth, false));
+                }
+            };
+            Some(project(known, depth))
         })
     }
 
@@ -74,4 +179,12 @@ impl Design {
         }
         self.project.variable(name).map(|v| self.shown_at(v, sheet, &[], depth))
     }
+}
+
+/// `OP`, `OP.3` or `OP.3mV`.
+fn is_voltage(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("OP") else { return false };
+    let Some(format) = rest.strip_prefix('.') else { return rest.is_empty() };
+    let unit = format.strip_prefix(|c: char| c.is_ascii_digit()).unwrap_or(format);
+    unit.chars().all(|c| c.is_ascii_alphabetic())
 }

@@ -6,8 +6,9 @@ use crate::Project;
 use crate::read::ReadError;
 use ecad_edit::EditError;
 use ecad_geom::{Pt, pt};
+use ecad_project::Frame;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct Design {
     pub project: Project,
+    pub frame: Frame,
     pub pages: Vec<(PathBuf, Page)>,
     /// In the order of the page numbers. A page that is used twice is here twice.
     pub sheets: Vec<Sheet>,
@@ -74,6 +76,7 @@ pub struct PlacedPin<'a> {
     /// The name and the kind, which an alternate function changes.
     pub name: &'a str,
     pub kind: PinKind,
+    pub shape: PinShape,
 }
 
 #[derive(Debug)]
@@ -106,6 +109,7 @@ impl Design {
     pub fn load(path: &Path) -> Result<Design, LoadError> {
         let mut d = Design {
             project: Project::beside(path),
+            frame: Frame::empty(),
             pages: Vec::new(),
             sheets: Vec::new(),
             parts: Vec::new(),
@@ -131,6 +135,8 @@ impl Design {
             d.add_top(path, if name.is_empty() { "Root" } else { &name }, "", false)?;
         }
         d.arrange();
+        let docs: Vec<_> = d.tops.iter().map(|t| &d.pages[t.page].1.doc).collect();
+        d.frame = Frame::load(&d.project.page_frame, &folder, &d.project, &docs);
         Ok(d)
     }
 
@@ -199,8 +205,18 @@ impl Design {
         &self.pages[self.sheets[sheet].page].1
     }
 
+    /// The version of the top page's file.
+    pub fn version(&self) -> u32 {
+        self.tops.first().map_or(0, |t| self.pages[t.page].1.version)
+    }
+
     pub fn symbol(&self, part: &Part) -> &Symbol {
         &self.page(part.sheet).symbols[part.symbol]
+    }
+
+    /// The sheet behind the sheet symbol with this index.
+    pub fn below(&self, sheet: usize, symbol: usize) -> Option<usize> {
+        self.sheets.iter().position(|s| s.parent == Some((sheet, symbol)))
     }
 
     /// The pins of the unit that this part is, in the order of the library.
@@ -326,6 +342,12 @@ impl Design {
         false
     }
 
+    /// Whether the page of this sheet is also used by others.
+    fn is_shared(&self, sheet: usize) -> bool {
+        let page = self.sheets[sheet].page;
+        self.sheets.iter().filter(|s| s.page == page).count() > 1
+    }
+
     fn sort_sheets(&mut self) {
         let old_numbers = self.pages[self.sheets[0].page].1.page_numbers.clone();
         for i in 0..self.sheets.len() {
@@ -341,6 +363,7 @@ impl Design {
             let number = own.or_else(|| of(&old_numbers, below_root)).unwrap_or_default();
             self.sheets[i].number = number;
         }
+        self.repair_numbers();
         let mut order: Vec<usize> = (0..self.sheets.len()).collect();
         order.sort_by(|&a, &b| {
             page_order(&self.sheets[a].number, &self.sheets[b].number).then(a.cmp(&b))
@@ -350,6 +373,23 @@ impl Design {
         self.sheets = order.iter().map(|&old| self.sheets[old].clone()).collect();
         for s in &mut self.sheets {
             s.parent = s.parent.map(|(p, symbol)| (new_index[p], symbol));
+        }
+    }
+
+    /// Sheets without a number, or with that of an earlier sheet, get the lowest free one.
+    fn repair_numbers(&mut self) {
+        let mut taken: HashSet<String> = self.sheets.iter().map(|s| s.number.clone()).collect();
+        let mut seen = HashSet::new();
+        let mut next = 1;
+        for s in &mut self.sheets {
+            if !s.number.is_empty() && seen.insert(s.number.clone()) {
+                continue;
+            }
+            while !taken.insert(next.to_string()) {
+                next += 1;
+            }
+            s.number = next.to_string();
+            seen.insert(s.number.clone());
         }
     }
 
@@ -370,7 +410,13 @@ impl Design {
             for (k, s) in self.page(i).symbols.iter().enumerate() {
                 let old = old.get(format!("{below_root}/{}", s.uuid).as_str());
                 let new = s.instances.iter().find(|i| i.path == *path);
-                let instance = old.copied().or(new);
+                // Without data for this very sheet, that of another one is the best there is.
+                let other = || {
+                    let is_old = self.page(i).version <= 20200310 && !self.is_shared(i);
+                    let own = s.instances.iter().find(|i| i.project == self.project.name);
+                    own.or(s.instances.first()).filter(|_| !is_old)
+                };
+                let instance = old.copied().or(new).or_else(other);
                 let mut reference = instance.map_or("", |i| i.reference.as_str());
                 if reference.is_empty() {
                     reference = s.field("Reference").unwrap_or("");
@@ -428,11 +474,14 @@ impl Design {
 }
 
 impl Symbol {
-    fn place<'a>(&'a self, index: usize, pin: &'a LibPin) -> PlacedPin<'a> {
+    /// Pin `index` of its library symbol, where it is on the page.
+    pub fn place<'a>(&'a self, index: usize, pin: &'a LibPin) -> PlacedPin<'a> {
         let chosen = self.alternates.iter().find(|(number, _)| *number == pin.number);
-        let other = chosen.and_then(|(_, a)| pin.alternates.iter().find(|(name, _)| name == a));
-        let (name, kind) = other.map_or((&pin.name, pin.kind), |(n, k)| (n, *k));
+        let other = chosen.and_then(|(_, a)| pin.alternates.iter().find(|(name, ..)| name == a));
+        let (name, kind, shape) = other.map_or((&pin.name, pin.kind, pin.shape), |(n, k, s)| {
+            (n, *k, *s)
+        });
         let at = self.turn.apply(pin.at);
-        PlacedPin { pin, index, at: pt(self.at.x + at.x, self.at.y + at.y), name, kind }
+        PlacedPin { pin, index, at: pt(self.at.x + at.x, self.at.y + at.y), name, kind, shape }
     }
 }

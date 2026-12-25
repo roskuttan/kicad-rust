@@ -1,6 +1,7 @@
-use ecad_geom::{Nm, Pt};
+use crate::graphics::{Drawing, Paint, Pen, TextStyle};
+use ecad_geom::{Color, Nm, Pt};
 use ecad_edit::History;
-use ecad_project::BusAlias;
+use ecad_project::{BusAlias, Paper};
 use ecad_sexpr::{Doc, NodeId};
 
 /// One schematic file. `doc` stays the source of truth, everything else is a view of it.
@@ -9,7 +10,7 @@ pub struct Page {
     pub doc: Doc,
     pub version: u32,
     pub uuid: String,
-    pub paper: String,
+    pub paper: Paper,
     /// `ISSUE_DATE`, `TITLE` and so on, under the names text variables use.
     pub title_block: Vec<(String, String)>,
     pub library: Vec<LibSymbol>,
@@ -19,7 +20,10 @@ pub struct Page {
     pub junctions: Vec<Mark>,
     pub no_connects: Vec<Mark>,
     pub labels: Vec<Label>,
+    pub directives: Vec<Directive>,
     pub sheets: Vec<SheetSymbol>,
+    /// Figures, texts, tables and rule areas.
+    pub drawings: Vec<Drawing>,
     pub bus_aliases: Vec<BusAlias>,
     /// Where files before KiCad 7 keep the references: in the root page, for all pages.
     pub symbol_instances: Vec<SymbolInstance>,
@@ -41,6 +45,11 @@ pub struct LibSymbol {
     pub units: u32,
     pub unit_names: Vec<(u32, String)>,
     pub pins: Vec<LibPin>,
+    pub drawings: Vec<Drawing>,
+    /// How far inside the body the pins have their names, or 0 to have them on the pins.
+    pub name_offset: Nm,
+    pub names_hidden: bool,
+    pub numbers_hidden: bool,
     /// Pins that share a number are joined inside the part.
     pub same_number_joined: bool,
     /// Groups of pin numbers that are joined inside the part.
@@ -88,10 +97,14 @@ pub struct LibPin {
     pub angle: u16,
     pub length: Nm,
     pub hidden: bool,
+    pub shape: PinShape,
+    /// Height of the letters.
+    pub name_size: Nm,
+    pub number_size: Nm,
     /// 0 means every unit, and every body style.
     pub unit: u32,
     pub body: u32,
-    pub alternates: Vec<(String, PinKind)>,
+    pub alternates: Vec<(String, PinKind, PinShape)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +160,37 @@ impl PinKind {
     }
 }
 
+/// The marks at the body end of a pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinShape {
+    Line,
+    Inverted,
+    Clock,
+    InvertedClock,
+    InputLow,
+    ClockLow,
+    OutputLow,
+    FallingEdge,
+    NonLogic,
+}
+
+impl PinShape {
+    pub fn parse(s: &str) -> Option<PinShape> {
+        Some(match s {
+            "line" => PinShape::Line,
+            "inverted" => PinShape::Inverted,
+            "clock" => PinShape::Clock,
+            "inverted_clock" => PinShape::InvertedClock,
+            "input_low" => PinShape::InputLow,
+            "clock_low" => PinShape::ClockLow,
+            "output_low" => PinShape::OutputLow,
+            "edge_clock_high" => PinShape::FallingEdge,
+            "non_logic" => PinShape::NonLogic,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Symbol {
     pub node: NodeId,
@@ -177,6 +221,8 @@ impl Symbol {
 /// What differs between the uses of a page: `path` says which use this is about.
 #[derive(Debug, Clone)]
 pub struct SymbolInstance {
+    /// The project it belongs to. Empty in files before KiCad 7.
+    pub project: String,
     pub path: String,
     pub reference: String,
     pub unit: u32,
@@ -257,6 +303,12 @@ pub struct Field {
     pub node: NodeId,
     pub name: String,
     pub value: String,
+    /// On the page.
+    pub at: Pt,
+    /// Before the turn of the symbol it belongs to.
+    pub vertical: bool,
+    pub style: TextStyle,
+    pub show_name: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -265,6 +317,7 @@ pub struct Line {
     pub from: Pt,
     pub to: Pt,
     pub is_bus: bool,
+    pub pen: Pen,
 }
 
 /// The short diagonal that takes one wire out of a bus.
@@ -273,12 +326,17 @@ pub struct BusEntry {
     pub node: NodeId,
     pub from: Pt,
     pub to: Pt,
+    pub pen: Pen,
 }
 
+/// A junction or a no-connect mark.
 #[derive(Debug, Clone, Copy)]
 pub struct Mark {
     pub node: NodeId,
     pub at: Pt,
+    /// 0 for the size of the project. Only for junctions.
+    pub diameter: Nm,
+    pub color: Option<Color>,
 }
 
 #[derive(Debug, Clone)]
@@ -289,7 +347,30 @@ pub struct Label {
     pub text: String,
     pub at: Pt,
     pub shape: Shape,
+    /// With the alignment, tells on which side of `at` the text is.
+    pub vertical: bool,
+    pub style: TextStyle,
     pub fields: Vec<Field>,
+}
+
+/// A flag on a wire that gives its net a class or other properties.
+#[derive(Debug, Clone)]
+pub struct Directive {
+    pub node: NodeId,
+    pub at: Pt,
+    pub shape: FlagShape,
+    pub length: Nm,
+    pub vertical: bool,
+    pub style: TextStyle,
+    pub fields: Vec<Field>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlagShape {
+    Dot,
+    Round,
+    Diamond,
+    Rectangle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -316,7 +397,12 @@ pub struct SheetSymbol {
     pub uuid: String,
     pub name: String,
     pub file: String,
+    pub at: Pt,
+    pub size: Pt,
+    pub pen: Pen,
+    pub fill: Paint,
     pub on_board: bool,
+    pub dnp: bool,
     pub fields: Vec<Field>,
     pub pins: Vec<SheetPin>,
     /// Page numbers by path of the page this box is on.
@@ -330,4 +416,6 @@ pub struct SheetPin {
     pub name: String,
     pub at: Pt,
     pub shape: Shape,
+    pub vertical: bool,
+    pub style: TextStyle,
 }

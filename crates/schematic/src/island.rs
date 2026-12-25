@@ -1,6 +1,6 @@
 //! What touches what on one sheet. Port of the first half of `CONNECTION_GRAPH`.
 
-use crate::bus;
+use ecad_project::bus;
 use crate::design::{Design, PlacedPin};
 use ecad_sexpr::markup::escape_net_name;
 use crate::model::*;
@@ -15,6 +15,8 @@ pub enum Item {
     /// Index into `Page::sheets`, and into its pins.
     SheetPin { sheet: u32, pin: u32 },
     Label(u32),
+    /// Gives its net a class.
+    Directive(u32),
     Line(u32),
     BusEntry(u32),
     Junction(u32),
@@ -156,6 +158,9 @@ pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
     for (i, l) in page.labels.iter().enumerate() {
         add(Item::Label(i as u32), l.at, None);
     }
+    for (i, f) in page.directives.iter().enumerate() {
+        add(Item::Directive(i as u32), f.at, None);
+    }
     for (i, j) in page.junctions.iter().enumerate() {
         add(Item::Junction(i as u32), j.at, None);
     }
@@ -178,9 +183,9 @@ pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
     let lines = Lines::new(&page.lines);
     let buses: Vec<u32> =
         (0..page.lines.len() as u32).filter(|&i| page.lines[i as usize].is_bus).collect();
-    for l in &page.labels {
-        let below: Vec<u32> = lines.through(l.at, 100.0).collect();
-        let here = at_point.entry(l.at).or_default();
+    for at in page.labels.iter().map(|l| l.at).chain(page.directives.iter().map(|f| f.at)) {
+        let below: Vec<u32> = lines.through(at, 100.0).collect();
+        let here = at_point.entry(at).or_default();
         // On a pin, the label belongs to that and not to a wire that happens to pass by.
         let taken = |&i: &u32| matches!(nodes[i as usize].item, Item::Pin { .. } | Item::NoConnect(_));
         if below.len() >= 2 || !here.iter().any(taken) {

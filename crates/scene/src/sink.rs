@@ -16,15 +16,8 @@ pub struct Counts {
     pub triangles: usize,
 }
 
+/// Those of boards, which are always there.
 const SURFACES: usize = Layer::COUNT + 2;
-
-fn slot(s: Surface) -> usize {
-    match s {
-        Surface::Layer(l) => l.index(),
-        Surface::PlatedHoles => Layer::COUNT,
-        Surface::BareHoles => Layer::COUNT + 1,
-    }
-}
 
 struct Outline {
     surface: usize,
@@ -78,12 +71,30 @@ impl Outline {
 pub(crate) struct Sink {
     items: Vec<Item>,
     bars: Vec<Vec<Bar>>,
+    /// The surfaces of a schematic, after those of boards.
+    inks: Vec<Surface>,
     outlines: Vec<Outline>,
 }
 
 impl Sink {
     pub fn new() -> Sink {
-        Sink { items: Vec::new(), bars: vec![Vec::new(); SURFACES], outlines: Vec::new() }
+        Sink { items: Vec::new(), bars: vec![Vec::new(); SURFACES], inks: Vec::new(), outlines: Vec::new() }
+    }
+
+    fn slot(&mut self, s: Surface) -> usize {
+        match s {
+            Surface::Layer(l) => l.index(),
+            Surface::PlatedHoles => Layer::COUNT,
+            Surface::BareHoles => Layer::COUNT + 1,
+            Surface::Ink(..) => {
+                let known = self.inks.iter().position(|i| *i == s);
+                SURFACES + known.unwrap_or_else(|| {
+                    self.inks.push(s);
+                    self.bars.push(Vec::new());
+                    self.inks.len() - 1
+                })
+            }
+        }
     }
 
     /// Shapes added from here on belong to this item.
@@ -110,7 +121,8 @@ impl Sink {
             radius: radius.clamp(0.0, across.min(size.x / 2.0)) as f32,
             item: self.item(),
         };
-        self.bars[slot(s)].push(bar);
+        let slot = self.slot(s);
+        self.bars[slot].push(bar);
     }
 
     pub fn disc(&mut self, s: Surface, center: Vec2, diameter: f64) {
@@ -135,7 +147,8 @@ impl Sink {
             radius: half,
             item: self.item(),
         };
-        self.bars[slot(s)].push(bar);
+        let slot = self.slot(s);
+        self.bars[slot].push(bar);
     }
 
     pub fn polyline(&mut self, s: Surface, points: impl IntoIterator<Item = Pt>, width: Nm) {
@@ -154,12 +167,16 @@ impl Sink {
     /// `holes` says where each hole starts in `points`.
     pub fn polygon_with_holes(&mut self, s: Surface, points: Vec<Pt>, holes: Vec<u32>) {
         if points.len() >= 3 {
-            self.outlines.push(Outline { surface: slot(s), item: self.item(), points, holes });
+            let surface = self.slot(s);
+            self.outlines.push(Outline { surface, item: self.item(), points, holes });
         }
     }
 
-    /// Joins the parts, which are in the order of their items.
+    /// Joins the parts, which are in the order of their items. A schematic is all in one part.
     pub fn finish(mut parts: Vec<Sink>, layers: LayerSet, memory: &mut Memory) -> Scene {
+        if parts.is_empty() {
+            parts.push(Sink::new());
+        }
         let mut firsts = Vec::with_capacity(parts.len());
         let mut items = Vec::with_capacity(parts.iter().map(|p| p.items.len()).sum());
         let mut outlines = Vec::with_capacity(parts.iter().map(|p| p.outlines.len()).sum());
@@ -188,7 +205,7 @@ impl Sink {
         memory.0 = cuts.iter().filter_map(|(_, k, c)| Some(((*k)?, c.triangles.clone()))).collect();
 
         let mut bad_outlines = Vec::new();
-        let mut by_surface: Vec<Vec<Cut>> = (0..SURFACES).map(|_| Vec::new()).collect();
+        let mut by_surface: Vec<Vec<Cut>> = (0..parts[0].bars.len()).map(|_| Vec::new()).collect();
         for (_, _, c) in cuts {
             if c.triangles.bad {
                 bad_outlines.push(items[c.item as usize].source);
@@ -218,7 +235,8 @@ fn sheet(
 ) -> Option<(Sheet, Rect)> {
     let surface = match i {
         Layer::COUNT => Surface::PlatedHoles,
-        i if i > Layer::COUNT => Surface::BareHoles,
+        i if i == Layer::COUNT + 1 => Surface::BareHoles,
+        i if i >= SURFACES => parts[0].inks[i - SURFACES],
         i => Surface::Layer(Layer::from_index(i)?),
     };
     let mut bars = Vec::with_capacity(parts.iter().map(|p| p.bars[i].len()).sum());

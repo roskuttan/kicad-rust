@@ -97,6 +97,7 @@ fn node(b: &Board, s: Source) -> NodeId {
         Source::FootprintBarcode { footprint, barcode } => {
             b.footprints[i(footprint)].barcodes[i(barcode)].text.node
         }
+        Source::Node(_) | Source::Pin { .. } | Source::Frame(_) => unreachable!("not on boards"),
     }
 }
 

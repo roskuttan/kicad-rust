@@ -1,4 +1,4 @@
-//! Turns a board into two kinds of simple shape per layer: rounded bars, which a graphics card
+//! Turns a board or a page of a schematic into two kinds of simple shape per layer: rounded bars, which a graphics card
 //! draws exactly at any zoom, and triangles.
 
 mod barcode;
@@ -6,8 +6,10 @@ mod board;
 mod dimension;
 mod ending;
 mod flash;
+mod frame;
 mod knockout;
 mod pad;
+mod page;
 mod sink;
 mod stroke;
 mod table;
@@ -19,12 +21,14 @@ pub use dimension::Drawing as DimensionDrawing;
 pub use ending::{LineFigure, body as line_body, figures as line_figures};
 pub use flash::Copper;
 pub use pad::{mask_growth, paste_growth};
+pub use page::build_page;
 pub use sink::{Counts, Memory};
 pub use table::table_lines;
 pub use text::{shown, text_angle, text_pen, text_style};
 
 use ecad_board::{Layer, NetId};
-use ecad_geom::{Nm, Pt, Rect};
+use ecad_geom::{Color, Nm, Pt, Rect};
+use ecad_sexpr::NodeId;
 
 /// Curves are drawn with straight pieces that stay this close to the true curve.
 pub const TOLERANCE: f64 = 500.0;
@@ -56,6 +60,48 @@ pub enum Surface {
     /// Holes with copper inside.
     PlatedHoles,
     BareHoles,
+    /// On a schematic, with the colour an item has been given instead of the usual one.
+    Ink(Ink, Option<Color>),
+}
+
+/// What a schematic is drawn with, from the bottom up.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum Ink {
+    /// The frame and title block around the page.
+    Frame,
+    SheetFill,
+    BodyFill,
+    NoteFill,
+    RuleArea,
+    Note,
+    Sheet,
+    SheetName,
+    SheetFile,
+    SheetField,
+    SheetPin,
+    Bus,
+    Wire,
+    Body,
+    Pin,
+    PinName,
+    PinNumber,
+    Reference,
+    Value,
+    Field,
+    LocalLabel,
+    GlobalLabel,
+    SheetLabel,
+    Flag,
+    NoConnect,
+    NotFitted,
+    Junction,
+}
+
+impl Ink {
+    /// Areas that lie below the lines and are left out in black and white.
+    pub fn is_fill(self) -> bool {
+        matches!(self, Ink::SheetFill | Ink::BodyFill | Ink::NoteFill)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -88,6 +134,12 @@ pub enum Source {
     FootprintTable { footprint: u32, table: u32 },
     FootprintDimension { footprint: u32, dimension: u32 },
     FootprintBarcode { footprint: u32, barcode: u32 },
+    /// An item of a schematic page, or a field or a sheet pin.
+    Node(NodeId),
+    /// Index into the page's symbols, and into the pins of its library symbol.
+    Pin { symbol: u32, pin: u32 },
+    /// Index into the items of the frame around the page.
+    Frame(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

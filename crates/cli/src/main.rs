@@ -12,8 +12,8 @@ ecad: tools for KiCad boards and schematics
 
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
   ecad info PATH...             what is on a board, or what we cannot read on many
-  ecad draw BOARD PICTURE.png   draw a board
-      --back  --width PIXELS  --at X Y WIDTH_IN_MM
+  ecad draw FILE PICTURE.png    draw a board or a page of a schematic
+      --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
   ecad netlist SCHEMATIC        what connects to what, under KiCad's net names
   ecad fab BOARD FOLDER         Gerbers, drill files and part positions for making a board
       --drill-origin            measure from the board's drill and place origin

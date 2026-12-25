@@ -11,6 +11,7 @@ publish = false
 ecad-board.workspace = true
 ecad-geom.workspace = true
 ecad-scene.workspace = true
+ecad-project.workspace = true
 ecad-rules.workspace = true
 ecad-shape.workspace = true
 ecad-schematic.workspace = true

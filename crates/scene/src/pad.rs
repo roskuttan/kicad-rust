@@ -87,7 +87,7 @@ impl Sink {
                         }
                     };
                     let fill = if filled { Fill::Solid } else { Fill::None };
-                    let dashes = Dashes { dash: 0.0, gap: 0.0 };
+                    let dashes = Dashes { dash: 0.0, gap: 0.0, restart: true };
                     let style = LineStyle::Solid;
                     self.drawing(s, &geometry, Look { width: shape.width, style, fill, dashes, grow: grow.x });
                 }

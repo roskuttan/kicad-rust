@@ -4,8 +4,9 @@ use super::solid::{Form, bounds};
 use super::stackup::{EdgeConnector, Level, Sheet, Stackup, mm};
 use super::{layer_name, project};
 use crate::{File, Job, copper_layers, copper_number};
-use ecad_board::{Board, Layer};
-use ecad_geom::Rect;
+use ecad_board::{Board, Layer, Zone};
+use ecad_geom::{Nm, Rect};
+use ecad_rules::{Item, NoShapes, Rules, Size as Setting};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -13,7 +14,7 @@ use serde::Serialize;
 struct JobFile {
     header: Header,
     general_specs: General,
-    design_rules: Vec<Rules>,
+    design_rules: Vec<Lengths>,
     files_attributes: Vec<Attributes>,
     material_stackup: Vec<Material>,
 }
@@ -79,10 +80,17 @@ struct Size {
 /// The smallest lengths on the outer or the inner layers.
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
-struct Rules {
+struct Lengths {
     layers: &'static str,
+    pad_to_pad: f64,
+    pad_to_track: f64,
+    track_to_track: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     min_line_width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    track_to_region: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region_to_region: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -128,7 +136,7 @@ pub fn job_file(job: &Job, files: &[(Layer, &str)]) -> File {
             creation_date: format!("{}+00:00", job.stamp.time),
         },
         general_specs: general(job, &stackup),
-        design_rules: rules(board),
+        design_rules: lengths(board),
         files_attributes: files
             .iter()
             .filter_map(|(l, name)| attributes(board, *l, name))
@@ -179,16 +187,53 @@ fn outline(board: &Board) -> Option<Rect> {
     boxes.reduce(|a, b| Rect::of([a.min, a.max, b.min, b.max]))
 }
 
-fn rules(board: &Board) -> Vec<Rules> {
-    let least = |outer: bool| {
-        let tracks = board.tracks.iter().filter(|t| t.layer.is_outer_copper() == outer);
-        tracks.map(|t| t.width).min().map(mm)
-    };
-    let mut rules = vec![Rules { layers: "Outer", min_line_width: least(true) }];
-    if copper_layers(board).count() > 2 {
-        rules.push(Rules { layers: "Inner", min_line_width: least(false) });
+fn lengths(board: &Board) -> Vec<Lengths> {
+    let rules = Rules::load(board, &NoShapes);
+    let check = rules.on(board, &NoShapes);
+    let own = |item, layer| check.own_clearance(item, layer).map_or(0, |l| l.min());
+    let classes = &rules.settings.net_classes;
+    let default = classes.default.get(Setting::Clearance).unwrap_or(0);
+    let classes = classes.classes.values().filter_map(|c| c.get(Setting::Clearance));
+    let track_to_track = mm(classes.fold(default, Nm::min));
+
+    // On the outer and on all other layers, which for KiCad include those without copper.
+    let mut pads = [default; 2];
+    let mut zones = [None; 2];
+    for fp in &board.footprints {
+        for p in &fp.pads {
+            for layer in p.layers.iter() {
+                let least = &mut pads[usize::from(!layer.is_outer_copper())];
+                *least = own(Item::Pad(fp, p), layer).min(*least);
+            }
+        }
     }
-    rules
+    // KiCad throws away zones without corners.
+    let is_copper = |z: &&Zone| {
+        let is_there = z.outline.iter().any(|c| !c.is_empty());
+        is_there && z.keepout.is_none() && z.layers.iter().any(|l| l.is_copper())
+    };
+    for z in board.zones.iter().filter(is_copper) {
+        for layer in z.layers.iter() {
+            let least = &mut zones[usize::from(!layer.is_outer_copper())];
+            let own = own(Item::Zone(None, z), layer);
+            *least = Some(least.map_or(own, |l: Nm| l.min(own)));
+        }
+    }
+    let count = if copper_layers(board).count() > 2 { 2 } else { 1 };
+    let parts = ["Outer", "Inner"].into_iter().zip([true, false]).zip(pads.into_iter().zip(zones));
+    let parts = parts.take(count).map(|((layers, outer), (pad, zone))| {
+        let tracks = board.tracks.iter().filter(|t| t.layer.is_outer_copper() == outer);
+        Lengths {
+            layers,
+            pad_to_pad: mm(pad),
+            pad_to_track: mm(pad),
+            track_to_track,
+            min_line_width: tracks.map(|t| t.width).min().map(mm),
+            track_to_region: zone.map(mm),
+            region_to_region: zone.map(mm),
+        }
+    });
+    parts.collect()
 }
 
 /// Where a layer stands in the list.
@@ -301,4 +346,29 @@ fn material(board: &Board, stackup: &Stackup, level: &Level, sheet: &Sheet) -> M
 /// With at most ten digits.
 fn short(value: f64) -> String {
     format!("{value:.9e}").parse::<f64>().unwrap_or(value).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zones_without_corners_do_not_count() {
+        let zone = |clearance, points| {
+            format!(
+                "(zone (layer \"F.Cu\") (connect_pads (clearance {clearance}))
+                    (polygon (pts {points})))"
+            )
+        };
+        let text = format!(
+            "(kicad_pcb (version 20250901) (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)) {} {})",
+            zone(0.3, ""),
+            zone(0.5, "(xy 0 0) (xy 9 0) (xy 9 9)")
+        );
+        let lengths = lengths(&Board::parse(text).unwrap());
+        assert_eq!(lengths.len(), 1);
+        assert_eq!(lengths[0].pad_to_pad, 0.2);
+        assert_eq!(lengths[0].track_to_region, Some(0.5));
+        assert_eq!(lengths[0].min_line_width, None);
+    }
 }

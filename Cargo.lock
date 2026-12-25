@@ -538,6 +538,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-board",
  "ecad-geom",
+ "ecad-project",
  "ecad-render",
  "ecad-rules",
  "ecad-scene",
@@ -567,6 +568,7 @@ dependencies = [
  "ecad-geom",
  "ecad-poly",
  "ecad-project",
+ "ecad-rules",
  "ecad-scene",
  "ecad-sexpr",
  "ecad-text",
@@ -591,7 +593,10 @@ dependencies = [
 name = "ecad-project"
 version = "0.1.0"
 dependencies = [
+ "ecad-geom",
  "ecad-sexpr",
+ "regex",
+ "ruzstd",
  "serde_json",
 ]
 
@@ -628,6 +633,7 @@ dependencies = [
  "ecad-board",
  "ecad-geom",
  "ecad-project",
+ "ecad-schematic",
  "ecad-sexpr",
  "ecad-text",
  "i_overlay",
@@ -2055,6 +2061,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "regex-automata"
 version = "0.4.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2190,6 +2208,15 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ruzstd"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
+dependencies = [
+ "twox-hash",
+]
 
 [[package]]
 name = "scoped-tls"
@@ -2659,6 +2686,12 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
 ]
+
+[[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "unicode-bidi"
