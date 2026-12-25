@@ -342,10 +342,15 @@ impl<'a> Outlines<'a> {
 
     /// The shape of an item on a layer. Items that are not there may still have one.
     pub fn shape(&self, item: Item<'_>, layer: Layer) -> Shape {
+        self.shape_with(item, layer, self.has_copper(item, layer))
+    }
+
+    /// The same, but `copper` says whether a pad or via has copper there or only a hole.
+    pub fn shape_with(&self, item: Item<'_>, layer: Layer, copper: bool) -> Shape {
         let is_mask = MASKS.contains(layer);
         let grown = |width: Nm| if is_mask { width + 2 * self.mask_growth(item, layer) } else { width };
         match item {
-            Item::Pad(_, p) => self.pad(item, p, layer),
+            Item::Pad(_, p) => self.pad(item, p, layer, copper),
             Item::Track(t) => {
                 let width = grown(t.width);
                 match t.arc().map(|a| ArcLine::new(a, width)) {
@@ -353,7 +358,7 @@ impl<'a> Outlines<'a> {
                     _ => Shape::track(t.start, t.end, width),
                 }
             }
-            Item::Via(v) => self.via(item, v, layer),
+            Item::Via(v) => self.via(item, v, layer, copper),
             Item::Zone(_, z) if z.keepout.is_some() => Shape::Area(outline(&z.outline).into()),
             Item::Zone(_, z) => Shape::Area(poured(z, layer).into()),
             Item::Shape(_, s) => {
@@ -398,8 +403,8 @@ impl<'a> Outlines<'a> {
         ecad_scene::shown(&t.text, self.board, f, &t.layer.name())
     }
 
-    fn via(&self, item: Item<'_>, v: &Via, layer: Layer) -> Shape {
-        let diameter = if !self.has_copper(item, layer) {
+    fn via(&self, item: Item<'_>, v: &Via, layer: Layer, copper: bool) -> Shape {
+        let diameter = if !copper {
             v.drill
         } else if MASKS.contains(layer) {
             let copper = if layer.is_back() { Layer::B_CU } else { Layer::F_CU };
@@ -410,13 +415,13 @@ impl<'a> Outlines<'a> {
         Shape::Circle { center: v.position, radius: diameter / 2 }
     }
 
-    fn pad(&self, item: Item<'_>, p: &Pad, layer: Layer) -> Shape {
+    fn pad(&self, item: Item<'_>, p: &Pad, layer: Layer, copper: bool) -> Shape {
         let bore = || Shape::Group(hole(item).map(track_of).into_iter().collect());
         let plated = p.kind == PadKind::ThroughHole;
         if layer == Layer::EDGE {
             return if plated || p.kind == PadKind::Mechanical { bore() } else { Shape::Group(Vec::new()) };
         }
-        if plated && !self.has_copper(item, layer) {
+        if plated && !copper {
             return bore();
         }
         let copper = p.stack.on(layer);

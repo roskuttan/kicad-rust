@@ -550,6 +550,7 @@ name = "ecad-compare"
 version = "0.1.0"
 dependencies = [
  "ecad-board",
+ "ecad-connect",
  "ecad-geom",
  "ecad-project",
  "ecad-render",
@@ -561,6 +562,19 @@ dependencies = [
  "png",
  "rayon",
  "resvg",
+]
+
+[[package]]
+name = "ecad-connect"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
 ]
 
 [[package]]

@@ -102,6 +102,14 @@ impl Area {
         crate::near_enough(d, clearance).then(|| crate::rounded_down(d, at()))
     }
 
+    /// Whether another shape touches it or is closer than `clearance`.
+    pub fn touches(&self, other: &Shape, clearance: Nm) -> bool {
+        match other {
+            Shape::Group(parts) => parts.iter().any(|p| self.touches(p, clearance)),
+            _ => self.hit(other, clearance).is_some(),
+        }
+    }
+
     pub(crate) fn hit(&self, other: &Shape, clearance: Nm) -> Option<Hit> {
         let less = |half: Nm, hit: Option<Hit>| hit.map(|h| h.less(half));
         match other {
