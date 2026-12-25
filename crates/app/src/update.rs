@@ -61,7 +61,7 @@ impl Document {
         !self.is_schematic() && !self.path.exists() && self.board.next_undo().is_none()
     }
 
-    fn components(&self) -> Vec<Component> {
+    pub(crate) fn components(&self) -> Vec<Component> {
         let Some(pages) = &self.pages else { return Vec::new() };
         pages.design.components(&pages.nets, Audience::Board)
     }

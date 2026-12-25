@@ -131,3 +131,20 @@ fn one_can_go_from_one_open_connection_to_the_next() {
     p.app.run(Command::NextLoose);
     assert_eq!(p.has(), first);
 }
+
+#[test]
+fn lines_to_a_copper_area_end_at_its_edge() {
+    let text = r#"(kicad_pcb (version 20260206) (generator "x") (general (thickness 1.6))
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+        (footprint "R:R" (layer "F.Cu") (at 5 10) (property "Reference" "R1" (at 0 0) (layer "F.SilkS"))
+            (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers "*.Cu") (net "GND")))
+        (via (at 38 10) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND"))
+        (zone (net "GND") (layer "B.Cu") (polygon (pts (xy 20 10) (xy 40 5) (xy 40 15)))
+            (filled_polygon (layer "B.Cu") (pts (xy 20 10) (xy 40 5) (xy 40 15)))))"#;
+    let board = ecad_board::Board::parse(text).unwrap();
+    let mut p = Person::at(Document::new("area.kicad_pcb".into(), board));
+    p.waits_for_lines();
+    assert_eq!(p.lines(), [[5.0, 10.0, 20.0, 10.0]]);
+    p.app.run(Command::NextLoose);
+    assert_eq!(p.says(), "1 of 1: GND from R1.1 to the copper area, 15 mm");
+}

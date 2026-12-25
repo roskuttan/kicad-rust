@@ -36,6 +36,12 @@ fn parts_become_a_block_that_can_be_used_again() {
     assert!(p.app.offered_blocks().is_empty());
     assert_eq!(p.sheets().len(), sheets.len() + 1);
     assert_eq!(p.has(), ["Sheet  Filter"]);
+    // One key does it as well.
+    p.command('d');
+    assert_eq!((p.sheets().len(), p.has()), (sheets.len() + 2, vec!["Sheet  Filter 2".to_owned()]));
+    p.command('z');
+    assert_eq!(p.sheets().len(), sheets.len() + 1);
+
     let file = dir.join("Filter.kicad_sch");
     assert!(!file.exists());
 

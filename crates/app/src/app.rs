@@ -236,7 +236,7 @@ impl Command {
 
     pub(crate) fn is_for_schematic(self) -> bool {
         use Command::*;
-        matches!(self, Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text)
+        matches!(self, Fields | Part | Power | Wire | Bus | Label | Unused | Text)
             || matches!(self, Number | Tidy | Usual | Around | Signal | Blocks)
     }
 
@@ -820,7 +820,11 @@ impl App {
             return self.look_at_selection();
         }
         let Some(doc) = &self.doc else { return };
-        let area = doc.bounds_of(&doc.selection);
+        self.zoom_to(doc.bounds_of(&doc.selection));
+    }
+
+    pub(crate) fn zoom_to(&mut self, area: Rect) {
+        let Some(doc) = &self.doc else { return };
         if area.is_empty() {
             return;
         }
@@ -882,7 +886,11 @@ impl App {
             Command::Redo => self.undo_or_redo(false),
             Command::Move => self.pick_up(false, None),
             Command::Follow => self.follow_or_not(),
-            Command::Duplicate => self.pick_up(true, None),
+            Command::Duplicate => {
+                if !self.repeat_sheets() {
+                    self.pick_up(true, None);
+                }
+            }
             Command::Copy => drop(self.copy()),
             Command::Cut => self.cut(),
             Command::Paste => self.requests.push(Request::Paste),
@@ -1380,6 +1388,7 @@ impl App {
             (_, Key::Letter('a')) if mods.shift && self.on_schematic() => Command::Around,
             (_, Key::Letter('a')) => Command::Part,
             (_, Key::Letter('d')) if mods.shift => Command::Arc,
+            (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) if !self.on_schematic() => Command::Zone,
             (_, Key::Letter('o')) if self.on_schematic() => Command::Fields,
             (_, Key::Letter('o')) => Command::Outline,
@@ -1388,7 +1397,6 @@ impl App {
             (_, Key::Letter('s')) => Command::Rectangle,
             (_, Key::Letter('c')) => Command::Circle,
             (_, Key::Letter('g')) => Command::Polygon,
-            (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) => Command::Power,
             (_, Key::Letter('w')) if self.on_schematic() => Command::Wire,
             (_, Key::Letter('w')) if mods.shift => Command::Route,

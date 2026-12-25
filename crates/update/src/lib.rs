@@ -26,6 +26,7 @@ mod run;
 mod variants;
 
 pub use links::{Link, links};
+pub use parts::filters;
 pub use report::{Change, Note, NoteKind, Report, What};
 
 use ecad_board::{Board, EditError};

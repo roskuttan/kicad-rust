@@ -163,7 +163,7 @@ impl App {
     /// Starts to change a setting of the selection, or changes it if a click is enough.
     fn begin(&mut self, what: Setting, under: Area) {
         let Some(doc) = &self.doc else { return };
-        if doc.is_schematic() && what == Setting::Field("Footprint".to_owned()) {
+        if what == Setting::Field("Footprint".to_owned()) {
             return self.choose_footprint();
         }
         let before = doc.common(&what, self.unit).unwrap_or_default();

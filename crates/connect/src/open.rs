@@ -31,8 +31,11 @@ pub type Place = (Pt, u32);
 
 /// The places of each net, or of one of them.
 pub fn anchors(board: &Board, max_error: Nm, net: Option<NetId>) -> HashMap<NetId, Vec<Anchor>> {
-    let outlines = Outlines::without_rules(board, max_error);
-    let network = Network::new(&outlines);
+    anchors_in(&Network::new(&Outlines::without_rules(board, max_error)), net)
+}
+
+/// The same where the network is known already.
+pub fn anchors_in(network: &Network, net: Option<NetId>) -> HashMap<NetId, Vec<Anchor>> {
     let mut nets: HashMap<NetId, Vec<Anchor>> = HashMap::new();
     for (group, parts) in (0..).zip(network.clusters()) {
         let of = network.net(parts[0]);

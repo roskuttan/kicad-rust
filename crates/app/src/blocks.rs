@@ -13,7 +13,7 @@ use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
 use ecad_blocks::ready::{self, Ready, Supply, UsbC};
 use ecad_blocks::{Kept, Put, Refusal, Shelf};
-use ecad_geom::Pt;
+use ecad_geom::{Pt, pt};
 use ecad_schematic::Design;
 use ecad_sexpr::NodeId;
 
@@ -266,6 +266,50 @@ impl App {
                 self.tell(words, false);
             }
         }
+    }
+
+    /// Uses the pages of the selected boxes once more, with parts of their own. Says whether only
+    /// boxes were selected.
+    pub(crate) fn repeat_sheets(&mut self) -> bool {
+        let Some(doc) = &self.doc else { return false };
+        let Some(pages) = doc.pages.as_ref().filter(|_| !self.at_start) else { return false };
+        let nodes = doc.editable_on_page(&doc.selection, true).nodes;
+        let on_page = &pages.page().sheets;
+        let chosen: Vec<usize> =
+            (0..on_page.len()).filter(|i| nodes.contains(&on_page[*i].node)).collect();
+        if chosen.is_empty() || chosen.len() < nodes.len() {
+            return false;
+        }
+        let mut design = pages.design.clone();
+        let (mut changed, mut parts, mut last) = (Vec::new(), 0, None);
+        for i in chosen {
+            let (s, below) = (&on_page[i], pages.design.below(pages.sheet, i));
+            let Some(page) = below.map(|b| pages.design.sheets[b].page) else { continue };
+            let counted = s.name.trim_end_matches(|c: char| c.is_ascii_digit());
+            let name = counted.strip_suffix(' ').unwrap_or(&s.name);
+            let near = pt(s.at.x + s.size.x / 2, s.at.y + s.size.y / 2);
+            let path = &pages.design.sheets[pages.sheet].path;
+            let sheet = design.sheets.iter().position(|s| s.path == *path).unwrap_or(pages.sheet);
+            match ecad_blocks::put(&mut design, sheet, page, name, Some(near)) {
+                Ok(p) => {
+                    changed.extend(p.changed);
+                    parts += p.parts.len();
+                    last = Some(p.symbol);
+                }
+                Err(e) => {
+                    self.tell(e.to_string(), true);
+                    return true;
+                }
+            }
+        }
+        if last.is_some() {
+            changed.sort();
+            changed.dedup();
+            self.take_blocks(design, &changed, last);
+            let text = "The same page once more. Its parts have numbers of their own";
+            self.tell(if parts > 0 { text } else { "The same page once more" }.to_owned(), false);
+        }
+        true
     }
 
     fn take_blocks(&mut self, design: Design, pages: &[usize], symbol: Option<NodeId>) {

@@ -125,6 +125,7 @@ impl Document {
             Target::Part(_) => rows([
                 (TITLE, Reference),
                 ("Value", Value),
+                ("Footprint", Field("Footprint".to_owned())),
                 ("X", X),
                 ("Y", Y),
                 ("Rotation", Angle),
@@ -262,6 +263,7 @@ impl Document {
                 return match s {
                     Setting::Reference => Some(f.reference().to_owned()),
                     Setting::Value => Some(f.value().to_owned()),
+                    Setting::Field(_) => Some(f.lib_id.clone()),
                     Setting::X | Setting::Y => place(f.transform.translate),
                     Setting::Angle => Some(format_angle(f.transform.rotate)),
                     Setting::Fitted => {

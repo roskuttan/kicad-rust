@@ -15,7 +15,7 @@ mod sort;
 pub use groups::Groups;
 pub use nets::{is_free_pad, is_real_pad, settle_nets};
 pub use network::{Network, Part};
-pub use open::{Anchor, Place, anchors, missing};
+pub use open::{Anchor, Place, anchors, anchors_in, missing};
 pub use ratsnest::{Gap, GapEnd};
 
 use ecad_board::{Board, Fill, Layer, LayerSet, NetId, Pad, PadKind, PadShape, Unconnected, Zone};
