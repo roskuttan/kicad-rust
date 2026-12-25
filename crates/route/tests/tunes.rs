@@ -162,6 +162,7 @@ fn makes_tracks_as_long_as_they_were() {
                 partner: nets.get(1).map(|&n| router.items_of(&of_net(n))).unwrap_or_default(),
                 add: Some(add.round() as i32),
                 within: has("ROUTE_THERE").then_some(base),
+                keep: Vec::new(),
             };
             let mut tuning = if has("ROUTE_LIKE") { shape.tuning.clone() } else { Tuning::default() };
             tuning.pattern = match pattern {
@@ -176,14 +177,11 @@ fn makes_tracks_as_long_as_they_were() {
             drop(router);
             let reason = Reason { purpose: shape.purpose, wanted: [before as i64; 3], is_enough };
             if let Some(changes) = &changes {
-                let mut save = |e: &mut ecad_board::Edit| {
-                    changes.apply(e)?;
-                    for s in &shaped {
-                        s.save(e, &tuning, shape.layer, &reason)?;
-                    }
-                    Ok::<_, ecad_board::EditError>(())
+                board.edit("Tune", |e| changes.apply(e)).unwrap();
+                let save = |e: &mut ecad_board::Edit| {
+                    shaped.iter().map(|s| s.save(e, &tuning, &reason)).collect::<Result<Vec<_>, _>>()
                 };
-                board.edit("Tune", &mut save).unwrap();
+                assert!(board.edit_along("Tune", save).unwrap().iter().all(Option::is_some));
             }
             let got = length_of(&board, nets[0]) - straight;
             assert!(!is_enough || (got - add).abs() < 1000.0, "{got} {add}");

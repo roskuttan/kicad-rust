@@ -26,6 +26,12 @@ pub struct Turns {
     pub radius: f64,
 }
 
+/// Every straight part has at least this length. The copper before and after a shorter one
+/// touches, and KiCad then leaves it out when it measures the way between two pads.
+pub fn shortest(width: f64) -> f64 {
+    1.05 * width
+}
+
 impl Turns {
     /// `share` is how much of what is possible the corners take, up to 1. `off` is how far the
     /// lines of a pair are from their middle.
@@ -36,7 +42,10 @@ impl Turns {
             Corners::Round => (off + width / 2.0, space / 2.0),
             Corners::Chamfered => ((off + width / 2.0) * 0.6, (space - lost) / 2.0),
         };
-        Turns { corners, radius: (share * space / 2.0).max(least).min(most) }
+        let radius = (share * space / 2.0).max(least).min(most);
+        // A flat top so short that the corners at its ends touch is better none at all.
+        let is_flat = 2.0 * (most - radius) > shortest(width);
+        Turns { corners, radius: if is_flat { radius } else { most } }
     }
 }
 

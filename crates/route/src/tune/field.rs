@@ -10,7 +10,7 @@ use crate::seg::{Line as _, seg};
 use crate::world::{ItemId, NodeId, World};
 use ecad_geom::{Nm, Pt, Rect};
 use ecad_poly::Segment;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// One side of a line, or the middle between two sides of a pair.
 #[derive(Clone, Debug)]
@@ -96,6 +96,8 @@ pub struct Wanted<'a> {
     pub own: &'a HashSet<ItemId>,
     /// The shapes that were laid already.
     pub laid: &'a [Segment],
+    /// Distances that are known to be at least so large.
+    pub learned: &'a HashMap<ItemId, Nm>,
     /// Between the edges of two legs, and to everything else of the same net.
     pub apart: Nm,
     pub step: f64,
@@ -114,7 +116,7 @@ impl Wanted<'_> {
         let reach = self.height as Nm + body + self.apart;
         let area = Rect::of([field.base.a, field.base.b]).grown(reach);
         let nets: Vec<Net> = field.parts.iter().map(|p| self.lines[p.0].net).collect();
-        let heads: Vec<_> = field.parts.iter().map(|p| self.lines[p.0].as_item()).collect();
+        let heads: Vec<_> = field.parts.iter().map(|p| self.lines[p.0].track(field.base)).collect();
         for id in world.around(node, &area, line.layer()) {
             if self.own.contains(&id.whole()) {
                 continue;
@@ -125,7 +127,8 @@ impl Wanted<'_> {
             }
             let ruled = heads.iter().filter_map(|h| world.distance_for(id, &h.into())).max();
             let own = (nets.contains(&item.net) && !id.is_hole()).then_some(self.apart);
-            let Some(clearance) = ruled.max(own) else { continue };
+            let learned = self.learned.get(&id).copied();
+            let Some(clearance) = ruled.max(own).max(learned) else { continue };
             for outline in outlines(&world.thing(id), clearance, body, line.layer()) {
                 room.block(&outline);
             }

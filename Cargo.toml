@@ -64,6 +64,7 @@ ecad-formats = { path = "crates/formats" }
 ecad-migrate = { path = "crates/migrate" }
 ecad-neat = { path = "crates/neat" }
 ecad-trace = { path = "crates/trace" }
+ecad-tune = { path = "crates/tune" }
 ecad-helper = { path = "crates/helper" }
 ecad-blocks = { path = "crates/blocks" }
 # The language of the scripts, without its modelling kernel.

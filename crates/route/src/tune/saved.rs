@@ -196,18 +196,17 @@ pub struct Reason {
 
 impl Shaped {
     /// Marks the tracks of a shape that is on the board as one that KiCad can change. The changes
-    /// of the router have to be on the board already.
+    /// of the router have to be on the board already, from an edit before this one.
     pub fn save(
         &self,
         e: &mut Edit,
         tuning: &Tuning,
-        layer: Layer,
         reason: &Reason,
     ) -> Result<Option<NodeId>, EditError> {
         let board = e.board();
         let is_part = |t: &&Track| {
             let has = |points: &Vec<Pt>| points.contains(&t.start) && points.contains(&t.end);
-            t.layer == layer && self.points.iter().any(has)
+            t.layer == self.layer && self.points.iter().any(has)
         };
         let tracks: Vec<&Track> = board.tracks.iter().filter(is_part).collect();
         let Some(first) = tracks.first() else { return Ok(None) };
@@ -227,7 +226,7 @@ impl Shaped {
             let side = (b - a).vec().cross((p - a).vec());
             (side.abs() > 1e3 * a.distance(b)).then_some(side < 0.0)
         });
-        let mut out = format!("(generated (type tuning_pattern) (name \"Tuning Pattern\") (layer {})", quoted(&e.layer_name(layer)));
+        let mut out = format!("(generated (type tuning_pattern) (name \"Tuning Pattern\") (layer {})", quoted(&e.layer_name(self.layer)));
         out += &base("base_line", &self.points[0]);
         if let Some(points) = self.points.get(1) {
             out += &base("base_line_coupled", points);

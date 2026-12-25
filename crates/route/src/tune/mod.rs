@@ -17,14 +17,15 @@ use crate::line::Line;
 use crate::seg::distance;
 use crate::settings::{Mode, Settings};
 use crate::shove::{Outcome, Policy, Shove};
-use crate::world::{ItemId, NodeId, ROOT, Search, World};
-use ecad_board::NetId;
+use crate::world::{ItemId, NodeId, Obstacle, ROOT, Search, World};
+use crate::places::CopperLayers;
+use ecad_board::{Layer, NetId};
 use ecad_geom::{Nm, Pt};
 use ecad_poly::Segment;
 use field::{Field, Wanted};
 use fit::{EXACT, Fit, Limits};
 use room::{Base, Room};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use wave::Turns;
 
 pub use fit::Near;
@@ -97,6 +98,8 @@ pub struct Task {
     pub add: Option<Nm>,
     /// Only between these two points of the first track.
     pub within: Option<[Pt; 2]>,
+    /// Where no shape goes: along those that are there already.
+    pub keep: Vec<Segment>,
 }
 
 /// A shape that was laid.
@@ -107,6 +110,7 @@ pub struct Shaped {
     /// on the straight line that was there before.
     pub points: Vec<Vec<Pt>>,
     pub net: NetId,
+    pub layer: Layer,
     pub gain: Nm,
     pub height: Nm,
     pub space: Nm,
@@ -125,6 +129,7 @@ struct Laid {
 #[derive(Clone, Debug)]
 pub struct Tuner {
     settings: Settings,
+    layers: CopperLayers,
     tuning: Tuning,
     task: Task,
     lines: Vec<Line>,
@@ -140,7 +145,13 @@ pub struct Tuner {
 const HEIGHTS: [f64; 3] = [4.0, 8.0, 16.0];
 
 impl Tuner {
-    pub fn new(world: &World, settings: Settings, tuning: Tuning, task: Task) -> Option<Tuner> {
+    pub fn new(
+        world: &World,
+        layers: CopperLayers,
+        settings: Settings,
+        tuning: Tuning,
+        task: Task,
+    ) -> Option<Tuner> {
         let mut own = HashSet::new();
         let mut lines_of = |tracks: &[ItemId]| {
             let mut lines = Vec::new();
@@ -165,7 +176,7 @@ impl Tuner {
         let laid = Vec::new();
         let moved = Vec::new();
         let tuner =
-            Tuner { settings, tuning, task, lines, own, fields, laid, node: ROOT, moved };
+            Tuner { settings, layers, tuning, task, lines, own, fields, laid, node: ROOT, moved };
         (!tuner.lines.is_empty()).then_some(tuner)
     }
 
@@ -287,21 +298,33 @@ impl Tuner {
         mut add: f64,
     ) -> Vec<Laid> {
         let mut out_of_use: Vec<usize> = laid.iter().map(|l| l.field).collect();
+        // Distances that turned out to be larger than expected.
+        let mut learned: HashMap<ItemId, Nm> = HashMap::new();
         while add > EXACT {
             let sides: Vec<Segment> =
                 laid.iter().flat_map(|l| &l.chains).flat_map(|c| c.iter()).collect();
             let rooms: Vec<(usize, Room, Vec<Limits>)> = (0..self.fields.len())
                 .filter(|f| !out_of_use.contains(f))
-                .filter_map(|f| self.room(world, f, pattern, pushes, &sides))
+                .filter_map(|f| self.room(world, f, pattern, pushes, &sides, &learned))
                 .collect();
             let Some((f, fit, space)) = best_fit(&rooms, pattern, add) else { break };
-            out_of_use.push(f);
             let turns = rooms.iter().find(|r| r.0 == f).map(|r| r.2[0].turns);
             let Some(turns) = turns else { break };
             let new = self.draw(f, &fit, pattern, space, &turns);
-            if !self.is_free(world, &new, pushes) {
+            let close = self.too_close(world, &new, pushes);
+            if close.as_ref().is_none_or(|c| !c.is_empty()) {
+                let mut is_news = false;
+                for hit in close.into_iter().flatten() {
+                    let known = learned.entry(hit.item).or_insert(-1);
+                    is_news |= hit.clearance > *known;
+                    *known = hit.clearance.max(*known);
+                }
+                if !is_news {
+                    out_of_use.push(f);
+                }
                 continue;
             }
+            out_of_use.push(f);
             add -= f64::from(new.shaped.gain);
             laid.push(new);
         }
@@ -316,6 +339,7 @@ impl Tuner {
         pattern: Pattern,
         pushes: bool,
         laid: &[Segment],
+        learned: &HashMap<ItemId, Nm>,
     ) -> Option<(usize, Room, Vec<Limits>)> {
         let (field, tuning) = (&self.fields[f], &self.tuning);
         let width = f64::from(self.lines[field.parts[0].0].width);
@@ -340,6 +364,7 @@ impl Tuner {
             lines: &self.lines,
             own: &self.own,
             laid,
+            learned,
             apart: (space - body) as Nm,
             step: if pattern == Pattern::Sawtooth { step.min(width / 2.0) } else { step },
             height: highest,
@@ -350,10 +375,12 @@ impl Tuner {
         }
         let mut room = wanted.room(world, ROOT, field);
         self.keep_within(field, &mut room)?;
-        room.keep_only(turns.radius, room.base.length - turns.radius);
+        let end = turns.radius + wave::shortest(width);
+        room.keep_only(end, room.base.length - end);
+        self.task.keep.iter().for_each(|side| room.close_along(side));
         let limits = |&height: &f64| Limits {
             space,
-            least: f64::from(tuning.least).max(2.0 * turns.radius),
+            least: f64::from(tuning.least).max(2.0 * turns.radius + wave::shortest(width)),
             height,
             turns,
             flat,
@@ -408,6 +435,7 @@ impl Tuner {
             pattern,
             points: chains.iter().map(corners).collect(),
             net: NetId(line.net.code().unwrap_or(0)),
+            layer: self.layers.layer(line.layer()).unwrap_or(Layer::F_CU),
             gain: fit.gain.round() as Nm,
             height: fit.height.round() as Nm,
             space: space as Nm,
@@ -416,16 +444,23 @@ impl Tuner {
         Laid { field: f, chains, shaped }
     }
 
-    /// A last look with the shape as it is, since the room was measured with simpler outlines.
-    fn is_free(&self, world: &World, new: &Laid, pushes: bool) -> bool {
+    /// What is too close to a shape. Some rules depend on the place, and only now it is known.
+    /// None if the shape can't be used at all.
+    fn too_close(&self, world: &World, new: &Laid, pushes: bool) -> Option<Vec<Obstacle>> {
         let kinds = if pushes { Kinds::SOLID } else { Kinds::ANY };
-        let parts = &self.fields[new.field].parts;
-        parts.iter().zip(&new.chains).all(|(&(line, _), chain)| {
-            let line = Line { links: Vec::new(), ..self.lines[line].along(chain.clone()) };
-            let is_other = |id: ItemId, _: &crate::item::Thing| !self.own.contains(&id.whole());
-            let search = Search { filter: Some(&is_other), ..Search::any(kinds) };
-            chain.self_crossing().is_none() && world.line_hit(ROOT, &line, &search).is_none()
-        })
+        let is_other = |id: ItemId, _: &crate::item::Thing| !self.own.contains(&id.whole());
+        let search = Search { filter: Some(&is_other), ..Search::any(kinds) };
+        let mut found = Vec::new();
+        for (&(line, _), chain) in self.fields[new.field].parts.iter().zip(&new.chains) {
+            if chain.self_crossing().is_some() {
+                return None;
+            }
+            for side in chain.iter() {
+                let track = self.lines[line].track(side);
+                found.extend(world.hits(ROOT, &(&track).into(), &search));
+            }
+        }
+        Some(found)
     }
 
     /// The lines that got longer, before and after.

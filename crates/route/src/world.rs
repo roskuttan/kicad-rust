@@ -1045,7 +1045,10 @@ impl<'a> World<'a> {
         let own = self.node(node);
         let mut found = Vec::new();
         own.index.visit(&area, layers, |id| {
-            found.push(id);
+            // The board's trees can still hold some that were removed.
+            if node != ROOT || self.owner(id) == Some(ROOT) {
+                found.push(id);
+            }
             true
         });
         if node != ROOT {

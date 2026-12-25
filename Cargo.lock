@@ -1393,6 +1393,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-tune"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-drc",
+ "ecad-fill",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-route",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-update"
 version = "0.1.0"
 dependencies = [

@@ -148,6 +148,18 @@ impl Room {
         }
     }
 
+    /// Closes the part of the line that runs along a side.
+    pub fn close_along(&mut self, side: &Segment) {
+        let [a, b] = [side.a, side.b].map(|p| self.base.place(p.vec()));
+        if a.y.abs().max(b.y.abs()) > 100.0 {
+            return;
+        }
+        let (from, to) = (a.x.min(b.x).max(0.0), a.x.max(b.x));
+        if to > from {
+            self.close((from / self.step) as usize, (to / self.step).ceil() as usize);
+        }
+    }
+
     /// Closes everything outside of a stretch of the line.
     pub fn keep_only(&mut self, from: f64, to: f64) {
         self.close(0, (from / self.step).ceil().max(0.0) as usize);

@@ -101,13 +101,14 @@ impl Router<'_> {
         Some(Spot { at: self.point_on(self.world.item(id), pointer), item: Some(id) })
     }
 
-    /// What the router has for these things of the board.
+    /// What the router has for these things of the board, also what became of them.
     pub fn items_of(&self, places: &[Place]) -> Vec<ItemId> {
         let all = self.places.iter().enumerate().filter(|(_, p)| places.contains(p));
         let origins: HashSet<u32> = all.map(|(i, _)| i as u32).collect();
         let is_one = |id: &ItemId| {
             let item = self.world.item(*id);
-            !id.is_hole() && item.parent.is_some_and(|p| origins.contains(&p))
+            let origin = item.parent.or(item.source);
+            !id.is_hole() && origin.is_some_and(|p| origins.contains(&p))
         };
         self.world.placed().filter(is_one).collect()
     }
