@@ -8,7 +8,7 @@ use crate::board::net_name;
 use ecad_geom::Nm;
 use ecad_import::board::{Board, Connect};
 use ecad_import::rules::{Constraint, Minimum, RuleLayer};
-use ecad_import::{Level, NetClass, Report, Rule, Rules};
+use ecad_import::{Level, NetClass, Report, Rule, Rules, is_pair};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -624,27 +624,9 @@ fn pairs(book: &Book, report: &mut Report) {
     }
 }
 
-fn is_pair(a: &str, b: &str) -> bool {
-    let end = |s: &str| {
-        let rest = s.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_');
-        let sign = rest.chars().next_back()?;
-        Some((rest[..rest.len() - sign.len_utf8()].to_owned(), sign, s[rest.len()..].to_owned()))
-    };
-    let (Some(a), Some(b)) = (end(a), end(b)) else { return false };
-    let signs = [a.1, b.1];
-    let known = [['P', 'N'], ['N', 'P'], ['+', '-'], ['-', '+']].contains(&signs);
-    known && a.0 == b.0 && a.2 == b.2
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pairs_by_name() {
-        assert!(is_pair("USB_P", "USB_N") && is_pair("D-", "D+") && is_pair("CK_P0", "CK_N0"));
-        assert!(!is_pair("USB_DP", "USB_DM") && !is_pair("AP", "BN") && !is_pair("", "P"));
-    }
 
     #[test]
     fn tables() {

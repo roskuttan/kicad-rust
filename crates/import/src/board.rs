@@ -150,6 +150,8 @@ pub struct Footprint {
     pub mask_bridges: bool,
     /// Component classes, which design rules can speak of.
     pub classes: Vec<String>,
+    /// An index into [`Board::groups`].
+    pub group: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -396,6 +398,8 @@ pub struct Text {
     /// Lines are broken to fit into this box. The position is then not used.
     pub frame: Option<Frame>,
     pub locked: bool,
+    /// An index into [`Board::groups`], for texts of the board.
+    pub group: Option<usize>,
 }
 
 /// The box of a text.
@@ -433,6 +437,7 @@ impl Text {
             font: None,
             frame: None,
             locked: false,
+            group: None,
         }
     }
 }
@@ -463,6 +468,7 @@ pub struct Track {
     pub locked: bool,
     /// The solder mask is open along the track, wider by this much on each side.
     pub mask_opening: Option<Nm>,
+    pub group: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -482,6 +488,7 @@ pub struct Via {
     pub filled: bool,
     pub capped: bool,
     pub unconnected: Unconnected,
+    pub group: Option<usize>,
 }
 
 /// How the parts of a room are chosen.
@@ -520,6 +527,7 @@ pub struct Zone {
     pub teardrop: bool,
     /// The parts that belong into a rule area.
     pub room: Option<Room>,
+    pub group: Option<usize>,
 }
 
 impl Zone {
@@ -544,6 +552,7 @@ impl Zone {
             keepout: None,
             teardrop: false,
             room: None,
+            group: None,
         }
     }
 }
@@ -565,6 +574,7 @@ pub struct Dimension {
     pub extension_offset: Nm,
     pub extension_height: Nm,
     pub locked: bool,
+    pub group: Option<usize>,
 }
 
 impl Board {

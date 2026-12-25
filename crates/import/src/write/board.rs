@@ -46,6 +46,8 @@ struct Writer<'a> {
     /// Counts the items without a key of their own, for their ids.
     count: usize,
     key: String,
+    /// What is in each of the board's groups.
+    members: Vec<Vec<String>>,
 }
 
 fn models_folder() -> String {
@@ -61,6 +63,7 @@ pub fn write(board: &Board) -> String {
         turned: Angle::ZERO,
         count: 0,
         key: "board".to_owned(),
+        members: vec![Vec::new(); board.groups.len()],
     };
     w.board();
     w.out.finish()
@@ -99,6 +102,7 @@ fn footprint_file(board: &Board, f: &Footprint, models: &str) -> String {
         turned: Angle::ZERO,
         count: 0,
         key: f.name.clone(),
+        members: Vec::new(),
     };
     w.footprint(f);
     w.out.finish()
@@ -123,6 +127,14 @@ impl Writer<'_> {
         id
     }
 
+    /// The id of something that can be in one of the board's groups.
+    fn id_in(&mut self, group: Option<usize>) {
+        let id = self.id();
+        if let Some(all) = group.and_then(|g| self.members.get_mut(g)) {
+            all.push(id);
+        }
+    }
+
     fn board(&mut self) {
         let b = self.board;
         self.out.open("kicad_pcb").word_of("version", VERSION).str_of("generator", "ecad");
@@ -139,20 +151,15 @@ impl Writer<'_> {
         self.key = "board".to_owned();
         self.turned = Angle::ZERO;
         self.count = 0;
-        let mut groups = vec![Vec::new(); b.groups.len()];
-        for d in &b.drawings {
-            let id = self.drawing(d, "gr");
-            if let Some((all, id)) = d.group.and_then(|g| groups.get_mut(g)).zip(id) {
-                all.push(id);
-            }
-        }
+        b.drawings.iter().for_each(|d| self.drawing(d, "gr"));
         b.texts.iter().for_each(|t| self.text(t, "gr"));
         b.barcodes.iter().for_each(|t| self.barcode(t, Angle::ZERO));
         b.dimensions.iter().for_each(|d| self.dimension(d));
         b.tracks.iter().for_each(|t| self.track(t));
         b.vias.iter().for_each(|v| self.via(v));
         b.zones.iter().for_each(|z| self.zone(z, None));
-        for (name, members) in b.groups.iter().zip(&groups).filter(|(_, all)| all.len() > 1) {
+        let members = std::mem::take(&mut self.members);
+        for (name, members) in b.groups.iter().zip(&members).filter(|(_, all)| all.len() > 1) {
             self.out.open("group").str(name);
             self.id();
             self.out.open("members");
@@ -286,6 +293,9 @@ impl Writer<'_> {
         if !self.library {
             let id = id_from(&self.key);
             self.out.str_of("uuid", &id).open("at").pt(f.position);
+            if let Some(all) = f.group.and_then(|g| self.members.get_mut(g)) {
+                all.push(id);
+            }
             if f.angle.normalized() != Angle::ZERO {
                 self.out.angle(f.angle);
             }
@@ -347,7 +357,7 @@ impl Writer<'_> {
             }
             self.out.close();
         }
-        f.drawings.iter().for_each(|d| _ = self.drawing(d, "fp"));
+        f.drawings.iter().for_each(|d| self.drawing(d, "fp"));
         f.texts.iter().for_each(|t| self.text(t, "fp"));
         f.barcodes.iter().for_each(|b| {
             // Files have these where they are on the board.
@@ -633,9 +643,9 @@ impl Writer<'_> {
     }
 
     /// Gives its id, or `None` if there is nothing to write.
-    fn drawing(&mut self, d: &Drawing, prefix: &str) -> Option<String> {
+    fn drawing(&mut self, d: &Drawing, prefix: &str) {
         if !self.geometry(&d.geometry, prefix) {
-            return None;
+            return;
         }
         self.out
             .open("stroke")
@@ -663,9 +673,8 @@ impl Writer<'_> {
             self.out.mm_of("solder_mask_margin", m);
         }
         self.net(d.net);
-        let id = self.id();
+        self.id_in(d.group);
         self.out.close();
-        Some(id)
     }
 
     fn text(&mut self, t: &Text, prefix: &str) {
@@ -700,7 +709,7 @@ impl Writer<'_> {
             self.out.open("angle").angle(angle).close();
         }
         self.out.str_of("layer", &t.layer.name());
-        self.id();
+        self.id_in(t.group);
         self.effects(t);
         self.out.yes("border", frame.border.is_some());
         let width = frame.border.unwrap_or(0);
@@ -724,7 +733,7 @@ impl Writer<'_> {
         if field && !t.visible {
             self.out.yes("hide", true);
         }
-        self.id();
+        self.id_in(t.group);
         self.effects(t);
     }
 
@@ -811,7 +820,7 @@ impl Writer<'_> {
             self.out.yes("locked", true);
         }
         self.out.str_of("layer", &d.layer.name());
-        self.id();
+        self.id_in(d.group);
         self.out.open("pts").pt_of("xy", d.start).pt_of("xy", d.end).close();
         let aligned =
             matches!(d.kind, DimensionKind::Aligned { .. } | DimensionKind::Orthogonal { .. });
@@ -899,7 +908,7 @@ impl Writer<'_> {
             _ => _ = self.out.str_of("layer", &t.layer.name()),
         }
         self.out.str_of("net", &self.board.nets[t.net]);
-        self.id();
+        self.id_in(t.group);
         self.out.close();
     }
 
@@ -940,7 +949,7 @@ impl Writer<'_> {
             self.out.close();
         }
         self.out.str_of("net", &self.board.nets[v.net]);
-        self.id();
+        self.id_in(v.group);
         self.out.close();
     }
 
@@ -983,7 +992,7 @@ impl Writer<'_> {
                 self.out.close();
             }
         }
-        self.id();
+        self.id_in(z.group);
         if !z.name.is_empty() {
             self.out.str_of("name", &z.name);
         }

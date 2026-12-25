@@ -1,6 +1,7 @@
 //! Moving and mirroring what was read, and putting boards on a page.
 
 use crate::board::*;
+use crate::outline::filled;
 use ecad_geom::{Angle, Arc, Chain, Geometry, MM, Nm, Pt, Rect, pt};
 
 /// The same outline with every point moved. Arcs stay arcs.
@@ -262,7 +263,7 @@ impl Footprint {
     pub fn same_shape(&self, other: &Footprint, sides: &Sides) -> bool {
         let (a, b) = (self.for_library(sides), other.for_library(sides));
         let texts = |f: &Footprint| f.texts.iter().filter(|t| !t.text.contains("${")).count();
-        a.zones.len() == b.zones.len()
+        pair_up(&a.zones, &b.zones, |p, q| same_zone(p, q, sides.near))
             && pair_up(&a.models, &b.models, |p, q| same_model(p, q, sides.near))
             && texts(&a) == texts(&b)
             && pair_up(&a.pads, &b.pads, |p, q| same_pad(p, q, sides.near))
@@ -331,6 +332,22 @@ fn same_drawing(p: &Drawing, q: &Drawing, near: Nm) -> bool {
         && p.style == q.style
         && (p.width - q.width).abs() <= near
         && same_geometry(&p.geometry, &q.geometry, near)
+}
+
+fn same_zone(p: &Zone, q: &Zone, near: Nm) -> bool {
+    let same = |(a, b): (&Chain, &Chain)| {
+        let ring = |c: &Chain| Geometry::Polygon(c.clone());
+        same_geometry(&ring(a), &ring(b), near) || {
+            let (a, mut differ) = (filled(&ring(a)), filled(&ring(b)));
+            differ.xor(&a);
+            let (w, h) = a.bounds().size();
+            differ.area() <= (w + h) as f64 * 4.0 * near as f64
+        }
+    };
+    p.layers == q.layers
+        && p.keepout == q.keepout
+        && p.outline.len() == q.outline.len()
+        && p.outline.iter().zip(&q.outline).all(same)
 }
 
 fn same_model(a: &Model, b: &Model, near: Nm) -> bool {

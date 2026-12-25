@@ -4,9 +4,9 @@ use super::Converter;
 use super::layers::number;
 use crate::path::{Path, area};
 use crate::record::Record;
-use ecad_geom::{Chain, Nm};
+use ecad_geom::Nm;
 use ecad_import::board::*;
-use ecad_import::{Level, Report};
+use ecad_import::{Level, NO_COPPER, Report};
 use ecad_poly::{Corners, PolySet};
 use std::collections::HashSet;
 
@@ -18,9 +18,6 @@ const ROUNDING: Nm = 4_000;
 
 /// The order in which each zone was poured.
 pub type Pours = Vec<(i64, usize)>;
-
-pub const NO_COPPER: Keepout =
-    Keepout { tracks: false, vias: false, pads: false, copper: true, footprints: false };
 
 /// The copper of an area as it was poured: outlines with their holes, all as paths. `None` if the
 /// file says nothing about it.
@@ -92,27 +89,10 @@ impl<'a> Converter<'a> {
             let zone = Zone::new(outline, LayerSet::of(&[on]));
             Zone { keepout: Some(NO_COPPER), ..zone }
         } else {
-            teardrop(outline, path.area(self.origin), on, self.net(r.text(2)))
+            Zone::teardrop(outline, path.area(self.origin), on, self.net(r.text(2)))
         };
         self.board.zones.push(zone);
         true
-    }
-}
-
-/// A smooth end of a track, as KiCad has them.
-pub fn teardrop(outline: Vec<Chain>, mut area: PolySet, layer: Layer, net: Net) -> Zone {
-    area.fracture();
-    Zone {
-        name: "$teardrop_padvia$".to_owned(),
-        net,
-        teardrop: true,
-        connect: Connect::Solid,
-        clearance: 0,
-        min_thickness: 0,
-        priority: u32::MAX,
-        islands: Islands::Keep,
-        fills: area.polygons.into_iter().map(|p| (layer, p.outline)).collect(),
-        ..Zone::new(outline, LayerSet::of(&[layer]))
     }
 }
 

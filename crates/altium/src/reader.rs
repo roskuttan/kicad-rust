@@ -1,5 +1,6 @@
-use crate::props::{nm, windows_letter};
+use crate::props::nm;
 use ecad_geom::{Nm, Pt, pt};
+use ecad_import::letters::windows_letter;
 
 /// Reads numbers off a record. Past the end everything is 0 and [`Reader::failed`] says so.
 #[derive(Clone, Debug)]
