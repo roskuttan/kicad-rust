@@ -18,23 +18,94 @@ pub type Finding = ecad_erc::Finding<Kind>;
 const STEP: f32 = 19.0;
 const GAP: f32 = 7.0;
 
+/// What one can do about a finding.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Decision {
+    /// This one is fine.
+    Leave(usize),
+    /// None of its kind matters here.
+    Hide(usize),
+    /// Takes back that one is fine.
+    Mind(usize),
+    /// Takes back that a kind is hidden.
+    Unhide(usize),
+}
+
+struct Looked {
+    found: Vec<Finding>,
+    fine: Vec<Finding>,
+    hidden: Vec<Kind>,
+}
+
 /// The list, the worst first.
 #[derive(Default)]
 pub struct Checks {
     pub open: bool,
     /// Of the schematic that is shown, or was shown before the last change.
     found: Option<Vec<Finding>>,
+    /// Those that someone looked at and decided to leave.
+    fine: Vec<Finding>,
+    /// Kinds that nobody wants to hear of here.
+    hidden: Vec<Kind>,
+    /// Both of these are listed, too.
+    shows_fine: bool,
     /// The state that was looked at last. Each change makes new nets.
     seen: Weak<Nets>,
-    running: Option<Receiver<Vec<Finding>>>,
+    running: Option<Receiver<Looked>>,
     /// The one that was gone to last.
     shown: Option<usize>,
+}
+
+/// What to do about a kind of finding, for those that come up often.
+fn remedy(kind: Kind) -> Option<&'static str> {
+    Some(match kind {
+        Kind::PinNotConnected => {
+            "Draw a wire to it. If it stays open on purpose, put a “Not used” mark on it."
+        }
+        Kind::PinNotDriven => {
+            "This input gets no signal. Join it to an output, or to a supply through a resistor."
+        }
+        Kind::PowerPinNotDriven => {
+            "Nothing says where this supply comes from. Place the power symbol PWR_FLAG where power \
+             enters the board, such as at a connector."
+        }
+        Kind::PinToPin => "Two pins of these types work against each other on one net.",
+        Kind::HierLabelMismatch => {
+            "The label on the page and the pin of the sheet symbol above need the same name."
+        }
+        Kind::LabelDangling => "Move the label onto a wire or a pin.",
+        Kind::IsolatedPinLabel => {
+            "Nothing else has this name. Check the spelling, or label the other end, too."
+        }
+        Kind::NoConnectConnected => "Take away the mark, or the wire at this pin.",
+        Kind::NoConnectDangling => "This mark belongs on the end of a pin. Move or delete it.",
+        Kind::WireDangling => "This wire leads nowhere. Join its ends to something, or delete it.",
+        Kind::UnconnectedWireEndpoint => "One end hangs free. Join it to something, or shorten it.",
+        Kind::EndpointOffGrid => {
+            "It may look joined and not be. Move it onto the grid, where all pins meet."
+        }
+        Kind::Unannotated => "Number the parts to give each one a name of its own.",
+        Kind::DuplicateReference => "Two parts have one name. Rename one, or number the parts.",
+        Kind::MultipleNetNames => "Only one of these names is used for the net. Keep that one.",
+        Kind::SimilarLabels | Kind::SimilarPower | Kind::SimilarLabelAndPower => {
+            "These names differ only in capital letters, so they are two nets. Is one meant?"
+        }
+        Kind::MissingUnit | Kind::MissingPowerPin | Kind::MissingInputPin => {
+            "A part of this chip is not on any page. Place it, so that its pins are connected."
+        }
+        _ => return None,
+    })
 }
 
 impl Checks {
     /// What was found in the schematic as it is now, or `None` while that is not known.
     pub fn found(&self) -> Option<&[Finding]> {
         self.found.as_deref().filter(|_| self.running.is_none())
+    }
+
+    /// How many are left out of the list by decisions: single ones, and kinds.
+    pub fn left_out(&self) -> [usize; 2] {
+        [self.fine.len(), self.hidden.len()]
     }
 }
 
@@ -51,8 +122,9 @@ impl App {
             Some(Err(TryRecvError::Disconnected)) => {
                 (checks.running, checks.found) = (None, None);
             }
-            Some(Ok(found)) => {
-                (checks.running, checks.found, checks.shown) = (None, Some(found), None);
+            Some(Ok(new)) => {
+                (checks.running, checks.found, checks.shown) = (None, Some(new.found), None);
+                (checks.fine, checks.hidden) = (new.fine, new.hidden);
             }
             None => {}
         }
@@ -65,10 +137,16 @@ impl App {
         let (send, running) = channel();
         let (design, wake) = (pages.design.clone(), self.wake.clone());
         self.compute.pool.spawn(move || {
-            let mut found = ecad_erc::check(&design, &Settings::of(&design), None);
-            found.retain(|f| f.excluded.is_none() && f.severity != Severity::Ignore);
-            found.sort_by_key(|f| (std::cmp::Reverse(f.severity), f.sheet));
-            if send.send(found).is_ok() {
+            let settings = Settings::of(&design);
+            let mut found = ecad_erc::check(&design, &settings, None);
+            found.retain(|f| f.severity != Severity::Ignore);
+            let place = |k: Kind| Kind::ALL.iter().position(|a| *a == k);
+            found.sort_by_key(|f| (std::cmp::Reverse(f.severity), place(f.kind), f.sheet));
+            let (fine, found) = found.into_iter().partition(|f| f.excluded.is_some());
+            let usual = Settings::default();
+            let is_hidden = |k: &Kind| usual.wants(*k) && !settings.wants(*k);
+            let hidden = Kind::ALL.iter().copied().filter(is_hidden).collect();
+            if send.send(Looked { found, fine, hidden }).is_ok() {
                 wake();
             }
         });
@@ -77,7 +155,11 @@ impl App {
 
     /// Lets go of what was found in another schematic.
     pub(crate) fn forget_checks(&mut self) {
-        self.checks = Checks { open: self.checks.open, ..Checks::default() };
+        self.checks = Checks {
+            open: self.checks.open,
+            shows_fine: self.checks.shows_fine,
+            ..Checks::default()
+        };
     }
 
     pub(crate) fn shows_checks(&self) -> bool {
@@ -97,6 +179,49 @@ impl App {
         let goals: Vec<Goal> = goals.collect();
         self.checks.shown = Some(i);
         self.go_to_all(goals);
+    }
+
+    /// Saves a decision with the project, as KiCad does, and looks again.
+    pub fn decide(&mut self, what: Decision) {
+        let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return };
+        let design = &pages.design;
+        let checks = &mut self.checks;
+        // Names of things are only good for the state in which they were found.
+        let is_new = std::ptr::eq(checks.seen.as_ptr(), Arc::as_ptr(&pages.nets));
+        if checks.running.is_some() || !is_new {
+            return;
+        }
+        let found = checks.found.get_or_insert_default();
+        // Read again, as KiCad may have changed them.
+        let mut settings = Settings::of(design);
+        let words = match what {
+            Decision::Leave(i) if i < found.len() => {
+                settings.exclude(design, &found.remove(i), "");
+                "Left out of the list. The end of the list has it".to_owned()
+            }
+            Decision::Hide(i) if i < found.len() => {
+                let kind = found[i].kind;
+                settings.set_severity(kind, Severity::Ignore);
+                found.retain(|f| f.kind != kind);
+                format!("Hidden in this project: {}", kind.title())
+            }
+            Decision::Mind(i) if i < checks.fine.len() => {
+                settings.include(design, &checks.fine.remove(i));
+                "Back in the list".to_owned()
+            }
+            Decision::Unhide(i) if i < checks.hidden.len() => {
+                let kind = checks.hidden.remove(i);
+                settings.set_severity(kind, Settings::default().severity(kind));
+                format!("Back in the list: {}", kind.title())
+            }
+            _ => return,
+        };
+        let saved = settings.save(design);
+        (checks.seen, checks.shown) = (Weak::new(), None);
+        match saved {
+            Ok(()) => self.tell(words, false),
+            Err(e) => self.tell(format!("The project file could not be written: {e}"), true),
+        }
     }
 
     /// How many findings there are, at the start of `rest`.
@@ -148,19 +273,53 @@ impl App {
         }
         let pages = self.doc.as_ref().and_then(|d| d.pages.as_ref());
         let shown = self.checks.shown;
-        let mut go = None;
+        let (mut go, mut decision) = (None, None);
+        let (fine, hidden) = (&self.checks.fine, &self.checks.hidden);
+        let mut unfolded = self.checks.shows_fine;
         self.ui.scrolled("checks", rest, |ui, at| {
             let mut y = at.y;
             for (i, f) in found.iter().enumerate() {
-                let lines = ui.wrapped(&f.message, at.w - 44.0, 3, body);
-                let h = (lines.len() + 1) as f32 * STEP + 2.0 * GAP;
+                let is_shown = shown == Some(i);
+                // Those of a kind stand together, under what is wrong with them.
+                if i == 0 || found[i - 1].kind != f.kind {
+                    let lines = ui.wrapped(f.kind.title(), at.w - 74.0, 3, body);
+                    let h = lines.len() as f32 * STEP + 2.0 * GAP;
+                    let mut inner = Area::new(at.x, y, at.w, h).inset(14.0, GAP);
+                    y += h;
+                    let dot = inner.cut_left(16.0);
+                    let color = match f.severity {
+                        Severity::Error => theme::ERROR,
+                        _ => theme::WARNING,
+                    };
+                    ui.fill(Area::new(dot.x, dot.y + 6.0, 7.0, 7.0), 3.5, color);
+                    let count = found[i..].iter().take_while(|o| o.kind == f.kind).count();
+                    let place = Area { h: STEP, ..inner.cut_right(30.0) };
+                    ui.text(place, Side::Right, &count.to_string(), small);
+                    for line in &lines {
+                        ui.text(inner.cut_top(STEP), Side::Left, line, body.medium());
+                    }
+                }
+                let names: Vec<&str> = f.items.iter().map(|n| n.name.as_str()).collect();
+                let names = if names.is_empty() { f.message.clone() } else { names.join(", ") };
+                let wide = at.w - 44.0;
+                let (mut lines, mut help) = (vec![names], Vec::new());
+                if is_shown {
+                    lines = ui.wrapped(&lines[0], wide, 6, body);
+                    let words = remedy(f.kind).map_or(f.message.clone(), str::to_owned);
+                    help = ui.wrapped(&words, wide, 6, small);
+                }
+                let tall = (lines.len() + help.len()) as f32 * STEP;
+                let h = match is_shown {
+                    true => tall + theme::BUTTON + 3.0 * GAP,
+                    false => theme::ROW,
+                };
                 let area = Area::new(at.x, y, at.w, h);
                 y += h;
                 if area.bottom() < rest.y || area.y > rest.bottom() {
                     continue;
                 }
                 let r = ui.sense(id(("finding", i)), area);
-                if shown == Some(i) {
+                if is_shown {
                     ui.fill(area, 0.0, theme::PRESSED);
                 } else if r.hovered {
                     ui.fill(area, 0.0, theme::HOVER);
@@ -168,29 +327,86 @@ impl App {
                 if r.clicked {
                     go = Some(i);
                 }
-                let mut inner = area.inset(14.0, GAP);
-                let dot = inner.cut_left(16.0);
-                let color = match f.severity {
-                    Severity::Error => theme::ERROR,
-                    _ => theme::WARNING,
-                };
-                ui.fill(Area::new(dot.x, dot.y + 6.0, 7.0, 7.0), 3.5, color);
-                for line in &lines {
-                    ui.text(inner.cut_top(STEP), Side::Left, line, body);
-                }
+                let mut inner = area.inset(14.0, if is_shown { GAP } else { 0.0 });
+                inner.cut_left(16.0);
                 // Only on another sheet one needs to know which.
                 let other = pages.filter(|p| f.sheet.is_some_and(|s| s != p.sheet));
                 let other = other.and_then(|p| p.design.sheets.get(f.sheet?));
-                if let Some(name) = other.map(|s| &s.own_name) {
-                    let w = ui.width(name, small).min(110.0);
+                if let Some(name) = other.map(|s| &s.own_name).filter(|_| !is_shown) {
+                    let w = ui.width(name, small).min(90.0);
                     ui.text(inner.cut_right(w), Side::Right, name, small);
                     inner.cut_right(8.0);
                 }
-                let names: Vec<&str> = f.items.iter().map(|n| n.name.as_str()).collect();
-                ui.text(inner, Side::Left, &names.join(", "), small);
+                if !is_shown {
+                    ui.text(inner, Side::Left, &lines[0], body);
+                    continue;
+                }
+                for line in &lines {
+                    ui.text(inner.cut_top(STEP), Side::Left, line, body);
+                }
+                for line in &help {
+                    ui.text(inner.cut_top(STEP), Side::Left, line, small);
+                }
+                inner.cut_top(GAP);
+                let choices =
+                    [("This is fine", Decision::Leave(i)), ("Hide this kind", Decision::Hide(i))];
+                for (label, choice) in choices {
+                    let w = ui.width(label, body) + 20.0;
+                    if ui.side_button(label, inner.cut_left(w), label) {
+                        decision = Some(choice);
+                    }
+                    inner.cut_left(8.0);
+                }
+            }
+            let count = fine.len() + hidden.len();
+            if count == 0 {
+                return y - at.y;
+            }
+            y += GAP;
+            let head = Area::new(at.x, y, at.w, theme::ROW);
+            y += theme::ROW;
+            let r = ui.sense(id("left out"), head);
+            if r.hovered {
+                ui.fill(head, 0.0, theme::HOVER);
+            }
+            unfolded ^= r.clicked;
+            let mut inner = head.inset(14.0, 0.0);
+            let sign = if unfolded { Icon::Below } else { Icon::After };
+            ui.icon(inner.cut_left(16.0), sign, 14.0, theme::QUIET);
+            ui.text(inner, Side::Left, &format!("{count} left out"), small);
+            if !unfolded {
+                return y - at.y;
+            }
+            let kinds = hidden.iter().enumerate();
+            let kinds = kinds.map(|(i, k)| (Decision::Unhide(i), format!("All: {}", k.title())));
+            let single = fine.iter().enumerate();
+            let single = single.map(|(i, f)| (Decision::Mind(i), f.message.clone()));
+            for (n, (choice, words)) in kinds.chain(single).enumerate() {
+                let lines = ui.wrapped(&words, at.w - 44.0, 3, small);
+                let h = lines.len() as f32 * STEP + theme::BUTTON + 3.0 * GAP;
+                let area = Area::new(at.x, y, at.w, h);
+                y += h;
+                if area.bottom() < rest.y || area.y > rest.bottom() {
+                    continue;
+                }
+                let mut inner = area.inset(14.0, GAP);
+                inner.cut_left(16.0);
+                for line in &lines {
+                    ui.text(inner.cut_top(STEP), Side::Left, line, small);
+                }
+                inner.cut_top(GAP);
+                let label = "Show again";
+                let place = inner.cut_top(theme::BUTTON).cut_left(ui.width(label, body) + 24.0);
+                if ui.side_button(&format!("show again {n}"), place, label) {
+                    decision = Some(choice);
+                }
             }
             y - at.y
         });
+        self.checks.shows_fine = unfolded;
+        if let Some(decision) = decision {
+            return self.decide(decision);
+        }
         if close {
             self.checks.open = false;
         }

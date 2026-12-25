@@ -109,7 +109,8 @@ impl Document {
         if let [target] = *self.selection.as_slice() {
             let facts = self.facts(target, unit);
             let own = facts.rows.into_iter().map(|(n, v)| (n.to_owned(), v)).chain(facts.fields);
-            let mut rows: Vec<Row> = own.map(|(name, value)| Row { set: set(&name), name, value }).collect();
+            let mut rows: Vec<Row> =
+                own.map(|(name, value)| Row { set: set(&name), name, value }).collect();
             // What one changes most comes first.
             let first = ["Value", "Footprint"];
             rows.sort_by_key(|r| first.iter().position(|f| r.name == *f).unwrap_or(first.len()));

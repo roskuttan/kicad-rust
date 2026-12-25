@@ -2,6 +2,7 @@
 
 use crate::person::Person;
 use ecad_app::app::Command;
+use ecad_app::checks::Decision;
 use ecad_app::input::Key;
 use std::time::Duration;
 
@@ -42,5 +43,31 @@ fn mistakes_come_and_go_with_changes() {
     }
     p.presses(Key::F(7));
     assert!(!p.app.checks.open);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn what_is_fine_leaves_the_list_and_can_come_back() {
+    let (mut p, dir) = Person::with_schematic("fine");
+    p.presses(Key::F(7));
+    let all = p.hears_of_mistakes();
+    assert_eq!(p.app.checks.left_out(), [0, 0]);
+    p.app.decide(Decision::Leave(0));
+    assert_eq!(p.hears_of_mistakes(), all[1..]);
+    assert_eq!(p.app.checks.left_out(), [1, 0]);
+    // It is kept with the project, so another program start knows it.
+    let q = ecad_app::document::Document::open(&dir.join("test.kicad_sch")).unwrap();
+    let mut q = Person::at(q);
+    assert_eq!(q.hears_of_mistakes(), all[1..]);
+
+    p.app.decide(Decision::Mind(0));
+    assert_eq!(p.hears_of_mistakes(), all);
+    p.app.decide(Decision::Hide(0));
+    let left = p.hears_of_mistakes();
+    assert!(left.len() < all.len() && p.app.checks.left_out() == [0, 1]);
+    p.app.decide(Decision::Unhide(0));
+    assert_eq!(p.hears_of_mistakes(), all);
+    assert_eq!(p.app.checks.left_out(), [0, 0]);
+    assert!(!p.doc().is_unsaved(), "the schematic is as it was");
     std::fs::remove_dir_all(dir).unwrap();
 }
