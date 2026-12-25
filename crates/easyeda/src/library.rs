@@ -9,6 +9,9 @@ use std::collections::HashMap;
 
 /// Reads a library. `None` if the file has no parts.
 pub fn import_library(data: &[u8]) -> Option<Library> {
+    if let Some(out) = crate::pro::import_library(data) {
+        return Some(out);
+    }
     let file = File::read(data)?;
     let mut out = Library { source: PROGRAM.to_owned(), ..Library::default() };
     for b in &file.broken {

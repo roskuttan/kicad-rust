@@ -114,12 +114,13 @@ fn rounded(size: Pt) -> (String, bool) {
 }
 
 impl Writer<'_> {
-    fn id(&mut self) {
+    fn id(&mut self) -> String {
         self.count += 1;
+        let id = id_from(&format!("{} {}", self.key, self.count));
         if !self.library {
-            let id = id_from(&format!("{} {}", self.key, self.count));
             self.out.str_of("uuid", &id);
         }
+        id
     }
 
     fn board(&mut self) {
@@ -138,13 +139,26 @@ impl Writer<'_> {
         self.key = "board".to_owned();
         self.turned = Angle::ZERO;
         self.count = 0;
-        b.drawings.iter().for_each(|d| self.drawing(d, "gr"));
+        let mut groups = vec![Vec::new(); b.groups.len()];
+        for d in &b.drawings {
+            let id = self.drawing(d, "gr");
+            if let Some((all, id)) = d.group.and_then(|g| groups.get_mut(g)).zip(id) {
+                all.push(id);
+            }
+        }
         b.texts.iter().for_each(|t| self.text(t, "gr"));
         b.barcodes.iter().for_each(|t| self.barcode(t, Angle::ZERO));
         b.dimensions.iter().for_each(|d| self.dimension(d));
         b.tracks.iter().for_each(|t| self.track(t));
         b.vias.iter().for_each(|v| self.via(v));
         b.zones.iter().for_each(|z| self.zone(z, None));
+        for (name, members) in b.groups.iter().zip(&groups).filter(|(_, all)| all.len() > 1) {
+            self.out.open("group").str(name);
+            self.id();
+            self.out.open("members");
+            members.iter().for_each(|id| _ = self.out.str(id));
+            self.out.close().close();
+        }
         self.out.yes("embedded_fonts", false).close();
     }
 
@@ -333,7 +347,7 @@ impl Writer<'_> {
             }
             self.out.close();
         }
-        f.drawings.iter().for_each(|d| self.drawing(d, "fp"));
+        f.drawings.iter().for_each(|d| _ = self.drawing(d, "fp"));
         f.texts.iter().for_each(|t| self.text(t, "fp"));
         f.barcodes.iter().for_each(|b| {
             // Files have these where they are on the board.
@@ -618,9 +632,10 @@ impl Writer<'_> {
         self.out.close();
     }
 
-    fn drawing(&mut self, d: &Drawing, prefix: &str) {
+    /// Gives its id, or `None` if there is nothing to write.
+    fn drawing(&mut self, d: &Drawing, prefix: &str) -> Option<String> {
         if !self.geometry(&d.geometry, prefix) {
-            return;
+            return None;
         }
         self.out
             .open("stroke")
@@ -648,8 +663,9 @@ impl Writer<'_> {
             self.out.mm_of("solder_mask_margin", m);
         }
         self.net(d.net);
-        self.id();
+        let id = self.id();
         self.out.close();
+        Some(id)
     }
 
     fn text(&mut self, t: &Text, prefix: &str) {
