@@ -364,7 +364,7 @@ impl Hand<'_> {
     /// How it all looks now.
     fn laid(&mut self) -> Option<Laid> {
         let (start, is_drag) = self.start?;
-        let net = self.router.net()?;
+        let net = *self.router.nets().first()?;
         let changes = self.router.changes();
         let mut head = self.router.head();
         let (mut own, mut pushed) = (Vec::new(), Vec::new());

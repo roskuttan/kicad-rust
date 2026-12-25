@@ -3,7 +3,7 @@
 use crate::seg::{Line, box_of, cross, distance, distance_sq, seg};
 use ecad_geom::{Arc, Nm, Pt, Rect};
 use ecad_poly::angle::{normalized, of, rotated};
-use ecad_poly::{Segment, resized, ring_contains};
+use ecad_poly::{Segment, ring_contains};
 use ecad_shape::{ArcLine, Shape};
 
 /// How far the straight pieces of an arc may be off.
@@ -103,6 +103,7 @@ impl Chain {
         &self.arcs
     }
 
+    #[cfg(test)]
     pub fn is_closed(&self) -> bool {
         self.closed
     }
@@ -356,11 +357,6 @@ impl Chain {
         } else {
             self.check_closing_arc();
         }
-    }
-
-    pub fn forget_arcs(&mut self) {
-        self.arcs.clear();
-        self.marks.clear();
     }
 
     /// Only a shared first point can carry the closing side of an arc.
@@ -737,11 +733,6 @@ impl Chain {
         self.points.iter().position(|&q| q == p)
     }
 
-    /// The first side within `distance` of a point.
-    pub fn find_side(&self, p: Pt, distance: Nm) -> Option<usize> {
-        self.iter().position(|s| s.distance_to(p) <= distance)
-    }
-
     /// Adds a corner where a side passes through a point, and gives its number. `exact` keeps to
     /// a corner that is there already.
     pub fn split(&mut self, p: Pt, exact: bool) -> Option<usize> {
@@ -774,22 +765,6 @@ impl Chain {
             self.insert(new, p);
         }
         Some(new)
-    }
-
-    /// The parts before, between and after the points nearest to `start` and `end`.
-    pub fn split_between(&self, start: Pt, end: Pt) -> [Chain; 3] {
-        let to = self.nearest(end, false);
-        let from = self.nearest(start, false);
-        let mut l = self.clone();
-        l.split(to, true);
-        l.split(from, true);
-        let ends = |l: &Chain| (l.find(from).unwrap_or(0), l.find(to).unwrap_or(0));
-        let (mut i, mut j) = ends(&l);
-        if i > j {
-            l = l.reversed();
-            (i, j) = ends(&l);
-        }
-        [l.slice(0, i), l.slice(i, j), l.tail(j)]
     }
 
     pub fn nearest_side(&self, p: Pt) -> usize {
@@ -825,11 +800,6 @@ impl Chain {
             return if distance(start, p) > distance(end, p) { end } else { start };
         }
         self.side(i).nearest(p)
-    }
-
-    /// The smallest distance from a corner to an endless line.
-    pub fn distance_to_line(&self, line: &Segment) -> Nm {
-        self.points.iter().map(|&p| line.line_distance(p)).min().unwrap_or(Nm::MAX)
     }
 
     /// Whether a closed chain contains a point.
@@ -870,32 +840,12 @@ impl Chain {
         None
     }
 
-    /// The point a distance along the chain.
-    pub fn point_along(&self, length: Nm) -> Pt {
-        let mut sum: Nm = 0;
-        if length == 0 {
-            return self.first();
-        }
-        for s in self.iter() {
-            let l = s.length();
-            if sum + l >= length {
-                return s.a + resized(s.b - s.a, length - sum);
-            }
-            sum += l;
-        }
-        self.last()
-    }
-
     /// Where the sides cross a segment, starting at its beginning.
     pub fn meets(&self, other: &Segment) -> Vec<(usize, Pt)> {
         let mut out: Vec<(usize, Pt)> =
             self.iter().enumerate().filter_map(|(i, s)| Some((i, s.meet(other)?))).collect();
         out.sort_by_key(|&(_, p)| distance_sq(other.a, p));
         out
-    }
-
-    pub fn is_crossed_by(&self, other: &Segment) -> bool {
-        self.iter().any(|s| s.crosses(other))
     }
 
     /// Where two chains meet, in the order of our sides and then from left to right. A side
@@ -1209,10 +1159,6 @@ mod tests {
         assert_eq!(d.len(), 5);
         d.tidy();
         assert_eq!(d, c);
-        let [pre, mid, post] = c.split_between(pt(500, 10), pt(2010, 3000));
-        assert_eq!(pre.points(), [pt(0, 0), pt(500, 0)]);
-        assert_eq!(mid.points(), [pt(500, 0), pt(1000, 0), pt(2000, 1000), pt(2000, 3000)]);
-        assert_eq!(post.points(), [pt(2000, 3000), pt(2000, 5000)]);
     }
 
     #[test]

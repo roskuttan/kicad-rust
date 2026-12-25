@@ -75,6 +75,19 @@ impl Dir {
         Dir::between(s.a, s.b)
     }
 
+    pub fn all() -> impl Iterator<Item = Dir> {
+        (0..8).map(Dir::numbered)
+    }
+
+    /// Clockwise from north, 0 to 7.
+    pub fn numbered(number: usize) -> Dir {
+        Dir(Some(number as u8 % 8))
+    }
+
+    pub fn number(self) -> Option<usize> {
+        self.0.map(usize::from)
+    }
+
     pub fn is_some(self) -> bool {
         self.0.is_some()
     }
