@@ -553,6 +553,7 @@ dependencies = [
  "cosmic-text",
  "ecad-advice",
  "ecad-altium",
+ "ecad-autoroute",
  "ecad-board",
  "ecad-compute",
  "ecad-connect",

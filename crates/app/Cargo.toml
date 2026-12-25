@@ -11,6 +11,7 @@ name = "ecad-app"
 path = "src/main.rs"
 
 [dependencies]
+ecad-autoroute.workspace = true
 ecad-advice.workspace = true
 ecad-board.workspace = true
 ecad-compute.workspace = true

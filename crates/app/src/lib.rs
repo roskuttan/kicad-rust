@@ -3,6 +3,7 @@
 
 pub mod app;
 mod arrival;
+mod auto;
 mod book;
 pub mod camera;
 pub mod change;

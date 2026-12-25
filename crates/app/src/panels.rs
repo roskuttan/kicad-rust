@@ -289,7 +289,11 @@ impl App {
             None => self.stack_height(),
         };
         let lays = self.laying().is_some() && !self.is_dragging_copper();
-        let has_facts = !doc.selection.is_empty() || lays;
+        let auto = !doc.is_schematic()
+            && !lays
+            && self.shows_auto()
+            && (self.auto.is_busy() || doc.selection.is_empty());
+        let has_facts = !doc.selection.is_empty() || lays || auto;
         let most = if has_facts { rest.h * 0.56 } else { rest.h };
         let upper = rest.cut_top(list.min(most));
         match sheets {
@@ -304,6 +308,8 @@ impl App {
             }
             if lays {
                 self.track_panel(rest);
+            } else if auto {
+                self.auto_panel(rest);
             } else {
                 self.facts(rest);
             }

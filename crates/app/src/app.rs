@@ -1,6 +1,7 @@
 //! The app itself, without a window: takes events, gives frames.
 
 use crate::arrival::{self, Arrival};
+use crate::auto::Auto;
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::checks::Checks;
 use crate::document::{Document, Goal, Preset, Target, is_zone};
@@ -163,6 +164,7 @@ commands! {
     Check "Look for mistakes" "F7",
     Tidy "Tidy up the page" "Shift T",
     Update "Update the board from the schematic" "F8",
+    Route "Route all connections" "Shift X",
     Fill "Fill all copper areas again" "B",
     Make "Make the files for the board house" "Ctrl M",
     NextLoose "Go to the next open connection" "J",
@@ -216,7 +218,7 @@ impl Command {
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
                 || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
                 || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-                || matches!(self, Guide | Script | Check);
+                || matches!(self, Guide | Script | Check | Route);
         !looks
     }
 
@@ -322,6 +324,7 @@ pub struct App {
     pub review: Option<Review>,
     pub(crate) making: Option<Making>,
     pub(crate) tidying: Option<Tidying>,
+    pub auto: Auto,
     pub(crate) arrival: Option<Arrival>,
     /// Saving that waits, and what comes after it.
     pub(crate) saving: Option<Option<Next>>,
@@ -401,6 +404,7 @@ impl App {
             review: None,
             making: None,
             tidying: None,
+            auto: Auto::default(),
             arrival: None,
             saving: None,
             checks: Checks::default(),
@@ -531,6 +535,7 @@ impl App {
         self.doc = Some(doc);
         self.forget_checks();
         self.saving = None;
+        self.auto = Auto::default();
         if !again {
             self.camera.jump(view, self.insets());
         }
@@ -797,6 +802,7 @@ impl App {
             Command::Tidy => self.tidy_page(),
             Command::Check => self.checks.open = !self.checks.open,
             Command::Fill => self.fill_copper(),
+            Command::Route => self.route_all(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
@@ -884,6 +890,7 @@ impl App {
         self.hear_router();
         self.look_at_copper();
         self.save_at_last();
+        self.look_at_auto();
         self.finish_tidying();
         self.look_at_checks();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
@@ -1131,6 +1138,7 @@ impl App {
             (_, Key::Letter('w')) => Command::Wire,
             (_, Key::Letter('b')) if !self.on_schematic() => Command::Fill,
             (_, Key::Letter('b')) => Command::Bus,
+            (_, Key::Letter('x')) if mods.shift && !self.on_schematic() => Command::Route,
             (_, Key::Letter('x')) if !self.on_schematic() => Command::Track,
             (_, Key::Letter('x')) => Command::Unused,
             (_, Key::Delete | Key::Backspace) => Command::Delete,
@@ -1561,7 +1569,7 @@ impl App {
     pub fn next_change(&self) -> Option<f64> {
         let notice = self.notice.as_ref().map(|n| (n.until - self.now).max(0.0));
         let own = self.time_to_look().into_iter().chain(self.time_to_refine());
-        let own = own.chain(self.time_to_keep_scripts());
+        let own = own.chain(self.time_to_keep_scripts()).chain(self.time_to_count());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }
