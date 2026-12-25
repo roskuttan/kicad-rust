@@ -42,10 +42,15 @@ fn parts_are_placed_and_one_undo_takes_it_back() {
     p.waits_for_the_path();
     assert_eq!(p.app.guide.path().unwrap().step(Stage::Placement).state, State::Done);
 
+    // The tracks come by themselves, and go and come back with the layout.
+    p.waits_until("the tracks are there", |p| p.doc().board.tracks.len() > 1);
+    p.wait(0.1);
+
     // Another layout takes the place of the first, and is one step as well.
     p.app.choose_layout(1);
     assert!(apart(&p) < before / 4.0);
     p.command('z');
     assert_eq!(apart(&p), before);
+    assert_eq!(p.doc().board.tracks.len(), 0);
     p.presses(Key::Escape);
 }
