@@ -5,14 +5,15 @@ use crate::document::{Document, Target, only};
 use crate::update::BLANK as BLANK_BOARD;
 use ecad_board::Board;
 use ecad_geom::{Pt, Rect, pt};
-use ecad_library::{Libraries, Library, Symbol, SymbolInfo, SymbolLibrary};
+use ecad_library::search::{Query, Searchable};
+use ecad_library::{Libraries, Library, Scope, Symbol, SymbolInfo, SymbolLibrary};
 use ecad_render::Paint;
 use ecad_scene::{Scene, Source};
 use ecad_schematic::{Design, Page, Power, unescape};
 use ecad_sexpr::{Doc, NodeId};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Results that are listed.
@@ -70,6 +71,8 @@ pub(crate) const BLANK: &str = r#"(kicad_sch
 #[derive(Default)]
 pub(crate) struct Shelf {
     libraries: Vec<Library>,
+    /// The tables that footprints are taken from.
+    tables: Libraries,
     pub all: Vec<Known>,
     /// Libraries that could not be read, and why.
     pub failed: Vec<String>,
@@ -83,8 +86,8 @@ enum Origin {
     Library(usize, String),
     /// A page of the design, and the symbol there.
     Page(usize, NodeId),
-    /// A footprint in this file.
-    File(PathBuf),
+    /// A footprint of a library.
+    Footprint,
     /// Something that no library has.
     Nowhere,
 }
@@ -98,13 +101,8 @@ pub(crate) struct Known {
     pub info: SymbolInfo,
     /// How many times the design has it.
     pub used: usize,
-    /// What a search looks at, in lower case.
-    /// What people mean most of the time comes first.
-    usual: i32,
-    name: String,
-    library: String,
-    keywords: String,
-    description: String,
+    /// What a search looks at.
+    text: Searchable,
 }
 
 /// Something found, with the value that was asked for.
@@ -135,68 +133,12 @@ pub(crate) struct Sample {
 
 impl Known {
     fn new(origin: Origin, id: String, info: SymbolInfo, used: usize) -> Known {
-        let library = id.split_once(':').map_or("", |(l, _)| l).to_lowercase();
-        let has = |sizes: &str| info.name.contains(sizes);
-        let usual = match library.as_str() {
-            "device" => 260,
-            "power" | "connector_generic" | "switch" => 60,
-            // The sizes that are soldered most.
-            _ if has("_0603_") => 60,
-            _ if has("_0805_") => 55,
-            _ if has("_0402_") => 50,
-            _ if has("_1206_") => 45,
-            _ => 0,
-        };
-        Known {
-            origin,
-            used,
-            usual,
-            name: info.name.to_lowercase(),
-            library,
-            keywords: format!("{} {}", info.keywords, info.footprint).to_lowercase(),
-            description: info.description.to_lowercase(),
-            id,
-            info,
-        }
+        Known { origin, used, text: Searchable::new(&id, &info), id, info }
     }
 
     /// How well it fits all words, or `None` if one of them does not.
-    fn score(&self, words: &[String]) -> Option<i32> {
-        let mut sum = 0;
-        for w in words {
-            sum += self.fits(w)?;
-        }
-        Some(sum + self.weight())
-    }
-
-    fn weight(&self) -> i32 {
-        let used = if self.used > 0 { 300 } else { 0 };
-        self.usual + used - (self.name.len() as i32).min(60)
-    }
-
-    fn fits(&self, w: &str) -> Option<i32> {
-        let in_name = self.name.match_indices(w).map(|(at, _)| {
-            let before = self.name[..at].chars().next_back();
-            match (at, self.name.len() - w.len()) {
-                (0, 0) => 1000,
-                (0, _) => 700,
-                _ if before.is_none_or(|c| !c.is_alphanumeric()) => 480,
-                _ => 330,
-            }
-        });
-        let in_name = in_name.max();
-        if in_name.is_some_and(|s| s > 480) {
-            return in_name;
-        }
-        let word = |text: &str, whole: i32, start: i32| {
-            let words = text.split(|c: char| !c.is_alphanumeric() && c != '.' && c != '+');
-            words.filter(|t| t.starts_with(w)).map(|t| if t == w { whole } else { start }).max()
-        };
-        in_name
-            .max(word(&self.keywords, 460, 240))
-            .max(word(&self.library, 200, 160))
-            .max(word(&self.description, 220, 140))
-            .max(self.description.contains(w).then_some(40))
+    fn score(&self, words: &Query) -> Option<i32> {
+        Some(words.score(&self.text)? + if self.used > 0 { 300 } else { 0 })
     }
 }
 
@@ -235,13 +177,11 @@ impl Shelf {
         let libraries: Vec<Library> =
             all.symbols.into_iter().filter(|l| !l.disabled && !l.hidden).collect();
         let read = |(i, l): (usize, &Library)| -> Result<Vec<Known>, String> {
-            let library = l.read_symbols().map_err(|e| e.to_string())?;
-            let known = |name: &str| {
-                let info = library.info(name).ok()?;
-                let origin = Origin::Library(i, name.to_owned());
-                Some(Known::new(origin, format!("{}:{name}", l.name), info, 0))
+            let known = |(name, info): (String, SymbolInfo)| {
+                let id = format!("{}:{name}", l.name);
+                Known::new(Origin::Library(i, name), id, info, 0)
             };
-            Ok(library.names().filter_map(known).collect())
+            Ok(l.symbol_infos().map_err(|e| e.to_string())?.into_iter().map(known).collect())
         };
         let read: Vec<_> = libraries.par_iter().enumerate().map(read).collect();
         let mut shelf = Shelf { libraries, failed: all.warnings, ..Shelf::default() };
@@ -257,29 +197,22 @@ impl Shelf {
     /// Reads what there is to know about all footprints that a project in this folder can use.
     pub fn read_footprints(folder: &Path) -> Shelf {
         let all = Libraries::for_project(folder);
-        let libraries: Vec<Library> =
-            all.footprints.into_iter().filter(|l| !l.disabled && !l.hidden).collect();
-        let list = |l: &Library| match l.footprint_names() {
-            Ok(names) => Ok((l.name.clone(), l.path.clone().unwrap_or_default(), names)),
-            Err(e) => Err(e.to_string()),
+        let shown = |l: &&Library| !l.disabled && !l.hidden;
+        let libraries: Vec<&Library> = all.footprints.iter().filter(shown).collect();
+        let read = |l: &&Library| -> Result<Vec<Known>, String> {
+            let known = |(name, info): (String, SymbolInfo)| {
+                Known::new(Origin::Footprint, format!("{}:{name}", l.name), info, 0)
+            };
+            Ok(l.footprint_infos().map_err(|e| e.to_string())?.into_iter().map(known).collect())
         };
-        let mut shelf = Shelf { failed: all.warnings, ..Shelf::default() };
-        let mut files = Vec::new();
-        for outcome in libraries.par_iter().map(list).collect::<Vec<_>>() {
+        let mut shelf = Shelf { failed: all.warnings.clone(), ..Shelf::default() };
+        for outcome in libraries.par_iter().map(read).collect::<Vec<_>>() {
             match outcome {
-                Ok((library, folder, names)) => files.extend(names.into_iter().map(|name| {
-                    let path = folder.join(format!("{name}.kicad_mod"));
-                    (format!("{library}:{name}"), name, path)
-                })),
+                Ok(footprints) => shelf.all.extend(footprints),
                 Err(e) => shelf.failed.push(e),
             }
         }
-        let known = |(id, name, path): (String, String, PathBuf)| {
-            let mut info = std::fs::read_to_string(&path).map(|t| skim(&t)).unwrap_or_default();
-            info.name = name;
-            Known::new(Origin::File(path), id, info, 0)
-        };
-        shelf.all = files.into_par_iter().map(known).collect();
+        shelf.tables = all;
         shelf
     }
 
@@ -300,7 +233,7 @@ impl Shelf {
     /// Takes something out and pictures it.
     pub fn sample(&self, known: &Known) -> Result<Sample, String> {
         match &known.origin {
-            Origin::File(path) => Sample::footprint(path, known),
+            Origin::Footprint => Sample::footprint(&self.tables, known),
             _ => Sample::symbol(self.symbol(known, None)?, known.info.clone()),
         }
     }
@@ -309,6 +242,10 @@ impl Shelf {
     pub fn symbol(&self, known: &Known, design: Option<&Design>) -> Result<Symbol, String> {
         match &known.origin {
             Origin::Library(i, name) => {
+                let from = &self.libraries[*i];
+                if from.scope == Scope::BuiltIn {
+                    return from.symbol(name).map_err(|e| e.to_string());
+                }
                 let open = self.open.lock().ok().and_then(|o| o.clone());
                 let library = match open.filter(|(at, _)| at == i) {
                     Some((_, library)) => library,
@@ -323,7 +260,7 @@ impl Shelf {
                 };
                 library.symbol(name).map_err(|e| e.to_string())
             }
-            Origin::File(_) | Origin::Nowhere => Err("no library has it".to_owned()),
+            Origin::Footprint | Origin::Nowhere => Err("no library has it".to_owned()),
             Origin::Page(page, node) => {
                 let gone = || "it is no longer on its page".to_owned();
                 let (path, page) = design.and_then(|d| d.pages.get(*page)).ok_or_else(gone)?;
@@ -341,14 +278,19 @@ impl Shelf {
 
     /// The footprints that fit a part and what was typed, the best first.
     pub fn find_footprints(&self, used: &[Known], query: &str, fit: &Fit) -> Vec<Hit> {
-        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let words = Query::new(query);
+        let hits = self.fitting(used, &words, fit);
+        if hits.is_empty() { self.fitting(used, &words.loose(), fit) } else { hits }
+    }
+
+    fn fitting(&self, used: &[Known], words: &Query, fit: &Fit) -> Vec<Hit> {
         let known: HashMap<&str, usize> =
             used.iter().enumerate().map(|(i, k)| (k.id.as_str(), i)).collect();
         let judge = |k: &Known| -> Option<i32> {
             let bonus = fit.bonus(k);
             // Without words, only what is made for the part.
             let shown = !words.is_empty() || bonus >= FITS || k.used > 0;
-            Some(k.score(&words).filter(|_| shown)? + bonus)
+            Some(k.score(words).filter(|_| shown)? + bonus)
         };
         let own = used.iter().enumerate();
         let mut all: Vec<(i32, Place)> =
@@ -359,7 +301,7 @@ impl Shelf {
         };
         let found: Vec<_> = self.all.par_iter().enumerate().filter_map(new).collect();
         all.extend(found);
-        let name = |at: &Place| &self.known(used, *at).name;
+        let name = |at: &Place| &self.known(used, *at).text.name;
         all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| name(&a.1).cmp(name(&b.1))));
         all.truncate(MOST);
         all.into_iter().map(|(_, at)| Hit { at, value: None }).collect()
@@ -386,44 +328,47 @@ impl Shelf {
             }
             return hits;
         }
-        let lower: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
         let value = words.iter().position(|w| kind_of_value(w).is_some()).filter(|_| !power);
         let kind = value.and_then(|i| kind_of_value(words[i]));
-        let others: Vec<String> = lower
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| Some(*i) != value)
-            .map(|(_, w)| w.clone())
-            .collect();
-        let judge = |k: &Known| -> Option<(i32, bool)> {
-            if !right(k) {
-                return None;
+        let others: Vec<&str> =
+            words.iter().enumerate().filter(|(i, _)| Some(*i) != value).map(|(_, w)| *w).collect();
+        let (whole, others) = (Query::new(query), Query::new(&others.join(" ")));
+        let search = |whole: &Query, others: &Query| {
+            let judge = |k: &Known| -> Option<(i32, bool)> {
+                if !right(k) {
+                    return None;
+                }
+                let plain = k.score(whole).map(|s| (s, false));
+                let of_kind = kind.filter(|kind| k.info.reference == *kind && k.info.pins == 2);
+                let valued = of_kind.and_then(|kind| {
+                    // Without more words, the plainest part of the kind.
+                    let plainest = k.info.name == kind || (kind == "Y" && k.info.name == "Crystal");
+                    let bonus = if plainest { 600 } else { 100 };
+                    Some((k.score(others)? + bonus, true))
+                });
+                valued.max(plain)
+            };
+            let mut all: Vec<(i32, bool, Place)> = Vec::new();
+            for (i, k) in used.iter().enumerate() {
+                all.extend(judge(k).map(|(s, v)| (s, v, Place::Used(i))));
             }
-            let plain = k.score(&lower).map(|s| (s, false));
-            let of_kind = kind.filter(|kind| k.info.reference == *kind && k.info.pins == 2);
-            let valued = of_kind.and_then(|kind| {
-                // Without more words, the plainest part of the kind.
-                let plainest = k.info.name == kind || (kind == "Y" && k.info.name == "Crystal");
-                let bonus = if plainest { 600 } else { 100 };
-                Some((k.score(&others)? + bonus, true))
-            });
-            valued.max(plain)
+            let found: Vec<_> = self
+                .all
+                .par_iter()
+                .enumerate()
+                .filter_map(|(i, k)| judge(k).map(|(s, v)| (s, v, place(i))))
+                .filter(|(_, _, at)| matches!(at, Place::Shelf(_)))
+                .collect();
+            all.extend(found);
+            let name = |at: &Place| &self.known(used, *at).text.name;
+            all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| name(&a.2).cmp(name(&b.2))));
+            all.truncate(MOST);
+            all
         };
-        let mut all: Vec<(i32, bool, Place)> = Vec::new();
-        for (i, k) in used.iter().enumerate() {
-            all.extend(judge(k).map(|(s, v)| (s, v, Place::Used(i))));
+        let mut all = search(&whole, &others);
+        if all.is_empty() {
+            all = search(&whole.loose(), &others.loose());
         }
-        let found: Vec<_> = self
-            .all
-            .par_iter()
-            .enumerate()
-            .filter_map(|(i, k)| judge(k).map(|(s, v)| (s, v, place(i))))
-            .filter(|(_, _, at)| matches!(at, Place::Shelf(_)))
-            .collect();
-        all.extend(found);
-        let name = |at: &Place| &self.known(used, *at).name;
-        all.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| name(&a.2).cmp(name(&b.2))));
-        all.truncate(MOST);
         let value = value.map(|i| words[i].to_owned());
         let hit = |(_, valued, at)| Hit { at, value: value.clone().filter(|_| valued) };
         all.into_iter().map(hit).collect()
@@ -468,7 +413,7 @@ impl Fit {
     fn bonus(&self, k: &Known) -> i32 {
         let named = |f: &String| match f.contains(':') {
             true => matches(f, &k.id.to_lowercase()),
-            false => matches(f, &k.name),
+            false => matches(f, &k.text.name),
         };
         let mut bonus = 0;
         if self.filters.iter().any(named) {
@@ -498,37 +443,6 @@ fn matches(pattern: &str, name: &str) -> bool {
             let mut n = name.chars();
             n.next().is_some_and(|d| c == '?' || c == d) && matches(p.as_str(), n.as_str())
         }
-    }
-}
-
-/// Finds the description, the keywords and the pads in the text of a footprint's file. This is
-/// many times faster than to read all of it properly.
-fn skim(text: &str) -> SymbolInfo {
-    let after = |head: &str| -> String {
-        let Some(at) = text.find(head) else { return String::new() };
-        let rest = &text[at + head.len()..];
-        let mut out = String::new();
-        let mut letters = rest.chars();
-        while let Some(c) = letters.next() {
-            match c {
-                '"' => break,
-                '\\' => out.extend(letters.next()),
-                c => out.push(c),
-            }
-        }
-        out
-    };
-    let pads: HashSet<&str> = text
-        .match_indices("(pad ")
-        .filter_map(|(at, head)| text[at + head.len()..].split_whitespace().next())
-        .filter(|n| *n != "\"\"")
-        .collect();
-    SymbolInfo {
-        description: after("(descr \""),
-        keywords: after("(tags \""),
-        pins: pads.len(),
-        units: 1,
-        ..SymbolInfo::default()
     }
 }
 
@@ -583,14 +497,13 @@ pub(crate) fn used(design: &Design) -> Vec<Known> {
             Some(Known::new(Origin::Page(page, node), id.to_owned(), info, used))
         })
         .collect();
-    all.sort_by(|a, b| b.used.cmp(&a.used).then_with(|| a.name.cmp(&b.name)));
+    all.sort_by(|a, b| b.used.cmp(&a.used).then_with(|| a.text.name.cmp(&b.text.name)));
     all
 }
 
 impl Sample {
-    fn footprint(path: &Path, known: &Known) -> Result<Sample, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let source = Doc::parse(text).map_err(|e| e.to_string())?;
+    fn footprint(tables: &Libraries, known: &Known) -> Result<Sample, String> {
+        let source = tables.footprint(&known.id).map_err(|e| e.to_string())?.doc;
         let mut board = Board::parse(BLANK_BOARD).map_err(|e| e.to_string())?;
         let added = board.edit("", |e| e.add_footprint(&source, &known.id));
         added.map_err(|e| e.to_string())?;
@@ -664,15 +577,6 @@ mod tests {
         ] {
             assert_eq!(matches(pattern, name), fits, "{pattern} {name}");
         }
-    }
-
-    #[test]
-    fn the_text_of_a_footprint_tells_what_it_is() {
-        let text = r#"(footprint "A" (descr "3.5\" floppy") (tags "disk old")
-            (pad "1" smd rect) (pad "1" smd rect) (pad 2 smd rect) (pad "" np_thru_hole circle))"#;
-        let info = skim(text);
-        assert_eq!(info.description, "3.5\" floppy");
-        assert_eq!((info.keywords.as_str(), info.pins), ("disk old", 2));
     }
 
     #[test]

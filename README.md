@@ -29,6 +29,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `script` | Scripts that read and change boards and schematics, in [PartScript](https://github.com/roskuttan/PartScript). The guides for [boards](crates/script/GUIDE.md) and [schematics](crates/script/SHEET_GUIDE.md) are also for language models. In the app, F9 opens a panel to write and run them |
 | `space` | The board as a body in space, and where the models of its parts stand |
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
+| `library` | All symbols and footprints of the KiCad libraries in one small file inside the program, a search that understands order numbers and typing mistakes, and the libraries of a project |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `simulate` | the circuit of a schematic with the models of its parts: as a SPICE netlist, or simulated, with signals such as `P(U1)` and measurements |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
@@ -61,4 +62,5 @@ cargo run --release -p ecad-compare -- --fills path/to/boards
 cargo run --release -p ecad-sim --example against_ngspice -- circuit.cir
 ```
 
-Licensed under the GNU GPL, version 3 or later, like KiCad.
+Licensed under the GNU GPL, version 3 or later, like KiCad. The part libraries inside are by the KiCad
+library team, under [CC-BY-SA 4.0 with an exception for designs](crates/library/data/README.md).
