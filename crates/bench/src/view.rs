@@ -76,11 +76,7 @@ impl<'a> View<'a> {
         let is_unsure =
             matches!(kind, Kind::Chip | Kind::Resistor | Kind::Transistor | Kind::Connector);
         let is_regulator = || known::regulator(&names).is_some();
-        if is_unsure && count >= 3 && is_regulator() {
-            Kind::Regulator
-        } else {
-            kind
-        }
+        if is_unsure && count >= 3 && is_regulator() { Kind::Regulator } else { kind }
     }
 
     pub fn footprint(&self, part: u32) -> &'a Footprint {
@@ -142,10 +138,22 @@ impl<'a> View<'a> {
         out
     }
 
-    /// The pad where a part is joined to ground.
+    /// The pad where a part is joined to ground, or to the lower side of a battery.
     pub fn ground(&self, part: u32) -> End {
-        let pad = self.pads(part).find(|&r| self.kind(r) == NetKind::Ground);
+        let find = |fits: &dyn Fn(PadRef) -> bool| self.pads(part).find(|&r| fits(r));
+        let pad = find(&|r| self.kind(r) == NetKind::Ground)
+            .or_else(|| find(&|r| self.is_low(self.net(r))));
         pad.map_or(End::Ground, End::Pad)
+    }
+
+    /// Whether a net is called like the lower side of a battery that something can cut off from
+    /// ground: `BAT-`, `BATT_N`, `B-`.
+    pub fn is_low(&self, net: NetId) -> bool {
+        let name = self.net_name(net).rsplit('/').next().unwrap_or("").to_uppercase();
+        let ends = ["_NEG", "NEG", "_N", "_MINUS", "MINUS", "-"];
+        let bare = ends.iter().find_map(|end| name.strip_suffix(end));
+        let batteries = ["B", "BAT", "BATT", "BATTERY", "VBAT", "CELL", "PACK", "LIPO"];
+        bare.is_some_and(|b| batteries.contains(&b.trim_end_matches(['_', ' '])))
     }
 
     /// Whether only one part and capacitors are at a net, as where a chip makes a supply for itself.

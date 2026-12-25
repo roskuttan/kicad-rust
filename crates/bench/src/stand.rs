@@ -61,7 +61,25 @@ fn zener_volts(text: &str) -> Option<f64> {
     let by_code = coded("1N47", 4728, &SERIES)
         .or_else(|| coded("1N52", 5221, &OTHER))
         .or_else(|| coded("MMSZ52", 5221, &OTHER));
+    // `BZT52B15`, `BZX84-C5V1`, `MMSZ15T1G`, `MM3Z4V7`.
+    let by_name = || {
+        let mut words = text.split_whitespace();
+        words.find_map(|word| {
+            let rest = match word.strip_prefix("BZ") {
+                Some(rest) => rest.get(1..)?.split_once(['B', 'C'])?.1,
+                None => ["MMSZ", "MM3Z", "MM5Z"].iter().find_map(|p| word.strip_prefix(p))?,
+            };
+            let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+            let whole = digits(rest);
+            if !(1..=2).contains(&whole) {
+                return None;
+            }
+            let part = rest[whole..].strip_prefix('V').map_or("", |part| &part[..digits(part)]);
+            format!("{}.{part}", &rest[..whole]).trim_end_matches('.').parse::<f64>().ok()
+        })
+    };
     by_code
+        .or_else(by_name)
         .or_else(|| {
             // `5V1`, `C5V1`, `12V`, `B12`.
             let bytes: Vec<char> = text.chars().collect();
@@ -82,13 +100,6 @@ fn zener_volts(text: &str) -> Option<f64> {
                 text.trim_end_matches('.').parse::<f64>().ok()
             })
         })
-        .or_else(|| {
-            // `BZT52B15`, `BZX84C12`.
-            let word = text.split_whitespace().find(|w| w.starts_with("BZ"))?;
-            let at = 3 + word.get(3..)?.find(['B', 'C'])? + 1;
-            let end = word[at..].find(|c: char| !c.is_ascii_digit()).map_or(word.len(), |n| at + n);
-            word[at..end].parse::<f64>().ok()
-        })
         .filter(|v| (1.8..=200.0).contains(v))
 }
 
@@ -108,6 +119,14 @@ fn is_schottky(text: &str) -> bool {
     is_b || has(text, &SCHOTTKY)
 }
 
+/// Whether a text tells how warm a white is, as `3000K`.
+fn has_warmth(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric()).filter_map(|w| w.strip_suffix('K')).any(|w| {
+        let digits = w.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        digits.len() == 4 && digits.parse().is_ok_and(|n: u32| (1800..=7500).contains(&n))
+    })
+}
+
 /// The voltage at 10 mA of a light of this colour, and whether the colour is known.
 fn light(text: &str) -> (f64, bool) {
     let by = |words: &[&str]| {
@@ -116,7 +135,7 @@ fn light(text: &str) -> (f64, bool) {
     };
     if by(&["INFRARED", "IR"]) {
         (1.3, true)
-    } else if by(&["BLUE", "WHITE", "BLU", "WHT"]) {
+    } else if by(&["BLUE", "WHITE", "BLU", "WHT", "CW", "WW", "NW"]) || has_warmth(text) {
         (3.0, true)
     } else if by(&["GREEN", "GRN"]) {
         (2.4, true)
@@ -149,6 +168,14 @@ const NPN: [&str; 16] = [
 
 /// The pins of a transistor without names in a package that nearly all makers use the same way.
 fn usual_pins(about: &str, count: usize) -> &'static [(&'static str, &'static str)] {
+    // Two with their drains joined, for the protection of a cell.
+    if has(about, &["FS8205", "8205A", "8205S"]) {
+        return match count {
+            8 => &[("D", "1"), ("S1", "2"), ("G1", "4"), ("G2", "5"), ("S2", "6")],
+            6 => &[("S1", "1"), ("D", "2"), ("S2", "3"), ("G2", "4"), ("G1", "6")],
+            _ => &[],
+        };
+    }
     let is_small = has(about, &["SOT-23", "SOT23", "SC-70", "SC70", "SOT-323", "SOT323"]);
     let is_large = has(about, &["TO-220", "TO-252", "TO-263", "DPAK", "SOT-223", "TO-247"]);
     let is_field = has(about, &P_FIELD) || has(about, &N_FIELD);
@@ -452,14 +479,21 @@ impl Builder<'_> {
         let usual = usual_pins(about, v.by_number(part).len());
         let one = |letter: &str, n: &str| -> Option<PadRef> {
             let names = [format!("{letter}{n}"), format!("{n}{letter}")];
+            let names = &names;
             let has_name = |r: PadRef| {
                 let pin = v.pin(r);
                 // `S_1`, `S_2` are several pins of one source.
-                names.contains(&pin) || n.is_empty() && pin.split('_').next() == Some(letter)
+                names.contains(&pin)
+                    || n.is_empty() && pin.split('_').next() == Some(letter)
+                    || !n.is_empty()
+                        && letter == "D"
+                        && matches!(&*pin, "D" | "D12" | "D1D2" | "D1/D2")
             };
             let is_usual = |r: PadRef| {
-                let number = usual.iter().find(|u| u.0 == letter).map(|u| u.1);
-                n.is_empty() && v.pin(r).is_empty() && number == Some(&*v.roles.pad(r).number)
+                let own = usual.iter().find(|u| *u.0 == *names[0]);
+                let both = usual.iter().find(|u| letter == "D" && u.0 == "D");
+                let number = own.or(both).map(|u| u.1);
+                v.pin(r).is_empty() && number == Some(&*v.roles.pad(r).number)
             };
             v.pads(part).find(|&r| has_name(r)).or_else(|| v.pads(part).find(|&r| is_usual(r)))
         };
@@ -542,12 +576,20 @@ impl Builder<'_> {
         }
         // A battery that only keeps the clock alive gives nearly nothing.
         let is_kept = |pads: &[PadRef]| {
-            supplies.len() > 1 && is_called(&v.pin(pads[0]), &["VBAT", "VBACKUP", "VRTC", "VBCKP"])
+            supplies.len() > 1
+                && pads.iter().all(|&r| is_called(&v.pin(r), &["VBAT", "VBACKUP", "VRTC", "VBCKP"]))
         };
-        let count: usize = supplies.iter().filter(|p| !is_kept(p)).map(Vec::len).sum();
+        // The analog side of a processor takes little.
+        let is_program = known.is_some_and(|k| k.kind == ChipKind::Program);
+        let weight = |pads: &Vec<PadRef>| {
+            let analog = ["VDDA", "AVDD", "AVCC", "VREF", "VREF+", "ADC_AVDD", "USB_VDD"];
+            let is_small = is_program && pads.iter().all(|&r| is_called(&v.pin(r), &analog));
+            pads.len() as f64 * if is_small { 0.05 } else { 1.0 }
+        };
+        let sum: f64 = supplies.iter().filter(|p| !is_kept(p)).map(weight).sum();
         let ground = v.ground(part);
         for pads in &supplies {
-            let share = if is_kept(pads) { 1e-4 } else { pads.len() as f64 / count as f64 };
+            let share = if is_kept(pads) { 1e-4 } else { weight(pads) / sum };
             let does = Does::Load { normal: normal * share, most: most * share, volts: 1.0 };
             self.add(part, does, [End::Pad(pads[0]), ground]);
         }
@@ -559,6 +601,10 @@ impl Builder<'_> {
                     Grade::Known,
                     format!("only as a load: {amps}. What it does is up to its program"),
                 );
+            }
+            Some(ChipKind::Protector) => {
+                self.protect(part);
+                self.say(part, Grade::Known, format!("lets the battery through, and takes {amps}"));
             }
             Some(_) => self.say(part, Grade::Known, format!("only as a load: {amps}")),
             None => {
@@ -574,8 +620,10 @@ impl Builder<'_> {
         let fits = |r: PadRef| {
             let pad = v.roles.pad(r);
             let name = v.pin(r);
-            let is_other = matches!(v.kind(r), NetKind::Ground | NetKind::None) || v.is_out(r);
-            let is_below = is_called(&name, &["V-", "VEE", "VS-", "VSS"]);
+            let is_other = matches!(v.kind(r), NetKind::Ground | NetKind::None)
+                || v.is_out(r)
+                || v.is_low(v.net(r));
+            let is_below = is_called(&name, &["V-", "VEE", "VS-", "VSS", "GND"]);
             let gives = is_called(&name, &["OUT", "VOUT", "OUTPUT"]);
             if is_other || is_below || gives || !is_above(r) || v.is_own(v.net(r), part) {
                 return false;
@@ -696,6 +744,8 @@ mod tests {
             ("ZENER 3.6V", 3.6),
             ("BZT52B15SV-T", 15.0),
             ("BZX84C12", 12.0),
+            ("MMSZ15T1G SOD-123 2.4V TO 56V", 15.0),
+            ("MM3Z4V7", 4.7),
         ] {
             assert_eq!(zener_volts(text), Some(want), "{text}");
         }
@@ -705,5 +755,18 @@ mod tests {
     fn tells_diodes_apart() {
         assert!(is_schottky("B5817W_C7420328") && is_schottky("SS34") && is_schottky("BAT54C"));
         assert!(!is_schottky("1N4148") && !is_schottky("BAS16J_135"));
+    }
+
+    #[test]
+    fn knows_colours() {
+        for (text, volts, is_known) in [
+            ("CW5000K", 3.0, true),
+            ("LED 2700K", 3.0, true),
+            ("GREEN", 2.4, true),
+            ("LED_0603_1608METRIC", 1.9, false),
+            ("RED", 1.9, true),
+        ] {
+            assert_eq!(light(text), (volts, is_known), "{text}");
+        }
     }
 }
