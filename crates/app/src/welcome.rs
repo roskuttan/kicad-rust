@@ -80,7 +80,7 @@ impl App {
         self.ui.fill(window, 0.0, theme::GROUND);
         let mut rest = window;
         let is_narrow = window.w < NARROW;
-        let desk = if is_narrow { rest.cut_top(150.0) } else { rest.cut_left(SIDE) };
+        let desk = if is_narrow { rest.cut_top(208.0) } else { rest.cut_left(SIDE) };
         let click = self.desk(desk, is_narrow);
         let click = self.boards(rest).or(click);
         match click {
@@ -117,9 +117,14 @@ impl App {
         }
         let faint = text(theme::SMALL, theme::FAINT);
         self.ui.text(place.inset(12.0, 0.0), Side::Right, "Ctrl O", faint);
+        rest.cut_top(8.0);
+        let place = rest.cut_top(36.0);
+        if self.ui.side_button("bring a folder", place, "Bring over a folder") {
+            click = Some(Click::Run(Command::Bring));
+        }
         rest.cut_top(4.0);
-        let hint = "Or drop one of KiCad or Altium here";
-        self.ui.text(rest.cut_top(24.0), Side::Left, hint, text(theme::SMALL, theme::QUIET));
+        let hint = "Or drop files or folders here, from KiCad, Altium, Eagle or EasyEDA";
+        self.ui.paragraph(rest.cut_top(38.0), hint, 17.0, text(theme::SMALL, theme::QUIET));
         if let Some(name) = self.doc.as_ref().map(|d| d.name()) {
             rest.cut_top(8.0);
             let place = rest.cut_top(36.0);

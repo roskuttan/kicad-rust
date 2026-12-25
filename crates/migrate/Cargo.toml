@@ -15,5 +15,8 @@ rayon.workspace = true
 # Only reads, and in Rust.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
+[dev-dependencies]
+ecad-altium.workspace = true
+
 [lints]
 workspace = true

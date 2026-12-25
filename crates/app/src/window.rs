@@ -214,6 +214,7 @@ impl Open {
                     self.ask(proxy, script_dialog(dialog, folder), false);
                 }
                 Request::ChooseParts => self.choose_parts(proxy),
+                Request::ChooseFolder => self.choose_folder(proxy),
                 Request::NameScript(folder, name) => {
                     let dialog = rfd::AsyncFileDialog::new().set_title("Save the script");
                     let dialog = dialog.set_file_name(format!("{name}.kern"));
@@ -311,6 +312,23 @@ impl Open {
                 None => Call::Open(PathBuf::new()),
             };
             let _ = proxy.send_event(call);
+        });
+    }
+
+    /// Asks for a folder with designs of another program.
+    fn choose_folder(&mut self, proxy: &EventLoopProxy<Call>) {
+        if self.choosing {
+            return;
+        }
+        self.choosing = true;
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("A folder with designs and libraries of another program")
+            .set_parent(&self.window);
+        let answer = dialog.pick_folder();
+        let proxy = proxy.clone();
+        std::thread::spawn(move || {
+            let folder = pollster::block_on(answer).map(|f| f.path().to_owned());
+            let _ = proxy.send_event(Call::Open(folder.unwrap_or_default()));
         });
     }
 

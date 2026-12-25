@@ -17,5 +17,6 @@ mod look;
 mod run;
 mod unpack;
 
-pub use look::{Design, Plan};
+pub use look::{Design, Found, Plan};
 pub use run::{Done, LibraryDone, Progress, place_for};
+pub use unpack::is_packed;

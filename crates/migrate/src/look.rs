@@ -20,8 +20,8 @@ pub struct Plan {
     pub designs: Vec<Design>,
     /// Libraries of parts, each with its files. The path is as [`Design::shown`].
     pub libraries: Vec<Vec<Found>>,
-    /// How many schematics and boards open as they are.
-    pub own: usize,
+    /// Schematics and boards that open as they are.
+    pub own: Vec<Found>,
     /// Files of programs that we cannot read, by the names of the programs.
     pub others: BTreeMap<&'static str, Vec<PathBuf>>,
     /// Files that should be of use but are not, and why.
@@ -91,7 +91,7 @@ impl Plan {
                 Ok(None) => {}
                 Ok(Some(Kind::Design(more))) => designs.push((found, more)),
                 Ok(Some(Kind::Library)) => libraries.push(found),
-                Ok(Some(Kind::Own)) => plan.own += 1,
+                Ok(Some(Kind::Own)) => plan.own.push(found),
                 Ok(Some(Kind::Other(program))) => {
                     plan.others.entry(program).or_default().push(found.shown);
                 }

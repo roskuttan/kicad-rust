@@ -30,7 +30,9 @@ pub fn run(words: &[&str]) -> Outcome {
         let store = match parts {
             _ if !with_parts => None,
             Some(folder) => Some(Store::at(std::path::absolute(folder)?)),
-            None => Some(Store::of_user().ok_or("no folder for own parts is known: use --parts-to")?),
+            None => {
+                Some(Store::of_user().ok_or("no folder for own parts is known: use --parts-to")?)
+            }
         };
         return all(path, folder, store.as_ref());
     }
@@ -52,14 +54,16 @@ pub fn run(words: &[&str]) -> Outcome {
 fn all(source: &Path, folder: Option<&str>, store: Option<&Store>) -> Outcome {
     let plan = Plan::look(source, &|_| true)?;
     if plan.is_empty() {
-        let own = if plan.own > 0 { ". Those of KiCad open as they are" } else { "" };
+        let own = if !plan.own.is_empty() { ". Those of KiCad open as they are" } else { "" };
         let others: Vec<_> = plan.others.keys().copied().collect();
         let others = match others[..] {
             [] => String::new(),
             _ => format!(", but files of {}, which cannot be read yet", others.join(", ")),
         };
         let source = source.display();
-        return Err(format!("{source} has no designs or libraries to bring over{others}{own}").into());
+        return Err(
+            format!("{source} has no designs or libraries to bring over{others}{own}").into()
+        );
     }
     let folder = folder.map_or_else(|| place_for(source, None), PathBuf::from);
     let is_terminal = std::io::stderr().is_terminal();

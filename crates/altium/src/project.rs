@@ -11,7 +11,7 @@ use ecad_import::board::Footprint;
 use ecad_import::schematic::{PinKind, Schematic, SymbolItem, SymbolThing};
 use ecad_import::{Import, Level, PageNames, Report, Severity, join};
 use ecad_project::bus::is_bus;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Gives the content of a file by its path as another file of the design writes it.
 pub type Files<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
@@ -89,12 +89,24 @@ pub fn import_project(name: &str, data: &[u8], files: Files) -> Option<Import> {
             None => report.item(Level::Lost, missing, path),
         }
     }
-    s.sheets = with_sub_sheets(s.sheets, files);
+    // Boxes name files without the folder of their sheet.
+    let folders: BTreeSet<&str> = listing
+        .files(&["schdoc"])
+        .map(|f| &f[..f.len() - file_of(f).len()])
+        .filter(|folder| !folder.is_empty())
+        .collect();
+    let near = |path: &str| {
+        files(path).or_else(|| folders.iter().find_map(|f| files(&format!("{f}{path}"))))
+    };
+    s.sheets = with_sub_sheets(s.sheets, &near);
     let mut boards = Vec::new();
     for path in listing.files(&BOARDS) {
         let data = files(path).and_then(|d| Compound::read(&d));
         match data.and_then(|c| Document::read(&c)) {
-            Some(board) => boards.push((stem(file_of(path)), board)),
+            Some(board) => {
+                let file = file_of(path);
+                boards.push((file.rsplit_once('.').map_or(file, |(name, _)| name), board));
+            }
             None => report.item(Level::Lost, missing, path),
         }
     }

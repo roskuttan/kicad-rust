@@ -44,7 +44,10 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
 | `import` | What designs of other programs become: one model, one writer and a report of what differs, for all formats |
 | `altium` | Reads designs of Altium Designer: boards, schematics and whole projects |
+| `eagle` | Reads designs and libraries of Eagle, today's XML and the old binary files |
+| `easyeda` | Reads designs and libraries of EasyEDA, Standard and Pro |
 | `formats` | Knows the files of other programs and turns them into projects |
+| `migrate` | Brings over whole folders of other programs: every design becomes a project, every library one of the user's own |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings, nets, design rules, connections, copper and what the design check finds with those of the real KiCad |
 
@@ -53,6 +56,7 @@ cargo run --release -p ecad-app -- project.kicad_pro
 cargo run --release -p ecad-cli -- draw board.kicad_pcb board.png
 cargo run --release -p ecad-cli -- draw project.kicad_sch page.png
 cargo run --release -p ecad-cli -- import design.PrjPcb
+cargo run --release -p ecad-cli -- import path/to/old/work   # all designs and libraries in it
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
 cargo run --release -p ecad-cli -- simulate project.kicad_sch --run ".tran 1u 10m" --measure "RMS V(/out)"
 cargo run --release -p ecad-cli -- simulate board.kicad_pcb

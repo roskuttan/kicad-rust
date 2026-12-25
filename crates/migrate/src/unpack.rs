@@ -42,6 +42,13 @@ impl Drop for Unpacked {
     }
 }
 
+/// Whether there is a folder with designs in a zip.
+pub fn is_packed(path: &Path) -> bool {
+    let is_zip = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    let zip = || Some(zip::ZipArchive::new(io::BufReader::new(File::open(path).ok()?)).ok()?);
+    is_zip && zip().is_some_and(|zip| has(&zip, DESIGNS))
+}
+
 /// Whether there are parts in a zip, as part sites give them.
 pub fn has_parts(path: &Path) -> bool {
     const PARTS: &[&str] = &["schlib", "pcblib", "intlib", "lbr", "kicad_sym", "kicad_mod"];
