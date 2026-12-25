@@ -24,11 +24,11 @@ fn pin(net: u32, at: Pt) -> Pin {
 }
 
 fn signal() -> Net {
-    Net { pitch: 400_000, plane: false }
+    Net { pitch: 400_000, plane: false, extra: 0 }
 }
 
 fn random(dice: &mut Dice) -> Layout {
-    let nets = (0..60).map(|i| Net { plane: i == 0, ..signal() }).collect();
+    let nets = (0..60).map(|i| Net { plane: i == 0, extra: i % 3 * 37, ..signal() }).collect();
     let mut pins: Vec<Pin> = (0..400).map(|_| pin(dice.upto(60) as u32, dice.point(50 * MM))).collect();
     pins[7].net = None;
     let blocks = vec![Block { area: Rect { min: pt(0, 0), max: pt(9 * MM, 9 * MM) }, layers: 3 }];
