@@ -7,11 +7,13 @@
 mod bond;
 mod net;
 mod part;
+mod pins;
 pub mod value;
 
 pub use bond::{Bond, BondKind};
 pub use net::NetKind;
 pub use part::Kind;
+pub use pins::Pins;
 
 use ecad_board::{Board, Footprint, NetId, PadKind};
 use ecad_geom::Pt;
@@ -92,26 +94,35 @@ impl Drawn {
     }
 }
 
-fn read_part(board: &Board, f: &Footprint, sheet: u32) -> Part {
+fn read_part(board: &Board, i: usize, sheet: u32, pins: &Pins) -> Part {
+    let f = &board.footprints[i];
     let doc = &board.doc;
     let text = |n: NodeId, name: &str| {
         let arg = doc.find(n, name).and_then(|n| doc.arg(n, 0));
         arg.map_or(String::new(), |a| doc.text(a).into_owned())
     };
     // Chips have pins with names, connectors only numbers.
+    let known = |p: &ecad_board::Pad| pins.get(i, &p.number);
+    let function = |p: &ecad_board::Pad| {
+        known(p).map_or_else(|| text(p.node, "pinfunction"), |known| known.0.clone())
+    };
     let named = |p: &ecad_board::Pad| {
-        let name = text(p.node, "pinfunction");
+        let name = function(p);
         let name = name.trim_start_matches("Pin_").trim_start_matches("P");
         !name.is_empty() && name != p.number && !name.starts_with(&format!("{}_", p.number))
     };
-    let has_functions = f.pads.iter().any(|p| doc.find(p.node, "pinfunction").is_some());
+    let has_functions =
+        pins.has(i) || f.pads.iter().any(|p| doc.find(p.node, "pinfunction").is_some());
     let has_names = !has_functions || f.pads.iter().any(named);
     let pads = f.pads.iter().map(|p| Pad {
         node: p.node,
         number: p.number.clone(),
         net: p.net,
-        function: text(p.node, "pinfunction"),
-        pin: text(p.node, "pintype").split('+').next().and_then(PinKind::parse),
+        function: function(p),
+        pin: known(p).map_or_else(
+            || text(p.node, "pintype").split('+').next().and_then(PinKind::parse),
+            |known| Some(known.1),
+        ),
         at: f.transform.invert(p.position),
     });
     Part {
@@ -130,6 +141,11 @@ impl Roles {
     }
 
     pub fn with_hints(board: &Board, drawn: &Drawn) -> Roles {
+        Roles::with_pins(board, drawn, &Pins::default())
+    }
+
+    /// `pins` fills in names of pins that the file of the board lacks.
+    pub fn with_pins(board: &Board, drawn: &Drawn, pins: &Pins) -> Roles {
         let mut sheets: HashMap<String, u32> = HashMap::new();
         let mut sheet = |f: &Footprint| {
             let doc = &board.doc;
@@ -140,9 +156,9 @@ impl Roles {
             *sheets.entry(sheet).or_insert(next)
         };
         let mut parts: Vec<Part> = Vec::with_capacity(board.footprints.len());
-        for f in &board.footprints {
+        for (i, f) in board.footprints.iter().enumerate() {
             let sheet = sheet(f);
-            parts.push(read_part(board, f, sheet));
+            parts.push(read_part(board, i, sheet, pins));
         }
         let mut nets: Vec<Net> = vec![Net { kind: NetKind::Signal, pads: Vec::new() }; board.nets.len()];
         for (i, f) in board.footprints.iter().enumerate() {

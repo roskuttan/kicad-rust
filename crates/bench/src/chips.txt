@@ -263,6 +263,9 @@ IS31 chip 5 200
 TLC59 chip 10 20
 WS28 chip 3 45
 SK68 chip 3 45
+SK98 chip 3 60
+APA10 chip 3 60
+IM69D chip 1 1.3
 APA10 chip 3 45
 SSD1306 chip 12 25
 A4988 chip 5 8

@@ -28,6 +28,7 @@ mod heat;
 mod input;
 mod known;
 mod note;
+mod pins;
 mod stand;
 mod state;
 mod view;
@@ -35,6 +36,7 @@ mod view;
 pub use element::{Curve, Does, Element, End};
 pub use input::Input;
 pub use note::Note;
+pub use pins::pins;
 pub use state::{State, Supply};
 
 use ecad_board::{Board, NetId};

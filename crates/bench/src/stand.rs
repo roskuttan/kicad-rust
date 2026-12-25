@@ -138,6 +138,30 @@ const PNP: [&str; 29] = [
     "A92", "TIP32", "TIP42", "BD136", "BD138", "BD140", "S9012", "S9015", "2SA",
 ];
 
+const N_FIELD: [&str; 22] = [
+    "MOSFET", "NMOS", "N-MOS", "N-CH", "N CH", "NCH", "AO34", "AOD", "SI23", "2N700", "BSS138",
+    "BSS123", "BS170", "DMN", "DMG", "IRLML", "IRLZ", "IRF", "FDN", "NTR", "CJ2302", "SQJ",
+];
+const NPN: [&str; 16] = [
+    "NPN", "MMBT", "BC54", "BC81", "BC84", "BC33", "2N39", "2N22", "S8050", "SS8050", "S9013",
+    "S9014", "TIP31", "TIP41", "BD13", "2SC",
+];
+
+/// The pins of a transistor without names in a package that nearly all makers use the same way.
+fn usual_pins(about: &str, count: usize) -> &'static [(&'static str, &'static str)] {
+    let is_small = has(about, &["SOT-23", "SOT23", "SC-70", "SC70", "SOT-323", "SOT323"]);
+    let is_large = has(about, &["TO-220", "TO-252", "TO-263", "DPAK", "SOT-223", "TO-247"]);
+    let is_field = has(about, &P_FIELD) || has(about, &N_FIELD);
+    let is_bipolar = has(about, &PNP) || has(about, &NPN);
+    match (is_field, is_bipolar) {
+        (true, false) if is_small && count == 3 => &[("G", "1"), ("S", "2"), ("D", "3")],
+        (true, false) if is_large && count <= 4 => &[("G", "1"), ("D", "2"), ("S", "3")],
+        (false, true) if is_small && count == 3 => &[("B", "1"), ("E", "2"), ("C", "3")],
+        (false, true) if is_large && count <= 4 => &[("B", "1"), ("C", "2"), ("E", "3")],
+        _ => &[],
+    }
+}
+
 /// Several resistors in one package that looks like a chip.
 pub(crate) const RESISTORS: [&str; 4] =
     ["R_ARRAY", "R_NETWORK", "RESISTOR NETWORK", "RESISTOR ARRAY"];
@@ -425,9 +449,19 @@ impl Builder<'_> {
     fn transistor(&mut self, part: u32, about: &str) {
         let v = self.view;
         // Two in one package have numbers behind the letters.
+        let usual = usual_pins(about, v.by_number(part).len());
         let one = |letter: &str, n: &str| -> Option<PadRef> {
             let names = [format!("{letter}{n}"), format!("{n}{letter}")];
-            v.pads(part).find(|&r| names.contains(&v.pin(r)))
+            let has_name = |r: PadRef| {
+                let pin = v.pin(r);
+                // `S_1`, `S_2` are several pins of one source.
+                names.contains(&pin) || n.is_empty() && pin.split('_').next() == Some(letter)
+            };
+            let is_usual = |r: PadRef| {
+                let number = usual.iter().find(|u| u.0 == letter).map(|u| u.1);
+                n.is_empty() && v.pin(r).is_empty() && number == Some(&*v.roles.pad(r).number)
+            };
+            v.pads(part).find(|&r| has_name(r)).or_else(|| v.pads(part).find(|&r| is_usual(r)))
         };
         let mut found = 0;
         let mut says = "";

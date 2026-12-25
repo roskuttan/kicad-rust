@@ -1,8 +1,9 @@
 use ecad_bench::{Bench, Grade, Settings, State, Work, amps, three};
 use ecad_board::{Board, NetId};
 use ecad_intent::Intent;
-use ecad_roles::Roles;
+use ecad_roles::{Drawn, Pins, Roles};
 use ecad_rules::{NoShapes, Rules};
+use ecad_schematic::Design;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -100,7 +101,15 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let (variant, options) = crate::variants::taken(options)?;
     let options = Options::read(&options)?;
     let board = crate::variants::board(Path::new(file), variant)?;
-    let roles = Roles::of(&board);
+    // Files that other programs write often have no names of pins.
+    let pins = if board.footprints.iter().any(|f| Pins::are_missing(&board, f)) {
+        let schematic = Path::new(file).with_extension("kicad_sch");
+        let design = schematic.exists().then(|| Design::load(&schematic).ok()).flatten();
+        ecad_bench::pins(&board, design.as_ref())
+    } else {
+        Pins::default()
+    };
+    let roles = Roles::with_pins(&board, &Drawn::default(), &pins);
     let rules = Rules::load(&board, &NoShapes);
     let intent = Intent::of(&board, &roles, &rules);
     let bench = Bench::new(&board, &roles, &intent, &options.settings(&board, &roles)?);

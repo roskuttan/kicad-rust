@@ -33,6 +33,9 @@ pub fn is_called(name: &str, words: &[&str]) -> bool {
     own.any(|w| words.contains(&w) || words.contains(&&*bare(w)))
 }
 
+const DIODES: [&str; 10] =
+    ["ZENER", "SCHOTTKY", "DIODE", "MMSZ", "BZT", "BZX", "1N4", "1N5", "SOD-123", "SOD-323"];
+
 fn has_any(text: &str, words: &[&str]) -> bool {
     words.iter().any(|w| text.contains(w))
 }
@@ -61,10 +64,19 @@ impl<'a> View<'a> {
     /// What kind of part it is. Names of regulators tell more than the letters of a reference.
     pub fn part_kind(&self, part: u32) -> Kind {
         let kind = self.part(part).kind;
+        let names = self.names(part);
+        let count = self.by_number(part).len();
+        if kind == Kind::Led && count > 2 && known::chip(&names).is_some() {
+            // Lights with a chip inside, which hang on their supply.
+            return Kind::Chip;
+        }
+        if kind == Kind::Chip && count == 2 && has_any(&names, &DIODES) {
+            return Kind::Diode;
+        }
         let is_unsure =
             matches!(kind, Kind::Chip | Kind::Resistor | Kind::Transistor | Kind::Connector);
-        let is_regulator = || known::regulator(&self.names(part)).is_some();
-        if is_unsure && self.by_number(part).len() >= 3 && is_regulator() {
+        let is_regulator = || known::regulator(&names).is_some();
+        if is_unsure && count >= 3 && is_regulator() {
             Kind::Regulator
         } else {
             kind
