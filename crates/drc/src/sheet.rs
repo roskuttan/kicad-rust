@@ -85,7 +85,7 @@ impl<'a> Sheet<'a> {
 }
 
 /// Tables with their cells, anything else alone. The flag tells which are cells.
-fn with_cells(item: Item<'_>) -> impl Iterator<Item = (Item<'_>, bool)> {
+pub(crate) fn with_cells(item: Item<'_>) -> impl Iterator<Item = (Item<'_>, bool)> {
     let (footprint, cells) = match item {
         Item::Table(f, t) => (f, &t.cells[..]),
         _ => (None, &[][..]),
@@ -140,7 +140,7 @@ impl<'a> Thing<'a> {
 }
 
 impl<'a> Pour<'a> {
-    fn new(zone: Item<'a>, parts: Vec<Arc<Area>>) -> Option<Pour<'a>> {
+    pub fn new(zone: Item<'a>, parts: Vec<Arc<Area>>) -> Option<Pour<'a>> {
         let Item::Zone(_, z) = zone else { return None };
         let bounds = parts.iter().map(|p| p.bounds()).fold(Rect::EMPTY, Rect::union);
         let is_copper = z.keepout.is_none() && parts.iter().any(|p| !p.is_empty());
