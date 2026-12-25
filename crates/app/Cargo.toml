@@ -11,6 +11,7 @@ name = "ecad-app"
 path = "src/main.rs"
 
 [dependencies]
+ecad-advice.workspace = true
 ecad-board.workspace = true
 ecad-compute.workspace = true
 ecad-connect.workspace = true
@@ -18,6 +19,7 @@ ecad-edit.workspace = true
 ecad-erc.workspace = true
 ecad-fab.workspace = true
 ecad-fill.workspace = true
+ecad-formats.workspace = true
 ecad-geom.workspace = true
 ecad-guide.workspace = true
 ecad-library.workspace = true
@@ -46,6 +48,7 @@ winit = "0.30.13"
 zeno = "0.3"
 
 [dev-dependencies]
+ecad-altium.workspace = true
 png = "0.18"
 
 [lints]

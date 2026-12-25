@@ -165,9 +165,12 @@ impl<'a> Maker<'a> {
 
     /// Keeps a rule as a comment and tells about it.
     fn cannot(&mut self, r: &Rule, word: Option<&str>) {
-        let text = "Design rules that KiCad's rules can not express. They are kept as comments in the rules file";
+        let text =
+            "Design rules that do not exist here. They are kept as comments in the rules file";
         let word = word.map_or(String::new(), |w| format!(" ({w})"));
-        self.report.item(Level::Lost, text, format!("{}: {}{word}", r.kind, r.name));
+        let kind =
+            if r.name.starts_with(&r.kind) { String::new() } else { format!("{}: ", r.kind) };
+        self.report.item(Level::Lost, text, format!("{kind}{}{word}", r.name));
         let settings: Vec<String> = {
             const SHOWN: [&str; 13] = [
                 "GAP",
@@ -494,7 +497,7 @@ impl<'a> Maker<'a> {
         for (name, p, n) in &self.called.classes.pair_nets {
             let (p, n) = ((self.called.net)(p), (self.called.net)(n));
             if !is_pair(&p, &n) {
-                let text = "Differential pairs KiCad does not see as such, as their nets do not differ in + and - or P and N";
+                let text = "Differential pairs that are not seen as such here, as their nets do not differ in + and - or P and N";
                 self.report.item(Level::Changed, text, format!("{name} ({p}, {n})"));
             }
         }
