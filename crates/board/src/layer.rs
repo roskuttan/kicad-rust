@@ -62,10 +62,7 @@ impl Layer {
             let n: u8 = n.parse().ok()?;
             return (1..=45).contains(&n).then(|| Layer(37 + 2 * n));
         }
-        TECHNICAL
-            .iter()
-            .find(|(_, n)| *n == name)
-            .map(|(id, _)| Layer(*id))
+        TECHNICAL.iter().find(|(_, n)| *n == name).map(|(id, _)| Layer(*id))
     }
 
     pub fn name(self) -> String {
@@ -82,9 +79,7 @@ impl Layer {
 
     /// Whether it is seen from the back of the board.
     pub fn is_back(self) -> bool {
-        TECHNICAL
-            .iter()
-            .any(|(id, name)| *id == self.0 && name.starts_with("B."))
+        TECHNICAL.iter().any(|(id, name)| *id == self.0 && name.starts_with("B."))
     }
 
     /// One of the layers without a fixed use, `User.1` and on.
@@ -200,10 +195,7 @@ impl LayerSet {
 
     /// A name from a `(layers ...)` list, which may stand for several layers.
     pub fn from_mask(name: &str) -> Option<LayerSet> {
-        if let Some(n) = name
-            .strip_prefix("Inner")
-            .and_then(|n| n.strip_suffix(".Cu"))
-        {
+        if let Some(n) = name.strip_prefix("Inner").and_then(|n| n.strip_suffix(".Cu")) {
             // The first s-expression boards counted inner layers from the back.
             let n: u32 = n.parse().ok()?;
             return Layer::inner(15u32.checked_sub(n)?).map(|l| LayerSet::of(&[l]));

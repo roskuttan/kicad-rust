@@ -82,11 +82,7 @@ fn main() -> ExitCode {
                     } else {
                         println!(
                             "{name:<44} {:<12} {:7.3} %   only ours {:<8} only KiCad {:<8} of {}",
-                            o.layer.name(),
-                            share * 100.0,
-                            o.ours,
-                            o.theirs,
-                            o.total
+                            o.layer.name(), share * 100.0, o.ours, o.theirs, o.total
                         );
                     }
                 }
@@ -95,11 +91,7 @@ fn main() -> ExitCode {
         }
     }
     println!("{checked} boards, {layers} layers, {good} the same");
-    if good == layers {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    if good == layers { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
 /// `path` itself, or every board below it.
@@ -125,24 +117,15 @@ fn compare(path: &Path, newest: u32, save: Option<&Path>, renderer: &Mutex<Rende
         return Ok(None);
     }
     let scene = ecad_scene::build(&board);
-    let stem = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let unique = path
-        .to_string_lossy()
-        .bytes()
-        .fold(0u64, |h, b| h.wrapping_mul(31) + b as u64);
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let unique = path.to_string_lossy().bytes().fold(0u64, |h, b| h.wrapping_mul(31) + b as u64);
     let work = std::env::temp_dir().join(format!("ecad-compare-{}-{unique:x}", std::process::id()));
     std::fs::create_dir_all(&work)?;
     let mut out = Vec::new();
     let mut failure = None;
     for def in &board.layers {
         let layer = def.layer;
-        let Some(sheet) = scene.sheet(Surface::Layer(layer)) else {
-            continue;
-        };
+        let Some(sheet) = scene.sheet(Surface::Layer(layer)) else { continue };
         let mut area = Rect::EMPTY;
         for b in &sheet.bars {
             area = area.union(b.bounds());
@@ -163,20 +146,15 @@ fn compare(path: &Path, newest: u32, save: Option<&Path>, renderer: &Mutex<Rende
                 break;
             }
         };
-        let paint = Paint {
-            surface: Surface::Layer(layer),
-            color: [1.0; 4],
-        };
+        let paint = Paint { surface: Surface::Layer(layer), color: [1.0; 4] };
         let ours: Vec<u8> = {
             let mut r = renderer.lock().map_err(|_| "the renderer failed earlier")?;
             let model = r.upload(&scene);
             let pixels = r.image(&model, &view, [0.0, 0.0, 0.0, 1.0], &[paint])?;
             pixels.chunks_exact(4).map(|p| p[0]).collect()
         };
-        let (only_ours, only_theirs) = (
-            unmatched(&ours, &theirs, &view),
-            unmatched(&theirs, &ours, &view),
-        );
+        let (only_ours, only_theirs) =
+            (unmatched(&ours, &theirs, &view), unmatched(&theirs, &ours, &view));
         let count = |v: &[bool]| v.iter().filter(|&&d| d).count();
         let outcome = Outcome {
             layer,
@@ -241,34 +219,18 @@ fn plot(
     let svg = work.join("layer.svg");
     let _ = std::fs::remove_file(&svg);
     let mut command = kicad();
-    command.args([
-        "pcb",
-        "export",
-        "svg",
-        "--black-and-white",
-        "--exclude-drawing-sheet",
-    ]);
+    command.args(["pcb", "export", "svg", "--black-and-white", "--exclude-drawing-sheet"]);
     command.args(["--page-size-mode", "1", "--drill-shape-opt", "0"]);
     if let Ok(more) = std::env::var("KICAD_CLI_ARGS") {
         command.args(more.split_whitespace());
     }
-    let output = command
-        .arg("--layers")
-        .arg(layer.name())
-        .arg("-o")
-        .arg(&svg)
-        .arg(board)
-        .output()?;
+    let output = command.arg("--layers").arg(layer.name()).arg("-o").arg(&svg).arg(board).output()?;
     let Ok(text) = std::fs::read_to_string(&svg) else {
         let error = String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout);
         return Err(format!("KiCad could not draw it: {}", error.trim()).into());
     };
-    let tree = usvg::Tree::from_str(
-        &text,
-        &usvg::Options::default(),
-        &usvg::Resolvers::default(),
-    )?;
+    let tree = usvg::Tree::from_str(&text, &usvg::Options::default(), &usvg::Resolvers::default())?;
     let mut picture = tiny_skia::Pixmap::new(view.width, view.height).ok_or("empty picture")?;
     // One SVG pixel is 1/96 inch.
     let scale = view.scale * 25.4e6 / 96.0;

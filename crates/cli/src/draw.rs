@@ -61,10 +61,7 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
     lap("draw");
     save_png(picture, &pixels, view.width, view.height)?;
     let counts = scene.counts();
-    println!(
-        "{} shapes and {} triangles, drawn by {card}",
-        counts.bars, counts.triangles
-    );
+    println!("{} shapes and {} triangles, drawn by {card}", counts.bars, counts.triangles);
     if !scene.bad_outlines.is_empty() {
         println!("{} outlines have a wrong area", scene.bad_outlines.len());
     }

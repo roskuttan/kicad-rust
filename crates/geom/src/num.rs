@@ -5,13 +5,8 @@ use crate::{Nm, round};
 pub fn parse_mm(s: &str) -> Option<Nm> {
     exact(s.as_bytes()).or_else(|| {
         // Rust would also accept "inf" and "nan".
-        let number = s
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b));
-        number
-            .then(|| s.parse::<f64>().ok())
-            .flatten()
-            .map(|v| round(v * 1e6))
+        let number = s.bytes().all(|b| b.is_ascii_digit() || b"+-.eE".contains(&b));
+        number.then(|| s.parse::<f64>().ok()).flatten().map(|v| round(v * 1e6))
     })
 }
 

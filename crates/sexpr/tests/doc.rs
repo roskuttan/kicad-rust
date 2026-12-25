@@ -51,10 +51,7 @@ fn edits() {
     d.append(root, extra);
     let z = d.new_atom("z");
     d.insert_after(name, z);
-    assert_eq!(
-        d.write(Style::Normal),
-        "(net \"V\\\"CC\" z\n\t(keep me)\n\t(uuid \"abc\")\n)\n"
-    );
+    assert_eq!(d.write(Style::Normal), "(net \"V\\\"CC\" z\n\t(keep me)\n\t(uuid \"abc\")\n)\n");
 }
 
 #[test]
@@ -84,41 +81,20 @@ fn deep_nesting_does_not_overflow_the_stack() {
 #[test]
 fn errors_say_where() {
     let e = Doc::parse("(a\n  \"never ends)").unwrap_err();
-    assert_eq!(
-        (e.kind, e.line, e.column),
-        (ErrorKind::UnterminatedString, 2, 3)
-    );
-    assert_eq!(
-        Doc::parse("(a\n (b)").unwrap_err().kind,
-        ErrorKind::UnclosedList
-    );
-    assert_eq!(
-        doc("(a)\n )").trailing_text().map(|e| (e.line, e.column)),
-        Some((2, 2))
-    );
+    assert_eq!((e.kind, e.line, e.column), (ErrorKind::UnterminatedString, 2, 3));
+    assert_eq!(Doc::parse("(a\n (b)").unwrap_err().kind, ErrorKind::UnclosedList);
+    assert_eq!(doc("(a)\n )").trailing_text().map(|e| (e.line, e.column)), Some((2, 2)));
     assert_eq!(Doc::parse(")").unwrap_err().kind, ErrorKind::ExpectedList);
     assert_eq!(Doc::parse("a").unwrap_err().kind, ErrorKind::ExpectedList);
     assert_eq!(Doc::parse(" \n").unwrap_err().kind, ErrorKind::Empty);
-    assert_eq!(
-        Doc::parse("(a \"x\\").unwrap_err().kind,
-        ErrorKind::UnterminatedString
-    );
+    assert_eq!(Doc::parse("(a \"x\\").unwrap_err().kind, ErrorKind::UnterminatedString);
 }
 
 #[test]
 fn reads_rule_files() {
     let (d, roots) = Doc::parse_many("(version 1)\n# why\n(rule a)\n(rule b)").unwrap();
-    assert_eq!(
-        roots
-            .iter()
-            .map(|&r| d.head(r).unwrap())
-            .collect::<Vec<_>>(),
-        ["version", "rule", "rule"]
-    );
-    assert_eq!(
-        Doc::parse_many("(a) b").unwrap_err().kind,
-        ErrorKind::ExpectedList
-    );
+    assert_eq!(roots.iter().map(|&r| d.head(r).unwrap()).collect::<Vec<_>>(), ["version", "rule", "rule"]);
+    assert_eq!(Doc::parse_many("(a) b").unwrap_err().kind, ErrorKind::ExpectedList);
 }
 
 #[test]

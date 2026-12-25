@@ -13,10 +13,7 @@ const DEEPEST: u32 = 100;
 
 /// The result as it reads in a text, or `None` if the formula makes no sense.
 pub fn evaluate(formula: &str) -> Option<String> {
-    let mut p = Parser {
-        rest: formula,
-        depth: 0,
-    };
+    let mut p = Parser { rest: formula, depth: 0 };
     let value = p.comparison()?;
     p.skip_space();
     p.rest.is_empty().then(|| value.text())
@@ -260,20 +257,13 @@ impl<'a> Parser<'a> {
     }
 
     fn at_exponent(&self) -> bool {
-        let Some(rest) = self.rest.strip_prefix(['e', 'E']) else {
-            return false;
-        };
-        rest.strip_prefix(['+', '-'])
-            .unwrap_or(rest)
-            .starts_with(|c: char| c.is_ascii_digit())
+        let Some(rest) = self.rest.strip_prefix(['e', 'E']) else { return false };
+        rest.strip_prefix(['+', '-']).unwrap_or(rest).starts_with(|c: char| c.is_ascii_digit())
     }
 
     /// `k` in `4k7`, unless the letters are a unit.
     fn prefix(&mut self) -> Option<f64> {
-        let word = &self.rest[..self
-            .rest
-            .find(|c| !is_unit_letter(c))
-            .unwrap_or(self.rest.len())];
+        let word = &self.rest[..self.rest.find(|c| !is_unit_letter(c)).unwrap_or(self.rest.len())];
         if self.at_exponent() || unit(word).is_some() {
             return None;
         }
@@ -293,14 +283,7 @@ impl<'a> Parser<'a> {
             'P' => 1e15,
             'E' => 1e18,
             // These only mark where the point goes, as in `4R7`.
-            'R' | 'F'
-                if !chars
-                    .clone()
-                    .next()
-                    .is_some_and(|c| c.is_alphabetic() || c == '_') =>
-            {
-                1.0
-            }
+            'R' | 'F' if !chars.clone().next().is_some_and(|c| c.is_alphabetic() || c == '_') => 1.0,
             _ => return None,
         };
         self.rest = chars.as_str();
@@ -358,11 +341,7 @@ fn call(name: &str, args: &[Value]) -> Option<Value> {
         }
         ("replace", 3) => {
             let (whole, from) = (text(0)?, text(1)?);
-            let done = if from.is_empty() {
-                whole
-            } else {
-                whole.replace(&from, &text(2)?)
-            };
+            let done = if from.is_empty() { whole } else { whole.replace(&from, &text(2)?) };
             return Some(Value::Text(done));
         }
         ("if", 3) => return args.get(if n(0)? != 0.0 { 1 } else { 2 }).cloned(),
@@ -427,10 +406,7 @@ fn series_value(how: &str, value: f64, series: &str) -> Option<f64> {
         },
         _ => {
             let off = |v: &&f64| (**v - wanted).abs();
-            (
-                *values.iter().min_by(|a, b| off(a).total_cmp(&off(b)))?,
-                decade,
-            )
+            (*values.iter().min_by(|a, b| off(a).total_cmp(&off(b)))?, decade)
         }
     };
     Some(found / 100.0 * 10f64.powf(decade))

@@ -64,11 +64,7 @@ static ENDS_ATOM: [bool; 256] = {
 pub(crate) fn parse(text: String, many: bool) -> Result<(Doc, Vec<NodeId>), Error> {
     let src = text.as_bytes();
     if src.len() >= NONE as usize {
-        return Err(Error {
-            kind: ErrorKind::TooLarge,
-            line: 1,
-            column: 1,
-        });
+        return Err(Error { kind: ErrorKind::TooLarge, line: 1, column: 1 });
     }
 
     // KiCad files average about 7 bytes per node.
@@ -79,11 +75,7 @@ pub(crate) fn parse(text: String, many: bool) -> Result<(Doc, Vec<NodeId>), Erro
     let mut roots: Vec<NodeId> = Vec::new();
     let mut trailing = None;
     let mut line_start = true;
-    let mut i = if src.starts_with(b"\xef\xbb\xbf") {
-        3
-    } else {
-        0
-    };
+    let mut i = if src.starts_with(b"\xef\xbb\xbf") { 3 } else { 0 };
 
     while i < src.len() {
         let b = src[i];
@@ -164,35 +156,15 @@ pub(crate) fn parse(text: String, many: bool) -> Result<(Doc, Vec<NodeId>), Erro
                 i = j;
             }
         }
-        nodes.push(Node {
-            start: start as u32,
-            end: end as u32,
-            first: NONE,
-            next: NONE,
-            kind,
-        });
+        nodes.push(Node { start: start as u32, end: end as u32, first: NONE, next: NONE, kind });
     }
 
     if let Some(&(list, _)) = open.last() {
-        return Err(error(
-            ErrorKind::UnclosedList,
-            src,
-            nodes[list as usize].start as usize,
-        ));
+        return Err(error(ErrorKind::UnclosedList, src, nodes[list as usize].start as usize));
     }
     let Some(&root) = roots.first() else {
         return Err(error(ErrorKind::Empty, src, 0));
     };
     let trailing = trailing.map(|at| error(ErrorKind::TrailingText, src, at));
-    Ok((
-        Doc {
-            text,
-            nodes,
-            root,
-            comments,
-            trailing,
-            log: None,
-        },
-        roots,
-    ))
+    Ok((Doc { text, nodes, root, comments, trailing, log: None }, roots))
 }

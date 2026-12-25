@@ -2,24 +2,18 @@
 
 use crate::bus;
 use crate::design::{Design, PlacedPin};
+use ecad_sexpr::markup::escape_net_name;
 use crate::model::*;
 use ecad_geom::{Nm, Pt};
-use ecad_sexpr::markup::escape_net_name;
 use std::collections::HashMap;
 
 /// Something that can be part of a net, by its place in the page or in the design.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Item {
     /// Index into `Design::parts`, and into the pins of its library symbol.
-    Pin {
-        part: u32,
-        pin: u32,
-    },
+    Pin { part: u32, pin: u32 },
     /// Index into `Page::sheets`, and into its pins.
-    SheetPin {
-        sheet: u32,
-        pin: u32,
-    },
+    SheetPin { sheet: u32, pin: u32 },
     Label(u32),
     Line(u32),
     BusEntry(u32),
@@ -102,12 +96,8 @@ struct Lines<'a> {
 
 impl<'a> Lines<'a> {
     fn new(all: &'a [Line]) -> Self {
-        let mut s = Lines {
-            all,
-            level: HashMap::new(),
-            upright: HashMap::new(),
-            slanted: Vec::new(),
-        };
+        let mut s =
+            Lines { all, level: HashMap::new(), upright: HashMap::new(), slanted: Vec::new() };
         for (i, l) in all.iter().enumerate() {
             let list = if l.from.y == l.to.y {
                 s.level.entry(l.from.y).or_default()
@@ -125,16 +115,13 @@ impl<'a> Lines<'a> {
         let level = self.level.get(&p.y).into_iter().flatten();
         let upright = self.upright.get(&p.x).into_iter().flatten();
         let near = level.chain(upright).chain(&self.slanted);
-        near.copied()
-            .filter(move |&i| distance(&self.all[i as usize], p) <= within)
+        near.copied().filter(move |&i| distance(&self.all[i as usize], p) <= within)
     }
 
     /// A bus counts from a bit beside it on, as wide as it is drawn.
     fn has_bus(&self, buses: &[u32], p: Pt) -> bool {
         const HALF_WIDTH: f64 = 152_500.0;
-        buses
-            .iter()
-            .any(|&i| distance(&self.all[i as usize], p) <= HALF_WIDTH)
+        buses.iter().any(|&i| distance(&self.all[i as usize], p) <= HALF_WIDTH)
     }
 }
 
@@ -142,11 +129,7 @@ fn distance(l: &Line, p: Pt) -> f64 {
     let along = (l.to - l.from).vec();
     let to_point = (p - l.from).vec();
     let length_sq = along.dot(along);
-    let t = if length_sq > 0.0 {
-        (to_point.dot(along) / length_sq).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let t = if length_sq > 0.0 { (to_point.dot(along) / length_sq).clamp(0.0, 1.0) } else { 0.0 };
     (to_point - along.scaled(t)).length()
 }
 
@@ -157,11 +140,7 @@ pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
     let mut at_point: HashMap<Pt, Vec<u32>> = HashMap::new();
     // The nodes of the lines come first, so that a line's index is also its node's.
     for (i, l) in page.lines.iter().enumerate() {
-        nodes.push(Node {
-            item: Item::Line(i as u32),
-            at: l.from,
-            pin: None,
-        });
+        nodes.push(Node { item: Item::Line(i as u32), at: l.from, pin: None });
         at_point.entry(l.from).or_default().push(i as u32);
         at_point.entry(l.to).or_default().push(i as u32);
     }
@@ -171,14 +150,7 @@ pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
     };
     for (i, _) in page.sheets.iter().enumerate() {
         for (k, p) in page.sheets[i].pins.iter().enumerate() {
-            add(
-                Item::SheetPin {
-                    sheet: i as u32,
-                    pin: k as u32,
-                },
-                p.at,
-                None,
-            );
+            add(Item::SheetPin { sheet: i as u32, pin: k as u32 }, p.at, None);
         }
     }
     for (i, l) in page.labels.iter().enumerate() {
@@ -192,42 +164,25 @@ pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
     }
     for i in design.sheets[sheet].parts.clone() {
         for p in design.pins(&design.parts[i]) {
-            add(
-                Item::Pin {
-                    part: i as u32,
-                    pin: p.index as u32,
-                },
-                p.at,
-                Some(p),
-            );
+            add(Item::Pin { part: i as u32, pin: p.index as u32 }, p.at, Some(p));
         }
     }
     for (i, e) in page.bus_entries.iter().enumerate() {
         let index = nodes.len() as u32;
-        nodes.push(Node {
-            item: Item::BusEntry(i as u32),
-            at: e.from,
-            pin: None,
-        });
+        nodes.push(Node { item: Item::BusEntry(i as u32), at: e.from, pin: None });
         at_point.entry(e.from).or_default().push(index);
         at_point.entry(e.to).or_default().push(index);
     }
 
     // A label holds together all lines below it, and a junction those that pass through it.
     let lines = Lines::new(&page.lines);
-    let buses: Vec<u32> = (0..page.lines.len() as u32)
-        .filter(|&i| page.lines[i as usize].is_bus)
-        .collect();
+    let buses: Vec<u32> =
+        (0..page.lines.len() as u32).filter(|&i| page.lines[i as usize].is_bus).collect();
     for l in &page.labels {
         let below: Vec<u32> = lines.through(l.at, 100.0).collect();
         let here = at_point.entry(l.at).or_default();
         // On a pin, the label belongs to that and not to a wire that happens to pass by.
-        let taken = |&i: &u32| {
-            matches!(
-                nodes[i as usize].item,
-                Item::Pin { .. } | Item::NoConnect(_)
-            )
-        };
+        let taken = |&i: &u32| matches!(nodes[i as usize].item, Item::Pin { .. } | Item::NoConnect(_));
         if below.len() >= 2 || !here.iter().any(taken) {
             here.extend(below);
         }
@@ -241,9 +196,7 @@ pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
     for (p, here) in &mut at_point {
         here.sort_unstable();
         here.dedup();
-        let touches_entry = here
-            .iter()
-            .any(|&i| matches!(nodes[i as usize].item, Item::BusEntry(_)));
+        let touches_entry = here.iter().any(|&i| matches!(nodes[i as usize].item, Item::BusEntry(_)));
         let bus_here = touches_entry && lines.has_bus(&buses, *p);
         // Everything that is alike joins through its first member.
         let mut firsts: [Option<u32>; 4] = [None; 4];
@@ -273,10 +226,7 @@ pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
         }
         // A wire and a bus that meet stay apart, unless something else is there too.
         if let Some(other) = firsts[3] {
-            firsts[1]
-                .into_iter()
-                .chain(firsts[2])
-                .for_each(|i| groups.join(other, i));
+            firsts[1].into_iter().chain(firsts[2]).for_each(|i| groups.join(other, i));
         }
     }
     join_inside_parts(design, sheet, &nodes, &mut groups);
@@ -300,9 +250,7 @@ pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
     for (island, members) in islands.iter_mut().zip(members) {
         island.not_connected |= island.has_mark;
         let open = island.not_connected;
-        let drivers = members
-            .iter()
-            .filter_map(|&i| driver(design, sheet, &nodes[i as usize], open));
+        let drivers = members.iter().filter_map(|&i| driver(design, sheet, &nodes[i as usize], open));
         island.drivers = drivers.collect();
     }
     islands
@@ -336,16 +284,11 @@ fn join_inside_parts(design: &Design, sheet: usize, nodes: &[Node], groups: &mut
     let mut by_part: HashMap<u32, Vec<(u32, &str)>> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
         if let (Item::Pin { part, .. }, Some(p)) = (n.item, &n.pin) {
-            by_part
-                .entry(part)
-                .or_default()
-                .push((i as u32, &p.pin.number));
+            by_part.entry(part).or_default().push((i as u32, &p.pin.number));
         }
     }
     for (part, pins) in by_part {
-        let Some(lib) = page.lib(design.symbol(&design.parts[part as usize])) else {
-            continue;
-        };
+        let Some(lib) = page.lib(design.symbol(&design.parts[part as usize])) else { continue };
         if lib.same_number_joined {
             for (i, (a, number)) in pins.iter().enumerate() {
                 let same = pins[..i].iter().find(|(_, n)| n == number);
@@ -388,10 +331,7 @@ fn driver(design: &Design, sheet: usize, node: &Node, open: bool) -> Option<Driv
         Item::SheetPin { sheet: s, pin } => {
             let p = &page.sheets[s as usize].pins[pin as usize];
             // Its text belongs to the sheet inside.
-            let below = design
-                .sheets
-                .iter()
-                .position(|d| d.parent == Some((sheet, s as usize)));
+            let below = design.sheets.iter().position(|d| d.parent == Some((sheet, s as usize)));
             Driver {
                 item: node.item,
                 strength: Strength::SheetPin,
@@ -427,12 +367,7 @@ fn driver(design: &Design, sheet: usize, node: &Node, open: bool) -> Option<Driv
                 with_path: strength == Strength::LocalPower,
                 on_power_symbol: lib.power != Power::No,
                 output: false,
-                identity: (
-                    symbol.uuid.clone(),
-                    p.pin.number.clone(),
-                    p.pin.unit,
-                    position,
-                ),
+                identity: (symbol.uuid.clone(), p.pin.number.clone(), p.pin.unit, position),
             }
         }
         _ => return None,
@@ -440,13 +375,15 @@ fn driver(design: &Design, sheet: usize, node: &Node, open: bool) -> Option<Driv
 }
 
 /// The name of a net that nobody named: `Net-(U1-RESET)`.
-pub fn pin_net_name(design: &Design, part: &crate::Part, p: &PlacedPin, open: bool) -> String {
+pub fn pin_net_name(
+    design: &Design,
+    part: &crate::Part,
+    p: &PlacedPin,
+    open: bool,
+) -> String {
     let open = open || p.kind == PinKind::NoConnect;
     let start = if open { "unconnected-" } else { "Net-" };
-    let pad = stacked_numbers(&p.pin.number)
-        .into_iter()
-        .next()
-        .unwrap_or_default();
+    let pad = stacked_numbers(&p.pin.number).into_iter().next().unwrap_or_default();
     let pad = escape_net_name(&pad);
     let reference = &part.reference;
     if reference.is_empty() || reference.ends_with('?') {
@@ -477,9 +414,7 @@ fn short_id(uuid: &str) -> u32 {
     // The time stamps of old files are the last digits of a UUID.
     let value = digits.fold(0u128, |v, d| v << 4 | d as u128);
     let mix = |seed: u64, byte: u8| {
-        let added = (byte as u64 + 0x9e37_79b9)
-            .wrapping_add(seed << 6)
-            .wrapping_add(seed >> 2);
+        let added = (byte as u64 + 0x9e37_79b9).wrapping_add(seed << 6).wrapping_add(seed >> 2);
         seed ^ added
     };
     value.to_be_bytes().into_iter().fold(0, mix) as u32

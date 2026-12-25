@@ -137,10 +137,7 @@ impl Doc {
     }
 
     pub fn children(&self, id: NodeId) -> Children<'_> {
-        Children {
-            doc: self,
-            next: self.nodes[id.index()].first,
-        }
+        Children { doc: self, next: self.nodes[id.index()].first }
     }
 
     /// The first token of a list, if it is a plain word: `pad` for `(pad "1" ...)`.
@@ -167,8 +164,7 @@ impl Doc {
     }
 
     pub fn find_all<'a>(&'a self, id: NodeId, head: &'a str) -> impl Iterator<Item = NodeId> + 'a {
-        self.children(id)
-            .filter(move |&c| self.head(c) == Some(head))
+        self.children(id).filter(move |&c| self.head(c) == Some(head))
     }
 
     // ---- editing -------------------------------------------------------------------------
@@ -208,22 +204,13 @@ impl Doc {
     fn push_text(&mut self, s: &str) -> (u32, u32) {
         let start = self.text.len();
         self.text.push_str(s);
-        assert!(
-            self.text.len() < NONE as usize,
-            "document text exceeds 4 GiB"
-        );
+        assert!(self.text.len() < NONE as usize, "document text exceeds 4 GiB");
         (start as u32, self.text.len() as u32)
     }
 
     fn push_node(&mut self, start: u32, end: u32, kind: Kind) -> NodeId {
         let id = NodeId(self.nodes.len() as u32);
-        self.nodes.push(Node {
-            start,
-            end,
-            first: NONE,
-            next: NONE,
-            kind,
-        });
+        self.nodes.push(Node { start, end, first: NONE, next: NONE, kind });
         id
     }
 
@@ -323,20 +310,14 @@ impl Doc {
     /// Replaces a token's value in place. The node keeps its place in the tree.
     pub fn set_atom(&mut self, id: NodeId, s: &str) {
         assert!(string::is_atom(s), "{s:?} is not a valid unquoted token");
-        assert!(
-            self.kind(id) != Kind::List,
-            "cannot turn a list into a token"
-        );
+        assert!(self.kind(id) != Kind::List, "cannot turn a list into a token");
         let (a, b) = self.push_text(s);
         let n = self.change(id);
         (n.start, n.end, n.kind) = (a, b, Kind::Atom);
     }
 
     pub fn set_str(&mut self, id: NodeId, value: &str) {
-        assert!(
-            self.kind(id) != Kind::List,
-            "cannot turn a list into a token"
-        );
+        assert!(self.kind(id) != Kind::List, "cannot turn a list into a token");
         let (a, b) = self.push_text(&escape(value));
         let n = self.change(id);
         (n.start, n.end, n.kind) = (a, b, Kind::Str);
@@ -396,9 +377,8 @@ impl Doc {
         if self.nodes[list.index()].first == child.0 {
             self.change(list).first = next;
         } else {
-            let Some(prev) = self
-                .children(list)
-                .find(|p| self.nodes[p.index()].next == child.0)
+            let Some(prev) =
+                self.children(list).find(|p| self.nodes[p.index()].next == child.0)
             else {
                 return false;
             };

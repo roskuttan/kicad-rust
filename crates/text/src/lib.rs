@@ -54,9 +54,7 @@ pub fn pen_width(size: Pt, thickness: Option<Nm>, bold: bool) -> Nm {
         _ => round(size.x as f64 / 8.0),
     };
     // Too thick a pen would fill small letters.
-    pen.min(round(
-        size.x.saturating_abs().min(size.y.saturating_abs()) as f64 * 0.25,
-    ))
+    pen.min(round(size.x.saturating_abs().min(size.y.saturating_abs()) as f64 * 0.25))
 }
 
 /// Calls `stroke` with each pen stroke of `text`. A stroke of one point is a dot.
@@ -64,11 +62,7 @@ pub fn layout(text: &str, at: Pt, style: &Style, mut stroke: impl FnMut(&[Vec2])
     let size = style.size;
     let pitch = (size.y as f64 * LINE_PITCH * style.line_spacing) as i32;
     // As in KiCad, a line break at the very end does not start another line.
-    let lines: Vec<&str> = text
-        .strip_suffix('\n')
-        .unwrap_or(text)
-        .split('\n')
-        .collect();
+    let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(text).split('\n').collect();
 
     // The constants here come from KiCad 6, whose text positions every later version keeps.
     let height = (size.y as f64 * 1.17) as i32
@@ -100,17 +94,8 @@ pub fn layout(text: &str, at: Pt, style: &Style, mut stroke: impl FnMut(&[Vec2])
             Align::Center => -(advance(line, size) / 2),
             Align::End => -(advance(line, size).saturating_add(offset.x)),
         };
-        let y = offset
-            .y
-            .saturating_add(pitch.saturating_mul(i32::try_from(i).unwrap_or(i32::MAX)));
-        run(
-            line,
-            at + pt(x, y),
-            size,
-            style.italic,
-            Some(&mut place),
-            None,
-        );
+        let y = offset.y.saturating_add(pitch.saturating_mul(i32::try_from(i).unwrap_or(i32::MAX)));
+        run(line, at + pt(x, y), size, style.italic, Some(&mut place), None);
     }
 }
 
@@ -122,22 +107,11 @@ pub fn advance(line: &str, size: Pt) -> Nm {
 /// The box KiCad keeps free around `text`, before it is turned by the style's angle. It is not
 /// the tightest one: there is always room for the pen and for letters below the line.
 pub fn bounds(text: &str, at: Pt, style: &Style) -> Rect {
-    let lines: Vec<&str> = text
-        .strip_suffix('\n')
-        .unwrap_or(text)
-        .split('\n')
-        .collect();
+    let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(text).split('\n').collect();
     let height = style.size.y;
     let limits = |line: &str| {
         let mut r = Rect::EMPTY;
-        run(
-            line,
-            Pt::default(),
-            style.size,
-            style.italic,
-            None,
-            Some(&mut r),
-        );
+        run(line, Pt::default(), style.size, style.italic, None, Some(&mut r));
         let (w, h) = r.size();
         let pen = 2 * round(style.pen as f64 * 1.5);
         pt((w as Nm).saturating_add(pen), (h as Nm).saturating_add(pen))
@@ -149,17 +123,11 @@ pub fn bounds(text: &str, at: Pt, style: &Style) -> Rect {
         size.x = size.x.max(limits(line).x);
     }
     let pitch = round(height as f64 * LINE_PITCH * style.line_spacing);
-    size.y = size
-        .y
-        .saturating_add(pitch.saturating_mul(lines.len() as Nm - 1));
+    size.y = size.y.saturating_add(pitch.saturating_mul(lines.len() as Nm - 1));
     if lines[0].contains("~{") {
         size.y += first.y / 6;
     }
-    let slant = if style.italic {
-        round(height as f64 * ITALIC_TILT)
-    } else {
-        0
-    };
+    let slant = if style.italic { round(height as f64 * ITALIC_TILT) } else { 0 };
     let mut corner = at;
     corner.x -= match (style.h_align, style.mirror) {
         (Align::Start, false) | (Align::End, true) => 0,
@@ -171,23 +139,13 @@ pub fn bounds(text: &str, at: Pt, style: &Style) -> Rect {
         Align::Center => size.y / 2,
         Align::End => size.y - below,
     };
-    Rect {
-        min: corner,
-        max: corner + size,
-    }
+    Rect { min: corner, max: corner + size }
 }
 
 type Place<'a> = &'a mut dyn FnMut(&mut dyn Iterator<Item = Vec2>);
 
 /// Draws one line from `start`, the left end of its baseline, and returns where it ends.
-fn run(
-    line: &str,
-    start: Pt,
-    size: Pt,
-    italic: bool,
-    mut place: Option<Place>,
-    mut extent: Option<&mut Rect>,
-) -> Pt {
+fn run(line: &str, start: Pt, size: Pt, italic: bool, mut place: Option<Place>, mut extent: Option<&mut Rect>) -> Pt {
     let font = font::get();
     let mut cursor = start;
     let mut open: Vec<(markup::Kind, Pt)> = Vec::new();
@@ -195,9 +153,7 @@ fn run(
         match event {
             Event::Open(kind) => open.push((kind, cursor)),
             Event::Close => {
-                let Some((kind, from)) = open.pop() else {
-                    continue;
-                };
+                let Some((kind, from)) = open.pop() else { continue };
                 if let (markup::Kind::Overbar, Some(place)) = (kind, place.as_mut()) {
                     let trim = size.x as f64 * 0.1;
                     let up = size.y as f64 * OVERBAR_HEIGHT;
@@ -257,10 +213,7 @@ fn run(
                 }
                 if let Some(extent) = extent.as_mut() {
                     extent.add(cursor);
-                    extent.add(pt(
-                        pen.x - round(letter.x * LETTER_GAP),
-                        pen.y - round(letter.y),
-                    ));
+                    extent.add(pt(pen.x - round(letter.x * LETTER_GAP), pen.y - round(letter.y)));
                 }
                 cursor.x = pen.x;
             }

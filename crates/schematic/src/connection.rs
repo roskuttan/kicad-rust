@@ -72,11 +72,7 @@ impl std::ops::Index<ConnId> for Connections<'_> {
 
 impl<'a> Connections<'a> {
     pub fn new(sheet_names: Vec<&'a str>, aliases: Vec<&'a BusAlias>) -> Self {
-        Connections {
-            all: Vec::new(),
-            sheet_names,
-            aliases,
-        }
+        Connections { all: Vec::new(), sheet_names, aliases }
     }
 
     fn get(&mut self, id: ConnId) -> &mut Connection {
@@ -204,10 +200,7 @@ impl<'a> Connections<'a> {
 
     fn alias(&self, member: &str) -> Option<&'a BusAlias> {
         let plain = unescape(member).replace("\\ ", " ");
-        self.aliases
-            .iter()
-            .copied()
-            .find(|a| a.name == member || a.name == plain)
+        self.aliases.iter().copied().find(|a| a.name == member || a.name == plain)
     }
 
     /// Makes `to` carry what `from` carries. The names on the sheet stay, so that the members of
@@ -287,11 +280,7 @@ impl<'a> Connections<'a> {
     /// Whether every net of the bus `a` is also one of the bus `b`.
     pub fn is_within(&self, a: ConnId, b: ConnId) -> bool {
         let names = |id: ConnId| -> Vec<String> {
-            self[id]
-                .members
-                .iter()
-                .map(|&m| self[m].full_local_name())
-                .collect()
+            self[id].members.iter().map(|&m| self[m].full_local_name()).collect()
         };
         let all = names(b);
         names(a).iter().all(|n| all.contains(n))

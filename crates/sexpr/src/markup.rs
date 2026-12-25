@@ -36,9 +36,7 @@ pub fn unescape(s: &str) -> String {
         let token = &rest[..end];
         rest = &rest[end + 1..];
         // `~{RESET}` and `${VAR}` are markup, not an escaped character.
-        let known = (!matches!(before, '$' | '~' | '^' | '_'))
-            .then(|| character(token))
-            .flatten();
+        let known = (!matches!(before, '$' | '~' | '^' | '_')).then(|| character(token)).flatten();
         match known {
             Some(known) => out.push_str(known),
             None => {
@@ -101,11 +99,7 @@ pub fn modern_overbars(old: &str) -> String {
             match chars.peek() {
                 Some('~') => {
                     chars.next();
-                    out.push_str(if chars.peek() == Some(&'{') {
-                        "~~{}"
-                    } else {
-                        "~"
-                    });
+                    out.push_str(if chars.peek() == Some(&'{') { "~~{}" } else { "~" });
                 }
                 // Already in the new notation.
                 Some('{') => return old.to_owned(),

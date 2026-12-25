@@ -46,11 +46,7 @@ pub fn vector(name: &str) -> Option<Vec<String>> {
         return None;
     }
     let chars: Vec<char> = name.chars().collect();
-    let mut s = Scan {
-        chars: &chars,
-        at: 0,
-        quoted: false,
-    };
+    let mut s = Scan { chars: &chars, at: 0, quoted: false };
     let mut prefix = String::new();
     let mut depth = 0;
     let mut mark_covers_name = false;
@@ -84,20 +80,11 @@ pub fn vector(name: &str) -> Option<Vec<String>> {
     let (range, tail) = rest.split_once(']')?;
     let (first, last) = range.split_once("..")?;
     let number = |s: &str| -> Option<u64> {
-        s.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| s.parse().ok())
-            .flatten()
+        s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse().ok()).flatten()
     };
     let (mut from, mut to) = (number(first)?, number(last)?);
-    let padded = [first, last]
-        .iter()
-        .any(|n| n.len() > 1 && n.starts_with('0'));
-    let width = if padded {
-        first.len().max(last.len())
-    } else {
-        0
-    };
+    let padded = [first, last].iter().any(|n| n.len() > 1 && n.starts_with('0'));
+    let width = if padded { first.len().max(last.len()) } else { 0 };
     let mut suffix = String::new();
     for c in tail.chars() {
         match c {
@@ -121,11 +108,7 @@ pub fn vector(name: &str) -> Option<Vec<String>> {
     if to - from > 100_000 {
         return None;
     }
-    Some(
-        (from..=to)
-            .map(|i| format!("{prefix}{i:0width$}{suffix}"))
-            .collect(),
-    )
+    Some((from..=to).map(|i| format!("{prefix}{i:0width$}{suffix}")).collect())
 }
 
 /// The prefix and the members of `USB{DP DM}`. A member can be a bus itself.
@@ -134,11 +117,7 @@ pub fn group(name: &str) -> Option<(String, Vec<String>)> {
         return None;
     }
     let chars: Vec<char> = name.chars().collect();
-    let mut s = Scan {
-        chars: &chars,
-        at: 0,
-        quoted: false,
-    };
+    let mut s = Scan { chars: &chars, at: 0, quoted: false };
     let mut prefix = String::new();
     let mut depth = 0;
     loop {

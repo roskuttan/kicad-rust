@@ -31,8 +31,7 @@ fn a_group_moves_once() {
     let mut b = board(NAMED);
     let group = b.others.iter().find(|o| o.0 == "group").unwrap().1;
     let nodes = [group, b.tracks[0].node];
-    b.edit("Move", |e| e.translate(&nodes, pt(1_000_000, 0)))
-        .unwrap();
+    b.edit("Move", |e| e.translate(&nodes, pt(1_000_000, 0))).unwrap();
     assert_eq!(b.tracks[0].start, pt(1_000_000, 0));
     assert_eq!(b.tracks[1].end, pt(6_000_000, 5_000_000));
 }
@@ -42,16 +41,9 @@ fn part_of_a_footprint_moves_on_the_board() {
     let mut b = board(NAMED);
     let label = b.footprints[0].texts[0].node;
     let before = b.footprints[0].texts[0].position;
-    b.edit("Move", |e| e.translate(&[label], pt(3_000_000, 1_000_000)))
-        .unwrap();
-    assert_eq!(
-        b.footprints[0].texts[0].position,
-        before + pt(3_000_000, 1_000_000)
-    );
-    assert_eq!(
-        b.footprints[0].transform.translate,
-        pt(10_000_000, 10_000_000)
-    );
+    b.edit("Move", |e| e.translate(&[label], pt(3_000_000, 1_000_000))).unwrap();
+    assert_eq!(b.footprints[0].texts[0].position, before + pt(3_000_000, 1_000_000));
+    assert_eq!(b.footprints[0].transform.translate, pt(10_000_000, 10_000_000));
     let r = b.edit("Flip", |e| e.flip(&[label], pt(0, 0)));
     assert!(matches!(r, Err(EditError::PartOfFootprint(_))));
 }
@@ -96,26 +88,12 @@ fn copies_have_their_own_ids() {
     let copies = b.edit("Duplicate", |e| e.duplicate(&[group])).unwrap();
     assert_eq!((copies.len(), b.tracks.len()), (3, 4));
     let out = text(&b);
-    assert_eq!(
-        out.matches("\"s1\"").count(),
-        2,
-        "its id and its place in the old group"
-    );
-    let copy = b
-        .others
-        .iter()
-        .filter(|o| o.0 == "group")
-        .map(|o| o.1)
-        .find(|n| *n != group)
-        .unwrap();
+    assert_eq!(out.matches("\"s1\"").count(), 2, "its id and its place in the old group");
+    let copy =
+        b.others.iter().filter(|o| o.0 == "group").map(|o| o.1).find(|n| *n != group).unwrap();
     // The new group holds the new tracks.
-    b.edit("Move", |e| e.translate(&[copy], pt(0, 1_000_000)))
-        .unwrap();
-    let moved = b
-        .tracks
-        .iter()
-        .filter(|t| copies.contains(&t.node))
-        .all(|t| t.start.y > 0);
+    b.edit("Move", |e| e.translate(&[copy], pt(0, 1_000_000))).unwrap();
+    let moved = b.tracks.iter().filter(|t| copies.contains(&t.node)).all(|t| t.start.y > 0);
     assert!(moved && b.tracks.iter().any(|t| t.start.y == 0));
 }
 
@@ -126,8 +104,7 @@ fn a_new_edit_forgets_what_was_undone() {
     b.edit("One", |e| e.translate(&t, pt(1, 0))).unwrap();
     b.undo();
     assert_eq!(b.next_redo(), Some("One"));
-    b.edit("Two", |e| e.rotate(&t, pt(0, 0), Angle(90.0)))
-        .unwrap();
+    b.edit("Two", |e| e.rotate(&t, pt(0, 0), Angle(90.0))).unwrap();
     assert_eq!(b.redo(), None);
     b.edit("Nothing", |_| Ok(())).unwrap();
     assert_eq!(b.next_undo(), Some("Two"));
@@ -136,11 +113,8 @@ fn a_new_edit_forgets_what_was_undone() {
 #[test]
 fn sets_values() {
     let mut b = board(NAMED);
-    let (track, label, pad) = (
-        b.tracks[0].node,
-        b.footprints[0].texts[0].node,
-        b.footprints[0].pads[0].node,
-    );
+    let (track, label, pad) =
+        (b.tracks[0].node, b.footprints[0].texts[0].node, b.footprints[0].pads[0].node);
     let added = b
         .edit("Set", |e| {
             e.set_width(track, 350_000)?;
@@ -175,10 +149,7 @@ fn older_files_number_their_nets_and_name_their_layers() {
     })
     .unwrap();
     let out = text(&b);
-    assert!(
-        out.contains("(net 2 \"B\")") && out.contains("(net_name \"B\")"),
-        "{out}"
-    );
+    assert!(out.contains("(net 2 \"B\")") && out.contains("(net_name \"B\")"), "{out}");
     let again = board(&out);
     for b in [&b, &again] {
         assert_eq!(b.nets[b.tracks[0].net.0 as usize], "B");

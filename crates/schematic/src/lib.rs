@@ -15,10 +15,10 @@ mod read;
 mod variables;
 
 pub use design::{Design, LoadError, Part, PlacedPin, Sheet};
-pub use ecad_project::{BusAlias, Project};
-pub use ecad_sexpr::markup::{escape_net_name, unescape};
 pub use island::Item;
+pub use ecad_sexpr::markup::{escape_net_name, unescape};
 pub use model::*;
 pub use netlist::natural_order;
 pub use nets::{Net, Nets, Node};
+pub use ecad_project::{BusAlias, Project};
 pub use read::ReadError;

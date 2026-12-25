@@ -67,10 +67,7 @@ impl Board {
         f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
         self.doc.record_changes();
-        let mut e = Edit {
-            board: self,
-            changed: HashSet::new(),
-        };
+        let mut e = Edit { board: self, changed: HashSet::new() };
         let result = f(&mut e);
         let items = std::mem::take(&mut e.changed);
         let mut nodes = self.doc.take_changes();
@@ -78,11 +75,7 @@ impl Board {
             self.doc.exchange(&mut nodes);
         } else if !nodes.is_empty() {
             self.refresh(&items);
-            self.history.undo.push(Change {
-                label: label.into(),
-                nodes,
-                items,
-            });
+            self.history.undo.push(Change { label: label.into(), nodes, items });
             self.history.redo.clear();
         }
         result
@@ -137,11 +130,8 @@ impl Board {
             let name = d.user_name.as_deref()?.split_once('.')?.1;
             (!name.is_empty()).then(|| name.to_owned())
         };
-        let users: Vec<&LayerDef> = self
-            .layers
-            .iter()
-            .filter(|d| d.layer.is_user() && side(d).is_some())
-            .collect();
+        let users: Vec<&LayerDef> =
+            self.layers.iter().filter(|d| d.layer.is_user() && side(d).is_some()).collect();
         let Some(me) = users.iter().find(|d| d.layer == layer) else {
             return layer;
         };
@@ -198,13 +188,7 @@ impl Edit<'_> {
     /// Puts items on the other side of the board, turned over left to right.
     pub fn flip(&mut self, nodes: &[NodeId], about: Pt) -> Result<(), EditError> {
         self.flip_upright(nodes, about)?;
-        self.place(
-            nodes,
-            Motion::Turn {
-                about,
-                angle: Angle(180.0),
-            },
-        )
+        self.place(nodes, Motion::Turn { about, angle: Angle(180.0) })
     }
 
     /// Puts items on the other side of the board, turned over top to bottom.
@@ -247,9 +231,7 @@ impl Edit<'_> {
             };
             if doc.args(members).any(|m| ids.contains(&*doc.text(m))) {
                 let head = doc.children(members).next();
-                doc.remove_where(members, |doc, m| {
-                    Some(m) != head && ids.contains(&*doc.text(m))
-                });
+                doc.remove_where(members, |doc, m| Some(m) != head && ids.contains(&*doc.text(m)));
                 self.changed.insert(group);
             }
         }
@@ -275,11 +257,8 @@ impl Edit<'_> {
         }
         for &copy in &copies {
             let doc = &mut self.board.doc;
-            let members: Vec<NodeId> = doc
-                .find(copy, "members")
-                .into_iter()
-                .flat_map(|m| doc.args(m))
-                .collect();
+            let members: Vec<NodeId> =
+                doc.find(copy, "members").into_iter().flat_map(|m| doc.args(m)).collect();
             for m in members {
                 if let Some(new) = new_ids.get(&*doc.text(m)) {
                     doc.set_str(m, new);
@@ -347,10 +326,7 @@ impl Edit<'_> {
             set_same_kind(doc, a, &name);
             return Ok(());
         }
-        Err(EditError::Unsupported(
-            node,
-            "this item is not on one layer",
-        ))
+        Err(EditError::Unsupported(node, "this item is not on one layer"))
     }
 
     pub fn set_locked(&mut self, node: NodeId, locked: bool) -> Result<(), EditError> {
@@ -361,11 +337,7 @@ impl Edit<'_> {
             let bare = doc.kind(n) == Kind::Atom && doc.raw(n) == "locked";
             Some(n) != head && (bare || doc.head(n) == Some("locked"))
         });
-        if locked {
-            self.set(node, "locked", "yes")
-        } else {
-            Ok(())
-        }
+        if locked { self.set(node, "locked", "yes") } else { Ok(()) }
     }
 
     /// The words of a text, a text box, or a field of a footprint.
@@ -404,9 +376,7 @@ impl Edit<'_> {
         }
         let doc = &mut self.board.doc;
         if net.is_empty() && !(coded && matches!(&*head, "segment" | "arc" | "via" | "zone")) {
-            doc.remove_where(node, |doc, n| {
-                matches!(doc.head(n), Some("net" | "net_name"))
-            });
+            doc.remove_where(node, |doc, n| matches!(doc.head(n), Some("net" | "net_name")));
             return Ok(());
         }
         let name = quoted(net);
@@ -418,11 +388,7 @@ impl Edit<'_> {
             self.set(node, "net", &format!("{code} {name}"))
         } else {
             self.set(node, "net", &code.to_string())?;
-            if head == "zone" {
-                self.set(node, "net_name", &name)
-            } else {
-                Ok(())
-            }
+            if head == "zone" { self.set(node, "net_name", &name) } else { Ok(()) }
         }
     }
 
@@ -433,10 +399,7 @@ impl Edit<'_> {
         let mut last = None;
         let mut highest = 0;
         for n in doc.find_all(root, "net") {
-            let code = doc
-                .arg(n, 0)
-                .and_then(|a| doc.raw(a).parse().ok())
-                .unwrap_or(0);
+            let code = doc.arg(n, 0).and_then(|a| doc.raw(a).parse().ok()).unwrap_or(0);
             if doc.arg(n, 1).is_some_and(|a| doc.text(a) == net) {
                 return Ok(code);
             }
@@ -494,11 +457,7 @@ impl Edit<'_> {
         if layers.get(&official) == Some(&layer) {
             return official;
         }
-        let own = layers
-            .iter()
-            .filter(|(_, l)| **l == layer)
-            .map(|(name, _)| name)
-            .min();
+        let own = layers.iter().filter(|(_, l)| **l == layer).map(|(name, _)| name).min();
         own.cloned().unwrap_or(official)
     }
 
@@ -507,16 +466,10 @@ impl Edit<'_> {
     fn find(&self, nodes: &[NodeId]) -> Result<Vec<Found>, EditError> {
         let doc = &self.board.doc;
         let mut wanted: HashSet<NodeId> = nodes.iter().copied().collect();
-        let mut groups: Vec<NodeId> = nodes
-            .iter()
-            .copied()
-            .filter(|&n| is_group(doc, n))
-            .collect();
+        let mut groups: Vec<NodeId> = nodes.iter().copied().filter(|&n| is_group(doc, n)).collect();
         if !groups.is_empty() {
-            let by_id: HashMap<String, NodeId> = doc
-                .args(doc.root())
-                .filter_map(|n| Some((id(doc, n)?, n)))
-                .collect();
+            let by_id: HashMap<String, NodeId> =
+                doc.args(doc.root()).filter_map(|n| Some((id(doc, n)?, n))).collect();
             while let Some(g) = groups.pop() {
                 for m in doc.find(g, "members").into_iter().flat_map(|m| doc.args(m)) {
                     if let Some(&n) = by_id.get(&*doc.text(m))
@@ -544,18 +497,12 @@ impl Edit<'_> {
                 return Err(EditError::NotAnItem(n));
             }
             if whole {
-                found.push(Found {
-                    node: n,
-                    footprint: None,
-                });
+                found.push(Found { node: n, footprint: None });
             }
             if matches!(head, "footprint" | "module") && !wanted.is_empty() {
                 for part in doc.args(n) {
                     if wanted.remove(&part) && !whole {
-                        found.push(Found {
-                            node: part,
-                            footprint: Some(n),
-                        });
+                        found.push(Found { node: part, footprint: Some(n) });
                     }
                 }
             }
@@ -572,9 +519,7 @@ fn is_group(doc: &Doc, n: NodeId) -> bool {
 }
 
 fn id(doc: &Doc, n: NodeId) -> Option<String> {
-    let id = ["uuid", "tstamp", "id"]
-        .into_iter()
-        .find_map(|name| doc.find(n, name))?;
+    let id = ["uuid", "tstamp", "id"].into_iter().find_map(|name| doc.find(n, name))?;
     Some(doc.text(doc.arg(id, 0)?).into_owned())
 }
 

@@ -1,8 +1,8 @@
 //! Which copper layers a plated hole has a ring on.
 
 use ecad_board::{Board, Layer, LayerSet, NetId, PadKind, Unconnected};
-use ecad_geom::{MM, Pt};
 use ecad_sexpr::NodeId;
+use ecad_geom::{MM, Pt};
 use std::collections::HashMap;
 
 const CELL: i32 = 2 * MM;
@@ -47,9 +47,7 @@ impl Hole {
     fn may_go(&self, layer: Layer) -> bool {
         match self.rule {
             Unconnected::Keep => false,
-            Unconnected::KeepEnds | Unconnected::EndsOnly => {
-                layer != self.ends.0 && layer != self.ends.1
-            }
+            Unconnected::KeepEnds | Unconnected::EndsOnly => layer != self.ends.0 && layer != self.ends.1,
             _ => true,
         }
     }
@@ -57,10 +55,7 @@ impl Hole {
 
 impl Ends {
     pub fn new(board: &Board) -> Ends {
-        let any = board
-            .vias
-            .iter()
-            .any(|v| v.unconnected != Unconnected::Keep)
+        let any = board.vias.iter().any(|v| v.unconnected != Unconnected::Keep)
             || board
                 .footprints
                 .iter()
@@ -89,23 +84,20 @@ impl Ends {
             (v.net, hole)
         });
         let pads = board.footprints.iter().enumerate().flat_map(|(f, fp)| {
-            fp.pads
-                .iter()
-                .filter(|p| p.kind == PadKind::ThroughHole)
-                .map(move |p| {
-                    let size = p.stack.on(Layer::F_CU).size;
-                    let hole = Hole {
-                        node: p.node,
-                        at: p.position,
-                        radius: size.x.min(size.y) / 2,
-                        drill: p.drill.map_or(0, |d| d.size.x.min(d.size.y) / 2),
-                        rule: p.unconnected.clone(),
-                        ends: (Layer::F_CU, Layer::B_CU),
-                        layers: p.layers,
-                        footprint: Some(f as u32),
-                    };
-                    (p.net, hole)
-                })
+            fp.pads.iter().filter(|p| p.kind == PadKind::ThroughHole).map(move |p| {
+                let size = p.stack.on(Layer::F_CU).size;
+                let hole = Hole {
+                    node: p.node,
+                    at: p.position,
+                    radius: size.x.min(size.y) / 2,
+                    drill: p.drill.map_or(0, |d| d.size.x.min(d.size.y) / 2),
+                    rule: p.unconnected.clone(),
+                    ends: (Layer::F_CU, Layer::B_CU),
+                    layers: p.layers,
+                    footprint: Some(f as u32),
+                };
+                (p.net, hole)
+            })
         });
         for (net, hole) in vias.chain(pads) {
             ends.reach = ends.reach.max(hole.radius);
@@ -142,12 +134,9 @@ impl Ends {
                             h.node != r.node
                                 && h.layers.contains(layer)
                                 && (h.footprint.is_none() || h.footprint != r.footprint)
-                                && !(h.footprint.is_some()
-                                    && r.footprint.is_some()
-                                    && h.may_go(layer))
+                                && !(h.footprint.is_some() && r.footprint.is_some() && h.may_go(layer))
                                 && h.at.distance(r.at)
-                                    < (if h.may_go(layer) { h.drill } else { h.radius }
-                                        + r.drill / 2) as f64
+                                    < (if h.may_go(layer) { h.drill } else { h.radius } + r.drill / 2) as f64
                         })
                     })
                 }))

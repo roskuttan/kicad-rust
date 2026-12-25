@@ -1,11 +1,11 @@
 //! Puts the islands of all sheets together to nets, and names the nets. Port of the second half
 //! of KiCad's `CONNECTION_GRAPH`, because board files refer to nets by the names it gives.
 
-use crate::PinKind;
 use crate::connection::{Carries, ConnId, Connections};
 use crate::design::Design;
 use crate::island::{self, Driver, Island, Item, Strength, stacked_numbers};
 use crate::netlist::natural_order;
+use crate::PinKind;
 use rayon::prelude::*;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -62,13 +62,11 @@ struct Group {
 
 impl Group {
     fn strength(&self) -> Strength {
-        self.driver
-            .map_or(Strength::None, |d| self.drivers[d].strength)
+        self.driver.map_or(Strength::None, |d| self.drivers[d].strength)
     }
 
     fn is_global(&self) -> bool {
-        self.driver
-            .is_none_or(|d| self.drivers[d].strength >= Strength::GlobalPower)
+        self.driver.is_none_or(|d| self.drivers[d].strength >= Strength::GlobalPower)
     }
 }
 
@@ -85,18 +83,12 @@ struct Graph<'a> {
 
 impl Nets {
     pub fn new(design: &Design) -> Nets {
-        let islands: Vec<Vec<Island>> = (0..design.sheets.len())
-            .into_par_iter()
-            .map(|s| island::find(design, s))
-            .collect();
+        let islands: Vec<Vec<Island>> =
+            (0..design.sheets.len()).into_par_iter().map(|s| island::find(design, s)).collect();
         let names = design.sheets.iter().map(|s| s.name.as_str()).collect();
         let aliases = match &design.project.bus_aliases {
             Some(a) => a.iter().collect(),
-            None => design
-                .pages
-                .iter()
-                .flat_map(|(_, p)| &p.bus_aliases)
-                .collect(),
+            None => design.pages.iter().flat_map(|(_, p)| &p.bus_aliases).collect(),
         };
         let mut g = Graph {
             design,
@@ -145,22 +137,14 @@ fn compare(
         if !conns[conn_a].is_bus() || !conns[conn_b].is_bus() {
             return Ordering::Equal;
         }
-        conns
-            .is_within(conn_a, conn_b)
-            .cmp(&conns.is_within(conn_b, conn_a))
+        conns.is_within(conn_a, conn_b).cmp(&conns.is_within(conn_b, conn_a))
     };
     let sheet_pins = a.strength == Strength::SheetPin && b.strength == Strength::SheetPin;
     let poor = |name: &str| name.contains("-Pad");
     (b.strength.cmp(&a.strength))
         .then_with(wider)
         .then(b.on_power_symbol.cmp(&a.on_power_symbol))
-        .then_with(|| {
-            if sheet_pins {
-                b.output.cmp(&a.output)
-            } else {
-                Ordering::Equal
-            }
-        })
+        .then_with(|| if sheet_pins { b.output.cmp(&a.output) } else { Ordering::Equal })
         .then_with(|| poor(name_a).cmp(&poor(name_b)))
         .then_with(|| name_a.cmp(name_b))
 }
@@ -200,16 +184,11 @@ impl Graph<'_> {
     /// Port of `ResolveDrivers`.
     fn choose_driver(&mut self, id: GroupId) -> bool {
         let g = &mut self.groups[id];
-        let Some(best) = g.drivers.iter().map(|d| d.strength).max() else {
-            return false;
-        };
+        let Some(best) = g.drivers.iter().map(|d| d.strength).max() else { return false };
         if best >= Strength::HierarchicalLabel {
             g.strong = true;
-            let keep: Vec<bool> = g
-                .drivers
-                .iter()
-                .map(|d| d.strength >= Strength::HierarchicalLabel)
-                .collect();
+            let keep: Vec<bool> =
+                g.drivers.iter().map(|d| d.strength >= Strength::HierarchicalLabel).collect();
             let mut k = keep.iter();
             g.of_driver.retain(|_| *k.next().unwrap_or(&true));
             let mut k = keep.iter();
@@ -234,9 +213,7 @@ impl Graph<'_> {
                     .then_with(|| a.identity.cmp(&b.identity))
             })
             .map(|(i, _, conn)| (i, conn));
-        let Some((driver, conn)) = chosen else {
-            return false;
-        };
+        let Some((driver, conn)) = chosen else { return false };
         let g = &mut self.groups[id];
         g.driver = Some(driver);
         g.conn = conn;
@@ -265,10 +242,7 @@ impl Graph<'_> {
             // Two weak buses that differ only in their range must not become one either.
             if self.conns[self.groups[id].conn].carries == Carries::Vector {
                 let prefix = name.split('[').next().unwrap_or("");
-                self.by_name
-                    .entry(format!("{prefix}[]"))
-                    .or_default()
-                    .push(id);
+                self.by_name.entry(format!("{prefix}[]")).or_default().push(id);
             }
             self.by_name.entry(name).or_default().push(id);
         }
@@ -330,10 +304,7 @@ impl Graph<'_> {
             let mut sorted = places.clone();
             sorted.sort_by_key(|&id| {
                 let g = &self.groups[id];
-                (
-                    &self.design.sheets[g.sheet].path,
-                    g.driver.map(|d| &g.drivers[d].identity),
-                )
+                (&self.design.sheets[g.sheet].path, g.driver.map(|d| &g.drivers[d].identity))
             });
             for (&place, id) in places.iter().zip(sorted) {
                 order[place] = id;
@@ -378,9 +349,7 @@ impl Graph<'_> {
                 i += 1;
                 to_check.extend_from_slice(&self.conns[member].members);
                 let key = (sheet, self.conns[member].short_name().to_owned());
-                let Some(found) = index.get(&key) else {
-                    continue;
-                };
+                let Some(found) = index.get(&key) else { continue };
                 for other in found.clone() {
                     let o = &self.groups[other];
                     if other == id || o.absorbed_by.is_some() || !o.strong {
@@ -416,10 +385,9 @@ impl Graph<'_> {
         let g = &self.groups[id];
         let mut names = vec![self.short_name(id).to_owned()];
         if g.several_drivers {
-            let others =
-                g.drivers.iter().enumerate().filter(|(i, d)| {
-                    Some(*i) != g.driver && d.strength >= Strength::HierarchicalLabel
-                });
+            let others = g.drivers.iter().enumerate().filter(|(i, d)| {
+                Some(*i) != g.driver && d.strength >= Strength::HierarchicalLabel
+            });
             names.extend(others.map(|(_, d)| d.name.clone()));
         }
         names
@@ -460,14 +428,9 @@ impl Graph<'_> {
         loop {
             if self.conns[conn].carries == Carries::Group {
                 // A prefix keeps the members of two buses apart.
-                let prefix = if bus_prefix.is_empty() {
-                    "BUS"
-                } else {
-                    &bus_prefix
-                };
+                let prefix = if bus_prefix.is_empty() { "BUS" } else { &bus_prefix };
                 let members = label.get(bus_prefix.len()..).unwrap_or("").to_owned();
-                self.conns
-                    .set_label(conn, &format!("{prefix}_{number}{members}"));
+                self.conns.set_label(conn, &format!("{prefix}_{number}{members}"));
             } else {
                 self.conns.set_suffix(conn, format!("_{number}"));
             }
@@ -479,10 +442,7 @@ impl Graph<'_> {
         if let Some(all) = self.by_name.get_mut(&rivals) {
             all.retain(|&o| o != id);
         }
-        self.by_name
-            .entry(self.name(id).to_owned())
-            .or_default()
-            .push(id);
+        self.by_name.entry(self.name(id).to_owned()).or_default().push(id);
         true
     }
 
@@ -526,9 +486,7 @@ impl Graph<'_> {
     }
 
     fn living(&self) -> Vec<GroupId> {
-        (0..self.groups.len())
-            .filter(|&i| self.groups[i].absorbed_by.is_none())
-            .collect()
+        (0..self.groups.len()).filter(|&i| self.groups[i].absorbed_by.is_none()).collect()
     }
 
     /// Joins all sheets' groups that share a global name, directly or through others.
@@ -542,11 +500,7 @@ impl Graph<'_> {
             if !g.is_global() {
                 continue;
             }
-            for d in g
-                .drivers
-                .iter()
-                .filter(|d| d.strength >= Strength::GlobalPower)
-            {
+            for d in g.drivers.iter().filter(|d| d.strength >= Strength::GlobalPower) {
                 same.entry(&d.name).or_default().push(id);
             }
         }
@@ -578,8 +532,7 @@ impl Graph<'_> {
         for id in 0..up.len() {
             let root = find(&mut up, id);
             if root != id && self.name(id) != self.name(root) {
-                self.conns
-                    .take_over(self.groups[id].conn, self.groups[root].conn);
+                self.conns.take_over(self.groups[id].conn, self.groups[root].conn);
             }
         }
     }
@@ -611,8 +564,7 @@ impl Graph<'_> {
                     for other in others {
                         let same_sheet = self.groups[other].sheet == self.groups[id].sheet;
                         if other != id && (everywhere || same_sheet) {
-                            self.conns
-                                .take_over(self.groups[other].conn, self.groups[id].conn);
+                            self.conns.take_over(self.groups[other].conn, self.groups[id].conn);
                             self.groups[other].dirty = false;
                             self.follow(other, false);
                         }
@@ -633,15 +585,10 @@ impl Graph<'_> {
         let g = &self.groups[id];
         let mut found = Vec::new();
         for (symbol, name) in &g.pins {
-            let Some(&sheet) = self.below.get(&(g.sheet, *symbol)) else {
-                continue;
-            };
-            found.extend(
-                self.on_sheet[sheet]
-                    .iter()
-                    .copied()
-                    .filter(|&c| self.groups[c].strong && self.groups[c].ports.contains(name)),
-            );
+            let Some(&sheet) = self.below.get(&(g.sheet, *symbol)) else { continue };
+            found.extend(self.on_sheet[sheet].iter().copied().filter(|&c| {
+                self.groups[c].strong && self.groups[c].ports.contains(name)
+            }));
         }
         if let Some((above, symbol)) = self.design.sheets[g.sheet].parent {
             for name in &g.ports {
@@ -795,10 +742,7 @@ impl Graph<'_> {
         if let Some(all) = self.by_name.get_mut(old) {
             all.retain(|&o| o != id);
         }
-        self.by_name
-            .entry(self.name(id).to_owned())
-            .or_default()
-            .push(id);
+        self.by_name.entry(self.name(id).to_owned()).or_default().push(id);
     }
 
     /// Two buses that share a net carry the same net, whatever they call it.
@@ -811,9 +755,7 @@ impl Graph<'_> {
             for (local, parents) in self.groups[id].bus_parents.clone() {
                 for parent in parents {
                     let bus = self.groups[self.alive(parent)].conn;
-                    let Some(member) = self.conns.find_member(bus, local) else {
-                        continue;
-                    };
+                    let Some(member) = self.conns.find_member(bus, local) else { continue };
                     let old = self.conns[member].full_name().to_owned();
                     if old == self.name(id) {
                         continue;
@@ -835,16 +777,12 @@ impl Graph<'_> {
         for id in self.living() {
             let g = &self.groups[id];
             let [d] = g.drivers.as_slice() else { continue };
-            let Item::Pin { part, pin } = d.item else {
-                continue;
-            };
+            let Item::Pin { part, pin } = d.item else { continue };
             if g.strong {
                 continue;
             }
             let part = &self.design.parts[part as usize];
-            let Some(p) = self.design.pin(part, pin as usize) else {
-                continue;
-            };
+            let Some(p) = self.design.pin(part, pin as usize) else { continue };
             let name = island::pin_net_name(self.design, part, &p, true);
             self.conns.set_label(g.conn, &name);
         }
@@ -861,17 +799,11 @@ impl Graph<'_> {
             let g = &mut self.groups[id];
             let sheet = g.sheet;
             let items = std::mem::take(&mut g.items);
-            nets.entry(name)
-                .or_default()
-                .extend(items.into_iter().map(|i| (sheet, i)));
+            nets.entry(name).or_default().extend(items.into_iter().map(|i| (sheet, i)));
         }
         let mut all: Vec<Net> = nets
             .into_par_iter()
-            .map(|(name, items)| Net {
-                nodes: self::nodes(self.design, &items),
-                name,
-                items,
-            })
+            .map(|(name, items)| Net { nodes: self::nodes(self.design, &items), name, items })
             .collect();
         all.par_sort_by(|a, b| natural_order(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
         Nets { all }
@@ -896,27 +828,19 @@ fn link(list: &mut Vec<(ConnId, Vec<GroupId>)>, member: ConnId, id: GroupId) {
 fn nodes(design: &Design, items: &[(usize, Item)]) -> Vec<Node> {
     let mut nodes = Vec::new();
     for &(_, item) in items {
-        let Item::Pin { part, pin } = item else {
-            continue;
-        };
+        let Item::Pin { part, pin } = item else { continue };
         let part = &design.parts[part as usize];
         let symbol = design.symbol(part);
         if part.reference.starts_with('#') || !symbol.on_board || !design.is_on_board(part.sheet) {
             continue;
         }
-        let Some(p) = design.pin(part, pin as usize) else {
-            continue;
-        };
-        nodes.extend(
-            stacked_numbers(&design.pad(part, &p.pin.number))
-                .into_iter()
-                .map(|number| Node {
-                    reference: part.reference.clone(),
-                    pin: number,
-                    name: p.name.to_owned(),
-                    kind: p.kind,
-                }),
-        );
+        let Some(p) = design.pin(part, pin as usize) else { continue };
+        nodes.extend(stacked_numbers(&design.pad(part, &p.pin.number)).into_iter().map(|number| Node {
+            reference: part.reference.clone(),
+            pin: number,
+            name: p.name.to_owned(),
+            kind: p.kind,
+        }));
     }
     nodes.sort_by(|a, b| (&a.reference, &a.pin).cmp(&(&b.reference, &b.pin)));
     nodes.dedup_by(|a, b| a.reference == b.reference && a.pin == b.pin);

@@ -61,17 +61,11 @@ enum Place {
 
 impl Frame {
     pub fn board(motion: Motion) -> Frame {
-        Frame {
-            motion,
-            place: Place::Board,
-        }
+        Frame { motion, place: Place::Board }
     }
 
     pub fn part(motion: Motion, footprint: Transform) -> Frame {
-        Frame {
-            motion,
-            place: Place::Part(footprint),
-        }
+        Frame { motion, place: Place::Part(footprint) }
     }
 
     /// For coordinates in the item's own frame: the footprint, if it has one.
@@ -131,11 +125,7 @@ fn format_angle(a: Angle) -> String {
     let digits = if a.0.abs() >= 100.0 { 7 } else { 8 };
     let s = format!("{:.digits$}", a.0);
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" {
-        "0".to_owned()
-    } else {
-        s.to_owned()
-    }
+    if s == "-0" { "0".to_owned() } else { s.to_owned() }
 }
 
 const POINTS: [&str; 6] = ["start", "mid", "end", "center", "at", "xy"];
@@ -154,11 +144,7 @@ impl Edit<'_> {
         let head = self.board.doc.head(n).unwrap_or("").to_owned();
         // These are always stored where they are on the board.
         let on_board = Frame::board(f.motion);
-        let f = if matches!(&*head, "barcode" | "dimension") {
-            &on_board
-        } else {
-            f
-        };
+        let f = if matches!(&*head, "barcode" | "dimension") { &on_board } else { f };
         match head.as_str() {
             "footprint" | "module" => return self.move_footprint(n, f),
             "gr_text" | "fp_text" | "property" => self.move_text(n, f),
@@ -202,11 +188,7 @@ impl Edit<'_> {
             Motion::Turn { angle, .. } => half(old.rotate + angle),
             Motion::Mirror { .. } => half(-old.rotate),
         };
-        let new = Transform {
-            translate: f.motion.point(old.translate),
-            rotate,
-            ..old
-        };
+        let new = Transform { translate: f.motion.point(old.translate), rotate, ..old };
         let doc = self.doc();
         if let Some(t) = doc.find(n, "transform") {
             if let Some(p) = doc.find(t, "translate") {
@@ -217,10 +199,7 @@ impl Edit<'_> {
             set_point(doc, at, new.translate);
             set_at_angle(doc, at, new.rotate);
         }
-        let inner = Frame {
-            motion: f.motion,
-            place: Place::Carried(new),
-        };
+        let inner = Frame { motion: f.motion, place: Place::Carried(new) };
         let doc = &self.board.doc;
         let parts: Vec<NodeId> = doc
             .args(n)
@@ -239,12 +218,8 @@ impl Edit<'_> {
         if f.motion.is_mirror() {
             let doc = &self.board.doc;
             // An extruded body stands on one side.
-            let own = doc
-                .args(n)
-                .filter(|&c| matches!(doc.head(c), Some("layer")));
-            let models = doc
-                .find_all(n, "model")
-                .filter_map(|m| doc.find(m, "layer"));
+            let own = doc.args(n).filter(|&c| matches!(doc.head(c), Some("layer")));
+            let models = doc.find_all(n, "model").filter_map(|m| doc.find(m, "layer"));
             let layers: Vec<NodeId> = own.chain(models).collect();
             layers.into_iter().for_each(|l| self.flip_layer_names(l));
         }
@@ -268,9 +243,7 @@ impl Edit<'_> {
             }
         }
         let drawn = |a| if keep_upright { upright(a) } else { a };
-        let anchor = at
-            .map(|at| f.on_board(point(&self.board.doc, at)))
-            .unwrap_or_default();
+        let anchor = at.map(|at| f.on_board(point(&self.board.doc, at))).unwrap_or_default();
         // Letters that keep upright turn by another half where they would end on their head.
         let over = half(drawn(new) - f.motion.reading(drawn(old))).0.abs() > 90.0;
         self.move_letters(n, f, over.then_some(anchor), drawn(new));
@@ -305,16 +278,12 @@ impl Edit<'_> {
         let doc = &self.board.doc;
         let layer = |n| {
             let name = doc.text(doc.arg(doc.find(n, "layer")?, 0)?);
-            names
-                .get(&*name)
-                .copied()
-                .or_else(|| crate::Layer::from_name(&name))
+            names.get(&*name).copied().or_else(|| crate::Layer::from_name(&name))
         };
         let Some(layer) = layer(n) else { return false };
         if !layer.is_copper() && self.board.opposite(layer) == layer {
             // The kept letters are of no use: they were mirrored and the text is not.
-            self.doc()
-                .remove_where(n, |doc, c| doc.head(c) == Some("render_cache"));
+            self.doc().remove_where(n, |doc, c| doc.head(c) == Some("render_cache"));
             return false;
         }
         let doc = self.doc();
@@ -400,10 +369,7 @@ impl Edit<'_> {
             parts.push(spans);
         }
         if f.motion.is_mirror() {
-            parts
-                .iter()
-                .flatten()
-                .for_each(|part| mirror_covered(&mut self.board.doc, part));
+            parts.iter().flatten().for_each(|part| mirror_covered(&mut self.board.doc, part));
         }
         for &c in &cells {
             self.move_text_box(c, f);
@@ -412,10 +378,8 @@ impl Edit<'_> {
             return;
         }
         // The text now reads the other way, so the last column comes first.
-        let order: Vec<NodeId> = parts
-            .iter()
-            .flat_map(|row| row.iter().rev().copied().flatten().copied())
-            .collect();
+        let order: Vec<NodeId> =
+            parts.iter().flat_map(|row| row.iter().rev().copied().flatten().copied()).collect();
         let doc = self.doc();
         reorder(doc, list, &order);
         if let Some(widths) = doc.find(n, "column_widths") {
@@ -428,11 +392,7 @@ impl Edit<'_> {
     fn move_dimension(&mut self, n: NodeId, f: &Frame) {
         let doc = &self.board.doc;
         let text = doc.find(n, "gr_text");
-        let word = |name| {
-            doc.find(n, name)
-                .and_then(|c| doc.arg(c, 0))
-                .map(|a| doc.raw(a))
-        };
+        let word = |name| doc.find(n, name).and_then(|c| doc.arg(c, 0)).map(|a| doc.raw(a));
         let orthogonal = word("type") == Some("orthogonal");
         let vertical = word("orientation").is_some_and(|w| w != "0");
         // Quarter turns, as near as the angle comes to them. What these measure along is an axis of
@@ -563,16 +523,9 @@ impl Edit<'_> {
             return;
         };
         let (a, b) = (point(doc, start), point(doc, end));
-        let (min, max) = (
-            pt(a.x.min(b.x), a.y.min(b.y)),
-            pt(a.x.max(b.x), a.y.max(b.y)),
-        );
-        let radius = doc
-            .find(n, "radius")
-            .and_then(|r| parse_mm(doc.raw(doc.arg(r, 0)?)));
-        let radius = radius
-            .unwrap_or(0)
-            .clamp(0, (max.x - min.x).min(max.y - min.y) / 2);
+        let (min, max) = (pt(a.x.min(b.x), a.y.min(b.y)), pt(a.x.max(b.x), a.y.max(b.y)));
+        let radius = doc.find(n, "radius").and_then(|r| parse_mm(doc.raw(doc.arg(r, 0)?)));
+        let radius = radius.unwrap_or(0).clamp(0, (max.x - min.x).min(max.y - min.y) / 2);
         let show = |p: Pt| {
             let p = f.stored(p);
             format!("{} {}", format_mm(p.x), format_mm(p.y))
@@ -595,11 +548,7 @@ impl Edit<'_> {
             let mid = corner + pt(into(cut, right), into(cut, down));
             // Clockwise around the rectangle.
             let clockwise = right == down;
-            let (start, end) = if clockwise {
-                (on_side, on_level)
-            } else {
-                (on_level, on_side)
-            };
+            let (start, end) = if clockwise { (on_side, on_level) } else { (on_level, on_side) };
             let arc = Arc { start, mid, end };
             pts += &format!(
                 " (arc (start {}) (mid {}) (end {}))",
@@ -611,27 +560,17 @@ impl Edit<'_> {
         pts.push(')');
         let filled = doc.find(n, "fill").is_some();
         let stroke = doc.find(n, "stroke").unwrap_or(n);
-        let width = doc
-            .find(stroke, "width")
-            .and_then(|w| parse_mm(doc.raw(doc.arg(w, 0)?)));
+        let width = doc.find(stroke, "width").and_then(|w| parse_mm(doc.raw(doc.arg(w, 0)?)));
         let pts = doc.new_from_text(&pts).expect("valid by construction");
         doc.insert_after(start, pts);
-        doc.remove_where(n, |doc, c| {
-            matches!(doc.head(c), Some("start" | "end" | "radius"))
-        });
+        doc.remove_where(n, |doc, c| matches!(doc.head(c), Some("start" | "end" | "radius")));
         if let Some(head) = doc.children(n).next() {
-            let name = if doc.raw(head) == "gr_rect" {
-                "gr_poly"
-            } else {
-                "fp_poly"
-            };
+            let name = if doc.raw(head) == "gr_rect" { "gr_poly" } else { "fp_poly" };
             set_atom(doc, head, name);
         }
         // Without a word on it an outline is filled, and a rectangle only if it has no line.
         if !filled && width.unwrap_or(MM) != 0 {
-            let fill = doc
-                .new_from_text("(fill none)")
-                .expect("valid by construction");
+            let fill = doc.new_from_text("(fill none)").expect("valid by construction");
             doc.append(n, fill);
         }
     }
@@ -681,9 +620,7 @@ impl Edit<'_> {
             let doc = &self.board.doc;
             let types = ["blind", "buried", "micro"];
             doc.head(n) == Some("via")
-                && !doc
-                    .args(n)
-                    .any(|a| types.contains(&doc.raw(a)) || doc.head(a) == Some("type"))
+                && !doc.args(n).any(|a| types.contains(&doc.raw(a)) || doc.head(a) == Some("type"))
         };
         let mut stack = vec![(n, true)];
         while let Some((n, top)) = stack.pop() {
@@ -745,10 +682,8 @@ impl Edit<'_> {
         self.flip_sides(n);
         let doc = self.doc();
         let stack = doc.find(n, "padstack");
-        let layers: Vec<NodeId> = stack
-            .into_iter()
-            .flat_map(|s| doc.find_all(s, "layer"))
-            .collect();
+        let layers: Vec<NodeId> =
+            stack.into_iter().flat_map(|s| doc.find_all(s, "layer")).collect();
         for &copper in [n].iter().chain(&layers) {
             mirror_copper(self.doc(), copper);
         }
@@ -757,9 +692,8 @@ impl Edit<'_> {
         let Some(back) = back_layer(doc, stack) else {
             return self.flip_inner(stack);
         };
-        let named_front = layers
-            .iter()
-            .any(|&l| doc.arg(l, 0).is_some_and(|a| doc.text(a) == "F.Cu"));
+        let named_front =
+            layers.iter().any(|&l| doc.arg(l, 0).is_some_and(|a| doc.text(a) == "F.Cu"));
         if named_front {
             // The front is there twice: as a layer, and as the pad itself.
             let spare = doc.copy(back);
@@ -775,10 +709,8 @@ impl Edit<'_> {
     fn flip_inner(&mut self, stack: NodeId) {
         let doc = &self.board.doc;
         let back = back_layer(doc, stack);
-        let inner: Vec<NodeId> = doc
-            .find_all(stack, "layer")
-            .filter(|&l| Some(l) != back)
-            .collect();
+        let inner: Vec<NodeId> =
+            doc.find_all(stack, "layer").filter(|&l| Some(l) != back).collect();
         for l in inner {
             self.flip_layer_names(l);
         }
@@ -819,12 +751,8 @@ impl Edit<'_> {
 /// A cell over several columns stays in front of those it covers when a table is mirrored, so the
 /// covered ones have to change places.
 fn mirror_covered(doc: &mut Doc, part: &[NodeId]) {
-    let corners = |doc: &Doc, n| {
-        Some((
-            point(doc, doc.find(n, "start")?),
-            point(doc, doc.find(n, "end")?),
-        ))
-    };
+    let corners =
+        |doc: &Doc, n| Some((point(doc, doc.find(n, "start")?), point(doc, doc.find(n, "end")?)));
     let boxes: Option<Vec<(Pt, Pt)>> = part.iter().map(|&c| corners(doc, c)).collect();
     let Some(mut boxes) = boxes.filter(|b| b.len() > 1) else {
         return;
@@ -848,8 +776,7 @@ fn mirror_covered(doc: &mut Doc, part: &[NodeId]) {
 }
 
 fn back_layer(doc: &Doc, stack: NodeId) -> Option<NodeId> {
-    doc.find_all(stack, "layer")
-        .find(|&l| doc.arg(l, 0).is_some_and(|a| doc.text(a) == "B.Cu"))
+    doc.find_all(stack, "layer").find(|&l| doc.arg(l, 0).is_some_and(|a| doc.text(a) == "B.Cu"))
 }
 
 /// Mirrors the copper of a pad, or of one layer of it, in the pad's own frame.
@@ -860,11 +787,7 @@ fn mirror_copper(doc: &mut Doc, n: NodeId) {
         let v = point(doc, p);
         set_point(doc, p, pt(v.x, -v.y));
     }
-    for a in doc
-        .find(n, "chamfer")
-        .map(|c| children(doc, c))
-        .unwrap_or_default()
-    {
+    for a in doc.find(n, "chamfer").map(|c| children(doc, c)).unwrap_or_default() {
         let other = match doc.raw(a) {
             "top_left" => "bottom_left",
             "bottom_left" => "top_left",
@@ -874,10 +797,7 @@ fn mirror_copper(doc: &mut Doc, n: NodeId) {
         };
         set_atom(doc, a, other);
     }
-    let shapes = doc
-        .find(n, "primitives")
-        .map(|p| children(doc, p))
-        .unwrap_or_default();
+    let shapes = doc.find(n, "primitives").map(|p| children(doc, p)).unwrap_or_default();
     for s in shapes {
         let mut stack = vec![s];
         while let Some(l) = stack.pop() {
@@ -896,9 +816,7 @@ fn mirror_copper(doc: &mut Doc, n: NodeId) {
 
 /// Arcs of KiCad 5 and older have an angle in place of a middle.
 fn mirror_old_arc(doc: &mut Doc, n: NodeId) {
-    let arc = doc
-        .head(n)
-        .is_some_and(|h| h.ends_with("_arc") && !h.contains("ellipse"));
+    let arc = doc.head(n).is_some_and(|h| h.ends_with("_arc") && !h.contains("ellipse"));
     if arc && doc.find(n, "mid").is_none() && doc.find(n, "angle").is_some() {
         let a = number(doc, n, "angle");
         set_number(doc, n, "angle", -a);
@@ -925,8 +843,7 @@ fn swap_front_and_back(doc: &mut Doc, pad: NodeId, back: NodeId) {
     inherit(doc, pad, back, "size");
     // The front keeps its offset with the hole.
     let get = |doc: &Doc, n: Option<NodeId>| {
-        n.and_then(|n| doc.find(n, "offset"))
-            .map_or(Pt::default(), |o| point(doc, o))
+        n.and_then(|n| doc.find(n, "offset")).map_or(Pt::default(), |o| point(doc, o))
     };
     let drill = doc.find(pad, "drill");
     let (front_offset, back_offset) = (get(doc, drill), get(doc, Some(back)));
@@ -1026,16 +943,11 @@ fn child(doc: &mut Doc, n: NodeId, name: &str) -> NodeId {
 }
 
 fn yes(doc: &Doc, n: NodeId, name: &str) -> bool {
-    doc.find(n, name)
-        .is_some_and(|c| !doc.arg(c, 0).is_some_and(|a| doc.raw(a) == "no"))
+    doc.find(n, name).is_some_and(|c| !doc.arg(c, 0).is_some_and(|a| doc.raw(a) == "no"))
 }
 
 fn point(doc: &Doc, n: NodeId) -> Pt {
-    let get = |i| {
-        doc.arg(n, i)
-            .and_then(|a| parse_mm(doc.raw(a)))
-            .unwrap_or(0)
-    };
+    let get = |i| doc.arg(n, i).and_then(|a| parse_mm(doc.raw(a))).unwrap_or(0);
     pt(get(0), get(1))
 }
 
