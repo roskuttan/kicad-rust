@@ -542,6 +542,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-autoroute"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-barcode"
 version = "0.1.0"
 dependencies = [
