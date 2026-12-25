@@ -1,0 +1,40 @@
+# Length tuning
+
+Makes tracks longer for signals that have to arrive together. The shapes are laid by `Tuner` in `crates/route/src/tune`, whole boards are planned in `crates/tune` (`ecad-tune`). As a command: `ecad tune BOARD`, or `ecad tune BOARD "DQ?" --to 34` (`crates/cli/src/tune.rs`).
+
+## State
+- Done: accordion, trombone and sawtooth for single tracks and pairs, rounded or chamfered; KiCad's shapes are read, taken off and laid anew; whole boards by their rules (length, skew, skew in pairs, as length or time) and for pairs of fast buses that have no rule; nets that are named; the command.
+- Next: the tool in the window.
+- Not done: pushing others aside while a whole board is planned (nets that have a wanted length must be held then; a single `Tuner` can push); rules about net chains; groups such as the bytes of a memory that have no rule; making shorter what is too long.
+
+## How shapes are found
+- This is no port of KiCad's meander code. That lays one meander after another from the start and changes its height until the length fits.
+- The room beside each straight side is measured at once, from the outlines of all that is near (`room.rs`). `fit.rs` finds the shape with the fewest legs that is enough, and halves its height until the length is exact. `wave.rs` draws it. `draw`, then `too_close` look at the result once more.
+- The calmest comes first (`STAGES`): legs four widths apart, then two, then teeth where there is no room for legs, then legs one width apart. Each of them is tried without and with pushing. Legs that are close to each other couple, and are then shorter for a signal than they look.
+- A difference inside a pair gets low teeth, so that the lines stay together. If those take more of the line than a rule lets it run alone (5 mm without a rule), it gets higher ones, or a leg (`Tuning::span`; `ecad_drc::runs_alone` says how much is left).
+
+## What KiCad does that matters here
+- `fromTo` conditions measure the shortest way through copper that touches. A straight piece shorter than the track is wide, between two arcs, is jumped over there and does not count. So no shape has one (`wave::shortest`).
+- A clearance rule can hold only in an area. Then the distance is known only once the shape is drawn. The tuner learns larger ones from the last look (`learned`) and fits again.
+- KiCad leaves some tracks out of the members of its `(generated (type tuning_pattern) …)`. `bridge` in `saved.rs` finds what is missing before a shape is taken off.
+- KiCad opens no board where the `uuid` is not the first thing in a `generated` item.
+- We write the same `generated` items, with an extra `(shape "trombone")` or `(shape "sawtooth")`.
+- Within one `Board::edit` the lists of the board don't have the new tracks yet. So shapes are saved in a second step, with `edit_along`.
+
+## Whole boards
+- `wants` asks `ecad_drc::measure` for everything that the length rules look at. So the checks and the tuning never disagree.
+- Connections with the least room for what they need come first. Four orders are tried at once, up to six rounds, and what stayed too short comes earlier in the next one (`plan.rs`).
+- Shapes are only taken off connections that are not right, or off all with `--again`.
+
+## Checked
+`TUNE_BOARDS=… TUNE_CHECK=1 cargo test --release -p ecad-tune --test boards -- --ignored --nocapture` takes all shapes off, lays new ones, and runs the design checks before and after. On KiCad's demo boards:
+
+| Board | Connections | Right before | Right after | Time |
+| --- | --- | --- | --- | --- |
+| vme-wren (DDR4) | 126 | 89 | 124 | 12 s |
+| jetson-agx-thor-baseboard | 194 | 191 | 194 | 8 s |
+| CM5_MINIMA_3 | 28 | 26 | 28 | 0.14 s |
+
+- Nothing new is too close, open or loose. The two that are left are 0.14 and 0.22 mm too long even when straight. "Before" is as the boards come with KiCad.
+- Of the shapes on these boards, 1 of 273 can't be taken off (net 661 of the Jetson board).
+- KiCad 11 opens the boards and keeps the shapes when it saves. Its own design check, before and after `ecad tune --again`: nothing new on the Jetson and CM5 boards. On vme-wren the wrong lengths went from 34 to 2, all else is the same but for pairs that run apart for too long: 11 instead of 6, four of the new ones by less than 0.7 mm.

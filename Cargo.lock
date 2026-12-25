@@ -765,6 +765,7 @@ dependencies = [
  "ecad-sim",
  "ecad-simulate",
  "ecad-trace",
+ "ecad-tune",
  "ecad-update",
  "png",
  "rayon",
@@ -956,6 +957,7 @@ dependencies = [
 name = "ecad-finish"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
  "ecad-arrange",
  "ecad-autoroute",
  "ecad-board",
@@ -965,6 +967,8 @@ dependencies = [
  "ecad-fab",
  "ecad-fill",
  "ecad-geom",
+ "ecad-guide",
+ "ecad-intent",
  "ecad-library",
  "ecad-paper",
  "ecad-poly",
@@ -1417,6 +1421,25 @@ dependencies = [
  "ecad-roles",
  "ecad-schematic",
  "ecad-sexpr",
+ "rayon",
+]
+
+[[package]]
+name = "ecad-tune"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-drc",
+ "ecad-fill",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-route",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
  "rayon",
 ]
 

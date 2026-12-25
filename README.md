@@ -22,6 +22,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `teardrop` | Copper that widens the ends of tracks towards pads, vias and wider tracks, in the same places and shapes as KiCad |
 | `drc` | Finds what breaks the design rules of a board, with KiCad's words and numbers |
 | `route` | Lays and drags tracks, vias and differential pairs that go around others or push them aside, like KiCad's router |
+| `tune` | Makes tracks of a whole board as long as its rules and its fast pairs need, with calm shapes where there is room |
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
@@ -69,6 +70,7 @@ cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb --route -o routed.kicad_pcb
 cargo run --release -p ecad-cli -- route board.kicad_pcb -o routed.kicad_pcb
+cargo run --release -p ecad-cli -- tune board.kicad_pcb -o tuned.kicad_pcb
 cargo run --release -p ecad-cli -- fill board.kicad_pcb
 cargo run --release -p ecad-cli -- drc board.kicad_pcb
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern

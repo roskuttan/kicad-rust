@@ -122,9 +122,9 @@ pub fn far_side(r: &Rect, quarter: u8) -> Nm {
     }
 }
 
-const SIDEWAYS: [&str; 22] = [
+const SIDEWAYS: [&str; 26] = [
     "HORIZONTAL", "RIGHTANGLE", "RIGHT_ANGLE", "RIGHT-ANGLE", "ANGLED", "SIDE", "EDGE", "USB", "RJ45", "RJ11", "JACK",
-    "HDMI", "DISPLAYPORT", "DSUB", "D-SUB", "MICROSD", "MICRO_SD", "SD_CARD", "SIM", "_RA", "MAGJACK", "BNC",
+    "HDMI", "DISPLAYPORT", "DSUB", "D-SUB", "MICROSD", "MICRO_SD", "SD_CARD", "SIM", "_RA", "MAGJACK", "BNC", "TERMINALBLOCK", "TERMINAL_BLOCK", "ALTECH_AK", "PHOENIX_M",
 ];
 const RADIO: [&str; 12] = [
     "WROOM", "WROVER", "ESP32", "ESP-", "ESP8", "ANTENNA", "RF_MODULE", "BLUETOOTH", "NINA", "BLE", "WIFI", "XBEE",
@@ -166,8 +166,12 @@ pub fn facing(f: &Footprint, kind: Kind) -> Option<Facing> {
         return Some(edge);
     }
     let mut body = bounds_on(&[Layer::F_FAB, Layer::B_FAB]);
-    if body.is_empty() {
-        body = bounds_on(&[Layer::F_SILK, Layer::B_SILK]);
+    let silk = bounds_on(&[Layer::F_SILK, Layer::B_SILK]);
+    let all: Vec<Pt> = f.pads.iter().map(|p| local(p.position)).collect();
+    let area = |r: &Rect| r.size().0 as f64 * r.size().1 as f64;
+    if body.is_empty() || area(&body) < 0.5 * area(&Rect::of(all.iter().copied())) {
+        // Some only have a mark there.
+        body = body.union(silk);
     }
     if body.is_empty() {
         body = bounds_on(&[Layer::F_COURTYARD, Layer::B_COURTYARD]);
@@ -175,7 +179,7 @@ pub fn facing(f: &Footprint, kind: Kind) -> Option<Facing> {
     if body.is_empty() {
         return None;
     }
-    let body = f.pads.iter().fold(body, |b, p| b.union(Rect::of([local(p.position)])));
+    let mut body = f.pads.iter().fold(body, |b, p| b.union(Rect::of([local(p.position)])));
     let name = f.lib_id.to_uppercase();
     let is = |words: &[&str]| words.iter().any(|w| name.contains(w));
     let is_chip = matches!(kind, Kind::Chip | Kind::Regulator);
@@ -200,15 +204,26 @@ pub fn facing(f: &Footprint, kind: Kind) -> Option<Facing> {
         Kind::Chip if is(&RADIO) => 0.1,
         _ => return None,
     };
-    // The pins are at the back of such parts. If the signals do not tell, all pads may.
-    let (w, h) = body.size();
-    let all: Vec<Pt> = f.pads.iter().map(|p| local(p.position)).collect();
-    let share = [pins, center(&all)].map(|pins| {
-        let by = middle(&body) - pins;
-        (f64::from(by.x) * 2.0 / w.max(1) as f64, f64::from(by.y) * 2.0 / h.max(1) as f64)
-    });
-    let share = share.into_iter().find(|s| s.0.abs().max(s.1.abs()) > least)?;
-    let quarter = main_direction(pt((share.0 * 1e6) as Nm, (share.1 * 1e6) as Nm));
+    let row = Rect::of(all.iter().copied()).size();
+    let quarter = match beyond(&body.union(silk), &Rect::of(all.iter().copied())) {
+        // What is plugged in goes to the side where the part reaches far beyond its pads.
+        Some(quarter) => {
+            body = body.union(silk);
+            quarter
+        }
+        // Libraries draw them all with the wires coming from below.
+        None if is(&["TERMINALBLOCK", "TERMINAL_BLOCK", "ALTECH_AK", "PHOENIX_M"]) && row.0 >= row.1 => 3,
+        None => {
+            // The pins are at the back of such parts. If the signals do not tell, all pads may.
+            let (w, h) = body.size();
+            let share = [pins, center(&all)].map(|pins| {
+                let by = middle(&body) - pins;
+                (f64::from(by.x) * 2.0 / w.max(1) as f64, f64::from(by.y) * 2.0 / h.max(1) as f64)
+            });
+            let share = share.into_iter().find(|s| s.0.abs().max(s.1.abs()) > least)?;
+            main_direction(pt((share.0 * 1e6) as Nm, (share.1 * 1e6) as Nm))
+        }
+    };
     let mut at = far_side(&body, quarter);
     if is(&["PINHEADER"]) {
         // The pins reach off the board, the plastic at their back does not.
@@ -225,6 +240,14 @@ pub fn facing(f: &Footprint, kind: Kind) -> Option<Facing> {
         at -= MM;
     }
     Some(Facing { quarter, at, is_drawn: false })
+}
+
+/// The side on which a part reaches much farther beyond its pads than on all others.
+fn beyond(body: &Rect, pads: &Rect) -> Option<u8> {
+    let mut far = [0, 1, 2, 3].map(|q| (far_side(body, q) - far_side(pads, q), q));
+    far.sort_unstable();
+    let [.., (next, _), (most, quarter)] = far;
+    (most > MM + MM / 4 && most > 2 * next.max(0) + MM / 2).then_some(quarter)
 }
 
 fn center(points: &[Pt]) -> Pt {

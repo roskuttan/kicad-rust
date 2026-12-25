@@ -19,10 +19,16 @@ pub fn follow<T>(most: Option<Duration>, work: impl FnOnce(&Watch) -> T) -> (T, 
         let watch = &watch;
         s.spawn(move || {
             let shows = std::io::stderr().is_terminal();
+            let mut stage = "";
             // The channel closes when the work ends, also if it panics.
             while wait.recv_timeout(Duration::from_millis(200)) == Err(RecvTimeoutError::Timeout) {
                 if most.is_some_and(|s| start.elapsed() > s) {
                     watch.stop();
+                }
+                let now = watch.stage();
+                if now != stage {
+                    stage = now;
+                    eprintln!("{}{:4.0} s: {stage}", if shows { "\r\x1b[K" } else { "" }, start.elapsed().as_secs_f32());
                 }
                 if shows {
                     let (done, total) = watch.progress();

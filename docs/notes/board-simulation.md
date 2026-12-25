@@ -49,18 +49,20 @@ Goal: any normal board gives a useful result without setup, and later with every
 - `crates/bench/tests/board.rs`: a small board, then one mistake at a time. `tests/battery.rs`: a board with a cell, its protection and a charger, without names of pins.
 - Copper: strips at any angle, corners, rings, slits, pairs of vias and small nets against formulas (1 to 2 %, vias in a plane 6 %). A second program with a plain grid of 0.05 mm, written apart from this, gave the same drops on a real board with 4 layers: supply within 2 %, ground within 5 %. Squares of 0.04 instead of 0.1 mm change results by 0.2 %, on a board with 0.1 mm tracks and large currents by 2.5 %.
 - `cargo run --release -p ecad-copper --example drop -- BOARD NET FROM.PAD TO.PAD=AMPS` for one net, `--example all -- BOARD` for the time that each net takes.
-- Traps of the solver: a contact smaller than a square must become that square, or be joined by a weak link. A very strong link made it four times slower. Nodes may only be put together if neither hangs much more on a third one.
+- Traps of the solver: a contact smaller than a square must become that square, or be joined by a weak link. A very strong link made it four times slower. Nodes may only be put together if neither hangs much more on a third one. Heat passes so much better through copper than through what is below it that few nodes fit by that rule: where a coarser web keeps more than 45 % of the nodes, all are put together with their strongest neighbour (four times faster).
+- Rounds begin with what the last one found. For that, voltages have to be shifted to zero where each piece of the net is held, and divided by the factor for warm copper, or the start is no better than none. A solver is kept where only the ground changes (`Solver::set_ground`).
+- Time of `ecad simulate` with 4 cores: most boards 2 to 5 s, and 13 s for a VME board and a baseboard with nets of half a million squares, nearly all of it in the solver. A net's first solve needs 15 to 45 steps, later ones fewer.
 - Heat, `crates/heat/tests/warmth.rs`: an even board, a round pad on a round board (Bessel functions) within 2 %, vias through a board within 10 %. Resistors on the test board of EN 140400: 1206 177 K/W (measured 157), 0603 217 (250). 16 packages on the board of JESD51-7 against data sheets: those with a large pad come out within 25 % by themselves; the ways through the leads of the others were chosen to fit, as makers differ by a third for the same package. An older study of a real board with another program (2D, 12 W/m²K, 40 °C): 128 °C inside of a driver at 2 W, against 130 there. Four times as many cells change the warmest place by 1 °C.
 
 ## Next
-1. Speed: on a large board heat and copper take 15 of 18 s, and what happens over time 0.02 to 0.6 s. The window simulates again after each change.
-2. Tolerances, temperature, supply noise, crosstalk, static discharge, radio noise, each checked against known results.
+1. Tolerances, temperature, supply noise, crosstalk, static discharge, radio noise, each checked against known results.
+2. More speed: the window simulates again after each change. Only what a change touches could be made anew, and the first of the rounds needn't be so exact.
 
 `ecad-advice` still has its own web of resistors (`copper.rs`, `flow.rs`), without areas, and could use `ecad-copper`.
 
 In the window: the voltage that is lost along the copper of a picked supply, in colours like the warmth; keeping typed voltages with the project; the warmth on the 3D board.
 
-Large boards of professionals (KiCad's demos have three: baseboards for a Jetson Thor and a CM5, a VME board): all power up, in 8 to 17 s. What was found on them: a supply that comes in by a connector can be taken as made on the board, and power stages with several outputs are guessed as linear, so they come out too warm.
+Large boards of professionals (KiCad's demos have three: baseboards for a Jetson Thor and a CM5, a VME board): all power up, in 5 to 13 s. What was found on them: a supply that comes in by a connector can be taken as made on the board, and power stages with several outputs are guessed as linear, so they come out too warm.
 
 Known gaps over time: the soft start of most chips is a guess of 1 ms, as only `limits.txt` knows more; load switches and hot-plug controllers come up at a guessed speed; boost regulators take their current at the chip and not through their coil; a USB port that switches its power on slowly makes no jump at all, and the text doesn't tell that apart.
 
