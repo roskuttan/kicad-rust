@@ -1,7 +1,7 @@
 //! Copper as polygons that are grown on all sides, as fills and mask openings need it.
 
 use crate::item::{curve, pad_center, ring_of, rounded_parts};
-use ecad_board::{Geometry, Pad, PadCopper, PadShape};
+use ecad_board::{Geometry, Pad, PadCopper, PadShape, TextBox};
 use ecad_geom::{Angle, Arc, Nm, Pt, Rect, pt, round};
 use ecad_poly::angle::rotated;
 use ecad_poly::{CornerSet, Corners, Fit, PolySet, Polygon, Ring, edges};
@@ -104,6 +104,17 @@ impl Curves {
                     edges(&points).for_each(|e| out.append(self.track(e.a, e.b, width)));
                 }
             }
+        }
+        out
+    }
+
+    /// A text box counts as filled.
+    pub fn boxed(self, t: &TextBox, grow: Nm) -> PolySet {
+        let ring = t.corners.to_vec();
+        let width = t.border.map_or(0, |b| b.width) + 2 * grow;
+        let mut out = PolySet::from(ring.clone());
+        if width > 0 {
+            edges(&ring).for_each(|e| out.append(self.track(e.a, e.b, width)));
         }
         out
     }

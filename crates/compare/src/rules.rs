@@ -10,10 +10,10 @@
 
 use ecad_board::{Board, DimensionKind, Layer, LayerSet, NetId, ViaKind};
 use ecad_rules::{
-    Checker, Disallow, Expr, Item, Kind, Limit, NoShapes, Options, Property, PropertyValue, Range, Rule, Rules,
+    Checker, Disallow, Expr, Item, Kind, Limit, Options, Property, PropertyValue, Range, Rule, Rules,
     Severity, Size, Source, Units, ZoneConnection,
 };
-use ecad_shape::{Shape, item::Outlines};
+use ecad_shape::{Places, Shape, item::Outlines};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
@@ -93,8 +93,9 @@ fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     let theirs = ask_kicad(file, saved)?;
     let board = Board::open(file)?;
     let text = String::from_utf8_lossy(&std::fs::read(file)?).into_owned();
-    let rules = Rules::load(&board, &NoShapes);
-    let mut c = Comparison::new(&board, &text, &rules);
+    let rules = Rules::load(&board, &Places::new(&board));
+    let places = Places::with_rules(&board, &rules);
+    let mut c = Comparison::new(&board, &text, &rules, &places);
     theirs.lines().for_each(|l| c.take(l));
     c.finish();
     Ok(c.all)
@@ -165,7 +166,7 @@ struct Comparison<'a> {
 }
 
 impl<'a> Comparison<'a> {
-    fn new(board: &'a Board, text: &'a str, rules: &'a Rules) -> Comparison<'a> {
+    fn new(board: &'a Board, text: &'a str, rules: &'a Rules, places: &'a Places<'a>) -> Comparison<'a> {
         let mut by_id = HashMap::new();
         for item in Item::all(board) {
             if let Some(id) = item.id(board) {
@@ -177,7 +178,7 @@ impl<'a> Comparison<'a> {
             board,
             text,
             rules,
-            check: rules.on(board, &NoShapes),
+            check: rules.on(board, places),
             by_id,
             items: Vec::new(),
             rule: 0,
@@ -419,6 +420,12 @@ impl<'a> Comparison<'a> {
             return;
         }
         let theirs = &f[at + 1..];
+        // Areas that forbid vias forbid all of them. KiCad forgets some kinds.
+        let limit = limit.map(|l| {
+            let some_vias = Disallow::BLIND_VIAS.0 | Disallow::BURIED_VIAS.0 | Disallow::MICRO_VIAS.0;
+            let left_out = if is_keepout { some_vias } else { 0 };
+            Limit { disallow: Disallow(l.disallow.0 & !left_out), ..l }
+        });
         let (ours, mut theirs) = match limit {
             None => ("nothing".to_owned(), if theirs[0] == "0" { "nothing".to_owned() } else { theirs.join("\t") }),
             Some(l) => (show(&l), theirs.join("\t")),

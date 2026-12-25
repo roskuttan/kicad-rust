@@ -4,7 +4,7 @@ use crate::polygon::{Curves, outline};
 use crate::{ArcLine, Shape};
 use ecad_board::{
     Barcode, Board, Dimension, Fill, Footprint, Geometry, Layer, LayerSet, Pad, PadCopper, PadKind, PadShape, Table,
-    Text, TextBox, Via,
+    Text, TextBox, Via, Zone,
 };
 use ecad_geom::{Angle, Arc, Chain, Nm, Pt, Rect, Vec2, pt, round};
 use ecad_poly::angle::rotated;
@@ -168,7 +168,7 @@ pub(crate) fn rounded_parts(a: Pt, b: Pt, radius: Nm) -> (Vec<(Pt, Pt)>, Vec<Arc
 /// The strokes or letters of a text, which `shown` gives with its names filled in.
 pub fn text(t: &Text, shown: &str, max_error: Nm) -> Shape {
     if t.knockout {
-        return Shape::Area(knockout(t, shown, max_error).into());
+        return Shape::Area(text_area(t, shown, Curves { max_error, fit: Fit::Inside }).into());
     }
     if !t.drawn.is_empty() {
         return Shape::Area(letters(t).into());
@@ -200,27 +200,48 @@ fn letters(t: &Text) -> PolySet {
     PolySet { polygons: letters.collect() }
 }
 
-/// A box with the letters cut out.
-fn knockout(t: &Text, shown: &str, max_error: Nm) -> PolySet {
-    let style = text_style(t);
+/// All that is drawn of a text, joined.
+fn ink(t: &Text, shown: &str, curves: Curves) -> PolySet {
     let mut ink = letters(t);
     if t.drawn.is_empty() {
-        strokes(t, shown, |a, b, width| ink.append(ecad_poly::oval(a, b, width, max_error, Fit::Inside)));
+        strokes(t, shown, |a, b, width| ink.append(curves.track(a, b, width)));
     }
     ink.simplify();
-    if ink.is_empty() {
-        return ink;
+    ink
+}
+
+/// What a text covers.
+fn text_area(t: &Text, shown: &str, curves: Curves) -> PolySet {
+    let mut ink = ink(t, shown, curves);
+    if t.knockout {
+        let mut out = text_hull(t, &ink, knockout_margin(t));
+        out.subtract(&ink);
+        return out;
     }
+    if curves.fit == Fit::Outside {
+        ink.inflate(curves.max_error, Corners::RoundAll, curves.max_error);
+    }
+    ink
+}
+
+/// The box around a text, turned with it.
+fn text_hull(t: &Text, ink: &PolySet, margin: Nm) -> PolySet {
+    if ink.is_empty() {
+        return PolySet::new();
+    }
+    let angle = text_style(t).angle;
     let mut flat = ink.clone();
-    flat.map(|p| turned(p - t.position, -style.angle) + t.position);
-    let margin = round(style.pen as f64 / 2.0).max(round(t.size.y as f64 / 9.0));
+    flat.map(|p| turned(p - t.position, -angle) + t.position);
     let r = flat.bounds().grown(margin);
     let corners = [r.min, pt(r.min.x, r.max.y), r.max, pt(r.max.x, r.min.y)];
-    let mut out: PolySet =
-        corners.map(|p| turned(p - t.position, style.angle) + t.position).to_vec().into();
-    out.subtract(&ink);
-    out
+    corners.map(|p| turned(p - t.position, angle) + t.position).to_vec().into()
 }
+
+/// How much larger than its text the box of a knocked out text is.
+fn knockout_margin(t: &Text) -> Nm {
+    round(text_style(t).pen as f64 / 2.0).max(round(t.size.y as f64 / 9.0))
+}
+
 
 /// The hole of a pad or via as a line drawn with a pen: a point for a round hole.
 pub fn hole(item: Item<'_>) -> Option<(Segment, Nm)> {
@@ -238,6 +259,17 @@ pub fn hole(item: Item<'_>) -> Option<(Segment, Nm)> {
     }
 }
 
+/// The copper of a zone on a layer.
+pub fn poured(z: &Zone, layer: Layer) -> PolySet {
+    let fills = z.fills.iter().filter(|f| f.layer == layer);
+    let fills = fills.map(|f| Polygon::new(f.outline.points().to_vec()));
+    let mut copper = PolySet { polygons: fills.collect() };
+    if z.fill_pen > 1 {
+        copper.inflate_fractured(z.fill_pen / 2, Corners::RoundAll, 2500);
+    }
+    copper
+}
+
 fn track_of((line, width): (Segment, Nm)) -> Shape {
     Shape::Track { line, width }
 }
@@ -245,8 +277,12 @@ fn track_of((line, width): (Segment, Nm)) -> Shape {
 impl<'a> Outlines<'a> {
     pub fn new(board: &'a Board, rules: &'a Rules) -> Outlines<'a> {
         let masks = rules.has(Kind::MaskExpansion).then(|| rules.on(board, &NoShapes));
-        let max_error = rules.settings.setup.max_error;
-        Outlines { board, max_error, copper: Copper::new(board), masks }
+        Outlines { masks, ..Outlines::without_rules(board, rules.settings.setup.max_error) }
+    }
+
+    /// Mask openings are only as large as the items themselves say.
+    pub fn without_rules(board: &'a Board, max_error: Nm) -> Outlines<'a> {
+        Outlines { board, max_error, copper: Copper::new(board), masks: None }
     }
 
     /// Whether a pad or via has copper on a layer. Otherwise only its hole counts there.
@@ -315,15 +351,7 @@ impl<'a> Outlines<'a> {
             }
             Item::Via(v) => self.via(item, v, layer),
             Item::Zone(_, z) if z.keepout.is_some() => Shape::Area(outline(&z.outline).into()),
-            Item::Zone(_, z) => {
-                let fills = z.fills.iter().filter(|f| f.layer == layer);
-                let fills = fills.map(|f| Polygon::new(f.outline.points().to_vec()));
-                let mut copper = PolySet { polygons: fills.collect() };
-                if z.fill_pen > 1 {
-                    copper.inflate_fractured(z.fill_pen / 2, Corners::RoundAll, 2500);
-                }
-                Shape::Area(copper.into())
-            }
+            Item::Zone(_, z) => Shape::Area(poured(z, layer).into()),
             Item::Shape(_, s) => {
                 let on_copper = s.layers.iter().any(Layer::is_copper);
                 let pen = if on_copper { grown(s.width) } else { s.width };
@@ -333,7 +361,7 @@ impl<'a> Outlines<'a> {
             Item::TextBox(f, t) => self.text_box(t, f),
             Item::Table(_, t) => table(t),
             Item::Dimension(f, d) => self.dimension(d, f),
-            Item::Barcode(f, b) => self.barcode(b, f),
+            Item::Barcode(f, b) => Shape::Area(self.barcode(b, f).into()),
             Item::Target(t) => Shape::Circle { center: t.position, radius: t.size / 2 },
             Item::Footprint(f) => {
                 let own = Item::parts(f).filter(|i| matches!(i, Item::Pad(..) | Item::Shape(..)));
@@ -422,9 +450,9 @@ impl<'a> Outlines<'a> {
         Shape::Group(out)
     }
 
-    fn barcode(&self, b: &Barcode, f: Option<&Footprint>) -> Shape {
+    fn barcode(&self, b: &Barcode, f: Option<&Footprint>) -> PolySet {
         let shown = ecad_scene::shown(&b.text.text, self.board, f, &b.layer.name());
-        let Some(drawn) = BarcodeDrawing::new(b, &shown) else { return Shape::Group(Vec::new()) };
+        let Some(drawn) = BarcodeDrawing::new(b, &shown) else { return PolySet::new() };
         let mut marks = PolySet::new();
         drawn.marks.into_iter().for_each(|r| marks.push(r));
         marks.simplify();
@@ -433,7 +461,83 @@ impl<'a> Outlines<'a> {
             dark.subtract(&marks);
             marks = dark;
         }
-        Shape::Area(marks.into())
+        marks
+    }
+
+    /// The room an item takes on a layer, grown by `grow`. Texts count as the box around them. The
+    /// parts may overlap.
+    pub fn polygons(&self, item: Item<'_>, layer: Layer, grow: Nm, fit: Fit) -> PolySet {
+        let curves = Curves { max_error: self.max_error, fit };
+        match item {
+            Item::Pad(_, p) => curves.pad(p, p.stack.on(layer), grow),
+            Item::Track(t) => {
+                let width = t.width + 2 * grow;
+                t.arc().map_or_else(|| curves.track(t.start, t.end, width), |a| curves.arc(&a, width))
+            }
+            Item::Via(v) => curves.circle(v.position, v.size_on(layer) / 2 + grow),
+            Item::Zone(_, z) => {
+                let mut copper = poured(z, layer);
+                if grow > 0 {
+                    let extra = if fit == Fit::Outside { self.max_error } else { 0 };
+                    copper.inflate_fractured(grow + extra, Corners::RoundAll, self.max_error);
+                }
+                copper
+            }
+            Item::Shape(_, s) => curves.drawing(&s.geometry, s.width, s.fill != Fill::None, grow),
+            Item::Text(f, t) => {
+                text_hull(t, &text_area(t, &self.shown(t, f), curves), grow)
+            }
+            Item::TextBox(_, t) => curves.boxed(t, grow),
+            Item::Table(_, t) => {
+                let lines = [t.outline, t.header, t.row_lines, t.column_lines];
+                let widest = lines.into_iter().flatten().map(|s| s.width / 2).max();
+                let mut out = PolySet::new();
+                t.cells.iter().for_each(|c| out.append(curves.boxed(&c.content, grow + widest.unwrap_or(0))));
+                out
+            }
+            Item::Dimension(f, d) => {
+                let layer = d.text.layer.name();
+                let drawn = DimensionDrawing::new(d, |t| ecad_scene::shown(t, self.board, f, &layer));
+                let mut out = PolySet::new();
+                drawn.lines.iter().for_each(|&(a, b)| out.append(curves.track(a, b, d.line_width + 2 * grow)));
+                if let Some((center, radius)) = drawn.circle {
+                    out.append(curves.circle(center, radius + d.line_width / 2 + grow));
+                }
+                out
+            }
+            Item::Target(t) => curves.circle(t.position, t.size / 2 + t.width / 2 + grow),
+            Item::Barcode(f, b) => {
+                let mut marks = self.barcode(b, f);
+                if grow != 0 {
+                    marks.inflate(grow, Corners::ChamferAcute, self.max_error);
+                }
+                marks
+            }
+            Item::Footprint(_) | Item::Other(..) | Item::Board => PolySet::new(),
+        }
+    }
+
+    /// Everything of a footprint that is on a layer: its pads, drawings and visible texts.
+    pub fn footprint(&self, f: &'a Footprint, layer: Layer, fit: Fit) -> PolySet {
+        let curves = Curves { max_error: self.max_error, fit };
+        let mut out = PolySet::new();
+        for item in Item::parts(f) {
+            match item {
+                Item::Pad(_, p) if self.has_copper(item, layer) => {
+                    let grow = if MASKS.contains(layer) { self.mask_growth(item, layer) } else { 0 };
+                    out.append(curves.pad(p, p.stack.on(layer), grow));
+                }
+                Item::Shape(..) | Item::Barcode(..) if item.layers(self.board).contains(layer) => {
+                    out.append(self.polygons(item, layer, 0, fit));
+                }
+                Item::Text(_, t) if t.layer == layer && t.visible => {
+                    out.append(text_area(t, &self.shown(t, Some(f)), curves));
+                }
+                Item::TextBox(_, t) if t.text.layer == layer => out.append(curves.boxed(t, 0)),
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Every item that is on a layer.

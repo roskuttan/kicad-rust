@@ -6,12 +6,14 @@ mod area;
 pub mod closed;
 pub mod item;
 mod line;
+mod places;
 pub mod polygon;
 mod tree;
 
 pub use arc::ArcLine;
 pub use area::Area;
 pub use line::{Round, crossing, nearest_points, nearest_to};
+pub use places::Places;
 pub use tree::Tree;
 
 use ecad_geom::{Angle, Nm, Pt, Rect, pt};

@@ -235,8 +235,8 @@ impl<'a> Context<'a> {
             Function::IntersectsCourtyard => {
                 self.in_courtyards(item, arg, Layer::F_CU) || self.in_courtyards(item, arg, Layer::B_CU)
             }
-            Function::IntersectsFrontCourtyard => self.in_courtyards(item, arg, Layer::F_CU),
-            Function::IntersectsBackCourtyard => self.in_courtyards(item, arg, Layer::B_CU),
+            Function::IntersectsFrontCourtyard => self.in_own_courtyards(item, arg, true),
+            Function::IntersectsBackCourtyard => self.in_own_courtyards(item, arg, false),
             Function::IntersectsArea => self.areas(arg, |area| self.in_area(item, area, false)),
             Function::IntersectsKeepout => self.areas(arg, |area| self.in_area(item, area, true)),
             Function::EnclosedByArea => self.areas(arg, |area| {
@@ -260,7 +260,19 @@ impl<'a> Context<'a> {
     }
 
     fn in_courtyards(&self, item: Item<'a>, selector: &str, side: Layer) -> bool {
-        let hit = |f: &Footprint| self.shapes.in_courtyard(item, f, side, self.layer);
+        self.footprints(selector, |f| self.shapes.in_courtyard(item, f, side, self.layer))
+    }
+
+    /// The front of a footprint on the back of the board is on the back.
+    fn in_own_courtyards(&self, item: Item<'a>, selector: &str, front: bool) -> bool {
+        self.footprints(selector, |f| {
+            let side = if f.side.is_back() == front { Layer::B_CU } else { Layer::F_CU };
+            self.shapes.in_courtyard(item, f, side, self.layer)
+        })
+    }
+
+    /// Whether something holds for any of the footprints that an argument stands for.
+    fn footprints(&self, selector: &str, hit: impl Fn(&Footprint) -> bool) -> bool {
         match selector {
             "A" => matches!(self.a, Item::Footprint(f) if hit(f)),
             "B" => matches!(self.b, Some(Item::Footprint(f)) if hit(f)),
@@ -314,8 +326,11 @@ impl<'a> Context<'a> {
             }
         }
         let common = layers & item.layers(self.board);
-        let tested = self.layer.map_or(common, |l| LayerSet::of(&[l]));
-        // Drawings and copper need the layer itself in the area. Holes and courtyards do not.
+        let mut tested = self.layer.map_or(common, |l| LayerSet::of(&[l]));
+        // Drawings and copper need the layer itself in the area. Holes, courtyards and zones do not.
+        if self.part == Part::Copper && !matches!(item, Item::Footprint(_) | Item::Zone(..)) {
+            tested = tested & layers;
+        }
         !common.is_empty() && self.shapes.in_area(item, self.part, area, tested, poured)
     }
 }
@@ -325,7 +340,7 @@ fn is_part_of(part: Item<'_>, whole: Item<'_>) -> bool {
 }
 
 /// The layers on one side of a board. `side` is any of them.
-pub(crate) fn side(side: Layer) -> LayerSet {
+pub fn side(side: Layer) -> LayerSet {
     use Layer as L;
     const FRONT: [Layer; 7] =
         [L::F_CU, L::F_ADHES, L::F_PASTE, L::F_SILK, L::F_MASK, L::F_COURTYARD, L::F_FAB];
