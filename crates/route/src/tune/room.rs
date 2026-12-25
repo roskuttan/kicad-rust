@@ -148,10 +148,6 @@ impl Room {
         }
     }
 
-    pub fn close_side(&mut self, side: Side) {
-        self.free[side as usize].fill(0.0);
-    }
-
     /// Closes everything outside of a stretch of the line.
     pub fn keep_only(&mut self, from: f64, to: f64) {
         self.close(0, (from / self.step).ceil().max(0.0) as usize);

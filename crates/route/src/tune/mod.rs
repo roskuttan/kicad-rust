@@ -7,6 +7,7 @@
 mod field;
 mod fit;
 mod room;
+mod saved;
 mod wave;
 
 use crate::chain::Chain;
@@ -17,6 +18,7 @@ use crate::seg::distance;
 use crate::settings::{Mode, Settings};
 use crate::shove::{Outcome, Policy, Shove};
 use crate::world::{ItemId, NodeId, ROOT, Search, World};
+use ecad_board::NetId;
 use ecad_geom::{Nm, Pt};
 use ecad_poly::Segment;
 use field::{Field, Wanted};
@@ -27,6 +29,7 @@ use wave::Turns;
 
 pub use fit::Near;
 pub use room::Side;
+pub use saved::{Purpose, Reason, SavedShape};
 
 /// How the right angles of a shape are cut.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -100,12 +103,15 @@ pub struct Task {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Shaped {
     pub pattern: Pattern,
-    /// The straight line that it took the place of, one for each line of a pair.
-    pub bases: Vec<Segment>,
-    pub net: Net,
+    /// The corners of each of its lines, and where arcs start and end. The first and the last are
+    /// on the straight line that was there before.
+    pub points: Vec<Vec<Pt>>,
+    pub net: NetId,
     pub gain: Nm,
     pub height: Nm,
     pub space: Nm,
+    /// Between the lines of a pair.
+    pub gap: Option<Nm>,
 }
 
 #[derive(Clone, Debug)]
@@ -391,14 +397,21 @@ impl Tuner {
         let line = &self.lines[field.parts[0].0];
         let draw = |&off: &f64| wave::draw(&base, &fit.way, off, turns, line.width);
         let chains: Vec<Chain> = field.offs.iter().map(draw).collect();
-        let ends = |c: &Chain| Segment { a: c.first(), b: c.last() };
+        let corners = |c: &Chain| {
+            // The ends of the straight part are left out.
+            let own = 1..c.len() - 1;
+            own.filter(|&i| !c.on_arc(i) || c.is_arc_start(i) || c.is_arc_end(i))
+                .map(|i| c.points()[i])
+                .collect()
+        };
         let shaped = Shaped {
             pattern,
-            bases: chains.iter().map(ends).collect(),
-            net: line.net,
+            points: chains.iter().map(corners).collect(),
+            net: NetId(line.net.code().unwrap_or(0)),
             gain: fit.gain.round() as Nm,
             height: fit.height.round() as Nm,
             space: space as Nm,
+            gap: field.gap(&self.lines).map(|g| g.round() as Nm),
         };
         Laid { field: f, chains, shaped }
     }

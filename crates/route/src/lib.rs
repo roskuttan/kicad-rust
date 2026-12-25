@@ -55,5 +55,7 @@ pub use pick::{Grid, Pointer, Spot};
 pub use places::Place;
 pub use router::{Refusal, Router, Starts, Wish};
 pub use settings::{Mode, Settings, Sizes, Tidying};
-pub use tune::{Corners, Near, Pattern, Shaped, Side, Task, Tuner, Tuning};
+pub use tune::{
+    Corners, Near, Pattern, Purpose, Reason, SavedShape, Shaped, Side, Task, Tuner, Tuning,
+};
 pub use world::ItemId;
