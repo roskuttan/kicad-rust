@@ -11,6 +11,7 @@ mod job;
 mod layer;
 mod mask;
 mod pad;
+mod parts;
 mod shape;
 mod solid;
 mod stackup;
@@ -22,6 +23,7 @@ use ecad_board::{Board, Layer};
 use ecad_geom::{MM, Pt, round};
 use ecad_scene::Copper;
 pub use holes::{GerberDrillOptions, gerber_drills};
+pub use parts::{GerberPlaceOptions, gerber_places};
 use rayon::prelude::*;
 use std::fmt::Write;
 
@@ -44,11 +46,17 @@ struct Shared<'a> {
     max_error: i32,
 }
 
+impl Shared<'_> {
+    fn new(board: &Board, options: GerberOptions) -> Shared<'_> {
+        let max_error = board.project.max_error.map_or(5000, |e| round(e * MM as f64));
+        Shared { board, options, copper: Copper::new(board), max_error }
+    }
+}
+
 /// The files for all layers the board uses, and the job file that lists them.
 pub fn gerbers(job: &Job, options: &GerberOptions) -> Vec<File> {
     let board = job.board;
-    let max_error = board.project.max_error.map_or(5000, |e| round(e * MM as f64));
-    let shared = Shared { board, options: *options, copper: Copper::new(board), max_error };
+    let shared = Shared::new(board, *options);
     let layers = plotted_layers(board);
     let plot = |&layer: &Layer| {
         let writer = layer::plot(&shared, layer);
@@ -197,14 +205,19 @@ fn project(job: &Job) -> [String; 3] {
     [plain(job.name), project_guid(&file), revision]
 }
 
-/// Files with the same key fit on top of each other. As in KiCad, the key follows the setting in the
-/// board, not the origin asked for.
-fn registration(board: &Board) -> String {
+/// What the board itself wants to be 0, 0.
+fn board_origin(board: &Board) -> Pt {
     let doc = &board.doc;
     let setup = doc.find(doc.root(), "setup").and_then(|n| doc.find(n, "pcbplotparams"));
     let flag = setup.and_then(|n| doc.find(n, "useauxorigin")).and_then(|n| doc.arg(n, 0));
     let used = flag.is_some_and(|n| matches!(doc.raw(n), "yes" | "true"));
-    let at = if used { crate::origin(board) } else { Pt::default() };
+    if used { crate::origin(board) } else { Pt::default() }
+}
+
+/// Files with the same key fit on top of each other. As in KiCad, the key follows the setting in the
+/// board, not the origin asked for.
+fn registration(board: &Board) -> String {
+    let at = board_origin(board);
     if at.x == 0 || at.y == 0 {
         return "Original".to_owned();
     }

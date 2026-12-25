@@ -123,6 +123,28 @@ const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "place-gerber-front",
+        args: &["pos", "--format=gerber", "--side=front"],
+        ours: |job| {
+            gerber_places(job, &GerberPlaceOptions::default()).into_iter().take(1).collect()
+        },
+    },
+    Case {
+        name: "place-gerber-back",
+        args: &[
+            "pos",
+            "--format=gerber",
+            "--side=back",
+            "--gerber-board-edge",
+            "--exclude-dnp",
+            "--exclude-bom",
+        ],
+        ours: |job| {
+            let options = GerberPlaceOptions { edge: true, skip_dnp: true, skip_unlisted: true };
+            gerber_places(job, &options).into_iter().skip(1).collect()
+        },
+    },
+    Case {
         name: "gerbers",
         args: &["gerbers"],
         ours: |job| gerbers(job, &GerberOptions::default()),
@@ -243,6 +265,8 @@ fn compare(
             let text = String::from_utf8_lossy(&std::fs::read(file.path())?).into_owned();
             // KiCad writes a comma where the format wants a dot.
             let text = text.replace("%TF,FileFunction", "%TF.FileFunction");
+            // In position files it escapes names twice.
+            let text = text.replace("\\u005Cu", "\\u");
             theirs.insert(file.file_name().to_string_lossy().into_owned(), text);
         }
         if theirs.is_empty() {
@@ -285,13 +309,14 @@ fn export(path: &Path, case: &Case, dir: &Path) -> Result<(), Failure> {
     // A folder for most, a base name for position files.
     let target = match case.args[0] {
         "pos" => {
-            let csv = case.args.contains(&"--format=csv");
-            files.join(
-                board
-                    .with_extension(if csv { "csv" } else { "pos" })
-                    .file_name()
-                    .unwrap_or_default(),
-            )
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            let end = match case.name {
+                "pos-csv" => ".csv",
+                "place-gerber-front" => "-pnp_top.gbr",
+                "place-gerber-back" => "-pnp_bottom.gbr",
+                _ => ".pos",
+            };
+            files.join(format!("{name}{end}"))
         }
         _ => files.join(""),
     };

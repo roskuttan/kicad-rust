@@ -27,7 +27,7 @@ pub fn corner_radius(size: Pt, ratio: f64) -> Nm {
 }
 
 /// The four corners of a trapezoid, from the lower left against the clock.
-fn trapezoid(size: Pt, delta: Pt) -> [Pt; 4] {
+pub fn trapezoid(size: Pt, delta: Pt) -> [Pt; 4] {
     let (x, y) = (size.x / 2, size.y / 2);
     let (dx, dy) = (delta.x / 2, delta.y / 2);
     [pt(-x - dy, y + dx), pt(x + dy, y - dx), pt(x - dy, -y + dx), pt(-x + dy, -y - dx)]

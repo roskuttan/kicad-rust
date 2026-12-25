@@ -145,6 +145,17 @@ impl Writer {
         self.owner.clear(&mut self.body);
     }
 
+    /// Forgets the owner even if there is none, as KiCad does after each part.
+    pub fn end_part(&mut self) {
+        self.owner = Current::default();
+        self.body.push_str("%TD*%\n");
+    }
+
+    /// The next pads belong to the current part.
+    pub fn name_pads(&mut self) {
+        self.owner.name_pads();
+    }
+
     fn select(&mut self, number: Option<usize>) {
         if let Some(n) = number {
             self.body.push('D');
@@ -302,6 +313,17 @@ impl Writer {
     pub fn flash(&mut self, at: Pt, kind: Kind, size: Pt, radius: Nm, turn: f64, meta: &Meta) {
         let number = self.apertures.select(kind, size, radius, turn, meta.function);
         self.flash_here(number, at, meta);
+    }
+
+    /// The middle of a part. `details` are more lines about it.
+    pub fn flash_part(&mut self, at: Pt, size: Nm, meta: &Meta, details: &str) {
+        let size = pt(size, size);
+        let number = self.apertures.select(Kind::Circle, size, 0, 0.0, meta.function);
+        self.select(number);
+        self.owner.set(&meta.owner, &mut self.body);
+        self.body.push_str(details);
+        self.position(at);
+        self.body.push_str("D03*\n");
     }
 
     /// `corners` are relative to `at` and not turned yet.

@@ -19,6 +19,8 @@ pub enum Kind {
     /// For drawing lines. Prints like `Circle`, but they never share a number.
     Pen,
     Circle,
+    /// A square that stands on a corner.
+    Diamond,
     Rect,
     Oval,
     TurnedRect,
@@ -214,6 +216,10 @@ impl Aperture {
         match &self.shape {
             Shape::Plain { kind, size: Pt { x, y }, radius } => match kind {
                 Kind::Pen | Kind::Circle => lengths("C", &[*x]),
+                Kind::Diamond => {
+                    lengths("P", &[*x]);
+                    let _ = write!(out, "X4X{:.6}", self.turn);
+                }
                 Kind::Rect => lengths("R", &[*x, *y]),
                 Kind::Oval => lengths("O", &[*x, *y]),
                 Kind::TurnedRect => {

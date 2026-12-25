@@ -36,6 +36,9 @@ pub enum Function {
     Covering,
     Plugging,
     Tenting,
+    PartMiddle,
+    PadsOutline,
+    Pin,
 }
 
 impl Function {
@@ -68,6 +71,9 @@ impl Function {
             Function::Covering => "Other,Covering",
             Function::Plugging => "Other,Plugging",
             Function::Tenting => "Other,Tenting",
+            Function::PartMiddle => "ComponentMain",
+            Function::PadsOutline => "ComponentOutline,Footprint",
+            Function::Pin => "ComponentPin",
         }
     }
 
@@ -128,6 +134,11 @@ impl Current {
         }
     }
 
+    /// Pads follow that name the same part, so it needs no line of its own.
+    pub fn name_pads(&mut self) {
+        self.lines[2].clear();
+    }
+
     /// Writes what has changed. An object without any owner keeps the last one, as in KiCad.
     pub fn set(&mut self, owner: &Owner, out: &mut String) {
         if *owner == Owner::default() {
@@ -174,6 +185,18 @@ fn name_line(kind: &str, name: &str, out: &mut String) {
     out.push(',');
     escape(name, out);
     out.push_str("*%\n");
+}
+
+/// `text` as a name. Only what would end it is escaped.
+pub fn name(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' | '%' | '*' | ',' => _ = write!(out, "\\u{:04X}", c as u32),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Escapes what Gerber cannot hold. KiCad takes text in quotes for escaped already.

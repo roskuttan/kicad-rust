@@ -78,15 +78,7 @@ impl<'a> Plot<'a> {
         if self.is_mask() && board.mask_min_width != 0 {
             return self.joined_mask(board);
         }
-        let mut items: Vec<(NodeId, Draw)> = Vec::new();
-        collect!(items, &board.shapes, |s| s.node, |p| p.shape(s, None));
-        collect!(items, &board.texts, |t| t.node, |p| p.text(t, None));
-        collect!(items, &board.text_boxes, |b| b.text.node, |p| p.text_box(b, None));
-        collect!(items, &board.barcodes, |b| b.text.node, |p| p.barcode(b, None));
-        collect!(items, &board.tables, |t| t.node, |p| p.table(t, None));
-        collect!(items, &board.dimensions, |d| d.node, |p| p.dimension(d, None));
-        collect!(items, &board.targets, |t| t.node, |p| p.target(t));
-        in_order(self, items);
+        self.drawings(board);
         for fp in &board.footprints {
             self.footprint_texts(fp);
         }
@@ -115,6 +107,19 @@ impl<'a> Plot<'a> {
         self.writer.forget_owner();
         board.zones.iter().for_each(|z| self.zone(z));
         self.writer.forget_owner();
+    }
+
+    /// Everything on the board itself but tracks, vias and zones.
+    pub fn drawings(&mut self, board: &'a Board) {
+        let mut items: Vec<(NodeId, Draw)> = Vec::new();
+        collect!(items, &board.shapes, |s| s.node, |p| p.shape(s, None));
+        collect!(items, &board.texts, |t| t.node, |p| p.text(t, None));
+        collect!(items, &board.text_boxes, |b| b.text.node, |p| p.text_box(b, None));
+        collect!(items, &board.barcodes, |b| b.text.node, |p| p.barcode(b, None));
+        collect!(items, &board.tables, |t| t.node, |p| p.table(t, None));
+        collect!(items, &board.dimensions, |d| d.node, |p| p.dimension(d, None));
+        collect!(items, &board.targets, |t| t.node, |p| p.target(t));
+        in_order(self, items);
     }
 
     fn target(&mut self, t: &ecad_board::Target) {

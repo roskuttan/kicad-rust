@@ -264,6 +264,7 @@ name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
  "ecad-board",
+ "ecad-fab",
  "ecad-geom",
  "ecad-render",
  "ecad-scene",

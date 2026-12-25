@@ -13,7 +13,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `text` | KiCad's stroke font |
 | `scene`, `render` | Turns a board into shapes and draws them with the GPU |
 | `poly` | Joins, cuts and grows polygons, with the same points as KiCad |
-| `fab` | Files for making the board: drill files and part positions |
+| `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings and nets with those of the real KiCad |
 

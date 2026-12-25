@@ -2,9 +2,9 @@
 
 use super::attribute::Meta;
 use super::layer::Plot;
-use super::solid::{Form, bounds};
-use ecad_board::{Footprint, Geometry, Layer, Pad, Shape};
-use ecad_geom::{MM, Nm, Pt, Rect, pt, round};
+use super::solid::{Form, bounds, flat};
+use ecad_board::{Footprint, Geometry, Layer, Pad};
+use ecad_geom::{Angle, Arc, Chain, MM, Nm, Pt, Rect, pt, round};
 use ecad_poly::angle;
 use std::cmp::Reverse;
 
@@ -37,51 +37,52 @@ fn is_closed(forms: &[Form]) -> bool {
     })
 }
 
+/// A drawing in another place. `turn` is by how much `to` turns points.
+pub fn moved(g: &Geometry, to: impl Fn(Pt) -> Pt, turn: Angle) -> Form {
+    Form::from(&match g {
+        Geometry::Line(a, b) => Geometry::Line(to(*a), to(*b)),
+        Geometry::Circle { center, radius } => {
+            Geometry::Circle { center: to(*center), radius: *radius }
+        }
+        Geometry::Bezier(p) => Geometry::Bezier(p.map(to)),
+        Geometry::Arc(a) => {
+            Geometry::Arc(Arc { start: to(a.start), mid: to(a.mid), end: to(a.end) })
+        }
+        Geometry::Rect { a, b, radius, angle } => Geometry::Rect {
+            a: to(*a),
+            b: to(*a) + (*b - *a),
+            radius: *radius,
+            angle: *angle + turn,
+        },
+        Geometry::Polygon(chain) => {
+            Geometry::Polygon(Chain::from_points(flat(chain).into_iter().map(to).collect()))
+        }
+        Geometry::Ellipse { center, major, minor, rotation, arc } => Geometry::Ellipse {
+            center: to(*center),
+            major: *major,
+            minor: *minor,
+            rotation: *rotation + turn,
+            arc: *arc,
+        },
+    })
+}
+
 /// The footprint seen with its own axes.
-struct Local<'a>(&'a Footprint);
+pub struct Local<'a>(pub &'a Footprint);
 
 impl Local<'_> {
-    fn point(&self, p: Pt) -> Pt {
+    pub fn point(&self, p: Pt) -> Pt {
         let t = &self.0.transform;
         angle::rotated(p - t.translate, -t.rotate.0) + t.translate
     }
 
-    fn board(&self, p: Pt) -> Pt {
+    pub fn board(&self, p: Pt) -> Pt {
         let t = &self.0.transform;
         angle::rotated(p - t.translate, t.rotate.0) + t.translate
     }
 
-    fn form(&self, s: &Shape) -> Form {
-        let to = |p: &Pt| self.point(*p);
-        Form::from(&match &s.geometry {
-            Geometry::Line(a, b) => Geometry::Line(to(a), to(b)),
-            Geometry::Circle { center, radius } => {
-                Geometry::Circle { center: to(center), radius: *radius }
-            }
-            Geometry::Bezier(p) => Geometry::Bezier(p.map(|p| to(&p))),
-            Geometry::Arc(a) => Geometry::Arc(ecad_geom::Arc {
-                start: to(&a.start),
-                mid: to(&a.mid),
-                end: to(&a.end),
-            }),
-            Geometry::Rect { a, b, radius, angle } => Geometry::Rect {
-                a: to(a),
-                b: to(a) + (*b - *a),
-                radius: *radius,
-                angle: *angle + -self.0.transform.rotate,
-            },
-            Geometry::Polygon(chain) => {
-                let points = super::solid::flat(chain);
-                Geometry::Polygon(ecad_geom::Chain::from_points(points.iter().map(to).collect()))
-            }
-            Geometry::Ellipse { center, major, minor, rotation, arc } => Geometry::Ellipse {
-                center: to(center),
-                major: *major,
-                minor: *minor,
-                rotation: *rotation + -self.0.transform.rotate,
-                arc: *arc,
-            },
-        })
+    fn form(&self, g: &Geometry) -> Form {
+        moved(g, |p| self.point(p), -self.0.transform.rotate)
     }
 
     fn pad(&self, p: &Pad) -> Rect {
@@ -100,7 +101,7 @@ impl Local<'_> {
         let all = |r: Rect, o: Rect| if r.is_empty() { o } else { r.union(o) };
         let shapes = || self.0.shapes.iter();
         let yard = || shapes().filter(|s| s.layers.contains(courtyard));
-        let forms: Vec<_> = yard().map(|s| self.form(s)).collect();
+        let forms: Vec<_> = yard().map(|s| self.form(&s.geometry)).collect();
         if !forms.is_empty() && is_closed(&forms) {
             // KiCad counts the line, which has the most common width.
             let count = |w: Nm| yard().filter(|s| s.width == w).count();
@@ -109,7 +110,7 @@ impl Local<'_> {
             let r = forms.iter().map(|f| bounds(f, 0)).fold(Rect::EMPTY, all);
             return r.grown(width - YARD_GAP);
         }
-        let shapes = shapes().map(|s| bounds(&self.form(s), s.width));
+        let shapes = shapes().map(|s| bounds(&self.form(&s.geometry), s.width));
         self.0.pads.iter().map(|p| self.pad(p)).chain(shapes).fold(Rect::EMPTY, all)
     }
 }
