@@ -90,6 +90,8 @@ pub enum LibraryError {
     },
     File(PathBuf, std::io::Error),
     Syntax(PathBuf, ecad_sexpr::Error),
+    /// A library of KiCad 5 or older that cannot be read.
+    Old(PathBuf, ecad_legacy::Error),
     /// The file holds something else.
     WrongFile(PathBuf),
 }
@@ -112,6 +114,7 @@ impl fmt::Display for LibraryError {
             }
             LibraryError::File(path, e) => write!(f, "{}: {e}", path.display()),
             LibraryError::Syntax(path, e) => write!(f, "{}: {e}", path.display()),
+            LibraryError::Old(path, e) => write!(f, "{}: {e}", path.display()),
             LibraryError::WrongFile(path) => write!(f, "{} is not a library file", path.display()),
         }
     }

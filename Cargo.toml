@@ -35,6 +35,7 @@ ecad-autoroute = { path = "crates/autoroute" }
 ecad-spice = { path = "crates/spice" }
 ecad-finding = { path = "crates/finding" }
 ecad-drc = { path = "crates/drc" }
+ecad-legacy = { path = "crates/legacy" }
 ecad-erc = { path = "crates/erc" }
 ecad-guide = { path = "crates/guide" }
 ecad-sim = { path = "crates/sim" }

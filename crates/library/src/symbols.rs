@@ -253,8 +253,18 @@ impl SymbolLibrary {
     }
 
     fn add(&mut self, path: &Path) -> Result<(), LibraryError> {
-        let bytes = std::fs::read(path).map_err(|e| LibraryError::File(path.to_owned(), e))?;
-        self.add_text(path, String::from_utf8_lossy(&bytes).into_owned())
+        let read = |path: &Path| {
+            let bytes = std::fs::read(path).map_err(|e| LibraryError::File(path.to_owned(), e))?;
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let mut text = read(path)?;
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lib")) {
+            // Of KiCad 5 or older. These have the descriptions in a file of their own.
+            let notes = read(&path.with_extension("dcm")).ok();
+            let old = ecad_legacy::Library::parse(&text, notes.as_deref());
+            text = old.map_err(|e| LibraryError::Old(path.to_owned(), e))?.write();
+        }
+        self.add_text(path, text)
     }
 
     fn add_text(&mut self, path: &Path, text: String) -> Result<(), LibraryError> {
