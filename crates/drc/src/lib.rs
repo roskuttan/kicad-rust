@@ -1,6 +1,7 @@
 //! Design rule checks for boards. They find what KiCad finds, with the same words and numbers.
 
 mod bridges;
+mod chains;
 mod clearance;
 mod courtyards;
 mod describe;
@@ -78,7 +79,8 @@ const CHECKS: &[Check] = &[
     (&[Kind::UnresolvedVariable, Kind::GenericWarning, Kind::GenericError], variables::variables),
     (&[Kind::AssertionFailure], given::assertions),
     (&[Kind::MissingTuningProfile, Kind::GenericWarning], given::net_classes),
-    (&[Kind::LengthOutOfRange, Kind::SkewOutOfRange, Kind::TooManyVias], lengths::lengths),
+    (LENGTHS, lengths::lengths),
+    (&[Kind::NetChainTuningProfiles], chains::tuning_profiles),
     (PAIRS, pairs::pairs),
     (&[Kind::TrackAngle], lines::track_angles),
     (&[Kind::TrackSegmentLength], lines::track_pieces),
@@ -102,6 +104,13 @@ const MICROVIAS: &[Kind] = &[
     Kind::MalformedMicroviaStackSpan,
 ];
 const PADS: &[Kind] = &[Kind::Padstack, Kind::PadstackInvalid, Kind::ThroughHolePadWithoutHole];
+const LENGTHS: &[Kind] = &[
+    Kind::LengthOutOfRange,
+    Kind::NetChainStubLength,
+    Kind::NetChainReturnPath,
+    Kind::SkewOutOfRange,
+    Kind::TooManyVias,
+];
 const PAIRS: &[Kind] = &[Kind::DiffPairGapOutOfRange, Kind::DiffPairUncoupledLengthTooLong];
 const TEXTS: &[Kind] =
     &[Kind::LineWidth, Kind::TextHeight, Kind::MirroredTextOnFrontLayer, Kind::NonmirroredTextOnBackLayer];

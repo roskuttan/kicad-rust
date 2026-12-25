@@ -1,7 +1,7 @@
 //! How long connections are, how much they differ in it, and how many vias they have.
 
-use crate::Kind;
 use crate::describe::place;
+use crate::{Kind, chains};
 use crate::numbers::Unit;
 use crate::report::Report;
 use crate::site::Site;
@@ -53,7 +53,7 @@ impl<'a> Ruled<'a> {
 }
 
 /// All rules about connections, with what they apply to.
-pub(crate) fn ruled<'a>(site: &Site<'a>) -> Vec<Ruled<'a>> {
+fn ruled<'a>(site: &Site<'a>, lengths: &Lengths) -> Vec<Ruled<'a>> {
     let kinds: Vec<_> = KINDS.into_iter().filter(|&k| site.rules.has(k)).collect();
     if kinds.is_empty() {
         return Vec::new();
@@ -76,7 +76,6 @@ pub(crate) fn ruled<'a>(site: &Site<'a>) -> Vec<Ruled<'a>> {
     for (rule, item) in all {
         by_rule.entry(rule).or_default().entry(item.net().unwrap_or(NetId::NONE)).or_default().push(item);
     }
-    let lengths = Lengths::new(site.network, site.rules);
     let connection = |(net, mut items): (NetId, Vec<Item<'a>>)| {
         items.sort_by_cached_key(|i| site.id(*i));
         Connection { net, name: site.net_name(net), length: lengths.of(&items), items }
@@ -92,11 +91,14 @@ pub(crate) fn ruled<'a>(site: &Site<'a>) -> Vec<Ruled<'a>> {
 
 pub(crate) fn lengths(site: &Site) -> Vec<Finding<Kind>> {
     let mut report = Report::new(site);
-    for ruled in ruled(site) {
+    let lengths = Lengths::new(site.network, site.rules);
+    let mut known = chains::Known::default();
+    for ruled in ruled(site, &lengths) {
+        chains::check(&mut report, &lengths, &ruled, &mut known);
         if let Some((limit, _)) = ruled.limit(rules::Kind::Length) {
             for c in &ruled.connections {
                 let measured = if limit.options.is_time { c.length.delay.total() } else { c.length.total() };
-                length(&mut report, &limit, measured, &c.items);
+                length(&mut report, &limit, measured as f64, &c.items);
             }
         }
         if let Some((limit, _)) = ruled.limit(rules::Kind::Skew) {
@@ -114,17 +116,17 @@ pub(crate) fn lengths(site: &Site) -> Vec<Finding<Kind>> {
 }
 
 /// A length or time that is out of range.
-pub(crate) fn length<'a>(report: &mut Report<'_, 'a>, limit: &Limit<'a>, measured: i64, items: &[Item<'a>]) {
+pub(crate) fn length<'a>(report: &mut Report<'_, 'a>, limit: &Limit<'a>, measured: f64, items: &[Item<'a>]) {
     let range = &limit.range;
     let (name, wanted) = match (range.min, range.max) {
-        (Some(min), _) if measured < i64::from(min) => ("min", min),
-        (_, Some(max)) if measured > i64::from(max) => ("max", max),
+        (Some(min), _) if measured < f64::from(min) => ("min", min),
+        (_, Some(max)) if measured > f64::from(max) => ("max", max),
         _ => return,
     };
     let unit = if limit.options.is_time { Unit::Ps } else { Unit::Mm };
-    let [to_have, is] = unit.pair(f64::from(wanted), measured as f64);
+    let [to_have, is] = unit.pair(f64::from(wanted), measured);
     let detail = format!("({} {name} length {to_have}; actual {is})", limit.title());
-    add(report, Kind::LengthOutOfRange, limit, &detail, wanted, measured, items);
+    add(report, Kind::LengthOutOfRange, limit, &detail, wanted, measured.round() as i64, items);
 }
 
 /// Adds a finding at the first of its items.

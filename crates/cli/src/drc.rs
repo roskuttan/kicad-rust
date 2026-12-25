@@ -48,12 +48,18 @@ fn mm(v: i32) -> f64 {
     v as f64 / 1e6
 }
 
+/// Findings about whole signals have hundreds of items. The JSON form has them all.
+const MOST_ITEMS: usize = 6;
+
 fn print(f: &Finding<Kind>) {
     let layer = f.layer.as_ref().map_or(String::new(), |l| format!(" on {l}"));
     let (x, y) = (mm(f.at.x), mm(f.at.y));
     println!("{} at {x}, {y}{layer}: {} [{}]", f.severity.name(), f.message, f.kind.key());
-    for i in &f.items {
+    for i in f.items.iter().take(MOST_ITEMS) {
         println!("    {} at {}, {}", i.name, mm(i.at.x), mm(i.at.y));
+    }
+    if f.items.len() > MOST_ITEMS {
+        println!("    and {} more", f.items.len() - MOST_ITEMS);
     }
 }
 

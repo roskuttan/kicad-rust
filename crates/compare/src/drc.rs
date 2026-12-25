@@ -34,10 +34,12 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let is_gap = is(&[Kind::DiffPairGapOutOfRange]);
         let (rule, message) =
             if is_gap { ("", without_rule(&message).to_owned()) } else { (rule, message) };
-        // KiCad orders teardrops by where they lie in its memory.
+        // KiCad orders teardrops and parts of net chains by where they lie in its memory.
         let mut ids = ids.to_vec();
-        if count == 2 {
+        let is_chain = is(&[Kind::NetChainStubLength, Kind::NetChainReturnPath]);
+        if count == 2 || is_chain {
             ids.sort_unstable();
+            ids.dedup();
         }
         // KiCad tells only the last item of these, we all of them.
         if is(&[Kind::SkewOutOfRange, Kind::TooManyVias]) {
@@ -48,7 +50,7 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         // Markers of courtyards are in the middle of what they share, those of KiCad anywhere there.
         let is_shared = is(&[Kind::CourtyardsOverlap, Kind::InvalidOutline]);
         // KiCad knows the layer only for pads, vias and zones, and takes the front for most of them.
-        let layer = if is_edge { "any" } else { layer };
+        let layer = if is_edge || is_chain { "any" } else { layer };
         let is_meeting = [" clearance ", "(nets ", "Items not allowed"].iter().any(|w| message.contains(w));
         // KiCad's pages are some micrometres larger than their names say.
         let in_frame = message.ends_with(IN_FRAME);

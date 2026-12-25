@@ -47,7 +47,8 @@ pub(crate) fn pairs(site: &Site) -> Vec<Finding<Kind>> {
 /// The ids of everything in tuning patterns. How far apart those are says nothing.
 fn tuned(site: &Site) -> HashSet<String> {
     let doc = &site.board.doc;
-    let is_tuning = |n| doc.find(n, "type").and_then(|t| doc.arg(t, 0)).is_some_and(|t| doc.text(t) == "tuning_pattern");
+    let kind = |n| doc.find(n, "type").and_then(|t| doc.arg(t, 0)).map(|t| doc.text(t));
+    let is_tuning = |n| kind(n).is_some_and(|k| k == "tuning_pattern");
     let made = site.board.others.iter().filter(|(kind, _)| matches!(&**kind, "generated" | "generator"));
     let members = made.filter(|m| is_tuning(m.1)).filter_map(|m| doc.find(m.1, "members"));
     members.flat_map(|m| doc.args(m)).map(|id| doc.text(id).to_ascii_lowercase()).collect()
