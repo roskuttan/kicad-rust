@@ -598,6 +598,7 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-simulate",
  "png",
  "rayon",
  "resvg",
@@ -856,6 +857,17 @@ name = "ecad-sim"
 version = "0.1.0"
 dependencies = [
  "ecad-spice",
+]
+
+[[package]]
+name = "ecad-simulate"
+version = "0.1.0"
+dependencies = [
+ "ecad-library",
+ "ecad-project",
+ "ecad-schematic",
+ "ecad-spice",
+ "ecad-text",
 ]
 
 [[package]]

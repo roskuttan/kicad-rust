@@ -28,6 +28,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `space` | The board as a body in space, and where the models of its parts stand |
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
+| `simulate` | the circuit of a schematic with the models of its parts, as a SPICE netlist |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
 | `cli` | The `ecad` command |
@@ -43,6 +44,7 @@ cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
 cargo run --release -p ecad-cli -- script main.kicad_sch add-sensor.kern
 cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language model (MCP), also main.kicad_sch
 cargo run --release -p ecad-compare -- --nets path/to/projects
+cargo run --release -p ecad-compare -- --spice path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards
 cargo run --release -p ecad-compare -- --fills path/to/boards
 cargo run --release -p ecad-sim --example against_ngspice -- circuit.cir

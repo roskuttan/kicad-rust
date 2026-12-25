@@ -28,7 +28,7 @@ mod tidy;
 mod variables;
 
 pub use classes::Classes;
-pub use components::{Audience, Component, Terminal};
+pub use components::{Audience, Component, Simulated, Terminal};
 pub use design::{Design, LoadError, Part, PlacedPin, Sheet};
 pub use ecad_edit::EditError;
 pub use edit::Edit;
