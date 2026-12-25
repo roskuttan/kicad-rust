@@ -3,7 +3,7 @@
 use crate::page::{Drawer, Line, THINNEST};
 use crate::{Ink, Source, Surface};
 use ecad_board::NetId;
-use ecad_geom::{Geometry, Nm, Pt, Vec2};
+use ecad_geom::{Geometry, Nm, Pt, Rect, Vec2};
 use ecad_project::{FrameItem, FrameKind, FrameText};
 use ecad_text::pen_width;
 
@@ -19,6 +19,14 @@ fn at(p: Vec2) -> Pt {
 }
 
 impl Drawer<'_> {
+    /// The page inside its margins.
+    pub(crate) fn drawable(&self) -> Option<Rect> {
+        let size = self.page.paper.size;
+        let [left, top, right, bottom] = self.design.frame.margins();
+        let (min, max) = (Vec2::new(left, top), Vec2::new(size.x - right, size.y - bottom));
+        (min.x < max.x && min.y < max.y).then(|| Rect { min: at(min), max: at(max) })
+    }
+
     pub(crate) fn frame(&mut self) {
         let frame = &self.design.frame;
         let first = self.sheet == 0;

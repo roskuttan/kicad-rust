@@ -122,6 +122,11 @@ impl Default for Frame {
 }
 
 impl Frame {
+    /// Left, top, right and bottom.
+    pub fn margins(&self) -> [f64; 4] {
+        self.margins
+    }
+
     pub fn empty() -> Frame {
         Frame {
             items: Vec::new(),

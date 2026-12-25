@@ -7,8 +7,10 @@ pub mod closed;
 pub mod item;
 mod line;
 mod machining;
+mod near;
 mod places;
 pub mod polygon;
+mod push;
 mod tree;
 
 pub use arc::ArcLine;
@@ -16,6 +18,7 @@ pub use area::Area;
 pub use line::{Round, crossing, nearest_points, nearest_to};
 pub use machining::Machining;
 pub use places::Places;
+pub use push::push_off_line;
 pub use tree::Tree;
 
 use ecad_geom::{Angle, Nm, Pt, Rect, pt};
@@ -330,8 +333,26 @@ impl Shape {
     }
 
     /// Whether the shapes touch or are closer than `clearance`.
+    ///
+    /// The same as asking [`Shape::hit`], but without looking for the place, which is much faster.
     pub fn touches(&self, other: &Shape, clearance: Nm) -> bool {
-        self.hit(other, clearance).is_some()
+        use Shape::*;
+        match (self, other) {
+            (Group(a), _) => a.iter().any(|a| a.touches(other, clearance)),
+            (_, Group(b)) => b.iter().any(|b| self.touches(b, clearance)),
+            (Track { line, width }, Track { line: b, width: b_width }) => {
+                near::lines(line, b, clearance + b_width / 2 + (width + 1) / 2)
+            }
+            (Rect(r), Track { line, width }) | (Track { line, width }, Rect(r)) => {
+                near::rect_line(r, line, clearance + width / 2)
+            }
+            (Polygon(p), Track { line, width }) | (Track { line, width }, Polygon(p)) => {
+                near::ring_line(p, line, clearance + width / 2)
+            }
+            (Rect(a), Rect(b)) => near::rects(a, b, clearance.max(0)),
+            (Polygon(a), Polygon(b)) => near::rings(a, b, clearance.max(0)),
+            _ => self.hit(other, clearance).is_some(),
+        }
     }
 
     /// Whether a point lies in the shape or on its edge.
