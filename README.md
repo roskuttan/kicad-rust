@@ -16,6 +16,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `app` | The desktop window: look around boards and schematics, search them, change and save them, and go from one to the other |
 | `poly` | Joins, cuts and grows polygons, with the same points as KiCad |
 | `shape` | The outlines of everything on a board, the distances between them, the board's edge and courtyards |
+| `compute` | How much of the computer heavy work may use |
 | `connect` | What touches what, the nets that copper takes from pads and zones, and connections that are still missing |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |

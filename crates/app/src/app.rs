@@ -11,6 +11,7 @@ use crate::moving::{Moving, Step};
 use crate::pages::is_fill;
 use crate::panels::Palette;
 use crate::parts::{Chooser, Shelves};
+use crate::prefs::{Card, Prefs};
 use crate::project::{Half, LoadingHalf, file_of};
 use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
@@ -20,6 +21,7 @@ use crate::theme;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
 use ecad_board::{Layer, NetId};
+use ecad_compute::{Choice, Compute};
 use ecad_geom::{Pt, Rect, pt, round};
 use ecad_render::{Paint, View};
 use ecad_scene::Surface;
@@ -51,6 +53,10 @@ pub enum Request {
     Title(String),
     /// A board was opened, so the list of recent ones is new.
     Recent,
+    /// The preferences were changed.
+    Prefs,
+    /// Wants to know the graphics cards, as `Event::Cards`.
+    FindCards,
     Close,
     /// Puts text on the clipboard.
     Copy(String),
@@ -132,6 +138,7 @@ commands! {
     Panels "Hide or show panels" "H",
     Guide "Show the next step, or hide it" "F1",
     Reload "Read the file again" "F5",
+    Preferences "Preferences" "Ctrl ,",
 }
 
 impl Command {
@@ -139,7 +146,7 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Search | Units => true,
+            New | Open | Search | Units | Preferences => true,
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
@@ -175,7 +182,8 @@ impl Command {
         use Command::*;
         let looks =
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
-                || matches!(self, Units | Panels | Loose | Follow | ZoomToSelection | Guide);
+                || matches!(self, Units | Preferences | Panels | Loose | Follow)
+                || matches!(self, ZoomToSelection | Guide);
         !looks
     }
 
@@ -252,6 +260,15 @@ pub struct App {
     views: HashMap<String, Pose>,
     pub palette: Option<Palette>,
     pub question: Option<Question>,
+    pub prefs: Prefs,
+    /// The page to change them is open.
+    pub(crate) prefs_open: bool,
+    /// The graphics cards, once they were looked for.
+    pub(crate) cards: Option<Vec<Card>>,
+    /// What heavy work runs on.
+    pub compute: Compute,
+    /// Pixels in a point, as the system wants it.
+    system_scale: f32,
     pub review: Option<Review>,
     pub(crate) chooser: Option<Chooser>,
     pub(crate) shelves: Shelves,
@@ -308,6 +325,11 @@ impl App {
             views: HashMap::new(),
             palette: None,
             question: None,
+            prefs: Prefs::default(),
+            prefs_open: false,
+            cards: None,
+            compute: Compute::new(Choice::default()),
+            system_scale: scale as f32,
             review: None,
             chooser: None,
             shelves: Shelves::default(),
@@ -341,6 +363,16 @@ impl App {
             wake,
             guide: Guide::default(),
         }
+    }
+
+    /// Works by these preferences from now on.
+    pub fn set_prefs(&mut self, prefs: Prefs) {
+        if prefs.compute != self.prefs.compute {
+            self.compute = Compute::new(prefs.compute);
+        }
+        self.unit = prefs.unit;
+        self.ui.scale = self.system_scale * prefs.size as f32 / 100.0;
+        self.prefs = prefs;
     }
 
     pub fn open(&mut self, path: PathBuf) {
@@ -632,7 +664,11 @@ impl App {
             Command::Back => self.show_layers(Preset::Back),
             Command::Copper => self.show_layers(Preset::Copper),
             Command::Default => self.show_layers(Preset::Default),
-            Command::Units => self.unit = self.unit.next(),
+            Command::Units => {
+                self.set_prefs(Prefs { unit: self.unit.next(), ..self.prefs });
+                self.requests.push(Request::Prefs);
+            }
+            Command::Preferences => self.open_prefs(),
             Command::Switch => self.switch(),
             Command::Update => self.review_update(),
             Command::Panels => self.panels = !self.panels,
@@ -767,7 +803,11 @@ impl App {
             Event::Resize(size) => {
                 self.camera.resize(size.map(f64::from));
             }
-            Event::Scale(s) => self.ui.scale = s as f32,
+            Event::Scale(s) => {
+                self.system_scale = s as f32;
+                self.set_prefs(self.prefs);
+            }
+            Event::Cards(cards) => self.cards = Some(cards),
             Event::FileOver(over) => self.file_over = over,
             Event::File(path) => {
                 self.file_over = false;
@@ -791,6 +831,7 @@ impl App {
             || self.question.is_some()
             || self.menu.is_some()
             || self.review.is_some()
+            || self.prefs_open
             || self.chooser.is_some()
     }
 
@@ -827,7 +868,7 @@ impl App {
 
     fn key(&mut self, key: Key) {
         let mods = self.ui.input.mods;
-        if self.question.is_some() || self.review.is_some() {
+        if self.question.is_some() || self.review.is_some() || self.prefs_open {
             self.ui.input.keys.push(key);
             return;
         }
@@ -878,6 +919,7 @@ impl App {
             (true, Key::Letter('z')) => Command::Undo,
             (true, Key::Letter('y')) => Command::Redo,
             (true, Key::Letter('d')) => Command::Duplicate,
+            (true, Key::Letter(',')) => Command::Preferences,
             (true, _) => return,
             (_, Key::Letter('m')) => Command::Move,
             (_, Key::Letter('r')) if mods.shift => Command::TurnBack,

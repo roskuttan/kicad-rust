@@ -17,7 +17,7 @@ use std::sync::Arc;
 const ROW: f32 = 24.0;
 
 /// A board with two copper layers and nothing on it.
-pub(crate) const BLANK: &str = r#"(kicad_pcb
+pub const BLANK: &str = r#"(kicad_pcb
 	(version 20240108)
 	(generator "ecad")
 	(general (thickness 1.6) (legacy_teardrops no))

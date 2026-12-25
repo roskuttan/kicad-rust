@@ -3,6 +3,7 @@
 use crate::app::{App, Request, Wake};
 use crate::gpu::Stage;
 use crate::input::{self, Event, Key};
+use crate::prefs::{self, Card};
 use crate::question::Next;
 use crate::recent;
 use std::path::PathBuf;
@@ -22,6 +23,7 @@ enum Call {
     Redraw,
     Open(PathBuf),
     Create(PathBuf),
+    Cards(Vec<Card>),
 }
 
 /// Opens the window and stays until it is closed.
@@ -53,6 +55,9 @@ struct Shell {
 
 struct Open {
     window: Arc<Window>,
+    instance: wgpu::Instance,
+    /// The graphics card that draws the window.
+    card: Card,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     stage: Stage,
@@ -106,11 +111,15 @@ impl Shell {
         });
         let mut app = App::new([config.width, config.height], window.scale_factor(), wake);
         app.recent = recent::load();
+        app.set_prefs(prefs::load());
         if let Some(file) = &self.file {
             app.open(file.clone());
         }
+        let card = card_of(&adapter, true);
         Ok(Open {
             window,
+            instance,
+            card,
             surface,
             config,
             stage,
@@ -121,6 +130,12 @@ impl Shell {
             closing: false,
         })
     }
+}
+
+fn card_of(adapter: &wgpu::Adapter, draws: bool) -> Card {
+    let info = adapter.get_info();
+    let software = info.device_type == wgpu::DeviceType::Cpu;
+    Card { name: info.name, software, draws }
 }
 
 impl Open {
@@ -138,6 +153,8 @@ impl Open {
             match r {
                 Request::Title(name) => self.window.set_title(&name),
                 Request::Recent => recent::save(&self.app.recent),
+                Request::Prefs => prefs::save(&self.app.prefs),
+                Request::FindCards => self.find_cards(proxy),
                 Request::ChooseFile => self.choose(proxy),
                 Request::NameProject => self.name_project(proxy),
                 Request::Close => self.closing = true,
@@ -179,6 +196,22 @@ impl Open {
             self.window.request_redraw();
         }
         self.app.next_change()
+    }
+
+    /// Looks for the graphics cards of the computer, which can take a moment.
+    fn find_cards(&self, proxy: &EventLoopProxy<Call>) {
+        let (instance, own, proxy) = (self.instance.clone(), self.card.clone(), proxy.clone());
+        std::thread::spawn(move || {
+            let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+            let mut cards = vec![own];
+            for card in all.iter().map(|a| card_of(a, false)) {
+                // The same card is found once for each way to talk to it.
+                if !cards.iter().any(|c| c.name == card.name) {
+                    cards.push(card);
+                }
+            }
+            let _ = proxy.send_event(Call::Cards(cards));
+        });
     }
 
     /// Asks for a file. The window goes on meanwhile.
@@ -275,6 +308,7 @@ impl ApplicationHandler<Call> for Shell {
                 open.choosing = false;
                 open.events.push(Event::Create(path));
             }
+            Call::Cards(cards) => open.events.push(Event::Cards(cards)),
         }
         open.window.request_redraw();
     }
