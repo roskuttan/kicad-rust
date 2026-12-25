@@ -1,19 +1,27 @@
-use ecad_arrange::{Options, arrange, old_tracks};
+use crate::route::follow;
+use ecad_arrange::{Options, Proposal, Trial, arrange, old_tracks, place_and_route};
 use ecad_board::Board;
+use ecad_compute::{Choice, Compute};
 use ecad_roles::Roles;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
+const NOTHING: &str = "nothing to place: all parts are locked, or connectors and holes that have their place";
+
+/// `ecad arrange BOARD [-o FILE] [--route [--seconds N]] [--why] [--count N] [--both-sides] [--all]`
 pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
-    let mut wanted = Options { count: 1, ..Options::default() };
-    let (mut out, mut tells) = (None, false);
+    let mut wanted = Options::default();
+    let (mut out, mut tells, mut routes, mut seconds, mut count) = (None, false, false, None, None);
     let mut options = options.iter();
     while let Some(o) = options.next() {
         let mut number = || options.next().and_then(|n| n.parse::<u16>().ok()).ok_or("expected a number");
         match *o {
             "--effort" => wanted.effort = f64::from(number()?),
             "--seed" => wanted.seed = u64::from(number()?),
-            "--count" => wanted.count = usize::from(number()?),
+            "--count" => count = Some(usize::from(number()?)),
+            "--seconds" => seconds = Some(Duration::from_secs(number()?.into())),
+            "--route" => routes = true,
             "--both-sides" => wanted.both_sides = true,
             "--all" => wanted.move_connectors = true,
             "--why" => tells = true,
@@ -21,11 +29,18 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
             _ => return Err(format!("unknown option {o}").into()),
         }
     }
+    // Without a look at the tracks, the first one is as good a guess as the others.
+    wanted.count = count.unwrap_or(if routes { wanted.count } else { 1 });
     let mut board = Board::open(Path::new(path))?;
     let roles = Roles::with_hints(&board, &crate::roles::drawn(path, None)?);
+    if routes {
+        let compute = Compute::new(Choice::default());
+        let (all, is_stopped) = follow(seconds, |watch| place_and_route(&board, &roles, &wanted, &compute, watch));
+        return routed(&all?, is_stopped, out, tells);
+    }
     let found = arrange(&board, roles, &wanted, &|_| true);
     if found.is_empty() {
-        println!("nothing to place: all parts are locked, or connectors and holes that have their place");
+        println!("{NOTHING}");
         return Ok(ExitCode::SUCCESS);
     }
     for (i, f) in found.iter().enumerate() {
@@ -35,22 +50,7 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
             i + 1, r.movable, r.length, r.vias,
             if r.overflow > r.length * 0.02 { ", tight for this many layers" } else { "" },
         );
-        if let Some(r) = &f.outline {
-            let (w, h) = r.size();
-            println!("  on a new board of {} x {} mm, as none was drawn", w / 1_000_000, h / 1_000_000);
-        }
-        let names = f.moves.iter().filter(|m| f.no_room.contains(&m.node)).map(|m| m.reference.as_str());
-        let names: Vec<&str> = names.collect();
-        if !names.is_empty() {
-            println!("  no room for {}", names.join(", "));
-        }
-        if tells {
-            let mut moves: Vec<_> = f.moves.iter().collect();
-            moves.sort_by_key(|m| (m.reference.len(), &m.reference));
-            for m in moves {
-                println!("  {} goes {}", m.reference, m.reason);
-            }
-        }
+        tell(f, tells);
     }
     let Some(out) = out else { return Ok(ExitCode::SUCCESS) };
     for (i, f) in found.iter().enumerate() {
@@ -70,4 +70,49 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
         board.undo();
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// What there is to know about a layout. With `why`, also the reason for each part's place.
+fn tell(f: &Proposal, why: bool) {
+    if let Some(r) = &f.outline {
+        let (w, h) = r.size();
+        println!("  on a new board of {} x {} mm, as none was drawn", w / 1_000_000, h / 1_000_000);
+    }
+    let names = f.moves.iter().filter(|m| f.no_room.contains(&m.node)).map(|m| m.reference.as_str());
+    let names: Vec<&str> = names.collect();
+    if !names.is_empty() {
+        println!("  no room for {}", names.join(", "));
+    }
+    if why {
+        let mut moves: Vec<_> = f.moves.iter().collect();
+        moves.sort_by_key(|m| (m.reference.len(), &m.reference));
+        for m in moves {
+            println!("  {} goes {}", m.reference, m.reason);
+        }
+    }
+}
+
+/// Says what became of layouts that were routed, and writes the best one with its tracks.
+fn routed(all: &[Trial], is_stopped: bool, out: Option<&str>, tells: bool) -> crate::Outcome {
+    let Some(best) = all.first() else {
+        println!("{}", if is_stopped { "stopped before there was a layout" } else { NOTHING });
+        return Ok(ExitCode::from(u8::from(is_stopped)));
+    };
+    for (i, t) in all.iter().enumerate() {
+        let (open, copper) = (t.routed.open.len(), &t.routed.copper);
+        println!(
+            "layout {}: {} of {} connections made, {:.0} mm of track and {} vias{}",
+            i + 1, t.routed.wanted as usize - open, t.routed.wanted, copper.length().abs(), copper.vias.len(),
+            if open > 0 && is_stopped { ", stopped early" } else { "" },
+        );
+        tell(&t.proposal, tells && i == 0);
+    }
+    if let Some(out) = out {
+        let mut board = best.finished()?;
+        let poured = ecad_fill::refill(board.clone());
+        board.edit("Fill zones", |e| poured.store(e))?;
+        std::fs::write(out, board.doc.write(Default::default()))?;
+        println!("wrote layout 1 with its tracks to {out}");
+    }
+    Ok(if best.routed.open.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

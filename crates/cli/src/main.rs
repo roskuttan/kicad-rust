@@ -78,6 +78,8 @@ ecad: tools for KiCad boards and schematics
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
   ecad advice BOARD             tips about signals, power and noise
   ecad arrange BOARD [-o FILE]  find the best places for the parts
+      --route                   also route the best few, and take the one that comes out best
+      --seconds NUMBER          stop routing then
       --why                     say for each part why it goes there
       --all                     also move connectors and holes that are on the board
       --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
