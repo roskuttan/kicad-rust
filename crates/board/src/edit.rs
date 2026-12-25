@@ -5,11 +5,12 @@ use crate::items::is_setting;
 use crate::layer::Layer;
 use crate::model::*;
 use crate::motion::{Frame, Motion};
+use crate::read::Names;
 use ecad_edit::values::*;
 use ecad_edit::{EditError, History, Step, id, is_group, new_id, renew_ids, with_members};
 use ecad_geom::{Angle, Nm, Pt, format_mm};
 use ecad_project::Image;
-use ecad_sexpr::{Doc, Kind, NodeId};
+use ecad_sexpr::{Changes, Doc, Kind, NodeId};
 use std::collections::{HashMap, HashSet};
 
 impl Board {
@@ -22,15 +23,8 @@ impl Board {
         label: impl Into<String>,
         f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
-        self.doc.record_changes();
-        let mut e = Edit { board: self, changed: HashSet::new(), known: Known::default() };
-        let result = f(&mut e);
-        let items = std::mem::take(&mut e.changed);
-        let mut nodes = self.doc.take_changes();
-        if result.is_err() {
-            self.doc.exchange(&mut nodes);
-        } else if !nodes.is_empty() {
-            self.refresh(&items);
+        let (result, nodes, items) = self.attempt(f, true);
+        if result.is_ok() && !nodes.is_empty() {
             self.history.push(label.into(), nodes, items);
         }
         result
@@ -41,11 +35,42 @@ impl Board {
         &mut self,
         f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
+        self.attempt(f, false).0
+    }
+
+    /// Gives also what changed in the file, and the items that did. If `f` fails, or if the change
+    /// is not to be kept, the board is as before.
+    fn attempt<R>(
+        &mut self,
+        f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
+        keep: bool,
+    ) -> (Result<R, EditError>, Changes, HashSet<NodeId>) {
         self.doc.record_changes();
-        let result = f(&mut Edit { board: self, changed: HashSet::new(), known: Known::default() });
+        let mut e = Edit {
+            board: self,
+            changed: HashSet::new(),
+            read: HashSet::new(),
+            before: None,
+            known: Known::default(),
+        };
+        let result = f(&mut e);
+        let Edit { changed, read: mut items, before, .. } = e;
         let mut nodes = self.doc.take_changes();
-        self.doc.exchange(&mut nodes);
-        result
+        if keep && result.is_ok() {
+            if !nodes.is_empty() {
+                self.refresh(&changed);
+            }
+            items.extend(changed);
+        } else {
+            self.doc.exchange(&mut nodes);
+            if let Some(Before { names, nets, warnings }) = before {
+                items.extend(changed);
+                (self.names, self.nets) = (names, nets);
+                self.refresh(&items);
+                self.warnings.truncate(warnings);
+            }
+        }
+        (result, nodes, items)
     }
 
     /// Takes the last change back and gives its name.
@@ -144,11 +169,23 @@ pub(crate) struct Found {
 /// The ways to change a board, inside [`Board::edit`].
 ///
 /// Items are named by their nodes. A group stands for everything in it. The lists of the board
-/// still show the state from before the edit.
+/// still show the state from before the edit, until [`Edit::refresh`].
 pub struct Edit<'a> {
     pub(crate) board: &'a mut Board,
+    /// Items that the lists do not show as they are now.
     pub(crate) changed: HashSet<NodeId>,
+    /// Items that changed and are up to date in the lists.
+    read: HashSet<NodeId>,
+    /// Set once the lists were brought up to date.
+    before: Option<Before>,
     known: Known,
+}
+
+/// What a board knows beside its items, to go back to if an edit fails.
+struct Before {
+    names: Names,
+    nets: Vec<String>,
+    warnings: usize,
 }
 
 /// What an edit of many items would otherwise look up again for each of them.
@@ -167,6 +204,22 @@ const FEW_SEARCHES: u32 = 4;
 
 impl Edit<'_> {
     pub fn board(&self) -> &Board {
+        self.board
+    }
+
+    /// Brings the lists of the board up to date, for an edit that goes on from what it did. Costs
+    /// nothing if they are.
+    pub fn refresh(&mut self) -> &Board {
+        if !self.changed.is_empty() {
+            let board = &mut *self.board;
+            self.before.get_or_insert_with(|| Before {
+                names: board.names.clone(),
+                nets: board.nets.clone(),
+                warnings: board.warnings.len(),
+            });
+            board.refresh(&self.changed);
+            self.read.extend(self.changed.drain());
+        }
         self.board
     }
 
