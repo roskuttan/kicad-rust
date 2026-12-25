@@ -30,6 +30,7 @@ pub enum Key {
     F1,
     F5,
     F8,
+    F9,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]

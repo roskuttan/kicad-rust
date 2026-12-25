@@ -13,10 +13,11 @@ pub const ATLAS: u32 = 2048;
 /// Laid out texts that are kept from one frame to the next.
 const KEPT_RUNS: usize = 8192;
 
-const FONTS: [&[u8]; 3] = [
+const FONTS: [&[u8]; 4] = [
     include_bytes!("../fonts/Inter-Regular.otf"),
     include_bytes!("../fonts/Inter-Medium.otf"),
     include_bytes!("../fonts/Inter-SemiBold.otf"),
+    include_bytes!("../fonts/JetBrainsMono-Regular.ttf"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -24,6 +25,8 @@ pub enum Boldness {
     Regular,
     Medium,
     Semibold,
+    /// Letters of equal width, for scripts.
+    Code,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -146,15 +149,21 @@ impl Letters {
             return run.clone();
         }
         let weight = match font.boldness {
-            Boldness::Regular => Weight::NORMAL,
+            Boldness::Regular | Boldness::Code => Weight::NORMAL,
             Boldness::Medium => Weight::MEDIUM,
             Boldness::Semibold => Weight::SEMIBOLD,
         };
         // Digits of equal width, so that running coordinates do not wobble.
         let mut features = FontFeatures::new();
         features.enable(FeatureTag::new(b"tnum"));
+        let mut family = "Inter";
+        if font.boldness == Boldness::Code {
+            // Signs stay as they are typed, `!=` too.
+            features.disable(FeatureTag::new(b"calt"));
+            family = "JetBrains Mono";
+        }
         let attrs =
-            Attrs::new().family(Family::Name("Inter")).weight(weight).font_features(features);
+            Attrs::new().family(Family::Name(family)).weight(weight).font_features(features);
         let mut buffer = Buffer::new(&mut self.system, Metrics::new(font.size, font.size * 1.4));
         buffer.set_size(None, None);
         let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();

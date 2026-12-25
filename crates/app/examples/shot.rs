@@ -115,6 +115,7 @@ fn key(name: &str) -> Outcome<Key> {
         ("tab", ..) => Key::Tab,
         ("f1", ..) => Key::F1,
         ("f8", ..) => Key::F8,
+        ("f9", ..) => Key::F9,
         ("home", ..) => Key::Home,
         ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,

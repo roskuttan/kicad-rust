@@ -117,6 +117,15 @@ impl Document {
         Ok(report)
     }
 
+    /// Goes on with a copy of the board that has one more change.
+    pub(crate) fn take_board(&mut self, new: Board) {
+        let kept = self.kept();
+        self.board = Arc::new(new);
+        self.versions.went_on();
+        self.redraw();
+        self.selection = self.found(&kept);
+    }
+
     /// Takes the last change back and gives its name.
     pub fn undo(&mut self) -> Option<String> {
         let label = match self.is_schematic() {
