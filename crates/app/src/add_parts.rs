@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
 /// Endings of files that hold parts, or something of a part.
-pub(crate) const ENDINGS: [&str; 15] = [
+pub(crate) const ENDINGS: [&str; 16] = [
     "zip",
+    "json",
     "kicad_sym",
     "kicad_mod",
     "SchLib",
@@ -59,7 +60,7 @@ struct Outcome {
 /// Whether a file is something for the library, and not a design.
 pub(crate) fn is_part(path: &Path) -> bool {
     let ending = path.extension().unwrap_or_default();
-    ENDINGS.iter().any(|e| ending.eq_ignore_ascii_case(e))
+    ENDINGS.iter().any(|e| ending.eq_ignore_ascii_case(e)) && !ecad_formats::is_design(path)
 }
 
 /// A symbol out of the user's own library.

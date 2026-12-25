@@ -5,6 +5,7 @@
 use crate::board::{Board, Drawing, Layer, LayerSet};
 use crate::motion::map_geometry;
 use crate::outline::stroke;
+use crate::{Level, Report};
 use ecad_geom::{Arc, Chain, Geometry, Nm, Pt, Rect, Vec2, pt};
 use ecad_poly::PolySet;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -19,6 +20,13 @@ const TOUCH: f64 = 2_000.0;
 /// Lines at least this wide are the way of a tool.
 const TOOL: Nm = 400_000;
 
+/// How far apart ends may be in an outline that would be open otherwise. KiCad allows as much
+/// when it imports.
+const GAP: f64 = 1_500_000.0;
+
+/// Ends that are nearer than this are moved. Wider gaps get a line.
+const MOVED: f64 = 100_000.0;
+
 /// What [`Board::repair_edge`] has done.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct EdgeRepair {
@@ -26,8 +34,29 @@ pub struct EdgeRepair {
     pub slots: usize,
     /// Lines that cut nothing and went to the layer for drawings.
     pub loose: usize,
+    /// Gaps in the outline that were closed.
+    pub gaps: usize,
     /// There is no closed outline.
     pub open: bool,
+}
+
+impl EdgeRepair {
+    /// Says what the user has to know about it.
+    pub fn tell(&self, report: &mut Report) {
+        let mut tell = |yes: bool, level, text: &str| {
+            if yes {
+                report.add(level, text);
+            }
+        };
+        let text = "Slots that were drawn as wide lines are now cut-outs with their outline";
+        tell(self.slots > 0, Level::Changed, text);
+        let text = "Small gaps in the board's outline were closed";
+        tell(self.gaps > 0, Level::Changed, text);
+        let text = "Lines on the board's edge that enclose nothing moved to the layer for drawings";
+        tell(self.loose > 0, Level::Changed, text);
+        let text = "The board has no closed outline. Draw one on the layer Edge.Cuts";
+        tell(self.open, Level::Lost, text);
+    }
 }
 
 /// The middle of the part of an arc from one point on it to another.
@@ -167,6 +196,19 @@ impl Piece {
             from = to;
         }
         out
+    }
+
+    /// The nearest place on it, but not beyond its ends.
+    fn nearest(&self, p: Pt) -> Pt {
+        let ends = [self.from, self.to];
+        let points = self.points();
+        let on = points.windows(2).map(|w| {
+            let (d, v) = ((w[1] - w[0]).vec(), (p - w[0]).vec());
+            let at = (d.dot(v) / d.dot(d).max(1.0)).clamp(0.0, 1.0);
+            (w[0].vec() + d.scaled(at)).round()
+        });
+        let all = on.chain(ends);
+        all.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))).unwrap_or(self.from)
     }
 
     fn same(&self, o: &Piece) -> bool {
@@ -480,8 +522,82 @@ fn clean(drawings: &mut Vec<Drawing>, others: &[Piece], part: bool) -> EdgeRepai
 }
 
 impl Board {
-    /// Makes the lines on the board's edge closed ones that do not cross.
+    /// Makes the lines on the board's edge closed ones that do not cross. Gaps are only closed if
+    /// there is no outline without that.
     pub fn repair_edge(&mut self) -> EdgeRepair {
+        let before = self.clone();
+        let out = self.clean_edge();
+        if !out.open {
+            return out;
+        }
+        let after = std::mem::replace(self, before);
+        let gaps = self.close_gaps();
+        if gaps > 0 {
+            let again = self.clean_edge();
+            if !again.open {
+                return EdgeRepair { gaps, ..again };
+            }
+        }
+        *self = after;
+        out
+    }
+
+    /// Joins ends on the edge that touch nothing with what is near. Gives how many there were.
+    fn close_gaps(&mut self) -> usize {
+        let mut all: Vec<Piece> = Vec::new();
+        for (i, d) in self.drawings.iter().enumerate().filter(|(_, d)| on_edge(d)) {
+            all.extend(Piece::of(&d.geometry, Some(i)));
+        }
+        for f in &self.footprints {
+            for d in f.drawings.iter().filter(|d| on_edge(d)) {
+                let g = map_geometry(&d.geometry, &|p| f.global(p));
+                all.extend(Piece::of(&g, None));
+            }
+        }
+        let touching = |all: &[Piece], i: usize, p: Pt| {
+            let mut others = all.iter().enumerate().filter(|(j, _)| *j != i);
+            others.any(|(_, o)| o.nearest(p).distance(p) <= TOUCH)
+        };
+        let mut count = 0;
+        // The narrowest gap comes first, as it can end others.
+        while count < 1_000 {
+            let mut best: Option<(f64, usize, bool, Pt)> = None;
+            for (i, piece) in all.iter().enumerate().filter(|(_, p)| p.drawing.is_some()) {
+                for (at_end, p) in [(false, piece.from), (true, piece.to)] {
+                    if touching(&all, i, p) {
+                        continue;
+                    }
+                    for o in all.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, o)| o) {
+                        let on = o.nearest(p);
+                        let ends = [o.from, o.to].into_iter().map(|e| (e.distance(p), e));
+                        // An end is better than a place on the way, if it is near too.
+                        let near = Some((on.distance(p), on)).filter(|n| n.0 <= MOVED);
+                        let end = ends.min_by(|a, b| a.0.total_cmp(&b.0));
+                        let one = end.filter(|e| near.is_none_or(|n| e.0 <= 2.0 * n.0)).or(near);
+                        let Some((gap, to)) = one else { continue };
+                        if gap <= GAP && best.is_none_or(|b| gap < b.0) {
+                            best = Some((gap, i, at_end, to));
+                        }
+                    }
+                }
+            }
+            let Some((gap, i, at_end, to)) = best else { break };
+            count += 1;
+            let from = if at_end { all[i].to } else { all[i].from };
+            let line = all[i].drawing.unwrap_or(0);
+            if gap <= MOVED {
+                *(if at_end { &mut all[i].to } else { &mut all[i].from }) = to;
+                self.drawings[line].geometry = all[i].geometry();
+            } else {
+                let geometry = Geometry::Line(from, to);
+                all.extend(Piece::of(&geometry, Some(self.drawings.len())));
+                self.drawings.push(Drawing { geometry, ..self.drawings[line].clone() });
+            }
+        }
+        count
+    }
+
+    fn clean_edge(&mut self) -> EdgeRepair {
         let mut slots = 0;
         let mut others: Vec<Piece> = Vec::new();
         for (part, f) in self.footprints.iter_mut().enumerate() {
@@ -606,7 +722,7 @@ mod tests {
             // Hangs on a side.
             line((9000, 5000), (12000, 5000), 0),
         ]);
-        assert_eq!(b.repair_edge(), EdgeRepair { slots: 1, loose: 2, open: false });
+        assert_eq!(b.repair_edge(), EdgeRepair { slots: 1, loose: 2, gaps: 0, open: false });
         assert_eq!((on(&b, Layer::EDGE), on(&b, Layer::DWGS)), (5, 2));
         assert_eq!(b.drawings[1].geometry, line((9000, 0), (9000, 9000), 0).geometry);
         // The first line is whole again.
@@ -660,6 +776,29 @@ mod tests {
         let edge: Vec<Drawing> = b.drawings.iter().filter(|d| on_edge(d)).cloned().collect();
         let mut again = board(edge.clone());
         assert_eq!((again.repair_edge(), again.drawings), (EdgeRepair::default(), edge));
+    }
+
+    #[test]
+    fn gaps_that_leave_no_outline() {
+        let mut b = board(vec![
+            line((0, 0), (9000, 0), 0),
+            // One end misses another by 1 mm, and the other end a line by 0.05 mm.
+            line((9000, 1000), (9000, 9050), 0),
+            line((12000, 9000), (0, 9000), 0),
+            line((9000, 9000), (0, 9000), 0),
+            line((0, 9000), (0, 0), 0),
+        ]);
+        let done = b.repair_edge();
+        assert!(!done.open && done.gaps == 2, "{done:?}");
+        let mut b = board(vec![
+            line((0, 0), (9000, 0), 0),
+            line((9000, 0), (9000, 8950), 0),
+            line((10000, 9000), (0, 9000), 0),
+            line((0, 9000), (0, 0), 0),
+        ]);
+        let done = b.repair_edge();
+        assert!(!done.open && done.gaps >= 1 && done.loose == 1, "{done:?}");
+        assert_eq!(on(&b, Layer::EDGE), 4);
     }
 
     #[test]

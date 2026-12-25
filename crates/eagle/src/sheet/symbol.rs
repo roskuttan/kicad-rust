@@ -1,6 +1,6 @@
 //! Devices of libraries as symbols of ours, with all their gates as units.
 
-use super::look::{centered, figures, placed};
+use super::look::{figures, placed};
 use crate::package::variable;
 use crate::values::{description, net, placeholder, text};
 use crate::xml::Node;
@@ -347,7 +347,7 @@ impl<'a> Builder<'a, '_> {
         let mut write = |content: String| {
             if shown && !content.trim().is_empty() {
                 let t = Text { text: content, at: n.at(), vertical, style: style.clone() };
-                self.add(unit, SymbolThing::Text(centered(t)));
+                self.add(unit, SymbolThing::Text(t.centered()));
             }
         };
         let Some(name) = placeholder(&n.text) else { return write(text(&n.text)) };
