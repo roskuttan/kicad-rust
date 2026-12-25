@@ -162,7 +162,15 @@ fn sheet_names(kind: &str) -> &'static [&'static str] {
 fn board_names(kind: &str) -> &'static [&'static str] {
     match kind {
         "LAYER" => &["layerId", "layerType", "layerName", "flags"],
-        "NET" => &["name"],
+        "NET" => &[
+            "name",
+            "netType",
+            "specialColor",
+            "retLine",
+            "differentialName",
+            "isPositiveNet",
+            "equalLengthGroupName",
+        ],
         "RULE" => &["ruleType", "name", "default", "context"],
         "RULE_SELECTOR" => &["selector", "ruleOrder", "rules"],
         "LAYER_PHYS" => {
@@ -231,6 +239,10 @@ fn board_names(kind: &str) -> &'static [&'static str] {
             "topPasteExpansion",
             "bottomPasteExpansion",
             "locked",
+            "connectMode",
+            "spokeSpace",
+            "spokeWidth",
+            "spokeAngle",
         ],
         "COMPONENT" => &["id", "", "layerId", "x", "y", "angle", "attrs", "locked"],
         "ATTR" => &[
@@ -282,7 +294,17 @@ fn board_names(kind: &str) -> &'static [&'static str] {
             "id", "", "layerId", "fileName", "startX", "startY", "width", "height", "angle",
             "mirror", "content",
         ],
-        "DIMENSION" => &["id", "dimensionType", "layerId", "unit", "", "", "", "points"],
+        "DIMENSION" => &[
+            "id",
+            "dimensionType",
+            "layerId",
+            "unit",
+            "strokeWidth",
+            "precision",
+            "",
+            "points",
+            "locked",
+        ],
         "BLOB" => &["id", "fileName", "content"],
         _ => &["id"],
     }
@@ -294,7 +316,7 @@ fn id_names(kind: &str) -> &'static [&'static str] {
         "LAYER" | "LAYER_PHYS" => &["layerId"],
         "NET" => &["name"],
         "RULE" => &["ruleType", "name"],
-        "RULE_SELECTOR" => &["selects", "name"],
+        "RULE_SELECTOR" => &["selector"],
         "POURED" => &["pourId"],
         "PAD_NET" => &["component", "num", "padId"],
         _ => &[],
@@ -312,6 +334,8 @@ pub fn from_list(line: &str, board: bool) -> Option<Row> {
         "OBJ" if !board && all.as_slice().get(2).is_some_and(has_data) => {
             &["id", "", "type", "startX", "startY", "width", "height", "rotation", "content"]
         }
+        // Older files have one area each, and only the name of the file says which.
+        "POURED" if all.len() == 4 => &["id", "strokeWidth", "fill", "path"],
         kind if board => board_names(kind),
         kind => sheet_names(kind),
     };

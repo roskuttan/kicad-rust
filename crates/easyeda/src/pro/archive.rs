@@ -421,8 +421,12 @@ impl Loader {
                 Kind::Poured => {
                     // The name of the file is that of the board, and of something on it.
                     let name = String::from_utf8(base64(&document.id)).unwrap_or_default();
-                    let board = name.split('_').next().unwrap_or_default().to_owned();
-                    poured.push((board, document.rows));
+                    let (board, pour) = name.split_once('_').unwrap_or((&name, ""));
+                    for r in &mut document.rows {
+                        let id = || Value::from(pour);
+                        r.values.entry("pourId".to_owned()).or_insert_with(id);
+                    }
+                    poured.push((board.to_owned(), document.rows));
                 }
                 Kind::Other => {}
             }
