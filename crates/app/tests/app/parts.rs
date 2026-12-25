@@ -46,7 +46,7 @@ impl Person {
     }
 
     /// References, values and units of what is on the page, in the order of the file.
-    fn parts(&self) -> Vec<String> {
+    pub fn parts(&self) -> Vec<String> {
         let design = &self.doc().pages.as_ref().unwrap().design;
         let parts =
             design.parts.iter().map(|p| format!("{} {}", design.reference_with_unit(p), p.value));

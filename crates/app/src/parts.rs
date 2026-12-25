@@ -607,7 +607,12 @@ impl App {
     pub(crate) fn put_part(&mut self, at: Spot) {
         let Some(held) = self.drawing.as_ref().and_then(|d| d.part.as_ref()) else { return };
         let (what, label) = (held.at(at.at), format!("Place {}", held.sample.info.name));
-        self.commit(&label, &*what, |_| Some(Vec::new()));
+        let mut new = None;
+        self.commit(&label, &*what, |nodes| {
+            new = nodes.first().copied();
+            Some(Vec::new())
+        });
+        self.has_put(new);
         let pages = self.doc.as_ref().and_then(|d| d.pages.as_ref());
         if let (Some(d), Some(pages)) = (&mut self.drawing, pages) {
             // The next one is shown once the pointer goes on.

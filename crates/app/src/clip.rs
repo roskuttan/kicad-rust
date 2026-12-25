@@ -20,7 +20,7 @@ pub(crate) struct Laid {
 /// Things from the clipboard.
 enum Clip {
     Board(Box<Board>),
-    Page(Page),
+    Page(Box<Page>),
 }
 
 fn read(text: &str) -> Option<Clip> {
@@ -39,7 +39,7 @@ fn read(text: &str) -> Option<Clip> {
         return None;
     }
     let page = Page::from_excerpt(text).ok()?;
-    (!span(&page).is_empty()).then_some(Clip::Page(page))
+    (!span(&page).is_empty()).then(|| Clip::Page(Box::new(page)))
 }
 
 /// The box around what is on a page, without texts of parts.

@@ -301,10 +301,10 @@ impl App {
         }
     }
 
-    /// What the selection is, from the top of `area` down.
-    pub(crate) fn facts(&mut self, area: Area) {
+    /// What the selection is, from the top of `area` down. Gives how high it is.
+    pub(crate) fn facts(&mut self, area: Area) -> f32 {
         self.type_on();
-        let Some(doc) = &self.doc else { return };
+        let Some(doc) = &self.doc else { return 0.0 };
         let mut card = doc.card(self.unit);
         let looks_only = self.looks_only();
         if looks_only {
@@ -459,6 +459,7 @@ impl App {
         if !card.links.is_empty() {
             self.links(rest, &card);
         }
+        area.h
     }
 
     /// Lights up something that can be changed. Gives `true` if it was clicked.
