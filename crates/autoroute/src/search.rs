@@ -204,6 +204,8 @@ pub struct Query<'a> {
     pub planes: Option<Planes<'a>>,
     /// Whether this is for two lines side by side, which cannot easily turn at vias.
     pub is_pair: bool,
+    /// Layers that must not be used.
+    pub barred: u32,
 }
 
 /// The copper of a net's planes, and which pieces of it are a start or an end.
@@ -429,7 +431,7 @@ impl Query<'_> {
                 }
                 let history = maps.history[maps.history_at(grid.layers, x, y)];
                 let cost = node.cost + (self.costs.via + (f - 1.0) * self.costs.via.max(4.0)) * (1.0 + history);
-                for l in (0..grid.layers).filter(|&l| l != layer) {
+                for l in (0..grid.layers).filter(|&l| l != layer && self.barred >> l & 1 == 0) {
                     let n = i % (w * h) + l * w * h;
                     let old = s.nodes[n];
                     if old.mark >> 7 == round && old.cost <= cost {

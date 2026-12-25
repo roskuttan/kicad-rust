@@ -20,6 +20,8 @@ use std::sync::Arc;
 const CORNER: f64 = 1.0824;
 /// Pads further apart than this do not belong together.
 const FARTHEST: f64 = 3_000_000.0;
+/// See [`Task::join_pairs`].
+const MUCH_WIDER: f64 = 1.1;
 /// Pairs that are shorter gain nothing.
 const SHORTEST: f64 = 2_000_000.0;
 
@@ -175,11 +177,17 @@ impl Task {
                 continue;
             }
             let base = self.nets[pair.nets[0] as usize].class;
-            let fat = (0..self.layers.len()).map(|l| CORNER * pair.pitch(l) + pair.width[l]).fold(0.0, f64::max);
-            let pitch = (0..self.layers.len()).map(|l| pair.pitch(l)).fold(0.0, f64::max);
+            // Layers where the lines would have to be much wider than on the outer ones are left out.
+            let fat_on = |l: usize| CORNER * pair.pitch(l) + pair.width[l];
+            let last = self.layers.len() - 1;
+            let limit = MUCH_WIDER * fat_on(0).min(fat_on(last));
+            let good: Vec<usize> = (0..=last).filter(|&l| l == 0 || l == last || fat_on(l) <= limit).collect();
+            let barred = (0..=last).filter(|l| !good.contains(l)).fold(0, |b, l| b | 1 << l);
+            let fat = good.iter().map(|&l| fat_on(l)).fold(0.0, f64::max);
+            let pitch = good.iter().map(|&l| pair.pitch(l)).fold(0.0, f64::max);
             let class = *classes.entry((base, fat.to_bits(), pitch.to_bits())).or_insert_with(|| self.add_class(base, fat, pitch));
             let net = self.nets.len() as u32;
-            self.nets.push(Net { class, width: fat, neck: fat, narrow: 1.5, ..Default::default() });
+            self.nets.push(Net { class, width: fat, neck: fat, narrow: 1.5, barred, ..Default::default() });
             plans.push((i, net, stations));
         }
         let world = World::new(self);
@@ -189,27 +197,43 @@ impl Task {
             }
             stations.retain(|s| !s.gates.is_empty());
         }
-        for (pair, first, mut stations) in plans {
-            // Always the nearest one that is not joined yet.
-            let mut done: Vec<Station> = stations.pop().into_iter().collect();
-            let mut nets = vec![first];
-            while !stations.is_empty() {
-                let far = |s: &Station| done.iter().map(|d| (d.middle - s.middle).length()).fold(f64::INFINITY, f64::min);
-                let k = (0..stations.len()).min_by(|&a, &b| far(&stations[a]).total_cmp(&far(&stations[b]))).unwrap();
-                let new = stations.swap_remove(k);
-                let old = done.iter().min_by(|a, b| (a.middle - new.middle).length().total_cmp(&(b.middle - new.middle).length())).unwrap();
-                let is_joined = (0..2).any(|k| self.pins[old.pins[k] as usize].group == self.pins[new.pins[k] as usize].group);
-                if (old.middle - new.middle).length() >= SHORTEST && !is_joined {
-                    let net = nets.pop().unwrap_or_else(|| {
-                        self.nets.push(Net { pins: Vec::new(), ..self.nets[first as usize].clone() });
-                        self.nets.len() as u32 - 1
-                    });
-                    let pins = [gate_pin(net, old), gate_pin(net, &new)];
-                    self.nets[net as usize].pins = vec![self.pins.len() as u32, self.pins.len() as u32 + 1];
-                    self.pins.extend(pins);
-                    links.push(Link { pair, net });
+        for (pair, first, stations) in plans {
+            // A tree of the shortest links.
+            let far = |a: usize, b: usize| (stations[a].middle - stations[b].middle).length();
+            let mut left: Vec<usize> = (1..stations.len()).collect();
+            let mut done = vec![0];
+            let mut tree: Vec<(f64, usize, usize)> = Vec::new();
+            while !left.is_empty() && !stations.is_empty() {
+                let nearest = |b: usize| done.iter().map(|&a| (far(a, b), a)).min_by(|x, y| x.partial_cmp(y).unwrap()).unwrap();
+                let k = (0..left.len()).min_by(|&x, &y| nearest(left[x]).0.total_cmp(&nearest(left[y]).0)).unwrap();
+                let (long, a) = nearest(left[k]);
+                let b = left.swap_remove(k);
+                let is_joined = (0..2).any(|k| self.pins[stations[a].pins[k] as usize].group == self.pins[stations[b].pins[k] as usize].group);
+                if long >= SHORTEST && !is_joined {
+                    tree.push((long, a, b));
                 }
-                done.push(new);
+                done.push(b);
+            }
+            // Each side of the pads has room for one. The longest links matter most.
+            tree.sort_by(|a, b| b.0.total_cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+            let mut free: Vec<usize> = stations.iter().map(|s| s.gates.len()).collect();
+            tree.retain(|&(_, a, b)| {
+                let has_room = free[a] > 0 && free[b] > 0;
+                if has_room {
+                    free[a] -= 1;
+                    free[b] -= 1;
+                }
+                has_room
+            });
+            for (i, (_, a, b)) in tree.into_iter().enumerate() {
+                let net = if i == 0 { first } else {
+                    self.nets.push(Net { pins: Vec::new(), ..self.nets[first as usize].clone() });
+                    self.nets.len() as u32 - 1
+                };
+                let pins = [gate_pin(net, &stations[a]), gate_pin(net, &stations[b])];
+                self.nets[net as usize].pins = vec![self.pins.len() as u32, self.pins.len() as u32 + 1];
+                self.pins.extend(pins);
+                links.push(Link { pair, net });
             }
         }
         for l in &links {
@@ -262,7 +286,8 @@ impl Task {
     /// Places on both sides of two pads where a pair can start.
     fn gates(&self, world: &World<'_>, pair: &Pair, net: u32, pins: [u32; 2]) -> Vec<Gate> {
         const STEP: f64 = 50_000.0;
-        const FAR: f64 = 2_500_000.0;
+        const FAR: f64 = 4_000_000.0;
+        let size = |p: &Pin| p.copper.iter().map(|c| c.1.bounds.size()).map(|s| s.0.max(s.1) as f64 / 2.0).fold(0.0, f64::max);
         let [p, n] = pins.map(|i| &self.pins[i as usize]);
         let middle = (p.center + n.center).scaled(0.5);
         let apart = p.center - n.center;
@@ -280,12 +305,13 @@ impl Task {
             let thin = pair.width[layer].min(p.width).min(n.width).max(class.thinnest) / 2.0;
             halves.extend([thin, class.thinnest / 2.0]);
             halves.dedup();
+            let farthest = FAR + size(p).max(size(n));
             for turn in [1.0, -1.0] {
                 let way = Vec2::new(-unit.y, unit.x).scaled(turn);
                 let slant = (long / 2.0 - pitch / 2.0).abs();
                 let end = STRAIGHT * pitch;
                 let first = slant + end;
-                let gate = (0..((FAR - first) / STEP) as usize).find_map(|i| {
+                let gate = (0..((farthest - first) / STEP) as usize).find_map(|i| {
                     let far = first + i as f64 * STEP;
                     let at = middle + way.scaled(far);
                     let fat = Piece { net, layers: 1 << layer, a: at, b: at + way.scaled(STEP), half: self.nets[net as usize].width / 2.0, drill: 0.0 };

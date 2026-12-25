@@ -243,6 +243,17 @@ impl<'a> Router<'a> {
     }
 
     fn settle_plan(&mut self, nets: &[u32], links: &[u32]) {
+        if std::env::var("PAIRDBG").is_ok() {
+            for &n in nets {
+                let f = self.fights(n);
+                if f.iter().any(|&f| f > 0) {
+                    let sheet = self.maps.grid.sheet;
+                    for (w, f) in self.routes[n as usize].wires.iter().zip(&f) {
+                        eprintln!("FIGHT net {n} pins {:?} fights {f} wire {:?}", self.task.nets[n as usize].pins.len(), w.nodes.iter().map(|&i| (i as usize / sheet, self.maps.place(i as usize / sheet, i as usize % sheet).round())).collect::<Vec<_>>());
+                    }
+                }
+            }
+        }
         self.settle_fights(nets);
         self.price_planes();
         self.price_again();
@@ -865,6 +876,7 @@ impl<'a> Router<'a> {
                 via_distance: task.classes[class].via.drill + task.hole_gap,
                 planes: islands.map(|islands| Planes { islands, starts: &start_islands, ends: &end_islands }),
                 is_pair: sides.len() > 1,
+                barred: task.nets[net as usize].barred,
             };
             let far = (from.1 - to.1).length();
             let near = ecad_geom::Rect::of([from.1.round(), to.1.round()]);
@@ -873,51 +885,44 @@ impl<'a> Router<'a> {
             // Before it looks at more of the board, it makes sure that neither side is shut in. Other
             // nets that must not be crossed can do that, too, and then the room may be larger.
             let more = if self.costs.conflict.is_finite() { 0 } else { 500_000 };
-            for (&side, (wider, few)) in sides.iter().flat_map(|s| [(1.0, 20_000), (4.0, more), (1e9, 0)].map(|t| (s, t))) {
-                if side.is_some() && way.as_ref().is_some_and(|w| w.1 == side) {
-                    continue;
-                }
-                let mut query = query;
-                let ports_of = |at_start: bool| -> Vec<Port> {
-                    let own = pins.iter().enumerate().filter(|(i, _)| is_start(*i) == at_start);
-                    own.flat_map(|(_, &p)| {
-                        let e = &self.entries[p as usize];
-                        e.of_side(side.map(|s| s[!at_start as usize])).map(|i| e.ports[i])
-                    }).collect()
-                };
-                let of_side = side.map(|_| [ports_of(true), ports_of(false)]);
-                if let Some([s, e]) = &of_side {
-                    if s.is_empty() || e.is_empty() {
-                        saw_all = true;
-                        continue;
-                    }
-                    (query.starts, query.ends) = (s, e);
-                }
+            let ports_of = |sides: [bool; 2], at_start: bool| -> Vec<Port> {
+                let own = pins.iter().enumerate().filter(|(i, _)| is_start(*i) == at_start);
+                own.flat_map(|(_, &p)| {
+                    let e = &self.entries[p as usize];
+                    e.of_side(Some(sides[!at_start as usize])).map(|i| e.ports[i])
+                }).collect()
+            };
+            let of_sides: Vec<Option<[Vec<Port>; 2]>> = sides.iter().map(|s| s.map(|s| [ports_of(s, true), ports_of(s, false)])).collect();
+            for (wider, few) in [(1.0, 20_000), (4.0, more), (1e9, 0)] {
                 let margin = ((3.0 * MM + 0.3 * far) + self.margin as f64 * grid.step) * wider;
                 let [x0, y0, x1, y1] = grid.around(&near, margin);
                 let window = Window { x0: x0 / SQUARE * SQUARE, y0: y0 / SQUARE * SQUARE, x1, y1 };
-                let found = Query { window, ..query }.run(scratch);
-                saw_all = (x0, y0, x1, y1) == (0, 0, grid.columns, grid.rows);
-                if let Some(ends) = side {
-                    let changes = ends[0] == ends[1];
-                    let has_vias = |w: &crate::search::Way| w.nodes.windows(2).any(|s| s[0] as usize / sheet != s[1] as usize / sheet);
-                    let found = found.filter(|w| !changes || has_vias(w)).map(|mut w| {
-                        w.cost *= if changes { 1.2 } else { 1.0 };
-                        w
-                    });
-                    if let Some(found) = found
-                        && way.as_ref().is_none_or(|w| found.cost < w.0.cost)
-                    {
+                for (&side, ports) in sides.iter().zip(&of_sides) {
+                    let mut query = Query { window, ..query };
+                    if let Some([s, e]) = ports {
+                        if s.is_empty() || e.is_empty() {
+                            continue;
+                        }
+                        (query.starts, query.ends) = (s, e);
+                    }
+                    let Some(mut found) = query.run(scratch) else { continue };
+                    if side.is_some_and(|s| s[0] == s[1]) {
+                        // It needs a via to change sides, and that is not nice.
+                        if !found.nodes.windows(2).any(|s| s[0] as usize / sheet != s[1] as usize / sheet) {
+                            continue;
+                        }
+                        found.cost *= 1.2;
+                    }
+                    if way.as_ref().is_none_or(|w| found.cost < w.0.cost) {
                         way = Some((found, side));
                     }
-                    continue;
                 }
-                way = found.map(|w| (w, None));
+                saw_all = (x0, y0, x1, y1) == (0, 0, grid.columns, grid.rows);
                 if way.is_some() || saw_all {
                     break;
                 }
                 let all = Window { x0: 0, y0: 0, x1: grid.columns, y1: grid.rows };
-                if few > 0 && (Query { window: all, ..query }).is_shut_in(scratch, few) {
+                if few > 0 && sides.len() == 1 && (Query { window: all, ..query }).is_shut_in(scratch, few) {
                     saw_all = true;
                     break;
                 }

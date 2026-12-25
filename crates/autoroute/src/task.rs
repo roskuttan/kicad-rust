@@ -63,6 +63,8 @@ pub struct Net {
     pub power: Option<Power>,
     /// The other net of its pair, and how close their tracks may come.
     pub partner: Option<(u32, f64)>,
+    /// Layers that it must not use.
+    pub barred: u32,
 }
 
 /// What is known about the current in a net.
