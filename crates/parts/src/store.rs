@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Store {
     folder: PathBuf,
+    library: String,
 }
 
 /// What to do with a part when there is another one of its name.
@@ -43,7 +44,22 @@ impl Store {
     }
 
     pub fn at(folder: impl Into<PathBuf>) -> Store {
-        Store { folder: folder.into() }
+        Store { folder: folder.into(), library: OWN_LIBRARY.to_owned() }
+    }
+
+    /// Another library in the same place. Characters that its name cannot have are replaced.
+    pub fn library(&self, name: &str) -> Store {
+        Store { folder: self.folder.clone(), library: file_name(name) }
+    }
+
+    /// How the library is called.
+    pub fn name(&self) -> &str {
+        &self.library
+    }
+
+    /// Whether there is something in the library.
+    pub fn exists(&self) -> bool {
+        self.symbols().is_dir() || self.footprints().is_dir()
     }
 
     pub fn folder(&self) -> &Path {
@@ -51,15 +67,15 @@ impl Store {
     }
 
     fn symbols(&self) -> PathBuf {
-        self.folder.join(format!("{OWN_LIBRARY}.kicad_symdir"))
+        self.folder.join(format!("{}.kicad_symdir", self.library))
     }
 
     fn footprints(&self) -> PathBuf {
-        self.folder.join(format!("{OWN_LIBRARY}.pretty"))
+        self.folder.join(format!("{}.pretty", self.library))
     }
 
     fn models(&self) -> PathBuf {
-        self.folder.join(format!("{OWN_LIBRARY}.3dshapes"))
+        self.folder.join(format!("{}.3dshapes", self.library))
     }
 
     /// Adds all parts that were found.
@@ -110,7 +126,7 @@ impl Store {
                 }
             };
             models = paths.into_iter().map(|(_, p)| p).collect();
-            footprint = Some(format!("{OWN_LIBRARY}:{stored}"));
+            footprint = Some(format!("{}:{stored}", self.library));
         }
         let mut symbol = None;
         if let Some((name, doc)) =
@@ -123,7 +139,7 @@ impl Store {
             let (stored, there) =
                 self.put_doc(&self.symbols(), name, "kicad_sym", same, |own| renamed(&doc, own))?;
             was_there &= there;
-            symbol = Some(format!("{OWN_LIBRARY}:{stored}"));
+            symbol = Some(format!("{}:{stored}", self.library));
         }
         Ok(Added {
             name: symbol.clone().or_else(|| footprint.clone()).unwrap_or_default(),

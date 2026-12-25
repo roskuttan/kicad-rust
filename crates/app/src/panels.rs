@@ -57,6 +57,7 @@ impl App {
             || self.making.is_some()
             || self.printing.is_some()
             || self.arrival.is_some()
+            || self.bringing.is_some()
             || self.adding.is_open()
             || self.new_part.open
             || self.numbering.is_some()
@@ -104,6 +105,7 @@ impl App {
         self.show_making(window);
         self.show_printing(window);
         self.show_arrival(window);
+        self.show_bringing(window);
         self.show_new_parts(window);
         self.show_new_part(window);
         self.show_numbering(window);
@@ -116,7 +118,8 @@ impl App {
             let area = window.inset(6.0, 6.0);
             self.ui.frame(area, theme::RADIUS, theme::GROUND.fade(0.6), theme::TEXT);
             let style = text(theme::LARGE, theme::TEXT).semibold();
-            self.ui.text(area, Side::Center, "Drop to open a design, or to add parts", style);
+            let label = "Drop a design to open it, parts to add them, or a whole folder";
+            self.ui.text(area, Side::Center, label, style);
         }
     }
 

@@ -60,6 +60,7 @@ ecad-altium = { path = "crates/altium" }
 ecad-eagle = { path = "crates/eagle" }
 ecad-easyeda = { path = "crates/easyeda" }
 ecad-formats = { path = "crates/formats" }
+ecad-migrate = { path = "crates/migrate" }
 ecad-neat = { path = "crates/neat" }
 ecad-trace = { path = "crates/trace" }
 ecad-helper = { path = "crates/helper" }
