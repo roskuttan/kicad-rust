@@ -264,6 +264,7 @@ impl<'a> Reader<'a> {
         let class = self.checker.rules.net_class(net);
         let size = |s: Size, or: Nm| class.get(s).unwrap_or(or);
         let board = self.board;
+        let is_ruled = self.checker.rules.has_custom(Kind::TrackWidth);
         // One width for all layers, so it has to be good enough for each.
         let track = |&layer: &Layer| planned_track(board, Pt::default(), size(Size::TrackWidth, 200_000), layer, net);
         let widths = self.layers.iter().map(|l| {
@@ -271,7 +272,9 @@ impl<'a> Reader<'a> {
             let limit = self.checker.eval(Kind::TrackWidth, Item::Track(&track), None, Some(*l));
             let thinnest = limit.as_ref().map_or(0, Limit::min).max(THINNEST);
             let widest = limit.as_ref().and_then(|l| l.range.max).unwrap_or(Nm::MAX);
-            (wanted(limit, track.width).max(thinnest), thinnest, widest)
+            // Nets of pairs have another width, which is not that of the class.
+            let width = if is_ruled { wanted(limit, track.width) } else { track.width.min(widest) };
+            (width.max(thinnest), thinnest, widest)
         });
         let worst = widths.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2)));
         let (width, thinnest, widest) = worst.unwrap_or((200_000, THINNEST, Nm::MAX));

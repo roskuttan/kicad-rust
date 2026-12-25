@@ -127,7 +127,18 @@ const MM: f64 = 1e6;
 
 impl<'a> Router<'a> {
     pub fn new(task: &'a Task, step: f64, watch: &'a Watch) -> Router<'a> {
-        let maps = Maps::new(task, step);
+        Router::with_maps(task, Maps::new(task, step, None), watch)
+    }
+
+    /// A router for nearly the same task as another one, whose ways fit into it.
+    pub fn after(old: &Router<'_>, task: &'a Task, watch: &'a Watch) -> Router<'a> {
+        let mut new = Router::with_maps(task, Maps::new(task, old.maps.grid.step, Some(&old.maps)), watch);
+        new.log = old.log;
+        new
+    }
+
+    fn with_maps(task: &'a Task, maps: Maps, watch: &'a Watch) -> Router<'a> {
+        let step = maps.grid.step;
         let world = World::new(task);
         let entries: Vec<Entry> = (0..task.pins.len()).into_par_iter().map(|p| entry(task, &maps, &world, p)).collect();
         let layers = (0..task.layers.len()).map(|l| {
@@ -342,8 +353,7 @@ impl<'a> Router<'a> {
         let nets = self.nets();
         self.wanted = nets.iter().map(|&n| self.connections(n)).sum();
         self.watch.set(0, self.wanted);
-        let (a, b) = (&self.maps.grid, &old.maps.grid);
-        let is_same = (a.columns, a.rows, a.layers, a.corner) == (b.columns, b.rows, b.layers, b.corner);
+        let is_same = self.maps.grid.is_same(&old.maps.grid);
         let pin_of: HashMap<_, u32> = self.task.pins.iter().enumerate().filter_map(|(i, p)| Some((p.node?, i as u32))).collect();
         let mut kept: Vec<(u32, Vec<Wire>)> = nets.iter().map(|&n| (n, Vec::new())).collect();
         for (net, kept) in kept.iter_mut().filter(|_| is_same) {

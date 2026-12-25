@@ -115,7 +115,8 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
     if links.is_empty() {
         return Err(whole);
     }
-    let mut router = Router::new(&task, task.grid_step(), watch);
+    // The same grid for all, so that ways can stay.
+    let mut router = Router::new(&task, whole.grid_step(), watch);
     router.log = log;
     let nets = |links: &[Link]| links.iter().map(|l| l.net).collect::<Vec<u32>>();
     router.plan(&nets(&links));
@@ -127,8 +128,7 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
     if lost > 0 {
         router.say(|| format!("{lost} pairs need thinner lines"));
         links = slim.join_pairs();
-        let mut second = Router::new(&slim, slim.grid_step(), watch);
-        second.log = log;
+        let mut second = Router::after(&router, &slim, watch);
         second.plan_from(&router, &nets(&links));
         router = second;
     }
@@ -179,8 +179,7 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         }
         router.say(|| format!("{} are open, {} pairs less", open.len(), before - made.len()));
     }
-    let mut plain = Router::new(&whole, whole.grid_step(), watch);
-    plain.log = log;
+    let mut plain = Router::after(&router, &whole, watch);
     plain.run_from(&router);
     better(outcome(&mut plain, board, rules));
     Ok(best.unwrap())
@@ -193,8 +192,7 @@ fn around(router: &Router<'_>, made: &[(Link, split::Lines)], board: &Board, rul
     let mut paired = board.clone();
     lines.add_to(&mut paired).ok()?;
     let task = Task::new(&paired, rules, &Places::new(&paired));
-    let mut own = Router::new(&task, task.grid_step(), router.watch);
-    own.log = router.log;
+    let mut own = Router::after(router, &task, router.watch);
     own.run_from(router);
     let mut out = outcome(&mut own, &paired, rules);
     out.wanted += 2 * made.len() as u32;

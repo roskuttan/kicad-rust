@@ -88,6 +88,8 @@ pub struct Maps {
     pub grid: Grid,
     /// How far each point is from its regular place, layer by layer.
     pub shift: Vec<[i16; 2]>,
+    /// The class and half of the width that this is for.
+    usual: Option<(usize, f64)>,
     pub tracks: Vec<TrackMap>,
     pub vias: Vec<ViaMap>,
     /// For each net, the maps of its full and its least width.
@@ -132,6 +134,10 @@ const PLANE_ROUNDING: f64 = 20_000.0;
 const HISTORY_BLOCK: usize = 2;
 
 impl Grid {
+    pub fn is_same(&self, o: &Grid) -> bool {
+        (self.columns, self.rows, self.layers, self.corner, self.step) == (o.columns, o.rows, o.layers, o.corner, o.step)
+    }
+
     pub fn point(&self, i: usize) -> Vec2 {
         let (x, y) = (i % self.columns, i / self.columns);
         self.corner + Vec2::new(x as f64 * self.step, y as f64 * self.step)
@@ -204,7 +210,8 @@ struct Wall<'a> {
 }
 
 impl Maps {
-    pub fn new(task: &Task, step: f64) -> Maps {
+    /// With an `old` one, its points stay where they were as far as there still is room.
+    pub fn new(task: &Task, step: f64, old: Option<&Maps>) -> Maps {
         let size = task.bounds.size();
         let columns = (size.0 as f64 / step) as usize + 1;
         let rows = (size.1 as f64 / step) as usize + 1;
@@ -250,7 +257,9 @@ impl Maps {
         };
         let via_of = task.classes.iter().enumerate().map(|(i, c)| [c.via, c.small_via.unwrap_or(c.via)].map(|size| via_map_of(i, size)));
         let via_of = via_of.collect();
-        let usual = (0..tracks.len()).max_by_key(|&i| uses[i]).unwrap_or(0);
+        let most = (0..tracks.len()).max_by_key(|&i| uses[i]).map(|i| (tracks[i].class, tracks[i].half));
+        let old = old.filter(|o| o.grid.is_same(&grid));
+        let usual = old.map_or(most, |o| o.usual);
 
         let history_columns = columns.div_ceil(HISTORY_BLOCK);
         let history_sheet = history_columns * rows.div_ceil(HISTORY_BLOCK);
@@ -259,6 +268,7 @@ impl Maps {
             history_columns,
             history_sheet,
             shift: vec![[0; 2]; grid.sheet * layers],
+            usual,
             grid,
             tracks,
             vias,
@@ -268,7 +278,7 @@ impl Maps {
             via_of,
             squares_of: Vec::new(),
         };
-        maps.find_shifts(task, usual);
+        maps.find_shifts(task, old);
         maps.find_walls(task);
         maps.find_squares();
         maps
@@ -329,19 +339,20 @@ impl Maps {
         least
     }
 
-    fn find_shifts(&mut self, task: &Task, usual: usize) {
+    fn find_shifts(&mut self, task: &Task, old: Option<&Maps>) {
         let grid = &self.grid;
-        if let Some(track) = self.tracks.get(usual) {
+        if let Some((class, half)) = self.usual {
             let all = (0..grid.layers).flat_map(|layer| {
                 let walls = task.things.iter().filter(move |t| t.stops_tracks && t.layers >> layer & 1 == 1);
-                find_shifts(grid, walls.map(|t| (t, task.gap(t, track.class).track + track.half)).collect(), 0.55)
+                find_shifts(grid, walls.map(|t| (t, task.gap(t, class).track + half)).collect(), 0.55, old.map(|o| &o.shift[layer * grid.sheet..][..grid.sheet]))
             });
             self.shift = all.collect();
         }
         for via in &mut self.vias {
             let walls = task.things.iter().filter(|t| t.stops_vias);
             let walls = walls.map(|t| (t, task.via_reach(t, via.class, via.size)));
-            via.shift = find_shifts(grid, walls.collect(), 0.72);
+            let before = old.and_then(|o| o.vias.iter().find(|v| (v.class, v.size) == (via.class, via.size)));
+            via.shift = find_shifts(grid, walls.collect(), 0.72, before.map(|v| &v.shift[..]));
         }
     }
 
@@ -587,7 +598,7 @@ fn across(a: Vec2, b: Vec2, reach: f64, y: f64) -> Option<(f64, f64)> {
     out
 }
 
-fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64)>, limit: f64) -> Vec<[i16; 2]> {
+fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64)>, limit: f64, old: Option<&[[i16; 2]]>) -> Vec<[i16; 2]> {
     let boxes: Vec<Rect> = walls.iter().map(|w| w.0.solid.bounds).collect();
     let widest = walls.iter().map(|w| w.1).fold(0.0, f64::max);
     let mut near = vec![false; grid.sheet];
@@ -598,7 +609,8 @@ fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64)>, limit: f64) 
     let tree = Tree::new(&boxes);
     let limit = limit * grid.step;
     let find = |i: usize| -> [i16; 2] {
-        if !near[i] {
+        let before = old.map(|o| o[i]).filter(|&s| s != [0; 2]);
+        if !near[i] && before.is_none() {
             return [0; 2];
         }
         let p = grid.point(i);
@@ -611,6 +623,15 @@ fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64)>, limit: f64) 
             }
             true
         });
+        if let Some(before) = before {
+            // At most one net has been in the way there.
+            let q = shifted(p, before);
+            let mut others = close.iter().filter(|c| c.0.solid.distance(q, c.1) < c.1 - SLACK / 2.0).map(|c| c.0.net);
+            let first = others.next();
+            if first.is_none_or(|f| f != 0 && others.all(|n| n == f)) {
+                return before;
+            }
+        }
         if close.iter().all(|c| c.2 <= 0.0) {
             return [0; 2];
         }
