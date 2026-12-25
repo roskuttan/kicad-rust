@@ -111,6 +111,16 @@ impl Outline {
         out
     }
 
+    /// How far a point is from the closest side. Distances above `reach` may come out larger.
+    pub fn distance_to_sides(&self, p: Vec2, reach: f64) -> f64 {
+        self.nearest(Rect::of([p.round()]), reach, |a, b| point_to_side(p, a, b))
+    }
+
+    /// How far a line is from the closest side.
+    pub fn distance_to_line(&self, a: Vec2, b: Vec2, reach: f64) -> f64 {
+        self.nearest(Rect::of([a.round(), b.round()]), reach, |c, d| side_to_side(a, b, c, d))
+    }
+
     /// The least of `measure` over the sides near a box. Sides further than `reach` may be left out.
     fn nearest(&self, near: Rect, reach: f64, measure: impl Fn(Vec2, Vec2) -> f64) -> f64 {
         let mut least = f64::INFINITY;

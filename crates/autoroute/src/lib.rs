@@ -17,7 +17,9 @@
 //! ```
 
 pub mod grid;
+pub mod bridge;
 pub mod guide;
+pub mod joined;
 pub mod own;
 pub mod plane;
 pub mod real;
@@ -77,8 +79,7 @@ pub fn route(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> 
 
 /// Turns what the router found into tracks.
 pub fn outcome(router: &mut Router<'_>, board: &Board, rules: &Rules) -> Outcome {
-    let look = |router: &mut Router<'_>, tidy: &tidy::Tidy<'_>| real::look(router, board, rules, &copper(tidy, router.task));
-    let (tidy, gaps) = tidy::finish(router, look);
+    let (tidy, gaps) = tidy::finish(router, |router, tidy| real::look(router, tidy, board, rules));
     let mut open = Vec::new();
     for net in router.nets() {
         let of_router = router.open(net).into_iter();
@@ -163,7 +164,7 @@ impl Copper {
 }
 
 /// The copper of a routed board.
-fn copper(tidy: &tidy::Tidy<'_>, task: &task::Task) -> Copper {
+pub(crate) fn copper(tidy: &tidy::Tidy<'_>, task: &task::Task) -> Copper {
     let mut out = Copper::default();
     for s in &tidy.strands {
         for p in s.points.windows(2) {

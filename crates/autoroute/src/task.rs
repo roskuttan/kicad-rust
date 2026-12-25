@@ -72,6 +72,9 @@ pub struct Joint {
     pub gap: f64,
     /// Lines from the middle of the pad to where the plane has to be for a spoke.
     pub spokes: Vec<(Vec2, Vec2)>,
+    pub width: f64,
+    /// How many spokes the rules ask for.
+    pub wanted: usize,
 }
 
 impl Pin {
@@ -294,7 +297,7 @@ impl<'a> Reader<'a> {
                     Some(ZoneConnection::Solid) => {}
                     Some(ZoneConnection::None) => {
                         let gap = min(Kind::Clearance).map_or(0, |l| l.min()).max(z.clearance) as f64;
-                        out.push(Joint { plane: plane as u32, layer: l, gap, spokes: Vec::new() });
+                        out.push(Joint { plane: plane as u32, layer: l, gap, spokes: Vec::new(), width: 0.0, wanted: 0 });
                     }
                     _ => {
                         let gap = min(Kind::ThermalGap).map_or(0, |l| l.min()) as f64;
@@ -324,7 +327,8 @@ impl<'a> Reader<'a> {
                                 spokes.push((center, center + way.scaled(long).rotated(turned)));
                             }
                         }
-                        out.push(Joint { plane: plane as u32, layer: l, gap, spokes });
+                        let wanted = min(Kind::MinResolvedSpokes).map_or(0, |l| l.min()).max(0) as usize;
+                        out.push(Joint { plane: plane as u32, layer: l, gap, spokes, width: width as f64, wanted });
                     }
                 }
             }

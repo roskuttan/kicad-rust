@@ -1,6 +1,7 @@
 //! Makes tracks out of the steps on the grid: straight and diagonal, as short as they get, and
 //! with the exact clearance to everything else.
 
+use crate::real::Seen;
 use crate::route::{NetRoute, Router, Wire};
 use crate::task::{SLACK, Task};
 use crate::world::{Handle, Piece, World};
@@ -101,10 +102,10 @@ fn elbows(a: Vec2, b: Vec2) -> [Vec2; 2] {
 
 /// Makes the final tracks of a routed board. `look` tells which connections are really open with some
 /// tracks, and lets the router learn why. Gives them for the final tracks, too, if it was asked.
-pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<'a>) -> Vec<Gap>) -> (Tidy<'a>, Option<Vec<Gap>>) {
+pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<'a>) -> Seen) -> (Tidy<'a>, Option<Vec<Gap>>) {
     const TRIES: usize = 6;
     let expected = router.routes.iter().map(|r| r.missing as usize).sum();
-    let mut best: Option<(Vec<Gap>, Vec<NetRoute>, Tidy<'a>)> = None;
+    let mut best: Option<(Seen, Vec<NetRoute>, Tidy<'a>)> = None;
     for _ in 0..TRIES {
         let tidy = finished(router);
         if router.is_stopped() {
@@ -113,11 +114,11 @@ pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<
                 Some(_) => break,
             }
         }
-        let gaps = look(router, &tidy);
-        router.say(|| format!("{} connections are really open, {expected} were expected", gaps.len()));
-        let open = gaps.len();
-        if best.as_ref().is_none_or(|b| open < b.0.len()) {
-            best = Some((gaps, router.routes.clone(), tidy));
+        let seen = look(router, &tidy);
+        let open = seen.gaps.len();
+        router.say(|| format!("{open} connections are really open, {expected} were expected"));
+        if best.as_ref().is_none_or(|b| open < b.0.gaps.len()) {
+            best = Some((seen, router.routes.clone(), tidy));
         }
         if open <= expected {
             break;
@@ -128,9 +129,11 @@ pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<
         router.mend(&nets);
         router.rescue(&nets);
     }
-    let (gaps, routes, tidy) = best.unwrap();
+    let (seen, routes, mut tidy) = best.unwrap();
     router.restore(routes);
-    (tidy, Some(gaps))
+    let count = seen.bridges.into_iter().filter(|&b| tidy.bridge(b)).count();
+    router.say(|| format!("{count} more bridges between pads and planes"));
+    (tidy, Some(seen.gaps))
 }
 
 fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
@@ -225,6 +228,17 @@ impl<'a> Tidy<'a> {
         for v in &mut self.vias[vias..] {
             v.handle = Some(self.world.add(via_piece(self.task, v)));
         }
+    }
+
+    /// Adds a track to a plane if it fits.
+    fn bridge(&mut self, p: Piece) -> bool {
+        if !self.world.fits(&p) {
+            return false;
+        }
+        let layer = p.layers.trailing_zeros() as usize;
+        self.strands.push(Strand { net: p.net, wire: usize::MAX, layer, half: p.half, points: vec![p.a, p.b], handles: Vec::new() });
+        self.put(self.strands.len() - 1);
+        true
     }
 
     /// Takes a net from the grid again.
