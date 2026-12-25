@@ -1,6 +1,6 @@
 //! Decides which holes zones join, for those that only have copper where something is connected.
 
-use crate::Filled;
+use crate::Fills;
 use crate::site::Site;
 use ecad_board::{Layer, NetId, Unconnected};
 use ecad_connect::{Join, Joins, may_lose_copper};
@@ -71,11 +71,12 @@ fn item_may_have(item: Item, layer: Layer) -> bool {
 }
 
 /// Takes back joins that no copper reached.
-pub(crate) fn settle(site: &Site, fills: &[Filled], joins: &mut Joins) {
+pub(crate) fn settle(site: &Site, fills: &Fills, joins: &mut Joins) {
     let mut poured: HashMap<(NetId, Layer), Vec<Area>> = HashMap::new();
-    for f in fills.iter().filter(|f| !f.copper.is_empty()) {
-        let zone = &site.board.zones[f.zone];
-        poured.entry((zone.net, f.layer)).or_default().push(Area::from(f.copper.clone()));
+    for (&(zone, layer), copper) in fills.iter().filter(|(_, copper)| !copper.is_empty()) {
+        if let Some(zone) = site.board.zones.get(zone) {
+            poured.entry((zone.net, layer)).or_default().push(Area::from(copper.clone()));
+        }
     }
     let reaches = |net: NetId, layer: Layer, p: Pt, distance: Nm| {
         poured.get(&(net, layer)).into_iter().flatten().any(|a| {

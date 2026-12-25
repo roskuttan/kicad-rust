@@ -1,6 +1,6 @@
 Makes `kicad-cli pcb drc` write down what its design rules say, for `ecad-compare --rules`, how it
-fills zones and what is connected, for `ecad-compare --fills`, and all that it finds, for
-`ecad-compare --drc`.
+fills zones and what is connected, for `ecad-compare --fills`, the board after a refill, for
+`ecad-compare --teardrops`, and all that it finds, for `ecad-compare --drc`.
 For KiCad's master branch at 66dc8bce3cc5eda1d88fc2b71d4c55594890e2d2: `git apply kicad-probe.patch`.
 
 diff --git a/pcbnew/drc/drc_engine.cpp b/pcbnew/drc/drc_engine.cpp
@@ -656,7 +656,7 @@ index 051d7022..ef7b9df1 100644
  
      m_parent->SynchronizeNetsAndNetClasses( false );
 diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
-index 49aad308..184bef6c 100644
+index 49aad308..00a88cdd 100644
 --- a/pcbnew/pcbnew_jobs_handler.cpp
 +++ b/pcbnew/pcbnew_jobs_handler.cpp
 @@ -2924,6 +2924,10 @@ int PCBNEW_JOBS_HANDLER::doFpExportSvg( JOB_FP_EXPORT_SVG* aSvgJob, const FOOTPR
@@ -707,10 +707,17 @@ index 49aad308..184bef6c 100644
      std::unique_ptr<DS_PROXY_VIEW_ITEM> drawingSheet( getDrawingSheetProxyView( brd ) );
      drcEngine->SetDrawingSheet( drawingSheet.get() );
      wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetDrawingSheet, nullptr );
-@@ -3114,6 +3142,29 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+@@ -3114,6 +3142,36 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
      if( drcJob->m_refillZones && !fillAllZones( toolManager ) )
          return CLI::EXIT_CODES::ERR_UNKNOWN;
  
++    if( const char* path = getenv( "ECAD_REFILL" ) )
++    {
++        IO_RELEASER<PCB_IO> io( PCB_IO_MGR::FindPlugin( PCB_IO_MGR::KICAD_SEXP ) );
++        io->SaveBoard( wxString::FromUTF8( path ), *brd );
++        return CLI::EXIT_CODES::OK;
++    }
++
 +    if( const char* path = getenv( "ECAD_DRC" ) )
 +    {
 +        std::ofstream  out( path );

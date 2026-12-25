@@ -269,6 +269,20 @@ impl ArcLine {
         (d <= limit * limit).then_some(Hit { distance, at })
     }
 
+    /// The point in the middle of the pen stroke that is nearest to another one. Next to an end it
+    /// is that end.
+    pub fn nearest(&self, p: Pt) -> Pt {
+        let Arc { start, end, .. } = self.arc;
+        let on_circle = self.round().nearest(p);
+        let is_near = |end: &Pt| distance_sq(on_circle, *end) <= 8;
+        match [start, end].into_iter().find(is_near) {
+            Some(end) => end,
+            None if self.faces(on_circle) => on_circle,
+            None if distance_sq(p, start) <= distance_sq(p, end) => start,
+            None => end,
+        }
+    }
+
     /// The nearest point in the middle of the pen stroke.
     pub(crate) fn nearest_on_line(&self, p: Pt) -> Pt {
         let on_circle = Some(self.round().nearest(p)).filter(|&q| self.faces(q));

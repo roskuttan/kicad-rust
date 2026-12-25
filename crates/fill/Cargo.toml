@@ -14,6 +14,7 @@ ecad-poly.workspace = true
 ecad-rules.workspace = true
 ecad-sexpr.workspace = true
 ecad-shape.workspace = true
+ecad-teardrop.workspace = true
 rayon.workspace = true
 
 [lints]
