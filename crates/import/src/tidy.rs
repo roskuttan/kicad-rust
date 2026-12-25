@@ -5,6 +5,7 @@ use crate::motion::same_geometry;
 use crate::outline::ERROR;
 use ecad_geom::{Geometry, Nm, Pt};
 use ecad_poly::{Corners, PolySet};
+use std::collections::HashSet;
 
 /// How far apart the ends of a courtyard's lines may be, as in KiCad.
 const JOINED: Nm = 20_000;
@@ -102,9 +103,23 @@ impl Board {
     /// Marks parts where the solder mask is open between pads on purpose.
     pub fn allow_mask_bridges(&mut self) {
         let margin = self.mask_margin;
-        for f in &mut self.footprints {
-            f.mask_bridges = f.mask_joins(Layer::F_MASK, Layer::F_CU, margin)
+        let mut names = HashSet::new();
+        for f in self.templates.iter_mut().chain(&mut self.footprints) {
+            // Pictures in the solder mask may lie over anything.
+            let picture = f.pads.is_empty()
+                && f.drawings
+                    .iter()
+                    .any(|d| d.layers.contains(Layer::F_MASK) || d.layers.contains(Layer::B_MASK));
+            f.mask_bridges = picture
+                || f.mask_joins(Layer::F_MASK, Layer::F_CU, margin)
                 || f.mask_joins(Layer::B_MASK, Layer::B_CU, margin);
+            if f.mask_bridges {
+                names.insert((f.library.clone(), f.name.clone()));
+            }
+        }
+        // All of a kind are the same, also in the library.
+        for f in self.templates.iter_mut().chain(&mut self.footprints) {
+            f.mask_bridges |= names.contains(&(f.library.clone(), f.name.clone()));
         }
     }
 }

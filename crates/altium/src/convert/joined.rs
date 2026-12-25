@@ -1,9 +1,9 @@
 //! Copper drawn into parts. What touches a pad becomes a part of that pad.
 
 use super::Converter;
-use ecad_geom::{Geometry, Nm, Pt, pt};
+use ecad_geom::{Geometry, Pt, pt};
 use ecad_import::board::*;
-use ecad_import::outline;
+use ecad_import::{polygon_pad, touch};
 use ecad_poly::{PolySet, Polygon};
 
 /// Copper of a part as it was drawn, in the part's own frame.
@@ -55,33 +55,6 @@ impl Piece {
 
 /// A pad as copper on one layer: its number, its net and its shape.
 type OnLayer = (String, Net, PolySet);
-
-fn touch(a: &PolySet, b: &PolySet) -> bool {
-    let (p, q) = (a.bounds(), b.bounds());
-    if p.max.x < q.min.x || q.max.x < p.min.x || p.max.y < q.min.y || q.max.y < p.min.y {
-        return false;
-    }
-    let mut common = a.clone();
-    common.intersect(b);
-    !common.is_empty()
-}
-
-/// A pad of copper only, with the shape of a polygon.
-pub fn polygon_pad(p: &Polygon, layer: Layer, number: &str, net: Net) -> Pad {
-    let (at, room) = outline::deepest(p);
-    let mut shape = p.clone();
-    shape.rings_mut().flatten().for_each(|p| *p = *p - at);
-    let across = (room as i64 * 9 / 5).clamp(1_000, 2_000_000) as Nm;
-    Pad {
-        net,
-        copper: Stack::Same(Copper {
-            shape: PadShape::Custom { round_anchor: true, shapes: outline::solid(&shape, layer) },
-            size: pt(across, across),
-            offset: Pt::default(),
-        }),
-        ..Pad::smd(number, at, Pt::default(), LayerSet::of(&[layer]))
-    }
-}
 
 impl Converter<'_> {
     /// Copper and vias that touch a pad become pads too, and then others can touch those. The
