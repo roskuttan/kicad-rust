@@ -141,7 +141,10 @@ impl App {
             .steps
             .iter()
             .filter(|s| s.state != State::Missing)
-            .map(|s| (s.stage, s.state, s.note()))
+            .map(|s| {
+                let is_done = s.state == State::Done && s.tips.is_empty();
+                (s.stage, s.state, if is_done { String::new() } else { s.note() })
+            })
             .collect();
         let style = text(theme::SMALL, theme::TEXT).medium();
         let small = text(theme::SMALL, theme::QUIET);
@@ -150,7 +153,7 @@ impl App {
         let words = |tight: u8, s: &(Stage, State, String)| {
             let is_current = Some(s.0) == current;
             let name = tight < 2 || is_current || Some(s.0) == looked_at;
-            let note = s.1 == State::Open && (tight == 0 || is_current);
+            let note = tight == 0 || is_current;
             (if name { s.0.name() } else { "" }, if note { s.2.clone() } else { String::new() })
         };
         let width = |ui: &mut Ui, (name, note): &(&str, String)| {

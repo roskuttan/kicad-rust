@@ -41,15 +41,15 @@ impl App {
         let mut next = None;
         self.ui.scrolled("lesson", rest, |ui, at| {
             let mut body = Area { h: 1e5, ..at.inset(PAD, 0.0) };
-            let title = text(20.0, theme::TEXT).semibold();
+            let title = text(theme::LARGE, theme::TEXT).semibold();
             body.y += ui.paragraph(body, &shown.title, 26.0, title) + 6.0;
-            let short = text(14.0, theme::TEXT);
+            let short = text(theme::BODY, theme::TEXT);
             body.y += ui.paragraph(body, &shown.short, 20.0, short) + 14.0;
             for block in &shown.blocks {
                 body.y += draw_block(ui, body, block, rest, time, &names) + 14.0;
             }
             if !shown.see.is_empty() {
-                let quiet = text(theme::SMALL, theme::FAINT);
+                let quiet = text(theme::SMALL, theme::QUIET);
                 ui.text(body.cut_top(24.0), Side::Left, "Read on", quiet);
             }
             for other in shown.see.iter().filter_map(|s| lesson(s)) {
@@ -59,7 +59,7 @@ impl App {
                 if r.hovered {
                     ui.fill(row, theme::SMALL_RADIUS, theme::HOVER);
                 }
-                let style = text(theme::BODY, ui.light).medium();
+                let style = text(theme::BODY, theme::TEXT).medium();
                 ui.text(row.inset(10.0, 0.0), Side::Left, &other.title, style);
                 if r.clicked {
                     next = Some(other.id);
@@ -84,13 +84,13 @@ fn draw_block(ui: &mut Ui, at: Area, block: &Block, seen: Area, time: f64, names
     match block {
         Block::Text(t) => ui.paragraph(at, &names.with_keys(t), STEP, body),
         Block::Rule(t) => boxed(ui, at, "Rule of thumb", &names.with_keys(t), theme::WARNING),
-        Block::Try(t) => boxed(ui, at, "Try it", &names.with_keys(t), ui.light),
+        Block::Try(t) => boxed(ui, at, "Try it", &names.with_keys(t), theme::TEXT),
         Block::Figure(f) => {
             let area = Area { h: f.size[1] + 16.0, ..at };
             if area.bottom() > seen.y && area.y < seen.bottom() {
-                ui.fill(area, 8.0, theme::FIELD);
+                ui.fill(area, theme::SMALL_RADIUS, theme::FIELD);
                 let x = area.x + (area.w - f.size[0]) / 2.0;
-                draw_figure(ui, [x, area.y + 8.0], f, time, true);
+                draw_figure(ui, [x, area.y + 8.0], 1.0, f, time, true);
             }
             area.h
         }
@@ -102,9 +102,8 @@ fn boxed(ui: &mut Ui, at: Area, name: &str, words: &str, color: Color) -> f32 {
     let inner = at.w - 28.0;
     let h = ui.wrapped(words, inner, 40, style).len() as f32 * STEP + 38.0;
     let area = Area { h, ..at };
-    ui.fill(area, 8.0, color.fade(0.08));
-    ui.fill(Area::new(area.x, area.y + 8.0, 2.0, h - 16.0), 1.0, color);
-    let mut rest = area.inset(14.0, 8.0);
+    ui.fill(area, theme::SMALL_RADIUS, theme::HOVER);
+    let mut rest = area.inset(14.0, 9.0);
     ui.text(rest.cut_top(20.0), Side::Left, name, text(theme::SMALL, color).semibold());
     ui.paragraph(Area { h: 1e4, ..rest }, words, STEP, style);
     h
@@ -129,15 +128,22 @@ fn ink(p: Pencil) -> Color {
     }
 }
 
-/// Draws a figure with its top left corner at `o`. `time` moves what flows, if it
+/// Draws a figure with its top left corner at `o`, `k` times as large. `time` moves what flows, if it
 /// is `alive`.
-pub(crate) fn draw_figure(ui: &mut Ui, o: [f32; 2], figure: &Figure, time: f64, alive: bool) {
-    let on = |p: &[f32; 2]| [o[0] + p[0], o[1] + p[1]];
+pub(crate) fn draw_figure(
+    ui: &mut Ui,
+    o: [f32; 2],
+    k: f32,
+    figure: &Figure,
+    time: f64,
+    alive: bool,
+) {
+    let on = |p: &[f32; 2]| [o[0] + k * p[0], o[1] + k * p[1]];
     for mark in &figure.marks {
         match mark {
             Drawn::Line { points, width, pencil } => {
                 for pair in points.windows(2) {
-                    ui.line(on(&pair[0]), on(&pair[1]), *width, ink(*pencil));
+                    ui.line(on(&pair[0]), on(&pair[1]), k * *width, ink(*pencil));
                 }
             }
             Drawn::Flow { points, pencil } => {
@@ -149,13 +155,13 @@ pub(crate) fn draw_figure(ui: &mut Ui, o: [f32; 2], figure: &Figure, time: f64, 
             }
             Drawn::Box { at, size, round, pencil } => {
                 let [x, y] = on(at);
-                ui.fill(Area::new(x, y, size[0], size[1]), *round, ink(*pencil));
+                ui.fill(Area::new(x, y, k * size[0], k * size[1]), k * *round, ink(*pencil));
             }
             Drawn::Frame { at, size, round, pencil } => {
                 let [x, y] = on(at);
-                let area = Area::new(x, y, size[0], size[1]);
+                let area = Area::new(x, y, k * size[0], k * size[1]);
                 if *round > 2.0 {
-                    ui.frame(area, *round, Color::CLEAR, ink(*pencil));
+                    ui.frame(area, k * *round, Color::CLEAR, ink(*pencil));
                     continue;
                 }
                 let corners = [
@@ -166,12 +172,12 @@ pub(crate) fn draw_figure(ui: &mut Ui, o: [f32; 2], figure: &Figure, time: f64, 
                     [x, y],
                 ];
                 for pair in corners.windows(2) {
-                    ui.line(pair[0], pair[1], 1.6, ink(*pencil));
+                    ui.line(pair[0], pair[1], 1.6 * k, ink(*pencil));
                 }
             }
-            Drawn::Dot { at, radius: r, pencil } => {
-                let [x, y] = on(at);
-                ui.fill(Area::new(x - r, y - r, 2.0 * r, 2.0 * r), *r, ink(*pencil));
+            Drawn::Dot { at, radius, pencil } => {
+                let ([x, y], r) = (on(at), k * radius);
+                ui.fill(Area::new(x - r, y - r, 2.0 * r, 2.0 * r), r, ink(*pencil));
             }
             Drawn::Text { at, side, words, pencil } => {
                 let [x, y] = on(at);
@@ -180,7 +186,7 @@ pub(crate) fn draw_figure(ui: &mut Ui, o: [f32; 2], figure: &Figure, time: f64, 
                     ecad_guide::Side::Center => (x - 200.0, Side::Center),
                     ecad_guide::Side::Right => (x - 400.0, Side::Right),
                 };
-                let style = text(theme::SMALL, ink(*pencil)).medium();
+                let style = text(theme::SMALL * k, ink(*pencil)).medium();
                 ui.text(Area::new(left, y - 8.0, 400.0, 16.0), side, words, style);
             }
         }

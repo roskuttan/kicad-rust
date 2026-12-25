@@ -129,6 +129,8 @@ fn key(name: &str) -> Outcome<Key> {
         ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,
         ("up", ..) => Key::Up,
+        ("left", ..) => Key::Left,
+        ("right", ..) => Key::Right,
         ("backspace", ..) => Key::Backspace,
         ("pageup", ..) => Key::PageUp,
         ("pagedown", ..) => Key::PageDown,

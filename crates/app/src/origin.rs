@@ -46,6 +46,8 @@ const KICAD: Keys = &[
     (OnPages, "U", Command::Edit),
     (OnPages, "G", Command::Move),
     (OnBoards, "D", Command::Move),
+    (OnBoards, "X", Command::Track),
+    (OnBoards, "L", Command::Lock),
     (OnBoards, "Ctrl Shift Z", Command::Zone),
     (OnBoards, "Ctrl Shift L", Command::Line),
     (OnBoards, "Ctrl Shift A", Command::Arc),

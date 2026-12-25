@@ -4,6 +4,7 @@ use crate::person::Person;
 use ecad_app::app::Command;
 use ecad_app::document::Document;
 use ecad_app::input::Key;
+use ecad_app::origin::Origin;
 use ecad_board::Board;
 use ecad_guide::{Stage, State};
 use std::time::Duration;
@@ -167,4 +168,40 @@ fn advice_about_a_fast_track_is_taken_with_one_click() {
     assert_eq!(p.doc().board.vias.len(), 1);
     p.waits_for_the_path();
     assert_eq!(p.open_in(Stage::Tracks), ["DDR_A3 needs a GND via beside it"]);
+}
+
+#[test]
+fn everything_on_the_start_screen_can_be_reached_with_keys() {
+    let home = std::env::temp_dir().join(format!("ecad-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let (mut p, _) = Person::with_schematic("keys");
+    p.app.home = Some(home.clone());
+    p.app.recent.clear();
+    p.app.run(Command::Start);
+    p.wait(0.1);
+    p.presses(Key::Tab);
+    let first = p.app.ui.focus().expect("the first button");
+    let mut stops = 1;
+    loop {
+        p.presses(Key::Tab);
+        if p.app.ui.focus() == Some(first) {
+            break;
+        }
+        stops += 1;
+    }
+    // New, open, back, tools one may know, preferences, and the courses.
+    assert_eq!(stops, 3 + Origin::ALL.len() + 1 + ecad_guide::courses().len());
+
+    // From "Open" to the right is the first course.
+    p.presses(Key::Down);
+    p.presses(Key::Right);
+    p.presses(Key::Enter);
+    p.wait(0.1);
+    while p.app.is_loading() || p.app.is_loading_other() {
+        std::thread::sleep(Duration::from_millis(1));
+        p.wait(0.01);
+    }
+    assert_eq!(p.app.kept.courses[0].1, "light");
+    assert!(!p.app.is_at_start());
+    std::fs::remove_dir_all(&home).unwrap();
 }

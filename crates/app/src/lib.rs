@@ -32,6 +32,7 @@ mod link;
 pub mod loose;
 pub mod make;
 mod measure;
+mod mini;
 mod moving;
 pub mod names;
 mod neat;

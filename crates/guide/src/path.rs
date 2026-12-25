@@ -102,6 +102,8 @@ impl Step {
         };
         match (self.state, self.stage) {
             (State::Missing | State::Ahead, _) => String::new(),
+            // It holds nothing up, but there is something to read.
+            (State::Done, _) if !self.tips.is_empty() => of(self.tips.len(), "tip", "tips"),
             (State::Done, Stage::Schematic) => "complete".to_owned(),
             (State::Done, Stage::Parts) => "all on the board".to_owned(),
             (State::Done, Stage::Placement) => "all in place".to_owned(),
