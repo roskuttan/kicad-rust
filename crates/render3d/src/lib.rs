@@ -885,7 +885,7 @@ fn seen(camera: &Camera, size: Vec2, all: [Vec3; 2]) -> [Vec3; 2] {
         for z in [all[0].z, all[1].z] {
             let along = (z - ray.from.z) / ray.way.z;
             // The horizon is in the picture.
-            if !(along > 0.0) || along > 50.0 * camera.distance.max(1.0) * 1e2 {
+            if along.is_nan() || along <= 0.0 || along > 50.0 * camera.distance.max(1.0) * 1e2 {
                 return all;
             }
             let p = ray.from + ray.way * along;
