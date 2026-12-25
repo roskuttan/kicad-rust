@@ -4,7 +4,7 @@ use crate::site::Site;
 use crate::sizes::wide_hole;
 use ecad_board::{Board, Layer, NetId, Pad, PadKind};
 use ecad_connect::Network;
-use ecad_geom::{Nm, Rect};
+use ecad_geom::{Nm, Pt, Rect};
 use ecad_rules::Item;
 use ecad_sexpr::NodeId;
 use ecad_shape::item::{Outlines, hole, poured};
@@ -75,6 +75,11 @@ impl<'a> Sheet<'a> {
         });
         let pours = own.chain(parts).filter_map(|(zone, parts)| Pour::new(zone, parts)).collect();
         Sheet { layer, tree: Tree::new(&boxes), things, pours }
+    }
+
+    /// The things whose bounds are closer than `reach` to a point.
+    pub fn at(&self, p: Pt, reach: Nm) -> impl Iterator<Item = &Thing<'a>> {
+        self.tree.find(&Rect::of([p]).grown(reach)).into_iter().map(|i| &self.things[i])
     }
 
     /// The things closer than `reach` to one of them.

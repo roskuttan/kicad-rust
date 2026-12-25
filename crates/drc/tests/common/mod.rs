@@ -9,7 +9,9 @@ const LAYERS: &str = r#"(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" 
 
 /// What is found on a board that has a file with these rules next to it.
 pub fn findings(name: &str, rules: &str, items: &str, wanted: &[Kind]) -> Vec<Finding<Kind>> {
-    let mut board = Board::parse(format!("(kicad_pcb (version 20260206) {LAYERS} {items})")).unwrap();
+    // Boards that need other layers bring their own.
+    let layers = if items.starts_with("(layers") { "" } else { LAYERS };
+    let mut board = Board::parse(format!("(kicad_pcb (version 20260206) {layers} {items})")).unwrap();
     board.path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name).with_extension("kicad_pcb");
     std::fs::write(board.path.with_extension("kicad_dru"), format!("(version 1) {rules}")).unwrap();
     let checked = check(board, true);

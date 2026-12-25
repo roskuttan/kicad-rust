@@ -7,9 +7,13 @@ mod describe;
 mod disallow;
 mod edge;
 mod ends;
+mod given;
 mod holes;
 mod kind;
+mod lines;
 mod mask;
+mod microvias;
+mod necks;
 mod numbers;
 mod outline;
 mod pads;
@@ -19,7 +23,11 @@ mod sheet;
 mod silk;
 mod site;
 mod sizes;
+mod slivers;
+mod stitches;
 mod texts;
+mod thermal;
+mod variables;
 
 pub use describe::{name, place};
 pub use ecad_finding::{Finding, Involved, Severity};
@@ -60,6 +68,18 @@ const CHECKS: &[Check] = &[
     (&[Kind::TextOnEdgeCuts], disallow::texts_on_edge),
     (FOOTPRINTS, pads::footprints),
     (PADS, pads::pads),
+    (&[Kind::StarvedThermal], thermal::spokes),
+    (&[Kind::ConnectionWidth], necks::necks),
+    (MICROVIAS, microvias::microvias),
+    (&[Kind::HoleAspectRatio], microvias::aspect_ratios),
+    (&[Kind::ItemOnDisabledLayer], given::on_missing_layers),
+    (&[Kind::UnresolvedVariable, Kind::GenericWarning, Kind::GenericError], variables::variables),
+    (&[Kind::AssertionFailure], given::assertions),
+    (&[Kind::MissingTuningProfile, Kind::GenericWarning], given::net_classes),
+    (&[Kind::TrackAngle], lines::track_angles),
+    (&[Kind::TrackSegmentLength], lines::track_pieces),
+    (&[Kind::CopperSliver], slivers::slivers),
+    (&[Kind::ViaStitchOverlap], stitches::overlaps),
 ];
 
 const COURTYARDS: &[Kind] = &[
@@ -70,6 +90,13 @@ const COURTYARDS: &[Kind] = &[
     Kind::NpthInsideCourtyard,
 ];
 const FOOTPRINTS: &[Kind] = &[Kind::FootprintTypeMismatch, Kind::FootprintScaledWithPads, Kind::Footprint];
+const MICROVIAS: &[Kind] = &[
+    Kind::MicroviaCrossesCore,
+    Kind::MicroviaSpansDielectrics,
+    Kind::MicroviaStackDepth,
+    Kind::MicroviaStackNotFilled,
+    Kind::MalformedMicroviaStackSpan,
+];
 const PADS: &[Kind] = &[Kind::Padstack, Kind::PadstackInvalid, Kind::ThroughHolePadWithoutHole];
 const TEXTS: &[Kind] =
     &[Kind::LineWidth, Kind::TextHeight, Kind::MirroredTextOnFrontLayer, Kind::NonmirroredTextOnBackLayer];
@@ -99,7 +126,7 @@ pub struct Checked {
 
 /// The kinds that [`check`] looks for.
 pub fn kinds() -> impl Iterator<Item = Kind> {
-    CHECKS.iter().flat_map(|c| c.0).copied()
+    Kind::ALL.iter().copied().filter(|k| CHECKS.iter().any(|c| c.0.contains(k)))
 }
 
 /// The kinds that [`check`] does not look for yet. Nothing about them in its findings does not

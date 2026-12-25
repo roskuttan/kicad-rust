@@ -11,6 +11,7 @@ mod near;
 mod places;
 pub mod polygon;
 mod push;
+mod stack;
 mod tree;
 
 pub use arc::ArcLine;
@@ -19,6 +20,7 @@ pub use line::{Round, crossing, nearest_points, nearest_to};
 pub use machining::Machining;
 pub use places::Places;
 pub use push::push_off_line;
+pub use stack::{Level, Stack};
 pub use tree::Tree;
 
 use ecad_geom::{Angle, Nm, Pt, Rect, pt};
