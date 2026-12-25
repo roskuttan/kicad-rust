@@ -755,6 +755,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-space"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "earcut",
+ "ecad-board",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-poly",
+ "ecad-project",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-solid",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-text"
 version = "0.1.0"
 dependencies = [
