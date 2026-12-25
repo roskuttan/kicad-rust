@@ -10,14 +10,14 @@ use i_overlay::core::overlay::{Overlay, ShapeType};
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::i_float::int::point::IntPoint;
 
-type Ring = Vec<IntPoint<i64>>;
+pub(crate) type Ring = Vec<IntPoint<i64>>;
 
-fn ring(points: impl IntoIterator<Item = Pt>) -> Ring {
+pub(crate) fn ring(points: impl IntoIterator<Item = Pt>) -> Ring {
     points.into_iter().map(|p| IntPoint::new(p.x as i64, p.y as i64)).collect()
 }
 
 /// The letters as filled outlines. Each group is one shape with its holes.
-fn letters(t: &Text, text: &str) -> Vec<Vec<Ring>> {
+pub(crate) fn letters(t: &Text, text: &str) -> Vec<Vec<Ring>> {
     if !t.drawn.is_empty() {
         return t.drawn.iter().map(|l| l.iter().map(|c| ring(c.flat(TOLERANCE))).collect()).collect();
     }
@@ -72,7 +72,7 @@ impl Sink {
         self.cut_out(s, b.corners, letters(&b.text, text));
     }
 
-    fn cut_out(&mut self, s: Surface, corners: [Pt; 4], letters: Vec<Vec<Ring>>) {
+    pub(crate) fn cut_out(&mut self, s: Surface, corners: [Pt; 4], letters: Vec<Vec<Ring>>) {
         let mut o = Overlay::<i64>::new(256);
         o.add_contour(&ring(corners), ShapeType::Subject);
         for letter in &letters {

@@ -1,6 +1,7 @@
 //! Turns a board into two kinds of simple shape per layer: rounded bars, which a graphics card
 //! draws exactly at any zoom, and triangles.
 
+mod barcode;
 mod board;
 mod dimension;
 mod ending;
@@ -72,6 +73,7 @@ pub enum Source {
     Table(u32),
     Dimension(u32),
     Target(u32),
+    Barcode(u32),
     Pad { footprint: u32, pad: u32 },
     FootprintShape { footprint: u32, shape: u32 },
     FootprintText { footprint: u32, text: u32 },
@@ -79,6 +81,7 @@ pub enum Source {
     FootprintTextBox { footprint: u32, text_box: u32 },
     FootprintTable { footprint: u32, table: u32 },
     FootprintDimension { footprint: u32, dimension: u32 },
+    FootprintBarcode { footprint: u32, barcode: u32 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

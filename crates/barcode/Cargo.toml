@@ -1,0 +1,14 @@
+[package]
+name = "ecad-barcode"
+description = "Barcodes as patterns of dark and light cells: QR, Micro QR, Data Matrix, Code 39 and Code 128"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+datamatrix = { version = "0.4", default-features = false }
+qrcode = { version = "0.15", default-features = false }
+
+[lints]
+workspace = true

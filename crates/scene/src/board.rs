@@ -78,6 +78,10 @@ impl Builder<'_> {
             sink.begin(Source::Target(i as u32), NetId::NONE);
             self.target(sink, t);
         }
+        for (i, b) in board.barcodes.iter().enumerate() {
+            sink.begin(Source::Barcode(i as u32), NetId::NONE);
+            self.barcode(sink, b, None);
+        }
         for (f, fp) in board.footprints.iter().enumerate() {
             let footprint = f as u32;
             for (i, z) in fp.zones.iter().enumerate() {
@@ -105,6 +109,10 @@ impl Builder<'_> {
             for (i, t) in fp.tables.iter().enumerate() {
                 sink.begin(Source::FootprintTable { footprint, table: i as u32 }, NetId::NONE);
                 self.table(sink, t, Some(fp));
+            }
+            for (i, b) in fp.barcodes.iter().enumerate() {
+                sink.begin(Source::FootprintBarcode { footprint, barcode: i as u32 }, NetId::NONE);
+                self.barcode(sink, b, Some(fp));
             }
             for (i, d) in fp.dimensions.iter().enumerate() {
                 sink.begin(Source::FootprintDimension { footprint, dimension: i as u32 }, NetId::NONE);
@@ -252,6 +260,13 @@ impl Builder<'_> {
 
     fn look(&self, width: i32, style: LineStyle) -> Look {
         Look { width, style, fill: Fill::None, dashes: self.dashes, grow: 0 }
+    }
+
+    fn barcode(&self, sink: &mut Sink, b: &Barcode, fp: Option<&Footprint>) {
+        if self.enabled.contains(b.layer) {
+            let text = shown(&b.text.text, self.board, fp, &b.layer.name());
+            sink.barcode(Surface::Layer(b.layer), b, &text);
+        }
     }
 
     fn target(&self, sink: &mut Sink, t: &Target) {
