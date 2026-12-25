@@ -4,9 +4,11 @@
 mod draw;
 mod mux;
 mod names;
+mod slips;
 
 pub use draw::connect;
 pub use names::{Bus, Line};
+pub use slips::{Slip, slips};
 
 use crate::view::{Chip, View};
 use ecad_geom::{Nm, Pt};
@@ -74,6 +76,8 @@ struct Port {
     net: Option<usize>,
     state: Use,
     roles: Vec<Role>,
+    /// The name on the page says what it is, not just a list of what it could be.
+    is_named: bool,
     any: bool,
     free: bool,
 }
@@ -138,6 +142,7 @@ impl<'a> Side<'a> {
                     net,
                     state,
                     roles: roles(&name),
+                    is_named: false,
                     any: false,
                     free: false,
                 };
@@ -151,6 +156,7 @@ impl<'a> Side<'a> {
                     port.any = can.any;
                     port.free = can.free;
                 }
+                port.is_named = !roles(&name).is_empty();
                 port.roles.sort();
                 port.roles.dedup();
                 ports.push(port);
@@ -167,6 +173,10 @@ impl<'a> Side<'a> {
         let mut side = Side { chip, ports, listens: false, is_led: false, rank };
         side.settle();
         side
+    }
+
+    fn is_plug(&self) -> bool {
+        ["J", "P", "CN", "X", "CON"].contains(&crate::view::letters(&self.chip.reference))
     }
 
     fn has(&self, bus: Bus, line: Line) -> bool {
@@ -301,14 +311,18 @@ fn opposite(bus: Bus, line: Line, crossed: bool) -> Line {
 }
 
 /// Data in and out of a chip, by who is in charge.
+fn settled_line(bus: Bus, line: Line, in_charge: bool) -> Line {
+    match (bus, line, in_charge) {
+        (Bus::Spi, Line::In, true) | (Bus::Spi, Line::Out, false) => Line::Miso,
+        (Bus::Spi, Line::Out, true) | (Bus::Spi, Line::In, false) => Line::Mosi,
+        _ => line,
+    }
+}
+
 fn settled(bus: Bus, lines: &Lines, in_charge: bool) -> Lines {
     let mut out = Lines::new();
     for (line, ports) in lines {
-        let line = match (bus, line, in_charge) {
-            (Bus::Spi, Line::In, true) | (Bus::Spi, Line::Out, false) => Line::Miso,
-            (Bus::Spi, Line::Out, true) | (Bus::Spi, Line::In, false) => Line::Mosi,
-            _ => *line,
-        };
+        let line = settled_line(bus, *line, in_charge);
         out.entry(line).or_default().extend(ports);
     }
     out
@@ -374,10 +388,8 @@ fn word(bus: Bus, line: Line) -> String {
 
 type Pins = HashMap<(usize, usize), usize>;
 
-/// Every interface that can join two chips, given by a part of each, with the best first. Pins that
-/// are in use for something else are left alone.
-pub fn links(design: &Design, nets: &Nets, a: usize, b: usize) -> Vec<Link> {
-    let view = View::of(design, nets);
+/// The net of each pin, by its part and its place in the symbol.
+fn pins(nets: &Nets) -> Pins {
     let mut on = Pins::new();
     for (n, net) in nets.all.iter().enumerate() {
         for (_, item) in &net.items {
@@ -386,6 +398,14 @@ pub fn links(design: &Design, nets: &Nets, a: usize, b: usize) -> Vec<Link> {
             }
         }
     }
+    on
+}
+
+/// Every interface that can join two chips, given by a part of each, with the best first. Pins that
+/// are in use for something else are left alone.
+pub fn links(design: &Design, nets: &Nets, a: usize, b: usize) -> Vec<Link> {
+    let view = View::of(design, nets);
+    let on = pins(nets);
     let chip = |p: usize| view.chips.iter().find(|c| c.units.contains(&p));
     let (Some(a), Some(b)) = (chip(a), chip(b)) else { return Vec::new() };
     if a.part == b.part {
@@ -618,10 +638,8 @@ fn link(
             }
         }
     }
-    let is_plug =
-        |s: &Side| ["J", "P", "CN", "X"].contains(&crate::view::letters(&s.chip.reference));
     if bus == Bus::Uart {
-        for s in [a, b].into_iter().filter(|s| is_plug(s)) {
+        for s in [a, b].into_iter().filter(|s| s.is_plug()) {
             notes.push(format!(
                 "TX goes to RX. If {} names its pins from this board's side, they must not cross",
                 s.chip.reference
