@@ -61,7 +61,14 @@ fn says_style() -> TextStyle {
     text(theme::BODY, theme::QUIET)
 }
 
-fn color_of(level: Level) -> Color {
+/// Dots and lines over the design that show what tips are about.
+pub(crate) struct Marks {
+    /// The chosen ones have a title.
+    dots: Vec<([f32; 2], Color, Option<String>)>,
+    lines: Vec<(Vec<[f32; 2]>, Color)>,
+}
+
+pub(crate) fn color_of(level: Level) -> Color {
     match level {
         Level::Problem => theme::WARNING,
         Level::Advice | Level::Good => theme::QUIET,
@@ -134,7 +141,10 @@ impl App {
             .steps
             .iter()
             .filter(|s| s.state != State::Missing)
-            .map(|s| (s.stage, s.state, s.note()))
+            .map(|s| {
+                let is_done = s.state == State::Done && s.tips.is_empty();
+                (s.stage, s.state, if is_done { String::new() } else { s.note() })
+            })
             .collect();
         let style = text(theme::SMALL, theme::TEXT).medium();
         let small = text(theme::SMALL, theme::QUIET);
@@ -143,7 +153,7 @@ impl App {
         let words = |tight: u8, s: &(Stage, State, String)| {
             let is_current = Some(s.0) == current;
             let name = tight < 2 || is_current || Some(s.0) == looked_at;
-            let note = s.1 == State::Open && (tight == 0 || is_current);
+            let note = tight == 0 || is_current;
             (if name { s.0.name() } else { "" }, if note { s.2.clone() } else { String::new() })
         };
         let width = |ui: &mut Ui, (name, note): &(&str, String)| {
@@ -543,6 +553,14 @@ impl App {
             return;
         }
         let chosen = self.guide.tip().filter(|_| act != Some(&Do::Wire));
+        let tips = path.step(stage).tips.iter().enumerate();
+        let here = tips.filter(|(_, t)| t.sheet == sheet);
+        let marks = self.marks_of(here.map(|(i, t)| (t, chosen == Some(i))));
+        self.mark(marks);
+    }
+
+    /// Where the marks of tips are now, each with whether it is chosen.
+    pub(crate) fn marks_of<'a>(&self, tips: impl Iterator<Item = (&'a Tip, bool)>) -> Marks {
         let k = self.ui.scale as f64;
         let on = |p: Pt| {
             let at = self.camera.to_screen([p.x as f64, p.y as f64]);
@@ -550,11 +568,7 @@ impl App {
         };
         let mut dots = Vec::new();
         let mut lines: Vec<(Vec<[f32; 2]>, Color)> = Vec::new();
-        for (i, tip) in path.step(stage).tips.iter().enumerate() {
-            if tip.sheet != sheet {
-                continue;
-            }
-            let is_chosen = chosen == Some(i);
+        for (tip, is_chosen) in tips {
             let color = color_of(tip.level);
             if let Some(at) = tip.at {
                 dots.push((on(at), color, is_chosen.then(|| tip.title.clone())));
@@ -571,6 +585,10 @@ impl App {
                 lines.push((all, color));
             }
         }
+        Marks { dots, lines }
+    }
+
+    pub(crate) fn mark(&mut self, Marks { dots, lines }: Marks) {
         for (all, color) in lines {
             for pair in all.windows(2) {
                 self.ui.line(pair[0], pair[1], 2.0, color.fade(0.9));

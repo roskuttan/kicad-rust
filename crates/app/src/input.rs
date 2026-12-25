@@ -34,6 +34,7 @@ pub enum Key {
 impl Key {
     pub const F1: Key = Key::F(1);
     pub const F5: Key = Key::F(5);
+    pub const F6: Key = Key::F(6);
     pub const F8: Key = Key::F(8);
     pub const F9: Key = Key::F(9);
 }

@@ -169,6 +169,12 @@ pub struct Ui {
     scrolls: HashMap<Id, f32>,
     pass: u32,
     dt: f32,
+    /// What Enter presses, and everything that can be pressed, from the last pass and this one.
+    focus: Option<Id>,
+    stops: Vec<(Id, Area)>,
+    new_stops: Vec<(Id, Area)>,
+    /// Enter was pressed on the focus.
+    entered: bool,
     /// Something still moves, so another frame is needed.
     pub moving: bool,
 }
@@ -197,6 +203,10 @@ impl Ui {
             scrolls: HashMap::new(),
             pass: 0,
             dt: 0.0,
+            focus: None,
+            stops: Vec::new(),
+            new_stops: Vec::new(),
+            entered: false,
             moving: false,
         }
     }
@@ -218,6 +228,26 @@ impl Ui {
         if self.input.released == Some(Button::Left) {
             self.held = None;
         }
+        if self.input.pressed.is_some() {
+            self.focus = None;
+        }
+        self.stops = std::mem::take(&mut self.new_stops);
+        let place = self.stops.iter().find(|s| Some(s.0) == self.focus).map(|s| s.1);
+        match place {
+            Some(place) => {
+                let line = (2.0 * self.scale).round();
+                let radius = (theme::SMALL_RADIUS + 1.0) * self.scale;
+                let form = [radius, line, 0.0, 0.0];
+                let turn = [1.0, 0.0, 0.0, 0.0];
+                // Around it, so that no letter is hidden.
+                let whole = self.clips.first().copied().unwrap_or_default();
+                let area = place.inset(-3.0, -3.0).overlap(whole.inset(1.0, 1.0));
+                self.push(area.inset(-1.0, -1.0), form, turn, Color::CLEAR, theme::GROUND);
+                self.push(area, form, turn, Color::CLEAR, theme::TEXT);
+            }
+            None => self.focus = None,
+        }
+        self.entered = false;
         let input = &mut self.input;
         input.pressed = None;
         input.released = None;
@@ -249,8 +279,69 @@ impl Ui {
         !self.blocked && self.input.pointer.is_some_and(|p| area.has(p))
     }
 
-    /// Makes `area` react to the pointer.
+    pub fn focus(&self) -> Option<Id> {
+        self.focus
+    }
+
+    pub fn unfocus(&mut self) {
+        self.focus = None;
+    }
+
+    pub fn press_focus(&mut self) {
+        self.entered = true;
+    }
+
+    /// Goes on to the next thing that can be pressed, or back.
+    pub fn focus_next(&mut self, back: bool) {
+        let n = self.stops.len();
+        if n == 0 {
+            return;
+        }
+        let at = self.stops.iter().position(|s| Some(s.0) == self.focus);
+        let new = match (at, back) {
+            (None, false) => 0,
+            (None, true) => n - 1,
+            (Some(i), false) => (i + 1) % n,
+            (Some(i), true) => (i + n - 1) % n,
+        };
+        self.focus = Some(self.stops[new].0);
+    }
+
+    /// Goes to what is nearest in a direction.
+    pub fn focus_towards(&mut self, way: [f32; 2]) {
+        let Some(from) = self.stops.iter().find(|s| Some(s.0) == self.focus) else { return };
+        // Between the edges, so that a wide thing below is not far.
+        let gap = |a: f32, aw: f32, b: f32, bw: f32| (b - (a + aw)).max(a - (b + bw)).max(0.0);
+        let far = |to: &Area| {
+            let a = &from.1;
+            let (x, y) = (gap(a.x, a.w, to.x, to.w), gap(a.y, a.h, to.y, to.h));
+            let ahead = (to.x + to.w / 2.0 - a.x - a.w / 2.0) * way[0]
+                + (to.y + to.h / 2.0 - a.y - a.h / 2.0) * way[1];
+            let (along, across) = if way[0] == 0.0 { (y, x) } else { (x, y) };
+            (ahead > 1.0 && (along > 0.0 || across == 0.0))
+                .then_some(along + 3.0 * across + 0.01 * ahead)
+        };
+        let all = self.stops.iter().filter(|s| s.0 != from.0);
+        let best = all.filter_map(|s| Some((far(&s.1)?, s.0))).min_by(|a, b| a.0.total_cmp(&b.0));
+        self.focus = best.map(|b| b.1).or(self.focus);
+    }
+
+    /// Makes `area` react to the pointer, and lets the keyboard go there.
     pub fn sense(&mut self, id: Id, area: Area) -> Response {
+        let mut r = self.feel(id, area);
+        let seen = self.clip().overlap(area);
+        // Not what is only there to be clicked beside a window.
+        let whole = self.clips.first().copied().unwrap_or_default();
+        let is_ground = area.w >= whole.w && area.h >= whole.h;
+        if !self.blocked && !is_ground && seen.w > 2.0 && seen.h > 2.0 {
+            self.new_stops.push((id, seen));
+            r.clicked |= self.entered && self.focus == Some(id);
+        }
+        r
+    }
+
+    /// Makes `area` react to the pointer only.
+    pub fn feel(&mut self, id: Id, area: Area) -> Response {
         let over = self.hovers(area);
         if over && self.input.pressed == Some(Button::Left) {
             self.held = Some(id);
@@ -403,7 +494,7 @@ impl Ui {
 
     /// Text that is being typed, with its caret. Takes the pointer to put the caret and to pick.
     pub fn typed(&mut self, id: Id, area: Area, line: &mut Line, height: f32, style: TextStyle) {
-        let r = self.sense(id, area);
+        let r = self.feel(id, area);
         if r.hovered {
             self.cursor = Cursor::Text;
         }
@@ -519,6 +610,25 @@ impl Ui {
                 border: [0.0; 4],
             });
         }
+    }
+
+    /// A bar around a point, by the way from there to its end and to its side, with round ends.
+    pub fn bar(&mut self, at: [f32; 2], along: [f32; 2], across: f32, color: Color) {
+        let k = self.scale;
+        let long = along[0].hypot(along[1]);
+        let turn = if long > 0.0 { [along[0] / long, along[1] / long] } else { [1.0, 0.0] };
+        // Never thinner than a pixel, but fainter.
+        let thin = (2.0 * across * k).min(1.0);
+        let (w, h) = ((2.0 * long * k).max(1.0), (2.0 * across * k).max(1.0));
+        let clip = self.clip();
+        self.quads.push(Quad {
+            area: [at[0] * k - w / 2.0, at[1] * k - h / 2.0, w, h],
+            clip: [clip.x * k, clip.y * k, clip.right() * k, clip.bottom() * k],
+            form: [w.min(h) / 2.0, 0.0, 0.0, 0.0],
+            turn: [turn[0], turn[1], 0.0, 0.0],
+            fill: color.fade(thin.max(0.35)).0,
+            border: [0.0; 4],
+        });
     }
 
     /// A straight line with round ends.

@@ -16,6 +16,7 @@ mod edit;
 mod edit_all;
 mod graphics;
 mod island;
+mod maze;
 mod junction;
 mod model;
 mod motion;

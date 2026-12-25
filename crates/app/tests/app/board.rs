@@ -361,14 +361,14 @@ fn delete_takes_parts_and_the_tracks_of_a_net() {
 fn locked_things_stay() {
     let mut p = Person::new();
     p.clicks(10.0, 10.0);
-    p.presses(Key::Letter('l'));
+    p.app.run(Command::Lock);
     p.wait(1.0);
     p.drags([10.0, 10.0], [15.0, 15.0]);
     p.clicks(10.0, 10.0);
     p.presses(Key::Letter('r'));
     p.presses(Key::Delete);
     assert_eq!((p.part(0), p.doc().board.footprints.len()), ([10.0, 10.0], 2));
-    p.presses(Key::Letter('l'));
+    p.app.run(Command::Lock);
     p.presses(Key::Delete);
     assert_eq!(p.doc().board.footprints.len(), 1);
 }

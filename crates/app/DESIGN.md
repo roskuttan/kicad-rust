@@ -79,3 +79,17 @@ itself but what flows in the drawings of lessons.
 - An empty place says how to fill it.
 - One or two short sentences. Leave out what one sees anyway, and titles over things that speak for
   themselves.
+
+## Start screen
+One column with what one can begin, the rest are drawings: boards one worked on, drawn from their
+files (`mini.rs`), and courses in the same form. Words only name them.
+
+## Schematic pages
+Green is what carries current: wires, junctions, and the names of nets. Symbols, pins and frames
+are plain, values are sand, extra fields recede. Coral marks what is global or left open on
+purpose.
+
+## Keys
+Whatever `Ui::sense` is asked about can be reached with Tab and the arrows, and pressed with Enter
+or Space. The one that has the keys gets a light ring. On a board or page the keys belong to the
+tools, so F6 goes to the panels and Escape comes back.

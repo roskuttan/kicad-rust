@@ -237,7 +237,12 @@ impl Edit<'_> {
                 ends_at.keys().filter(|p| !from.contains(p)).chain(&held).copied().collect();
             let blocked = |w: &Wire, by: Pt| {
                 let new = w.ends.map(|p| p + by);
+                // A label connects where wires would only cross.
+                let marks = loose.iter().filter(|(_, at)| on_segment(w.ends, *at));
+                let joins: Vec<Pt> = marks.map(|(_, at)| *at + by).chain(new).collect();
+                let ends = |o: &Wire| joins.iter().any(|&p| on_segment(o.new, p));
                 stay.iter().any(|&p| !go.contains(&p) && on_segment(new, p))
+                    || wires.iter().any(|o| !o.ends.iter().any(|p| go.contains(p)) && ends(o))
             };
             let before = whole.len();
             let clear: Vec<bool> = whole
@@ -268,17 +273,21 @@ impl Edit<'_> {
             (a.y == b.y && end.y != a.y) || (a.x == b.x && end.x != a.x)
         };
         let mut order: Vec<usize> = (0..wires.len()).filter(|&i| bends(&wires[i])).collect();
+        let longer = wires.iter().any(|w| w.one_moved().is_some() && !bends(w));
         // The first ones have their corner closest to what moves, the others behind them.
         order.sort_by_key(|&i| {
             let ([a, b], by) = (wires[i].ends, by);
             if a.y == b.y { a.y * by.y.signum() } else { a.x * by.x.signum() }
         });
         let mut taken = Taken::default();
-        let mut nets = match order.is_empty() && kept.is_empty() {
+        let is_easy = order.is_empty() && kept.is_empty() && !longer;
+        let mut nets = match is_easy {
             true => Nets::new(&[], [].into_iter()),
             false => Nets::new(&lines, places),
         };
-        if !order.is_empty() || !kept.is_empty() {
+        // Straight wires that would run into something when they get longer.
+        let mut blocked: HashSet<usize> = HashSet::new();
+        if !is_easy {
             for &[a, b] in going.iter().map(|(l, _)| l) {
                 taken.line(nets.of(a), [a + by, b + by]);
             }
@@ -305,8 +314,26 @@ impl Edit<'_> {
             }
         }
 
+        if longer {
+            for (i, w) in wires.iter().enumerate() {
+                if w.one_moved().is_some()
+                    && !bends(w)
+                    && !taken.is_free(nets.of(w.ends[0]), &w.new)
+                {
+                    blocked.insert(i);
+                }
+            }
+            for &i in &blocked {
+                taken.forget(wires[i].new);
+            }
+            let mut first: Vec<usize> = blocked.iter().copied().collect();
+            first.sort_unstable();
+            order.splice(0..0, first);
+        }
+
         // Labels stay on wires that get shorter.
-        for w in wires.iter().filter(|w| !bends(w)) {
+        let straight = wires.iter().enumerate().filter(|(i, w)| !bends(w) && !blocked.contains(i));
+        for (_, w) in straight {
             let Some(e) = w.one_moved() else { continue };
             for (n, at) in loose.extract_if(.., |(_, p)| w.passes(*p) && !on_segment(w.new, *p)) {
                 shifts.push((n, w.new[e] - at));
@@ -325,14 +352,15 @@ impl Edit<'_> {
                 (false, true) => pt(end.x - start.x, 0),
                 _ => continue,
             };
-            if across == Pt::default() {
+            if across == Pt::default() && !blocked.contains(&i) {
                 continue;
             }
             let net = nets.of(start);
             // The whole wire can go along if all that hangs on it is one that runs across.
             let at_corner: Vec<(usize, usize)> =
                 ends_at[&fixed].iter().copied().filter(|&(k, _)| k != i).collect();
-            let free = !held.contains(&fixed)
+            let free = across != Pt::default()
+                && !held.contains(&fixed)
                 && !from.contains(&fixed)
                 && !held.iter().any(|&p| w.passes(p))
                 && !ends_at.keys().any(|&p| w.passes(p))
@@ -392,6 +420,17 @@ impl Edit<'_> {
                     stay.iter().all(|&p| on(way, p))
                         && labels.iter().all(|&(_, at)| taken.is_free(net, &[place(way, at); 2]))
                 });
+                // Or it stays where it is, and a new one goes on from its end.
+                if way.is_none()
+                    && let Some(more) = taken.way(net, [start, end], level, true, |_, _| true)
+                {
+                    wires[i].new = line;
+                    taken.line(net, line);
+                    added.extend(more.windows(2).map(|w| (Some(node), [w[0], w[1]])));
+                    loose.extend(labels);
+                    continue;
+                }
+                let way = way.unwrap_or_else(|| taken.bend(net, [fixed, end], level));
                 wires[i].new[e] = way[1];
                 added.extend(way.windows(2).skip(1).map(|w| (Some(node), [w[0], w[1]])));
                 for (n, at) in labels {
@@ -405,7 +444,9 @@ impl Edit<'_> {
             }
         }
         for (model, [a, b]) in kept {
-            let way = taken.way(nets.of(a), [a, b], true, true, |_, _| true);
+            let net = nets.of(a);
+            let way = taken.way(net, [a, b], true, true, |_, _| true);
+            let way = way.unwrap_or_else(|| taken.bend(net, [a, b], true));
             added.extend(way.windows(2).map(|w| (model, [w[0], w[1]])));
         }
 
