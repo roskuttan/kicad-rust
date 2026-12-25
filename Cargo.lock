@@ -291,9 +291,9 @@ dependencies = [
 
 [[package]]
 name = "clipper2-rust"
-version = "2.0.4"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2051deceb1032218f832cefd81bcfb63522641251ab1a9bdf96ff2f43767e6f"
+checksum = "2b03cc4a399b57b5e27e43a11614e1ad83244ea444603cdb7dce23a52b697ca4"
 dependencies = [
  "num-traits",
 ]
@@ -612,6 +612,7 @@ dependencies = [
  "ecad-arrange",
  "ecad-board",
  "ecad-fab",
+ "ecad-fill",
  "ecad-geom",
  "ecad-intent",
  "ecad-library",
@@ -638,7 +639,9 @@ version = "0.1.0"
 dependencies = [
  "ecad-board",
  "ecad-connect",
+ "ecad-fill",
  "ecad-geom",
+ "ecad-poly",
  "ecad-project",
  "ecad-render",
  "ecad-rules",
@@ -706,6 +709,20 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ecad-fill"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
 ]
 
 [[package]]

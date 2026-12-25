@@ -154,6 +154,38 @@ impl Rules {
         self.known.locals.footprint(f).map_or(&[], |l| &l.net_ties)
     }
 
+    /// The pads that a net tie joins on purpose, this one included. Other pads have none.
+    pub fn tied_pads<'f>(&self, f: &'f Footprint, pad: &Pad) -> Vec<&'f Pad> {
+        let groups = self.known.locals.footprint(f).map_or(&[][..], |l| &l.net_ties);
+        let Some(own) = tie_of(groups, pad) else { return Vec::new() };
+        f.pads.iter().filter(|p| tie_of(groups, p) == Some(own)).collect()
+    }
+
+    /// The largest distance that some rule, zone or pad asks for. Things further apart than this
+    /// cannot be too close.
+    pub fn worst_clearance(&self, board: &Board) -> Nm {
+        let setup = &self.settings.setup;
+        let general = [setup.clearance, setup.hole_clearance, setup.hole_to_hole, setup.edge_clearance];
+        let kinds = [
+            Kind::Clearance,
+            Kind::PhysicalClearance,
+            Kind::PhysicalHoleClearance,
+            Kind::HoleClearance,
+            Kind::EdgeClearance,
+            Kind::HoleToHole,
+        ];
+        let ruled = kinds.iter().flat_map(|&k| &self.by_kind[k as usize]);
+        let ruled = ruled.filter_map(|e| self.all[e.rule].constraints[e.constraint].range.min);
+        let ruled = general.into_iter().chain(ruled).max().unwrap_or(0).min(LARGEST_CLEARANCE);
+        let parts = &board.footprints;
+        let zones = board.zones.iter().chain(parts.iter().flat_map(|f| &f.zones)).map(|z| z.clearance);
+        let pads = parts.iter().flat_map(|f| {
+            let of_all = self.known.locals.footprint(f).and_then(|l| l.clearance);
+            f.pads.iter().filter_map(move |p| p.clearance.or(of_all))
+        });
+        zones.chain(pads).fold(ruled, Nm::max)
+    }
+
     /// Gets ready to answer questions about the items of a board, which must be the one that the
     /// rules were made for.
     pub fn on<'a>(&'a self, board: &'a Board, shapes: &'a dyn Shapes) -> Checker<'a> {
@@ -710,13 +742,17 @@ fn assign_component_classes(board: &Board, settings: &Settings, known: &mut Know
     }
 }
 
+/// The group of joined pads that a pad is in: the last one that names it.
+fn tie_of(groups: &[Vec<String>], pad: &Pad) -> Option<usize> {
+    groups.iter().rposition(|g| g.contains(&pad.number))
+}
+
 /// Finds which nets each pad and drawing of a net tie joins.
 fn net_ties(board: &Board, known: &Known, shapes: &dyn Shapes) -> HashMap<NodeId, Vec<NetId>> {
     let mut ties: HashMap<NodeId, Vec<NetId>> = HashMap::new();
     for f in &board.footprints {
         let Some(local) = known.locals.footprint(f).filter(|l| !l.net_ties.is_empty()) else { continue };
-        // A pad belongs to the last group that names it.
-        let group = |p: &Pad| local.net_ties.iter().rposition(|g| g.contains(&p.number));
+        let group = |p: &Pad| tie_of(&local.net_ties, p);
         for (i, pad) in f.pads.iter().enumerate() {
             let Some(own) = group(pad) else { continue };
             let others = f.pads.iter().enumerate().filter(|&(j, p)| j != i && group(p) == Some(own));

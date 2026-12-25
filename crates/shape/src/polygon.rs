@@ -31,7 +31,7 @@ impl Curves {
         points.windows(2).for_each(|w| out.append(self.track(w[0], w[1], width)));
     }
 
-    fn filled(self, ring: Ring, width: Nm) -> PolySet {
+    pub(crate) fn filled(self, ring: Ring, width: Nm) -> PolySet {
         let mut out = PolySet::from(ring);
         if width > 0 {
             let extra = if self.fit == Fit::Outside { self.max_error } else { 0 };
@@ -57,11 +57,11 @@ impl Curves {
                 let size = *b - *a;
                 let corners = [pt(0, 0), pt(size.x, 0), size, pt(0, size.y)];
                 let ring: Ring = corners.map(|p| rotated(p, angle.0) + *a).to_vec();
+                if filled {
+                    out.push(ring.clone());
+                }
                 if width > 0 || !filled {
                     edges(&ring).for_each(|e| out.append(self.track(e.a, e.b, width)));
-                }
-                if filled {
-                    out.push(ring);
                 }
             }
             Geometry::Rect { a, b, radius, angle } => {
@@ -153,9 +153,11 @@ impl Curves {
                 out.map(|p1| rotated(p1, p.angle.0) + center);
                 let extra = if fit == Fit::Outside { max_error } else { 0 };
                 if grow > 0 || fit == Fit::Outside {
-                    out.inflate_fractured(grow + extra, Corners::RoundAll, max_error);
+                    out.inflate(grow + extra, Corners::RoundAll, max_error);
+                    out.fracture();
                 } else if grow < 0 {
-                    out.inflate_fractured(grow, Corners::AllowAcute, max_error);
+                    out.inflate(grow, Corners::AllowAcute, max_error);
+                    out.fracture();
                 }
                 out
             }
