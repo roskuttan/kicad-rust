@@ -1,6 +1,8 @@
 //! Finds the cheapest way for one connection through the grid.
 
-use crate::grid::{BLOCKED, FREE, Maps, STEP_BITS, STEPS, USE_BITS};
+use crate::grid::{BLOCKED, FREE, Maps, STEP_BITS, STEPS};
+use crate::guide::Guide;
+use crate::own::Own;
 use crate::plane::Islands;
 
 /// What things cost, in steps of the grid.
@@ -23,7 +25,8 @@ pub struct Port {
     pub cost: f32,
 }
 
-/// The part of the grid to look at: first column and row, and the ones after the last.
+/// The part of the grid to look at: first column and row, and the ones after the last. It starts
+/// with a whole [`SQUARE`](crate::grid::SQUARE).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Window {
     pub x0: usize,
@@ -53,95 +56,131 @@ const VIA: u32 = 16;
 /// Extra cost for turning by 0, 45, 90, 135 and 180 degrees.
 const TURN: [f32; 5] = [0.0, 0.2, 1.5, 8.0, f32::INFINITY];
 
+/// How much worse a small via is than the usual one.
+pub const SMALL_VIA: f32 = 1.3;
+
 /// Room for searches, kept from one to the next.
 #[derive(Default)]
 pub struct Scratch {
     nodes: Vec<Node>,
     /// The search in which a node is an end, and its cost.
     ends: Vec<(u32, f32)>,
-    heap: Heap,
+    heap: Queue,
+    guide: Guide,
     round: u32,
     pub visited: u64,
 }
 
-/// A heap with the least first. Four children for each node, as that is kinder to the cache.
-#[derive(Default)]
-struct Heap(Vec<(f32, u32)>);
+/// Gives the least first, or nearly: things are sorted into buckets by cost. What is added while it
+/// is running should not cost less than what came out last, or else it comes next.
+pub struct Queue {
+    buckets: Vec<Vec<(f32, u32)>>,
+    /// The bucket that is being emptied, and the cost that it starts with.
+    now: usize,
+    floor: f32,
+    /// What costs more than the last bucket has.
+    far: Vec<(f32, u32)>,
+    left: usize,
+}
 
-impl Heap {
-    #[inline]
-    fn push(&mut self, item: (f32, u32)) {
-        let mut i = self.0.len();
-        self.0.push(item);
-        while i > 0 {
-            let up = (i - 1) / 4;
-            if self.0[up].0 <= item.0 {
-                break;
-            }
-            self.0[i] = self.0[up];
-            i = up;
-        }
-        self.0[i] = item;
-    }
-
-    #[inline]
-    fn pop(&mut self) -> Option<(f32, u32)> {
-        let last = self.0.pop()?;
-        let Some(&first) = self.0.first() else { return Some(last) };
-        let len = self.0.len();
-        let mut i = 0;
-        loop {
-            let child = 4 * i + 1;
-            if child >= len {
-                break;
-            }
-            let mut least = child;
-            for c in child + 1..(child + 4).min(len) {
-                if self.0[c].0 < self.0[least].0 {
-                    least = c;
-                }
-            }
-            if self.0[least].0 >= last.0 {
-                break;
-            }
-            self.0[i] = self.0[least];
-            i = least;
-        }
-        self.0[i] = last;
-        Some(first)
+impl Default for Queue {
+    fn default() -> Queue {
+        Queue { buckets: vec![Vec::new(); Queue::COUNT], now: 0, floor: 0.0, far: Vec::new(), left: 0 }
     }
 }
 
-#[inline]
-fn octile(dx: i32, dy: i32) -> f32 {
-    let (dx, dy) = (dx.abs() as f32, dy.abs() as f32);
-    dx.max(dy) + 0.414_213_56 * dx.min(dy)
+impl Queue {
+    const COUNT: usize = 1024;
+    /// How much of the cost goes into one bucket.
+    const WIDTH: f32 = 0.25;
+
+    pub fn clear(&mut self) {
+        if self.left > 0 {
+            self.buckets.iter_mut().for_each(Vec::clear);
+        }
+        self.far.clear();
+        (self.now, self.floor, self.left) = (0, 0.0, 0);
+    }
+
+    #[inline]
+    pub fn push(&mut self, item: (f32, u32)) {
+        let i = ((item.0 - self.floor) * (1.0 / Queue::WIDTH)) as usize;
+        if i >= Queue::COUNT {
+            self.far.push(item);
+            return;
+        }
+        self.left += 1;
+        self.buckets[i.max(self.now)].push(item);
+    }
+
+    #[inline]
+    pub fn pop(&mut self) -> Option<(f32, u32)> {
+        if self.left == 0 {
+            // Starts again with what was too far away.
+            if self.far.is_empty() {
+                return None;
+            }
+            self.now = 0;
+            self.floor = self.far.iter().fold(f32::INFINITY, |m, i| m.min(i.0));
+            for item in std::mem::take(&mut self.far) {
+                self.push(item);
+            }
+        }
+        while self.buckets[self.now].is_empty() {
+            self.now += 1;
+        }
+        self.left -= 1;
+        self.buckets[self.now].pop()
+    }
 }
 
-/// The factor for a track of a net through a cell, or infinity.
-#[inline]
-fn factor(cell: u32, net: u32, conflict: f32) -> f32 {
-    let owner = cell & BLOCKED;
-    if owner != FREE && owner != net {
-        return f32::INFINITY;
+/// The cells of a map as one net sees them, to which its own copper is no obstacle.
+#[derive(Clone, Copy)]
+struct View<'a> {
+    cells: &'a [u32],
+    own: &'a Own,
+    /// Where the bits of the map start in `own`.
+    bits: usize,
+    net: u32,
+    conflict: f32,
+}
+
+impl<'a> View<'a> {
+    fn of_tracks(q: &Query<'a>, map: u16) -> View<'a> {
+        let (own, bits) = (q.own, q.own.of_tracks(map as usize));
+        View { cells: &q.maps.tracks[map as usize].cells, own, bits, net: q.net, conflict: q.costs.conflict }
     }
-    let others = cell >> USE_BITS;
-    if others == 0 { 1.0 } else { 1.0 + conflict * others as f32 }
+
+    /// The factor for a track of the net through a cell, or infinity.
+    #[inline]
+    fn factor(&self, i: usize) -> f32 {
+        let cell = self.cells[i];
+        let owner = cell & BLOCKED;
+        if owner != FREE && owner != self.net {
+            return f32::INFINITY;
+        }
+        let others = self.own.others(cell, self.bits + i);
+        if others == 0 { 1.0 } else { 1.0 + self.conflict * others as f32 }
+    }
+
+    /// Whether something that does not move is in the way of a step between two cells that are free.
+    #[inline]
+    fn is_shut(&self, here: usize, there: usize, d: usize) -> bool {
+        self.cells[if d < 4 { here } else { there }] & 1 << (STEP_BITS + (d as u32 & 3)) != 0
+    }
 }
 
 /// The factor for a step of a net between two neighbours, and whether the track has to be thin.
 /// `d` is the direction in [`STEPS`], and the nodes count through all layers.
 #[inline]
-fn step_factor(cells: (&[u32], &[u32]), net: u32, costs: &Costs, here: usize, there: usize, d: usize) -> (f32, bool) {
-    let step = 1u32 << (STEP_BITS + (d as u32 & 3));
-    let wall = if d < 4 { here } else { there };
+fn step_factor((wide, neck): (View<'_>, View<'_>), thinner: f32, here: usize, there: usize, d: usize) -> (f32, bool) {
     let mut f = f32::INFINITY;
     // Where it comes from there may only have been room for a thin track.
-    if cells.0[wall] & step == 0 {
-        f = factor(cells.0[there], net, costs.conflict).max(factor(cells.0[here], net, costs.conflict));
+    if !wide.is_shut(here, there, d) {
+        f = wide.factor(there).max(wide.factor(here));
     }
-    if f > costs.neck && cells.1[wall] & step == 0 {
-        let thin = costs.neck * factor(cells.1[there], net, costs.conflict);
+    if f > thinner && !neck.is_shut(here, there, d) {
+        let thin = thinner * neck.factor(there);
         if thin < f {
             return (thin, true);
         }
@@ -149,27 +188,9 @@ fn step_factor(cells: (&[u32], &[u32]), net: u32, costs: &Costs, here: usize, th
     (f, false)
 }
 
-/// For each step of a way, whether the track has to be thin there. Its own net must not be counted
-/// in the maps.
-pub fn thin_steps(maps: &Maps, net: u32, costs: &Costs, nodes: &[u32]) -> Vec<bool> {
-    let grid = &maps.grid;
-    let (wide, neck) = maps.of_net[net as usize];
-    let cells = (&maps.tracks[wide as usize].cells[..], &maps.tracks[neck as usize].cells[..]);
-    let thin = nodes.windows(2).map(|w| {
-        let (a, b) = (w[0] as usize, w[1] as usize);
-        if a / grid.sheet != b / grid.sheet {
-            return false;
-        }
-        let place = |i: usize| ((i % grid.sheet % grid.columns) as i32, (i % grid.sheet / grid.columns) as i32);
-        let ((ax, ay), (bx, by)) = (place(a), place(b));
-        let d = STEPS.iter().position(|&s| s == (bx - ax, by - ay));
-        d.is_some_and(|d| step_factor(cells, net, costs, a, b, d).1)
-    });
-    thin.collect()
-}
-
 pub struct Query<'a> {
     pub maps: &'a Maps,
+    pub own: &'a Own,
     pub net: u32,
     pub class: usize,
     pub costs: &'a Costs,
@@ -179,12 +200,82 @@ pub struct Query<'a> {
     /// Own vias. Others must not be too close to them.
     pub vias: &'a [u32],
     pub via_distance: f64,
-    /// The copper of planes, and which pieces of it are an end.
-    pub islands: Option<(&'a Islands, &'a [bool])>,
+    pub planes: Option<Planes<'a>>,
+}
+
+/// The copper of a net's planes, and which pieces of it are a start or an end.
+#[derive(Clone, Copy)]
+pub struct Planes<'a> {
+    pub islands: &'a Islands,
+    pub starts: &'a [bool],
+    pub ends: &'a [bool],
 }
 
 impl Query<'_> {
+    fn views(&self) -> (View<'_>, View<'_>) {
+        let (wide, neck) = self.maps.of_net[self.net as usize];
+        (View::of_tracks(self, wide), View::of_tracks(self, neck))
+    }
+
+    /// Of the usual and the small vias.
+    fn via_views(&self) -> [View<'_>; 2] {
+        let view = |k: usize| {
+            let map = self.maps.via_of[self.class][k] as usize;
+            View { cells: &self.maps.vias[map].cells, own: self.own, bits: self.own.of_vias(k == 1), net: self.net, conflict: self.costs.conflict }
+        };
+        [view(0), view(1)]
+    }
+
+    /// The factor for a via, and whether it has to be a small one.
+    #[inline]
+    fn via_factor(&self, views: &[View<'_>; 2], at: usize) -> (f32, bool) {
+        let f = views[0].factor(at);
+        if f <= SMALL_VIA {
+            return (f, false);
+        }
+        let small = SMALL_VIA * views[1].factor(at);
+        if small < f { (small, true) } else { (f, false) }
+    }
+
+    /// For each step of a way, whether the track has to be thin there, or the via small.
+    pub fn thin_steps(&self, nodes: &[u32]) -> Vec<bool> {
+        let grid = &self.maps.grid;
+        let (views, vias) = (self.views(), self.via_views());
+        let thin = nodes.windows(2).map(|w| {
+            let (a, b) = (w[0] as usize, w[1] as usize);
+            if a / grid.sheet != b / grid.sheet {
+                return self.via_factor(&vias, a % grid.sheet).1;
+            }
+            let place = |i: usize| ((i % grid.sheet % grid.columns) as i32, (i % grid.sheet / grid.columns) as i32);
+            let ((ax, ay), (bx, by)) = (place(a), place(b));
+            let d = STEPS.iter().position(|&s| s == (bx - ax, by - ay));
+            d.is_some_and(|d| step_factor(views, self.costs.neck, a, b, d).1)
+        });
+        thin.collect()
+    }
+
     pub fn run(&self, s: &mut Scratch) -> Option<Way> {
+        let mut guide = std::mem::take(&mut s.guide);
+        let is_possible = guide.find(self);
+        let mut look = |only_seen| self.search(s, Some((&guide, only_seen)), u64::MAX);
+        let way = if is_possible { look(true).or_else(|| look(false)) } else { None };
+        s.guide = guide;
+        way
+    }
+
+    /// Whether everything that can be reached from the ends is just a few points.
+    pub fn is_shut_in(&self, s: &mut Scratch) -> bool {
+        const FEW: u64 = 20_000;
+        let planes = self.planes.map(|p| Planes { starts: p.ends, ends: p.starts, ..p });
+        let before = s.visited;
+        let turned = Query { starts: self.ends, ends: self.starts, planes, ..*self };
+        turned.search(s, None, FEW).is_none() && s.visited - before < FEW
+    }
+
+    /// With a guide it can leave out starts that are much further away than others. It gives up
+    /// after so many points.
+    fn search(&self, s: &mut Scratch, guide: Option<(&Guide, bool)>, most: u64) -> Option<Way> {
+        let last = s.visited.saturating_add(most);
         let (maps, grid) = (self.maps, &self.maps.grid);
         let Window { x0, y0, x1, y1 } = self.window;
         let (w, h) = (x1 - x0, y1 - y0);
@@ -200,7 +291,7 @@ impl Query<'_> {
             s.round = 1;
         }
         let round = s.round;
-        s.heap.0.clear();
+        s.heap.clear();
         let local = |node: u32| -> Option<usize> {
             let node = node as usize;
             let (layer, i) = (node / grid.sheet, node % grid.sheet);
@@ -208,44 +299,51 @@ impl Query<'_> {
             let is_in = (x0..x1).contains(&x) && (y0..y1).contains(&y);
             is_in.then(|| (layer * h + y - y0) * w + x - x0)
         };
-        let (mut left, mut top, mut right, mut bottom) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         for e in self.ends {
-            let Some(i) = local(e.node) else { continue };
-            s.ends[i] = (round, e.cost);
-            let (x, y) = ((i % w) as i32, (i / w % h) as i32);
-            (left, top) = (left.min(x), top.min(y));
-            (right, bottom) = (right.max(x), bottom.max(y));
+            if let Some(i) = local(e.node) {
+                s.ends[i] = (round, e.cost);
+            }
         }
-        if self.islands.is_some() {
-            (left, top, right, bottom) = (0, 0, w as i32, h as i32);
-        }
-        if left > right {
-            return None;
-        }
-        let least = self.costs.layers.iter().flat_map(|l| [l[0], l[1], l[2]]).fold(f32::INFINITY, f32::min);
-        let guess = |x: i32, y: i32| {
-            let dx = (left - x).max(x - right).max(0);
-            let dy = (top - y).max(y - bottom).max(0);
-            least * octile(dx, dy)
-        };
+        let guess = |layer: usize, x: usize, y: usize| guide.map_or(0.0, |g| g.0.left(layer, x, y));
         for p in self.starts {
             let Some(i) = local(p.node) else { continue };
+            let (layer, x, y) = (i / (w * h), i % w, i / w % h);
+            if guide.is_some_and(|(g, near_only)| near_only && g.is_far(layer, x, y)) {
+                continue;
+            }
             let node = &mut s.nodes[i];
             if node.mark >> 7 != round || p.cost < node.cost {
                 *node = Node { cost: p.cost, mark: round << 7 | START };
-                s.heap.push((p.cost + guess((i % w) as i32, (i / w % h) as i32), i as u32));
+                s.heap.push((p.cost + guess(layer, x, y), i as u32));
             }
         }
 
-        let (wide, neck) = maps.of_net[self.net as usize];
-        let (wide, neck) = (&maps.tracks[wide as usize].cells[..], &maps.tracks[neck as usize].cells[..]);
-        let via_map = maps.via_of[self.class] as usize;
-        let via_cells = &maps.vias[via_map].cells[..];
-        let conflict = self.costs.conflict;
+        if let Some(planes) = &self.planes {
+            let mut start = |node: usize| {
+                if let Some(i) = local(node as u32) {
+                    s.nodes[i] = Node { cost: 0.0, mark: round << 7 | START };
+                    s.heap.push((guess(i / (w * h), i % w, i / w % h), i as u32));
+                }
+            };
+            for &square in guide.iter().flat_map(|g| &g.0.on_planes) {
+                grid.in_square(square as usize, |cell| {
+                    if planes.islands.at_cell(grid, cell).is_some_and(|k| planes.starts[k as usize]) {
+                        start(cell);
+                    }
+                });
+            }
+            for (layer, y, from, to) in planes.islands.runs(planes.starts).filter(|_| guide.is_none()) {
+                (from..to).for_each(|x| start((layer * grid.sheet) + y * grid.columns + x));
+            }
+        }
+
+        let (wide, neck) = self.views();
+        let vias = self.via_views();
+        let via_map = maps.via_of[self.class][0] as usize;
         const DONE: u32 = 1 << 6;
         let mut best = (f32::INFINITY, u32::MAX);
         while let Some((total, i)) = s.heap.pop() {
-            if total >= best.0 {
+            if total >= best.0 || s.visited >= last {
                 break;
             }
             let i = i as usize;
@@ -263,8 +361,8 @@ impl Query<'_> {
             }
             let (layer, lx, ly) = (i / (w * h), i % w, i / w % h);
             let (x, y) = (lx + x0, ly + y0);
-            if let Some((islands, ends)) = self.islands
-                && islands.at(layer, x, y).is_some_and(|i| ends[i as usize])
+            if let Some(planes) = &self.planes
+                && planes.islands.at(layer, x, y).is_some_and(|i| planes.ends[i as usize])
                 && node.cost < best.0
             {
                 best = (node.cost, i as u32);
@@ -292,7 +390,7 @@ impl Query<'_> {
                     continue;
                 }
                 let there = (here as i64 + dy as i64 * grid.columns as i64 + dx as i64) as usize;
-                let (f, _) = step_factor((wide, neck), self.net, self.costs, here, there, d);
+                let (f, _) = step_factor((wide, neck), self.costs.neck, here, there, d);
                 if f == f32::INFINITY {
                     continue;
                 }
@@ -302,13 +400,13 @@ impl Query<'_> {
                 let cost = node.cost + long * costs[axis] * f * (1.0 + history) + turn;
                 if old.mark >> 7 != round || cost < old.cost {
                     s.nodes[n] = Node { cost, mark: round << 7 | d as u32 };
-                    s.heap.push((cost + guess(nx, ny), n as u32));
+                    s.heap.push((cost + guess(layer, nx as usize, ny as usize), n as u32));
                 }
             }
             // Vias next to each other on the same way make no sense.
             if how < VIA {
                 let at = y * grid.columns + x;
-                let f = factor(via_cells[at], self.net, conflict);
+                let (f, _) = self.via_factor(&vias, at);
                 if f == f32::INFINITY || !self.keeps_from_own_vias(via_map, at) {
                     continue;
                 }
@@ -321,12 +419,12 @@ impl Query<'_> {
                         continue;
                     }
                     let there = l * grid.sheet + at;
-                    let owner = neck[there] & BLOCKED;
+                    let owner = neck.cells[there] & BLOCKED;
                     if owner != FREE && owner != self.net {
                         continue;
                     }
                     s.nodes[n] = Node { cost, mark: round << 7 | (VIA + layer as u32) };
-                    s.heap.push((cost + guess(lx as i32, ly as i32), n as u32));
+                    s.heap.push((cost + guess(l, lx, ly), n as u32));
                 }
             }
         }
