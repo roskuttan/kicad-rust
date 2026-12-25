@@ -8,9 +8,9 @@ use crate::pages::{Owner, PAGE_GRID, Pages, What};
 use crate::trial::Attempt;
 use ecad_geom::{Pt, pt};
 use ecad_scene::Source;
-use ecad_schematic::{Design, DrawingKind, Edit, EditAll, EditError, Mirror};
+use ecad_schematic::{Design, DrawingKind, Edit, EditAll, EditError, Mirror, Renumber};
 use ecad_sexpr::{NodeId, Style};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// Something selected, by a name that outlives a change.
 enum Kept {
@@ -107,40 +107,47 @@ impl Route {
     }
 }
 
-/// The first reference after `stem` that is not taken.
-pub(crate) fn free_name(stem: &str, is_taken: impl Fn(&str) -> bool) -> String {
-    let number = |i: usize| match stem.starts_with('#') {
-        true => format!("{stem}{i:02}"),
-        false => format!("{stem}{i}"),
-    };
-    (1..).map(number).find(|n| !is_taken(n)).unwrap_or_default()
-}
-
-/// References for copies of these symbols that no other part has.
+/// References for copies of these symbols, counted on as KiCad does.
 pub(crate) fn new_names(
     design: &Design,
     page: usize,
     nodes: &[NodeId],
 ) -> Vec<(NodeId, String, String)> {
-    let mut taken: HashSet<String> = design.parts.iter().map(|p| p.reference.clone()).collect();
-    // The units of one part stay together.
-    let mut new: HashMap<(usize, &str), String> = HashMap::new();
-    let mut names = Vec::new();
-    for part in design.parts.iter().filter(|p| design.sheets[p.sheet].page == page) {
-        let node = design.symbol(part).node;
-        let old = part.reference.as_str();
-        let prefix = old.trim_end_matches(|c: char| c.is_ascii_digit());
-        if !nodes.contains(&node) || prefix.is_empty() || prefix == old {
-            continue;
-        }
-        let name = new.entry((part.sheet, old)).or_insert_with(|| {
-            let free = free_name(prefix, |n| taken.contains(n));
-            taken.insert(free.clone());
-            free
+    let is_symbol = |n: &&NodeId| design.pages[page].1.symbols.iter().any(|s| s.node == **n);
+    let symbols: Vec<NodeId> = nodes.iter().filter(is_symbol).copied().collect();
+    let copies = numbered(design, page, Renumber::Copies, |e| {
+        // A copy of a symbol is one symbol, so they stay in order.
+        symbols.iter().try_fold(Vec::new(), |mut all, n| {
+            all.extend(e.duplicate(&[*n])?);
+            Ok(all)
+        })
+    });
+    let original = |(i, path, name): (usize, String, String)| (symbols[i], path, name);
+    copies.into_iter().map(original).collect()
+}
+
+/// The references that new symbols get. `add` makes the symbols. Gives the place of each in what
+/// `add` gave, the path of a sheet, and the reference there. The design stays as it is.
+pub(crate) fn numbered(
+    design: &Design,
+    page: usize,
+    which: Renumber,
+    add: impl FnOnce(&mut Edit) -> Result<Vec<NodeId>, EditError>,
+) -> Vec<(usize, String, String)> {
+    let found = design.clone().edit_all("Number", |all| {
+        let new = add(&mut all.page(page))?;
+        all.number_symbols(page, &new, which)?;
+        let design = all.refresh();
+        let here = design.parts.iter().filter(|p| design.sheets[p.sheet].page == page);
+        let named = here.filter_map(|p| {
+            let node = design.symbol(p).node;
+            let i = new.iter().position(|n| *n == node)?;
+            Some((i, design.sheets[p.sheet].path.clone(), p.reference.clone()))
         });
-        names.push((node, design.sheets[part.sheet].path.clone(), name.clone()));
-    }
-    names
+        Ok(named.collect())
+    });
+    // Without numbers they can still be put down, and stay `R?`.
+    found.unwrap_or_default()
 }
 
 impl Document {
