@@ -221,7 +221,7 @@ fn a_dragged_part_takes_its_wires_along() {
 #[test]
 fn wires_stay_when_told_to() {
     let (mut p, _) = Person::with_schematic("leave");
-    p.presses(Key::Letter('t'));
+    p.app.run(ecad_app::app::Command::Follow);
     p.clicks(76.2, 50.8);
     p.drags([76.2, 50.8], [76.2, 60.96]);
     assert_eq!((p.symbol("R2"), p.page().lines.len()), ([76.2, 60.96], 2));

@@ -106,3 +106,71 @@ fn a_circle_of_tables_ends() {
     assert!(l.footprints.is_empty());
     assert_eq!(l.warnings.len(), 1);
 }
+
+const SYMBOLS: &str = r#"(kicad_symbol_lib (version 20241209) (generator "test")
+  (symbol "Base" (exclude_from_sim no) (in_bom yes) (on_board yes)
+    (property "Reference" "U" (at 0 0 0)) (property "Value" "Base" (at 0 0 0))
+    (property "Footprint" "Lib:Old" (at 0 0 0)) (property "Datasheet" "~" (at 0 0 0))
+    (property "Description" "The first" (at 0 0 0)) (property "ki_fp_filters" "SO*" (at 0 0 0))
+    (symbol "Base_1_1" (pin input line (at 0 0 0) (length 1) (name "A") (number "1")))
+    (symbol "Base_2_1" (pin input line (at 0 0 0) (length 1) (name "B") (number "2"))))
+  (symbol "Middle" (extends "Base")
+    (property "Value" "Middle" (at 1 0 0)) (property "Footprint" "" (at 0 0 0)) (property "Maker" "M" (at 0 0 0)))
+  (symbol "Top{slash}1" (extends "Middle")
+    (property "Value" "Top" (at 2 0 0)) (property "Description" "The last" (at 0 0 0)))
+  (symbol "Lost" (extends "Nobody") (property "Value" "Lost" (at 0 0 0))))"#;
+
+#[test]
+fn symbols_take_what_they_lack_from_others() {
+    let f = Folder::new("symbols");
+    f.write(
+        "project/sym-lib-table",
+        r#"(sym_lib_table (version 7)
+          (lib (name "One")(type "KiCad")(uri "${KIPRJMOD}/one.kicad_sym")(options "")(descr ""))
+          (lib (name "Many")(type "KiCad")(uri "${KIPRJMOD}/many")(options "")(descr "")))"#,
+    );
+    f.write("project/one.kicad_sym", SYMBOLS);
+    let (base, rest) = SYMBOLS.split_once("  (symbol \"Middle\"").unwrap();
+    f.write("project/many/Base.kicad_sym", &format!("{base})"));
+    let head = "(kicad_symbol_lib (version 20241209) (generator \"test\")\n  (symbol \"Middle\"";
+    f.write("project/many/rest.kicad_sym", &format!("{head}{rest}"));
+    let libraries = Libraries::with(&f.places());
+    for library in ["One", "Many"] {
+        let s = libraries.symbol(&format!("{library}:Top{{slash}}1")).unwrap();
+        let doc = &s.doc;
+        let symbol = doc.find(doc.root(), "symbol").unwrap();
+        let fields: Vec<(String, String)> = doc
+            .find_all(symbol, "property")
+            .map(|p| [0, 1].map(|i| doc.text(doc.arg(p, i).unwrap()).into_owned()).into())
+            .collect();
+        let value = |name: &str| fields.iter().find(|f| f.0 == name).map(|f| f.1.as_str());
+        assert_eq!(value("Reference"), Some("U"));
+        assert_eq!(value("Value"), Some("Top"));
+        assert_eq!(value("Footprint"), Some("Lib:Old"));
+        assert_eq!(value("Maker"), Some("M"));
+        assert_eq!(value("Description"), Some("The last"));
+        let parts: Vec<_> = doc
+            .find_all(symbol, "symbol")
+            .map(|p| doc.text(doc.arg(p, 0).unwrap()).into_owned())
+            .collect();
+        assert_eq!(parts, ["Top{slash}1_1_1", "Top{slash}1_2_1"]);
+        assert!(doc.find(symbol, "extends").is_none());
+
+        let all =
+            libraries.symbols.iter().find(|l| l.name == library).unwrap().read_symbols().unwrap();
+        assert_eq!(all.names().count(), 4);
+        let info = all.info("Top/1").unwrap();
+        assert_eq!((info.name.as_str(), info.units, info.pins), ("Top/1", 2, 2));
+        assert_eq!((info.based_on.as_deref(), info.datasheet.as_str()), (Some("Middle"), ""));
+        assert_eq!(info.footprint_filters, ["SO*"]);
+        assert!(
+            matches!(all.symbol("Lost"), Err(LibraryError::NotFound { name, .. }) if name == "Nobody")
+        );
+    }
+}
+
+#[test]
+fn a_file_named_without_a_folder_is_in_this_one() {
+    let here = std::path::absolute(".").unwrap();
+    assert_eq!(Places::of_user("".as_ref()).project, here);
+}

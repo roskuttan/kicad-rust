@@ -1,21 +1,37 @@
-//! Shows what a move on a schematic would lead to, by making it on a copy.
+//! Shows what a change on a schematic would lead to, by making it on a copy.
 
 use crate::document::only;
 use crate::joins::{Joints, Rewired};
-use crate::page_change::Route;
 use crate::pages::{Pages, What};
-use ecad_geom::pt;
 use ecad_scene::{Scene, Source};
-use ecad_schematic::{EditError, Nets};
+use ecad_schematic::{Edit, EditError, Nets};
+use ecad_sexpr::NodeId;
 use std::collections::HashSet;
 
 /// Names the change on the copy, to know it from those that were there before.
 const NAME: &str = "\u{0}trial";
 
+/// A change that can be tried out.
+pub(crate) trait Attempt {
+    /// Makes it, and gives what is new or has moved.
+    fn apply(&self, e: &mut Edit) -> Result<Vec<NodeId>, EditError>;
+
+    /// If it changes nothing yet, what it is about.
+    fn idle(&self) -> Option<Vec<NodeId>> {
+        None
+    }
+
+    /// Whether it can do something to the nets.
+    fn is_wired(&self) -> bool;
+
+    /// Leaves out what was meant to happen to the nets.
+    fn judge(&self, r: Rewired) -> Rewired;
+}
+
 pub(crate) struct Trial {
     pages: Pages,
     pub scene: Scene,
-    /// Only what moves.
+    /// Only what is new or moves.
     pub lit: Scene,
     before: Joints,
     /// What it does to the nets, as last looked at.
@@ -25,32 +41,32 @@ pub(crate) struct Trial {
 }
 
 impl Trial {
-    pub fn new(pages: &Pages, route: &Route) -> Result<Trial, EditError> {
+    pub fn new(pages: &Pages, what: &dyn Attempt) -> Result<Trial, EditError> {
         let mut pages = pages.clone();
         let scene = pages.draw();
         let lit = only(&scene, &[]);
         let before = Joints::of(&pages);
         let rewired = Rewired::default();
         let mut trial = Trial { pages, scene, lit, before, rewired, stale: false };
-        trial.show(route)?;
+        trial.show(what)?;
         Ok(trial)
     }
 
     /// Takes the last try back and makes another.
-    pub fn show(&mut self, route: &Route) -> Result<(), EditError> {
+    pub fn show(&mut self, what: &dyn Attempt) -> Result<(), EditError> {
         let p = &mut self.pages;
         let path = p.path().to_owned();
         let page = p.design.sheets[p.sheet].page;
         if p.page().next_undo() == Some(NAME) {
             p.design.undo();
         }
-        let idle = route.by == pt(0, 0) && route.steps.is_empty() && !route.copy;
+        let idle = what.idle();
+        self.stale = idle.is_none() && what.is_wired();
         let nodes = match idle {
-            true => route.nodes.clone(),
-            false => p.design.edit(page, NAME, |e| route.apply(e))?,
+            Some(nodes) => nodes,
+            None => p.design.edit(page, NAME, |e| what.apply(e))?,
         };
         p.show_again(&path);
-        self.stale = !idle && route.wired;
         if !self.stale {
             self.rewired = Rewired::default();
         }
@@ -73,9 +89,9 @@ impl Trial {
     }
 
     /// Works out what it does to the nets. This takes longer than all the rest.
-    pub fn look(&mut self, route: &Route) {
+    pub fn look(&mut self, what: &dyn Attempt) {
         let design = &self.pages.design;
-        self.rewired = route.judge(self.before.compare(design, &Nets::new(design)));
+        self.rewired = what.judge(self.before.compare(design, &Nets::new(design)));
         self.stale = false;
     }
 }

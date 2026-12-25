@@ -82,12 +82,15 @@ impl Page {
             history: History::default(),
             pictures: Pictures::default(),
         };
-        page.read(true);
+        page.read();
         Ok(page)
     }
 
-    /// Reads all items again after a change, and the library only if it is `new`.
-    pub(crate) fn read(&mut self, new: bool) {
+    /// Reads all items again after a change. Symbols in the page's library never change, so only
+    /// new ones are read.
+    pub(crate) fn read(&mut self) {
+        let mut known: HashMap<NodeId, LibSymbol> =
+            std::mem::take(&mut self.library).into_iter().map(|s| (s.node, s)).collect();
         self.symbols.clear();
         self.lines.clear();
         self.bus_entries.clear();
@@ -111,9 +114,9 @@ impl Page {
                 "uuid" => self.uuid = r.text(n, 0),
                 "paper" | "page" => self.paper = Paper::read(r.doc, n),
                 "title_block" => self.title_block = r.title_block(n),
-                "lib_symbols" if !new => {}
                 "lib_symbols" => {
-                    self.library = doc.find_all(n, "symbol").map(|s| r.lib_symbol(s)).collect();
+                    let symbol = |s| known.remove(&s).unwrap_or_else(|| r.lib_symbol(s));
+                    self.library = doc.find_all(n, "symbol").map(symbol).collect();
                 }
                 "symbol" => self.symbols.push(r.symbol(n)),
                 "wire" | "bus" => self.lines.push(r.line(n, head == "bus")),

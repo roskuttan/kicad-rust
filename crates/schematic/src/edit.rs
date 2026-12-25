@@ -20,14 +20,24 @@ impl Page {
         label: impl Into<String>,
         f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
+        self.edit_for(label, &[], f)
+    }
+
+    /// `uses` are the projects and the sheets that this page is used for.
+    pub(crate) fn edit_for<R>(
+        &mut self,
+        label: impl Into<String>,
+        uses: &[(String, String)],
+        f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
+    ) -> Result<R, EditError> {
         self.doc.record_changes();
-        let result = f(&mut Edit { page: self });
+        let result = f(&mut Edit { page: self, uses });
         let mut nodes = self.doc.take_changes();
         if result.is_err() {
             self.doc.exchange(&mut nodes);
-            self.read(false);
+            self.read();
         } else if !nodes.is_empty() {
-            self.read(false);
+            self.read();
             self.history.push(label.into(), nodes, HashSet::new());
         }
         result
@@ -48,7 +58,7 @@ impl Page {
         step: for<'a> fn(&'a mut History, &mut Doc) -> Option<Step<'a>>,
     ) -> Option<String> {
         let (label, _) = step(&mut self.history, &mut self.doc)?;
-        self.read(false);
+        self.read();
         Some(label)
     }
 
@@ -102,6 +112,8 @@ pub(crate) struct Found {
 /// from before the edit.
 pub struct Edit<'a> {
     pub(crate) page: &'a mut Page,
+    /// Project and sheet path of each use of the page.
+    pub(crate) uses: &'a [(String, String)],
 }
 
 impl Edit<'_> {

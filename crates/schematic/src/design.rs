@@ -148,9 +148,11 @@ impl Design {
         label: impl Into<String>,
         f: impl FnOnce(&mut Edit) -> Result<R, EditError>,
     ) -> Result<R, EditError> {
+        let uses = self.sheets.iter().filter(|s| s.page == page);
+        let uses: Vec<_> = uses.map(|s| (self.project.name.clone(), s.path.clone())).collect();
         let page_now = &mut self.pages[page].1;
         let before = page_now.changes();
-        let result = page_now.edit(label, f)?;
+        let result = page_now.edit_for(label, &uses, f)?;
         if page_now.changes() != before {
             self.undo.push(page);
             self.redo.clear();
