@@ -238,12 +238,12 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
         let charging = charging.as_ref().filter(|s| s.watts[p as usize] > most.watts[p as usize]);
         charging.unwrap_or(&most)
     };
-    let mut hot: Vec<(f64, u32)> =
-        (0..roles.parts.len() as u32).map(|p| (bench.celsius(hardest(p), p), p)).collect();
+    // Others are only as warm as these make them.
+    let warm = (0..roles.parts.len() as u32).filter(|&p| hardest(p).watts[p as usize] > 1e-3);
+    let mut hot: Vec<(f64, u32)> = warm.map(|p| (bench.celsius(hardest(p), p), p)).collect();
     hot.sort_by(|a, b| b.0.total_cmp(&a.0));
     let shown = if options.all { hot.len() } else { 8 };
-    let rows = hot.iter().take(shown).filter(|h| hardest(h.1).watts[h.1 as usize] > 1e-3);
-    let rows: Vec<Vec<String>> = rows.map(|&(celsius, p)| {
+    let rows: Vec<Vec<String>> = hot.iter().take(shown).map(|&(celsius, p)| {
         vec![
             part(p),
             watts(normal.watts[p as usize]),
