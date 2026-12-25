@@ -32,6 +32,7 @@ mod place_pair;
 mod places;
 #[cfg(test)]
 mod probe;
+mod ribbon;
 mod router;
 mod rules;
 mod seg;

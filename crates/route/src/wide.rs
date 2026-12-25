@@ -446,7 +446,7 @@ fn fits(way: &Chain, (start, end): (Dir, Option<Dir>)) -> bool {
 
 /// The corners of a line that runs beside another one, at the same distance everywhere. Sides
 /// that are too short on the inside of a turn are left out.
-fn beside(way: &[Pt], off: f64) -> Option<Vec<Pt>> {
+pub fn beside(way: &[Pt], off: f64) -> Option<Vec<Pt>> {
     let unit = |a: Pt, b: Pt| {
         let v = (b - a).vec();
         let long = v.length();

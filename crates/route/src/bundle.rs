@@ -4,13 +4,16 @@
 use crate::bent::Bent;
 use crate::dir::{CornerMode, Dir};
 use crate::drag::{Drag, Moved};
-use crate::item::{Item, Kinds, LOCKED, Net};
+use crate::item::{Item, Kinds, LOCKED, Net, Thing};
 use crate::line::{Line, LineVia};
+use crate::optimize::{Effort, Optimizer};
 use crate::pair::{PARALLEL, facing};
-use crate::seg::{Line as _, between, distance, dot, seg};
+use crate::ribbon::{Ribbon, Strand};
+use crate::seg::{Line as _, between, distance, seg};
 use crate::settings::{Mode, Settings};
 use crate::shove::{Outcome, Policy, Shove};
 use crate::slide::{Guide, Part, Style, ways};
+use crate::walk::{SHORTEST, Status, Walk};
 use crate::world::{Along, ItemId, NodeId, ROOT, Search, World};
 use ecad_geom::{Nm, Pt, Rect, pt, round};
 use ecad_shape::Shape;
@@ -48,6 +51,8 @@ pub struct Bundle {
     grab: Pt,
     /// The direction of everything that is held, if that is one. It only moves across that.
     across: Option<Pt>,
+    /// All lines as one, if they run side by side.
+    ribbon: Option<Ribbon>,
     is_track: bool,
     base: NodeId,
     last: Option<NodeId>,
@@ -58,12 +63,15 @@ pub struct Bundle {
     marks_obstacles: bool,
     moved: Vec<Moved>,
     is_ok: bool,
+    /// When to stop looking for a way.
+    until: Option<Instant>,
 }
 
 const FORBIDDEN: f64 = 1e12;
 /// A dragged thing that can't follow the pointer gets this many tries to get closer.
 const TRIES: usize = 5;
-const PATIENCE: Duration = Duration::from_millis(100);
+/// A move of the pointer takes no longer than about this, whatever is in the way.
+const PATIENCE: Duration = Duration::from_millis(80);
 
 /// How far apart the middles of the lines of a pair can be to be dragged as one.
 fn reach_of_pair(width: Nm) -> Nm {
@@ -300,6 +308,7 @@ impl Bundle {
 
         let mut bundle = Bundle {
             across: None,
+            ribbon: None,
             grab,
             is_track,
             lines,
@@ -313,6 +322,7 @@ impl Bundle {
             marks_obstacles: false,
             moved: Vec::new(),
             is_ok: false,
+            until: None,
             settings,
         };
         bundle.find_ends(world, &mut vias);
@@ -442,6 +452,17 @@ impl Bundle {
             }
         }
         self.leave_room();
+        self.ribbon = self.as_ribbon();
+    }
+
+    fn as_ribbon(&self) -> Option<Ribbon> {
+        let strands = self.lines.iter().map(|held| {
+            let is_fixed = held.part.ends == [false; 2] && held.via.is_none();
+            let sides = held.part.sides.filter(|_| is_fixed)?;
+            let (points, free) = (held.bent.points(), held.style.free);
+            Some(Strand { points, sides, free, line: &held.old })
+        });
+        Ribbon::of(&strands.collect::<Option<Vec<_>>>()?)
     }
 
     /// Lines that leave a row of pads side by side have to turn one after another, so that they
@@ -651,12 +672,134 @@ impl Bundle {
         })
     }
 
+    /// All lines on one way around things of these kinds, if they fit there.
+    fn led_around(&self, world: &World, by: Pt, kinds: Kinds) -> Option<Vec<Line>> {
+        let ribbon = self.ribbon.as_ref()?;
+        let ways = ribbon.around(world, self.base, by, kinds, &self.settings, self.until);
+        let search = Search::any(kinds);
+        let vias: Vec<Line> = self.single_vias.iter().map(|&v| self.single_via(v, by)).collect();
+        ways.into_iter().find_map(|ways| {
+            let lines = ways.iter().enumerate().map(|(i, way)| self.lines[i].line(way));
+            let lines: Vec<Line> = lines.chain(vias.iter().cloned()).collect();
+            let is_good = |(i, line): (usize, &Line)| {
+                let was_blocked = self.lines.get(i).is_some_and(|l| l.was_blocked);
+                let meets = |j: usize| {
+                    !self.were_close.contains(&(j, i)) && world.lines_clash(line, &lines[j])
+                };
+                line.chain.self_crossing().is_none()
+                    && (was_blocked || world.line_hit(self.base, line, &search).is_none())
+                    && !(0..i).any(meets)
+            };
+            lines.iter().enumerate().all(is_good).then_some(lines)
+        })
+    }
+
+    /// Each line on its own way around things of these kinds, and around those before it.
+    fn led_singly(&self, world: &mut World, mut lines: Vec<Line>, kinds: Kinds) -> Option<Vec<Line>> {
+        let node = world.branch(self.base);
+        let mut is_there = true;
+        for i in 0..lines.len() {
+            let mut placed = lines[i].clone();
+            if self.lines.get(i).is_none_or(|l| !l.was_blocked) {
+                let way = self.led_alone(world, node, &lines, i, kinds);
+                let Some(way) = way else {
+                    is_there = false;
+                    break;
+                };
+                placed = way;
+            }
+            lines[i] = placed.clone();
+            placed.via = None;
+            placed.links.clear();
+            if placed.chain.sides() > 0 {
+                world.add_line(node, &mut placed, false);
+            }
+        }
+        world.kill(node);
+        is_there.then_some(lines)
+    }
+
+    fn led_alone(
+        &self,
+        world: &World,
+        node: NodeId,
+        lines: &[Line],
+        i: usize,
+        kinds: Kinds,
+    ) -> Option<Line> {
+        let line = &lines[i];
+        // Those before it are what this branch has added.
+        let is_new = |id: ItemId| world.owner(id) == Some(node);
+        let counts = |id: ItemId, t: &Thing| t.kind().any_of(kinds) || is_new(id);
+        let search = Search { filter: Some(&counts), ..Search::any(Kinds::ANY) };
+        let is_free = |line: &Line| {
+            let meets = |j: usize| {
+                !self.were_close.contains(&(j, i)) && world.lines_clash(line, &lines[j])
+            };
+            line.chain.self_crossing().is_none()
+                && world.line_hit(node, line, &search).is_none()
+                && !(0..i).any(meets)
+        };
+        if is_free(line) {
+            return Some(line.clone());
+        }
+        let mut walk = Walk::new(world, node, self.settings.walk_steps, &[SHORTEST]);
+        walk.filter = Some(&counts);
+        walk.with_same_net = true;
+        walk.largest_group = 200;
+        walk.until = self.until;
+        let bare = Line { via: None, ..line.clone() };
+        let [_, _, way] = walk.route(&bare);
+        if way.status != Status::Done {
+            return None;
+        }
+        let mut way = way.line;
+        let effort = Effort {
+            merge: true,
+            merge_in_line: true,
+            corners: self.settings.corners,
+            ..Effort::default()
+        };
+        let mut optimizer = Optimizer::new(world, node, effort);
+        optimizer.filter = Some(&counts);
+        optimizer.run(&mut way);
+        way.via = line.via.clone();
+        is_free(&way).then_some(way)
+    }
+
     /// Moves everything by a distance, if that is possible.
     fn attempt(&mut self, world: &mut World, by: Pt) -> bool {
         let (lines, is_free) = self.lines_at(world, by);
-        if !is_free {
+        if is_free && self.try_lines(world, lines.clone(), by) {
+            return true;
+        }
+        if by == Pt::default() {
             return false;
         }
+        let kinds: &[Kinds] = match self.settings.mode {
+            Mode::Shove => &[Kinds::SOLID, Kinds::SOLID.or(Kinds::VIA)],
+            _ => &[Kinds::ANY],
+        };
+        let mut is_there = kinds.iter().any(|&kinds| {
+            if self.is_late() {
+                return false;
+            }
+            let lines = self.led_around(world, by, kinds);
+            lines.is_some_and(|lines| self.try_lines(world, lines, by))
+        });
+        let has_ribbon = self.ribbon.is_some();
+        for &kinds in kinds.iter().filter(|_| !has_ribbon) {
+            if !is_there
+                && !self.is_late()
+                && let Some(lines) = self.led_singly(world, lines.clone(), kinds) {
+                is_there = self.try_lines(world, lines, by);
+            }
+        }
+        is_there
+    }
+
+    /// Puts lines on the board, if that is possible.
+    fn try_lines(&mut self, world: &mut World, lines: Vec<Line>, by: Pt) -> bool {
         let from = match self.settings.mode {
             Mode::Shove => {
                 // It is a branch of what the shove may throw away.
@@ -668,7 +811,10 @@ impl Bundle {
                 for line in &lines {
                     self.shove.add_head(world, line, policy);
                 }
-                if self.shove.run(world, &self.settings) != Outcome::Done
+                let left = self.until.map(|until| until.saturating_duration_since(Instant::now()));
+                let time = left.map_or(self.settings.shove_time, |t| t.min(self.settings.shove_time));
+                let settings = Settings { shove_time: time, ..self.settings };
+                if self.shove.run(world, &settings) != Outcome::Done
                     || (0..lines.len()).any(|i| self.shove.is_head_changed(i))
                 {
                     return false;
@@ -683,6 +829,10 @@ impl Bundle {
         self.put(world, from, lines, by);
         self.good = by;
         true
+    }
+
+    fn is_late(&self) -> bool {
+        self.until.is_some_and(|until| Instant::now() > until)
     }
 
     /// Back to where there was a way the last time.
@@ -704,19 +854,19 @@ impl Bundle {
 
     /// As far as possible on the way to where there is no room.
     fn approach(&mut self, world: &mut World, by: Pt) {
-        let until = Instant::now() + PATIENCE;
         let (mut near, mut far) = (self.good, by);
         let mut is_there = false;
         let step = self.lines.first().map_or(10_000, |l| l.old.width / 10);
         for _ in 0..TRIES {
             let middle = near + crate::seg::halved(far - near);
             let middle = self.across.map_or(middle, |dir| square_to(middle, dir));
-            if distance(middle, near) < step || Instant::now() > until {
+            if distance(middle, near) < step || self.is_late() {
                 break;
             }
             is_there = self.attempt(world, middle);
             *(if is_there { &mut near } else { &mut far }) = middle;
         }
+        self.until = None;
         if !is_there {
             self.go_back(world);
         }
@@ -737,10 +887,15 @@ impl Drag for Bundle {
             return self.mark(world, by);
         }
         self.is_ok = true;
-        if self.attempt(world, by) {
+        self.until = Some(Instant::now() + PATIENCE);
+        let is_there = self.attempt(world, by);
+        if !is_there {
+            self.approach(world, by);
+        }
+        self.until = None;
+        if is_there {
             return true;
         }
-        self.approach(world, by);
         if self.good == Pt::default() && self.lines.iter().any(|l| l.was_blocked) {
             self.marks_obstacles = true;
             return self.mark(world, by);
@@ -973,6 +1128,7 @@ fn add_partner(world: &World, lines: &mut Vec<Held>, vias: &mut Vec<ItemId>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::seg::dot;
 
     #[test]
     fn shifts_across() {

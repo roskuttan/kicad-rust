@@ -242,7 +242,7 @@ fn length(points: &[Pt]) -> f64 {
     points.windows(2).map(|w| (w[1] - w[0]).vec().length()).sum()
 }
 
-fn straightened(points: Vec<Pt>) -> Vec<Pt> {
+pub fn straightened(points: Vec<Pt>) -> Vec<Pt> {
     let mut out: Vec<Pt> = Vec::with_capacity(points.len());
     for p in points {
         if out.last() == Some(&p) {
