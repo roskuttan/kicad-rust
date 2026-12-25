@@ -23,6 +23,7 @@
 //! ```
 
 mod cell;
+mod copper;
 mod drive;
 mod element;
 mod feed;
@@ -36,6 +37,7 @@ mod state;
 mod view;
 
 pub use cell::Fades;
+pub use copper::{Copper, Losses, Mostly, Reached, Way};
 pub use drive::Switched;
 pub use element::{Curve, Does, Element, End};
 pub use input::Input;

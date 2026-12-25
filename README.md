@@ -37,7 +37,8 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `parts` | The parts of the user: takes over downloaded zips and KiCad files, new and old, and keeps symbol, footprint and 3D model together |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `simulate` | the circuit of a schematic with the models of its parts: as a SPICE netlist, or simulated, with signals such as `P(U1)` and measurements |
-| `bench` | Powers up a whole board in simulation, without setup: voltages, currents, losses and warmth. Parts get models by their values and names, and it tells which are guesses and what is left out |
+| `bench` | Powers up a whole board in simulation, without setup: voltages, currents, losses and warmth, and what gets lost in the copper. Parts get models by their values and names, and it tells which are guesses and what is left out |
+| `copper` | How currents spread over the real copper of a net, through tracks, vias and areas, and what they lose |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
 | `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, and the right widths |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
