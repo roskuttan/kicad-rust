@@ -1,14 +1,18 @@
 //! Advice about signals, power and noise, worked out from the board itself: from its layer stack,
 //! its copper and what its nets are for.
 //!
-//! [`Advisor::new`] looks at a board once. Then [`Advisor::board`] gives tips for all that is on
-//! it, [`Advisor::drawn`] for tracks that are just being drawn, and [`Advisor::sizes`] says how
-//! wide a new track should be. Everything is calculated, nothing is guessed by a model, and what
-//! hardly matters is left out: a flaw has to throw back a tenth of the signal to be worth a word.
+//! [`Advisor::new`] looks at a board once. Then [`Advisor::places`] and [`Advisor::tracks`] give tips
+//! for all that is on it, [`Advisor::drawn`] for tracks that are just being drawn, and
+//! [`Advisor::sizes`] says how wide a new track should be. Everything is calculated, nothing is
+//! guessed by a model, and what hardly matters is left out: a flaw has to throw back a tenth of the
+//! signal to be worth a word.
 
 mod around;
+mod copper;
+mod flow;
 mod impedance;
 mod picture;
+mod power;
 mod room;
 mod route;
 mod ruled;
@@ -86,9 +90,10 @@ impl Advisor {
         }
     }
 
-    /// Tips for all that is on the board. Uses the threads of the pool it is called in.
-    pub fn board(&self) -> Vec<Tip> {
-        let mut tips = Vec::new();
+    /// Tips for all tracks. `board` is the one that this was made for. Uses the threads of the pool
+    /// it is called in.
+    pub fn tracks(&self, board: &Board) -> Vec<Tip> {
+        let mut tips = self.supplies(board);
         tips.extend(self.stack());
         self.signals(&mut tips);
         tips

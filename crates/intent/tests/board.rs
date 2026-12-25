@@ -129,7 +129,8 @@ fn knows_the_rest() {
         (net.volts, net.amps.as_ref().map(|a| a.amps))
     };
     assert_eq!(supply("+5V"), (Some(5.0), Some(0.5)));
-    assert_eq!(supply("+3V3"), (Some(3.3), Some(1.0)));
+    // The regulator could give 1 A, but the fuse before it lets less through.
+    assert_eq!(supply("+3V3"), (Some(3.3), Some(0.5)));
     assert!(matches!(
         intent.net(id(&board, "+3V3")).amps.as_ref().unwrap().from,
         AmpsFrom::Regulator(_)

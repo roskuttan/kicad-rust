@@ -101,7 +101,7 @@ fn advisor(board: &Board) -> Advisor {
 }
 
 fn tips(board: &Board) -> Vec<Tip> {
-    advisor(board).board()
+    advisor(board).tracks(board)
 }
 
 /// The only tip there is.
@@ -217,8 +217,9 @@ fn speaks_up_while_a_track_is_drawn() {
     let drawn: Vec<_> =
         whole.tracks.iter().filter(|t| t.net.0 as usize == clock).cloned().collect();
     d.copper.remove(2);
-    let advisor = advisor(&d.board());
-    assert!(advisor.board().is_empty());
+    let board = d.board();
+    let advisor = advisor(&board);
+    assert!(advisor.tracks(&board).is_empty());
     let tips = advisor.drawn(&drawn, &[]);
     assert_eq!(tips.iter().map(|t| t.key).collect::<Vec<_>>(), ["plane-gap"]);
 }
@@ -261,7 +262,7 @@ fn rules_of_the_board_come_first() {
     assert_eq!(sizing, expected);
     assert!(matches!(of_maker.sizes(pair, Layer::inner(1).unwrap()).reason, Reason::Ohms { .. }));
     assert_eq!(of_maker.sizes(clock, Layer::F_CU).reason, Reason::Class);
-    assert!(of_maker.board().is_empty(), "{:#?}", of_maker.board());
+    assert!(of_maker.tracks(&board).is_empty(), "{:#?}", of_maker.tracks(&board));
     // Limits only keep a size within them.
     let wide = with(r#"(version 1) (rule wide (constraint track_width (min 0.9mm)))"#);
     let sizing = wide.sizes(clock, Layer::F_CU);

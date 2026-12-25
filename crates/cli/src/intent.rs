@@ -31,7 +31,7 @@ pub fn run(board: &str) -> crate::Outcome {
         nets.iter().for_each(|n| println!("  {n}"));
     }
     println!("supplies:");
-    for (i, net) in intent.nets.iter().enumerate().filter(|(_, n)| n.kind == ecad_roles::NetKind::Supply) {
+    for (i, net) in intent.nets.iter().enumerate().filter(|(_, n)| n.kind == ecad_roles::NetKind::Supply || n.amps.is_some()) {
         let volts = net.volts.map(|v| format!(" {v} V")).unwrap_or_default();
         let amps = net.amps.as_ref().map(|a| {
             let from = match a.from {
@@ -41,6 +41,11 @@ pub fn run(board: &str) -> crate::Outcome {
             format!(" up to {} A ({from})", a.amps)
         });
         println!("  {}{volts}{}", board.nets[i], amps.unwrap_or_default());
+        for f in &net.feeds {
+            let part = &roles.parts[f.pads[0].part as usize];
+            let pads: Vec<&str> = f.pads.iter().map(|r| part.pads[r.pad as usize].number.as_str()).collect();
+            println!("    {:.2} A at {} pad {}", f.amps, part.reference, pads.join(" "));
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

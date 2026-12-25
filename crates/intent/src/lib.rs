@@ -7,6 +7,7 @@
 
 mod amps;
 mod bus;
+mod feeds;
 mod find;
 mod words;
 
@@ -52,6 +53,16 @@ pub enum AmpsFrom {
     Told,
 }
 
+/// A place where a known current comes into a net or leaves it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Feed {
+    /// Pads of one part, which share the current.
+    pub pads: Vec<PadRef>,
+    /// At most.
+    pub amps: f64,
+    pub from: AmpsFrom,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Net {
     pub kind: NetKind,
@@ -67,6 +78,7 @@ pub struct Net {
     pub volts: Option<f64>,
     /// The most that the whole net may carry, if anything tells.
     pub amps: Option<Amps>,
+    pub feeds: Vec<Feed>,
 }
 
 #[derive(Clone, Debug)]
@@ -148,6 +160,7 @@ impl Finder<'_> {
         switching.iter().for_each(|n| bus[n.0 as usize] = Some(Bus::Switching));
         self.share(&mut bus, &partner, &lines);
 
+        let feeds = self.feeds();
         let nets = ids().map(|net| {
             let i = net.0 as usize;
             let kind = self.roles.kind(net);
@@ -167,7 +180,8 @@ impl Finder<'_> {
                 volts: (kind == NetKind::Supply)
                     .then(|| words::volts(&self.board.nets[i]))
                     .flatten(),
-                amps: (kind == NetKind::Supply).then(|| self.amps(net)).flatten(),
+                amps: feeds::most(&feeds[i]),
+                feeds: feeds[i].iter().map(|f| f.0.clone()).collect(),
             }
         });
         Intent { nets: nets.collect(), lines }
@@ -433,41 +447,6 @@ impl Finder<'_> {
         ohms.map(|ohms| Wanted { ohms, source: Source::Bus(bus) })
     }
 
-    fn amps(&self, net: NetId) -> Option<Amps> {
-        let on_net = self
-            .pads(net)
-            .iter()
-            .map(|r| (r, self.roles.part(*r), &self.board.footprints[r.part as usize]));
-        let mut best: Option<Amps> = None;
-        let mut take = |amps: f64, from: AmpsFrom| {
-            if best.as_ref().is_none_or(|b| amps < b.amps) {
-                best = Some(Amps { amps, from });
-            }
-        };
-        for (r, part, f) in on_net {
-            match part.kind {
-                Kind::Fuse => {
-                    if let Some(amps) = amps::of_fuse(f.value()) {
-                        take(amps, AmpsFrom::Fuse(r.part));
-                    }
-                }
-                Kind::Regulator if self.is_output(*r) => {
-                    if let Some(amps) = amps::of_regulator(f.value()) {
-                        take(amps, AmpsFrom::Regulator(r.part));
-                    }
-                }
-                _ => {}
-            }
-        }
-        best
-    }
-
-    fn is_output(&self, r: PadRef) -> bool {
-        let pad = self.roles.pad(r);
-        let words = Words::of(&pad.function);
-        pad.pin == Some(ecad_schematic::PinKind::PowerOut)
-            || words.any(&["VOUT", "OUT", "VO", "OUTPUT"])
-    }
 }
 
 fn is_positive(name: &str) -> bool {
