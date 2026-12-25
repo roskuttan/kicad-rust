@@ -61,6 +61,7 @@ pub(crate) fn placement(board: &Board) -> Placed {
         tips.extend(beside(&parts, &outside));
     }
 
+    let mut close = Vec::new();
     let overlaps = overlaps(&yards);
     for &(a, b) in overlaps.iter().take(MOST) {
         // Those that still wait beside the board are told of already.
@@ -74,8 +75,13 @@ pub(crate) fn placement(board: &Board) -> Placed {
             unplaced.extend([a, b]);
         }
         let level = if deep { Level::Problem } else { Level::Advice };
-        tips.push(overlap(level, [parts[a], parts[b]], [extents[a], extents[b]]));
+        let tip = overlap(level, [parts[a], parts[b]], [extents[a], extents[b]]);
+        if deep { tips.push(tip) } else { close.push(tip) }
     }
+    if close.len() > FEW {
+        close = vec![all_close(&close)];
+    }
+    tips.extend(close);
     tips.sort_by_key(|t| t.level);
     Placed { done: parts.len() - unplaced.len(), total: parts.len(), tips }
 }
@@ -232,6 +238,22 @@ fn overlap(level: Level, [a, b]: [&Footprint; 2], [ra, rb]: [Rect; 2]) -> Tip {
     };
     let at = pt((common.min.x + common.max.x) / 2, (common.min.y + common.max.y) / 2);
     Tip::new("overlap", level, title).says(says).lesson("courtyard").about([a.node, b.node]).at(at)
+}
+
+/// On dense boards this holds for many parts, and one tip for each would hide all others.
+fn all_close(tips: &[Tip]) -> Tip {
+    let mut nodes: Vec<_> = tips.iter().flat_map(|t| t.nodes.iter().copied()).collect();
+    nodes.sort();
+    nodes.dedup();
+    let title = format!("{} parts stand closer than their courtyards", nodes.len());
+    let says = "A courtyard is the room that a part and the soldering need. On dense boards parts \
+                often share it. Ask who puts the parts on whether that is fine.";
+    let marks = tips.iter().filter_map(|t| t.at).map(Mark::point).collect();
+    Tip::new("overlap", Level::Advice, title)
+        .says(says)
+        .lesson("courtyard")
+        .about(nodes)
+        .marks(marks)
 }
 
 /// How many connections the nets ask for, and how many are made.

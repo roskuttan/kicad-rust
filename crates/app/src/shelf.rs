@@ -415,6 +415,19 @@ pub(crate) struct Fit {
     alike: HashSet<String>,
 }
 
+/// Sizes that people take when nothing else is asked for.
+const USUAL: [&str; 9] = [
+    "r_0805_2012metric",
+    "c_0805_2012metric",
+    "l_0805_2012metric",
+    "led_0805_2012metric",
+    "cp_radial_d5.0mm_p2.50mm",
+    "d_sod-123",
+    "pinheader_1x??_p2.54mm_vertical",
+    "pinheader_2x??_p2.54mm_vertical",
+    "crystal_hc49-4h_vertical",
+];
+
 /// From here on a footprint is made for a part.
 const FITS: i32 = 200;
 
@@ -448,7 +461,16 @@ impl Fit {
         if self.alike.contains(&k.id) {
             bonus += 500;
         }
+        // Of many that fit, first those that are sold everywhere and that a hand can solder.
+        if USUAL.iter().any(|u| matches(u, &k.text.name)) {
+            bonus += 60;
+        }
         bonus
+    }
+
+    /// Whether a footprint can be taken without asking.
+    pub fn is_sure(&self, k: &Known) -> bool {
+        self.alike.contains(&k.id) || self.bonus(k) >= 500
     }
 }
 

@@ -7,6 +7,7 @@ mod checks;
 mod drawing;
 mod filling;
 mod guide;
+mod lay;
 mod loose;
 mod make;
 mod number;
