@@ -276,7 +276,6 @@ impl Advisor {
             place_near(board, self.roles.clone(), part.node, capacitor.pad as usize, target)?;
         let turn = Angle(angle.0 - part.transform.rotate.0).normalized();
         let moved = (at(capacitor) - part.transform.translate).rotated(turn) + to;
-        let away = mm(moved, target);
         let across = self.ground_pad(capacitor.part).map_or(0.0, |g| mm(at(g), at(capacitor)));
         let inductance = self.loop_through(rail.net, [target, moved], across);
         let better = Nearest { pad: capacitor, away: mm(moved, target), inductance };

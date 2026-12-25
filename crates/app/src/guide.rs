@@ -180,7 +180,7 @@ impl Advice {
             None => Advisor::new(board, &rules),
         });
         *known() = Some(new.clone());
-        Advice { places: new.places(board), tracks: new.board() }
+        Advice { places: new.places(board), tracks: new.tracks(board) }
     }
 
     fn without(mut self, tip: &Tip) -> Advice {

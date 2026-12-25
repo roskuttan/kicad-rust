@@ -17,7 +17,7 @@ use ecad_signal::Place;
 use ecad_signal::current::Bar;
 
 /// How much warmer than the board a supply track may get, in degrees.
-const WARMING: f64 = 10.0;
+pub(crate) const WARMING: f64 = 10.0;
 /// The widest track worth proposing.
 const WIDEST: Nm = 3 * MM;
 /// The widest gap of a pair. Some classes have millimetres there so that nobody takes it.
@@ -94,7 +94,7 @@ impl Advisor {
         if let Some(&(width, gap)) = self.profiles.get(&(net, layer)) {
             return Sizing { width, gap: is_pair.then_some(gap), reason: Reason::Profile };
         }
-        if it.kind == NetKind::Supply {
+        if it.kind == NetKind::Supply || it.amps.is_some() {
             let Some(amps) = &it.amps else { return plain };
             let bar = Bar {
                 width: 1.0,
