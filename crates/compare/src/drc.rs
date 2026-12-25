@@ -42,10 +42,12 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         // KiCad knows the layer only for pads, vias and zones, and takes the front for most of them.
         let layer = if is_edge { "any" } else { layer };
         let is_meeting = [" clearance ", "(nets ", "Items not allowed"].iter().any(|w| message.contains(w));
-        let has_spot = is_shared || is_free || is_meeting;
+        // KiCad's pages are some micrometres larger than their names say.
+        let in_frame = message.ends_with(IN_FRAME);
+        let has_spot = is_shared || is_free || is_meeting || in_frame;
         let place = if has_spot { String::new() } else { format!("{} {} ", at[0], at[1]) };
         let what = format!("{layer} {place}{} {rule} {message}", names(&known, ids.iter().copied()));
-        let is_loose = count > 0 || is_shared || is_silk || is_bridge;
+        let is_loose = count > 0 || is_shared || is_silk || is_bridge || in_frame;
         found.entry((kind, what)).or_default()[side].push(Spot { at, actual, edge, is_loose });
     };
     let ours = ecad_drc::check(board, true);
@@ -61,10 +63,16 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let [kind, layer, x, y, items, rule, message] = f[..] else { continue };
         let at = [x, y].map(|v| v.parse().unwrap_or_default());
         if let Some(kind) = ecad_drc::kinds().map(Kind::key).find(|k| *k == kind) {
-            let mut ids: Vec<&str> = items.split(',').collect();
+            let mut ids: Vec<&str> = items.split(',').filter(|i| !i.is_empty()).collect();
             // KiCad fills up some of its lists to four with empty ids.
             if let [_, _, "00000000-0000-0000-0000-000000000000", _] = ids[..] {
                 ids.truncate(2);
+            }
+            // The item of findings about the frame is the whole frame, with a new id each time.
+            if layer == FRAME {
+                let message = format!("{}{IN_FRAME}", message.trim_end_matches(IN_FRAME));
+                add(1, kind, at, &[], ["-1", rule, &message]);
+                continue;
             }
             add(1, kind, at, &ids, [layer, rule, message]);
         }
@@ -80,6 +88,10 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     }
     Ok(all)
 }
+
+/// KiCad's number for the frame around a page.
+const FRAME: &str = "285";
+const IN_FRAME: &str = " (in drawing sheet)";
 
 /// Where a finding is.
 struct Spot {

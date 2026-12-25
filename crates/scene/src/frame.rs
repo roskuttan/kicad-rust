@@ -36,6 +36,27 @@ pub fn build_board_frame(board: &Board, frame: &Frame, page: PageNames) -> (Scen
     (Sink::finish(vec![sink], LayerSet::EMPTY, &mut Memory::default()), words)
 }
 
+/// A text in the frame around a board.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameNote {
+    /// As the file has it.
+    pub raw: String,
+    /// With what its variables stand for.
+    pub shown: String,
+    pub at: Pt,
+}
+
+/// The texts in the frame of a board, without the repetitions of each.
+pub fn board_frame_texts(board: &Board, frame: &Frame, page: PageNames) -> Vec<FrameNote> {
+    let texts = frame.items.iter().filter(|i| i.pages.0).filter_map(|item| {
+        let FrameKind::Text(t) = &item.kind else { return None };
+        let (_, start, _) = frame.places(item, board.paper.size).into_iter().find(|p| p.0 == 0)?;
+        let shown = with_breaks(&crate::text::frame_value(board, &t.text, page));
+        Some(FrameNote { raw: t.text.clone(), shown, at: at(start, 1.0) })
+    });
+    texts.collect()
+}
+
 impl Drawer<'_> {
     /// The page inside its margins.
     pub(crate) fn drawable(&self) -> Option<Rect> {

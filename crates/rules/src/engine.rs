@@ -173,6 +173,15 @@ impl Rules {
         self.by_kind[kind as usize].iter().filter_map(min).max().filter(|&m| m > 0)
     }
 
+    /// All minimums that rules of a kind ask for, from small to large.
+    pub fn minimums(&self, kind: Kind) -> Vec<Nm> {
+        let min = |e: &Entry| self.all[e.rule].constraints[e.constraint].range.min;
+        let mut all: Vec<Nm> = self.by_kind[kind as usize].iter().filter_map(min).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     /// The name that people gave a layer, else its own.
     pub fn layer_name(&self, layer: Layer) -> &str {
         self.known.layer_names.of(layer)

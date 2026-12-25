@@ -161,6 +161,12 @@ impl<'a> Site<'a> {
     }
 
 
+    /// The place of a copper layer among those that the board has, from the front.
+    pub fn copper_place(&self, layer: Layer) -> Option<usize> {
+        let depth = layer.copper_depth().filter(|_| self.copper.contains(layer))?;
+        Some(self.copper.iter().filter(|l| l.copper_depth().is_some_and(|d| d < depth)).count())
+    }
+
     /// The layers on which rules may ask for different sizes of a pad or via, one list for each
     /// shape that it has.
     pub fn stack(&self, item: Item<'a>) -> Vec<Section> {
@@ -240,6 +246,11 @@ pub(crate) fn middle(r: &Rect) -> Pt {
 
 /// The middle between the ends of a track.
 pub(crate) fn halfway(t: &Track) -> Pt {
+    between(t.start, t.end)
+}
+
+/// The middle between two points.
+pub(crate) fn between(a: Pt, b: Pt) -> Pt {
     let half = |a: Nm, b: Nm| round((a as f64 + b as f64) / 2.0);
-    pt(half(t.start.x, t.end.x), half(t.start.y, t.end.y))
+    pt(half(a.x, b.x), half(a.y, b.y))
 }
