@@ -6,7 +6,7 @@
 //! are read, `router` until the router is done, `save FILE`, `time`, and `took` for the step before
 //! it. Places are in points.
 
-use ecad_app::app::App;
+use ecad_app::app::{App, Request};
 use ecad_app::gpu::Stage;
 use ecad_app::input::{Button, Event, Key, Mods};
 use std::sync::Arc;
@@ -150,6 +150,23 @@ impl Run {
         let from = Instant::now();
         self.app.update([e], self.now);
         self.took = from.elapsed().as_secs_f64() * 1e3;
+        if let Some(file) = std::env::var_os("ECAD_CLIPBOARD") {
+            self.share(file.as_ref());
+        }
+    }
+
+    /// A file stands in for the clipboard.
+    fn share(&mut self, file: &std::path::Path) {
+        for r in std::mem::take(&mut self.app.requests) {
+            match r {
+                Request::Copy(text) => drop(std::fs::write(file, text)),
+                Request::Paste => {
+                    let text = std::fs::read_to_string(file).unwrap_or_default();
+                    self.app.update([Event::Paste(text)], self.now);
+                }
+                _ => {}
+            }
+        }
     }
 
     fn draw(&mut self) -> bool {

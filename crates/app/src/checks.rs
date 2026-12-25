@@ -3,6 +3,7 @@
 
 use crate::app::{App, Command};
 use crate::document::{Document, Goal, Target};
+use crate::guide::Checked;
 use crate::icons::Icon;
 use crate::theme;
 use crate::ui::{Area, Side, Ui, id, text};
@@ -10,8 +11,10 @@ use ecad_board::Board;
 use ecad_drc::Kind as OnBoard;
 use ecad_erc::{Kind as OnPage, Settings, Severity};
 use ecad_geom::Rect;
+use ecad_guide::{Level, Tip};
 use ecad_scene::Source;
 use ecad_schematic::{Design, Nets};
+use ecad_sexpr::NodeId;
 use std::cmp::Reverse;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
@@ -182,10 +185,16 @@ impl Looked {
 }
 
 /// How many places on a board break its rules, and what lies at the first of them. Without
-/// missing connections.
-pub(crate) fn broken_rules(board: &Board) -> (usize, Vec<ecad_sexpr::NodeId>) {
+/// missing connections, and without copper areas too close to one of `told`.
+pub(crate) fn broken_rules(board: &Board, told: &[NodeId]) -> (usize, Vec<NodeId>) {
     let errors: Vec<Finding> = Looked::at_board(board).found;
-    let mut errors = errors.into_iter().filter(|f| f.severity == Severity::Error);
+    let areas: Vec<NodeId> = board.zones.iter().map(|z| z.node).collect();
+    let is_told = |f: &Finding| {
+        let has = |nodes: &[NodeId]| f.items.iter().any(|i| nodes.contains(&i.node));
+        matches!(f.kind, Kind::Board(OnBoard::Clearance | OnBoard::HoleClearance)) && has(told) && has(&areas)
+    };
+    let errors = errors.into_iter().filter(|f| f.severity == Severity::Error);
+    let mut errors = errors.filter(|f| !is_told(f));
     let first = errors.next();
     let nodes = first.iter().flat_map(|f| f.items.iter().map(|i| i.node)).collect();
     (first.iter().len() + errors.count(), nodes)
@@ -318,6 +327,7 @@ impl App {
             Some(Ok(new)) => {
                 (list.running, list.found, list.shown) = (None, Some(new.found), None);
                 (list.fine, list.hidden, list.trouble) = (new.fine, new.hidden, new.trouble);
+                self.guide.is_checked |= !doc.is_schematic();
             }
             None => {}
         }
@@ -346,6 +356,32 @@ impl App {
                 wake();
             }
         });
+    }
+
+    /// What the way to a finished board says about mistakes on it: one tip for each kind.
+    pub(crate) fn mistakes(&self) -> Option<Checked> {
+        let found = self.checks.board.found.as_ref()?;
+        let tips = found.chunk_by(|a, b| a.kind == b.kind).filter_map(|group| {
+            let first = &group[0];
+            let Kind::Board(kind) = first.kind else { return None };
+            let is_error = first.severity == Severity::Error;
+            let level = if is_error { Level::Problem } else { Level::Advice };
+            let title = match group.len() {
+                1 => kind.title().to_owned(),
+                n => format!("{}, {n} times", kind.title()),
+            };
+            let help = remedy_on_board(kind).unwrap_or_default();
+            let mut tip = Tip::new(kind.key(), level, title).lesson("checks");
+            tip.says = format!("{}. {help}", first.message);
+            tip.nodes = first.items.iter().map(|i| i.node).collect();
+            tip.at = Some(first.at);
+            Some(tip)
+        });
+        let places = match count(found, Severity::Error) {
+            0 => found.len(),
+            errors => errors,
+        };
+        Some((tips.collect(), places))
     }
 
     /// Lets go of what was found in another project.
@@ -436,6 +472,11 @@ impl App {
     pub(crate) fn finding_count(&mut self, rest: &mut Area) {
         let found = self.checks.list().found.as_ref();
         let Some(found) = found else { return };
+        // On a board they are a step of the way.
+        let is_on_way = self.panels && self.guide.path().is_some();
+        if is_on_way && !self.on_schematic() && !self.checks.open {
+            return;
+        }
         // Open pins are counted at the step for the schematic already.
         let is_open = |f: &&Finding| f.kind == Kind::Page(OnPage::PinNotConnected);
         let open = found.iter().filter(is_open).count();

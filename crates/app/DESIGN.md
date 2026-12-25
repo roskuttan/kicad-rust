@@ -93,3 +93,7 @@ purpose.
 Whatever `Ui::sense` is asked about can be reached with Tab and the arrows, and pressed with Enter
 or Space. The one that has the keys gets a light ring. On a board or page the keys belong to the
 tools, so F6 goes to the panels and Escape comes back.
+
+Nothing needs a mouse. The arrow keys move what is selected, or else a cross that stands in for the
+pointer (`hand.rs`): one step of the grid, ten with Shift, and with Ctrl to the next pin or pad.
+Enter clicks there. A new tool that follows `App::pointer` gets this for free.

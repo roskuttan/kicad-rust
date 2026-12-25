@@ -211,6 +211,11 @@ impl Moving {
         Way { steps: &self.steps, about: self.anchor, by: self.by }
     }
 
+    /// The place that follows the pointer.
+    pub fn held_at(&self) -> Pt {
+        self.grab.unwrap_or(self.anchor) + self.by
+    }
+
     /// How far the shapes that are shown are from where they should be.
     pub fn offset(&self) -> Pt {
         if self.trial.is_some() { pt(0, 0) } else { self.by }
@@ -415,6 +420,18 @@ impl App {
         }
     }
 
+    /// Moves the selection by a little, in one go.
+    pub(crate) fn nudge(&mut self, by: Pt) {
+        let pointer = self.pointer.take();
+        self.pick_up(false, None);
+        self.pointer = pointer;
+        let Some(m) = &mut self.moving else { return };
+        m.by = by;
+        m.pull();
+        self.try_out();
+        self.put_down();
+    }
+
     /// The grid that things are put on: the visible one, but never too coarse to work with.
     pub(crate) fn snap_step(&self) -> f64 {
         if self.on_schematic() {
@@ -466,6 +483,9 @@ impl App {
         self.change(label, |e| {
             m.followers.apply(e, &m.way())?;
             let copies = if m.copy { Some(e.duplicate(&m.nodes)?) } else { None };
+            if let Some(copies) = &copies {
+                e.number_copies(copies)?;
+            }
             let nodes = copies.as_deref().unwrap_or(&m.nodes);
             for step in &m.steps {
                 step.apply(e, nodes, m.anchor)?;

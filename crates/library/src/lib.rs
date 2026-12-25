@@ -20,7 +20,7 @@ mod table;
 pub use footprints::Footprint;
 pub use places::{Places, own_folder};
 pub use skim::skim;
-pub use symbols::{Symbol, SymbolInfo, SymbolLibrary};
+pub use symbols::{Symbol, SymbolInfo, SymbolLibrary, converted};
 pub use table::{Library, OWN_LIBRARY, Scope};
 
 use std::fmt;

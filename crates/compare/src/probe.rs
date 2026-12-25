@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::LazyLock;
 
 pub type Failure = Box<dyn Error + Send + Sync>;
 
@@ -18,7 +19,9 @@ pub struct Tally {
 
 pub type Tallies = BTreeMap<String, Tally>;
 
-const SAMPLES: usize = 4;
+/// How many differences are shown of each kind, for each file. `ECAD_SAMPLES` can ask for more.
+static SAMPLES: LazyLock<usize> =
+    LazyLock::new(|| std::env::var("ECAD_SAMPLES").ok().and_then(|n| n.parse().ok()).unwrap_or(4));
 
 pub fn count(all: &mut Tallies, topic: impl Into<String>, ours: &str, theirs: &str, what: impl FnOnce() -> String) {
     let t = all.entry(topic.into()).or_default();
@@ -27,7 +30,7 @@ pub fn count(all: &mut Tallies, topic: impl Into<String>, ours: &str, theirs: &s
         return;
     }
     t.different += 1;
-    if t.samples.len() < SAMPLES {
+    if t.samples.len() < *SAMPLES {
         t.samples.push(format!("{}\n        ours  {ours}\n        KiCad {theirs}", what()));
     }
 }

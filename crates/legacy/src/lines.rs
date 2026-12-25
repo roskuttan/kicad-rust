@@ -1,6 +1,7 @@
 //! Files before KiCad 6 are lines of words.
 
 use crate::Error;
+use crate::write::MIL;
 
 /// One line, read word by word.
 pub struct Line<'a> {
@@ -49,6 +50,13 @@ impl<'a> Line<'a> {
         same
     }
 
+    /// Goes on after this text, which may be a part of a word.
+    pub fn skip(&mut self, text: &str) -> Result<(), Error> {
+        let rest = self.rest.strip_prefix(text);
+        self.rest = rest.ok_or_else(|| self.error(&format!("expected '{text}'")))?;
+        Ok(())
+    }
+
     /// A whole number. Some old files have other things behind it, which KiCad skips.
     pub fn number(&mut self) -> Result<i32, Error> {
         let word = self.peek();
@@ -58,6 +66,17 @@ impl<'a> Line<'a> {
         let value = word[..length].parse().map_err(|_| self.error("expected a number"))?;
         self.rest = self.rest[length..].trim_start();
         Ok(value)
+    }
+
+    /// A length in thousandths of an inch, given in steps of 100 nm. What is further away than
+    /// the coordinates of boards and schematics reach is moved to the end.
+    pub fn mils(&mut self) -> Result<i32, Error> {
+        const MOST: i32 = 84_000;
+        Ok(self.number()?.clamp(-MOST, MOST) * MIL)
+    }
+
+    pub fn point(&mut self) -> Result<[i32; 2], Error> {
+        Ok([self.mils()?, self.mils()?])
     }
 
     pub fn letter(&mut self) -> Result<char, Error> {
@@ -113,8 +132,12 @@ impl<'a> Lines<'a> {
         Some(Line::new(text, i + 1))
     }
 
+    pub fn error(&self, what: &str) -> Error {
+        Error { line: self.last, what: what.to_owned() }
+    }
+
     pub fn need(&mut self) -> Result<Line<'a>, Error> {
-        let line = self.last;
-        self.next().ok_or(Error { line, what: "the file ends too early".to_owned() })
+        let error = self.error("the file ends too early");
+        self.next().ok_or(error)
     }
 }

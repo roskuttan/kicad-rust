@@ -13,7 +13,7 @@ mod ratsnest;
 mod sort;
 
 pub use groups::Groups;
-pub use nets::{is_real_pad, settle_nets};
+pub use nets::{is_free_pad, is_real_pad, settle_nets};
 pub use network::{Network, Part};
 pub use open::{Anchor, Place, anchors, missing};
 pub use ratsnest::{Gap, GapEnd};
@@ -27,6 +27,7 @@ use ecad_shape::item::{Outlines, hole, poured};
 use ecad_shape::{Area, Machining, Shape, Tree};
 use rayon::prelude::*;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Something that conducts by itself.
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +64,7 @@ pub struct Piece {
     pub layer: Layer,
     /// Its place among the zone's pieces on this layer.
     pub index: usize,
-    pub copper: Area,
+    pub copper: Arc<Area>,
 }
 
 /// Whether zones join holes that only have copper where something is connected.
@@ -263,7 +264,7 @@ pub fn pieces(board: &Board) -> Vec<Piece> {
         let pieces = layers.iter().flat_map(|layer| {
             let fill = poured(z, layer).polygons.into_iter().enumerate();
             fill.map(move |(index, p)| {
-                let copper = Area::from(PolySet { polygons: vec![p] });
+                let copper = Arc::new(PolySet { polygons: vec![p] }.into());
                 Piece { zone, net, layer, index, copper }
             })
         });

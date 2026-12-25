@@ -47,9 +47,15 @@ impl Spot {
     }
 }
 
+/// The ends of all pins, wires and buses, and all labels and dots.
+pub(crate) fn ends(pages: &Pages) -> Vec<Spot> {
+    let mut all = Vec::new();
+    each(pages, |_| true, |spot| all.push(spot));
+    all
+}
+
 /// The place nearest to `at` that something can be joined to, if there is one within reach.
 pub(crate) fn find(pages: &Pages, at: Pt, reach: f64) -> Option<Spot> {
-    let page = pages.page();
     let mut best: Option<(f64, Spot)> = None;
     let mut look = |spot: Spot, handicap: f64| {
         let d = spot.at.distance(at);
@@ -57,8 +63,28 @@ pub(crate) fn find(pages: &Pages, at: Pt, reach: f64) -> Option<Spot> {
             best = Some((d + handicap, spot));
         }
     };
+    // Pins win over what is joined to them, and ends win over the wire itself.
+    each(
+        pages,
+        |symbol| symbol.distance(at) <= 200e6,
+        |spot| {
+            let is_pin = matches!(spot.on, Some(On::Pin | On::SheetPin));
+            look(spot, if is_pin { 0.0 } else { reach * 0.01 });
+        },
+    );
+    for l in &pages.page().lines {
+        if let Some(p) = along(l.from, l.to, at) {
+            look(Spot::new(p, if l.is_bus { On::Bus } else { On::Wire }), reach * 0.4);
+        }
+    }
+    best.map(|(_, spot)| spot)
+}
+
+/// Gives the pins first, but only those of symbols that are near.
+fn each(pages: &Pages, is_near: impl Fn(Pt) -> bool, mut look: impl FnMut(Spot)) {
+    let page = pages.page();
     for (i, s) in (0u32..).zip(&page.symbols) {
-        if s.at.distance(at) > 200e6 {
+        if !is_near(s.at) {
             continue;
         }
         let Some(lib) = page.lib(s) else { continue };
@@ -77,7 +103,7 @@ pub(crate) fn find(pages: &Pages, at: Pt, reach: f64) -> Option<Spot> {
             let into = s.turn.apply(into);
             let out = Some(pt(-into.x, -into.y));
             let pin = Some((i, k as u32));
-            look(Spot { at: s.place(k, p).at, on: Some(On::Pin), out, pin }, 0.0);
+            look(Spot { at: s.place(k, p).at, on: Some(On::Pin), out, pin });
         }
     }
     for s in &page.sheets {
@@ -88,23 +114,17 @@ pub(crate) fn find(pages: &Pages, at: Pt, reach: f64) -> Option<Spot> {
                 q if q.y == s.at.y => pt(0, -1),
                 _ => pt(0, 1),
             };
-            look(Spot { out: Some(out), ..Spot::new(p.at, On::SheetPin) }, 0.0);
+            look(Spot { out: Some(out), ..Spot::new(p.at, On::SheetPin) });
         }
     }
-    // Pins win over what is joined to them, and ends win over the wire itself.
-    let near = reach * 0.01;
     for l in &page.lines {
         let end = if l.is_bus { On::BusEnd } else { On::Joint };
-        look(Spot::new(l.from, end), near);
-        look(Spot::new(l.to, end), near);
-        if let Some(p) = along(l.from, l.to, at) {
-            look(Spot::new(p, if l.is_bus { On::Bus } else { On::Wire }), reach * 0.4);
-        }
+        look(Spot::new(l.from, end));
+        look(Spot::new(l.to, end));
     }
     let ends = page.bus_entries.iter().flat_map(|e| [e.from, e.to]);
     let marks = page.labels.iter().map(|l| l.at).chain(page.junctions.iter().map(|j| j.at));
-    ends.chain(marks).for_each(|p| look(Spot::new(p, On::Joint), near));
-    best.map(|(_, spot)| spot)
+    ends.chain(marks).for_each(|p| look(Spot::new(p, On::Joint)));
 }
 
 /// The point of the grid on a level or upright line that is nearest to `at`.

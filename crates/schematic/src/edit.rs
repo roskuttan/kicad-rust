@@ -72,7 +72,7 @@ impl Page {
 }
 
 /// Lists at the top of the file that are settings, not items.
-fn is_setting(head: &str) -> bool {
+pub(crate) fn is_setting(head: &str) -> bool {
     matches!(
         head,
         "version"
@@ -548,7 +548,7 @@ fn instances(doc: &Doc, symbol: NodeId) -> Vec<NodeId> {
     projects.flat_map(|p| doc.find_all(p, "path")).collect()
 }
 
-fn reference_value(doc: &Doc, symbol: NodeId) -> Option<NodeId> {
+pub(crate) fn reference_value(doc: &Doc, symbol: NodeId) -> Option<NodeId> {
     let name = |p| field_name(doc, p).filter(|&a| doc.text(a) == "Reference");
     let (field, name) = doc.find_all(symbol, "property").find_map(|p| Some((p, name(p)?)))?;
     doc.args(field).skip_while(|&a| a != name).nth(1)

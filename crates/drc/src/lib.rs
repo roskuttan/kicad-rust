@@ -1,11 +1,13 @@
 //! Design rule checks for boards. They find what KiCad finds, with the same words and numbers.
 
+mod clearance;
 mod describe;
 mod ends;
 mod holes;
 mod kind;
 mod numbers;
 mod report;
+mod sheet;
 mod site;
 mod sizes;
 
@@ -24,6 +26,10 @@ use site::Site;
 type Check = (&'static [Kind], fn(&Site) -> Vec<Finding<Kind>>);
 
 const CHECKS: &[Check] = &[
+    (
+        &[Kind::Clearance, Kind::ShortingItems, Kind::TracksCrossing, Kind::HoleClearance],
+        clearance::clearances,
+    ),
     (&[Kind::UnconnectedItems], ends::gaps),
     (&[Kind::TrackDangling, Kind::ViaDangling], ends::loose),
     (&[Kind::TrackNotCenteredOnVia], ends::off_center),

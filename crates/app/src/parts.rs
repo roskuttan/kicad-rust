@@ -53,6 +53,8 @@ pub(crate) struct Chooser {
     /// Where the picture is on screen, in points.
     pub frame: Area,
     pointer: Option<[f32; 2]>,
+    /// This one is taken without asking, once it is there.
+    wanted: Option<String>,
 }
 
 /// What the libraries have, once it was asked for.
@@ -191,6 +193,10 @@ impl Held {
             steps: self.steps.clone(),
             names: self.names.clone(),
         })
+    }
+
+    pub fn id(&self) -> &str {
+        self.sample.symbol.as_ref().map_or("", |s| &s.id)
     }
 
     pub fn is_power(&self) -> bool {
@@ -447,6 +453,34 @@ impl App {
         self.choose(if power { Kind::Power } else { Kind::Part }, used);
     }
 
+    /// Hangs a part on the pointer as soon as the libraries have been read.
+    pub(crate) fn take_part(&mut self, id: &str) {
+        self.ui.unfocus();
+        self.choose_part(id.starts_with("power:"));
+        if let Some(c) = &mut self.chooser {
+            c.wanted = Some(id.to_owned());
+        }
+        self.take_wanted();
+    }
+
+    fn take_wanted(&mut self) {
+        let Some(id) = self.chooser.as_ref().and_then(|c| c.wanted.clone()) else { return };
+        let Some(mut c) = self.chooser.take() else { return };
+        let shelf = self.shelves.shelf(&c.kind);
+        let hit = c.found.iter().find(|h| shelf.known(&c.used, h.at).id == id).cloned();
+        match hit {
+            Some(hit) => self.hold(&mut c, &hit),
+            None if self.is_reading_libraries() => self.chooser = Some(c),
+            None => {
+                let name = id.split_once(':').map_or(&*id, |(_, name)| name);
+                c.wanted = None;
+                c.query.insert(name);
+                c.search(&shelf);
+                self.chooser = Some(c);
+            }
+        }
+    }
+
     /// The same, looking for something already.
     pub(crate) fn choose_named(&mut self, power: bool, name: &str) {
         self.choose_part(power);
@@ -498,6 +532,7 @@ impl App {
             fresh: true,
             frame: Area::default(),
             pointer: None,
+            wanted: None,
         };
         chooser.search(&self.shelves.shelf(&chooser.kind));
         self.chooser = Some(chooser);
@@ -547,6 +582,7 @@ impl App {
                     held.fields = fields_of(p);
                 }
                 self.drawing = Some(Drawing::holding(tool, held));
+                self.show_in_hand();
                 if let Some(p) = self.pointer {
                     self.draw_to(p);
                 }
@@ -593,6 +629,10 @@ impl App {
             if let Some(Place::Used(_)) = chosen {
                 c.chosen = c.found.iter().position(|h| Some(h.at) == chosen).unwrap_or(0);
             }
+        }
+        if c.wanted.is_some() {
+            self.chooser = Some(c);
+            return self.take_wanted();
         }
         let shelf = self.shelves.shelf(&c.kind);
         self.ui.covered = true;

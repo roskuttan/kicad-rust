@@ -21,6 +21,7 @@ use ecad_geom::{Angle, Nm, Pt};
 use ecad_import::board::{Board, Layer, Net, Via};
 use ecad_import::{Level, Models, Report};
 use ecad_poly::PolySet;
+pub use parts::reference;
 pub use rules::{Called, design_rules};
 use std::collections::HashMap;
 
@@ -39,6 +40,10 @@ pub struct Converted {
     /// For each part of the board: the ids of its sheet and symbol in the schematic.
     pub links: Vec<PartLink>,
     pub models: Models,
+    /// Footprints that became several: the name in the file and ours.
+    pub variants: Vec<(String, String)>,
+    /// The numbers of the nets after the schematic gave them their names.
+    pub new_nets: Vec<Net>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -169,6 +174,8 @@ pub fn convert(doc: &Document) -> Converted {
         variables: c.variables,
         links: c.links,
         models: c.models,
+        variants: Vec::new(),
+        new_nets: Vec::new(),
     }
 }
 

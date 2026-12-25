@@ -133,6 +133,9 @@ fn buttons(tip: &Tip, i: usize) -> Vec<(String, Click)> {
     if all.is_empty() && is_somewhere {
         all.push(("Show".to_owned(), Click::Show(i)));
     }
+    if ecad_drc::Kind::parse(tip.key).is_some() {
+        all.push(("See all".to_owned(), Click::Run(Command::Check)));
+    }
     all.extend(tip.lesson.map(|l| ("Why?".to_owned(), Click::Read(l))));
     all
 }

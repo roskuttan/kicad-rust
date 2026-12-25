@@ -52,6 +52,7 @@ pub fn polygon_pad(p: &Polygon, layer: Layer, number: &str, net: Net) -> Pad {
         die_length: 0,
         die_delay: 0.0,
         pin_name: String::new(),
+        pin_kind: String::new(),
     }
 }
 
@@ -168,6 +169,7 @@ impl Converter<'_> {
             die_length: 0,
             die_delay: 0.0,
             pin_name: String::new(),
+            pin_kind: String::new(),
         };
         f.pads.push(pad);
     }

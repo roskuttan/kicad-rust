@@ -75,6 +75,8 @@ pub enum Request {
     /// Opens a folder in the file manager.
     Show(PathBuf),
     Close,
+    /// Opens the app again beside this window.
+    Window,
     /// Wants a script to open, as `Event::File`. Starts in this folder.
     ChooseScript(Option<PathBuf>),
     /// Wants a file for a script, as `Event::SaveScript`. With a folder and a name to start with.
@@ -111,6 +113,7 @@ macro_rules! commands {
 commands! {
     New "New project…" "Ctrl N",
     Open "Open…" "Ctrl O",
+    Window "Open another window" "Ctrl Shift N",
     Start "Go to the start screen" "",
     Search "Search" "Ctrl K",
     Save "Save" "Ctrl S",
@@ -122,6 +125,9 @@ commands! {
     Swap "Move to the other side" "F",
     Follow "Take tracks along, or leave them" "T",
     Duplicate "Duplicate" "Ctrl D",
+    Copy "Copy" "Ctrl C",
+    Cut "Cut" "Ctrl X",
+    Paste "Paste" "Ctrl V",
     Delete "Delete" "Del",
     Lock "Lock or unlock" "Shift L",
     Pointer "Select and move" "Esc",
@@ -187,7 +193,7 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Start | Search | Units | Preferences => true,
+            New | Open | Window | Start | Search | Units | Preferences => true,
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
@@ -230,18 +236,20 @@ impl Command {
     /// Whether it changes the board or the selection, and so ends a move.
     fn edits(self) -> bool {
         use Command::*;
-        let looks =
-            matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
-                || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
-                || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-                || matches!(self, Guide | Script | Check | Route | Arrange);
+        let looks = matches!(
+            self,
+            New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
+        ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
+            || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
+            || matches!(self, Guide | Script | Check | Route | Arrange);
         !looks
     }
 
     /// Whether it is for the flat board only.
     fn is_flat(self) -> bool {
         use Command::*;
-        self.tool().is_some() || matches!(self, Move | Duplicate | SelectNet | NextLoose | Loose)
+        self.tool().is_some()
+            || matches!(self, Move | Duplicate | Paste | SelectNet | NextLoose | Loose)
     }
 
     fn tool(self) -> Option<Tool> {
@@ -384,6 +392,8 @@ pub struct App {
     pub(crate) loading_other: Option<LoadingHalf>,
     /// In pixels.
     pub pointer: Option<Point>,
+    /// Where the arrow keys point to, while they do.
+    pub hand: Option<Pt>,
     pub(crate) drag: Option<Drag>,
     pub palette_pointer: Option<[f32; 2]>,
     /// The button that the pointer rests on, which says what it does.
@@ -461,6 +471,7 @@ impl App {
             other: None,
             loading_other: None,
             pointer: None,
+            hand: None,
             drag: None,
             palette_pointer: None,
             tip: None,
@@ -566,7 +577,7 @@ impl App {
         self.requests.push(Request::Recent);
         self.recent.retain(|p| *p != doc.path);
         self.recent.insert(0, doc.path.clone());
-        self.recent.truncate(8);
+        self.recent.truncate(crate::recent::MOST);
         let warnings = doc.pages.as_ref().map_or(0, |p| p.design.warnings.len());
         let unread = doc.board.warnings.len() + warnings;
         if unread > 0 {
@@ -777,6 +788,7 @@ impl App {
         match command {
             Command::New => self.requests.push(Request::NameProject),
             Command::Open => self.requests.push(Request::ChooseFile),
+            Command::Window => self.requests.push(Request::Window),
             Command::Start => {
                 self.at_start = true;
                 self.scripts.let_go();
@@ -788,6 +800,9 @@ impl App {
             Command::Move => self.pick_up(false, None),
             Command::Follow => self.follow_or_not(),
             Command::Duplicate => self.pick_up(true, None),
+            Command::Copy => drop(self.copy()),
+            Command::Cut => self.cut(),
+            Command::Paste => self.requests.push(Request::Paste),
             Command::Turn => self.turn_or_flip(Step::Turn(1)),
             Command::TurnBack => self.turn_or_flip(Step::Turn(-1)),
             Command::Swap => self.turn_or_flip(Step::Flip),
@@ -916,7 +931,12 @@ impl App {
         self.follow_path();
         self.finish_script();
         self.camera.advance(dt);
+        self.keep_hand();
         for e in events {
+            if e == Event::Key(Key::Enter) && self.hand_clicks() {
+                self.click_at_hand();
+                continue;
+            }
             let step = matches!(e, Event::Press(_) | Event::Release(_) | Event::Key(_));
             self.take(e);
             if step {
@@ -951,6 +971,7 @@ impl App {
         let k = self.ui.scale;
         match e {
             Event::Pointer(p) => {
+                self.drop_hand();
                 self.pointer = Some(p);
                 self.ui.input.pointer = Some([p[0] as f32 / k, p[1] as f32 / k]);
             }
@@ -1002,6 +1023,8 @@ impl App {
             Event::Paste(t) => {
                 if self.takes_text() {
                     self.ui.input.text.push_str(&t);
+                } else {
+                    self.paste(&t);
                 }
             }
             Event::KeyUp(Key::Space) => self.space = false,
@@ -1048,8 +1071,12 @@ impl App {
     }
 
     pub(crate) fn over_ui(&self) -> bool {
-        self.ui.covered
-            || self.palette.is_some()
+        self.ui.covered || self.in_window()
+    }
+
+    /// Whether something lies over the design and wants an answer first.
+    pub(crate) fn in_window(&self) -> bool {
+        self.palette.is_some()
             || self.question.is_some()
             || self.menu.is_some()
             || self.review.is_some()
@@ -1061,7 +1088,7 @@ impl App {
     }
 
     /// Whether letters are typed into something, and are not commands.
-    fn takes_text(&self) -> bool {
+    pub(crate) fn takes_text(&self) -> bool {
         self.palette.is_some()
             || self.chooser.is_some()
             || self.typing.is_some()
@@ -1173,6 +1200,9 @@ impl App {
             }
             return;
         }
+        if self.point_key(key, mods) {
+            return;
+        }
         match self.hear(key) {
             Heard::Run(command) if self.turn_drawn(command) => return,
             Heard::Run(command) => return self.run(command),
@@ -1183,6 +1213,7 @@ impl App {
             return;
         }
         let command = match (mods.command, key) {
+            (true, Key::Letter('n')) if mods.shift => Command::Window,
             (true, Key::Letter('n')) => Command::New,
             (true, Key::Letter('o')) => Command::Open,
             (true, Key::Letter('k' | 'f' | 'p')) => Command::Search,
@@ -1192,6 +1223,9 @@ impl App {
             (true, Key::Letter('z')) => Command::Undo,
             (true, Key::Letter('y')) => Command::Redo,
             (true, Key::Letter('d')) => Command::Duplicate,
+            (true, Key::Letter('c')) => Command::Copy,
+            (true, Key::Letter('x')) => Command::Cut,
+            (true, Key::Letter('v')) => Command::Paste,
             (true, Key::Letter(',')) => Command::Preferences,
             (true, Key::Letter('m')) => Command::Make,
             (true, _) => return,
@@ -1251,6 +1285,7 @@ impl App {
                 return;
             }
             (_, Key::Escape) => {
+                self.drop_hand();
                 if !self.cancel_move() && self.drag.take().is_none() && !self.stop_reading() {
                     self.select(Vec::new());
                 }
@@ -1305,6 +1340,7 @@ impl App {
         self.labels();
         self.loose_lines();
         self.draw_mark();
+        self.draw_hand();
         self.guide_marks();
         self.selection_box();
         self.interface(window);

@@ -313,6 +313,10 @@ impl Shelf {
         }
     }
 
+    pub fn has(&self, id: &str) -> bool {
+        self.all.iter().any(|k| k.id == id)
+    }
+
     /// The footprints that fit a part and what was typed, the best first.
     pub fn find_footprints(&self, used: &[Known], query: &str, fit: &Fit) -> Vec<Hit> {
         let words = Query::new(query);

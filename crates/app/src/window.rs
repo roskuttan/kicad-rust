@@ -158,6 +158,12 @@ fn card_of(adapter: &wgpu::Adapter, draws: bool) -> Card {
 }
 
 /// Opens a folder in the file manager of the system.
+fn open_another() -> std::io::Result<()> {
+    let mut child = std::process::Command::new(std::env::current_exe()?).spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 fn show_folder(folder: &Path) -> std::io::Result<()> {
     let program = if cfg!(windows) {
         "explorer"
@@ -208,6 +214,11 @@ impl Open {
                 Request::KeepScripts => self.app.scripts.keep(),
                 Request::NameProject => self.name_project(proxy),
                 Request::Close => self.closing = true,
+                Request::Window => {
+                    if let Err(e) = open_another() {
+                        self.app.tell(format!("No other window can be opened: {e}"), true);
+                    }
+                }
                 Request::Copy(text) => {
                     if let Some(clipboard) = self.clipboard() {
                         let _ = clipboard.set_text(text);

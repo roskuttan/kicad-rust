@@ -59,6 +59,12 @@ fn a_board_is_made_from_a_schematic_and_follows_it() {
     p.command('s');
     assert!(std::fs::read_to_string(dir.join("test.kicad_pcb")).unwrap().contains("Parts:Small"));
 
+    // The files for the board house would be made without the third part.
+    p.waits_for_the_path();
+    let left = "1 part of the schematic is not on the board";
+    assert!(p.asks_for_files().iter().any(|d| d == left));
+    p.presses(Key::Escape);
+
     // A new value goes over as well.
     p.presses(Key::Tab);
     assert!(p.doc().is_schematic());

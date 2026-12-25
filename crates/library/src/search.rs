@@ -142,7 +142,12 @@ impl Query {
     pub fn score(&self, s: &Searchable) -> Option<i32> {
         let mut sum = s.usual - (s.name.len() as i32).min(60);
         for w in &self.words {
-            let also = |a: &&str| plain(a, s).map(|points| points - 60);
+            let also = |a: &&str| {
+                // `r_` also stands for the plain `R`.
+                let is_all = a.strip_suffix('_').is_some_and(|a| s.name == a);
+                let points = if is_all { Some(1000) } else { plain(a, s) };
+                points.map(|points| points - 60)
+            };
             let exact = plain(&w.text, s).max(w.also.iter().filter_map(also).max());
             sum += exact.max(w.number(s)).or_else(|| self.is_loose.then(|| w.nearly(s))?)?;
         }
