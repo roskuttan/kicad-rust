@@ -399,7 +399,8 @@ impl App {
             Act::PlacePart => ("Place a part", Command::Part),
             Act::UpdateBoard => ("Update the board", Command::Update),
             Act::RouteAll => ("Next connection", Command::NextLoose),
-            Act::Tip(_) | Act::PlaceAll | Act::Check | Act::Make => return None,
+            Act::Make => ("Make the files", Command::Make),
+            Act::Tip(_) | Act::PlaceAll | Act::Check => return None,
         })
     }
 }

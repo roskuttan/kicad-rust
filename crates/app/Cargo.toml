@@ -15,14 +15,17 @@ ecad-board.workspace = true
 ecad-compute.workspace = true
 ecad-connect.workspace = true
 ecad-edit.workspace = true
+ecad-fab.workspace = true
 ecad-geom.workspace = true
 ecad-guide.workspace = true
 ecad-library.workspace = true
 ecad-render.workspace = true
 ecad-render3d.workspace = true
+ecad-rules.workspace = true
 ecad-scene.workspace = true
 ecad-schematic.workspace = true
 ecad-sexpr.workspace = true
+ecad-shape.workspace = true
 ecad-space.workspace = true
 ecad-update.workspace = true
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }

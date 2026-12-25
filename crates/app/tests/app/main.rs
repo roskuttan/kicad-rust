@@ -4,6 +4,7 @@ mod board;
 mod drawing;
 mod guide;
 mod loose;
+mod make;
 mod parts;
 mod person;
 mod prefs;
