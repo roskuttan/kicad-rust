@@ -1,7 +1,7 @@
 //! Opens designs of other programs. What a file is shows in its content, not in its name.
 
-use ecad_altium::Compound;
 use ecad_board::Board;
+use ecad_import::Compound;
 pub use ecad_import::{Import, Level, Note, Report};
 use ecad_schematic::Design;
 pub use kind::{Files, Kind, kind};

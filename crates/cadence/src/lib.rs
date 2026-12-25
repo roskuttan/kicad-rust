@@ -1,6 +1,7 @@
 //! Reads designs of Cadence's programs: Allegro and OrCAD.
 
 pub mod allegro;
+pub mod capture;
 
 use allegro::file::{File, Role};
 use ecad_import::board::Islands;

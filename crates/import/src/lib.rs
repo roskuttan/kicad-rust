@@ -6,6 +6,7 @@
 
 pub mod apart;
 pub mod board;
+mod compound;
 mod copper;
 mod edge;
 mod finish;
@@ -29,6 +30,7 @@ mod tidy;
 mod write;
 
 pub use board::Board;
+pub use compound::Compound;
 pub use copper::{polygon_pad, touch};
 pub use ecad_sexpr::id_from;
 pub use edge::EdgeRepair;
