@@ -6,7 +6,8 @@ mod rules;
 mod schematic;
 mod text;
 
-pub use schematic::symbol_doc;
+pub use project::write as project;
+pub use schematic::{pages, symbol_doc};
 pub use text::Text;
 
 use crate::Import;

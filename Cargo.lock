@@ -832,6 +832,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-altium",
  "ecad-board",
+ "ecad-erc",
  "ecad-fill",
  "ecad-import",
  "ecad-schematic",

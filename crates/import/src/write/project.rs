@@ -93,6 +93,21 @@ pub fn write(import: &Import, name: &str) -> String {
         },
         "text_variables": variables,
     });
+    if !import.rules.part_classes.is_empty() {
+        let assignment = |(class, parts): &(String, Vec<String>)| {
+            json!({
+                "component_class": class,
+                "conditions": { "REFERENCE": { "primary": parts.join(",") } },
+                "conditions_operator": "ANY",
+            })
+        };
+        let all: Vec<Value> = import.rules.part_classes.iter().map(assignment).collect();
+        project["component_class_settings"] = json!({
+            "assignments": all,
+            "meta": { "version": 0 },
+            "sheet_component_classes": { "enabled": false },
+        });
+    }
     if let Some(s) = &import.schematic {
         project["schematic"] = schematic(s, name);
         project["erc"] = json!({
