@@ -27,7 +27,7 @@ pub fn of_regulator<'a>(value: &str, descriptions: impl Iterator<Item = &'a str>
 }
 
 /// `Load Switch` or `Power Distribution Switch`, but not `Switching Regulator` or `4-Switch Boost`.
-fn is_switch(text: &str) -> bool {
+pub fn is_switch(text: &str) -> bool {
     let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
     let is_number = |w: &str| w.parse::<u32>().is_ok();
     let is_it = |i: usize| words[i].eq_ignore_ascii_case("switch") && (i == 0 || !is_number(words[i - 1]));

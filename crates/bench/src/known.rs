@@ -1,0 +1,233 @@
+//! What is known about chips by their names: how much they take, and how regulators work.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+/// A family of chips.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Chip {
+    pub kind: ChipKind,
+    /// What it takes from its supply, in amperes: normally, and at most.
+    pub amps: (f64, f64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChipKind {
+    /// Does what its program says.
+    Program,
+    Other,
+    /// So many operational amplifiers.
+    Amplifiers(u8),
+    /// So many comparators whose outputs only pull down.
+    Comparators(u8),
+}
+
+/// How a regulator works.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Way {
+    /// Burns what is too much. The feedback pin is held against ground.
+    Linear,
+    /// The same, but the feedback pin is held against the output.
+    Adjust,
+    /// With a coil.
+    Switching,
+    /// Only passes its input on.
+    Switch,
+    /// Makes the same voltage below ground.
+    Mirror,
+    Charger,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Regulator {
+    pub way: Way,
+    /// The voltage that the feedback pin is held at.
+    pub feedback: Option<f64>,
+    /// The least voltage that a linear one needs over itself.
+    pub drop: Option<f64>,
+}
+
+type Table<T> = LazyLock<HashMap<&'static str, T>>;
+
+/// The entries of a table, which are words on lines of their own.
+fn entries(text: &'static str) -> impl Iterator<Item = Vec<&'static str>> {
+    let lines = text.lines().filter(|line| !line.starts_with('#'));
+    lines.map(|line| line.split_whitespace().collect())
+}
+
+static CHIPS: Table<Chip> = LazyLock::new(|| {
+    let read = |words: Vec<&'static str>| {
+        let [name, kind, normal, most] = words[..] else { return None };
+        let count = |rest: &str| rest.parse().ok();
+        let kind = match kind {
+            "program" => ChipKind::Program,
+            "chip" => ChipKind::Other,
+            _ => match (kind.strip_prefix("amp"), kind.strip_prefix("comp")) {
+                (Some(n), _) => ChipKind::Amplifiers(count(n)?),
+                (_, Some(n)) => ChipKind::Comparators(count(n)?),
+                _ => return None,
+            },
+        };
+        let milli = |text: &str| text.parse::<f64>().ok().map(|v| v / 1000.0);
+        Some((name, Chip { kind, amps: (milli(normal)?, milli(most)?) }))
+    };
+    entries(include_str!("chips.txt")).filter_map(read).collect()
+});
+
+static REGULATORS: Table<Regulator> = LazyLock::new(|| {
+    let read = |words: Vec<&'static str>| {
+        let [name, way, feedback, drop] = words[..] else { return None };
+        let way = match way {
+            "linear" => Way::Linear,
+            "adjust" => Way::Adjust,
+            "switching" => Way::Switching,
+            "switch" => Way::Switch,
+            "mirror" => Way::Mirror,
+            "charger" => Way::Charger,
+            _ => return None,
+        };
+        Some((name, Regulator { way, feedback: feedback.parse().ok(), drop: drop.parse().ok() }))
+    };
+    entries(include_str!("regulators.txt")).filter_map(read).collect()
+});
+
+/// The entry with the longest name that a word of the text starts with. Names of makers in front of
+/// the type, as in `SN74LVC1G14`, are looked behind as well.
+fn find<T: Copy>(table: &HashMap<&'static str, T>, text: &str) -> Option<T> {
+    let text = text.to_uppercase();
+    let words = text.split(|c: char| c.is_whitespace() || matches!(c, '_' | '/' | '(' | ')' | ','));
+    let longest = |word: &str| {
+        let ends = (2..=word.len()).rev().filter(|&end| word.is_char_boundary(end));
+        ends.filter_map(|end| table.get(&word[..end])).next().copied()
+    };
+    words.into_iter().find_map(|word| {
+        let bare = ["SN", "MM", "CY", "NC"].iter().find_map(|maker| word.strip_prefix(maker));
+        longest(word).or_else(|| longest(bare?))
+    })
+}
+
+pub fn chip(name: &str) -> Option<Chip> {
+    find(&CHIPS, name)
+}
+
+pub fn regulator(name: &str) -> Option<Regulator> {
+    find(&REGULATORS, name)
+}
+
+/// The voltage that the name of a fixed regulator ends with: `AMS1117-3.3`, `7805`, `TLV1117LV33`,
+/// `XC6206P332`.
+pub fn fixed_volts(name: &str) -> Option<f64> {
+    let name = name.to_uppercase();
+    let digits = |c: char| c.is_ascii_digit();
+    let word = name.split(|c: char| c.is_whitespace() || c == '_').find(|w| w.contains(digits))?;
+    // `7805`, `LM78L05ACZ`, `L7912CV`.
+    for (series, sign) in [("78", 1.0), ("79", -1.0)] {
+        let Some(at) = word.find(series).filter(|&at| at <= 3) else { continue };
+        let rest = word[at + 2..].trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        // `R-78E5.0-0.5`.
+        let number: String = rest.chars().take_while(|c| digits(*c) || *c == '.').collect();
+        if number.contains('.') {
+            return number.parse::<f64>().ok().map(|v| v * sign);
+        }
+        let volts: String = rest.chars().take(2).collect();
+        let is_known =
+            matches!(&*volts, "05" | "06" | "08" | "09" | "10" | "12" | "15" | "18" | "24");
+        if is_known && !word[..at].contains(digits) {
+            return volts.parse::<f64>().ok().map(|v| v * sign);
+        }
+    }
+    // `-3.3`, `-5.0V`, `-3V3`.
+    for part in name.split(['-', '_', ' ']).skip(1) {
+        let part = part.trim_end_matches('V').replace('V', ".");
+        let number: String = part.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+        if number.contains('.')
+            && let Ok(volts) = number.parse::<f64>()
+            && (0.5..=30.0).contains(&volts)
+        {
+            return Some(volts);
+        }
+    }
+    // `XC6206P332` counts like the marking of a resistor.
+    if let Some(code) = word.strip_prefix("XC6206P").and_then(|rest| rest.get(..2)) {
+        return code.parse::<f64>().ok().map(|v| v / 10.0);
+    }
+    // `LV33`, `C33`, `-33`: only voltages that are usual, as other digits mean anything.
+    let end = word.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let volts = match end.get(end.len().checked_sub(2)?..)? {
+        "12" => 1.2,
+        "15" => 1.5,
+        "18" => 1.8,
+        "25" => 2.5,
+        "28" => 2.8,
+        "30" => 3.0,
+        "33" => 3.3,
+        "50" => 5.0,
+        _ => return None,
+    };
+    let before = end[..end.len() - 2].chars().next_back()?;
+    let is_apart = before.is_ascii_alphabetic() || before == '-';
+    (is_apart && end[..end.len() - 2].contains(digits)).then_some(volts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_chips() {
+        assert_eq!(chip("ESP32-S3-WROOM-1").unwrap().amps, (0.09, 0.5));
+        assert_eq!(chip("ESP32-S3-WROOM-1").unwrap().kind, ChipKind::Program);
+        assert_eq!(chip("TL072CD").unwrap().kind, ChipKind::Amplifiers(2));
+        assert_eq!(chip("SN74LVC1G14DBVR").unwrap().amps.0, 0.0001);
+        assert_eq!(chip("MaxLinear_XR22417-48").unwrap().amps.0, 0.07);
+        assert_eq!(chip("ACME123"), None);
+    }
+
+    #[test]
+    fn knows_regulators() {
+        assert_eq!(regulator("AMS1117-3.3").unwrap().way, Way::Adjust);
+        assert_eq!(regulator("7805").unwrap().drop, Some(2.0));
+        assert_eq!(regulator("AP22653W6").unwrap().way, Way::Switch);
+        assert_eq!(regulator("TPS54331DR").unwrap().feedback, Some(0.8));
+        assert_eq!(regulator("STM32F103"), None);
+    }
+
+    #[test]
+    fn tables_are_read_whole() {
+        let lines = |text: &str| text.lines().filter(|l| !l.starts_with('#')).count();
+        assert_eq!(CHIPS.len(), lines(include_str!("chips.txt")));
+        assert_eq!(REGULATORS.len(), lines(include_str!("regulators.txt")));
+    }
+
+    #[test]
+    fn reads_fixed_voltages() {
+        for (name, volts) in [
+            ("AMS1117-3.3", 3.3),
+            ("AMS1117-5.0", 5.0),
+            ("AP2112K-1.8", 1.8),
+            ("7805", 5.0),
+            ("78L05", 5.0),
+            ("LM7912CT", -12.0),
+            ("L7812CV", 12.0),
+            ("TLV1117LV33", 3.3),
+            ("ME6211C33M5G", 3.3),
+            ("RT9013-33GB", 3.3),
+            ("XC6206P332MR", 3.3),
+            ("LP2985-3V3", 3.3),
+            ("R-78E5.0-0.5", 5.0),
+        ] {
+            assert_eq!(fixed_volts(name), Some(volts), "{name}");
+        }
+        for name in [
+            "LM317",
+            "TPS54331",
+            "AMS1117",
+            "LM2596S-ADJ",
+            "AP3441SHE-7B",
+            "LT1373",
+            "TPS62902RPJR",
+        ] {
+            assert_eq!(fixed_volts(name), None, "{name}");
+        }
+    }
+}

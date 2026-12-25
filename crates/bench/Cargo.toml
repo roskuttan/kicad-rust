@@ -1,0 +1,21 @@
+[package]
+name = "ecad-bench"
+description = "Powers up whole boards in simulation, without any setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ecad-board.workspace = true
+ecad-intent.workspace = true
+ecad-roles.workspace = true
+ecad-schematic.workspace = true
+ecad-sim.workspace = true
+ecad-spice.workspace = true
+
+[dev-dependencies]
+ecad-rules.workspace = true
