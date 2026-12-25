@@ -7,6 +7,8 @@ pub mod route;
 pub mod search;
 pub mod solid;
 pub mod task;
+pub mod tidy;
+pub mod world;
 
 use ecad_board::{Board, EditError, Layer, NetId};
 use ecad_geom::{Nm, Pt, format_mm};
@@ -72,46 +74,20 @@ impl Copper {
 }
 
 /// The copper of a routed board.
-pub fn copper(router: &route::Router<'_>) -> Copper {
-    let task = router.task;
+pub fn copper(tidy: &tidy::Tidy<'_>, task: &task::Task) -> Copper {
     let mut out = Copper::default();
-    for (n, route) in router.routes.iter().enumerate() {
-        let net = NetId(n as u32);
-        let class = task.nets.get(n).map(|net| &task.classes[net.class]);
-        for w in &route.wires {
-            let runs = router.runs(n as u32, w);
-            let (last, count) = (runs.len().saturating_sub(1), runs.len());
-            for (i, run) in runs.into_iter().enumerate() {
-                match run {
-                    route::Run::Via { at } => {
-                        let size = class.expect("a routed net has a class").via;
-                        out.vias.push(NewVia { at: at.round(), width: size.width as Nm, drill: size.drill as Nm, net });
-                    }
-                    route::Run::Track { layer, thin, mut points } => {
-                        let width = if thin { task.nets[n].neck } else { class.expect("a routed net has a class").width };
-                        let center = |pin: Option<u32>| {
-                            let pin = &task.pins[pin? as usize];
-                            (pin.is_pad && pin.width < 3.0 * width).then_some(pin.center)
-                        };
-                        if i == 0 && let Some(c) = center(w.pins[0]) {
-                            points.insert(0, c);
-                        }
-                        if i == last && let Some(c) = center(w.pins[1]) {
-                            points.push(c);
-                        }
-                        let _ = count;
-                        for p in route::straightened(points).windows(2) {
-                            let (a, b) = (p[0].round(), p[1].round());
-                            if a != b {
-                                out.tracks.push(NewTrack { a, b, width: width as Nm, layer: task.layers[layer], net });
-                            }
-                        }
-                    }
-                }
+    for s in &tidy.strands {
+        for p in s.points.windows(2) {
+            let (a, b) = (p[0].round(), p[1].round());
+            if a != b {
+                let width = (2.0 * s.half).round() as Nm;
+                out.tracks.push(NewTrack { a, b, width, layer: task.layers[s.layer], net: NetId(s.net) });
             }
         }
     }
-    out.vias.sort_by_key(|v| (v.net.0, v.at.x, v.at.y));
-    out.vias.dedup();
+    let vias = tidy.vias.iter().map(|v| {
+        NewVia { at: v.at.round(), width: (2.0 * v.half).round() as Nm, drill: v.drill.round() as Nm, net: NetId(v.net) }
+    });
+    out.vias.extend(vias);
     out
 }

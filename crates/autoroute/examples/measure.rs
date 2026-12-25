@@ -1,6 +1,6 @@
 //! Takes the tracks off finished boards, routes them again, and lets KiCad compare both.
 
-use ecad_autoroute::{copper, route::Router, strip, task::Task};
+use ecad_autoroute::{copper, route::Router, strip, task::Task, tidy::Tidy};
 use ecad_board::Board;
 use ecad_rules::Rules;
 use ecad_shape::Places;
@@ -66,7 +66,19 @@ fn main() {
             eprintln!("{} maps of tracks, {} of vias, {}x{}x{}; set up in {:?}", router.maps.tracks.len(), router.maps.vias.len(), g.columns, g.rows, g.layers, start.elapsed());
         }
         router.run();
-        let new = copper(&router);
+        let routed_in = start.elapsed();
+        let mut tidy = Tidy::new(&router);
+        let faults = tidy.faults().len();
+        let before = copper(&tidy, &task);
+        tidy.run();
+        let new = copper(&tidy, &task);
+        if router.log {
+            let left = tidy.faults();
+            eprintln!("tidied in {:?}: {:.0} mm to {:.0} mm, {} pieces to {}, {faults} faults to {}", start.elapsed() - routed_in, before.length(), new.length(), before.tracks.len(), new.tracks.len(), left.len());
+            for (p, m) in left.iter().take(10) {
+                eprintln!("  {} misses {:.4} mm at {:?} {:?} of {}", board.nets[p.net as usize], m / 1e6, p.a.scaled(1e-6), p.b.scaled(1e-6), p.half / 5e5);
+            }
+        }
         let missing: u32 = router.routes.iter().map(|r| r.missing).sum();
         let seconds = start.elapsed().as_secs_f64();
         let folder = out.join(&name);
