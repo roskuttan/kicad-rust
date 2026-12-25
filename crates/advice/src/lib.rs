@@ -9,8 +9,10 @@
 
 mod around;
 mod copper;
+mod crystal;
 mod flow;
 mod impedance;
+mod noise;
 mod picture;
 mod power;
 mod room;
@@ -18,6 +20,7 @@ mod route;
 mod ruled;
 mod run;
 mod sheet;
+mod shift;
 mod signal;
 mod supply;
 mod text;
@@ -35,7 +38,7 @@ use picture::{Hole, Picture, Piece};
 use room::Room;
 use ruled::Ruled;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// How far apart two points are, in millimetres.
 fn mm(a: Pt, b: Pt) -> f64 {
@@ -57,6 +60,7 @@ pub struct Advisor {
     profiles: HashMap<(NetId, Layer), (Nm, Nm)>,
     ruled: HashMap<(NetId, Layer), Ruled>,
     least_width: Nm,
+    loud: OnceLock<noise::Loud>,
 }
 
 impl Advisor {
@@ -84,6 +88,7 @@ impl Advisor {
             ruled: ruled::of(board, rules, &intent),
             names: board.nets.clone(),
             least_width: rules.settings.setup.track_width.max(75_000),
+            loud: OnceLock::new(),
             intent,
             roles,
             picture,
@@ -96,6 +101,7 @@ impl Advisor {
         let mut tips = self.supplies(board);
         tips.extend(self.stack());
         self.signals(&mut tips);
+        tips.extend(self.weak_signals());
         tips
     }
 
@@ -130,6 +136,7 @@ impl Advisor {
         }
         let mut tips = Vec::new();
         for own in &nets {
+            tips.extend(self.noise_of(own.net, &own.tracks));
             let it = self.intent.net(own.net);
             if !it.bus.is_fast() {
                 continue;
@@ -170,8 +177,7 @@ impl Advisor {
 
     /// The name of a net as people know it, without the sheets it is on.
     fn name(&self, net: NetId) -> String {
-        let name = ecad_sexpr::markup::unescape(&self.names[net.0 as usize]);
-        name.rsplit('/').next().unwrap_or("").to_owned()
+        text::net(&ecad_sexpr::markup::unescape(&self.names[net.0 as usize]))
     }
 }
 
