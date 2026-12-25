@@ -6,6 +6,7 @@ use crate::alike::Alike;
 use crate::cover::cover;
 use crate::edge::{EdgeWish, Facing, facing, notch};
 use crate::frame::{frame, holes_to_corners, heaped, rectangle};
+use crate::labels::names_of;
 use crate::region::Region;
 use crate::unit::{self, Ride};
 use ecad_board::{Board, Footprint, Layer, LayerSet, NetId, Pad, PadKind, Zone};
@@ -17,7 +18,7 @@ use ecad_roles::{Bond, BondKind, Kind, NetKind, Roles};
 use ecad_rules::{NoShapes, Rules, Size};
 use ecad_sexpr::NodeId;
 use ecad_shape::closed::{board_area, board_area_with, courtyard};
-use ecad_shape::item::{drawing, pad_copper, ring_of};
+use ecad_shape::item::{self, drawing, pad_copper, ring_of};
 use std::collections::HashSet;
 
 pub const FRONT: usize = 0;
@@ -325,6 +326,18 @@ impl Builder {
         for on in [FRONT, BACK] {
             shape.boxes[on] = joined(std::mem::take(&mut shape.boxes[on]));
             shape.inside.extend(shape.boxes[on].iter().map(|b| (on as u8, *b)));
+        }
+        // Such as the K beside a diode's cathode, which is not to be printed on another part's pads.
+        let own_names: Vec<NodeId> = names_of(f).map(|t| t.node).collect();
+        for t in f.texts.iter().filter(|t| t.visible && !own_names.contains(&t.node)) {
+            let b = item::text(t, &t.text, MAX_ERROR).bounds();
+            let corners = [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)];
+            let b = Rect::of(corners.map(|p| f.transform.invert(p).rotated(base)));
+            for (on, layer) in [(FRONT, Layer::F_SILK), (BACK, Layer::B_SILK)] {
+                if t.layer == layer && !b.is_empty() && b.size().0.max(b.size().1) < 5 * i64::from(MM) {
+                    shape.boxes[on].push(b);
+                }
+            }
         }
         // Such as the room around an antenna. It may hang over the edge.
         for (area, sides) in f.zones.iter().filter_map(keep_out) {

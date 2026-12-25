@@ -6,10 +6,17 @@ Goal: very accurate, no LLM, one click without setup. Report numbers honestly, a
 - `ecad-arrange`: PR 57 the search; PR 70 new boards get an outline, connectors at the edge, holes in the corners; PR 89 longer search on small boards, fast signals weigh more, readable names; PR 112 routes its best layouts and keeps the best (`try_out`, `place_and_route`, because layouts with the same estimate differ by up to 25 vias once routed); PR 128 repeated sheets are laid out alike (`alike.rs`), equal knobs, switches and connectors stand in rows, very large boards faster.
 - Commands: `ecad arrange BOARD -o OUT [--why] [--route [--seconds N]]`. Window: Shift M (`crates/app/src/lay.rs`).
 - 12 KiCad demo boards, same router, connectors left in place: shorter tracks than the human placement on 10, all connected on 9. StickHub 1 of 226 open (human 0). RoyalBlue and Tiny Tapeout hit the time limit for both. Tables in PR 112 and 128.
-- vme-wren (1,507 parts) takes 4.5 minutes on 4 cores; not routed yet.
+- Boards of professionals, made from their schematic alone: numbers in [whole-boards](whole-boards.md).
+- New boards are 1.6 times as large as their parts (`Options::room`), and larger if that leaves something open. People: around 1.8.
+- Sockets: `edge.rs` finds the side that looks off the board. Example `edges` checks it on finished boards: of KiCad's own, 213 right, 26 wrong, 126 not found (these are mostly upright headers).
+- `unit.rs`: the two connectors of one plug-in module (same large drawing, same origin) and the connector in the cage of an optical module move as one part. M.2 cards lie over the board, if nobody drew its edge.
+- Boards of more than 400 parts get one layout, others three, and up to four rounds while connections stay open.
+- Nets with 24 or more pins keep their tree when a few pins move (`congest/src/tree.rs`): the Thor baseboard is placed in 1 minute instead of over 3.
+- Text that belongs to a footprint, such as the K of a diode, takes room like the part.
+- Parts stay on the front unless asked (`--both-sides`). Tried on its own where the back has parts already: no gain on the CM5 carrier, more open connections on the Thor baseboard (141 instead of 68).
 - With the newer router (after PR 126) the mixer has 38 % less track than the human's, but 42 vias against 30. The other boards were not measured again.
 - Alike channels cost 3 % more track on the mixer and 19 % on complex_hierarchy than free ones.
-- Ideas, not started: hot parts away from sensitive ones (needs power figures), equal circuits on flat schematics, names placed alike in channels, room in a drawn outline for a connector's notch, more parallel work in the last steps on large boards.
+- Ideas, not started: hot parts away from sensitive ones (needs power figures), equal circuits on flat schematics, names placed alike in channels, room in a drawn outline for a connector's notch, more parallel work in the last steps on large boards, room for vias around chips with fine pins, the holes that hold an M.2 card.
 
 ## Design
 - `Problem` (parts as boxes and pins in 8 poses, raster of the board, bonds as weighted pulls) -> `State` (moves tried and undone) -> `anneal::search` -> `spot::make_legal` -> `tidy` -> `Proposal`; `labels` places the names when it is applied.

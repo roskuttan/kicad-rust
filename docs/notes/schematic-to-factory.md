@@ -2,7 +2,9 @@
 
 - State 2026-12-25.
 - `ecad make SCHEMATIC` goes the whole way: electrical check, board (new or existing), placing, routing, filling, checks, factory files. It writes no factory files while something is unfinished, unless `--anyway`. On an existing board parts and tracks stay, only new parts are placed. Engine: crate `ecad-finish` (`build`, `doubts`, `files`); the window's page with the factory files uses the last two.
-- New boards get ground on front and back (`ecad_finish::add_ground`, net with the most pads among the grounds, at least 3). On StickHub 14 ground pads then have only one spoke, which KiCad reports as errors (open).
+- New boards get ground on front and back (`ecad_finish::add_ground`, net with the most pads among the grounds, at least 3) before their tracks are laid, and on inner layers ground and the supplies with the most pads.
+- Number of layers of new boards (`layers.rs`): 2, or 4 for pairs with edges of 300 ps and less, 6 for DDR, 6, 8 or 10 for parts with 256, 600 or 1000 pads. `ecad make` says why.
+- Boards that have more layers but no copper yet: names such as "L2 GND" or "PWR" and the kind "power" say which layers are planes, else the usual order (`ground.rs`, `planned`). Planes are marked as "power" in the file, as the autorouter keeps tracks out of those.
 - `ecad update --write` makes the board if there is none.
 - `ecad fab` and `ecad make` also write a `.d356` file (IPC-D-356A, electrical test of bare boards, `ecad_fab::test_points`): same as KiCad 11 on 468 of 471 boards, the other 3 are one degree of rounding. Unlike KiCad it takes the origin of the Gerbers.
 - `ecad print FILE OUT.pdf|.svg` (crate `ecad-paper`): schematics with searchable text, page list and links between sheets; boards one layer per page in true size, back layers seen from behind, or `--layers A,B` on one page.
