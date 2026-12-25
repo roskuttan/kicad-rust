@@ -44,6 +44,8 @@ pub mod kind {
     pub const DEVICE: u8 = 0x37;
     pub const PART: u8 = 0x38;
     pub const BUS: u8 = 0x3a;
+    pub const CONNECTIONS: u8 = 0x3c;
+    pub const PIN_REF: u8 = 0x3d;
     pub const CONTACT_REF: u8 = 0x3e;
     pub const PART_NAME: u8 = 0x3f;
     pub const GATE_NAME: u8 = 0x40;

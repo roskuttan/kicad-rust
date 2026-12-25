@@ -25,7 +25,7 @@ pub struct Imported {
 
 /// The endings of files we may know, for choosing them. Others can be opened too.
 pub const ENDINGS: &[&str] =
-    &["PrjPcb", "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc", "brd"];
+    &["PrjPcb", "PcbDoc", "CMPcbDoc", "CSPcbDoc", "SWPcbDoc", "SchDoc", "brd", "sch"];
 
 /// The report, in the folder of the project.
 const NOTES: &str = "import-notes.txt";
@@ -37,7 +37,7 @@ pub fn read(path: &Path) -> io::Result<Option<Import>> {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let folder = path.parent().unwrap_or(Path::new(""));
     let files = |other: &str| fs::read(find(folder, other)?).ok();
-    if let Some(design) = ecad_eagle::import_board(&name, &data) {
+    if let Some(design) = ecad_eagle::import(&name, &data, &files) {
         return Ok(Some(design));
     }
     if let Some(design) = ecad_altium::import_project(&name, &data, &files) {

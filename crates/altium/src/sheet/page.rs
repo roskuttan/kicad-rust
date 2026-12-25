@@ -3,10 +3,11 @@
 use super::draw::{Artist, Thing};
 use super::file::{Record, SheetFile, kind};
 use super::harness::{self, Harnesses};
-use super::lines::{Spots, cut, is_near, onto, segments, touches};
 use super::look::{self, Fonts, Frame, STEP, from_top, nm, pen, points, raw, size, way};
 use super::power;
-use super::symbol::{Source, Symbols, content, direction};
+use super::symbol::{Source, content, direction};
+use ecad_import::lines::{Spots, cut, is_near, onto, segments, touches};
+
 use crate::names;
 use crate::props::Props;
 use ecad_geom::{Color, Nm, Pt, pt};
@@ -15,7 +16,7 @@ use ecad_import::schematic::{
     Area, Direction, Field, Flag, FlagShape, HAlign, Label, LabelKind, Page, Pen, Power, Sheet,
     SheetPin, TextStyle, VAlign, Way, Wire,
 };
-use ecad_import::{FrameLook, Level, Report};
+use ecad_import::{FrameLook, Level, Report, Symbols};
 use ecad_project::bus;
 use std::collections::{HashMap, HashSet};
 

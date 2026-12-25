@@ -3,9 +3,7 @@
 mod design;
 mod draw;
 mod file;
-mod global;
 mod harness;
-mod lines;
 mod look;
 mod page;
 mod power;

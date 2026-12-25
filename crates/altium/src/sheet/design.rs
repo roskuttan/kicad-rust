@@ -1,15 +1,14 @@
 //! All sheets of a design together.
 
 use super::file::{SheetFile, kind};
-use super::global;
 use super::harness::Harnesses;
 use super::page::{GRID, Job, Scope, frame_look, make, parameters, port_name, stem};
 use super::repeat::Repeat;
-use super::symbol::Symbols;
+
 use crate::names;
 use ecad_geom::pt;
 use ecad_import::schematic::{Label, LabelKind, Page, Pen, Power, Schematic, Way, Wire};
-use ecad_import::{Level, Report};
+use ecad_import::{Level, Report, Symbols, labels};
 use ecad_project::bus;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -118,7 +117,7 @@ pub fn draw(
         out.libraries.push(made.libraries);
     }
     if mode == Mode::Global {
-        global::spread(&mut out.schematic.pages, &symbols.all);
+        labels::spread(&mut out.schematic.pages, &symbols.all);
     }
     for (i, name) in links.missing.iter().enumerate() {
         let page = stand_in(name, sheets.len() + i, &out.schematic.pages);
@@ -143,7 +142,7 @@ pub fn draw(
     out.schematic.tops = links.tops;
     out.schematic.symbols = symbols.all;
     out.schematic.aliases = types.0.into_iter().filter(|(_, all)| !all.is_empty()).collect();
-    number_power(&mut out.schematic);
+    out.schematic.number_power();
 
     out.variables = common;
     for name in unknown.into_inner() {
@@ -392,19 +391,6 @@ fn value(
     }
     unknown.borrow_mut().insert(name.to_owned());
     format!("${{{upper}}}")
-}
-
-/// KiCad gives each power symbol a number.
-fn number_power(s: &mut Schematic) {
-    let mut n = 0;
-    for page in &mut s.pages {
-        for p in &mut page.parts {
-            if s.symbols[p.symbol].power != Power::No {
-                n += 1;
-                p.set("Reference", format!("#PWR{n:03}"));
-            }
-        }
-    }
 }
 
 #[cfg(test)]

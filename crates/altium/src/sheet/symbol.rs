@@ -11,39 +11,8 @@ use ecad_import::schematic::{
     Direction, Field, Image, Mirror, Part, Pin, PinKind, PinShape, Symbol, SymbolItem, SymbolThing,
     TextStyle, Turn, Way,
 };
-use ecad_import::{Level, Report};
+use ecad_import::{Level, Report, Symbols};
 use std::collections::HashMap;
-
-/// All symbols of a design, each once.
-#[derive(Clone, Debug, Default)]
-pub struct Symbols {
-    pub all: Vec<Symbol>,
-    by_name: HashMap<String, Vec<usize>>,
-}
-
-impl Symbols {
-    /// The number of a symbol that looks like this one. Those with the same name that look
-    /// different get names of their own.
-    pub fn add(&mut self, mut symbol: Symbol) -> usize {
-        let same = self.by_name.entry(symbol.name.to_lowercase()).or_default();
-        let alike = |other: &Symbol| {
-            (&other.items, other.units, &other.styles, other.power)
-                == (&symbol.items, symbol.units, &symbol.styles, symbol.power)
-                && (other.names_hidden, other.numbers_hidden)
-                    == (symbol.names_hidden, symbol.numbers_hidden)
-        };
-        if let Some(i) = same.iter().find(|i| alike(&self.all[**i])) {
-            return *i;
-        }
-        let index = self.all.len();
-        same.push(index);
-        if same.len() > 1 {
-            symbol.name = format!("{}_v{}", symbol.name, same.len());
-        }
-        self.all.push(symbol);
-        index
-    }
-}
 
 /// What parts of a sheet have in common.
 pub struct Source<'a> {
@@ -143,7 +112,6 @@ impl Source<'_> {
         };
         let mut images = Vec::new();
         let mut pins = Vec::new();
-        let mut shown = (false, false);
         for (_, r) in self.file.parts(index) {
             let unit = r.props.int("OWNERPARTID").unwrap_or(0).clamp(0, 10_000) as u32;
             let item_style =
@@ -159,7 +127,7 @@ impl Source<'_> {
                 if here {
                     pins.push((pin.number.clone(), pin.at));
                 }
-                shown = (shown.0 || pin.name_size > 0, shown.1 || pin.number_size > 0);
+
                 let back = turn.back();
                 let pin = Pin { at: back.apply(pin.at - at), way: pin.way.turned(back), ..pin };
                 add(SymbolThing::Pin(pin));
@@ -176,7 +144,7 @@ impl Source<'_> {
                 }
             }
         }
-        hide_together(&mut symbol, shown);
+        symbol.hide_together();
         symbol.fields = own.for_library(at, turn);
 
         let kind = p.int("COMPONENTKINDVERSION2").or_else(|| p.int("COMPONENTKIND"));
@@ -201,24 +169,6 @@ impl Source<'_> {
             variants: Vec::new(),
         };
         Placed { part, images, pins, footprint_library: own.footprint_library }
-    }
-}
-
-/// One switch for all is easier to work with than one for each pin.
-fn hide_together(symbol: &mut Symbol, (names, numbers): (bool, bool)) {
-    let any = symbol.items.iter().any(|i| matches!(i.thing, SymbolThing::Pin(_)));
-    symbol.names_hidden = any && !names;
-    symbol.numbers_hidden = any && !numbers;
-    for i in &mut symbol.items {
-        if let SymbolThing::Pin(p) = &mut i.thing {
-            let usual = TextStyle::default().size.x;
-            if !names {
-                p.name_size = usual;
-            }
-            if !numbers {
-                p.number_size = usual;
-            }
-        }
     }
 }
 
