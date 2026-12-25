@@ -1070,6 +1070,7 @@ impl App {
         }
         self.watch_scripts();
         self.look_at_nets();
+        self.look_for_clashes();
         self.look_for_loose();
         self.hear_router();
         self.look_for_advice();
@@ -1509,6 +1510,7 @@ impl App {
         self.labels();
         self.loose_lines();
         self.measured_way();
+        self.clash_marks();
         self.cross_out();
         self.draw_mark();
         self.draw_hand();
