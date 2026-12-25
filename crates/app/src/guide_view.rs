@@ -61,7 +61,14 @@ fn says_style() -> TextStyle {
     text(theme::BODY, theme::QUIET)
 }
 
-fn color_of(level: Level) -> Color {
+/// Dots and lines over the design that show what tips are about.
+pub(crate) struct Marks {
+    /// The chosen ones have a title.
+    dots: Vec<([f32; 2], Color, Option<String>)>,
+    lines: Vec<(Vec<[f32; 2]>, Color)>,
+}
+
+pub(crate) fn color_of(level: Level) -> Color {
     match level {
         Level::Problem => theme::WARNING,
         Level::Advice | Level::Good => theme::QUIET,
@@ -543,6 +550,14 @@ impl App {
             return;
         }
         let chosen = self.guide.tip().filter(|_| act != Some(&Do::Wire));
+        let tips = path.step(stage).tips.iter().enumerate();
+        let here = tips.filter(|(_, t)| t.sheet == sheet);
+        let marks = self.marks_of(here.map(|(i, t)| (t, chosen == Some(i))));
+        self.mark(marks);
+    }
+
+    /// Where the marks of tips are now, each with whether it is chosen.
+    pub(crate) fn marks_of<'a>(&self, tips: impl Iterator<Item = (&'a Tip, bool)>) -> Marks {
         let k = self.ui.scale as f64;
         let on = |p: Pt| {
             let at = self.camera.to_screen([p.x as f64, p.y as f64]);
@@ -550,11 +565,7 @@ impl App {
         };
         let mut dots = Vec::new();
         let mut lines: Vec<(Vec<[f32; 2]>, Color)> = Vec::new();
-        for (i, tip) in path.step(stage).tips.iter().enumerate() {
-            if tip.sheet != sheet {
-                continue;
-            }
-            let is_chosen = chosen == Some(i);
+        for (tip, is_chosen) in tips {
             let color = color_of(tip.level);
             if let Some(at) = tip.at {
                 dots.push((on(at), color, is_chosen.then(|| tip.title.clone())));
@@ -571,6 +582,10 @@ impl App {
                 lines.push((all, color));
             }
         }
+        Marks { dots, lines }
+    }
+
+    pub(crate) fn mark(&mut self, Marks { dots, lines }: Marks) {
         for (all, color) in lines {
             for pair in all.windows(2) {
                 self.ui.line(pair[0], pair[1], 2.0, color.fade(0.9));

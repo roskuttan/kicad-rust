@@ -1,6 +1,7 @@
 //! The desktop app: a window that shows a board, with its own interface drawn on the graphics
 //! card.
 
+mod advice;
 pub mod app;
 mod arrival;
 mod auto;

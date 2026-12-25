@@ -97,7 +97,7 @@ fn main() -> Outcome<()> {
             // Until the router has answered.
             "router" => {
                 let from = Instant::now();
-                while run.app.is_routing() {
+                while run.app.is_routing() || run.app.is_advising() {
                     run.app.update([], run.now);
                 }
                 println!("router {:7.1} ms", from.elapsed().as_secs_f64() * 1e3);

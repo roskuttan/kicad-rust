@@ -54,6 +54,11 @@ impl Guide {
         self.path.as_ref()
     }
 
+    /// What was worked out about the layers of the board, for advice about a track.
+    pub(crate) fn advisor(&self) -> Option<Arc<Advisor>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     /// Whether the design has changed since the path was worked out.
     pub fn is_behind(&self) -> bool {
         self.due.is_some() || self.asked.is_some()

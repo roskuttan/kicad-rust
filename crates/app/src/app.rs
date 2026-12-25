@@ -1,5 +1,6 @@
 //! The app itself, without a window: takes events, gives frames.
 
+use crate::advice::Advice;
 use crate::arrival::{self, Arrival};
 use crate::auto::Auto;
 use crate::camera::{Camera, Insets, Point, Pose};
@@ -337,6 +338,8 @@ pub struct App {
     /// The schematic was changed since the board was updated from it.
     pub(crate) behind: bool,
     pub(crate) moving: Option<Moving>,
+    /// About the tracks that are laid.
+    pub(crate) advice: Advice,
     /// The tool in use, if things are drawn and not selected.
     pub(crate) drawing: Option<Drawing>,
     pub(crate) habits: Habits,
@@ -414,6 +417,7 @@ impl App {
             shelves: Shelves::default(),
             behind: false,
             moving: None,
+            advice: Advice::default(),
             drawing: None,
             habits: Habits::default(),
             take_tracks: true,
@@ -888,6 +892,7 @@ impl App {
         self.look_at_nets();
         self.look_for_loose();
         self.hear_router();
+        self.look_for_advice();
         self.look_at_copper();
         self.save_at_last();
         self.look_at_auto();

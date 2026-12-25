@@ -1,10 +1,12 @@
 //! The tool that lays tracks, and drags them. The router itself works beside the window, see
 //! `lane.rs`.
 
+use crate::advice::why;
 use crate::app::{App, DOUBLE_CLICK, STEADY};
 use crate::camera::Point;
 use crate::document::{Document, Target};
 use crate::drawing::Drawing;
+use crate::guide_view::color_of;
 use crate::icons::Icon;
 use crate::input::Key;
 use crate::lane::{Answer, Ask, Laid, Lane, News};
@@ -13,6 +15,7 @@ use crate::ui::{Area, Side, text};
 use ecad_board::{Layer, LayerSet, NetId};
 use ecad_geom::{Nm, Pt, pt};
 use ecad_route::{Changes, Grid, Mode, Place, Pointer, Refusal, Settings, Wish};
+use ecad_rules::Item;
 use ecad_scene::{Source, Surface};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
@@ -73,15 +76,19 @@ pub(crate) struct Laying {
     pressed: Point,
     /// Where a click would go, and whether it is on something.
     spot: Option<(Pt, bool)>,
+    /// What the pointer is on.
+    on: Option<Place>,
     width: Nm,
     via: (Nm, Nm),
+    /// The sizes that the router was told to take.
+    wish: Wish,
     pub laid: Option<Laid>,
     /// Items of the board that are not in their place now, in order.
     pub hidden: Vec<u32>,
 }
 
 impl Laying {
-    fn new(layer: Layer, before: Option<Surface>) -> Laying {
+    fn new(layer: Layer, before: Option<Surface>, wish: Wish) -> Laying {
         Laying {
             lane: None,
             is_on: false,
@@ -90,8 +97,10 @@ impl Laying {
             before,
             pressed: [0.0; 2],
             spot: None,
+            on: None,
             width: 0,
             via: (0, 0),
+            wish,
             laid: None,
             hidden: Vec::new(),
         }
@@ -101,7 +110,7 @@ impl Laying {
     pub fn clear(&mut self) {
         let (layer, before) = (self.layer, self.before);
         let (width, via) = (self.width, self.via);
-        *self = Laying { width, via, ..Laying::new(layer, before) };
+        *self = Laying { width, via, ..Laying::new(layer, before, self.wish) };
     }
 
     /// Whether the router still has something to do.
@@ -178,7 +187,8 @@ impl App {
         self.select(Vec::new());
         self.hover(None);
         self.drag = None;
-        self.drawing = Some(Drawing::laying(Laying::new(layer, before)));
+        let wish = self.habits.ways.wish;
+        self.drawing = Some(Drawing::laying(Laying::new(layer, before, wish)));
         self.show_track_layer();
         let Some(goal) = goal else {
             // By key, it starts at once if the pointer is on something.
@@ -234,7 +244,8 @@ impl App {
         self.select(vec![target]);
         self.hover(None);
         self.drag = None;
-        let mut drawing = Drawing::laying(Laying { is_on: true, ..Laying::new(layer, None) });
+        let wish = self.habits.ways.wish;
+        let mut drawing = Drawing::laying(Laying { is_on: true, ..Laying::new(layer, None, wish) });
         (drawing.held, drawing.once) = (held_at.is_some(), true);
         self.drawing = Some(drawing);
         let grid = Some(Grid { origin: pt(0, 0), step: self.snap_step() });
@@ -246,8 +257,8 @@ impl App {
     pub(crate) fn route(&mut self, ask: Ask) {
         let Some(doc) = &self.doc else { return };
         let Some(t) = self.drawing.as_mut().and_then(|d| d.laying.as_mut()) else { return };
-        let ways = &self.habits.ways;
-        let new = || Lane::new(doc.board.clone(), ways.settings(), ways.wish, self.wake.clone());
+        let settings = self.habits.ways.settings();
+        let new = || Lane::new(doc.board.clone(), settings, t.wish, self.wake.clone());
         t.lane.get_or_insert_with(new).ask(ask);
     }
 
@@ -408,7 +419,7 @@ impl App {
         self.changed.hidden |= hidden != t.hidden;
         self.changed.selection |= a.laid.is_some() || t.laid.is_some();
         self.changed.hover |= a.laid.is_some() || t.laid.is_some();
-        (t.spot, t.hidden) = (a.spot, hidden);
+        (t.spot, t.on, t.hidden) = (a.spot, a.on, hidden);
         (t.width, t.via) = (a.width, a.via);
         t.laid = a.laid;
         if !t.is_due() {
@@ -422,6 +433,7 @@ impl App {
         if let Some(why) = a.refusal {
             self.tell(why_not(why), false);
         }
+        self.keep_sizes();
         if once && !is_on {
             self.drop_tool();
         }
@@ -438,7 +450,8 @@ impl App {
             Ok((!drags).then(Vec::new))
         });
         // The next router does what the one before did not get to.
-        for ask in before.iter().flat_map(Lane::waiting) {
+        let waiting = before.iter().flat_map(Lane::waiting);
+        for ask in waiting.filter(|a| !matches!(a, Ask::Use(..))) {
             let begins = matches!(ask, Ask::Click { .. });
             self.route(ask.clone());
             if let Some(t) = self.laying_mut().filter(|_| begins) {
@@ -489,15 +502,45 @@ impl App {
     // The sizes
 
     fn use_ways(&mut self) {
-        let ways = &self.habits.ways;
-        let ask = Ask::Use(ways.settings(), ways.wish);
-        self.route(ask);
+        let mut wish = self.habits.ways.wish;
+        wish.width = wish.width.or(self.needed_width().map(|n| n.0));
+        let settings = self.habits.ways.settings();
+        if let Some(t) = self.laying_mut() {
+            t.wish = wish;
+        }
+        self.route(Ask::Use(settings, wish));
+    }
+
+    /// Tells the router when a track needs other sizes than before.
+    pub(crate) fn keep_sizes(&mut self) {
+        let Some(t) = self.laying().filter(|_| !self.is_dragging_copper()) else { return };
+        let chosen = self.habits.ways.wish.width;
+        if t.wish.width != chosen.or(self.needed_width().map(|n| n.0)) {
+            self.use_ways();
+        }
+    }
+
+    /// The net and layer of the track, or of what one could start at now, and what it starts at.
+    pub(crate) fn track_net(&self) -> Option<(NetId, Layer, Option<Place>)> {
+        let (t, doc) = (self.laying()?, self.doc.as_ref()?);
+        if let Some(l) = &t.laid {
+            return (l.net != NetId::NONE).then_some((l.net, l.layer, l.start));
+        }
+        let on = t.on?;
+        let net = match on.on(&doc.board) {
+            Item::Track(t) => t.net,
+            Item::Via(v) => v.net,
+            Item::Pad(_, p) => p.net,
+            _ => return None,
+        };
+        (net != NetId::NONE).then_some((net, t.layer, t.on))
     }
 
     /// Takes the next wider or narrower track.
     fn widen(&mut self, wider: bool) {
         let Some(t) = self.laying() else { return };
-        let now = self.habits.ways.wish.width.unwrap_or(t.width);
+        let chosen = self.habits.ways.wish.width;
+        let now = chosen.or(self.needed_width().map(|n| n.0)).unwrap_or(t.width);
         let Some(width) = step(&WIDTHS, now, wider) else { return };
         self.habits.ways.wish.width = Some(width);
         self.use_ways();
@@ -515,10 +558,12 @@ impl App {
 
     /// Marks where a click would go.
     pub(crate) fn track_mark(&mut self) {
-        let Some((at, caught)) = self.laying().and_then(|t| t.spot) else { return };
         if self.is_dragging_copper() {
             return;
         }
+        let marks = self.marks_of(self.track_tips().iter().map(|t| (t, false)));
+        self.mark(marks);
+        let Some((at, caught)) = self.laying().and_then(|t| t.spot) else { return };
         let k = self.ui.scale as f64;
         let [x, y] = self.camera.to_screen([at.x as f64, at.y as f64]);
         let r = if caught { 6.0 } else { 2.5 };
@@ -587,6 +632,7 @@ impl App {
         let short = |v: Nm| unit.length(v as f64).split(' ').next().unwrap_or("").to_owned();
         let via = if via.0 > 0 { format!("{} / {}", short(via.0), size(via.1)) } else { size(0) };
 
+        let needs = self.needed_width().map(|(w, s)| (w, s.width, why(&s.reason, doc)));
         let mut rest = area;
         let head = rest.cut_top(62.0).inset(theme::PADDING, 0.0);
         let kind = Area { y: head.y + 10.0, h: 18.0, ..head };
@@ -634,6 +680,15 @@ impl App {
             if self.ui.button(&format!("{label} more"), more, "+", false) {
                 resize = Some((label, Some(true)));
             }
+            // Why it is so wide, or how wide it should be.
+            if let Some((used, needed, why)) = needs.as_ref().filter(|_| label == "Width") {
+                let line = match width == *needed || (!is_chosen && used == needed) {
+                    true => why.clone(),
+                    false => format!("{}: {why}", unit.length(*needed as f64)),
+                };
+                let row = rest.cut_top(20.0).inset(theme::PADDING, 0.0);
+                self.ui.text(row, Side::Right, &line, text(theme::SMALL, theme::QUIET));
+            }
         }
         match resize {
             Some(("Width", Some(more))) => self.widen(more),
@@ -669,6 +724,20 @@ impl App {
             if self.ui.button(label, place, label, ways.mode == mode) && ways.mode != mode {
                 self.habits.ways.mode = mode;
                 self.use_ways();
+            }
+        }
+        rest.cut_top(10.0);
+        for tip in self.track_tips().to_vec() {
+            let mut line = rest.cut_top(theme::ROW).inset(theme::PADDING, 0.0);
+            let dot = line.cut_left(14.0);
+            let dot = Area::new(dot.x, dot.y + dot.h / 2.0 - 3.0, 6.0, 6.0);
+            self.ui.fill(dot, 3.0, color_of(tip.level));
+            self.ui.text(line, Side::Left, &tip.title, text(theme::BODY, theme::TEXT).semibold());
+            let says = Area { x: line.x, w: line.w, ..rest };
+            let used = self.ui.paragraph(says, &tip.says, 18.0, text(theme::SMALL, theme::QUIET));
+            rest.cut_top(used + 6.0);
+            if rest.h < theme::ROW + 18.0 {
+                break;
             }
         }
     }

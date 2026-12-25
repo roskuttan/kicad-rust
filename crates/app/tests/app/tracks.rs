@@ -287,3 +287,89 @@ fn a_track_can_be_pulled_like_a_line() {
     p.waits_for_the_router();
     assert!(ends_at(&tracks(&p, 1), mm(30.0, 10.0)));
 }
+
+/// A clock over a layer of ground that has a slot, and a clock pair of 100 ohms.
+fn fast() -> Person {
+    let slot = "(xy 1 1) (xy 29 1) (xy 29 35) (xy 31 35) (xy 31 1) (xy 59 1) (xy 59 39) (xy 1 39)";
+    let chip = |name: &str, x: i32| {
+        format!(
+            r#"(footprint "Package_DFN:QFN-56" (layer "F.Cu") (uuid "{name}") (at {x} 10)
+  (property "Reference" "{name}" (at 0 0) (layer "F.SilkS")) (property "Value" "CHIP" (at 0 0) (layer "F.Fab"))
+  (pad "1" smd rect (at 0 0) (size 0.3 0.2) (layers "F.Cu") (net 1 "/USB_D+") (pinfunction "USB_D+") (uuid "{name}1"))
+  (pad "2" smd rect (at 0 0.6) (size 0.3 0.2) (layers "F.Cu") (net 2 "/USB_D-") (pinfunction "USB_D-") (uuid "{name}2"))
+  (pad "3" smd rect (at 0 10) (size 0.3 0.2) (layers "F.Cu") (net 3 "/CLK") (pinfunction "CLK") (uuid "{name}3"))
+  (pad "4" smd rect (at 0 15) (size 0.3 0.2) (layers "F.Cu") (net 4 "GND") (pinfunction "GND") (uuid "{name}4")))"#
+        )
+    };
+    let text = format!(
+        r#"(kicad_pcb (version 20240108) (generator "test")
+  (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+  (setup (stackup
+    (layer "F.Cu" (type "copper") (thickness 0.035))
+    (layer "dielectric 1" (type "prepreg") (thickness 0.2) (epsilon_r 4.3))
+    (layer "In1.Cu" (type "copper") (thickness 0.0175))
+    (layer "dielectric 2" (type "core") (thickness 1.1) (epsilon_r 4.4))
+    (layer "In2.Cu" (type "copper") (thickness 0.0175))
+    (layer "dielectric 3" (type "prepreg") (thickness 0.2) (epsilon_r 4.3))
+    (layer "B.Cu" (type "copper") (thickness 0.035))))
+  (net 0 "") (net 1 "/USB_D+") (net 2 "/USB_D-") (net 3 "/CLK") (net 4 "GND")
+  (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts") (uuid "edge"))
+  {} {}
+  (zone (net 4) (net_name "GND") (layer "In1.Cu") (uuid "z1") (fill yes) (polygon (pts {slot}))
+    (filled_polygon (layer "In1.Cu") (pts {slot}))))"#,
+        chip("U1", 10),
+        chip("U2", 50)
+    );
+    let board = Board::parse(&text).unwrap();
+    let mut p = Person::at(Document::new("board.kicad_pcb".into(), board));
+    while p.app.is_looking_for_loose() {
+        p.wait(0.01);
+    }
+    p
+}
+
+impl Person {
+    fn waits_for_advice(&mut self) {
+        while self.app.is_routing() || self.app.is_advising() {
+            self.wait(0.01);
+        }
+    }
+}
+
+#[test]
+fn a_fast_track_gets_its_width_by_itself() {
+    let mut p = fast();
+    p.app.run(Command::Track);
+    p.points(10.0, 10.0);
+    p.waits_for_advice();
+    p.clicks(10.0, 10.0);
+    p.clicks(50.0, 10.0);
+    p.waits_for_advice();
+    let width = |p: &Person| p.doc().board.tracks[0].width;
+    assert!((210_000..=350_000).contains(&width(&p)), "{}", width(&p));
+    let needed = width(&p);
+    // What the person has chosen counts more.
+    p.app.run(Command::Undo);
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('w'));
+    p.clicks(50.0, 10.0);
+    p.waits_for_advice();
+    assert!(width(&p) > needed, "{needed}");
+}
+
+#[test]
+fn it_says_what_is_wrong_while_a_track_is_laid() {
+    let mut p = fast();
+    p.app.run(Command::Track);
+    p.clicks(10.0, 20.0);
+    p.points(25.0, 20.0);
+    p.waits_for_advice();
+    assert!(p.app.track_tips().is_empty(), "{:?}", p.app.track_tips());
+    p.points(45.0, 20.0);
+    p.waits_for_advice();
+    let keys: Vec<_> = p.app.track_tips().iter().map(|t| t.key).collect();
+    assert_eq!(keys, ["plane-gap"]);
+    p.points(25.0, 20.0);
+    p.waits_for_advice();
+    assert!(p.app.track_tips().is_empty());
+}
