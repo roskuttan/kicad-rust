@@ -808,6 +808,7 @@ dependencies = [
  "ecad-connect",
  "ecad-finding",
  "ecad-geom",
+ "ecad-library",
  "ecad-poly",
  "ecad-project",
  "ecad-rules",
