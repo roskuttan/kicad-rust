@@ -12,7 +12,7 @@ use markup::Event;
 
 const ITALIC_TILT: f64 = 1.0 / 8.0;
 /// Distance between lines, times the letter height.
-const LINE_PITCH: f64 = 1.68 * 0.9583;
+pub const LINE_PITCH: f64 = 1.68 * 0.9583;
 const OVERBAR_HEIGHT: f64 = 1.23;
 const SMALL_SIZE: f64 = 0.8;
 const SUBSCRIPT_DROP: f64 = 0.15;

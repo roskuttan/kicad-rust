@@ -14,6 +14,21 @@ pub struct Project {
     pub unit_separator: Option<char>,
     /// The name of the first unit: `A`, `a` or `1`.
     pub first_unit: char,
+    /// How far curves of a board may be off when they become straight lines, in millimetres.
+    pub max_error: Option<f64>,
+    /// Width of new lines on a board's fabrication layers, in millimetres.
+    pub fab_line_width: Option<f64>,
+    pub mask: MaskRules,
+}
+
+/// How solder mask and paste differ from the copper, in millimetres. Boards say this themselves,
+/// but early KiCad 6 kept it in the project, which then counts.
+#[derive(Debug, Clone, Default)]
+pub struct MaskRules {
+    pub margin: Option<f64>,
+    pub min_width: Option<f64>,
+    pub paste_margin: Option<f64>,
+    pub paste_ratio: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +53,9 @@ impl Project {
             top_sheets: Vec::new(),
             unit_separator: None,
             first_unit: 'A',
+            max_error: None,
+            fab_line_width: None,
+            mask: MaskRules::default(),
         }
     }
 
@@ -95,6 +113,18 @@ impl Project {
         let character = |v: &Value| v.as_u64().and_then(|v| char::from_u32(v as u32));
         self.unit_separator = character(&sch["subpart_id_separator"]).filter(|&c| c != '\0');
         self.first_unit = character(&sch["subpart_first_id"]).unwrap_or('A');
+        let board = &json["board"]["design_settings"];
+        self.max_error = board["rules"]["max_error"].as_f64();
+        self.fab_line_width = board["defaults"]["fab_line_width"].as_f64();
+        if board["meta"]["version"].as_u64().unwrap_or(0) < 2 {
+            let rule = |name| board["rules"][name].as_f64();
+            self.mask = MaskRules {
+                margin: rule("solder_mask_clearance"),
+                min_width: rule("solder_mask_min_width"),
+                paste_margin: rule("solder_paste_clearance"),
+                paste_ratio: rule("solder_paste_margin_ratio"),
+            };
+        }
     }
 
     /// The name of a unit as it appears behind a reference: `B` in `U1B`.

@@ -73,6 +73,13 @@ impl Board {
         let mut board = Board::parse(std::fs::read_to_string(path)?)?;
         board.path = path.to_owned();
         board.project = Project::beside(path);
+        let old = &board.project.mask;
+        let nm = |mm: f64| (mm * MM as f64) as Nm;
+        let margins = &mut board.margins;
+        margins.mask = old.margin.map(nm).or(margins.mask);
+        margins.paste = old.paste_margin.map(nm).or(margins.paste);
+        margins.paste_ratio = old.paste_ratio.or(margins.paste_ratio);
+        board.mask_min_width = old.min_width.map_or(board.mask_min_width, nm);
         Ok(board)
     }
 
@@ -94,6 +101,7 @@ impl Board {
             generator: String::new(),
             thickness: 1_600_000,
             margins: Margins::default(),
+            mask_min_width: 0,
             tented: (true, true),
             dash_ratio: 12.0,
             gap_ratio: 3.0,
@@ -158,6 +166,7 @@ impl Board {
                             .find(n, "pad_to_paste_clearance_ratio")
                             .and_then(|p| r.number(p, 0)),
                     };
+                    board.mask_min_width = r.length(n, "solder_mask_min_width").unwrap_or(0);
                     if let Some(p) = doc.find(n, "pcbplotparams") {
                         if let Some(v) = doc.find(p, "viasonmask") {
                             let open = matches!(r.word(v, 0), "yes" | "true");
@@ -183,10 +192,27 @@ impl Board {
             layers: r.layer_names,
             codes: r.net_codes,
         };
+        if board.layers.is_empty() {
+            board.layers = usual_layers();
+        }
         (board.nets, board.warnings) = (r.nets, r.warnings);
         items.put_in(&mut board);
         Ok(board)
     }
+}
+
+/// What KiCad gives a board that lists no layers.
+fn usual_layers() -> Vec<LayerDef> {
+    let user = (1..=4).filter_map(|n| Layer::from_name(&format!("User.{n}")));
+    (0..Layer::RESCUE.index())
+        .filter_map(Layer::from_index)
+        .filter(|l| !l.is_copper() || l.is_outer_copper())
+        .chain(user)
+        .map(|layer| {
+            let kind = if layer.is_copper() { "signal" } else { "user" };
+            LayerDef { layer, user_name: None, kind: kind.to_owned() }
+        })
+        .collect()
 }
 
 /// What the reader has to know again to read an item later.
@@ -452,9 +478,18 @@ impl<'a> Reader<'a> {
         id
     }
 
+    /// A net's name in today's spelling.
+    fn net_name(&self, node: NodeId, i: usize) -> String {
+        let name = self.text(node, i);
+        match self.version {
+            ..=since::LAST_TILDE_PAIRS => ecad_sexpr::markup::modern_overbars(&name),
+            _ => name,
+        }
+    }
+
     /// `(net 3 "GND")` at the top of files before KiCad 10.
     pub fn declare_net(&mut self, n: NodeId) {
-        let name = self.text(n, 1);
+        let name = self.net_name(n, 1);
         match self.word(n, 0).parse() {
             Ok(code) => {
                 let id = self.intern_net(name);
@@ -478,7 +513,7 @@ impl<'a> Reader<'a> {
             if code > 0 {
                 // KiCad trusts the name here if there is one.
                 if doc.arg(n, 1).is_some() {
-                    let name = self.text(n, 1);
+                    let name = self.net_name(n, 1);
                     return self.intern_net(name);
                 }
                 self.warn(n, format!("net {code} does not exist"));
@@ -710,10 +745,14 @@ impl<'a> Reader<'a> {
                 PadShape::Rect
             }
         };
-        let size = match doc.find(n, "size") {
+        let mut size = match doc.find(n, "size") {
             Some(s) => self.point(s),
             None => inherit.map_or(Pt::default(), |i| i.size),
         };
+        if size.x <= 0 || size.y <= 0 {
+            // As in KiCad, so that nothing downstream has to deal with pads of no size.
+            size = pt(1000, 1000);
+        }
         let offset = doc.find(n, "offset").map_or(Pt::default(), |o| self.point(o));
         PadCopper { shape, size, offset }
     }
@@ -788,12 +827,15 @@ impl<'a> Reader<'a> {
             via.position = self.point(at);
         }
         via.set_size(self.length(node, "size").unwrap_or(0));
-        via.drill = self.length(node, "drill").unwrap_or(0);
         if let Some(l) = doc.find(node, "layers") {
             let (a, b) = (self.text(l, 0), self.text(l, 1));
             (via.top, via.bottom) = (self.find_layer(l, &a), self.find_layer(l, &b));
         }
         via.net = self.net(node);
+        via.drill = match self.length(node, "drill") {
+            Some(d) => d,
+            None => self.class_drill(&via),
+        };
         via.locked = self.flag(node, "locked");
         via.tented = self.front_back(node, "tenting");
         via.unconnected = self.unconnected(node);
@@ -811,6 +853,26 @@ impl<'a> Reader<'a> {
             }
         }
         via
+    }
+
+    /// Boards up to KiCad 4 leave a via's hole to its net class.
+    fn class_drill(&self, via: &Via) -> Nm {
+        let doc = self.doc;
+        let name = self.nets.get(via.net.0 as usize).map_or("", String::as_str);
+        let has_net = |&class: &NodeId| {
+            doc.find_all(class, "add_net").any(|n| self.net_name(n, 0) == name)
+        };
+        let classes = || doc.find_all(doc.root(), "net_class");
+        let (word, usual) = match via.kind {
+            ViaKind::Micro => ("uvia_drill", 100_000),
+            _ => ("via_drill", 300_000),
+        };
+        classes()
+            .find(has_net)
+            .or(classes().next())
+            .and_then(|class| doc.find(class, word))
+            .and_then(|n| parse_mm(doc.raw(doc.arg(n, 0)?)))
+            .unwrap_or(usual)
     }
 
     pub fn chain(&mut self, pts: NodeId) -> Chain {
@@ -849,7 +911,7 @@ impl<'a> Reader<'a> {
         let mut net = self.net(node);
         // The number was not always kept up to date in old files. The name wins.
         if let Some(n) = doc.find(node, "net_name") {
-            let name = self.text(n, 0);
+            let name = self.net_name(n, 0);
             if !name.is_empty() && self.nets[net.0 as usize] != name {
                 net = self.intern_net(name);
             }
@@ -945,8 +1007,14 @@ impl<'a> Reader<'a> {
                 // KiCad 5 and older: the centre, the start and an angle, clockwise on screen.
                 (center, start, None) => {
                     let sweep = doc.find(node, "angle").and_then(|n| self.number(n, 0))?;
-                    let turned = |by: f64| (start - center).vec().rotated(Angle(-by)).round() + center;
-                    Geometry::Arc(Arc { start, mid: turned(sweep / 2.0), end: turned(sweep) })
+                    let turned = |p: Pt, by: f64| (p - center).vec().rotated(Angle(-by)).round() + center;
+                    let end = turned(start, sweep);
+                    // KiCad finds the middle from the rounded ends, clockwise.
+                    let (from, to) = if sweep < 0.0 { (end, start) } else { (start, end) };
+                    let at = |p: Pt| ((p - center).y as f64).atan2((p - center).x as f64).to_degrees();
+                    let whole = (at(to) - at(from)).rem_euclid(360.0);
+                    let mid = turned(from, if whole == 0.0 { 180.0 } else { whole / 2.0 });
+                    Geometry::Arc(Arc { start, mid, end })
                 }
             },
             "poly" => {

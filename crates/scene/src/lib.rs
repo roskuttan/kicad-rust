@@ -14,8 +14,10 @@ mod text;
 
 pub use board::{build, build_again};
 pub use dimension::Drawing as DimensionDrawing;
-pub use text::shown;
+pub use flash::Copper;
+pub use pad::{mask_growth, paste_growth};
 pub use sink::{Counts, Memory};
+pub use text::{shown, text_angle, text_pen, text_style};
 
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Nm, Pt, Rect};

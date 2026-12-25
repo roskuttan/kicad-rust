@@ -27,6 +27,8 @@ pub struct Board {
     pub generator: String,
     pub thickness: Nm,
     pub margins: Margins,
+    /// Openings in the solder mask that would leave less than this between them are joined.
+    pub mask_min_width: Nm,
     /// Whether solder mask covers vias on the front and on the back.
     pub tented: (bool, bool),
     /// Lengths of dashes and gaps, in line widths.
