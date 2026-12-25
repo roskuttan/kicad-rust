@@ -1,6 +1,7 @@
 //! The desktop app: a window that shows a board, with its own interface drawn on the graphics
 //! card.
 
+mod add_parts;
 mod advice;
 pub mod app;
 mod arrival;
@@ -34,7 +35,8 @@ mod lay;
 mod lessons;
 mod line;
 mod link;
-pub mod loose;
+pub mod looking;
+mod loose;
 pub mod make;
 mod measure;
 mod mini;

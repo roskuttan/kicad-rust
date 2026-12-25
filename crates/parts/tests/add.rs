@@ -174,3 +174,46 @@ fn bad_files_do_no_harm() {
     assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
     assert_eq!(std::fs::read_dir(folder.0.join("own")).unwrap().count(), 2);
 }
+
+/// A resistor with one pin and its footprint, as libraries of Altium.
+const FOREIGN: [(&str, &[u8]); 2] = [
+    ("Res.SchLib", include_bytes!("data/Res.SchLib")),
+    ("Res.PcbLib", include_bytes!("data/Res.PcbLib")),
+];
+
+#[test]
+fn libraries_of_altium_become_parts() {
+    let folder = Folder::new("altium");
+    let mut found = Found::default();
+    FOREIGN.iter().for_each(|(name, bytes)| found.add(name, bytes));
+    assert!(found.left_out.is_empty(), "{:?}", found.left_out);
+    let added = Store::at(&folder.0).add(&found, Same::KeepBoth).unwrap();
+    let names: Vec<_> = added.iter().map(|a| (&*a.name, a.footprint.as_deref())).collect();
+    assert_eq!(names, [("My_Parts:Res", Some("My_Parts:Pad_One"))]);
+    assert!(folder.libraries().footprint("My_Parts:Pad_One").is_ok());
+}
+
+#[test]
+fn files_of_kicad_in_a_zip_win_over_those_of_others() {
+    let own = [
+        ("KiCad/ABC.kicad_sym", symbol("ABC", "SOT95", &[1, 2]).into_bytes()),
+        ("KiCad/SOT95.kicad_mod", footprint("SOT95", "").into_bytes()),
+    ];
+    let [symbols, footprints] = FOREIGN.map(|(name, bytes)| (name, bytes.to_vec()));
+    let pack = |files: &[(&str, Vec<u8>)]| {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in files {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    };
+    // Whatever comes first in it.
+    let both = [symbols.clone(), own[0].clone(), own[1].clone(), footprints];
+    let mut found = Found::default();
+    found.add("both.zip", &pack(&both));
+    assert!(found.symbols.keys().eq(["ABC"]) && found.footprints.keys().eq(["SOT95"]));
+    // Another download has nothing to do with that one.
+    found.add("other.zip", &pack(&[symbols]));
+    assert!(found.symbols.keys().eq(["ABC", "Res"]));
+}

@@ -4,6 +4,7 @@ use crate::app::{App, Request, Wake};
 use crate::gpu::Stage;
 use crate::input::{self, Event, Key};
 use crate::kept::Kept;
+use crate::looking::Looking;
 use crate::prefs::{self, Card};
 use crate::question::Next;
 use crate::recent;
@@ -24,18 +25,20 @@ pub type Error = Box<dyn std::error::Error>;
 enum Call {
     Redraw,
     Open(PathBuf),
+    Parts(Vec<PathBuf>),
     Create(PathBuf),
     SaveScript(PathBuf),
     Cards(Vec<Card>),
 }
 
 /// Opens the window and stays until it is closed.
-pub fn run(file: Option<PathBuf>) -> Result<(), Error> {
+pub fn run(file: Option<PathBuf>, looks_only: bool) -> Result<(), Error> {
     let events = EventLoop::<Call>::with_user_event().build()?;
     let mut shell = Shell {
         proxy: events.create_proxy(),
         display: events.owned_display_handle(),
         file,
+        looks_only,
         started: Instant::now(),
         open: None,
         failed: None,
@@ -51,6 +54,7 @@ struct Shell {
     proxy: EventLoopProxy<Call>,
     display: winit::event_loop::OwnedDisplayHandle,
     file: Option<PathBuf>,
+    looks_only: bool,
     started: Instant,
     open: Option<Open>,
     failed: Option<Error>,
@@ -123,6 +127,9 @@ impl Shell {
         app.home = crate::welcome::home();
         app.rescue = recent::own_file("unsaved", "XDG_STATE_HOME", ".local/state")
             .and_then(|folder| Rescue::new(&folder).ok());
+        if self.looks_only {
+            app.looking = Looking::Chosen;
+        }
         if let Some(file) = &self.file {
             app.open(file.clone());
         }
@@ -206,6 +213,7 @@ impl Open {
                     let dialog = rfd::AsyncFileDialog::new().set_title("Open a script");
                     self.ask(proxy, script_dialog(dialog, folder), false);
                 }
+                Request::ChooseParts => self.choose_parts(proxy),
                 Request::NameScript(folder, name) => {
                     let dialog = rfd::AsyncFileDialog::new().set_title("Save the script");
                     let dialog = dialog.set_file_name(format!("{name}.kern"));
@@ -306,6 +314,29 @@ impl Open {
         });
     }
 
+    /// Asks for files with parts.
+    fn choose_parts(&mut self, proxy: &EventLoopProxy<Call>) {
+        if self.choosing {
+            return;
+        }
+        self.choosing = true;
+        // Some systems tell large and small letters apart.
+        let all = crate::add_parts::ENDINGS.iter();
+        let all: Vec<String> =
+            all.flat_map(|e| [(*e).to_owned(), e.to_lowercase(), e.to_uppercase()]).collect();
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Add downloaded parts")
+            .add_filter("Zips of part sites, libraries, symbols and footprints", &all)
+            .set_parent(&self.window);
+        let answer = dialog.pick_files();
+        let proxy = proxy.clone();
+        std::thread::spawn(move || {
+            let files = pollster::block_on(answer).unwrap_or_default();
+            let files = files.iter().map(|f| f.path().to_owned()).collect();
+            let _ = proxy.send_event(Call::Parts(files));
+        });
+    }
+
     /// Asks for a script, or for a file to save one in.
     fn ask(&mut self, proxy: &EventLoopProxy<Call>, dialog: rfd::AsyncFileDialog, save: bool) {
         if self.choosing {
@@ -399,6 +430,10 @@ impl ApplicationHandler<Call> for Shell {
                 if !path.as_os_str().is_empty() {
                     open.events.push(Event::File(path));
                 }
+            }
+            Call::Parts(files) => {
+                open.choosing = false;
+                open.events.extend(files.into_iter().map(Event::File));
             }
             Call::Create(path) => {
                 open.choosing = false;

@@ -3,11 +3,11 @@
 use crate::item::{curve, ring_of};
 use crate::line::distance_sq;
 use crate::polygon::Curves;
-use crate::{ArcLine, crossing};
+use crate::{ArcLine, crossing, nearest_points};
 use ecad_board::{Board, Footprint, Geometry, Layer, PadStack, Shape};
 use ecad_geom::{Angle, Arc, Nm, Pt, Rect, pt};
 use ecad_poly::angle::rotated;
-use ecad_poly::{Corners, Fit, PolySet, Ring, Segment, arc_points, edges, ring_contains};
+use ecad_poly::{Corners, Fit, PolySet, Ring, Segment, arc_points, edges, resized, ring_contains};
 use ecad_sexpr::NodeId;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -291,8 +291,33 @@ impl Closer<'_> {
             f.kind == FaultKind::Open && (f.drawings == pair || f.drawings == [pair[1], pair[0]])
         });
         if !is_known {
-            self.fault(FaultKind::Open, Some(a), Some(b), p);
+            self.fault(FaultKind::Open, Some(a), Some(b), self.gap(a, b).unwrap_or(p));
         }
+    }
+
+    /// The middle of the gap between two drawings, or of a drawing that is alone.
+    fn gap(&self, a: usize, b: usize) -> Option<Pt> {
+        let [one, other] = [a, b].map(|s| self.lines(s));
+        let pairs = one.iter().flat_map(|a| other.iter().map(move |b| nearest_points(a, b)));
+        let (from, to, _) = pairs.min_by_key(|n| n.2)?;
+        let [w1, w2] = [a, b].map(|s| self.shapes[s].width / 2);
+        let (from, to) = (from + resized(to - from, w1), to + resized(from - to, w2));
+        let half = |a: Nm, b: Nm| ((a as i64 + b as i64) / 2) as Nm;
+        Some(pt(half(from.x, to.x), half(from.y, to.y)))
+    }
+
+    /// The straight pieces of a drawing.
+    fn lines(&self, shape: usize) -> Vec<Segment> {
+        let geometry = &self.shapes[shape].geometry;
+        let points = match geometry {
+            Geometry::Line(a, b) => vec![*a, *b],
+            Geometry::Arc(arc) => arc_points(arc, 0, self.max_error),
+            _ => match whole(geometry, self.max_error) {
+                Some(ring) => return edges(&ring).collect(),
+                None => curve(geometry, self.max_error),
+            },
+        };
+        points.windows(2).map(|w| Segment { a: w[0], b: w[1] }).collect()
     }
 
     fn owner(&self, s: &Segment) -> Option<usize> {
@@ -456,15 +481,31 @@ pub fn board_area(board: &Board, max_error: Nm) -> Closed {
 
 /// The same, with a guess to take if the drawings are not closed.
 pub fn board_area_or(board: &Board, max_error: Nm, guess: impl FnOnce() -> Rect) -> Closed {
-    area_of(board, |_| true, max_error, guess)
+    area_of(board, |_| true, max_error, |_| rectangle(guess()))
+}
+
+/// The same for a check of the board: an outline that crosses itself still has an area.
+pub fn board_outline(board: &Board, max_error: Nm) -> Closed {
+    area_of(board, |_| true, max_error, |area| area)
 }
 
 /// The same with the drawings of only some footprints, for when the others are to be moved.
 pub fn board_area_with(board: &Board, counts: impl Fn(&Footprint) -> bool, max_error: Nm) -> Closed {
-    area_of(board, counts, max_error, || Rect::EMPTY)
+    area_of(board, counts, max_error, |_| PolySet::new())
 }
 
-fn area_of(board: &Board, counts: impl Fn(&Footprint) -> bool, max_error: Nm, guess: impl FnOnce() -> Rect) -> Closed {
+fn rectangle(r: Rect) -> PolySet {
+    let corners = vec![r.min, pt(r.min.x, r.max.y), r.max, pt(r.max.x, r.min.y)];
+    if r.min.x < r.max.x && r.min.y < r.max.y { corners.into() } else { PolySet::new() }
+}
+
+/// `mend` gives the area to use instead of one that is not good.
+fn area_of(
+    board: &Board,
+    counts: impl Fn(&Footprint) -> bool,
+    max_error: Nm,
+    mend: impl FnOnce(PolySet) -> PolySet,
+) -> Closed {
     let on_edge = |s: &&Shape| s.layers.contains(Layer::EDGE);
     let mut cut = PolySet::new();
     let mut used = HashSet::new();
@@ -488,9 +529,7 @@ fn area_of(board: &Board, counts: impl Fn(&Footprint) -> bool, max_error: Nm, gu
     let mut out = close(&edge, max_error, EDGE_GAP, true);
     out.is_good &= !edge.is_empty();
     if !out.is_good || out.area.is_empty() {
-        let r = guess();
-        let corners = vec![r.min, pt(r.min.x, r.max.y), r.max, pt(r.max.x, r.min.y)];
-        out.area = if r.min.x < r.max.x && r.min.y < r.max.y { corners.into() } else { PolySet::new() };
+        out.area = mend(out.area);
     }
     if !cut.is_empty() {
         cut.simplify();

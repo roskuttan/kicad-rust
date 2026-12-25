@@ -56,6 +56,7 @@ impl App {
             || self.prefs_open
             || self.making.is_some()
             || self.arrival.is_some()
+            || self.adding.is_open()
             || self.numbering.is_some()
             || self.question.is_some()
             || self.menu.is_some();
@@ -97,6 +98,7 @@ impl App {
         self.show_prefs(window);
         self.show_making(window);
         self.show_arrival(window);
+        self.show_new_parts(window);
         self.show_numbering(window);
         self.search(window);
         self.ask(window);
@@ -104,7 +106,7 @@ impl App {
             let area = window.inset(6.0, 6.0);
             self.ui.frame(area, theme::RADIUS, theme::GROUND.fade(0.6), theme::TEXT);
             let style = text(theme::LARGE, theme::TEXT).semibold();
-            self.ui.text(area, Side::Center, "Drop to open", style);
+            self.ui.text(area, Side::Center, "Drop to open a design, or to add parts", style);
         }
     }
 
@@ -145,22 +147,29 @@ impl App {
         row.cut_left(12.0);
 
         let flipped = self.camera.flipped();
-        let mut tools = vec![
-            (Icon::Undo, undo, false, Command::Undo),
-            (Icon::Redo, redo, false, Command::Redo),
-            (Icon::Fit, true, false, Command::Fit),
-        ];
+        let looks_only = self.looks_only();
+        let mut tools = Vec::new();
+        if !looks_only {
+            tools.push((Icon::Undo, undo, false, Command::Undo));
+            tools.push((Icon::Redo, redo, false, Command::Redo));
+        }
+        tools.push((Icon::Fit, true, false, Command::Fit));
         if on_board {
             tools.push((Icon::Flip, true, flipped, Command::Flip));
             tools.push((Icon::Cube, true, self.in_space(), Command::Space));
         }
-        if project {
+        if project && !looks_only {
             tools.push((Icon::Update, true, self.behind, Command::Update));
         }
-        tools.push((Icon::Save, unsaved, unsaved, Command::Save));
+        if unsaved || !looks_only {
+            tools.push((Icon::Save, unsaved, unsaved, Command::Save));
+        }
         tools.push((Icon::Panels, true, false, Command::Panels));
         let place = row.cut_right(tools.len() as f32 * TOOL + 4.0);
         self.tools(place.inset(0.0, 4.0), &tools);
+        if looks_only {
+            self.looking_sign(&mut row);
+        }
 
         // In a narrow window the search shrinks to its icon first, then the name.
         let style = text(theme::BODY, theme::TEXT).semibold();
@@ -326,7 +335,7 @@ impl App {
         } else if self.guide.is_open() && self.guide.run().is_some() {
             self.tasks(rest);
         } else if sheets.is_some() {
-            if self.on_schematic() && rest.h > 2.0 * App::FIRST_PARTS {
+            if self.on_schematic() && !self.looks_only() && rest.h > 2.0 * App::FIRST_PARTS {
                 let first = rest.cut_top(App::FIRST_PARTS);
                 self.first_parts(first);
                 self.ui.fill(rest.cut_top(1.0), 0.0, theme::GROUND);

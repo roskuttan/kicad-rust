@@ -1,6 +1,6 @@
 //! Writes netlists the way `kicad-cli sch export netlist` does.
 
-use crate::components::{Audience, Component};
+use crate::components::{Audience, Component, ComponentVariant};
 use crate::design::Design;
 use crate::nets::Nets;
 use ecad_sexpr::{Doc, NodeId};
@@ -17,6 +17,15 @@ impl Nets {
         let components: Vec<NodeId> =
             design.components(self, Audience::Board).iter().map(|c| w.component(c)).collect();
         let components = w.list("components", components);
+        let variants = design.variants().into_iter().map(|v| {
+            let mut items = vec![w.field("name", &v.name)];
+            if !v.description.is_empty() {
+                items.push(w.field("description", &v.description));
+            }
+            w.list("variant", items)
+        });
+        let variants = variants.collect();
+        let variants = w.list("variants", variants);
         let mut nets = Vec::new();
         for (i, net) in self.all.iter().filter(|n| !n.nodes.is_empty()).enumerate() {
             let mut list =
@@ -34,6 +43,7 @@ impl Nets {
         }
         let nets = w.list("nets", nets);
         doc.append(doc.root(), components);
+        doc.append(doc.root(), variants);
         doc.append(doc.root(), nets);
         doc.write(Default::default())
     }
@@ -62,6 +72,39 @@ impl Writer<'_> {
         self.list("property", items)
     }
 
+    fn fields(&mut self, fields: &[(String, String)]) -> NodeId {
+        let fields = fields.iter().map(|(name, value)| {
+            let mut items = vec![self.field("name", name)];
+            if !value.is_empty() {
+                items.push(self.doc.new_str(value));
+            }
+            self.list("field", items)
+        });
+        let fields = fields.collect();
+        self.list("fields", fields)
+    }
+
+    fn variant(&mut self, v: &ComponentVariant) -> NodeId {
+        let mut out = vec![self.field("name", &v.name)];
+        for (name, on) in [
+            ("dnp", v.dnp),
+            ("exclude_from_bom", v.in_bom.map(|on| !on)),
+            ("exclude_from_sim", v.in_simulation.map(|on| !on)),
+            ("exclude_from_pos_files", v.in_position_files.map(|on| !on)),
+        ] {
+            if let Some(on) = on {
+                out.push(self.property(name, Some(if on { "1" } else { "0" })));
+            }
+        }
+        if let Some(id) = &v.lib_id {
+            out.push(self.property("symbol_override", Some(id)));
+        }
+        if !v.fields.is_empty() {
+            out.push(self.fields(&v.fields));
+        }
+        self.list("variant", out)
+    }
+
     fn component(&mut self, c: &Component) -> NodeId {
         let mut out = vec![self.field("ref", &c.reference), self.field("value", &c.value)];
         let field = |name: &str| c.fields.iter().find(|(n, _)| n == name).map_or("", |(_, v)| v);
@@ -74,15 +117,8 @@ impl Writer<'_> {
                 out.push(self.field(head, value));
             }
         }
-        let fields = c.fields.iter().map(|(name, value)| {
-            let mut items = vec![self.field("name", name)];
-            if !value.is_empty() {
-                items.push(self.doc.new_str(value));
-            }
-            self.list("field", items)
-        });
-        let fields = fields.collect();
-        out.push(self.list("fields", fields));
+        let fields = self.fields(&c.fields);
+        out.push(fields);
         let (library, name) = c.lib_id.split_once(':').unwrap_or(("", &c.lib_id));
         let source = vec![
             self.field("lib", library),
@@ -103,6 +139,10 @@ impl Writer<'_> {
             if given {
                 out.push(self.property(name, None));
             }
+        }
+        if !c.variants.is_empty() {
+            let variants = c.variants.iter().map(|v| self.variant(v)).collect();
+            out.push(self.list("variants", variants));
         }
         if !c.keywords.is_empty() {
             out.push(self.property("ki_keywords", Some(&c.keywords)));

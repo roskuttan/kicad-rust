@@ -191,20 +191,7 @@ impl Settings {
     /// Saves them in the project file next to the schematic, and makes one if there is none.
     pub fn save(&self, design: &Design) -> io::Result<()> {
         let Some((page, _)) = design.pages.first() else { return Ok(()) };
-        let file = page.with_extension("kicad_pro");
-        let mut json: Value = match std::fs::read(&file) {
-            Ok(text) => serde_json::from_slice(&text)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let name = file.file_name().unwrap_or_default().to_string_lossy();
-                serde_json::json!({ "meta": { "filename": name, "version": 3 } })
-            }
-            Err(e) => return Err(e),
-        };
-        self.write(&mut json);
-        // Never leaves half a file behind.
-        let beside = file.with_extension("kicad_pro.new");
-        std::fs::write(&beside, format!("{json:#}\n"))?;
-        std::fs::rename(beside, file)
+        ecad_project::change_file(page, |json| self.write(json))
     }
 
     /// Decides that a finding is fine, and why. Later checks still list it, as excluded.

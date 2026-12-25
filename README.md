@@ -31,6 +31,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `script` | Scripts that read and change boards and schematics, in [PartScript](https://github.com/roskuttan/PartScript). The guides for [boards](crates/script/GUIDE.md) and [schematics](crates/script/SHEET_GUIDE.md) are also for language models. In the app, F9 opens a panel to write and run them |
 | `space` | The board as a body in space, and where the models of its parts stand |
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
+| `blocks` | Turns parts of a schematic into a block with pins, uses blocks again, and keeps them for other projects in KiCad's own form |
 | `library` | All symbols and footprints of the KiCad libraries in one small file inside the program, a search that understands order numbers and typing mistakes, and the libraries of a project |
 | `package` | Footprints from the dimensions of a package and symbols from a pasted table of pins, as datasheets give them |
 | `parts` | The parts of the user: takes over downloaded zips and KiCad files, new and old, and keeps symbol, footprint and 3D model together |

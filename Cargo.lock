@@ -583,6 +583,7 @@ dependencies = [
  "ecad-guide",
  "ecad-library",
  "ecad-neat",
+ "ecad-parts",
  "ecad-project",
  "ecad-render",
  "ecad-render3d",
@@ -633,6 +634,7 @@ dependencies = [
  "ecad-board",
  "ecad-compute",
  "ecad-connect",
+ "ecad-fill",
  "ecad-geom",
  "ecad-poly",
  "ecad-rules",
@@ -648,6 +650,20 @@ version = "0.1.0"
 dependencies = [
  "datamatrix",
  "qrcode",
+]
+
+[[package]]
+name = "ecad-blocks"
+version = "0.1.0"
+dependencies = [
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-helper",
+ "ecad-library",
+ "ecad-neat",
+ "ecad-project",
+ "ecad-schematic",
+ "ecad-sexpr",
 ]
 
 [[package]]
@@ -668,6 +684,7 @@ dependencies = [
  "ecad-advice",
  "ecad-arrange",
  "ecad-autoroute",
+ "ecad-blocks",
  "ecad-board",
  "ecad-compute",
  "ecad-drc",
@@ -680,6 +697,8 @@ dependencies = [
  "ecad-intent",
  "ecad-library",
  "ecad-neat",
+ "ecad-package",
+ "ecad-parts",
  "ecad-render",
  "ecad-roles",
  "ecad-rules",
@@ -765,6 +784,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-eagle"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "ecad-sexpr",
+ "ecad-text",
+]
+
+[[package]]
 name = "ecad-edit"
 version = "0.1.0"
 dependencies = [
@@ -780,6 +810,7 @@ dependencies = [
  "ecad-finding",
  "ecad-geom",
  "ecad-library",
+ "ecad-project",
  "ecad-schematic",
  "ecad-sexpr",
  "rayon",
@@ -834,6 +865,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-altium",
  "ecad-board",
+ "ecad-eagle",
  "ecad-erc",
  "ecad-fill",
  "ecad-import",
@@ -956,6 +988,7 @@ dependencies = [
 name = "ecad-parts"
 version = "0.1.0"
 dependencies = [
+ "ecad-formats",
  "ecad-library",
  "ecad-sexpr",
  "flate2",

@@ -10,6 +10,7 @@ rust-version.workspace = true
 ecad-finding.workspace = true
 ecad-geom.workspace = true
 ecad-library.workspace = true
+ecad-project.workspace = true
 ecad-schematic.workspace = true
 ecad-sexpr.workspace = true
 rayon.workspace = true

@@ -1,5 +1,6 @@
 //! Uses the app as a person would, without a window.
 
+mod add_parts;
 mod arrival;
 mod asked;
 mod auto;
@@ -11,6 +12,7 @@ mod filling;
 mod guide;
 mod hand;
 mod lay;
+mod looking;
 mod loose;
 mod make;
 mod number;

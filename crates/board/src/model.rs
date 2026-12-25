@@ -1,10 +1,11 @@
 use ecad_edit::History;
 use crate::layer::{Layer, LayerSet};
 use crate::read::Names;
+use crate::variants::Difference;
 pub use ecad_barcode::{Correction, Kind as BarcodeKind};
 use ecad_geom::{Angle, Arc, Chain, Nm, Pt, Transform};
 pub use ecad_geom::{EndShape, Fill, Geometry, HAlign, LineEnd, LineStyle, Stroke, VAlign};
-use ecad_project::{Pictures, Project};
+use ecad_project::{Pictures, Project, Variant};
 use ecad_sexpr::{Doc, NodeId};
 use std::path::PathBuf;
 
@@ -46,6 +47,10 @@ pub struct Board {
     pub project: Project,
     /// Names usable as `${NAME}` in texts, as the project had them when the board was saved.
     pub properties: Vec<(String, String)>,
+    /// The variants that the file lists, see [`Board::variants`].
+    pub(crate) listed_variants: Vec<Variant>,
+    /// The chosen variant.
+    pub(crate) variant: String,
     pub layers: Vec<LayerDef>,
     pub nets: Vec<String>,
     pub footprints: Vec<Footprint>,
@@ -135,6 +140,9 @@ pub struct Footprint {
     pub dimensions: Vec<Dimension>,
     pub barcodes: Vec<Barcode>,
     pub others: Vec<(String, NodeId)>,
+    /// What is different in which variant. If one is chosen for the board, the attributes and
+    /// fields above are those of it.
+    pub variants: Vec<Difference>,
 }
 
 impl Board {

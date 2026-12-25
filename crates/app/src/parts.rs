@@ -1,7 +1,7 @@
 //! Putting parts on a page: the window to choose a symbol or a footprint, and the part that
 //! hangs on the pointer.
 
-use crate::app::{App, Command, Wake};
+use crate::app::{App, Command, Request, Wake};
 use crate::document::{Document, Target};
 use crate::drawing::{Drawing, Tool, only_named};
 use crate::icons::Icon;
@@ -455,6 +455,9 @@ impl App {
 
     /// Hangs a part on the pointer as soon as the libraries have been read.
     pub(crate) fn take_part(&mut self, id: &str) {
+        if self.refuses() {
+            return;
+        }
         self.ui.unfocus();
         self.choose_part(id.starts_with("power:"));
         if let Some(c) = &mut self.chooser {
@@ -572,8 +575,6 @@ impl App {
         match taken {
             Err(e) => self.tell(format!("This part cannot be used: {e}"), true),
             Ok(sample) => {
-                self.select(Vec::new());
-                self.drag = None;
                 let tool =
                     if matches!(chooser.kind, Kind::Power) { Tool::Power } else { Tool::Part };
                 let mut held = Held::new(sample, hit.value.clone(), footprint);
@@ -581,12 +582,24 @@ impl App {
                     held.footprint = p.footprint.clone().or(held.footprint);
                     held.fields = fields_of(p);
                 }
-                self.drawing = Some(Drawing::holding(tool, held));
-                self.show_in_hand();
-                if let Some(p) = self.pointer {
-                    self.draw_to(p);
-                }
+                self.take_up(tool, held);
             }
+        }
+    }
+
+    /// Hangs a part on the pointer that was not chosen from the libraries.
+    pub(crate) fn hang(&mut self, sample: Sample) {
+        self.drop_tool();
+        self.take_up(Tool::Part, Held::new(Arc::new(sample), None, None));
+    }
+
+    fn take_up(&mut self, tool: Tool, held: Held) {
+        self.select(Vec::new());
+        self.drag = None;
+        self.drawing = Some(Drawing::holding(tool, held));
+        self.show_in_hand();
+        if let Some(p) = self.pointer {
+            self.draw_to(p);
         }
     }
 
@@ -645,7 +658,8 @@ impl App {
         let w = 880.0f32.min(window.w - 24.0);
         let h = 560.0f32.min(window.h - 24.0);
         let area = Area::new((window.w - w) / 2.0, ((window.h - h) * 0.4).max(12.0), w, h);
-        let view = h - 52.0 - 12.0;
+        let foot = if matches!(c.kind, Kind::Part) { 34.0 } else { 0.0 };
+        let view = h - 52.0 - 12.0 - foot;
         for key in std::mem::take(&mut self.ui.input.keys) {
             let last = c.found.len().saturating_sub(1);
             match key {
@@ -690,6 +704,19 @@ impl App {
         rest = rest.inset(0.0, 6.0);
 
         let side = rest.cut_right(if w > 620.0 { 340.0 } else { 0.0 });
+        if matches!(c.kind, Kind::Part) {
+            let mut foot = rest.cut_bottom(34.0);
+            self.ui.fill(Area { h: 1.0, ..foot }, 0.0, theme::PANEL_EDGE);
+            foot = foot.inset(12.0, 0.0);
+            foot.cut_top(6.0);
+            let more = foot.cut_right(150.0);
+            if self.ui.side_button("add parts", more, "Add downloaded parts") {
+                self.requests.push(Request::ChooseParts);
+            }
+            let quiet = text(theme::SMALL, theme::QUIET);
+            let words = "Not here? Drop a part file on the window";
+            self.ui.text(foot, Side::Left, words, quiet);
+        }
         let list = rest;
         if c.found.is_empty() {
             let place = Area { h: ROW, ..list };

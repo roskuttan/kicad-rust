@@ -23,12 +23,16 @@ pub struct Design {
     /// The file is one of KiCad 5 or older. All pages have the paths that they should be saved
     /// at, and none is there yet.
     pub is_converted: bool,
+    /// The chosen variant, or nothing.
+    pub(crate) variant: String,
     tops: Vec<Top>,
     /// Pages that are not read from their files. Only while loading.
     known: Vec<(PathBuf, Page)>,
     /// Which pages each change was made on, for undo and redo.
     pub(crate) undo: Vec<Vec<usize>>,
     pub(crate) redo: Vec<Vec<usize>>,
+    /// Pages that were added, with how long `undo` was with that change.
+    pub(crate) made: Vec<(usize, usize)>,
 }
 
 /// A page that is on no other page.
@@ -56,6 +60,8 @@ pub struct Sheet {
     pub depth: usize,
     /// The parts on this sheet, as a range in `Design::parts`.
     pub parts: std::ops::Range<usize>,
+    /// The box that stands for it, if the chosen variant changes it.
+    pub(crate) own: Option<Box<SheetSymbol>>,
 }
 
 /// A symbol on a sheet, with what depends on the sheet.
@@ -67,6 +73,9 @@ pub struct Part {
     pub unit: u32,
     /// The value with its text variables replaced.
     pub value: String,
+    /// The symbol and the value without a variant, if the chosen one changes the part.
+    pub(crate) own: Option<Box<Symbol>>,
+    pub(crate) plain_value: Option<String>,
 }
 
 /// A pin of a part, where it is on the page.
@@ -125,10 +134,12 @@ impl Design {
             parts: Vec::new(),
             warnings: Vec::new(),
             is_converted: false,
+            variant: String::new(),
             tops: Vec::new(),
             known: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
+            made: Vec::new(),
         }
     }
 
@@ -216,9 +227,13 @@ impl Design {
                 number: String::new(),
                 depth: 1,
                 parts: 0..0,
+                own: None,
             });
         }
         self.sort_sheets();
+        if !self.variant.is_empty() {
+            self.vary_sheets();
+        }
         self.place_parts();
     }
 
@@ -231,8 +246,9 @@ impl Design {
         self.tops.first().map_or(0, |t| self.pages[t.page].1.version)
     }
 
-    pub fn symbol(&self, part: &Part) -> &Symbol {
-        &self.page(part.sheet).symbols[part.symbol]
+    /// The symbol of a part, as it is in the chosen variant.
+    pub fn symbol<'a>(&'a self, part: &'a Part) -> &'a Symbol {
+        part.own.as_deref().unwrap_or(&self.page(part.sheet).symbols[part.symbol])
     }
 
     /// The sheet behind the sheet symbol with this index.
@@ -241,9 +257,9 @@ impl Design {
     }
 
     /// The pins of the unit that this part is, in the order of the library.
-    pub fn pins(&self, part: &Part) -> impl Iterator<Item = PlacedPin<'_>> {
+    pub fn pins<'a>(&'a self, part: &'a Part) -> impl Iterator<Item = PlacedPin<'a>> {
         let page = self.page(part.sheet);
-        let symbol = &page.symbols[part.symbol];
+        let symbol = self.symbol(part);
         let (unit, body) = (part.unit, symbol.body);
         let pins = page.lib(symbol).map_or(&[][..], |l| &l.pins);
         let on_part = move |p: &LibPin| {
@@ -254,16 +270,16 @@ impl Design {
     }
 
     /// The pin at `index` in the library symbol.
-    pub fn pin(&self, part: &Part, index: usize) -> Option<PlacedPin<'_>> {
+    pub fn pin<'a>(&'a self, part: &'a Part, index: usize) -> Option<PlacedPin<'a>> {
         let page = self.page(part.sheet);
-        let symbol = &page.symbols[part.symbol];
+        let symbol = self.symbol(part);
         Some(symbol.place(index, page.lib(symbol)?.pins.get(index)?))
     }
 
     /// The pad or stack of pads that a pin goes to, which its symbol may map to other numbers.
     pub fn pad(&self, part: &Part, number: &str) -> String {
         let page = self.page(part.sheet);
-        let symbol = &page.symbols[part.symbol];
+        let symbol = self.symbol(part);
         let choice = &symbol.pin_map;
         let of_pin = |entries: &[(String, String)]| {
             entries.iter().find(|(pin, _)| pin == number).map(|(_, pad)| pad.clone())
@@ -290,7 +306,7 @@ impl Design {
     /// The reference with the unit behind it, if the part is one of several units.
     pub fn reference_with_unit(&self, part: &Part) -> String {
         let page = self.page(part.sheet);
-        let Some(lib) = page.lib(&page.symbols[part.symbol]).filter(|l| l.units > 1) else {
+        let Some(lib) = page.lib(self.symbol(part)).filter(|l| l.units > 1) else {
             return part.reference.clone();
         };
         let own = lib.unit_names.iter().find(|(u, _)| *u == part.unit).map(|(_, n)| n.clone());
@@ -353,6 +369,7 @@ impl Design {
                 number: String::new(),
                 depth: above.depth + 1,
                 parts: 0..0,
+                own: None,
             };
             self.add_sheet(sheet);
         }
@@ -371,7 +388,7 @@ impl Design {
     }
 
     /// Whether the page of this sheet is also used by others.
-    fn is_shared(&self, sheet: usize) -> bool {
+    pub(crate) fn is_shared(&self, sheet: usize) -> bool {
         let page = self.sheets[sheet].page;
         self.sheets.iter().filter(|s| s.page == page).count() > 1
     }
@@ -466,17 +483,26 @@ impl Design {
                 let pin = lib.filter(|l| l.power == Power::Global && root.version < 20230221);
                 let pin = pin.and_then(|l| l.pins.first());
                 let pin = pin.filter(|p| p.hidden && p.kind == PinKind::PowerIn);
-                let value = match pin {
-                    Some(pin) => &pin.name,
-                    None if given.is_empty() => s.field("Value").unwrap_or(""),
-                    None => given,
+                let value = |s: &Symbol| {
+                    let value = match pin {
+                        Some(pin) => &pin.name,
+                        None if given.is_empty() => s.field("Value").unwrap_or(""),
+                        None => given,
+                    };
+                    self.symbol_value(s, value, i)
                 };
+                let differs = new.filter(|_| !self.variant.is_empty()).and_then(|n| {
+                    n.variants.iter().find(|d| d.variant == self.variant)
+                });
+                let own = differs.map(|d| Box::new(self.varied(i, s, d)));
                 parts.push(Part {
                     sheet: i,
                     symbol: k,
                     reference: reference.to_owned(),
                     unit: instance.map_or(s.unit, |i| i.unit),
-                    value: self.symbol_value(s, value, i),
+                    value: value(own.as_deref().unwrap_or(s)),
+                    plain_value: own.is_some().then(|| value(s)),
+                    own,
                 });
             }
             ranges.push(first..parts.len());
@@ -502,8 +528,8 @@ impl Design {
     /// Whether neither this sheet nor one above it is left out of the board.
     pub fn is_on_board(&self, sheet: usize) -> bool {
         let mut at = sheet;
-        while let Some((above, symbol)) = self.sheets[at].parent {
-            if !self.page(above).sheets[symbol].on_board {
+        while let Some((above, _)) = self.sheets[at].parent {
+            if !self.sheet_symbol(at).is_some_and(|s| s.on_board) {
                 return false;
             }
             at = above;

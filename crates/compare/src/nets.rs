@@ -186,7 +186,7 @@ fn parts(netlist: &str) -> Result<Parts, Box<dyn Error + Send + Sync>> {
         for n in doc.args(c) {
             let head = doc.head(n).unwrap_or("");
             let of = match head {
-                "fields" | "units" => doc.args(n).collect(),
+                "fields" | "units" | "variants" => doc.args(n).collect(),
                 _ => vec![n],
             };
             for n in of {
@@ -198,10 +198,6 @@ fn parts(netlist: &str) -> Result<Parts, Box<dyn Error + Send + Sync>> {
                 if matches!(head, "tstamps" | "units") {
                     line[1..].sort();
                 }
-                // What variants change is not covered yet.
-                if head == "variants" {
-                    continue;
-                }
                 let mut line = line.join(" ");
                 // Without a project, KiCad puts the way to the file into its name.
                 if line.contains("Sheetfile ../") {
@@ -210,6 +206,11 @@ fn parts(netlist: &str) -> Result<Parts, Box<dyn Error + Send + Sync>> {
                 lines.insert(line.trim_end().to_owned());
             }
         }
+    }
+    for v in doc.find(doc.root(), "variants").into_iter().flat_map(|v| doc.find_all(v, "variant")) {
+        let mut line = Vec::new();
+        words(&doc, v, &mut line);
+        all.entry("variants".to_owned()).or_default().insert(line.join(" "));
     }
     // What the pins of each component are called and are for.
     let text = |n, head| {

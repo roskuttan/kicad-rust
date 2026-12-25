@@ -76,7 +76,8 @@ impl Names<'_> {
                 return Some(board.path.file_name().unwrap_or_default().to_string_lossy().into_owned());
             }
             "FILEPATH" => return Some(board.path.to_string_lossy().into_owned()),
-            "VARIANT" | "VARIANT_DESC" => return Some(String::new()),
+            "VARIANT" => return Some(board.variant().to_owned()),
+            "VARIANT_DESC" => return Some(board.variant_description().to_owned()),
             _ => {}
         }
         let find = |list: &'_ [(String, String)]| {

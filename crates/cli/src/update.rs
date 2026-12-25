@@ -25,10 +25,11 @@ pub fn run(schematic: &str, board: &str, words: &[&str]) -> crate::Outcome {
     let libraries = Libraries::for_project(path.parent().unwrap_or(Path::new("")));
     libraries.warnings.iter().for_each(|w| eprintln!("warning: {w}"));
     let components = design.components(&Nets::new(&design), Audience::Board);
+    let variants = design.variants();
     let start = Instant::now();
     let report = match write {
-        true => ecad_update::apply(&mut board, &components, &libraries, &options)?,
-        false => ecad_update::preview(&mut board, &components, &libraries, &options)?,
+        true => ecad_update::apply(&mut board, &components, &variants, &libraries, &options)?,
+        false => ecad_update::preview(&mut board, &components, &variants, &libraries, &options)?,
     };
     let took = start.elapsed();
     report.changes.iter().for_each(|c| println!("{c}"));

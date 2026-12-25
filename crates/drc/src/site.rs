@@ -8,9 +8,11 @@ use ecad_connect::Network;
 use ecad_finding::{Finding, Severity};
 use ecad_geom::{Nm, Pt, pt, round};
 use ecad_rules::{Checker, Item, Limit, Rules, Setup};
-use ecad_shape::Machining;
+use ecad_shape::closed::board_outline;
 use ecad_shape::item::Outlines;
+use ecad_shape::{Area, Machining, Shape};
 use rayon::prelude::*;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicUsize;
 
 /// Distances that are shorter by less than this do not count.
@@ -33,6 +35,7 @@ pub(crate) struct Site<'a> {
     pub everything: bool,
     /// How many findings there are besides those that the checks give.
     pub left_out: AtomicUsize,
+    board_area: OnceLock<Area>,
 }
 
 impl<'a> Site<'a> {
@@ -58,7 +61,19 @@ impl<'a> Site<'a> {
             sheets,
             everything,
             left_out: AtomicUsize::new(0),
+            board_area: OnceLock::new(),
         }
+    }
+
+    /// What the board's outline surrounds. Empty if it is not closed.
+    pub fn board_area(&self) -> &Area {
+        self.board_area.get_or_init(|| board_outline(self.board, self.setup.max_error).area.into())
+    }
+
+    /// Whether some part of a shape is on the board. All is, as long as the board has no outline.
+    pub fn is_on_board(&self, shape: &Shape) -> bool {
+        let area = self.board_area();
+        area.is_empty() || (area.bounds().touches(&shape.bounds()) && area.touches(shape, 0))
     }
 
     /// How bad a finding is: the rule decides, else the project.
