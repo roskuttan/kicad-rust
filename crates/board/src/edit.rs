@@ -3,7 +3,7 @@
 
 use crate::convert::PLAIN_FLAGS;
 use crate::items::is_setting;
-use crate::layer::Layer;
+use crate::layer::{Layer, LayerSet};
 use crate::model::*;
 use crate::motion::{Frame, Motion};
 use crate::read::{Names, since};
@@ -537,6 +537,19 @@ impl Edit<'_> {
             last = c;
         }
         Ok(())
+    }
+
+    /// Notes where zones join a pad or via that has no copper where nothing is connected. Files
+    /// older than this note stay without it.
+    pub fn set_zone_layers(&mut self, hole: NodeId, layers: LayerSet) -> Result<(), EditError> {
+        self.touch(hole)?;
+        if !self.board.can_have_zone_layers() {
+            return Ok(());
+        }
+        let mut layers: Vec<Layer> = layers.iter().collect();
+        layers.sort_by_key(|l| l.copper_depth());
+        let names: Vec<String> = layers.into_iter().map(|l| quoted(&self.layer_name(l))).collect();
+        set_value(&mut self.board.doc, hole, "zone_layer_connections", &names.join(" "))
     }
 
     /// Changes anything else about an item, directly in the file's tree.

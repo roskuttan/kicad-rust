@@ -80,18 +80,18 @@ pub struct Join {
 }
 
 impl Joins {
-    /// As the last fill left them in the file.
+    /// As the last fill left them.
     pub fn of(board: &Board) -> Joins {
         let vias = board.vias.iter().map(|v| (v.node, &v.unconnected, v.zone_layers));
         let pads = board.footprints.iter().flat_map(|f| &f.pads);
         let pads = pads.map(|p| (p.node, &p.unconnected, p.zone_layers));
-        let known = vias.chain(pads).filter(|h| *h.1 != Unconnected::Keep);
-        let known = known.filter(|h| board.doc.find(h.0, "zone_layer_connections").is_some());
-        let join = |(node, _, copper): (NodeId, _, LayerSet)| {
+        let open = vias.chain(pads).filter(|h| *h.1 != Unconnected::Keep);
+        let join = |(node, _, copper): (NodeId, _, Option<LayerSet>)| {
+            let copper = copper?;
             let none = LayerSet::ALL_COPPER.iter().filter(|&l| !copper.contains(l)).collect();
-            (node, Join { copper, none })
+            Some((node, Join { copper, none }))
         };
-        Joins(known.map(join).collect())
+        Joins(open.filter_map(join).collect())
     }
 
     pub fn of_hole(&self, hole: NodeId) -> Join {
