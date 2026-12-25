@@ -373,3 +373,35 @@ fn sides_have_opposites() {
     assert_eq!(opposite("Edge.Cuts"), "Edge.Cuts");
     assert_eq!(opposite("User.1"), "User.2");
 }
+
+#[test]
+fn what_is_remembered_does_not_change_the_picture() {
+    let zone = |shift: i32| {
+        let points: String = (0..400)
+            .map(|i| {
+                let a = i as f64 / 400.0 * std::f64::consts::TAU;
+                let r = if i % 2 == 0 { 9.0 } else { 7.0 };
+                format!("(xy {:.4} {:.4})", 20.0 + shift as f64 + r * a.cos(), 20.0 + r * a.sin())
+            })
+            .collect();
+        format!(
+            "(zone (net \"A\") (layer \"F.Cu\") (uuid \"z{shift}\") (polygon (pts {points}))
+              (filled_polygon (layer \"F.Cu\") (pts {points})))"
+        )
+    };
+    let text = format!(
+        "(kicad_pcb (version 20260710) (generator \"x\") (layers (0 \"F.Cu\" signal)) {}{})",
+        zone(0),
+        zone(30)
+    );
+    let mut b = Board::parse(text).unwrap();
+    let mut memory = ecad_scene::Memory::default();
+    let show = |s: ecad_scene::Scene| format!("{:?}", (s.sheets, s.items, s.bounds));
+    for _ in 0..3 {
+        let again = ecad_scene::build_again(&b, &mut memory);
+        assert!(again.counts().triangles > 700);
+        assert_eq!(show(again), show(ecad_scene::build(&b)));
+        let first = b.zones[0].node;
+        b.edit("Move", |e| e.translate(&[first], ecad_geom::pt(1_000_000, 0))).unwrap();
+    }
+}

@@ -1,18 +1,25 @@
 use crate::flash::{Ends, Ring};
 use crate::pad::{mask_growth, paste_growth};
-use crate::sink::Sink;
+use crate::sink::{Memory, Sink};
 use crate::stroke::{Dashes, Look};
 use crate::{dimension, ending};
 use crate::text::shown;
 use crate::{Scene, Source, Surface, TOLERANCE};
 use ecad_board::*;
 use ecad_geom::{Pt, pt};
+use rayon::prelude::*;
 
 const MASKS: LayerSet = LayerSet::of(&[Layer::F_MASK, Layer::B_MASK]);
 const PASTES: LayerSet = LayerSet::of(&[Layer::F_PASTE, Layer::B_PASTE]);
 
 /// Builds everything that is drawn on the board.
 pub fn build(board: &Board) -> Scene {
+    build_again(board, &mut Memory::default())
+}
+
+/// Like [`build`], but reuses what `memory` holds from the last time. After a small change this
+/// is much faster.
+pub fn build_again(board: &Board, memory: &mut Memory) -> Scene {
     let enabled = board.layers.iter().fold(LayerSet::EMPTY, |set, l| set | LayerSet::of(&[l.layer]));
     let b = Builder {
         board,
@@ -21,9 +28,25 @@ pub fn build(board: &Board) -> Scene {
         dashes: Dashes { dash: board.dash_ratio, gap: board.gap_ratio },
         mask: board.margins.mask.unwrap_or(0),
     };
-    let mut sink = Sink::new();
-    b.run(&mut sink);
-    sink.finish(enabled)
+    Sink::finish(b.run(), enabled, memory)
+}
+
+type Job<'a> = Box<dyn FnOnce(&mut Sink) + Send + 'a>;
+
+/// Splits a list into jobs of `size` items.
+fn each<'a, T: Sync>(
+    jobs: &mut Vec<Job<'a>>,
+    list: &'a [T],
+    size: usize,
+    draw: impl Fn(&mut Sink, u32, &'a T) + Copy + Send + 'a,
+) {
+    for (n, part) in list.chunks(size).enumerate() {
+        jobs.push(Box::new(move |sink| {
+            for (i, item) in part.iter().enumerate() {
+                draw(sink, (n * size + i) as u32, item);
+            }
+        }));
+    }
 }
 
 struct Builder<'a> {
@@ -40,84 +63,101 @@ impl Builder<'_> {
         (layers & self.enabled).iter()
     }
 
-    fn run(&self, sink: &mut Sink) {
+    /// Goes through the board on all cores. The parts come back in the order of the items.
+    fn run(&self) -> Vec<Sink> {
         let board = self.board;
-        for (i, z) in board.zones.iter().enumerate() {
-            sink.begin(Source::Zone(i as u32), z.net);
+        let mut jobs: Vec<Job> = Vec::new();
+        macro_rules! each {
+            ($list:expr, |$sink:ident, $i:ident, $item:ident| $body:expr) => {
+                each(&mut jobs, &$list, 256, move |$sink, $i, $item| $body)
+            };
+        }
+        each!(board.zones, |sink, i, z| {
+            sink.begin(Source::Zone(i), z.net);
+            self.zone(sink, z);
+        });
+        each!(board.tracks, |sink, i, t| {
+            sink.begin(Source::Track(i), t.net);
+            self.track(sink, t);
+        });
+        each!(board.vias, |sink, i, v| {
+            sink.begin(Source::Via(i), v.net);
+            self.via(sink, v);
+        });
+        each!(board.shapes, |sink, i, s| {
+            sink.begin(Source::Shape(i), s.net);
+            self.shape(sink, s);
+        });
+        each!(board.texts, |sink, i, t| {
+            sink.begin(Source::Text(i), NetId::NONE);
+            self.text(sink, t, None);
+        });
+        each!(board.text_boxes, |sink, i, b| {
+            sink.begin(Source::TextBox(i), NetId::NONE);
+            self.text_box(sink, b, None);
+        });
+        each!(board.tables, |sink, i, t| {
+            sink.begin(Source::Table(i), NetId::NONE);
+            self.table(sink, t, None);
+        });
+        each!(board.dimensions, |sink, i, d| {
+            sink.begin(Source::Dimension(i), NetId::NONE);
+            self.dimension(sink, d, None);
+        });
+        each!(board.targets, |sink, i, t| {
+            sink.begin(Source::Target(i), NetId::NONE);
+            self.target(sink, t);
+        });
+        each!(board.barcodes, |sink, i, b| {
+            sink.begin(Source::Barcode(i), NetId::NONE);
+            self.barcode(sink, b, None);
+        });
+        each(&mut jobs, &board.footprints, 8, |sink, i, fp| self.footprint(sink, i, fp));
+        jobs.into_par_iter()
+            .with_max_len(1)
+            .map(|job| {
+                let mut sink = Sink::new();
+                job(&mut sink);
+                sink
+            })
+            .collect()
+    }
+
+    fn footprint(&self, sink: &mut Sink, footprint: u32, fp: &Footprint) {
+        let board = self.board;
+        for (i, z) in fp.zones.iter().enumerate() {
+            sink.begin(Source::FootprintZone { footprint, zone: i as u32 }, z.net);
             self.zone(sink, z);
         }
-        for (i, t) in board.tracks.iter().enumerate() {
-            sink.begin(Source::Track(i as u32), t.net);
-            self.track(sink, t);
-        }
-        for (i, v) in board.vias.iter().enumerate() {
-            sink.begin(Source::Via(i as u32), v.net);
-            self.via(sink, v);
-        }
-        for (i, s) in board.shapes.iter().enumerate() {
-            sink.begin(Source::Shape(i as u32), s.net);
+        for (i, s) in fp.shapes.iter().enumerate() {
+            sink.begin(Source::FootprintShape { footprint, shape: i as u32 }, s.net);
             self.shape(sink, s);
         }
-        for (i, t) in board.texts.iter().enumerate() {
-            sink.begin(Source::Text(i as u32), NetId::NONE);
-            self.text(sink, t, None);
+        for (i, p) in fp.pads.iter().enumerate() {
+            sink.begin(Source::Pad { footprint, pad: i as u32 }, p.net);
+            self.pad(sink, footprint, p, &p.margins.or(fp.margins).or(board.margins));
         }
-        for (i, b) in board.text_boxes.iter().enumerate() {
-            sink.begin(Source::TextBox(i as u32), NetId::NONE);
-            self.text_box(sink, b, None);
+        for (i, t) in fp.texts.iter().enumerate() {
+            if t.visible {
+                sink.begin(Source::FootprintText { footprint, text: i as u32 }, NetId::NONE);
+                self.text(sink, t, Some(fp));
+            }
         }
-        for (i, t) in board.tables.iter().enumerate() {
-            sink.begin(Source::Table(i as u32), NetId::NONE);
-            self.table(sink, t, None);
+        for (i, b) in fp.text_boxes.iter().enumerate() {
+            sink.begin(Source::FootprintTextBox { footprint, text_box: i as u32 }, NetId::NONE);
+            self.text_box(sink, b, Some(fp));
         }
-        for (i, d) in board.dimensions.iter().enumerate() {
-            sink.begin(Source::Dimension(i as u32), NetId::NONE);
-            self.dimension(sink, d, None);
+        for (i, t) in fp.tables.iter().enumerate() {
+            sink.begin(Source::FootprintTable { footprint, table: i as u32 }, NetId::NONE);
+            self.table(sink, t, Some(fp));
         }
-        for (i, t) in board.targets.iter().enumerate() {
-            sink.begin(Source::Target(i as u32), NetId::NONE);
-            self.target(sink, t);
+        for (i, b) in fp.barcodes.iter().enumerate() {
+            sink.begin(Source::FootprintBarcode { footprint, barcode: i as u32 }, NetId::NONE);
+            self.barcode(sink, b, Some(fp));
         }
-        for (i, b) in board.barcodes.iter().enumerate() {
-            sink.begin(Source::Barcode(i as u32), NetId::NONE);
-            self.barcode(sink, b, None);
-        }
-        for (f, fp) in board.footprints.iter().enumerate() {
-            let footprint = f as u32;
-            for (i, z) in fp.zones.iter().enumerate() {
-                sink.begin(Source::FootprintZone { footprint, zone: i as u32 }, z.net);
-                self.zone(sink, z);
-            }
-            for (i, s) in fp.shapes.iter().enumerate() {
-                sink.begin(Source::FootprintShape { footprint, shape: i as u32 }, s.net);
-                self.shape(sink, s);
-            }
-            for (i, p) in fp.pads.iter().enumerate() {
-                sink.begin(Source::Pad { footprint, pad: i as u32 }, p.net);
-                self.pad(sink, footprint, p, &p.margins.or(fp.margins).or(board.margins));
-            }
-            for (i, t) in fp.texts.iter().enumerate() {
-                if t.visible {
-                    sink.begin(Source::FootprintText { footprint, text: i as u32 }, NetId::NONE);
-                    self.text(sink, t, Some(fp));
-                }
-            }
-            for (i, b) in fp.text_boxes.iter().enumerate() {
-                sink.begin(Source::FootprintTextBox { footprint, text_box: i as u32 }, NetId::NONE);
-                self.text_box(sink, b, Some(fp));
-            }
-            for (i, t) in fp.tables.iter().enumerate() {
-                sink.begin(Source::FootprintTable { footprint, table: i as u32 }, NetId::NONE);
-                self.table(sink, t, Some(fp));
-            }
-            for (i, b) in fp.barcodes.iter().enumerate() {
-                sink.begin(Source::FootprintBarcode { footprint, barcode: i as u32 }, NetId::NONE);
-                self.barcode(sink, b, Some(fp));
-            }
-            for (i, d) in fp.dimensions.iter().enumerate() {
-                sink.begin(Source::FootprintDimension { footprint, dimension: i as u32 }, NetId::NONE);
-                self.dimension(sink, d, Some(fp));
-            }
+        for (i, d) in fp.dimensions.iter().enumerate() {
+            sink.begin(Source::FootprintDimension { footprint, dimension: i as u32 }, NetId::NONE);
+            self.dimension(sink, d, Some(fp));
         }
     }
 

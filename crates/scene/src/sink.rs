@@ -7,6 +7,8 @@ use i_overlay::core::overlay::{Overlay, ShapeType};
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::i_float::int::point::IntPoint;
 use rayon::prelude::*;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Counts {
@@ -35,8 +37,41 @@ struct Cut {
     surface: usize,
     item: u32,
     points: Vec<Pt>,
+    triangles: Arc<Triangles>,
+}
+
+#[derive(Debug)]
+struct Triangles {
+    /// In place of the points of the outline, if that had to be taken apart.
+    points: Option<Vec<Pt>>,
     indices: Vec<u32>,
     bad: bool,
+}
+
+/// The triangles of large outlines from the last build. Cutting those up takes most of the time.
+#[derive(Clone, Debug, Default)]
+pub struct Memory(HashMap<u128, Arc<Triangles>>);
+
+/// Outlines with fewer points are cut up again each time.
+const WORTH_KEEPING: usize = 100;
+
+impl Outline {
+    fn key(&self) -> Option<u128> {
+        if self.points.len() < WORTH_KEEPING {
+            return None;
+        }
+        let mix = |h: u64, v: u64| {
+            let m = ((h ^ v) as u128).wrapping_mul(0x9e37_79b9_7f4a_7c15_f39c_c060_5ced_c835);
+            (m as u64) ^ (m >> 64) as u64
+        };
+        let points = self.points.iter().map(|p| (p.x as u32 as u64) << 32 | p.y as u32 as u64);
+        let values = points.chain([u64::MAX]).chain(self.holes.iter().map(|&h| h as u64));
+        let (mut a, mut b) = (0x243f_6a88_85a3_08d3, 0x1319_8a2e_0370_7344);
+        for v in values {
+            (a, b) = (mix(a, v), mix(b, v.rotate_left(23)));
+        }
+        Some((a as u128) << 64 | b as u128)
+    }
 }
 
 /// Collects shapes. Triangulation waits until the end, to run on all cores.
@@ -123,78 +158,117 @@ impl Sink {
         }
     }
 
-    pub fn finish(mut self, layers: LayerSet) -> Scene {
+    /// Joins the parts, which are in the order of their items.
+    pub fn finish(mut parts: Vec<Sink>, layers: LayerSet, memory: &mut Memory) -> Scene {
+        let mut firsts = Vec::with_capacity(parts.len());
+        let mut items = Vec::with_capacity(parts.iter().map(|p| p.items.len()).sum());
+        let mut outlines = Vec::with_capacity(parts.iter().map(|p| p.outlines.len()).sum());
+        for part in &mut parts {
+            let first = items.len() as u32;
+            firsts.push(first);
+            items.append(&mut part.items);
+            outlines.extend(part.outlines.drain(..).map(|o| Outline { item: o.item + first, ..o }));
+        }
+
         // Big ones first, so that one core is not left alone with them at the end.
-        let mut order: Vec<u32> = (0..self.outlines.len() as u32).collect();
-        order.sort_unstable_by_key(|&i| std::cmp::Reverse(self.outlines[i as usize].points.len()));
-        let mut outlines: Vec<Option<Outline>> = self.outlines.drain(..).map(Some).collect();
-        let sorted: Vec<(u32, Outline)> =
-            order.iter().filter_map(|&i| Some((i, outlines[i as usize].take()?))).collect();
-        let mut cuts: Vec<(u32, Cut)> = sorted
+        let mut order: Vec<(u32, Outline)> = (0..).zip(outlines).collect();
+        order.sort_by_key(|(_, o)| std::cmp::Reverse(o.points.len()));
+        let known = &memory.0;
+        let mut cuts: Vec<(u32, Option<u128>, Cut)> = order
             .into_par_iter()
             .with_max_len(16)
-            .map_init(Earcut::<f64>::new, |ear, (i, o)| (i, cut(ear, o)))
+            .map_init(Earcut::<f64>::new, |ear, (i, o)| {
+                let key = o.key();
+                let old = key.and_then(|k| known.get(&k)).cloned();
+                let triangles = old.unwrap_or_else(|| Arc::new(cut(ear, &o)));
+                (i, key, Cut { surface: o.surface, item: o.item, points: o.points, triangles })
+            })
             .collect();
         cuts.sort_unstable_by_key(|c| c.0);
+        memory.0 = cuts.iter().filter_map(|(_, k, c)| Some(((*k)?, c.triangles.clone()))).collect();
 
-        let mut meshes: Vec<(Vec<Vertex>, Vec<u32>)> = vec![Default::default(); SURFACES];
         let mut bad_outlines = Vec::new();
-        for (_, c) in cuts {
-            let (vertices, indices) = &mut meshes[c.surface];
-            let base = vertices.len() as u32;
-            vertices.extend(c.points.iter().map(|p| Vertex { at: [p.x, p.y], item: c.item }));
-            indices.extend(c.indices.iter().map(|i| i + base));
-            if c.bad {
-                bad_outlines.push(self.items[c.item as usize].source);
+        let mut by_surface: Vec<Vec<Cut>> = (0..SURFACES).map(|_| Vec::new()).collect();
+        for (_, _, c) in cuts {
+            if c.triangles.bad {
+                bad_outlines.push(items[c.item as usize].source);
             }
+            by_surface[c.surface].push(c);
         }
-
-        let mut bounds = Rect::EMPTY;
-        let mut sheets = Vec::new();
-        for (i, (bars, (vertices, indices))) in self.bars.into_iter().zip(meshes).enumerate() {
-            let surface = match i {
-                Layer::COUNT => Surface::PlatedHoles,
-                i if i > Layer::COUNT => Surface::BareHoles,
-                i => match Layer::from_index(i) {
-                    Some(l) => Surface::Layer(l),
-                    None => continue,
-                },
-            };
-            let known = matches!(surface, Surface::Layer(l) if layers.contains(l));
-            if bars.is_empty() && indices.is_empty() && !known {
-                continue;
-            }
-            for b in &bars {
-                bounds = bounds.union(b.bounds());
-            }
-            for v in &vertices {
-                bounds.add(Pt { x: v.at[0], y: v.at[1] });
-            }
-            sheets.push(Sheet { surface, bars, vertices, indices });
-        }
-        Scene { sheets, items: self.items, bounds, bad_outlines }
+        let sheets: Vec<(Sheet, Rect)> = by_surface
+            .into_par_iter()
+            .enumerate()
+            .with_max_len(1)
+            .filter_map(|(i, cuts)| sheet(i, &parts, &firsts, cuts, layers))
+            .collect();
+        let bounds = sheets.iter().fold(Rect::EMPTY, |all, (_, b)| all.union(*b));
+        let sheets = sheets.into_iter().map(|(s, _)| s).collect();
+        // Giving back this much memory takes a while too.
+        parts.into_par_iter().for_each(drop);
+        Scene { sheets, items, bounds, bad_outlines }
     }
 }
 
-fn cut(ear: &mut Earcut<f64>, o: Outline) -> Cut {
+fn sheet(
+    i: usize,
+    parts: &[Sink],
+    firsts: &[u32],
+    cuts: Vec<Cut>,
+    layers: LayerSet,
+) -> Option<(Sheet, Rect)> {
+    let surface = match i {
+        Layer::COUNT => Surface::PlatedHoles,
+        i if i > Layer::COUNT => Surface::BareHoles,
+        i => Surface::Layer(Layer::from_index(i)?),
+    };
+    let mut bars = Vec::with_capacity(parts.iter().map(|p| p.bars[i].len()).sum());
+    for (part, first) in parts.iter().zip(firsts) {
+        bars.extend(part.bars[i].iter().map(|b| Bar { item: b.item + first, ..*b }));
+    }
+    let mut vertices = Vec::with_capacity(cuts.iter().map(|c| c.corners().len()).sum());
+    let mut indices = Vec::with_capacity(cuts.iter().map(|c| c.triangles.indices.len()).sum());
+    for c in cuts {
+        let base = vertices.len() as u32;
+        vertices.extend(c.corners().iter().map(|p| Vertex { at: [p.x, p.y], item: c.item }));
+        indices.extend(c.triangles.indices.iter().map(|i| i + base));
+    }
+    let known = matches!(surface, Surface::Layer(l) if layers.contains(l));
+    if bars.is_empty() && indices.is_empty() && !known {
+        return None;
+    }
+    let mut bounds = Rect::EMPTY;
+    for b in &bars {
+        bounds = bounds.union(b.bounds());
+    }
+    for v in &vertices {
+        bounds.add(Pt { x: v.at[0], y: v.at[1] });
+    }
+    Some((Sheet { surface, bars, vertices, indices }, bounds))
+}
+
+impl Cut {
+    fn corners(&self) -> &[Pt] {
+        self.triangles.points.as_deref().unwrap_or(&self.points)
+    }
+}
+
+fn cut(ear: &mut Earcut<f64>, o: &Outline) -> Triangles {
     let mut indices = Vec::new();
     ear.earcut(o.points.iter().map(|p| [p.x as f64, p.y as f64]), &o.holes, &mut indices);
-    let mut points = o.points;
-    let mut bad = ear.last_deviation() > 1e-4;
-    if bad {
-        // The outline crosses or doubles back on itself. Take it apart, then try again.
-        let clean = untangle(&points, &o.holes);
-        (points, indices, bad) = (Vec::new(), Vec::new(), false);
-        for (part, holes) in clean {
-            let mut triangles: Vec<u32> = Vec::new();
-            ear.earcut(part.iter().map(|p| [p.x as f64, p.y as f64]), &holes, &mut triangles);
-            bad |= ear.last_deviation() > 1e-4;
-            let base = points.len() as u32;
-            points.extend(part);
-            indices.extend(triangles.into_iter().map(|i| i + base));
-        }
+    if ear.last_deviation() <= 1e-4 {
+        return Triangles { points: None, indices, bad: false };
     }
-    Cut { surface: o.surface, item: o.item, points, indices, bad }
+    // The outline crosses or doubles back on itself. Take it apart, then try again.
+    let (mut points, mut indices, mut bad) = (Vec::new(), Vec::new(), false);
+    for (part, holes) in untangle(&o.points, &o.holes) {
+        let mut triangles: Vec<u32> = Vec::new();
+        ear.earcut(part.iter().map(|p| [p.x as f64, p.y as f64]), &holes, &mut triangles);
+        bad |= ear.last_deviation() > 1e-4;
+        let base = points.len() as u32;
+        points.extend(part);
+        indices.extend(triangles.into_iter().map(|i| i + base));
+    }
+    Triangles { points: Some(points), indices, bad }
 }
 
 /// Splits an outline that crosses itself into simple ones with holes.
