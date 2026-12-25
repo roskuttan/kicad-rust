@@ -14,7 +14,7 @@ use crate::ui::{Area, Side, id, text};
 const FACT: f32 = 24.0;
 const ACTIONS: f32 = 40.0;
 /// Height of a line in a field with several.
-const LINE: f32 = 18.0;
+const LINE: f32 = 19.0;
 /// Most things that can be changed in one step from here.
 const MOST: usize = 2000;
 
@@ -319,7 +319,6 @@ impl App {
             wanted += 34.0 + card.links.len() as f32 * theme::ROW;
         }
         let area = Area { h: wanted.min(area.h), ..area };
-        self.ui.panel(area);
         let mut rest = area;
         let head = rest.cut_top(head_height + extra).inset(theme::PADDING, 0.0);
         let mut title = Area { h: 48.0, ..head };
@@ -426,7 +425,7 @@ impl App {
     fn field(&mut self, area: Area, hint: &str, size: f32) {
         let Some(typing) = &mut self.typing else { return };
         typing.area = area;
-        self.ui.frame(area, 4.0, theme::FIELD, theme::ACCENT.fade(0.8));
+        self.ui.frame(area, 4.0, theme::FIELD, self.ui.light.fade(0.8));
         let line_height = if typing.line.tall { LINE } else { area.h };
         let style = text(size, theme::TEXT);
         self.ui.typed(id("typing"), area.inset(6.0, 0.0), &mut typing.line, line_height, style);
@@ -488,7 +487,7 @@ impl App {
         let rows = (menu.options.len() as f32).min(ROWS) * ROW + 10.0;
         let field = if long { 34.0 } else { 0.0 };
         let (w, h) = (if long { 240.0 } else { 190.0 }, rows + field);
-        let x = (menu.under.right() - w).max(theme::MARGIN);
+        let x = (menu.under.right() - w).max(6.0);
         let below = menu.under.bottom() + 4.0;
         let y = if below + h > window.h - 8.0 { menu.under.y - 4.0 - h } else { below };
         let area = Area::new(x, y.max(8.0), w, h);
@@ -513,7 +512,7 @@ impl App {
         let mut rest = area;
         if long {
             let place = rest.cut_top(field + 4.0).inset(5.0, 5.0);
-            self.ui.frame(place, theme::SMALL_RADIUS, theme::FIELD, theme::ACCENT.fade(0.8));
+            self.ui.frame(place, theme::SMALL_RADIUS, theme::FIELD, self.ui.light.fade(0.8));
             let inner = place.inset(9.0, 0.0);
             if menu.query.text().is_empty() {
                 let hint = text(theme::BODY, theme::FAINT);

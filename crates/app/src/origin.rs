@@ -487,12 +487,14 @@ impl App {
         let widest = rows.iter().map(|r| self.ui.width(r.1, style)).fold(0.0, f32::max);
         let h = rows.len() as f32 * 26.0 + 16.0;
         let shown = self.ui.appear(id("pressed keys"));
-        let place = Area::new(72.0, window.h - 96.0 - h + (1.0 - shown) * 6.0, widest + 76.0, h);
+        let room = self.rooms(window).design;
+        let y = room.bottom() - self.scripts.height() - h - 10.0 + (1.0 - shown) * 6.0;
+        let place = Area::new(room.x + 10.0, y, widest + 76.0, h);
         self.ui.panel(place);
         let mut rest = place.inset(14.0, 8.0);
         for (keys, title) in rows {
             let mut row = rest.cut_top(26.0);
-            let key = text(theme::BODY, theme::ACCENT).semibold();
+            let key = text(theme::BODY, self.ui.light).semibold();
             self.ui.text(row.cut_left(48.0), Side::Left, &keys, key);
             self.ui.text(row, Side::Left, title, style);
         }

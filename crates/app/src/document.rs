@@ -538,7 +538,7 @@ impl Document {
             color[3] = color[3].max(0.95);
         } else if row.is_some_and(LayerRow::is_copper) && top != Some(surface) {
             // Copper further down steps back, so that the top layer can be read.
-            color[3] *= if self.active.is_some() { 0.35 } else { 0.55 };
+            color[3] *= if self.active.is_some() { 0.5 } else { 0.75 };
         }
         Paint { surface, color }
     }

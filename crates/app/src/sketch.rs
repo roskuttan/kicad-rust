@@ -6,7 +6,6 @@ use crate::document::Document;
 use crate::drawing::{Drawing, Tool, Words};
 use crate::facts::Unit;
 use crate::input::Key;
-use crate::theme;
 use crate::ui::Area;
 use ecad_board::{Board, EditError, Layer, NetId, Shape, Zone};
 use ecad_edit::values::{quoted, set_value};
@@ -552,9 +551,9 @@ impl App {
         let k = self.ui.scale as f64;
         let [x, y] = self.camera.to_screen([at.x as f64, at.y as f64]);
         let r = if s.caught { 6.0 } else { 2.5 };
-        let fill = if s.caught { theme::ACCENT.fade(0.18) } else { theme::ACCENT };
+        let fill = if s.caught { self.ui.light.fade(0.18) } else { self.ui.light };
         let place = Area::new((x / k) as f32 - r, (y / k) as f32 - r, 2.0 * r, 2.0 * r);
-        self.ui.frame(place, r, fill, theme::ACCENT);
+        self.ui.frame(place, r, fill, self.ui.light);
     }
 
     pub(crate) fn sketch_note(&self) -> Option<String> {

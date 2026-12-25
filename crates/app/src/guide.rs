@@ -33,10 +33,10 @@ pub struct Guide {
     chosen: Option<(&'static str, String)>,
     /// The lessons that were opened, the last one is seen.
     pub(crate) reading: Vec<&'static Lesson>,
-    /// Where the guide begins at the bottom of the window, in points.
-    pub(crate) top: Option<f32>,
-    /// Where the status line ends.
-    pub(crate) left: f32,
+    /// Height of the line that says what to do next, in points.
+    pub(crate) height: f32,
+    /// All that is open in the step is listed.
+    pub(crate) list: bool,
     /// The course that is taken here.
     pub(crate) run: Option<Run>,
     /// A project that was just made, in which the card is open from the start.
@@ -51,6 +51,11 @@ impl Guide {
     /// Whether the design has changed since the path was worked out.
     pub fn is_behind(&self) -> bool {
         self.due.is_some() || self.asked.is_some()
+    }
+
+    /// Whether the line with the next thing to do is there.
+    pub(crate) fn is_open(&self) -> bool {
+        self.shown && self.path.is_some()
     }
 
     pub fn run(&self) -> Option<&Run> {

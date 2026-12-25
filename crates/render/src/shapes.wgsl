@@ -27,6 +27,7 @@ struct Bar {
     @location(0) at: vec2<f32>,
     @location(1) @interpolate(flat) half: vec2<f32>,
     @location(2) @interpolate(flat) radius: f32,
+    @location(3) @interpolate(flat) strength: f32,
 }
 
 @vertex
@@ -35,6 +36,7 @@ fn bar_vertex(
     @location(0) center: vec2<i32>,
     @location(1) along: vec2<f32>,
     @location(2) across_radius: vec2<f32>,
+    @location(3) strength: f32,
 ) -> Bar {
     let scale = abs(view.scale.y);
     let axis = along * view.scale;
@@ -51,6 +53,7 @@ fn bar_vertex(
     // One pixel of room for the soft edge.
     out.at = corner * (half + 1.0);
     out.half = half;
+    out.strength = strength;
     out.radius = across_radius.y * scale + more;
     out.clip = to_clip(to_pixels(center) + x * out.at.x + y * out.at.y);
     return out;
@@ -63,15 +66,20 @@ fn bar_fragment(in: Bar) -> @location(0) vec4<f32> {
     // Shapes thinner than a pixel get fainter instead of wider.
     let thin = min(in.half.x, in.half.y);
     let full = min(1.0, 2.0 * thin) / min(1.0, thin + 0.5);
-    return vec4(clamp(0.5 - distance, 0.0, 1.0) * full);
+    return vec4(clamp(0.5 - distance, 0.0, 1.0) * full * in.strength);
+}
+
+struct Corner {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) @interpolate(flat) strength: f32,
 }
 
 @vertex
-fn triangle_vertex(@location(0) at: vec2<i32>) -> @builtin(position) vec4<f32> {
-    return to_clip(to_pixels(at));
+fn triangle_vertex(@location(0) at: vec2<i32>, @location(1) strength: f32) -> Corner {
+    return Corner(to_clip(to_pixels(at)), strength);
 }
 
 @fragment
-fn triangle_fragment() -> @location(0) vec4<f32> {
-    return vec4(1.0);
+fn triangle_fragment(in: Corner) -> @location(0) vec4<f32> {
+    return vec4(in.strength);
 }
