@@ -1,6 +1,7 @@
 //! The symbols of a design, each of them once.
 
-use crate::schematic::{Power, Schematic, Symbol, SymbolThing, TextStyle};
+use crate::schematic::{Pin, Power, Schematic, Symbol, SymbolThing, TextStyle};
+use ecad_geom::pt;
 use std::collections::HashMap;
 
 /// All symbols of a design.
@@ -31,6 +32,15 @@ impl Symbols {
         }
         self.all.push(symbol);
         index
+    }
+}
+
+impl Pin {
+    /// Whether the numbers of all pads fit along the pin. KiCad writes those that do not below
+    /// each other, over the pins next to it.
+    pub fn has_room_for(&self, number: &str) -> bool {
+        let size = self.number_size;
+        ecad_text::advance(number, pt(size, size)) + size / 4 <= self.length.max(1_270_000)
     }
 }
 

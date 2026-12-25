@@ -68,12 +68,30 @@ fn device_set(b: &Block, symbols: &Node, packages: &Node, names: &mut Names) -> 
             n = n.with("package", p.str("name"));
             n.children.push(connects(b, v, &gates, symbols, p));
         }
+        n.children.push(technologies(v.text(0)));
         n
     };
     let devices = list("devices", variants.map(device).collect());
     let n = Node::new("deviceset").with("name", names.unique(b.text(2), "DEVICE"));
     let children = vec![described(b.text(1)), gates, devices];
     Node { children, ..n.with("prefix", b.text(0)) }
+}
+
+/// Their names stand one after the other. The highest bit marks the last letter of each, and stands
+/// alone for the one without a name.
+fn technologies(all: &str) -> Node {
+    let mut out = Vec::new();
+    let mut name = String::new();
+    for c in all.chars().map(|c| c as u32 as u8) {
+        name.extend(Some(c & 0x7f).filter(|c| *c != 0).map(char::from));
+        if c & 0x80 != 0 {
+            out.push(Node::new("technology").with("name", std::mem::take(&mut name)));
+        }
+    }
+    if out.is_empty() {
+        out.push(Node::new("technology").with("name", name));
+    }
+    list("technologies", out)
 }
 
 fn pins(symbol: Option<&Node>) -> impl Iterator<Item = &Node> {
@@ -149,13 +167,16 @@ fn part(b: &Block, libraries: &Node) -> Node {
     let set = sets.and_then(|s| numbered(&s.children, b.u16(6)));
     let devices = set.and_then(|s| s.child("devices"));
     let device = devices.and_then(|d| numbered(&d.children, u16::from(b.byte(8))));
+    let technologies = device.and_then(|d| d.child("technologies"));
+    let technology = technologies.and_then(|t| numbered(&t.children, b.u16(9)));
     let name = |n: Option<&Node>| n.map_or("", |n| n.str("name")).to_owned();
     let mut n = Node::new("part")
         .with("name", b.text(0))
         .with("library", name(library))
         .with("library_urn", b.u16(4))
         .with("deviceset", name(set))
-        .with("device", name(device));
+        .with("device", name(device))
+        .with("technology", name(technology));
     if !b.text(1).is_empty() {
         n = n.with("value", b.text(1));
     }
@@ -275,4 +296,20 @@ fn hits(nets: &Node, instances: &Node, libraries: &Node, parts: &[Node]) -> usiz
         s.all("pinref").filter_map(place).filter(ends).count()
     });
     of_one.sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_of_technologies() {
+        let names = |all: &[u8]| -> Vec<String> {
+            let all: String = all.iter().map(|b| *b as char).collect();
+            technologies(&all).children.iter().map(|t| t.str("name").to_owned()).collect()
+        };
+        assert_eq!(names(b""), [""]);
+        assert_eq!(names(b"\x80-1\xb6-2\xb5-4\xb0"), ["", "-16", "-25", "-40"]);
+        assert_eq!(names(b"H\xc3L\xd3"), ["HC", "LS"]);
+    }
 }
