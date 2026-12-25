@@ -19,6 +19,14 @@ pub enum Step {
     Curve([Vec2; 4]),
 }
 
+impl Step {
+    pub fn end(&self) -> Vec2 {
+        match self {
+            Step::Line(_, b) | Step::Arc(_, _, b) | Step::Curve([_, _, _, b]) => *b,
+        }
+    }
+}
+
 /// A line that goes on without a gap.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Run {
@@ -151,9 +159,7 @@ impl Path {
                 _ => None,
             };
             let Some(step) = step else { break };
-            let end = match step {
-                Step::Line(_, b) | Step::Arc(_, _, b) | Step::Curve([_, _, _, b]) => b,
-            };
+            let end = step.end();
             bend = match step {
                 Step::Curve([_, _, b, _]) => Some(b),
                 _ => None,
@@ -231,10 +237,7 @@ pub fn area(rings: impl IntoIterator<Item = Vec<Pt>>) -> PolySet {
 
 impl Run {
     fn end(&self) -> Vec2 {
-        match self.steps.last() {
-            Some(Step::Line(_, b) | Step::Arc(_, _, b) | Step::Curve([_, _, _, b])) => *b,
-            None => self.start,
-        }
+        self.steps.last().map_or(self.start, Step::end)
     }
 
     fn outline(&self, origin: Origin) -> Chain {

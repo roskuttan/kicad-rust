@@ -122,6 +122,29 @@ pub fn plain(text: &str) -> String {
     out + rest
 }
 
+/// The bytes of a file that was written into a text.
+pub fn base64(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut count) = (0u32, 0);
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => continue,
+        };
+        bits = bits << 6 | u32::from(v);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+        }
+    }
+    out
+}
+
 /// Where the drawing's own zero is.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Origin {
@@ -156,5 +179,6 @@ mod tests {
         let p = pairs(g.head.text(3));
         assert_eq!((find(&p, "Package"), find(&p, "pre"), find(&p, "x")), ("R&D", "R?", ""));
         assert_eq!(plain("a &lt; b &#937; &x; & c"), "a < b Ω &x; & c");
+        assert_eq!((base64("SGVs\nbG8="), base64("SGk")), (b"Hello".to_vec(), b"Hi".to_vec()));
     }
 }

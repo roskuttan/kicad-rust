@@ -399,6 +399,23 @@ pub struct TextStyle {
     pub v_align: VAlign,
 }
 
+impl Text {
+    /// The same text held in the middle. Texts that are a part of a symbol are turned in another
+    /// way than those on a page are, and only their middle stays where it was.
+    pub fn centered(mut self) -> Text {
+        let lines = self.text.lines().count().max(1) as Nm;
+        let half = (self.style.size.y + (lines - 1) * (self.style.size.y * 8 / 5)) / 2;
+        let up = match self.style.v_align {
+            VAlign::Bottom => half,
+            VAlign::Center => 0,
+            VAlign::Top => -half,
+        };
+        self.at += if self.vertical { pt(-up, 0) } else { pt(0, -up) };
+        self.style.v_align = VAlign::Center;
+        self
+    }
+}
+
 impl Default for TextStyle {
     fn default() -> TextStyle {
         TextStyle {

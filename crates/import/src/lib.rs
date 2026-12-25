@@ -34,6 +34,7 @@ pub use join::{Circuit, Joined, Place, join};
 pub use library::Library;
 pub use models::Models;
 pub use motion::{Sides, bounds as geometry_bounds, map_chain, map_geometry, same_geometry};
+pub use page::PageNames;
 pub use pictures::picture;
 pub use report::{Level, Note, Report};
 pub use rules::{NetClass, Rule, Rules, Severity};
