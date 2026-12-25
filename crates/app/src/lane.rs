@@ -358,7 +358,8 @@ impl Hand<'_> {
                     self.router.settings = settings;
                     if (before == Lines::One) != (lines == Lines::One) {
                         // Once more from the start.
-                        self.is_stuck = !self.drag(self.at.map_or(self.at_or(Pt::default()), |a| a.1));
+                        self.is_stuck =
+                            !self.drag(self.at.map_or(self.at_or(Pt::default()), |a| a.1));
                     }
                     return Ok(None);
                 }
@@ -444,7 +445,8 @@ impl Hand<'_> {
             Lines::One => false,
             Lines::Both => true,
             Lines::Fitting => {
-                self.is_paired(spot) && self.router.starts_of_pair(spot).is_some_and(|s| s.is_likely)
+                self.is_paired(spot)
+                    && self.router.starts_of_pair(spot).is_some_and(|s| s.is_likely)
             }
         }
     }

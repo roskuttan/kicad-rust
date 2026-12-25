@@ -49,6 +49,9 @@ pub struct Head {
     end_of_27: usize,
 }
 
+/// No board is a metre large, in nanometres. Damaged files have such numbers.
+const LARGEST: f64 = 1e9;
+
 /// Where the texts begin.
 const STRINGS: usize = 0x1200;
 
@@ -354,7 +357,7 @@ impl File {
     }
 
     pub fn length(&self, n: f64) -> i32 {
-        (n * self.head.unit).round() as i32
+        (n * self.head.unit).round().clamp(-LARGEST, LARGEST) as i32
     }
 
     /// Places have y upwards.
@@ -364,7 +367,7 @@ impl File {
 
     /// The same without rounding.
     pub fn place_exact(&self, [x, y]: [f64; 2]) -> (f64, f64) {
-        (x * self.head.unit, -y * self.head.unit)
+        [x, -y].map(|v| (v * self.head.unit).clamp(-LARGEST, LARGEST)).into()
     }
 
     /// The names of the layers that a class of drawings has.

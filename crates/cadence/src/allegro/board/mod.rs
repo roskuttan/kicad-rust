@@ -166,8 +166,8 @@ impl<'a> Converter<'a> {
         c.read_solids();
         let stackup = c.stackup();
         let inside = |l: &&StackLayer| !matches!(l.kind, StackKind::Outer(_));
-        let thickness = stackup.iter().filter(inside).map(|l| l.thickness).sum();
-        if thickness > 0 {
+        let thickness: i64 = stackup.iter().filter(inside).map(|l| i64::from(l.thickness)).sum();
+        if let Some(thickness) = i32::try_from(thickness).ok().filter(|t| *t > 0) {
             c.board.thickness = thickness;
         }
         c.board.stackup = stackup;
