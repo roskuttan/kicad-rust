@@ -668,7 +668,8 @@ impl App {
         let Some(hit) = c.found.get(c.chosen) else { return };
         let known = shelf.known(&c.used, hit.at);
         match &c.pictured {
-            Some((_, Ok(_))) => c.frame = picture.inset(10.0, 10.0),
+            // Never the picture of another part under this name.
+            Some((at, Ok(_))) if *at == hit.at => c.frame = picture.inset(10.0, 10.0),
             Some((at, Err(e))) if *at == hit.at => {
                 let quiet = text(theme::SMALL, theme::QUIET);
                 self.ui.paragraph(picture.inset(16.0, 16.0), e, 16.0, quiet);

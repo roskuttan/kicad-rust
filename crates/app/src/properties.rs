@@ -11,7 +11,7 @@ use crate::settings::{Control, Setting};
 use crate::theme;
 use crate::ui::{Area, Side, id, text};
 
-const FACT: f32 = 24.0;
+const FACT: f32 = 26.0;
 const ACTIONS: f32 = 40.0;
 /// Height of a line in a field with several.
 const LINE: f32 = 19.0;
@@ -109,12 +109,15 @@ impl Document {
         if let [target] = *self.selection.as_slice() {
             let facts = self.facts(target, unit);
             let own = facts.rows.into_iter().map(|(n, v)| (n.to_owned(), v)).chain(facts.fields);
-            let rows = own.map(|(name, value)| Row { set: set(&name), name, value });
+            let mut rows: Vec<Row> = own.map(|(name, value)| Row { set: set(&name), name, value }).collect();
+            // What one changes most comes first.
+            let first = ["Value", "Footprint"];
+            rows.sort_by_key(|r| first.iter().position(|f| r.name == *f).unwrap_or(first.len()));
             return Card {
                 kind: facts.kind,
                 title: facts.title,
                 title_set: set(""),
-                rows: rows.collect(),
+                rows,
                 open: settings.iter().any(|s| s.1 == Setting::Fitted),
                 links_title: facts.links_title,
                 links: facts.links,
@@ -361,31 +364,59 @@ impl App {
             self.select(Vec::new());
         }
         self.actions(rest.cut_top(ACTIONS));
+        // Names stand in one column, and what they say in another.
+        let quiet = text(theme::BODY, theme::QUIET);
+        let mut column = 0.0f32;
+        for row in card.rows.iter().filter(|r| !r.set.as_ref().is_some_and(Setting::is_tick)) {
+            column = column.max(self.ui.width(&row.name, quiet));
+        }
+        let column = (column + 12.0).min((area.w - 2.0 * theme::PADDING) * 0.5);
         for row in &card.rows {
             if rest.h < FACT {
                 break;
             }
             let area = rest.cut_top(FACT).inset(theme::PADDING, 0.0);
-            let used = self.ui.text(area, Side::Left, &row.name, text(theme::BODY, theme::QUIET));
+            if let Some(s) = row.set.as_ref().filter(|s| s.is_tick())
+                && matches!(row.value.as_str(), "yes" | "no")
+            {
+                if self.ui.check(&row.name, area, &row.name, row.value == "yes") {
+                    begin = Some((s.clone(), area));
+                }
+                continue;
+            }
             let mut place = area;
-            place.cut_left((used + 12.0).min(area.w * 0.6));
+            let name = place.cut_left(column);
+            self.ui.text(Area { w: column - 8.0, ..name }, Side::Left, &row.name, quiet);
+            let field = Area::new(place.x, area.y + 2.0, place.w, FACT - 4.0);
             if is_typed(&row.set) {
-                let field = Area::new(place.x - 2.0, area.y + 1.0, place.w + 8.0, FACT - 2.0);
                 self.field(field, "", theme::BODY);
                 continue;
             }
             let nothing = row.value.is_empty() || row.value == "different";
             let value = if row.value.is_empty() { "none" } else { &row.value };
-            let color = if nothing { theme::FAINT } else { theme::TEXT };
-            let style = text(theme::BODY, color);
+            let style = text(theme::BODY, if nothing { theme::FAINT } else { theme::TEXT });
+            let mut words = field.inset(7.0, 0.0);
             if let Some(s) = &row.set {
-                let w = self.ui.width(value, style).clamp(24.0, place.w) + 12.0;
-                let spot = Area::new(place.right() + 6.0 - w, area.y + 1.0, w, FACT - 2.0);
-                if self.live(spot, &row.name) {
-                    begin = Some((s.clone(), spot));
+                let r = self.ui.sense(id(("setting", &row.name)), field);
+                let lit = self.ui.glide(id(("setting lit", &row.name)), r.hovered as u8 as f32);
+                let edge = theme::PANEL_EDGE.mix(theme::CONTROL, lit);
+                self.ui.frame(field, theme::SMALL_RADIUS, theme::FIELD, edge);
+                if r.clicked {
+                    begin = Some((s.clone(), field));
+                }
+                let sign = match s {
+                    Setting::Shape | Setting::Layer | Setting::Net => Some(Icon::Below),
+                    _ if self.on_schematic() && *s == Setting::Field("Footprint".to_owned()) => {
+                        Some(Icon::Search)
+                    }
+                    _ => None,
+                };
+                if let Some(sign) = sign {
+                    let place = words.cut_right(14.0);
+                    self.ui.icon(place, sign, 14.0, theme::QUIET.mix(theme::TEXT, lit));
                 }
             }
-            self.ui.text(place, Side::Right, value, style);
+            self.ui.text(words, Side::Left, value, style);
         }
         if card.open && rest.h >= FACT {
             let row = rest.cut_top(FACT).inset(theme::PADDING, 0.0);
