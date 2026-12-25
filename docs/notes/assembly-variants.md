@@ -9,4 +9,5 @@
 - Commands: `ecad variants SCHEMATIC [NAME ...]`; `--variant NAME` on draw, erc, drc, simulate, fab.
 - 2026-12-25 checks against KiCad 11 with random variants: 33 of 33 projects have the same netlists and position files.
 - KiCad's own check reports "duplicate footprints" for footprints that stand in for a variant. That is KiCad's behaviour, not our mistake.
-- Not done: switching in the window, `${VARIANT}` in design rules.
+- The window can switch between them (PR 125).
+- Not done: `${VARIANT}` in design rules.

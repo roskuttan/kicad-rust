@@ -18,7 +18,7 @@ Goal: any normal board gives a useful result without setup, and later with every
 - `stand.rs` plain parts and chips, `feed.rs` regulators, `input.rs` where power comes in, `heat.rs` °C per watt by package (rules of thumb), `note.rs` notes.
 
 ## How it is checked
-- `cargo run --release -p ecad-bench --example bench BOARD...` on KiCad's demo boards: all with a supply power up, 1,500 parts in 0.1 s.
+- `cargo run --release -p ecad-bench --example bench BOARD...` on KiCad's demo boards (https://gitlab.com/kicad/code/kicad.git, folder `demos`): all with a supply power up, 1,500 parts in 0.1 s.
 - `ecad simulate BOARD --netlist > x.cir`, then the example `against_ngspice` of `ecad-sim` with `BEHAVIOUR=ltpsa`: 15 boards give what ngspice gives, within 0.04 % (0.14 % for one current of some nA).
 - `crates/bench/tests/board.rs`: a small board, then one mistake at a time.
 

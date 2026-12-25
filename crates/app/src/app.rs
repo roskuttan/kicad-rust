@@ -153,6 +153,7 @@ commands! {
     Unused "Mark a pin as unused" "X",
     Text "Write a text" "T",
     Track "Lay a track" "W",
+    Pair "Lay a differential pair" "Alt W",
     Outline "Draw the board's outline" "O",
     Zone "Fill an area with copper" "P",
     Line "Draw a line" "D",
@@ -231,7 +232,7 @@ impl Command {
         use Command::*;
         matches!(self, Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline)
             || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
-            || matches!(self, Track | Route | Arrange | NextLoose | Loose | Make | Fill)
+            || matches!(self, Track | Pair | Route | Arrange | NextLoose | Loose | Make | Fill)
     }
 
     pub(crate) fn is_for_schematic(self) -> bool {
@@ -288,7 +289,7 @@ impl Command {
     fn is_flat(self) -> bool {
         use Command::*;
         self.tool().is_some()
-            || matches!(self, Move | Duplicate | Paste | SelectNet | NextLoose | Loose)
+            || matches!(self, Move | Duplicate | Paste | SelectNet | NextLoose | Loose | Pair)
     }
 
     fn tool(self) -> Option<Tool> {
@@ -856,8 +857,11 @@ impl App {
         if command == Command::Undo && self.track_back() {
             return;
         }
-        if command.edits() && command != Command::Track {
+        if command.edits() && !matches!(command, Command::Track | Command::Pair) {
             self.settle_track();
+        }
+        if command == Command::Pair {
+            return self.take_track(true);
         }
         if self.drawing.is_some() && command.edits() && command.tool().is_none() {
             let busy = self.drawing.as_ref().is_some_and(Drawing::is_busy);
@@ -908,7 +912,7 @@ impl App {
             Command::Part | Command::Power | Command::Wire | Command::Bus => {}
             Command::Label | Command::Unused | Command::Text => {}
             Command::Outline | Command::Zone | Command::Line | Command::Arc => {}
-            Command::Track => {}
+            Command::Track | Command::Pair => {}
             Command::Rectangle | Command::Circle | Command::Polygon | Command::BoardText => {}
             Command::Fit if self.in_space() => self.fit_space(),
             Command::Fit => {
@@ -1400,6 +1404,7 @@ impl App {
             (_, Key::Letter('p')) => Command::Power,
             (_, Key::Letter('w')) if self.on_schematic() => Command::Wire,
             (_, Key::Letter('w')) if mods.shift => Command::Route,
+            (_, Key::Letter('w')) if mods.alt => Command::Pair,
             (_, Key::Letter('w')) => Command::Track,
             (_, Key::Letter('b')) if !self.on_schematic() => Command::Fill,
             (_, Key::Letter('b')) if mods.shift => Command::Blocks,
