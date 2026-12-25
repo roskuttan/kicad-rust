@@ -36,7 +36,7 @@ impl Person {
 fn one_key_lays_all_tracks_and_one_undo_takes_them_back() {
     let mut p = person();
     p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
-    p.presses(Key::Letter('x'));
+    p.presses(Key::Letter('w'));
     p.does(Event::Mods(Mods::default()));
     p.waits_for_tracks();
     let found = p.app.auto.outcome.as_ref().unwrap();

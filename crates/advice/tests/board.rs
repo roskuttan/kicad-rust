@@ -1,7 +1,7 @@
 //! A small board with four layers and two chips, once drawn well and then with one mistake each.
 
-use ecad_advice::{Advisor, Reason};
-use ecad_board::{Board, Layer};
+use ecad_advice::{Advisor, Reason, Sizing};
+use ecad_board::{Board, Layer, NetId};
 use ecad_guide::{Change, Tip};
 use ecad_rules::{NoShapes, Rules};
 
@@ -235,4 +235,35 @@ fn knows_the_right_sizes() {
     assert!((200_000..=350_000).contains(&pair.width) && gap >= 200_000, "{pair:?}");
     let plain = advisor.sizes(net("/CLK"), Layer::F_CU);
     assert_eq!((plain.width, plain.gap, plain.reason), (200_000, None, Reason::Class));
+}
+
+#[test]
+fn rules_of_the_board_come_first() {
+    let mut d = Drawing::good();
+    for (i, (net, y)) in [("/USB_D+", 20.0), ("/USB_D-", 20.6)].into_iter().enumerate() {
+        d.copper[i] = track(net, "F.Cu", 0.1, &[(10.0, y), (90.0, y)]);
+    }
+    let board = d.board();
+    let with = |text: &str| {
+        let settings = Rules::load(&board, &NoShapes).settings;
+        Advisor::new(&board, &Rules::new(&board, settings, Some(text), &NoShapes))
+    };
+    let net = |name: &str| NetId(board.nets.iter().position(|n| n == name).unwrap() as u32);
+    let (pair, clock) = (net("/USB_D+"), net("/CLK"));
+    let of_maker = with(
+        r#"(version 1) (rule usb (layer outer) (condition "A.NetName == '/USB*'")
+        (constraint track_width (opt 0.1mm)) (constraint diff_pair_gap (opt 0.5mm)))"#,
+    );
+    // What the board maker says, even where the calculation says something else.
+    let sizing = of_maker.sizes(pair, Layer::F_CU);
+    let expected =
+        Sizing { width: 100_000, gap: Some(500_000), reason: Reason::Rule("usb".into()) };
+    assert_eq!(sizing, expected);
+    assert!(matches!(of_maker.sizes(pair, Layer::inner(1).unwrap()).reason, Reason::Ohms { .. }));
+    assert_eq!(of_maker.sizes(clock, Layer::F_CU).reason, Reason::Class);
+    assert!(of_maker.board().is_empty(), "{:#?}", of_maker.board());
+    // Limits only keep a size within them.
+    let wide = with(r#"(version 1) (rule wide (constraint track_width (min 0.9mm)))"#);
+    let sizing = wide.sizes(clock, Layer::F_CU);
+    assert_eq!((sizing.width, sizing.reason), (900_000, Reason::Rule("wide".into())));
 }

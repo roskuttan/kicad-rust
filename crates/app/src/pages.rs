@@ -361,29 +361,30 @@ pub(crate) fn is_fill(s: Surface) -> bool {
     matches!(s, Surface::Ink(i, _) if i.is_fill())
 }
 
-fn ink(i: Ink) -> [f32; 4] {
+pub(crate) fn ink(i: Ink) -> [f32; 4] {
     let (rgb, alpha) = match i {
         Ink::Picture => (0xFFFFFF, 1.0),
-        Ink::Frame => (0x4A5563, 1.0),
-        Ink::SheetFill => (0x8FB4E8, 0.05),
-        Ink::BodyFill => (0x24262A, 1.0),
+        Ink::Frame => (0x5E5C55, 1.0),
+        Ink::SheetFill => (0xB8B2A3, 0.05),
+        Ink::BodyFill => (0x222120, 1.0),
         Ink::NoteFill => (0xFFFFFF, 0.0),
         Ink::RuleArea => (0xE0635C, 1.0),
-        Ink::Note => (0x8AA9E6, 1.0),
-        Ink::Sheet => (0x8FB4E8, 1.0),
-        Ink::Body | Ink::Pin => (0xE08A7D, 1.0),
-        Ink::SheetName | Ink::Reference => (0xF0EBDD, 1.0),
-        Ink::Value | Ink::PinName => (0x7CC7C4, 1.0),
-        Ink::SheetFile => (0x7F8B99, 1.0),
-        Ink::SheetPin | Ink::SheetLabel => (0xE3B65B, 1.0),
-        Ink::SheetField | Ink::Field => (0xC39AE0, 1.0),
-        Ink::Bus => (0x6D92F0, 1.0),
+        Ink::Note => (0x93A7BD, 1.0),
+        Ink::Sheet => (0xBDB6A6, 1.0),
+        Ink::Body | Ink::Pin => (0xBDB6A6, 1.0),
+        Ink::SheetName | Ink::Reference => (0xF1EFE8, 1.0),
+        Ink::Value => (0xD9B36C, 1.0),
+        Ink::PinName => (0xD5D1C6, 1.0),
+        Ink::SheetFile => (0x85827A, 1.0),
+        Ink::SheetPin | Ink::SheetLabel => (0x9FE0BE, 1.0),
+        Ink::SheetField | Ink::Field => (0x85827A, 1.0),
+        Ink::Bus => (0x5AA0F2, 1.0),
         Ink::Wire | Ink::Junction => (0x58C48A, 1.0),
-        Ink::PinNumber => (0x99A2AD, 1.0),
-        Ink::LocalLabel => (0xE6EAF0, 1.0),
-        Ink::GlobalLabel => (0xF08D86, 1.0),
-        Ink::Flag => (0x99A2AD, 1.0),
-        Ink::NoConnect => (0x6D92F0, 1.0),
+        Ink::PinNumber => (0x9A978E, 1.0),
+        Ink::LocalLabel => (0x9FE0BE, 1.0),
+        Ink::GlobalLabel => (0xFF9A7D, 1.0),
+        Ink::Flag => (0x9A978E, 1.0),
+        Ink::NoConnect => (0xFF9A7D, 1.0),
         Ink::NotFitted => (0xDC4B50, 0.8),
     };
     let [_, r, g, b] = u32::to_be_bytes(rgb);

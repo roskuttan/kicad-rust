@@ -4,7 +4,7 @@
 use crate::app::Wake;
 use crate::document::track_length;
 use crate::update::BLANK;
-use ecad_board::{Board, Layer, NetId};
+use ecad_board::{Board, Layer, NetId, Track, Via};
 use ecad_geom::{Nm, Pt};
 use ecad_route::{Changes, Copper, Place, Pointer, Refusal, Router, Settings, Spot, Wish};
 use ecad_rules::{Item, Rules};
@@ -45,6 +45,13 @@ pub(crate) enum Ask {
     Use(Settings, Wish),
 }
 
+/// All that the net of a track has got since it was started.
+#[derive(Debug, Default)]
+pub(crate) struct Own {
+    pub tracks: Vec<Track>,
+    pub vias: Vec<Via>,
+}
+
 /// A track that is being laid, or what is being dragged.
 #[derive(Clone, Debug)]
 pub(crate) struct Laid {
@@ -63,6 +70,7 @@ pub(crate) struct Laid {
     pub hidden: Vec<Place>,
     /// The new track, or what is dragged.
     pub head: Scene,
+    pub own: Arc<Own>,
     /// Other things in their new places.
     pub pushed: Scene,
 }
@@ -72,6 +80,8 @@ pub(crate) struct Answer {
     pub count: usize,
     /// Where a click would go now, and whether it is on something.
     pub spot: Option<(Pt, bool)>,
+    /// What it would be on, if that is on the board.
+    pub on: Option<Place>,
     /// The width of the track, and the diameter and drill of a via.
     pub width: Nm,
     pub via: (Nm, Nm),
@@ -343,6 +353,7 @@ impl Hand<'_> {
         Answer {
             count,
             spot: self.at.map(|(s, _)| (s.at, s.item.is_some())),
+            on: spot.item.and_then(|i| self.router.place(i)),
             width: sizes.width,
             via: (sizes.via_diameter, sizes.via_drill),
             laid: self.laid(),
@@ -372,6 +383,13 @@ impl Hand<'_> {
             Copper::Track(t) if t.net == net => track_length(t),
             _ => 0.0,
         });
+        let mut all = Own::default();
+        for copper in head.iter().filter(|_| !is_drag) {
+            match copper {
+                Copper::Track(t) => all.tracks.push(t.clone()),
+                Copper::Via(v) => all.vias.push((**v).clone()),
+            }
+        }
         Some(Laid {
             is_drag,
             net,
@@ -384,6 +402,7 @@ impl Hand<'_> {
             hidden: changes.hidden().collect(),
             pushed: self.draw(pushed),
             head: self.draw(head),
+            own: Arc::new(all),
         })
     }
 

@@ -5,7 +5,7 @@ use ecad_geom::{Pt, pt};
 use std::collections::HashMap;
 
 /// The distance between corners of wires that lie side by side: half of the usual grid.
-const STEP: i32 = 635_000;
+pub(crate) const STEP: i32 = 635_000;
 /// How far a way may lead around if there is no direct one, in steps.
 const AROUND: i32 = 40;
 
@@ -66,6 +66,10 @@ impl Taken {
         self.lines.push((net, line));
     }
 
+    pub fn forget(&mut self, line: [Pt; 2]) {
+        self.lines.retain(|(_, l)| *l != line);
+    }
+
     pub fn place(&mut self, net: usize, at: Pt) {
         self.places.push((net, at));
     }
@@ -84,7 +88,8 @@ impl Taken {
 
     /// The points of a wire from `a`, which stays, to `b`, which has moved. The first and the
     /// last part run level or upright, and the part between them is as close to `b` as it can be.
-    /// `fits` can refuse ways.
+    /// `fits` can refuse ways. Where others leave no such way, it leads around them, and there is
+    /// none if they leave no way at all.
     pub fn way(
         &mut self,
         net: usize,
@@ -92,7 +97,7 @@ impl Taken {
         level: bool,
         around: bool,
         fits: impl Fn(&Taken, &[Pt]) -> bool,
-    ) -> Vec<Pt> {
+    ) -> Option<Vec<Pt>> {
         let bend = |at: i32| match level {
             true => joined([a, pt(at, a.y), pt(at, b.y), b]),
             false => joined([a, pt(a.x, at), pt(b.x, at), b]),
@@ -105,9 +110,23 @@ impl Taken {
         if around {
             offsets.extend((2..AROUND).step_by(2).flat_map(|k| [k, -k]));
         }
-        let mut ways = offsets.into_iter().map(|k| bend(from + k * STEP)).chain([vec![a, b]]);
-        let way =
-            ways.find(|w| self.is_free(net, w) && fits(self, w)).unwrap_or_else(|| bend(from));
+        let mut ways = offsets.into_iter().map(|k| bend(from + k * STEP));
+        let simple = ways.find(|w| self.is_free(net, w) && fits(self, w));
+        let way = simple.or_else(|| {
+            let lines = self.lines.iter().filter(|(n, _)| *n != net).map(|(_, l)| *l);
+            let places = self.places.iter().filter(|(n, _)| *n != net).map(|(_, p)| *p);
+            crate::maze::find([a, b], lines, places).filter(|w| fits(self, w))
+        })?;
+        for w in way.windows(2) {
+            self.line(net, [w[0], w[1]]);
+        }
+        Some(way)
+    }
+
+    /// Two parts from `a` to `b`, whatever they touch.
+    pub fn bend(&mut self, net: usize, [a, b]: [Pt; 2], level: bool) -> Vec<Pt> {
+        let corner = if level { pt(b.x, a.y) } else { pt(a.x, b.y) };
+        let way = joined([a, corner, corner, b]);
         for w in way.windows(2) {
             self.line(net, [w[0], w[1]]);
         }

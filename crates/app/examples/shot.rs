@@ -97,7 +97,7 @@ fn main() -> Outcome<()> {
             // Until the router has answered.
             "router" => {
                 let from = Instant::now();
-                while run.app.is_routing() {
+                while run.app.is_routing() || run.app.is_advising() {
                     run.app.update([], run.now);
                 }
                 println!("router {:7.1} ms", from.elapsed().as_secs_f64() * 1e3);
@@ -129,6 +129,8 @@ fn key(name: &str) -> Outcome<Key> {
         ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,
         ("up", ..) => Key::Up,
+        ("left", ..) => Key::Left,
+        ("right", ..) => Key::Right,
         ("backspace", ..) => Key::Backspace,
         ("pageup", ..) => Key::PageUp,
         ("pagedown", ..) => Key::PageDown,
