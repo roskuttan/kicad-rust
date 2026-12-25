@@ -68,6 +68,10 @@ fn is_supply_word(word: &str) -> bool {
 const GROUNDS: [&str; 9] = ["VSS", "VSSA", "0V", "EARTH", "CHASSIS", "GROUND", "SHIELD", "SHLD", "SH"];
 
 pub(crate) fn is_ground(name: &str) -> bool {
+    // The ground of a simulator. On a sheet it could be bit 0 of something.
+    if name == "0" {
+        return true;
+    }
     let Some(name) = own_name(name) else { return false };
     words(&name).any(|w| w.contains("GND") || GROUNDS.contains(&w))
         && !words(&name).any(|w| ABOUT.contains(&w))
@@ -97,7 +101,7 @@ mod tests {
         for name in ["+3V3", "+5V_PI", "VBUS", "/Power/VCC", "3V3", "+1.8V", "VDD_IO", "HDMI_+5V", "+BATT", "VCC5", "-12V", "M2_3V3", "/RP2040/DVDD"] {
             assert!(is_supply(name) && !is_ground(name), "{name}");
         }
-        for name in ["GND", "/AGND", "PGND_1", "GNDA", "VSS"] {
+        for name in ["0", "GND", "/AGND", "PGND_1", "GNDA", "VSS"] {
             assert!(is_ground(name) && !is_supply(name), "{name}");
         }
         for name in ["USB_D+", "VBUS_EN", "+5V_DET", "/SDA", "Net-(U1-VCC)", "V", "PWR_LED", "D-", "VBUS_SENSE", "CC1", "3D"] {
