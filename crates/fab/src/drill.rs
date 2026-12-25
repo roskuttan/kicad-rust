@@ -496,3 +496,57 @@ fn summary(out: &mut String, run: &Run, wanted: impl Fn(&Tool) -> bool) -> usize
     out.push('\n');
     total
 }
+
+/// Holes that are drilled in one go, for people to look at.
+#[derive(Clone, Debug)]
+pub struct DrillRun {
+    pub title: String,
+    pub tools: Vec<DrillTool>,
+}
+
+/// Holes with the same diameter, plating and use.
+#[derive(Clone, Debug)]
+pub struct DrillTool {
+    pub diameter: Nm,
+    pub plated: bool,
+    pub usage: &'static str,
+    /// Where the middle of the tool starts and stops. Both are the same for a round hole.
+    pub holes: Vec<(Pt, Pt)>,
+}
+
+/// All holes of a board. The first run has all that go through it, with copper inside or not.
+pub fn drill_runs(board: &Board) -> Vec<DrillRun> {
+    let name = |l: Layer| {
+        let def = board.layers.iter().find(|d| d.layer == l);
+        def.and_then(|d| d.user_name.clone()).unwrap_or_else(|| l.name())
+    };
+    let one = |mut span: Span| {
+        let title = if span.is_through() {
+            span.kind = SpanKind::Merged;
+            "Holes through the board".to_owned()
+        } else {
+            let what = if span.kind == SpanKind::Backdrill { "Backdrills" } else { "Holes" };
+            format!("{what} from {} to {}", name(span.start), name(span.end))
+        };
+        let run = Run::new(board, span);
+        let tool = |t: &Tool| DrillTool {
+            diameter: t.diameter,
+            plated: t.plated,
+            usage: match t.usage {
+                Use::Via | Use::BuriedVia => "Vias",
+                Use::Pad => "Pads",
+                Use::Castellated => "Half holes at the edge",
+                Use::PressFit => "Press-fit pads",
+                Use::Mechanical => "Mounting",
+                Use::ViaBackdrill => "Backdrilled vias",
+                Use::PadBackdrill => "Backdrilled pads",
+            },
+            holes: run.holes[t.holes.clone()]
+                .iter()
+                .map(|h| if h.slot { h.ends() } else { (h.at, h.at) })
+                .collect(),
+        };
+        DrillRun { title, tools: run.tools.iter().map(tool).collect() }
+    };
+    spans(board).into_iter().map(one).collect()
+}

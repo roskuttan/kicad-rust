@@ -2,12 +2,14 @@
 //! size, and the text of schematics can be searched and copied.
 
 mod color;
+mod drill;
 pub mod pages;
 mod pdf;
 mod shapes;
 mod svg;
 
 pub use color::color;
+pub use drill::drill_map;
 pub use pdf::pdf;
 pub use svg::svg;
 

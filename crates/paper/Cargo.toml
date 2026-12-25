@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 ecad-board.workspace = true
+ecad-fab.workspace = true
 ecad-geom.workspace = true
 ecad-project.workspace = true
 ecad-scene.workspace = true

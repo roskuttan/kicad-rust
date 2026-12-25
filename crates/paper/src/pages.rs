@@ -151,7 +151,7 @@ pub fn filling(area: Rect) -> f64 {
 }
 
 /// The smallest paper with room for all of it, which lies in the middle.
-fn around(area: Rect, scale: f64) -> Rect {
+pub(crate) fn around(area: Rect, scale: f64) -> Rect {
     let (w, h) = area.size();
     let mm = |v: i64| v as f64 / 1e6 * scale + 2.0 * ROOM;
     let (w, h) = (mm(w), mm(h));

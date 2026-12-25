@@ -886,6 +886,7 @@ dependencies = [
  "ecad-fill",
  "ecad-geom",
  "ecad-library",
+ "ecad-paper",
  "ecad-poly",
  "ecad-roles",
  "ecad-rules",
@@ -1027,6 +1028,7 @@ name = "ecad-paper"
 version = "0.1.0"
 dependencies = [
  "ecad-board",
+ "ecad-fab",
  "ecad-geom",
  "ecad-project",
  "ecad-scene",
