@@ -70,7 +70,7 @@ fn sides(rings: &[Vec<(f64, f64)>], lines: usize, along: usize) -> Vec<f32> {
     let mut open = vec![0_f32; lines * along];
     for (found, open) in crossings.iter_mut().zip(open.chunks_mut(along)) {
         found.sort_by(f64::total_cmp);
-        for pair in found.chunks_exact(2) {
+        for pair in found.as_chunks::<2>().0 {
             let (from, to) = (pair[0].max(0.0), pair[1].min(along as f64));
             let mut at = from;
             while at < to {

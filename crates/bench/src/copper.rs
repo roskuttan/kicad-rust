@@ -81,19 +81,33 @@ pub struct Losses {
 struct Takes {
     net: NetId,
     from: u32,
-    parts: Vec<(u32, f64, Vec<PadRef>)>,
+    parts: Vec<Share>,
+}
+
+/// What a part takes, and the pads that share it.
+struct Share {
+    part: u32,
+    amps: f64,
+    pads: Vec<PadRef>,
+}
+
+/// A net whose currents are known.
+struct Solved {
+    takes: Takes,
+    flow: Flow,
+    /// What each pad takes.
+    taken: Vec<(PadRef, f64)>,
 }
 
 impl Takes {
     fn amps(&self) -> f64 {
-        self.parts.iter().map(|p| p.1.abs()).sum()
+        self.parts.iter().map(|p| p.amps.abs()).sum()
     }
 
     fn is_like(&self, other: &Takes) -> bool {
         let all = self.amps();
-        let is_near = |(a, b): (&(u32, f64, Vec<PadRef>), &(u32, f64, Vec<PadRef>))| {
-            a.0 == b.0 && (a.1 - b.1).abs() <= SETTLED * all
-        };
+        let is_near =
+            |(a, b): (&Share, &Share)| a.part == b.part && (a.amps - b.amps).abs() <= SETTLED * all;
         (self.net, self.from, self.parts.len()) == (other.net, other.from, other.parts.len())
             && self.parts.iter().zip(&other.parts).all(is_near)
     }
@@ -200,8 +214,10 @@ impl Bench<'_> {
             if sum.abs() > 0.05 * all {
                 continue;
             }
-            let share = |(part, (amps, used)): (u32, (f64, Vec<PadRef>))| {
-                (part, amps, shared(&v, net, &used))
+            let share = |(part, (amps, used)): (u32, (f64, Vec<PadRef>))| Share {
+                part,
+                amps,
+                pads: shared(&v, net, &used),
             };
             out.push(Takes { net, from, parts: parts.into_iter().map(share).collect() });
         }
@@ -217,7 +233,7 @@ impl Bench<'_> {
         let view = self.view();
         let mut state = self.run(work)?;
         let mut unfilled = Vec::new();
-        let mut done: Vec<(Takes, Flow, Vec<(PadRef, f64)>)> = Vec::new();
+        let mut done: Vec<Solved> = Vec::new();
         for _ in 0..ROUNDS {
             let mut takes = self.takes(&state);
             unfilled.clear();
@@ -227,7 +243,7 @@ impl Bench<'_> {
                 !is_unfilled
             });
             // Little changes once the currents are known.
-            let is_same = |t: &Takes| done.iter().any(|(old, ..)| old.is_like(t));
+            let is_same = |t: &Takes| done.iter().any(|old| old.takes.is_like(t));
             if !done.is_empty() && takes.iter().all(is_same) {
                 break;
             }
@@ -237,9 +253,9 @@ impl Bench<'_> {
             let made: Vec<_> =
                 missing.into_par_iter().map(|n| (n, picture.net(n, celsius))).collect();
             copper.nets.extend(made);
-            let mut kept: Vec<(Takes, Flow, Vec<(PadRef, f64)>)> = Vec::new();
+            let mut kept: Vec<Solved> = Vec::new();
             for old in std::mem::take(&mut done) {
-                if let Some(i) = takes.iter().position(|t| old.0.is_like(t)) {
+                if let Some(i) = takes.iter().position(|t| old.takes.is_like(t)) {
                     takes.swap_remove(i);
                     kept.push(old);
                 }
@@ -258,19 +274,19 @@ impl Bench<'_> {
                 .filter_map(|(before, t)| {
                     let net = copper.nets.get(&t.net)?.as_ref()?;
                     let (flow, taken) = self.flow(&t, net, before);
-                    Some((t, flow, taken))
+                    Some(Solved { takes: t, flow, taken })
                 })
                 .collect();
-            let all = done.iter().map(|(t, flow, _)| (t.net, (flow.clone(), t.amps())));
+            let all = done.iter().map(|s| (s.takes.net, (s.flow.clone(), s.takes.amps())));
             copper.before = before.into_iter().chain(all).collect();
             done.extend(kept);
 
             let mut drops: HashMap<PadRef, f64> = HashMap::new();
-            for (t, flow, _) in &done {
+            for Solved { takes: t, flow, .. } in &done {
                 let Some(Some(net)) = copper.nets.get(&t.net) else { continue };
                 let at = |pads: &[PadRef]| mean(net, flow, pads);
-                let source = t.parts.iter().find(|p| p.0 == t.from).map_or(0.0, |p| at(&p.2));
-                for (part, _, pads) in &t.parts {
+                let source = t.parts.iter().find(|p| p.part == t.from).map_or(0.0, |p| at(&p.pads));
+                for Share { part, pads, .. } in &t.parts {
                     let own = view.pads(*part).filter(|&r| view.net(r) == t.net);
                     let volts = at(pads) - source;
                     drops.extend(own.map(|r| (r, volts)));
@@ -280,9 +296,9 @@ impl Bench<'_> {
         }
         let mut ways: Vec<Way> = done
             .into_par_iter()
-            .filter_map(|(t, flow, taken)| {
-                let net = copper.nets.get(&t.net)?.as_ref()?;
-                Some(self.way(copper, &t, net, &flow, &taken))
+            .filter_map(|s| {
+                let net = copper.nets.get(&s.takes.net)?.as_ref()?;
+                Some(self.way(copper, net, &s))
             })
             .collect();
         let lost = |w: &Way| w.to.first().map_or(0.0, |r| r.volts.abs());
@@ -292,7 +308,7 @@ impl Bench<'_> {
 
     fn flow(&self, t: &Takes, net: &Net, before: Option<Flow>) -> (Flow, Vec<(PadRef, f64)>) {
         let mut taken = Vec::new();
-        for (_, amps, pads) in &t.parts {
+        for Share { amps, pads, .. } in &t.parts {
             let pads: Vec<PadRef> =
                 pads.iter().copied().filter(|r| net.pads.contains_key(r)).collect();
             let share = amps / pads.len().max(1) as f64;
@@ -303,29 +319,19 @@ impl Bench<'_> {
         (net.flow(&taken, from, before), taken)
     }
 
-    fn way(
-        &self,
-        copper: &Copper,
-        t: &Takes,
-        net: &Net,
-        flow: &Flow,
-        taken: &[(PadRef, f64)],
-    ) -> Way {
+    fn way(&self, copper: &Copper, net: &Net, solved: &Solved) -> Way {
+        let Solved { takes: t, flow, taken } = solved;
         let at = |pads: &[PadRef]| mean(net, flow, pads);
-        let source = t.parts.iter().find(|p| p.0 == t.from).map_or(0.0, |p| at(&p.2));
+        let source = t.parts.iter().find(|p| p.part == t.from).map_or(0.0, |p| at(&p.pads));
         let mut apart: Vec<u32> = flow.apart.iter().map(|r| r.part).collect();
         apart.dedup();
-        let others = t.parts.iter().filter(|p| p.0 != t.from && !apart.contains(&p.0));
+        let others = t.parts.iter().filter(|p| p.part != t.from && !apart.contains(&p.part));
         let mut to: Vec<Reached> = others
-            .filter(|p| p.1.abs() > 1e-4)
-            .map(|(part, amps, pads)| Reached {
-                part: *part,
-                amps: *amps,
-                volts: at(pads) - source,
-            })
+            .filter(|p| p.amps.abs() > 1e-4)
+            .map(|p| Reached { part: p.part, amps: p.amps, volts: at(&p.pads) - source })
             .collect();
         to.sort_by(|a, b| b.volts.abs().total_cmp(&a.volts.abs()));
-        let amps = t.parts.iter().map(|p| p.1.max(0.0)).sum();
+        let amps = t.parts.iter().map(|p| p.amps.max(0.0)).sum();
         Way {
             net: t.net,
             from: t.from,
