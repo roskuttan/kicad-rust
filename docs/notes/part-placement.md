@@ -13,10 +13,11 @@ Goal: very accurate, no LLM, one click without setup. Report numbers honestly, a
 - Boards of more than 400 parts get one layout, others three, and up to four rounds while connections stay open.
 - Nets with 24 or more pins keep their tree when a few pins move (`congest/src/tree.rs`): the Thor baseboard is placed in 1 minute instead of over 3.
 - Text that belongs to a footprint, such as the K of a diode, takes room like the part.
-- Parts stay on the front unless asked (`--both-sides`). Tried on its own where the back has parts already: no gain on the CM5 carrier, more open connections on the Thor baseboard (141 instead of 68).
+- Parts stay on the front unless asked (`--both-sides`). Tried on its own where the back has parts already: no gain on the CM5 carrier, more open connections on the Thor baseboard (141 instead of 68, before there was room for vias).
+- Room for vias (`way_out` in `problem.rs`): along the sides of chips with pins closer than 0.66 mm, and at the ends of parts with two pads. Left out if the parts then cover more than 55 % of a drawn board. It took the Thor baseboard from 103 open connections to 1.
 - With the newer router (after PR 126) the mixer has 38 % less track than the human's, but 42 vias against 30. The other boards were not measured again.
 - Alike channels cost 3 % more track on the mixer and 19 % on complex_hierarchy than free ones.
-- Ideas, not started: hot parts away from sensitive ones (needs power figures), equal circuits on flat schematics, names placed alike in channels, room in a drawn outline for a connector's notch, more parallel work in the last steps on large boards, room for vias around chips with fine pins, the holes that hold an M.2 card.
+- Ideas, not started: hot parts away from sensitive ones (needs power figures), equal circuits on flat schematics, names placed alike in channels, room in a drawn outline for a connector's notch, more parallel work in the last steps on large boards, the holes that hold an M.2 card.
 
 ## Design
 - `Problem` (parts as boxes and pins in 8 poses, raster of the board, bonds as weighted pulls) -> `State` (moves tried and undone) -> `anneal::search` -> `spot::make_legal` -> `tidy` -> `Proposal`; `labels` places the names when it is applied.

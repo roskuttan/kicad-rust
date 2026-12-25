@@ -809,3 +809,40 @@ fn keep_out(z: &Zone) -> Option<(PolySet, [bool; 2])> {
     let outline = z.outline.first().filter(|_| forbids)?;
     Some((ring_of(outline).into(), sides))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pin(x: f64, y: f64, half: (f64, f64)) -> PinShape {
+        let nm = |v: f64| (v * f64::from(MM)) as Nm;
+        PinShape { at: pt(nm(x), nm(y)), half: (nm(half.0), nm(half.1)), layers: 1 }
+    }
+
+    fn around(pins: &[PinShape]) -> Rect {
+        let one = |p: &PinShape| [p.at - pt(p.half.0, p.half.1), p.at + pt(p.half.0, p.half.1)];
+        Rect::of(pins.iter().flat_map(one))
+    }
+
+    #[test]
+    fn fine_pins_get_room_for_vias() {
+        // Eight pins on the left and on the right, and three at the top.
+        let sides = |pitch: f64| -> Vec<PinShape> {
+            let of = |x: f64| (0..8).map(move |i| pin(x, pitch * f64::from(i), (0.4, 0.1)));
+            of(-2.0).chain(of(2.0)).chain((-1..2).map(|i| pin(f64::from(i) * 0.4, -1.0, (0.1, 0.4)))).collect()
+        };
+        let pins = sides(0.4);
+        let room = way_out(Kind::Chip, &pins, around(&pins), 600_000);
+        // A via of 0.6 mm for each 0.4 mm takes 0.9 mm.
+        let near = |a: Nm, b: Nm| (a - b).abs() < 1_000;
+        assert_eq!(room.len(), 2);
+        assert!(room.iter().any(|r| near(r.min.x, 2_400_000) && near(r.max.x, 3_300_000) && near(r.max.y, 2_800_000)), "{room:?}");
+        assert!(room.iter().any(|r| near(r.max.x, -2_400_000) && near(r.min.x, -3_300_000) && near(r.min.y, 0)), "{room:?}");
+        let pins = sides(1.27);
+        assert!(way_out(Kind::Chip, &pins, around(&pins), 600_000).is_empty());
+
+        let pins = [pin(-0.5, 0.0, (0.25, 0.3)), pin(0.5, 0.0, (0.25, 0.3))];
+        let room = way_out(Kind::Resistor, &pins, around(&pins), 600_000);
+        assert_eq!(room, [Rect { min: pt(-1_050_000, -300_000), max: pt(1_050_000, 300_000) }]);
+    }
+}
