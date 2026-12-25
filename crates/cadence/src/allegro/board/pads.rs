@@ -27,6 +27,9 @@ fn openings(file: &File, s: &Padstack) -> Openings {
     }
 }
 
+/// The largest holes that are made with a laser.
+const LASER: Nm = 150_000;
+
 const MASKS: [Layer; 2] = [Layer::F_MASK, Layer::B_MASK];
 const PASTES: [Layer; 2] = [Layer::F_PASTE, Layer::B_PASTE];
 
@@ -348,6 +351,8 @@ impl Converter<'_> {
         }
         let size = sizes.first().map_or(drill * 2, |s| s.1).max(drill);
         sizes.retain(|s| s.1 != size);
+        // Holes this small between neighbours are made with a laser.
+        let micro = end == start + 1 && count > 2 && drill <= LASER;
         let Openings { mask, .. } = openings(self.file, s);
         let covered = |side: usize| {
             Some(mask[side].kind == 0 || self.layers.via_openings[side] == Some(false))
@@ -359,7 +364,7 @@ impl Converter<'_> {
             sizes,
             top,
             bottom,
-            micro: false,
+            micro,
             net,
             locked: false,
             tented: (covered(0), covered(1)),

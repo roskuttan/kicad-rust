@@ -3,7 +3,8 @@
 pub mod allegro;
 
 use allegro::file::File;
-use ecad_import::{Import, Level};
+use ecad_import::board::Islands;
+use ecad_import::{Import, Level, Severity};
 
 pub const PROGRAM: &str = "Allegro";
 
@@ -38,8 +39,19 @@ pub fn import(name: &str, data: &[u8]) -> Option<Import> {
     c.board.name_parts(&mut c.report);
     c.board.allow_mask_bridges();
     c.board.center_on_page();
+    let text = "Allegro does not measure silkscreen against pads, other silkscreen and the board edge, so those checks of KiCad are off";
+    c.report.add(Level::Info, text);
+    for kind in ["silk_over_copper", "silk_overlap", "silk_edge_clearance"] {
+        out.severities.push((kind.to_owned(), Severity::Ignore));
+    }
+    if c.board.zones.iter().any(|z| z.islands == Islands::Keep) {
+        // Copper without a connection is wanted there.
+        out.severities.push(("isolated_copper".to_owned(), Severity::Ignore));
+    }
     out.board = Some(c.board);
     out.models = c.models.into_files();
+    out.rules = c.rules;
+    out.rules.minimum.allow_present(out.board.as_ref().expect("it was just made"));
     out.report.append(c.report);
     Some(out)
 }

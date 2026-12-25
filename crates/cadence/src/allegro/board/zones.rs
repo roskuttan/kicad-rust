@@ -10,6 +10,8 @@ use ecad_import::{Level, NO_COPPER, outline};
 use ecad_poly::PolySet;
 use std::collections::HashMap;
 
+pub const ROUTE_KEEPIN: &str = "Route keepin";
+
 /// Nothing thinner than this is poured, if an area is poured again.
 const THINNEST: Nm = 100_000;
 
@@ -244,7 +246,7 @@ impl Converter<'_> {
             class::ROUTE_KEEPOUT => ("", Keepout { tracks: true, copper: true, ..none }),
             class::VIA_KEEPOUT => ("", Keepout { vias: true, ..none }),
             class::PACKAGE_KEEPOUT => ("", Keepout { footprints: true, ..none }),
-            class::ROUTE_KEEPIN => ("Route keepin", none),
+            class::ROUTE_KEEPIN => (ROUTE_KEEPIN, none),
             class::PACKAGE_KEEPIN => ("Package keepin", none),
             _ => ("Constraint region", none),
         };
@@ -252,7 +254,8 @@ impl Converter<'_> {
         if layers.is_empty() {
             return Vec::new();
         }
-        vec![Zone { name: name.to_owned(), keepout: Some(keepout), ..Zone::new(outline, layers) }]
+        let name = self.region_name(key).unwrap_or_else(|| name.to_owned());
+        vec![Zone { name, keepout: Some(keepout), ..Zone::new(outline, layers) }]
     }
 
     /// Zones with the same outline and net on several layers become one.

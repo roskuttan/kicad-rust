@@ -334,6 +334,27 @@ impl File {
         }
     }
 
+    /// The groups that things are in.
+    pub fn groups(&self) -> HashMap<Key, Vec<Key>> {
+        let mut out: HashMap<Key, Vec<Key>> = HashMap::new();
+        for b in &self.blocks {
+            let Block::Member(m) = b else { continue };
+            // What is in several groups has one membership after the other.
+            let mut of = m.of;
+            for _ in 0..64 {
+                match self.get(of) {
+                    Some(Block::Member(next)) => of = next.of,
+                    _ => break,
+                }
+            }
+            let own = out.entry(of).or_default();
+            if !own.contains(&m.group) {
+                own.push(m.group);
+            }
+        }
+        out
+    }
+
     pub fn fields(&self, first: Key, owner: Key) -> impl Iterator<Item = &Field> {
         self.from(first, owner).filter_map(|(_, b)| match b {
             Block::Field(f) => Some(f),

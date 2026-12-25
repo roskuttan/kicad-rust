@@ -5,15 +5,16 @@ mod layers;
 mod models;
 mod pads;
 mod parts;
+mod rules;
 mod stackup;
 mod zones;
 
-use super::blocks::{Area, Block, Definitions, Key, Letters};
-use super::file::{Chain, File};
-use ecad_geom::{Geometry, Pt};
+use super::blocks::{Block, Definitions, Key, Letters};
+use super::file::File;
+use ecad_geom::Geometry;
 use ecad_import::board::*;
 use ecad_import::models::Body;
-use ecad_import::{Level, Models, Report};
+use ecad_import::{Level, Models, Report, Rules};
 use ecad_poly::PolySet;
 use layers::{Layers, class};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,6 +25,7 @@ mod code {
     pub const TOLERANCE: u16 = 0x03;
     pub const PART_NUMBER: u16 = 0x05;
     pub const ROOM: u16 = 0x1a;
+    pub const LOGICAL_PATH: u16 = 0x37;
     pub const FIXED: u16 = 0x3f;
     pub const DEVICE: u16 = 0xc4;
     pub const LOWEST: u16 = 0x10f;
@@ -40,6 +42,7 @@ const PROPERTY_NAMES: u16 = 0x02;
 
 pub struct Converted {
     pub board: Board,
+    pub rules: Rules,
     pub models: Models,
     pub report: Report,
 }
@@ -68,6 +71,8 @@ struct Converter<'a> {
     bodies: Vec<Body>,
     /// The solids in the file, by the names of their footprints.
     solids: HashMap<String, Vec<u8>>,
+    /// The groups that things are in.
+    groups: HashMap<Key, Vec<Key>>,
 }
 
 pub fn convert(file: &File) -> Converted {
@@ -86,8 +91,8 @@ pub fn convert(file: &File) -> Converted {
     c.void_areas();
     c.merge_zones();
     c.rank_zones();
-    c.groups();
-    Converted { board: c.board, models: c.models, report: c.report }
+    let rules = c.rules();
+    Converted { board: c.board, rules, models: c.models, report: c.report }
 }
 
 impl<'a> Converter<'a> {
@@ -118,6 +123,7 @@ impl<'a> Converter<'a> {
             voids: BTreeMap::new(),
             bodies: Vec::new(),
             solids: HashMap::new(),
+            groups: file.groups(),
         };
         for b in &file.blocks {
             match b {
@@ -293,15 +299,4 @@ impl<'a> Converter<'a> {
             }
         }
     }
-
-    fn groups(&mut self) {}
 }
-
-/// Whether two places are the same up to rounding.
-#[allow(dead_code)]
-fn near(a: Pt, b: Pt, by: f64) -> bool {
-    a.distance(b) <= by
-}
-
-#[allow(dead_code)]
-fn _types(_: Chain, _: Area) {}

@@ -133,6 +133,86 @@ fn main() {
                         }
                     }
                 }
+                "regions" => {
+                    for (key, b) in f.all() {
+                        let Some(on) = b.on().filter(|o| o.class == 0x16) else { continue };
+                        let (table, fields) = match b {
+                            Block::Area(a) => (a.table, a.fields),
+                            Block::Rect(r) => (0, r.fields),
+                            _ => (0, 0),
+                        };
+                        let name = match f.get(table) {
+                            Some(Block::Table(t)) => format!("{:x} {:?}", t.kind, f.string(t.name)),
+                            other => format!("{other:?}").chars().take(80).collect(),
+                        };
+                        let all: Vec<String> = f
+                            .fields(fields, key)
+                            .map(|f| format!("{:x}={:?}", f.code, f.value))
+                            .collect();
+                        println!("{key:x} on {:x} {name} [{}]", on.sub, all.join(", "));
+                    }
+                }
+                "groups" => {
+                    let said = |fields: u32, owner: u32| {
+                        let all: Vec<String> = f
+                            .fields(fields, owner)
+                            .map(|f| format!("{:x}={:?}", f.code, f.value))
+                            .collect();
+                        all.join(", ")
+                    };
+                    for (key, b) in f.all() {
+                        if let Block::Table(t) = b {
+                            println!(
+                                "table {key:x} {:x} {:?} [{}]",
+                                t.kind,
+                                f.string(t.name),
+                                said(t.fields, key)
+                            );
+                        }
+                    }
+                    for (key, b) in f.all() {
+                        if let Block::Member(m) = b {
+                            let name = |k: u32| match f.get(k) {
+                                Some(Block::Table(t)) => {
+                                    format!("table {:x} {:?}", t.kind, f.string(t.name))
+                                }
+                                Some(Block::Net(n)) => format!("net {:?}", f.string(n.name)),
+                                Some(b) => format!("{b:?}").chars().take(30).collect(),
+                                None => format!("- {k:x}"),
+                            };
+                            println!("member {key:x} {} IN {}", name(m.of), name(m.group));
+                        }
+                    }
+                    for (key, b) in f.chain(f.head.nets) {
+                        let Block::Net(n) = b else { continue };
+                        let mut line =
+                            format!("net {:?} [{}]", f.string(n.name), said(n.fields, key));
+                        let mut at = n.group;
+                        for _ in 0..6 {
+                            match f.get(at) {
+                                Some(Block::Member(m)) => {
+                                    line += &format!(
+                                        " < {at:x} of {:x} [{}]",
+                                        m.of,
+                                        said(m.fields, at)
+                                    );
+                                    at = m.group;
+                                }
+                                Some(Block::Table(t)) => {
+                                    line += &format!(" << {:x} {:?}", t.kind, f.string(t.name));
+                                    break;
+                                }
+                                Some(b) => {
+                                    let b = format!("{b:?}");
+                                    line += &format!(" ?? {}", &b[..b.len().min(60)]);
+                                    break;
+                                }
+                                None => break,
+                            }
+                        }
+                        println!("{line}");
+                    }
+                }
                 "rules" => {
                     let name = |key: u32, fields: u32, owner: u32| {
                         let all: Vec<String> = f
@@ -157,7 +237,11 @@ fn main() {
                                 println!("  {vias:?}");
                             }
                             Block::Spacing(c) => {
-                                println!("spacing {}", name(c.name, c.fields, key));
+                                println!(
+                                    "{} {}",
+                                    if c.same_net { "same" } else { "spacing" },
+                                    name(c.name, c.fields, key)
+                                );
                                 let mut last = None;
                                 for (i, l) in c.layers.iter().enumerate() {
                                     if last != Some(l) {

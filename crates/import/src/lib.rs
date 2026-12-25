@@ -40,7 +40,7 @@ pub use motion::{Sides, bounds as geometry_bounds, map_chain, map_geometry, same
 pub use page::PageNames;
 pub use pictures::picture;
 pub use report::{Level, Note, Report};
-pub use rules::{NetClass, Rule, Rules, Severity};
+pub use rules::{NetClass, Rule, Rules, Severity, is_pair};
 pub use schematic::Schematic;
 pub use symbols::Symbols;
 pub use write::{Text as Writer, Written, file_name, symbol_doc};

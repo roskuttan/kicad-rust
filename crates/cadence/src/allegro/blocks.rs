@@ -214,6 +214,8 @@ pub struct Spacing {
     pub next: Key,
     pub name: Key,
     pub fields: Key,
+    /// For copper of the same net.
+    pub same_net: bool,
     pub layers: Vec<Vec<i32>>,
 }
 
@@ -759,7 +761,7 @@ pub fn read(r: &mut Reader, kind: u8, last: usize) -> Read<(Key, Block)> {
             (key, Block::Other(kind, next))
         }
         0x1f => {
-            r.bytes(3)?;
+            let same_net = r.bytes(3)?[1] == 1;
             let (key, next, name, fields) = (r.word()?, r.word()?, r.word()?, r.word()?);
             r.skip(1)?;
             r.short()?;
@@ -775,7 +777,7 @@ pub fn read(r: &mut Reader, kind: u8, last: usize) -> Read<(Key, Block)> {
             }
             r.skip(1)?;
             r.skip_since(V172, 1)?;
-            (key, Block::Spacing(Spacing { next, name, fields, layers }))
+            (key, Block::Spacing(Spacing { next, name, fields, same_net, layers }))
         }
         0x20 => {
             r.bytes(3)?;
