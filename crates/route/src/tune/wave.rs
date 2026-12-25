@@ -1,8 +1,8 @@
 //! The shapes that make a track longer. They are given by their corners beside a straight line,
 //! where `x` runs along it.
 
-use super::room::{Base, Side};
 use super::Corners;
+use super::room::{Base, Side};
 use crate::chain::Chain;
 use ecad_geom::{Arc, Nm, Vec2};
 use ecad_shape::ArcLine;
@@ -160,7 +160,8 @@ pub fn draw(base: &Base, way: &[Vec2], off: f64, turns: &Turns, width: Nm) -> Ch
                 all.push(old[i]);
                 continue;
             }
-            let towards = |to: Vec2| old[i] + (to - old[i]).scaled(turns.radius / (to - old[i]).length());
+            let towards =
+                |to: Vec2| old[i] + (to - old[i]).scaled(turns.radius / (to - old[i]).length());
             all.extend([towards(old[i - 1]), towards(old[i + 1])]);
         }
         all.dedup_by(|a, b| (*a - *b).length() < 1.0);

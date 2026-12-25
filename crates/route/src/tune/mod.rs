@@ -14,11 +14,11 @@ use crate::chain::Chain;
 use crate::drag::Moved;
 use crate::item::{Kinds, Net};
 use crate::line::Line;
+use crate::places::CopperLayers;
 use crate::seg::distance;
 use crate::settings::{Mode, Settings};
 use crate::shove::{Outcome, Policy, Shove};
 use crate::world::{ItemId, NodeId, Obstacle, ROOT, Search, World};
-use crate::places::CopperLayers;
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Nm, Pt};
 use ecad_poly::Segment;
@@ -139,7 +139,25 @@ pub struct Tuner {
     laid: Vec<Laid>,
     node: NodeId,
     moved: Vec<Moved>,
+    stage: Stage,
 }
+
+/// What is allowed at a time. The calmest comes first, the rest only where that is not enough.
+#[derive(Clone, Copy, Debug)]
+struct Stage {
+    /// The gap between two legs, in widths or gaps of the pair. Legs that are close to each other
+    /// are not as long for a signal as they look.
+    apart: f64,
+    /// Whether other patterns may do what the first one has no room for.
+    is_mixed: bool,
+}
+
+const STAGES: [Stage; 4] = [
+    Stage { apart: 4.0, is_mixed: false },
+    Stage { apart: 2.0, is_mixed: false },
+    Stage { apart: 2.0, is_mixed: true },
+    Stage { apart: 1.0, is_mixed: true },
+];
 
 /// So many distances between legs a shape may go from the track, the first one that is enough.
 const HEIGHTS: [f64; 3] = [4.0, 8.0, 16.0];
@@ -175,8 +193,19 @@ impl Tuner {
         };
         let laid = Vec::new();
         let moved = Vec::new();
-        let tuner =
-            Tuner { settings, layers, tuning, task, lines, own, fields, laid, node: ROOT, moved };
+        let tuner = Tuner {
+            settings,
+            layers,
+            tuning,
+            task,
+            lines,
+            own,
+            fields,
+            laid,
+            node: ROOT,
+            moved,
+            stage: STAGES[0],
+        };
         (!tuner.lines.is_empty()).then_some(tuner)
     }
 
@@ -232,22 +261,43 @@ impl Tuner {
     /// Lays the shapes. False if there is not enough room for all of it. Then it gets as long as
     /// it can.
     pub fn fill(&mut self, world: &mut World) -> bool {
-        let old = std::mem::replace(&mut self.node, ROOT);
-        if old != ROOT {
-            world.kill(old);
-        }
-        self.laid = self.plan(world, false);
-        if self.settings.mode == Mode::Shove && !self.is_enough() {
-            let without = std::mem::take(&mut self.laid);
-            let gain = |all: &[Laid]| all.iter().map(|l| l.shaped.gain).sum::<Nm>();
-            self.laid = self.plan(world, true);
-            if gain(&self.laid) > gain(&without) && self.push(world) {
-                return self.is_enough();
+        self.take_back(world);
+        let can_push = self.settings.mode == Mode::Shove;
+        let gain = |all: &[Laid]| all.iter().map(|l| l.shaped.gain).sum::<Nm>();
+        self.laid.clear();
+        let mut has_pushed = false;
+        // The gap between legs is not ours to choose where it is given.
+        let stages = if self.tuning.space.is_some() { &STAGES[2..3] } else { &STAGES[..] };
+        for (i, &stage) in stages.iter().enumerate() {
+            self.stage = stage;
+            for pushes in [false, true] {
+                if self.is_enough() || pushes && !can_push {
+                    continue;
+                }
+                let new = self.plan(world, pushes);
+                if gain(&new) <= gain(&self.laid) + if i > 0 { SLACK } else { 0 } {
+                    continue;
+                }
+                let old = std::mem::replace(&mut self.laid, new);
+                if !pushes {
+                    self.take_back(world);
+                    has_pushed = false;
+                } else if self.push(world) {
+                    has_pushed = true;
+                } else {
+                    self.laid = old;
+                }
             }
-            self.laid = without;
         }
-        self.put(world, ROOT);
+        if !has_pushed {
+            self.put(world, ROOT);
+        }
         self.is_enough()
+    }
+
+    fn take_back(&mut self, world: &mut World) {
+        self.node = ROOT;
+        world.kill_children(ROOT);
     }
 
     /// Finds shapes for all that is wanted. One pattern does it all, if one can.
@@ -258,7 +308,10 @@ impl Tuner {
         }
         let gain = |all: &[Laid]| all.iter().map(|l| f64::from(l.shaped.gain)).sum::<f64>();
         let mut best: Vec<Laid> = Vec::new();
-        let patterns = self.patterns();
+        let mut patterns = self.patterns();
+        if !self.stage.is_mixed {
+            patterns.truncate(1);
+        }
         for &pattern in &patterns {
             let laid = self.attempt(world, pattern, pushes, Vec::new(), add);
             let is_enough = (gain(&laid) - add).abs() <= f64::from(SLACK);
@@ -345,14 +398,19 @@ impl Tuner {
         let width = f64::from(self.lines[field.parts[0].0].width);
         let (body, gap) = (field.body(&self.lines), field.gap(&self.lines));
         let least = body + width;
-        let space = tuning.space.map_or(body + 2.0 * width.max(gap.unwrap_or(0.0)), f64::from);
+        let space =
+            tuning.space.map_or(body + self.stage.apart * width.max(gap.unwrap_or(0.0)), f64::from);
         let space = space.max(least);
         let turns = Turns::new(tuning.corners, tuning.roundness, space, field.off(), width);
         let most = tuning.height.map(f64::from);
         let heights: Vec<f64> = match (pattern, most) {
             (Pattern::Sawtooth, _) => {
                 let one = gap.unwrap_or(width);
-                [1.0, 2.0, 3.0].iter().map(|n| n * one).filter(|&h| most.is_none_or(|m| h <= m)).collect()
+                [1.0, 2.0, 3.0]
+                    .iter()
+                    .map(|n| n * one)
+                    .filter(|&h| most.is_none_or(|m| h <= m))
+                    .collect()
             }
             (_, Some(most)) => vec![most],
             _ => HEIGHTS.iter().map(|n| n * space).collect(),
@@ -470,7 +528,8 @@ impl Tuner {
             // By side, and by the place on that side.
             let mut parts: Vec<(usize, Nm, Chain)> = Vec::new();
             for laid in &self.laid {
-                for (&(line, side), chain) in self.fields[laid.field].parts.iter().zip(&laid.chains) {
+                for (&(line, side), chain) in self.fields[laid.field].parts.iter().zip(&laid.chains)
+                {
                     if line != i {
                         continue;
                     }
@@ -513,6 +572,7 @@ impl Tuner {
 
     /// The same, pushing aside what is in the way. False if that does not work.
     fn push(&mut self, world: &mut World) -> bool {
+        self.take_back(world);
         let changed = self.changed();
         let base = world.branch(ROOT);
         for (old, _) in &changed {

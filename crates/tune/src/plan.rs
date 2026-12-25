@@ -129,15 +129,6 @@ impl<'a> Planner<'a> {
         let need = |u: usize| self.need(u) as f64;
         let room = self.room();
         let tightness: Vec<f64> = (0..self.units.len()).map(|u| need(u) / room[u].max(1.0)).collect();
-        if std::env::var_os("TUNE_DEBUG").is_some() {
-            for (u, &(a, b)) in self.units.iter().enumerate() {
-                let name = |w: usize| &self.board.nets[self.wants[w].nets[0].0 as usize];
-                eprintln!(
-                    "{} {:?}: need {:.3} room {:.3} tracks {}",
-                    name(a), b.map(name), need(u) / 1e6, room[u] / 1e6, self.tracks[a].len()
-                );
-            }
-        }
         // How early each one comes. What had not enough comes earlier the next time.
         let mut urgency = tightness.clone();
         let mut best: Option<Plan> = None;
@@ -159,7 +150,7 @@ impl<'a> Planner<'a> {
             }
             let has = best.as_ref().map(|b| (b.short.len(), b.missing));
             // Those with less room than they need will never get enough this way.
-            let could = |&u: &usize| tightness[u] < 1.0;
+            let could = |&u: &usize| need(u) > 0.0 && tightness[u] < 1.0;
             if best.as_ref().is_some_and(|b| !b.short.iter().any(could)) || round > 1 && had == has {
                 break;
             }

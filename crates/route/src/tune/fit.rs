@@ -104,13 +104,17 @@ pub fn fit_accordion(room: &Room, limits: &Limits, add: f64) -> Option<Fit> {
     for start in 0..bumps.len() {
         if start > 0 && end > start {
             sum -= own(start - 1);
-            if end > start { sum += break_before(start) }
+            if end > start {
+                sum += break_before(start)
+            }
         } else {
             (end, sum) = (start, 0.0);
         }
         while end < bumps.len() && sum - 2.0 * cut < add {
             sum += own(end);
-            if end > start { sum -= break_before(end) }
+            if end > start {
+                sum -= break_before(end)
+            }
             end += 1;
         }
         if sum - 2.0 * cut >= add {
@@ -129,10 +133,8 @@ pub fn fit_accordion(room: &Room, limits: &Limits, add: f64) -> Option<Fit> {
         if total(limits.least) > add + EXACT {
             continue;
         }
-        let fit = Fit::new(
-            build(row, solve(limits.least, limits.height, add, total)),
-            &limits.turns,
-        );
+        let fit =
+            Fit::new(build(row, solve(limits.least, limits.height, add, total)), &limits.turns);
         let away = far(room, row[0].from, row[count - 1].to, limits.near);
         let is_best = best.as_ref().is_none_or(|(b, other)| {
             let slack = limits.space / 20.0;
@@ -150,7 +152,11 @@ pub fn fit_accordion(room: &Room, limits: &Limits, add: f64) -> Option<Fit> {
         let row = &bumps[w.0..w.1 - 1];
         (!row.is_empty()).then(|| Fit::new(build(row, limits.height), &limits.turns))
     };
-    windows.iter().filter_map(row).filter(|f| f.gain <= add).max_by(|a, b| a.gain.total_cmp(&b.gain))
+    windows
+        .iter()
+        .filter_map(row)
+        .filter(|f| f.gain <= add)
+        .max_by(|a, b| a.gain.total_cmp(&b.gain))
 }
 
 /// The bumps that together make the line as long as it can be.
@@ -266,7 +272,11 @@ pub fn fit_trombone(room: &Room, limits: &Limits, add: f64) -> Option<Fit> {
                 if total(least) > add + EXACT {
                     continue;
                 }
-                let long = if total(to - from) < add { to - from } else { solve(least, to - from, add, total) };
+                let long = if total(to - from) < add {
+                    to - from
+                } else {
+                    solve(least, to - from, add, total)
+                };
                 best = better(best, Some(Fit::new(build(long), &limits.turns)), add);
             }
         }

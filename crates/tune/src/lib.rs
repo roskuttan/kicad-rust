@@ -138,18 +138,15 @@ fn take_off(board: &mut Board, wants: &[Want], all: bool) -> Result<usize, EditE
     let own: HashSet<NodeId> =
         wants.iter().filter(is_wanted).flat_map(|w| w.items.iter().copied()).collect();
     let is_on = |s: &SavedShape| s.tracks.iter().any(|&t| own.contains(&board.tracks[t].node));
-    let shapes: Vec<NodeId> =
-        SavedShape::all(board).into_iter().filter(is_on).map(|s| s.node).collect();
-    let mut count = 0;
-    for node in shapes {
-        // Places change with each edit.
-        let shape = SavedShape::all(board).into_iter().find(|s| s.node == node);
-        let Some(shape) = shape else { continue };
-        let new = match count {
-            0 => board.edit(LABEL, |e| shape.take_off(e))?,
-            _ => board.edit_along(LABEL, |e| shape.take_off(e))?,
-        };
-        count += usize::from(!new.is_empty());
+    let shapes: Vec<SavedShape> = SavedShape::all(board).into_iter().filter(is_on).collect();
+    if shapes.is_empty() {
+        return Ok(0);
     }
-    Ok(count)
+    board.edit(LABEL, |e| {
+        let mut count = 0;
+        for shape in &shapes {
+            count += usize::from(!shape.take_off(e)?.is_empty());
+        }
+        Ok(count)
+    })
 }

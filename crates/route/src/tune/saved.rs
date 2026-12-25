@@ -70,7 +70,12 @@ impl SavedShape {
         };
         let members = doc.args(doc.find(node, "members")?);
         let members = members.filter_map(|m| by_id.get(&doc.text(m).to_ascii_lowercase()));
-        let tracks: Vec<usize> = members.copied().collect();
+        let mut tracks: Vec<usize> = members.copied().collect();
+        // KiCad sometimes leaves tracks out that are in the middle of the shape.
+        let ends = lone_ends(tracks.iter().map(|&i| &board.tracks[i]));
+        if ends.len() > 2 * usize::from(purpose == Purpose::Pair) + 2 {
+            ends.iter().for_each(|&end| bridge(board, end, &ends, &mut tracks));
+        }
         let first = &board.tracks[*tracks.first()?];
         let base = |name: &str| -> Option<Vec<Pt>> {
             let points = doc.find(doc.find(node, name)?, "pts")?;
@@ -104,13 +109,7 @@ impl SavedShape {
     /// since, so that they no longer lead from one end of that way to the other.
     pub fn lines(&self, board: &Board) -> Option<Vec<(NetId, Vec<Pt>)>> {
         let tracks: Vec<&Track> = self.tracks.iter().map(|&i| &board.tracks[i]).collect();
-        // Where only one track ends.
-        let mut ends: HashMap<(NetId, Pt), usize> = HashMap::new();
-        for t in &tracks {
-            *ends.entry((t.net, t.start)).or_default() += 1;
-            *ends.entry((t.net, t.end)).or_default() += 1;
-        }
-        let ends: Vec<(NetId, Pt)> = ends.into_iter().filter(|e| e.1 == 1).map(|e| e.0).collect();
+        let ends = lone_ends(tracks.iter().copied());
         const NEAR: Nm = 1000;
         let line = |base: &Vec<Pt>| {
             let sides: Vec<Segment> =
@@ -184,6 +183,37 @@ impl SavedShape {
     }
 }
 
+/// Where only one of these tracks ends.
+fn lone_ends<'a>(tracks: impl Iterator<Item = &'a Track>) -> Vec<(NetId, Pt)> {
+    let mut ends: HashMap<(NetId, Pt), usize> = HashMap::new();
+    for t in tracks {
+        *ends.entry((t.net, t.start)).or_default() += 1;
+        *ends.entry((t.net, t.end)).or_default() += 1;
+    }
+    ends.into_iter().filter(|e| e.1 == 1).map(|e| e.0).collect()
+}
+
+/// Adds the few tracks that lead from one end to another one.
+fn bridge(board: &Board, (net, from): (NetId, Pt), ends: &[(NetId, Pt)], tracks: &mut Vec<usize>) {
+    let (mut at, mut way) = (from, Vec::new());
+    for _ in 0..4 {
+        let own = board.tracks.iter().enumerate();
+        let mut next = own.filter(|(i, t)| {
+            t.net == net
+                && (t.start == at || t.end == at)
+                && !tracks.contains(i)
+                && !way.contains(i)
+        });
+        let (Some((i, t)), None) = (next.next(), next.next()) else { return };
+        way.push(i);
+        at = if t.start == at { t.end } else { t.start };
+        if ends.contains(&(net, at)) {
+            tracks.extend(way);
+            return;
+        }
+    }
+}
+
 /// What a shape was made for, as the file says it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Reason {
@@ -226,7 +256,10 @@ impl Shaped {
             let side = (b - a).vec().cross((p - a).vec());
             (side.abs() > 1e3 * a.distance(b)).then_some(side < 0.0)
         });
-        let mut out = format!("(generated (type tuning_pattern) (name \"Tuning Pattern\") (layer {})", quoted(&e.layer_name(self.layer)));
+        let mut out = format!(
+            "(generated (type tuning_pattern) (name \"Tuning Pattern\") (layer {})",
+            quoted(&e.layer_name(self.layer))
+        );
         out += &base("base_line", &self.points[0]);
         if let Some(points) = self.points.get(1) {
             out += &base("base_line_coupled", points);

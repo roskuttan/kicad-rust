@@ -208,7 +208,8 @@ impl<'a> Router<'a> {
     /// they are as long as they can get. `Router::tuner` tells more.
     pub fn start_tuning(&mut self, task: Task, tuning: Tuning) -> bool {
         self.cancel();
-        let tuner = Tuner::new(&self.world, self.layers.clone(), self.settings.clone(), tuning, task);
+        let tuner =
+            Tuner::new(&self.world, self.layers.clone(), self.settings.clone(), tuning, task);
         let Some(mut tuner) = tuner else { return false };
         let is_enough = tuner.fill(&mut self.world);
         self.action = Action::Tune(Box::new(tuner));

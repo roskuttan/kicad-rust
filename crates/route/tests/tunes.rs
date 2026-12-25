@@ -164,7 +164,8 @@ fn makes_tracks_as_long_as_they_were() {
                 within: has("ROUTE_THERE").then_some(base),
                 keep: Vec::new(),
             };
-            let mut tuning = if has("ROUTE_LIKE") { shape.tuning.clone() } else { Tuning::default() };
+            let mut tuning =
+                if has("ROUTE_LIKE") { shape.tuning.clone() } else { Tuning::default() };
             tuning.pattern = match pattern {
                 Pattern::Auto if shape.purpose == Purpose::Skew => Pattern::Sawtooth,
                 pattern => pattern,
@@ -179,7 +180,10 @@ fn makes_tracks_as_long_as_they_were() {
             if let Some(changes) = &changes {
                 board.edit("Tune", |e| changes.apply(e)).unwrap();
                 let save = |e: &mut ecad_board::Edit| {
-                    shaped.iter().map(|s| s.save(e, &tuning, &reason)).collect::<Result<Vec<_>, _>>()
+                    shaped
+                        .iter()
+                        .map(|s| s.save(e, &tuning, &reason))
+                        .collect::<Result<Vec<_>, _>>()
                 };
                 assert!(board.edit_along("Tune", save).unwrap().iter().all(Option::is_some));
             }
@@ -220,7 +224,11 @@ fn makes_tracks_as_long_as_they_were() {
         }
         if let Ok(folder) = std::env::var("ROUTE_OUT") {
             let name = std::path::Path::new(file).file_name().unwrap();
-            std::fs::write(std::path::Path::new(&folder).join(name), board.doc.write(Default::default())).unwrap();
+            std::fs::write(
+                std::path::Path::new(&folder).join(name),
+                board.doc.write(Default::default()),
+            )
+            .unwrap();
         }
         println!("{file}: {}", sums.line());
         all.add(sums);
@@ -237,11 +245,18 @@ fn shapes_can_be_taken_off() {
         let all = SavedShape::all(&board);
         let good = all.iter().filter(|s| s.lines(&board).is_some()).count();
         println!("{file}: {good} of {}", all.len());
-        for s in all.iter().filter(|s| s.lines(&board).is_none()).take(3) {
-            println!("  {:?} {:?}", s.purpose, s.bases);
-            for t in s.tracks.iter().map(|&i| &board.tracks[i]) {
-                println!("    {:?} {:?} {:?}", t.net, t.start, t.end);
-            }
+        for s in all.iter().filter(|s| s.lines(&board).is_none()) {
+            let tracks = || s.tracks.iter().map(|&i| &board.tracks[i]);
+            let ends = tracks().flat_map(|t| [(t.net, t.start), (t.net, t.end)]);
+            let alone = |e: &(NetId, Pt)| {
+                tracks().filter(|t| t.net == e.0 && (t.start == e.1 || t.end == e.1)).count() == 1
+            };
+            println!(
+                "  {:?} {:?}: {:?}",
+                s.purpose,
+                s.bases,
+                ends.filter(alone).collect::<Vec<_>>()
+            );
         }
     }
 }

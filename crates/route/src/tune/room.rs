@@ -1,7 +1,7 @@
 //! How much free room there is on both sides of a straight piece of track.
 
-use crate::item::Thing;
 use crate::hull::{hull, track_hull};
+use crate::item::Thing;
 use crate::seg::seg;
 use ecad_geom::{Nm, Pt, Vec2};
 use ecad_poly::Segment;
@@ -99,13 +99,7 @@ impl Room {
     }
 
     /// `is_inside` turns with each edge that is above the middle of a piece.
-    fn edge(
-        &mut self,
-        a: Vec2,
-        b: Vec2,
-        is_inside: &mut [bool],
-        touched: &mut (usize, usize),
-    ) {
+    fn edge(&mut self, a: Vec2, b: Vec2, is_inside: &mut [bool], touched: &mut (usize, usize)) {
         let (a, b) = if a.x <= b.x { (a, b) } else { (b, a) };
         let count = self.count();
         if b.x < 0.0 || count == 0 {
