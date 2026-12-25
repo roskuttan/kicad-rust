@@ -1,12 +1,15 @@
 //! What the project still needs, kept up to date in the background, and the ways to get there.
 
-use crate::app::{App, Command};
+use crate::app::{App, Command, Request};
 use crate::document::{Document, Goal, Target};
 use ecad_board::Board;
 use ecad_geom::{Pt, Rect};
-use ecad_guide::{Act, Change, Lesson, Next, Path, Shape, Stage, State, Tip};
+use ecad_guide::{
+    Act, Change, Course, Do, Goal as Aim, Lesson, Next, Path, Shape, Stage, State, Task, Tip,
+};
 use ecad_scene::Source;
 use ecad_schematic::{Design, Nets};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -21,7 +24,7 @@ pub struct Guide {
     path: Option<Path>,
     /// When to look at the design again.
     due: Option<f64>,
-    asked: Option<Receiver<Path>>,
+    asked: Option<Receiver<Found>>,
     /// The card with the next thing to do is open.
     pub shown: bool,
     /// The step that the card is about. Without one it goes along with the design.
@@ -34,6 +37,10 @@ pub struct Guide {
     pub(crate) top: Option<f32>,
     /// Where the status line ends.
     pub(crate) left: f32,
+    /// The course that is taken here.
+    pub(crate) run: Option<Run>,
+    /// A project that was just made, in which the card is open from the start.
+    pub(crate) greets: Option<PathBuf>,
 }
 
 impl Guide {
@@ -46,6 +53,10 @@ impl Guide {
         self.due.is_some() || self.asked.is_some()
     }
 
+    pub fn run(&self) -> Option<&Run> {
+        self.run.as_ref()
+    }
+
     pub fn is_asking(&self) -> bool {
         self.asked.is_some()
     }
@@ -56,7 +67,12 @@ impl Guide {
 
     /// The step that the card is about.
     pub(crate) fn at(&self) -> Option<Stage> {
-        self.stage.or_else(|| self.path.as_ref()?.stage())
+        let of_course = || {
+            let stage = self.run.as_ref()?.stage()?;
+            let is_open = self.path.as_ref()?.step(stage).state == State::Open;
+            is_open.then_some(stage)
+        };
+        self.stage.or_else(of_course).or_else(|| self.path.as_ref()?.stage())
     }
 
     /// The tip that the card is about, by its place in the step.
@@ -67,7 +83,10 @@ impl Guide {
         step.tips.iter().position(same).or(first)
     }
 
-    fn take(&mut self, path: Path) {
+    fn take(&mut self, Found { path, done }: Found) {
+        if let Some(run) = &mut self.run {
+            run.done = done;
+        }
         // Once a step is done, the card goes on to the next one.
         if let (Some(stage), Some(old)) = (self.stage, &self.path) {
             let was = old.step(stage).state;
@@ -79,20 +98,57 @@ impl Guide {
     }
 }
 
+/// A course on its way.
+#[derive(Clone)]
+pub struct Run {
+    pub course: &'static Course,
+    /// For each task whether the design shows that it is done.
+    pub done: Vec<bool>,
+}
+
+impl Run {
+    /// The first task that is not done yet, and its number.
+    pub fn task(&self) -> Option<(usize, &'static Task)> {
+        let i = self.done.iter().position(|d| !d)?;
+        Some((i, self.course.tasks.get(i)?))
+    }
+
+    /// The step of the path that the task is about, if it is one that the path leads through.
+    fn stage(&self) -> Option<Stage> {
+        let task = self.task()?.1;
+        let mut aims = task.goals.iter().flatten().filter(|_| task.act == Do::Next);
+        aims.find_map(|g| if let Aim::Stage(s) = g { Some(*s) } else { None })
+    }
+}
+
+/// What was found out about a project, with the tasks of its course.
+struct Found {
+    path: Path,
+    done: Vec<bool>,
+}
+
 /// A project as it was at one moment.
 struct Snapshot {
     schematic: Option<(Design, Arc<Nets>)>,
     board: Option<Arc<Board>>,
+    course: Option<&'static Course>,
 }
 
 impl Snapshot {
-    fn path(&self) -> Path {
-        path(self.schematic.as_ref().map(|(d, n)| (d, &**n)), self.board.as_deref())
+    fn look(&self) -> Found {
+        let schematic = self.schematic.as_ref().map(|(d, n)| (d, &**n));
+        look(schematic, self.board.as_deref(), self.course)
     }
 }
 
-fn path(schematic: Option<(&Design, &Nets)>, board: Option<&Board>) -> Path {
-    Path::of(schematic, board).unchecked()
+fn look(
+    schematic: Option<(&Design, &Nets)>,
+    board: Option<&Board>,
+    course: Option<&Course>,
+) -> Found {
+    let path = Path::of(schematic, board).unchecked();
+    let done = course.map_or(Vec::new(), |c| c.done(schematic, &path));
+    Found { path, done }
 }
 
 impl App {
@@ -104,9 +160,11 @@ impl App {
     }
 
     /// Lets go of everything that was about another project.
-    pub(crate) fn forget_path(&mut self) {
+    pub(crate) fn forget_path(&mut self, new: &std::path::Path) {
+        self.guide.run = self.course_of(new);
         let g = &mut self.guide;
-        (g.path, g.stage, g.chosen, g.shown) = (None, None, None, false);
+        (g.path, g.stage, g.chosen) = (None, None, None);
+        g.shown = g.greets.take().is_some_and(|p| p == new) || g.run.is_some();
         self.unsettle();
         self.guide.due = Some(self.now);
     }
@@ -115,9 +173,9 @@ impl App {
     pub(crate) fn follow_path(&mut self) {
         if let Some(asked) = &self.guide.asked {
             match asked.try_recv() {
-                Ok(path) => {
+                Ok(found) => {
                     self.guide.asked = None;
-                    self.guide.take(path);
+                    self.guide.take(found);
                 }
                 Err(TryRecvError::Disconnected) => self.guide.asked = None,
                 Err(TryRecvError::Empty) => {}
@@ -133,11 +191,12 @@ impl App {
         let now = Snapshot {
             schematic: schematic.map(|p| (p.design.clone(), p.nets.clone())),
             board: board.map(|d| d.board.clone()),
+            course: self.guide.run.as_ref().map(|r| r.course),
         };
         let (send, asked) = channel();
         let wake = self.wake.clone();
         std::thread::spawn(move || {
-            if send.send(now.path()).is_ok() {
+            if send.send(now.look()).is_ok() {
                 wake();
             }
         });
@@ -158,7 +217,9 @@ impl App {
         let new = {
             let schematic = self.halves().find_map(|d| d.pages.as_ref());
             let board = self.halves().find(|d| !d.is_schematic());
-            path(schematic.map(|p| (&p.design, &*p.nets)), board.map(|d| &*d.board))
+            let schematic = schematic.map(|p| (&p.design, &*p.nets));
+            let course = self.guide.run.as_ref().map(|r| r.course);
+            look(schematic, board.map(|d| &*d.board), course)
         };
         (self.guide.due, self.guide.asked) = (None, None);
         self.guide.take(new);
@@ -167,6 +228,7 @@ impl App {
     /// Opens the card, or closes it.
     pub(crate) fn guide_or_not(&mut self) {
         self.guide.shown = !self.guide.shown;
+        self.scripts.hide();
         (self.guide.stage, self.guide.chosen) = (None, None);
     }
 
@@ -177,6 +239,7 @@ impl App {
             return;
         }
         (self.guide.shown, self.guide.stage, self.guide.chosen) = (true, Some(stage), None);
+        self.scripts.hide();
         match stage {
             Stage::Schematic => self.go_to_half(true),
             Stage::Placement | Stage::Tracks | Stage::Check => self.go_to_half(false),
@@ -199,12 +262,22 @@ impl App {
     /// Selects what a tip is about, and brings it into view.
     pub fn show_tip(&mut self, i: usize) {
         let Some(tip) = self.tip_at(i).cloned() else { return };
-        self.guide.stage = self.guide.at();
+        // A course goes along with the design by itself.
+        if self.guide.run.is_none() {
+            self.guide.stage = self.guide.at();
+        }
         self.guide.chosen = Some((tip.key, tip.title.clone()));
+        self.go_to_tip(&tip);
+    }
+
+    /// Goes to the place that a tip is about.
+    fn go_to_tip(&mut self, tip: &Tip) {
         if tip.nodes.is_empty() && tip.at.is_none() && tip.marks.is_empty() {
             return;
         }
         self.go_to_half(tip.sheet.is_some());
+        // Its marks are on the flat board.
+        self.leave_space();
         let Some(doc) = &self.doc else { return };
         if doc.is_schematic() != tip.sheet.is_some() {
             return;
@@ -256,6 +329,51 @@ impl App {
     pub(crate) fn settle_tip(&mut self, i: usize, command: Command) {
         self.show_tip(i);
         self.run(command);
+    }
+
+    /// Leaves the course for good. What was drawn stays.
+    pub(crate) fn end_course(&mut self) {
+        let path = self.doc.as_ref().map(|d| d.path.with_extension("kicad_sch"));
+        self.kept.courses.retain(|c| Some(&c.0) != path.as_ref());
+        self.requests.push(Request::Keep);
+        (self.guide.run, self.guide.stage) = (None, None);
+    }
+
+    /// Starts what a task of a course is about.
+    pub(crate) fn act(&mut self, act: &Do) {
+        let on_page = matches!(act, Do::Place(_) | Do::Power(_) | Do::Wire | Do::Value);
+        if on_page || matches!(act, Do::Footprint) {
+            self.go_to_half(true);
+        }
+        // A part that lacks something is found by itself.
+        let lacking = |app: &App, stage, key| {
+            let tips = &app.guide.path()?.step(stage).tips;
+            tips.iter().find(|t| t.key == key).cloned()
+        };
+        match act {
+            Do::Place(name) => self.choose_named(false, name),
+            Do::Power(name) => self.choose_named(true, name),
+            Do::Wire => self.run(Command::Wire),
+            Do::Value => {
+                if let Some(tip) = lacking(self, Stage::Schematic, "no-value") {
+                    self.go_to_tip(&tip);
+                }
+                self.run(Command::Value);
+            }
+            Do::Footprint => {
+                if let Some(tip) = lacking(self, Stage::Parts, "no-footprint") {
+                    self.go_to_tip(&tip);
+                }
+                self.run(Command::Footprint);
+            }
+            Do::Update => self.run(Command::Update),
+            Do::Outline | Do::Zone => {
+                self.go_to_half(false);
+                let is_edge = *act == Do::Outline;
+                self.run(if is_edge { Command::Outline } else { Command::Zone });
+            }
+            Do::Next => {}
+        }
     }
 
     /// Opens a lesson on top of the one that is read.

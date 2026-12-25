@@ -38,7 +38,11 @@ impl SheetWorld<'_, '_> {
                 Ok(self.part_thing(i))
             }
             "parts" => {
-                let pattern = c.text("pattern");
+                let (pattern, among) = match c.take("pattern") {
+                    Some(d @ Datum::List(_)) => (None, Some(self.parts_among(d)?)),
+                    Some(Datum::Text(t)) => (Some(t), None),
+                    _ => (None, None),
+                };
                 let (value, lib) = (c.text("value"), c.text("lib"));
                 let sheet = c.take("sheet").map(|d| self.sheet_named(d)).transpose()?;
                 let on_net: Option<Vec<usize>> = match c.take("net") {
@@ -51,6 +55,7 @@ impl SheetWorld<'_, '_> {
                     let p = &design.parts[i];
                     p.reference.starts_with('#') == is_power
                         && pattern.as_ref().is_none_or(|w| fits(w, &p.reference))
+                        && among.as_ref().is_none_or(|all| all.contains(&i))
                         && value.as_ref().is_none_or(|w| fits(w, &p.value))
                         && lib.as_ref().is_none_or(|w| fits(w, &design.symbol(p).lib_id))
                         && sheet.is_none_or(|s| p.sheet == s)
@@ -71,6 +76,25 @@ impl SheetWorld<'_, '_> {
                 Ok(list(pairs.into_iter().map(|p| list(p.map(|i| self.part_thing(i))))))
             }
         }
+    }
+
+    /// The parts in a list of things. A pin stands for its part.
+    fn parts_among(&mut self, d: Datum) -> Result<Vec<usize>, Refusal> {
+        let mut things = Vec::new();
+        flatten(d, &mut things);
+        let mut parts = Vec::new();
+        for d in things {
+            let Datum::Thing(t) = d else { continue };
+            if !matches!(t.kind, PART | PIN) {
+                continue;
+            }
+            if let Key::Item(path, node) | Key::Pin(path, node, _) = self.keys[t.id as usize] {
+                let sheet = self.sheet_at(path)?;
+                // Others are pins of a sheet's box.
+                parts.extend(self.part_of(sheet, node).ok());
+            }
+        }
+        Ok(parts)
     }
 
     pub(super) fn part_thing(&mut self, i: usize) -> Datum {

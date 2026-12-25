@@ -5,6 +5,7 @@
 //! the middle, `fast` for one picture without refining, `flat` without perspective, `bare`
 //! without parts, `choose=U1`.
 
+use ecad_compute::{Choice, Compute};
 use ecad_library::Places;
 use ecad_render3d::glam::Vec2;
 use ecad_render3d::{Camera, Renderer, Show};
@@ -38,7 +39,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let folder = Path::new(path).parent().unwrap_or(Path::new("."));
     let space = Space::new(&board, &mut Finder::new(Places::of_user(folder)));
     step("space");
-    let mut shelf = Shelf::new(std::env::var_os("ECAD_MODELS").map(Into::into), || {});
+    let compute = Compute::new(Choice::default());
+    let mut shelf = Shelf::new(std::env::var_os("ECAD_MODELS").map(Into::into), compute, || {});
     shelf.fetch(&board, &space);
     shelf.finish();
     step("models");

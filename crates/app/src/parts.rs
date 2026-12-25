@@ -396,6 +396,14 @@ impl App {
         self.choose(if power { Kind::Power } else { Kind::Part }, used);
     }
 
+    /// The same, looking for something already.
+    pub(crate) fn choose_named(&mut self, power: bool, name: &str) {
+        self.choose_part(power);
+        let Some(c) = &mut self.chooser else { return };
+        c.query.insert(name);
+        c.search(&self.shelves.shelf(&c.kind));
+    }
+
     /// Opens the window to choose a footprint for the selected parts.
     pub(crate) fn choose_footprint(&mut self) {
         self.cancel_move();

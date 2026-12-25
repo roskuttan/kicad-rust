@@ -32,7 +32,7 @@ moves the part there. Setting gives the thing back, so it goes on: `u.at(10,20).
 **Find** `part("U1")`, `part("U1B")` for one unit; `parts("R*",value="10k",lib="Device:*",net="GND",sheet="/")`,
 every argument optional, `*` and `?` in patterns; `net("GND")`; `nets("*USB*")`; `wires(net=)`
 `labels("SDA*")` `texts()`; `symbols("*LM358*")` searches the libraries; `selected` is what is selected
-in the window. Wherever a net is wanted, its name does.
+in the window, `parts(selected)` only the parts in it. Wherever a net is wanted, its name does.
 
 **Part** `add("Library:Name","R?",x,y,rot=,mirror=,value=,footprint=,unit=)`; `R?` takes the next number.
 `.at(x,y,rot=)` also takes a point or a pin; `.at(x=5)` keeps y. `.move(dx,dy)` and `.turn(deg)` are

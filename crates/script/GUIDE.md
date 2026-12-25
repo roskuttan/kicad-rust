@@ -29,7 +29,7 @@ moves the part there. Setting gives the thing back, so it goes on: `u.at(10,20).
 **Find** `part("U1")`; `parts("R*",side="back",value="10k",net="GND")`, every argument optional, `*` and
 `?` in patterns; `net("GND")` must exist, or `net("NEW",new=True)`; `nets("*USB*")`; `tracks(net,layer=)`
 `vias(net)` `zones(net,layer=)` `drawings(layer=)` `labels(layer=)`; `selected` is what is selected in
-the window. Wherever a net is wanted, its name does.
+the window, `parts(selected)` only the parts in it. Wherever a net is wanted, its name does.
 
 **Board** `board` alone prints a summary; `board.box` `board.size` `board.outline` (a 2D shape)
 `board.layers` (copper, front to back).

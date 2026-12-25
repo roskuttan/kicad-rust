@@ -194,6 +194,9 @@ fn knows_what_is_selected() {
     assert_eq!(a.text, "selected = [D1,R1.1]\nD1\nR1.1\n");
     assert!(!a.changed);
     assert_eq!(b.next_undo(), None);
+    let words = b.footprints[1].texts[0].node;
+    let a = run(&mut b, "parts(selected)\nparts(selected,value=\"nothing\")", &[nodes[0], words, nodes[1]]);
+    assert_eq!(a.text, "parts(selected) = [D1,R1]\nparts(selected,value=\"nothing\") = []\n");
 }
 
 #[test]

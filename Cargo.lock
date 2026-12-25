@@ -531,9 +531,12 @@ dependencies = [
  "ecad-guide",
  "ecad-library",
  "ecad-render",
+ "ecad-render3d",
  "ecad-scene",
  "ecad-schematic",
+ "ecad-script",
  "ecad-sexpr",
+ "ecad-space",
  "ecad-update",
  "png",
  "pollster 0.4.0",
@@ -570,9 +573,11 @@ dependencies = [
  "ecad-board",
  "ecad-fab",
  "ecad-geom",
+ "ecad-intent",
  "ecad-library",
  "ecad-render",
  "ecad-roles",
+ "ecad-rules",
  "ecad-scene",
  "ecad-schematic",
  "ecad-script",
@@ -598,6 +603,7 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-simulate",
  "png",
  "rayon",
  "resvg",
@@ -677,6 +683,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-intent"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-schematic",
+ "ecad-sexpr",
+]
+
+[[package]]
 name = "ecad-library"
 version = "0.1.0"
 dependencies = [
@@ -726,6 +744,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "ecad-board",
+ "ecad-compute",
  "ecad-geom",
  "ecad-library",
  "ecad-render",
@@ -746,6 +765,22 @@ dependencies = [
  "ecad-geom",
  "ecad-schematic",
  "ecad-sexpr",
+]
+
+[[package]]
+name = "ecad-route"
+version = "0.1.0"
+dependencies = [
+ "earcut",
+ "ecad-board",
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-scene",
+ "ecad-sexpr",
+ "ecad-shape",
+ "serde_json",
 ]
 
 [[package]]
@@ -845,6 +880,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-simulate"
+version = "0.1.0"
+dependencies = [
+ "ecad-library",
+ "ecad-project",
+ "ecad-schematic",
+ "ecad-spice",
+ "ecad-text",
+]
+
+[[package]]
 name = "ecad-solid"
 version = "0.1.0"
 dependencies = [
@@ -864,6 +910,7 @@ dependencies = [
  "bytemuck",
  "earcut",
  "ecad-board",
+ "ecad-compute",
  "ecad-geom",
  "ecad-library",
  "ecad-poly",
@@ -871,7 +918,6 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-solid",
- "rayon",
  "serde_json",
 ]
 

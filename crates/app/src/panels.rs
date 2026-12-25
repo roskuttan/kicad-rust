@@ -10,7 +10,6 @@ use crate::search::{self, Action, Entry};
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
 use ecad_scene::Surface;
-use std::path::PathBuf;
 
 pub const BAR: f32 = 44.0;
 pub const SIDE: f32 = 264.0;
@@ -55,7 +54,9 @@ impl App {
             || self.prefs_open
             || self.question.is_some()
             || self.menu.is_some();
-        if self.doc.is_some() {
+        if self.is_at_start() {
+            self.start(window);
+        } else {
             let bar = self.bar(window);
             if self.panels {
                 // Below the bar if there is no room next to it.
@@ -63,20 +64,21 @@ impl App {
                 let top = if beside { 0.0 } else { bar.bottom() };
                 self.side(window, top + theme::MARGIN);
             }
-            if self.panels {
+            if self.panels && !self.in_space() {
                 self.toolbox(window);
             }
             self.status(window);
             if self.panels {
                 self.guide(window);
             }
-        } else {
-            self.start(window);
+            self.show_script(window);
         }
         if let Some((under, command)) = self.tip.take() {
             self.hint(under, command, window);
         }
-        self.lesson_panel(window);
+        if !self.is_at_start() {
+            self.lesson_panel(window);
+        }
         self.progress_note(window);
         self.notices(window);
         self.ui.blocked = false;
@@ -108,7 +110,7 @@ impl App {
         let title = text(theme::BODY, theme::TEXT).semibold();
         let name_width = self.ui.width(&name, title).min(300.0);
         let project = !on_board || self.has_other_half();
-        let count = 5 + on_board as u32 + project as u32;
+        let count = 5 + 2 * on_board as u32 + project as u32;
         let buttons = count as f32 * 36.0;
         let halves = if self.has_other_half() { HALVES + 12.0 } else { 0.0 };
         let fixed = 44.0 + 16.0 + halves + 8.0 + buttons + 2.0;
@@ -124,8 +126,12 @@ impl App {
         let area = Area::new(theme::MARGIN, theme::MARGIN, fixed + name_width + search, BAR);
         self.ui.panel(area);
         let mut row = area.inset(6.0, 6.0);
-        if self.ui.icon_button("open", row.cut_left(34.0), Icon::Folder, false) {
-            self.run(Command::Open);
+        let place = row.cut_left(34.0);
+        if self.ui.icon_button("start", place, Icon::Folder, false) {
+            self.run(Command::Start);
+        }
+        if self.ui.hovers(place) {
+            self.tip = Some((place, Command::Start));
         }
         row.cut_left(4.0);
         // Before the name, so that it stays under the pointer when the name changes.
@@ -168,6 +174,7 @@ impl App {
         ];
         if on_board {
             tools.push((Icon::Flip, true, flipped, Command::Flip));
+            tools.push((Icon::Cube, true, self.in_space(), Command::Space));
         }
         if project {
             tools.push((Icon::Update, true, self.behind, Command::Update));
@@ -261,6 +268,7 @@ impl App {
         let list = match sheets {
             Some(1) => 0.0,
             Some(n) => n as f32 * theme::ROW + 46.0,
+            None if self.in_space() => self.space_panel_height(),
             None => doc.layers.len() as f32 * theme::ROW + GAP + 86.0,
         };
         let has_facts = !doc.selection.is_empty();
@@ -269,6 +277,7 @@ impl App {
         match sheets {
             Some(1) => {}
             Some(_) => self.sheets(upper),
+            None if self.in_space() => self.space_panel(upper),
             None => self.layers(upper),
         }
         if has_facts {
@@ -411,7 +420,10 @@ impl App {
         let mut row = area.inset(theme::PADDING, 0.0);
         let number = text(theme::SMALL, theme::TEXT);
         let name = text(theme::SMALL, theme::FAINT);
-        let at = self.pointer.map(|p| self.camera.to_board(p));
+        let at = match self.in_space() {
+            true => self.under_pointer(),
+            false => self.pointer.map(|p| self.camera.to_board(p)),
+        };
         for (axis, i) in [("X", 0), ("Y", 1)] {
             let mut place = row.cut_left(82.0);
             self.ui.text(place.cut_left(14.0), Side::Left, axis, name);
@@ -422,7 +434,10 @@ impl App {
         if self.ui.button("unit", button.inset(0.0, 4.0), unit.name(), false) {
             self.run(Command::Units);
         }
-        let grid = format!("Grid {}", unit.length(self.grid_step()));
+        let grid = match self.in_space() {
+            true => "Drag to turn".to_owned(),
+            false => format!("Grid {}", unit.length(self.grid_step())),
+        };
         self.ui.text(row, Side::Right, &grid, text(theme::SMALL, theme::QUIET));
 
         let after = self.loose_count(area);
@@ -431,8 +446,8 @@ impl App {
         let under = self.moving_note().or_else(|| self.drawing_note()).or_else(hovered);
         let lines = [(under, theme::TEXT), (self.move_warning(), theme::WARNING)];
         self.guide.left = after;
-        let up = LINE + 8.0 + self.way_above_status(window);
-        let mut place = Area::new(area.x, area.y - up, 0.0, LINE);
+        let up = LINE + 8.0 + self.way_above_status(window) + self.scripts.height();
+        let mut place = Area::new(self.scripts.left().unwrap_or(area.x), area.y - up, 0.0, LINE);
         for (line, color) in lines {
             let Some(line) = line.filter(|s| !s.is_empty()) else { continue };
             let style = text(theme::SMALL, color);
@@ -472,62 +487,6 @@ impl App {
         place.right()
     }
 
-    fn start(&mut self, window: Area) {
-        if self.is_loading() {
-            return;
-        }
-        let recent = self.recent.clone();
-        let height =
-            150.0 + if recent.is_empty() { 0.0 } else { 38.0 + recent.len() as f32 * 44.0 };
-        let (w, h) = (420.0f32.min(window.w - 24.0), height.min(window.h - 24.0));
-        let area = Area::new((window.w - w) / 2.0, (window.h - h) / 2.0, w, h);
-        self.ui.panel(area);
-        let mut rest = area.inset(24.0, 0.0);
-        rest.cut_top(22.0);
-        let head = text(20.0, theme::TEXT).semibold();
-        self.ui.text(rest.cut_top(28.0), Side::Left, "Open a project", head);
-        let hint = "Drop a KiCad project, board or schematic here, or start one.";
-        self.ui.text(rest.cut_top(24.0), Side::Left, hint, text(theme::BODY, theme::QUIET));
-        rest.cut_top(12.0);
-        let mut row = rest.cut_top(34.0);
-        if self.ui.main_button("Choose a file", row.cut_left(130.0)) {
-            self.run(Command::Open);
-        }
-        row.cut_left(8.0);
-        let place = row.cut_left(130.0);
-        self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
-        if self.ui.button("new project", place, "New project", false) {
-            self.run(Command::New);
-        }
-        if recent.is_empty() {
-            return;
-        }
-        rest.cut_top(22.0);
-        let quiet = text(theme::SMALL, theme::QUIET);
-        self.ui.text(rest.cut_top(22.0), Side::Left, "Recent", quiet);
-        let mut open: Option<PathBuf> = None;
-        for (i, path) in recent.iter().enumerate() {
-            let row = rest.cut_top(44.0);
-            let row = Area::new(row.x - 10.0, row.y, row.w + 20.0, row.h);
-            let r = self.ui.sense(id(("recent", i)), row);
-            if r.hovered {
-                self.ui.fill(row, theme::SMALL_RADIUS, theme::HOVER);
-            }
-            let mut inner = row.inset(10.0, 4.0);
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let folder = path.parent().map(|p| p.to_string_lossy()).unwrap_or_default();
-            let style = text(theme::BODY, theme::TEXT).medium();
-            self.ui.text(inner.cut_top(18.0), Side::Left, &name, style);
-            self.ui.text(inner.cut_top(18.0), Side::Left, &folder, quiet);
-            if r.clicked {
-                open = Some(path.clone());
-            }
-        }
-        if let Some(path) = open {
-            self.open(path);
-        }
-    }
-
     fn progress_note(&mut self, window: Area) {
         let Some((name, time)) = self.progress() else { return };
         // Most boards open too fast for this to be more than a flicker.
@@ -556,6 +515,7 @@ impl App {
         let show = self.ui.appear(id(("notice", &label)));
         // Above what the guide shows at the bottom.
         let top = self.guide.top.unwrap_or(window.h - theme::MARGIN - LINE);
+        let top = self.scripts.top().unwrap_or(top);
         let y = top - 52.0 + (1.0 - show) * 10.0;
         let area = Area::new((window.w - w) / 2.0, y, w, 40.0);
         self.ui.panel(area);

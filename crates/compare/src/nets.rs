@@ -95,7 +95,10 @@ fn compare(file: &Path, newest: u32, saved: bool) -> Compared {
         return Ok(None);
     }
     let ours = Nets::new(&design).to_netlist(&design);
-    let theirs = if saved { std::fs::read_to_string(netlist)? } else { export(file)? };
+    let theirs = match saved {
+        true => std::fs::read_to_string(netlist)?,
+        false => String::from_utf8(export(file, "kicadsexpr")?)?,
+    };
     let parts = differing_parts(&ours, &theirs)?;
     let (ours, theirs) = (pads(&ours)?, pads(&theirs)?);
     // Unnumbered parts share their pads' names, so only whole nets can be compared.
@@ -126,16 +129,17 @@ fn compare(file: &Path, newest: u32, saved: bool) -> Compared {
     Ok(Some(o))
 }
 
-fn export(file: &Path) -> Result<String, Box<dyn Error + Send + Sync>> {
+/// The netlist that KiCad writes in one of its formats.
+pub fn export(file: &Path, format: &str) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
     let unique = file.to_string_lossy().bytes().fold(0u64, |h, b| h.wrapping_mul(31) + b as u64);
     let out = std::env::temp_dir().join(format!("ecad-{}-{unique:x}.net", std::process::id()));
     let mut command = crate::kicad();
     let output = command
-        .args(["sch", "export", "netlist", "--format", "kicadsexpr", "-o"])
+        .args(["sch", "export", "netlist", "--format", format, "-o"])
         .arg(&out)
         .arg(file)
         .output()?;
-    let text = std::fs::read_to_string(&out);
+    let text = std::fs::read(&out);
     let _ = std::fs::remove_file(&out);
     text.map_err(|_| {
         let said = String::from_utf8_lossy(&output.stderr).into_owned();
