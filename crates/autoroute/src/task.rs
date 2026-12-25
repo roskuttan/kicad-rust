@@ -5,7 +5,7 @@ use crate::solid::{Outline, Part, Solid};
 use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadKind, PadShape, Track, Via, Zone};
 use ecad_connect::Contacts;
 use ecad_geom::{Angle, Nm, Pt, Rect, Vec2};
-use ecad_poly::PolySet;
+use ecad_poly::{Fit, PolySet};
 use ecad_rules::{Checker, Item, Kind, Limit, Rules, Size, ZoneConnection};
 use ecad_shape::item::{Outlines, hole, pad_center};
 use ecad_shape::{Shape, closed};
@@ -385,7 +385,7 @@ impl Task {
             }
         }
 
-        let (things, holes) = obstacles(&mut r, every);
+        let (things, holes) = obstacles(&mut r, every, &nets);
         let planes = planes(&r, &mut nets);
         let bare = Item::all(board).filter_map(|item| match item {
             Item::Zone(_, z) if z.keepout.is_some_and(|k| k.copper) => {
@@ -522,7 +522,7 @@ fn merge_classes(r: &mut Reader<'_>, nets: &mut [Net]) {
     nets.iter_mut().filter(|n| !n.pins.is_empty()).for_each(|n| n.class = new[n.class]);
 }
 
-fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
+fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net]) -> (Vec<Thing>, Vec<Hole>) {
     let mut things = Vec::new();
     let mut holes = Vec::new();
     let front = r.layers[0];
@@ -558,7 +558,14 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
                     None => by_gaps.push((gaps, if by_layer { 1 << l } else { layers })),
                 }
             }
-            for (gaps, layers) in by_gaps {
+            for &(gaps, layers) in &by_gaps {
+                if let Some(parts) = tie_parts(r, item, layers, gaps, nets) {
+                    things.extend(parts.into_iter().map(|(net, solid)| {
+                        let solid = Arc::new(solid);
+                        Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: true, is_area: false }
+                    }));
+                    continue;
+                }
                 let solid = solid.clone();
                 things.push(Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: !is_bare, is_area: false });
             }
@@ -589,6 +596,37 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
         }
     }
     (things.into_iter().flat_map(split).collect(), holes)
+}
+
+/// The copper between the pads of a net tie. What is near a pad is in the way of all nets but the
+/// pad's, so that its tracks can get to it.
+fn tie_parts(r: &Reader<'_>, item: Item<'_>, layers: u32, gaps: u32, nets: &[Net]) -> Option<Vec<(u32, Solid)>> {
+    let Item::Shape(Some(f), _) = item else { return None };
+    let ties = r.checker.rules.net_ties(f);
+    if ties.is_empty() || item.net().is_some_and(|n| n != NetId::NONE) {
+        return None;
+    }
+    let layer = r.layers[layers.trailing_zeros() as usize];
+    let pads = f.pads.iter().filter(|p| p.layers.contains(layer) && ties.iter().any(|t| t.contains(&p.number)));
+    let near = pads.map(|p| {
+        let class = nets[p.net.0 as usize].class;
+        let reach = r.gaps[gaps as usize][class].track + r.classes.get(class).map_or(0.0, |c| c.width) / 2.0;
+        (p.net.0, r.outlines.polygons(Item::Pad(f, p), layer, reach as Nm + 1_000, Fit::Outside))
+    });
+    let near: Vec<(u32, PolySet)> = near.collect();
+    let copper = r.outlines.polygons(item, layer, 0, Fit::Outside);
+    let mut rest = copper.clone();
+    let mut out = Vec::new();
+    for (i, (net, area)) in near.iter().enumerate() {
+        rest.subtract(area);
+        let mut own = copper.clone();
+        own.intersect(area);
+        near.iter().enumerate().filter(|(j, o)| *j != i && o.0 != *net).for_each(|(_, o)| own.subtract(&o.1));
+        out.push((*net, own));
+    }
+    out.push((0, rest));
+    let solid = |set: &PolySet| Solid::new(vec![Part::Filled(Outline::new(set))]);
+    Some(out.iter().filter(|o| !o.1.is_empty()).map(|(net, set)| (*net, solid(set))).collect())
 }
 
 /// Long arcs and texts have many parts, and are found faster one by one.

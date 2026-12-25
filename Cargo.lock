@@ -605,6 +605,7 @@ dependencies = [
  "ecad-board",
  "ecad-compute",
  "ecad-connect",
+ "ecad-fill",
  "ecad-geom",
  "ecad-poly",
  "ecad-rules",
