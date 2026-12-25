@@ -55,17 +55,25 @@ pub struct Layers {
 }
 
 impl Layers {
-    /// Finds the layers of a board. For a library, the number of copper layers is open.
-    pub fn read(drawing: &Node, rules: &DesignRules, report: &mut Report) -> Layers {
+    /// Finds the layers of a board, and of the packages in other files that belong to it. For a
+    /// library, the number of copper layers is open.
+    pub fn read(drawings: &[&Node], rules: &DesignRules, report: &mut Report) -> Layers {
         let mut l = Layers { others: SAME.iter().copied().collect(), ..Layers::default() };
-        for n in drawing.list("layers", "layer") {
+        for n in drawings.iter().flat_map(|d| d.list("layers", "layer")) {
             if let Some(number) = n.int("number").and_then(|n| u32::try_from(n).ok()) {
-                l.names.insert(number, n.str("name").to_owned());
+                l.names.entry(number).or_insert_with(|| n.str("name").to_owned());
             }
         }
         let mut used = BTreeSet::new();
-        for part in ["board", "library"] {
-            drawing.child(part).into_iter().for_each(|n| find_used(n, &mut used));
+        for part in drawings.iter().flat_map(|d| &d.children) {
+            match part.name.as_str() {
+                "board" | "library" => find_used(part, &mut used),
+                "schematic" => {
+                    let libraries = part.list("libraries", "library");
+                    libraries.flat_map(|l| l.all("packages")).for_each(|p| find_used(p, &mut used));
+                }
+                _ => {}
+            }
         }
         // Parts can lie on either side.
         let twins: Vec<u32> = used.iter().filter_map(|n| l.twin(*n)).map(|t| t.0).collect();

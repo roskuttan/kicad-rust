@@ -182,12 +182,8 @@ impl Project {
     pub fn beside(page: &Path) -> Project {
         let name = page.file_stem().unwrap_or_default().to_string_lossy();
         let mut project = Project::empty(&name);
-        let file = page.with_extension("kicad_pro");
-        let json = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-        if let Some(json) = json {
+        if let Some(json) = settings_beside(page) {
             project.take(&json);
-        } else if let Ok(old) = std::fs::read_to_string(page.with_extension("pro")) {
-            project.take_old(&old);
         }
         project
     }
@@ -203,17 +199,6 @@ impl Project {
             all.sort_by(|a, b| a.name.cmp(&b.name));
             json["schematic"]["variants"] = all.iter().map(one).collect();
         })
-    }
-
-    /// KiCad 5 and older. Lines after `[text_variables]` read `1=NAME:value`.
-    fn take_old(&mut self, text: &str) {
-        let lines = text.lines().map(str::trim);
-        let lines = lines.skip_while(|&l| l != "[text_variables]").skip(1);
-        for l in lines.take_while(|l| !l.starts_with('[')) {
-            if let Some((name, value)) = l.split_once('=').and_then(|(_, v)| v.split_once(':')) {
-                self.variables.push((name.to_owned(), value.to_owned()));
-            }
-        }
     }
 
     /// The value of a text variable that belongs to the project.
@@ -232,7 +217,8 @@ impl Project {
         let sch = &json["schematic"];
         if let Some(all) = sch["bus_aliases"].as_object() {
             let members = |v: &Value| v.as_array().into_iter().flatten().map(text).collect();
-            let alias = |(k, v): (&String, &Value)| BusAlias { name: k.clone(), members: members(v) };
+            let alias =
+                |(k, v): (&String, &Value)| BusAlias { name: k.clone(), members: members(v) };
             self.bus_aliases = Some(all.iter().map(alias).collect());
         }
         self.page_frame = text(&sch["page_layout_descr_file"]);
@@ -265,7 +251,7 @@ impl Project {
         let board = &json["board"]["design_settings"];
         self.max_error = board["rules"]["max_error"].as_f64();
         self.fab_line_width = board["defaults"]["fab_line_width"].as_f64();
-        if board["meta"]["version"].as_u64().unwrap_or(0) < 2 {
+        if board["meta"]["version"].as_u64().is_some_and(|v| v < 2) {
             let rule = |name| board["rules"][name].as_f64();
             self.mask = MaskRules {
                 margin: rule("solder_mask_clearance"),
@@ -292,15 +278,39 @@ impl Project {
     }
 }
 
-/// Changes the `.kicad_pro` file beside a schematic or board, or makes one if there is none.
-/// What `f` does not touch stays.
+/// The content of the project file beside a schematic or board: `.kicad_pro`, or else `.pro` of
+/// KiCad 5 and older.
+pub fn settings_beside(page: &Path) -> Option<Value> {
+    let new = std::fs::read(page.with_extension("kicad_pro")).ok();
+    new.and_then(|text| serde_json::from_slice(&text).ok()).or_else(|| old_beside(page))
+}
+
+fn old_beside(page: &Path) -> Option<Value> {
+    let old = std::fs::read(page.with_extension("pro")).ok()?;
+    Some(crate::from_old_project(&String::from_utf8_lossy(&old)))
+}
+
+/// What a `.kicad_pro` file needs to say to replace the `.pro` file beside a schematic or board.
+pub fn new_beside(page: &Path) -> Option<Value> {
+    let mut json = old_beside(page)?;
+    json["meta"] = meta(page);
+    Some(json)
+}
+
+fn meta(page: &Path) -> Value {
+    let file = page.with_extension("kicad_pro");
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    serde_json::json!({ "filename": name, "version": 3 })
+}
+
+/// Changes the `.kicad_pro` file beside a schematic or board, or makes one if there is none, with
+/// the settings of the `.pro` file if there is one. What `f` does not touch stays.
 pub fn change_file(page: &Path, f: impl FnOnce(&mut Value)) -> io::Result<()> {
     let file = page.with_extension("kicad_pro");
     let mut json: Value = match std::fs::read(&file) {
         Ok(text) => serde_json::from_slice(&text)?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let name = file.file_name().unwrap_or_default().to_string_lossy();
-            serde_json::json!({ "meta": { "filename": name, "version": 3 } })
+            new_beside(page).unwrap_or_else(|| serde_json::json!({ "meta": meta(page) }))
         }
         Err(e) => return Err(e),
     };

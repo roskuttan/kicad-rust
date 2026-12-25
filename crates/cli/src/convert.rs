@@ -2,8 +2,8 @@ use ecad_schematic::Design;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// Makes files of today from schematics and symbol libraries of KiCad 5 and older. The old ones
-/// stay as they are.
+/// Makes files of today from schematics, with their project, and symbol libraries of KiCad 5 and
+/// older. The old ones stay as they are.
 pub fn run(files: &[&str]) -> crate::Outcome {
     let (force, files): (Vec<_>, Vec<_>) = files.iter().copied().partition(|f| *f == "--replace");
     for file in files {
@@ -30,7 +30,13 @@ fn converted(path: &Path) -> Result<Files, Box<dyn std::error::Error>> {
         let design = Design::load(path)?;
         design.warnings.iter().for_each(|w| eprintln!("{w}"));
         let pages = design.pages.into_iter();
-        return Ok(pages.map(|(p, page)| (p, page.doc.write(Default::default()))).collect());
+        let mut files: Files =
+            pages.map(|(p, page)| (p, page.doc.write(Default::default()))).collect();
+        let project = path.with_extension("kicad_pro");
+        if let (false, Some(json)) = (project.exists(), ecad_project::new_beside(path)) {
+            files.push((project, format!("{json:#}\n")));
+        }
+        return Ok(files);
     }
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lib")) {
         let text = ecad_library::converted(path)?;

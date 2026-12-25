@@ -587,6 +587,7 @@ dependencies = [
  "ecad-library",
  "ecad-neat",
  "ecad-package",
+ "ecad-paper",
  "ecad-parts",
  "ecad-project",
  "ecad-render",
@@ -708,6 +709,7 @@ dependencies = [
  "ecad-package",
  "ecad-paper",
  "ecad-parts",
+ "ecad-project",
  "ecad-render",
  "ecad-roles",
  "ecad-rules",
@@ -799,6 +801,7 @@ dependencies = [
  "ecad-geom",
  "ecad-import",
  "ecad-poly",
+ "ecad-project",
  "ecad-sexpr",
  "ecad-text",
 ]
@@ -883,6 +886,7 @@ dependencies = [
  "ecad-fill",
  "ecad-geom",
  "ecad-library",
+ "ecad-poly",
  "ecad-roles",
  "ecad-rules",
  "ecad-schematic",
@@ -952,6 +956,7 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-solid",
+ "ecad-text",
  "png",
  "serde_json",
 ]
@@ -1024,6 +1029,7 @@ dependencies = [
  "ecad-board",
  "ecad-geom",
  "ecad-scene",
+ "ecad-schematic",
  "flate2",
 ]
 

@@ -7,11 +7,18 @@ mod draw;
 mod layers;
 mod package;
 mod rules;
+mod sheet;
 mod values;
 mod xml;
 
-use ecad_import::board::Islands;
-use ecad_import::{Import, Level, Severity};
+use board::{Classes, Converted};
+use ecad_import::board::{Board, Islands};
+use ecad_import::schematic::Power;
+use ecad_import::{Import, Level, Place, Report, Rules, Schematic, Severity, join};
+use layers::Layers;
+use package::{Packages, Table};
+use rules::DesignRules;
+use std::collections::{BTreeMap, HashMap};
 pub use xml::Node;
 
 pub const PROGRAM: &str = "Eagle";
@@ -37,17 +44,133 @@ fn is_cut_off(data: &[u8]) -> bool {
     data.first() != Some(&binary::START) && !end.windows(8).any(|w| w == b">elgae/<")
 }
 
-/// A board. `None` if the file is not one.
-pub fn import_board(name: &str, data: &[u8]) -> Option<Import> {
-    let mut c = board::convert(&drawing(data)?)?;
+/// A schematic, a board, or both: `files` gives the content of another file next to this one, and
+/// the schematic and the board of a design have the same name. `None` if the file is neither.
+pub fn import(name: &str, data: &[u8], files: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Import> {
+    let own = drawing(data)?;
+    let is_board = own.child("board").is_some();
+    if !is_board && own.child("schematic").is_none() {
+        return None;
+    }
+    let ending = if is_board { "sch" } else { "brd" };
+    let other = files(&format!("{name}.{ending}"));
+    let wanted = if is_board { "schematic" } else { "board" };
+    let twin = other.as_ref().and_then(|d| drawing(d)).filter(|d| d.child(wanted).is_some());
+    let (sheets, board) = if is_board { (twin, Some(own)) } else { (Some(own), twin) };
+
     let mut out = Import { name: name.to_owned(), source: PROGRAM.to_owned(), ..Import::default() };
+    if [Some(data), other.as_deref()].into_iter().flatten().any(is_cut_off) {
+        let text = "The end of the file is missing, and with it a part of the design";
+        out.report.add(Level::Lost, text);
+    }
+    let mut converted = board.as_ref().and_then(|b| board::convert(b, sheets.as_ref()));
+    let mut variables = BTreeMap::new();
+    if let Some(sheets) = &sheets {
+        variables = add_schematic(&mut out, sheets, converted.as_mut());
+    }
+    if let Some(c) = converted {
+        add_board(&mut out, c, &mut variables);
+    }
+    for (name, value) in variables {
+        if value.is_empty() {
+            let text = "Texts name values the design does not have. They can be set in the project's text variables";
+            out.report.item(Level::Changed, text, name.as_str());
+        }
+        let value = if value.is_empty() { format!(">{name}") } else { value };
+        out.variables.push((name, value));
+    }
+    Some(out)
+}
+
+/// Adds the schematic, and ties the board to it. Gives the values that texts can name.
+fn add_schematic(
+    out: &mut Import,
+    drawing: &Node,
+    board: Option<&mut Converted>,
+) -> BTreeMap<String, String> {
+    let alone = board.is_none().then(|| packages(drawing, &mut out.report));
+    let all = match (&board, &alone) {
+        (Some(b), _) => &b.packages,
+        (_, Some((_, packages))) => packages,
+        _ => return BTreeMap::new(),
+    };
+    let footprint = |library: &str, urn: &str, package: &str| {
+        all.find(library, urn, package).map(|f| format!("{}:{}", f.library, f.name))
+    };
+    let Some(mut drawn) = sheet::draw(drawing, &footprint) else { return BTreeMap::new() };
+    out.report.append(std::mem::take(&mut drawn.report));
+    out.schematic = Some(drawn.schematic);
+    let mut report = std::mem::take(&mut out.report);
+    let classes = sheet::check(out, &drawn.connected, &mut report);
+    if let (Some(c), Some(s)) = (board, &out.schematic) {
+        match out.circuit() {
+            Ok(circuit) => {
+                let old = c.board.nets.clone();
+                let places = places(s, &c.elements);
+                let joined = join(&circuit, s, &mut c.board, &places, &mut report);
+                let new = |name: &mut String| {
+                    if let Some(i) = old.iter().position(|n| n == name) {
+                        name.clone_from(&c.board.nets[joined.nets[i]]);
+                    }
+                };
+                c.classes.all.iter_mut().flat_map(|c| &mut c.nets).for_each(new);
+            }
+            Err(e) => {
+                let text = "The board and the schematic could not be compared";
+                report.item(Level::Lost, text, e);
+            }
+        }
+    } else {
+        let mut own = Classes::read(drawing.child("schematic").unwrap_or(drawing));
+        for (number, class) in &own.numbers {
+            own.all[*class].nets.extend(classes.get(number).into_iter().flatten().cloned());
+        }
+        out.rules = Rules { classes: demands::plain_classes(own), ..Rules::default() };
+    }
+    let text = "Eagle does not tell pins that give power from those that take it, so the check for power inputs without a supply is off";
+    report.add(Level::Info, text);
+    out.schematic_severities.push(("power_pin_not_driven".to_owned(), Severity::Ignore));
+    out.footprints = alone.map(|(board, _)| board);
+    out.report = report;
+    drawn.values
+}
+
+/// The packages in the libraries of a schematic, with a board that is only there for them.
+fn packages(drawing: &Node, report: &mut Report) -> (Board, Packages) {
+    let rules = DesignRules::read(None);
+    let layers = Layers::read(&[drawing], &rules, report);
+    let table = Table { layers: &layers, rules: &rules, library: true };
+    let mut packages = Packages::default();
+    if let Some(s) = drawing.child("schematic") {
+        packages.add(s, &table, report);
+    }
+    let board = Board {
+        layers: layers.defs(report),
+        nets: vec![String::new()],
+        templates: packages.footprints().cloned().collect(),
+        ..Board::default()
+    };
+    (board, packages)
+}
+
+/// The symbol of each element of a board.
+fn places(s: &Schematic, elements: &[String]) -> Vec<Option<Place>> {
+    let mut known: HashMap<&str, Place> = HashMap::new();
+    let uses = s.uses();
+    for (i, u) in uses.iter().enumerate() {
+        for (at, p) in s.pages[u.page].parts.iter().enumerate() {
+            if s.symbols[p.symbol].power == Power::No {
+                known.entry(s.reference(p, &u.path)).or_insert((i, at));
+            }
+        }
+    }
+    elements.iter().map(|e| known.get(e.as_str()).copied()).collect()
+}
+
+fn add_board(out: &mut Import, mut c: Converted, variables: &mut BTreeMap<String, String>) {
     for name in c.board.repair_courtyards() {
         let text = "Lines in courtyards that enclose nothing moved to the fabrication layer";
         c.report.item(Level::Info, text, name);
-    }
-    if is_cut_off(data) {
-        c.report
-            .add(Level::Lost, "The end of the file is missing, and with it a part of the design");
     }
     let edge = c.board.repair_edge();
     let mut tell = |yes: bool, level, text: &str| {
@@ -64,13 +187,11 @@ pub fn import_board(name: &str, data: &[u8]) -> Option<Import> {
     c.board.allow_mask_bridges();
     c.board.center_on_page();
     out.rules = demands::rules(&c);
-    for (name, value) in &c.values {
-        if value.is_empty() {
-            let text = "Texts on the board name values it does not have. They can be set in the project's text variables";
-            c.report.item(Level::Changed, text, name.as_str());
+    for (name, value) in std::mem::take(&mut c.values) {
+        let known = variables.entry(name).or_default();
+        if known.is_empty() {
+            *known = value;
         }
-        let value = if value.is_empty() { format!(">{name}") } else { value.clone() };
-        out.variables.push((name.clone(), value));
     }
     let text = "Eagle does not check the silkscreen, so the checks of it are off. They can be turned on in the board setup";
     c.report.add(Level::Info, text);
@@ -82,8 +203,7 @@ pub fn import_board(name: &str, data: &[u8]) -> Option<Import> {
         out.severities.push(("isolated_copper".to_owned(), Severity::Ignore));
     }
     out.board = Some(c.board);
-    out.report = c.report;
-    Some(out)
+    out.report.append(c.report);
 }
 
 #[cfg(test)]
@@ -116,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_board() {
-        let i = import_board("a", BOARD.as_bytes()).unwrap();
+        let i = import("a", BOARD.as_bytes(), &|_| None).unwrap();
         let b = i.board.unwrap();
         let [r1, r2] = b.footprints.as_slice() else { panic!() };
         let net = b.nets.iter().position(|n| n == "~{RESET}").unwrap();
@@ -151,10 +271,10 @@ mod tests {
     #[test]
     fn other_files() {
         for data in ["", "<eagle", "<eagle></eagle>", "<a><eagle/></a>", "(kicad_pcb)"] {
-            assert!(import_board("a", data.as_bytes()).is_none(), "{data}");
+            assert!(import("a", data.as_bytes(), &|_| None).is_none(), "{data}");
         }
         // Damaged ones give what is left.
-        let some = import_board("a", &BOARD.as_bytes()[..1500]).unwrap();
+        let some = import("a", &BOARD.as_bytes()[..1500], &|_| None).unwrap();
         assert!(some.report.to_string().contains("end of the file is missing"));
     }
 }

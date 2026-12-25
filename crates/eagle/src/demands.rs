@@ -1,6 +1,6 @@
 //! Design rules and net classes as rules of ours.
 
-use crate::board::Converted;
+use crate::board::{Classes, Converted};
 use crate::rules::Distances;
 use ecad_geom::Nm;
 use ecad_import::board::PadKind;
@@ -74,7 +74,7 @@ pub fn rules(c: &Converted) -> Rules {
     let has = |o: char, class: &NetClass| {
         format!("{o}.hasNetclass('{}')", class.name.replace('\\', "\\\\").replace('\'', "\\'"))
     };
-    for (a, b, min) in &c.between {
+    for (a, b, min) in &c.classes.between {
         let (a, b) = (&out.classes[*a], &out.classes[*b]);
         // The distance to all others comes from the class itself.
         if a.name == b.name && a.name == out.classes[0].name || base.is_some_and(|v| *min <= v) {
@@ -95,16 +95,31 @@ fn has_holes(c: &Converted) -> bool {
     c.board.footprints.iter().flat_map(|f| &f.pads).any(|p| p.kind == PadKind::Mechanical)
 }
 
+/// The classes of a schematic without its board. The first one is for all nets.
+pub fn plain_classes(classes: Classes) -> Vec<NetClass> {
+    let mut all = classes.all;
+    if all.is_empty() {
+        all.push(NetClass::default());
+    }
+    "Default".clone_into(&mut all[0].name);
+    all[0].nets.clear();
+    for (i, class) in all.iter_mut().enumerate() {
+        let own = classes.between.iter().find(|(a, b, _)| (*a, *b) == (i, i)).map(|(_, _, v)| *v);
+        class.clearance = class.clearance.or(own);
+    }
+    all
+}
+
 /// The first class is the one for all nets.
 fn classes(c: &Converted, base: Option<Nm>) -> Vec<NetClass> {
-    let mut all = c.classes.clone();
+    let mut all = c.classes.all.clone();
     if all.is_empty() {
         all.push(NetClass::default());
     }
     "Default".clone_into(&mut all[0].name);
     let r = &c.rules;
     for (i, class) in all.iter_mut().enumerate() {
-        let own = c.between.iter().find(|(a, b, _)| (*a, *b) == (i, i)).map(|(_, _, v)| *v);
+        let own = c.classes.between.iter().find(|(a, b, _)| (*a, *b) == (i, i)).map(|(_, _, v)| *v);
         if i == 0 {
             class.nets.clear();
             class.clearance = own.into_iter().chain(base).max().or(Some(0));

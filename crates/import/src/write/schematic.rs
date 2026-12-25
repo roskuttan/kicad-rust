@@ -410,6 +410,9 @@ impl Writer<'_> {
         groups.dedup();
         for (unit, style) in groups {
             self.out.open("symbol").str(&format!("{name}_{unit}_{style}"));
+            if let Some((_, own)) = s.unit_names.iter().find(|(u, _)| *u == unit) {
+                self.out.str_of("unit_name", own);
+            }
             for i in s.items.iter().filter(|i| (i.unit, i.style) == (unit, style)) {
                 match &i.thing {
                     SymbolThing::Pin(p) => self.pin(p),

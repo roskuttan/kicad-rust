@@ -55,6 +55,7 @@ impl App {
             || self.chooser.is_some()
             || self.prefs_open
             || self.making.is_some()
+            || self.printing.is_some()
             || self.arrival.is_some()
             || self.adding.is_open()
             || self.new_part.open
@@ -101,6 +102,7 @@ impl App {
         self.show_chooser(window);
         self.show_prefs(window);
         self.show_making(window);
+        self.show_printing(window);
         self.show_arrival(window);
         self.show_new_parts(window);
         self.show_new_part(window);

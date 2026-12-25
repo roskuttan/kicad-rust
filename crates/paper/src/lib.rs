@@ -2,6 +2,7 @@
 //! size, and the text of schematics can be searched and copied.
 
 mod color;
+pub mod pages;
 mod pdf;
 mod shapes;
 mod svg;

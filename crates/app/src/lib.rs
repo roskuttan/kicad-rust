@@ -55,6 +55,7 @@ pub mod pages;
 mod panels;
 mod parts;
 pub mod prefs;
+mod print;
 pub mod project;
 mod properties;
 pub mod question;

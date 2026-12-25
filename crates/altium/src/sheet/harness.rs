@@ -3,12 +3,12 @@
 
 use super::draw::middle;
 use super::file::kind;
-use super::lines::{is_near, touches};
 use super::look::{self, from_top, pen, raw, size};
 use super::page::{GRID, Maker, Port};
 use crate::names;
 use crate::props::Props;
 use ecad_geom::{Pt, pt};
+use ecad_import::lines::{is_near, touches};
 use ecad_import::schematic::{
     Direction, Figure, HAlign, Label, LabelKind, Paint, Shape, Text, TextStyle, VAlign, Way, Wire,
 };

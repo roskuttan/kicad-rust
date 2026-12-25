@@ -16,7 +16,6 @@ use ecad_guide::{Level, Tip};
 use ecad_helper::join::{self, Slip};
 use ecad_scene::Source;
 use ecad_schematic::{Design, Nets};
-use ecad_sexpr::NodeId;
 use std::cmp::Reverse;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};

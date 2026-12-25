@@ -8,6 +8,7 @@ use crate::xml::Node;
 use ecad_geom::{Angle, Chain, Geometry, Nm, Pt, pt};
 use ecad_import::board::*;
 use ecad_import::{Level, Report, Sides, file_name};
+use std::collections::{BTreeMap, HashSet};
 
 /// What everything on a board is measured with.
 pub struct Table<'a> {
@@ -361,4 +362,50 @@ pub fn place(library: &Footprint, at: Pt, rot: Rot, sides: &Sides) -> Footprint 
         t.angle = (t.angle + turn).normalized();
     }
     f
+}
+
+/// The footprints of a design. No two have the same name.
+#[derive(Default)]
+pub struct Packages {
+    /// By the library, its place on the web and the package.
+    all: BTreeMap<(String, String, String), Footprint>,
+    names: HashSet<String>,
+}
+
+impl Packages {
+    /// Adds the packages in the libraries of a board or a schematic that are not there yet.
+    pub fn add(&mut self, node: &Node, table: &Table, report: &mut Report) {
+        for library in node.list("libraries", "library") {
+            for p in library.list("packages", "package") {
+                let key = [library.str("name"), library.str("urn"), p.str("name")];
+                let key = key.map(str::to_owned).into();
+                if self.all.contains_key(&key) {
+                    continue;
+                }
+                let mut f = table.footprint(p, report);
+                f.library = library.str("name").to_owned();
+                // Libraries can have several versions of a package.
+                let own = f.name.clone();
+                let mut i = 1;
+                while !self.names.insert(f.name.to_lowercase()) {
+                    i += 1;
+                    f.name = format!("{own}_{i}");
+                }
+                if own != f.name && f.fields[1].text.text == own {
+                    f.fields[1].text.text.clone_from(&f.name);
+                }
+                self.all.insert(key, f);
+            }
+        }
+    }
+
+    pub fn find(&self, library: &str, urn: &str, package: &str) -> Option<&Footprint> {
+        let exact = self.all.get(&(library.to_owned(), urn.to_owned(), package.to_owned()));
+        let same = |k: &&(String, String, String)| k.0 == library && k.2 == package;
+        exact.or_else(|| self.all.get(self.all.keys().find(same)?))
+    }
+
+    pub fn footprints(&self) -> impl Iterator<Item = &Footprint> {
+        self.all.values()
+    }
 }

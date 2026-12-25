@@ -4,19 +4,24 @@
 //! Nothing may get lost quietly. What has no place here goes into the [`Report`], in words that
 //! people who know the other program understand.
 
+pub mod apart;
 pub mod board;
 mod copper;
 mod edge;
 mod frame;
 mod join;
+pub mod labels;
 mod library;
+pub mod lines;
 pub mod models;
 mod motion;
 pub mod outline;
+mod page;
 mod pictures;
 mod report;
 pub mod rules;
 pub mod schematic;
+mod symbols;
 mod tidy;
 mod write;
 
@@ -33,7 +38,7 @@ pub use pictures::picture;
 pub use report::{Level, Note, Report};
 pub use rules::{NetClass, Rule, Rules, Severity};
 pub use schematic::Schematic;
-
+pub use symbols::Symbols;
 pub use write::{Text as Writer, Written, file_name, symbol_doc};
 
 /// A design as it was read, before it is written anywhere.
@@ -45,6 +50,9 @@ pub struct Import {
     pub source: String,
     pub schematic: Option<Schematic>,
     pub board: Option<Board>,
+    /// The footprints of a schematic that came without its board. This board is only there for
+    /// them and its layers.
+    pub footprints: Option<Board>,
     pub rules: Rules,
     /// 3D models: file name and content.
     pub models: Vec<(String, Vec<u8>)>,

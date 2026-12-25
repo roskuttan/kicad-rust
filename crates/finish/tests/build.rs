@@ -51,8 +51,9 @@ fn schematic(symbols: &str) -> String {
 struct Folder(PathBuf);
 
 impl Folder {
-    fn new() -> Folder {
-        let folder = std::env::temp_dir().join(format!("ecad-finish-{}", std::process::id()));
+    fn new(name: &str) -> Folder {
+        let folder =
+            std::env::temp_dir().join(format!("ecad-finish-{name}-{}", std::process::id()));
         fs::create_dir_all(folder.join("parts.pretty")).unwrap();
         fs::write(folder.join("fp-lib-table"), TABLE).unwrap();
         fs::write(folder.join("parts.pretty/Small.kicad_mod"), FOOTPRINT).unwrap();
@@ -60,8 +61,12 @@ impl Folder {
     }
 
     fn build(&self, symbols: &str, board: Board) -> Built {
+        self.build_page(&schematic(symbols), board)
+    }
+
+    fn build_page(&self, page: &str, board: Board) -> Built {
         let path = self.0.join("p.kicad_sch");
-        fs::write(&path, schematic(symbols)).unwrap();
+        fs::write(&path, page).unwrap();
         let libraries = Libraries::with(&Places {
             project: self.0.clone(),
             settings: self.0.join("none"),
@@ -82,7 +87,7 @@ impl Drop for Folder {
 
 #[test]
 fn a_schematic_becomes_files() {
-    let folder = Folder::new();
+    let folder = Folder::new("files");
     let two = symbol("R1", 1, 50, "Parts:Small") + &symbol("R2", 2, 100, "Parts:Small");
     let made = folder.build(&two, Board::parse(BLANK).unwrap());
     assert_eq!(made.doubts, []);
@@ -91,8 +96,11 @@ fn a_schematic_becomes_files() {
     let names: Vec<String> = files(&made.board, "p").into_iter().map(|f| f.name).collect();
     assert_eq!(names, ["p-gerber.zip", "p.d356", "p-all-pos.csv", "p-parts.csv"]);
 
+    assert!(made.board.zones.is_empty());
+
     // Another part comes later. What was there stays.
-    let places = |b: &Board| b.footprints.iter().take(2).map(|f| f.transform.translate).collect::<Vec<_>>();
+    let places =
+        |b: &Board| b.footprints.iter().take(2).map(|f| f.transform.translate).collect::<Vec<_>>();
     let before = places(&made.board);
     let three = two + &symbol("R3", 3, 150, "Parts:Gone");
     let more = folder.build(&three, made.board);
@@ -100,4 +108,24 @@ fn a_schematic_becomes_files() {
     let [doubt] = &more.doubts[..] else { panic!("{:?}", more.doubts) };
     assert_eq!(doubt.about, About::Schematic);
     assert_eq!(doubt.text, "1 part of the schematic is not on the board: R3");
+}
+
+#[test]
+fn a_board_with_a_ground_gets_it_on_both_sides() {
+    let folder = Folder::new("ground");
+    let three = [("R1", 50), ("R2", 100), ("R3", 150)];
+    let parts: String =
+        (1..).zip(three).map(|(i, (r, x))| symbol(r, i, x, "Parts:Small")).collect();
+    let more = r#"(label "A" (at 144.92 50 0) (uuid "00000000-0000-0000-0000-000000000095"))
+        (label "B" (at 155.08 50 0) (uuid "00000000-0000-0000-0000-000000000096"))"#;
+    let page = schematic(&(more.to_owned() + &parts)).replace(r#""B""#, r#""GND""#);
+    let made = folder.build_page(&page, Board::parse(BLANK).unwrap());
+    assert_eq!(made.doubts, []);
+    let sides: Vec<String> =
+        made.board.zones.iter().map(|z| z.layers.iter().map(|l| l.name()).collect()).collect();
+    assert_eq!(sides, ["F.Cu", "B.Cu"]);
+    for z in &made.board.zones {
+        assert_eq!(made.board.nets[z.net.0 as usize].trim_start_matches('/'), "GND");
+        assert!(!z.fills.is_empty());
+    }
 }
