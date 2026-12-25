@@ -1,3 +1,5 @@
+//! With `--nets`, compares the nets of schematics instead. See `nets.rs`.
+//!
 //! Draws every layer of the given boards twice, once with our own code and once with KiCad's
 //! command line tool, and counts the pixels that differ.
 //!
@@ -5,6 +7,8 @@
 //!
 //! `KICAD_CLI` names the tool, `kicad-cli` by default. A pixel counts as different if no pixel
 //! next to it in the other picture matches it, so the edges' softness does not matter.
+
+mod nets;
 
 use ecad_board::{Board, Layer};
 use ecad_geom::Rect;
@@ -30,14 +34,21 @@ struct Outcome {
 fn main() -> ExitCode {
     let mut save = None;
     let mut newest = u32::MAX;
+    let (mut nets, mut saved) = (false, false);
     let mut boards = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--save" => save = args.next().map(PathBuf::from),
             "--newest" => newest = args.next().and_then(|v| v.parse().ok()).unwrap_or(newest),
+            "--saved" => saved = true,
+            "--nets" => nets = true,
+            _ if nets => nets::find(Path::new(&a), &mut boards),
             _ => find(Path::new(&a), &mut boards),
         }
+    }
+    if nets {
+        return nets::run(&boards, newest, saved);
     }
     if boards.is_empty() {
         eprintln!("usage: ecad-compare [--save DIR] [--newest VERSION] BOARD...");
@@ -194,6 +205,10 @@ fn unmatched(a: &[u8], b: &[u8], view: &View) -> Vec<bool> {
     out
 }
 
+fn kicad() -> Command {
+    Command::new(std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into()))
+}
+
 /// KiCad's picture of one layer, as coverage.
 fn plot(
     board: &Path,
@@ -201,10 +216,9 @@ fn plot(
     work: &Path,
     view: &View,
 ) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
-    let tool = std::env::var("KICAD_CLI").unwrap_or("kicad-cli".into());
     let svg = work.join("layer.svg");
     let _ = std::fs::remove_file(&svg);
-    let mut command = Command::new(&tool);
+    let mut command = kicad();
     command.args(["pcb", "export", "svg", "--black-and-white", "--exclude-drawing-sheet"]);
     command.args(["--page-size-mode", "1", "--drill-shape-opt", "0"]);
     if let Ok(more) = std::env::var("KICAD_CLI_ARGS") {

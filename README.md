@@ -1,0 +1,23 @@
+# KiCad in Rust
+
+A native port of KiCad to Rust. It reads KiCad's own files, and every part is checked against the
+real KiCad. The name is not decided yet, so the crates are called `ecad-*` for now.
+
+| Crate | What it does |
+| --- | --- |
+| `sexpr` | Reads and writes KiCad files without losing anything |
+| `geom` | Points, arcs and outlines in whole nanometres |
+| `board` | The board data model |
+| `schematic` | Schematic pages, the sheet hierarchy, and nets under KiCad's names |
+| `text` | KiCad's stroke font |
+| `scene`, `render` | Turns a board into shapes and draws them with the GPU |
+| `cli` | The `ecad` command |
+| `compare` | Compares our drawings and nets with those of the real KiCad |
+
+```sh
+cargo run --release -p ecad-cli -- draw board.kicad_pcb board.png
+cargo run --release -p ecad-cli -- netlist project.kicad_sch
+cargo run --release -p ecad-compare -- --nets path/to/projects
+```
+
+Licensed under the GNU GPL, version 3 or later, like KiCad.

@@ -1,6 +1,7 @@
 mod draw;
 mod files;
 mod info;
+mod netlist;
 mod roundtrip;
 
 use std::process::ExitCode;
@@ -12,6 +13,7 @@ ecad: tools for KiCad boards and schematics
   ecad info PATH...             what is on a board, or what we cannot read on many
   ecad draw BOARD PICTURE.png   draw a board
       --back  --width PIXELS  --at X Y WIDTH_IN_MM
+  ecad netlist SCHEMATIC        what connects to what, under KiCad's net names
 ";
 
 type Outcome = Result<ExitCode, Box<dyn std::error::Error>>;
@@ -23,6 +25,7 @@ fn main() -> ExitCode {
         ["roundtrip", "-v", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, true),
         ["roundtrip", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, false),
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
+        ["netlist", schematic] => netlist::run(schematic),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),
         [] | ["help" | "--help" | "-h", ..] => {
             print!("{HELP}");

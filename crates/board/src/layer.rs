@@ -74,7 +74,7 @@ impl Layer {
     }
 
     pub fn is_copper(self) -> bool {
-        self.0 % 2 == 0 && self.0 <= 62
+        self.0.is_multiple_of(2) && self.0 <= 62
     }
 
     pub fn is_outer_copper(self) -> bool {

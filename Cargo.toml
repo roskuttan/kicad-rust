@@ -12,6 +12,7 @@ rust-version = "1.90"
 ecad-sexpr = { path = "crates/sexpr" }
 ecad-geom = { path = "crates/geom" }
 ecad-board = { path = "crates/board" }
+ecad-schematic = { path = "crates/schematic" }
 ecad-text = { path = "crates/text" }
 ecad-scene = { path = "crates/scene" }
 ecad-render = { path = "crates/render" }

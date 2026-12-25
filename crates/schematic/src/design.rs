@@ -1,0 +1,344 @@
+use crate::markup::escape_net_name;
+use crate::model::*;
+use crate::netlist::natural_order;
+use crate::project::Project;
+use crate::read::ReadError;
+use ecad_geom::{Pt, pt};
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// All pages of a project, and the places in the hierarchy where they are used.
+#[derive(Debug, Clone)]
+pub struct Design {
+    pub project: Project,
+    pub pages: Vec<(PathBuf, Page)>,
+    /// In the order of the page numbers. A page that is used twice is here twice.
+    pub sheets: Vec<Sheet>,
+    pub parts: Vec<Part>,
+    pub warnings: Vec<String>,
+}
+
+/// One use of a page.
+#[derive(Debug, Clone)]
+pub struct Sheet {
+    pub page: usize,
+    /// The sheet this one is on, and which of the sheet symbols there it is.
+    pub parent: Option<(usize, usize)>,
+    /// The identifiers from the top page down to here: `/uuid/uuid`.
+    pub path: String,
+    /// The names from the top page down to here, `/Power/Charger/`, which starts net names.
+    pub name: String,
+    pub own_name: String,
+    pub number: String,
+    pub depth: usize,
+    /// The parts on this sheet, as a range in `Design::parts`.
+    pub parts: std::ops::Range<usize>,
+}
+
+/// A symbol on a sheet, with what depends on the sheet.
+#[derive(Debug, Clone)]
+pub struct Part {
+    pub sheet: usize,
+    pub symbol: usize,
+    pub reference: String,
+    pub unit: u32,
+    /// The value with its text variables replaced.
+    pub value: String,
+}
+
+/// A pin of a part, where it is on the page.
+#[derive(Debug, Clone, Copy)]
+pub struct PlacedPin<'a> {
+    pub pin: &'a LibPin,
+    /// Index into the pins of the library symbol.
+    pub index: usize,
+    pub at: Pt,
+    /// The name and the kind, which an alternate function changes.
+    pub name: &'a str,
+    pub kind: PinKind,
+}
+
+#[derive(Debug)]
+pub enum LoadError {
+    Io(PathBuf, std::io::Error),
+    Read(PathBuf, ReadError),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LoadError::Io(p, e) => write!(f, "{}: {e}", p.display()),
+            LoadError::Read(p, e) => write!(f, "{}: {e}", p.display()),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+fn load(path: &Path) -> Result<Page, LoadError> {
+    let bytes = std::fs::read(path).map_err(|e| LoadError::Io(path.to_owned(), e))?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Page::parse(text).map_err(|e| LoadError::Read(path.to_owned(), e))
+}
+
+const NO_UUID: &str = "00000000-0000-0000-0000-000000000000";
+
+impl Design {
+    /// Reads the schematic at `path`, its project, and every page below it.
+    pub fn load(path: &Path) -> Result<Design, LoadError> {
+        let mut d = Design {
+            project: Project::beside(path),
+            pages: Vec::new(),
+            sheets: Vec::new(),
+            parts: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let folder = path.parent().unwrap_or(Path::new("")).to_owned();
+        let file = path.file_name().unwrap_or_default();
+        // The other top pages only belong to it if the project knows this page at all.
+        let tops = d.project.top_sheets.clone();
+        let named = tops.iter().find(|t| Path::new(&t.file).file_name() == Some(file)).cloned();
+        if tops.len() > 1 && named.is_some() {
+            for top in tops {
+                let path = folder.join(&top.file);
+                if path.exists() {
+                    d.add_top(&path, &top.name, &top.uuid, true)?;
+                }
+            }
+        } else {
+            let name = named.map_or(String::new(), |t| t.name);
+            d.add_top(path, if name.is_empty() { "Root" } else { &name }, "", false)?;
+        }
+        d.sort_sheets();
+        d.place_parts();
+        Ok(d)
+    }
+
+    pub fn page(&self, sheet: usize) -> &Page {
+        &self.pages[self.sheets[sheet].page].1
+    }
+
+    pub fn symbol(&self, part: &Part) -> &Symbol {
+        &self.page(part.sheet).symbols[part.symbol]
+    }
+
+    /// The pins of the unit that this part is, in the order of the library.
+    pub fn pins(&self, part: &Part) -> impl Iterator<Item = PlacedPin<'_>> {
+        let page = self.page(part.sheet);
+        let symbol = &page.symbols[part.symbol];
+        let (unit, body) = (part.unit, symbol.body);
+        let pins = page.lib(symbol).map_or(&[][..], |l| &l.pins);
+        let on_part = move |p: &LibPin| {
+            (p.unit == 0 || unit == 0 || p.unit == unit) && (p.body == 0 || p.body == body)
+        };
+        let all = pins.iter().enumerate().filter(move |(_, p)| on_part(p));
+        all.map(move |(index, pin)| symbol.place(index, pin))
+    }
+
+    /// The pin at `index` in the library symbol.
+    pub fn pin(&self, part: &Part, index: usize) -> Option<PlacedPin<'_>> {
+        let page = self.page(part.sheet);
+        let symbol = &page.symbols[part.symbol];
+        Some(symbol.place(index, page.lib(symbol)?.pins.get(index)?))
+    }
+
+    /// The reference with the unit behind it, if the part is one of several units.
+    pub fn reference_with_unit(&self, part: &Part) -> String {
+        let page = self.page(part.sheet);
+        let Some(lib) = page.lib(&page.symbols[part.symbol]).filter(|l| l.units > 1) else {
+            return part.reference.clone();
+        };
+        let own = lib.unit_names.iter().find(|(u, _)| *u == part.unit).map(|(_, n)| n.clone());
+        let unit = own.unwrap_or_else(|| self.project.unit_name(part.unit));
+        let separator = self.project.unit_separator.map_or(String::new(), String::from);
+        format!("{}{separator}{unit}", part.reference)
+    }
+
+    fn add_top(&mut self, path: &Path, name: &str, uuid: &str, several: bool) -> Result<(), LoadError> {
+        let page = self.open(path)?;
+        let own = &self.pages[page].1.uuid;
+        let uuid = if uuid.is_empty() || uuid == NO_UUID { own.clone() } else { uuid.to_owned() };
+        let sheet = Sheet {
+            page,
+            parent: None,
+            path: format!("/{uuid}"),
+            name: if several { format!("/{}/", escape_net_name(name)) } else { "/".to_owned() },
+            own_name: name.to_owned(),
+            number: String::new(),
+            depth: 1,
+            parts: 0..0,
+        };
+        self.add_sheet(sheet);
+        Ok(())
+    }
+
+    fn open(&mut self, path: &Path) -> Result<usize, LoadError> {
+        let path = path.canonicalize().unwrap_or(path.to_owned());
+        if let Some(i) = self.pages.iter().position(|(p, _)| *p == path) {
+            return Ok(i);
+        }
+        let page = load(&path)?;
+        self.pages.push((path, page));
+        Ok(self.pages.len() - 1)
+    }
+
+    fn add_sheet(&mut self, sheet: Sheet) {
+        let page = sheet.page;
+        let index = self.sheets.len();
+        self.sheets.push(sheet);
+        let folder = self.pages[page].0.parent().unwrap_or(Path::new("")).to_owned();
+        for i in 0..self.pages[page].1.sheets.len() {
+            let symbol = &self.pages[page].1.sheets[i];
+            let (file, uuid, name) = (symbol.file.clone(), symbol.uuid.clone(), symbol.name.clone());
+            // Windows paths appear in shared projects.
+            let child = match self.open(&folder.join(file.replace('\\', "/"))) {
+                Ok(child) => child,
+                Err(e) => {
+                    self.warnings.push(e.to_string());
+                    continue;
+                }
+            };
+            if self.is_above(child, index) {
+                self.warnings.push(format!("{file} contains itself"));
+                continue;
+            }
+            let above = &self.sheets[index];
+            let own_name = self.shown(&name, index, &[]);
+            let sheet = Sheet {
+                page: child,
+                parent: Some((index, i)),
+                path: format!("{}/{uuid}", above.path),
+                name: format!("{}{}/", above.name, escape_net_name(&own_name)),
+                own_name,
+                number: String::new(),
+                depth: above.depth + 1,
+                parts: 0..0,
+            };
+            self.add_sheet(sheet);
+        }
+    }
+
+    /// Whether `page` is the page of `sheet` or of a sheet above it.
+    fn is_above(&self, page: usize, sheet: usize) -> bool {
+        let mut at = Some(sheet);
+        while let Some(i) = at {
+            if self.sheets[i].page == page {
+                return true;
+            }
+            at = self.sheets[i].parent.map(|(p, _)| p);
+        }
+        false
+    }
+
+    fn sort_sheets(&mut self) {
+        let old_numbers = self.pages[self.sheets[0].page].1.page_numbers.clone();
+        for i in 0..self.sheets.len() {
+            let s = &self.sheets[i];
+            // Newer files keep the number in the sheet symbol, by the path of the page it is on.
+            let below_root = s.path[1..].find('/').map_or("/", |at| &s.path[at + 1..]);
+            let of = |all: &[(String, String)], path: &str| {
+                all.iter().find(|(p, _)| p == path).map(|(_, n)| n.clone())
+            };
+            let own = s.parent.and_then(|(parent, symbol)| {
+                of(&self.page(parent).sheets[symbol].page_numbers, &self.sheets[parent].path)
+            });
+            let number = own.or_else(|| of(&old_numbers, below_root)).unwrap_or_default();
+            self.sheets[i].number = number;
+        }
+        let mut order: Vec<usize> = (0..self.sheets.len()).collect();
+        order.sort_by(|&a, &b| {
+            page_order(&self.sheets[a].number, &self.sheets[b].number).then(a.cmp(&b))
+        });
+        let mut new_index = vec![0; order.len()];
+        order.iter().enumerate().for_each(|(new, &old)| new_index[old] = new);
+        self.sheets = order.iter().map(|&old| self.sheets[old].clone()).collect();
+        for s in &mut self.sheets {
+            s.parent = s.parent.map(|(p, symbol)| (new_index[p], symbol));
+        }
+    }
+
+    fn place_parts(&mut self) {
+        let top = self.sheets.iter().find(|s| s.parent.is_none()).map_or(0, |s| s.page);
+        let root = &self.pages[top].1;
+        let old: HashMap<&str, &SymbolInstance> = if root.version < 20221002 {
+            root.symbol_instances.iter().map(|i| (i.path.as_str(), i)).collect()
+        } else {
+            HashMap::new()
+        };
+        let mut parts: Vec<Part> = Vec::new();
+        let mut ranges = Vec::new();
+        for i in 0..self.sheets.len() {
+            let first = parts.len();
+            let path = &self.sheets[i].path;
+            let below_root = path[1..].find('/').map_or("", |at| &path[at + 1..]);
+            for (k, s) in self.page(i).symbols.iter().enumerate() {
+                let old = old.get(format!("{below_root}/{}", s.uuid).as_str());
+                let new = s.instances.iter().find(|i| i.path == *path);
+                let instance = old.copied().or(new);
+                let mut reference = instance.map_or("", |i| i.reference.as_str());
+                if reference.is_empty() {
+                    reference = s.field("Reference").unwrap_or("");
+                }
+                let given = instance.map_or("", |i| i.value.as_str());
+                let lib = self.page(i).lib(s);
+                // Before KiCad 8 it was the hidden pin that named the net of a power symbol.
+                let pin = lib.filter(|l| l.power == Power::Global && root.version < 20230221);
+                let pin = pin.and_then(|l| l.pins.first());
+                let pin = pin.filter(|p| p.hidden && p.kind == PinKind::PowerIn);
+                let value = match pin {
+                    Some(pin) => &pin.name,
+                    None if given.is_empty() => s.field("Value").unwrap_or(""),
+                    None => given,
+                };
+                parts.push(Part {
+                    sheet: i,
+                    symbol: k,
+                    reference: reference.to_owned(),
+                    unit: instance.map_or(s.unit, |i| i.unit),
+                    value: self.symbol_value(s, value, i),
+                });
+            }
+            ranges.push(first..parts.len());
+        }
+        for (sheet, range) in self.sheets.iter_mut().zip(ranges) {
+            sheet.parts = range;
+        }
+        self.parts = parts;
+    }
+}
+
+/// Numbers come first, then everything else.
+fn page_order(a: &str, b: &str) -> Ordering {
+    match (a.parse::<i64>(), b.parse::<i64>()) {
+        (Ok(a), Ok(b)) => a.cmp(&b),
+        (Ok(_), Err(_)) => Ordering::Less,
+        (Err(_), Ok(_)) => Ordering::Greater,
+        (Err(_), Err(_)) => natural_order(a, b),
+    }
+}
+
+impl Design {
+    /// Whether neither this sheet nor one above it is left out of the board.
+    pub fn is_on_board(&self, sheet: usize) -> bool {
+        let mut at = sheet;
+        while let Some((above, symbol)) = self.sheets[at].parent {
+            if !self.page(above).sheets[symbol].on_board {
+                return false;
+            }
+            at = above;
+        }
+        true
+    }
+}
+
+impl Symbol {
+    fn place<'a>(&'a self, index: usize, pin: &'a LibPin) -> PlacedPin<'a> {
+        let chosen = self.alternates.iter().find(|(number, _)| *number == pin.number);
+        let other = chosen.and_then(|(_, a)| pin.alternates.iter().find(|(name, _)| name == a));
+        let (name, kind) = other.map_or((&pin.name, pin.kind), |(n, k)| (n, *k));
+        let at = self.turn.apply(pin.at);
+        PlacedPin { pin, index, at: pt(self.at.x + at.x, self.at.y + at.y), name, kind }
+    }
+}
