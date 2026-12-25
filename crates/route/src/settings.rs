@@ -58,6 +58,8 @@ pub struct Settings {
     pub corners: CornerMode,
     /// How much longer a track along an obstacle may get before it goes around another way.
     pub hug_limit: f64,
+    /// Do nothing better than KiCad's router. Only for comparing the two step by step.
+    pub like_kicad: bool,
 }
 
 impl Default for Settings {
@@ -84,6 +86,7 @@ impl Default for Settings {
             fix_all: true,
             corners: CornerMode::default(),
             hug_limit: 1.5,
+            like_kicad: false,
         }
     }
 }
@@ -111,6 +114,9 @@ pub struct Sizes {
     pub is_width_chosen: bool,
     /// The least width the board allows.
     pub min_width: Nm,
+    /// Between the two lines of a pair, and between the vias at their ends.
+    pub gap: Nm,
+    pub via_gap: Nm,
     pub via_diameter: Nm,
     pub via_drill: Nm,
     pub via_layers: Layers,

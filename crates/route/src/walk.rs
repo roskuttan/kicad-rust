@@ -59,7 +59,6 @@ pub struct Way {
 }
 
 struct State {
-    start_length: f64,
     passed: Vec<ItemId>,
     /// Groups that are too large, by the thing in the way and the margin.
     too_large: FastSet<(ItemId, i32)>,
@@ -88,7 +87,7 @@ impl<'a> Walk<'a> {
         let way = || Way { status: Status::InProgress, line: start.clone() };
         let mut ways = [way(), way(), way()];
         let start_length = line.chain.length() as f64;
-        let mut state = State { start_length, passed: Vec::new(), too_large: FastSet::default() };
+        let mut state = State { passed: Vec::new(), too_large: FastSet::default() };
         for _ in 0..self.steps {
             for (i, way) in ways.iter_mut().enumerate() {
                 if self.ways[i] && way.status == Status::InProgress {

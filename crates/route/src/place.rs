@@ -6,6 +6,7 @@
 use crate::chain::Chain;
 use crate::dir::{CornerMode, Dir, Turn, is_one_of};
 use crate::item::{Item, Kinds, Layers, Net};
+use crate::lay::Lay;
 use crate::line::{Line, LineVia};
 use crate::optimize::{Effort, Optimizer};
 use crate::seg::{Line as _, distance};
@@ -147,41 +148,6 @@ impl Placer {
         }
     }
 
-    pub fn net(&self) -> Net {
-        self.net
-    }
-
-    pub fn layer(&self) -> i16 {
-        self.layer
-    }
-
-    /// Where the line that is not fixed yet starts, and where it got to.
-    pub fn ends(&self) -> (Pt, Pt) {
-        (self.start, self.end)
-    }
-
-    pub fn is_placing_via(&self) -> bool {
-        self.with_via
-    }
-
-    pub fn set_view(&mut self, view: Option<Rect>) {
-        self.shove.view = view;
-    }
-
-    /// The branch with everything that has changed, but without the line that is being laid.
-    pub fn node(&self) -> NodeId {
-        self.last.unwrap_or(self.node)
-    }
-
-    /// The branch that the line is laid on.
-    pub fn current(&self) -> NodeId {
-        self.node
-    }
-
-    pub fn is_done(&self) -> bool {
-        self.is_done
-    }
-
     pub fn has_placed(&self) -> bool {
         self.has_placed || self.fixed.len() > 1
     }
@@ -194,71 +160,6 @@ impl Placer {
             chain.simplify(0);
         }
         Line { chain, ..self.head.clone() }
-    }
-
-    /// Ends the line with a via, or not.
-    pub fn set_via(&mut self, with_via: bool) {
-        self.with_via = with_via;
-        if !with_via {
-            self.head.remove_via();
-        }
-    }
-
-    /// Lets the line run in one direction only.
-    pub fn set_one_side(&mut self, on: bool) {
-        self.one_side = on;
-    }
-
-    pub fn flip(&mut self) {
-        let trace = self.trace();
-        if !self.trail.is_chosen() && trace.chain.sides() > 0 {
-            self.trail.set_dirs(Dir::along(&trace.chain.side(0)), Dir::NONE);
-        }
-        self.trail.flip();
-    }
-
-    /// As they are now. The width can be that of a track that this one goes on with.
-    pub fn sizes(&self) -> Sizes {
-        Sizes { width: self.head.width, ..self.sizes }
-    }
-
-    pub fn set_sizes(&mut self, sizes: Sizes, world: &World) {
-        self.sizes = sizes;
-        if self.is_done {
-            return;
-        }
-        let goes_on =
-            self.start_item.is_some_and(|i| world.exists(i) && world.kind(i) == Kinds::SEGMENT);
-        if sizes.is_width_chosen || (!self.has_placed() && !goes_on) {
-            self.head.width = sizes.width;
-            self.tail.width = sizes.width;
-        }
-        if let Some(LineVia::New(via)) = &mut self.head.via {
-            via.set_diameter(0, sizes.via_diameter);
-            via.set_drill(sizes.via_drill);
-        }
-    }
-
-    pub fn set_layer(&mut self, world: &mut World, layer: i16) -> bool {
-        if self.is_done {
-            self.layer = layer;
-            return true;
-        }
-        let can_start = self.start_item.is_none_or(|id| {
-            world.exists(id)
-                && world.kind(id).any_of(Kinds::VIA.or(Kinds::SOLID))
-                && world.item(id).layers.has(layer)
-        });
-        if self.is_chained || !can_start {
-            return false;
-        }
-        self.layer = layer;
-        self.from = self.start;
-        self.dir = self.first_dir;
-        self.trail.clear();
-        self.clear_line();
-        self.go_to(world, self.end, None);
-        true
     }
 
     fn clear_line(&mut self) {
@@ -713,9 +614,10 @@ impl Placer {
         }
         self.last_to = Some(to);
     }
+}
 
-    /// Lays the line to a point. `target` is what is there, if the line may end on it.
-    pub fn go_to(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) {
+impl Lay for Placer {
+    fn go_to(&mut self, world: &mut World, to: Pt, target: Option<ItemId>) -> bool {
         let target = target.filter(|&t| world.exists(t));
         let target_depth = target.and_then(|t| world.depth_of(t));
         if let Some(last) = self.last.take() {
@@ -761,11 +663,10 @@ impl Placer {
             }
         }
         self.trail.add(to);
+        true
     }
 
-    /// Keeps the line. Returns true if it is finished, false if it goes on from its end or if
-    /// it can't be placed there.
-    pub fn fix(&mut self, world: &mut World, target: Option<ItemId>, finish: bool) -> bool {
+    fn fix(&mut self, world: &mut World, target: Option<ItemId>, finish: bool) -> bool {
         let Some(last) = self.last else { return false };
         let mut line = self.trace();
         let target = target.filter(|&t| world.exists(t));
@@ -819,7 +720,15 @@ impl Placer {
         let dir = Dir::along(&chain.side(dir_side));
         let count = if is_end || self.with_via || fix_all { sides } else { (sides - 1).max(1) };
         let mut latest = None;
-        for i in 0..count {
+        // KiCad forgets the straight side after an arc, unless it is the last one.
+        let is_forgotten = |i: usize| {
+            i > 0
+                && chain.is_arc_side(i - 1)
+                && chain.on_arc(i)
+                && !chain.is_arc_side(i)
+                && (i + 1 < count || chain.on_arc(count))
+        };
+        for i in (0..count).filter(|&i| !self.settings.like_kicad || !is_forgotten(i)) {
             let side = chain.side(i);
             let mut item = line.track(side);
             if chain.is_arc_side(i) {
@@ -882,8 +791,7 @@ impl Placer {
         false
     }
 
-    /// Takes back the last click. Returns where the line started that it had fixed.
-    pub fn undo(&mut self, world: &mut World) -> Option<Pt> {
+    fn undo(&mut self, world: &mut World) -> Option<Pt> {
         let fixed = *self.fixed.last()?;
         if self.fixed.len() > 1 {
             self.fixed.pop();
@@ -913,8 +821,7 @@ impl Placer {
         start
     }
 
-    /// The branch to make part of the board, if anything has been placed.
-    pub fn finish(&mut self, world: &mut World) -> Option<NodeId> {
+    fn finish(&mut self, world: &mut World) -> Option<NodeId> {
         let mut node = self.last.filter(|_| self.is_done).unwrap_or(self.node);
         if self.settings.mode == Mode::Shove {
             self.shove.go_back_to_lock();
@@ -923,5 +830,103 @@ impl Placer {
         }
         self.last = None;
         self.has_placed().then_some(node)
+    }
+
+    fn set_layer(&mut self, world: &mut World, layer: i16) -> bool {
+        if self.is_done {
+            self.layer = layer;
+            return true;
+        }
+        let can_start = self.start_item.is_none_or(|id| {
+            world.exists(id)
+                && world.kind(id).any_of(Kinds::VIA.or(Kinds::SOLID))
+                && world.item(id).layers.has(layer)
+        });
+        if self.is_chained || !can_start {
+            return false;
+        }
+        self.layer = layer;
+        self.from = self.start;
+        self.dir = self.first_dir;
+        self.trail.clear();
+        self.clear_line();
+        self.go_to(world, self.end, None);
+        true
+    }
+
+    fn set_via(&mut self, with_via: bool) {
+        self.with_via = with_via;
+        if !with_via {
+            self.head.remove_via();
+        }
+    }
+
+    fn flip(&mut self) {
+        let trace = self.trace();
+        if !self.trail.is_chosen() && trace.chain.sides() > 0 {
+            self.trail.set_dirs(Dir::along(&trace.chain.side(0)), Dir::NONE);
+        }
+        self.trail.flip();
+    }
+
+    fn set_one_side(&mut self, on: bool) {
+        self.one_side = on;
+    }
+
+    fn set_sizes(&mut self, sizes: Sizes, world: &World) {
+        self.sizes = sizes;
+        if self.is_done {
+            return;
+        }
+        let goes_on =
+            self.start_item.is_some_and(|i| world.exists(i) && world.kind(i) == Kinds::SEGMENT);
+        if sizes.is_width_chosen || (!self.has_placed() && !goes_on) {
+            self.head.width = sizes.width;
+            self.tail.width = sizes.width;
+        }
+        if let Some(LineVia::New(via)) = &mut self.head.via {
+            via.set_diameter(0, sizes.via_diameter);
+            via.set_drill(sizes.via_drill);
+        }
+    }
+
+    fn set_view(&mut self, view: Option<Rect>) {
+        self.shove.view = view;
+    }
+
+    fn sizes(&self) -> Sizes {
+        Sizes { width: self.head.width, ..self.sizes }
+    }
+
+    fn layer(&self) -> i16 {
+        self.layer
+    }
+
+    fn ends(&self) -> (Pt, Pt) {
+        (self.start, self.end)
+    }
+
+    fn node(&self) -> NodeId {
+        self.last.unwrap_or(self.node)
+    }
+
+    fn current(&self) -> NodeId {
+        self.node
+    }
+
+    fn is_placing_via(&self) -> bool {
+        self.with_via
+    }
+
+    fn is_done(&self) -> bool {
+        self.is_done
+    }
+
+    fn nets(&self) -> Vec<Net> {
+        vec![self.net]
+    }
+
+    fn lines(&self) -> Vec<Line> {
+        vec![self.trace()]
     }
 }
