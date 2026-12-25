@@ -4,13 +4,16 @@ use std::process::ExitCode;
 const HELP: &str = "\
 ecad-app: opens a KiCad project, board or schematic in a window
 
-  ecad-app [FILE.kicad_pro | FILE.kicad_pcb | FILE.kicad_sch]
+  ecad-app [--look] [FILE.kicad_pro | FILE.kicad_pcb | FILE.kicad_sch]
+
+With --look nothing can be changed.
 
 A design of another program, such as FILE.PcbDoc, becomes a KiCad project in a new folder first.
 ";
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    let looks_only = args.next_if(|a| a == "--look").is_some();
     let file = args.next().map(PathBuf::from);
     let wants_help =
         file.as_ref().is_some_and(|f| f.as_os_str().to_string_lossy().starts_with('-'));
@@ -18,7 +21,7 @@ fn main() -> ExitCode {
         print!("{HELP}");
         return ExitCode::from(2);
     }
-    match ecad_app::window::run(file) {
+    match ecad_app::window::run(file, looks_only) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");

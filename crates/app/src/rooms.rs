@@ -42,11 +42,11 @@ impl App {
         if self.panels {
             side = rest.cut_right(SIDE);
             rest.cut_right(SEAM);
-            if !self.in_space() {
+            if !self.in_space() && !self.looks_only() {
                 tools = rest.cut_left(if window.w >= WIDE { TOOLS } else { FEW_TOOLS });
                 rest.cut_left(SEAM);
             }
-            if self.guide.is_open() {
+            if self.guide.is_open() && !self.looks_only() {
                 prompt = rest.cut_bottom(self.guide.height);
                 rest.cut_bottom(SEAM);
             }

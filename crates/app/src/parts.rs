@@ -426,6 +426,9 @@ impl App {
 
     /// Hangs a part on the pointer as soon as the libraries have been read.
     pub(crate) fn take_part(&mut self, id: &str) {
+        if self.refuses() {
+            return;
+        }
         self.ui.unfocus();
         self.choose_part(id.starts_with("power:"));
         if let Some(c) = &mut self.chooser {

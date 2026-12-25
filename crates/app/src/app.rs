@@ -13,6 +13,7 @@ use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
 use crate::lay::Layouts;
+use crate::looking::Looking;
 use crate::make::Making;
 use crate::mini::Minis;
 use crate::moving::{Moving, Step};
@@ -185,6 +186,7 @@ commands! {
     Guide "Show the next step, or hide it" "F1",
     Script "Write and run a script" "F9",
     Reload "Read the file again" "F5",
+    Look "Only look, or allow changes" "Ctrl L",
     Preferences "Preferences" "Ctrl ,",
 }
 
@@ -241,8 +243,20 @@ impl Command {
             New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-            || matches!(self, Guide | Script | Check | Route | Arrange);
+            || matches!(self, Guide | Script | Check | Route | Arrange | Look);
         !looks
+    }
+
+    /// Whether it leaves the design as it is, so that it can be used where one only looks.
+    fn only_looks(self) -> bool {
+        use Command::*;
+        let views = matches!(self, Fit | Flip | Front | Back | Copper | Default | Space | Switch)
+            || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack | Panels)
+            || matches!(self, OpenSheet | SheetAbove | NextSheet | PreviousSheet | SelectNet)
+            || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer);
+        views
+            || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
+            || matches!(self, Look | Preferences)
     }
 
     /// Whether it is for the flat board only.
@@ -411,6 +425,8 @@ pub struct App {
     /// The start screen is seen, although something is open.
     pub(crate) at_start: bool,
     pub kept: Kept,
+    /// Whether one only looks, and nothing can be changed.
+    pub looking: Looking,
     /// The folder in which new projects are made without asking.
     pub home: Option<PathBuf>,
     /// Keeps what is not saved, if there is a place for that.
@@ -486,6 +502,7 @@ impl App {
             scripts: Scripts::default(),
             at_start: false,
             kept: Kept::default(),
+            looking: Looking::No,
             home: None,
             rescue: None,
             recovering: Vec::new(),
@@ -582,7 +599,7 @@ impl App {
         self.requests.push(Request::Recent);
         let file = file_of(doc.path.clone());
         self.recent.retain(|p| *p != file);
-        self.recent.insert(0, file);
+        self.recent.insert(0, file.clone());
         self.recent.truncate(crate::recent::MOST);
         let warnings = doc.pages.as_ref().map_or(0, |p| p.design.warnings.len());
         let unread = doc.board.warnings.len() + warnings;
@@ -600,6 +617,7 @@ impl App {
             self.camera.jump(view, self.insets());
         }
         (self.moving, self.drawing) = (None, None);
+        self.look_at_seal(&file);
         self.after_change();
         self.load_other();
     }
@@ -765,6 +783,9 @@ impl App {
         if !command.fits(self.doc.as_ref()) {
             return;
         }
+        if !command.only_looks() && self.refuses() {
+            return;
+        }
         if command.is_flat() {
             self.leave_space();
         }
@@ -859,6 +880,7 @@ impl App {
                 self.requests.push(Request::Prefs);
             }
             Command::Preferences => self.open_prefs(),
+            Command::Look => self.look_or_not(),
             Command::Switch => self.switch(),
             Command::Update => self.review_update(),
             Command::Make => self.make_files(),
@@ -1234,6 +1256,7 @@ impl App {
             (true, Key::Letter('v')) => Command::Paste,
             (true, Key::Letter(',')) => Command::Preferences,
             (true, Key::Letter('m')) => Command::Make,
+            (true, Key::Letter('l')) => Command::Look,
             (true, _) => return,
             (_, Key::Letter('m')) if mods.shift => Command::Arrange,
             (_, Key::Letter('m')) => Command::Move,
@@ -1388,7 +1411,10 @@ impl App {
                 self.drag = Some(Drag::Pan { last: p });
             }
             Some(Drag::Press { start }) if (p[0] - start[0]).hypot(p[1] - start[1]) > steady => {
-                if self.pull_wire(start) {
+                if self.looks_only() {
+                    // There is nothing to move, so the page itself does.
+                    self.drag = Some(Drag::Pan { last: p });
+                } else if self.pull_wire(start) {
                     self.draw_to(p);
                 } else if self.starts_move(start) {
                     self.pick_up(false, Some(start));

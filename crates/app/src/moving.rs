@@ -282,7 +282,7 @@ impl App {
 
     /// Makes the selection, or copies of it, follow the pointer.
     pub(crate) fn pick_up(&mut self, copy: bool, held_at: Option<Point>) {
-        if self.moving.is_some() {
+        if self.moving.is_some() || self.refuses() {
             return;
         }
         let Some(found) = self.subject(copy) else { return };
@@ -522,6 +522,9 @@ impl App {
         label: &str,
         f: impl FnOnce(&mut Edit) -> Result<Option<Vec<NodeId>>, EditError>,
     ) {
+        if self.refuses() {
+            return;
+        }
         let Some(doc) = &mut self.doc else { return };
         if let Err(e) = doc.change(label, f) {
             self.tell(format!("{label} did not work: {e}"), true);
@@ -544,6 +547,9 @@ impl App {
         label: &str,
         f: impl FnOnce(&mut EditAll, usize) -> Result<Option<Vec<NodeId>>, EditError>,
     ) {
+        if self.refuses() {
+            return;
+        }
         let Some(doc) = &mut self.doc else { return };
         if let Err(e) = doc.change_design(label, f) {
             self.tell(format!("{label} did not work: {e}"), true);

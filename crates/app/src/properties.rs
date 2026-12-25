@@ -174,6 +174,9 @@ impl App {
 
     /// Starts with the first of these settings that the selection has.
     pub(crate) fn begin_with(&mut self, wanted: &[Setting]) {
+        if self.refuses() {
+            return;
+        }
         self.settle();
         self.cancel_move();
         let Some(doc) = &self.doc else { return };
@@ -191,6 +194,9 @@ impl App {
 
     /// Changes a setting of the selection. Gives `false` if that cannot be done.
     pub(crate) fn set(&mut self, what: &Setting, new: &str) -> bool {
+        if self.refuses() {
+            return false;
+        }
         let unit = self.unit;
         let Some(doc) = &mut self.doc else { return false };
         let targets = doc.selection.clone();
@@ -300,6 +306,13 @@ impl App {
         self.type_on();
         let Some(doc) = &self.doc else { return };
         let mut card = doc.card(self.unit);
+        let looks_only = self.looks_only();
+        if looks_only {
+            // Then these are only words.
+            card.rows.iter_mut().for_each(|r| r.set = None);
+            (card.title_set, card.open) = (None, false);
+        }
+        let actions = if looks_only { 6.0 } else { ACTIONS };
         let typed = self.typing.as_ref().and_then(|t| t.what.clone());
         // A field that is new, or had nothing in it.
         if let Some(Setting::Field(name)) = &typed
@@ -315,7 +328,7 @@ impl App {
         let head_height = if card.kind.is_empty() { 48.0 } else { 62.0 };
         // The words get more room while they are typed, and a line that says how.
         let extra = if lines > 0.0 { (lines - 1.0) * LINE + 27.0 } else { 0.0 };
-        let mut wanted = head_height + extra + ACTIONS + card.rows.len() as f32 * FACT + 12.0;
+        let mut wanted = head_height + extra + actions + card.rows.len() as f32 * FACT + 12.0;
         if card.open {
             wanted += FACT;
         }
@@ -364,7 +377,10 @@ impl App {
         if self.ui.icon_button("unselect", close, Icon::Close, false) {
             self.select(Vec::new());
         }
-        self.actions(rest.cut_top(ACTIONS));
+        let row = rest.cut_top(actions);
+        if !looks_only {
+            self.actions(row);
+        }
         // Names stand in one column, and what they say in another.
         let quiet = text(theme::BODY, theme::QUIET);
         let mut column = 0.0f32;
