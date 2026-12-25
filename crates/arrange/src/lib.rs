@@ -3,8 +3,10 @@
 //! [`arrange`] reads from the board what belongs together ([`ecad_roles`]), searches many layouts at
 //! once, and gives the best few. In each of them parts keep out of each other's way and on the board
 //! as long as there is room. Connectors go to the edge and look outwards, holes go to the corners, and
-//! a board without an outline gets one. [`try_out`] routes these layouts and says which one is really the
-//! best, and [`place_and_route`] does both. [`adapt`] makes the others follow after parts were moved by hand, and [`place_near`] finds the
+//! a board without an outline gets one. Sheets that the schematic uses several times are laid out alike.
+//!
+//! [`try_out`] routes these layouts and says which one is really the best, and [`place_and_route`] does
+//! both. [`adapt`] makes the others follow after parts were moved by hand, and [`place_near`] finds the
 //! free place for one part that is nearest to a point.
 //!
 //! ```no_run
@@ -19,6 +21,7 @@
 //! # }
 //! ```
 
+pub mod alike;
 pub mod anneal;
 pub mod cover;
 pub mod edge;

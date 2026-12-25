@@ -58,25 +58,43 @@ impl Lines {
     }
 
     /// Pairs in line between the parts of a change and all others, and within the change.
-    fn of(&self, state: &State, change: &[u32]) -> f64 {
-        let problem = state.problem;
-        let boxes = |i: usize| {
-            let (place, shape) = (state.places[i], problem.shape(i, state.places[i]));
-            let side = problem.parts[i].side ^ usize::from(place.pose & 4 != 0);
-            (shape.extent.is_empty(), side, shifted(&shape.extent, place.at), shifted(&shape.copper, place.at))
-        };
+    fn of(&self, all: &[Body], change: &[u32]) -> f64 {
         let mut sum = 0.0;
         for (k, &i) in change.iter().enumerate() {
-            let own = boxes(i as usize);
-            for j in 0..problem.parts.len() {
-                let counts = j != i as usize && !change[..k].contains(&(j as u32));
-                let other = boxes(j);
-                if counts && !own.0 && !other.0 && own.1 == other.1 {
-                    sum += self.pair((&own.2, &own.3), (&other.2, &other.3));
+            let own = &all[i as usize];
+            let reach = own.extent.grown(self.near + SAME);
+            for (j, other) in all.iter().enumerate() {
+                // Nearly all are too far away, which is quick to see.
+                let r = &other.extent;
+                let is_near = (r.min.x <= reach.max.x) & (r.max.x >= reach.min.x) & (r.min.y <= reach.max.y) & (r.max.y >= reach.min.y);
+                if !is_near || j == i as usize || own.is_empty || other.is_empty || own.side != other.side {
+                    continue;
+                }
+                if !change[..k].contains(&(j as u32)) {
+                    sum += self.pair((&own.extent, &own.copper), (&other.extent, &other.copper));
                 }
             }
         }
         sum
+    }
+}
+
+/// What of a part can be in line, where it is now.
+#[derive(Clone)]
+struct Body {
+    is_empty: bool,
+    side: usize,
+    extent: Rect,
+    copper: Rect,
+}
+
+impl Body {
+    fn of(state: &State, i: usize) -> Body {
+        let (problem, place) = (state.problem, state.places[i]);
+        let shape = problem.shape(i, place);
+        let side = problem.parts[i].side ^ usize::from(place.pose & 4 != 0);
+        let (extent, copper) = (shifted(&shape.extent, place.at), shifted(&shape.copper, place.at));
+        Body { is_empty: shape.extent.is_empty(), side, extent, copper }
     }
 }
 
@@ -88,6 +106,7 @@ pub fn tidy(problem: &Problem, moves: &Moves, found: &Found, tries: u64, seed: u
     }
     let lines = Lines::new(problem);
     let mut random = Random::new(seed);
+    let mut all: Vec<Body> = (0..problem.parts.len()).map(|i| Body::of(&state, i)).collect();
     let (mut change, mut parts) = (Vec::new(), Vec::new());
     let window = f64::from(lines.near) * 3.0;
     for k in 0..tries {
@@ -97,14 +116,16 @@ pub fn tidy(problem: &Problem, moves: &Moves, found: &Found, tries: u64, seed: u
         parts.clear();
         parts.extend(change.iter().map(|c| c.0));
         let limit = -heat * random.part().max(1e-300).ln();
-        let (before, lines_before) = (state.cost.total(OVERLAP), lines.of(&state, &parts));
+        let (before, lines_before) = (state.cost.total(OVERLAP), lines.of(&all, &parts));
         let shape = state.try_shape(&change).total(OVERLAP);
-        let gain = (lines.of(&state, &parts) - lines_before) * lines.worth;
+        parts.iter().for_each(|&i| all[i as usize] = Body::of(&state, i as usize));
+        let gain = (lines.of(&all, &parts) - lines_before) * lines.worth;
         let hopeless = shape - before - gain > limit + 20.0 * lines.worth;
         if !hopeless && state.try_wires().total(OVERLAP) - before - gain <= limit {
             state.keep();
         } else {
             state.undo();
+            parts.iter().for_each(|&i| all[i as usize] = Body::of(&state, i as usize));
         }
     }
     to_the_edge(&mut state, moves);
@@ -122,7 +143,9 @@ fn to_the_edge(state: &mut State, moves: &Moves) {
             continue;
         }
         let before = state.cost;
-        let after = state.try_places(&[(i, edge.at_edge(&problem.region, place, 0))]);
+        let mut change = vec![(i, edge.at_edge(&problem.region, place, 0))];
+        problem.alike.follow(&state.places, &problem.region.bounds, &mut change);
+        let after = state.try_places(&change);
         if after.overlap <= before.overlap + 1e-9 && after.outside <= before.outside + 1e-9 {
             state.keep();
         } else {
