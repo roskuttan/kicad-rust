@@ -57,6 +57,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-text"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "memchr",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -87,3 +95,7 @@ dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
 ]
+
+[[package]]
+name = "xtask"
+version = "0.1.0"
