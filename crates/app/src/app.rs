@@ -12,6 +12,7 @@ use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
+use crate::lay::Layouts;
 use crate::make::Making;
 use crate::mini::Minis;
 use crate::moving::{Moving, Step};
@@ -165,8 +166,10 @@ commands! {
     Switch "Go to the schematic" "Tab",
     Number "Number the parts" "Shift N",
     Check "Look for mistakes" "F7",
+    Usual "Choose the usual footprints for all parts" "Shift U",
     Tidy "Tidy up the page" "Shift T",
     Update "Update the board from the schematic" "F8",
+    Arrange "Place all parts, or the selected ones" "Shift M",
     Route "Route all connections" "Shift W",
     Fill "Fill all copper areas again" "B",
     Make "Make the files for the board house" "Ctrl M",
@@ -199,13 +202,13 @@ impl Command {
         use Command::*;
         matches!(self, Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline)
             || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
-            || matches!(self, Track | Route | NextLoose | Loose | Make | Fill)
+            || matches!(self, Track | Route | Arrange | NextLoose | Loose | Make | Fill)
     }
 
     pub(crate) fn is_for_schematic(self) -> bool {
         use Command::*;
         matches!(self, Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text)
-            || matches!(self, Number | Tidy | Check)
+            || matches!(self, Number | Tidy | Check | Usual)
     }
 
     /// The name that fits what is open.
@@ -231,7 +234,7 @@ impl Command {
             matches!(self, New | Open | Search | Fit | Flip | Front | Back | Copper | Default)
                 || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
                 || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-                || matches!(self, Guide | Script | Check | Route);
+                || matches!(self, Guide | Script | Check | Route | Arrange);
         !looks
     }
 
@@ -337,7 +340,10 @@ pub struct App {
     pub review: Option<Review>,
     pub(crate) making: Option<Making>,
     pub(crate) tidying: Option<Tidying>,
+    /// Footprints are to be given to all parts once the libraries are there.
+    pub(crate) usual: bool,
     pub auto: Auto,
+    pub(crate) layouts: Layouts,
     pub(crate) arrival: Option<Arrival>,
     /// Saving that waits, and what comes after it.
     pub(crate) saving: Option<Option<Next>>,
@@ -424,7 +430,9 @@ impl App {
             review: None,
             making: None,
             tidying: None,
+            usual: false,
             auto: Auto::default(),
+            layouts: Layouts::default(),
             arrival: None,
             saving: None,
             checks: Checks::default(),
@@ -570,6 +578,7 @@ impl App {
         self.forget_checks();
         self.saving = None;
         self.auto = Auto::default();
+        self.layouts = Layouts::default();
         if !again {
             self.camera.jump(view, self.insets());
         }
@@ -834,9 +843,11 @@ impl App {
             Command::Make => self.make_files(),
             Command::Number => self.number_parts(),
             Command::Tidy => self.tidy_page(),
+            Command::Usual => self.usual_footprints(),
             Command::Check => self.checks.open = !self.checks.open,
             Command::Fill => self.fill_copper(),
             Command::Route => self.route_all(),
+            Command::Arrange => self.place_all(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
@@ -901,6 +912,7 @@ impl App {
         self.finish_loading();
         self.finish_loading_other();
         self.keep_work();
+        self.give_usual();
         self.follow_path();
         self.finish_script();
         self.camera.advance(dt);
@@ -926,6 +938,7 @@ impl App {
         self.look_for_advice();
         self.look_at_copper();
         self.save_at_last();
+        self.look_at_layouts();
         self.look_at_auto();
         self.finish_tidying();
         self.look_at_checks();
@@ -1182,6 +1195,7 @@ impl App {
             (true, Key::Letter(',')) => Command::Preferences,
             (true, Key::Letter('m')) => Command::Make,
             (true, _) => return,
+            (_, Key::Letter('m')) if mods.shift => Command::Arrange,
             (_, Key::Letter('m')) => Command::Move,
             (_, Key::Letter('r')) if mods.shift => Command::TurnBack,
             (_, Key::Letter('r')) => Command::Turn,
@@ -1215,6 +1229,7 @@ impl App {
             (_, Key::Letter('f')) => Command::Flip,
             (_, Key::Letter('n')) if mods.shift && self.on_schematic() => Command::Number,
             (_, Key::Letter('n')) => Command::SelectNet,
+            (_, Key::Letter('u')) if mods.shift => Command::Usual,
             (_, Key::Letter('u')) => Command::Units,
             (_, Key::Letter('z')) => Command::ZoomToSelection,
             (_, Key::Letter('3')) if mods.alt => Command::Space,
@@ -1638,7 +1653,7 @@ impl App {
         let notice = self.notice.as_ref().map(|n| (n.until - self.now).max(0.0));
         let own = self.time_to_look().into_iter().chain(self.time_to_refine());
         let own = own.chain(self.time_to_keep_scripts()).chain(self.time_to_count());
-        let own = own.chain(self.time_to_keep_work());
+        let own = own.chain(self.time_to_keep_work()).chain(self.time_to_lay());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }

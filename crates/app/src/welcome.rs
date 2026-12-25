@@ -294,7 +294,7 @@ impl App {
     pub(crate) fn course_of(&self, path: &Path) -> Option<Run> {
         let schematic = path.with_extension("kicad_sch");
         let (_, id) = self.kept.courses.iter().rev().find(|c| c.0 == schematic)?;
-        Some(Run { course: course(id)?, done: Vec::new() })
+        Some(Run { course: course(id)?, done: Vec::new(), gap: None })
     }
 }
 

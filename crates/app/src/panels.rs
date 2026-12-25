@@ -11,6 +11,7 @@ use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
 use ecad_render::look;
 use ecad_scene::{Ink, Surface};
+use ecad_schematic::{natural_order, unescape};
 
 const SEARCH: f32 = 560.0;
 const RESULT: f32 = 32.0;
@@ -293,7 +294,8 @@ impl App {
             && !lays
             && self.shows_auto()
             && (self.auto.is_busy() || doc.selection.is_empty());
-        let has_facts = !doc.selection.is_empty() || lays || auto;
+        let layouts = !doc.is_schematic() && !lays && self.shows_layouts();
+        let has_facts = !doc.selection.is_empty() || lays || auto || layouts;
         let most = if has_facts { rest.h * 0.56 } else { rest.h };
         let upper = rest.cut_top(list.min(most));
         match sheets {
@@ -308,11 +310,120 @@ impl App {
             }
             if lays {
                 self.track_panel(rest);
+            } else if layouts {
+                self.layouts_panel(rest);
             } else if auto {
                 self.auto_panel(rest);
             } else {
                 self.facts(rest);
             }
+        } else if self.guide.is_open() && self.guide.run().is_some() {
+            self.tasks(rest);
+        } else if sheets.is_some() {
+            self.parts_list(rest);
+        }
+    }
+
+    /// The tasks of a course, joined by a track as far as they are done.
+    fn tasks(&mut self, area: Area) {
+        let Some(run) = self.guide.run().cloned() else { return };
+        let mut rest = area.inset(0.0, 8.0);
+        let head = rest.cut_top(theme::ROW + 4.0).inset(14.0, 0.0);
+        let style = text(theme::BODY, theme::TEXT).semibold();
+        self.ui.text(head, Side::Left, &run.course.title, style);
+        let current = run.task().map(|t| t.0);
+        let mut read = None;
+        let light = self.ui.light;
+        let own = run.tasks(self.guide.path());
+        let count = own.len();
+        // The pads are drawn with the panel's own colour in them, so the track goes first.
+        let mut pads = Vec::new();
+        let clip = rest;
+        self.ui.scrolled("tasks", rest, |ui, at| {
+            for (n, &i) in own.iter().enumerate() {
+                let task = &run.course.tasks[i];
+                let row = Area::new(at.x, at.y + n as f32 * theme::ROW, at.w, theme::ROW);
+                let is_done = run.done.get(i).is_some_and(|d| *d);
+                let is_current = current == Some(i);
+                let r = ui.sense(id(("task", i)), row);
+                if r.hovered && task.lesson.is_some() {
+                    ui.fill(row, 0.0, theme::HOVER);
+                }
+                if r.clicked {
+                    read = task.lesson.clone();
+                }
+                let mut inner = row.inset(14.0, 0.0);
+                let sign = inner.cut_left(14.0);
+                if n + 1 < count {
+                    let w = if is_done { 3.0 } else { 1.0 };
+                    let x = sign.x + (sign.w - w) / 2.0;
+                    let color = if is_done { theme::QUIET } else { theme::CONTROL };
+                    ui.fill(Area::new(x, row.y + theme::ROW / 2.0, w, theme::ROW), 0.0, color);
+                }
+                let color = match (is_current, is_done) {
+                    (true, _) => light,
+                    (_, true) => theme::QUIET,
+                    _ => theme::CONTROL,
+                };
+                pads.push((sign, is_done || is_current, color));
+                inner.cut_left(10.0);
+                let style = match (is_current, is_done) {
+                    (true, _) => text(theme::BODY, theme::TEXT).semibold(),
+                    (_, true) => text(theme::BODY, theme::QUIET),
+                    _ => text(theme::BODY, theme::TEXT),
+                };
+                ui.text(inner, Side::Left, &task.title, style);
+            }
+            count as f32 * theme::ROW
+        });
+        for (sign, is_full, color) in pads {
+            if sign.y >= clip.y - theme::ROW && sign.bottom() <= clip.bottom() + theme::ROW {
+                self.pad(sign, is_full, color);
+            }
+        }
+        if let Some(lesson) = read {
+            self.read(&lesson);
+        }
+    }
+
+    /// Every part of a schematic, to find it by its name and go there.
+    fn parts_list(&mut self, area: Area) {
+        let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return };
+        let design = &pages.design;
+        let shown = design.parts.iter().filter(|p| !p.reference.starts_with('#'));
+        let mut all: Vec<_> = shown.map(|p| (design.reference_with_unit(p), p)).collect();
+        if all.is_empty() {
+            return;
+        }
+        all.sort_by(|a, b| natural_order(&a.0, &b.0));
+        let mut rest = area.inset(0.0, 8.0);
+        let head = rest.cut_top(theme::ROW).inset(14.0, 0.0);
+        self.ui.text(head, Side::Left, "Parts", text(theme::SMALL, theme::QUIET));
+        let count = all.len().to_string();
+        self.ui.text(head, Side::Right, &count, text(theme::SMALL, theme::FAINT));
+        let mut go = None;
+        self.ui.scrolled("parts list", rest, |ui, at| {
+            for (i, (name, part)) in all.iter().enumerate() {
+                let row = Area::new(at.x, at.y + i as f32 * theme::ROW, at.w, theme::ROW);
+                if row.bottom() < rest.y || row.y > rest.bottom() {
+                    continue;
+                }
+                let r = ui.sense(id(("part row", i)), row);
+                if r.hovered {
+                    ui.fill(row, 0.0, theme::HOVER);
+                }
+                if r.clicked {
+                    go = Some(pages.part_goal(part));
+                }
+                let mut inner = row.inset(14.0, 0.0);
+                ui.text(inner.cut_left(56.0), Side::Left, name, text(theme::BODY, theme::TEXT));
+                let value = unescape(&part.value);
+                ui.text(inner, Side::Left, &value, text(theme::BODY, theme::QUIET));
+            }
+            all.len() as f32 * theme::ROW
+        });
+        if let Some(goal) = go {
+            self.go_to(goal);
         }
     }
 
@@ -388,12 +499,12 @@ impl App {
         self.ui.text(row, Side::Left, grid.trim(), text(theme::SMALL, theme::QUIET));
 
         rest.cut_left(6.0);
-        self.finding_count(&mut rest);
         if self.panels && self.guide.path().is_some() {
             self.way(&mut rest);
         } else {
             self.loose_count(&mut rest);
         }
+        self.finding_count(&mut rest);
 
         let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
         let under = self.moving_note().or_else(|| self.drawing_note());
