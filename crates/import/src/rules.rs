@@ -156,3 +156,32 @@ impl Severity {
         }
     }
 }
+
+/// Whether KiCad takes two nets for a differential pair. It goes by their names.
+pub fn is_pair(a: &str, b: &str) -> bool {
+    let twin = |s: &str| {
+        let mut letters: Vec<char> = s.chars().collect();
+        let at = letters.iter().rposition(|c| !c.is_ascii_digit() && *c != '_')?;
+        letters[at] = match letters[at] {
+            '+' => '-',
+            '-' => '+',
+            'P' => 'N',
+            'N' => 'P',
+            _ => return None,
+        };
+        Some(letters.into_iter().collect::<String>())
+    };
+    twin(a).is_some_and(|t| t == b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairs_by_name() {
+        assert!(is_pair("USB_DP", "USB_DN") && is_pair("/D+", "/D-") && is_pair("CK_P0", "CK_N0"));
+        assert!(!is_pair("USB_DP", "USB_DM") && !is_pair("AP", "BN") && !is_pair("", "P"));
+        assert!(!is_pair("CLK", "CLKB"));
+    }
+}

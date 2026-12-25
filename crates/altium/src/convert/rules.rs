@@ -7,7 +7,7 @@ use crate::rules::{Rule, RuleBook, object_gaps};
 use crate::scope::{Classes, Condition, Scope};
 use ecad_geom::Nm;
 use ecad_import::board::{Connect, Layer};
-use ecad_import::rules::{Constraint, NetClass, Rule as Ours, RuleLayer, Rules};
+use ecad_import::rules::{Constraint, NetClass, Rule as Ours, RuleLayer, Rules, is_pair};
 use ecad_import::{Level, Report};
 use std::collections::BTreeMap;
 
@@ -703,25 +703,6 @@ fn finer_than_ours(gaps: &[(String, String, Nm)]) -> bool {
     of("Arc") != of("Track") || of("Fill") != of("Region")
 }
 
-/// Whether KiCad takes two nets for a differential pair.
-fn is_pair(a: &str, b: &str) -> bool {
-    let place = |s: &str| {
-        let letters: Vec<char> = s.chars().collect();
-        let at = letters.iter().rposition(|c| !c.is_ascii_digit() && *c != '_')?;
-        let other = match letters[at] {
-            '+' => '-',
-            '-' => '+',
-            'P' => 'N',
-            'N' => 'P',
-            _ => return None,
-        };
-        let mut twin = letters.clone();
-        twin[at] = other;
-        Some(twin.into_iter().collect::<String>())
-    };
-    place(a).is_some_and(|t| t == b)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,11 +761,5 @@ mod tests {
         assert_eq!(report.notes[0].items.len(), 2);
         assert_eq!(r.remarks.len(), 2);
         assert!(r.custom.is_empty());
-    }
-
-    #[test]
-    fn pairs_need_names() {
-        assert!(is_pair("USB_DP", "USB_DN") && is_pair("/D+", "/D-") && is_pair("L_P1", "L_N1"));
-        assert!(!is_pair("CLK", "CLKB") && !is_pair("A_P", "B_N"));
     }
 }

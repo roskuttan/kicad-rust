@@ -74,9 +74,17 @@ impl Footprint {
             self.pads.iter().map(|p| (p.number.as_str(), p.net, p.area_on(copper))).collect();
         let drawn = self.drawings.iter().filter(|d| d.layers.contains(copper));
         parts.extend(drawn.map(|d| ("", d.net, d.area())));
+        let parts: Vec<_> = parts.into_iter().map(|p| (p.2.bounds(), p)).collect();
         openings.polygons.iter().any(|p| {
             let opening = PolySet { polygons: vec![p.clone()] };
-            let mut covered = parts.iter().filter(|(.., area)| {
+            let own = opening.bounds();
+            let near = parts.iter().filter(|(b, _)| {
+                own.min.x <= b.max.x
+                    && b.min.x <= own.max.x
+                    && own.min.y <= b.max.y
+                    && b.min.y <= own.max.y
+            });
+            let mut covered = near.map(|(_, p)| p).filter(|(.., area)| {
                 let mut common = opening.clone();
                 common.intersect(area);
                 !common.is_empty()

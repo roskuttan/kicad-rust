@@ -471,6 +471,7 @@ fn is_of_use(name: &str) -> bool {
         "epro2",
         "esym",
         "efoo",
+        "dra",
     ];
     !is_shadow && KNOWN.contains(&ending.as_str())
 }
