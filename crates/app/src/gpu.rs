@@ -8,7 +8,7 @@ use crate::ui::Quad;
 use bytemuck::{Pod, Zeroable};
 use ecad_geom::Pt;
 use ecad_render::{Model, Paint, Renderer, View, look};
-use ecad_scene::Scene;
+use ecad_scene::{Item, Scene, Source};
 use std::mem::size_of;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 const PICTURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// A board that takes longer than this to draw is moved as a picture while the view moves.
 const SLOW: Duration = Duration::from_millis(14);
+/// How much of its colour a filled area shows.
+const AREA: f32 = 0.38;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Grid {
@@ -305,7 +307,12 @@ impl Stage {
 
     /// Gives a part new shapes, or none.
     pub fn set(&mut self, part: Part, scene: Option<&Scene>) {
-        let model = scene.map(|s| self.renderer.upload(s));
+        // Filled areas step back, so that the tracks and pads in them can be read.
+        let strength = |item: &Item| match item.source {
+            Source::Zone(_) | Source::FootprintZone { .. } => AREA,
+            _ => 1.0,
+        };
+        let model = scene.map(|s| self.renderer.upload_with(s, strength));
         let picture = &mut self.pictures[part as usize];
         picture.model = model;
         picture.drawn = None;

@@ -23,7 +23,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
-| `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part |
+| `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part. New boards get an outline, connectors at its edge and holes in its corners |
 | `guide` | What a design still needs and why: open points as tips, short [lessons](crates/guide/lessons/en), and courses that build a real board |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
@@ -31,7 +31,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `space` | The board as a body in space, and where the models of its parts stand |
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `library` | All symbols and footprints of the KiCad libraries in one small file inside the program, a search that understands order numbers and typing mistakes, and the libraries of a project |
-| `package` | Footprints from the dimensions of a package, as a datasheet gives them |
+| `package` | Footprints from the dimensions of a package and symbols from a pasted table of pins, as datasheets give them |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `simulate` | the circuit of a schematic with the models of its parts: as a SPICE netlist, or simulated, with signals such as `P(U1)` and measurements |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
@@ -42,7 +42,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `altium` | Reads designs of Altium Designer |
 | `formats` | Knows the files of other programs and turns them into projects |
 | `cli` | The `ecad` command |
-| `compare` | Compares our drawings, nets, design rules, connections and copper with those of the real KiCad |
+| `compare` | Compares our drawings, nets, design rules, connections, copper and what the design check finds with those of the real KiCad |
 
 ```sh
 cargo run --release -p ecad-app -- project.kicad_pro
@@ -62,6 +62,7 @@ cargo run --release -p ecad-compare -- --nets path/to/projects
 cargo run --release -p ecad-compare -- --spice path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards
 cargo run --release -p ecad-compare -- --fills path/to/boards
+cargo run --release -p ecad-compare -- --drc path/to/boards
 cargo run --release -p ecad-sim --example against_ngspice -- circuit.cir
 ```
 

@@ -122,7 +122,16 @@ impl Page {
     pub(crate) fn junctions_at(&self, places: HashSet<Pt>) -> HashMap<Pt, bool> {
         let here = self.meetings();
         let lines = Lines::new(&self.lines);
-        let meet = |p: Pt| Some((p, self.meet(&lines, p, here.get(&p)?, false)?.takes_dot));
+        let meet = |p: Pt| {
+            let h = here.get(&p)?;
+            // A corner that lies on two crossing wires joins them. KiCad drops it with the wires
+            // it belongs to, and so parts what was connected.
+            let corner = self.lines.iter().filter(|l| l.from == p || l.to == p);
+            let mut ways = Ways::default();
+            corner.filter(|l| !l.is_bus && l.from != l.to).for_each(|l| ways.add(l, p));
+            ways.join_straight();
+            Some((p, self.meet(&lines, p, h, ways.ends.len() == 2)?.takes_dot))
+        };
         places.into_iter().filter_map(meet).collect()
     }
 

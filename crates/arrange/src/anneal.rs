@@ -42,7 +42,7 @@ pub fn scatter(problem: &Problem, random: &mut Random) -> Vec<Place> {
     let (w, h) = bounds.size();
     let place = |p: &crate::problem::Part| {
         if p.is_fixed {
-            return p.start;
+            return p.home;
         }
         let at = bounds.min + pt((random.part() * w as f64) as Nm, (random.part() * h as f64) as Nm);
         Place { at: on_grid(at), pose: (p.start.pose & 4) | random.below(4) as u8 }

@@ -456,10 +456,19 @@ pub fn board_area(board: &Board, max_error: Nm) -> Closed {
 
 /// The same, with a guess to take if the drawings are not closed.
 pub fn board_area_or(board: &Board, max_error: Nm, guess: impl FnOnce() -> Rect) -> Closed {
+    area_of(board, |_| true, max_error, guess)
+}
+
+/// The same with the drawings of only some footprints, for when the others are to be moved.
+pub fn board_area_with(board: &Board, counts: impl Fn(&Footprint) -> bool, max_error: Nm) -> Closed {
+    area_of(board, counts, max_error, || Rect::EMPTY)
+}
+
+fn area_of(board: &Board, counts: impl Fn(&Footprint) -> bool, max_error: Nm, guess: impl FnOnce() -> Rect) -> Closed {
     let on_edge = |s: &&Shape| s.layers.contains(Layer::EDGE);
     let mut cut = PolySet::new();
     let mut used = HashSet::new();
-    for f in &board.footprints {
+    for f in board.footprints.iter().filter(|f| counts(f)) {
         let own: Vec<&Shape> = f.shapes.iter().filter(on_edge).collect();
         if own.is_empty() {
             continue;
@@ -473,7 +482,7 @@ pub fn board_area_or(board: &Board, max_error: Nm, guess: impl FnOnce() -> Rect)
     }
     // Like in KiCad, footprints come first. The first drawing decides which way round an outline
     // goes, and so which end counts where two drawings do not quite meet.
-    let parts = board.footprints.iter().filter(|f| !used.contains(&f.node));
+    let parts = board.footprints.iter().filter(|f| counts(f) && !used.contains(&f.node));
     let mut edge: Vec<&Shape> = parts.flat_map(|f| f.shapes.iter().filter(on_edge)).collect();
     edge.extend(board.shapes.iter().filter(on_edge));
     let mut out = close(&edge, max_error, EDGE_GAP, true);

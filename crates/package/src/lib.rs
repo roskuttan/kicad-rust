@@ -1,4 +1,5 @@
-//! Makes the footprint of any common package from the dimensions in its datasheet.
+//! Makes the footprint of any common package from the dimensions in its datasheet, and the symbol
+//! of a part from its table of pins ([`PinTable`], [`Symbol`]).
 //!
 //! ```
 //! use ecad_package::{Package, Pins};
@@ -24,12 +25,18 @@
 //! dimensions, and names follow their rules, so that a part that the library has already is found.
 
 mod draw;
+mod names;
+mod pins;
 mod size;
 mod solder;
+mod symbol;
 
 pub use draw::Area;
+pub use names::plain_pin_name;
+pub use pins::{Kind, Pin, PinTable, Side};
 pub use size::{NotASize, Size};
 pub use solder::Density;
+pub use symbol::{MadeSymbol, Symbol};
 
 use draw::{Drawing, Pad, Shape};
 use solder::{Lead, Rows, Solder, ball_pad};

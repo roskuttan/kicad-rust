@@ -332,7 +332,7 @@ impl App {
             let mut row = rest.cut_top(ROW);
             if order.is_some() {
                 let dot = row.cut_left(18.0);
-                self.ui.fill(Area::new(dot.x + 1.0, dot.y + 11.0, 6.0, 6.0), 3.0, theme::ACCENT);
+                self.ui.fill(Area::new(dot.x + 1.0, dot.y + 11.0, 6.0, 6.0), 3.0, self.ui.light);
                 let words = "Everything is connected, and the outline is closed";
                 self.ui.text(row, Side::Left, words, body);
             }

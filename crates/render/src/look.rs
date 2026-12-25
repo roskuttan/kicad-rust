@@ -4,7 +4,7 @@ use crate::Paint;
 use ecad_board::Layer;
 use ecad_scene::{Ink, Scene, Surface};
 
-pub const BACKGROUND: [f32; 4] = hex(0x0E1116, 1.0);
+pub const BACKGROUND: [f32; 4] = hex(0x121211, 1.0);
 
 const fn hex(rgb: u32, alpha: f32) -> [f32; 4] {
     let [_, r, g, b] = rgb.to_be_bytes();
@@ -16,8 +16,8 @@ const INNER: [u32; 8] =
 
 pub fn color(s: Surface) -> [f32; 4] {
     match s {
-        Surface::PlatedHoles => hex(0x0E1116, 1.0),
-        Surface::BareHoles => hex(0x26303B, 1.0),
+        Surface::PlatedHoles => hex(0x121211, 1.0),
+        Surface::BareHoles => hex(0x34332F, 1.0),
         Surface::Ink(_, Some(c)) => c.0.map(|v| v as f32 / 255.0),
         Surface::Ink(i, None) => ink(i),
         Surface::Layer(l) => match l {

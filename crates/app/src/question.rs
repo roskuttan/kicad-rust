@@ -121,7 +121,7 @@ impl App {
             };
         }
         for (i, (label, choice)) in choices.iter().enumerate() {
-            let style = text(theme::BODY, theme::ON_ACCENT).semibold();
+            let style = text(theme::BODY, theme::INK).semibold();
             let place = row.cut_right(self.ui.width(label, style) + 32.0);
             row.cut_right(8.0);
             let clicked = if i == 0 {

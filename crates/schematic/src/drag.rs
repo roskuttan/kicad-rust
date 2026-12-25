@@ -6,7 +6,7 @@ use crate::edit::Edit;
 use crate::model::*;
 use crate::motion::{Motion, set_ends};
 use ecad_edit::{EditError, renew_ids};
-use ecad_geom::{Pt, pt};
+use ecad_geom::{Pt, format_mm, pt};
 use ecad_sexpr::NodeId;
 use std::collections::{HashMap, HashSet};
 
@@ -160,6 +160,7 @@ impl Edit<'_> {
         let mut shifts: Vec<(NodeId, Pt)> = Vec::new();
         let mut added: Vec<(Option<NodeId>, [Pt; 2])> = Vec::new();
         let mut kept: Vec<(Option<NodeId>, [Pt; 2])> = Vec::new();
+        let mut new_dots: Vec<Pt> = Vec::new();
         let going: Vec<([Pt; 2], NodeId)> = page
             .lines
             .iter()
@@ -174,7 +175,11 @@ impl Edit<'_> {
                 wires[i].moved[e] = true;
             }
             let crossing = wires.iter().find(|w| w.passes(p));
-            let has_dot = page.junctions.iter().any(|j| j.at == p && !moving.contains(&j.node));
+            // A label joins crossing wires as a junction does.
+            let dots = page.junctions.iter().map(|j| (j.node, j.at));
+            let has_dot = dots
+                .chain(page.labels.iter().map(|l| (l.node, l.at)))
+                .any(|(n, at)| at == p && !moving.contains(&n));
             let stays = held.contains(&p) || (has_dot && crossing.is_some());
             if stays {
                 // A new wire looks like the one it goes on from.
@@ -183,6 +188,10 @@ impl Edit<'_> {
                     .map(|w| w.node)
                     .or_else(|| going.iter().find(|(l, _)| on_segment(*l, p)).map(|(_, n)| *n));
                 kept.push((model, [p, target(p)]));
+                // The piece may lie on the wire that stays, and only cross the one that moves.
+                if has_dot && going.iter().any(|(l, _)| on_inside(*l, p)) {
+                    new_dots.push(target(p));
+                }
             }
             loose.retain(|&(n, at)| {
                 let goes = at == p && !stays;
@@ -423,6 +432,10 @@ impl Edit<'_> {
                     self.add_wire(&[a, b], false)?;
                 }
             }
+        }
+        for at in new_dots {
+            let at = format!("(at {} {})", format_mm(at.x), format_mm(at.y));
+            self.add(&format!("(junction {at} (diameter 0) (color 0 0 0 0))"))?;
         }
         for w in &wires {
             if w.new[0] == w.new[1] && w.moved != [false; 2] {

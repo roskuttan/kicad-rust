@@ -3,6 +3,8 @@
 
 use crate::Options;
 use crate::cover::cover;
+use crate::edge::{EdgeWish, Facing, facing, notch};
+use crate::frame::{frame, holes_to_corners, heaped, rectangle};
 use crate::region::Region;
 use ecad_board::{Board, Footprint, Layer, LayerSet, NetId, Pad, PadKind, Zone};
 use ecad_congest::{Layout, Net, Pin};
@@ -11,8 +13,9 @@ use ecad_poly::{PolySet, Ring};
 use ecad_roles::{Bond, BondKind, Kind, NetKind, Roles};
 use ecad_rules::{NoShapes, Rules, Size};
 use ecad_sexpr::NodeId;
-use ecad_shape::closed::{board_area, courtyard};
+use ecad_shape::closed::{board_area, board_area_with, courtyard};
 use ecad_shape::item::{drawing, pad_copper, ring_of};
+use std::collections::HashSet;
 
 pub const FRONT: usize = 0;
 pub const BACK: usize = 1;
@@ -70,7 +73,13 @@ pub struct Part {
     /// The side it was on, [`FRONT`] or [`BACK`].
     pub side: usize,
     pub start: Place,
+    /// Where it stays if it is fixed, and otherwise the same as `start`.
+    pub home: Place,
     pub is_fixed: bool,
+    /// Whether it should be at the edge of the board.
+    pub edge: Option<EdgeWish>,
+    /// The ends of an opening in the board's edge that it draws itself, in its first pose.
+    pub notch: Option<[Pt; 2]>,
     pub shapes: Vec<Shape>,
     /// Its pads that are pins, as places in [`Footprint::pads`].
     pub pads: Vec<u32>,
@@ -111,6 +120,8 @@ pub struct Problem {
     pub staying: f64,
     /// The board has no closed outline, so a rectangle stands for it.
     pub has_no_outline: bool,
+    /// Nothing at all of an outline was drawn, so that rectangle can become it.
+    pub is_new_outline: bool,
 }
 
 fn weight(kind: BondKind) -> f64 {
@@ -147,6 +158,8 @@ struct Builder {
     /// Half of the least clearance between copper.
     half_clearance: Nm,
     edge_clearance: Nm,
+    /// Between the wall of a hole and copper.
+    hole_clearance: Nm,
     /// How many copper layers hold tracks.
     track_layers: u32,
 }
@@ -208,8 +221,9 @@ impl Builder {
         Rect::of(corners.map(|p| f.transform.invert(p).rotated(base)))
     }
 
-    /// The first pose of a part, on the side it is on.
-    fn shape(&self, f: &Footprint, kind: Kind, base: Angle, side: usize) -> (Shape, Vec<u32>) {
+    /// The first pose of a part, on the side it is on. What is ahead of its `front` may be off the
+    /// board.
+    fn shape(&self, f: &Footprint, kind: Kind, base: Angle, side: usize, front: Option<&mut Facing>) -> (Shape, Vec<u32>) {
         let mut shape = Shape::default();
         if kind == Kind::Graphic {
             return (shape, Vec::new());
@@ -226,10 +240,12 @@ impl Builder {
             let has_copper = !(p.layers & LayerSet::ALL_COPPER).is_empty() && p.kind != PadKind::Mechanical;
             let size = self.pad_box(f, base, p);
             let (front, back) = (p.layers.contains(Layer::F_CU), p.layers.contains(Layer::B_CU));
+            // Others keep half a clearance themselves.
+            let gap = if has_copper { self.half_clearance } else { self.half_clearance.max(self.hole_clearance - self.half_clearance) };
             let through = p.drill.is_some() || (front && back);
             for on in [FRONT, BACK] {
                 if (has_copper || p.drill.is_some()) && (through || [front, back][on]) {
-                    let grown = size.grown(self.half_clearance);
+                    let grown = size.grown(gap);
                     let held = shape.boxes[on].iter().any(|b| b.contains(grown.min) && b.contains(grown.max));
                     if !held {
                         loose.push((on, grown));
@@ -266,6 +282,16 @@ impl Builder {
         if !has_courtyard {
             shape.boxes[1 - side].extend(loose.iter().filter(|l| l.0 != side).map(|l| l.1));
         }
+        // A slot takes the room on both sides.
+        let slots = f.shapes.iter().filter(|s| s.layers.contains(Layer::EDGE));
+        let slots = slots.flat_map(|s| drawing(&s.geometry, 0, false, MAX_ERROR)).flat_map(|s| {
+            let b = s.bounds();
+            [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)]
+        });
+        let slots = Rect::of(slots.map(|p| f.transform.invert(p).rotated(base)));
+        if !slots.is_empty() {
+            shape.boxes.iter_mut().for_each(|b| b.push(slots.grown(self.edge_clearance)));
+        }
         for on in [FRONT, BACK] {
             shape.boxes[on] = joined(std::mem::take(&mut shape.boxes[on]));
             shape.inside.extend(shape.boxes[on].iter().map(|b| (on as u8, *b)));
@@ -284,6 +310,23 @@ impl Builder {
         let near_edge = copper.grown(self.edge_clearance);
         if !copper.is_empty() && !shape.boxes[side].iter().any(|b| b.contains(near_edge.min) && b.contains(near_edge.max)) {
             shape.inside.push((side as u8, near_edge));
+        }
+        if let Some(front) = front {
+            let clip = |b: &mut Rect, end: Nm| match front.quarter & 3 {
+                0 => b.max.x = b.max.x.min(end),
+                1 => b.min.y = b.min.y.max(-end),
+                2 => b.min.x = b.min.x.max(-end),
+                _ => b.max.y = b.max.y.min(end),
+            };
+            if !front.is_drawn && !copper.is_empty() {
+                front.at = front.at.max(crate::edge::far_side(&near_edge, front.quarter) + YARD_SLACK);
+            }
+            // A little less, as the raster of the board counts cells that are only touched.
+            shape.inside.iter_mut().for_each(|(_, b)| clip(b, front.at - 100_000));
+            shape.inside.retain(|(_, b)| b.min.x < b.max.x && b.min.y < b.max.y);
+            if !front.is_drawn && !copper.is_empty() {
+                shape.inside.push((side as u8, near_edge));
+            }
         }
         shape.copper = if copper.is_empty() { shape.extent } else { copper };
         (shape, pads)
@@ -374,16 +417,6 @@ fn planes(board: &Board, roles: &Roles, copper: &[Layer], area: f64) -> (Vec<boo
     (is_plane, (copper.len() - taken).clamp(1, 31) as u32)
 }
 
-/// Around everything if nobody drew a board: a rectangle with enough room for the parts.
-fn stand_in(board: &Board, parts: f64) -> PolySet {
-    let all = Rect::of(board.footprints.iter().map(|f| f.transform.translate));
-    let middle = if all.is_empty() { pt(0, 0) } else { pt(all.min.x / 2 + all.max.x / 2, all.min.y / 2 + all.max.y / 2) };
-    let height = ((parts * 2.5 / 1.5).sqrt().max(10.0) * f64::from(MM)) as Nm;
-    let half = pt(height * 3 / 4, height / 2);
-    let r = Rect { min: middle - half, max: middle + half };
-    vec![r.min, pt(r.max.x, r.min.y), r.max, pt(r.min.x, r.max.y)].into()
-}
-
 impl Problem {
     pub fn new(board: &Board, roles: Roles, options: &Options) -> Problem {
         let rules = Rules::load(board, &NoShapes);
@@ -393,7 +426,7 @@ impl Problem {
             all.sort_by_key(|l| l.copper_depth());
             all
         };
-        let closed = board_area(board, MAX_ERROR);
+        let mut closed = board_area(board, MAX_ERROR);
         let has_no_outline = !closed.is_good || closed.area.is_empty();
         let size = if has_no_outline { f64::MAX } else { closed.area.area().abs() };
         let (is_plane, track_layers) = planes(board, &roles, &copper, size);
@@ -402,10 +435,23 @@ impl Problem {
         let builder = Builder {
             half_clearance: clearance / 2,
             edge_clearance: setup.edge_clearance.max(0),
+            hole_clearance: setup.hole_clearance,
             track_layers,
         };
 
-        let stays = what_stays(board, &roles, options, (!has_no_outline).then_some(&closed.area));
+        let mut stays = what_stays(board, &roles, options, (!has_no_outline).then_some(&closed.area));
+        let cuts = |f: &Footprint| f.shapes.iter().any(|s| s.layers.contains(Layer::EDGE));
+        let loose: Vec<usize> = (0..stays.len()).filter(|&i| !stays[i] && cuts(&board.footprints[i])).collect();
+        if !loose.is_empty() && !has_no_outline {
+            // Slots move with their part. But if a part draws the outline itself, it stays.
+            let moves: HashSet<NodeId> = loose.iter().map(|&i| board.footprints[i].node).collect();
+            let without = board_area_with(board, |f| !moves.contains(&f.node), MAX_ERROR);
+            if without.is_good && !without.area.is_empty() {
+                closed = without;
+            } else {
+                loose.iter().for_each(|&i| stays[i] = true);
+            }
+        }
         let mut pins: Vec<Pin> = Vec::new();
         let mut parts: Vec<Part> = Vec::with_capacity(board.footprints.len());
         for (f, role) in board.footprints.iter().zip(&roles.parts) {
@@ -418,7 +464,12 @@ impl Problem {
             let base = if stays { angle - (angle / 90.0).floor() * 90.0 } else { 0.0 };
             let turns = if stays { (angle / 90.0).floor() } else { quarters };
             let start = Place { at: f.transform.translate, pose: (turns as u8) % 4 };
-            let (first, pads) = builder.shape(f, role.kind, Angle(base), side);
+            let mut front = facing(f, role.kind).filter(|_| !is_fixed && base == 0.0);
+            let (first, pads) = builder.shape(f, role.kind, Angle(base), side, front.as_mut());
+            let edge = match is_fixed || base != 0.0 {
+                true => None,
+                false => EdgeWish::new(role.kind, front, &first.extent, crate::state::middle(&first.copper), pads.len()),
+            };
             let area = |r: &Rect| r.size().0 as f64 * r.size().1 as f64 / f64::from(MM).powi(2);
             let area = first.boxes[side].iter().map(area).sum();
             let shapes = builder.poses(first);
@@ -438,6 +489,9 @@ impl Problem {
                 angle: Angle(angle),
                 side,
                 start,
+                home: start,
+                edge,
+                notch: notch(f).filter(|_| base == 0.0),
                 is_fixed: is_fixed || pads.is_empty() && first_is_empty(&shapes[0]),
                 shapes,
                 numbers: pads.iter().map(|&p| f.pads[p as usize].number.clone()).collect(),
@@ -458,14 +512,21 @@ impl Problem {
             }
         }
 
-        let area = match has_no_outline {
-            true => stand_in(board, parts.iter().map(|p| p.area).sum()),
-            false => closed.area,
+        let mut is_new_outline = false;
+        let area = if has_no_outline {
+            let (bounds, is_new) = frame(board, &parts);
+            is_new_outline = is_new;
+            rectangle(&bounds)
+        } else {
+            closed.area
         };
         let fixed = board.footprints.iter().zip(&parts).filter(|(_, p)| p.is_fixed);
         let zones = board.zones.iter().chain(fixed.flat_map(|(f, _)| &f.zones));
         let blocked: Vec<_> = zones.filter_map(keep_out).collect();
         let region = Region::new(&area, &blocked);
+        if options.only.is_none() {
+            holes_to_corners(&mut parts, &region);
+        }
         let nets = (0..board.nets.len()).map(|n| Net {
             pitch: class(n).get(Size::TrackWidth).unwrap_or(200_000).max(setup.track_width)
                 + class(n).get(Size::Clearance).unwrap_or(200_000).max(setup.clearance),
@@ -497,6 +558,7 @@ impl Problem {
             roles,
             staying: 0.0,
             has_no_outline,
+            is_new_outline,
         };
         problem.add_pulls();
         problem
@@ -531,6 +593,7 @@ impl Problem {
 
 /// Which parts are not to be moved.
 fn what_stays(board: &Board, roles: &Roles, options: &Options, area: Option<&PolySet>) -> Vec<bool> {
+    let heaped = heaped(board);
     let is_on_board = |f: &Footprint| {
         let middle = |p: &Pad| p.position;
         let points: Vec<Pt> = f.pads.iter().map(middle).collect();
@@ -538,7 +601,7 @@ fn what_stays(board: &Board, roles: &Roles, options: &Options, area: Option<&Pol
         // Most pads are enough, as some connectors hang over the edge.
         area.is_some_and(|a| points.iter().filter(|&&p| a.contains(p)).count() * 2 > points.len())
     };
-    let stays = |(f, role): (&Footprint, &ecad_roles::Part)| {
+    let stays = |((f, role), heaped): ((&Footprint, &ecad_roles::Part), bool)| {
         if f.locked || options.stay.contains(&f.node) {
             return true;
         }
@@ -549,9 +612,9 @@ fn what_stays(board: &Board, roles: &Roles, options: &Options, area: Option<&Pol
             return true;
         }
         let is_for_hands = matches!(role.kind, Kind::Connector | Kind::Switch | Kind::Battery);
-        (role.kind.is_mechanical() || (is_for_hands && !options.move_connectors)) && is_on_board(f)
+        (role.kind.is_mechanical() || (is_for_hands && !options.move_connectors)) && !heaped && is_on_board(f)
     };
-    board.footprints.iter().zip(&roles.parts).map(stays).collect()
+    board.footprints.iter().zip(&roles.parts).zip(heaped).map(stays).collect()
 }
 
 fn first_is_empty(s: &Shape) -> bool {

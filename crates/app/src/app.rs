@@ -532,11 +532,10 @@ impl App {
     /// Room that the panels take from the board, in pixels.
     pub fn insets(&self) -> Insets {
         let k = self.ui.scale as f64;
-        let bar = (2.0 * theme::MARGIN + crate::panels::BAR) as f64;
-        let side = if self.panels { (crate::panels::SIDE + theme::MARGIN) as f64 } else { 0.0 };
-        let tools = if self.panels && !self.in_space() { 46.0 + theme::MARGIN } else { 0.0 };
-        let bottom = 40.0 + self.scripts.height() as f64;
-        [tools as f64 * k, bar * k, side * k, bottom * k]
+        let [w, h] = self.camera.size().map(|v| (v / k) as f32);
+        let r = self.rooms(Area::new(0.0, 0.0, w, h)).design;
+        let bottom = h - r.bottom() + self.scripts.height();
+        [r.x, r.y, w - r.right(), bottom].map(|v| v as f64 * k)
     }
 
     pub fn select(&mut self, targets: Vec<Target>) {
@@ -1357,7 +1356,7 @@ impl App {
         let low = [start[0].min(p[0]) / k, start[1].min(p[1]) / k];
         let size = [(start[0] - p[0]).abs() / k, (start[1] - p[1]).abs() / k];
         let area = Area::new(low[0] as f32, low[1] as f32, size[0] as f32, size[1] as f32);
-        let color = if p[0] < start[0] { theme::ACCENT } else { theme::TEXT };
+        let color = if p[0] < start[0] { self.ui.light } else { theme::TEXT };
         self.ui.frame(area, 2.0, color.fade(0.08), color.fade(0.9));
     }
 
