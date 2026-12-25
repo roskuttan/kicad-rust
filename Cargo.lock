@@ -652,6 +652,21 @@ name = "ecad-geom"
 version = "0.1.0"
 
 [[package]]
+name = "ecad-guide"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-update",
+]
+
+[[package]]
 name = "ecad-library"
 version = "0.1.0"
 dependencies = [

@@ -19,6 +19,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `connect` | What touches what, and the nets that copper takes from pads and zones |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
+| `guide` | What a design still needs and why: open points as tips, short [lessons](crates/guide/lessons/en), and courses that build a real board |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
 | `script` | Scripts that read and change boards and schematics, in [PartScript](https://github.com/roskuttan/PartScript). The guides for [boards](crates/script/GUIDE.md) and [schematics](crates/script/SHEET_GUIDE.md) are also for language models |
