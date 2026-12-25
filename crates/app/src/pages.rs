@@ -293,6 +293,7 @@ pub(crate) fn is_fill(s: Surface) -> bool {
 
 fn ink(i: Ink) -> [f32; 4] {
     let (rgb, alpha) = match i {
+        Ink::Picture => (0xFFFFFF, 1.0),
         Ink::Frame => (0x4A5563, 1.0),
         Ink::SheetFill => (0x8FB4E8, 0.05),
         Ink::BodyFill => (0x24262A, 1.0),

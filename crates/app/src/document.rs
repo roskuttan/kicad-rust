@@ -219,6 +219,7 @@ impl Document {
             pages,
             scene: Scene {
                 sheets: Vec::new(),
+                tiles: Vec::new(),
                 items: Vec::new(),
                 bounds: Rect::EMPTY,
                 bad_outlines: Vec::new(),
