@@ -31,6 +31,7 @@ pub fn turned_over(place: Place, y: Nm) -> Place {
 /// What can be moved, and what moves together.
 #[derive(Debug)]
 pub struct Moves {
+    /// Of channels that repeat only the first one, which the others follow.
     pub movable: Vec<u32>,
     /// For each part, the ones that belong to it, and what belongs to those.
     pub groups: Vec<Vec<u32>>,
@@ -42,13 +43,15 @@ pub struct Moves {
     edged: Vec<u32>,
     pub both_sides: bool,
     /// How often each kind of change is tried.
-    shares: [f64; 10],
+    shares: [f64; 11],
 }
 
 impl Moves {
     pub fn new(problem: &Problem, both_sides: bool) -> Moves {
         let count = problem.parts.len();
-        let movable: Vec<u32> = (0..count as u32).filter(|&i| !problem.parts[i as usize].is_fixed).collect();
+        let movable: Vec<u32> = (0..count as u32).filter(|&i| {
+            !problem.parts[i as usize].is_fixed && problem.alike.leads(i as usize)
+        }).collect();
         // Each part belongs to the one it is pulled to the most.
         let mut head: Vec<Option<(f64, u32)>> = vec![None; count];
         for p in problem.pulls.iter().filter(|p| p.kind != BondKind::Bulk) {
@@ -76,9 +79,12 @@ impl Moves {
         let heads: Vec<u32> = movable.iter().copied().filter(|&i| !groups[i as usize].is_empty()).collect();
         let pulled: Vec<u32> = movable.iter().copied().filter(|&i| !problem.pulls_of[i as usize].is_empty()).collect();
         // In the order of `pick`. The search is not sensitive to these.
-        let mut shares = [40.0, 10.0, 10.0, 12.0, 10.0, 8.0, 5.0, 2.0, 5.0, 0.0];
+        let mut shares = [40.0, 10.0, 10.0, 12.0, 10.0, 8.0, 5.0, 2.0, 5.0, 0.0, 0.0];
         let edged: Vec<u32> = movable.iter().copied().filter(|&i| problem.parts[i as usize].edge.is_some()).collect();
         shares[9] = (200.0 * edged.len() as f64 / movable.len().max(1) as f64).min(15.0);
+        if !problem.alike.teams.is_empty() {
+            shares[10] = 10.0;
+        }
         if heads.is_empty() {
             (shares[6], shares[7]) = (0.0, 0.0);
         }
@@ -116,7 +122,11 @@ impl Moves {
             6 => self.move_group(state, random, window, out),
             7 => self.swap_groups(state, random, out),
             8 => self.go_to_wires(state, random, i, out),
-            _ => self.go_to_edge(state, random, window, out),
+            9 => self.go_to_edge(state, random, window, out),
+            _ => {
+                let problem = state.problem;
+                return problem.alike.move_channels(&state.places, &problem.region.bounds, random, window, out);
+            }
         }
         if self.both_sides && random.below(20) == 0 {
             out.clear();
@@ -124,9 +134,10 @@ impl Moves {
             out.push((i, turned_over(old, y)));
         }
         let bounds = state.problem.region.bounds;
-        for (_, place) in out {
+        for (_, place) in out.iter_mut() {
             place.at = pt(place.at.x.clamp(bounds.min.x, bounds.max.x), place.at.y.clamp(bounds.min.y, bounds.max.y));
         }
+        state.problem.alike.follow(&state.places, &bounds, out);
     }
 
     /// Picks one change that may make a layout tidier.
@@ -134,6 +145,10 @@ impl Moves {
         out.clear();
         let i = self.movable[random.below(self.movable.len())];
         let old = state.places[i as usize];
+        let (alike, bounds) = (&state.problem.alike, state.problem.region.bounds);
+        if !alike.teams.is_empty() && random.below(8) == 0 {
+            return alike.move_channels(&state.places, &bounds, random, window * 0.3, out);
+        }
         match random.below(20) {
             0..=11 => self.lay_against(state, random, i, window, true, out),
             12 | 13 => self.turn(state, random, i, out),
@@ -145,6 +160,7 @@ impl Moves {
                 out.push((i, Place { at: old.at + by, ..old }));
             }
         }
+        alike.follow(&state.places, &bounds, out);
     }
 
     fn turn(&self, state: &State, random: &mut Random, i: u32, out: &mut Vec<(u32, Place)>) {

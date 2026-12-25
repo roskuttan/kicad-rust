@@ -12,6 +12,8 @@ use std::collections::HashSet;
 const MAX_ERROR: Nm = 10_000;
 /// Between a name and what it stands beside.
 const GAP: Nm = 150_000;
+/// And between two names in one line, as they would read as one word.
+const WORD: Nm = 500_000;
 /// Rows of places around a part, each this much further away.
 const ROWS: Nm = 4;
 const ROW: Nm = 500_000;
@@ -158,12 +160,16 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
         for i in 0..names.len() {
             let me = &names[i];
             let reach = me.own.grown(ROWS * ROW + me.boxes[0].size().0 as Nm + GAP);
-            let box_of = |n: &Name| shifted(&n.boxes[n.place.1], n.place.0);
+            let box_of = |n: &Name| {
+                let r = shifted(&n.boxes[n.place.1], n.place.0).grown(GAP / 2);
+                let by = if n.place.1 == 0 { pt(WORD, 0) } else { pt(0, WORD) };
+                Rect { min: r.min - by, max: r.max + by }
+            };
             // In the first round those behind it have no place yet.
             let known = if round == 0 { i } else { names.len() };
             let others: Vec<Rect> = names[..known].iter().enumerate()
                 .filter(|(j, n)| *j != i && n.is_back == me.is_back)
-                .map(|(_, n)| box_of(n).grown(GAP / 2)).filter(|r| r.touches(&reach)).collect();
+                .map(|(_, n)| box_of(n)).filter(|r| r.touches(&reach)).collect();
             let rate = |at: Pt, turned: usize, extra: f64| {
                 let r = shifted(&me.boxes[turned], at);
                 let things: f64 = me.near.iter().map(|(t, cost)| cost * common(&r, t)).sum();

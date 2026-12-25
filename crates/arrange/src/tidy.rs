@@ -122,7 +122,9 @@ fn to_the_edge(state: &mut State, moves: &Moves) {
             continue;
         }
         let before = state.cost;
-        let after = state.try_places(&[(i, edge.at_edge(&problem.region, place, 0))]);
+        let mut change = vec![(i, edge.at_edge(&problem.region, place, 0))];
+        problem.alike.follow(&state.places, &problem.region.bounds, &mut change);
+        let after = state.try_places(&change);
         if after.overlap <= before.overlap + 1e-9 && after.outside <= before.outside + 1e-9 {
             state.keep();
         } else {
