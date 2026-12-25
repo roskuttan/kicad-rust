@@ -181,7 +181,7 @@ impl Drawing {
             sketch: None,
             points: Vec::new(),
             at: None,
-            wish: Wish { level: true, flip: false },
+            wish: Wish { level: true, flip: false, back: pt(0, 0) },
             led: false,
             held: false,
             words: None,
@@ -264,16 +264,10 @@ impl Drawing {
             self.led = true;
             self.wish.level = d.x.abs() >= d.y.abs();
         }
-        // Not back over the part before.
-        if let [.., before, last] = self.points.as_slice() {
-            let back = before.at - last.at;
-            let returns = |a: i32, b: i32| a as i64 * b as i64 > 0;
-            if returns(back.x, d.x) {
-                self.wish.level = false;
-            } else if returns(back.y, d.y) {
-                self.wish.level = true;
-            }
-        }
+        self.wish.back = match self.points.as_slice() {
+            [.., before, last] => before.at - last.at,
+            _ => pt(0, 0),
+        };
     }
 
     pub fn look(&mut self) -> bool {

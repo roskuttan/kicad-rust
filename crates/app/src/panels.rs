@@ -418,10 +418,12 @@ impl App {
         let grid = format!("Grid {}", unit.length(self.grid_step()));
         self.ui.text(row, Side::Right, &grid, text(theme::SMALL, theme::QUIET));
 
+        let after = self.loose_count(area);
+
         let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
         let under = self.moving_note().or_else(|| self.drawing_note()).or_else(hovered);
         let lines = [(under, theme::TEXT), (self.move_warning(), theme::WARNING)];
-        let mut place = Area::new(area.right() + 8.0, area.y, 0.0, 28.0);
+        let mut place = Area::new(after + 8.0, area.y, 0.0, 28.0);
         for (line, color) in lines {
             let Some(line) = line.filter(|s| !s.is_empty()) else { continue };
             let style = text(theme::SMALL, color);
@@ -430,6 +432,35 @@ impl App {
             self.ui.text(place.inset(theme::PADDING, 0.0), Side::Left, &line, style);
             place.y -= place.h + 8.0;
         }
+    }
+
+    /// How many connections a board still needs, next to `area`. Gives where that ends.
+    fn loose_count(&mut self, area: Area) -> f32 {
+        let loose = self.doc.as_ref().filter(|d| !d.is_schematic());
+        let Some(loose) = loose.and_then(|d| d.loose.as_ref()).filter(|l| l.has_nets()) else {
+            return area.right();
+        };
+        let count = loose.lines.len();
+        let (words, color) = match count {
+            0 => ("All connected".to_owned(), theme::ACCENT),
+            n => (format!("{n} to connect"), theme::WARNING),
+        };
+        let style = text(theme::SMALL, theme::TEXT);
+        let w = self.ui.width(&words, style) + 38.0;
+        let place = Area::new(area.right() + 8.0, area.y, w, area.h);
+        self.ui.panel(place);
+        let r = self.ui.sense(id("loose"), place);
+        if r.hovered && count > 0 {
+            self.ui.fill(place.inset(3.0, 3.0), theme::SMALL_RADIUS, theme::HOVER);
+        }
+        self.ui.fill(Area::new(place.x + 12.0, place.y + 11.0, 6.0, 6.0), 3.0, color);
+        let mut inner = place;
+        inner.cut_left(26.0);
+        self.ui.text(inner, Side::Left, &words, style);
+        if r.clicked && count > 0 {
+            self.run(Command::NextLoose);
+        }
+        place.right()
     }
 
     fn start(&mut self, window: Area) {
