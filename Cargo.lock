@@ -524,6 +524,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "ecad-board",
+ "ecad-connect",
  "ecad-edit",
  "ecad-geom",
  "ecad-library",

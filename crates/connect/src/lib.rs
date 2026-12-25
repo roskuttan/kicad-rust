@@ -1,13 +1,15 @@
 //! What touches what on a board: pads, tracks, vias, copper drawings, and the pieces of zones.
 //!
 //! [`settle_nets`] gives tracks and vias the nets of what they touch, as KiCad does when it opens
-//! a board. [`Contacts`] then answers what is connected.
+//! a board. [`Contacts`] then answers what is connected, and [`missing`] what still has to be.
 
 mod groups;
 mod nets;
+mod open;
 
 pub use groups::Groups;
 pub use nets::settle_nets;
+pub use open::{Anchor, Place, anchors, missing};
 
 use ecad_board::{Board, Fill, Layer, LayerSet, NetId, Pad, PadKind, PadShape, Unconnected, Zone};
 use ecad_geom::{Geometry, Nm, Pt, Rect};

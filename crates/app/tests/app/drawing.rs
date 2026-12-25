@@ -2,7 +2,9 @@
 
 use crate::person::Person;
 use ecad_app::app::Command;
+use ecad_app::document::Document;
 use ecad_app::input::{Button, Event, Key};
+use ecad_scene::{Ink, Surface};
 
 const G: f64 = 1.27;
 
@@ -199,4 +201,26 @@ fn a_wire_leaves_a_bus_through_an_entry() {
     let e = &page.bus_entries[0];
     let end = page.lines.iter().any(|l| !l.is_bus && (l.to == e.to || l.from == e.to));
     assert!(end, "{:?} {:?}", page.bus_entries, page.lines);
+}
+
+#[test]
+fn the_first_wire_of_a_page_is_seen_while_it_is_drawn() {
+    let page = "(kicad_sch (version 20250114) (generator \"test\") (paper \"A4\") (lib_symbols))";
+    let folder = std::env::temp_dir().join(format!("ecad-first-wire-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("first.kicad_sch");
+    std::fs::write(&path, page).unwrap();
+    let mut p = Person::at(Document::open(&path).unwrap());
+    std::fs::remove_dir_all(&folder).unwrap();
+    let shows_wires = |p: &Person| {
+        let is_wire = |s: Surface| matches!(s, Surface::Ink(Ink::Wire, _));
+        p.app.paints().iter().any(|p| is_wire(p.surface))
+    };
+    assert!(!shows_wires(&p));
+    p.points(140.0, 100.0);
+    p.letter('w');
+    p.clicks(140.0, 100.0);
+    p.points(160.0, 110.0);
+    p.wait(0.2);
+    assert!(shows_wires(&p));
 }
