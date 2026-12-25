@@ -4,9 +4,12 @@ use ecad_altium::Compound;
 use ecad_board::Board;
 pub use ecad_import::{Import, Level, Note, Report};
 use ecad_schematic::Design;
+pub use library::{Library, read_library};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+mod library;
 
 /// A design that became a project.
 #[derive(Clone, Debug)]

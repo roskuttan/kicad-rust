@@ -238,6 +238,7 @@ impl Maker<'_> {
             fonts: self.fonts,
             frame: self.frame,
             global: self.job.words,
+            library: false,
         };
         for (i, r) in self.job.file.of_kind(kind::COMPONENT) {
             let mut placed = source.part(i, symbols, report);

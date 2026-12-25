@@ -39,6 +39,8 @@ pub struct Document {
     pub extended: HashMap<(String, usize), Props>,
     /// Streams that could not be read to their end: their name, what was read, and what there is.
     pub damaged: Vec<(&'static str, usize, usize)>,
+    /// The components are the footprints of a library, all at the same place.
+    pub library: bool,
 }
 
 /// The programs that write such files. They differ in the names of the streams.
@@ -156,10 +158,8 @@ impl Document {
                 d.extended.insert((p.text("PRIMITIVEOBJECTID").to_ascii_uppercase(), i), p);
             }
         }
-        for (i, p) in props("Models", 0).into_iter().enumerate() {
-            let content = streams.stream("Models", &i.to_string()).and_then(inflate);
-            d.models.push((p, content));
-        }
+        props("Models", 0);
+        d.models = models(|name| streams.stream("Models", name));
 
         let strings = wide_strings(streams.data("WideStrings6").bytes_left());
         let mut all = Records { streams, damaged };
@@ -175,6 +175,21 @@ impl Document {
         d.damaged = all.damaged;
         Some((d, all.streams.dialect))
     }
+}
+
+/// The 3D models in a folder with a list of them and a packed file for each.
+pub fn models<'a>(stream: impl Fn(&str) -> Option<&'a [u8]>) -> Vec<(Props, Option<Vec<u8>>)> {
+    let mut list = Reader::new(stream("Data").unwrap_or_default());
+    let mut all = Vec::new();
+    while !list.is_empty() {
+        let p = Props::parse(list.part().bytes_left());
+        if list.failed {
+            break;
+        }
+        let content = stream(&all.len().to_string()).and_then(inflate);
+        all.push((p, content));
+    }
+    all
 }
 
 fn check(

@@ -6,6 +6,7 @@ mod rules;
 mod schematic;
 mod text;
 
+pub use board::library_docs as footprint_docs;
 pub use project::write as project;
 pub use schematic::{pages, symbol_doc};
 pub use text::Text;
@@ -64,7 +65,7 @@ impl Import {
                 out.add(format!("{name}.kicad_sym"), schematic::library(&s.symbols));
                 let table = format!(
                     "(sym_lib_table\n  (version 7)\n  (lib (name {n})(type \"KiCad\")(uri {u})(options \"\")(descr \"\"))\n)\n",
-                    n = text::quoted(&lib_name(&name)),
+                    n = text::quoted(&library_name(&name)),
                     u = text::quoted(&format!("${{KIPRJMOD}}/{name}.kicad_sym")),
                 );
                 out.add("sym-lib-table", table);
@@ -111,7 +112,7 @@ impl Import {
 const FRAME: &str = "page.kicad_wks";
 
 /// A name of a library or of something in one. Some letters have a meaning in links.
-fn lib_name(name: &str) -> String {
+pub fn library_name(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         match c {
