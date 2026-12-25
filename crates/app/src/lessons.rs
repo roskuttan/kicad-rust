@@ -2,7 +2,6 @@
 
 use crate::app::App;
 use crate::icons::Icon;
-use crate::panels::{BAR, SIDE};
 use crate::search::Names;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
@@ -19,13 +18,10 @@ impl App {
     /// The lesson that is read, next to the side panel.
     pub(crate) fn lesson_panel(&mut self, window: Area) {
         let Some(shown) = self.guide.lesson() else { return };
-        let side = if self.panels && self.doc.is_some() { SIDE + theme::MARGIN } else { 0.0 };
-        let w = WIDTH.min(window.w - 2.0 * theme::MARGIN);
-        let x = (window.w - side - theme::MARGIN - w).max(theme::MARGIN);
-        let y = 2.0 * theme::MARGIN + BAR;
-        let bottom = window.h - 2.0 * theme::MARGIN - 28.0;
-        let area = Area::new(x, y, w, bottom - y);
-        self.ui.panel(area);
+        let room = self.rooms(window).design;
+        let w = WIDTH.min(window.w);
+        let area = Area::new((room.right() - w).max(0.0), room.y, w, room.h);
+        self.dock(area);
 
         let mut rest = area;
         let mut head = rest.cut_top(46.0).inset(10.0, 8.0);
@@ -37,7 +33,7 @@ impl App {
         } else {
             head.cut_left(PAD - 10.0);
         }
-        self.ui.text(head, Side::Left, "Lesson", text(theme::SMALL, theme::ACCENT).medium());
+        self.ui.text(head, Side::Left, "Lesson", text(theme::SMALL, theme::QUIET).medium());
         rest.h -= 8.0;
 
         let time = self.now;
@@ -63,7 +59,7 @@ impl App {
                 if r.hovered {
                     ui.fill(row, theme::SMALL_RADIUS, theme::HOVER);
                 }
-                let style = text(theme::BODY, theme::ACCENT).medium();
+                let style = text(theme::BODY, ui.light).medium();
                 ui.text(row.inset(10.0, 0.0), Side::Left, &other.title, style);
                 if r.clicked {
                     next = Some(other.id);
@@ -88,7 +84,7 @@ fn draw_block(ui: &mut Ui, at: Area, block: &Block, seen: Area, time: f64, names
     match block {
         Block::Text(t) => ui.paragraph(at, &names.with_keys(t), STEP, body),
         Block::Rule(t) => boxed(ui, at, "Rule of thumb", &names.with_keys(t), theme::WARNING),
-        Block::Try(t) => boxed(ui, at, "Try it", &names.with_keys(t), theme::ACCENT),
+        Block::Try(t) => boxed(ui, at, "Try it", &names.with_keys(t), ui.light),
         Block::Figure(f) => {
             let area = Area { h: f.size[1] + 16.0, ..at };
             if area.bottom() > seen.y && area.y < seen.bottom() {
@@ -127,7 +123,7 @@ fn ink(p: Pencil) -> Color {
         Pencil::Paper => theme::FIELD,
         Pencil::Text => theme::TEXT,
         Pencil::Quiet => theme::QUIET,
-        Pencil::Accent => theme::ACCENT,
+        Pencil::Accent => theme::TEXT,
         Pencil::Warning => theme::WARNING,
         Pencil::Error => theme::ERROR,
     }

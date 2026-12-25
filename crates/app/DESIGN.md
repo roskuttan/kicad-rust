@@ -1,0 +1,81 @@
+# How the window looks
+
+Rules for everything that is drawn in the window. Colours and sizes are in `src/theme.rs`,
+controls in `src/ui.rs`, the layout in `src/rooms.rs`. Use those and no numbers of your own. If
+something is missing there, add it there.
+
+## The idea
+
+The window is the faceplate of an instrument, and the design is on its screen. Three things follow:
+
+1. **The design gets the room.** Panels are docked at the edges, flat, with dark seams between
+   them. Nothing lies over the design but what belongs to a place on it (names, marks, a field at
+   the text one types) and windows that ask for something.
+2. **The interface has no colour of its own.** Panels are plain grey, letters are the white of
+   silkscreen. What is active is lit in `ui.light`: the colour of the layer one works on, or of
+   wires on a page. So colour always means something: red is the front copper, never a mood.
+3. **Things are drawn as what they are.** Layers are a cut through the board. Steps are pads joined
+   by a track, and a thin line where a track is still to come. No picture is there to decorate.
+
+## Colour
+
+| Name | For |
+| --- | --- |
+| `GROUND` | behind the design, seams |
+| `PANEL`, `HOVER`, `PRESSED` | panels, and rows or buttons under the pointer or held |
+| `FIELD` | where one types |
+| `PANEL_EDGE` | lines inside panels, edge of windows. Only for order |
+| `CONTROL` | edge of what can be pressed or filled in |
+| `TEXT`, `QUIET`, `FAINT` | what one reads, what goes with it, keys and hints |
+| `INK` | letters on light fields. For other colours, `Color::ink` picks |
+| `WARNING`, `ERROR` | something is open, something is wrong. Always with words |
+| `ui.light` | the active tool, layer, sheet or step; caret and picked text; progress |
+
+- The main button is light with dark letters. There is one at most in a window or prompt.
+- Text has a contrast of 4.5 or more, signs and edges of controls 3 or more. Tests in `theme.rs`
+  check this; add new colours there.
+- Never by colour alone: an active row is also bold, a hidden layer has a crossed-out eye.
+
+## Letters
+
+DINish, after the lettering of technical drawings. JetBrains Mono for scripts only.
+`LARGE` 22 for the title of the start screen or a lesson, `TITLE` 16.5 for the name of a selected
+thing or a window, `BODY` 14, `SMALL` 12.5. Nothing is smaller. Semibold for titles and what is
+active, medium for tabs, regular for the rest. Digits are equally wide. Sentence case, left
+aligned; only short words on buttons and in tabs are centred.
+
+## Room and shape
+
+Rows are 26 high, buttons and fields 28, tools 30, the bar 40, the foot 30. Text starts 12 or 14
+from the edge of a panel. In docked panels rows are lit over the full width without round corners.
+Windows have corners of 5, buttons and fields 3. Only windows over the design have a shadow.
+Lists are dense, and scroll. No cards in cards, no boxes around what a line or a gap can order.
+
+## Controls
+
+| Control | Call | Use |
+| --- | --- | --- |
+| Main button | `main_button` | what one most likely wants |
+| Side button | `side_button` | the other choices |
+| Plain button | `button` | tabs, choices in a row |
+| Icon | `icon_button` | known actions, always with a tip that has the name and the key |
+| Tick | `check` | on or off |
+| Docked panel | `App::dock` | at the edges, from `App::rooms` |
+| Window | `Ui::panel` | asks for something, or belongs to a place on the design |
+
+Everything can be done with the keyboard. Icons are lines of 1.6 on a grid of 24, and stand beside
+a word where there is room.
+
+## Motion
+
+Only as an answer to what one does, and short: a tab slides, a list scrolls. Nothing moves by
+itself but what flows in the drawings of lessons.
+
+## Words
+
+- Say what it does with a verb: "Make the files", not "Submit" or "OK".
+- The same word everywhere for the same thing, from the button to the message after it.
+- A mistake says what happened, why, and what to do. No apology, no "please", no exclamation mark.
+- An empty place says how to fill it.
+- One or two short sentences. Leave out what one sees anyway, and titles over things that speak for
+  themselves.

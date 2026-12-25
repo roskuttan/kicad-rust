@@ -4,7 +4,9 @@ use zeno::{Cap, Join, Mask, Stroke, Transform};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
+    After,
     Arc,
+    Before,
     Bus,
     Circle,
     Line,
@@ -43,6 +45,8 @@ pub enum Icon {
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Icon::After => "M9.5 6 L15.5 12 L9.5 18",
+            Icon::Before => "M14.5 6 L8.5 12 L14.5 18",
             Icon::Arc => "M4 19 C4 10.7 10.7 4 19 4",
             Icon::Circle => {
                 "M20 12 C20 16.4 16.4 20 12 20 C7.6 20 4 16.4 4 12 C4 7.6 7.6 4 12 4 \
@@ -140,7 +144,7 @@ impl Icon {
     pub fn pixels(self, size: u32) -> Vec<u8> {
         let mut out = vec![0; (size * size) as usize];
         let scale = size as f32 / 24.0;
-        let mut pen = Stroke::new(1.7);
+        let mut pen = Stroke::new(1.6);
         pen.cap(Cap::Round).join(Join::Round);
         Mask::new(self.path())
             .style(pen)
@@ -159,8 +163,9 @@ mod tests {
     fn every_icon_draws_inside_its_square() {
         use Icon::*;
         for icon in [
-            Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels, Part, Power,
-            Redo, Save, Search, Turn, Undo, Check, Update, Bus, Label, Pointer, Text, Unused, Wire,
+            After, Before, Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels,
+            Part, Power, Redo, Save, Search, Turn, Undo, Check, Update, Bus, Label, Pointer, Text,
+            Unused, Wire,
         ] {
             assert!(zeno::validate_svg(icon.path()).is_ok(), "{icon:?}");
             let p = icon.pixels(24);

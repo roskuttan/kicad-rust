@@ -194,7 +194,7 @@ impl App {
             rest.cut_top(12.0);
             let r = self.ui.sense(id(("course", i)), area);
             let lit = self.ui.glide(id(("course lit", i)), r.hovered as u8 as f32);
-            let edge = theme::PANEL_EDGE.mix(theme::ACCENT, lit * 0.7);
+            let edge = theme::PANEL_EDGE.mix(self.ui.light, lit * 0.7);
             self.ui.frame(area, theme::RADIUS, theme::PANEL.mix(theme::HOVER, lit * 0.6), edge);
             let mut inner = area.inset(14.0, 14.0);
             let picture = inner.cut_left(132.0);
@@ -213,7 +213,7 @@ impl App {
                 true => "Go on".to_owned(),
                 false => format!("About {} minutes", c.minutes),
             };
-            let style = text(theme::SMALL, theme::ACCENT).medium();
+            let style = text(theme::SMALL, self.ui.light).medium();
             self.ui.text(inner.cut_top(18.0), Side::Left, &note, style);
             if r.clicked {
                 click = Some(Click::Course(c));
