@@ -1,6 +1,6 @@
 //! Folders as people have them: projects, loose files, libraries, and things that are no use here.
 
-use ecad_import::Compound;
+use ecad_altium::Compound;
 use ecad_library::{Libraries, Places};
 use ecad_migrate::{Done, Plan};
 use ecad_parts::Store;
