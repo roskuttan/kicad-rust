@@ -52,7 +52,7 @@ fn main() -> Outcome<()> {
     if board != "-" {
         let from = Instant::now();
         run.app.open(board.into());
-        while run.app.is_loading() || run.app.is_loading_other() {
+        while run.app.is_loading() || run.app.is_loading_other() || run.app.is_looking_for_loose() {
             std::thread::sleep(std::time::Duration::from_millis(1));
             run.app.update([], run.now);
         }
@@ -187,6 +187,10 @@ impl Run {
     }
 
     fn save(&mut self, path: &str) -> Outcome<()> {
+        while self.app.is_looking_for_loose() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            self.app.update([], self.now);
+        }
         while self.draw() {
             self.finish();
             self.now += 1.0 / 60.0;

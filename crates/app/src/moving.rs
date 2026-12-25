@@ -3,24 +3,21 @@
 use crate::app::App;
 use crate::camera::Point;
 use crate::change::{Editable, middle, nearest};
-use crate::document::{Document, Target, footprint_of};
+use crate::document::{Document, Target};
 use crate::facts::Unit;
 use crate::follow::{Followers, Way};
 use crate::joins::Joints;
+use crate::loose::Pulls;
 use crate::page_change::{Route, new_names};
 use crate::pages::{Owner, PAGE_GRID, What};
-use crate::theme;
 use crate::trial::{Attempt, Trial};
-use ecad_board::{Board, Edit, EditError, NetId};
+use ecad_board::{Board, Edit, EditError};
 use ecad_geom::{Angle, Pt, Rect, pt};
 use ecad_scene::{Scene, Source, Surface};
 use ecad_schematic::EditAll;
 use ecad_sexpr::NodeId;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-/// Pairs of points looked at for one line to the nearest thing on a net.
-const MOST_PAIRS: usize = 200_000;
-const MOST_WIRES: usize = 400;
 /// Seconds that the pointer rests before the nets are looked at.
 pub(crate) const REST: f64 = 0.06;
 
@@ -111,7 +108,7 @@ pub(crate) struct Moving {
     /// When its effect on the nets is worked out, unless it changes before.
     look_at: f64,
     route: Route,
-    wires: Vec<Wire>,
+    pub pulls: Pulls,
     pub title: String,
 }
 
@@ -144,7 +141,7 @@ impl Moving {
                 trial: None,
                 look_at: 0.0,
                 route,
-                wires: Vec::new(),
+                pulls: Pulls::default(),
                 targets: found.targets.iter().copied().collect(),
                 found,
                 followers: Followers::default(),
@@ -174,7 +171,7 @@ impl Moving {
             trial: None,
             look_at: 0.0,
             route: Route::default(),
-            wires: wires(doc, &targets, &followers),
+            pulls: Pulls::of(doc, &targets, &followers, false),
             targets: targets.into_iter().collect(),
             found,
             followers,
@@ -187,10 +184,27 @@ impl Moving {
         if !doc.is_schematic() {
             step.show(&mut self.shapes, self.anchor, &doc.board);
         }
-        for (p, _) in self.wires.iter_mut().flat_map(|w| &mut w.moving) {
-            *p = step.point(*p, self.anchor);
-        }
         self.steps.push(step);
+        if step != Step::Turn(1) && step != Step::Turn(-1) {
+            self.pull_again(doc);
+        }
+        self.pull();
+    }
+
+    /// Finds out anew what connections go from what moves to what stays.
+    fn pull_again(&mut self, doc: &Document) {
+        if !doc.is_schematic() && !self.copy {
+            let targets: Vec<Target> = self.targets.iter().copied().collect();
+            self.pulls = Pulls::of(doc, &targets, &self.followers, self.way().flips());
+        }
+    }
+
+    /// Brings the lines to what stays up to date.
+    fn pull(&mut self) {
+        let mut pulls = std::mem::take(&mut self.pulls);
+        let way = self.way();
+        pulls.follow(|p| way.of(p));
+        self.pulls = pulls;
     }
 
     fn way(&self) -> Way<'_> {
@@ -222,13 +236,6 @@ impl Moving {
     pub fn following(&self) -> Option<Scene> {
         (!self.followers.is_empty()).then(|| self.followers.shapes(&self.way()))
     }
-}
-
-/// A net that joins what moves to what stays.
-struct Wire {
-    /// The second is set if a track follows from there anyway.
-    moving: Vec<(Pt, bool)>,
-    staying: Vec<Pt>,
 }
 
 impl App {
@@ -294,10 +301,19 @@ impl App {
         moving.held = held_at.is_some();
         self.select(targets);
         self.hover(None);
+        moving.pull();
         self.moving = Some(moving);
         self.changed.all();
         self.drag = None;
         self.try_out();
+    }
+
+    /// Takes over what was found out about the connections of the board.
+    pub(crate) fn pull_again(&mut self) {
+        if let (Some(m), Some(doc)) = (&mut self.moving, &self.doc) {
+            m.pull_again(doc);
+            m.pull();
+        }
     }
 
     /// Shows on a schematic how it will look. If that cannot be done, nothing moves.
@@ -348,6 +364,7 @@ impl App {
             for step in m.steps {
                 new.step(step, doc);
             }
+            new.pull();
             self.moving = Some(new);
             self.changed.all();
             self.try_out();
@@ -376,6 +393,7 @@ impl App {
         }
         if m.by != by {
             m.by = by;
+            m.pull();
             self.changed.hover = true;
             self.try_out();
         }
@@ -651,25 +669,9 @@ impl App {
         }
     }
 
-    /// Lines from what moves to the nearest place where each net goes on.
-    pub(crate) fn wires(&mut self) {
-        let Some(m) = &self.moving else { return };
-        if m.copy {
-            return;
-        }
-        let k = self.ui.scale;
-        let mut lines = Vec::new();
-        let flipped = m.way().flips();
-        for w in &m.wires {
-            let open = w.moving.iter().filter(|(_, tied)| flipped || !tied);
-            let pairs = open.flat_map(|(a, _)| w.staying.iter().map(move |b| (*a + m.by, *b)));
-            let Some((a, b)) = pairs.min_by_key(|(a, b)| a.distance_sq(*b)) else { continue };
-            let on = |p: Pt| self.camera.to_screen([p.x as f64, p.y as f64]).map(|v| v as f32 / k);
-            lines.push((on(a), on(b)));
-        }
-        for (a, b) in lines {
-            self.ui.line(a, b, 1.25, theme::ACCENT.fade(0.85));
-        }
+    /// How far things have moved so far.
+    pub(crate) fn moved_by(&self) -> Option<Pt> {
+        self.moving.as_ref().map(|m| m.by)
     }
 
     /// The shapes that follow the pointer, and how far they are from their place.
@@ -716,48 +718,4 @@ impl App {
 
 fn is_sheet(o: Owner) -> bool {
     matches!(o, Owner::Sheet(_))
-}
-
-/// The nets that lead from what moves to what stays. Those with a zone are joined by it anyway.
-fn wires(doc: &Document, targets: &[Target], followers: &Followers) -> Vec<Wire> {
-    let b = &doc.board;
-    let moved: HashSet<Target> = targets.iter().copied().collect();
-    let poured: HashSet<NetId> = b.zones.iter().map(|z| z.net).collect();
-    let mut nets: HashMap<NetId, Vec<(Pt, bool)>> = HashMap::new();
-    for t in targets {
-        let Target::Part(f) = *t else { continue };
-        for (i, p) in (0u32..).zip(&b.footprints[f as usize].pads) {
-            if p.net != NetId::NONE && !poured.contains(&p.net) {
-                let tied = followers.tied.contains(&(f, i));
-                nets.entry(p.net).or_default().push((p.position, tied));
-            }
-        }
-    }
-    if nets.len() > MOST_WIRES {
-        return Vec::new();
-    }
-    let wire = |(net, moving): (NetId, Vec<(Pt, bool)>)| {
-        let mut staying = Vec::new();
-        for &i in doc.net_items(net) {
-            let source = doc.item(i).source;
-            let whole = footprint_of(source).map_or(Target::Item(i), Target::Part);
-            if moved.contains(&whole) {
-                continue;
-            }
-            match source {
-                Source::Pad { footprint, pad } => {
-                    staying.push(b.footprints[footprint as usize].pads[pad as usize].position);
-                }
-                Source::Track(t) => {
-                    let t = &b.tracks[t as usize];
-                    staying.extend([t.start, t.end]);
-                }
-                Source::Via(v) => staying.push(b.vias[v as usize].position),
-                _ => {}
-            }
-        }
-        (!staying.is_empty() && moving.len() * staying.len() <= MOST_PAIRS)
-            .then_some(Wire { moving, staying })
-    };
-    nets.into_iter().filter_map(wire).collect()
 }

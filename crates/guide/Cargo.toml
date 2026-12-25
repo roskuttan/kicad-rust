@@ -1,0 +1,21 @@
+[package]
+name = "ecad-guide"
+description = "What a design still needs, why, and how one learns it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-board.workspace = true
+ecad-connect.workspace = true
+ecad-geom.workspace = true
+ecad-poly.workspace = true
+ecad-rules.workspace = true
+ecad-schematic.workspace = true
+ecad-sexpr.workspace = true
+ecad-shape.workspace = true
+ecad-update.workspace = true
+
+[lints]
+workspace = true

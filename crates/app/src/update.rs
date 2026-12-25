@@ -12,6 +12,7 @@ use ecad_schematic::{Audience, Component};
 use ecad_update::{Change, Note, NoteKind, Options, Report, What};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const ROW: f32 = 24.0;
 
@@ -99,7 +100,7 @@ impl Document {
 impl Review {
     fn look(&mut self, board: &mut Document) -> Result<(), EditError> {
         let all = (&self.components, &self.libraries, &self.options);
-        self.report = ecad_update::preview(&mut board.board, all.0, all.1, all.2)?;
+        self.report = ecad_update::preview(Arc::make_mut(&mut board.board), all.0, all.1, all.2)?;
         self.rows = rows(&self.report);
         Ok(())
     }

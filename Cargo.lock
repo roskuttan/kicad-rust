@@ -524,6 +524,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "ecad-board",
+ "ecad-connect",
  "ecad-edit",
  "ecad-geom",
  "ecad-library",
@@ -576,6 +577,7 @@ dependencies = [
  "ecad-schematic",
  "ecad-script",
  "ecad-sexpr",
+ "ecad-signal",
  "ecad-update",
  "png",
  "rayon",
@@ -652,6 +654,21 @@ dependencies = [
 [[package]]
 name = "ecad-geom"
 version = "0.1.0"
+
+[[package]]
+name = "ecad-guide"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-update",
+]
 
 [[package]]
 name = "ecad-library"
@@ -801,6 +818,15 @@ dependencies = [
  "ecad-scene",
  "ecad-sexpr",
  "ecad-text",
+]
+
+[[package]]
+name = "ecad-signal"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-sexpr",
 ]
 
 [[package]]

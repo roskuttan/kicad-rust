@@ -16,9 +16,10 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `app` | The desktop window: look around boards and schematics, search them, change and save them, and go from one to the other |
 | `poly` | Joins, cuts and grows polygons, with the same points as KiCad |
 | `shape` | The outlines of everything on a board, the distances between them, the board's edge and courtyards |
-| `connect` | What touches what, and the nets that copper takes from pads and zones |
+| `connect` | What touches what, the nets that copper takes from pads and zones, and connections that are still missing |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
+| `guide` | What a design still needs and why: open points as tips, short [lessons](crates/guide/lessons/en), and courses that build a real board |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
 | `script` | Scripts that read and change boards and schematics, in [PartScript](https://github.com/roskuttan/PartScript). The guides for [boards](crates/script/GUIDE.md) and [schematics](crates/script/SHEET_GUIDE.md) are also for language models |
@@ -26,6 +27,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
+| `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings, nets, design rules and connections with those of the real KiCad |
 

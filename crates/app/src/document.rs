@@ -2,6 +2,7 @@
 
 use crate::change::{Stamp, Versions};
 use crate::index::{Hit, Index};
+use crate::loose::{Loose, Search};
 use crate::pages::{Pages, is_fill};
 use ecad_board::{Board, Layer, NetId, PadKind};
 use ecad_geom::{Pt, Rect};
@@ -13,6 +14,7 @@ use rayon::prelude::*;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Something that can be selected.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -76,7 +78,7 @@ pub struct Nameable {
 pub struct Document {
     pub path: PathBuf,
     /// Empty for a schematic.
-    pub board: Board,
+    pub board: Arc<Board>,
     /// Of a schematic. The scene shows one of them.
     pub pages: Option<Pages>,
     pub scene: Scene,
@@ -106,6 +108,9 @@ pub struct Document {
     pub(crate) touched: HashSet<usize>,
     /// Makes drawing the board again fast.
     memory: Memory,
+    /// What was not connected when it was last looked at.
+    pub loose: Option<Loose>,
+    pub(crate) search: Search,
 }
 
 const FRONT: [Layer; 6] = [
@@ -222,7 +227,7 @@ impl Document {
     fn of(path: PathBuf, board: Board, pages: Option<Pages>) -> Document {
         let mut doc = Document {
             path,
-            board,
+            board: Arc::new(board),
             pages,
             scene: Scene {
                 sheets: Vec::new(),
@@ -247,6 +252,8 @@ impl Document {
             versions: Versions::default(),
             touched: HashSet::new(),
             memory: Memory::default(),
+            loose: None,
+            search: Search::Due,
         };
         doc.redraw();
         doc
@@ -315,6 +322,7 @@ impl Document {
         self.nets = nets;
         self.selection.clear();
         self.hover = None;
+        self.search = Search::Due;
     }
 
     /// Shows the same layers or the same sheet as an earlier reading of the file.
@@ -364,6 +372,17 @@ impl Document {
                 ecad_geom::pt(198_500_000, 145_000_000),
             ]),
         }
+    }
+
+    /// What one sees first. On an empty page that is its middle, close enough to work on.
+    pub fn first_view(&self) -> Rect {
+        let all = self.outline();
+        if !self.is_schematic() || !self.parts.is_empty() {
+            return all;
+        }
+        let middle = crate::change::middle(all);
+        let half = ecad_geom::pt(60_000_000, 42_000_000);
+        Rect::of([middle - half, middle + half])
     }
 
     /// Box around a part without its texts.

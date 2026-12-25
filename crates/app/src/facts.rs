@@ -204,6 +204,8 @@ impl Document {
             }
         }
         let mut rows = vec![("Pads", links.len().to_string())];
+        let open = self.loose.as_ref().map_or(0, |l| l.count_of(n));
+        rows.extend((open > 0).then(|| ("Still to connect", open.to_string())));
         if tracks > 0 {
             rows.push(("Track length", unit.length(self.net_length(n).round())));
             rows.push(("Tracks", tracks.to_string()));
