@@ -1,6 +1,6 @@
 use crate::sink::Sink;
 use crate::stroke::{Dashes, Look, path, rounded};
-use crate::Surface;
+use crate::{Source, Surface};
 use ecad_board::{Fill, Geometry, LineStyle, Pad, PadCopper, PadShape};
 use ecad_geom::{Pt, Transform, Vec2, pt};
 
@@ -65,6 +65,15 @@ impl Sink {
                 corner(corners.bottom_left, -x, y, right, up);
                 points.dedup_by(|a, b| (a.0 - b.0).length() < 1.0);
                 self.outline(s, &rounded(&points), center, pad, g);
+            }
+            PadShape::Custom { .. } if g < 0.0 => {
+                // Parts that overlap must be joined before they shrink.
+                let mut whole = Sink::new();
+                whole.begin(Source::Pad { footprint: 0, pad: 0 }, pad.net);
+                whole.pad(s, pad, copper, Pt::default());
+                for (points, holes) in whole.shrunk(s, -grow.x) {
+                    self.polygon_with_holes(s, points, holes);
+                }
             }
             PadShape::Custom { round_anchor, shapes } => {
                 if *round_anchor {

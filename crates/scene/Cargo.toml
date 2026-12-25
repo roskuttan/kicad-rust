@@ -12,6 +12,7 @@ ecad-board.workspace = true
 ecad-schematic.workspace = true
 ecad-sexpr.workspace = true
 ecad-geom.workspace = true
+ecad-poly.workspace = true
 ecad-project.workspace = true
 ecad-text.workspace = true
 earcut = "0.4"

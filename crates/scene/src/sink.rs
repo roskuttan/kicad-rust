@@ -20,11 +20,11 @@ pub struct Counts {
 /// Those of boards, which are always there.
 const SURFACES: usize = Layer::COUNT + 2;
 
-struct Outline {
-    surface: usize,
-    item: u32,
-    points: Vec<Pt>,
-    holes: Vec<u32>,
+pub(crate) struct Outline {
+    pub surface: usize,
+    pub item: u32,
+    pub points: Vec<Pt>,
+    pub holes: Vec<u32>,
 }
 
 struct Cut {
@@ -71,10 +71,10 @@ impl Outline {
 /// Collects shapes. Triangulation waits until the end, to run on all cores.
 pub(crate) struct Sink {
     items: Vec<Item>,
-    bars: Vec<Vec<Bar>>,
+    pub bars: Vec<Vec<Bar>>,
     /// The surfaces of a schematic, after those of boards.
     inks: Vec<Surface>,
-    outlines: Vec<Outline>,
+    pub outlines: Vec<Outline>,
     tiles: Vec<Tile>,
 }
 

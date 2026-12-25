@@ -28,7 +28,9 @@ pub fn build_again(board: &Board, memory: &mut Memory) -> Scene {
         dashes: Dashes { dash: board.dash_ratio, gap: board.gap_ratio, restart: true },
         mask: board.margins.mask.unwrap_or(0),
     };
-    Sink::finish(b.run(), enabled, memory)
+    let mut parts = b.run();
+    crate::mask::join(&mut parts, board.mask_min_width);
+    Sink::finish(parts, enabled, memory)
 }
 
 type Job<'a> = Box<dyn FnOnce(&mut Sink) + Send + 'a>;

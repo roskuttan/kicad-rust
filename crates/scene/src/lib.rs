@@ -8,6 +8,7 @@ mod ending;
 mod flash;
 mod frame;
 mod knockout;
+mod mask;
 mod pad;
 mod page;
 mod sink;

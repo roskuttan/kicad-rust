@@ -138,7 +138,9 @@ fn compare(path: &Path, newest: u32, save: Option<&Path>, renderer: &Mutex<Rende
     if board.version > newest {
         return Ok(None);
     }
-    let scene = ecad_scene::build(&board);
+    let mut scene = ecad_scene::build(&board);
+    // KiCad never plots them from a board.
+    scene.tiles.clear();
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let unique = path.to_string_lossy().bytes().fold(0u64, |h, b| h.wrapping_mul(31) + b as u64);
     let work = std::env::temp_dir().join(format!("ecad-compare-{}-{unique:x}", std::process::id()));

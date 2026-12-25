@@ -646,6 +646,7 @@ dependencies = [
  "ecad-barcode",
  "ecad-board",
  "ecad-geom",
+ "ecad-poly",
  "ecad-project",
  "ecad-schematic",
  "ecad-sexpr",
