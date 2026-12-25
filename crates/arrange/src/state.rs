@@ -98,7 +98,7 @@ pub struct State<'a> {
 const MM: f64 = 1e6;
 
 /// Parts may overlap by this much, as numbers in files are rounded.
-const SLACK: Nm = 1_000;
+pub const SLACK: Nm = 1_000;
 
 /// Whether they share area.
 #[inline]
