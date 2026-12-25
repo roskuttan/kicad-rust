@@ -1,0 +1,22 @@
+# Port architecture
+
+- Repo: https://github.com/roskuttan/kicad-rust (public, branch main).
+- Public repo: keep personal details out of commits and pull requests.
+- Crates `ecad-*` (placeholder name): sexpr, geom, project, barcode, board, schematic, text, scene, render (wgpu), cli, compare, edit, xtask, library, update. GPL-3.0-or-later.
+- The parsed file stays the source of truth, typed models are views, so unknown things survive saving.
+- Do not run `cargo fmt` on the whole repo: it reformats hand-laid files and breaks open PRs.
+- Every part is checked against real KiCad with `ecad-compare` (board layers as pictures; `--nets` netlists; `--pages` schematic pages; `--frames`; `--rules`; `--fills`). Env `KICAD_CLI`, and for KiCad 11 boards `KICAD_CLI_ARGS="--mode-single"`. `--pages` on a page far larger than A0 reports false "only KiCad" pixels: lines get thinner than a pixel.
+- KiCad 11 was compiled from source for the checks (run with `KICAD_RUN_FROM_BUILD_DIR=1`). KiCad 11 is what we match where versions differ.
+- 2026-12-25 results: nets 230 of 230 schematics connect as in KiCad 11 (229 with all names, 217 with all parts, pin names and types the same). Pages 500 of 517. Boards 2,709 of 2,741 layers on 423 boards.
+- Drawing schematics: `ecad_scene::build_page(&design, &classes, sheet)`. Page frames and net classes: `ecad-project`; the class of an item: `ecad_schematic::Classes`.
+- Editing boards: `Board::edit("Move", |e| e.translate(&nodes, by))`, also rotate, flip, delete, duplicate, add, set_*, add_footprint, replace_footprint; `try_out` rolls back; `undo`, `redo`. Items are named by NodeId, which survives edits.
+- Editing schematics: `Design::edit(page, "Move", |e| ...)`: translate, `drag` (wires follow), rotate, mirror, delete, duplicate, add, add_wire, add_symbol, set_*. End an edit of wires with `e.tidy()`.
+- Coordinates are i32 nm, so they end at 2147 mm. Add points with `Pt +` (saturates), not field by field (wraps).
+- Libraries, placing, fields, numbering, board from schematic: `schematic-parts.md`.
+- Tests with real files: env `ECAD_BOARDS`, `ECAD_SCHEMATICS`, `ECAD_PROJECTS` (lists of files), `ECAD_SYMBOLS`, `ECAD_FOOTPRINTS`.
+- `ecad_scene::build_again(&board, &mut memory)` is the fast way to redraw after an edit.
+- In files, barcodes and dimensions inside footprints are stored in board coordinates, unlike other parts. In the model, pad positions are absolute.
+- In stretched footprints KiCad 11 plots custom pads and round-corner mask openings larger than ours. Looks like it applies the scale twice (not proven).
+- Electrical rule checks: `electrical-checks.md`. Shape of all findings, also for boards: crate `ecad-finding`.
+- Assembly variants: `assembly-variants.md`.
+- Not done: drill charts, outline fonts, some text variables, net chains, netlist groups, turning pictures, hop-over arcs, Spice field migration, boards from before KiCad 4, `ecad_connect::settle_nets` after `Board::open` in `crates/update/src/follow.rs`.

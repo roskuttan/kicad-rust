@@ -38,7 +38,7 @@ pub struct Board {
     pub gap_ratio: f64,
     /// Shifts the patterns of zones on some layers.
     pub pattern_offsets: Vec<(Layer, Pt)>,
-    pub paper: String,
+    pub paper: ecad_project::Paper,
     pub title: String,
     /// By the names texts use for them: `TITLE`, `ISSUE_DATE`, `REVISION`, `COMPANY`, `COMMENT1`.
     pub title_block: Vec<(String, String)>,

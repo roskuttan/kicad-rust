@@ -1,0 +1,72 @@
+# KiCad in Rust: start here
+
+A native port of KiCad to Rust, with features KiCad and Altium don't have. `README.md` lists all crates
+and commands. The notes in `docs/notes/` hold what the code doesn't say: state, decisions, traps, and how
+each part is checked. Read the note of an area before you touch it.
+
+The notes were written on 2026-12-25 and can lag behind the code. Look at `git log` and at the open
+branches (`git branch -r`) before you start something that a note calls "next".
+
+## Goals
+
+- One step from a schematic to a finished board, ready for the factory.
+- The best autorouter and part placement there is, without a language model and with almost no setup.
+- Easy enough for a beginner, complete enough for industry. Easy never means fewer features.
+- Everything works both in the window and as a command (`ecad ...`), on the same engine.
+- Native and very fast. Open source only.
+
+## Rules
+
+- Rust for everything, scripts included.
+- The parsed file is the source of truth. What we don't understand is kept and written back.
+- Check every part against the real KiCad 11 (`ecad-compare`), and report numbers honestly, also bad ones.
+- Merge a pull request without asking when it is complete and its tests pass. Take main in with
+  `git merge`, and look at `git diff origin/main --stat` before each pull request.
+- Push after each step, also unfinished work, to your own branch.
+- This repository is public: no personal details in commits, pull requests or notes.
+- Don't run `cargo fmt` on the whole repository: it reformats files laid out by hand. Format one crate at a
+  time, only where its note says so.
+- Read `crates/app/DESIGN.md` before you draw any screen.
+- **When a step is done, bring the note of its area up to date in the same pull request.**
+
+## Build and test
+
+```sh
+export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16   # or builds take very long
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0                          # or target/ grows to 36 GB
+cargo test -p ecad-board      # one crate at a time
+cargo run --release -p ecad-app -- project.kicad_pro
+```
+
+Pictures of the window without a screen: example `shot` of `ecad-app`, needs `mesa-vulkan-drivers`.
+How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-11.md).
+
+## Notes
+
+| Area | Note |
+| --- | --- |
+| Layout of the code, editing boards and schematics | [port-architecture](docs/notes/port-architecture.md) |
+| The window | [app-window](docs/notes/app-window.md), [guided-path](docs/notes/guided-path.md) |
+| Schematics | [schematic-parts](docs/notes/schematic-parts.md), [neat-schematics](docs/notes/neat-schematics.md), [electrical-checks](docs/notes/electrical-checks.md), [assembly-variants](docs/notes/assembly-variants.md) |
+| Rules, copper fills, design checks | [design-rules](docs/notes/design-rules.md), [design-checks](docs/notes/design-checks.md) |
+| Placing and routing | [part-placement](docs/notes/part-placement.md), [autorouter](docs/notes/autorouter.md), [router](docs/notes/router.md) |
+| Signals, power, EMC | [signal-guide](docs/notes/signal-guide.md) |
+| Simulation | [simulation](docs/notes/simulation.md) |
+| Libraries | [part-library](docs/notes/part-library.md) |
+| Files of other programs and old KiCad | [importers](docs/notes/importers.md), [old-kicad-files](docs/notes/old-kicad-files.md) |
+| Factory files, PDF | [schematic-to-factory](docs/notes/schematic-to-factory.md), [fabrication-output](docs/notes/fabrication-output.md) |
+| 3D | [board-3d](docs/notes/board-3d.md) |
+| Scripts | [scripting](docs/notes/scripting.md) |
+
+## In work and next
+
+| Area | Next |
+| --- | --- |
+| Autorouter | Boards of over 500 connections, pairs, equal lengths, blind vias, graphics card |
+| Router | Pairs in the window, then length tuning, thick tracks into pads, several tracks at once, dragging pairs |
+| Design checks | Lengths, skew and pairs, creepage, footprints against library and schematic; accepted findings; then live while dragging |
+| Simulation | Plots in the window, digital parts, stand-in models, copper and heat |
+| Importers | EasyEDA, then others by use; DXF in, STEP out |
+| Window | Kept blocks in the part chooser, fewer clicks |
+| Not started | Heat and power-loss maps, factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
+| Never tried | A real graphics card, Wayland, Windows, macOS |

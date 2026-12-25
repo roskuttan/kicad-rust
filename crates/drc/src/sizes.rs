@@ -26,7 +26,7 @@ pub(crate) fn broken(range: &Range, smallest: Nm, largest: Nm) -> Option<(bool, 
 }
 
 /// The source of a limit in messages.
-fn source(limit: &Limit, is_min: bool, from_setup: bool) -> String {
+pub(crate) fn source(limit: &Limit, is_min: bool, from_setup: bool) -> String {
     if is_min && from_setup { SETUP.to_owned() } else { limit.title() }
 }
 

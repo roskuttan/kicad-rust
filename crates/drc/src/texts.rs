@@ -28,7 +28,7 @@ const FRONT: LayerSet = LayerSet::of(&[
 const ROUGH: Nm = 20_000;
 
 /// The text that an item is or has, with the footprint it belongs to.
-fn text_of<'a>(item: Item<'a>) -> Option<(&'a Text, Option<&'a Footprint>)> {
+pub(crate) fn text_of<'a>(item: Item<'a>) -> Option<(&'a Text, Option<&'a Footprint>)> {
     match item {
         Item::Text(f, t) => Some((t, f)),
         Item::TextBox(f, t) => Some((&t.text, f)),

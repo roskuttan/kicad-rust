@@ -5,6 +5,7 @@ mod classes;
 mod embedded;
 mod formula;
 mod frame;
+mod now;
 mod numbers;
 mod old;
 mod picture;

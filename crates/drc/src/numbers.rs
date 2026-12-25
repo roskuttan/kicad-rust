@@ -34,6 +34,16 @@ pub(crate) fn pair(a: impl Into<f64>, b: impl Into<f64>) -> [String; 2] {
     texts.map(|t| t + " mm")
 }
 
+/// The same for two angles in degrees.
+pub(crate) fn angles(a: f64, b: f64) -> [String; 2] {
+    let texts = [a, b].map(|v| format!("{v:.1}°"));
+    let exact = |v: f64| {
+        let text = format!("{v:.8}");
+        text.trim_end_matches('0').trim_end_matches('.').to_owned() + "°"
+    };
+    if texts[0] == texts[1] { [a, b].map(exact) } else { texts }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,5 +54,7 @@ mod tests {
         assert_eq!(pair(300_000, 1), ["0.3000 mm", "1.000e-06 mm"]);
         assert_eq!(pair(200_000, 199_999), ["0.2 mm", "0.199999 mm"]);
         assert_eq!(pair(0, -1_250_000), ["0.0000 mm", "-1.2500 mm"]);
+        assert_eq!(angles(90.0, 45.0), ["90.0°", "45.0°"]);
+        assert_eq!(angles(90.0, 89.99), ["90°", "89.99°"]);
     }
 }
