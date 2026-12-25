@@ -502,7 +502,7 @@ impl App {
     }
 
     /// The same for changes that need to know the whole design.
-    fn change_design(
+    pub(crate) fn change_design(
         &mut self,
         label: &str,
         f: impl FnOnce(&mut EditAll, usize) -> Result<Option<Vec<NodeId>>, EditError>,

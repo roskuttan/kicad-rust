@@ -9,7 +9,7 @@ use crate::input::Key;
 use crate::joins::Rewired;
 use crate::line::Line;
 use crate::moving::Step;
-use crate::page_change::free_name;
+use crate::page_change::numbered;
 use crate::pages::Owner;
 use crate::settings::Setting;
 use crate::shelf::{self, Fit, Hit, Known, Place, Sample, Shelf};
@@ -18,12 +18,11 @@ use crate::theme::{self, Color};
 use crate::trial::Attempt;
 use crate::ui::{Area, Side, id, text};
 use ecad_compute::Compute;
-use ecad_geom::Pt;
+use ecad_geom::{Pt, pt};
 use ecad_library::Symbol;
 use ecad_render::View;
-use ecad_schematic::{Design, Edit, EditAll, EditError, Mirror, Turn};
+use ecad_schematic::{Design, Edit, EditAll, EditError, Mirror, Renumber, Turn};
 use ecad_sexpr::NodeId;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
@@ -193,7 +192,8 @@ impl Held {
         self.steps.push(step);
     }
 
-    /// Finds a reference that is free. The next unit of a part has the one of the units before.
+    /// Finds a reference that is free. The next unit goes to a part that still lacks it, unless
+    /// the unit before was taken back.
     pub fn name(&mut self, design: &Design, page: usize) {
         let has = |(path, name): &(String, String)| {
             let is = |p: &ecad_schematic::Part| {
@@ -201,11 +201,20 @@ impl Held {
             };
             design.parts.iter().any(is)
         };
-        if self.unit > 1 && self.names.iter().all(has) {
-            return;
+        if !self.names.iter().all(has) {
+            self.unit = 1;
         }
-        self.unit = 1;
-        self.names = free_names(design, page, &self.sample.info.reference);
+        let new = |e: &mut Edit| {
+            let Some(Symbol { doc, id, .. }) = &self.sample.symbol else { return Ok(Vec::new()) };
+            let node = e.add_symbol(doc, id, pt(0, 0), self.unit)?;
+            // Units only go together if they have the same value.
+            if let Some(value) = &self.value {
+                e.set_field(node, "Value", value)?;
+            }
+            Ok(vec![node])
+        };
+        let names = numbered(design, page, Renumber::New, new);
+        self.names = names.into_iter().map(|(_, path, name)| (path, name)).collect();
     }
 
     fn next(&mut self) {
@@ -227,20 +236,6 @@ impl Held {
             _ => what,
         }
     }
-}
-
-/// A new reference on each sheet that shows a page.
-fn free_names(design: &Design, page: usize, reference: &str) -> Vec<(String, String)> {
-    let taken: HashSet<&str> = design.parts.iter().map(|p| p.reference.as_str()).collect();
-    let stem = reference.trim_end_matches(|c: char| c.is_ascii_digit() || c == '?' || c == '*');
-    let stem = if stem.is_empty() { "U" } else { stem };
-    let mut names: Vec<(String, String)> = Vec::new();
-    for sheet in design.sheets.iter().filter(|s| s.page == page) {
-        let is_new = |n: &str| names.iter().any(|(_, other)| other == n);
-        let free = free_name(stem, |n| taken.contains(n) || is_new(n));
-        names.push((sheet.path.clone(), free));
-    }
-    names
 }
 
 impl Slot {
