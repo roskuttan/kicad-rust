@@ -34,6 +34,8 @@ pub struct Grid {
 /// Which finished picture.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
+    /// Lies below the board.
+    Map,
     Board,
     Selection,
     Hover,
@@ -41,8 +43,8 @@ pub enum Part {
     Sample,
 }
 
-/// Those that lie on the board.
-const PARTS: usize = 3;
+/// Those that belong to the board.
+const PARTS: usize = 4;
 
 /// Where and how [`Part::Sample`] is shown.
 pub struct Sample {
@@ -348,7 +350,7 @@ impl Stage {
         let lit = View { thinnest: frame.view.thinnest * 1.35, ..frame.view };
         let moved = View { center, ..lit };
         for (i, (paints, opacity)) in frame.parts.iter().enumerate() {
-            let view = [&frame.view, &moved, &lit][i];
+            let view = [&frame.view, &frame.view, &moved, &lit][i];
             blurred |= self.update(i, view, paints, *opacity);
         }
         if let Some(s) = &frame.sample {

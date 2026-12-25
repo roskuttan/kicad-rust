@@ -7,9 +7,11 @@ Goal: any normal board gives a useful result without setup, and later with every
 - Crate `ecad-copper`: how currents spread over the real copper of a net, and what they lose. The state at rest uses it: each pad has its own voltage, and a regulator that gets too little because of thin tracks shows it.
 - Crate `ecad-heat`: how warm each place of the board and the inside of each part gets, from the parts and from what the copper loses. Warm copper loses more, so copper and heat are solved in turn. It can draw a picture of both sides.
 - Command: `ecad simulate BOARD.kicad_pcb [--supply NET=VOLTS] [--load NET|PART=AMPS] [--around CELSIUS] [--wind M/S] [--picture FILE.png] [--all] [--netlist]`.
+- Window: F10 on a board (`crates/app/src/power.rs`). The warmth is a picture under the board (`Part::Map` in `gpu.rs`), and the copper and print over it are plain, as the colours belong to the warmth. The list has what to look at, the warmest parts, where power comes from (a guessed voltage can be typed over), the supplies, air and wind, and what is guessed. It works in the background and follows each change of the board.
+- `Report::of(board, design, &settings)` is all of it in one call, kept without the board. The window uses it. The command uses the same `Bench::run_all`, `.hot`, `.all_notes`.
 - `Bench::new(&board, &roles, &intent, &settings)`, `.run(Work::Normal | Work::Most)` gives a `State`; `.supplies(&state)`, `.celsius(&state, part)`, `.charging()` (chargers at work, cells nearly empty), `.fades(&most)` (supplies that fail before the battery is empty), `.notes(&normal, &most, charging)`, `State::at_pads(&bench)` (the current of each pad, for the copper).
 - `bench.run_in_copper(&mut bench.copper(), work)` gives the `State` with the drops at all pads, and `Losses`: for each net the parts, worst first, the power lost, and whether most is lost in tracks (which), vias or areas. `.copper_notes(&most, &losses)` says what to look at.
-- `bench.run_warm(&mut copper, &Body::new(&board)?, work)` gives the same and the `Warmth`. `bench.warm(&body, &mut state, None)` only warms a state. After both, `.celsius(&state, part)` comes from the whole board and no longer from a rule of thumb. `Warmth::at`, `.cells`, `.warmest` and `.picture` are for drawing.
+- `bench.run_warm(&mut copper, &Body::new(&board)?, work)` gives the same and the `Warmth`. `bench.warm(&body, &mut state, None)` only warms a state. After both, `.celsius(&state, part)` comes from the whole board and no longer from a rule of thumb. `Warmth::at`, `.cells`, `.warmest`, `.maps` (each side by itself, for the window) and `.picture` (both sides with a scale) are for drawing.
 
 ## Principles
 - Each part has a model of one grade, always shown: by its value, common for its family, guessed, or left out with the reason.
@@ -41,11 +43,13 @@ Goal: any normal board gives a useful result without setup, and later with every
 - Heat, `crates/heat/tests/warmth.rs`: an even board, a round pad on a round board (Bessel functions) within 2 %, vias through a board within 10 %. Resistors on the test board of EN 140400: 1206 177 K/W (measured 157), 0603 217 (250). 16 packages on the board of JESD51-7 against data sheets: those with a large pad come out within 25 % by themselves; the ways through the leads of the others were chosen to fit, as makers differ by a third for the same package. An older study of a real board with another program (2D, 12 W/m²K, 40 °C): 128 °C inside of a driver at 2 W, against 130 there. Four times as many cells change the warmest place by 1 °C.
 
 ## Next
-1. Large boards of professionals, and what fails on them.
-2. Results in the window, on the same engine.
-3. Behaviour over time: power-up, steps of the load.
-4. Tolerances, temperature, supply noise, crosstalk, static discharge, radio noise, each checked against known results.
+1. Behaviour over time: power-up, steps of the load.
+2. Tolerances, temperature, supply noise, crosstalk, static discharge, radio noise, each checked against known results.
 
 `ecad-advice` still has its own web of resistors (`copper.rs`, `flow.rs`), without areas, and could use `ecad-copper`.
+
+In the window: the voltage that is lost along the copper of a picked supply, in colours like the warmth; keeping typed voltages with the project; the warmth on the 3D board.
+
+Large boards of professionals (KiCad's demos have three: baseboards for a Jetson Thor and a CM5, a VME board): all power up, in 8 to 17 s. What was found on them: a supply that comes in by a connector can be taken as made on the board, and power stages with several outputs are guessed as linear, so they come out too warm.
 
 Known gaps: heat sinks and cases; the warmth of a thin track beside its cell of the board; heat that leaves through cables and connectors; tubes, transformers, unknown zeners and drivers of lights are left out; the current of motors and of whatever else hangs outside on a connector has to be told with `--load`; a net's name can win over a 0 Ω jumper that joins two supplies.

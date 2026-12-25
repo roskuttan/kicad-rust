@@ -317,3 +317,39 @@ fn chips_get_as_warm_as_their_data_sheets_say() {
     }
     assert!(off.is_empty(), "{off:?}");
 }
+
+#[test]
+fn a_map_tells_what_its_cells_do_and_is_clear_beside_the_board() {
+    let board = board(&round_outline(10.0));
+    let body = Body::new(&board).unwrap();
+    let spot = Spot { at: at(4.0, 0.0), layer: Layer::F_CU, watts: 0.5 };
+    let warm = body.warmth(given(10.0), &[], &[spot]);
+    let high = warm.warmest(&body, Layer::F_CU).unwrap().1;
+    let [front, back] = warm.maps(&body, 20.0, high);
+    for (map, layer) in [(&front, Layer::F_CU), (&back, Layer::B_CU)] {
+        let (place, warmest) = map.warmest.unwrap();
+        near(map.at(place).unwrap(), warmest, 1e-3);
+        for p in [at(0.0, 0.0), at(-6.0, 3.0), at(4.0, 5.0)] {
+            near(map.at(p).unwrap(), warm.at(&body, p, layer).unwrap(), 0.02);
+        }
+        let picture = &map.picture;
+        assert_eq!(picture.dots.len(), picture.width * picture.height * 4);
+        let (wide, tall) = map.area.size();
+        let dot = |p: Pt| {
+            let part = |v: Nm, from: Nm, all: i64, n: usize| {
+                (f64::from(v - from) / all as f64 * n as f64) as usize
+            };
+            let x = part(p.x, map.area.min.x, wide, picture.width);
+            let y = part(p.y, map.area.min.y, tall, picture.height);
+            let first = (y * picture.width + x) * 4;
+            picture.dots[first..first + 4].to_vec()
+        };
+        assert_eq!(dot(at(-9.0, -9.0))[3], 0);
+        assert_eq!(dot(at(0.0, 0.0))[3], 255);
+        let light = |p: Pt| dot(p)[..3].iter().map(|v| u32::from(*v)).sum::<u32>();
+        assert!(
+            light(at(4.0, 0.0)) > light(at(0.0, 0.0)) && light(at(0.0, 0.0)) > light(at(-8.0, 0.0))
+        );
+    }
+    assert!(front.warmest.unwrap().1 > back.warmest.unwrap().1);
+}
