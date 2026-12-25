@@ -23,6 +23,7 @@ mod numbers;
 mod outline;
 mod pads;
 mod pairs;
+mod parity;
 mod physical;
 mod pile;
 mod report;
@@ -44,6 +45,7 @@ pub use kind::Kind;
 use ecad_board::Board;
 use ecad_connect::{Network, Paths, WithPaths, settle_nets};
 use ecad_rules::{RuleError, Rules};
+use ecad_schematic::Component;
 use ecad_shape::{Places, item::Outlines};
 use rayon::prelude::*;
 use site::Site;
@@ -93,6 +95,18 @@ const CHECKS: &[Check] = &[
     (&[Kind::CopperSliver], slivers::slivers),
     (&[Kind::ViaStitchOverlap], stitches::overlaps),
     (&[Kind::LibFootprintIssues, Kind::LibFootprintMismatch], library::footprints),
+    (PARITY, parity::parity),
+];
+
+/// What only a comparison with the schematic finds.
+pub const PARITY: &[Kind] = &[
+    Kind::MissingFootprint,
+    Kind::DuplicateFootprints,
+    Kind::ExtraFootprint,
+    Kind::NetConflict,
+    Kind::FootprintSymbolMismatch,
+    Kind::FootprintFiltersMismatch,
+    Kind::FootprintSymbolFieldMismatch,
 ];
 
 const COURTYARDS: &[Kind] = &[
@@ -158,7 +172,12 @@ pub fn unchecked() -> impl Iterator<Item = Kind> {
 
 /// Checks a board by the rules of its project. Findings that the project ignores are left out,
 /// unless `everything` is wanted.
-pub fn check(mut board: Board, everything: bool) -> Checked {
+pub fn check(board: Board, everything: bool) -> Checked {
+    check_against(board, None, everything)
+}
+
+/// The same, and whether the board has what its schematic asks for: these components.
+pub fn check_against(mut board: Board, components: Option<&[Component]>, everything: bool) -> Checked {
     settle_nets(&mut board);
     let rules = Rules::load(&board, &Places::new(&board));
     let places = Places::with_rules(&board, &rules);
@@ -167,7 +186,7 @@ pub fn check(mut board: Board, everything: bool) -> Checked {
     let paths = Paths::new(&network);
     let places = WithPaths { shapes: &places, paths: &paths };
     let check = rules.on(&board, &places);
-    let site = Site::new(&network, &check, everything);
+    let site = Site::new(&network, &check, components, everything);
     let wanted = CHECKS.par_iter().with_max_len(1).filter(|c| c.0.iter().any(|&k| site.wants(k)));
     let mut findings: Vec<_> = wanted.flat_map_iter(|c| c.1(&site)).collect();
     let ids = |f: &Finding<Kind>| f.items.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>();

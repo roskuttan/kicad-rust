@@ -1,27 +1,36 @@
 use ecad_drc::{Finding, Kind, Severity};
+use ecad_schematic::{Audience, Component, Design, Nets};
 use serde_json::{Value, json};
+use std::path::Path;
 use std::process::ExitCode;
 
 pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
-    let (mut errors_only, mut all, mut as_json) = (false, false, false);
+    let (mut errors_only, mut all, mut as_json, mut with_schematic) = (false, false, false, true);
     let (variant, options) = crate::variants::taken(options)?;
     for option in options {
         match option {
             "--errors" => errors_only = true,
             "--all" => all = true,
             "--json" => as_json = true,
+            "--no-schematic" => with_schematic = false,
             other => return Err(format!("unknown option {other}").into()),
         }
     }
-    let checked = ecad_drc::check(crate::variants::board(board.as_ref(), variant)?, all);
+    let schematic = Path::new(board).with_extension("kicad_sch");
+    let has_schematic = with_schematic && schematic.exists();
+    let components = if has_schematic { Some(wanted_by(&schematic)?) } else { None };
+    let board = crate::variants::board(board.as_ref(), variant)?;
+    let checked = ecad_drc::check_against(board, components.as_deref(), all);
     let mut found = checked.findings;
     found.retain(|f| !errors_only || f.severity == Severity::Error);
-    let missing: Vec<Kind> = ecad_drc::unchecked().collect();
+    let of_schematic = ecad_drc::PARITY.iter().copied().filter(|_| !has_schematic);
+    let missing: Vec<Kind> = ecad_drc::unchecked().chain(of_schematic).collect();
     if as_json {
         let report = json!({
             "findings": found.iter().map(to_json).collect::<Vec<_>>(),
             "left_out": checked.left_out,
             "rule_error": checked.rule_error.as_ref().map(ToString::to_string),
+            "schematic": has_schematic.then(|| schematic.display().to_string()),
             "not_checked": missing.iter().map(|k| k.key()).collect::<Vec<_>>(),
         });
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -35,13 +44,26 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
         eprintln!("{} more things are too close to each other than listed here", checked.left_out);
     }
     // Nobody should take a board for good that was only half checked.
-    let names: Vec<&str> = missing.iter().map(|k| k.title()).collect();
+    if with_schematic && !has_schematic {
+        eprintln!("There is no {}, so the board was not compared with its schematic", schematic.display());
+    }
+    let names: Vec<&str> = ecad_drc::unchecked().map(Kind::title).collect();
     eprintln!("Not checked yet: {}", names.join(", "));
     let errors = found.iter().filter(|f| f.severity == Severity::Error).count();
-    let (done, others) = (ecad_drc::kinds().count(), found.len() - errors);
+    let (done, others) = (Kind::ALL.len() - missing.len(), found.len() - errors);
     eprintln!("{errors} errors, {others} others in {done} of {} kinds of checks", Kind::ALL.len());
     let is_good = errors == 0 && checked.left_out == 0 && checked.rule_error.is_none();
     Ok(if is_good { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+/// What a schematic asks the board to have.
+fn wanted_by(schematic: &Path) -> Result<Vec<Component>, Box<dyn std::error::Error>> {
+    let design = Design::load(schematic);
+    let design = design.map_err(|e| {
+        let name = schematic.display();
+        format!("{name} cannot be read: {e}. `--no-schematic` checks the board alone")
+    })?;
+    Ok(design.components(&Nets::new(&design), Audience::Board))
 }
 
 fn mm(v: i32) -> f64 {

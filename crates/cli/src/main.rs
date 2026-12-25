@@ -129,8 +129,9 @@ ecad: tools for KiCad boards and schematics
       --about TEXT  --like NAME  --rename NEW  --delete
       The commands draw, erc, drc, simulate and fab take --variant NAME.
   ecad fill BOARD [-o FILE]     pour the copper of all zones anew
-  ecad drc BOARD                find what breaks the design rules; not all checks are there yet
-      --errors                  leave out warnings
+  ecad drc BOARD                find what breaks the design rules, and what differs from the
+                                schematic next to it; not all checks are there yet
+      --errors  --no-schematic  leave out warnings, or the schematic
       --all  --json             add what the project ignores; print for programs
   ecad fab BOARD FOLDER         Gerbers, drill files, part positions and test points for making a
                                 board

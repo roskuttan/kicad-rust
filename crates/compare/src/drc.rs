@@ -8,6 +8,7 @@ use ecad_board::{Board, Layer, LayerSet, NetId};
 use ecad_drc::{Finding, Kind};
 use ecad_poly::Segment;
 use ecad_rules::{Item, NoShapes, Rules};
+use ecad_schematic::{Audience, Design, Nets};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
@@ -68,7 +69,9 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let is_loose = count > 0 || is_shared || is_silk || is_bridge || in_frame;
         found.entry((kind, what)).or_default()[side].push(Spot { at, actual, edge, is_loose });
     };
-    let ours = ecad_drc::check(board.clone(), true);
+    let components = Design::load(&file.with_extension("kicad_sch")).ok();
+    let components = components.map(|d| d.components(&Nets::new(&d), Audience::Board));
+    let ours = ecad_drc::check_against(board.clone(), components.as_deref(), true);
     compare_details(&ours.findings, &theirs, &mut all);
     compare_creepage(board, &ours.findings, &theirs, &mut all);
     for f in ours.findings.iter().filter(|f| f.kind != Kind::Creepage) {

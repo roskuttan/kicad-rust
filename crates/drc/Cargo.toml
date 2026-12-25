@@ -16,6 +16,7 @@ ecad-poly.workspace = true
 ecad-project.workspace = true
 ecad-rules.workspace = true
 ecad-scene.workspace = true
+ecad-schematic.workspace = true
 ecad-sexpr.workspace = true
 ecad-shape.workspace = true
 rayon.workspace = true

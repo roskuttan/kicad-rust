@@ -15,7 +15,7 @@ use ecad_geom::{Pt, Rect};
 use ecad_guide::{Level, Tip};
 use ecad_helper::join::{self, Slip};
 use ecad_scene::Source;
-use ecad_schematic::{Design, Nets};
+use ecad_schematic::{Audience, Component, Design, Nets};
 use std::cmp::Reverse;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
@@ -65,25 +65,47 @@ enum Seen {
     #[default]
     Nothing,
     Page(Weak<Nets>),
-    Board(Weak<Board>),
+    /// With the schematic that it was compared with.
+    Board(Weak<Board>, Option<Weak<Nets>>),
+}
+
+fn is_same<T>(seen: &Weak<T>, now: &Arc<T>) -> bool {
+    std::ptr::eq(seen.as_ptr(), Arc::as_ptr(now))
 }
 
 impl Seen {
-    fn of(doc: &Document) -> Seen {
+    fn of(doc: &Document, other: Option<&Document>) -> Seen {
         match &doc.pages {
             Some(p) => Seen::Page(Arc::downgrade(&p.nets)),
-            None => Seen::Board(Arc::downgrade(&doc.board)),
+            None => {
+                let nets = nets_of(other).map(Arc::downgrade);
+                Seen::Board(Arc::downgrade(&doc.board), nets)
+            }
         }
     }
 
-    fn is(&self, doc: &Document) -> bool {
+    fn is(&self, doc: &Document, other: Option<&Document>) -> bool {
         match (self, &doc.pages) {
-            (Seen::Page(seen), Some(p)) => std::ptr::eq(seen.as_ptr(), Arc::as_ptr(&p.nets)),
-            (Seen::Board(seen), None) => std::ptr::eq(seen.as_ptr(), Arc::as_ptr(&doc.board)),
+            (Seen::Page(seen), Some(p)) => is_same(seen, &p.nets),
+            (Seen::Board(seen, nets), None) => {
+                let is_other = match (nets, nets_of(other)) {
+                    (Some(seen), Some(now)) => !is_same(seen, now),
+                    (None, None) => false,
+                    _ => true,
+                };
+                is_same(seen, &doc.board) && !is_other
+            }
             _ => false,
         }
     }
 }
+
+fn nets_of(doc: Option<&Document>) -> Option<&Arc<Nets>> {
+    Some(&doc?.pages.as_ref()?.nets)
+}
+
+/// What a schematic asks its board to have. Changes of the board leave it as it is.
+type Wanted = (Weak<Nets>, Arc<Vec<Component>>);
 
 /// The findings of one half of the project, the worst first.
 #[derive(Default)]
@@ -110,6 +132,7 @@ pub struct Checks {
     pub open: bool,
     page: List,
     board: List,
+    wanted: Option<Wanted>,
     /// What was left out is listed, too.
     shows_fine: bool,
     /// What is not checked yet is listed.
@@ -136,6 +159,7 @@ struct Looked {
     fine: Vec<Finding>,
     hidden: Vec<Kind>,
     trouble: Option<String>,
+    wanted: Option<Wanted>,
 }
 
 /// The same finding with another way to name its kind.
@@ -186,11 +210,12 @@ impl Looked {
         let is_hidden = |k: &OnPage| usual.wants(*k) && !settings.wants(*k);
         let hidden = OnPage::ALL.iter().copied().filter(is_hidden).map(Kind::Page);
         let hidden = hidden.chain(decided.hidden()).collect();
-        Looked { found, fine, hidden, trouble: None }.sorted()
+        Looked { found, fine, hidden, ..Looked::default() }.sorted()
     }
 
-    fn at_board(board: &Board) -> Looked {
-        let checked = ecad_drc::check(board.clone(), false);
+    fn at_board(board: &Board, wanted: Option<Wanted>) -> Looked {
+        let components = wanted.as_ref().map(|w| w.1.as_slice());
+        let checked = ecad_drc::check_against(board.clone(), components, false);
         // What is still to be connected is work, not a mistake, and has lines and a count.
         let found = checked.findings.into_iter().filter(|f| f.kind != OnBoard::UnconnectedItems);
         let found = found.filter(|f| f.severity != Severity::Ignore).map(|f| {
@@ -203,7 +228,7 @@ impl Looked {
         let more = checked.left_out;
         let too_many = format!("{more} more things are too close to each other than listed here");
         let trouble = trouble.or((more > 0).then_some(too_many));
-        Looked { found, fine, trouble, ..Looked::default() }.sorted()
+        Looked { found, fine, trouble, wanted, ..Looked::default() }.sorted()
     }
 }
 
@@ -297,6 +322,27 @@ fn remedy_on_board(kind: OnBoard) -> Option<&'static str> {
         }
         OnBoard::SilkOverlap => "Two prints lie on each other. Move one to keep both readable.",
         OnBoard::InvalidOutline => "The outline has to be one closed line. Join its open ends.",
+        OnBoard::MissingFootprint => {
+            "The schematic has this part and the board does not. Update the board to bring it over."
+        }
+        OnBoard::ExtraFootprint => {
+            "The schematic does not have this part. Add it there, or delete it here."
+        }
+        OnBoard::DuplicateFootprints => {
+            "Two parts have one name. Delete the copy, or give it a name of its own."
+        }
+        OnBoard::NetConflict => {
+            "This pad is connected in another way than in the schematic. Update the board to bring \
+             it over."
+        }
+        OnBoard::FootprintSymbolMismatch | OnBoard::FootprintSymbolFieldMismatch => {
+            "Board and schematic say different things about this part. Update the board to take \
+             over what the schematic says."
+        }
+        OnBoard::FootprintFiltersMismatch => {
+            "The symbol lists which footprints fit, and this is none of them. Compare the pins \
+             before you keep it."
+        }
         OnBoard::LibFootprintIssues => {
             "So nobody can tell whether this footprint is up to date. The board can be made \
              without it."
@@ -337,6 +383,7 @@ impl App {
     /// Looks at what is shown in the background if it has changed.
     pub(crate) fn look_at_checks(&mut self) {
         let Some(doc) = &self.doc else { return };
+        let other = self.other.as_ref().map(|o| &o.doc);
         let checks = &mut self.checks;
         checks.is_page = doc.is_schematic();
         let list = checks.list_mut();
@@ -346,29 +393,45 @@ impl App {
             Some(Ok(new)) => {
                 (list.running, list.found, list.shown) = (None, Some(new.found), None);
                 (list.fine, list.hidden, list.trouble) = (new.fine, new.hidden, new.trouble);
+                checks.wanted = new.wanted.or(checks.wanted.take());
                 self.guide.is_checked |= !doc.is_schematic();
             }
             None => {}
         }
         // Nothing is checked in the middle of a move, as a design is only tried out then.
-        if list.seen.is(doc) || self.moving.is_some() {
+        if checks.list().seen.is(doc, other) || self.moving.is_some() {
             return;
         }
-        // Copper that is about to change would be looked at in vain.
-        if !doc.is_schematic() && (self.copper_is_coming() || self.auto.is_busy()) {
+        // Copper that is about to change would be looked at in vain, and so would be a board
+        // whose schematic is about to come.
+        let is_soon_other =
+            self.copper_is_coming() || self.auto.is_busy() || self.is_loading_other();
+        if !doc.is_schematic() && is_soon_other {
             return;
         }
         let (send, running) = channel();
         let wake = self.wake.clone();
+        let is_schematic = doc.is_schematic();
+        let nets = nets_of(other);
+        let known = self.checks.wanted.clone().filter(|w| nets.is_some_and(|n| is_same(&w.0, n)));
         let list = self.checks.list_mut();
-        list.seen = Seen::of(doc);
+        list.seen = Seen::of(doc, other);
         list.running = Some(running);
-        let design = doc.pages.as_ref().map(|p| (p.design.clone(), p.nets.clone()));
+        // The other half is only read again if it has changed.
+        let half = if is_schematic { Some(doc) } else { other.filter(|_| known.is_none()) };
+        let pages = half.and_then(|d| d.pages.as_ref());
+        let design = pages.map(|p| (p.design.clone(), p.nets.clone()));
         let board = doc.board.clone();
         self.compute.pool.spawn(move || {
             let looked = match design {
-                Some((design, nets)) => Looked::at_pages(&design, &nets),
-                None => Looked::at_board(&board),
+                Some((design, nets)) if is_schematic => Looked::at_pages(&design, &nets),
+                design => {
+                    let read = |(design, nets): (Design, Arc<Nets>)| {
+                        let all = design.components(&nets, Audience::Board);
+                        (Arc::downgrade(&nets), Arc::new(all))
+                    };
+                    Looked::at_board(&board, known.or(design.map(read)))
+                }
             };
             // Whoever changes the board next need not copy it.
             drop(board);
@@ -381,8 +444,13 @@ impl App {
     /// What the way to a finished board says about mistakes on it: one tip for each kind.
     pub(crate) fn mistakes(&self) -> Option<Checked> {
         let found = self.checks.board.found.as_ref()?;
+        // The step for placing the parts tells already where the board is behind the schematic.
+        let is_told = |f: &Finding| {
+            matches!(f.kind, Kind::Board(OnBoard::MissingFootprint | OnBoard::NetConflict))
+        };
+        let found: Vec<&Finding> = found.iter().filter(|f| !is_told(f)).collect();
         let tips = found.chunk_by(|a, b| a.kind == b.kind).filter_map(|group| {
-            let first = &group[0];
+            let first = group[0];
             let Kind::Board(kind) = first.kind else { return None };
             let is_error = first.severity == Severity::Error;
             let level = if is_error { Level::Problem } else { Level::Advice };
@@ -397,17 +465,16 @@ impl App {
             tip.at = Some(first.at);
             Some(tip)
         });
-        let places = match count(found, Severity::Error) {
-            0 => found.len(),
-            errors => errors,
-        };
+        let errors = found.iter().filter(|f| f.severity == Severity::Error).count();
+        let places = if errors == 0 { found.len() } else { errors };
         Some((tips.collect(), places))
     }
 
     /// Lets go of what was found in another project.
     pub(crate) fn forget_checks(&mut self) {
         let old = std::mem::take(&mut self.checks);
-        self.checks = Checks { page: List::default(), board: List::default(), ..old };
+        let (page, board) = Default::default();
+        self.checks = Checks { page, board, wanted: None, ..old };
     }
 
     pub(crate) fn shows_checks(&self) -> bool {
@@ -418,7 +485,8 @@ impl App {
     pub fn show_finding(&mut self, i: usize) {
         let Some(doc) = &self.doc else { return };
         // Sheets may have gone since.
-        let found = self.checks.found().filter(|_| self.checks.list().seen.is(doc));
+        let other = self.other.as_ref().map(|o| &o.doc);
+        let found = self.checks.found().filter(|_| self.checks.list().seen.is(doc, other));
         let Some(f) = found.and_then(|all| all.get(i)) else { return };
         if doc.is_schematic() {
             let there = |sheet, node| Goal::There(sheet, Source::Node(node));
@@ -426,6 +494,11 @@ impl App {
             let goals: Vec<Goal> = goals.collect();
             self.checks.list_mut().shown = Some(i);
             return self.go_to_all(goals);
+        }
+        // What the board lacks has no place on it.
+        if f.kind == Kind::Board(OnBoard::MissingFootprint) {
+            self.checks.list_mut().shown = Some(i);
+            return;
         }
         let targets: Vec<Target> = f.items.iter().filter_map(|n| doc.item_at(n.node)).collect();
         let place = Rect::of(f.path.iter().copied().chain([f.at])).grown(NEAR);
@@ -439,8 +512,8 @@ impl App {
     /// Draws the way that was measured for the finding that is shown.
     pub(crate) fn measured_way(&mut self) {
         let Some(doc) = &self.doc else { return };
-        let list = self.checks.list();
-        if !self.checks.open || !list.seen.is(doc) {
+        let (list, other) = (self.checks.list(), self.other.as_ref().map(|o| &o.doc));
+        if !self.checks.open || !list.seen.is(doc, other) {
             return;
         }
         let shown = self.checks.found().zip(list.shown).and_then(|(all, i)| all.get(i));
@@ -457,8 +530,9 @@ impl App {
         let Some(doc) = &self.doc else { return };
         let Some(design) = doc.pages.as_ref().map(|p| &p.design) else { return };
         let list = &mut self.checks.page;
+        let other = self.other.as_ref().map(|o| &o.doc);
         // Names of things are only good for the state in which they were found.
-        if list.running.is_some() || !list.seen.is(doc) {
+        if list.running.is_some() || !list.seen.is(doc, other) {
             return;
         }
         let found = list.found.get_or_insert_default();
@@ -566,6 +640,7 @@ impl App {
         self.ui.text(head, Side::Left, "Mistakes", title);
         let (body, small) = (text(theme::BODY, theme::TEXT), text(theme::SMALL, theme::QUIET));
         let pages = self.doc.as_ref().and_then(|d| d.pages.as_ref());
+        let has_schematic = pages.is_some() || self.has_other_half();
         let list = self.checks.list();
         let empty = Vec::new();
         let found = list.found.as_ref().unwrap_or(&empty);
@@ -738,6 +813,10 @@ impl App {
                 }
             }
             // A short list must not look like a promise.
+            if !has_schematic {
+                let words = "There is no schematic next to this board, so nobody compared the two.";
+                says(ui, &mut y, words, theme::QUIET);
+            }
             let missing: Vec<&str> = match pages {
                 None => ecad_drc::unchecked().map(OnBoard::title).collect(),
                 Some(_) => Vec::new(),
