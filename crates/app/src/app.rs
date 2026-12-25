@@ -16,6 +16,7 @@ use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
 use crate::lay::Layouts;
 use crate::make::Making;
+use crate::make_part::NewPart;
 use crate::mini::Minis;
 use crate::moving::{Moving, Step};
 use crate::neat::Tidying;
@@ -137,6 +138,7 @@ commands! {
     Pointer "Select and move" "Esc",
     Part "Place a part" "A",
     AddParts "Add downloaded parts…" "",
+    MakePart "Make a part from its datasheet…" "",
     Power "Place a power symbol" "P",
     Wire "Draw a wire" "W",
     Bus "Draw a bus" "B",
@@ -199,7 +201,9 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Window | Start | Search | Units | Preferences | AddParts => true,
+            New | Open | Window | Start | Search | Units | Preferences | AddParts | MakePart => {
+                true
+            }
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
@@ -247,7 +251,7 @@ impl Command {
             New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-            || matches!(self, What | AddParts | Guide | Script | Check)
+            || matches!(self, What | AddParts | MakePart | Guide | Script | Check)
             || matches!(self, Route | Arrange);
         !looks
     }
@@ -361,6 +365,7 @@ pub struct App {
     pub(crate) layouts: Layouts,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
+    pub(crate) new_part: NewPart,
     /// Where the user's own parts are, if not in the usual folder.
     pub own_parts: Option<PathBuf>,
     /// Saving that waits, and what comes after it.
@@ -458,6 +463,7 @@ impl App {
             layouts: Layouts::default(),
             arrival: None,
             adding: Adding::default(),
+            new_part: NewPart::default(),
             own_parts: None,
             saving: None,
             checks: Checks::default(),
@@ -895,7 +901,8 @@ impl App {
             Command::Loose => self.loose = !self.loose,
             Command::What => self.ask_what(),
             Command::Guide => self.guide_or_not(),
-            Command::AddParts => self.requests.push(Request::ChooseParts),
+            Command::AddParts => self.choose_part_files(),
+            Command::MakePart => self.make_part(),
             Command::Script => self.script_or_not(),
             Command::Reload => {
                 self.shelves.forget();
@@ -1116,6 +1123,7 @@ impl App {
             || self.making.is_some()
             || self.arrival.is_some()
             || self.adding.is_open()
+            || self.new_part.open
             || self.numbering.is_some()
             || self.prefs_open
             || self.chooser.is_some()
@@ -1129,6 +1137,7 @@ impl App {
             || self.menu.as_ref().is_some_and(|m| m.is_long())
             || self.asks_for_words()
             || self.scripts.has_focus()
+            || self.new_part.open
     }
 
     /// Copies what is picked in the open field, takes it out, or puts something in.
@@ -1140,6 +1149,7 @@ impl App {
         let words = self.drawing.as_mut().and_then(Drawing::line);
         let query = self.palette.as_mut().map(|p| p.query_mut());
         let query = query.or(self.chooser.as_mut().map(|c| c.query_mut()));
+        let query = query.or(self.new_part.line());
         let script = self.scripts.line();
         let Some(line) = query.or(typing).or(words).or(script) else {
             return;
@@ -1162,8 +1172,7 @@ impl App {
             return false;
         }
         let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
-        let is_alone =
-            asks || self.prefs_open || self.adding.is_open() || self.is_at_start();
+        let is_alone = asks || self.prefs_open || self.adding.is_open() || self.is_at_start();
         if key == Key::F6 {
             self.ui.focus_next(mods.shift);
             return true;
@@ -1202,7 +1211,7 @@ impl App {
         if self.takes_text() && mods.command && clipboard {
             return self.use_clipboard(key);
         }
-        if self.chooser.is_some() {
+        if self.chooser.is_some() || self.new_part.open {
             return self.ui.input.keys.push(key);
         }
         if self.palette.is_none() && self.menu.is_none() && self.scripts.takes(key, mods) {
@@ -1620,6 +1629,9 @@ impl App {
             c.fresh = false;
             stage.set(Part::Sample, c.sample().map(|s| &s.scene));
         }
+        if self.new_part.open && std::mem::take(&mut self.new_part.fresh) {
+            stage.set(Part::Sample, self.new_part.sample().map(|s| &s.scene));
+        }
         if let Some(doc) = &self.doc {
             let trial = self.trial();
             if changed.board {
@@ -1705,7 +1717,7 @@ impl App {
         // The lines of a schematic would fade away from afar.
         let thinnest = if self.on_schematic() { self.ui.scale } else { 0.0 };
         let sample = self.sample_view().and_then(|(view, corner)| {
-            let paints = self.chooser.as_ref()?.sample()?.paints.clone();
+            let paints = self.shown_sample()?.0.paints.clone();
             Some(Sample { view, corner, paints })
         });
         let frame = Frame {

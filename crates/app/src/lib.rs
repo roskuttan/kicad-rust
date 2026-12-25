@@ -37,6 +37,7 @@ mod line;
 mod link;
 pub mod loose;
 pub mod make;
+mod make_part;
 mod measure;
 mod mini;
 mod moving;

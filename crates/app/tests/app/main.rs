@@ -14,6 +14,7 @@ mod hand;
 mod lay;
 mod loose;
 mod make;
+mod make_part;
 mod number;
 mod old;
 mod origin;

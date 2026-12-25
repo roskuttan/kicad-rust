@@ -208,3 +208,10 @@ fn all_parts_of_the_library_can_be_made() {
     println!("{made} parts, {same} of {all} kinds follow from the name");
     assert!(made > 300, "only {made} parts");
 }
+
+#[test]
+fn the_metal_area_below_goes_with_the_grounds() {
+    for name in ["PowerPAD", "Thermal Pad", "EP", "Exposed pad"] {
+        assert_eq!(Pin::new("9", name).side, Some(Side::Bottom), "{name}");
+    }
+}

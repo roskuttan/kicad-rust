@@ -39,6 +39,8 @@ const LINE: f32 = 18.0;
 pub(crate) struct Adding {
     /// All that were dropped at once belong together: a symbol and its footprint can be two files.
     files: Vec<PathBuf>,
+    /// Made in the program, and not from files.
+    made: Option<Found>,
     coming: Option<Receiver<Result<Outcome, String>>>,
     /// What the window about it lists, while it is open.
     list: Option<Outcome>,
@@ -109,17 +111,22 @@ impl Adding {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.coming.is_some() || !self.files.is_empty()
+        self.coming.is_some() || !self.files.is_empty() || self.made.is_some()
     }
 
     pub fn push(&mut self, file: PathBuf) {
         self.files.push(file);
     }
 
+    pub fn make(&mut self, found: Found) {
+        self.made = Some(found);
+    }
+
     fn begin(&mut self, store: Store, compute: &Compute, wake: &Wake) {
         let files = std::mem::take(&mut self.files);
+        let made = self.made.take();
         self.start(compute, wake, move || {
-            let mut found = Found::default();
+            let mut found = made.unwrap_or_default();
             files.iter().for_each(|f| found.open(f));
             add(&store, &found)
         });
@@ -160,11 +167,12 @@ impl App {
 
     /// Takes in what was dropped, and what has become of the last files.
     pub(crate) fn look_at_new_parts(&mut self) {
-        if self.adding.coming.is_none() && !self.adding.files.is_empty() {
+        if self.adding.coming.is_none() && self.adding.is_busy() {
             match self.own_parts() {
                 Some(store) => self.adding.begin(store, &self.compute, &self.wake),
                 None => {
-                    self.adding.files.clear();
+                    (self.adding.files, self.adding.made) = Default::default();
+                    self.finish_new_part(false);
                     self.tell("No folder for your own parts was found".to_owned(), true);
                 }
             }
@@ -174,6 +182,7 @@ impl App {
         // Read with the new parts next time.
         self.shelves.forget();
         self.chooser = None;
+        self.finish_new_part(outcome.is_ok());
         match outcome {
             Err(why) => self.tell(why, true),
             Ok(mut new) => {
