@@ -3,6 +3,7 @@
 
 use crate::icons::Icon;
 use crate::input::{Button, Cursor, Key, Mods};
+use crate::line::Line;
 use crate::names;
 use crate::text::{Boldness, Cell, Font, Letters, Run};
 use crate::theme::{self, Color};
@@ -351,6 +352,63 @@ impl Ui {
             self.fill(area, 0.0, style.color);
         }
         run.width / k
+    }
+
+    /// Text that is being typed, with its caret. Takes the pointer to put the caret and to pick.
+    pub fn typed(&mut self, id: Id, area: Area, line: &mut Line, height: f32, style: TextStyle) {
+        let r = self.sense(id, area);
+        if r.hovered {
+            self.cursor = Cursor::Text;
+        }
+        let rows = line.text().split('\n').count();
+        let top = area.y + (area.h - rows as f32 * height) / 2.0;
+        // A long line is scrolled so far that the caret is seen.
+        let mut shift = self.scrolls.get(&id).copied().unwrap_or(0.0);
+        if let Some([x, y]) = self.input.pointer.filter(|_| r.held) {
+            let row = ((y - top) / height).floor().clamp(0.0, rows as f32 - 1.0) as usize;
+            let mut start = 0;
+            let mut parts = line.text().split('\n');
+            for part in parts.by_ref().take(row) {
+                start += part.len() + 1;
+            }
+            let part = parts.next().unwrap_or("").to_owned();
+            let run = self.layout(&part, style);
+            let far = |at: usize| (run.offset(at) / self.scale + area.x - shift - x).abs();
+            let ends = part.char_indices().map(|(i, _)| i).chain([part.len()]);
+            let at = ends.min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(0);
+            let began = self.input.pressed == Some(Button::Left);
+            line.put(start + at, !began || self.input.mods.shift);
+        }
+        let (caret, picked) = (line.caret(), line.picked());
+        let all = line.text().to_owned();
+        self.clipped(Area { x: area.x - 2.0, w: area.w + 4.0, ..area }, |ui| {
+            let mut start = 0;
+            for (i, part) in all.split('\n').enumerate() {
+                let y = top + i as f32 * height;
+                let end = start + part.len();
+                let run = ui.layout(part, style);
+                let k = ui.scale;
+                let on = |at: usize| run.offset(at.clamp(start, end) - start) / k;
+                if (start..=end).contains(&caret) {
+                    shift = shift.clamp((on(caret) - area.w).max(0.0), on(caret));
+                }
+                let x = area.x - if rows == 1 { shift } else { 0.0 };
+                let (tall, middle) = (style.size * 1.4, y + height / 2.0);
+                let (from, to) = (on(picked.start), on(picked.end));
+                if picked.start < end && picked.end > start {
+                    let back = Area::new(x + from, middle - tall / 2.0, to - from, tall);
+                    ui.fill(back, 2.0, theme::ACCENT.fade(0.28));
+                }
+                let baseline = middle * k + style.size * k * 0.727 / 2.0;
+                ui.glyphs(&run, x * k, baseline, style.color);
+                if (start..=end).contains(&caret) {
+                    let place = Area::new(x + on(caret), middle - tall / 2.0, 1.5, tall);
+                    ui.fill(place, 0.0, theme::ACCENT);
+                }
+                start = end + 1;
+            }
+        });
+        self.scrolls.insert(id, shift);
     }
 
     fn shorten(&mut self, text: &str, style: TextStyle, room: f32) -> Arc<Run> {

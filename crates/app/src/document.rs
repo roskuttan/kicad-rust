@@ -568,6 +568,14 @@ impl Document {
                 found.push(((false, 2, 0, area(body)), Target::Part(f as u32)));
             }
         }
+        // Between the letters of a text.
+        for (i, r) in (0u32..).zip(&self.index.boxes).filter(|(_, r)| r.contains(at)) {
+            let Source::Text(t) = self.item(i).source else { continue };
+            let on = Surface::Layer(self.board.texts[t as usize].layer);
+            if self.is_visible(on) && !hidden.contains(&on) {
+                found.push(((false, 2, 0, area(*r)), self.target(i)));
+            }
+        }
         in_order(found)
     }
 

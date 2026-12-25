@@ -61,7 +61,7 @@ impl Unit {
         format!("{} {}", if s == "-0" { "0" } else { s }, self.name())
     }
 
-    fn size_of(self, x: Nm, y: Nm) -> String {
+    pub(crate) fn size_of(self, x: Nm, y: Nm) -> String {
         if x == y {
             return self.length(x as f64);
         }

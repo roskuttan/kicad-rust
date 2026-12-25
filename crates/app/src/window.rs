@@ -59,6 +59,8 @@ struct Open {
     /// Events since the last frame.
     events: Vec<Event>,
     choosing: bool,
+    /// Stays open, as on Linux the text is gone with it.
+    clipboard: Option<arboard::Clipboard>,
     /// The app is done, and nothing would be lost.
     closing: bool,
 }
@@ -114,12 +116,20 @@ impl Shell {
             app,
             events: Vec::new(),
             choosing: false,
+            clipboard: None,
             closing: false,
         })
     }
 }
 
 impl Open {
+    fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
+        if self.clipboard.is_none() {
+            self.clipboard = arboard::Clipboard::new().ok();
+        }
+        self.clipboard.as_mut()
+    }
+
     fn frame(&mut self, now: f64, proxy: &EventLoopProxy<Call>) -> Option<f64> {
         use wgpu::CurrentSurfaceTexture as Got;
         self.app.update(self.events.drain(..), now);
@@ -129,6 +139,17 @@ impl Open {
                 Request::Recent => recent::save(&self.app.recent),
                 Request::ChooseFile => self.choose(proxy),
                 Request::Close => self.closing = true,
+                Request::Copy(text) => {
+                    if let Some(clipboard) = self.clipboard() {
+                        let _ = clipboard.set_text(text);
+                    }
+                }
+                Request::Paste => {
+                    if let Some(text) = self.clipboard().and_then(|c| c.get_text().ok()) {
+                        self.events.push(Event::Paste(text));
+                        self.window.request_redraw();
+                    }
+                }
             }
         }
         let texture = match self.surface.get_current_texture() {
