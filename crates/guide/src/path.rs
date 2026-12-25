@@ -204,6 +204,15 @@ impl Path {
         self
     }
 
+    /// Takes in advice about the tracks. It never holds anything up.
+    pub fn advised(mut self, mut tips: Vec<Tip>) -> Path {
+        for tip in &mut tips {
+            tip.lesson = tip.lesson.filter(|l| crate::lesson(l).is_some());
+        }
+        self.steps[Stage::Tracks as usize].tips.extend(tips);
+        self
+    }
+
     /// The files for the manufacturer were written, and nothing was changed since.
     pub fn made(mut self) -> Path {
         self.steps[Stage::Make as usize].state = State::Done;

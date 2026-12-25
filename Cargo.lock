@@ -551,6 +551,7 @@ dependencies = [
  "arboard",
  "bytemuck",
  "cosmic-text",
+ "ecad-advice",
  "ecad-board",
  "ecad-compute",
  "ecad-connect",
