@@ -50,6 +50,8 @@ pub struct Finding<K> {
     pub rule: Option<String>,
     pub wanted: Option<Nm>,
     pub actual: Option<Nm>,
+    /// The way that is `actual` long, if that is not simply the gap between the items.
+    pub path: Vec<Pt>,
     /// Someone looked at it and decided that it is fine. Holds what they wrote about it.
     pub excluded: Option<String>,
 }
@@ -79,6 +81,7 @@ impl<K> Finding<K> {
             rule: None,
             wanted: None,
             actual: None,
+            path: Vec::new(),
             excluded: None,
         }
     }

@@ -4,6 +4,7 @@ mod bridges;
 mod chains;
 mod clearance;
 mod courtyards;
+mod creepage;
 mod describe;
 mod disallow;
 mod edge;
@@ -21,6 +22,7 @@ mod outline;
 mod pads;
 mod pairs;
 mod physical;
+mod pile;
 mod report;
 mod sheet;
 mod silk;
@@ -28,6 +30,7 @@ mod site;
 mod sizes;
 mod slivers;
 mod stitches;
+mod surface;
 mod texts;
 mod thermal;
 mod variables;
@@ -49,6 +52,7 @@ type Check = (&'static [Kind], fn(&Site) -> Vec<Finding<Kind>>);
 
 const CHECKS: &[Check] = &[
     (&[Kind::Clearance, Kind::ShortingItems, Kind::TracksCrossing, Kind::HoleClearance], distances),
+    (&[Kind::Creepage], creepage::creepage),
     (&[Kind::UnconnectedItems], ends::gaps),
     (&[Kind::TrackDangling, Kind::ViaDangling], ends::loose),
     (&[Kind::TrackNotCenteredOnVia], ends::off_center),
