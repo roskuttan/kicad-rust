@@ -10,7 +10,7 @@ pub mod advice;
 pub mod around;
 pub mod join;
 mod place;
-mod room;
+pub mod room;
 pub mod rules;
 pub mod suggest;
 pub mod table;

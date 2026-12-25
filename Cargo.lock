@@ -651,6 +651,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-blocks"
+version = "0.1.0"
+dependencies = [
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-helper",
+ "ecad-library",
+ "ecad-neat",
+ "ecad-project",
+ "ecad-schematic",
+ "ecad-sexpr",
+]
+
+[[package]]
 name = "ecad-board"
 version = "0.1.0"
 dependencies = [
@@ -668,6 +682,7 @@ dependencies = [
  "ecad-advice",
  "ecad-arrange",
  "ecad-autoroute",
+ "ecad-blocks",
  "ecad-board",
  "ecad-compute",
  "ecad-drc",
