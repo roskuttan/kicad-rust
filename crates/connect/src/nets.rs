@@ -1,5 +1,5 @@
 use crate::{Conductor, Contacts, Groups, Joins, Piece, pieces};
-use ecad_board::{Board, NetId, Pour};
+use ecad_board::{Board, NetId, Pad, Pour};
 use ecad_rules::Item;
 use ecad_sexpr::NodeId;
 use ecad_shape::item::Outlines;
@@ -82,10 +82,14 @@ fn common_net<'a>(board: &Board, items: impl Iterator<Item = &'a Conductor<'a>>)
 
 /// Pads that a part leaves open may be used for anything.
 pub fn is_real_pad(board: &Board, c: &Conductor) -> bool {
-    let Item::Pad(_, p) = c.item else { return false };
-    let name = &board.nets[c.net.0 as usize];
+    matches!(c.item, Item::Pad(_, p) if !is_free_pad(board, p))
+}
+
+/// Whether a part leaves a pad open, so that it may be used for anything.
+pub fn is_free_pad(board: &Board, p: &Pad) -> bool {
+    let name = &board.nets[p.net.0 as usize];
     let short = name.rsplit('/').next().unwrap_or(name);
     let doc = &board.doc;
-    let kind = doc.find(p.node, "pintype").and_then(|n| doc.arg(n, 0));
-    !(short.starts_with("unconnected-(") && kind.is_some_and(|k| doc.text(k) == "free"))
+    let kind = || doc.find(p.node, "pintype").and_then(|n| doc.arg(n, 0));
+    short.starts_with("unconnected-(") && kind().is_some_and(|k| doc.text(k) == "free")
 }

@@ -9,6 +9,7 @@ use ecad_poly::{PolySet, Polygon, ring_area};
 use ecad_geom::pt;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 /// Which pieces of zones touch what.
 pub(crate) struct Contacts<'s, 'a> {
@@ -32,7 +33,7 @@ impl<'s, 'a> Contacts<'s, 'a> {
             let is_live = net != NetId::NONE && site.copper.contains(layer);
             let copper = fills.get(&(zone, layer)).filter(|_| is_live);
             let pieces = copper.into_iter().flat_map(|c| &c.polygons).enumerate().map(|(index, p)| {
-                let copper = PolySet::from(p.clone()).into();
+                let copper = Arc::new(PolySet::from(p.clone()).into());
                 let piece = Piece { zone, net, layer, index, copper };
                 let mut touched = site.contacts.touched_by(&piece, joins);
                 touched.retain(|&i| site.contacts.items[i as usize].net == net);
