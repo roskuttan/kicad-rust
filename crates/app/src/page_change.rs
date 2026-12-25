@@ -171,6 +171,16 @@ impl Document {
         Ok(())
     }
 
+    /// Goes on with a copy of the design that has one more change, on these pages.
+    pub(crate) fn take_design(&mut self, new: Design, changed: &[usize]) {
+        let kept = self.kept_on_page();
+        let Some(pages) = &mut self.pages else { return };
+        pages.replace(new);
+        self.changed_pages(changed);
+        self.versions.went_on();
+        self.selection = self.found_on_page(&kept);
+    }
+
     /// Takes a change back or makes it again, and shows a sheet with one of its pages.
     pub(crate) fn step_page(&mut self, back: bool) -> Option<String> {
         let kept = self.kept_on_page();

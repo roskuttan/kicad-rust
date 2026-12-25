@@ -11,6 +11,7 @@ use ecad_update::{Options, Report};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 /// Which state of the board is on screen, and which one is in the file.
@@ -92,7 +93,7 @@ impl Document {
         f: impl FnOnce(&mut Edit) -> Result<Option<Vec<NodeId>>, EditError>,
     ) -> Result<(), EditError> {
         let kept = self.kept();
-        let chosen = self.board.edit(label, f)?;
+        let chosen = Arc::make_mut(&mut self.board).edit(label, f)?;
         self.versions.went_on();
         self.redraw();
         self.selection =
@@ -107,12 +108,22 @@ impl Document {
         libraries: &Libraries,
         options: &Options,
     ) -> Result<Report, EditError> {
-        let report = ecad_update::apply(&mut self.board, components, libraries, options)?;
+        let report =
+            ecad_update::apply(Arc::make_mut(&mut self.board), components, libraries, options)?;
         self.versions.went_on();
         self.redraw();
         let new: Vec<Kept> = report.added.iter().map(|n| Kept::Node(*n)).collect();
         self.selection = self.found(&new);
         Ok(report)
+    }
+
+    /// Goes on with a copy of the board that has one more change.
+    pub(crate) fn take_board(&mut self, new: Board) {
+        let kept = self.kept();
+        self.board = Arc::new(new);
+        self.versions.went_on();
+        self.redraw();
+        self.selection = self.found(&kept);
     }
 
     /// Takes the last change back and gives its name.
@@ -136,7 +147,7 @@ impl Document {
 
     fn step(&mut self, f: impl FnOnce(&mut Board) -> Option<String>) -> Option<String> {
         let kept = self.kept();
-        let label = f(&mut self.board)?;
+        let label = f(Arc::make_mut(&mut self.board))?;
         self.redraw();
         self.selection = self.found(&kept);
         Some(label)

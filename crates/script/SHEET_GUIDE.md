@@ -32,7 +32,7 @@ moves the part there. Setting gives the thing back, so it goes on: `u.at(10,20).
 **Find** `part("U1")`, `part("U1B")` for one unit; `parts("R*",value="10k",lib="Device:*",net="GND",sheet="/")`,
 every argument optional, `*` and `?` in patterns; `net("GND")`; `nets("*USB*")`; `wires(net=)`
 `labels("SDA*")` `texts()`; `symbols("*LM358*")` searches the libraries; `selected` is what is selected
-in the window. Wherever a net is wanted, its name does.
+in the window, `parts(selected)` only the parts in it. Wherever a net is wanted, its name does.
 
 **Part** `add("Library:Name","R?",x,y,rot=,mirror=,value=,footprint=,unit=)`; `R?` takes the next number.
 `.at(x,y,rot=)` also takes a point or a pin; `.at(x=5)` keeps y. `.move(dx,dy)` and `.turn(deg)` are
@@ -55,8 +55,8 @@ Few parts in a row: wires. Buses, far apart, on other sheets: labels.
 label or a note has `.text("..")` `.at(x,y)` `.move(dx,dy)` `.rot` `.delete()`. `text("Set to 5 V",x,y,size=2)`, size
 in mm, writes a note. `delete(a,list,...)` deletes many things.
 
-**Sheets** `sheets()`; `sheet()` is the one that new things go on, `on("Power")` chooses another. `.name`
-`.number` `.size` `.box` is what is drawn on, `.parts` `.sheets` below it, `.pins` of its box.
+**Sheets** `sheets()`; `sheet()` is the one that new things go on, at first the top one; `on("Power")`
+chooses another for the rest of the script. `.name` `.number` `.size` `.box` is what is drawn on, `.parts` `.sheets` below it, `.pins` of its box.
 
 ```kern
 # Give each supply pin its capacitor

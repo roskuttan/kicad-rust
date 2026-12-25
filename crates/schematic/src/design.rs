@@ -276,7 +276,11 @@ impl Design {
         let index = self.sheets.len();
         self.sheets.push(sheet);
         let folder = self.pages[page].0.parent().unwrap_or(Path::new("")).to_owned();
-        for i in 0..self.pages[page].1.sheets.len() {
+        // Where numbers are missing, this order counts.
+        let symbols = &self.pages[page].1.sheets;
+        let mut order: Vec<usize> = (0..symbols.len()).collect();
+        order.sort_by_key(|&i| (symbols[i].at.x, symbols[i].at.y, &symbols[i].uuid));
+        for i in order {
             let symbol = &self.pages[page].1.sheets[i];
             let (file, uuid, name) = (symbol.file.clone(), symbol.uuid.clone(), symbol.name.clone());
             // Windows paths appear in shared projects.
@@ -327,6 +331,7 @@ impl Design {
 
     fn sort_sheets(&mut self) {
         let old_numbers = self.pages[self.sheets[0].page].1.page_numbers.clone();
+        let mut own_numbers = Vec::new();
         for i in 0..self.sheets.len() {
             let s = &self.sheets[i];
             // Newer files keep the number in the sheet symbol, by the path of the page it is on.
@@ -337,11 +342,14 @@ impl Design {
             let own = s.parent.and_then(|(parent, symbol)| {
                 of(&self.page(parent).sheets[symbol].page_numbers, &self.sheets[parent].path)
             });
+            own_numbers.push(own.clone().unwrap_or_default());
             let number = own.or_else(|| of(&old_numbers, below_root)).unwrap_or_default();
             self.sheets[i].number = number;
         }
-        self.repair_numbers();
         let mut order: Vec<usize> = (0..self.sheets.len()).collect();
+        order.sort_by(|&a, &b| page_order(&own_numbers[a], &own_numbers[b]));
+        self.repair_numbers(&order);
+        order.sort();
         order.sort_by(|&a, &b| {
             page_order(&self.sheets[a].number, &self.sheets[b].number).then(a.cmp(&b))
         });
@@ -354,11 +362,12 @@ impl Design {
     }
 
     /// Sheets without a number, or with that of an earlier sheet, get the lowest free one.
-    fn repair_numbers(&mut self) {
+    fn repair_numbers(&mut self, order: &[usize]) {
         let mut taken: HashSet<String> = self.sheets.iter().map(|s| s.number.clone()).collect();
         let mut seen = HashSet::new();
         let mut next = 1;
-        for s in &mut self.sheets {
+        for &i in order {
+            let s = &mut self.sheets[i];
             if !s.number.is_empty() && seen.insert(s.number.clone()) {
                 continue;
             }
@@ -370,10 +379,16 @@ impl Design {
         }
     }
 
+    /// The page that has the references of all parts, as files before KiCad 7 do.
+    pub(crate) fn page_with_references(&self) -> Option<usize> {
+        let top = self.sheets.iter().find(|s| s.parent.is_none()).map_or(0, |s| s.page);
+        (self.pages[top].1.version < 20221002).then_some(top)
+    }
+
     fn place_parts(&mut self) {
         let top = self.sheets.iter().find(|s| s.parent.is_none()).map_or(0, |s| s.page);
         let root = &self.pages[top].1;
-        let old: HashMap<&str, &SymbolInstance> = if root.version < 20221002 {
+        let old: HashMap<&str, &SymbolInstance> = if self.page_with_references().is_some() {
             root.symbol_instances.iter().map(|i| (i.path.as_str(), i)).collect()
         } else {
             HashMap::new()

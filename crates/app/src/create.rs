@@ -57,11 +57,19 @@ fn json(text: &str) -> String {
 }
 
 impl App {
-    /// Makes a new project at a place that was chosen, and opens it.
-    pub(crate) fn create(&mut self, path: &Path) {
+    /// Makes a new project at a place that was chosen, and opens it. Gives its schematic.
+    pub(crate) fn create(&mut self, path: &Path) -> Option<PathBuf> {
         match create(path) {
-            Ok(schematic) => self.leave(Next::Open(schematic)),
-            Err(e) => self.tell(format!("Could not make the project: {e}"), true),
+            Ok(schematic) => {
+                // The guide says how to begin.
+                self.guide.greets = Some(schematic.clone());
+                self.leave(Next::Open(schematic.clone()));
+                Some(schematic)
+            }
+            Err(e) => {
+                self.tell(format!("Could not make the project: {e}"), true);
+                None
+            }
         }
     }
 }

@@ -354,30 +354,40 @@ impl Ui {
         run.width / k
     }
 
+    /// Writes text as it is, without marks for names, around the height `y`.
+    pub fn plain(&mut self, x: f32, y: f32, text: &str, style: TextStyle) {
+        let run = self.layout(text, style);
+        let k = self.scale;
+        self.glyphs(&run, x * k, y * k + style.size * k * 0.727 / 2.0, style.color);
+    }
+
     /// Writes text in as many lines as it needs, `step` apart, but not below the area. Gives the
     /// height that was used.
     pub fn paragraph(&mut self, area: Area, text: &str, step: f32, style: TextStyle) -> f32 {
         let mut rest = area;
-        let mut line = String::new();
-        let mut words = text.split_whitespace().peekable();
-        while let Some(word) = words.next() {
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-            let is_last = rest.h < 2.0 * step;
-            let fits =
-                |ui: &mut Ui, next: &str| ui.width(&format!("{line} {next}"), style) <= area.w;
-            let goes_on = words.peek().is_some_and(|next| is_last || fits(self, next));
-            if !goes_on {
-                self.text(rest.cut_top(step), Side::Left, &line, style);
-                line.clear();
-                if is_last {
-                    break;
-                }
-            }
+        let most = (area.h / step).max(1.0) as usize;
+        for line in self.wrapped(text, area.w, most, style) {
+            self.text(rest.cut_top(step), Side::Left, &line, style);
         }
         rest.y - area.y
+    }
+
+    /// Splits text into lines that fit. If there would be more than `most`, the last one is too
+    /// long.
+    pub fn wrapped(&mut self, text: &str, w: f32, most: usize, style: TextStyle) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for word in text.split_whitespace() {
+            let n = lines.len();
+            if let Some(line) = lines.last_mut() {
+                let longer = format!("{line} {word}");
+                if n >= most || self.width(&longer, style) <= w {
+                    *line = longer;
+                    continue;
+                }
+            }
+            lines.push(word.to_owned());
+        }
+        lines
     }
 
     /// Text that is being typed, with its caret. Takes the pointer to put the caret and to pick.
@@ -561,10 +571,16 @@ impl Ui {
 
     /// The button for what one most likely wants.
     pub fn main_button(&mut self, label: &str, area: Area) -> bool {
+        self.main_button_wide(label, area, 0.0)
+    }
+
+    /// The same with room at the right for something else.
+    pub fn main_button_wide(&mut self, label: &str, area: Area, extra: f32) -> bool {
         let r = self.sense(id(("main", label)), area);
         let lit = self.glide(id(("main lit", label)), r.hovered as u8 as f32);
         self.fill(area, theme::SMALL_RADIUS, theme::ACCENT.mix(theme::TEXT, lit * 0.35));
-        self.text(area, Side::Center, label, text(theme::BODY, theme::ON_ACCENT).semibold());
+        let words = Area { w: area.w - extra, ..area };
+        self.text(words, Side::Center, label, text(theme::BODY, theme::ON_ACCENT).semibold());
         r.clicked
     }
 

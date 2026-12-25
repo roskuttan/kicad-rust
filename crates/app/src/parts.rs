@@ -17,6 +17,7 @@ use crate::spots::Spot;
 use crate::theme::{self, Color};
 use crate::trial::Attempt;
 use crate::ui::{Area, Side, id, text};
+use ecad_compute::Compute;
 use ecad_geom::Pt;
 use ecad_library::Symbol;
 use ecad_render::View;
@@ -243,13 +244,18 @@ fn free_names(design: &Design, page: usize, reference: &str) -> Vec<(String, Str
 }
 
 impl Slot {
-    fn want(&mut self, wake: &Wake, read: impl FnOnce() -> Shelf + Send + 'static) {
+    fn want(
+        &mut self,
+        compute: &Compute,
+        wake: &Wake,
+        read: impl FnOnce() -> Shelf + Send + 'static,
+    ) {
         if self.ready.is_some() || self.coming.is_some() {
             return;
         }
         let (send, coming) = channel();
         let wake = wake.clone();
-        std::thread::spawn(move || {
+        compute.pool.spawn(move || {
             if send.send(read()).is_ok() {
                 wake();
             }
@@ -269,14 +275,14 @@ impl Slot {
 
 impl Shelves {
     /// Starts to read the libraries for a project, if that is not done yet.
-    fn want(&mut self, folder: &Path, footprints: bool, wake: &Wake) {
+    fn want(&mut self, folder: &Path, footprints: bool, compute: &Compute, wake: &Wake) {
         if self.folder != folder {
             *self = Shelves { folder: folder.to_owned(), ..Shelves::default() };
         }
         let folder = folder.to_owned();
         match footprints {
-            true => self.footprints.want(wake, move || Shelf::read_footprints(&folder)),
-            false => self.symbols.want(wake, move || Shelf::read(&folder)),
+            true => self.footprints.want(compute, wake, move || Shelf::read_footprints(&folder)),
+            false => self.symbols.want(compute, wake, move || Shelf::read(&folder)),
         }
         self.arrive();
     }
@@ -321,7 +327,13 @@ impl Chooser {
     }
 
     /// Has the chosen one pictured in the background.
-    fn picture(&mut self, shelf: &Arc<Shelf>, doc: Option<&Document>, wake: &Wake) {
+    fn picture(
+        &mut self,
+        shelf: &Arc<Shelf>,
+        doc: Option<&Document>,
+        compute: &Compute,
+        wake: &Wake,
+    ) {
         if let Some((at, answer)) = &self.asked
             && let Ok(sample) = answer.try_recv()
         {
@@ -341,7 +353,7 @@ impl Chooser {
         let here = here.then(|| shelf.symbol(&known, design_of(doc)));
         let (send, answer) = channel();
         let (shelf, wake) = (shelf.clone(), wake.clone());
-        rayon::spawn(move || {
+        compute.pool.spawn(move || {
             let sample = match here {
                 Some(symbol) => symbol.and_then(|s| Sample::symbol(s, known.info)),
                 None => shelf.sample(&known),
@@ -379,9 +391,17 @@ impl App {
         self.drop_tool();
         let Some(doc) = &self.doc else { return };
         let folder = doc.path.parent().map(Path::to_owned).unwrap_or_default();
-        self.shelves.want(&folder, false, &self.wake);
+        self.shelves.want(&folder, false, &self.compute, &self.wake);
         let used = design_of(Some(doc)).map(shelf::used).unwrap_or_default();
         self.choose(if power { Kind::Power } else { Kind::Part }, used);
+    }
+
+    /// The same, looking for something already.
+    pub(crate) fn choose_named(&mut self, power: bool, name: &str) {
+        self.choose_part(power);
+        let Some(c) = &mut self.chooser else { return };
+        c.query.insert(name);
+        c.search(&self.shelves.shelf(&c.kind));
     }
 
     /// Opens the window to choose a footprint for the selected parts.
@@ -407,7 +427,7 @@ impl App {
         let fit = Fit::new(&pages.design, pages.design.sheets[pages.sheet].page, &nodes);
         let counts = shelf::footprints(&pages.design, None);
         let folder = doc.path.parent().map(Path::to_owned).unwrap_or_default();
-        self.shelves.want(&folder, true, &self.wake);
+        self.shelves.want(&folder, true, &self.compute, &self.wake);
         self.drop_tool();
         self.select(parts.into_iter().map(|p| Target::Part(p.0)).collect());
         let kind = Kind::Footprint(fit);
@@ -620,7 +640,7 @@ impl App {
             c.found.len() as f32 * ROW
         });
         c.chosen = chosen;
-        c.picture(&shelf, self.doc.as_ref(), &self.wake);
+        c.picture(&shelf, self.doc.as_ref(), &self.compute, &self.wake);
         self.show_sample(&mut c, &shelf, side);
 
         if self.ui.input.pressed.is_some() && !self.ui.hovers(area) {

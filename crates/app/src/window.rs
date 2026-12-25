@@ -3,9 +3,11 @@
 use crate::app::{App, Request, Wake};
 use crate::gpu::Stage;
 use crate::input::{self, Event, Key};
+use crate::kept::Kept;
+use crate::prefs::{self, Card};
 use crate::question::Next;
 use crate::recent;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -22,6 +24,7 @@ enum Call {
     Redraw,
     Open(PathBuf),
     Create(PathBuf),
+    Cards(Vec<Card>),
 }
 
 /// Opens the window and stays until it is closed.
@@ -53,6 +56,9 @@ struct Shell {
 
 struct Open {
     window: Arc<Window>,
+    instance: wgpu::Instance,
+    /// The graphics card that draws the window.
+    card: Card,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     stage: Stage,
@@ -106,11 +112,18 @@ impl Shell {
         });
         let mut app = App::new([config.width, config.height], window.scale_factor(), wake);
         app.recent = recent::load();
+        app.depth.folder = crate::space::models_folder();
+        app.set_prefs(prefs::load());
+        app.kept = Kept::load();
+        app.home = crate::welcome::home();
         if let Some(file) = &self.file {
             app.open(file.clone());
         }
+        let card = card_of(&adapter, true);
         Ok(Open {
             window,
+            instance,
+            card,
             surface,
             config,
             stage,
@@ -121,6 +134,27 @@ impl Shell {
             closing: false,
         })
     }
+}
+
+fn card_of(adapter: &wgpu::Adapter, draws: bool) -> Card {
+    let info = adapter.get_info();
+    let software = info.device_type == wgpu::DeviceType::Cpu;
+    Card { name: info.name, software, draws }
+}
+
+/// Opens a folder in the file manager of the system.
+fn show_folder(folder: &Path) -> std::io::Result<()> {
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(program).arg(folder).spawn()?;
+    // Nobody else waits for it to end.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 impl Open {
@@ -138,6 +172,14 @@ impl Open {
             match r {
                 Request::Title(name) => self.window.set_title(&name),
                 Request::Recent => recent::save(&self.app.recent),
+                Request::Prefs => prefs::save(&self.app.prefs),
+                Request::FindCards => self.find_cards(proxy),
+                Request::Show(folder) => {
+                    if let Err(e) = show_folder(&folder) {
+                        self.app.tell(format!("The folder cannot be shown: {e}"), true);
+                    }
+                }
+                Request::Keep => self.app.kept.save(),
                 Request::ChooseFile => self.choose(proxy),
                 Request::NameProject => self.name_project(proxy),
                 Request::Close => self.closing = true,
@@ -179,6 +221,22 @@ impl Open {
             self.window.request_redraw();
         }
         self.app.next_change()
+    }
+
+    /// Looks for the graphics cards of the computer, which can take a moment.
+    fn find_cards(&self, proxy: &EventLoopProxy<Call>) {
+        let (instance, own, proxy) = (self.instance.clone(), self.card.clone(), proxy.clone());
+        std::thread::spawn(move || {
+            let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+            let mut cards = vec![own];
+            for card in all.iter().map(|a| card_of(a, false)) {
+                // The same card is found once for each way to talk to it.
+                if !cards.iter().any(|c| c.name == card.name) {
+                    cards.push(card);
+                }
+            }
+            let _ = proxy.send_event(Call::Cards(cards));
+        });
     }
 
     /// Asks for a file. The window goes on meanwhile.
@@ -275,6 +333,7 @@ impl ApplicationHandler<Call> for Shell {
                 open.choosing = false;
                 open.events.push(Event::Create(path));
             }
+            Call::Cards(cards) => open.events.push(Event::Cards(cards)),
         }
         open.window.request_redraw();
     }
@@ -384,8 +443,10 @@ fn key(key: &Pressed) -> Option<Key> {
             NamedKey::End => Key::End,
             NamedKey::PageUp => Key::PageUp,
             NamedKey::PageDown => Key::PageDown,
+            NamedKey::F1 => Key::F1,
             NamedKey::F5 => Key::F5,
             NamedKey::F8 => Key::F8,
+            NamedKey::F9 => Key::F9,
             _ => return None,
         },
         _ => return None,

@@ -37,6 +37,24 @@ fn a_group_moves_once() {
 }
 
 #[test]
+fn a_new_item_joins_the_group_of_another() {
+    let mut b = board(NAMED);
+    let old = b.tracks[1].node;
+    let new = b.edit("Cut", |e| {
+        let new = e.add("(segment (start 5 0) (end 6 0) (width 0.2) (layer \"F.Cu\") (uuid \"s3\"))")?;
+        e.join_group(new, old)?;
+        e.delete(&[old])?;
+        Ok(new)
+    });
+    let out = text(&b);
+    assert!(out.contains("(members \"s1\" \"s3\")"), "{out}");
+    // Things outside of groups stay alone.
+    let label = b.texts[0].node;
+    b.edit("Join", |e| e.join_group(new.unwrap(), label)).unwrap();
+    assert_eq!(text(&b), out);
+}
+
+#[test]
 fn part_of_a_footprint_moves_on_the_board() {
     let mut b = board(NAMED);
     let label = b.footprints[0].texts[0].node;

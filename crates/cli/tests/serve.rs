@@ -129,3 +129,44 @@ fn works_on_a_board() {
     c.end();
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
+
+const PAGE: &str = r#"(kicad_sch (version 20250114) (generator "x") (uuid "a0") (paper "A4") (lib_symbols) MORE)"#;
+
+/// A top sheet with another one below it.
+fn sheets(test: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("ecad-serve-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let sheet = r#"(sheet (at 127 127) (size 25.4 12.7) (uuid "a1") (property "Sheetname" "Power" (at 0 0 0))
+        (property "Sheetfile" "power.kicad_sch" (at 0 0 0)))"#;
+    std::fs::write(folder.join("top.kicad_sch"), PAGE.replace("MORE", sheet)).unwrap();
+    std::fs::write(folder.join("power.kicad_sch"), PAGE.replace("a0", "b0").replace("MORE", "")).unwrap();
+    folder
+}
+
+#[test]
+fn works_on_a_schematic() {
+    let folder = sheets("sheets");
+    let (top, power) = (folder.join("top.kicad_sch"), folder.join("power.kicad_sch"));
+    let before = std::fs::read_to_string(&top).unwrap();
+    let mut c = Client::new(&top);
+    let a = c.ask("initialize", json!({}));
+    assert!(a["result"]["instructions"].as_str().unwrap().ends_with("The schematic is top.kicad_sch."));
+    assert!(c.tool("guide", json!({})).contains("on(\"Power\")"));
+    assert_eq!(c.tool("save", json!({})), "nothing changed");
+    assert_eq!(c.run("# Supply\non(\"Power\")\npower(\"GND\",[20,20])"), "ok\nchanged, not saved yet");
+    assert_eq!(c.edit("[20,20]", "[20,30]"), "ok\nchanged, not saved yet");
+    let places = "[p.at for p in sheet(\"Power\").labels]";
+    assert!(c.run(places).starts_with("error: line 1: "));
+    assert_eq!(c.run("sheet(\"Power\").box[1]>20"), "sheet(\"Power\").box[1]>20 = True");
+    // Only the file that changed is written.
+    assert_eq!(c.tool("save", json!({})), "saved power.kicad_sch");
+    assert_eq!(std::fs::read_to_string(&top).unwrap(), before);
+    assert!(std::fs::read_to_string(&power).unwrap().contains("\"power:GND\""));
+    assert_eq!(c.tool("undo", json!({})), "took back: Supply");
+    std::fs::write(&power, "(kicad_sch)").unwrap();
+    assert!(c.tool("save", json!({})).starts_with("error: power.kicad_sch was changed by another program"));
+    assert!(c.tool("save", json!({"as": "x.kicad_sch"})).contains("without as"));
+    assert!(c.tool("picture", json!({"sheet": "Powr"})).starts_with("error: there is no sheet Powr"));
+    c.end();
+    std::fs::remove_dir_all(folder).unwrap();
+}

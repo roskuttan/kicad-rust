@@ -2,10 +2,16 @@
 
 mod board;
 mod drawing;
+mod guide;
+mod loose;
+mod make;
 mod parts;
 mod person;
+mod prefs;
 mod project;
 mod schematic;
+mod scripts;
 mod sketch;
+mod space;
 mod typing;
 mod update;

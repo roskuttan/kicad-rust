@@ -22,12 +22,17 @@ impl BoardWorld<'_, '_> {
                 refuse(format!("there is no part {name}"), fix)
             }
             "parts" => {
-                let pattern = c.text("pattern");
+                let (pattern, among) = match c.take("pattern") {
+                    Some(d @ Datum::List(_)) => (None, Some(self.parts_among(d)?)),
+                    Some(Datum::Text(t)) => (Some(t), None),
+                    _ => (None, None),
+                };
                 let side = c.text("side").map(|s| Self::side(&s)).transpose()?;
                 let value = c.text("value");
                 let net = self.net_argument(&mut c)?.map(|n| self.net_id(&n));
                 let is_wanted = |f: &&Footprint| {
                     pattern.as_ref().is_none_or(|p| fits(p, f.reference()))
+                        && among.as_ref().is_none_or(|all| all.contains(&f.node))
                         && side.is_none_or(|s| f.side == s)
                         && value.as_ref().is_none_or(|v| fits(v, f.value()))
                         && net.is_none_or(|n| f.pads.iter().any(|p| Some(p.net) == n))
@@ -47,6 +52,22 @@ impl BoardWorld<'_, '_> {
                 Ok(list(pairs.into_iter().map(|p| list(p.map(|n| self.thing(PART, n))))))
             }
         }
+    }
+
+    /// The parts in a list of things. A pad stands for its part.
+    fn parts_among(&mut self, d: Datum) -> Result<Vec<NodeId>, Refusal> {
+        let mut things = Vec::new();
+        flatten(d, &mut things);
+        let mut parts = Vec::new();
+        for d in things {
+            let Datum::Thing(t) = d else { continue };
+            if matches!(t.kind, PART | PAD)
+                && let Spot::Part(i) | Spot::Pad(i, _) = self.spot(t)?
+            {
+                parts.push(self.board().footprints[i].node);
+            }
+        }
+        Ok(parts)
     }
 
     pub(super) fn of_part(&mut self, t: Thing, mut c: Call) -> Result<Datum, Refusal> {

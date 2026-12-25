@@ -45,7 +45,7 @@ pub(crate) struct Way<'a> {
 }
 
 impl Way<'_> {
-    fn of(&self, p: Pt) -> Pt {
+    pub fn of(&self, p: Pt) -> Pt {
         self.steps.iter().fold(p, |p, s| s.point(p, self.about)) + self.by
     }
 

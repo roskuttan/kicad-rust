@@ -124,6 +124,8 @@ pub(crate) struct Wish {
     pub level: bool,
     /// Goes the other way around.
     pub flip: bool,
+    /// Where the part before came from, seen from the last corner. It does not go back there.
+    pub back: Pt,
 }
 
 /// The corners of a wire with level and upright parts, with its end. It leaves pins straight and
@@ -145,7 +147,12 @@ pub(crate) fn way(from: Spot, to: Spot, wish: Wish) -> Vec<Pt> {
     let last = to.out.map(|o| level(o, pt(-d.x, -d.y)));
     let first = match from.out {
         Some(o) => level(o, d),
-        None => last.map_or(wish.level, |l| !l),
+        None => {
+            let first = last.map_or(wish.level, |l| !l);
+            let returns = |a: i32, b: i32| a as i64 * b as i64 > 0;
+            let (x, y) = (returns(wish.back.x, d.x), returns(wish.back.y, d.y));
+            if first { !x } else { y }
+        }
     };
     let first = first != wish.flip;
     if last == Some(first) {
@@ -170,7 +177,7 @@ mod tests {
     use super::*;
 
     const G: i32 = PAGE_GRID as i32;
-    const WISH: Wish = Wish { level: true, flip: false };
+    const WISH: Wish = Wish { level: true, flip: false, back: Pt { x: 0, y: 0 } };
 
     fn at(x: i32, y: i32) -> Spot {
         Spot::free(pt(x * G, y * G))
@@ -200,6 +207,11 @@ mod tests {
         assert_eq!(z, [(4, 0), (4, 4), (8, 4)]);
         assert_eq!(corners(at(0, 0), pin(4, 4, left), WISH), [(0, 4), (4, 4)]);
         assert_eq!(corners(pin(0, 0, up), at(4, -4), WISH), [(0, -4), (4, -4)]);
+        // Nor back over the part before, also where that needs one more corner.
+        let back = |x, y| Wish { back: pt(x, y), ..WISH };
+        assert_eq!(corners(at(0, 0), at(4, 4), back(9, 0)), [(0, 4), (4, 4)]);
+        let z = corners(at(0, 0), pin(8, 4, left), back(0, 9));
+        assert_eq!(z, [(4, 0), (4, 4), (8, 4)]);
         // Not back over the symbol.
         assert_eq!(corners(pin(0, 0, right), at(-4, 4), WISH), [(0, 4), (-4, 4)]);
     }

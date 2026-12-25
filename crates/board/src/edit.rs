@@ -338,6 +338,25 @@ impl Edit<'_> {
         Ok(node)
     }
 
+    /// Puts an item into the group that `like` is in, if there is one.
+    pub fn join_group(&mut self, node: NodeId, like: NodeId) -> Result<(), EditError> {
+        let doc = &mut self.board.doc;
+        let (Some(new), Some(old)) = (id(doc, node), id(doc, like)) else { return Ok(()) };
+        let member = |g: NodeId| {
+            let members = doc.find(g, "members")?;
+            let member = doc.args(members).find(|&m| doc.text(m) == *old)?;
+            Some((g, member))
+        };
+        let mut groups = doc.args(doc.root()).filter(|&n| is_group(doc, n));
+        let Some((group, member)) = groups.find_map(member) else { return Ok(()) };
+        drop(groups);
+        let copy = doc.copy(member);
+        doc.set_str(copy, &new);
+        doc.insert_after(member, copy);
+        self.changed.insert(group);
+        Ok(())
+    }
+
     // ---- values ----------------------------------------------------------------------------
 
     /// The width of a track or of a drawing's line.
@@ -511,7 +530,7 @@ impl Edit<'_> {
     }
 
     /// The name of a layer in this file, which may be one of the user's own in old files.
-    pub(crate) fn layer_name(&self, layer: Layer) -> String {
+    pub fn layer_name(&self, layer: Layer) -> String {
         let official = layer.name();
         let layers = &self.board.names.layers;
         if layers.get(&official) == Some(&layer) {

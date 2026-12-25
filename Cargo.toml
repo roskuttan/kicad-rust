@@ -16,6 +16,7 @@ ecad-project = { path = "crates/project" }
 ecad-barcode = { path = "crates/barcode" }
 ecad-board = { path = "crates/board" }
 ecad-schematic = { path = "crates/schematic" }
+ecad-route = { path = "crates/route" }
 ecad-rules = { path = "crates/rules" }
 ecad-text = { path = "crates/text" }
 ecad-scene = { path = "crates/scene" }
@@ -25,13 +26,18 @@ ecad-poly = { path = "crates/poly" }
 ecad-shape = { path = "crates/shape" }
 ecad-solid = { path = "crates/solid" }
 ecad-space = { path = "crates/space" }
+ecad-render3d = { path = "crates/render3d" }
+ecad-compute = { path = "crates/compute" }
 ecad-connect = { path = "crates/connect" }
 ecad-congest = { path = "crates/congest" }
 ecad-spice = { path = "crates/spice" }
 ecad-guide = { path = "crates/guide" }
+ecad-simulate = { path = "crates/simulate" }
 ecad-library = { path = "crates/library" }
 ecad-roles = { path = "crates/roles" }
 ecad-update = { path = "crates/update" }
+ecad-signal = { path = "crates/signal" }
+ecad-intent = { path = "crates/intent" }
 ecad-script = { path = "crates/script" }
 ecad-import = { path = "crates/import" }
 ecad-altium = { path = "crates/altium" }

@@ -55,6 +55,8 @@ pub struct Sample {
 pub struct Frame<'a> {
     pub view: View,
     pub grid: Option<Grid>,
+    /// The board in 3D, in the size of the window. It takes the place of the grid and the parts.
+    pub space: Option<wgpu::TextureView>,
     /// Layers and opacity of each [`Part`].
     pub parts: [(Vec<Paint>, f32); PARTS],
     /// How far the selection is from its place on the board.
@@ -106,6 +108,8 @@ pub struct Stage {
     lay: wgpu::RenderPipeline,
     grid: wgpu::Buffer,
     grid_bind: wgpu::BindGroup,
+    /// For a picture that lies where it is.
+    whole: wgpu::Buffer,
     quads: wgpu::RenderPipeline,
     window: wgpu::Buffer,
     letters: wgpu::Texture,
@@ -172,6 +176,9 @@ impl Stage {
         };
         let grid = buffer("grid", 32, wgpu::BufferUsages::UNIFORM);
         let window = buffer("window", 16, wgpu::BufferUsages::UNIFORM);
+        let whole = buffer("whole", 16, wgpu::BufferUsages::UNIFORM);
+        let place = PlaceUniform { offset: [0.0; 2], scale: 1.0, opacity: 1.0 };
+        queue.write_buffer(&whole, 0, bytemuck::bytes_of(&place));
         let letters = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("letters"),
             size: wgpu::Extent3d { width: ATLAS, height: ATLAS, depth_or_array_layers: 1 },
@@ -279,6 +286,7 @@ impl Stage {
             lay,
             grid,
             grid_bind,
+            whole,
             quads,
             window,
             letters,
@@ -301,6 +309,15 @@ impl Stage {
         let picture = &mut self.pictures[part as usize];
         picture.model = model;
         picture.drawn = None;
+    }
+
+    /// Leaves some items out of a part, which are in order. `scene` is what it shows.
+    pub fn hide(&mut self, part: Part, scene: &Scene, items: &[u32]) {
+        let picture = &mut self.pictures[part as usize];
+        if let Some(model) = &mut picture.model {
+            model.hide(scene, items);
+            picture.drawn = None;
+        }
     }
 
     /// How long the board took to draw last time.
@@ -335,6 +352,7 @@ impl Stage {
             self.queue().write_buffer(&self.pictures[i].place, 0, bytemuck::bytes_of(&place));
         }
         self.upload(&frame);
+        let space = frame.space.as_ref().map(|view| self.bind_picture(view, &self.whole));
 
         let mut encoder = self.device().create_command_encoder(&Default::default());
         {
@@ -358,6 +376,10 @@ impl Stage {
                 pass.draw(0..3, 0..1);
             }
             pass.set_pipeline(&self.lay);
+            if let Some(space) = &space {
+                pass.set_bind_group(1, space, &[]);
+                pass.draw(0..3, 0..1);
+            }
             for (picture, (_, opacity)) in self.pictures.iter().zip(&frame.parts) {
                 if let Some(drawn) = &picture.drawn
                     && *opacity > 0.0
@@ -382,6 +404,24 @@ impl Stage {
         }
         self.queue().submit([encoder.finish()]);
         blurred
+    }
+
+    fn bind_picture(&self, picture: &wgpu::TextureView, place: &wgpu::Buffer) -> wgpu::BindGroup {
+        self.renderer.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("picture"),
+            layout: &self.picture_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(picture),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry { binding: 2, resource: place.as_entire_binding() },
+            ],
+        })
     }
 
     /// Draws a part again if it changed. Gives `true` if it was put off.

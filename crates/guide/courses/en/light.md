@@ -3,6 +3,26 @@ short: Your first board: a connector, a resistor and a lamp. From an empty page 
 minutes: 15
 level: 1
 
+```figure 132x88
+box board 4,4 124,80 6
+line copper 3 24,30 24,18 50,18
+line copper 3 78,18 100,18 100,36
+line copper 3 24,54 24,70 100,70 100,52
+flow warning 24,30 24,18 100,18 100,70 24,70 24,54
+frame silk 14,20 20,44 2
+dot metal 24,30 6
+dot paper 24,30 2.5
+dot metal 24,54 6
+dot paper 24,54 2.5
+box metal 46,13 8,10 1
+box metal 74,13 8,10 1
+frame silk 52,12 24,12 1
+dot error 100,44 12
+dot warning 100,44 6
+text center silk 64,33 R1
+text center silk 64,54 LED
+```
+
 ## Put down an LED
 goal: part Device:LED*
 do: place LED
@@ -13,7 +33,7 @@ Press A, or the button here, and search for LED. Click on the page to put it dow
 goal: part Device:R|Device:R_US|Device:R_Small*
 do: place R
 lesson: led
-It keeps the LED from burning out. Put it to the left of the LED. R rotates it while it hangs on the pointer.
+It keeps the LED from burning out. Put it beside the LED. R rotates it while it hangs on the pointer.
 
 ## Add a connector for the power
 goal: part Connector*:*01x02*|Device:Battery*
@@ -31,7 +51,7 @@ Click the end of a pin, then the end of the other one. The first pin of the conn
 goal: joined Device:R*.* Device:LED*.*
 do: wire
 lesson: led
-Connect the other end of the resistor to the LED. Current enters the LED at A and leaves it at K.
+Connect the other end of the resistor to the LED. Current flows the way the triangle points: in at A, out at K.
 
 ## Close the loop
 goal: joined Connector*:*|Device:Battery*.* Device:LED*.K or joined Connector*:*|Device:Battery*.* Device:R*.*

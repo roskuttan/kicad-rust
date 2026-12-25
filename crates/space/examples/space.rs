@@ -1,5 +1,6 @@
 //! Tells what boards look like in space: `cargo run --release -p ecad-space --example space -- BOARDS`
 
+use ecad_compute::{Choice, Compute};
 use ecad_library::Places;
 use ecad_space::{Finder, Shelf, Space};
 use std::path::Path;
@@ -25,7 +26,8 @@ fn main() {
         let space = Space::new(&board, &mut finder);
         let built = ms(start);
         let start = Instant::now();
-        let mut shelf = Shelf::new(std::env::var_os("ECAD_MODELS").map(Into::into), || {});
+        let compute = Compute::new(Choice::default());
+        let mut shelf = Shelf::new(std::env::var_os("ECAD_MODELS").map(Into::into), compute, || {});
         shelf.fetch(&board, &space);
         shelf.finish();
         let b = &space.body;

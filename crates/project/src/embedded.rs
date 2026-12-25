@@ -1,11 +1,16 @@
 //! Files that are stored inside a schematic or board.
 
-use ecad_sexpr::Doc;
+use ecad_sexpr::{Doc, NodeId};
 use std::io::Read;
 
 /// The content of the file `name`. It is packed with Zstandard and written in base 64.
 pub fn embedded_file(doc: &Doc, name: &str) -> Option<Vec<u8>> {
-    let all = doc.find(doc.root(), "embedded_files")?;
+    embedded_file_in(doc, doc.root(), name)
+}
+
+/// The same for a file that is inside a symbol or footprint.
+pub fn embedded_file_in(doc: &Doc, node: NodeId, name: &str) -> Option<Vec<u8>> {
+    let all = doc.find(node, "embedded_files")?;
     let named = |f: &_| {
         doc.find(*f, "name").and_then(|n| doc.arg(n, 0)).is_some_and(|n| doc.text(n) == name)
     };
