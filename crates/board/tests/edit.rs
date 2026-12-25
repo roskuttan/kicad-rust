@@ -160,3 +160,46 @@ fn older_files_number_their_nets_and_name_their_layers() {
     b.undo();
     assert_eq!(text(&b), before);
 }
+
+#[test]
+fn an_edit_sees_what_it_did() {
+    let mut b = board(NAMED);
+    let before = text(&b);
+    let (track, part) = (b.tracks[0].node, b.footprints[0].node);
+    let work = |e: &mut ecad_board::Edit| {
+        e.translate(&[part], pt(1_000_000, 0))?;
+        e.set_net(track, "New")?;
+        assert_eq!(e.board().footprints[0].transform.translate, pt(10_000_000, 10_000_000));
+        assert_eq!(e.refresh().footprints[0].transform.translate, pt(11_000_000, 10_000_000));
+        let via = e.add("(via (at 1 2) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"A\"))")?;
+        assert_eq!(e.refresh().vias.len(), 1);
+        e.translate(&[via], pt(0, 1_000_000))?;
+        e.delete(&[track])
+    };
+    b.edit("Work", work).unwrap();
+    assert_eq!((b.vias[0].position, b.tracks.len()), (pt(1_000_000, 3_000_000), 1));
+    assert_eq!(b.undo().as_deref(), Some("Work"));
+    assert_eq!((text(&b), b.vias.len(), b.tracks.len()), (before.clone(), 0, 2));
+    assert_eq!(b.footprints[0].transform.translate, pt(10_000_000, 10_000_000));
+    b.redo();
+    assert_eq!((b.vias.len(), b.tracks.len()), (1, 1));
+    b.undo();
+
+    let mut b = board(NAMED);
+    for stop in [true, false] {
+        if stop {
+            let r = b.edit("Work", |e| {
+                work(e)?;
+                e.refresh();
+                Err::<(), _>(EditError::Stopped)
+            });
+            assert!(matches!(r, Err(EditError::Stopped)));
+        } else {
+            b.try_out(work).unwrap();
+        }
+        assert_eq!((&text(&b), b.vias.len(), b.tracks.len()), (&before, 0, 2));
+        assert_eq!(b.nets, ["", "A"]);
+        assert_eq!(b.footprints[0].transform.translate, pt(10_000_000, 10_000_000));
+        assert_eq!(b.next_undo(), None);
+    }
+}
