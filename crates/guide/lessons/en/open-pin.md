@@ -16,6 +16,6 @@ text left error 153,53 forgotten?
 
 The data sheet says what an unused pin needs. Unused inputs of logic chips must often be tied to supply or ground, because an open input can flip by itself. Unused outputs can stay open.
 
-try: Press X and click the end of a pin to mark it as unused.
+try: Press {Unused} and click the end of a pin to mark it as unused.
 
 see: net, outputs

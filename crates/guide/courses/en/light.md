@@ -27,7 +27,7 @@ text center silk 64,54 LED
 goal: part Device:LED*
 do: place LED
 lesson: schematic
-Press A, or the button here, and search for LED. Click on the page to put it down, then press Esc.
+Press {Part}, or the button here, and search for LED. Click on the page to put it down, then press Esc.
 
 ## Add a resistor
 goal: part Device:R|Device:R_US|Device:R_Small*

@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::icons::Icon;
 use crate::panels::{BAR, SIDE};
+use crate::search::Names;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_guide::{Block, Drawn, Figure, Pencil, lesson};
@@ -40,6 +41,7 @@ impl App {
         rest.h -= 8.0;
 
         let time = self.now;
+        let names = self.names();
         let mut next = None;
         self.ui.scrolled("lesson", rest, |ui, at| {
             let mut body = Area { h: 1e5, ..at.inset(PAD, 0.0) };
@@ -48,7 +50,7 @@ impl App {
             let short = text(14.0, theme::TEXT);
             body.y += ui.paragraph(body, &shown.short, 20.0, short) + 14.0;
             for block in &shown.blocks {
-                body.y += draw_block(ui, body, block, rest, time) + 14.0;
+                body.y += draw_block(ui, body, block, rest, time, &names) + 14.0;
             }
             if !shown.see.is_empty() {
                 let quiet = text(theme::SMALL, theme::FAINT);
@@ -81,12 +83,12 @@ impl App {
 }
 
 /// Draws a part of a lesson and gives its height.
-fn draw_block(ui: &mut Ui, at: Area, block: &Block, seen: Area, time: f64) -> f32 {
+fn draw_block(ui: &mut Ui, at: Area, block: &Block, seen: Area, time: f64, names: &Names) -> f32 {
     let body = text(theme::BODY, theme::QUIET.mix(theme::TEXT, 0.45));
     match block {
-        Block::Text(t) => ui.paragraph(at, t, STEP, body),
-        Block::Rule(t) => boxed(ui, at, "Rule of thumb", t, theme::WARNING),
-        Block::Try(t) => boxed(ui, at, "Try it", t, theme::ACCENT),
+        Block::Text(t) => ui.paragraph(at, &names.with_keys(t), STEP, body),
+        Block::Rule(t) => boxed(ui, at, "Rule of thumb", &names.with_keys(t), theme::WARNING),
+        Block::Try(t) => boxed(ui, at, "Try it", &names.with_keys(t), theme::ACCENT),
         Block::Figure(f) => {
             let area = Area { h: f.size[1] + 16.0, ..at };
             if area.bottom() > seen.y && area.y < seen.bottom() {

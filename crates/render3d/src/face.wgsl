@@ -18,13 +18,8 @@ fn vertex(@location(0) at: vec2<f32>) -> Face {
     return out;
 }
 
-struct Out {
-    @location(0) color: vec4<f32>,
-    @builtin(sample_mask) samples: u32,
-}
-
 @fragment
-fn fragment(in: Face) -> Out {
+fn fragment(in: Face) -> @location(0) vec4<f32> {
     let here = vec2<i32>(in.clip.xy);
     let c = textureLoad(layers, here, 0);
     let h = textureLoad(holes, here, 0);
@@ -72,12 +67,11 @@ fn fragment(in: Face) -> Out {
 
     var light = shade(in.at, up, n, s);
     light = mix(light, frame.accent.rgb, h.b * 0.55);
-    var out: Out;
-    out.color = vec4(develop(light), 1.0);
-    // Holes take away as many of the pixel's four samples as they cover.
-    let gone = u32(round(open * 4.0));
-    out.samples = array<u32, 5>(15u, 13u, 9u, 8u, 0u)[min(gone, 4u)];
-    return out;
+    if open > 0.995 {
+        discard;
+    }
+    // Holes take away as many of the pixel's samples as they cover.
+    return vec4(develop(light), 1.0 - open);
 }
 
 fn height(at: vec2<i32>, has_mask: bool) -> f32 {

@@ -517,6 +517,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-advice"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-guide",
+ "ecad-intent",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-app"
 version = "0.1.0"
 dependencies = [
@@ -546,6 +563,7 @@ dependencies = [
  "pollster 0.4.0",
  "rayon",
  "rfd",
+ "serde_json",
  "wgpu",
  "winit",
  "zeno",
@@ -590,6 +608,7 @@ dependencies = [
 name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
  "ecad-arrange",
  "ecad-board",
  "ecad-fab",
@@ -603,7 +622,10 @@ dependencies = [
  "ecad-schematic",
  "ecad-script",
  "ecad-sexpr",
+ "ecad-shape",
  "ecad-signal",
+ "ecad-sim",
+ "ecad-simulate",
  "ecad-update",
  "png",
  "rayon",
@@ -908,8 +930,10 @@ dependencies = [
  "ecad-library",
  "ecad-project",
  "ecad-schematic",
+ "ecad-sim",
  "ecad-spice",
  "ecad-text",
+ "serde_json",
 ]
 
 [[package]]

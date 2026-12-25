@@ -145,6 +145,17 @@ impl Lines {
         search(range, ohms, |w| Some(self.pair(place, w, gap)?.differential))
     }
 
+    /// The width within `range` that gives a pair `ohms` while the middles of its tracks stay `apart`.
+    pub fn pair_width_at(
+        &self,
+        place: &Place,
+        ohms: f64,
+        apart: Nm,
+        range: RangeInclusive<Nm>,
+    ) -> Option<Nm> {
+        search(range, ohms, |w| Some(self.pair(place, w, apart - w)?.differential))
+    }
+
     /// The gap within `range` that gives a pair of this width `ohms` between its tracks.
     pub fn pair_gap_for(
         &self,

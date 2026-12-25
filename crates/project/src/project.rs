@@ -26,6 +26,8 @@ pub struct Project {
     pub board_frame: String,
     pub classes: NetClasses,
     pub numbers: NumberRules,
+    /// The file with the simulations of the schematic. Empty if there is none.
+    pub workbook: String,
 }
 
 /// How solder mask and paste differ from the copper, in millimetres. Boards say this themselves,
@@ -160,6 +162,7 @@ impl Project {
             board_frame: String::new(),
             classes: NetClasses::default(),
             numbers: NumberRules::default(),
+            workbook: String::new(),
         }
     }
 
@@ -209,6 +212,7 @@ impl Project {
         }
         self.page_frame = text(&sch["page_layout_descr_file"]);
         self.board_frame = text(&json["pcbnew"]["page_layout_descr_file"]);
+        self.workbook = text(&sch["ngspice"]["workbook_filename"]);
         self.drawing.take(&sch["drawing"]);
         self.numbers = NumberRules::read(sch);
         // KiCad 6 had one value for both.

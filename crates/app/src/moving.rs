@@ -1,6 +1,6 @@
 //! Changing what is selected: moving it with the pointer, turning, flipping and so on.
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::camera::Point;
 use crate::change::{Editable, middle, nearest};
 use crate::document::{Document, Target};
@@ -713,7 +713,9 @@ impl App {
             _ => "",
         };
         let flips = if on_page { "mirrors" } else { "flips" };
-        Some(format!("{what}{}   Δ {x}, {y}   R turns, F {flips}, {tracks}Esc cancels", m.title))
+        let [turn, flip] = [Command::Turn, Command::Swap].map(|c| self.keys_for(c));
+        let keys = format!("{turn} turns, {flip} {flips}, {tracks}Esc cancels");
+        Some(format!("{what}{}   Δ {x}, {y}   {keys}", m.title))
     }
 }
 

@@ -272,7 +272,7 @@ impl App {
         let short = || lesson(stage.lesson()).map_or(String::new(), |l| l.short.clone());
         if let Some((i, tip)) = self.guide.tip().and_then(|i| Some((i, step.tips.get(i)?))) {
             all.push(Piece::Title(tip.title.clone()));
-            all.push(Piece::Says(tip.says.clone()));
+            all.push(Piece::Says(self.names().with_keys(&tip.says)));
             all.push(Piece::Buttons(buttons(tip, i)));
             if step.tips.len() > 1 {
                 let rows = step.tips.iter().map(|t| (t.level, t.title.clone())).collect();
@@ -280,7 +280,7 @@ impl App {
             }
         } else if let Some(next) = next {
             all.push(Piece::Title(next.title));
-            all.push(Piece::Says(next.says));
+            all.push(Piece::Says(self.names().with_keys(&next.says)));
             let command = App::command_for(next.act);
             let mut row: Vec<_> =
                 command.map(|(l, c)| (l.to_owned(), Click::Run(c))).into_iter().collect();
@@ -329,7 +329,7 @@ impl App {
             head(format!("step {} of {total}", i + 1)),
             Piece::Progress(i, total),
             Piece::Title(task.title.clone()),
-            Piece::Says(task.says.clone()),
+            Piece::Says(self.names().with_keys(&task.says)),
         ];
         let label = match &task.act {
             Do::Place(_) | Do::Power(_) => "Find it",
@@ -450,7 +450,7 @@ impl App {
                 for (i, (label, does)) in all.iter().enumerate() {
                     let style = text(theme::BODY, theme::TEXT).semibold();
                     let keys = match does {
-                        Click::Run(c) | Click::Settle(_, c) => c.keys(),
+                        Click::Run(c) | Click::Settle(_, c) => self.keys_for(*c),
                         _ => "",
                     };
                     let small = text(theme::SMALL, theme::ON_ACCENT.fade(0.65)).medium();

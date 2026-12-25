@@ -30,8 +30,9 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `library` | All symbols and footprints of the KiCad libraries in one small file inside the program, a search that understands order numbers and typing mistakes, and the libraries of a project |
 | `spice` | SPICE netlists and model libraries, read as ngspice reads them |
-| `simulate` | the circuit of a schematic with the models of its parts, as a SPICE netlist |
+| `simulate` | the circuit of a schematic with the models of its parts: as a SPICE netlist, or simulated, with signals such as `P(U1)` and measurements |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
+| `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, and the right widths |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
 | `cli` | The `ecad` command |
@@ -42,6 +43,7 @@ cargo run --release -p ecad-app -- project.kicad_pro
 cargo run --release -p ecad-cli -- draw board.kicad_pcb board.png
 cargo run --release -p ecad-cli -- draw project.kicad_sch page.png
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
+cargo run --release -p ecad-cli -- simulate project.kicad_sch --run ".tran 1u 10m" --measure "RMS V(/out)"
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern

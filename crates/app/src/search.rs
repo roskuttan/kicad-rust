@@ -1,7 +1,8 @@
 //! One search for everything: parts, nets, layers and commands.
 
-use crate::app::Command;
+use crate::app::{App, Command};
 use crate::document::{Document, Goal, Target};
+use crate::origin::{Origin, Word};
 use crate::pages::Pages;
 use ecad_board::NetId;
 use ecad_scene::Surface;
@@ -20,23 +21,61 @@ pub enum Action {
 pub struct Entry {
     pub kind: &'static str,
     pub title: String,
+    /// What another tool calls it, if that was searched for.
+    pub also: String,
     pub note: String,
     pub action: Action,
 }
 
+/// How the commands are called and which keys they have for the one who searches.
+pub struct Names {
+    pub origin: Origin,
+    pub keys: Vec<(Command, &'static str)>,
+}
+
+impl Names {
+    /// Fills in the keys of commands, which stand in a text as `{Wire}`.
+    pub fn with_keys(&self, said: &str) -> String {
+        let of = |name: &str| {
+            let all = self.keys.iter();
+            all.filter(|(c, _)| format!("{c:?}") == name).map(|k| k.1).find(|k| !k.is_empty())
+        };
+        let mut whole = String::new();
+        let mut rest = said;
+        while let Some((before, after)) = rest.split_once('{') {
+            let Some((name, after)) = after.split_once('}') else { break };
+            whole += before;
+            // Everything can be found by its name.
+            whole += of(name).or(of("Search")).unwrap_or_default();
+            rest = after;
+        }
+        whole + rest
+    }
+}
+
+impl App {
+    pub fn names(&self) -> Names {
+        let keys = Command::ALL.iter().map(|&c| (c, self.keys_for(c))).collect();
+        Names { origin: self.origin(), keys }
+    }
+}
+
 /// The entries that fit `query`, the best first.
-pub fn find(doc: Option<&Document>, query: &str) -> Vec<Entry> {
+pub fn find(doc: Option<&Document>, names: &Names, query: &str) -> Vec<Entry> {
     let query = query.trim().to_lowercase();
     let mut found: Vec<(i32, Entry)> = Vec::new();
-    for &c in Command::ALL {
+    for &(c, keys) in &names.keys {
         if !c.fits(doc) {
             continue;
         }
         let title = c.title(doc).to_owned();
-        let score = if query.is_empty() { Some(0) } else { score(&query, &title) };
+        let own = if query.is_empty() { Some(0) } else { score(&query, &title) };
+        let word = other_word(&query, c, names.origin).filter(|(s, _)| own.is_none_or(|o| o < *s));
+        let score = word.as_ref().map(|w| w.0).or(own);
         if let Some(score) = score {
-            let note = c.keys().to_owned();
-            found.push((score, Entry { kind: "Command", title, note, action: Action::Run(c) }));
+            let also = word.map_or(String::new(), |w| w.1);
+            let (note, action) = (keys.to_owned(), Action::Run(c));
+            found.push((score, Entry { kind: "Command", title, also, note, action }));
         }
     }
     if let Some(doc) = doc.filter(|_| !query.is_empty()) {
@@ -51,6 +90,7 @@ pub fn find(doc: Option<&Document>, query: &str) -> Vec<Entry> {
                 let entry = Entry {
                     kind: "Part",
                     title: f.reference().to_owned(),
+                    also: String::new(),
                     note: f.value().to_owned(),
                     action: Action::Select(Goal::Here(Target::Part(i as u32))),
                 };
@@ -69,6 +109,7 @@ pub fn find(doc: Option<&Document>, query: &str) -> Vec<Entry> {
                 let entry = Entry {
                     kind: "Net",
                     title: name.to_owned(),
+                    also: String::new(),
                     note: match pads.count() {
                         1 => "1 pad".to_owned(),
                         n => format!("{n} pads"),
@@ -81,7 +122,8 @@ pub fn find(doc: Option<&Document>, query: &str) -> Vec<Entry> {
         for r in &doc.layers {
             if let Some(score) = score(&query, &r.name) {
                 let (title, action) = (r.name.clone(), Action::Layer(r.surface));
-                found.push((score, Entry { kind: "Layer", title, note: String::new(), action }));
+                let (also, note) = (String::new(), String::new());
+                found.push((score, Entry { kind: "Layer", title, also, note, action }));
             }
         }
     }
@@ -94,6 +136,24 @@ pub fn find(doc: Option<&Document>, query: &str) -> Vec<Entry> {
     }
     found.truncate(MOST);
     found.into_iter().map(|(_, e)| e).collect()
+}
+
+/// What people or another tool call a command, if it fits the query. The words of the tool that
+/// one comes from count more.
+fn other_word(query: &str, command: Command, origin: Origin) -> Option<(i32, String)> {
+    if query.is_empty() {
+        return None;
+    }
+    let words = Word::all().filter(|w| w.command == command);
+    let scored = words.filter_map(|w| {
+        let less = match w.is_from(origin) {
+            true => 20,
+            false if w.is_common() => 60,
+            false => 250,
+        };
+        Some((score(query, w.word)? - less, w))
+    });
+    scored.max_by_key(|s| s.0).map(|(score, w)| (score, w.told(origin)))
 }
 
 /// Parts, nets and sheets of a whole schematic.
@@ -114,7 +174,8 @@ fn on_pages(doc: &Document, pages: &Pages, query: &str, found: &mut Vec<(i32, En
         if let Some(score) = score(query, &title).max(other).max(name) {
             let note = format!("{value}  {}", sheet(p.sheet)).trim().to_owned();
             let action = Action::Select(pages.part_goal(p));
-            found.push((score, Entry { kind: "Part", title, note, action }));
+            let also = String::new();
+            found.push((score, Entry { kind: "Part", title, also, note, action }));
         }
     }
     for (i, net) in (1..).zip(&pages.nets.all) {
@@ -130,6 +191,7 @@ fn on_pages(doc: &Document, pages: &Pages, query: &str, found: &mut Vec<(i32, En
             let entry = Entry {
                 kind: if net.members.is_empty() { "Net" } else { "Bus" },
                 title: name.to_owned(),
+                also: String::new(),
                 note: match (pins.count(), net.members.len()) {
                     (_, n) if n > 0 => format!("{n} nets"),
                     (1, _) => "1 pin".to_owned(),
@@ -145,6 +207,7 @@ fn on_pages(doc: &Document, pages: &Pages, query: &str, found: &mut Vec<(i32, En
             let entry = Entry {
                 kind: "Sheet",
                 title: s.own_name.clone(),
+                also: String::new(),
                 note: format!("page {}", s.number),
                 action: Action::Select(Goal::Sheet(i)),
             };
@@ -156,7 +219,9 @@ fn on_pages(doc: &Document, pages: &Pages, query: &str, found: &mut Vec<(i32, En
 /// The last part of a net's path is what people call it.
 fn net_score(query: &str, name: &str) -> Option<i32> {
     let short = name.rsplit('/').next().unwrap_or(name);
-    score(query, short).max(score(query, name).map(|s| s - 50))
+    let score = score(query, short).max(score(query, name).map(|s| s - 50));
+    // Names that nobody gave come after all others.
+    score.map(|s| if short.starts_with("Net-(") { s - 600 } else { s })
 }
 
 /// How well `text` fits a query in lower case. Higher is better.
