@@ -17,6 +17,9 @@ use std::collections::HashMap;
 /// Copper that is poured anew moves a little.
 const SLACK: Nm = 100_000;
 
+/// Openings of the solder mask are larger than what they are for.
+const SLACK_OF_MASK: Nm = 500_000;
+
 pub(crate) struct Near<'s, 'a> {
     site: &'s Site<'a>,
     items: OnceCell<HashMap<NodeId, Item<'a>>>,
@@ -34,9 +37,10 @@ impl<'s, 'a> Near<'s, 'a> {
 
     /// Whether all things that a finding is about are near this place, too.
     pub fn is_at(&self, finding: &Finding<Kind>, place: Pt) -> bool {
-        let reach = finding.wanted.unwrap_or(0).max(0) + SLACK;
-        finding.items.len() > 1
-            && finding.items.iter().all(|i| self.item(i.node).is_some_and(|i| self.has_part_at(i, place, reach)))
+        let is_mask = matches!(finding.kind, Kind::SolderMaskBridge | Kind::SilkOverCopper);
+        let slack = if is_mask { SLACK_OF_MASK } else { SLACK };
+        let reach = finding.wanted.unwrap_or(0).max(0) + slack;
+        finding.items.iter().all(|i| self.item(i.node).is_some_and(|i| self.has_part_at(i, place, reach)))
     }
 
     fn has_part_at(&self, item: Item, place: Pt, reach: Nm) -> bool {

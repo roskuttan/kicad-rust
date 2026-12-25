@@ -10,6 +10,7 @@ use ecad_geom::Pt;
 use ecad_rules::{Item, matches_ignoring_case};
 use ecad_scene::shown;
 use ecad_schematic::{Component, ComponentVariant, Terminal};
+use ecad_sexpr::NodeId;
 use std::collections::{HashMap, HashSet};
 
 /// Nets without a name of their own start with one of these.
@@ -82,11 +83,11 @@ impl<'a> Wanted<'a> {
     }
 
     fn value(&self) -> &'a str {
-        self.varied("Value").unwrap_or(&self.c.value)
+        self.varied("Value").unwrap_or(&self.c.value).trim()
     }
 
     fn footprint(&self) -> &'a str {
-        self.varied("Footprint").filter(|id| !id.is_empty()).unwrap_or(&self.c.footprint)
+        self.varied("Footprint").map(str::trim).filter(|id| !id.is_empty()).unwrap_or(self.c.footprint.trim())
     }
 
     /// What is written about a part besides its name, value and footprint.
@@ -101,6 +102,15 @@ impl<'a> Wanted<'a> {
             }
         }
         all.retain(|(name, _)| !OTHERS.contains(name));
+        for name in ALWAYS_THERE {
+            if !all.iter().any(|(n, _)| *n == name) {
+                all.push((name, ""));
+            }
+        }
+        // The schematic drops the space around the texts of fields that every part has.
+        for (_, value) in all.iter_mut().filter(|(name, _)| ALWAYS_THERE.contains(name)) {
+            *value = value.trim();
+        }
         all
     }
 
@@ -161,12 +171,23 @@ fn text(site: &Site, f: &Footprint, t: &Text) -> String {
     shown(&t.text, site.board, Some(f), &t.layer.name())
 }
 
+/// Fields that each part and each footprint has, also if the file leaves them out.
+const ALWAYS_THERE: [&str; 2] = ["Datasheet", "Description"];
+
 /// The first field that differs gives the message, as in KiCad, and all of them the details.
 fn fields<'a>(report: &mut Report<'_, 'a>, c: &Wanted, f: &'a Footprint) {
     let of_board = |name: &str| f.texts.iter().find(|t| t.field.as_deref() == Some(name));
+    // KiCad 6 and 7 have them without a place, and one under another name.
+    let doc = &report.site.board.doc;
+    let without_place = |name: &str| {
+        let old = if name == "Description" { "ki_description" } else { name };
+        let is_it = |n: &NodeId| doc.arg(*n, 0).is_some_and(|a| [name, old].contains(&&*doc.text(a)));
+        doc.find_all(f.node, "property").find(is_it).and_then(|n| doc.arg(n, 1)).map(|v| doc.text(v).into_owned())
+    };
     let mut differ = Vec::new();
     for (name, value) in c.fields() {
-        let Some(own) = of_board(name).map(|t| text(report.site, f, t)) else {
+        let own = of_board(name).map(|t| text(report.site, f, t)).or_else(|| without_place(name));
+        let Some(own) = own.or_else(|| ALWAYS_THERE.contains(&name).then(String::new)) else {
             differ.push(format!("Missing symbol field '{name}' in footprint"));
             continue;
         };

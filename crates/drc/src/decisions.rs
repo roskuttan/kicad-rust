@@ -8,8 +8,9 @@ use crate::site::Site;
 use crate::{Finding, Kind, Severity};
 use ecad_board::Board;
 use ecad_rules::Settings;
+use rayon::prelude::*;
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 
 /// The form of board settings in KiCad 7 to 10. From the next one on, exclusions are objects, and
@@ -109,26 +110,33 @@ impl Decisions {
 
     /// Decides that a finding is fine, and why. Later checks still tell it, as excluded.
     pub fn exclude(&mut self, finding: &Finding<Kind>, comment: &str) {
-        self.excluded.retain(|e| !e.fits(finding) && !(e.has_same_pair(finding) && e.is_outgrown(finding)));
+        self.excluded.retain(|e| !e.fits(finding) && !(e.has_same_items(finding) && e.is_outgrown(finding)));
         self.excluded.push(Exclusion::new(finding, comment));
     }
 
     /// Takes back that a finding is fine.
     pub fn include(&mut self, finding: &Finding<Kind>) {
-        self.excluded.retain(|e| !e.fits(finding) && !e.has_same_pair(finding));
+        let is_here = self.excluded.iter().any(|e| e.fits(finding));
+        self.excluded.retain(|e| if is_here { !e.fits(finding) } else { !e.has_same_items(finding) });
     }
 
     /// Notes in findings what was decided about them. Those that became worse since are open again.
     pub(crate) fn mark(&self, site: &Site, findings: &mut [Finding<Kind>]) {
         let near = Near::new(site);
-        let mut by_kind: HashMap<Kind, Vec<&Exclusion>> = HashMap::new();
-        for e in &self.excluded {
-            by_kind.entry(e.kind()).or_default().push(e);
+        let mut by_kind: HashMap<Kind, Vec<usize>> = HashMap::new();
+        for (i, e) in self.excluded.iter().enumerate() {
+            by_kind.entry(e.kind()).or_default().push(i);
         }
-        for f in findings {
-            let Some(all) = by_kind.get(&f.kind) else { continue };
-            let is_same = |e: &Exclusion| e.fits(f) || (e.has_same_pair(f) && near.is_at(f, e.at()));
-            let same: Vec<&&Exclusion> = all.iter().filter(|e| is_same(e)).collect();
+        let of_kind = |f: &Finding<Kind>| by_kind.get(&f.kind).into_iter().flatten().copied();
+        let same = |f: &Finding<Kind>| of_kind(f).filter(|&i| self.excluded[i].fits(f)).collect();
+        let here: Vec<Vec<usize>> = findings.par_iter().map(same).collect();
+        // What was accepted at one place says nothing about a second one while the first is there.
+        let taken: HashSet<usize> = here.iter().flatten().copied().collect();
+        for (f, here) in findings.iter_mut().zip(here) {
+            let is_same = |e: &Exclusion| e.has_same_items(f) && (e.is_of_opening() || near.is_at(f, e.at()));
+            let others = || of_kind(f).filter(|i| !taken.contains(i) && is_same(&self.excluded[*i]));
+            let same: Vec<usize> = if here.is_empty() { others().collect() } else { here };
+            let same: Vec<&Exclusion> = same.into_iter().map(|i| &self.excluded[i]).collect();
             if let Some(e) = same.iter().find(|e| !e.is_outgrown(f)) {
                 f.excluded = Some(e.comment.clone());
             } else if let Some((then, now)) = same.first().and_then(|e| e.actual).zip(f.actual) {

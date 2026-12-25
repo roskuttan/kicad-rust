@@ -88,6 +88,73 @@ fn a_finding_comes_back_after_a_change_for_the_worse() {
     assert_eq!(sizes.as_object().unwrap().values().collect::<Vec<_>>(), [&json!(100_000), &json!(50_000)]);
 }
 
+/// KiCad can have another place for a finding that somebody accepted there.
+#[test]
+fn what_is_fine_in_kicad_is_fine_here() {
+    let [a, b, c] = [1, 2, 3].map(|n| format!("a0000000-0000-4000-8000-00000000000{n}"));
+    let with = |marks: Value| {
+        let settings = json!({ "meta": { "version": 2 }, "drc_exclusions": marks });
+        words(&with_project("kicad", &json!({ "board": { "design_settings": settings } })))
+    };
+    let fine = Some(String::new());
+    let near = json!([format!("clearance|5550000|5400000|{b}|{a}")]);
+    assert_eq!(with(near), [fine.clone(), None]);
+    let far = json!([format!("clearance|5550000|9400000|{a}|{b}")]);
+    assert_eq!(with(far), [None, None]);
+    let of_others = json!([format!("clearance|5550000|5400000|{a}|{c}")]);
+    assert_eq!(with(of_others), [None, None]);
+}
+
+/// Two things can be too close to each other at two places, and one of them may be fine.
+#[test]
+fn one_place_says_nothing_about_another() {
+    let zone = r#"(footprint "x" (layer "F.Cu") (uuid "f0000000-0000-4000-8000-000000000001") (at 5 5)
+        (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers "*.Cu") (net "A")
+            (uuid "a0000000-0000-4000-8000-000000000001")))
+        (zone (net "B") (layers "F.Cu" "B.Cu") (uuid "a0000000-0000-4000-8000-000000000002") (hatch edge 0.5)
+            (connect_pads (clearance 0.2)) (min_thickness 0.2) (fill yes)
+            (polygon (pts (xy 0 0) (xy 10 0) (xy 10 10) (xy 0 10)))
+            (filled_polygon (layer "F.Cu") (pts (xy 5.6 1) (xy 9 1) (xy 9 9) (xy 5.6 9)))
+            (filled_polygon (layer "B.Cu") (pts (xy 1 1) (xy 4.4 1) (xy 4.4 9) (xy 1 9))))"#;
+    let board = board("two", "", zone);
+    std::fs::write(board.path.with_extension("kicad_pro"), "{}").unwrap();
+    let found = gaps(&board);
+    assert_eq!(found.iter().map(|f| f.layer.as_deref().unwrap()).collect::<Vec<_>>(), ["B.Cu", "F.Cu"]);
+    let mut decisions = Decisions::of(&board);
+    decisions.exclude(&found[0], "");
+    decisions.save(&board).unwrap();
+    assert_eq!(words(&board), [Some(String::new()), None]);
+}
+
+/// Boards of KiCad 5 have tracks without ids, and what is about a whole board has none either.
+#[test]
+fn things_without_ids_are_known_too() {
+    let track = |y: f64, net: &str| {
+        format!(r#"(segment (start 2 {y}) (end 8 {y}) (width 0.2) (layer "F.Cu") (net "{net}"))"#)
+    };
+    let items = |more: &str| track(2.0, "A") + &track(2.3, "B") + &track(5.0, "C") + &track(5.3, "D") + more;
+    let kinds = [Kind::Clearance, Kind::InvalidOutline];
+    let look = |more: &str| {
+        let mut board = board("no_ids", "", &items(more));
+        board.path = board.path.with_file_name("no_ids.kicad_pcb");
+        let found = check(board.clone(), false).findings;
+        (board, found.into_iter().filter(|f| kinds.contains(&f.kind)).collect::<Vec<_>>())
+    };
+    let (board, found) = look("");
+    let _ = std::fs::remove_file(board.path.with_extension("kicad_pro"));
+    assert_eq!(found.len(), 3);
+    let mut decisions = Decisions::of(&board);
+    let outline = found.iter().find(|f| f.kind == Kind::InvalidOutline).unwrap();
+    decisions.exclude(outline, "Only a part");
+    decisions.exclude(found.iter().find(|f| f.kind == Kind::Clearance).unwrap(), "");
+    decisions.save(&board).unwrap();
+    // The middle of the board is elsewhere now.
+    let (_, found) = look(&track(9.0, "E"));
+    let told: Vec<_> = found.iter().map(|f| (f.kind, f.excluded.as_deref())).collect();
+    assert!(told.contains(&(Kind::InvalidOutline, Some("Only a part"))), "{told:?}");
+    assert!(told.contains(&(Kind::Clearance, Some(""))) && told.contains(&(Kind::Clearance, None)), "{told:?}");
+}
+
 #[test]
 fn what_nobody_knows_stays_in_the_file() {
     let unknown = json!({ "marker": { "error_type": "DRCET_FROM_THE_FUTURE" }, "comment": "c" });

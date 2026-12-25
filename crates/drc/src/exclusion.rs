@@ -39,19 +39,21 @@ fn has_layer(kind: Kind) -> bool {
 
 impl Mark {
     fn of(f: &Finding<Kind>) -> Mark {
-        let is_nowhere = f.items.is_empty() && f.at == Pt::default();
+        let ids = f.items.iter().map(|i| i.uuid.to_lowercase());
+        let mut items: Vec<String> = ids.filter(|i| is_id(i)).collect();
+        // Of the whole board, whose middle moves with all that is on it.
+        let is_nowhere = items.is_empty() && (f.at == Pt::default() || f.kind == Kind::InvalidOutline);
         let in_frame = f.items.is_empty()
             && !is_nowhere
             && matches!(f.kind, Kind::UnresolvedVariable | Kind::GenericWarning | Kind::GenericError);
-        let ids = f.items.iter().map(|i| i.uuid.to_lowercase());
-        let mut items: Vec<String> = ids.filter(|i| is_id(i)).collect();
         // KiCad tells only the last item of these, we all of them.
         if matches!(f.kind, Kind::SkewOutOfRange | Kind::TooManyVias) {
             items.drain(..items.len().saturating_sub(1));
         }
         let layer = || f.layer.clone().unwrap_or_else(|| Layer::F_CU.name());
         let says = is_nowhere.then(|| f.message.clone());
-        Mark { kind: f.kind, at: f.at, items, layer: has_layer(f.kind).then(layer), in_frame, says }
+        let at = if is_nowhere { Pt::default() } else { f.at };
+        Mark { kind: f.kind, at, items, layer: has_layer(f.kind).then(layer), in_frame, says }
     }
 
     /// One that has neither items nor a place, nor words.
@@ -74,16 +76,18 @@ impl Mark {
         // Older files only name the first two.
         let named = if has_one_item(self.kind) { 1 } else { 2 };
         let has_all = self.items.len() >= found.items.len().min(named);
+        // Files of KiCad 5 have no ids, so there it is the place alone.
+        let has_same_items = has_all && self.items.iter().all(|i| found.items.contains(i));
         self.kind == found.kind
             && self.in_frame == found.in_frame
             && self.says == found.says
             && (any_layer || self.layer == found.layer)
-            && (self.in_frame || (has_all && self.items.iter().all(|i| found.items.contains(i))))
+            && (self.in_frame || found.items.is_empty() || has_same_items)
     }
 
-    fn is_near(&self, found: &Mark) -> bool {
+    fn is_near(&self, place: Pt) -> bool {
         let near = if self.in_frame { NEAR_IN_FRAME } else { NEAR };
-        self.at.distance(found.at) <= f64::from(near)
+        self.at.distance(place) <= f64::from(near)
     }
 
     /// `KEY|X|Y|ITEM|ITEM`, and for some kinds the layer.
@@ -326,14 +330,28 @@ impl Exclusion {
     }
 
     pub fn fits(&self, finding: &Finding<Kind>) -> bool {
-        let found = Mark::of(finding);
-        self.mark.has_same(&found) && self.mark.is_near(&found)
+        let is_near = self.mark.says.is_some() || self.mark.is_near(finding.at);
+        is_near && self.mark.has_same(&Mark::of(finding))
     }
 
-    /// Whether it is about the same two things, wherever they are too close to each other. KiCad
-    /// may have another place for them, or copper was poured anew since.
-    pub fn has_same_pair(&self, finding: &Finding<Kind>) -> bool {
-        finding.items.len() > 1 && self.mark.has_same(&Mark::of(finding))
+    /// Whether it is about the same things, wherever they are too close to each other. KiCad may
+    /// have another place for them, or copper was poured anew since.
+    pub fn has_same_items(&self, finding: &Finding<Kind>) -> bool {
+        let has = |id: &String| finding.items.iter().any(|i| i.uuid.eq_ignore_ascii_case(id));
+        if !self.mark.items.iter().all(has) {
+            return false;
+        }
+        let found = Mark::of(finding);
+        // What is wrong with one thing alone can be so at several places, and one of them may be
+        // fine. These two are only about looks and paper.
+        let is_harmless = matches!(finding.kind, Kind::SilkOverCopper | Kind::MalformedCourtyard);
+        (found.items.len() > 1 || is_harmless && !found.items.is_empty()) && self.mark.has_same(&found)
+    }
+
+    /// Whether it names an opening of the solder mask and the two things in it. These can be far
+    /// from each other, and are at one place only. KiCad 10 does not name the third.
+    pub fn is_of_opening(&self) -> bool {
+        self.mark.kind == Kind::SolderMaskBridge && self.mark.items.len() > 2
     }
 
     /// Whether the same has become worse since. A track can grow towards its neighbour while the
@@ -410,14 +428,14 @@ mod tests {
         let own = Exclusion::new(&f, "");
         let mut moved = f.clone();
         moved.at.x += 2 * NEAR;
-        assert!(own.fits(&f) && !own.fits(&moved) && own.has_same_pair(&moved));
+        assert!(own.fits(&f) && !own.fits(&moved) && own.has_same_items(&moved));
         for other in [
             finding(Kind::StarvedThermal, Some(Layer::B_CU), &[ID, OTHER]),
             finding(Kind::StarvedThermal, Some(Layer::F_CU), &[ID]),
             finding(Kind::StarvedThermal, Some(Layer::F_CU), &[ID, ID]),
             finding(Kind::Clearance, Some(Layer::F_CU), &[ID, OTHER]),
         ] {
-            assert!(!own.fits(&other) && !own.has_same_pair(&other), "{other:?}");
+            assert!(!own.fits(&other) && !own.has_same_items(&other), "{other:?}");
         }
     }
 

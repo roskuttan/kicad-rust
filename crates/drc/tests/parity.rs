@@ -135,6 +135,18 @@ fn all_fields_that_differ_are_listed() {
 }
 
 #[test]
+fn some_fields_are_always_there() {
+    // KiCad 6 has fields without a place, and the description under another name.
+    let old = r#"(property "Maker" "Any") (property "ki_description" "Small")"#;
+    let part = footprint("R1").replace(r#"(property "Maker" "Any" (at 0 0) (layer "F.Fab"))"#, old);
+    let found = found("old", &part, &[component("R1")]);
+    assert_eq!(messages(&found), ["Field 'Description' differs (PCB: 'Small', Schematic: '')"]);
+    let mut spaced = component("R1");
+    spaced.fields.push(("Description".to_owned(), " Small\n".to_owned()));
+    assert!(self::found("spaced", &part, &[spaced]).is_empty());
+}
+
+#[test]
 fn pads_belong_on_the_nets_of_their_pins() {
     assert_eq!(changed(r#"(net "B")"#, r#"(net "C")"#), ["Pad net (C) doesn't match net given by schematic (B)"]);
     assert_eq!(changed(r#"(net "B")"#, ""), ["Pad missing net given by schematic (B)"]);
