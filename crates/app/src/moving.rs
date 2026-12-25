@@ -474,6 +474,7 @@ impl App {
 
     pub(crate) fn after_change(&mut self) {
         self.drag = None;
+        (self.typing, self.menu) = (None, None);
         self.changed.all();
         self.retitle();
     }

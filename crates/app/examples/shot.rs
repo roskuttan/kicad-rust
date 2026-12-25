@@ -99,6 +99,8 @@ fn key(name: &str) -> Outcome<Key> {
         ("home", ..) => Key::Home,
         ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,
+        ("up", ..) => Key::Up,
+        ("backspace", ..) => Key::Backspace,
         ("pageup", ..) => Key::PageUp,
         ("pagedown", ..) => Key::PageDown,
         (_, Some(c), None) => Key::Letter(c),

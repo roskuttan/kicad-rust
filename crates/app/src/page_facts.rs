@@ -3,11 +3,10 @@
 use crate::document::{Document, Goal, Target};
 use crate::facts::{Facts, Link, Unit, connected, degrees};
 use crate::pages::{Owner, Pages, What};
+use crate::settings::shape_name;
 use ecad_board::NetId;
 use ecad_scene::Source;
-use ecad_schematic::{
-    DrawingKind, Field, Item, LabelKind, Mirror, Part, PinKind, Power, Shape, unescape,
-};
+use ecad_schematic::{DrawingKind, Field, Item, LabelKind, Mirror, Part, PinKind, Power, unescape};
 
 impl Document {
     pub(crate) fn page_facts(&self, pages: &Pages, t: Target, unit: Unit) -> Facts {
@@ -23,7 +22,7 @@ impl Document {
                         LabelKind::Hierarchical => "Label to the sheet above",
                     };
                     let has_shape = l.kind != LabelKind::Local;
-                    let rows = has_shape.then(|| ("Shape", shape(l.shape).to_owned()));
+                    let rows = has_shape.then(|| ("Shape", shape_name(l.shape).to_owned()));
                     Facts {
                         kind: kind.to_owned(),
                         title: unescape(&l.text),
@@ -85,16 +84,25 @@ impl Document {
             Some(Mirror::UpsideDown) => format!("{}, upside down", degrees(angle as f64)),
             Some(Mirror::LeftRight) => format!("{}, mirrored", degrees(angle as f64)),
         };
-        let no = |on: bool| if on { String::new() } else { "no".to_owned() };
+        let yes = |on: bool| {
+            if power {
+                ""
+            } else if on {
+                "yes"
+            } else {
+                "no"
+            }
+            .to_owned()
+        };
         let mut rows = vec![
             ("Value", unescape(&part.value)),
             ("Symbol", unescape(&s.lib_id)),
             ("X", unit.length(s.at.x as f64)),
             ("Y", unit.length(s.at.y as f64)),
             ("Rotation", turn),
-            ("Fitted", no(!s.dnp)),
-            ("In the parts list", no(s.in_bom || power)),
-            ("On the board", no(s.on_board || power)),
+            ("Fitted", yes(!s.dnp)),
+            ("In the parts list", yes(s.in_bom)),
+            ("On the board", yes(s.on_board)),
         ];
         rows.retain(|r| !r.1.is_empty());
         let own = |f: &&Field| f.name != "Reference" && f.name != "Value";
@@ -126,7 +134,7 @@ impl Document {
                 false => pages.design.reference_with_unit(part),
             },
             rows,
-            fields: fields(pages, &more),
+            fields: own_fields(pages, &more, !power),
             links_title: if power { "Net" } else { "Pins" }.to_owned(),
             links,
         }
@@ -145,7 +153,7 @@ impl Document {
             .collect();
         links.extend(s.pins.iter().map(|p| Link {
             label: unescape(&p.name),
-            note: shape(p.shape).to_owned(),
+            note: shape_name(p.shape).to_owned(),
             target: Goal::There(pages.sheet, Source::Node(p.node)),
         }));
         let mut rows = vec![("File", s.file.clone())];
@@ -255,7 +263,8 @@ impl Document {
                 let s = &page.sheets[sheet as usize];
                 let p = &s.pins[pin as usize];
                 let mut facts = titled("Sheet pin", unescape(&p.name));
-                facts.rows = vec![("Shape", shape(p.shape).to_owned()), ("Sheet", s.name.clone())];
+                facts.rows =
+                    vec![("Shape", shape_name(p.shape).to_owned()), ("Sheet", s.name.clone())];
                 let below = pages.below(Owner::Sheet(sheet)).and_then(|below| {
                     let labels = &pages.design.page(below).labels;
                     let is_it = |l: &&ecad_schematic::Label| {
@@ -330,20 +339,15 @@ fn value(pages: &Pages, f: &Field, o: Owner) -> String {
 
 /// The fields that say something, with their names.
 fn fields(pages: &Pages, all: &[Field]) -> Vec<(String, String)> {
-    all.iter()
-        .map(|f| (f.name.clone(), pages.design.shown(&unescape(&f.value), pages.sheet, all)))
-        .filter(|(_, v)| !v.trim().is_empty() && v != "~")
-        .collect()
+    own_fields(pages, all, false)
 }
 
-fn shape(s: Shape) -> &'static str {
-    match s {
-        Shape::Input => "input",
-        Shape::Output => "output",
-        Shape::Bidirectional => "both ways",
-        Shape::TriState => "three states",
-        Shape::Passive => "passive",
-    }
+/// The same, and with `place` also the footprint if there is none yet.
+fn own_fields(pages: &Pages, all: &[Field], place: bool) -> Vec<(String, String)> {
+    all.iter()
+        .map(|f| (f.name.clone(), pages.design.shown(&unescape(&f.value), pages.sheet, all)))
+        .filter(|(n, v)| (place && n == "Footprint") || (!v.trim().is_empty() && v != "~"))
+        .collect()
 }
 
 fn kind(k: PinKind) -> &'static str {

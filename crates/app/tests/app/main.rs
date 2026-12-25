@@ -4,3 +4,4 @@ mod board;
 mod person;
 mod project;
 mod schematic;
+mod typing;

@@ -9,7 +9,9 @@ use crate::moving::{Moving, Step};
 use crate::pages::is_fill;
 use crate::panels::Palette;
 use crate::project::{Half, LoadingHalf, file_of};
+use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
+use crate::settings::Setting;
 use crate::text::Letters;
 use crate::theme;
 use crate::ui::{Area, Ui};
@@ -44,6 +46,10 @@ pub enum Request {
     /// A board was opened, so the list of recent ones is new.
     Recent,
     Close,
+    /// Puts text on the clipboard.
+    Copy(String),
+    /// Wants the text of the clipboard, as `Event::Paste`.
+    Paste,
 }
 
 macro_rules! commands {
@@ -81,6 +87,8 @@ commands! {
     Lock "Lock or unlock" "L",
     Fit "Show the whole board" "Home",
     ZoomToSelection "Zoom to selection" "Z",
+    Edit "Change the name or text" "E",
+    Value "Change the value" "V",
     Flip "Flip the board over" "Shift F",
     SelectNet "Select the whole net" "N",
     OpenSheet "Open the selected sheet" "Enter",
@@ -192,6 +200,11 @@ pub struct App {
     pub take_tracks: bool,
     pub unit: Unit,
     pub panels: bool,
+    /// A setting that is being typed in the side panel.
+    pub(crate) typing: Option<Typing>,
+    pub(crate) menu: Option<Menu>,
+    /// The key that opened a field. The letter it types is not for the field.
+    opened_by: Option<Key>,
     pub notice: Option<Notice>,
     pub recent: Vec<PathBuf>,
     pub file_over: bool,
@@ -231,6 +244,9 @@ impl App {
             take_tracks: true,
             unit: Unit::default(),
             panels: true,
+            typing: None,
+            menu: None,
+            opened_by: None,
             notice: None,
             recent: Vec::new(),
             file_over: false,
@@ -349,6 +365,7 @@ impl App {
         {
             doc.selection = targets;
             self.changed.selection = true;
+            (self.typing, self.menu) = (None, None);
         }
     }
 
@@ -390,12 +407,17 @@ impl App {
         self.show_sheet(pages.sheet.saturating_add_signed(by).min(last));
     }
 
-    fn open_selected_sheet(&mut self) {
-        let below = self.doc.as_ref().and_then(|d| match (&d.pages, d.selection.as_slice()) {
+    /// The sheet behind the sheet symbol that is selected.
+    fn on_sheet_symbol(&self) -> Option<usize> {
+        let doc = self.doc.as_ref()?;
+        match (&doc.pages, doc.selection.as_slice()) {
             (Some(pages), [Target::Part(p)]) => pages.below(pages.owner(*p)),
             _ => None,
-        });
-        match below {
+        }
+    }
+
+    fn open_selected_sheet(&mut self) {
+        match self.on_sheet_symbol() {
             Some(sheet) => self.show_sheet(sheet),
             None => self.tell("Select a sheet first".to_owned(), false),
         }
@@ -485,6 +507,8 @@ impl App {
             Command::Swap => self.turn_or_flip(Step::Flip),
             Command::Delete => self.delete(),
             Command::Lock => self.lock_or_unlock(),
+            Command::Edit => self.begin_with(&[]),
+            Command::Value => self.begin_with(&[Setting::Value, Setting::Width, Setting::Words]),
             Command::Fit => {
                 let area = self.doc.as_ref().map_or(Rect::EMPTY, Document::outline);
                 self.camera.fly(area, self.insets(), 1.0);
@@ -599,11 +623,23 @@ impl App {
                     self.camera.zoom_now(factor, p);
                 }
             }
-            Event::Key(key) => self.key(key),
+            Event::Key(key) => {
+                let before = self.takes_text();
+                self.key(key);
+                self.opened_by = (!before && self.takes_text()).then_some(key);
+            }
+            Event::Paste(t) => {
+                if self.takes_text() {
+                    self.ui.input.text.push_str(&t);
+                }
+            }
             Event::KeyUp(Key::Space) => self.space = false,
             Event::KeyUp(_) => {}
             Event::Text(t) => {
-                if self.palette.is_some() && !self.ui.input.mods.command {
+                let mut letters = t.chars().flat_map(char::to_lowercase);
+                let first = letters.next().filter(|_| letters.next().is_none());
+                let echo = first.is_some() && self.opened_by.take() == first.map(Key::Letter);
+                if self.takes_text() && !self.ui.input.mods.command && !echo {
                     self.ui.input.text.push_str(&t);
                 }
             }
@@ -629,7 +665,29 @@ impl App {
     }
 
     pub(crate) fn over_ui(&self) -> bool {
-        self.ui.covered || self.palette.is_some() || self.question.is_some()
+        self.ui.covered || self.palette.is_some() || self.question.is_some() || self.menu.is_some()
+    }
+
+    /// Whether letters are typed into something, and are not commands.
+    fn takes_text(&self) -> bool {
+        self.palette.is_some() || self.typing.is_some()
+    }
+
+    /// Copies what is picked in the open field, takes it out, or puts something in.
+    fn use_clipboard(&mut self, key: Key) {
+        if key == Key::Letter('v') {
+            return self.requests.push(Request::Paste);
+        }
+        let palette = self.palette.as_mut().map(|p| p.query_mut());
+        let Some(line) = palette.or(self.typing.as_mut().map(|t| &mut t.line)) else { return };
+        let picked = line.text()[line.picked()].to_owned();
+        if picked.is_empty() {
+            return;
+        }
+        if key == Key::Letter('x') {
+            line.insert("");
+        }
+        self.requests.push(Request::Copy(picked));
     }
 
     fn key(&mut self, key: Key) {
@@ -637,6 +695,25 @@ impl App {
         if self.question.is_some() {
             self.ui.input.keys.push(key);
             return;
+        }
+        let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
+        if self.takes_text() && mods.command && clipboard {
+            return self.use_clipboard(key);
+        }
+        if self.palette.is_none() && (self.typing.is_some() || self.menu.is_some()) {
+            let own = !mods.command || !matches!(key, Key::Letter(l) if l != 'a');
+            if own {
+                return self.ui.input.keys.push(key);
+            }
+            self.menu = None;
+            if key == Key::Letter('z') {
+                self.typing = None;
+                return;
+            }
+            // All other commands first take over what was typed.
+            if !self.settle() {
+                return;
+            }
         }
         if self.palette.is_some() {
             if mods.command && key == Key::Letter('k') {
@@ -685,7 +762,10 @@ impl App {
                 }
                 return;
             }
-            (_, Key::Enter) => Command::OpenSheet,
+            (_, Key::Letter('e')) => Command::Edit,
+            (_, Key::Letter('v')) => Command::Value,
+            (_, Key::Enter) if self.on_sheet_symbol().is_some() => Command::OpenSheet,
+            (_, Key::Enter) => Command::Edit,
             (_, Key::Up) if mods.alt => Command::SheetAbove,
             (_, Key::PageUp) if self.on_schematic() => Command::PreviousSheet,
             (_, Key::PageDown) if self.on_schematic() => Command::NextSheet,
@@ -833,6 +913,12 @@ impl App {
             let net = found.first().map(|t| doc.net_of(*t)).filter(|n| *n != NetId::NONE);
             if let Some(net) = net {
                 return self.select(vec![Target::Net(net)]);
+            }
+            if let Some(&words @ Target::Item(_)) = found.first()
+                && doc.settings(words).first().is_some_and(|s| s.0.is_empty())
+            {
+                self.select(vec![words]);
+                return self.begin_with(&[]);
             }
         }
         self.last_click = Some((self.now, p));

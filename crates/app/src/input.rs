@@ -54,6 +54,8 @@ pub enum Event {
     Key(Key),
     KeyUp(Key),
     Text(String),
+    /// What is on the clipboard, after the app asked for it.
+    Paste(String),
     Mods(Mods),
     Resize([u32; 2]),
     Scale(f64),
