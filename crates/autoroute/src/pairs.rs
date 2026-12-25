@@ -6,7 +6,7 @@
 //! lines of each.
 
 use crate::solid::{Part, Solid, side_to_side};
-use crate::task::{Net, Pin, Task, ViaSize};
+use crate::task::{Net, Pin, SLACK, Task, ViaSize};
 use crate::world::{Piece, World};
 use ecad_board::{Board, Layer, NetId, Track};
 use ecad_geom::{Nm, Rect, Vec2};
@@ -79,6 +79,25 @@ impl Gate {
         let start = (ends[0] + ends[1]).scaled(0.5);
         let fans = self.outside.iter().flat_map(|f| f.windows(2)).map(|p| (p[0], p[1], self.half));
         fans.chain([(start, self.at, self.both)])
+    }
+
+    /// Whether two gates cannot be used at the same time. `gap` has to be between their lines. Lines
+    /// of the same pair may touch where they are the same net.
+    fn is_rival(&self, other: &Gate, is_same_pair: bool, gap: f64) -> bool {
+        let lines = |g: &Gate| -> Vec<(Option<usize>, Vec2, Vec2, f64)> {
+            let fans = g.outside.iter().enumerate().flat_map(|(k, f)| f.windows(2).map(move |p| (Some(k), p[0], p[1])));
+            let mut out: Vec<_> = fans.map(|(k, a, b)| (k, a, b, g.half)).collect();
+            let ends = g.fans.each_ref().map(|f| f[f.len() - 1]);
+            out.push((None, (ends[0] + ends[1]).scaled(0.5), g.at, g.both));
+            out
+        };
+        let others = lines(other);
+        self.layer == other.layer && lines(self).iter().any(|a| {
+            others.iter().any(|b| {
+                let is_same = is_same_pair && a.0.is_some() && a.0 == b.0;
+                !is_same && side_to_side(a.1, a.2, b.1, b.2) < a.3 + b.3 + gap - SLACK
+            })
+        })
     }
 
     /// How far it is from the pads, and more where that differs between the lines.
@@ -208,7 +227,7 @@ impl Task {
             let pitch = good.iter().map(|&l| pair.pitch(l)).fold(0.0, f64::max);
             let class = *classes.entry((base, fat.to_bits(), pitch.to_bits())).or_insert_with(|| self.add_class(base, fat, pitch));
             let net = self.nets.len() as u32;
-            self.nets.push(Net { class, width: fat, neck: fat, narrow: 1.5, barred, ..Default::default() });
+            self.nets.push(Net { class, width: fat, neck: fat, narrow: 1.5, barred, of_pair: Some(i), ..Default::default() });
             plans.push((i, net, stations));
         }
         let world = World::new(self);
@@ -329,6 +348,35 @@ impl Task {
         }
         out
     }
+}
+
+/// A gate by the numbers of its pin and in there.
+pub type GateId = (u32, u32);
+
+/// For each gate, the nets and gates that cannot be used at the same time.
+pub fn rivals(task: &Task) -> HashMap<GateId, Vec<(u32, GateId)>> {
+    let mut all: Vec<(u32, GateId, &Gate, Rect)> = Vec::new();
+    for (i, p) in task.pins.iter().enumerate() {
+        for (k, g) in p.gates.iter().enumerate() {
+            let points = g.outside.iter().flatten().chain([&g.at]).map(|p| p.round());
+            all.push((p.net, (i as u32, k as u32), g, Rect::of(points).grown(g.both as Nm)));
+        }
+    }
+    let mut out: HashMap<GateId, Vec<(u32, GateId)>> = HashMap::new();
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            if a.0 == b.0 || a.2.layer != b.2.layer {
+                continue;
+            }
+            let gap = task.between[task.nets[a.0 as usize].class][task.nets[b.0 as usize].class].track;
+            let is_same_pair = task.nets[a.0 as usize].of_pair == task.nets[b.0 as usize].of_pair;
+            if a.3.grown(gap as Nm).touches(&b.3) && a.2.is_rival(b.2, is_same_pair, gap) {
+                out.entry(a.1).or_default().push((b.0, b.1));
+                out.entry(b.1).or_default().push((a.0, a.1));
+            }
+        }
+    }
+    out
 }
 
 /// Looks for gates of two pads on one layer.

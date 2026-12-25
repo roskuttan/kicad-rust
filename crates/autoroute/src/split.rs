@@ -26,11 +26,14 @@ const BACK: f64 = 1_500_000.0;
 const EVEN: f64 = 60_000.0;
 
 /// Why there are no lines for a pair.
+#[derive(Clone, Copy, Debug)]
 enum Fault {
     /// Its vias do not fit here.
     Vias(Vec2),
     /// Something is too close to it here, on some layers.
     Place(Vec2, u32),
+    /// There is no room for the lines at the gate here, on this layer.
+    Gate(Vec2, usize),
     Other(&'static str),
 }
 
@@ -45,20 +48,22 @@ pub fn split<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>, links: &[Link]) -
         for link in left {
             match split_one(router, tidy, links, link) {
                 Ok(lines) => out.push((link.clone(), lines)),
-                Err(Fault::Vias(at)) => again.push((link, at, None)),
-                Err(Fault::Place(at, layers)) => again.push((link, at, Some(layers))),
                 Err(Fault::Other(why)) => router.say(|| format!("pair {:?} cannot be split: {why}", router.task.pairs[link.pair].nets)),
+                Err(fault) => again.push((link, fault)),
             }
         }
         if again.is_empty() || router.is_stopped() {
             break;
         }
-        for (link, at, layers) in &again {
-            router.say(|| format!("pair {:?} has to go elsewhere at {:?} on {layers:?}", router.task.pairs[link.pair].nets, at.round()));
-        }
         left = Vec::new();
-        for (link, at, layers) in again {
-            router.route_elsewhere(link.net, at, layers);
+        for (link, fault) in again {
+            router.say(|| format!("pair {:?} has to go elsewhere: {fault:?}", router.task.pairs[link.pair].nets));
+            match fault {
+                Fault::Vias(at) => router.route_elsewhere(link.net, at, None),
+                Fault::Place(at, layers) => router.route_elsewhere(link.net, at, Some(layers)),
+                Fault::Gate(at, layer) => router.close_gate(link.net, layer, at),
+                Fault::Other(_) => {}
+            }
             tidy.renew(router, link.net);
             tidy::draw(router, tidy, &[link.net]);
             left.push(link);
@@ -266,14 +271,22 @@ impl Splitter<'_> {
                 out[line].push(Piece { net: self.pair.nets[line], layers, a: at[line], b: at[line], half: size.width / 2.0, drill: size.drill });
             }
         }
+        let fault = |p: &Piece| {
+            let is_in = |g: &&&Gate| g.fans.iter().any(|f| f.windows(2).any(|w| w[0] == p.a && w[1] == p.b));
+            match m.gates.iter().find(is_in) {
+                Some(g) if p.drill == 0.0 => Fault::Gate(g.at, g.layer),
+                _ if p.drill > 0.0 => Fault::Vias(p.a),
+                _ => Fault::Place((p.a + p.b).scaled(0.5), p.layers),
+            }
+        };
         if let Some(p) = out.iter().flatten().find(|p| !self.world.fits(p)) {
             if std::env::var("PAIRDBG").is_ok() { self.world.dbg(p); }
-            return Err(if p.drill > 0.0 { Fault::Vias(p.a) } else { Fault::Place((p.a + p.b).scaled(0.5), p.layers) });
+            return Err(fault(p));
         }
-        if let Some(p) = self.too_close(&out) {
-            return Err(Fault::Place((p.a + p.b).scaled(0.5), p.layers));
+        match self.too_close(&out) {
+            Some(p) => Err(fault(&p)),
+            None => Ok(out),
         }
-        Ok(out)
     }
 
     /// A piece that is closer to the other line than the rules allow.
