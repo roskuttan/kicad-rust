@@ -108,7 +108,7 @@ fn ends(a: &Advice) -> String {
     format!("{from} to {to}")
 }
 
-fn first_large(words: &str) -> String {
+pub(crate) fn first_large(words: &str) -> String {
     let mut letters = words.chars();
     letters.next().map_or(String::new(), |c| c.to_uppercase().chain(letters).collect())
 }

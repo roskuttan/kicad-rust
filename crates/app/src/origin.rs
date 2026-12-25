@@ -240,6 +240,11 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (Command::Check, &[Altium], &["Validate Project", "Compile"]),
     (Command::Check, &[OrCad], &["Design Rules Check"]),
     (Command::Around, &[], &["Decoupling", "Pull-up", "Connect chips", "Missing parts"]),
+    (
+        Command::Blocks,
+        &[],
+        &["Design block", "Hierarchical sheet", "USB-C", "Power supply", "Snippet"],
+    ),
     (Command::Signal, &[], &["Trace", "Path", "Where does it go", "Net"]),
     (Command::Tidy, &[], &["Clean up", "Neat", "Arrange", "Beautify"]),
     (Command::Arrange, &[], &["Autoplace", "Auto placement"]),

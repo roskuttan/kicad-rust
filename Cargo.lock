@@ -569,6 +569,7 @@ dependencies = [
  "ecad-altium",
  "ecad-arrange",
  "ecad-autoroute",
+ "ecad-blocks",
  "ecad-board",
  "ecad-compute",
  "ecad-connect",

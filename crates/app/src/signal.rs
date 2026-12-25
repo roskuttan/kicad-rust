@@ -268,7 +268,8 @@ impl App {
         if !r.held && !r.clicked {
             f.lit = pointer.filter(|_| r.hovered).and_then(|p| f.at(inside(p)));
         }
-        let parts = self.doc.as_ref().and_then(|d| d.pages.as_ref()).map(|p| &p.design);
+        let pages = self.doc.as_ref().and_then(|d| d.pages.as_ref());
+        let parts = pages.map(|p| &p.design);
         let real = f.lit.and_then(|i| Some((parts?, *f.parts.get(i)?)));
         let mut hint = "Click a part to go to it. The wheel zooms, dragging moves".to_owned();
         let mut goal = None;
@@ -284,9 +285,8 @@ impl App {
             let value = symbol.fields.iter().find(|f| f.name == "Value");
             let value = value.map_or("", |f| &f.value);
             hint = format!("{}  {}", p.reference, value);
-            if let Some(name) = design.sheets.get(p.sheet).map(|s| s.name.clone()) {
-                hint +=
-                    &format!("  on {}", if name.is_empty() { "the first sheet" } else { &name });
+            if let Some(sheet) = design.sheets.get(p.sheet) {
+                hint += &format!("  on sheet {}", sheet.own_name);
             }
             if r.clicked {
                 goal = Some(Goal::There(p.sheet, Source::Node(symbol.node)));

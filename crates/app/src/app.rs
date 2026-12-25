@@ -6,6 +6,7 @@ use crate::around::Around;
 use crate::arrival::{self, Arrival};
 use crate::asked::Asked;
 use crate::auto::Auto;
+use crate::blocks::Blocks;
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::checks::Checks;
 use crate::document::{Document, Goal, Preset, Target, is_zone};
@@ -186,6 +187,7 @@ commands! {
     Usual "Choose the usual footprints for all parts" "Shift U",
     Tidy "Tidy up the page" "Shift T",
     Around "Draw what a chip needs, or join two" "Shift A",
+    Blocks "Make or place a block" "Shift B",
     Update "Update the board from the schematic" "F8",
     Arrange "Place all parts, or the selected ones" "Shift M",
     Route "Route all connections" "Shift W",
@@ -230,7 +232,7 @@ impl Command {
     pub(crate) fn is_for_schematic(self) -> bool {
         use Command::*;
         matches!(self, Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text)
-            || matches!(self, Number | Tidy | Usual | Around | Signal)
+            || matches!(self, Number | Tidy | Usual | Around | Signal | Blocks)
     }
 
     /// The name that fits what is open.
@@ -394,6 +396,7 @@ pub struct App {
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
     pub(crate) chooser: Option<Chooser>,
+    pub(crate) blocks: Option<Blocks>,
     pub(crate) followed: Option<Box<Followed>>,
     pub(crate) shelves: Shelves,
     /// The schematic was changed since the board was updated from it.
@@ -493,6 +496,7 @@ impl App {
             numbering: None,
             made: None,
             chooser: None,
+            blocks: None,
             followed: None,
             shelves: Shelves::default(),
             behind: false,
@@ -728,7 +732,7 @@ impl App {
     }
 
     /// The sheet behind the sheet symbol that is selected.
-    fn on_sheet_symbol(&self) -> Option<usize> {
+    pub(crate) fn on_sheet_symbol(&self) -> Option<usize> {
         let doc = self.doc.as_ref()?;
         match (&doc.pages, doc.selection.as_slice()) {
             (Some(pages), [Target::Part(p)]) => pages.below(pages.owner(*p)),
@@ -923,6 +927,7 @@ impl App {
             Command::Number => self.number_parts(),
             Command::Tidy => self.tidy_page(),
             Command::Around => self.draw_around(),
+            Command::Blocks => self.open_blocks(),
             Command::Usual => self.usual_footprints(),
             Command::Check => self.checks.open = !self.checks.open,
             Command::Fill => self.fill_copper(),
@@ -1163,6 +1168,7 @@ impl App {
             || self.numbering.is_some()
             || self.prefs_open
             || self.followed.is_some()
+            || self.blocks.is_some()
             || self.chooser.is_some()
     }
 
@@ -1170,6 +1176,7 @@ impl App {
     pub(crate) fn takes_text(&self) -> bool {
         self.palette.is_some()
             || self.chooser.is_some()
+            || self.blocks.is_some()
             || self.typing.is_some()
             || self.menu.as_ref().is_some_and(|m| m.is_long())
             || self.asks_for_words()
@@ -1186,6 +1193,7 @@ impl App {
         let words = self.drawing.as_mut().and_then(Drawing::line);
         let query = self.palette.as_mut().map(|p| p.query_mut());
         let query = query.or(self.chooser.as_mut().map(|c| c.query_mut()));
+        let query = query.or(self.blocks.as_mut().map(|b| b.query_mut()));
         let query = query.or(self.new_part.line());
         let script = self.scripts.line();
         let Some(line) = query.or(typing).or(words).or(script) else {
@@ -1249,7 +1257,7 @@ impl App {
         if self.takes_text() && mods.command && clipboard {
             return self.use_clipboard(key);
         }
-        if self.chooser.is_some() || self.new_part.open {
+        if self.chooser.is_some() || self.blocks.is_some() || self.new_part.open {
             return self.ui.input.keys.push(key);
         }
         if self.palette.is_none() && self.menu.is_none() && self.scripts.takes(key, mods) {
@@ -1348,6 +1356,7 @@ impl App {
             (_, Key::Letter('w')) if mods.shift => Command::Route,
             (_, Key::Letter('w')) => Command::Track,
             (_, Key::Letter('b')) if !self.on_schematic() => Command::Fill,
+            (_, Key::Letter('b')) if mods.shift => Command::Blocks,
             (_, Key::Letter('b')) => Command::Bus,
             (_, Key::Letter('x')) => Command::Unused,
             (_, Key::Delete | Key::Backspace) => Command::Delete,
