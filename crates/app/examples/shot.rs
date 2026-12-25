@@ -51,6 +51,9 @@ fn main() -> Outcome<()> {
     // Where courses put their projects.
     app.home = std::env::var_os("ECAD_HOME").map(Into::into);
     app.recent = ecad_app::recent::load();
+    if let Some(folder) = std::env::var_os("ECAD_UNSAVED") {
+        app.rescue = Some(ecad_app::rescue::Rescue::new(folder.as_ref())?);
+    }
     // Scripts that are kept in a file.
     if let Some(file) = std::env::var_os("ECAD_SCRIPTS") {
         app.scripts.load(file.into());

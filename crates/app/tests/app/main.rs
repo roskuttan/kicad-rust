@@ -15,6 +15,7 @@ mod parts;
 mod person;
 mod prefs;
 mod project;
+mod rescue;
 mod schematic;
 mod scripts;
 mod sketch;

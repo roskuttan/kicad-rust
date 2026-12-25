@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Which state of the board is on screen, and which one is in the file.
 #[derive(Default)]
@@ -75,6 +75,18 @@ impl Stamp {
     pub fn of(path: &Path) -> Option<Stamp> {
         let m = std::fs::metadata(path).ok()?;
         Some(Stamp { changed: m.modified().ok(), size: m.len() })
+    }
+
+    /// As a word, for `parse`.
+    pub fn write(self) -> String {
+        let since = self.changed.and_then(|c| c.duration_since(UNIX_EPOCH).ok());
+        format!("{}:{}", since.unwrap_or_default().as_nanos(), self.size)
+    }
+
+    pub fn parse(word: &str) -> Option<Stamp> {
+        let (nanos, size) = word.split_once(':')?;
+        let since = Duration::from_nanos(nanos.parse().ok()?);
+        Some(Stamp { changed: Some(UNIX_EPOCH + since), size: size.parse().ok()? })
     }
 }
 
