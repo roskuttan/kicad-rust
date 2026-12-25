@@ -15,6 +15,7 @@ mod ruled;
 mod run;
 mod sheet;
 mod signal;
+mod supply;
 mod text;
 
 pub use impedance::{Reason, Sizing};
