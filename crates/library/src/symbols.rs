@@ -1,6 +1,8 @@
-use crate::{Libraries, Library, LibraryError};
+use crate::footprints::packed;
+use crate::pack::{built_in, tight};
+use crate::{Libraries, Library, LibraryError, Scope};
 use ecad_sexpr::markup::unescape;
-use ecad_sexpr::{Doc, NodeId};
+use ecad_sexpr::{Doc, NodeId, Style};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -59,6 +61,17 @@ pub struct Symbol {
 impl Library {
     /// Reads a symbol library: a file, or a folder of them.
     pub fn read_symbols(&self) -> Result<SymbolLibrary, LibraryError> {
+        if self.scope == Scope::BuiltIn {
+            let pack = built_in();
+            let own = packed(&pack.symbols, self)?;
+            let texts =
+                pack.texts(own).map_err(|e| LibraryError::File(self.name.clone().into(), e))?;
+            let mut library = SymbolLibrary::empty(&self.name);
+            for (part, text) in own.parts.iter().zip(texts) {
+                library.add_text(&packed_path(&self.name, &part.name), text)?;
+            }
+            return Ok(library);
+        }
         let path = self.place()?;
         let failed = |e| LibraryError::File(path.to_owned(), e);
         let mut paths = vec![path.to_owned()];
@@ -72,24 +85,82 @@ impl Library {
     }
 }
 
+/// Only a name for messages.
+fn packed_path(library: &str, name: &str) -> PathBuf {
+    PathBuf::from(format!("{library}.kicad_symdir/{name}.kicad_sym"))
+}
+
+/// A symbol of the program's own libraries, read with only those that it is based on.
+fn built_in_symbol(library: &Library, name: &str) -> Result<Symbol, LibraryError> {
+    let pack = built_in();
+    let own = packed(&pack.symbols, library)?;
+    let missing = |name: &str| LibraryError::NotFound {
+        library: library.name.clone(),
+        name: name.to_owned(),
+    };
+    // People write some characters as they are, not as `{slash}`.
+    let find = |name: &str| {
+        let same = || own.parts.iter().find(|p| p.info.name == unescape(name));
+        own.find(name).or_else(same).ok_or_else(|| missing(name))
+    };
+    let mut chain = vec![find(name)?];
+    while let Some(base) = &chain[chain.len() - 1].info.based_on {
+        let next = find(base)?;
+        if chain.iter().any(|p| p.name == next.name) {
+            break;
+        }
+        chain.push(next);
+    }
+    let mut few = SymbolLibrary::empty(&library.name);
+    for part in &chain {
+        let path = packed_path(&library.name, &part.name);
+        let text = pack.text(part).map_err(|e| LibraryError::File(path.clone(), e))?;
+        few.add_text(&path, text)?;
+    }
+    few.symbol(&chain[0].name)
+}
+
+impl Library {
+    /// Reads a single symbol. This is quick for libraries that are part of the program; of others
+    /// it reads all.
+    pub fn symbol(&self, name: &str) -> Result<Symbol, LibraryError> {
+        match self.scope {
+            Scope::BuiltIn => built_in_symbol(self, name),
+            _ => self.read_symbols()?.symbol(name),
+        }
+    }
+
+    /// The symbols in this library by the names that files write, with what a chooser shows of
+    /// them.
+    pub fn symbol_infos(&self) -> Result<Vec<(String, SymbolInfo)>, LibraryError> {
+        if self.scope == Scope::BuiltIn {
+            let library = packed(&built_in().symbols, self)?;
+            return Ok(library.parts.iter().map(|p| (p.name.clone(), p.info.clone())).collect());
+        }
+        let library = self.read_symbols()?;
+        let info = |name: &str| Some((name.to_owned(), library.info(name).ok()?));
+        Ok(library.names().filter_map(info).collect())
+    }
+}
+
 impl Libraries {
-    /// Reads a symbol, named `Library:Name`. To take many, keep a [`SymbolLibrary`] instead: this
-    /// reads the whole library each time.
+    /// Reads a symbol, named `Library:Name`. To take many from a library of the project or the
+    /// user, keep a [`SymbolLibrary`] instead: this reads the whole library each time.
     pub fn symbol(&self, id: &str) -> Result<Symbol, LibraryError> {
         let (library, name) = Libraries::find(&self.symbols, id)?;
-        library.read_symbols()?.symbol(name)
+        library.symbol(name)
     }
 }
 
 impl SymbolLibrary {
+    fn empty(name: &str) -> SymbolLibrary {
+        let (files, symbols, by_name) = (Vec::new(), Vec::new(), HashMap::new());
+        SymbolLibrary { name: name.to_owned(), files, symbols, by_name }
+    }
+
     /// Reads these files as one library called `name`.
     pub fn open(name: &str, paths: &[PathBuf]) -> Result<SymbolLibrary, LibraryError> {
-        let mut library = SymbolLibrary {
-            name: name.to_owned(),
-            files: Vec::with_capacity(paths.len()),
-            symbols: Vec::new(),
-            by_name: HashMap::new(),
-        };
+        let mut library = SymbolLibrary::empty(name);
         for path in paths {
             library.add(path)?;
         }
@@ -98,7 +169,10 @@ impl SymbolLibrary {
 
     fn add(&mut self, path: &Path) -> Result<(), LibraryError> {
         let bytes = std::fs::read(path).map_err(|e| LibraryError::File(path.to_owned(), e))?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        self.add_text(path, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn add_text(&mut self, path: &Path, text: String) -> Result<(), LibraryError> {
         let doc = Doc::parse(text).map_err(|e| LibraryError::Syntax(path.to_owned(), e))?;
         if doc.head(doc.root()) != Some("kicad_symbol_lib") {
             return Err(LibraryError::WrongFile(path.to_owned()));
@@ -112,6 +186,32 @@ impl SymbolLibrary {
         let version = version.and_then(|a| doc.raw(a).parse().ok()).unwrap_or(0);
         self.files.push(File { path: path.to_owned(), doc, version });
         Ok(())
+    }
+
+    /// Every symbol in a file of its own, without the space that is there for people.
+    pub(crate) fn single_files(&self) -> impl Iterator<Item = (&str, String)> {
+        self.symbols.iter().enumerate().map(|(i, (name, ..))| {
+            let (doc, version, n) = self.at(i);
+            let head = format!("(kicad_symbol_lib (version {version}))");
+            let mut own = Doc::parse(head).expect("this is a list");
+            let symbol = own.import(doc, n);
+            own.append(own.root(), symbol);
+            (name.as_str(), tight(&own.write(Style::Normal)))
+        })
+    }
+
+    /// Whether the first symbol of a file is this one of the library, without any difference.
+    pub fn is_same(&self, name: &str, file: &Doc) -> bool {
+        let Some(i) = self.find(name) else { return false };
+        let (doc, _, n) = self.at(i);
+        let Some(other) = file.find(file.root(), "symbol") else { return false };
+        let alone = |doc: &Doc, n| {
+            let mut own = Doc::parse("()").expect("this is a list");
+            let copy = own.import(doc, n);
+            own.append(own.root(), copy);
+            own
+        };
+        alone(doc, n).same_tokens(&alone(file, other))
     }
 
     /// The names of the symbols as files have them, which `symbol` and `info` take.

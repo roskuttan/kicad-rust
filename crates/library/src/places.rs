@@ -16,6 +16,8 @@ pub struct Places {
     pub installed: PathBuf,
     /// More names, `KICAD10_FOOTPRINT_DIR` for example. Those of the environment are asked first.
     pub variables: HashMap<String, String>,
+    /// Whether the libraries that are part of the program are there too.
+    pub built_in: bool,
 }
 
 impl Places {
@@ -33,6 +35,7 @@ impl Places {
             variables: variables.into_iter().flatten().filter_map(text).collect(),
             installed: installed_folder().unwrap_or_default(),
             settings,
+            built_in: true,
         }
     }
 

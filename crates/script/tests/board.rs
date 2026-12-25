@@ -240,9 +240,9 @@ fn adds_parts_from_libraries() {
     std::fs::write(folder.join("Small.pretty/C_0402.kicad_mod"), part).unwrap();
     std::fs::write(folder.join("b.kicad_pcb"), BOARD).unwrap();
     let mut b = Board::open(&folder.join("b.kicad_pcb")).unwrap();
-    let a = go(&mut b, "footprints(\"*0402\")\nc=add(\"Small:C_0402\",\"C?\",12,30,rot=90,value=\"100n\")\nc.pad(1).net(\"GND\")\nadd(\"Small:C_0402\",\"C?\",15,30,rot=90,side=\"back\")\nc\npart(\"C2\")\nc.pad(1).at");
+    let a = go(&mut b, "footprints(\"Small:*0402\")\nc=add(\"Small:C_0402\",\"C?\",12,30,rot=90,value=\"100n\")\nc.pad(1).net(\"GND\")\nadd(\"Small:C_0402\",\"C?\",15,30,rot=90,side=\"back\")\nc\npart(\"C2\")\nc.pad(1).at");
     assert_eq!(a.text, "\
-footprints(\"*0402\") = [Small:C_0402]
+footprints(\"Small:*0402\") = [Small:C_0402]
 c: C1 100n at 12,30, rot 90, front, 2 pads, box [11.7,29.25]..[12.3,30.75], Small:C_0402
 part(\"C2\"): C2 C_0402 at 15,30, rot 90, back, 2 pads, box [14.7,29.25]..[15.3,30.75], Small:C_0402
 c.pad(1).at = [12,29.5]

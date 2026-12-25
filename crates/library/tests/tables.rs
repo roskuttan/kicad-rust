@@ -27,6 +27,7 @@ impl Folder {
                 "MY_PARTS".to_owned(),
                 self.0.join("mine").display().to_string(),
             )]),
+            built_in: false,
         }
     }
 }
@@ -173,4 +174,28 @@ fn symbols_take_what_they_lack_from_others() {
 fn a_file_named_without_a_folder_is_in_this_one() {
     let here = std::path::absolute(".").unwrap();
     assert_eq!(Places::of_user("".as_ref()).project, here);
+}
+
+#[test]
+fn own_libraries_stand_in_for_those_of_kicad() {
+    let f = Folder::new("built-in");
+    f.write(
+        "project/fp-lib-table",
+        r#"(fp_lib_table (version 7)
+          (lib (name "Package_SO")(type "KiCad")(uri "${KICAD9_FOOTPRINT_DIR}/Package_SO.pretty")(options "")(descr ""))
+          (lib (name "Package_DIP")(type "KiCad")(uri "${KIPRJMOD}/a.pretty")(options "")(descr ""))
+          (lib (name "LED_SMD")(type "KiCad")(uri "${KICAD9_FOOTPRINT_DIR}/LED_SMD.pretty")(options "")(descr "")(disabled)))"#,
+    );
+    f.write("project/a.pretty/Mine.kicad_mod", r#"(footprint "Mine" (layer "F.Cu"))"#);
+    f.write(
+        "share/footprints/Package_SO.pretty/Old.kicad_mod",
+        r#"(footprint "Old" (layer "F.Cu"))"#,
+    );
+    let l = Libraries::with(&Places { built_in: true, ..f.places() });
+    assert!(l.footprint("Package_SO:SOIC-8_3.9x4.9mm_P1.27mm").is_ok());
+    // One that the project changed stays its own, and what is turned off stays off.
+    assert!(l.footprint("Package_DIP:Mine").is_ok());
+    assert!(matches!(l.footprint("LED_SMD:LED_0603_1608Metric"), Err(LibraryError::Disabled(_))));
+    // Without a table, everything is there.
+    assert!(l.symbol("Device:R").is_ok());
 }
