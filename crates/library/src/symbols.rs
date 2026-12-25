@@ -167,6 +167,13 @@ impl SymbolLibrary {
         Ok(library)
     }
 
+    /// Reads the text of a file as a library called `name`. `path` is only for messages.
+    pub fn parse(name: &str, path: &Path, text: String) -> Result<SymbolLibrary, LibraryError> {
+        let mut library = SymbolLibrary::empty(name);
+        library.add_text(path, text)?;
+        Ok(library)
+    }
+
     fn add(&mut self, path: &Path) -> Result<(), LibraryError> {
         let bytes = std::fs::read(path).map_err(|e| LibraryError::File(path.to_owned(), e))?;
         self.add_text(path, String::from_utf8_lossy(&bytes).into_owned())
