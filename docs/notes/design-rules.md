@@ -11,7 +11,7 @@ Order: `rules`, `shape`, `connect`, `fill`, `drc`.
 
 ## How they are checked against KiCad
 - `ecad-compare --rules [--saved DIR] BOARDS`, and `--fills` for nets, connections and zone fills. Both need a KiCad 11 built with `crates/compare/kicad-probe.patch` (for KiCad master 66dc8bce). The patch makes `kicad-cli pcb drc` write its answers instead of a report.
-- Building KiCad's command line alone takes about 1 hour on 4 cores: targets `kicad-cli pcbnew_kiface`. Run it with `KICAD_RUN_FROM_BUILD_DIR=1`.
+- Building KiCad's command line alone takes about 1 hour on 4 cores: targets `kicad-cli pcbnew_kiface`, and `eeschema_kiface` (504 more files) to compare boards with their schematics. Run it with `KICAD_RUN_FROM_BUILD_DIR=1`.
 - All 472 boards: about 4 minutes to ask KiCad, 12 to 40 seconds to compare with saved answers. `plugins/fakeboard.kicad_pcb` does not load in KiCad.
 - 2026-12-25 rules: 67.8 million answers the same, 12,919 different, nearly all by 1 nm or in where a marker goes.
 - 2026-12-25 connections: 386,398 nets the same, 512,433 connections the same, 9 different. Fills: all 6,640 the same, point for point.

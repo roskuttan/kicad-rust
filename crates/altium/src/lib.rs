@@ -22,4 +22,4 @@ pub use cfb::Compound;
 pub use convert::{Called, Converted, PartLink, convert, design_rules};
 pub use document::{Dialect, Document};
 pub use library::import_library;
-pub use project::{Files, import_board, import_project, import_sheet, project_files};
+pub use project::{Files, Kind, import_board, import_project, import_sheet, look, project_files};

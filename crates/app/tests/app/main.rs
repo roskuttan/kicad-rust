@@ -7,6 +7,7 @@ mod asked;
 mod auto;
 mod blocks;
 mod board;
+mod bring;
 mod checks;
 mod clip;
 mod drawing;

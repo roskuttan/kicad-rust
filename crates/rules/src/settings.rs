@@ -196,8 +196,10 @@ impl Settings {
         let mut p = Settings::default();
         let mut old = OldBoard::default();
         old.read(board, &mut p.setup);
+        let design = &json["board"]["design_settings"];
+        // KiCad forgets these, too, if the board still has a setup of its own.
+        p.take_severities(&design["rule_severities"]);
         if !old.has_setup {
-            let design = &json["board"]["design_settings"];
             p.take_setup(design);
             // The first is not a size, but stands for the one of the net class.
             let sizes = design["via_dimensions"].as_array().into_iter().flatten();
@@ -280,8 +282,9 @@ impl Settings {
         if let Some(b) = json["zones_allow_external_fillets"].as_bool() {
             s.zone_external_fillets = b;
         }
+    }
 
-        let given = &json["rule_severities"];
+    fn take_severities(&mut self, given: &Value) {
         let renamed = [("text_thickness", "line_width"), ("hole_near_hole", "hole_to_hole")];
         for (old, new) in renamed {
             if let Some(v) = given[old].as_str() {

@@ -586,6 +586,7 @@ dependencies = [
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-migrate",
  "ecad-neat",
  "ecad-package",
  "ecad-paper",
@@ -671,6 +672,7 @@ dependencies = [
  "ecad-board",
  "ecad-copper",
  "ecad-geom",
+ "ecad-heat",
  "ecad-intent",
  "ecad-library",
  "ecad-roles",
@@ -726,9 +728,11 @@ dependencies = [
  "ecad-finish",
  "ecad-formats",
  "ecad-geom",
+ "ecad-heat",
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-migrate",
  "ecad-neat",
  "ecad-package",
  "ecad-paper",
@@ -775,6 +779,7 @@ dependencies = [
  "png",
  "rayon",
  "resvg",
+ "serde_json",
 ]
 
 [[package]]
@@ -832,9 +837,11 @@ dependencies = [
  "ecad-project",
  "ecad-rules",
  "ecad-scene",
+ "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
@@ -989,6 +996,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-heat"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-copper",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-text",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-helper"
 version = "0.1.0"
 dependencies = [
@@ -1051,6 +1074,19 @@ dependencies = [
  "rayon",
  "ruzstd",
  "serde_json",
+]
+
+[[package]]
+name = "ecad-migrate"
+version = "0.1.0"
+dependencies = [
+ "ecad-altium",
+ "ecad-formats",
+ "ecad-library",
+ "ecad-parts",
+ "ecad-sexpr",
+ "rayon",
+ "zip",
 ]
 
 [[package]]

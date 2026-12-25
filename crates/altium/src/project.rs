@@ -4,19 +4,57 @@ use crate::convert::{Called, Converted, convert, design_rules};
 use crate::linked::Links;
 use crate::listing::Listing;
 use crate::names::file_of;
+use crate::props::Props;
 use crate::sheet::{self, Harnesses, Named, SheetFile, stem};
-use crate::{Compound, Document};
+use crate::{Compound, Dialect, Document};
 use ecad_import::board::Footprint;
 use ecad_import::schematic::{PinKind, Schematic, SymbolItem, SymbolThing};
-use ecad_import::{Import, Level, Report, Severity, join};
+use ecad_import::{Import, Level, PageNames, Report, Severity, join};
 use ecad_project::bus::is_bus;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Gives the content of a file by its path as another file of the design writes it.
 pub type Files<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
 
+/// What a file of a design is.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Kind {
+    Project,
+    Board,
+    Sheet,
+}
+
+/// The endings of boards in lower case.
+const BOARDS: [&str; 4] = ["pcbdoc", "cmpcbdoc", "cspcbdoc", "swpcbdoc"];
+
+/// What a file is, and the files that an import of it brings along, as they are written there.
+/// `None` if it is no design.
+pub fn look(data: &[u8]) -> Option<(Kind, Vec<String>)> {
+    if let Some(listing) = Listing::read(data) {
+        let files = listing.files(&["schdoc"]).chain(listing.files(&BOARDS));
+        return Some((Kind::Project, files.map(str::to_owned).collect()));
+    }
+    if let Some(sheet) = SheetFile::read(data) {
+        return Some((Kind::Sheet, sheet::sub_sheets(&sheet).into_iter().flatten().collect()));
+    }
+    let components = Document::components(&Compound::read(data)?)?;
+    let files = tops(&components).into_iter().map(|t| format!("{t}.SchDoc")).collect();
+    Some((Kind::Board, files))
+}
+
+/// The sheets that the parts of a board come from, without those below them.
+fn tops(components: &[Props]) -> Vec<String> {
+    let mut known = HashSet::new();
+    let top = |c: &Props| {
+        let path = c.text("SOURCEHIERARCHICALPATH");
+        path.split('\\').next().unwrap_or_default().to_owned()
+    };
+    let tops = components.iter().map(top);
+    tops.filter(|t| !t.is_empty() && known.insert(t.to_lowercase())).collect()
+}
+
 /// The files of a design, read but not yet turned into anything.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Source {
     listing: Listing,
     sheets: Vec<Named>,
@@ -51,22 +89,30 @@ pub fn import_project(name: &str, data: &[u8], files: Files) -> Option<Import> {
             None => report.item(Level::Lost, missing, path),
         }
     }
-    s.sheets = with_sub_sheets(s.sheets, files);
-    for path in listing.files(&["pcbdoc", "cmpcbdoc", "cspcbdoc", "swpcbdoc"]) {
-        if s.board.is_some() {
-            let text = "Further boards of the project. Open them by themselves to bring them over";
-            report.item(Level::Lost, text, path);
-            continue;
-        }
+    // Boxes name files without the folder of their sheet.
+    let folders: BTreeSet<&str> = listing
+        .files(&["schdoc"])
+        .map(|f| &f[..f.len() - file_of(f).len()])
+        .filter(|folder| !folder.is_empty())
+        .collect();
+    let near = |path: &str| {
+        files(path).or_else(|| folders.iter().find_map(|f| files(&format!("{f}{path}"))))
+    };
+    s.sheets = with_sub_sheets(s.sheets, &near);
+    let mut boards = Vec::new();
+    for path in listing.files(&BOARDS) {
         let data = files(path).and_then(|d| Compound::read(&d));
         match data.and_then(|c| Document::read(&c)) {
-            Some((doc, dialect)) => {
-                s.board = Some(doc);
-                dialect.name().clone_into(&mut s.program);
+            Some(board) => {
+                let file = file_of(path);
+                boards.push((file.rsplit_once('.').map_or(file, |(name, _)| name), board));
             }
             None => report.item(Level::Lost, missing, path),
         }
     }
+    // The one that is called like the project is the first.
+    boards.sort_by_key(|(own, _)| !own.eq_ignore_ascii_case(name));
+    let boards: Vec<(String, _)> = boards.into_iter().map(|(n, b)| (n.to_owned(), b)).collect();
     for path in listing.files(&["harness"]) {
         match files(path) {
             Some(data) => s.types.read(&String::from_utf8_lossy(&data)),
@@ -84,7 +130,16 @@ pub fn import_project(name: &str, data: &[u8], files: Files) -> Option<Import> {
         }
     }
     s.listing = listing;
-    Some(s.into_import(name, report))
+    let mut boards = boards.into_iter();
+    let main = s.clone().with_board(boards.next().map(|(_, b)| b));
+    let mut out = main.into_import(name, report);
+    let mut names = PageNames::default();
+    names.take(name);
+    // The schematic belongs to every board.
+    out.more.extend(boards.map(|(own, board)| {
+        s.clone().with_board(Some(board)).into_import(&names.take(&own), Report::default())
+    }));
+    Some(out)
 }
 
 /// A schematic sheet with all sheets below it. `None` if the file is not one.
@@ -98,17 +153,11 @@ pub fn import_sheet(name: &str, data: &[u8], files: Files) -> Option<Import> {
 /// A board, with the sheets its parts come from if they are there. `None` if the file is not one.
 pub fn import_board(name: &str, file: &Compound, files: Files) -> Option<Import> {
     let (doc, dialect) = Document::read(file)?;
-    let mut sheets: Vec<Named> = Vec::new();
-    let mut known = HashSet::new();
-    for c in &doc.components {
-        let top = c.text("SOURCEHIERARCHICALPATH").split('\\').next().unwrap_or_default();
-        if !top.is_empty()
-            && known.insert(top.to_lowercase())
-            && let Some(file) = files(&format!("{top}.SchDoc")).and_then(|d| SheetFile::read(&d))
-        {
-            sheets.push(Named { name: top.to_owned(), file });
-        }
-    }
+    let sheet = |name: String| {
+        let file = files(&format!("{name}.SchDoc")).and_then(|d| SheetFile::read(&d))?;
+        Some(Named { name, file })
+    };
+    let sheets = tops(&doc.components).into_iter().filter_map(sheet).collect();
     let sheets = with_sub_sheets(sheets, files);
     let program = dialect.name().to_owned();
     let s = Source { sheets, board: Some(doc), program, ..Source::default() };
@@ -136,6 +185,11 @@ fn with_sub_sheets(mut sheets: Vec<Named>, files: Files) -> Vec<Named> {
 }
 
 impl Source {
+    fn with_board(self, board: Option<(Document, Dialect)>) -> Source {
+        let Some((doc, dialect)) = board else { return self };
+        Source { board: Some(doc), program: dialect.name().to_owned(), ..self }
+    }
+
     fn into_import(self, name: &str, mut report: Report) -> Import {
         let mut out =
             Import { name: name.to_owned(), source: self.program.clone(), ..Import::default() };

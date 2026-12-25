@@ -5,10 +5,11 @@ Goal: any normal board gives a useful result without setup, and later with every
 ## State
 - Crate `ecad-bench`: the state at rest of a whole board, from the board file alone (so also for imported boards). Voltages and currents of all supplies, where they come from, losses and warmth of each part, and what to look at.
 - Crate `ecad-copper`: how currents spread over the real copper of a net, and what they lose. The state at rest uses it: each pad has its own voltage, and a regulator that gets too little because of thin tracks shows it.
-- Command: `ecad simulate BOARD.kicad_pcb [--supply NET=VOLTS] [--load NET|PART=AMPS] [--around CELSIUS] [--all] [--netlist]`.
+- Crate `ecad-heat`: how warm each place of the board and the inside of each part gets, from the parts and from what the copper loses. Warm copper loses more, so copper and heat are solved in turn. It can draw a picture of both sides.
+- Command: `ecad simulate BOARD.kicad_pcb [--supply NET=VOLTS] [--load NET|PART=AMPS] [--around CELSIUS] [--wind M/S] [--picture FILE.png] [--all] [--netlist]`.
 - `Bench::new(&board, &roles, &intent, &settings)`, `.run(Work::Normal | Work::Most)` gives a `State`; `.supplies(&state)`, `.celsius(&state, part)`, `.charging()` (chargers at work, cells nearly empty), `.fades(&most)` (supplies that fail before the battery is empty), `.notes(&normal, &most, charging)`, `State::at_pads(&bench)` (the current of each pad, for the copper).
-
 - `bench.run_in_copper(&mut bench.copper(), work)` gives the `State` with the drops at all pads, and `Losses`: for each net the parts, worst first, the power lost, and whether most is lost in tracks (which), vias or areas. `.copper_notes(&most, &losses)` says what to look at.
+- `bench.run_warm(&mut copper, &Body::new(&board)?, work)` gives the same and the `Warmth`. `bench.warm(&body, &mut state, None)` only warms a state. After both, `.celsius(&state, part)` comes from the whole board and no longer from a rule of thumb. `Warmth::at`, `.cells`, `.warmest` and `.picture` are for drawing.
 
 ## Principles
 - Each part has a model of one grade, always shown: by its value, common for its family, guessed, or left out with the reason.
@@ -17,15 +18,16 @@ Goal: any normal board gives a useful result without setup, and later with every
 - A supply that a chip turns on is taken as on, and `Bench::switched` says so. One that needs a hand or another board stays off.
 - Boards without names of pins (files that scripts and other programs write) take them from the schematic beside them, then from the symbol of the built-in library whose name begins the value of the part (`ecad_bench::pins`, given to `Roles::with_pins`).
 - What the resistors at a feedback pin set counts, not the name of the net. If they disagree by more than 8 %, it is a note.
-
 - Copper: the current of a part is shared equally by its pads on a net (for supplies those with the same name). A net's voltage is that at the part where its current comes from; for ground that is the connector it goes back to. A net where this isn't known is left out, not guessed.
 - If a board says nothing about its layers, inner copper is taken as 17.5 µm, half of the outer. Many makers do that, and it is the worse case.
+- Heat: the board lies flat in still air, with nothing else on it that cools (no heat sink, no case), and all chips take their most without pause. This is the worse case, and the text says so.
 
 ## Where things are
 - `ecad-copper`: `mesh.rs` makes squares over all copper of a net on a layer (tracks, pads, areas as one shape, so overlaps count once), small at edges and large inside. Sides that an edge cuts count in part, which keeps slanted tracks right. `net.rs` joins the layers by vias and pads, which have one voltage each. `solve.rs` is a multigrid solver: 1 million squares in about 2 s.
 - `bench/src/copper.rs` puts both together: circuit, copper, circuit again, until the currents stay the same.
+- `ecad-heat`: `body.rs` cuts the board into cells of 0.2 to 1 mm, one floor for each copper layer and for each 0.8 mm of insulation. How well a cell passes heat on comes from a picture of the copper with much smaller dots (`dots.rs`). `air.rs` is the flow of the air (Holman) and radiation. `package.rs` has the ways out of parts: through a large pad (from its size), through the leads (a table), to the air (parts that stand, and modules on connectors). Metal cores, ceramic and polyimide are known by the `material` of the stack.
 - `chips.txt`, `regulators.txt`: currents and kinds by the start of a name. Typical figures, rounded. One line makes a family known.
-- `stand.rs` plain parts and chips, `feed.rs` regulators, `input.rs` where power comes in, `drive.rs` transistors that chips switch, `cell.rs` batteries, `pins.rs` names of pins, `heat.rs` °C per watt by package (rules of thumb), `note.rs` notes.
+- `stand.rs` plain parts and chips, `feed.rs` regulators, `input.rs` where power comes in, `drive.rs` transistors that chips switch, `cell.rs` batteries, `pins.rs` names of pins, `warm.rs` joins circuit, copper and heat, `heat.rs` °C per watt by package (rules of thumb, for when nobody asks for the whole board), `note.rs` notes.
 - The lower side of a battery (`BAT-`, `BATT_N`) is no ground: the transistors of its protection are in between. `View::is_low` knows it by its name.
 - Ideal diodes are formulas. With the curve of a diode and a tiny `N`, currents came out of nowhere, in ngspice too.
 
@@ -33,15 +35,17 @@ Goal: any normal board gives a useful result without setup, and later with every
 - `cargo run --release -p ecad-bench --example bench BOARD...` on KiCad's demo boards (https://gitlab.com/kicad/code/kicad.git, folder `demos`): all with a supply power up, 1,500 parts in 0.1 s.
 - `ecad simulate BOARD --netlist > x.cir`, then the example `against_ngspice` of `ecad-sim` with `BEHAVIOUR=ltpsa`: 25 boards give what ngspice gives, within 0.07 % (0.14 % for some currents of 2 nA).
 - `crates/bench/tests/board.rs`: a small board, then one mistake at a time. `tests/battery.rs`: a board with a cell, its protection and a charger, without names of pins.
-
 - Copper: strips at any angle, corners, rings, slits, pairs of vias and small nets against formulas (1 to 2 %, vias in a plane 6 %). A second program with a plain grid of 0.05 mm, written apart from this, gave the same drops on a real board with 4 layers: supply within 2 %, ground within 5 %. Squares of 0.04 instead of 0.1 mm change results by 0.2 %, on a board with 0.1 mm tracks and large currents by 2.5 %.
 - `cargo run --release -p ecad-copper --example drop -- BOARD NET FROM.PAD TO.PAD=AMPS` for one net, `--example all -- BOARD` for the time that each net takes.
 - Traps of the solver: a contact smaller than a square must become that square, or be joined by a weak link. A very strong link made it four times slower. Nodes may only be put together if neither hangs much more on a third one.
+- Heat, `crates/heat/tests/warmth.rs`: an even board, a round pad on a round board (Bessel functions) within 2 %, vias through a board within 10 %. Resistors on the test board of EN 140400: 1206 177 K/W (measured 157), 0603 217 (250). 16 packages on the board of JESD51-7 against data sheets: those with a large pad come out within 25 % by themselves; the ways through the leads of the others were chosen to fit, as makers differ by a third for the same package. An older study of a real board with another program (2D, 12 W/m²K, 40 °C): 128 °C inside of a driver at 2 W, against 130 there. Four times as many cells change the warmest place by 1 °C.
 
 ## Next
-1. Heat in the real copper: how warm each place gets from parts and tracks, with the same solver. Then the copper's resistance follows its warmth. `ecad-advice` still has its own web of resistors (`copper.rs`, `flow.rs`), without areas, and could use `ecad-copper`.
+1. Large boards of professionals, and what fails on them.
 2. Results in the window, on the same engine.
 3. Behaviour over time: power-up, steps of the load.
 4. Tolerances, temperature, supply noise, crosstalk, static discharge, radio noise, each checked against known results.
 
-Known gaps: tubes, transformers, unknown zeners and drivers of lights are left out; the current of motors and of whatever else hangs outside on a connector has to be told with `--load`; a net's name can win over a 0 Ω jumper that joins two supplies.
+`ecad-advice` still has its own web of resistors (`copper.rs`, `flow.rs`), without areas, and could use `ecad-copper`.
+
+Known gaps: heat sinks and cases; the warmth of a thin track beside its cell of the board; heat that leaves through cables and connectors; tubes, transformers, unknown zeners and drivers of lights are left out; the current of motors and of whatever else hangs outside on a connector has to be told with `--load`; a net's name can win over a 0 Ω jumper that joins two supplies.

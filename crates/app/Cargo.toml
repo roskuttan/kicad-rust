@@ -26,6 +26,7 @@ ecad-fab.workspace = true
 ecad-fill.workspace = true
 ecad-finish.workspace = true
 ecad-formats.workspace = true
+ecad-migrate.workspace = true
 ecad-geom.workspace = true
 ecad-guide.workspace = true
 ecad-library.workspace = true

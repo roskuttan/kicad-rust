@@ -5,11 +5,17 @@
 
 use crate::probe::{Failure, Tallies, ask, count};
 use ecad_board::{Board, Layer, LayerSet, NetId};
-use ecad_drc::{Finding, Kind};
+use ecad_drc::{Decisions, Finding, Kind};
+use ecad_geom::Pt;
 use ecad_poly::Segment;
 use ecad_rules::{Item, NoShapes, Rules};
+use ecad_schematic::{Audience, Component, Design, Nets};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+
+/// Boards with more findings than this take too long to look at which of them would be accepted.
+const MOST_ACCEPTED: usize = 5_000;
 
 pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     let theirs = ask(file, saved, "ECAD_DRC", &[])?;
@@ -68,14 +74,17 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let is_loose = count > 0 || is_shared || is_silk || is_bridge || in_frame;
         found.entry((kind, what)).or_default()[side].push(Spot { at, actual, edge, is_loose });
     };
-    let ours = ecad_drc::check(board.clone(), true);
+    let components = Design::load(&file.with_extension("kicad_sch")).ok();
+    let components = components.map(|d| d.components(&Nets::new(&d), Audience::Board));
+    let ours = ecad_drc::check_against(board.clone(), components.as_deref(), true);
+    compare_accepted(&board, components.as_deref(), &theirs, &mut all);
     compare_details(&ours.findings, &theirs, &mut all);
     compare_creepage(board, &ours.findings, &theirs, &mut all);
     for f in ours.findings.iter().filter(|f| f.kind != Kind::Creepage) {
         let ids: Vec<&str> = f.items.iter().map(|i| i.uuid.as_str()).collect();
         let layer = f.layer.as_deref().and_then(Layer::from_name).map_or(-1, |l| l.index() as i32);
         let Finding { at, rule, message, .. } = f;
-        let text = [&*layer.to_string(), rule.as_deref().unwrap_or(""), message];
+        let text = [&*layer.to_string(), rule.as_deref().unwrap_or(""), &message.replace('\n', " ")];
         add(0, f.kind.key(), [at.x, at.y], &ids, text);
     }
     let mut pairs: HashSet<[&str; 2]> = HashSet::new();
@@ -113,6 +122,54 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         }
     }
     Ok(all)
+}
+
+/// Whether we know findings again that someone accepted in KiCad.
+fn compare_accepted(board: &Board, components: Option<&[Component]>, theirs: &str, all: &mut Tallies) {
+    let mut marks: BTreeSet<String> = BTreeSet::new();
+    let mut of_mask: Vec<Value> = Vec::new();
+    for line in theirs.lines() {
+        let [kind, layer, x, y, items, ..] = line.split('\t').collect::<Vec<_>>()[..] else { continue };
+        let Some(kind) = Kind::parse(kind) else { continue };
+        let number = layer.parse().ok().and_then(Layer::from_index);
+        let layer = number.unwrap_or(Layer::F_CU).name();
+        let mut ids = items.split(',').filter(|i| !i.is_empty());
+        let (a, b) = (ids.next().unwrap_or(""), ids.next().unwrap_or(""));
+        // KiCad 11 names all items, so there the third one counts too.
+        if let Some(c) = ids.next().filter(|_| kind == Kind::SolderMaskBridge) {
+            let items = [a, b, c].map(|value| json!({ "value": value }));
+            let marker = json!({
+                "error_type": "DRCET_SOLDERMASK_BRIDGE",
+                "position": { "x_nm": x, "y_nm": y },
+                "items": items,
+            });
+            of_mask.push(json!({ "marker": marker }));
+            continue;
+        }
+        // As KiCad 10 writes them.
+        marks.insert(match kind {
+            Kind::CopperSliver | Kind::GenericWarning | Kind::GenericError => {
+                format!("{}|{x}|{y}|{a}|{layer}", kind.key())
+            }
+            Kind::StarvedThermal => format!("{}|{x}|{y}|{a}|{b}|{layer}", kind.key()),
+            _ => format!("{}|{x}|{y}|{a}|{b}", kind.key()),
+        });
+    }
+    if marks.len() > MOST_ACCEPTED {
+        return;
+    }
+    let marks: Vec<Value> = marks.into_iter().map(Value::from).chain(of_mask).collect();
+    let json = json!({ "board": { "design_settings": { "drc_exclusions": marks } } });
+    let decisions = Decisions::read(board, &json);
+    for f in ecad_drc::check_with(board.clone(), components, &decisions, true).findings {
+        // KiCad itself does not know things without ids again after closing the file.
+        if f.items.iter().any(|i| i.uuid.is_empty()) || f.items.is_empty() && f.at == Pt::default() {
+            continue;
+        }
+        let is_known = if f.excluded.is_some() { "known" } else { "new" };
+        let what = || format!("{} at {} {} {:?}", f.message, f.at.x, f.at.y, f.items);
+        count(all, format!("accepted {}", f.kind.key()), is_known, "known", what);
+    }
 }
 
 /// Compares what the two say about each footprint that differs from its library.
