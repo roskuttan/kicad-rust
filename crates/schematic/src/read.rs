@@ -3,7 +3,7 @@
 use crate::graphics::Drawing;
 use crate::model::*;
 use ecad_edit::History;
-use ecad_project::{BusAlias, Paper};
+use ecad_project::{BusAlias, Image, Paper, Pictures};
 use ecad_geom::{Nm, Pt, parse_mm, pt};
 use ecad_sexpr::{Doc, NodeId};
 use std::collections::HashMap;
@@ -80,6 +80,7 @@ impl Page {
             page_numbers: Vec::new(),
             others: Vec::new(),
             history: History::default(),
+            pictures: Pictures::default(),
         };
         page.read(true);
         Ok(page)
@@ -153,6 +154,11 @@ impl Page {
             let own = doc.find(s.node, "lib_name").map(|l| no_slash(r.text(l, 0)));
             s.lib = by_name.get(own.as_deref().unwrap_or(&s.lib_id)).copied();
         }
+    }
+
+    pub fn images(&self) -> Vec<Image> {
+        let all = self.others.iter().filter(|(kind, _)| kind == "image");
+        all.filter_map(|(_, n)| self.pictures.image(&self.doc, *n, self.version, false)).collect()
     }
 
     /// The library symbol that holds the pins of `symbol`.

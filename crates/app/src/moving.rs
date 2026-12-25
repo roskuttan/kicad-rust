@@ -190,7 +190,7 @@ impl App {
         let near = grab.unwrap_or(middle(bounds));
         // What the pointer is on decides, or else the first.
         let body = |t: &Target| match *t {
-            Target::Footprint(f) => doc.body(f),
+            Target::Part(f) => doc.body(f),
             _ => doc.bounds_of(&[*t]),
         };
         let lead = found.targets.iter().find(|t| body(t).contains(near));
@@ -335,7 +335,7 @@ impl App {
         let Some(found) = self.subject() else { return };
         let Some(doc) = &self.doc else { return };
         let about = match *found.targets.as_slice() {
-            [t @ Target::Footprint(_)] => doc.anchor(t, pt(0, 0)),
+            [t @ Target::Part(_)] => doc.anchor(t, pt(0, 0)),
             [t @ Target::Item(i)]
                 if matches!(doc.item(i).source, Source::Via(_) | Source::Text(_)) =>
             {
@@ -343,7 +343,7 @@ impl App {
             }
             _ => {
                 let body = |t: &Target| match *t {
-                    Target::Footprint(f) => doc.body(f),
+                    Target::Part(f) => doc.body(f),
                     _ => doc.bounds_of(&[*t]),
                 };
                 let all = found.targets.iter().fold(Rect::EMPTY, |r, t| r.union(body(t)));
@@ -468,7 +468,7 @@ fn wires(doc: &Document, targets: &[Target], followers: &Followers) -> Vec<Wire>
     let poured: HashSet<NetId> = b.zones.iter().map(|z| z.net).collect();
     let mut nets: HashMap<NetId, Vec<(Pt, bool)>> = HashMap::new();
     for t in targets {
-        let Target::Footprint(f) = *t else { continue };
+        let Target::Part(f) = *t else { continue };
         for (i, p) in (0u32..).zip(&b.footprints[f as usize].pads) {
             if p.net != NetId::NONE && !poured.contains(&p.net) {
                 let tied = followers.tied.contains(&(f, i));
@@ -483,7 +483,7 @@ fn wires(doc: &Document, targets: &[Target], followers: &Followers) -> Vec<Wire>
         let mut staying = Vec::new();
         for &i in doc.net_items(net) {
             let source = doc.item(i).source;
-            let whole = footprint_of(source).map_or(Target::Item(i), Target::Footprint);
+            let whole = footprint_of(source).map_or(Target::Item(i), Target::Part);
             if moved.contains(&whole) {
                 continue;
             }

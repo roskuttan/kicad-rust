@@ -70,6 +70,7 @@ pub const PAPER: [f32; 4] = hex(0xF7F5F0, 1.0);
 
 fn ink(i: Ink) -> [f32; 4] {
     match i {
+        Ink::Picture => [1.0; 4],
         Ink::Frame => hex(0x6B6F76, 1.0),
         Ink::SheetFill => hex(0xFFFFFF, 0.0),
         Ink::BodyFill => hex(0xFFF3C4, 1.0),

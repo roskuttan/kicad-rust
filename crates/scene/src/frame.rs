@@ -55,6 +55,10 @@ impl Drawer<'_> {
                     self.sink.polygon(s, points);
                 }
             }
+            FrameKind::Picture(p, scale) => {
+                let angle = ecad_geom::Angle::ZERO;
+                self.sink.picture(s, a, angle, 1.0, *scale, p);
+            }
             FrameKind::Text(t) => self.frame_text(t, n, a, nm(self.design.frame.pen(item))),
         }
     }

@@ -144,7 +144,7 @@ impl Document {
         let parts = (0u32..).zip(&self.board.footprints).filter(|(_, f)| has(f.node));
         let items = (0u32..).zip(&self.scene.items);
         let items = items.filter(|(_, i)| has(node_of(&self.board, i.source)));
-        nets.chain(parts.map(|(f, _)| Target::Footprint(f)))
+        nets.chain(parts.map(|(f, _)| Target::Part(f)))
             .chain(items.map(|(i, _)| Target::Item(i)))
             .collect()
     }
@@ -152,7 +152,7 @@ impl Document {
     pub(crate) fn node(&self, t: Target) -> NodeId {
         match t {
             Target::Item(i) => node_of(&self.board, self.item(i).source),
-            Target::Footprint(f) => self.board.footprints[f as usize].node,
+            Target::Part(f) => self.board.footprints[f as usize].node,
             Target::Net(_) => self.board.doc.root(),
         }
     }
@@ -168,8 +168,8 @@ impl Document {
         for &t in targets {
             let whole = match t {
                 Target::Net(_) => continue,
-                Target::Item(i) => footprint_of(self.item(i).source).map_or(t, Target::Footprint),
-                Target::Footprint(_) => t,
+                Target::Item(i) => footprint_of(self.item(i).source).map_or(t, Target::Part),
+                Target::Part(_) => t,
             };
             if !seen.insert(whole) {
                 continue;
@@ -202,7 +202,7 @@ impl Document {
         let b = &self.board;
         let nearer = |x: Pt, y: Pt| if x.distance(near) <= y.distance(near) { x } else { y };
         match t {
-            Target::Footprint(f) => b.footprints[f as usize].transform.translate,
+            Target::Part(f) => b.footprints[f as usize].transform.translate,
             Target::Item(i) => match self.item(i).source {
                 Source::Track(i) => {
                     let t = &b.tracks[i as usize];

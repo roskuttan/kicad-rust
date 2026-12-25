@@ -6,7 +6,7 @@ use crate::items::Items;
 use crate::layer::{self, Layer, LayerSet};
 use crate::model::*;
 use ecad_geom::{Angle, Arc, Chain, MM, Nm, Pt, Transform, parse_mm, pt, round};
-use ecad_project::Project;
+use ecad_project::{Pictures, Project};
 use ecad_sexpr::{Doc, Kind, NodeId};
 use std::collections::HashMap;
 use std::fmt;
@@ -128,6 +128,7 @@ impl Board {
             warnings: Vec::new(),
             names: Names::default(),
             history: History::default(),
+            pictures: Pictures::default(),
             doc,
         };
         let mut r = Reader {

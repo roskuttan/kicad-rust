@@ -4,7 +4,7 @@ use crate::read::Names;
 pub use ecad_barcode::{Correction, Kind as BarcodeKind};
 use ecad_geom::{Angle, Arc, Chain, Nm, Pt, Transform};
 pub use ecad_geom::{EndShape, Fill, Geometry, HAlign, LineEnd, LineStyle, Stroke, VAlign};
-use ecad_project::Project;
+use ecad_project::{Pictures, Project};
 use ecad_sexpr::{Doc, NodeId};
 use std::path::PathBuf;
 
@@ -62,6 +62,7 @@ pub struct Board {
     pub warnings: Vec<Warning>,
     pub(crate) names: Names,
     pub(crate) history: History,
+    pub(crate) pictures: Pictures,
 }
 
 /// How much larger than the copper the openings are. `None` asks the next level up: pad, then

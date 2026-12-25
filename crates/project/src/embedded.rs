@@ -23,7 +23,7 @@ pub fn embedded_file(doc: &Doc, name: &str) -> Option<Vec<u8>> {
 }
 
 /// Skips everything that is not a digit, such as the bars around the data.
-fn base64(text: &[u8]) -> Vec<u8> {
+pub(crate) fn base64(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let (mut bits, mut count) = (0u32, 0);
     for &c in text {

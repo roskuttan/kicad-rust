@@ -4,6 +4,7 @@
 //! used by several sheet symbols appears several times. [`Nets`] tells what connects to what,
 //! under the names KiCad would give.
 
+mod bends;
 mod classes;
 mod connection;
 mod design;

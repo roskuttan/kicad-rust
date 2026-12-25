@@ -19,7 +19,7 @@ ecad-sexpr.workspace = true
 ecad-render.workspace = true
 rayon.workspace = true
 png = "0.18"
-resvg = { version = "0.51", default-features = false }
+resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
 
 [lints]
 workspace = true

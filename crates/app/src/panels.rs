@@ -1,7 +1,7 @@
 //! The panels around the board: the bar on top, layers, facts, search, and the status line.
 
 use crate::app::{App, Command, Request};
-use crate::document::{Document, Target};
+use crate::document::{Document, Goal, Target};
 use crate::icons::Icon;
 use crate::input::Key;
 use crate::search::{self, Action, Entry};
@@ -82,11 +82,16 @@ impl App {
 
     fn bar(&mut self) {
         let Some(doc) = &self.doc else { return };
-        let (name, unsaved) = (doc.name(), doc.is_unsaved());
+        let (mut name, unsaved) = (doc.name(), doc.is_unsaved());
+        let pages = doc.pages.as_ref().filter(|p| p.design.sheets.len() > 1);
+        if let Some(pages) = pages {
+            name = format!("{name}  ·  {}", pages.sheet_name(pages.sheet));
+        }
+        let on_board = !doc.is_schematic();
         let (undo, redo) = (doc.board.next_undo().is_some(), doc.board.next_redo().is_some());
         let title = text(theme::BODY, theme::TEXT).semibold();
-        let name_width = self.ui.width(&name, title).min(240.0);
-        let (search, buttons) = (220.0, 6.0 * 36.0);
+        let name_width = self.ui.width(&name, title).min(300.0);
+        let (search, buttons) = (220.0, if on_board { 6.0 } else { 2.0 } * 36.0);
         let width = 44.0 + name_width + 16.0 + search + 8.0 + buttons + 2.0;
         let area = Area::new(theme::MARGIN, theme::MARGIN, width, BAR);
         self.ui.panel(area);
@@ -119,17 +124,15 @@ impl App {
         row.cut_left(8.0);
 
         let flipped = self.camera.flipped();
-        self.tools(
-            row,
-            &[
-                (Icon::Save, unsaved, unsaved, Command::Save),
-                (Icon::Undo, undo, false, Command::Undo),
-                (Icon::Redo, redo, false, Command::Redo),
-                (Icon::Flip, true, flipped, Command::Flip),
-                (Icon::Fit, true, false, Command::Fit),
-                (Icon::Panels, true, false, Command::Panels),
-            ],
-        );
+        let tools = [
+            (Icon::Save, unsaved, unsaved, Command::Save),
+            (Icon::Undo, undo, false, Command::Undo),
+            (Icon::Redo, redo, false, Command::Redo),
+            (Icon::Flip, true, flipped, Command::Flip),
+            (Icon::Fit, true, false, Command::Fit),
+            (Icon::Panels, true, false, Command::Panels),
+        ];
+        self.tools(row, if on_board { &tools } else { &tools[4..] });
     }
 
     /// Buttons in a row: icon, whether it can be used, whether it is lit, and what it does.
@@ -169,7 +172,7 @@ impl App {
 
     /// Says what a button does, below it.
     fn hint(&mut self, under: Area, command: Command, window: Area) {
-        let (name, keys) = (command.name(), command.keys());
+        let (name, keys) = (command.title(self.doc.as_ref()), command.keys());
         let (main, side) = (text(theme::SMALL, theme::TEXT), text(theme::SMALL, theme::FAINT));
         let (a, b) = (self.ui.width(name, main), self.ui.width(keys, side));
         let w = a + b + 32.0;
@@ -186,14 +189,64 @@ impl App {
         let x = window.w - SIDE - theme::MARGIN;
         let room = window.h - 2.0 * theme::MARGIN;
         let Some(doc) = &self.doc else { return };
-        let list = doc.layers.len() as f32 * theme::ROW + GAP + 86.0;
+        let sheets = doc.pages.as_ref().map(|p| p.design.sheets.len());
+        let list = match sheets {
+            Some(1) => 0.0,
+            Some(n) => n as f32 * theme::ROW + 46.0,
+            None => doc.layers.len() as f32 * theme::ROW + GAP + 86.0,
+        };
         let has_facts = !doc.selection.is_empty();
         let most = if has_facts { room * 0.5 } else { room };
-        let layers = Area::new(x, theme::MARGIN, SIDE, list.min(most));
-        self.layers(layers);
+        let upper = Area::new(x, theme::MARGIN, SIDE, list.min(most));
+        match sheets {
+            Some(1) => {}
+            Some(_) => self.sheets(upper),
+            None => self.layers(upper),
+        }
         if has_facts {
-            let y = layers.bottom() + 10.0;
+            let y = if list > 0.0 { upper.bottom() + 10.0 } else { theme::MARGIN };
             self.facts(Area::new(x, y, SIDE, window.h - theme::MARGIN - y));
+        }
+    }
+
+    /// The sheets of a schematic, each below the one it is on.
+    fn sheets(&mut self, area: Area) {
+        self.ui.panel(area);
+        let mut rest = area;
+        let head = rest.cut_top(38.0).inset(theme::PADDING, 0.0);
+        self.ui.text(head, Side::Left, "Sheets", text(theme::BODY, theme::TEXT).semibold());
+        rest.h -= 8.0;
+        let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return };
+        let mut go = None;
+        self.ui.scrolled("sheets", rest, |ui, at| {
+            for (i, s) in pages.design.sheets.iter().enumerate() {
+                let y = at.y + i as f32 * theme::ROW;
+                let area = Area::new(at.x + 6.0, y, at.w - 12.0, theme::ROW);
+                if area.bottom() < rest.y || area.y > rest.bottom() {
+                    continue;
+                }
+                let r = ui.sense(id(("sheet", i)), area);
+                let shown = pages.sheet == i;
+                if shown {
+                    ui.fill(area, theme::SMALL_RADIUS, theme::PRESSED);
+                } else if r.hovered {
+                    ui.fill(area, theme::SMALL_RADIUS, theme::HOVER);
+                }
+                let mut inner = area.inset(6.0, 0.0);
+                let number = inner.cut_right(36.0);
+                ui.text(number, Side::Right, &s.number, text(theme::SMALL, theme::FAINT));
+                inner.cut_left(14.0 * s.depth.min(6) as f32);
+                let style = text(theme::BODY, theme::TEXT);
+                let style = if shown { style.medium() } else { style };
+                ui.text(inner, Side::Left, &s.own_name, style);
+                if r.clicked {
+                    go = Some(i);
+                }
+            }
+            pages.design.sheets.len() as f32 * theme::ROW
+        });
+        if let Some(sheet) = go {
+            self.go_to(Goal::Sheet(sheet));
         }
     }
 
@@ -286,7 +339,9 @@ impl App {
         let Some(doc) = &self.doc else { return };
         if let [target] = *doc.selection.as_slice() {
             let facts = doc.facts(target, self.unit);
-            let mut wanted = 62.0 + ACTIONS + facts.rows.len() as f32 * FACT + 12.0;
+            let actions = if doc.is_schematic() { 0.0 } else { ACTIONS };
+            let count = facts.rows.len() + facts.fields.len();
+            let mut wanted = 62.0 + actions + count as f32 * FACT + 12.0;
             if !facts.links.is_empty() {
                 wanted += 34.0 + facts.links.len() as f32 * theme::ROW;
             }
@@ -307,8 +362,11 @@ impl App {
             ) {
                 self.select(Vec::new());
             }
-            self.actions(rest.cut_top(ACTIONS));
-            for (name, value) in &facts.rows {
+            if actions > 0.0 {
+                self.actions(rest.cut_top(actions));
+            }
+            let own = facts.fields.iter().map(|(name, value)| (name.as_str(), value));
+            for (name, value) in facts.rows.iter().map(|(n, v)| (*n, v)).chain(own) {
                 let row = rest.cut_top(FACT).inset(theme::PADDING, 0.0);
                 let used = self.ui.text(row, Side::Left, name, text(theme::BODY, theme::QUIET));
                 let mut place = row;
@@ -351,32 +409,37 @@ impl App {
             if let Some(target) = go {
                 self.go_to(target);
             } else if self.ui.covered {
-                self.hover(over);
+                self.hover(over.and_then(|goal| self.doc.as_ref()?.here(goal)));
             }
         } else {
             let mut parts = 0;
             let mut nets = 0;
             for t in &doc.selection {
                 match t {
-                    Target::Footprint(_) => parts += 1,
+                    Target::Part(_) => parts += 1,
                     Target::Net(_) => nets += 1,
                     Target::Item(_) => {}
                 }
             }
             let others = doc.selection.len() - parts - nets;
             let count = doc.selection.len();
-            let rows: Vec<(&str, usize)> =
-                [("Parts", parts), ("Nets", nets), ("Tracks, vias and others", others)]
-                    .into_iter()
-                    .filter(|r| r.1 > 0)
-                    .collect();
-            let area = Area { h: 48.0 + ACTIONS + rows.len() as f32 * FACT + 10.0, ..area };
+            let (whole, other, actions) = match doc.is_schematic() {
+                true => ("Parts, labels and sheets", "Wires and others", 0.0),
+                false => ("Parts", "Tracks, vias and others", ACTIONS),
+            };
+            let rows: Vec<(&str, usize)> = [(whole, parts), ("Nets", nets), (other, others)]
+                .into_iter()
+                .filter(|r| r.1 > 0)
+                .collect();
+            let area = Area { h: 48.0 + actions + rows.len() as f32 * FACT + 10.0, ..area };
             self.ui.panel(area);
             let mut rest = area;
             let head = rest.cut_top(48.0).inset(theme::PADDING, 0.0);
             let style = text(theme::TITLE, theme::TEXT).semibold();
             self.ui.text(head, Side::Left, &format!("{count} selected"), style);
-            self.actions(rest.cut_top(ACTIONS));
+            if actions > 0.0 {
+                self.actions(rest.cut_top(actions));
+            }
             for (name, n) in rows {
                 let row = rest.cut_top(FACT).inset(theme::PADDING, 0.0);
                 self.ui.text(row, Side::Left, name, text(theme::BODY, theme::QUIET));
@@ -430,8 +493,8 @@ impl App {
         let mut rest = area.inset(24.0, 0.0);
         rest.cut_top(22.0);
         let head = text(20.0, theme::TEXT).semibold();
-        self.ui.text(rest.cut_top(28.0), Side::Left, "Open a board", head);
-        let hint = "Drop a .kicad_pcb file here, or choose one.";
+        self.ui.text(rest.cut_top(28.0), Side::Left, "Open a board or schematic", head);
+        let hint = "Drop a .kicad_pcb or .kicad_sch file here, or choose one.";
         self.ui.text(rest.cut_top(24.0), Side::Left, hint, text(theme::BODY, theme::QUIET));
         rest.cut_top(12.0);
         let place = Area { w: 130.0, ..rest.cut_top(34.0) };
@@ -616,7 +679,7 @@ impl App {
 
         // What Enter would go to is lit on the board already.
         let shown = palette.found.get(palette.chosen).and_then(|e| match e.action {
-            Action::Select(t) => Some(t),
+            Action::Select(goal) => self.doc.as_ref()?.here(goal),
             _ => None,
         });
         if let Some(entry) = run {

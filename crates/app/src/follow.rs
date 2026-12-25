@@ -177,7 +177,7 @@ impl Followers {
             });
             sheets[at].bars.extend(path.windows(2).map(|w| bar(w[0], w[1], l.width)));
         }
-        Scene { sheets, items: Vec::new(), bounds: Rect::EMPTY, bad_outlines: Vec::new() }
+        Scene { sheets, tiles: Vec::new(), items: Vec::new(), bounds: Rect::EMPTY, bad_outlines: Vec::new() }
     }
 
     /// Changes the tracks in the board.

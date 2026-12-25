@@ -28,7 +28,9 @@ pub use text::{shown, text_angle, text_pen, text_style};
 
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Color, Nm, Pt, Rect};
+use ecad_project::Picture;
 use ecad_sexpr::NodeId;
+use std::sync::Arc;
 
 /// Curves are drawn with straight pieces that stay this close to the true curve.
 pub const TOLERANCE: f64 = 500.0;
@@ -69,6 +71,7 @@ pub enum Surface {
 pub enum Ink {
     /// The frame and title block around the page.
     Frame,
+    Picture,
     SheetFill,
     BodyFill,
     NoteFill,
@@ -148,9 +151,24 @@ pub struct Item {
     pub net: NetId,
 }
 
+/// A picture, which lies below the shapes of its surface.
+#[derive(Clone, Debug)]
+pub struct Tile {
+    pub surface: Surface,
+    pub center: [i32; 2],
+    /// From the centre to the middle of the right edge, and to that of the bottom edge.
+    pub across: [f32; 2],
+    pub down: [f32; 2],
+    pub opacity: f32,
+    pub picture: Arc<Picture>,
+    /// Index into [`Scene::items`].
+    pub item: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Scene {
     pub sheets: Vec<Sheet>,
+    pub tiles: Vec<Tile>,
     pub items: Vec<Item>,
     pub bounds: Rect,
     /// Outlines that cross themselves so badly that their area came out wrong.
@@ -167,6 +185,21 @@ impl Scene {
             bars: self.sheets.iter().map(|s| s.bars.len()).sum(),
             triangles: self.sheets.iter().map(|s| s.indices.len() / 3).sum(),
         }
+    }
+}
+
+impl Tile {
+    pub fn corners(&self) -> [Pt; 4] {
+        let [x, y] = self.center.map(f64::from);
+        let corner = |a: f64, d: f64| {
+            let along = |i: usize| a * self.across[i] as f64 + d * self.down[i] as f64;
+            ecad_geom::Vec2::new(x + along(0), y + along(1)).round()
+        };
+        [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)]
+    }
+
+    pub fn bounds(&self) -> Rect {
+        Rect::of(self.corners())
     }
 }
 

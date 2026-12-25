@@ -165,8 +165,8 @@ impl Open {
         }
         self.choosing = true;
         let mut dialog = rfd::AsyncFileDialog::new()
-            .set_title("Open board")
-            .add_filter("KiCad board", &["kicad_pcb"])
+            .set_title("Open a board or schematic")
+            .add_filter("KiCad board or schematic", &["kicad_pcb", "kicad_sch"])
             .set_parent(&self.window);
         if let Some(dir) = self.app.doc.as_ref().and_then(|d| d.path.parent()) {
             dialog = dialog.set_directory(dir);

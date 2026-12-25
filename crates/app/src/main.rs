@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const HELP: &str = "\
-ecad-app: opens a KiCad board in a window
+ecad-app: opens a KiCad board or schematic in a window
 
-  ecad-app [BOARD.kicad_pcb]
+  ecad-app [FILE.kicad_pcb | FILE.kicad_sch]
 ";
 
 fn main() -> ExitCode {

@@ -4,10 +4,12 @@
 //! one even colour, and then coloured and laid over the layers below.
 
 pub mod look;
+mod picture;
 
 use bytemuck::{Pod, Zeroable};
 use ecad_geom::{Pt, Rect, pt};
 use ecad_scene::{Scene, Surface};
+use picture::{GpuTile, Textures};
 use std::fmt;
 use std::mem::{offset_of, size_of};
 use wgpu::util::DeviceExt;
@@ -47,6 +49,8 @@ pub struct View {
     pub flipped: bool,
     pub width: u32,
     pub height: u32,
+    /// Lines are drawn at least this wide, in pixels. At 0 they have their true width.
+    pub thinnest: f32,
 }
 
 impl View {
@@ -64,7 +68,7 @@ impl View {
         } else {
             pt(mid(area.min.x, area.max.x), mid(area.min.y, area.max.y))
         };
-        View { center, scale, flipped: false, width, height }
+        View { center, scale, flipped: false, width, height, thinnest: 0.0 }
     }
 }
 
@@ -82,7 +86,8 @@ struct ViewUniform {
     center: [i32; 2],
     scale: [f32; 2],
     size: [f32; 2],
-    pad: [f32; 2],
+    thinnest: f32,
+    pad: f32,
 }
 
 /// Same layout as [`ecad_scene::Bar`].
@@ -105,6 +110,15 @@ struct GpuVertex {
 /// A scene on the graphics card.
 pub struct Model {
     sheets: Vec<(Surface, GpuSheet)>,
+    tiles: Option<wgpu::Buffer>,
+    /// In the order of `tiles`.
+    pictures: Vec<(Surface, Option<wgpu::BindGroup>)>,
+}
+
+impl Model {
+    fn has_picture(&self, surface: Surface) -> bool {
+        self.pictures.iter().any(|(s, p)| *s == surface && p.is_some())
+    }
 }
 
 struct GpuSheet {
@@ -127,6 +141,10 @@ pub struct Renderer {
     bars: wgpu::RenderPipeline,
     triangles: wgpu::RenderPipeline,
     blend: wgpu::RenderPipeline,
+    pictures: wgpu::RenderPipeline,
+    picture_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    textures: Textures,
     coverage_layout: wgpu::BindGroupLayout,
     view: wgpu::Buffer,
     view_bind: wgpu::BindGroup,
@@ -307,12 +325,66 @@ impl Renderer {
             format: output,
             blend: wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
         });
+        let picture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("picture"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("picture"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let showing = device.create_shader_module(wgpu::include_wgsl!("picture.wgsl"));
+        let pictures = pipeline(Pipeline {
+            label: "pictures",
+            module: &showing,
+            vertex: "vertex",
+            fragment: "fragment",
+            groups: &[Some(&view_layout), Some(&color_layout), Some(&picture_layout)],
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<GpuTile>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &[
+                    attribute(0, offset_of!(GpuTile, center), wgpu::VertexFormat::Sint32x2),
+                    attribute(1, offset_of!(GpuTile, across), wgpu::VertexFormat::Float32x2),
+                    attribute(2, offset_of!(GpuTile, down), wgpu::VertexFormat::Float32x2),
+                    attribute(3, offset_of!(GpuTile, opacity), wgpu::VertexFormat::Float32),
+                ],
+            })],
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            samples: 1,
+            format: output,
+            blend: wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        });
         Renderer {
             device,
             queue,
             bars,
             triangles,
             blend,
+            pictures,
+            picture_layout,
+            sampler,
+            textures: Textures::default(),
             coverage_layout,
             view,
             view_bind,
@@ -356,7 +428,20 @@ impl Renderer {
                 index_count: s.indices.len() as u32,
             }
         };
-        Model { sheets: scene.sheets.iter().map(|s| (s.surface, sheet(s))).collect() }
+        let tiles: Vec<GpuTile> = scene
+            .tiles
+            .iter()
+            .map(|t| GpuTile { center: t.center, across: t.across, down: t.down, opacity: t.opacity })
+            .collect();
+        let picture = |t: &ecad_scene::Tile| {
+            let layout = &self.picture_layout;
+            self.textures.get(&self.device, &self.queue, layout, &self.sampler, &t.picture)
+        };
+        Model {
+            sheets: scene.sheets.iter().map(|s| (s.surface, sheet(s))).collect(),
+            tiles: buffer("tiles", bytemuck::cast_slice(&tiles), wgpu::BufferUsages::VERTEX),
+            pictures: scene.tiles.iter().map(|t| (t.surface, picture(t))).collect(),
+        }
     }
 
     /// Draws on `output`, which must be as large as `view` says.
@@ -379,7 +464,8 @@ impl Renderer {
             center: [view.center.x, view.center.y],
             scale: [if view.flipped { -scale } else { scale }, scale],
             size: [size.0 as f32, size.1 as f32],
-            pad: [0.0; 2],
+            thinnest: view.thinnest,
+            pad: 0.0,
         };
         self.queue.write_buffer(&self.view, 0, bytemuck::bytes_of(&uniform));
 
@@ -387,7 +473,7 @@ impl Renderer {
             .iter()
             .filter(|p| p.color[3] > 0.0)
             .filter_map(|p| Some((p, &model.sheets.iter().find(|(s, _)| *s == p.surface)?.1)))
-            .filter(|(_, s)| s.bars.is_some() || s.mesh.is_some())
+            .filter(|(p, s)| s.bars.is_some() || s.mesh.is_some() || model.has_picture(p.surface))
             .take(MAX_LAYERS)
             .collect();
         let mut colors = vec![0u8; drawn.len() * COLOR_STEP as usize];
@@ -415,7 +501,25 @@ impl Renderer {
                 .forget_lifetime()
         };
         drop(pass("background", output, None, clear(background), wgpu::StoreOp::Store));
-        for (i, (_, sheet)) in drawn.iter().enumerate() {
+        for (i, (paint, sheet)) in drawn.iter().enumerate() {
+            let color = [(i as u64 * COLOR_STEP) as u32];
+            if let Some(tiles) = model.tiles.as_ref().filter(|_| model.has_picture(paint.surface)) {
+                let mut p =
+                    pass("pictures", output, None, wgpu::LoadOp::Load, wgpu::StoreOp::Store);
+                p.set_pipeline(&self.pictures);
+                p.set_bind_group(0, &self.view_bind, &[]);
+                p.set_bind_group(1, &self.colors_bind, &color);
+                p.set_vertex_buffer(0, tiles.slice(..));
+                for (n, (surface, bind)) in (0..).zip(&model.pictures) {
+                    if let Some(bind) = bind.as_ref().filter(|_| *surface == paint.surface) {
+                        p.set_bind_group(2, bind, &[]);
+                        p.draw(0..4, n..n + 1);
+                    }
+                }
+            }
+            if sheet.bars.is_none() && sheet.mesh.is_none() {
+                continue;
+            }
             {
                 let mut p = pass(
                     "layer",
@@ -441,7 +545,7 @@ impl Renderer {
                 pass("blend", output, None, wgpu::LoadOp::Load, wgpu::StoreOp::Store);
             p.set_pipeline(&self.blend);
             p.set_bind_group(0, &targets.bind, &[]);
-            p.set_bind_group(1, &self.colors_bind, &[(i as u64 * COLOR_STEP) as u32]);
+            p.set_bind_group(1, &self.colors_bind, &color);
             p.draw(0..3, 0..1);
         }
     }

@@ -1,20 +1,22 @@
 //! The app itself, without a window: takes events, gives frames.
 
-use crate::camera::{Camera, Insets, Point};
-use crate::document::{Document, Preset, Target, is_zone};
+use crate::camera::{Camera, Insets, Point, Pose};
+use crate::document::{Document, Goal, Preset, Target, is_zone};
 use crate::facts::Unit;
 use crate::gpu::{Frame, Grid, Part, Stage};
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::moving::{Moving, Step};
+use crate::pages::is_fill;
 use crate::panels::Palette;
 use crate::question::{Next, Question};
 use crate::text::Letters;
 use crate::theme;
 use crate::ui::{Area, Ui};
-use ecad_board::{Layer, NetId, ReadError};
+use ecad_board::{Layer, NetId};
 use ecad_geom::{Pt, Rect, pt, round};
-use ecad_render::Paint;
+use ecad_render::{Paint, View};
 use ecad_scene::Surface;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -26,6 +28,7 @@ const STEADY: f64 = 4.0;
 const DOUBLE_CLICK: f64 = 0.35;
 /// Zoom of one notch of a mouse wheel.
 const NOTCH: f64 = 1.25;
+const PAGE_GRID: f64 = 1.27e6;
 /// What is left of the board's brightness while a net is shown.
 pub(crate) const DIMMED: f32 = 0.28;
 
@@ -62,7 +65,7 @@ macro_rules! commands {
 }
 
 commands! {
-    Open "Open board…" "Ctrl O",
+    Open "Open…" "Ctrl O",
     Search "Search" "Ctrl K",
     Save "Save" "Ctrl S",
     Undo "Undo" "Ctrl Z",
@@ -79,6 +82,10 @@ commands! {
     ZoomToSelection "Zoom to selection" "Z",
     Flip "Flip the board over" "Shift F",
     SelectNet "Select the whole net" "N",
+    OpenSheet "Open the selected sheet" "Enter",
+    SheetAbove "Go to the sheet above" "Alt Up",
+    NextSheet "Go to the next sheet" "Page Down",
+    PreviousSheet "Go to the previous sheet" "Page Up",
     Front "Show front layers" "1",
     Back "Show back layers" "2",
     Copper "Show all copper" "3",
@@ -89,15 +96,33 @@ commands! {
 }
 
 impl Command {
-    pub fn needs_board(self) -> bool {
-        !matches!(self, Command::Open | Command::Search | Command::Units)
+    /// Whether it can do something for what is open.
+    pub fn fits(self, doc: Option<&Document>) -> bool {
+        use Command::*;
+        match self {
+            Open | Search | Units => true,
+            Fit | ZoomToSelection | SelectNet | Panels | Reload => doc.is_some(),
+            OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
+                let pages = doc.and_then(|d| d.pages.as_ref());
+                pages.is_some_and(|p| p.design.sheets.len() > 1)
+            }
+            _ => doc.is_some_and(|d| !d.is_schematic()),
+        }
+    }
+
+    /// The name that fits what is open.
+    pub fn title(self, doc: Option<&Document>) -> &'static str {
+        match self {
+            Command::Fit if doc.is_some_and(Document::is_schematic) => "Show the whole page",
+            _ => self.name(),
+        }
     }
 
     /// Whether it changes the board or the selection, and so ends a move.
     fn edits(self) -> bool {
         use Command::*;
         let looks = matches!(self, Open | Search | Fit | Flip | Front | Back | Copper | Default)
-            || matches!(self, Units | Panels | Follow);
+            || matches!(self, Units | Panels | Follow | ZoomToSelection);
         !looks
     }
 }
@@ -119,7 +144,7 @@ pub(crate) enum Drag {
 
 struct Loading {
     path: PathBuf,
-    result: Receiver<Result<Document, ReadError>>,
+    result: Receiver<Result<Document, String>>,
     since: f64,
     /// Keep the view, layers and selection of the open board.
     again: bool,
@@ -149,6 +174,8 @@ pub struct App {
     pub ui: Ui,
     pub camera: Camera,
     pub doc: Option<Document>,
+    /// Where one looked last on the sheets of a schematic.
+    views: HashMap<usize, Pose>,
     pub palette: Option<Palette>,
     pub question: Option<Question>,
     pub(crate) moving: Option<Moving>,
@@ -186,6 +213,7 @@ impl App {
             ui,
             camera: Camera::new(size.map(f64::from)),
             doc: None,
+            views: HashMap::new(),
             palette: None,
             question: None,
             moving: None,
@@ -238,7 +266,7 @@ impl App {
         let result = match loading.result.try_recv() {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err("reading it failed unexpectedly".to_owned()),
-            Ok(r) => r.map_err(|e| e.to_string()),
+            Ok(r) => r,
         };
         let Some(loading) = self.loading.take() else { return };
         match result {
@@ -254,14 +282,24 @@ impl App {
     pub fn show(&mut self, mut doc: Document, again: bool) {
         if let Some(old) = self.doc.as_ref().filter(|_| again) {
             doc.keep_look(&old.layers, old.active);
+            if let (Some(old), Some(new)) = (&old.pages, &doc.pages) {
+                let path = &old.design.sheets[old.sheet].path;
+                let same = new.design.sheets.iter().position(|s| s.path == *path);
+                doc.show_sheet(same.unwrap_or(0));
+            }
         } else {
+            self.views.clear();
+            if doc.is_schematic() && self.camera.flipped() {
+                self.camera.flip();
+            }
             self.camera.jump(doc.outline(), self.insets());
         }
         self.requests.push(Request::Recent);
         self.recent.retain(|p| *p != doc.path);
         self.recent.insert(0, doc.path.clone());
         self.recent.truncate(8);
-        let unread = doc.board.warnings.len();
+        let warnings = doc.pages.as_ref().map_or(0, |p| p.design.warnings.len());
+        let unread = doc.board.warnings.len() + warnings;
         if unread > 0 {
             let s = if unread == 1 { "part" } else { "parts" };
             self.tell(format!("{unread} {s} of this file could not be read"), false);
@@ -312,9 +350,64 @@ impl App {
         }
     }
 
-    /// Selects something and glides to it.
-    pub fn go_to(&mut self, target: Target) {
+    /// Shows another sheet of a schematic, where one looked last.
+    pub fn show_sheet(&mut self, sheet: usize) {
         let Some(doc) = &mut self.doc else { return };
+        let Some(now) = doc.pages.as_ref().map(|p| p.sheet).filter(|s| *s != sheet) else {
+            return;
+        };
+        self.views.insert(now, self.camera.pose());
+        doc.show_sheet(sheet);
+        let page = doc.outline();
+        match self.views.get(&sheet) {
+            Some(pose) => self.camera.set(*pose),
+            None => self.camera.jump(page, self.insets()),
+        }
+        self.last_click = None;
+        self.after_change();
+    }
+
+    /// Goes `by` sheets on, in the order of the page numbers.
+    fn step_sheet(&mut self, by: isize) {
+        let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return };
+        let last = pages.design.sheets.len() - 1;
+        self.show_sheet(pages.sheet.saturating_add_signed(by).min(last));
+    }
+
+    fn open_selected_sheet(&mut self) {
+        let below = self.doc.as_ref().and_then(|d| match (&d.pages, d.selection.as_slice()) {
+            (Some(pages), [Target::Part(p)]) => pages.below(pages.owner(*p)),
+            _ => None,
+        });
+        match below {
+            Some(sheet) => self.show_sheet(sheet),
+            None => self.tell("Select a sheet first".to_owned(), false),
+        }
+    }
+
+    /// Goes up, and selects the sheet that one was on.
+    fn show_sheet_above(&mut self) {
+        let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return };
+        match pages.design.sheets[pages.sheet].parent {
+            Some((sheet, symbol)) => {
+                self.show_sheet(sheet);
+                // Sheets come first among the parts of a page.
+                self.select(vec![Target::Part(symbol as u32)]);
+            }
+            None => self.tell("This is the top sheet".to_owned(), false),
+        }
+    }
+
+    /// Selects something, on whatever sheet it is, and glides to it.
+    pub fn go_to(&mut self, goal: Goal) {
+        self.cancel_move();
+        let Some(doc) = &self.doc else { return };
+        let sheet = doc.sheet_of(goal);
+        if let Some(sheet) = sheet {
+            self.show_sheet(sheet);
+        }
+        let Some(doc) = &mut self.doc else { return };
+        let Some(target) = doc.here(goal) else { return };
         // What is on a hidden layer would stay hidden.
         for i in doc.items_of(&[target]).into_iter().take(1) {
             let on = doc.surfaces_of(i);
@@ -336,13 +429,14 @@ impl App {
         }
         // Room around small things, so that one sees where they are.
         let (w, h) = area.size();
-        let room = (w.max(h) / 3).clamp(500_000, 20_000_000) as i32;
-        let closest = 60.0 * self.ui.scale as f64 / 1e6;
+        let (least, closest) = if doc.is_schematic() { (8_000_000, 14.0) } else { (500_000, 60.0) };
+        let room = (w.max(h) / 3).clamp(least, 20_000_000) as i32;
+        let closest = closest * self.ui.scale as f64 / 1e6;
         self.camera.fly(area.grown(room), self.insets(), closest);
     }
 
     pub fn run(&mut self, command: Command) {
-        if self.doc.is_none() && command.needs_board() {
+        if !command.fits(self.doc.as_ref()) {
             return;
         }
         let turns = matches!(command, Command::Turn | Command::TurnBack | Command::Swap);
@@ -370,6 +464,10 @@ impl App {
             Command::ZoomToSelection => self.zoom_to_selection(),
             Command::Flip => self.flip(),
             Command::SelectNet => self.select_net(),
+            Command::OpenSheet => self.open_selected_sheet(),
+            Command::SheetAbove => self.show_sheet_above(),
+            Command::NextSheet => self.step_sheet(1),
+            Command::PreviousSheet => self.step_sheet(-1),
             Command::Front => self.show_layers(Preset::Front),
             Command::Back => self.show_layers(Preset::Back),
             Command::Copper => self.show_layers(Preset::Copper),
@@ -402,7 +500,8 @@ impl App {
         nets.sort_unstable_by_key(|n| n.0);
         nets.dedup();
         if nets.is_empty() {
-            self.tell("Select a track, pad or via first, then press N".to_owned(), false);
+            let what = if doc.is_schematic() { "wire, pin or label" } else { "track, pad or via" };
+            self.tell(format!("Select a {what} first, then press N"), false);
         } else {
             self.select(nets.into_iter().map(Target::Net).collect());
         }
@@ -553,6 +652,10 @@ impl App {
                 }
                 return;
             }
+            (_, Key::Enter) => Command::OpenSheet,
+            (_, Key::Up) if mods.alt => Command::SheetAbove,
+            (_, Key::PageUp) if self.on_schematic() => Command::PreviousSheet,
+            (_, Key::PageDown) if self.on_schematic() => Command::NextSheet,
             (_, Key::PageUp) => return self.activate(Layer::F_CU),
             (_, Key::PageDown) => return self.activate(Layer::B_CU),
             _ => return,
@@ -562,6 +665,10 @@ impl App {
 
     fn has_selection(&self) -> bool {
         self.doc.as_ref().is_some_and(|d| !d.selection.is_empty())
+    }
+
+    pub(crate) fn on_schematic(&self) -> bool {
+        self.doc.as_ref().is_some_and(Document::is_schematic)
     }
 
     fn activate(&mut self, l: Layer) {
@@ -662,7 +769,7 @@ impl App {
     /// only move on command.
     fn starts_move(&self, start: Point) -> bool {
         let Some(doc) = &self.doc else { return false };
-        if self.ui.input.mods.shift || doc.selection.is_empty() {
+        if self.ui.input.mods.shift || doc.selection.is_empty() || doc.is_schematic() {
             return false;
         }
         let selected = doc.editable(&doc.selection, true).targets;
@@ -679,12 +786,17 @@ impl App {
 
     fn click(&mut self, p: Point) {
         let steady = STEADY * self.ui.scale as f64;
-        let double = self.last_click.take().is_some_and(|(t, q)| {
-            self.now - t < DOUBLE_CLICK && (p[0] - q[0]).hypot(p[1] - q[1]) <= steady
-        });
+        let before = self.last_click.take();
+        let before = before.filter(|(_, q)| (p[0] - q[0]).hypot(p[1] - q[1]) <= steady);
+        let double = before.is_some_and(|(t, _)| self.now - t < DOUBLE_CLICK);
         let found = self.pick(p);
         let Some(doc) = &self.doc else { return };
         if double {
+            if let (Some(pages), Some(&Target::Part(p))) = (&doc.pages, found.first())
+                && let Some(sheet) = pages.below(pages.owner(p))
+            {
+                return self.show_sheet(sheet);
+            }
             let net = found.first().map(|t| doc.net_of(*t)).filter(|n| *n != NetId::NONE);
             if let Some(net) = net {
                 return self.select(vec![Target::Net(net)]);
@@ -704,9 +816,11 @@ impl App {
                 None => selection.push(first),
             }
         } else {
-            // Another click on the same thing goes on to what lies below it.
+            // Another click in the same place goes on to what lies below.
             let next = match selection.as_slice() {
-                [only] => found.iter().position(|t| t == only).map_or(0, |i| (i + 1) % found.len()),
+                [only] if before.is_some() => {
+                    found.iter().position(|t| t == only).map_or(0, |i| (i + 1) % found.len())
+                }
                 _ => 0,
             };
             selection = vec![found[next]];
@@ -741,7 +855,7 @@ impl App {
 
     fn grid(&self) -> Option<Grid> {
         self.doc.as_ref()?;
-        let step = grid_step(self.unit, self.camera.scale(), self.ui.scale as f64);
+        let step = self.grid_step();
         let [x, y] = self.camera.to_board([0.0, 0.0]);
         let nearest = [(x / step).round() * step, (y / step).round() * step];
         Some(Grid {
@@ -753,7 +867,11 @@ impl App {
     }
 
     pub fn grid_step(&self) -> f64 {
-        grid_step(self.unit, self.camera.scale(), self.ui.scale as f64)
+        let k = self.ui.scale as f64;
+        if self.on_schematic() {
+            return page_grid_step(self.camera.scale(), k);
+        }
+        grid_step(self.unit, self.camera.scale(), k)
     }
 
     /// The nets that are shown, with everything else dimmed.
@@ -795,8 +913,13 @@ impl App {
             let paints = doc.paints(self.camera.flipped());
             let lit = |by: f32, alpha: f32| -> Vec<Paint> {
                 let light = |p: &Paint| {
-                    let hole = !matches!(p.surface, Surface::Layer(_));
+                    let hole = matches!(p.surface, Surface::PlatedHoles | Surface::BareHoles);
                     let [r, g, b, a] = p.color;
+                    if is_fill(p.surface) {
+                        // Only a little, so that what is drawn on it can still be read.
+                        let up = |v: f32| v + (1.0 - v) * by * 0.2;
+                        return Paint { surface: p.surface, color: [up(r), up(g), up(b), a] };
+                    }
                     let up = |v: f32| v + (1.0 - v) * by;
                     // Holes only get light enough for dark letters across them.
                     let color = if hole && alpha < 1.0 {
@@ -820,8 +943,10 @@ impl App {
                 (hovered, 1.0),
             ];
         }
+        // The lines of a schematic would fade away from afar.
+        let thinnest = if self.on_schematic() { self.ui.scale } else { 0.0 };
         let frame = Frame {
-            view: self.camera.view(),
+            view: View { thinnest, ..self.camera.view() },
             grid: self.grid(),
             parts,
             moved: self.moving.as_ref().map_or(pt(0, 0), |m| m.by),
@@ -849,6 +974,12 @@ fn grid_step(unit: Unit, scale: f64, k: f64) -> f64 {
     let power = 10f64.powf(least.log10().floor());
     let times = [1.0, 2.0, 5.0, 10.0].into_iter().find(|t| t * power >= least).unwrap_or(10.0);
     times * power * base
+}
+
+/// The ends of pins lie on 1.27 mm, so nothing finer is needed.
+fn page_grid_step(scale: f64, k: f64) -> f64 {
+    let least = 16.0 * k / scale / PAGE_GRID;
+    PAGE_GRID * least.max(1.0).log2().ceil().exp2()
 }
 
 #[cfg(test)]
