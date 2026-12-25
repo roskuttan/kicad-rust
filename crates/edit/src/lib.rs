@@ -18,6 +18,8 @@ pub enum EditError {
     PartOfAnother(NodeId),
     /// This cannot be done to this kind of item.
     Unsupported(NodeId, &'static str),
+    /// Whoever makes the change called it off.
+    Stopped,
     Syntax(ecad_sexpr::Error),
 }
 
@@ -29,6 +31,7 @@ impl fmt::Display for EditError {
                 f.write_str("only the whole item that this belongs to can do this")
             }
             EditError::Unsupported(_, why) => f.write_str(why),
+            EditError::Stopped => f.write_str("the change was called off"),
             EditError::Syntax(e) => e.fmt(f),
         }
     }
