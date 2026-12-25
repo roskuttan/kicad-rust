@@ -4,7 +4,14 @@ use zeno::{Cap, Join, Mask, Stroke, Transform};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
+    Arc,
     Bus,
+    Circle,
+    Line,
+    Outline,
+    Polygon,
+    Rectangle,
+    Zone,
     Check,
     Update,
     Label,
@@ -35,6 +42,23 @@ pub enum Icon {
 impl Icon {
     fn path(self) -> &'static str {
         match self {
+            Icon::Arc => "M4 19 C4 10.7 10.7 4 19 4",
+            Icon::Circle => {
+                "M20 12 C20 16.4 16.4 20 12 20 C7.6 20 4 16.4 4 12 C4 7.6 7.6 4 12 4 \
+                 C16.4 4 20 7.6 20 12 Z"
+            }
+            Icon::Line => "M4.5 19.5 L19.5 4.5",
+            Icon::Outline => {
+                "M6 4 L18 4 C19.1 4 20 4.9 20 6 L20 18 C20 19.1 19.1 20 18 20 L6 20 \
+                 C4.9 20 4 19.1 4 18 L4 6 C4 4.9 4.9 4 6 4 Z M8 8 L8 8.1 M16 8 L16 8.1 \
+                 M8 16 L8 16.1 M16 16 L16 16.1"
+            }
+            Icon::Polygon => "M12 4 L20 10 L17 20 L7 20 L4 10 Z",
+            Icon::Rectangle => "M4 6 L20 6 L20 18 L4 18 Z",
+            Icon::Zone => {
+                "M4 4 L20 4 L20 20 L4 20 Z M4 10 L10 4 M4 16 L16 4 M5 20 L20 5 M11 20 L20 11 \
+                 M17 20 L20 17"
+            }
             Icon::Bus => "M4 7 L13 7 L13 20 M4 11 L9 11 L9 20 M17 4 L20 7 M13 12 L17 8 L20 8",
             Icon::Check => "M5 12.5 L10 17.5 L19 7",
             Icon::Update => {

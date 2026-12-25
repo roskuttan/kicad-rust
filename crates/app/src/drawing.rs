@@ -1,4 +1,5 @@
-//! Tools that make new things on a schematic: wires, labels, text and marks for unused pins.
+//! Tools that make new things: wires, labels, text and marks for unused pins on a schematic. Those
+//! for boards are in `sketch.rs`.
 
 use crate::app::App;
 use crate::camera::Point;
@@ -9,10 +10,12 @@ use crate::line::Line;
 use crate::moving::{REST, Step};
 use crate::pages::{PAGE_GRID, Pages};
 use crate::parts::Held;
+use crate::sketch::Sketch;
 use crate::spots::{self, On, Spot, Wish, way};
 use crate::theme;
 use crate::trial::{Attempt, Trial};
 use crate::ui::{Area, Side, id, text};
+use ecad_board::Layer;
 use ecad_edit::values::quoted;
 use ecad_geom::{Pt, format_mm, pt};
 use ecad_schematic::{Edit, EditError, LabelKind, escape_net_name, unescape};
@@ -37,12 +40,25 @@ pub enum Tool {
     Text,
     /// Says that a pin is not connected on purpose.
     Unused,
+    Line,
+    Arc,
+    Rectangle,
+    Circle,
+    /// A filled shape with any number of corners.
+    Polygon,
+    BoardText,
+    /// The edge of the board, as a rectangle.
+    Outline,
+    /// An area of copper.
+    Zone,
 }
 
 pub(crate) struct Drawing {
     pub tool: Tool,
     /// The part that is being placed.
     pub part: Option<Held>,
+    /// What is drawn on a board.
+    pub sketch: Option<Sketch>,
     /// The corners of a wire so far.
     points: Vec<Spot>,
     /// Where the pointer is, or what it has jumped to.
@@ -51,9 +67,9 @@ pub(crate) struct Drawing {
     /// The way that the wire goes has been chosen since the last corner.
     led: bool,
     /// The mouse button is down, and letting go puts the end down.
-    held: bool,
+    pub held: bool,
     /// Something that needs words, at its place.
-    words: Option<Words>,
+    pub words: Option<Words>,
     /// The tool goes away once this is done.
     once: bool,
     pub trial: Option<Trial>,
@@ -62,8 +78,8 @@ pub(crate) struct Drawing {
 }
 
 /// Words that are being typed for something at a place.
-struct Words {
-    at: Pt,
+pub(crate) struct Words {
+    pub at: Pt,
     /// In quarter turns, counterclockwise.
     turn: u8,
     line: Line,
@@ -76,13 +92,15 @@ struct Words {
 #[derive(Clone)]
 pub(crate) struct Habits {
     pub label: LabelKind,
+    /// The layer that was drawn on last.
+    pub layer: Option<Layer>,
     /// The last name that was given.
     name: String,
 }
 
 impl Default for Habits {
     fn default() -> Habits {
-        Habits { label: LabelKind::Local, name: String::new() }
+        Habits { label: LabelKind::Local, layer: None, name: String::new() }
     }
 }
 
@@ -160,6 +178,7 @@ impl Drawing {
         Drawing {
             tool,
             part: None,
+            sketch: None,
             points: Vec::new(),
             at: None,
             wish: Wish { level: true, flip: false },
@@ -172,6 +191,11 @@ impl Drawing {
         }
     }
 
+    /// A tool that draws on a board.
+    pub fn sketching(tool: Tool, sketch: Sketch) -> Drawing {
+        Drawing { sketch: Some(sketch), ..Drawing::new(tool) }
+    }
+
     /// A tool that places this part.
     pub fn holding(tool: Tool, part: Held) -> Drawing {
         Drawing { part: Some(part), ..Drawing::new(tool) }
@@ -179,7 +203,8 @@ impl Drawing {
 
     /// Whether something is begun and not done.
     pub fn is_busy(&self) -> bool {
-        !self.points.is_empty() || self.words.is_some()
+        let drawn = self.sketch.as_ref().is_some_and(Sketch::is_busy);
+        drawn || !self.points.is_empty() || self.words.is_some()
     }
 
     pub fn is_held(&self) -> bool {
@@ -280,6 +305,17 @@ fn entry(on: Pt, other: Pt) -> Option<Pt> {
 }
 
 impl Words {
+    /// A text without a frame or kind.
+    pub fn plain(at: Pt) -> Words {
+        let mut line = Line::default();
+        line.tall = true;
+        Words { at, turn: 0, line, offers: Vec::new(), chosen: None }
+    }
+
+    pub fn said(&self) -> &str {
+        self.line.text().trim_end()
+    }
+
     fn item(&self, kind: Option<LabelKind>) -> NewItem {
         let at = format!("{} {}", format_mm(self.at.x), format_mm(self.at.y));
         let side = if self.turn < 2 { "left" } else { "right" };
@@ -380,7 +416,13 @@ impl App {
         if matches!(tool, Tool::Part | Tool::Power) {
             return self.choose_part(tool == Tool::Power);
         }
+        if tool.is_for_boards() != !self.on_schematic() {
+            return;
+        }
         let same = self.drawing.as_ref().is_some_and(|d| d.tool == tool && !d.once);
+        if tool.is_for_boards() && !same {
+            return self.take_sketch(tool);
+        }
         self.select(Vec::new());
         self.hover(None);
         if same {
@@ -399,11 +441,19 @@ impl App {
         self.drawing = Some(drawing);
     }
 
+    /// Whether a tool for boards is in use.
+    pub(crate) fn sketches(&self) -> bool {
+        self.drawing.as_ref().is_some_and(|d| d.sketch.is_some())
+    }
+
     /// Lets go of the tool. Gives `false` if there was none.
     pub(crate) fn drop_tool(&mut self) -> bool {
         let had = self.drawing.take();
         if had.as_ref().is_some_and(|d| d.trial.is_some()) {
             self.changed.all();
+        }
+        if let Some(sketch) = had.as_ref().and_then(|d| d.sketch.as_ref()) {
+            self.end_sketch(sketch);
         }
         had.is_some()
     }
@@ -412,6 +462,11 @@ impl App {
     pub(crate) fn drop_begun(&mut self) {
         let Some(d) = &mut self.drawing else { return };
         (d.points, d.words, d.held, d.led) = (Vec::new(), None, false, false);
+        if let Some(s) = &mut d.sketch {
+            s.clear();
+            self.changed.selection = true;
+            return;
+        }
         if d.trial.take().is_some() {
             self.changed.all();
         }
@@ -463,6 +518,9 @@ impl App {
 
     /// Follows the pointer.
     pub(crate) fn draw_to(&mut self, p: Point) {
+        if self.sketches() {
+            return self.sketch_to(p);
+        }
         let spot = self.spot(p);
         let Some(d) = &mut self.drawing else { return };
         if d.words.is_some() || d.at == Some(spot) {
@@ -475,6 +533,9 @@ impl App {
 
     /// Shows how it will look.
     fn try_drawing(&mut self) {
+        if self.sketches() {
+            return self.try_sketch();
+        }
         let label = self.label_kind();
         let Some(d) = &mut self.drawing else { return };
         let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return };
@@ -514,6 +575,9 @@ impl App {
 
     /// The button went down on the page.
     pub(crate) fn draw_down(&mut self, p: Point) {
+        if self.sketches() {
+            return self.sketch_down(p);
+        }
         self.draw_to(p);
         let Some(d) = &mut self.drawing else { return };
         let Some(at) = d.at else { return };
@@ -526,10 +590,15 @@ impl App {
             Tool::Label | Tool::Text => self.begin_words(at),
             Tool::Unused => self.mark_unused(at),
             Tool::Part | Tool::Power => self.put_part(at),
+            // These are for boards, see above.
+            _ => {}
         }
     }
 
     pub(crate) fn draw_up(&mut self) {
+        if self.sketches() {
+            return self.sketch_up();
+        }
         let Some(d) = self.drawing.as_mut().filter(|d| d.held) else { return };
         d.held = false;
         let moved = d.at.map(|s| s.at) != d.points.last().map(|s| s.at);
@@ -607,6 +676,9 @@ impl App {
 
     /// Puts down what was typed. Without words, nothing is made.
     pub(crate) fn finish_words(&mut self) {
+        if self.sketches() {
+            return self.finish_board_words();
+        }
         let kind = self.label_kind();
         let Some(d) = &mut self.drawing else { return };
         let Some(words) = d.words.take() else { return };
@@ -629,6 +701,9 @@ impl App {
 
     /// Keys that mean something else while a tool is in use. Gives `false` for all others.
     pub(crate) fn draw_key(&mut self, key: Key) -> bool {
+        if self.sketches() {
+            return self.sketch_key(key);
+        }
         let shift = self.ui.input.mods.shift;
         let Some(d) = &mut self.drawing else { return false };
         if let Some(part) = &mut d.part {
@@ -671,6 +746,9 @@ impl App {
 
     /// Marks the place that a wire would be joined to.
     pub(crate) fn draw_mark(&mut self) {
+        if self.sketches() {
+            return self.sketch_mark();
+        }
         let spot = match &self.drawing {
             Some(d) if d.part.is_some() => d.at.filter(Spot::joins),
             Some(d) if d.words.is_none() => d.at,
@@ -701,6 +779,9 @@ impl App {
         if d.part.is_some() {
             return self.part_note();
         }
+        if d.sketch.is_some() {
+            return self.sketch_note();
+        }
         let words = match (d.tool, d.is_busy()) {
             (Tool::Wire, false) => "Wire   Click where it starts   Esc puts the tool away",
             (Tool::Bus, false) => "Bus   Click where it starts   Esc puts the tool away",
@@ -711,8 +792,8 @@ impl App {
             (Tool::Label, true) => "Enter puts the label down, Tab changes its kind",
             (Tool::Text, false) => "Text   Click where it goes",
             (Tool::Text, true) => "Enter puts the text down, Shift Enter starts a new line",
-            (Tool::Part | Tool::Power, _) => return None,
             (Tool::Unused, _) => "Unused pin   Click on a pin to mark it, again to take it back",
+            _ => return None,
         };
         Some(words.to_owned())
     }
@@ -726,7 +807,7 @@ impl App {
         let kind = self.label_kind();
         let k = self.ui.scale as f64;
         let Some(d) = &mut self.drawing else { return };
-        let is_text = d.tool == Tool::Text;
+        let is_text = matches!(d.tool, Tool::Text | Tool::BoardText);
         let Some(words) = &mut d.words else { return };
         let offers: Vec<String> = words.fitting().into_iter().cloned().collect();
         let lines = words.line.text().split('\n').count().min(8) as f32;
@@ -816,7 +897,7 @@ impl App {
         }
         for key in keys {
             let Some(d) = &mut self.drawing else { return };
-            let is_text = d.tool == Tool::Text;
+            let is_text = matches!(d.tool, Tool::Text | Tool::BoardText);
             let Some(words) = &mut d.words else { return };
             let offers = words.fitting().len();
             match key {
@@ -883,12 +964,23 @@ impl App {
             (Icon::Unused, Tool::Unused, Command::Unused),
             (Icon::Text, Tool::Text, Command::Text),
         ];
+        let for_boards = [
+            (Icon::Outline, Tool::Outline, Command::Outline),
+            (Icon::Zone, Tool::Zone, Command::Zone),
+            (Icon::Line, Tool::Line, Command::Line),
+            (Icon::Arc, Tool::Arc, Command::Arc),
+            (Icon::Rectangle, Tool::Rectangle, Command::Rectangle),
+            (Icon::Circle, Tool::Circle, Command::Circle),
+            (Icon::Polygon, Tool::Polygon, Command::Polygon),
+            (Icon::Text, Tool::BoardText, Command::BoardText),
+        ];
+        let tools: &[_] = if self.on_schematic() { &tools } else { &for_boards };
         let h = (tools.len() + 1) as f32 * 36.0 + 10.0;
         let area = Area::new(theme::MARGIN, ((window.h - h) / 2.0).max(68.0), 46.0, h);
         self.ui.panel(area);
         let mut rest = area.inset(6.0, 6.0);
         let first = [(Icon::Pointer, used.is_none(), Command::Pointer)];
-        let all = tools.map(|(icon, tool, command)| (icon, used == Some(tool), command));
+        let all = tools.iter().map(|&(icon, tool, command)| (icon, used == Some(tool), command));
         for (icon, lit, command) in first.into_iter().chain(all) {
             let place = rest.cut_top(34.0);
             rest.cut_top(2.0);

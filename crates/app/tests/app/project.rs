@@ -181,7 +181,7 @@ fn a_new_project_gets_a_folder_with_a_page_and_a_board() {
     let dir = std::env::temp_dir().join(format!("ecad-app-new-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut p = Person::at(Document::new("other.kicad_pcb".into(), {
-        ecad_board::Board::parse(&board()).unwrap()
+        ecad_board::Board::parse(board()).unwrap()
     }));
     p.app.requests.clear();
     p.does(Event::Mods(Mods { command: true, ..Mods::default() }));

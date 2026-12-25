@@ -381,7 +381,7 @@ impl App {
     }
 
     /// The grid that things are put on: the visible one, but never too coarse to work with.
-    fn snap_step(&self) -> f64 {
+    pub(crate) fn snap_step(&self) -> f64 {
         if self.on_schematic() {
             return PAGE_GRID;
         }
@@ -461,7 +461,7 @@ impl App {
     }
 
     /// Changes the board and shows the outcome.
-    fn change(
+    pub(crate) fn change(
         &mut self,
         label: &str,
         f: impl FnOnce(&mut Edit) -> Result<Option<Vec<NodeId>>, EditError>,
