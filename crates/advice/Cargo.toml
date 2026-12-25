@@ -1,0 +1,23 @@
+[package]
+name = "ecad-advice"
+description = "Tips about signals, power and noise on a board, also while a track is drawn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-board.workspace = true
+ecad-geom.workspace = true
+ecad-guide.workspace = true
+ecad-intent.workspace = true
+ecad-poly.workspace = true
+ecad-roles.workspace = true
+rayon.workspace = true
+ecad-rules.workspace = true
+ecad-shape.workspace = true
+ecad-signal.workspace = true
+ecad-sexpr.workspace = true
+
+[lints]
+workspace = true
