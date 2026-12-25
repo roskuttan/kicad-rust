@@ -46,7 +46,7 @@ pub use copper::{Copper, Losses, Mostly, Reached, Way};
 pub use drive::Switched;
 pub use element::{Curve, Does, Element, End};
 pub use input::Input;
-pub use note::Note;
+pub use note::{During, Note};
 pub use pins::pins;
 pub use report::{Fed, Hot, Rail, Report, Runs, all_pins, filled};
 pub use state::{State, Supply};

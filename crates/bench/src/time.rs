@@ -70,6 +70,8 @@ pub struct Course {
     /// The least it has while they do, and what it still has at the end of that.
     pub dip: f64,
     pub sag: f64,
+    /// The part on it that is made for the least, and how much that is, as far as this is known.
+    pub weakest: Option<(u32, f64)>,
 }
 
 /// What comes in where the board is plugged in.
@@ -77,6 +79,7 @@ pub struct Course {
 pub struct Plugged {
     /// By its place in [`Bench::inputs`].
     pub input: usize,
+    pub net: NetId,
     pub amps: Vec<f64>,
     /// The most that flows at first.
     pub peak: f64,
@@ -216,7 +219,8 @@ impl Bench<'_> {
                 }
             }
             let (peak, dip) = (peak * sign, dip * sign);
-            courses.push(Course { net: s.net, volts, rest: at_rest, up, peak, dip, sag });
+            let weakest = self.weakest(s.net);
+            courses.push(Course { net: s.net, volts, rest: at_rest, up, peak, dip, sag, weakest });
         }
         let first = |c: &Course| c.up.unwrap_or(f64::INFINITY);
         courses.sort_by(|a, b| first(a).total_cmp(&first(b)));
@@ -225,7 +229,7 @@ impl Bench<'_> {
             let amps: Vec<f64> = of(supplies.len() + input).iter().map(|a| -a).collect();
             let start = times.iter().zip(&amps).filter(|(t, _)| is_before(**t));
             let peak = start.map(|(_, a)| *a).fold(0.0, f64::max);
-            Plugged { input, amps, peak }
+            Plugged { input, net: self.inputs[input].net, amps, peak }
         });
         let plugged = plugged.collect();
         Ok(Story { times, courses, plugged, burst })
