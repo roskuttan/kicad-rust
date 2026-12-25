@@ -133,20 +133,10 @@ fn one(
     // Larger pages are shown in larger units.
     let unit = (width.max(height) / WIDEST).ceil().max(1.0);
     let (width, height) = (width / unit, height / unit);
-    let s = UNIT * 10.0 * POINT * page.scale / unit;
-    let min = [page.area.min.x, page.area.min.y];
-    let (sx, tx) = if page.flipped { (-s, width) } else { (s, 0.0) };
-    let turn = format!("{sx:.9} 0 0 {:.9} {tx:.4} {height:.4} cm\n", -s);
-    let room = {
-        let (w, h) = page.area.size();
-        format!("0 0 {} {}", w as f64 / 1e3, h as f64 / 1e3)
-    };
-
     let mut text = String::from("q\n");
     if let Some(c) = page.paper {
         _ = writeln!(text, "{}rg 0 0 {width:.4} {height:.4} re f", rgb(c));
     }
-    text += &turn;
     let (mut forms, mut states) = (String::new(), String::new());
     let mut use_form = |text: &mut String, id: usize, opacity: f32| {
         let percent = (opacity * 100.0).round() as u32;
@@ -158,42 +148,58 @@ fn one(
         _ = write!(forms, "/F{id} {id} 0 R");
         _ = writeln!(text, "{name}gs /F{id} Do");
     };
-    for &(surface, color) in &page.paints {
-        for t in page.scene.tiles.iter().filter(|t| t.surface == surface) {
-            if let Some(id) = picture(w, t) {
-                let ([ax, ay], [dx, dy]) = (t.across.map(f64::from), t.down.map(f64::from));
-                let [x, y] = [0, 1].map(|i| f64::from(t.center[i]) - f64::from(min[i]));
-                // A picture fills the square from 0 to 1, with its foot at 0.
-                let m = [2.0 * ax, 2.0 * ay, -2.0 * dx, -2.0 * dy, x - ax + dx, y - ay + dy];
-                text += "q ";
-                m.iter().for_each(|v| _ = write!(text, "{:.4} ", v / 1e3));
-                text += "cm ";
-                use_form(&mut text, id, t.opacity);
-                text += "Q\n";
+    for part in page.parts() {
+        let s = UNIT * 10.0 * POINT * part.scale / unit;
+        let min = [part.area.min.x, part.area.min.y];
+        let (sx, tx) = if part.flipped { (-s, width) } else { (s, 0.0) };
+        let turn = format!("{sx:.9} 0 0 {:.9} {tx:.4} {height:.4} cm\n", -s);
+        let room = {
+            let (w, h) = part.area.size();
+            format!("0 0 {} {}", w as f64 / 1e3, h as f64 / 1e3)
+        };
+
+        text += "q\n";
+        text += &turn;
+        for &(surface, color) in &part.paints {
+            for t in part.scene.tiles.iter().filter(|t| t.surface == surface) {
+                if let Some(id) = picture(w, t) {
+                    let ([ax, ay], [dx, dy]) = (t.across.map(f64::from), t.down.map(f64::from));
+                    let [x, y] = [0, 1].map(|i| f64::from(t.center[i]) - f64::from(min[i]));
+                    // A picture fills the square from 0 to 1, with its foot at 0.
+                    let m = [2.0 * ax, 2.0 * ay, -2.0 * dx, -2.0 * dy, x - ax + dx, y - ay + dy];
+                    text += "q ";
+                    m.iter().for_each(|v| _ = write!(text, "{:.4} ", v / 1e3));
+                    text += "cm ";
+                    use_form(&mut text, id, t.opacity);
+                    text += "Q\n";
+                }
             }
+            let Some(sheet) = part.scene.sheet(surface).filter(|_| color[3] > 0.0) else {
+                continue;
+            };
+            let drawing = drawing(&Shapes::of(sheet, min), color);
+            // As a group, so that shapes that lie on each other do not show through.
+            let mut head = format!(
+                "/Type/XObject/Subtype/Form/BBox[{room}]/Group<</S/Transparency/CS/DeviceRGB>>/Resources<<>>"
+            );
+            if let Surface::Layer(l) = surface {
+                let known = layers.iter().find(|(s, _)| *s == surface).map(|(_, id)| *id);
+                let id = known.unwrap_or_else(|| {
+                    let id = w.add(format!("<</Type/OCG/Name{}>>", string(&l.name())));
+                    layers.push((surface, id));
+                    id
+                });
+                _ = write!(head, "/OC {id} 0 R");
+            }
+            let id = w.stream(&head, drawing.as_bytes());
+            use_form(&mut text, id, color[3]);
         }
-        let Some(sheet) = page.scene.sheet(surface).filter(|_| color[3] > 0.0) else { continue };
-        let drawing = drawing(&Shapes::of(sheet, min), color);
-        // As a group, so that shapes that lie on each other do not show through.
-        let mut head = format!(
-            "/Type/XObject/Subtype/Form/BBox[{room}]/Group<</S/Transparency/CS/DeviceRGB>>/Resources<<>>"
-        );
-        if let Surface::Layer(l) = surface {
-            let known = layers.iter().find(|(s, _)| *s == surface).map(|(_, id)| *id);
-            let id = known.unwrap_or_else(|| {
-                let id = w.add(format!("<</Type/OCG/Name{}>>", string(&l.name())));
-                layers.push((surface, id));
-                id
-            });
-            _ = write!(head, "/OC {id} 0 R");
+        if !part.words.is_empty() {
+            text += "BT 3 Tr\n";
+            part.words.iter().for_each(|word| self::word(&mut text, word, min));
+            text += "ET\n";
         }
-        let id = w.stream(&head, drawing.as_bytes());
-        use_form(&mut text, id, color[3]);
-    }
-    if !page.words.is_empty() {
-        text += "BT 3 Tr\n";
-        page.words.iter().for_each(|word| self::word(&mut text, word, min));
-        text += "ET\n";
+        text += "Q\n";
     }
     text += "Q\n";
     let content = w.stream("", text.as_bytes());
@@ -206,6 +212,9 @@ fn one(
         _ = write!(out, "/UserUnit {unit}");
     }
     if !page.links.is_empty() {
+        let s = UNIT * 10.0 * POINT * page.scale / unit;
+        let min = [page.area.min.x, page.area.min.y];
+        let (sx, tx) = if page.flipped { (-s, width) } else { (s, 0.0) };
         let place = |r: &Rect| {
             let x = |v: i32| tx + sx * (f64::from(v) - f64::from(min[0])) / 1e3;
             let y = |v: i32| height - s * (f64::from(v) - f64::from(min[1])) / 1e3;

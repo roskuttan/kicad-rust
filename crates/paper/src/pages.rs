@@ -1,13 +1,16 @@
 //! Pages of schematics and boards as people want them on paper.
 
-use crate::{Color, Page, color};
+use crate::{Color, Page, PageFrame, color};
 use ecad_board::{Board, Layer};
-use ecad_geom::{Pt, Rect, round};
-use ecad_scene::{Scene, Sheet, Surface};
+use ecad_geom::{Pt, Rect, Vec2, round};
+use ecad_project::Frame;
+use ecad_scene::{PageNames, Scene, Sheet, Surface};
 use ecad_schematic::{Classes, Design};
+use std::path::Path;
 
 /// Room around a board, in millimetres.
 const ROOM: f64 = 10.0;
+const FRAME: Color = [0.35, 0.35, 0.35, 1.0];
 /// Paper from A4 up, the short side first.
 const PAPERS: [(f64, f64); 5] =
     [(210.0, 297.0), (297.0, 420.0), (420.0, 594.0), (594.0, 841.0), (841.0, 1189.0)];
@@ -57,6 +60,7 @@ pub fn sheet<'a>(
         depth: own.depth,
         words: ecad_scene::page_words(design, classes, i),
         links: links.collect(),
+        frame: None,
     }
 }
 
@@ -82,6 +86,7 @@ pub fn layers<'a>(scene: &'a Scene, set: &[Layer], flipped: bool, style: Style) 
         depth: 0,
         words: Vec::new(),
         links: Vec::new(),
+        frame: None,
     }
 }
 
@@ -101,6 +106,39 @@ pub fn each_layer<'a>(board: &Board, scene: &'a Scene, back: bool, style: Style)
         Page { title: l.name(), ..page }
     };
     all.map(page).collect()
+}
+
+/// Puts pages of a board on its own paper, with the frame and title block that its project names.
+pub fn framed<'a>(board: &Board, pages: Vec<Page<'a>>, is_black: bool) -> Vec<Page<'a>> {
+    let folder = board.path.parent().unwrap_or(Path::new(""));
+    let frame = Frame::load(&board.project.board_frame, folder, &board.project, &[&board.doc]);
+    let color = if is_black { [0.0, 0.0, 0.0, 1.0] } else { FRAME };
+    let count = pages.len();
+    let on = |(i, page): (usize, Page<'a>)| {
+        let title = page.title.as_str();
+        let name = PageNames { layer: title, sheet: title, number: i + 1, count };
+        let (scene, words) = ecad_scene::build_board_frame(board, &frame, name);
+        let area = on_paper(page.scene.bounds, board.paper.size, page.scale, page.flipped);
+        Page { frame: Some(PageFrame { scene, color, words }), area, ..page }
+    };
+    pages.into_iter().enumerate().map(on).collect()
+}
+
+/// The part of the scene that a paper shows. What is drawn stays where it is on the paper, also if
+/// it is turned over. If it does not fit there, it goes to the middle.
+fn on_paper(drawn: Rect, paper: Vec2, scale: f64, flipped: bool) -> Rect {
+    let along = |min: i32, max: i32, paper: f64, flipped: bool| {
+        let (middle, paper) = ((f64::from(min) + f64::from(max)) / 2.0, paper * 1e6 / scale);
+        let fits = scale == 1.0 && min >= 0 && f64::from(max) <= paper;
+        let at = if fits { middle } else { paper / 2.0 };
+        let start = middle - if flipped { paper - at } else { at };
+        (round(start), round(start + paper))
+    };
+    let (x, y) = (
+        along(drawn.min.x, drawn.max.x, paper.x, flipped),
+        along(drawn.min.y, drawn.max.y, paper.y, false),
+    );
+    Rect { min: Pt { x: x.0, y: y.0 }, max: Pt { x: x.1, y: y.1 } }
 }
 
 /// The scale at which something fills an A4 page.

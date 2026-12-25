@@ -23,6 +23,7 @@ pub use dimension::Drawing as DimensionDrawing;
 pub use ending::{LineFigure, body as line_body, curve_body, figures as line_figures};
 pub use fields::{FieldPlace, field_places, keep_fields_beside, place_fields};
 pub use flash::Copper;
+pub use frame::{PageNames, build_board_frame};
 pub use pad::{mask_growth, paste_growth};
 pub use page::{build_page, page_words};
 pub use sink::{Counts, Memory};

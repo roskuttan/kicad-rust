@@ -1028,6 +1028,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-board",
  "ecad-geom",
+ "ecad-project",
  "ecad-scene",
  "ecad-schematic",
  "flate2",

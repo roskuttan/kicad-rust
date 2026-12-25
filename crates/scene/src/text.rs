@@ -1,5 +1,5 @@
 use crate::sink::Sink;
-use crate::{Surface, TOLERANCE};
+use crate::{PageNames, Surface, TOLERANCE};
 use ecad_board::{Board, Footprint, HAlign, Text, VAlign};
 use ecad_geom::{Angle, Nm};
 use ecad_project::{expand, has_variable};
@@ -159,4 +159,41 @@ pub fn text_style(t: &Text) -> Style {
         },
         line_spacing: t.line_spacing,
     }
+}
+
+/// `text` as it reads in the frame around the board.
+pub(crate) fn frame_value(board: &Board, text: &str, page: PageNames) -> String {
+    frame_value_at(board, text, page, 0, true)
+}
+
+fn frame_value_at(board: &Board, text: &str, page: PageNames, depth: u32, titles: bool) -> String {
+    let names = Names { board, layer: page.layer };
+    let project = |name: &str| board.project.variable(name).map(str::to_owned);
+    expand(text, depth, &|name, depth| {
+        let known = match name {
+            "KICAD_VERSION" => project(name).unwrap_or(concat!("ecad ", env!("CARGO_PKG_VERSION")).to_owned()),
+            "#" => page.number.to_string(),
+            "##" => page.count.to_string(),
+            "SHEETNAME" | "LAYER" => page.layer.to_owned(),
+            "SHEETPATH" => page.sheet.to_owned(),
+            "PAPER" => board.paper.name.clone(),
+            "FILENAME" | "FILEPATH" | "VARIANT" | "VARIANT_DESC" => names.of_board(name, depth)?,
+            _ => {
+                let is_title = matches!(name, "ISSUE_DATE" | "REVISION" | "TITLE" | "COMPANY")
+                    || name.strip_prefix("COMMENT").is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
+                let find = |list: &'_ [(String, String)]| {
+                    list.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())
+                };
+                if !(is_title && titles) {
+                    return project(name).or_else(|| find(&board.properties));
+                }
+                let value = find(&board.title_block).unwrap_or_default();
+                return Some(frame_value_at(board, &value, page, depth, false));
+            }
+        };
+        if !has_variable(&known) {
+            return Some(known);
+        }
+        Some(expand(&known, depth, &|name, _| project(name)))
+    })
 }
