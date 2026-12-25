@@ -35,6 +35,8 @@ pub struct Board {
     /// Lengths of dashes and gaps, in line widths.
     pub dash_ratio: f64,
     pub gap_ratio: f64,
+    /// Shifts the patterns of zones on some layers.
+    pub pattern_offsets: Vec<(Layer, Pt)>,
     pub paper: String,
     pub title: String,
     /// By the names texts use for them: `TITLE`, `ISSUE_DATE`, `REVISION`, `COMPANY`, `COMMENT1`.
@@ -373,6 +375,87 @@ pub struct Zone {
     pub keepout: Option<Keepout>,
     /// Old boards drew the fill's edge with a pen this wide, so the copper is larger than `fills`.
     pub fill_pen: Nm,
+    pub pour: Pour,
+    pub corners: ZoneCorners,
+    pub islands: Islands,
+    /// Set for a zone that smooths the way from a track to something wider.
+    pub teardrop: Option<Teardrop>,
+    /// Shifts the pattern of [`Pour::Hatch`] and [`Pour::Thieving`] on some layers. Goes before
+    /// [`Board::pattern_offsets`].
+    pub pattern_offsets: Vec<(Layer, Pt)>,
+}
+
+/// What a zone is filled with.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub enum Pour {
+    #[default]
+    Solid,
+    Hatch(Hatch),
+    Thieving(Thieving),
+}
+
+/// Crossed lines of copper.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Hatch {
+    pub line_width: Nm,
+    /// Between two lines.
+    pub gap: Nm,
+    pub angle: Angle,
+    /// 0 for square holes, 1 for cut corners, 2 and more for round ones.
+    pub smoothing: u32,
+    /// How much of a corner that takes, 1 for all of it.
+    pub smoothing_ratio: f64,
+    /// Holes with less than this part of a whole hole's area are filled.
+    pub min_hole_ratio: f64,
+}
+
+/// Copper without a net that evens out the plating.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Thieving {
+    pub pattern: ThievingPattern,
+    /// Of a dot or square.
+    pub size: Nm,
+    /// Between two dots, squares or lines.
+    pub gap: Nm,
+    pub line_width: Nm,
+    /// Every other row is shifted by half a step.
+    pub stagger: bool,
+    pub angle: Angle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ThievingPattern {
+    #[default]
+    Dots,
+    Squares,
+    Lines,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ZoneCorners {
+    #[default]
+    Sharp,
+    Cut(Nm),
+    Round(Nm),
+}
+
+/// What happens to pieces of copper that nothing connects to.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Islands {
+    #[default]
+    Remove,
+    Keep,
+    /// Smaller ones go. In square nanometres.
+    RemoveBelow(f64),
+}
+
+/// What a teardrop widens.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Teardrop {
+    /// The way into a pad or via.
+    Pad,
+    /// The way into a wider track.
+    Track,
 }
 
 #[derive(Clone, Debug)]

@@ -105,6 +105,7 @@ impl Board {
             tented: (true, true),
             dash_ratio: 12.0,
             gap_ratio: 3.0,
+            pattern_offsets: Vec::new(),
             paper: String::new(),
             title: String::new(),
             title_block: Vec::new(),
@@ -178,6 +179,9 @@ impl Board {
                         };
                         board.dash_ratio = ratio(&r, "dashed_line_dash_ratio").unwrap_or(12.0);
                         board.gap_ratio = ratio(&r, "dashed_line_gap_ratio").unwrap_or(3.0);
+                    }
+                    if let Some(z) = doc.find(n, "zone_defaults") {
+                        board.pattern_offsets = r.pattern_offsets(z);
                     }
                     if doc.find(n, "tenting").is_some() {
                         let (front, back) = r.front_back(n, "tenting");
@@ -919,6 +923,11 @@ impl<'a> Reader<'a> {
             }
         }
         let min_thickness = self.length(node, "min_thickness").unwrap_or(250_000);
+        let teardrop = doc.find(node, "attr").and_then(|a| doc.find(a, "teardrop"));
+        let teardrop = teardrop.map(|t| match doc.find(t, "type").map(|t| self.word(t, 0)) {
+            Some("track_end") => Teardrop::Track,
+            _ => Teardrop::Pad,
+        });
         let mut zone = Zone {
             node,
             name: doc.find(node, "name").map_or(String::new(), |n| self.text(n, 0)),
@@ -932,12 +941,20 @@ impl<'a> Reader<'a> {
             clearance: doc
                 .find(node, "connect_pads")
                 .and_then(|n| self.length(n, "clearance"))
-                .unwrap_or(0),
+                .unwrap_or(MM / 2),
             outline: Vec::new(),
             fills: Vec::new(),
             keepout: None,
             fill_pen: 0,
+            pour: Pour::Solid,
+            corners: ZoneCorners::Sharp,
+            islands: Islands::Remove,
+            teardrop,
+            pattern_offsets: self.pattern_offsets(node),
         };
+        if let Some(fill) = doc.find(node, "fill") {
+            self.fill_settings(fill, &mut zone);
+        }
         for n in doc.args(node) {
             match doc.head(n) {
                 Some("polygon") => {
@@ -987,7 +1004,82 @@ impl<'a> Reader<'a> {
         if zone.keepout.is_some() || !layers.iter().any(Layer::is_copper) {
             zone.net = NetId::NONE;
         }
+        if zone.keepout.is_some() {
+            zone.clearance = 0;
+        }
         zone
+    }
+
+    fn pattern_offsets(&mut self, node: NodeId) -> Vec<(Layer, Pt)> {
+        let doc = self.doc;
+        let mut offsets: Vec<(Layer, Pt)> = Vec::new();
+        for n in doc.find_all(node, "property") {
+            let at = doc.find(n, "hatch_position").and_then(|p| doc.find(p, "xy"));
+            if let (Some(layer), Some(at)) = (self.layer(n), at)
+                && !offsets.iter().any(|(l, _)| *l == layer)
+            {
+                offsets.push((layer, self.point(at)));
+            }
+        }
+        offsets
+    }
+
+    fn fill_settings(&mut self, fill: NodeId, zone: &mut Zone) {
+        let doc = self.doc;
+        let word = |head| doc.find(fill, head).map(|n| doc.arg(n, 0).map_or("", |a| doc.raw(a)));
+        let number = |r: &Reader, head, usual| doc.find(fill, head).and_then(|n| r.number(n, 0)).unwrap_or(usual);
+        zone.pour = match word("mode") {
+            Some("hatch") => Pour::Hatch(Hatch {
+                line_width: self.length(fill, "hatch_thickness").unwrap_or(MM),
+                gap: self.length(fill, "hatch_gap").unwrap_or(3 * MM / 2),
+                angle: Angle(number(self, "hatch_orientation", 0.0)),
+                smoothing: number(self, "hatch_smoothing_level", 0.0) as u32,
+                smoothing_ratio: number(self, "hatch_smoothing_value", 0.1),
+                min_hole_ratio: number(self, "hatch_min_hole_area", 0.15),
+            }),
+            Some("thieving") => Pour::Thieving(self.thieving(doc.find(fill, "thieving"))),
+            _ => Pour::Solid,
+        };
+        let radius = self.length(fill, "radius").unwrap_or(0);
+        zone.corners = match word("smoothing") {
+            Some("chamfer") => ZoneCorners::Cut(radius),
+            Some("fillet") => ZoneCorners::Round(radius),
+            _ => ZoneCorners::Sharp,
+        };
+        zone.islands = match word("island_removal_mode") {
+            Some("1") => Islands::Keep,
+            Some("2") => {
+                // Millimetres stand for square ones here.
+                let area = self.length(fill, "island_area_min").unwrap_or(10 * MM);
+                Islands::RemoveBelow(area as f64 * MM as f64)
+            }
+            _ => Islands::Remove,
+        };
+    }
+
+    fn thieving(&mut self, node: Option<NodeId>) -> Thieving {
+        let mut out = Thieving {
+            pattern: ThievingPattern::Dots,
+            size: MM / 2,
+            gap: MM,
+            line_width: 3 * MM / 10,
+            stagger: false,
+            angle: Angle::ZERO,
+        };
+        let Some(node) = node else { return out };
+        let mut size = |head, usual| self.length(node, head).filter(|&v| v > 0).unwrap_or(usual);
+        out.size = size("size", out.size);
+        out.gap = size("gap", out.gap);
+        out.line_width = size("width", out.line_width);
+        out.pattern = match self.doc.find(node, "type").map(|n| self.word(n, 0)) {
+            Some("squares") => ThievingPattern::Squares,
+            Some("hatch") => ThievingPattern::Lines,
+            _ => ThievingPattern::Dots,
+        };
+        out.stagger = self.flag(node, "stagger");
+        let angle = self.doc.find(node, "orientation").and_then(|n| self.number(n, 0));
+        out.angle = Angle(angle.unwrap_or(0.0));
+        out
     }
 
     /// Any `gr_*` or `fp_*` drawing. `None` if it is of a kind this reader does not know.
