@@ -109,6 +109,7 @@ commands! {
     BoardText "Write a text" "Shift T",
     Fit "Show the whole board" "Home",
     ZoomToSelection "Zoom to selection" "Z",
+    Fields "Put the name and value beside the part" "O",
     Edit "Change the name or text" "E",
     Value "Change the value" "V",
     Footprint "Choose a footprint" "Shift P",
@@ -141,7 +142,7 @@ impl Command {
             }
             Lock | Front | Back | Copper | Default | Outline | Zone | Line | Arc | Rectangle
             | Circle | Polygon | BoardText => doc.is_some_and(|d| !d.is_schematic()),
-            Footprint | Part | Power | Wire | Bus | Label | Unused | Text => {
+            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text => {
                 doc.is_some_and(Document::is_schematic)
             }
             _ => doc.is_some(),
@@ -607,6 +608,7 @@ impl App {
             }
             Command::ZoomToSelection => self.zoom_to_selection(),
             Command::Footprint => self.choose_footprint(),
+            Command::Fields => self.place_fields(),
             Command::Flip if self.on_schematic() => self.turn_or_flip(Step::Over),
             Command::Flip => self.flip(),
             Command::SelectNet => self.select_net(),
@@ -775,6 +777,7 @@ impl App {
         self.palette.is_some()
             || self.chooser.is_some()
             || self.typing.is_some()
+            || self.menu.as_ref().is_some_and(|m| m.is_long())
             || self.asks_for_words()
     }
 
@@ -865,6 +868,7 @@ impl App {
             (_, Key::Letter('a')) if self.on_schematic() => Command::Part,
             (_, Key::Letter('a')) => Command::Arc,
             (_, Key::Letter('p')) if !self.on_schematic() => Command::Zone,
+            (_, Key::Letter('o')) if self.on_schematic() => Command::Fields,
             (_, Key::Letter('o')) => Command::Outline,
             (_, Key::Letter('d')) => Command::Line,
             (_, Key::Letter('s')) => Command::Rectangle,
