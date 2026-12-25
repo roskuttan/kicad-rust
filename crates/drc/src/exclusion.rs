@@ -22,6 +22,9 @@ struct Mark {
     layer: Option<String>,
     /// It is about the frame around the board. KiCad gives its texts new ids each time.
     in_frame: bool,
+    /// What it says, if it has neither items nor a place. KiCad cannot tell these apart: whoever
+    /// accepts one part that is missing on the board never hears of the others.
+    says: Option<String>,
 }
 
 /// Marks of KiCad 10 and older name the layer of these, where others name their second item.
@@ -36,7 +39,9 @@ fn has_layer(kind: Kind) -> bool {
 
 impl Mark {
     fn of(f: &Finding<Kind>) -> Mark {
+        let is_nowhere = f.items.is_empty() && f.at == Pt::default();
         let in_frame = f.items.is_empty()
+            && !is_nowhere
             && matches!(f.kind, Kind::UnresolvedVariable | Kind::GenericWarning | Kind::GenericError);
         let ids = f.items.iter().map(|i| i.uuid.to_lowercase());
         let mut items: Vec<String> = ids.filter(|i| is_id(i)).collect();
@@ -45,7 +50,21 @@ impl Mark {
             items.drain(..items.len().saturating_sub(1));
         }
         let layer = || f.layer.clone().unwrap_or_else(|| Layer::F_CU.name());
-        Mark { kind: f.kind, at: f.at, items, layer: has_layer(f.kind).then(layer), in_frame }
+        let says = is_nowhere.then(|| f.message.clone());
+        Mark { kind: f.kind, at: f.at, items, layer: has_layer(f.kind).then(layer), in_frame, says }
+    }
+
+    /// One that has neither items nor a place, nor words.
+    fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.at == Pt::default() && self.says.is_none()
+    }
+
+    /// A short name for people to type, which stays the same as long as the finding does.
+    fn code(&self) -> String {
+        // The hash called FNV-1a. It has to be the same in all versions.
+        let add = |sum: u32, b: u8| (sum ^ u32::from(b)).wrapping_mul(0x0100_0193);
+        let says = self.says.iter().flat_map(|s| s.bytes());
+        format!("{:08x}", self.write_old().bytes().chain(says).fold(0x811c_9dc5, add))
     }
 
     /// Whether this one, which a file has, is that of a finding.
@@ -58,6 +77,7 @@ impl Mark {
         let has_all = self.items.len() >= found.items.len().min(named);
         self.kind == found.kind
             && self.in_frame == found.in_frame
+            && self.says == found.says
             && self.at.distance(found.at) <= f64::from(near)
             && (any_layer || self.layer == found.layer)
             && (self.in_frame || (has_all && self.items.iter().all(|i| found.items.contains(i))))
@@ -84,6 +104,7 @@ impl Mark {
             items: ids.into_iter().filter(|i| is_id(i)).map(str::to_lowercase).collect(),
             layer: layer.filter(|_| has_layer(kind)).map(from_long),
             in_frame: kind == Kind::UnresolvedVariable && first.is_empty() && second.is_empty(),
+            says: None,
         })
     }
 
@@ -118,6 +139,7 @@ impl Mark {
             items: ids.filter(|i| is_id(i)).map(str::to_lowercase).collect(),
             layer: layer.filter(|_| has_layer(kind)).map(|l| l.replace('_', ".")),
             in_frame: marker["marker_type"] == "MT_DRAWING_SHEET",
+            says: None,
         })
     }
 
@@ -209,6 +231,16 @@ fn name_of(kind: Kind) -> String {
     format!("DRCET_{}", known.unwrap_or_else(|| kind.key().to_uppercase()))
 }
 
+/// A short name for a finding, which stays the same as long as the finding does.
+pub fn code(finding: &Finding<Kind>) -> String {
+    Mark::of(finding).code()
+}
+
+/// Whether two findings are the same for all that people decide.
+pub fn is_same(a: &Finding<Kind>, b: &Finding<Kind>) -> bool {
+    Mark::of(a) == Mark::of(b)
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Exclusion {
     mark: Mark,
@@ -233,8 +265,27 @@ impl Exclusion {
             Value::Array(all) => (Mark::read_old(all.first()?.as_str()?)?, all.get(1)),
             text => (Mark::read_old(text.as_str()?)?, None),
         };
+        if mark.is_empty() {
+            return None;
+        }
         let comment = comment.and_then(Value::as_str).unwrap_or("").to_owned();
         Some(Exclusion { mark, comment, actual: None, found: Some(json.clone()) })
+    }
+
+    /// From the own part of a project file, which [`Exclusion::write_own`] made.
+    pub fn read_own(json: &Value) -> Option<Exclusion> {
+        let kind = Kind::parse(json["kind"].as_str()?)?;
+        let says = Some(json["says"].as_str()?.to_owned());
+        let layer = has_layer(kind).then(|| Layer::F_CU.name());
+        let mark = Mark { kind, at: Pt::default(), items: Vec::new(), layer, in_frame: false, says };
+        let comment = json["comment"].as_str().unwrap_or("").to_owned();
+        Some(Exclusion { mark, comment, actual: None, found: None })
+    }
+
+    /// For findings that KiCad cannot tell apart, so that it must not hear of them.
+    pub fn write_own(&self) -> Option<Value> {
+        let says = self.mark.says.as_ref()?;
+        Some(json!({ "kind": self.mark.kind.key(), "says": says, "comment": self.comment }))
     }
 
     /// Takes the size from the own part of a project file, which [`Exclusion::add_size`] made.
@@ -248,7 +299,7 @@ impl Exclusion {
         }
     }
 
-    /// As a file has it. `is_new` for files of KiCad 11.
+    /// As KiCad has it. `is_new` for files of KiCad 11.
     pub fn write(&self, is_new: bool) -> Value {
         if let Some(found) = self.found.as_ref().filter(|f| f.is_object() == is_new) {
             return found.clone();
@@ -346,6 +397,23 @@ mod tests {
         assert!(!own.fits(&finding(Kind::StarvedThermal, Some(Layer::F_CU), &[ID])));
         assert!(!own.fits(&finding(Kind::StarvedThermal, Some(Layer::F_CU), &[ID, ID])));
         assert!(!own.fits(&finding(Kind::Clearance, Some(Layer::F_CU), &[ID, OTHER])));
+    }
+
+    #[test]
+    fn missing_parts_are_told_apart() {
+        let missing = |name: &str| {
+            let mut f = Finding::new(Kind::MissingFootprint, Severity::Warning, name, Pt::default());
+            f.items.clear();
+            f
+        };
+        let (one, two) = (missing("Missing footprint R1"), missing("Missing footprint R2"));
+        let own = Exclusion::new(&one, "later");
+        assert!(own.fits(&one) && !own.fits(&two));
+        assert_ne!(code(&one), code(&two));
+        let read = Exclusion::read_own(&own.write_own().unwrap()).unwrap();
+        assert!(read.fits(&one) && !read.fits(&two) && read.comment == "later");
+        // KiCad means all of them.
+        assert!([false, true].iter().all(|&is_new| Exclusion::read(&own.write(is_new)).is_none()));
     }
 
     #[test]

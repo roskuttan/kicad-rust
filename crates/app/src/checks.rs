@@ -2,7 +2,7 @@
 //! after each change, and a click on it goes to the place.
 
 use crate::app::{App, Command};
-use crate::decided::Decided;
+use crate::decided::{Decided, Verdicts};
 use crate::document::{Document, Goal, Target};
 use crate::guide::Checked;
 use crate::icons::Icon;
@@ -163,7 +163,7 @@ struct Looked {
 }
 
 /// The same finding with another way to name its kind.
-fn renamed<A, B>(f: ecad_finding::Finding<A>, kind: B) -> ecad_finding::Finding<B> {
+pub(crate) fn renamed<A, B>(f: ecad_finding::Finding<A>, kind: B) -> ecad_finding::Finding<B> {
     ecad_finding::Finding {
         kind,
         severity: f.severity,
@@ -228,7 +228,8 @@ impl Looked {
         let more = checked.left_out;
         let too_many = format!("{more} more things are too close to each other than listed here");
         let trouble = trouble.or((more > 0).then_some(too_many));
-        Looked { found, fine, trouble, wanted, ..Looked::default() }.sorted()
+        let hidden = checked.hidden.into_iter().map(Kind::Board).collect();
+        Looked { found, fine, hidden, trouble, wanted }.sorted()
     }
 }
 
@@ -528,57 +529,37 @@ impl App {
             return;
         }
         let Some(doc) = &self.doc else { return };
-        let Some(design) = doc.pages.as_ref().map(|p| &p.design) else { return };
-        let list = &mut self.checks.page;
+        let list = self.checks.list_mut();
         let other = self.other.as_ref().map(|o| &o.doc);
         // Names of things are only good for the state in which they were found.
         if list.running.is_some() || !list.seen.is(doc, other) {
             return;
         }
         let found = list.found.get_or_insert_default();
-        // Read again, as KiCad may have changed them.
-        let (mut settings, mut decided) = (Settings::of(design), Decided::of(design));
+        let mut verdicts = Verdicts::of(doc);
         let words = match what {
             Decision::Leave(i) if i < found.len() => {
-                let f = found.remove(i);
-                match f.kind {
-                    Kind::Page(k) => settings.exclude(design, &renamed(f, k), ""),
-                    Kind::Join(k) => decided.leave(k, &f),
-                    Kind::Board(_) => return,
-                }
+                verdicts.set_fine(found.remove(i), true);
                 "Left out. It stays at the end of the list".to_owned()
             }
             Decision::Hide(i) if i < found.len() => {
                 let kind = found[i].kind;
-                match kind {
-                    Kind::Page(k) => settings.set_severity(k, Severity::Ignore),
-                    Kind::Join(k) => decided.hide(k),
-                    Kind::Board(_) => return,
-                }
+                verdicts.set_hidden(kind, true);
                 found.retain(|f| f.kind != kind);
                 format!("Hidden in this project: {}", kind.title())
             }
             Decision::Mind(i) if i < list.fine.len() => {
-                let f = list.fine.remove(i);
-                match f.kind {
-                    Kind::Page(k) => settings.include(design, &renamed(f, k)),
-                    Kind::Join(k) => decided.mind(k, &f),
-                    Kind::Board(_) => return,
-                }
+                verdicts.set_fine(list.fine.remove(i), false);
                 "Back in the list".to_owned()
             }
             Decision::Unhide(i) if i < list.hidden.len() => {
                 let kind = list.hidden.remove(i);
-                match kind {
-                    Kind::Page(k) => settings.set_severity(k, Settings::default().severity(k)),
-                    Kind::Join(k) => decided.show(k),
-                    Kind::Board(_) => return,
-                }
+                verdicts.set_hidden(kind, false);
                 format!("Back in the list: {}", kind.title())
             }
             _ => return,
         };
-        let saved = settings.save(design).and_then(|()| decided.save(design));
+        let saved = verdicts.save();
         (list.seen, list.shown) = (Seen::Nothing, None);
         match saved {
             Ok(()) => self.tell(words, false),
@@ -713,8 +694,7 @@ impl App {
                         }
                     }
                     let tall = (lines.len() + help.len()) as f32 * STEP;
-                    let choices = if pages.is_some() { theme::BUTTON + GAP } else { 0.0 };
-                    let h = if is_shown { tall + choices + 2.0 * GAP } else { theme::ROW };
+                    let h = if is_shown { tall + theme::BUTTON + 3.0 * GAP } else { theme::ROW };
                     let area = Area::new(at.x, y, at.w, h);
                     y += h;
                     if area.bottom() < rest.y || area.y > rest.bottom() {
@@ -748,9 +728,6 @@ impl App {
                     }
                     for line in &help {
                         ui.text(inner.cut_top(STEP), Side::Left, line, small);
-                    }
-                    if pages.is_none() {
-                        continue;
                     }
                     inner.cut_top(GAP);
                     let choices = [

@@ -1,7 +1,11 @@
-//! What someone decided about findings that KiCad does not know. It is kept in the project file
-//! under a name of our own, where KiCad leaves it alone.
+//! What someone decided about findings. The project file keeps it: as KiCad does where KiCad knows
+//! the kind, and else under a name of our own, where KiCad leaves it alone.
 
-use crate::checks::{Finding, Kind};
+use crate::checks::{Finding, Kind, renamed};
+use crate::document::Document;
+use ecad_board::Board;
+use ecad_drc::Decisions;
+use ecad_erc::{Settings, Severity};
 use ecad_helper::join::Slip;
 use ecad_schematic::Design;
 use serde_json::{Value, json};
@@ -10,6 +14,66 @@ use std::io;
 use std::path::PathBuf;
 
 const PLACE: &str = "ecad";
+
+/// All decisions about one half of a project.
+pub enum Verdicts<'a> {
+    Pages(&'a Design, Settings, Decided),
+    Board(&'a Board, Decisions),
+}
+
+impl Verdicts<'_> {
+    /// Reads them again, as KiCad may have changed them.
+    pub fn of(doc: &Document) -> Verdicts<'_> {
+        match &doc.pages {
+            Some(p) => Verdicts::Pages(&p.design, Settings::of(&p.design), Decided::of(&p.design)),
+            None => Verdicts::Board(&doc.board, Decisions::of(&doc.board)),
+        }
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        match self {
+            Verdicts::Pages(design, settings, decided) => {
+                settings.save(design).and_then(|()| decided.save(design))
+            }
+            Verdicts::Board(board, decisions) => decisions.save(board),
+        }
+    }
+
+    /// One finding is fine, or not after all.
+    pub fn set_fine(&mut self, f: Finding, is_fine: bool) {
+        match (self, f.kind) {
+            (Verdicts::Pages(design, settings, _), Kind::Page(k)) => match is_fine {
+                true => settings.exclude(design, &renamed(f, k), ""),
+                false => settings.include(design, &renamed(f, k)),
+            },
+            (Verdicts::Pages(_, _, decided), Kind::Join(k)) => match is_fine {
+                true => decided.leave(k, &f),
+                false => decided.mind(k, &f),
+            },
+            (Verdicts::Board(_, decisions), Kind::Board(k)) => match is_fine {
+                true => decisions.exclude(&renamed(f, k), ""),
+                false => decisions.include(&renamed(f, k)),
+            },
+            _ => {}
+        }
+    }
+
+    /// Nobody wants to hear of a kind here, or they do again.
+    pub fn set_hidden(&mut self, kind: Kind, is_hidden: bool) {
+        let how_bad = |usual| if is_hidden { Severity::Ignore } else { usual };
+        match (self, kind) {
+            (Verdicts::Pages(_, settings, _), Kind::Page(k)) => {
+                settings.set_severity(k, how_bad(Settings::default().severity(k)));
+            }
+            (Verdicts::Pages(_, _, decided), Kind::Join(k)) if is_hidden => decided.hide(k),
+            (Verdicts::Pages(_, _, decided), Kind::Join(k)) => decided.show(k),
+            (Verdicts::Board(_, decisions), Kind::Board(k)) => {
+                decisions.set_severity(k, how_bad(ecad_drc::usual(k)));
+            }
+            _ => {}
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Decided {

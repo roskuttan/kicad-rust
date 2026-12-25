@@ -31,8 +31,12 @@ impl Decisions {
     pub fn of(board: &Board) -> Decisions {
         let has_file = !board.path.as_os_str().is_empty();
         let json = if has_file { ecad_project::settings_beside(&board.path) } else { None };
-        let json = json.unwrap_or(Value::Null);
-        let mut all = Decisions { settings: Settings::new(board, &json), ..Decisions::default() };
+        Decisions::read(board, &json.unwrap_or(Value::Null))
+    }
+
+    /// Takes the content of a project file.
+    pub fn read(board: &Board, json: &Value) -> Decisions {
+        let mut all = Decisions { settings: Settings::new(board, json), ..Decisions::default() };
         let list = &json["board"]["design_settings"]["drc_exclusions"];
         for json in list.as_array().into_iter().flatten() {
             match Exclusion::read(json) {
@@ -40,8 +44,10 @@ impl Decisions {
                 None => all.unknown.push(json.clone()),
             }
         }
-        let sizes = &json[OWN]["accepted_sizes"];
-        all.excluded.iter_mut().for_each(|e| e.read_size(sizes));
+        let own = &json[OWN];
+        all.excluded.iter_mut().for_each(|e| e.read_size(&own["accepted_sizes"]));
+        let own = own["accepted"].as_array().into_iter().flatten();
+        all.excluded.extend(own.filter_map(Exclusion::read_own));
         all
     }
 
@@ -57,8 +63,12 @@ impl Decisions {
     fn write(&self, json: &mut Value) {
         let mut sizes = Map::new();
         self.excluded.iter().for_each(|e| e.add_size(&mut sizes));
-        if !sizes.is_empty() || json[OWN].is_object() {
-            object(&mut json[OWN])["accepted_sizes"] = sizes.into();
+        let own: Vec<Value> = self.excluded.iter().filter_map(Exclusion::write_own).collect();
+        for (key, value) in [("accepted_sizes", Value::from(sizes)), ("accepted", own.into())] {
+            let is_empty = value.as_object().is_none_or(Map::is_empty) && value.as_array().is_none_or(Vec::is_empty);
+            if !is_empty || !json[OWN][key].is_null() {
+                object(&mut json[OWN])[key] = value;
+            }
         }
         let mut settings = json;
         for key in ["board", "design_settings"] {
@@ -69,7 +79,8 @@ impl Decisions {
             *version = BEFORE_KICAD_11.into();
         }
         let version = version.as_i64().unwrap_or(BEFORE_KICAD_11);
-        let excluded = self.excluded.iter().map(|e| e.write(version > BEFORE_KICAD_11));
+        let excluded = self.excluded.iter().filter(|e| e.write_own().is_none());
+        let excluded = excluded.map(|e| e.write(version > BEFORE_KICAD_11));
         settings["drc_exclusions"] = excluded.chain(self.unknown.iter().cloned()).collect();
         if self.changed.is_empty() {
             return;

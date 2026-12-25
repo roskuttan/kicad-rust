@@ -43,6 +43,7 @@ mod variables;
 pub use decisions::{Decisions, usual};
 pub use describe::{name, place};
 pub use ecad_finding::{Finding, Involved, Severity};
+pub use exclusion::{code, is_same};
 pub use kind::Kind;
 
 use ecad_board::Board;

@@ -5,12 +5,15 @@
 
 use crate::probe::{Failure, Tallies, ask, count};
 use ecad_board::{Board, Layer, LayerSet, NetId};
-use ecad_drc::{Finding, Kind};
+use ecad_drc::{Decisions, Finding, Kind};
 use ecad_poly::Segment;
 use ecad_rules::{Item, NoShapes, Rules};
 use ecad_schematic::{Audience, Design, Nets};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+
+/// Boards with more findings than this take too long to look at which of them would be accepted.
+const MOST_ACCEPTED: usize = 5_000;
 
 pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     let theirs = ask(file, saved, "ECAD_DRC", &[])?;
@@ -72,6 +75,7 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
     let components = Design::load(&file.with_extension("kicad_sch")).ok();
     let components = components.map(|d| d.components(&Nets::new(&d), Audience::Board));
     let ours = ecad_drc::check_against(board.clone(), components.as_deref(), true);
+    compare_accepted(&board, &ours.findings, &theirs, &mut all);
     compare_details(&ours.findings, &theirs, &mut all);
     compare_creepage(board, &ours.findings, &theirs, &mut all);
     for f in ours.findings.iter().filter(|f| f.kind != Kind::Creepage) {
@@ -116,6 +120,36 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         }
     }
     Ok(all)
+}
+
+/// Whether we know findings again that someone accepted in KiCad.
+fn compare_accepted(board: &Board, ours: &[Finding<Kind>], theirs: &str, all: &mut Tallies) {
+    let mut marks: BTreeSet<String> = BTreeSet::new();
+    for line in theirs.lines() {
+        let [kind, layer, x, y, items, ..] = line.split('\t').collect::<Vec<_>>()[..] else { continue };
+        let Some(kind) = Kind::parse(kind) else { continue };
+        let number = layer.parse().ok().and_then(Layer::from_index);
+        let layer = number.unwrap_or(Layer::F_CU).name();
+        let mut ids = items.split(',').filter(|i| !i.is_empty());
+        let (a, b) = (ids.next().unwrap_or(""), ids.next().unwrap_or(""));
+        // As KiCad 10 writes them.
+        marks.insert(match kind {
+            Kind::CopperSliver | Kind::GenericWarning | Kind::GenericError => {
+                format!("{}|{x}|{y}|{a}|{layer}", kind.key())
+            }
+            Kind::StarvedThermal => format!("{}|{x}|{y}|{a}|{b}|{layer}", kind.key()),
+            _ => format!("{}|{x}|{y}|{a}|{b}", kind.key()),
+        });
+    }
+    if marks.len().max(ours.len()) > MOST_ACCEPTED {
+        return;
+    }
+    let json = serde_json::json!({ "board": { "design_settings": { "drc_exclusions": marks } } });
+    let decisions = Decisions::read(board, &json);
+    for f in ours {
+        let is_known = if decisions.excluded(f).is_some() { "known" } else { "new" };
+        count(all, format!("accepted {}", f.kind.key()), is_known, "known", || f.message.clone());
+    }
 }
 
 /// Compares what the two say about each footprint that differs from its library.
