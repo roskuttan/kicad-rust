@@ -202,6 +202,9 @@ fn length(p: &[Vec2]) -> f64 {
     p.windows(2).map(|w| (w[1] - w[0]).length()).sum()
 }
 
+/// How good the legs next to a via are, where the vias are, and both lines of both legs.
+type Joint = (f64, [Vec2; 2], [[Vec<Vec2>; 2]; 2]);
+
 struct Splitter<'a> {
     task: &'a Task,
     world: &'a World<'a>,
@@ -330,7 +333,7 @@ impl Splitter<'_> {
         let pitch = self.pair.pitch(layers[0]).max(self.pair.pitch(layers[1]));
         let apart = via_pitch(size, clearance.via, self.task.hole_gap, pitch);
         let every = (1u32 << self.task.layers.len()) - 1;
-        let mut best: Option<(f64, [Vec2; 2], [[Vec<Vec2>; 2]; 2])> = None;
+        let mut best: Option<Joint> = None;
         // Where the pair turns back, one line has to go around the via of the other one.
         for (is_wide, turn) in [false, true].into_iter().flat_map(|w| (0..16).map(move |t| (w, t))) {
             if is_wide && best.is_some() {
@@ -352,12 +355,9 @@ impl Splitter<'_> {
                     if k == 1 { path.reverse() }
                     let other = places[1 - line];
                     let radius = half + size.width / 2.0 + clearance.via + 1_000.0;
-                    let around = Some((other, radius)).filter(|_| is_wide);
+                    let around = is_wide.then_some((other, radius));
                     let mut ways = leads(&path, places[line], half, around);
-                    ways.retain(|w| {
-                        let keeps_off = w.1.windows(2).all(|s| side_to_side(s[0], s[1], other, other) >= half + size.width / 2.0 + clearance.via);
-                        keeps_off
-                    });
+                    ways.retain(|w| w.1.windows(2).all(|s| side_to_side(s[0], s[1], other, other) >= half + size.width / 2.0 + clearance.via));
                     let mut good = Vec::new();
                     for w in ways {
                         if self.fits(line, layer, half, &w.1) {
@@ -410,6 +410,7 @@ impl Splitter<'_> {
             return;
         }
         let line = if off < 0.0 { 0 } else { 1 };
+        let sides: Vec<(usize, f64)> = m.legs.iter().map(|l| l.0).zip(sides.iter().copied()).collect();
         let least = (off.abs() / (GAIN * highest)).ceil().max(1.0) as usize;
         // Rather a few high ones than none, if there is no room for all.
         let ways = (least..least + 12).map(|count| (count, off.abs() / (GAIN * count as f64)));
@@ -417,7 +418,7 @@ impl Splitter<'_> {
             if high < 60_000.0 {
                 continue;
             }
-            if let Some(new) = self.detours(paths, line, count, high, m, sides, half) {
+            if let Some(new) = self.detours(&paths[line], line, count, high, &sides, half) {
                 paths[line] = new;
                 return;
             }
@@ -425,15 +426,15 @@ impl Splitter<'_> {
     }
 
     /// Puts some detours of one height into a line, away from the other line.
-    fn detours(&self, paths: &[Vec<Vec<Vec2>>; 2], line: usize, count: usize, high: f64, m: &Middle<'_>, sides: &[f64], half: &dyn Fn(usize) -> f64) -> Option<Vec<Vec<Vec2>>> {
-        let mut out = paths[line].clone();
+    fn detours(&self, paths: &[Vec<Vec2>], line: usize, count: usize, high: f64, sides: &[(usize, f64)], half: &dyn Fn(usize) -> f64) -> Option<Vec<Vec<Vec2>>> {
+        let mut out = paths.to_vec();
         let mut left_over = count;
         for (i, path) in out.iter_mut().enumerate() {
-            let layer = m.legs[i].0;
+            let (layer, side) = sides[i];
             let half = half(i);
             let flat = (4.0 * half).max(300_000.0);
             let long = 2.0 * high + flat;
-            let side = if line == 0 { sides[i] } else { -sides[i] };
+            let side = if line == 0 { side } else { -side };
             let mut new = vec![path[0]];
             for w in path.windows(2) {
                 let d = w[1] - w[0];

@@ -181,7 +181,6 @@ pub fn find(board: &Board, intent: &Intent, checker: &Checker<'_>, layers: &[Lay
                 pair.pad_clearance = pair.pad_clearance.max(gap as f64);
             }
         }
-        if std::env::var("SIZES").is_ok() { eprintln!("{} {:?} {}", board.nets[p.0 as usize], pair, intent.nets[p.0 as usize].ohms.is_some()); }
         out.push(pair);
     }
     out
@@ -230,7 +229,6 @@ impl Task {
         for (i, pair) in self.pairs.clone().iter().enumerate() {
             let stations = self.stations(pair);
             if stations.len() < 2 {
-                if std::env::var("PAIRDBG").is_ok() { eprintln!("FEW {:?} {:?}", pair.nets, pair.nets.map(|n| self.nets[n as usize].pins.iter().map(|&p| self.pins[p as usize].center).collect::<Vec<_>>())); }
                 continue;
             }
             let base = self.nets[pair.nets[0] as usize].class;
@@ -251,11 +249,6 @@ impl Task {
         for (i, net, stations) in &mut plans {
             for s in stations.iter_mut() {
                 s.gates = self.gates(&world, &self.pairs[*i], *net, s.pins);
-            }
-            if std::env::var("PAIRDBG").is_ok() {
-                for s in stations.iter() {
-                    eprintln!("STATION {:?} {:?} {:?} gates {:?}", self.pairs[*i].nets, s.middle, s.pins.map(|p| self.pins[p as usize].center), s.gates.iter().map(|g| (g.layer, g.at, g.side())).collect::<Vec<_>>());
-                }
             }
             stations.retain(|s| !s.gates.is_empty());
         }

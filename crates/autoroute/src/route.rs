@@ -248,17 +248,6 @@ impl<'a> Router<'a> {
     }
 
     fn settle_plan(&mut self, nets: &[u32], links: &[u32]) {
-        if std::env::var("PAIRDBG").is_ok() {
-            for &n in nets {
-                let f = self.fights(n);
-                if f.iter().any(|&f| f > 0) {
-                    let sheet = self.maps.grid.sheet;
-                    for (w, f) in self.routes[n as usize].wires.iter().zip(&f) {
-                        eprintln!("FIGHT net {n} pins {:?} fights {f} wire {:?}", self.task.nets[n as usize].pins.len(), w.nodes.iter().map(|&i| (i as usize / sheet, self.maps.place(i as usize / sheet, i as usize % sheet).round())).collect::<Vec<_>>());
-                    }
-                }
-            }
-        }
         self.settle_fights(nets);
         self.price_planes();
         self.price_again();

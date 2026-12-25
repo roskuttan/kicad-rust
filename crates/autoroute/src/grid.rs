@@ -259,7 +259,8 @@ impl Maps {
         let via_of = via_of.collect();
         let most = (0..tracks.len()).max_by_key(|&i| uses[i]).map(|i| (tracks[i].class, tracks[i].half));
         let old = old.filter(|o| o.grid.is_same(&grid));
-        let usual = old.map_or(most, |o| o.usual);
+        // The class of a pair is only there while pairs are planned.
+        let usual = old.and_then(|o| o.usual).filter(|u| u.0 < task.classes.len()).or(most);
 
         let history_columns = columns.div_ceil(HISTORY_BLOCK);
         let history_sheet = history_columns * rows.div_ceil(HISTORY_BLOCK);

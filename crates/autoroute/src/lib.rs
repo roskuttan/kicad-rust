@@ -94,11 +94,11 @@ pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
 
 /// Routes pairs side by side along with all others, and then the rest again around their lines.
 /// Gives the task back if there are none.
-fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool) -> Result<Outcome, Task> {
+fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool) -> Result<Outcome, Box<Task>> {
     /// Pairs so close to an open connection may be what is in its way.
     const NEAR: f64 = 3_000_000.0;
     if task.pairs.is_empty() {
-        return Err(task);
+        return Err(Box::new(task));
     }
     let mut links = task.join_pairs();
     let again = || Task::new(board, rules, &Places::new(board));
@@ -113,7 +113,7 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         slim = again();
     }
     if links.is_empty() {
-        return Err(whole);
+        return Err(Box::new(whole));
     }
     // The same grid for all, so that ways can stay.
     let mut router = Router::new(&task, whole.grid_step(), watch);
@@ -133,7 +133,7 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         router = second;
     }
     if router.is_stopped() {
-        return Err(again());
+        return Err(Box::new(again()));
     }
     router.improve_plan(&nets(&links));
     // Pairs that only should lie together are not worth a long way around.
