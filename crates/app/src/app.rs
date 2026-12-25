@@ -1,5 +1,6 @@
 //! The app itself, without a window: takes events, gives frames.
 
+use crate::add_parts::{self, Adding};
 use crate::advice::Advice;
 use crate::arrival::{self, Arrival};
 use crate::asked::Asked;
@@ -80,6 +81,8 @@ pub enum Request {
     Window,
     /// Wants a script to open, as `Event::File`. Starts in this folder.
     ChooseScript(Option<PathBuf>),
+    /// Wants files with parts, each as `Event::File`.
+    ChooseParts,
     /// Wants a file for a script, as `Event::SaveScript`. With a folder and a name to start with.
     NameScript(Option<PathBuf>, String),
     /// `App::scripts` is to be written down.
@@ -133,6 +136,7 @@ commands! {
     Lock "Lock or unlock" "Shift L",
     Pointer "Select and move" "Esc",
     Part "Place a part" "A",
+    AddParts "Add downloaded parts…" "",
     Power "Place a power symbol" "P",
     Wire "Draw a wire" "W",
     Bus "Draw a bus" "B",
@@ -195,7 +199,7 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Window | Start | Search | Units | Preferences => true,
+            New | Open | Window | Start | Search | Units | Preferences | AddParts => true,
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
@@ -243,7 +247,8 @@ impl Command {
             New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
-            || matches!(self, What | Guide | Script | Check | Route | Arrange);
+            || matches!(self, What | AddParts | Guide | Script | Check)
+            || matches!(self, Route | Arrange);
         !looks
     }
 
@@ -355,6 +360,9 @@ pub struct App {
     pub auto: Auto,
     pub(crate) layouts: Layouts,
     pub(crate) arrival: Option<Arrival>,
+    pub(crate) adding: Adding,
+    /// Where the user's own parts are, if not in the usual folder.
+    pub own_parts: Option<PathBuf>,
     /// Saving that waits, and what comes after it.
     pub(crate) saving: Option<Option<Next>>,
     pub checks: Checks,
@@ -449,6 +457,8 @@ impl App {
             auto: Auto::default(),
             layouts: Layouts::default(),
             arrival: None,
+            adding: Adding::default(),
+            own_parts: None,
             saving: None,
             checks: Checks::default(),
             numbering: None,
@@ -885,6 +895,7 @@ impl App {
             Command::Loose => self.loose = !self.loose,
             Command::What => self.ask_what(),
             Command::Guide => self.guide_or_not(),
+            Command::AddParts => self.requests.push(Request::ChooseParts),
             Command::Script => self.script_or_not(),
             Command::Reload => {
                 self.shelves.forget();
@@ -980,6 +991,7 @@ impl App {
         self.look_at_auto();
         self.finish_tidying();
         self.look_at_checks();
+        self.look_at_new_parts();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
             self.notice = None;
         }
@@ -1071,6 +1083,9 @@ impl App {
                 if path.extension().is_some_and(|e| e == "kern") {
                     return self.open_script(&path);
                 }
+                if add_parts::is_part(&path) {
+                    return self.adding.push(path);
+                }
                 self.leave(Next::Open(path));
             }
             Event::Create(path) => drop(self.create(&path)),
@@ -1100,6 +1115,7 @@ impl App {
             || self.review.is_some()
             || self.making.is_some()
             || self.arrival.is_some()
+            || self.adding.is_open()
             || self.numbering.is_some()
             || self.prefs_open
             || self.chooser.is_some()
@@ -1146,7 +1162,8 @@ impl App {
             return false;
         }
         let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
-        let is_alone = asks || self.prefs_open || self.is_at_start();
+        let is_alone =
+            asks || self.prefs_open || self.adding.is_open() || self.is_at_start();
         if key == Key::F6 {
             self.ui.focus_next(mods.shift);
             return true;
@@ -1172,7 +1189,12 @@ impl App {
             return;
         }
         let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
-        if asks || self.arrival.is_some() || self.numbering.is_some() || self.prefs_open {
+        if asks
+            || self.adding.is_open()
+            || self.arrival.is_some()
+            || self.numbering.is_some()
+            || self.prefs_open
+        {
             self.ui.input.keys.push(key);
             return;
         }

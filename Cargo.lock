@@ -583,6 +583,7 @@ dependencies = [
  "ecad-guide",
  "ecad-library",
  "ecad-neat",
+ "ecad-parts",
  "ecad-project",
  "ecad-render",
  "ecad-render3d",
@@ -680,6 +681,8 @@ dependencies = [
  "ecad-intent",
  "ecad-library",
  "ecad-neat",
+ "ecad-package",
+ "ecad-parts",
  "ecad-render",
  "ecad-roles",
  "ecad-rules",
@@ -957,6 +960,7 @@ dependencies = [
 name = "ecad-parts"
 version = "0.1.0"
 dependencies = [
+ "ecad-formats",
  "ecad-library",
  "ecad-sexpr",
  "flate2",
