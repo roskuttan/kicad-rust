@@ -138,7 +138,7 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let at_most = bench.supplies(&most);
     let mut rows = Vec::new();
     for s in bench.supplies(&normal) {
-        let most = at_most.iter().find(|o| o.net == s.net).map_or(0.0, |o| o.amps);
+        let most = at_most.iter().find(|o| o.net == s.net).map_or(0.0, |o| o.amps.max(s.amps));
         if !options.all && most < 1e-5 {
             continue;
         }
@@ -177,6 +177,12 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let notes = bench.notes(&normal, &most);
     if !notes.is_empty() {
         println!("\nLook at");
+        for i in bench.inputs.iter().filter(|i| i.is_guess && most.amps[i.element][0].abs() > 1e-5) {
+            println!(
+                "  The {} V of {} are a guess, and what follows can depend on it. Set it with --supply {}=VOLTS.",
+                three(i.volts), net(i.net), net(i.net)
+            );
+        }
         notes.iter().for_each(|n| println!("  {}", n.text));
     }
 

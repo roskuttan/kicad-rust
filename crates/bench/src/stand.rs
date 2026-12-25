@@ -82,6 +82,13 @@ fn zener_volts(text: &str) -> Option<f64> {
                 text.trim_end_matches('.').parse::<f64>().ok()
             })
         })
+        .or_else(|| {
+            // `BZT52B15`, `BZX84C12`.
+            let word = text.split_whitespace().find(|w| w.starts_with("BZ"))?;
+            let at = 3 + word.get(3..)?.find(['B', 'C'])? + 1;
+            let end = word[at..].find(|c: char| !c.is_ascii_digit()).map_or(word.len(), |n| at + n);
+            word[at..end].parse::<f64>().ok()
+        })
         .filter(|v| (1.8..=200.0).contains(v))
 }
 
@@ -653,6 +660,8 @@ mod tests {
             ("ZENER 12V", 12.0),
             ("BZT52C3V3", 3.3),
             ("ZENER 3.6V", 3.6),
+            ("BZT52B15SV-T", 15.0),
+            ("BZX84C12", 12.0),
         ] {
             assert_eq!(zener_volts(text), Some(want), "{text}");
         }
