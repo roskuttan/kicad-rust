@@ -1,11 +1,11 @@
-use ecad_board::Board;
 use ecad_drc::{Finding, Kind, Severity};
 use serde_json::{Value, json};
 use std::process::ExitCode;
 
 pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
     let (mut errors_only, mut all, mut as_json) = (false, false, false);
-    for &option in options {
+    let (variant, options) = crate::variants::taken(options)?;
+    for option in options {
         match option {
             "--errors" => errors_only = true,
             "--all" => all = true,
@@ -13,13 +13,14 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
             other => return Err(format!("unknown option {other}").into()),
         }
     }
-    let checked = ecad_drc::check(Board::open(board.as_ref())?, all);
+    let checked = ecad_drc::check(crate::variants::board(board.as_ref(), variant)?, all);
     let mut found = checked.findings;
     found.retain(|f| !errors_only || f.severity == Severity::Error);
     let missing: Vec<Kind> = ecad_drc::unchecked().collect();
     if as_json {
         let report = json!({
             "findings": found.iter().map(to_json).collect::<Vec<_>>(),
+            "left_out": checked.left_out,
             "rule_error": checked.rule_error.as_ref().map(ToString::to_string),
             "not_checked": missing.iter().map(|k| k.key()).collect::<Vec<_>>(),
         });
@@ -30,13 +31,16 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
     if let Some(e) = &checked.rule_error {
         eprintln!("The rule file has a mistake, so none of its rules were used: {e}");
     }
+    if checked.left_out > 0 {
+        eprintln!("{} more things are too close to each other than listed here", checked.left_out);
+    }
     // Nobody should take a board for good that was only half checked.
     let names: Vec<&str> = missing.iter().map(|k| k.title()).collect();
     eprintln!("Not checked yet: {}", names.join(", "));
     let errors = found.iter().filter(|f| f.severity == Severity::Error).count();
     let (done, others) = (ecad_drc::kinds().count(), found.len() - errors);
     eprintln!("{errors} errors, {others} others in {done} of {} kinds of checks", Kind::ALL.len());
-    let is_good = errors == 0 && checked.rule_error.is_none();
+    let is_good = errors == 0 && checked.left_out == 0 && checked.rule_error.is_none();
     Ok(if is_good { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 

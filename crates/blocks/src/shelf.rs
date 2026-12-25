@@ -141,7 +141,7 @@ impl Shelf {
             let more = (2..).map(|k| format!("{stem}_{k}.kicad_sch"));
             let name = std::iter::once(format!("{stem}.kicad_sch"))
                 .chain(more)
-                .find(|n| design.is_free(&folder.join(n)) && !names.values().any(|o| o == n));
+                .find(|n| design.can_add_page(&folder.join(n)) && !names.values().any(|o| o == n));
             names.insert(i, name.unwrap_or_default());
         }
         let mut new = Vec::new();

@@ -1,7 +1,7 @@
 use ecad_blocks::{Refusal, Shelf, make, put};
 use ecad_geom::pt;
 use ecad_library::pack;
-use ecad_schematic::{Design, EditError, Nets, Page, Renumber};
+use ecad_schematic::{Design, EditError, Nets, Page, Renumber, Setting, Vary};
 use ecad_sexpr::{Doc, NodeId};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -174,4 +174,27 @@ fn blocks_are_used_again_here_and_elsewhere() {
     // Both show the same page.
     assert_eq!((other_design.pages.len(), other_design.sheets.len()), (2, 3));
     assert_eq!(other_design.pages[1].0, other.0.join("Pair.kicad_sch"));
+}
+
+#[test]
+fn variants_go_along() {
+    let folder = Folder::new("variants");
+    let mut design = row(&folder);
+    design
+        .edit_all("Vary", |all| all.vary("R2", "Lite", Vary::Setting(Setting::Fitted, Some(false))))
+        .unwrap();
+    let left_out = |design: &Design| -> Vec<String> {
+        let lite = |p: &&ecad_schematic::Part| design.difference(p, "Lite").is_some();
+        design.parts.iter().filter(lite).map(|p| p.reference.clone()).collect()
+    };
+    assert_eq!(left_out(&design), ["R2"]);
+    let chosen = [node(&design, "R2"), node(&design, "R3")];
+    make(&mut design, 0, &chosen, "Inner").unwrap();
+    assert_eq!(left_out(&design), ["R2"]);
+    // Also when the block goes into another one.
+    let inner = design.page(0).sheets[0].node;
+    let r1 = node(&design, "R1");
+    make(&mut design, 0, &[inner, r1], "Outer").unwrap();
+    assert_eq!(design.sheets.iter().map(|s| s.name.as_str()).max(), Some("/Outer/Inner/"));
+    assert_eq!(left_out(&design), ["R2"]);
 }

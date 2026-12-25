@@ -3,11 +3,13 @@
 //!
 //!     routed ROOT LIST [--only TEXT] [--seconds N] [--effort N] [--save DIR]
 //!
-//! Tracks and small pours are taken off first, as the pours lie where people had their parts.
+//! Ours is the best of three layouts, or of up to twelve while none gets all connections. It gets
+//! three times the seconds, as three are routed at once. Tracks and small pours are taken off first,
+//! as the pours lie where people had their parts.
 //! `fixed`: connectors, switches and holes stay where people put them. `free`: only holes do.
 
-use ecad_arrange::{Options, arrange};
-use ecad_autoroute::{Outcome, route, strip};
+use ecad_arrange::{Options, place_and_route};
+use ecad_autoroute::{route, strip};
 use ecad_board::Board;
 use ecad_compute::{Choice, Compute, Watch};
 use ecad_roles::Roles;
@@ -16,22 +18,19 @@ use ecad_shape::closed::board_area;
 use ecad_shape::item::ring_of;
 use ecad_shape::Places;
 use std::path::Path;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-fn try_route(board: &mut Board, compute: &Compute, most: Duration) -> (Outcome, Duration) {
-    let start = Instant::now();
-    let rules = Rules::load(board, &Places::new(board));
+/// Gives the work so much time, and after that takes what it has.
+fn within<T>(most: Duration, work: impl FnOnce(&Watch) -> T) -> T {
     let watch = Watch::default();
-    let found = std::thread::scope(|s| {
+    std::thread::scope(|s| {
         let (finished, wait) = channel::<()>();
         let watch = &watch;
-        s.spawn(move || if wait.recv_timeout(most) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) { watch.stop() });
+        s.spawn(move || if wait.recv_timeout(most) == Err(RecvTimeoutError::Timeout) { watch.stop() });
         let _finished = finished;
-        route(board, &rules, compute, watch)
-    });
-    found.copper.add_to(board).unwrap();
-    (found, start.elapsed())
+        work(watch)
+    })
 }
 
 fn main() {
@@ -49,7 +48,7 @@ fn main() {
         }
     }
     let compute = Compute::new(Choice::default());
-    println!("{:32} {:6} {:>5} {:>5} {:>7} {:>5} {:>6} {:>6}", "board", "by", "conns", "open", "mm", "vias", "placed", "routed");
+    println!("{:32} {:6} {:>5} {:>5} {:>7} {:>5} {:>6}", "board", "by", "conns", "open", "mm", "vias", "time");
     for name in std::fs::read_to_string(&list).unwrap().lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
             continue;
@@ -64,19 +63,30 @@ fn main() {
         strip(&mut board).unwrap();
         let short = Path::new(name).file_stem().unwrap().to_string_lossy().into_owned();
         for by in ["people", "fixed", "free"] {
-            let mut board = board.clone();
             let start = Instant::now();
-            if by != "people" {
+            let limit = Duration::from_secs(seconds);
+            let (found, board) = if by == "people" {
+                let rules = Rules::load(&board, &Places::new(&board));
+                let found = within(limit, |watch| route(&board, &rules, &compute, watch));
+                let mut board = board.clone();
+                found.copper.add_to(&mut board).unwrap();
+                (found, board)
+            } else {
                 let options = Options { move_connectors: by == "free", effort, ..Options::default() };
-                let found = arrange(&board, Roles::of(&board), &options, &|_| true);
-                let Some(best) = found.first() else { continue };
-                board.edit("Place", |e| best.apply(e)).unwrap();
-            }
-            let placed = start.elapsed();
-            let (found, routed) = try_route(&mut board, &compute, Duration::from_secs(seconds));
+                let roles = Roles::of(&board);
+                let limit = limit * options.count as u32;
+                let all = within(limit, |watch| place_and_route(&board, &roles, &options, &compute, watch)).unwrap();
+                let Some(best) = all.first() else { continue };
+                for t in &all {
+                    let (copper, report) = (&t.routed.copper, &t.proposal.report);
+                    eprintln!("  {} open, {:.0} mm, {} vias, expected {:.0} mm, {:.0} vias, pulls {:.0}, fast {:.0}",
+                        t.routed.open.len(), copper.length(), copper.vias.len(), report.length, report.vias, report.pulls, report.extra);
+                }
+                (best.routed.clone(), best.finished().unwrap())
+            };
             println!(
-                "{short:32.32} {by:6} {:5} {:5} {:7.0} {:5} {:5.1}s {:5.1}s",
-                found.wanted, found.open.len(), found.copper.length(), found.copper.vias.len(), placed.as_secs_f64(), routed.as_secs_f64(),
+                "{short:32.32} {by:6} {:5} {:5} {:7.0} {:5} {:5.1}s",
+                found.wanted, found.open.len(), found.copper.length(), found.copper.vias.len(), start.elapsed().as_secs_f64(),
             );
             if let Some(folder) = &save {
                 std::fs::write(format!("{folder}/{short}-{by}.kicad_pcb"), board.doc.write(Default::default())).unwrap();

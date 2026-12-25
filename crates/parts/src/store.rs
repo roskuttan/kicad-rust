@@ -46,6 +46,10 @@ impl Store {
         Store { folder: folder.into() }
     }
 
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     fn symbols(&self) -> PathBuf {
         self.folder.join(format!("{OWN_LIBRARY}.kicad_symdir"))
     }

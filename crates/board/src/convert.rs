@@ -187,7 +187,7 @@ fn old_attributes(doc: &mut Doc, n: NodeId, from: u32, to: u32) {
 }
 
 /// A margin of 0 used to mean that the item says nothing about it.
-fn unset_zeroes(doc: &mut Doc, list: NodeId) {
+pub(crate) fn unset_zeroes(doc: &mut Doc, list: NodeId) {
     const MARGINS: [&str; 5] = [
         "solder_mask_margin",
         "solder_paste_margin",

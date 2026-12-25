@@ -9,6 +9,7 @@ mod numbers;
 mod picture;
 mod project;
 mod variables;
+mod variants;
 
 pub use classes::{NetClass, NetClasses, Pattern};
 pub use embedded::{embedded_file, embedded_file_in};
@@ -16,5 +17,6 @@ pub use formula::evaluate;
 pub use frame::{Anchor, Frame, FrameItem, FrameKind, FrameText, Paper};
 pub use numbers::{NumberOrder, NumberRange, NumberRules};
 pub use picture::{Image, Picture, Pictures};
-pub use project::{BusAlias, DrawingRules, MaskRules, Project, SheetRefs, TopSheet};
+pub use project::{BusAlias, DrawingRules, MaskRules, Project, SheetRefs, TopSheet, change_file};
 pub use variables::{expand, has_variable};
+pub use variants::{Setting, Variant, Vary};

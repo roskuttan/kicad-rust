@@ -113,7 +113,7 @@ impl Copper {
         let ring = Ring {
             node: v.node,
             rule: &v.unconnected,
-            zones: v.zone_layers,
+            zones: v.zone_layers.unwrap_or(LayerSet::EMPTY),
             ends: (v.top, v.bottom),
             net: v.net,
             at: v.position,
@@ -143,7 +143,7 @@ impl Copper {
                 let ring = Ring {
                     node: p.node,
                     rule: &p.unconnected,
-                    zones: p.zone_layers,
+                    zones: p.zone_layers.unwrap_or(LayerSet::EMPTY),
                     ends: (Layer::F_CU, Layer::B_CU),
                     net: p.net,
                     at: p.position,

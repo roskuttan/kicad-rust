@@ -8,8 +8,8 @@ use ecad_edit::{EditError, new_id};
 use ecad_geom::{MM, Nm, Pt, Rect, pt};
 use ecad_neat::picture::pieces;
 use ecad_schematic::{Design, EditAll, Item, LabelKind, Nets, Page, Renumber, Strength, Wiring};
-use ecad_sexpr::NodeId;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use ecad_sexpr::{Doc, NodeId};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A block that was made.
@@ -98,15 +98,29 @@ pub fn make(
     }
     let file = file_name(title);
     let path = design.pages[parent].0.parent().unwrap_or(Path::new("")).join(&file);
-    if !design.is_free(&path) {
+    if !design.can_add_page(&path) {
         return Err(Refusal::Exists(path));
     }
     let wiring = Wiring::new(design);
     let plan = Cutter::new(design, &wiring, sheet, chosen).plan();
     let old = Old::of(design, &wiring.nets);
-    let text = page_text(design, sheet, &plan)?;
+    let uuid = new_id();
+    let uses = design.sheets.iter().filter(|s| s.page == parent);
+    let moves: Vec<(String, String)> =
+        uses.map(|s| (s.path.clone(), format!("{}/{uuid}", s.path))).collect();
+    let text = page_text(design, sheet, &plan, &moves)?;
     let new = Page::parse(text).map_err(|e| Refusal::Read(path.clone(), e.to_string()))?;
-    let work = Work { sheet, parent, plan: &plan, title, file: &file, path: &path, old: &old };
+    let work = Work {
+        sheet,
+        parent,
+        plan: &plan,
+        title,
+        file: &file,
+        path: &path,
+        old: &old,
+        uuid: &uuid,
+        moves: &moves,
+    };
     let mut why = None;
     let made = design.edit_all("Make a block", |all| work.carry_out(all, new, &mut why));
     made.map_err(|e| why.unwrap_or(Refusal::Edit(e)))
@@ -128,7 +142,12 @@ impl Old {
 }
 
 /// The new page with what goes there unchanged.
-fn page_text(design: &Design, sheet: usize, plan: &Plan) -> Result<String, Refusal> {
+fn page_text(
+    design: &Design,
+    sheet: usize,
+    plan: &Plan,
+    moves: &[(String, String)],
+) -> Result<String, Refusal> {
     let page = design.page(sheet);
     let doc = &page.doc;
     let raw = |name: &str| {
@@ -155,15 +174,38 @@ fn page_text(design: &Design, sheet: usize, plan: &Plan) -> Result<String, Refus
     }
     text.push_str(&items);
     text.push(')');
-    // The paths of the old place mean nothing here.
+    // Numbers and variants are kept by the path of the sheet, which is another one now.
     let mut page = Page::parse(text).map_err(|e| Refusal::Read(PathBuf::new(), e.to_string()))?;
     let root = page.doc.root();
     let is_named = |n: &NodeId| matches!(page.doc.head(*n), Some("symbol" | "sheet"));
     let own: Vec<NodeId> = page.doc.args(root).filter(is_named).collect();
     for n in own {
-        page.doc.remove_where(n, |doc, c| doc.head(c) == Some("instances"));
+        rename_paths(&mut page.doc, n, moves);
     }
     Ok(page.doc.write(Default::default()).to_string())
+}
+
+/// Changes the paths of sheets that moved, in what an item says about each of its uses.
+fn rename_paths(doc: &mut Doc, item: NodeId, moves: &[(String, String)]) {
+    let projects = doc.find(item, "instances").into_iter().flat_map(|i| doc.find_all(i, "project"));
+    let paths: Vec<NodeId> = projects.flat_map(|p| doc.find_all(p, "path")).collect();
+    let paths: Vec<NodeId> = paths.into_iter().filter_map(|p| doc.arg(p, 0)).collect();
+    let mut found = false;
+    for &a in &paths {
+        let old = doc.text(a).into_owned();
+        let new = moves.iter().find_map(|(from, to)| {
+            let rest = old.strip_prefix(from.as_str())?;
+            (rest.is_empty() || rest.starts_with('/')).then(|| format!("{to}{rest}"))
+        });
+        if let Some(new) = new {
+            doc.set_str(a, &new);
+            found = true;
+        }
+    }
+    // Some files name another sheet than there is.
+    if let ([only], [(_, to)], false) = (&paths[..], moves, found) {
+        doc.set_str(*only, to);
+    }
 }
 
 /// The smallest usual paper that this fits on, with room at the edges.
@@ -191,6 +233,10 @@ struct Work<'a> {
     file: &'a str,
     path: &'a Path,
     old: &'a Old,
+    /// The box of the block.
+    uuid: &'a str,
+    /// The paths of the sheets that the parts were on, and those of the block on each.
+    moves: &'a [(String, String)],
 }
 
 impl Work<'_> {
@@ -251,7 +297,7 @@ impl Work<'_> {
         let layout = Layout::find(design, sheet, plan.area, names, &ports).ok_or_else(|| {
             stop("there is no room for the block on this page; a larger paper would help")
         })?;
-        let uuid = new_id();
+        let uuid = self.uuid;
         let mut numbers: HashSet<String> = design.sheets.iter().map(|s| s.number.clone()).collect();
         let mut uses = Vec::new();
         if design.version() >= 20221002 {
@@ -279,23 +325,23 @@ impl Work<'_> {
         for (name, at, out) in &layout.labels {
             e.add(&label("label", name, None, *at, *out))?;
         }
-        let symbol = e.add(&layout.text(self.title, self.file, &uuid, &uses))?;
+        let symbol = e.add(&layout.text(self.title, self.file, uuid, &uses))?;
         all.refresh();
 
         self.fill(all, child, &signs)?;
         all.refresh();
-        self.name(all, &uuid)?;
+        self.name(all, uuid)?;
         all.page(parent).tidy()?;
         all.page(child).tidy()?;
-        self.arrange(all, child, &sheet_path, &uuid)?;
+        self.arrange(all, child, &sheet_path, uuid)?;
 
         let design = all.refresh();
         let nets = Nets::new(design);
-        if joined(design, &nets, &uuid) != self.old.joined {
+        if joined(design, &nets, uuid) != self.old.joined {
             return Err(stop("this would change what is connected"));
         }
         let same = design.parts.iter().enumerate().filter(|(i, _)| !design.is_virtual(*i)).all(
-            |(_, p)| self.old.names.get(&key(design, p, &uuid)).is_some_and(|n| n.0 == p.reference),
+            |(_, p)| self.old.names.get(&key(design, p, uuid)).is_some_and(|n| n.0 == p.reference),
         );
         if !same {
             return Err(stop("this would change the numbers of parts"));
@@ -401,6 +447,11 @@ impl Work<'_> {
         let mut names = Vec::new();
         let mut units = Vec::new();
         let mark = format!("/{uuid}");
+        // Pages below the block, whose items list the path of each use.
+        let mut below: BTreeMap<usize, Vec<(String, String)>> = BTreeMap::new();
+        for s in design.sheets.iter().filter(|s| s.path.contains(&format!("{mark}/"))) {
+            below.entry(s.page).or_default().push((s.path.replace(&mark, ""), s.path.clone()));
+        }
         for (i, p) in design.parts.iter().enumerate() {
             let sheet = &design.sheets[p.sheet];
             if !sheet.path.contains(&mark) {
@@ -415,6 +466,14 @@ impl Work<'_> {
                 }
                 // Signs that were added here have their number already.
                 None => names.push((i, p.reference.clone())),
+            }
+        }
+        for (page, moves) in below {
+            let own = &all.design().pages[page].1;
+            let symbols = own.symbols.iter().map(|s| s.node);
+            let items: Vec<NodeId> = symbols.chain(own.sheets.iter().map(|s| s.node)).collect();
+            for item in items {
+                all.page(page).change(item, |doc| rename_paths(doc, item, &moves))?;
             }
         }
         for (part, reference) in names {

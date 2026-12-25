@@ -72,7 +72,7 @@ fn symbols(r: &mut Report, libraries: &Libraries) {
     let mut used = BTreeSet::new();
     let mut names = BTreeSet::new();
     for part in &design.parts {
-        let symbol = design.symbol(part);
+        let symbol = placed(design, part);
         let Some(lib) = symbol.lib else { continue };
         let id = symbol.lib_id.split_once(':').unwrap_or(("", &symbol.lib_id));
         names.insert(id.0);
@@ -92,13 +92,18 @@ fn symbols(r: &mut Report, libraries: &Libraries) {
         })
         .collect();
     for (i, part) in design.parts.iter().enumerate() {
-        let symbol = design.symbol(part);
+        let symbol = placed(design, part);
         let Some(lib) = symbol.lib else { continue };
         let id = symbol.lib_id.split_once(':').unwrap_or(("", &symbol.lib_id));
         if let Some((kind, message)) = answers.get(&(id, design.sheets[part.sheet].page, lib)) {
             r.say(*kind, message.as_str(), part.sheet, symbol.at, vec![r.part(i)]);
         }
     }
+}
+
+/// The symbol as it is without a variant. Those of variants have checks of their own.
+fn placed<'d>(design: &'d Design, part: &Part) -> &'d Symbol {
+    &design.pages[design.sheets[part.sheet].page].1.symbols[part.symbol]
 }
 
 fn open<'l>(libraries: &'l Libraries, name: &str) -> Shelf<'l> {

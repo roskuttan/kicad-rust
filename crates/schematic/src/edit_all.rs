@@ -48,7 +48,7 @@ impl EditAll<'_> {
     /// `None` if there already is a page or a file with this path.
     pub fn add_page(&mut self, path: &Path, page: Page) -> Option<usize> {
         let path = full(path);
-        if !self.design.is_free(&path) {
+        if !self.design.can_add_page(&path) {
             return None;
         }
         let design = &mut *self.design;
@@ -85,7 +85,7 @@ fn full(path: &Path) -> PathBuf {
 impl Design {
     /// Whether a new page can have this path: no page has it, except one whose making was undone
     /// for good, and there is no such file.
-    pub fn is_free(&self, path: &Path) -> bool {
+    pub fn can_add_page(&self, path: &Path) -> bool {
         let path = full(path);
         match self.pages.iter().position(|(p, _)| *p == path) {
             Some(i) => {
@@ -163,6 +163,12 @@ impl Design {
             self.redo.clear();
         }
         result
+    }
+
+    /// The pages that all changes that can be undone are on, with their paths.
+    pub fn changed_pages(&self) -> Vec<&(PathBuf, Page)> {
+        let changed = |i: &usize| self.undo.iter().flatten().any(|p| p == i);
+        (0..self.pages.len()).filter(changed).map(|i| &self.pages[i]).collect()
     }
 
     /// Takes the last change back. Gives the pages it was on, and its name.

@@ -25,6 +25,7 @@
 //! dimensions, and names follow their rules, so that a part that the library has already is found.
 
 mod draw;
+mod form;
 mod names;
 mod pins;
 mod size;
@@ -32,6 +33,7 @@ mod solder;
 mod symbol;
 
 pub use draw::Area;
+pub use form::{Field, Form, Mistake, Unmatched, match_pads};
 pub use names::plain_pin_name;
 pub use pins::{Kind, Pin, PinTable, Side};
 pub use size::{NotASize, Size};

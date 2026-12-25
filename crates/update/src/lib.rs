@@ -8,11 +8,12 @@
 //! let design = Design::load("a.kicad_sch".as_ref())?;
 //! let mut board = ecad_board::Board::open("a.kicad_pcb".as_ref())?;
 //! let components = design.components(&Nets::new(&design), Audience::Board);
+//! let variants = design.variants();
 //! let libraries = Libraries::for_project(".".as_ref());
 //! let options = ecad_update::Options::default();
-//! let plan = ecad_update::preview(&mut board, &components, &libraries, &options)?;
+//! let plan = ecad_update::preview(&mut board, &components, &variants, &libraries, &options)?;
 //! plan.changes.iter().for_each(|c| println!("{c}"));
-//! ecad_update::apply(&mut board, &components, &libraries, &options)?;
+//! ecad_update::apply(&mut board, &components, &variants, &libraries, &options)?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
@@ -22,13 +23,14 @@ mod links;
 mod parts;
 mod report;
 mod run;
+mod variants;
 
 pub use links::{Link, links};
 pub use report::{Change, Note, NoteKind, Report, What};
 
 use ecad_board::{Board, EditError};
 use ecad_library::Libraries;
-use ecad_schematic::Component;
+use ecad_schematic::{Component, Variant};
 
 /// What an update may do. The defaults are those of KiCad.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -60,26 +62,31 @@ impl Default for Options {
     }
 }
 
-/// Changes the board, as one step that can be undone.
+/// Changes the board, as one step that can be undone. `variants` are those of the design.
 pub fn apply(
     board: &mut Board,
     components: &[Component],
+    variants: &[Variant],
     libraries: &Libraries,
     options: &Options,
 ) -> Result<Report, EditError> {
     let old = follow::Joined::new(board);
-    board.edit("Update from schematic", |e| run::run(e, &old, components, libraries, options))
+    board.edit("Update from schematic", |e| {
+        run::run(e, &old, components, variants, libraries, options)
+    })
 }
 
 /// Finds out what [`apply`] would do. The board stays as it is.
 pub fn preview(
     board: &mut Board,
     components: &[Component],
+    variants: &[Variant],
     libraries: &Libraries,
     options: &Options,
 ) -> Result<Report, EditError> {
     let old = follow::Joined::new(board);
-    let mut report = board.try_out(|e| run::run(e, &old, components, libraries, options))?;
+    let mut report =
+        board.try_out(|e| run::run(e, &old, components, variants, libraries, options))?;
     // The new footprints are gone again.
     report.added.clear();
     for c in &mut report.changes {

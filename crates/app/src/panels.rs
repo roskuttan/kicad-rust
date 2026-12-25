@@ -56,6 +56,7 @@ impl App {
             || self.prefs_open
             || self.making.is_some()
             || self.arrival.is_some()
+            || self.adding.is_open()
             || self.numbering.is_some()
             || self.question.is_some()
             || self.menu.is_some();
@@ -97,6 +98,7 @@ impl App {
         self.show_prefs(window);
         self.show_making(window);
         self.show_arrival(window);
+        self.show_new_parts(window);
         self.show_numbering(window);
         self.search(window);
         self.ask(window);
@@ -104,7 +106,7 @@ impl App {
             let area = window.inset(6.0, 6.0);
             self.ui.frame(area, theme::RADIUS, theme::GROUND.fade(0.6), theme::TEXT);
             let style = text(theme::LARGE, theme::TEXT).semibold();
-            self.ui.text(area, Side::Center, "Drop to open", style);
+            self.ui.text(area, Side::Center, "Drop to open a design, or to add parts", style);
         }
     }
 

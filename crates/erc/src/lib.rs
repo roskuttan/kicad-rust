@@ -1,7 +1,7 @@
 //! Electrical rule checks: finds what is not connected, what must not be connected, and what is
 //! named or numbered in a way that is probably not meant. Port of KiCad 11's checks.
 //!
-//! Not done yet: net chains, variants, simulation models, suffixes of reused sheets, pads that a pin
+//! Not done yet: net chains, simulation models, suffixes of reused sheets, pads that a pin
 //! map asks for but the footprint lacks, and libraries of KiCad 5.
 //!
 //! ```no_run
@@ -26,6 +26,7 @@ mod pins;
 mod report;
 mod settings;
 mod texts;
+mod variants;
 
 pub use ecad_finding::{Finding, Involved, Severity};
 pub use kind::Kind;
@@ -57,6 +58,7 @@ pub fn check_wiring(
     let from_libraries = |r: &mut Report| {
         if let Some(l) = libraries {
             libraries::check(r, l);
+            variants::check(r, l);
         }
     };
     let all: [Check; 8] = [
