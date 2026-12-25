@@ -287,9 +287,11 @@ impl Hand<'_> {
             }
             Ask::Click { at, double } => {
                 let spot = self.go_to(at);
-                // The first click of this one has only started the track.
                 let is_new = self.clicks == 0 && self.kept.is_none();
-                if double && is_new && self.start.is_some_and(|(s, _)| s.at == spot.at) {
+                let is_at_start = self.start.is_some_and(|(s, _)| s.at == spot.at);
+                // There is nothing to lay yet. It is the second click of a double one, or the
+                // track was started by key.
+                if is_new && is_at_start && !self.router.is_placing_via() {
                     return Ok(None);
                 }
                 // If it cannot go on from the last click, it ends there.

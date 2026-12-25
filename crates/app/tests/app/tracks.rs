@@ -448,6 +448,18 @@ fn a_pair_changes_sides_with_two_vias() {
 }
 
 #[test]
+fn a_click_where_the_key_has_started_changes_nothing() {
+    let mut p = fast();
+    p.points(10.0, 20.0);
+    p.presses(Key::Letter('w'));
+    p.waits_for_advice();
+    p.clicks(10.0, 20.0);
+    p.points(20.0, 20.0);
+    p.waits_for_advice();
+    assert!(p.app.laid().is_some());
+}
+
+#[test]
 fn a_net_without_a_partner_makes_no_pair() {
     let mut p = fast();
     p.app.run(Command::Pair);

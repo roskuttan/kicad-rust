@@ -208,6 +208,8 @@ impl App {
     pub(crate) fn take_track(&mut self, only_pairs: bool) {
         let aim = self.pointer.filter(|_| !self.over_ui()).map(|p| (p, self.aim(p)));
         let lines = if only_pairs { Lines::Both } else { self.habits.ways.lines() };
+        // A click with another tool is not the first one of a double click.
+        self.last_click = None;
         if let Some(t) = self.laying().filter(|_| !self.is_dragging_copper()) {
             let is_other = t.only_pairs != only_pairs;
             let start = aim.filter(|_| t.spot.is_some_and(|s| s.1)).and_then(|a| a.1);
