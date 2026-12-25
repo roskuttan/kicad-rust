@@ -31,14 +31,9 @@ pub enum Part {
 
 impl<'a> Network<'a> {
     pub fn new(outlines: &'a Outlines<'a>) -> Network<'a> {
-        Network::with_joins(outlines, &Joins::of(outlines.board))
-    }
-
-    /// With the holes that a new fill joins, which the board does not say yet.
-    pub fn with_joins(outlines: &'a Outlines<'a>, joins: &Joins) -> Network<'a> {
         let contacts = Contacts::new(outlines);
-        let pieces = pieces(outlines.board);
-        let touched: Vec<Vec<u32>> = pieces.par_iter().map(|p| contacts.touched_by(p, joins)).collect();
+        let (pieces, joins) = (pieces(outlines.board), Joins::of(outlines.board));
+        let touched: Vec<Vec<u32>> = pieces.par_iter().map(|p| contacts.touched_by(p, &joins)).collect();
         let mut around = vec![Vec::new(); contacts.items.len()];
         for (i, items) in touched.iter().enumerate() {
             items.iter().for_each(|&j| around[j as usize].push(i as u32));

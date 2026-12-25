@@ -125,10 +125,10 @@ impl<'a> Router<'a> {
         let entries: Vec<Entry> = (0..task.pins.len()).into_par_iter().map(|p| entry(task, &maps, &world, p)).collect();
         let layers = (0..task.layers.len()).map(|l| {
             let c = if task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 };
-            let off: f32 = std::env::var("DIR").ok().and_then(|d| d.parse().ok()).unwrap_or(1.2);
-            let first = std::env::var("FIRST").ok().and_then(|d| d.parse().ok()).unwrap_or(0);
-            let half = (1.0 + off) / 2.0;
-            if (l + first) % 2 == 0 { [c, c * off, c * half] } else { [c * off, c, c * half] }
+            // Tracks across one layer and down the next are less in each other's way.
+            const OTHER_WAY: f32 = 1.2;
+            let diagonal = c * (1.0 + OTHER_WAY) / 2.0;
+            if l % 2 == 0 { [c, c * OTHER_WAY, diagonal] } else { [c * OTHER_WAY, c, diagonal] }
         });
         let costs = Costs { via: (2.0 * MM / step) as f32, layers: layers.collect(), neck: 1.5, conflict: 0.5 };
         let threads = rayon::current_num_threads() + 1;
@@ -329,8 +329,6 @@ impl<'a> Router<'a> {
             }
             self.say(|| format!("round {round}: {} nets, {fights} wires in conflict, {} missing, {:.0} mm", again.len(), self.missing(), self.length()));
             self.watch.set(self.wanted.saturating_sub(self.missing() + fights as u32), self.wanted);
-            let st: Vec<u64> = crate::search::STATS.iter().map(|s| s.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
-            self.say(|| format!("   searches {}, guide {} us {} squares, search {} us {} nodes, failed {}, length {}", st[0], st[1], st[2], st[3], st[4], st[5], st[6]));
             if self.watch.is_stopped() {
                 break;
             }
@@ -350,7 +348,7 @@ impl<'a> Router<'a> {
                 }
                 continue;
             }
-            self.costs.conflict = (self.costs.conflict * 1.35).min(std::env::var("CAP").ok().and_then(|c| c.parse().ok()).unwrap_or(1e4));
+            self.costs.conflict = (self.costs.conflict * 1.35).min(1e4);
             self.margin += 5;
             self.route(&again);
         }

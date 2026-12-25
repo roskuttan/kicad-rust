@@ -58,7 +58,7 @@ pub struct TrackMap {
     pub floor: Option<f64>,
     pub cells: Vec<u32>,
     /// For each square, the least number of nets in the way at points for all nets, or
-    /// [`SHUT`](crate::own::SHUT). Planes have none.
+    /// [`SHUT`](Rough::SHUT). Planes have none.
     pub rough: Vec<Rough>,
 }
 
@@ -480,8 +480,8 @@ impl Maps {
                 (&m.cells, &mut m.rough, 0)
             };
             let row = (layer * self.grid.square_rows + s.row as usize) * self.grid.square_columns;
-            for i in row + s.from as usize..row + s.to as usize {
-                rough[i] = self.grid.rough(i, |cell| (cells[cell] & BLOCKED == FREE).then_some(cells[cell] >> USE_BITS));
+            for (i, rough) in rough.iter_mut().enumerate().take(row + s.to as usize).skip(row + s.from as usize) {
+                *rough = self.grid.rough(i, |cell| (cells[cell] & BLOCKED == FREE).then_some(cells[cell] >> USE_BITS));
             }
         }
     }

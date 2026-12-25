@@ -30,7 +30,6 @@ pub struct Guide {
     front: f32,
     /// Squares of the whole grid with starts on planes.
     pub on_planes: Vec<u32>,
-    pub seen: u64,
 }
 
 impl Guide {
@@ -124,7 +123,6 @@ impl Guide {
         let mut enough = f32::INFINITY;
         self.front = f32::INFINITY;
         self.on_planes.clear();
-        self.seen = 0;
         while let Some((cost, i)) = self.heap.pop() {
             let i = i as usize;
             if self.squares[i].is_done {
@@ -135,7 +133,6 @@ impl Guide {
                 break;
             }
             self.squares[i].is_done = true;
-            self.seen += 1;
             if let Ok(s) = starts.binary_search_by_key(&(i as u32), |s| s.0) {
                 enough = enough.min((cost + starts[s].1) * 1.15 + 40.0);
             }

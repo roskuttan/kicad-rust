@@ -28,10 +28,8 @@ fn filled(board: &Board, rules: &Rules) -> (Board, Vec<Gap>) {
     let mut board = board.clone();
     settle_nets(&mut board);
     let poured = pour(&Outlines::new(&board, rules), &Places::with_rules(&board, rules), rules);
-    let joins = poured.joins.clone();
-    let refill = Refill::new(&board, poured);
-    refill.show(&mut board);
-    let gaps = Network::with_joins(&Outlines::without_rules(&board, MAX_ERROR), &joins).gaps();
+    Refill::new(&board, poured).show(&mut board);
+    let gaps = Network::new(&Outlines::without_rules(&board, MAX_ERROR)).gaps();
     (board, gaps)
 }
 

@@ -2,8 +2,6 @@
 
 use crate::grid::{BLOCKED, FREE, Maps, STEP_BITS, STEPS};
 use crate::guide::Guide;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-pub static STATS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 use crate::own::Own;
 use crate::plane::Islands;
 
@@ -258,20 +256,11 @@ impl Query<'_> {
 
     pub fn run(&self, s: &mut Scratch) -> Option<Way> {
         let mut guide = std::mem::take(&mut s.guide);
-        let t = std::time::Instant::now();
-        let ok = guide.find(self);
-        STATS[0].fetch_add(1, Relaxed);
-        STATS[1].fetch_add(t.elapsed().as_micros() as u64, Relaxed);
-        STATS[2].fetch_add(guide.seen, Relaxed);
-        let t = std::time::Instant::now();
-        let v = s.visited;
-        let way = ok.then(|| self.search(s, Some((&guide, true)), u64::MAX).or_else(|| self.search(s, Some((&guide, false)), u64::MAX)));
-        STATS[3].fetch_add(t.elapsed().as_micros() as u64, Relaxed);
-        STATS[4].fetch_add(s.visited - v, Relaxed);
-        if ok && way.as_ref().is_some_and(|w| w.is_none()) { STATS[5].fetch_add(1, Relaxed); }
-        if let Some(Some(w)) = &way { STATS[6].fetch_add(w.nodes.len() as u64, Relaxed); }
+        let is_possible = guide.find(self);
+        let mut look = |only_seen| self.search(s, Some((&guide, only_seen)), u64::MAX);
+        let way = if is_possible { look(true).or_else(|| look(false)) } else { None };
         s.guide = guide;
-        way.flatten()
+        way
     }
 
     /// Whether everything that can be reached from the ends is just a few points.
