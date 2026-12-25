@@ -26,6 +26,8 @@ impl Places {
         let variables = variables.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
         let variables = variables.as_ref().and_then(|v| v["environment"]["vars"].as_object());
         let text = |(name, v): (&String, &Value)| Some((name.clone(), v.as_str()?.to_owned()));
+        // The folder of a file that is named without one.
+        let project = if project.as_os_str().is_empty() { Path::new(".") } else { project };
         Places {
             project: std::path::absolute(project).unwrap_or_else(|_| project.to_owned()),
             variables: variables.into_iter().flatten().filter_map(text).collect(),

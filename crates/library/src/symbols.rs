@@ -1,0 +1,315 @@
+use crate::{Libraries, Library, LibraryError};
+use ecad_sexpr::markup::unescape;
+use ecad_sexpr::{Doc, NodeId};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// From this version on `~` is a text like any other. Before, it stood for an empty one.
+const TILDE_IS_TEXT: u32 = 20250318;
+
+/// All symbols of a library, read and ready to choose from.
+#[derive(Clone, Debug)]
+pub struct SymbolLibrary {
+    pub name: String,
+    files: Vec<File>,
+    /// Where each symbol is, in the order of the library.
+    symbols: Vec<(String, usize, NodeId)>,
+    by_name: HashMap<String, usize>,
+}
+
+#[derive(Clone, Debug)]
+struct File {
+    path: PathBuf,
+    doc: Doc,
+    version: u32,
+}
+
+/// What a chooser shows of a symbol, and searches in.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct SymbolInfo {
+    /// As people read it.
+    pub name: String,
+    pub description: String,
+    pub keywords: String,
+    /// What references of this part start with, such as `R`.
+    pub reference: String,
+    pub footprint: String,
+    pub datasheet: String,
+    /// The names of footprints that fit, with `*` and `?`.
+    pub footprint_filters: Vec<String>,
+    pub is_power: bool,
+    pub units: u32,
+    /// Counts pins that stand for the same thing in another body style once.
+    pub pins: usize,
+    /// The symbol that this one is a variation of.
+    pub based_on: Option<String>,
+}
+
+/// A symbol from a library, complete in itself: what it takes from another symbol is filled in.
+#[derive(Clone, Debug)]
+pub struct Symbol {
+    /// `Library:Name`.
+    pub id: String,
+    /// The file it is from.
+    pub path: PathBuf,
+    /// A library with this one symbol.
+    pub doc: Doc,
+}
+
+impl Library {
+    /// Reads a symbol library: a file, or a folder of them.
+    pub fn read_symbols(&self) -> Result<SymbolLibrary, LibraryError> {
+        let path = self.place()?;
+        let failed = |e| LibraryError::File(path.to_owned(), e);
+        let mut paths = vec![path.to_owned()];
+        if path.is_dir() {
+            let all = std::fs::read_dir(path).map_err(failed)?;
+            let all = all.filter_map(|f| Some(f.ok()?.path()));
+            paths = all.filter(|p| p.extension().is_some_and(|e| e == "kicad_sym")).collect();
+            paths.sort();
+        }
+        SymbolLibrary::open(&self.name, &paths)
+    }
+}
+
+impl Libraries {
+    /// Reads a symbol, named `Library:Name`. To take many, keep a [`SymbolLibrary`] instead: this
+    /// reads the whole library each time.
+    pub fn symbol(&self, id: &str) -> Result<Symbol, LibraryError> {
+        let (library, name) = Libraries::find(&self.symbols, id)?;
+        library.read_symbols()?.symbol(name)
+    }
+}
+
+impl SymbolLibrary {
+    /// Reads these files as one library called `name`.
+    pub fn open(name: &str, paths: &[PathBuf]) -> Result<SymbolLibrary, LibraryError> {
+        let mut library = SymbolLibrary {
+            name: name.to_owned(),
+            files: Vec::with_capacity(paths.len()),
+            symbols: Vec::new(),
+            by_name: HashMap::new(),
+        };
+        for path in paths {
+            library.add(path)?;
+        }
+        Ok(library)
+    }
+
+    fn add(&mut self, path: &Path) -> Result<(), LibraryError> {
+        let bytes = std::fs::read(path).map_err(|e| LibraryError::File(path.to_owned(), e))?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let doc = Doc::parse(text).map_err(|e| LibraryError::Syntax(path.to_owned(), e))?;
+        if doc.head(doc.root()) != Some("kicad_symbol_lib") {
+            return Err(LibraryError::WrongFile(path.to_owned()));
+        }
+        for n in doc.find_all(doc.root(), "symbol") {
+            let name = doc.arg(n, 0).map_or(String::new(), |a| doc.text(a).into_owned());
+            self.by_name.entry(name.clone()).or_insert(self.symbols.len());
+            self.symbols.push((name, self.files.len(), n));
+        }
+        let version = doc.find(doc.root(), "version").and_then(|v| doc.arg(v, 0));
+        let version = version.and_then(|a| doc.raw(a).parse().ok()).unwrap_or(0);
+        self.files.push(File { path: path.to_owned(), doc, version });
+        Ok(())
+    }
+
+    /// The names of the symbols as files have them, which `symbol` and `info` take.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.symbols.iter().map(|(name, ..)| name.as_str())
+    }
+
+    fn find(&self, name: &str) -> Option<usize> {
+        // People and old files write some characters as they are, not as `{slash}`.
+        let same = || self.symbols.iter().position(|(n, ..)| unescape(n) == unescape(name));
+        self.by_name.get(name).copied().or_else(same)
+    }
+
+    /// The symbol with all that it is based on, the most basic one last.
+    fn chain(&self, name: &str) -> Result<Vec<usize>, LibraryError> {
+        let missing = |name: &str| LibraryError::NotFound {
+            library: self.name.clone(),
+            name: name.to_owned(),
+        };
+        let mut chain = vec![self.find(name).ok_or_else(|| missing(name))?];
+        let mut seen: HashSet<usize> = chain.iter().copied().collect();
+        while let Some(base) = self.based_on(chain[chain.len() - 1]) {
+            let next = self.find(&base).ok_or_else(|| missing(&base))?;
+            if !seen.insert(next) {
+                break;
+            }
+            chain.push(next);
+        }
+        Ok(chain)
+    }
+
+    fn based_on(&self, i: usize) -> Option<String> {
+        let (doc, _, n) = self.at(i);
+        Some(doc.text(doc.arg(doc.find(n, "extends")?, 0)?).into_owned())
+    }
+
+    fn at(&self, i: usize) -> (&Doc, u32, NodeId) {
+        let (_, file, n) = &self.symbols[i];
+        (&self.files[*file].doc, self.files[*file].version, *n)
+    }
+
+    /// What there is to know about a symbol, without making it.
+    pub fn info(&self, name: &str) -> Result<SymbolInfo, LibraryError> {
+        let chain = self.chain(name)?;
+        let field = |names: &[&str]| {
+            chain.iter().find_map(|&i| {
+                let (doc, version, n) = self.at(i);
+                let value = fields(doc, n).find(|(name, _)| names.contains(&&**name))?.1;
+                Some(value).filter(|v| !is_empty(v, version))
+            })
+        };
+        let field = |names: &[&str]| field(names).unwrap_or_default();
+        let (doc, _, base) = self.at(chain[chain.len() - 1]);
+        let mut info = SymbolInfo {
+            name: unescape(&self.symbols[chain[0]].0),
+            description: field(&["Description", "ki_description"]),
+            keywords: field(&["ki_keywords"]),
+            reference: field(&["Reference"]),
+            footprint: field(&["Footprint"]),
+            datasheet: field(&["Datasheet"]),
+            footprint_filters: field(&["ki_fp_filters"]).split_whitespace().map(unescape).collect(),
+            is_power: doc.find(base, "power").is_some(),
+            units: 1,
+            pins: doc.find_all(base, "pin").count(),
+            based_on: self.based_on(chain[0]).map(|b| unescape(&b)),
+        };
+        for part in doc.find_all(base, "symbol") {
+            let name = doc.arg(part, 0).map_or(String::new(), |a| doc.text(a).into_owned());
+            let Some((_, unit, body)) = split_part_name(&name) else { continue };
+            info.units = info.units.max(unit);
+            if body < 2 {
+                info.pins += doc.find_all(part, "pin").count();
+            }
+        }
+        Ok(info)
+    }
+
+    /// Takes a symbol out of the library, with what it has from others filled in.
+    pub fn symbol(&self, name: &str) -> Result<Symbol, LibraryError> {
+        let chain = self.chain(name)?;
+        let (own_name, file, _) = &self.symbols[chain[0]];
+        let (base, _, n) = self.at(chain[chain.len() - 1]);
+        let path = self.files[*file].path.clone();
+        let version = self.at(chain[chain.len() - 1]).1;
+        let head = format!("(kicad_symbol_lib (version {version}))");
+        let mut doc = Doc::parse(head).map_err(|e| LibraryError::Syntax(path.clone(), e))?;
+        let symbol = doc.import(base, n);
+        doc.append(doc.root(), symbol);
+        // Only a circle still has this here.
+        doc.remove_where(symbol, |doc, c| doc.head(c) == Some("extends"));
+        for &i in chain.iter().rev().skip(1) {
+            let (source, version, n) = self.at(i);
+            vary(&mut doc, symbol, source, n, version);
+        }
+        rename(&mut doc, symbol, own_name);
+        Ok(Symbol { id: format!("{}:{own_name}", self.name), path, doc })
+    }
+}
+
+/// Names and values of the fields.
+fn fields(doc: &Doc, n: NodeId) -> impl Iterator<Item = (String, String)> + '_ {
+    let texts = |p| {
+        let mut texts = doc.args(p).filter(|&a| doc.raw(a) != "private");
+        let mut next = || texts.next().map(|a| doc.text(a).into_owned());
+        Some((next()?, next()?))
+    };
+    doc.find_all(n, "property").filter_map(texts)
+}
+
+fn is_empty(value: &str, version: u32) -> bool {
+    value.is_empty() || (value == "~" && version < TILDE_IS_TEXT)
+}
+
+/// `LM358_2_1` is unit 2 in body style 1.
+fn split_part_name(name: &str) -> Option<(&str, u32, u32)> {
+    let (rest, body) = name.rsplit_once('_')?;
+    let (rest, unit) = rest.rsplit_once('_')?;
+    Some((rest, unit.parse().ok()?, body.parse().ok()?))
+}
+
+fn rename(doc: &mut Doc, symbol: NodeId, name: &str) {
+    if let Some(a) = doc.arg(symbol, 0) {
+        doc.set_str(a, name);
+    }
+    let parts: Vec<NodeId> = doc.find_all(symbol, "symbol").collect();
+    for part in parts {
+        let Some(a) = doc.arg(part, 0) else { continue };
+        let own =
+            split_part_name(&doc.text(a)).map(|(_, unit, body)| format!("{name}_{unit}_{body}"));
+        if let Some(own) = own {
+            doc.set_str(a, &own);
+        }
+    }
+}
+
+/// Changes a symbol the way another one that is based on it says.
+fn vary(doc: &mut Doc, symbol: NodeId, by: &Doc, variation: NodeId, version: u32) {
+    let name = |doc: &Doc, p| {
+        let name = doc.args(p).find(|&a| doc.raw(a) != "private");
+        let name = name.map_or(String::new(), |a| doc.text(a).into_owned());
+        if name == "ki_description" { "Description".to_owned() } else { name }
+    };
+    for (p, (_, value)) in by.find_all(variation, "property").zip(fields(by, variation)) {
+        let field = name(by, p);
+        // These cannot be made empty again.
+        let keeps = [
+            "Reference",
+            "Value",
+            "Footprint",
+            "Datasheet",
+            "Description",
+            "ki_keywords",
+            "ki_fp_filters",
+        ];
+        if keeps.contains(&&*field) && is_empty(&value, version) {
+            continue;
+        }
+        let new = doc.import(by, p);
+        let last = doc.find_all(symbol, "property").last();
+        let old = doc.find_all(symbol, "property").find(|&o| name(doc, o) == field);
+        match (old, last) {
+            (Some(old), _) => {
+                doc.insert_after(old, new);
+                doc.remove(symbol, old);
+            }
+            (None, Some(last)) => doc.insert_after(last, new),
+            (None, None) => doc.append(symbol, new),
+        }
+    }
+    let has_maps = ["pin_maps", "associated_footprints"].map(|h| by.find(variation, h));
+    if has_maps.iter().any(Option::is_some) {
+        doc.remove_where(symbol, |doc, c| {
+            matches!(doc.head(c), Some("pin_maps" | "associated_footprints"))
+        });
+        for list in has_maps.into_iter().flatten() {
+            let new = doc.import(by, list);
+            match doc.find_all(symbol, "property").last() {
+                Some(last) => doc.insert_after(last, new),
+                None => doc.append(symbol, new),
+            }
+        }
+    }
+    if let Some(files) = by.find(variation, "embedded_files") {
+        let new = doc.import(by, files);
+        if let Some(old) = doc.find(symbol, "embedded_files") {
+            let named = |doc: &Doc, f| {
+                doc.find(f, "name").and_then(|n| doc.arg(n, 0)).map(|a| doc.text(a).into_owned())
+            };
+            let own: HashSet<Option<String>> =
+                doc.find_all(new, "file").map(|f| named(doc, f)).collect();
+            let more: Vec<NodeId> =
+                doc.find_all(old, "file").filter(|&f| !own.contains(&named(doc, f))).collect();
+            for file in more {
+                let copy = doc.copy(file);
+                doc.append(new, copy);
+            }
+            doc.remove(symbol, old);
+        }
+        doc.append(symbol, new);
+    }
+}

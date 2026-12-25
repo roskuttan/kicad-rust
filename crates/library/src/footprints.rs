@@ -13,8 +13,8 @@ pub struct Footprint {
 }
 
 impl Library {
-    /// The folder of a footprint library.
-    fn folder(&self) -> Result<&Path, LibraryError> {
+    /// Where the library is, if it can be read.
+    pub(crate) fn place(&self) -> Result<&Path, LibraryError> {
         if self.kind != "KiCad" {
             return Err(LibraryError::Unsupported {
                 library: self.name.clone(),
@@ -32,7 +32,7 @@ impl Library {
 
     /// The names of the footprints in this library, in order.
     pub fn footprint_names(&self) -> Result<Vec<String>, LibraryError> {
-        let folder = self.folder()?;
+        let folder = self.place()?;
         let files =
             std::fs::read_dir(folder).map_err(|e| LibraryError::File(folder.to_owned(), e))?;
         let names = files.filter_map(|f| {
@@ -49,7 +49,7 @@ impl Libraries {
     /// Reads a footprint, named `Library:Name`.
     pub fn footprint(&self, id: &str) -> Result<Footprint, LibraryError> {
         let (library, name) = Libraries::find(&self.footprints, id)?;
-        let folder = library.folder()?;
+        let folder = library.place()?;
         let missing =
             || LibraryError::NotFound { library: library.name.clone(), name: name.to_owned() };
         // A name must not lead out of the library.

@@ -9,10 +9,12 @@
 
 mod footprints;
 mod places;
+mod symbols;
 mod table;
 
 pub use footprints::Footprint;
 pub use places::Places;
+pub use symbols::{Symbol, SymbolInfo, SymbolLibrary};
 pub use table::{Library, Scope};
 
 use std::fmt;
