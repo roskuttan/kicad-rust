@@ -1,3 +1,4 @@
+pub use ecad_barcode::{Correction, Kind as BarcodeKind};
 use crate::layer::{Layer, LayerSet};
 use ecad_geom::{Angle, Arc, Chain, Nm, Pt, Transform};
 use ecad_project::Project;
@@ -49,6 +50,8 @@ pub struct Board {
     pub text_boxes: Vec<TextBox>,
     pub tables: Vec<Table>,
     pub dimensions: Vec<Dimension>,
+    pub barcodes: Vec<Barcode>,
+    pub targets: Vec<Target>,
     /// Items this model does not interpret yet, with their keyword.
     pub others: Vec<(String, NodeId)>,
     pub warnings: Vec<Warning>,
@@ -120,6 +123,7 @@ pub struct Footprint {
     pub text_boxes: Vec<TextBox>,
     pub tables: Vec<Table>,
     pub dimensions: Vec<Dimension>,
+    pub barcodes: Vec<Barcode>,
     pub others: Vec<(String, NodeId)>,
 }
 
@@ -275,6 +279,8 @@ pub struct Track {
     pub locked: bool,
     /// The solder mask is open along the track.
     pub mask_opening: bool,
+    /// How much wider that opening is on each side. `None` asks the board.
+    pub mask_margin: Option<Nm>,
 }
 
 impl Track {
@@ -387,6 +393,41 @@ pub struct Shape {
     pub layers: LayerSet,
     pub net: NetId,
     pub locked: bool,
+    /// Grows the solder mask opening over the shape. `None` asks the board.
+    pub mask_margin: Option<Nm>,
+    /// What stands at the start and at the end of a line or curve.
+    pub ends: [Option<LineEnd>; 2],
+}
+
+/// An arrowhead or another figure at the end of a line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LineEnd {
+    pub shape: EndShape,
+    /// Size along the line and across it. 0 follows the other one, or the line's width.
+    pub length: Nm,
+    pub width: Nm,
+    /// Width of its own outline.
+    pub pen: Nm,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EndShape {
+    Arrow,
+    OpenArrow,
+    Circle,
+    Square,
+}
+
+/// A cross in a circle, for lining up films.
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub node: NodeId,
+    pub position: Pt,
+    pub size: Nm,
+    pub width: Nm,
+    pub layer: Layer,
+    /// The cross is an X instead of a plus.
+    pub diagonal: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -466,6 +507,23 @@ pub struct Text {
     pub font: Option<String>,
     /// The letters of an outline font as KiCad last drew them: outlines, each with its holes.
     pub drawn: Vec<Vec<Chain>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Barcode {
+    pub kind: BarcodeKind,
+    /// What it says. It stands under the bars if it is visible.
+    pub text: Text,
+    /// Its middle, without the text.
+    pub position: Pt,
+    /// Measured on the board.
+    pub angle: Angle,
+    pub size: Pt,
+    pub layer: Layer,
+    /// Light on dark, with at least this much dark around it.
+    pub knockout: bool,
+    pub margin: Pt,
+    pub locked: bool,
 }
 
 /// Text that breaks its lines to fit into a box.

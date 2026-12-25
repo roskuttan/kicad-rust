@@ -13,6 +13,17 @@ pub(crate) struct Dashes {
     pub gap: f64,
 }
 
+/// How a drawing is drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct Look {
+    pub width: Nm,
+    pub style: LineStyle,
+    pub fill: Fill,
+    pub dashes: Dashes,
+    /// Widens it all around, for openings in the solder mask.
+    pub grow: Nm,
+}
+
 /// A drawing as a chain of points, and whether it is closed.
 pub(crate) fn path(g: &Geometry) -> (Vec<Pt>, bool) {
     match g {
@@ -93,7 +104,7 @@ pub(crate) fn rounded(corners: &[(Vec2, f64)]) -> Vec<Vec2> {
     out
 }
 
-fn bezier(p: [Vec2; 4]) -> Vec<Pt> {
+pub(crate) fn bezier(p: [Vec2; 4]) -> Vec<Pt> {
     // How far the curve bends away from evenly spaced points on a line.
     let bend = (p[0] - p[1].scaled(2.0) + p[2]).length().max((p[1] - p[2].scaled(2.0) + p[3]).length());
     let n = ((0.75 * bend / TOLERANCE).sqrt().ceil() as u32).clamp(1, 4096);
@@ -110,23 +121,16 @@ fn bezier(p: [Vec2; 4]) -> Vec<Pt> {
 }
 
 impl Sink {
-    /// Draws outline and fill. `grow` widens it all around, for openings in the solder mask.
-    pub fn drawing(
-        &mut self,
-        s: Surface,
-        g: &Geometry,
-        width: Nm,
-        style: LineStyle,
-        fill: Fill,
-        dashes: Dashes,
-        grow: Nm,
-    ) {
-        let pen = (width + 2 * grow).max(0) as f64;
+    /// Draws outline and fill.
+    pub fn drawing(&mut self, s: Surface, g: &Geometry, look: Look) {
+        let Look { width, style, fill, dashes, grow } = look;
+        let pen = (width + 2 * grow) as f64;
         if let Geometry::Circle { center, radius } = g
             && fill == Fill::Solid
         {
-            return self.disc(s, center.vec(), 2.0 * *radius as f64 + pen);
+            return self.disc(s, center.vec(), (2.0 * *radius as f64 + pen).max(0.0));
         }
+        let pen = pen.max(0.0);
         if let (Geometry::Line(a, b), LineStyle::Solid) = (g, style) {
             return self.line(s, a.vec(), b.vec(), pen);
         }

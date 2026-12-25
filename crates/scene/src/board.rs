@@ -1,12 +1,12 @@
 use crate::flash::{Ends, Ring};
 use crate::pad::{mask_growth, paste_growth};
 use crate::sink::Sink;
-use crate::stroke::Dashes;
-use crate::dimension;
+use crate::stroke::{Dashes, Look};
+use crate::{dimension, ending};
 use crate::text::shown;
 use crate::{Scene, Source, Surface, TOLERANCE};
 use ecad_board::*;
-use ecad_geom::Pt;
+use ecad_geom::{Pt, pt};
 
 const MASKS: LayerSet = LayerSet::of(&[Layer::F_MASK, Layer::B_MASK]);
 const PASTES: LayerSet = LayerSet::of(&[Layer::F_PASTE, Layer::B_PASTE]);
@@ -74,6 +74,14 @@ impl Builder<'_> {
             sink.begin(Source::Dimension(i as u32), NetId::NONE);
             self.dimension(sink, d, None);
         }
+        for (i, t) in board.targets.iter().enumerate() {
+            sink.begin(Source::Target(i as u32), NetId::NONE);
+            self.target(sink, t);
+        }
+        for (i, b) in board.barcodes.iter().enumerate() {
+            sink.begin(Source::Barcode(i as u32), NetId::NONE);
+            self.barcode(sink, b, None);
+        }
         for (f, fp) in board.footprints.iter().enumerate() {
             let footprint = f as u32;
             for (i, z) in fp.zones.iter().enumerate() {
@@ -101,6 +109,10 @@ impl Builder<'_> {
             for (i, t) in fp.tables.iter().enumerate() {
                 sink.begin(Source::FootprintTable { footprint, table: i as u32 }, NetId::NONE);
                 self.table(sink, t, Some(fp));
+            }
+            for (i, b) in fp.barcodes.iter().enumerate() {
+                sink.begin(Source::FootprintBarcode { footprint, barcode: i as u32 }, NetId::NONE);
+                self.barcode(sink, b, Some(fp));
             }
             for (i, d) in fp.dimensions.iter().enumerate() {
                 sink.begin(Source::FootprintDimension { footprint, dimension: i as u32 }, NetId::NONE);
@@ -135,7 +147,7 @@ impl Builder<'_> {
         draw(t.layer, t.width);
         if t.mask_opening {
             let mask = if t.layer == Layer::B_CU { Layer::B_MASK } else { Layer::F_MASK };
-            draw(mask, (t.width + 2 * self.mask).max(0));
+            draw(mask, (t.width + 2 * t.mask_margin.unwrap_or(self.mask)).max(0));
         }
     }
 
@@ -150,6 +162,7 @@ impl Builder<'_> {
                 net: v.net,
                 at: v.position,
                 size,
+                drill: v.drill,
                 footprint: None,
             };
             if self.ends.has_copper(&ring, l) {
@@ -204,7 +217,7 @@ impl Builder<'_> {
                     && copper.offset == Pt::default()
                     && match copper.shape {
                         PadShape::Circle => !d.slot,
-                        PadShape::Oval => d.slot && d.size.y >= copper.size.y,
+                        PadShape::Oval => d.size.y >= copper.size.y,
                         _ => false,
                     };
                 !covered
@@ -218,6 +231,7 @@ impl Builder<'_> {
                     net: p.net,
                     at: p.position,
                     size: copper.size.x.max(copper.size.y),
+                    drill: p.drill.map_or(0, |d| d.size.x.min(d.size.y)),
                     footprint: Some(footprint),
                 };
                 self.ends.has_copper(&ring, l)
@@ -228,12 +242,46 @@ impl Builder<'_> {
 
     fn shape(&self, sink: &mut Sink, s: &Shape) {
         for l in self.on(s.layers) {
-            let grow = if MASKS.contains(l) && s.layers.iter().any(|l| l.is_copper()) {
-                self.mask
-            } else {
-                0
-            };
-            sink.drawing(Surface::Layer(l), &s.geometry, s.width, s.style, s.fill, self.dashes, grow);
+            let mut look = Look { fill: s.fill, ..self.look(s.width, s.style) };
+            if MASKS.contains(l) && s.layers.iter().any(|l| l.is_copper()) {
+                look.grow = s.mask_margin.unwrap_or(self.mask);
+                if s.fill != Fill::None {
+                    look.fill = Fill::Solid;
+                }
+            }
+            let surface = Surface::Layer(l);
+            let pen = (look.width + 2 * look.grow).max(0);
+            if let Some(body) = ending::body(&s.geometry, &s.ends, pen) {
+                sink.drawing(surface, &body, look);
+            }
+            sink.line_ends(surface, &s.geometry, &s.ends, pen);
+        }
+    }
+
+    fn look(&self, width: i32, style: LineStyle) -> Look {
+        Look { width, style, fill: Fill::None, dashes: self.dashes, grow: 0 }
+    }
+
+    fn barcode(&self, sink: &mut Sink, b: &Barcode, fp: Option<&Footprint>) {
+        if self.enabled.contains(b.layer) {
+            let text = shown(&b.text.text, self.board, fp, &b.layer.name());
+            sink.barcode(Surface::Layer(b.layer), b, &text);
+        }
+    }
+
+    fn target(&self, sink: &mut Sink, t: &Target) {
+        if !self.enabled.contains(t.layer) {
+            return;
+        }
+        let s = Surface::Layer(t.layer);
+        let half = t.size / 2;
+        let radius = if t.diagonal { half } else { t.size / 3 };
+        let ring = Geometry::Circle { center: t.position, radius };
+        sink.drawing(s, &ring, self.look(t.width, LineStyle::Solid));
+        let arms = if t.diagonal { [pt(half, half), pt(half, -half)] } else { [pt(half, 0), pt(0, half)] };
+        for arm in arms {
+            let (a, b) = (t.position - arm, t.position + arm);
+            sink.line(s, a.vec(), b.vec(), t.width as f64);
         }
     }
 
@@ -300,7 +348,7 @@ impl Builder<'_> {
     fn edges(&self, sink: &mut Sink, s: Surface, edges: impl IntoIterator<Item = (Pt, Pt)>, stroke: Stroke) {
         for (a, b) in edges {
             let line = Geometry::Line(a, b);
-            sink.drawing(s, &line, stroke.width, stroke.style, Fill::None, self.dashes, 0);
+            sink.drawing(s, &line, self.look(stroke.width, stroke.style));
         }
     }
 
@@ -317,7 +365,7 @@ impl Builder<'_> {
         }
         if let Some((center, radius)) = drawn.circle {
             let g = Geometry::Circle { center, radius };
-            sink.drawing(s, &g, d.line_width, LineStyle::Solid, Fill::None, self.dashes, 0);
+            sink.drawing(s, &g, self.look(d.line_width, LineStyle::Solid));
         }
     }
 }

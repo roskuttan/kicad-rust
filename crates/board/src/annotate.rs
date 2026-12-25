@@ -3,13 +3,80 @@
 use crate::layer::Layer;
 use crate::model::*;
 use crate::read::{DEFAULT_TEXT_SIZE, Reader};
-use ecad_geom::{Angle, Nm, Pt, Rect, Transform, parse_mm, pt, round};
+use ecad_geom::{Angle, MM, Nm, Pt, Rect, Transform, parse_mm, pt, round};
 use ecad_sexpr::NodeId;
 
 /// Before this date a border was there if its width was not negative.
 const EXPLICIT_BORDER: u32 = 20230825;
 
+fn plain_text(node: NodeId, text: String, layer: Layer) -> Text {
+    Text {
+        node,
+        field: None,
+        text,
+        position: Pt::default(),
+        angle: Angle::ZERO,
+        keep_upright: false,
+        layer,
+        visible: true,
+        knockout: false,
+        size: pt(DEFAULT_TEXT_SIZE, DEFAULT_TEXT_SIZE),
+        thickness: None,
+        bold: false,
+        italic: false,
+        mirror: false,
+        h_align: HAlign::Left,
+        v_align: VAlign::Center,
+        line_spacing: 1.0,
+        font: None,
+        drawn: Vec::new(),
+    }
+}
+
 impl Reader<'_> {
+    pub fn barcode(&mut self, node: NodeId, fp: Option<&Transform>) -> Option<Barcode> {
+        let doc = self.doc;
+        let at = doc.find(node, "at")?;
+        let word = |name| doc.find(node, name).map_or("", |n| self.word(n, 0));
+        let level = match word("ecc_level") {
+            "M" | "m" => Correction::Medium,
+            "Q" | "q" => Correction::Quartile,
+            "H" | "h" => Correction::High,
+            _ => Correction::Low,
+        };
+        let kind = match word("type") {
+            "code39" => BarcodeKind::Code39,
+            "code128" => BarcodeKind::Code128,
+            "datamatrix" | "data_matrix" => BarcodeKind::DataMatrix,
+            "microqr" | "micro_qr" => BarcodeKind::MicroQr(level),
+            "qr" | "qrcode" | "" => BarcodeKind::Qr(level),
+            other => {
+                self.warn(node, format!("'{other}' is not a known kind of barcode"));
+                return None;
+            }
+        };
+        let layer = self.layer(node).unwrap_or(Layer::DWGS);
+        let content = doc.find(node, "text").map_or(String::new(), |n| self.text(n, 0));
+        let mut text = plain_text(node, content, layer);
+        text.h_align = HAlign::Center;
+        text.visible = !self.flag(node, "hide");
+        if let Some(height) = self.length(node, "text_height") {
+            text.size = pt(height.max(1), height.max(1));
+        }
+        let position = self.point(at);
+        Some(Barcode {
+            kind,
+            text,
+            position: fp.map_or(position, |fp| fp.apply(position)),
+            angle: Angle(self.number(at, 2).unwrap_or(0.0)),
+            size: doc.find(node, "size").map_or(pt(40 * MM, 40 * MM), |n| self.point(n)),
+            layer,
+            knockout: self.flag(node, "knockout"),
+            margin: doc.find(node, "margins").map_or(Pt::default(), |n| self.point(n)),
+            locked: self.flag(node, "locked"),
+        })
+    }
+
     /// `gr_text_box`, `fp_text_box` or `table_cell`.
     pub fn text_box(&mut self, node: NodeId, fp: Option<&Transform>) -> Option<TextBox> {
         let doc = self.doc;
@@ -17,27 +84,9 @@ impl Reader<'_> {
         let content = args.next().map_or(String::new(), |a| doc.text(a).into_owned());
         let angle = doc.find(node, "angle").and_then(|n| self.number(n, 0)).unwrap_or(0.0);
         let angle = (Angle(angle) + fp.map_or(Angle::ZERO, |fp| fp.rotate)).normalized();
-        let mut text = Text {
-            node,
-            field: None,
-            text: content,
-            position: Pt::default(),
-            angle,
-            keep_upright: false,
-            layer: self.layer(node).unwrap_or(Layer::F_SILK),
-            visible: true,
-            knockout: self.flag(node, "knockout"),
-            size: pt(DEFAULT_TEXT_SIZE, DEFAULT_TEXT_SIZE),
-            thickness: None,
-            bold: false,
-            italic: false,
-            mirror: false,
-            h_align: HAlign::Left,
-            v_align: VAlign::Center,
-            line_spacing: 1.0,
-            font: None,
-            drawn: Vec::new(),
-        };
+        let layer = self.layer(node).unwrap_or(Layer::F_SILK);
+        let knockout = self.flag(node, "knockout");
+        let mut text = Text { angle, knockout, ..plain_text(node, content, layer) };
         self.text_style(node, fp, &mut text);
 
         let mut point = |name| doc.find(node, name).map(|n| self.point(n));

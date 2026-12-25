@@ -58,7 +58,7 @@ mod since {
     pub const LAST_ZERO_IS_UNSET: u32 = 20240201;
 }
 
-const DEFAULT_LINE_WIDTH: Nm = 200_000;
+const DEFAULT_LINE_WIDTH: Nm = MM / 10;
 pub(crate) const DEFAULT_TEXT_SIZE: Nm = 1_524_000;
 
 impl Board {
@@ -112,6 +112,8 @@ impl Board {
             text_boxes: Vec::new(),
             tables: Vec::new(),
             dimensions: Vec::new(),
+            barcodes: Vec::new(),
+            targets: Vec::new(),
             others: Vec::new(),
             warnings: Vec::new(),
             doc,
@@ -130,6 +132,7 @@ impl Board {
         let (mut tracks, mut vias, mut zones) = (Vec::new(), Vec::new(), Vec::new());
         let (mut shapes, mut texts, mut others) = (Vec::new(), Vec::new(), Vec::new());
         let (mut text_boxes, mut tables, mut dimensions) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut targets, mut barcodes) = (Vec::new(), Vec::new());
         for n in r.doc.args(root) {
             let Some(head) = r.doc.head(n) else { continue };
             match head {
@@ -181,6 +184,8 @@ impl Board {
                 "gr_text_box" => text_boxes.extend(r.text_box(n, None)),
                 "table" => tables.extend(r.table(n, None)),
                 "dimension" => dimensions.extend(r.dimension(n, None)),
+                "barcode" => barcodes.extend(r.barcode(n, None)),
+                "target" => targets.extend(r.target(n)),
                 _ if head.starts_with("gr_") => match r.shape(n, None) {
                     Some(s) => shapes.push(s),
                     None => others.push((head.to_owned(), n)),
@@ -195,6 +200,7 @@ impl Board {
         (board.footprints, board.tracks, board.vias) = (footprints, tracks, vias);
         (board.zones, board.shapes, board.texts, board.others) = (zones, shapes, texts, others);
         (board.text_boxes, board.tables, board.dimensions) = (text_boxes, tables, dimensions);
+        (board.targets, board.barcodes) = (targets, barcodes);
         Ok(board)
     }
 }
@@ -296,12 +302,12 @@ impl<'a> Reader<'a> {
     fn front_back(&self, parent: NodeId, name: &str) -> (Option<bool>, Option<bool>) {
         let doc = self.doc;
         let Some(n) = doc.find(parent, name) else { return (None, None) };
-        let words = doc.args(n).any(|a| doc.kind(a) == Kind::Atom);
         let side = |side| match doc.find(n, side).map(|s| self.word(s, 0)) {
             Some("yes") => Some(true),
             Some("no") => Some(false),
             Some(_) => None,
-            None => words.then(|| doc.args(n).any(|a| doc.raw(a) == side)),
+            // The older form only names the covered sides: `(tenting front)`.
+            None => doc.args(n).any(|a| doc.raw(a) == side).then_some(true),
         };
         (side("front"), side("back"))
     }
@@ -508,6 +514,7 @@ impl<'a> Reader<'a> {
             text_boxes: Vec::new(),
             tables: Vec::new(),
             dimensions: Vec::new(),
+            barcodes: Vec::new(),
             others: Vec::new(),
         };
         for n in doc.args(node) {
@@ -521,6 +528,7 @@ impl<'a> Reader<'a> {
                 "fp_text_box" => fp.text_boxes.extend(self.text_box(n, Some(&transform))),
                 "table" => fp.tables.extend(self.table(n, Some(&transform))),
                 "dimension" => fp.dimensions.extend(self.dimension(n, Some(&transform))),
+                "barcode" => fp.barcodes.extend(self.barcode(n, Some(&transform))),
                 // Before KiCad 8 a property was a plain name and value and not an item.
                 "property" if doc.find(n, "at").is_some() => {
                     fp.texts.push(self.text_item(n, Some(&transform)));
@@ -732,6 +740,7 @@ impl<'a> Reader<'a> {
             net: self.net(node),
             locked: self.flag(node, "locked"),
             mask_opening: layers.contains(Layer::F_MASK) || layers.contains(Layer::B_MASK),
+            mask_margin: self.length(node, "solder_mask_margin"),
         })
     }
 
@@ -995,6 +1004,38 @@ impl<'a> Reader<'a> {
             layers,
             net: self.net(node),
             locked: self.flag(node, "locked"),
+            mask_margin: self.length(node, "solder_mask_margin"),
+            ends: ["start_shape", "end_shape"].map(|name| self.line_end(node, name)),
+        })
+    }
+
+    fn line_end(&mut self, node: NodeId, name: &str) -> Option<LineEnd> {
+        let n = self.doc.find(node, name)?;
+        let shape = match self.word(n, 0) {
+            "arrow" => EndShape::Arrow,
+            "arrow_open" => EndShape::OpenArrow,
+            "circle" => EndShape::Circle,
+            "square" => EndShape::Square,
+            _ => return None,
+        };
+        Some(LineEnd {
+            shape,
+            length: self.length(n, "length").unwrap_or(0),
+            width: self.length(n, "width").unwrap_or(0),
+            pen: self.doc.find(n, "stroke").and_then(|s| self.length(s, "width")).unwrap_or(0),
+        })
+    }
+
+    fn target(&mut self, node: NodeId) -> Option<Target> {
+        let doc = self.doc;
+        let at = doc.find(node, "at")?;
+        Some(Target {
+            node,
+            position: self.point(at),
+            size: self.length(node, "size").unwrap_or(0),
+            width: self.length(node, "width").unwrap_or(0),
+            layer: self.any_layers(node).iter().next()?,
+            diagonal: self.word(node, 0) == "x",
         })
     }
 
@@ -1160,4 +1201,3 @@ fn place(g: Geometry, fp: &Transform) -> Geometry {
 }
 
 // Lengths above are written in nanometres for speed of reading. Keep them honest.
-const _: () = assert!(DEFAULT_LINE_WIDTH == MM / 5);

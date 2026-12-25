@@ -77,6 +77,11 @@ impl Layer {
         self.0.is_multiple_of(2) && self.0 <= 62
     }
 
+    /// Whether it is seen from the back of the board.
+    pub fn is_back(self) -> bool {
+        TECHNICAL.iter().any(|(id, name)| *id == self.0 && name.starts_with("B."))
+    }
+
     pub fn is_outer_copper(self) -> bool {
         self == Layer::F_CU || self == Layer::B_CU
     }
