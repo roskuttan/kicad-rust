@@ -1,6 +1,7 @@
 mod advice;
 mod arrange;
 mod draw;
+mod erc;
 mod fab;
 mod files;
 mod fill;
@@ -35,6 +36,9 @@ ecad: tools for KiCad boards and schematics
       --table FILE.csv          save all values
       --signals                 list the signals that there are
       --netlist                 write the netlist for SPICE instead
+  ecad erc SCHEMATIC            find electrical mistakes
+      --errors                  leave out warnings
+      --all  --json             add what the project excluded; print for programs
   ecad number SCHEMATIC         give a number to the parts that have none
       --all  --regroup          to all parts, and also decide again which units go together
       --by-rows  --by-columns  --hundreds  --thousands  --after NUMBER  --try
@@ -77,6 +81,7 @@ fn main() -> ExitCode {
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
         ["netlist", schematic] => netlist::run(schematic),
         ["simulate", schematic, options @ ..] => simulate::run(schematic, options),
+        ["erc", schematic, options @ ..] => erc::run(schematic, options),
         ["number", schematic, options @ ..] => number::run(schematic, options),
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),

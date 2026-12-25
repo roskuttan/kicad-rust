@@ -164,10 +164,30 @@ impl Page {
         all.filter_map(|(_, n)| self.pictures.image(&self.doc, *n, self.version, false)).collect()
     }
 
+    /// The fields of a symbol in the page's library.
+    pub fn lib_fields(&self, symbol: &LibSymbol) -> Vec<Field> {
+        Reader { doc: &self.doc, version: self.version }.fields(symbol.node)
+    }
+
+    /// The lines that have a point between their ends.
+    pub fn lines_through(&self, p: Pt) -> impl Iterator<Item = usize> + '_ {
+        let all = self.lines.iter().enumerate();
+        all.filter(move |(_, l)| crate::island::is_inside(l, p)).map(|(i, _)| i)
+    }
+
     /// The library symbol that holds the pins of `symbol`.
     pub fn lib(&self, symbol: &Symbol) -> Option<&LibSymbol> {
         symbol.lib.map(|i| &self.library[i])
     }
+}
+
+/// Reads the first symbol of a symbol library as pages have it, with its fields.
+pub fn read_lib_symbol(doc: &Doc) -> Option<(LibSymbol, Vec<Field>)> {
+    let root = doc.root();
+    let version = doc.find(root, "version").and_then(|n| doc.raw(doc.arg(n, 0)?).parse().ok());
+    let r = Reader { doc, version: version.unwrap_or(0) };
+    let symbol = doc.find(root, "symbol")?;
+    Some((r.lib_symbol(symbol), r.fields(symbol)))
 }
 
 /// Early files wrote a slash in a library name this way.

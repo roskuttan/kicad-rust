@@ -32,6 +32,8 @@ ecad-compute = { path = "crates/compute" }
 ecad-connect = { path = "crates/connect" }
 ecad-congest = { path = "crates/congest" }
 ecad-spice = { path = "crates/spice" }
+ecad-finding = { path = "crates/finding" }
+ecad-erc = { path = "crates/erc" }
 ecad-guide = { path = "crates/guide" }
 ecad-sim = { path = "crates/sim" }
 ecad-simulate = { path = "crates/simulate" }

@@ -611,6 +611,7 @@ dependencies = [
  "ecad-advice",
  "ecad-arrange",
  "ecad-board",
+ "ecad-erc",
  "ecad-fab",
  "ecad-fill",
  "ecad-geom",
@@ -693,6 +694,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-erc"
+version = "0.1.0"
+dependencies = [
+ "ecad-finding",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-fab"
 version = "0.1.0"
 dependencies = [
@@ -724,6 +738,14 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "rayon",
+]
+
+[[package]]
+name = "ecad-finding"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-sexpr",
 ]
 
 [[package]]

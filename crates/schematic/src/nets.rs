@@ -8,7 +8,7 @@ use crate::netlist::natural_order;
 use crate::PinKind;
 use rayon::prelude::*;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Everything that is connected.
 #[derive(Debug, Clone)]
@@ -76,7 +76,7 @@ impl Group {
     }
 }
 
-struct Graph<'a> {
+pub(crate) struct Graph<'a> {
     design: &'a Design,
     conns: Connections<'a>,
     groups: Vec<Group>,
@@ -85,47 +85,53 @@ struct Graph<'a> {
     by_name: HashMap<String, Vec<GroupId>>,
     /// The sheet behind a sheet symbol.
     below: HashMap<(usize, usize), usize>,
+    /// How many groups there were before the members of buses.
+    from_islands: usize,
+}
+
+/// The islands of all sheets.
+pub(crate) fn islands(design: &Design) -> Vec<Vec<Island>> {
+    (0..design.sheets.len()).into_par_iter().map(|s| island::find(design, s)).collect()
+}
+
+/// Joins islands to nets. The groups come from the islands with drivers, in the same order.
+pub(crate) fn build(design: &Design, islands: Vec<Vec<Island>>) -> Graph<'_> {
+    let names = design.sheets.iter().map(|s| s.name.as_str()).collect();
+    let aliases = match &design.project.bus_aliases {
+        Some(a) => a.iter().collect(),
+        None => design.pages.iter().flat_map(|(_, p)| &p.bus_aliases).collect(),
+    };
+    let mut g = Graph {
+        design,
+        conns: Connections::new(names, aliases),
+        groups: Vec::new(),
+        on_sheet: vec![Vec::new(); design.sheets.len()],
+        by_name: HashMap::new(),
+        below: HashMap::new(),
+        from_islands: 0,
+    };
+    for (i, s) in design.sheets.iter().enumerate() {
+        if let Some(parent) = s.parent {
+            g.below.insert(parent, i);
+        }
+    }
+    for (sheet, islands) in islands.into_iter().enumerate() {
+        islands.into_iter().filter(|i| !i.drivers.is_empty()).for_each(|i| g.add(sheet, i));
+    }
+    g.from_islands = g.groups.len();
+    g.collect_names();
+    g.add_bus_members();
+    g.link_on_sheets();
+    g.link_global_names();
+    g.link_sheets();
+    g.link_buses();
+    g.name_open_pins();
+    g
 }
 
 impl Nets {
     pub fn new(design: &Design) -> Nets {
-        let islands: Vec<Vec<Island>> =
-            (0..design.sheets.len()).into_par_iter().map(|s| island::find(design, s)).collect();
-        let names = design.sheets.iter().map(|s| s.name.as_str()).collect();
-        let aliases = match &design.project.bus_aliases {
-            Some(a) => a.iter().collect(),
-            None => design.pages.iter().flat_map(|(_, p)| &p.bus_aliases).collect(),
-        };
-        let mut g = Graph {
-            design,
-            conns: Connections::new(names, aliases),
-            groups: Vec::new(),
-            on_sheet: vec![Vec::new(); design.sheets.len()],
-            by_name: HashMap::new(),
-            below: HashMap::new(),
-        };
-        for (i, s) in design.sheets.iter().enumerate() {
-            if let Some(parent) = s.parent {
-                g.below.insert(parent, i);
-            }
-        }
-        let mut loose = Vec::new();
-        for (sheet, islands) in islands.into_iter().enumerate() {
-            for island in islands {
-                match island.drivers.is_empty() {
-                    true => loose.push((sheet, island.items)),
-                    false => g.add(sheet, island),
-                }
-            }
-        }
-        g.collect_names();
-        g.add_bus_members();
-        g.link_on_sheets();
-        g.link_global_names();
-        g.link_sheets();
-        g.link_buses();
-        g.name_open_pins();
-        g.finish()
+        build(design, islands(design)).finish()
     }
 
     pub fn find(&self, name: &str) -> Option<&Net> {
@@ -806,7 +812,40 @@ impl Graph<'_> {
         all
     }
 
-    fn finish(mut self) -> Nets {
+    /// The net each island with drivers is on.
+    pub fn names_of_islands(&self) -> Vec<String> {
+        (0..self.from_islands).map(|id| self.name(self.alive(id)).to_owned()).collect()
+    }
+
+    /// For every net in every bus, its name, the sheet, and what the bus calls it there.
+    pub fn names_in_buses(&self) -> Vec<(String, usize, String)> {
+        let mut all = Vec::new();
+        for id in self.living() {
+            self.collect_members(self.groups[id].conn, self.groups[id].sheet, &mut all);
+        }
+        all
+    }
+
+    fn collect_members(&self, bus: ConnId, sheet: usize, all: &mut Vec<(String, usize, String)>) {
+        for &m in &self.conns[bus].members {
+            let c = &self.conns[m];
+            match c.is_bus() {
+                true => self.collect_members(m, sheet, all),
+                false => all.push((c.full_name().to_owned(), sheet, c.full_local_name())),
+            }
+        }
+    }
+
+    /// What a name stands for on its own, if it is that of a bus.
+    pub fn bus(&mut self, name: &str, sheet: usize) -> Option<(Carries, BTreeSet<String>)> {
+        let bus = self.conns.named(name, sheet, false);
+        let mut all = Vec::new();
+        self.collect_members(bus, sheet, &mut all);
+        let carries = self.conns[bus].carries;
+        (carries != Carries::Net).then(|| (carries, all.into_iter().map(|m| m.2).collect()))
+    }
+
+    pub fn finish(mut self) -> Nets {
         type Content = (Vec<(usize, Item)>, Vec<String>);
         let mut nets: HashMap<String, Content> = HashMap::new();
         for id in self.living() {

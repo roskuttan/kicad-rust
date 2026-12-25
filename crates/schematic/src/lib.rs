@@ -26,6 +26,7 @@ mod place;
 mod read;
 mod tidy;
 mod variables;
+mod wiring;
 
 pub use classes::Classes;
 pub use components::{Audience, Component, Simulated, Terminal};
@@ -36,11 +37,12 @@ pub use edit_all::EditAll;
 pub use graphics::{
     Drawing, DrawingKind, Figure, Margins, Note, NoteBox, Paint, Pen, Table, TextStyle,
 };
-pub use island::{Item, stacked_numbers};
+pub use island::{Driver, Island, Item, Strength, TOUCHED, stacked_numbers};
 pub use ecad_sexpr::markup::{escape_net_name, unescape};
 pub use model::*;
 pub use netlist::natural_order;
 pub use nets::{Net, Nets, Node};
 pub use number::{Renamed, Renumber};
 pub use ecad_project::{BusAlias, NetClass, NumberOrder, NumberRange, NumberRules, Project};
-pub use read::ReadError;
+pub use read::{ReadError, read_lib_symbol};
+pub use wiring::{Bus, Wiring};
