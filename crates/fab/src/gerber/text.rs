@@ -23,7 +23,44 @@ const BARCODE_GAP: Nm = MM;
 pub struct Letters(pub PolySet);
 
 pub fn text_area(board: &Board, t: &Text, fp: Option<&Footprint>, detail: Detail) -> Letters {
-    letters(t, &shown(&t.text, board, fp, &t.layer.name()), detail)
+    let letters = letters(t, &shown(&t.text, board, fp, &t.layer.name()), detail);
+    Letters(letters.grown(0, detail))
+}
+
+/// What a text covers when it grows by `grow`.
+pub fn letters_area(t: &Text, text: &str, detail: Detail, grow: Nm) -> PolySet {
+    let letters = letters(t, text, detail);
+    if t.knockout {
+        let hull = letters.hull(t, knockout_margin(t) + grow);
+        return letters.cut_from(hull);
+    }
+    letters.grown(grow, detail)
+}
+
+/// The text of a box when it grows by `grow`. When it is cut out, the box is part of it.
+pub fn boxed_area(
+    board: &Board,
+    b: &TextBox,
+    fp: Option<&Footprint>,
+    detail: Detail,
+    grow: Nm,
+) -> PolySet {
+    let letters = letters(&b.text, &wrapped(board, b, fp), detail);
+    if !b.text.knockout {
+        return letters.grown(grow, detail);
+    }
+    let mut area = PolySet::new();
+    area.push(b.corners.to_vec());
+    if let Some(width) = b.border.map(|s| s.width + 2 * grow).filter(|&w| w > 0) {
+        detail.edges(&mut area, &b.corners, width);
+    }
+    letters.cut_out_of(area)
+}
+
+fn wrapped(board: &Board, b: &TextBox, fp: Option<&Footprint>) -> String {
+    let t = &b.text;
+    let text = shown(&t.text, board, fp, &t.layer.name());
+    ecad_text::wrap(&text, b.column.saturating_sub(text_pen(t)), t.size)
 }
 
 fn cut(p: ecad_geom::Vec2) -> Pt {
@@ -45,9 +82,6 @@ fn letters(t: &Text, text: &str, detail: Detail) -> Letters {
         out.polygons.extend(t.drawn.iter().filter_map(|l| glyph(l)));
     }
     out.simplify();
-    if detail.fit != Fit::Inside && !out.is_empty() {
-        out.inflate(detail.error, ecad_poly::Corners::RoundAll, detail.error);
-    }
     Letters(out)
 }
 
@@ -57,6 +91,15 @@ fn glyph(outlines: &[Chain]) -> Option<Polygon> {
 }
 
 impl Letters {
+    fn grown(self, by: Nm, detail: Detail) -> PolySet {
+        let mut out = self.0;
+        let extra = if detail.fit == Fit::Inside { 0 } else { detail.error };
+        if by + extra > 0 && !out.is_empty() {
+            out.inflate(by + extra, ecad_poly::Corners::RoundAll, detail.error);
+        }
+        out
+    }
+
     /// A box around the letters that is turned like them.
     pub fn hull(&self, t: &Text, margin: Nm) -> [Pt; 4] {
         let turn = text_angle(t).0;
@@ -147,9 +190,7 @@ impl<'a> Plot<'a> {
         }
         if t.knockout {
             let detail = Detail { error: self.shared.max_error, fit: Fit::Inside };
-            let letters = letters(t, &text, detail);
-            let hull = letters.hull(t, knockout_margin(t));
-            self.cut_out(t, letters.cut_from(hull));
+            self.cut_out(t, letters_area(t, &text, detail, 0));
         } else {
             self.letters(t, &text);
         }
@@ -237,18 +278,13 @@ impl<'a> Plot<'a> {
         if t.layer != self.layer {
             return;
         }
-        let text = shown(&t.text, self.shared.board, fp, &t.layer.name());
-        let column = b.column.saturating_sub(text_pen(t));
-        let text = ecad_text::wrap(&text, column, t.size);
         if t.knockout {
             let detail = Detail { error: self.shared.max_error, fit: Fit::Inside };
-            let mut area = PolySet::new();
-            area.push(b.corners.to_vec());
-            if let Some(border) = b.border.filter(|s| s.width > 0) {
-                detail.edges(&mut area, &b.corners, border.width);
-            }
-            self.cut_out(t, letters(t, &text, detail).cut_out_of(area));
-        } else if !text.is_empty() {
+            self.cut_out(t, boxed_area(self.shared.board, b, fp, detail, 0));
+            return;
+        }
+        let text = wrapped(self.shared.board, b, fp);
+        if !text.is_empty() {
             self.letters(t, &text);
         }
     }

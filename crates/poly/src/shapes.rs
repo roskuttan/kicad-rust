@@ -41,10 +41,13 @@ fn corner_offset(radius: Nm, segments: i32) -> Nm {
     round((radius as f64 * (1.0 - 1.0 / half.cos())).abs())
 }
 
+/// How many sides a small round pad has at least.
+const PAD_SIDES: i32 = 16;
+
 /// The number of sides, a multiple of 8 so that they line up at 45 degrees, and the radius of
 /// the corners.
-fn around(radius: Nm, max_error: Nm, fit: Fit) -> (f64, Nm) {
-    let segments = (segments_for(radius, max_error, 360.0) + 7) / 8 * 8;
+fn around(radius: Nm, max_error: Nm, fit: Fit, least: i32) -> (f64, Nm) {
+    let segments = (segments_for(radius, max_error, 360.0).max(least) + 7) / 8 * 8;
     let out = if fit == Fit::Outside { corner_offset(radius, segments) } else { 0 };
     (360.0 / segments as f64, radius + out)
 }
@@ -76,7 +79,15 @@ impl Append for Ring {
 }
 
 pub fn circle(center: Pt, radius: Nm, max_error: Nm, fit: Fit) -> Ring {
-    let (step, radius) = around(radius, max_error, fit);
+    circle_of(center, around(radius, max_error, fit, 0))
+}
+
+/// [`circle`] with a few more sides when it is small.
+pub fn pad_circle(center: Pt, radius: Nm, max_error: Nm, fit: Fit) -> Ring {
+    circle_of(center, around(radius, max_error, fit, PAD_SIDES))
+}
+
+fn circle_of(center: Pt, (step, radius): (f64, Nm)) -> Ring {
     let mut out = Ring::new();
     for a in steps(step / 2.0, step, 360.0) {
         out.add(rotated(pt(radius, 0), a) + center);
@@ -87,7 +98,15 @@ pub fn circle(center: Pt, radius: Nm, max_error: Nm, fit: Fit) -> Ring {
 
 /// A straight track with round ends.
 pub fn oval(start: Pt, end: Pt, width: Nm, max_error: Nm, fit: Fit) -> PolySet {
-    let (step, radius) = around(width / 2, max_error, fit);
+    oval_of(start, end, width, around(width / 2, max_error, fit, 0))
+}
+
+/// [`oval`] with a few more sides when it is thin.
+pub fn pad_oval(start: Pt, end: Pt, width: Nm, max_error: Nm, fit: Fit) -> PolySet {
+    oval_of(start, end, width, around(width / 2, max_error, fit, PAD_SIDES))
+}
+
+fn oval_of(start: Pt, end: Pt, width: Nm, (step, radius): (f64, Nm)) -> PolySet {
     let (start, end) = if end.x < start.x { (end, start) } else { (start, end) };
     let along = end - start;
     let length = length(along);

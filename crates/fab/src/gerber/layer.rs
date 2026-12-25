@@ -5,7 +5,7 @@ use super::aperture::Kind;
 use super::attribute::{Function, Meta, Owner};
 use super::solid::CHAIN_ERROR;
 use super::writer::{Path, Writer};
-use ecad_board::{Board, Footprint, Layer, NetId, Pad, Text, Track, Zone};
+use ecad_board::{Board, Footprint, Layer, NetId, Pad, Text, Track, Via, Zone};
 use ecad_geom::{Arc, Nm, pt};
 use ecad_poly::{Corners, PolySet, angle, arc_center, arc_is_straight};
 use ecad_sexpr::NodeId;
@@ -75,6 +75,9 @@ impl<'a> Plot<'a> {
     }
 
     fn run(&mut self, board: &'a Board) {
+        if self.is_mask() && board.mask_min_width != 0 {
+            return self.joined_mask(board);
+        }
         let mut items: Vec<(NodeId, Draw)> = Vec::new();
         collect!(items, &board.shapes, |s| s.node, |p| p.shape(s, None));
         collect!(items, &board.texts, |t| t.node, |p| p.text(t, None));
@@ -161,23 +164,29 @@ impl<'a> Plot<'a> {
         Meta { function, owner }
     }
 
-    fn vias(&mut self, board: &'a Board) {
-        let mask = match self.layer {
-            Layer::F_MASK => Some(Layer::F_CU),
-            Layer::B_MASK => Some(Layer::B_CU),
-            _ => None,
+    /// The size of a via and by how much this layer's opening for it is larger, if it has one.
+    pub fn via_opening(&self, v: &Via) -> Option<(Nm, Nm)> {
+        let board = self.shared.board;
+        let (copper, own, end, all) = match self.layer {
+            Layer::F_MASK => (Layer::F_CU, v.tented.0, v.top, board.tented.0),
+            Layer::B_MASK => (Layer::B_CU, v.tented.1, v.bottom, board.tented.1),
+            _ => return None,
         };
+        let size = v.size_on(copper);
+        let margin = board.margins.mask.unwrap_or(0).max(-size / 2);
+        (end == copper && !own.unwrap_or(all)).then_some((size, margin))
+    }
+
+    pub fn track_margin(&self, t: &Track) -> Nm {
+        t.mask_margin.or(self.shared.board.margins.mask).unwrap_or(0).max(-t.width / 2)
+    }
+
+    fn vias(&mut self, board: &'a Board) {
         for v in &board.vias {
-            if let Some(copper) = mask {
-                let front = copper == Layer::F_CU;
-                let (own, end, all) = match front {
-                    true => (v.tented.0, v.top, board.tented.0),
-                    false => (v.tented.1, v.bottom, board.tented.1),
-                };
-                let size = v.size_on(copper);
-                let grow = board.margins.mask.unwrap_or(0).max(-size / 2);
-                let size = size + 2 * grow;
-                if end == copper && !own.unwrap_or(all) && size > 0 {
+            if self.is_mask() {
+                let Some((size, margin)) = self.via_opening(v) else { continue };
+                let size = size + 2 * margin;
+                if size > 0 {
                     let meta = Meta::default();
                     self.writer.flash(v.position, Kind::Circle, pt(size, size), 0, 0.0, &meta);
                 }
@@ -196,8 +205,7 @@ impl<'a> Plot<'a> {
             if t.layer == self.layer {
                 self.track(t, t.width, &self.net_meta(t.net, Function::Conductor));
             } else if self.is_mask() && t.mask_opening && over(t.layer) == Some(self.layer) {
-                let grow = t.mask_margin.or(board.margins.mask).unwrap_or(0).max(-t.width / 2);
-                self.track(t, t.width + 2 * grow, &Meta::default());
+                self.track(t, t.width + 2 * self.track_margin(t), &Meta::default());
             }
         }
     }
@@ -263,7 +271,7 @@ impl<'a> Plot<'a> {
 }
 
 /// The solder mask over an outer copper layer.
-fn over(copper: Layer) -> Option<Layer> {
+pub fn over(copper: Layer) -> Option<Layer> {
     match copper {
         Layer::F_CU => Some(Layer::F_MASK),
         Layer::B_CU => Some(Layer::B_MASK),

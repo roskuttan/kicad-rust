@@ -15,8 +15,8 @@ pub use clip::Corners;
 pub use curve::{bezier, ellipse};
 pub use segment::Segment;
 pub use shapes::{
-    CornerSet, Fit, arc, arc_center, arc_is_straight, arc_points, arc_sweep, circle, oval, rect,
-    ring, round_rect, segments_for, trapezoid,
+    CornerSet, Fit, arc, arc_center, arc_is_straight, arc_points, arc_sweep, circle, oval,
+    pad_circle, pad_oval, rect, ring, round_rect, segments_for, trapezoid,
 };
 
 use ecad_geom::{Angle, Pt, Rect};

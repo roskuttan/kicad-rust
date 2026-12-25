@@ -73,6 +73,13 @@ impl Board {
         let mut board = Board::parse(std::fs::read_to_string(path)?)?;
         board.path = path.to_owned();
         board.project = Project::beside(path);
+        let old = &board.project.mask;
+        let nm = |mm: f64| (mm * MM as f64) as Nm;
+        let margins = &mut board.margins;
+        margins.mask = old.margin.map(nm).or(margins.mask);
+        margins.paste = old.paste_margin.map(nm).or(margins.paste);
+        margins.paste_ratio = old.paste_ratio.or(margins.paste_ratio);
+        board.mask_min_width = old.min_width.map_or(board.mask_min_width, nm);
         Ok(board)
     }
 
@@ -94,6 +101,7 @@ impl Board {
             generator: String::new(),
             thickness: 1_600_000,
             margins: Margins::default(),
+            mask_min_width: 0,
             tented: (true, true),
             dash_ratio: 12.0,
             gap_ratio: 3.0,
@@ -158,6 +166,7 @@ impl Board {
                             .find(n, "pad_to_paste_clearance_ratio")
                             .and_then(|p| r.number(p, 0)),
                     };
+                    board.mask_min_width = r.length(n, "solder_mask_min_width").unwrap_or(0);
                     if let Some(p) = doc.find(n, "pcbplotparams") {
                         if let Some(v) = doc.find(p, "viasonmask") {
                             let open = matches!(r.word(v, 0), "yes" | "true");

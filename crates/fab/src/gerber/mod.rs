@@ -6,10 +6,13 @@ mod cross;
 mod dash;
 mod ending;
 mod hatch;
+mod job;
 mod layer;
+mod mask;
 mod pad;
 mod shape;
 mod solid;
+mod stackup;
 mod text;
 mod writer;
 
@@ -39,18 +42,21 @@ struct Shared<'a> {
     max_error: i32,
 }
 
-/// The files for all layers the board uses.
+/// The files for all layers the board uses, and the job file that lists them.
 pub fn gerbers(job: &Job, options: &GerberOptions) -> Vec<File> {
     let board = job.board;
     let max_error = board.project.max_error.map_or(5000, |e| round(e * MM as f64));
     let shared = Shared { board, options: *options, copper: Copper::new(board), max_error };
-    plotted_layers(board)
-        .into_par_iter()
-        .map(|layer| {
-            let writer = layer::plot(&shared, layer);
-            File { name: file_name(job, layer), text: writer.finish(header(job, layer)) }
-        })
-        .collect()
+    let layers = plotted_layers(board);
+    let plot = |&layer: &Layer| {
+        let writer = layer::plot(&shared, layer);
+        File { name: file_name(job, layer), text: writer.finish(header(job, layer)) }
+    };
+    let mut files: Vec<File> = layers.par_iter().map(plot).collect();
+    let listed: Vec<_> = layers.iter().zip(&files).map(|(&l, f)| (l, f.name.as_str())).collect();
+    let list = job::job_file(job, &listed);
+    files.push(list);
+    files
 }
 
 fn plotted_layers(board: &Board) -> Vec<Layer> {
@@ -170,15 +176,19 @@ fn project_guid(file_name: &str) -> String {
     out
 }
 
+/// As the title block has it.
+fn revision(job: &Job) -> String {
+    let revision = job.board.title_block.iter().find(|(name, _)| name == "REVISION");
+    let revision = revision.map_or("", |(_, v)| v);
+    // Variables of the board are not looked at.
+    let variable = |name: &str, _| job.board.project.variable(name).map(str::to_owned);
+    ecad_project::expand(revision, 0, &variable)
+}
+
 /// The project's name, id and revision.
 fn project(job: &Job) -> [String; 3] {
     let file = job.board.path.file_name().unwrap_or_default().to_string_lossy();
-    let revision = job.board.title_block.iter().find(|(name, _)| name == "REVISION");
-    let revision = revision.map_or("", |(_, v)| v);
-    let revision = plain(&ecad_project::expand(revision, 0, &|name, _| {
-        // Variables of the board are not looked at.
-        job.board.project.variable(name).map(str::to_owned)
-    }));
+    let revision = plain(&revision(job));
     let revision = if revision.is_empty() { "rev?".to_owned() } else { revision };
     [plain(job.name), project_guid(&file), revision]
 }

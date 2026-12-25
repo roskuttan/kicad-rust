@@ -5,5 +5,5 @@ mod project;
 mod variables;
 
 pub use formula::evaluate;
-pub use project::{BusAlias, Project, TopSheet};
+pub use project::{BusAlias, MaskRules, Project, TopSheet};
 pub use variables::{expand, has_variable};

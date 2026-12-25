@@ -205,7 +205,7 @@ impl<'a> Plot<'a> {
         }
     }
 
-    fn dash_tracks(&self, form: &Form, ends: &Ends, pen: Nm) -> Vec<Track> {
+    pub fn dash_tracks(&self, form: &Form, ends: &Ends, pen: Nm) -> Vec<Track> {
         let closed = |points: &[Pt]| {
             let edge = |i| Track::Line(points[i], points[(i + 1) % points.len()]);
             (0..points.len()).map(edge).collect()

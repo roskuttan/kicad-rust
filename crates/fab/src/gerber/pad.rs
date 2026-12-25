@@ -17,7 +17,7 @@ const MOST_CORNERS: usize = 4990;
 /// Pads are turned into polygons this exactly, whatever the board says.
 const PAD_ERROR: Nm = 5000;
 
-fn corner_set(radius: Nm, chamfer: f64, cut: &Cut) -> CornerSet {
+pub fn corner_set(radius: Nm, chamfer: f64, cut: &Cut) -> CornerSet {
     let cut = [cut.top_left, cut.top_right, cut.bottom_right, cut.bottom_left];
     CornerSet { radius, chamfer, cut }
 }
