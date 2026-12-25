@@ -5,7 +5,7 @@ use ecad_geom::Angle;
 use ecad_text::{Align, Style};
 
 /// Fills in `${NAME}`. Unknown names stay as they are, as in KiCad.
-pub(crate) fn resolve(text: &str, board: &Board, fp: Option<&Footprint>, layer: &str) -> String {
+pub fn resolve(text: &str, board: &Board, fp: Option<&Footprint>, layer: &str) -> String {
     let mut out = text.to_owned();
     // A value can hold more names, but not for ever.
     for _ in 0..8 {

@@ -10,6 +10,7 @@ mod text;
 
 pub use board::build;
 pub use sink::Counts;
+pub use text::resolve;
 
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Nm, Pt, Rect};

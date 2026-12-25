@@ -259,6 +259,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-fab"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-scene",
+ "ecad-sexpr",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-geom"
 version = "0.1.0"
 
