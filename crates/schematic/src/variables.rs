@@ -1,31 +1,48 @@
-//! Text variables, `${NAME}`, as far as they can be part of a net's name.
+//! Text variables, `${NAME}`, and formulas, `@{1 + 2}`, as far as they can be part of a net's name.
 
 use crate::design::Design;
+use crate::formula;
 use crate::markup::closing_brace;
 use crate::{Field, Symbol};
 
 /// Variables can refer to each other in a circle.
 const DEEPEST: u32 = 20;
 
-/// Replaces every `${NAME}` that `lookup` knows. The others stay as they are.
+/// Replaces every `${NAME}` that `lookup` knows, and every formula that makes sense. The others
+/// stay as they are.
 fn expand(text: &str, depth: u32, lookup: &dyn Fn(&str, u32) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find("${") {
+    while let Some(start) = next_opening(rest) {
+        let is_formula = rest[start..].starts_with('@');
         let inside = &rest[start + 2..];
         let Some(end) = closing_brace(inside) else { break };
         out.push_str(&rest[..start]);
-        let name = if depth < DEEPEST { expand(&inside[..end], depth + 1, lookup) } else { String::new() };
-        let value = if depth < DEEPEST { lookup(&name, depth + 1) } else { None };
-        out.push_str(&value.unwrap_or_else(|| format!("${{{name}}}")));
+        let (name, value) = if depth < DEEPEST {
+            let name = expand(&inside[..end], depth + 1, lookup);
+            let value =
+                if is_formula { formula::evaluate(&name) } else { lookup(&name, depth + 1) };
+            (name, value)
+        } else {
+            (String::new(), None)
+        };
+        let sign = if is_formula { '@' } else { '$' };
+        out.push_str(&value.unwrap_or_else(|| format!("{sign}{{{name}}}")));
         rest = &inside[end + 1..];
     }
     out.push_str(rest);
     out
 }
 
+fn next_opening(text: &str) -> Option<usize> {
+    let before_brace = |(i, _): (usize, &str)| {
+        (i > 0 && matches!(text.as_bytes()[i - 1], b'$' | b'@')).then(|| i - 1)
+    };
+    text.match_indices('{').find_map(before_brace)
+}
+
 fn has_variable(text: &str) -> bool {
-    text.contains("${")
+    next_opening(text).is_some()
 }
 
 impl Design {

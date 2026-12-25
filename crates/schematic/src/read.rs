@@ -238,6 +238,16 @@ impl Reader<'_> {
                     .map(|c| doc.children(c).map(|x| doc.text(x).into_owned()).collect())
                     .collect()
             }),
+            footprints: doc.find(n, "associated_footprints").map_or(Vec::new(), |f| {
+                doc.find_all(f, "footprint")
+                    .map(|f| (self.text(f, 0), self.text_of(f, "map")))
+                    .collect()
+            }),
+            pin_maps: doc.find(n, "pin_maps").map_or(Vec::new(), |m| {
+                doc.find_all(m, "pin_map")
+                    .map(|m| PinMap { name: self.text(m, 0), entries: self.pairs(m, "entry") })
+                    .collect()
+            }),
             name,
         };
         for p in doc.find_all(n, "property") {
@@ -259,6 +269,11 @@ impl Reader<'_> {
             s.pins.extend(doc.find_all(part, "pin").map(|p| self.lib_pin(p, unit, body)));
         }
         s
+    }
+
+    /// The two texts in every child called `head`.
+    fn pairs(&self, n: NodeId, head: &str) -> Vec<(String, String)> {
+        self.doc.find_all(n, head).map(|e| (self.text(e, 0), self.text(e, 1))).collect()
     }
 
     fn lib_pin(&self, n: NodeId, unit: u32, body: u32) -> LibPin {
@@ -315,6 +330,14 @@ impl Reader<'_> {
                 .find_all(n, "pin")
                 .filter_map(|p| Some((self.text(p, 0), self.text(doc.find(p, "alternate")?, 0))))
                 .collect(),
+            pin_map: doc.find(n, "pin_map_override").map_or(PinMapChoice::default(), |o| {
+                let mode = self.text_of(o, "mode");
+                PinMapChoice {
+                    none: mode == "identity",
+                    map: (mode == "named_map").then(|| self.text_of(o, "map")),
+                    entries: self.pairs(o, "edit"),
+                }
+            }),
         }
     }
 

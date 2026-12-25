@@ -42,6 +42,28 @@ pub struct LibSymbol {
     pub same_number_joined: bool,
     /// Groups of pin numbers that are joined inside the part.
     pub jumpers: Vec<Vec<String>>,
+    /// Footprints, and the name of the pin map that goes with each. The name can be empty.
+    pub footprints: Vec<(String, String)>,
+    pub pin_maps: Vec<PinMap>,
+}
+
+/// Which pads the pins go to, for footprints that number them in their own way.
+#[derive(Debug, Clone)]
+pub struct PinMap {
+    pub name: String,
+    /// Pin number and pad number.
+    pub entries: Vec<(String, String)>,
+}
+
+/// What one symbol has to say about its pin map.
+#[derive(Debug, Clone, Default)]
+pub struct PinMapChoice {
+    /// Pins and pads have the same numbers, whatever the library says.
+    pub none: bool,
+    /// Goes before the map that fits the footprint.
+    pub map: Option<String>,
+    /// Go before every map.
+    pub entries: Vec<(String, String)>,
 }
 
 /// Whether a symbol names a net, and how far that name reaches.
@@ -140,6 +162,7 @@ pub struct Symbol {
     pub instances: Vec<SymbolInstance>,
     /// Pin number and the name of the alternate function chosen for it.
     pub alternates: Vec<(String, String)>,
+    pub pin_map: PinMapChoice,
 }
 
 impl Symbol {

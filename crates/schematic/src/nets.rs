@@ -631,21 +631,23 @@ impl Graph<'_> {
             i += 1;
         }
 
-        let depth = |g: &Self, id: GroupId| g.design.sheets[g.groups[id].sheet].depth;
+        // A global name reads the same wherever it is.
+        let depth = |g: &Self, id: GroupId| match g.groups[id].strength() {
+            Strength::GlobalPower | Strength::GlobalLabel => 0,
+            _ => g.design.sheets[g.groups[id].sheet].depth,
+        };
         let mut best = id;
-        if self.groups[id].strength() < Strength::GlobalPower {
-            for &c in &visited[1..] {
-                let (ours, theirs) = (self.groups[best].strength(), self.groups[c].strength());
-                let strong = theirs >= Strength::HierarchicalLabel;
-                let best_strong = ours >= Strength::HierarchicalLabel;
-                let (depth, best_depth) = (depth(self, c), depth(self, best));
-                let better = (strong && !best_strong)
-                    || (strong && theirs > ours)
-                    || (strong && theirs == ours && depth < best_depth)
-                    || (theirs == ours && depth <= best_depth && self.name(c) < self.name(best));
-                if better {
-                    best = c;
-                }
+        for &c in &visited[1..] {
+            let (ours, theirs) = (self.groups[best].strength(), self.groups[c].strength());
+            let strong = theirs >= Strength::HierarchicalLabel;
+            let best_strong = ours >= Strength::HierarchicalLabel;
+            let (depth, best_depth) = (depth(self, c), depth(self, best));
+            let better = (strong && !best_strong)
+                || (strong && theirs > ours)
+                || (strong && theirs == ours && depth < best_depth)
+                || (theirs == ours && depth <= best_depth && self.name(c) < self.name(best));
+            if better {
+                best = c;
             }
         }
         let conn = self.groups[best].conn;
@@ -833,7 +835,7 @@ fn nodes(design: &Design, items: &[(usize, Item)]) -> Vec<Node> {
             continue;
         }
         let Some(p) = design.pin(part, pin as usize) else { continue };
-        nodes.extend(stacked_numbers(&p.pin.number).into_iter().map(|number| Node {
+        nodes.extend(stacked_numbers(&design.pad(part, &p.pin.number)).into_iter().map(|number| Node {
             reference: part.reference.clone(),
             pin: number,
             name: p.name.to_owned(),

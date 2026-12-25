@@ -7,6 +7,7 @@
 mod bus;
 mod connection;
 mod design;
+mod formula;
 mod island;
 mod markup;
 mod model;

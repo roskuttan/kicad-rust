@@ -389,7 +389,10 @@ pub fn pin_net_name(
     if reference.is_empty() || reference.ends_with('?') {
         // Several parts can be `R?`, so the identifier has to tell them apart.
         let uuid = &design.symbol(part).uuid;
-        return format!("{start}({reference}{}{uuid}-Pad{pad})", if reference.is_empty() { "" } else { "-" });
+        if reference.is_empty() {
+            return format!("{start}({uuid}-Pad{pad})");
+        }
+        return format!("{start}({reference}-{:08x}-Pad{pad})", short_id(uuid));
     }
     if p.pin.name.is_empty() || p.pin.name == p.pin.number {
         return format!("{start}({reference}-Pad{pad})");
@@ -403,6 +406,18 @@ pub fn pin_net_name(
         return format!("{start}({whole}-{name}-Pad{pad})");
     }
     format!("{start}({whole}-{name})")
+}
+
+/// The hash KiCad takes from a UUID, which is the one of the Boost library.
+fn short_id(uuid: &str) -> u32 {
+    let digits = uuid.bytes().filter_map(|b| (b as char).to_digit(16));
+    // The time stamps of old files are the last digits of a UUID.
+    let value = digits.fold(0u128, |v, d| v << 4 | d as u128);
+    let mix = |seed: u64, byte: u8| {
+        let added = (byte as u64 + 0x9e37_79b9).wrapping_add(seed << 6).wrapping_add(seed >> 2);
+        seed ^ added
+    };
+    value.to_be_bytes().into_iter().fold(0, mix) as u32
 }
 
 /// The pads behind one drawn pin: `[1-3,A7]` is 1, 2, 3 and A7.

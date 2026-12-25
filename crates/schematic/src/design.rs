@@ -144,6 +144,33 @@ impl Design {
         Some(symbol.place(index, page.lib(symbol)?.pins.get(index)?))
     }
 
+    /// The pad or stack of pads that a pin goes to, which its symbol may map to other numbers.
+    pub fn pad(&self, part: &Part, number: &str) -> String {
+        let page = self.page(part.sheet);
+        let symbol = &page.symbols[part.symbol];
+        let choice = &symbol.pin_map;
+        let of_pin = |entries: &[(String, String)]| {
+            entries.iter().find(|(pin, _)| pin == number).map(|(_, pad)| pad.clone())
+        };
+        let Some(lib) = page.lib(symbol).filter(|_| !choice.none) else {
+            return number.to_owned();
+        };
+        let named = |name: &str| lib.pin_maps.iter().find(|m| m.name == name);
+        let fitting = || {
+            let (_, map) = lib.footprints.first().and_then(|_| {
+                let footprint = self.symbol_value(symbol, symbol.field("Footprint")?, part.sheet);
+                lib.footprints.iter().find(|(name, _)| *name == footprint)
+            })?;
+            named(map)
+        };
+        of_pin(&choice.entries)
+            .or_else(|| {
+                let map = choice.map.as_deref().and_then(named).or_else(fitting)?;
+                of_pin(&map.entries)
+            })
+            .unwrap_or_else(|| number.to_owned())
+    }
+
     /// The reference with the unit behind it, if the part is one of several units.
     pub fn reference_with_unit(&self, part: &Part) -> String {
         let page = self.page(part.sheet);
