@@ -12,6 +12,7 @@ mod netlist;
 mod number;
 mod place;
 mod roles;
+mod route;
 mod roundtrip;
 mod script;
 mod serve;
@@ -60,6 +61,10 @@ ecad: tools for KiCad boards and schematics
       --why                     say for each part why it goes there
       --all                     also move connectors and holes that are on the board
       --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
+  ecad route BOARD [-o FILE]    make all connections that are missing, and pour the zones
+      --again                   take the old tracks off first, but for locked ones
+      --seconds NUMBER          stop then, with what is good so far
+      --cores NUMBER            use only so many processor cores
   ecad intent BOARD             what each net carries: USB, clocks, supplies and their currents
   ecad widths BOARD [--gap MM]  the layer stack, and track widths for usual impedances
   ecad script FILE SCRIPT       read and change a board or a schematic with a script; \"-\" reads
@@ -94,6 +99,7 @@ fn main() -> ExitCode {
         ["roles", board, options @ ..] => roles::run(board, options),
         ["advice", board] => advice::run(board),
         ["arrange", board, options @ ..] => arrange::run(board, options),
+        ["route", board, options @ ..] => route::run(board, options),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),
         ["script", "--guide"] => {
