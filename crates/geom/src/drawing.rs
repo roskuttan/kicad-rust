@@ -35,7 +35,7 @@ pub struct Stroke {
     pub style: LineStyle,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum LineStyle {
     #[default]
     Solid,

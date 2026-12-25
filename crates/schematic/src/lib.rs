@@ -17,6 +17,7 @@ mod motion;
 mod netlist;
 mod nets;
 mod read;
+mod tidy;
 mod variables;
 
 pub use classes::Classes;

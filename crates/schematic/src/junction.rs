@@ -99,6 +99,35 @@ impl Page {
     /// Where three wires or buses meet without a junction. Older files leave these out, and new
     /// wires can make them.
     pub fn missing_junctions(&self) -> Vec<Pt> {
+        let here = self.meetings();
+        let lines = Lines::new(&self.lines);
+        let missing = |(p, h): &(&Pt, &Here)| {
+            !h.dot && self.meet(&lines, **p, h, false).is_some_and(|m| m.takes_dot)
+        };
+        let mut found: Vec<Pt> = here.iter().filter(missing).map(|(p, _)| *p).collect();
+        found.sort_by_key(|p| (p.x, p.y));
+        found
+    }
+
+    /// Junctions where nothing meets or crosses.
+    pub(crate) fn useless_junctions(&self) -> HashSet<Pt> {
+        let here = self.meetings();
+        let lines = Lines::new(&self.lines);
+        let useless = |p: &Pt| !self.meet(&lines, *p, &here[p], true).is_some_and(|m| m.takes_dot);
+        self.junctions.iter().map(|j| j.at).filter(useless).collect()
+    }
+
+    /// Those of these places where at least three wires, or wires and pins, meet, and whether
+    /// a junction belongs there.
+    pub(crate) fn junctions_at(&self, places: HashSet<Pt>) -> HashMap<Pt, bool> {
+        let here = self.meetings();
+        let lines = Lines::new(&self.lines);
+        let meet = |p: Pt| Some((p, self.meet(&lines, p, here.get(&p)?, false)?.takes_dot));
+        places.into_iter().filter_map(meet).collect()
+    }
+
+    /// Every place where something ends.
+    fn meetings(&self) -> HashMap<Pt, Here> {
         let mut here: HashMap<Pt, Here> = HashMap::new();
         // Pins that stay open connect to nothing.
         let pins =
@@ -129,42 +158,41 @@ impl Page {
         for j in &self.junctions {
             here.entry(j.at).or_default().dot = true;
         }
-        let lines = Lines::new(&self.lines);
-        let mut found: Vec<Pt> = here
-            .iter()
-            .filter(|(p, h)| self.needs_junction(&lines, **p, h))
-            .map(|(p, _)| *p)
-            .collect();
-        found.sort_by_key(|p| (p.x, p.y));
-        found
+        here
     }
 
-    fn needs_junction(&self, lines: &Lines, p: Pt, h: &Here) -> bool {
-        if h.dot {
-            return false;
-        }
+    /// Whether three or more ways meet at a point. With `crossings`, wires that cross count too.
+    fn meet(&self, lines: &Lines, p: Pt, h: &Here, crossings: bool) -> Option<Meeting> {
         let (mut wires, mut buses) = (Ways::default(), Ways::default());
         for l in lines.through(p) {
             let ways = if l.is_bus { &mut buses } else { &mut wires };
             ways.add(l, p);
         }
-        if wires.ends.len() < 3 && buses.ends.len() < 3 {
+        if !h.dot && !crossings && wires.ends.len() < 3 && buses.ends.len() < 3 {
             wires.join_straight();
             buses.join_straight();
         }
         let ending_buses = buses.ends.len();
         wires.others = h.parts + h.entries;
         buses.others = h.entries;
-        wires.stops = h.parts > 0 || h.labels || h.entries > 0;
-        buses.stops = h.bus_labels || h.entries > 0;
+        wires.stops = crossings || h.parts > 0 || h.labels || h.entries > 0;
+        buses.stops = crossings || h.bus_labels || h.entries > 0;
         let (w, b) = (wires.count(), buses.count());
         if w < 3 && b < 3 {
-            return false;
+            return None;
         }
         let beside_entry = h.entries > 0 || self.bus_entries.iter().any(|e| near(e, p));
         // An entry with one wire is no junction, nor is the place where it leaves its bus.
-        !beside_entry || (w > 2 && b == 1) || (b - h.entries.min(b) >= 3 && ending_buses >= 1)
+        let takes_dot =
+            !beside_entry || (w > 2 && b == 1) || (b - h.entries.min(b) >= 3 && ending_buses >= 1);
+        Some(Meeting { takes_dot })
     }
+}
+
+/// A place where three or more ways meet.
+struct Meeting {
+    /// Whether a junction belongs there.
+    takes_dot: bool,
 }
 
 fn near(e: &BusEntry, p: Pt) -> bool {
