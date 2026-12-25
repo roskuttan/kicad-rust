@@ -58,6 +58,7 @@ fn print(f: &Finding<Kind>) {
     for i in f.items.iter().take(MOST_ITEMS) {
         println!("    {} at {}, {}", i.name, mm(i.at.x), mm(i.at.y));
     }
+    f.details.iter().for_each(|d| println!("    {d}"));
     if f.items.len() > MOST_ITEMS {
         println!("    and {} more", f.items.len() - MOST_ITEMS);
     }
@@ -78,5 +79,6 @@ fn to_json(f: &Finding<Kind>) -> Value {
         "wanted": f.wanted.map(mm),
         "actual": f.actual.map(mm),
         "path": path,
+        "details": f.details,
     })
 }
