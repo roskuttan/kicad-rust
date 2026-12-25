@@ -1,7 +1,8 @@
 //! Power MOSFETs with the vertical structure that LTspice calls VDMOS.
 
 use super::diode::{Junction, Law};
-use super::junction::{Block, Warmth, initial, limit_drain, limit_gate};
+use super::junction::{Block, Warmth, initial};
+use super::mosfet::limit;
 use super::{Device, Setup};
 use crate::matrix::Complex;
 use crate::state::{Goal, Phase, Sim, SmallSignal, State};
@@ -252,19 +253,6 @@ impl Vdmos {
     }
 }
 
-/// Keeps changes small. Which voltage at the gate counts depends on the direction of the current.
-pub fn limit(gs: f64, ds: f64, old_gs: f64, old_ds: f64, threshold: f64) -> [f64; 2] {
-    let gd = gs - ds;
-    if old_ds >= 0.0 {
-        let gs = limit_gate(gs, old_gs, threshold);
-        [gs, limit_drain(gs - gd, old_ds)]
-    } else {
-        let gd = limit_gate(gd, old_gs - old_ds, threshold);
-        let ds = -limit_drain(gd - gs, -old_ds);
-        [gd + ds, ds]
-    }
-}
-
 impl Device for Vdmos {
     fn load(&mut self, sim: &mut Sim) {
         let start = self.start[0].map_or_else(
@@ -292,31 +280,12 @@ impl Device for Vdmos {
             return;
         }
 
-        // The charges follow from the capacitances step by step.
-        let mut charges = [(0.0, 0.0); 2];
-        if sim.goal == Goal::Transient {
-            let (last_gs, last_ds) = (sim.last(state + GS), sim.last(state + DS));
-            let gate_drain = half_gd + sim.last(state + HALF_GD);
-            let parts = [
-                (CHARGE_GS, gs - last_gs, self.law.gate_source),
-                (CHARGE_GD, gd - (last_gs - last_ds), gate_drain),
-            ];
-            for ((at, change, capacitance), rate) in parts.into_iter().zip(&mut charges) {
-                let charge = match sim.phase {
-                    Phase::First => sim.last(state + at),
-                    Phase::Predict => sim.predicted(state + at),
-                    _ => sim.last(state + at) + change * capacitance,
-                };
-                if sim.phase == Phase::First {
-                    *sim.now(state + at) = charge;
-                } else {
-                    *rate = (sim.charge(state + at, charge), sim.ag[0] * capacitance);
-                }
-            }
-        } else {
-            *sim.now(state + CHARGE_GS) = gs * self.law.gate_source;
-            *sim.now(state + CHARGE_GD) = gd * 2.0 * half_gd;
-        }
+        let (last_gs, last_ds) = (sim.last(state + GS), sim.last(state + DS));
+        let before = if sim.goal == Goal::Transient { sim.last(state + HALF_GD) } else { half_gd };
+        let charges = [
+            sim.grow(state + CHARGE_GS, gs, gs - last_gs, self.law.gate_source),
+            sim.grow(state + CHARGE_GD, gd, gd - (last_gs - last_ds), half_gd + before),
+        ];
         *sim.now(state + HALF_GD) = half_gd;
         *sim.now(state + GS) = gs;
         *sim.now(state + DS) = ds;

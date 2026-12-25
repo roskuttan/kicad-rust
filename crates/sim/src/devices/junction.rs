@@ -160,6 +160,24 @@ impl Sim {
         self.goal == Goal::Transient || self.phase == Phase::SmallSignal
     }
 
+    /// Follows a charge whose capacitance changes with the voltage: each step adds its part. Gives
+    /// the current into it and the slope of that.
+    pub fn grow(&mut self, state: State, now: f64, change: f64, capacitance: f64) -> (f64, f64) {
+        if self.goal != Goal::Transient {
+            *self.now(state) = now * capacitance;
+            return (0.0, 0.0);
+        }
+        let charge = match self.phase {
+            Phase::First => {
+                *self.now(state) = self.last(state);
+                return (0.0, 0.0);
+            }
+            Phase::Predict => self.predicted(state),
+            _ => self.last(state) + change * capacitance,
+        };
+        (self.charge(state, charge), self.ag[0] * capacitance)
+    }
+
     /// Keeps the change of a junction's voltage so small that its current does not explode.
     pub fn limit_junction(&mut self, new: f64, old: f64, vt: f64, critical: f64) -> f64 {
         let limited = limit_junction(new, old, vt, critical);
@@ -333,6 +351,17 @@ impl Warmth {
         1.0 + linear * self.rise + quadratic * self.rise * self.rise
     }
 
+    /// A potential in silicon at this temperature.
+    pub fn potential(&self, potential: f64) -> f64 {
+        self.junction(potential, 0.0).0
+    }
+
+    /// The factor for saturation currents that follows from silicon alone.
+    pub fn silicon(&self) -> f64 {
+        let part = |temperature: f64| gap(temperature) / (BOLTZMANN / CHARGE * temperature);
+        (part(self.nominal) - part(self.temperature)).exp()
+    }
+
     /// The potential and the factor for the capacitance of a junction.
     pub fn junction(&self, potential: f64, grading: f64) -> (f64, f64) {
         let base = (potential - self.nominal_shift) / (self.nominal / REFERENCE);
@@ -350,11 +379,15 @@ impl Warmth {
     }
 }
 
+/// The energy gap of silicon in electron volts.
+pub fn gap(temperature: f64) -> f64 {
+    1.16 - 7.02e-4 * temperature * temperature / (temperature + 1108.0)
+}
+
 /// How far the potential of a silicon junction moves with temperature.
 fn shift(temperature: f64) -> f64 {
     let vt = BOLTZMANN / CHARGE * temperature;
-    let gap = 1.16 - 7.02e-4 * temperature * temperature / (temperature + 1108.0);
-    let arg = -gap / (2.0 * BOLTZMANN * temperature) + 1.1150877 / (BOLTZMANN * 2.0 * REFERENCE);
+    let arg = -gap(temperature) / (2.0 * BOLTZMANN * temperature) + 1.1150877 / (BOLTZMANN * 2.0 * REFERENCE);
     -2.0 * vt * (1.5 * (temperature / REFERENCE).ln() + CHARGE * arg)
 }
 

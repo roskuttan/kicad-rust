@@ -4,6 +4,7 @@
 //! [`Simulation`] runs the analyses.
 
 mod devices;
+mod dual;
 mod engine;
 mod matrix;
 mod random;

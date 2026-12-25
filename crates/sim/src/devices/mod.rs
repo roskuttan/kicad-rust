@@ -4,10 +4,14 @@
 //! side. The equations of the semiconductors are those of ngspice.
 
 mod bipolar;
+mod channel;
 mod diode;
 mod formula;
 mod gain;
+mod jfet;
 mod junction;
+mod line;
+mod mosfet;
 mod passive;
 mod source;
 mod switch;
@@ -216,6 +220,8 @@ impl<'a> Setup<'a> {
             | Kind::CurrentByCurrent { .. } => Box::new(gain::Gain::new(self, at, element)),
             Kind::Diode => Box::new(diode::Diode::new(self, element)),
             Kind::Bipolar => Box::new(bipolar::Bipolar::new(self, element)?),
+            Kind::JunctionFet => Box::new(jfet::JunctionFet::new(self, element)?),
+            Kind::Line => Box::new(line::Line::new(self, element)?),
             Kind::Mosfet => self.mosfet(element)?,
             Kind::Switch { on } => Box::new(switch::Switch::new(self, element, None, *on)),
             Kind::CurrentSwitch { through, on } => {
@@ -230,8 +236,8 @@ impl<'a> Setup<'a> {
         if kind.starts_with("vdmos") {
             return Ok(Box::new(vdmos::Vdmos::new(self, element)));
         }
-        let level = self.model(element).or("level", 1.0);
-        Err(format!("MOSFET models of level {level} are not supported yet"))
+        let level = self.model(element).or("level", 1.0) as i64;
+        Ok(Box::new(mosfet::Mosfet::new(self, element, level)?))
     }
 
     pub fn pair(&mut self, a: usize, b: usize) -> Pair {
@@ -257,6 +263,12 @@ impl<'a> Setup<'a> {
     /// A node inside a device.
     pub fn inner_node(&mut self, element: &Element, name: &str) -> usize {
         self.unknowns.push(Unknown::Voltage(format!("{}#{name}", element.name)));
+        self.unknowns.len() - 1
+    }
+
+    /// A current inside a device.
+    pub fn inner_current(&mut self, element: &Element, name: &str) -> usize {
+        self.unknowns.push(Unknown::Current(format!("{}#{name}", element.name)));
         self.unknowns.len() - 1
     }
 
