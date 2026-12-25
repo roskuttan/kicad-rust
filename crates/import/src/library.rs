@@ -1,11 +1,13 @@
 //! A library of another program.
 
 use crate::board::{Board, Footprint, Layer, Text};
-use crate::schematic::{HAlign, Symbol, SymbolThing, VAlign};
+use crate::motion::Sides;
+use crate::schematic::{Field, HAlign, Part, Power, Symbol, SymbolThing, VAlign};
 use crate::write::{footprint_docs, library_name, symbol_doc};
-use crate::{Level, Models, Report, motion};
+use crate::{Import, Level, Models, Report, motion};
 use ecad_geom::{Pt, Rect, pt};
 use ecad_sexpr::Doc;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Symbols and footprints that belong to no design.
 #[derive(Clone, Debug, Default)]
@@ -23,29 +25,29 @@ pub struct Library {
 impl Library {
     /// Adds the footprints of a board that was made of a library. Those with a name that is there
     /// already get another one, unless they are the same.
-    pub fn add_footprints(&mut self, board: Board, models: Models) {
+    /// Gives the name that each of them has here.
+    pub fn add_footprints(&mut self, mut board: Board, models: Models) -> Vec<String> {
         let names: Vec<(String, String)> = models
             .into_files()
             .into_iter()
             .map(|(name, content)| (name.clone(), self.models.add(&name, content)))
             .collect();
-        let mut new = board.footprints;
-        for f in &mut new {
+        let new = std::mem::take(&mut board.footprints);
+        if self.board.footprints.is_empty() {
+            self.board = board;
+        }
+        let mut out = Vec::new();
+        for mut f in new {
             for m in &mut f.models {
                 if let Some((_, ours)) = names.iter().find(|(n, _)| *n == m.file) {
                     m.file.clone_from(ours);
                 }
             }
-        }
-        if self.board.footprints.is_empty() {
-            self.board = Board { footprints: new, ..Board { footprints: Vec::new(), ..board } };
-            return;
-        }
-        for mut f in new {
             let there = |name: &str| {
                 self.board.footprints.iter().find(|o| o.name.eq_ignore_ascii_case(name))
             };
             if there(&f.name).is_some_and(|o| *o == f) {
+                out.push(f.name);
                 continue;
             }
             if there(&f.name).is_some() {
@@ -55,8 +57,36 @@ impl Library {
                 self.report.item(Level::Changed, text, free.as_str());
                 f.name = free;
             }
+            out.push(f.name.clone());
             self.board.footprints.push(f);
         }
+        out
+    }
+
+    /// Adds the parts of another library. Symbols get another name if theirs is there already.
+    pub fn add(&mut self, other: Library) {
+        let Library { symbols, board, models, report, .. } = other;
+        let before: Vec<String> = board.footprints.iter().map(|f| f.name.clone()).collect();
+        let after = self.add_footprints(board, models);
+        let names: HashMap<String, String> = before.into_iter().zip(after).collect();
+        for mut s in symbols {
+            for f in s.fields.iter_mut().filter(|f| f.name == "Footprint") {
+                if let Some(new) = names.get(&f.value) {
+                    f.value.clone_from(new);
+                }
+            }
+            let there =
+                |name: &str| self.symbols.iter().find(|o| o.name.eq_ignore_ascii_case(name));
+            if there(&s.name).is_some_and(|o| *o == s) {
+                continue;
+            }
+            if there(&s.name).is_some() {
+                let free = (2..).map(|i| format!("{}_{i}", s.name)).find(|n| there(n).is_none());
+                s.name = free.unwrap_or_default();
+            }
+            self.symbols.push(s);
+        }
+        self.report.append(report);
     }
 
     /// The symbols by their names in KiCad's way of writing them, each in a library of its own.
@@ -67,6 +97,100 @@ impl Library {
     /// The footprints by their names. They name their 3D models without a folder.
     pub fn footprint_docs(&self) -> Vec<(String, Doc)> {
         footprint_docs(&self.board)
+    }
+}
+
+impl Import {
+    /// The parts of a design: every footprint once, and every symbol once for each footprint it is
+    /// used with.
+    pub fn into_library(self) -> Library {
+        let mut out = Library { source: self.source, ..Library::default() };
+        let mut names: HashMap<String, String> = HashMap::new();
+        for mut board in self.board.into_iter().chain(self.footprints) {
+            let sides = Sides::of(&board);
+            let all: Vec<Footprint> = std::mem::take(&mut board.templates)
+                .into_iter()
+                .chain(std::mem::take(&mut board.footprints))
+                // Holes and pads of the board itself are no parts.
+                .filter(|f| !(f.board_only && f.not_in_bom) && !f.pads.is_empty())
+                .collect();
+            for f in all {
+                let link = format!("{}:{}", f.library, f.name);
+                if names.contains_key(&link) {
+                    continue;
+                }
+                let mut own = f.for_library(&sides);
+                own.library.clear();
+                own.key.clone_from(&own.name);
+                (own.sheet_name, own.sheet_file) = Default::default();
+                (own.filters, own.units, own.classes) = Default::default();
+                (own.board_only, own.not_fitted) = (false, false);
+                for p in &mut own.pads {
+                    p.net = 0;
+                    (p.pin_name, p.pin_kind) = Default::default();
+                }
+                let one = Board {
+                    footprints: vec![own],
+                    layers: board.layers.clone(),
+                    nets: vec![String::new()],
+                    precision: board.precision,
+                    ..Board::default()
+                };
+                let name = out.add_footprints(one, Models::default()).pop();
+                names.insert(link, name.unwrap_or_default());
+            }
+        }
+        for (name, content) in self.models {
+            out.models.add(&name, content);
+        }
+        let Some(s) = self.schematic else { return out };
+        let mut uses: BTreeMap<(usize, &str), Vec<&Part>> = BTreeMap::new();
+        for p in s.pages.iter().flat_map(|p| &p.parts) {
+            if s.symbols[p.symbol].power == Power::No {
+                uses.entry((p.symbol, p.field("Footprint"))).or_default().push(p);
+            }
+        }
+        // Parts that are on no board say less about a symbol than the others.
+        let linked: HashSet<usize> =
+            uses.keys().filter(|(_, link)| names.contains_key(*link)).map(|(s, _)| *s).collect();
+        uses.retain(|(s, link), _| names.contains_key(*link) || !linked.contains(s));
+        let mut taken = HashSet::new();
+        for ((symbol, link), parts) in &uses {
+            let mut own = s.symbols[*symbol].clone();
+            let footprint = names.get(*link).cloned().unwrap_or_default();
+            let several = uses.keys().filter(|(other, _)| other == symbol).count() > 1;
+            if several && !footprint.is_empty() {
+                own.name = format!("{} {footprint}", own.name);
+            }
+            let first = own.name.clone();
+            for i in 2.. {
+                if taken.insert(own.name.to_lowercase()) {
+                    break;
+                }
+                own.name = format!("{first}_{i}");
+            }
+            // What all of them say is a part of the symbol.
+            for f in parts[0].fields.iter().filter(|f| f.name != "Reference") {
+                let same = parts.iter().all(|p| p.field(&f.name) == f.value);
+                let value = match f.name.as_str() {
+                    "Footprint" => footprint.clone(),
+                    "Value" if !same => first.clone(),
+                    _ if !same => continue,
+                    _ => f.value.clone(),
+                };
+                match own.fields.iter_mut().find(|o| o.name == f.name) {
+                    Some(o) => o.value = value,
+                    None => own.fields.push(Field {
+                        name: f.name.clone(),
+                        value,
+                        hidden: true,
+                        ..Field::default()
+                    }),
+                }
+            }
+            out.symbols.push(own);
+        }
+        out
     }
 }
 

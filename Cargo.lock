@@ -638,15 +638,20 @@ dependencies = [
 name = "ecad-autoroute"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
  "ecad-board",
  "ecad-compute",
  "ecad-connect",
  "ecad-fill",
  "ecad-geom",
+ "ecad-guide",
+ "ecad-intent",
  "ecad-poly",
+ "ecad-roles",
  "ecad-rules",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-signal",
  "rayon",
  "serde_json",
 ]
@@ -839,6 +844,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-easyeda"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "ecad-project",
+ "ecad-sexpr",
+ "ecad-text",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "ecad-edit"
 version = "0.1.0"
 dependencies = [
@@ -936,6 +956,7 @@ dependencies = [
  "ecad-altium",
  "ecad-board",
  "ecad-eagle",
+ "ecad-easyeda",
  "ecad-erc",
  "ecad-fill",
  "ecad-import",

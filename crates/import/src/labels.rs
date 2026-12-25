@@ -109,6 +109,34 @@ pub fn raise(page: &mut Page, symbols: &[Symbol], shared: &HashSet<String>, kind
     }
 }
 
+/// Moves labels that stand somewhere on a wire to its end, if nothing else is there. Then no wire
+/// ends without anything, which KiCad would point out.
+pub fn move_to_ends(page: &mut Page, symbols: &[Symbol]) {
+    let mut ends: HashMap<Pt, usize> = HashMap::new();
+    for p in page.wires.iter().flat_map(|w| [w.from, w.to]) {
+        *ends.entry(p).or_default() += 1;
+    }
+    let mut taken = pins(page, symbols);
+    taken.extend(page.labels.iter().map(|l| l.at));
+    for l in page.labels.iter_mut().filter(|l| l.kind == LabelKind::Local) {
+        let free = |p: &Pt| ends.get(p) == Some(&1) && !taken.contains(p);
+        let of_wire = page.wires.iter().filter(|w| !w.bus && touches(w, l.at));
+        let near = |(p, _): &(Pt, Pt)| p.distance(l.at);
+        let all = of_wire.flat_map(|w| [(w.from, w.to), (w.to, w.from)]).filter(|(p, _)| free(p));
+        let Some((end, other)) = all.min_by(|a, b| near(a).total_cmp(&near(b))) else { continue };
+        // Labels at the other end or on a pin are where they should be.
+        if ends.contains_key(&l.at) {
+            continue;
+        }
+        let back = Way::of(other - end);
+        if back.is_vertical() == l.way.is_vertical() {
+            l.way = back;
+        }
+        l.at = end;
+        taken.insert(end);
+    }
+}
+
 /// Labels this far from where they were are still where one looks for them.
 const NEARBY: Nm = 20_000_000;
 /// The length of a wire that only leads to a label.
@@ -395,6 +423,22 @@ mod tests {
             style: TextStyle::default(),
         };
         Page { wires: vec![wire], labels: vec![label.clone(), label], ..Page::default() }
+    }
+
+    #[test]
+    fn labels_move_to_ends() {
+        let (a, b) = (pt(0, 0), pt(10_000_000, 0));
+        let mut one = page(a, b);
+        one.labels.truncate(1);
+        one.labels[0].at = pt(7_000_000, 0);
+        one.no_connects.push(a);
+        move_to_ends(&mut one, &[]);
+        assert_eq!((one.labels[0].at, one.labels[0].way), (b, Way::Left));
+        // Both ends are taken.
+        one.labels[0].at = pt(5_000_000, 0);
+        one.no_connects.push(b);
+        move_to_ends(&mut one, &[]);
+        assert_eq!(one.labels[0].at, pt(5_000_000, 0));
     }
 
     #[test]

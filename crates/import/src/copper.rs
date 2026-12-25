@@ -35,8 +35,7 @@ pub fn polygon_pad(p: &Polygon, layer: Layer, number: &str, net: Net) -> Pad {
 
 impl Footprint {
     /// Copper that is drawn so that it touches a pad becomes a pad with the same number. Where it
-    /// touches several, those are joined on purpose. This is for footprints of a library, which
-    /// know no nets.
+    /// touches several with different nets, or in a library, those are joined on purpose.
     pub fn join_copper(&mut self) {
         let mut layers: Vec<Layer> =
             self.drawings.iter().flat_map(|d| d.layers.iter()).filter(|l| l.is_copper()).collect();
@@ -53,9 +52,11 @@ impl Footprint {
             all.simplify();
             for shape in all.polygons {
                 let own = PolySet { polygons: vec![shape] };
-                let numbers = self.touched(&own, layer);
-                if let [number] = numbers.as_slice() {
-                    let pad = polygon_pad(&own.polygons[0], layer, number, 0);
+                let (numbers, nets) = self.touched(&own, layer);
+                if let ([number, others @ ..], [net]) = (numbers.as_slice(), nets.as_slice())
+                    && (others.is_empty() || *net != 0)
+                {
+                    let pad = polygon_pad(&own.polygons[0], layer, number, *net);
                     self.pads.push(pad);
                     continue;
                 }
@@ -69,15 +70,19 @@ impl Footprint {
         }
     }
 
-    /// The numbers of the pads that some copper touches.
-    fn touched(&self, area: &PolySet, layer: Layer) -> Vec<String> {
-        let on = |p: &&Pad| p.layers.contains(layer) && touch(area, &p.area_on(layer));
-        let mut numbers: Vec<String> =
-            self.pads.iter().filter(on).map(|p| p.number.clone()).collect();
-        numbers.retain(|n| !n.is_empty());
+    /// The numbers and the nets of the pads that some copper touches.
+    fn touched(&self, area: &PolySet, layer: Layer) -> (Vec<String>, Vec<Net>) {
+        let on = |p: &&Pad| {
+            !p.number.is_empty() && p.layers.contains(layer) && touch(area, &p.area_on(layer))
+        };
+        let pads = self.pads.iter().filter(on);
+        let (mut numbers, mut nets): (Vec<String>, Vec<Net>) =
+            pads.map(|p| (p.number.clone(), p.net)).unzip();
         numbers.sort();
         numbers.dedup();
-        numbers
+        nets.sort_unstable();
+        nets.dedup();
+        (numbers, nets)
     }
 }
 
@@ -103,5 +108,10 @@ mod tests {
         assert_eq!(numbers, ["1", "2", "3", "1"]);
         assert_eq!((f.drawings.len(), f.net_ties.as_slice()), (2, &["2, 3".to_owned()][..]));
         assert!(f.pads[3].area_on(Layer::F_CU).contains(at(4)));
+        // Pads of one net are only joined by it.
+        f.pads.iter_mut().for_each(|p| p.net = 5);
+        f.net_ties.clear();
+        f.join_copper();
+        assert_eq!((f.pads.len(), f.pads[4].net, f.net_ties.len()), (5, 5, 0));
     }
 }

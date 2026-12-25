@@ -39,21 +39,6 @@ pub fn placed(n: &Node, whole: Turn) -> (bool, TextStyle) {
     style.before(turn(n.rot()).then(whole).back(), false)
 }
 
-/// Texts that are a part of a symbol are held in the middle, because they are turned in another
-/// way than those on a sheet are.
-pub fn centered(mut t: Text) -> Text {
-    let lines = t.text.lines().count().max(1) as Nm;
-    let half = (t.style.size.y + (lines - 1) * (t.style.size.y * 8 / 5)) / 2;
-    let up = match t.style.v_align {
-        VAlign::Bottom => half,
-        VAlign::Center => 0,
-        VAlign::Top => -half,
-    };
-    t.at += if t.vertical { pt(-up, 0) } else { pt(0, -up) };
-    t.style.v_align = VAlign::Center;
-    t
-}
-
 /// How exactly corners stand for a curve.
 const ERROR: f64 = 10_000.0;
 
