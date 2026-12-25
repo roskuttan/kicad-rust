@@ -41,6 +41,26 @@ pub struct Shown {
     pub mode: u16,
 }
 
+impl Shown {
+    fn way(&self) -> u16 {
+        // What a simulation found is only shown while somebody asks for it.
+        if self.name.starts_with("BiasValue ") { 0 } else { self.mode >> 8 }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        (1..=4).contains(&self.way())
+    }
+
+    pub fn shows_name(&self) -> bool {
+        matches!(self.way(), 2 | 3)
+    }
+
+    /// Whether it is about the property with this name.
+    pub fn is(&self, name: &str) -> bool {
+        self.name.trim_matches(['<', '>', ' ']).eq_ignore_ascii_case(name)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Alias {
     pub name: String,
@@ -70,6 +90,8 @@ pub struct PinAt {
     pub slot: usize,
     pub no_connect: bool,
     pub at: Pt,
+    pub id: u32,
+    pub net: u32,
     pub shown: Vec<Shown>,
 }
 
@@ -110,12 +132,32 @@ pub struct Graphic {
     pub drawing: Option<Box<Symbol>>,
 }
 
+impl Graphic {
+    /// The upper left corner of its box, if its symbol has this size.
+    pub fn corner(&self, size: Pt) -> Pt {
+        let (a, b) = self.corners;
+        // Some have their size where others have the second corner.
+        let by = pt((b.x - a.x).abs(), (b.y - a.y).abs());
+        let is_size = (b.x.abs(), b.y.abs()) == (size.x, size.y);
+        let is_far = by.x > 4 * size.x || by.y > 4 * size.y;
+        if is_size && is_far && size.x > 0 && size.y > 0 {
+            return pt(a.x.max(b.x) - self.at.x.abs(), a.y.max(b.y) - self.at.y.abs());
+        }
+        pt(a.x.min(b.x), a.y.min(b.y))
+    }
+}
+
 /// A sheet symbol.
 #[derive(Clone, Debug)]
 pub struct Block {
     pub id: u32,
     pub name: String,
     pub reference: String,
+    pub value: String,
+    /// The design it is in if that is another file, as a path on Windows.
+    pub file: String,
+    /// What it stands for.
+    pub folder: String,
     pub props: Props,
     pub at: Pt,
     pub turned: Turned,
@@ -185,9 +227,9 @@ fn pin_at(b: &mut Bytes, frame: &Frame) -> Option<PinAt> {
     }
     let slot = b.i16()?;
     let at = b.place()?;
-    b.skip(8)?;
+    let (id, net) = (b.u32()?, b.u32()?);
     let shown = b.list(shown)?;
-    Some(PinAt { slot: slot.unsigned_abs() as usize, no_connect: slot < 0, at, shown })
+    Some(PinAt { slot: slot.unsigned_abs() as usize, no_connect: slot < 0, at, id, net, shown })
 }
 
 pub fn part(b: &mut Bytes, frame: &Frame) -> Option<Part> {
@@ -307,15 +349,9 @@ pub fn block(b: &mut Bytes, frame: &Frame) -> Option<Block> {
     b.byte_is(24)?;
     let mut symbol = b.record(|b, f| Symbol::read(b, f, true))??;
     let mut props = frame.props.clone();
-    let reference;
     if b.old() {
         props.append(&mut symbol.props);
         b.skip(14)?;
-        reference = b.text()?;
-        props.push(("Value".into(), b.shared()?));
-        b.shared()?;
-        props.push(("Implementation".into(), b.shared()?));
-        b.shared()?;
     } else {
         // The last part but one of the record begins with the reference.
         let mut stops = frame.stops.clone();
@@ -323,14 +359,22 @@ pub fn block(b: &mut Bytes, frame: &Frame) -> Option<Block> {
         if let Some(stop) = stops.len().checked_sub(2).map(|i| stops[i]).filter(|s| *s >= b.at) {
             b.seek(stop)?;
         }
-        reference = b.text()?;
-        b.skip(14)?;
+    }
+    let reference = b.text()?;
+    let (value, file, folder) = (b.shared()?, b.shared()?, b.shared()?);
+    if b.old() {
+        b.shared()?;
+    } else {
+        b.skip(2)?;
     }
     let pins = b.list(pin_at)?;
     Some(Block {
         id: h.id,
         name: h.name,
         reference,
+        value,
+        file,
+        folder,
         props,
         at: h.corners.0,
         turned: h.turned,

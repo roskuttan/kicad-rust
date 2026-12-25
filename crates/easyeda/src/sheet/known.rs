@@ -4,10 +4,10 @@
 use super::part::{Body, Drawn};
 use crate::record::FAR;
 use ecad_geom::{Nm, Pt, pt};
-use ecad_import::Symbols;
 use ecad_import::schematic::{
     Field, Mirror, Pin, Power, Shape, Symbol, SymbolItem, SymbolThing, TextStyle, Turn,
 };
+use ecad_import::{Placed, Symbols};
 use std::collections::{BTreeMap, HashMap};
 
 /// Pins usually are on such steps.
@@ -16,15 +16,6 @@ const GRID: Nm = 1_270_000;
 const NEAR: Nm = 12_000;
 /// Wires find a pin that is this near.
 const NEAR_PIN: Nm = 900;
-
-/// Where a copy of a symbol is.
-#[derive(Clone, Copy, Debug)]
-pub struct Placed {
-    pub symbol: usize,
-    pub unit: u32,
-    pub at: Pt,
-    pub turn: Turn,
-}
 
 struct Known {
     /// The drawing of each unit that is on a sheet.
@@ -173,6 +164,7 @@ impl Library {
             let place = |((unit, _), (at, turn)): (&(u32, &Drawn), (Pt, Turn))| Placed {
                 symbol: *i,
                 unit: *unit,
+                style: 1,
                 at,
                 turn,
             };
@@ -185,7 +177,7 @@ impl Library {
         for (unit, d) in units {
             let (at, turn) = (middle(d), d.turn);
             known.insert(*unit, d.body.seen_from(at, turn));
-            out.push(Placed { symbol: index, unit: *unit, at, turn });
+            out.push(Placed { symbol: index, unit: *unit, style: 1, at, turn });
         }
         let symbol = symbol(name, drawn, out[0], power);
         self.all.push(Known { units: known, symbol });
