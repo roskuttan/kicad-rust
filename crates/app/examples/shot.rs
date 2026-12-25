@@ -117,9 +117,6 @@ fn key(name: &str) -> Outcome<Key> {
         ("escape", ..) => Key::Escape,
         ("enter", ..) => Key::Enter,
         ("tab", ..) => Key::Tab,
-        ("f1", ..) => Key::F1,
-        ("f8", ..) => Key::F8,
-        ("f9", ..) => Key::F9,
         ("home", ..) => Key::Home,
         ("delete", ..) => Key::Delete,
         ("down", ..) => Key::Down,
@@ -127,7 +124,9 @@ fn key(name: &str) -> Outcome<Key> {
         ("backspace", ..) => Key::Backspace,
         ("pageup", ..) => Key::PageUp,
         ("pagedown", ..) => Key::PageDown,
+        ("space", ..) => Key::Space,
         (_, Some(c), None) => Key::Letter(c),
+        (_, Some('f'), _) => Key::F(name[1..].parse()?),
         _ => return Err(format!("unknown key '{name}'").into()),
     })
 }

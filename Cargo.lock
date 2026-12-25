@@ -553,6 +553,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-arrange"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-congest",
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-barcode"
 version = "0.1.0"
 dependencies = [
@@ -575,6 +591,7 @@ dependencies = [
 name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
+ "ecad-arrange",
  "ecad-board",
  "ecad-fab",
  "ecad-geom",
@@ -588,6 +605,8 @@ dependencies = [
  "ecad-script",
  "ecad-sexpr",
  "ecad-signal",
+ "ecad-sim",
+ "ecad-simulate",
  "ecad-update",
  "png",
  "rayon",
@@ -890,8 +909,10 @@ dependencies = [
  "ecad-library",
  "ecad-project",
  "ecad-schematic",
+ "ecad-sim",
  "ecad-spice",
  "ecad-text",
+ "serde_json",
 ]
 
 [[package]]

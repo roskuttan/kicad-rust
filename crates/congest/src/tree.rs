@@ -22,8 +22,8 @@ pub struct Builder {
 }
 
 impl Builder {
-    /// Fills all but the last place of `edges`, which is as long as there are pins.
-    pub fn build<'a>(&mut self, pins: impl Iterator<Item = &'a Pin>, edges: &mut [(u32, u32)]) {
+    /// Finds for each pin the one it is connected to on the way to the first pin.
+    pub fn build<'a>(&mut self, pins: impl Iterator<Item = &'a Pin>, parents: &mut [u32]) {
         self.x.clear();
         self.y.clear();
         for p in pins {
@@ -31,8 +31,9 @@ impl Builder {
             self.y.push(p.at.y / 1000);
         }
         let n = self.x.len();
+        parents[0] = 0;
         if n == 2 {
-            edges[0] = (0, 1);
+            parents[1] = 0;
             return;
         }
         self.far.clear();
@@ -41,7 +42,7 @@ impl Builder {
         self.near.resize(n, 0);
         let mut last = 0;
         self.far[0] = -1;
-        for edge in &mut edges[..n - 1] {
+        for _ in 1..n {
             let (x, y) = (self.x[last], self.y[last]);
             let places = self.x.iter().zip(&self.y);
             for ((far, near), (&px, &py)) in self.far.iter_mut().zip(&mut self.near).zip(places) {
@@ -56,7 +57,7 @@ impl Builder {
                     (best, next) = (far, i);
                 }
             }
-            *edge = (self.near[next], next as u32);
+            parents[next] = self.near[next];
             self.far[next] = -1;
             last = next;
         }

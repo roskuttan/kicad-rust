@@ -27,10 +27,15 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
-    F1,
-    F5,
-    F8,
-    F9,
+    /// F1 to F12.
+    F(u8),
+}
+
+impl Key {
+    pub const F1: Key = Key::F(1);
+    pub const F5: Key = Key::F(5);
+    pub const F8: Key = Key::F(8);
+    pub const F9: Key = Key::F(9);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]

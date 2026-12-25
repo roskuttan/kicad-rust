@@ -42,7 +42,7 @@ goal: joined Connector*:*|Device:Battery*.* net:+*|VCC|VDD
 goal: joined Connector*:*|Device:Battery*.* net:GND*
 do: power +5V
 lesson: power
-Press P and put +5V on one pin of the connector and GND on the other. All symbols of the same name are joined, without a wire.
+Press {Power} and put +5V on one pin of the connector and GND on the other. All symbols of the same name are joined, without a wire.
 
 ## Power the chip
 goal: joined Timer:*555*.VCC net:+*|VCC|VDD
