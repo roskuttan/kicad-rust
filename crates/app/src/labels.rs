@@ -177,6 +177,10 @@ impl App {
             let length = dx.hypot(dy);
             let name = short(doc.net_name(t.net));
             let item = doc.first_track + n.index.0;
+            let moves = self.moving.as_ref().filter(|m| !m.copy);
+            if moves.is_some_and(|m| m.items.binary_search(&item).is_ok()) {
+                continue;
+            }
             let lit = selected.contains(&Target::Item(item));
             let width = names::read(name).text.chars().count() as f32 * size * 0.62;
             if name.is_empty() || length < width + 8.0 * k {

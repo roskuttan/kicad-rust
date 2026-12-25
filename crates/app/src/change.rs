@@ -149,7 +149,7 @@ impl Document {
             .collect()
     }
 
-    fn node(&self, t: Target) -> NodeId {
+    pub(crate) fn node(&self, t: Target) -> NodeId {
         match t {
             Target::Item(i) => node_of(&self.board, self.item(i).source),
             Target::Footprint(f) => self.board.footprints[f as usize].node,
