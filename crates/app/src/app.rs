@@ -1495,6 +1495,7 @@ impl App {
         }
         self.labels();
         self.loose_lines();
+        self.measured_way();
         self.cross_out();
         self.draw_mark();
         self.draw_hand();

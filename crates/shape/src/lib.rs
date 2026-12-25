@@ -16,7 +16,7 @@ mod tree;
 
 pub use arc::ArcLine;
 pub use area::Area;
-pub use line::{Round, crossing, nearest_points, nearest_to};
+pub use line::{Round, crossing, nearest_points, nearest_to, side_by_side};
 pub use machining::Machining;
 pub use places::Places;
 pub use push::push_off_line;
@@ -359,7 +359,12 @@ impl Shape {
 
     /// Whether a point lies in the shape or on its edge.
     pub fn contains(&self, p: Pt) -> bool {
-        self.touches(&Shape::Circle { center: p, radius: 0 }, 0)
+        match self {
+            // The general way finds nothing at the very ends.
+            Shape::Arc(a) if !a.is_straight() => a.hit_point(p, 0).is_some(),
+            Shape::Group(shapes) => shapes.iter().any(|s| s.contains(p)),
+            _ => self.touches(&Shape::Circle { center: p, radius: 0 }, 0),
+        }
     }
 
     /// `None` for an empty shape.

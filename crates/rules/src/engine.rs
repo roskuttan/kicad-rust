@@ -13,7 +13,7 @@ use crate::local::ZoneConnection;
 use crate::netclass::NetClass;
 use crate::pattern::starts_ignoring_case;
 use crate::property::Property;
-use crate::settings::Settings;
+use crate::settings::{Settings, TuningProfile};
 use crate::rule::{Constraint, Disallow, Limit, Rule, Source};
 use crate::shapes::{Part, Shapes};
 use crate::value::PropertyValue;
@@ -131,6 +131,12 @@ impl Rules {
     }
 
 
+    /// Whether what rules say about two items depends on more than their nets.
+    pub fn needs_items(&self, kind: Kind) -> bool {
+        let mut rules = self.by_kind[kind as usize].iter().map(|e| &self.all[e.rule]);
+        rules.any(|r| r.condition.as_ref().is_some_and(Expr::needs_items))
+    }
+
     /// Whether what rules say about something can change when an item only moves.
     pub fn needs_place(&self, kind: Kind) -> bool {
         let mut rules = self.by_kind[kind as usize].iter().map(|e| &self.all[e.rule]);
@@ -144,6 +150,24 @@ impl Rules {
     /// The other net of a differential pair.
     pub fn coupled_net(&self, net: NetId) -> Option<NetId> {
         self.known.nets.pair(net)?.other_net
+    }
+
+    /// The two nets of a differential pair, the positive one first.
+    pub fn pair(&self, net: NetId) -> Option<[NetId; 2]> {
+        let pair = self.known.nets.pair(net)?;
+        let other = pair.other_net?;
+        Some(if pair.is_positive { [net, other] } else { [other, net] })
+    }
+
+    /// The net chain that a net is in: a signal that goes on behind a resistor, say.
+    pub fn net_chain(&self, net: NetId) -> Option<&str> {
+        self.known.nets.chain(net).map(|c| c.0)
+    }
+
+    /// How fast signals are on a net, if its class says so.
+    pub fn tuning_profile(&self, net: NetId) -> Option<&TuningProfile> {
+        let name = self.net_class(net).tuning_profile()?;
+        self.settings.tuning_profiles.iter().rev().find(|p| p.name == name)
     }
 
     pub fn component_classes(&self, f: &Footprint) -> &[String] {

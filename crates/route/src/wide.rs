@@ -9,7 +9,7 @@ use crate::dir::{CornerMode, Dir, is_one_of};
 use crate::gates::{Ends, Gate, Gates, SMOOTH, coupling};
 use crate::item::Kinds;
 use crate::line::Line;
-use crate::maze::{Maze, Port};
+use crate::maze::{Fineness, Maze, Port};
 use crate::optimize::{Effort, Optimizer};
 use crate::pair::{N, P, Pair};
 use crate::seg::{Long, between, cross, distance, distance_sq, dot, halved};
@@ -50,6 +50,8 @@ const NEAR: Nm = 10;
 
 /// The steps of the search are not finer than this part of the pitch.
 const FINE: Nm = 6;
+/// How many steps a side of the grid may have, so that it is done within a move of the mouse.
+const MOST: Nm = 160;
 
 /// So often it looks for another way if the pair gets in its own way.
 const TRIES: usize = 3;
@@ -185,7 +187,9 @@ impl Wide<'_> {
         let finest = self.pair.dims.pitch() / FINE;
         // The line on the inside of two turns by 45 degrees loses a little less than that.
         let run = self.pair.dims.pitch() * 9 / 20;
-        let maze = Maze::new(self.world, self.node, self.search_wide(), &line, places, finest, run);
+        let search = self.search_wide();
+        let fineness = Fineness { finest, most: MOST, margin: 0, run };
+        let maze = Maze::new(self.world, self.node, search, &line, places, fineness);
         let mut goals: Vec<Port> = goals.collect();
         let mut is_whole = true;
         if ends.is_none() {

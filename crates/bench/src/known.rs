@@ -16,6 +16,8 @@ pub enum ChipKind {
     /// Does what its program says.
     Program,
     Other,
+    /// Watches a battery, and cuts it off with transistors.
+    Protector,
     /// So many operational amplifiers.
     Amplifiers(u8),
     /// So many comparators whose outputs only pull down.
@@ -36,6 +38,8 @@ pub enum Way {
     /// Makes the same voltage below ground.
     Mirror,
     Charger,
+    /// Sends a set current through lights.
+    Lights,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -45,6 +49,8 @@ pub struct Regulator {
     pub feedback: Option<f64>,
     /// The least voltage that a linear one needs over itself.
     pub drop: Option<f64>,
+    /// What a linear one with a field transistor resists when it gets less than that, in ohms.
+    pub ohms: Option<f64>,
 }
 
 type Table<T> = LazyLock<HashMap<&'static str, T>>;
@@ -62,6 +68,7 @@ static CHIPS: Table<Chip> = LazyLock::new(|| {
         let kind = match kind {
             "program" => ChipKind::Program,
             "chip" => ChipKind::Other,
+            "protector" => ChipKind::Protector,
             _ => match (kind.strip_prefix("amp"), kind.strip_prefix("comp")) {
                 (Some(n), _) => ChipKind::Amplifiers(count(n)?),
                 (_, Some(n)) => ChipKind::Comparators(count(n)?),
@@ -84,9 +91,17 @@ static REGULATORS: Table<Regulator> = LazyLock::new(|| {
             "switch" => Way::Switch,
             "mirror" => Way::Mirror,
             "charger" => Way::Charger,
+            "lights" => Way::Lights,
             _ => return None,
         };
-        Some((name, Regulator { way, feedback: feedback.parse().ok(), drop: drop.parse().ok() }))
+        // `0.31@0.6`: at this many amperes, and in proportion below.
+        let (drop, ohms) = match drop.split_once('@') {
+            Some((volts, amps)) => {
+                (Some(0.02), Some(volts.parse::<f64>().ok()? / amps.parse::<f64>().ok()?))
+            }
+            None => (drop.parse().ok(), None),
+        };
+        Some((name, Regulator { way, feedback: feedback.parse().ok(), drop, ohms }))
     };
     entries(include_str!("regulators.txt")).filter_map(read).collect()
 });
@@ -186,6 +201,7 @@ mod tests {
     fn knows_regulators() {
         assert_eq!(regulator("AMS1117-3.3").unwrap().way, Way::Adjust);
         assert_eq!(regulator("7805").unwrap().drop, Some(2.0));
+        assert_eq!(regulator("RT9080-33GJ5").unwrap().ohms, Some(0.31 / 0.6));
         assert_eq!(regulator("AP22653W6").unwrap().way, Way::Switch);
         assert_eq!(regulator("TPS54331DR").unwrap().feedback, Some(0.8));
         assert_eq!(regulator("STM32F103"), None);

@@ -3,7 +3,6 @@
 //! out of date by then is never asked for.
 
 use crate::app::{App, Wake};
-use crate::document::Document;
 use crate::guide::Guide;
 use crate::lane::Own;
 use ecad_advice::{Advisor, Reason, Sizing};
@@ -160,13 +159,10 @@ impl App {
         let gap = sizing.gap.filter(|_| self.laying().is_some_and(|t| t.takes_pair()));
         let width = match from {
             Some(Place::Track(i)) if board.tracks.get(i as usize)?.layer == layer => return None,
-            // What carries a current is wide, but should not reach the pads next to it.
-            Some(Place::Pad(f, i)) if matches!(sizing.reason, Reason::Amps { .. }) => {
-                let pad = board.footprints.get(f as usize)?.pads.get(i as usize)?;
-                let size = pad.stack.on(layer).size;
-                sizing.width.min(size.x.min(size.y))
-            }
             _ if sizing.reason == Reason::Class && gap.is_none() => return None,
+            Some(Place::Pad(f, i)) => {
+                sizing.width_at(board.footprints.get(f as usize)?.pads.get(i as usize)?, layer)
+            }
             _ => sizing.width,
         };
         Some(Needed { width, gap, sizing })
@@ -180,21 +176,4 @@ pub(crate) struct Needed<'a> {
     pub gap: Option<Nm>,
     /// Without regard to where the track starts.
     pub sizing: &'a Sizing,
-}
-
-/// Says in a few words where sizes come from.
-pub(crate) fn why(reason: &Reason, doc: &Document) -> String {
-    match reason {
-        Reason::Class => "From the net class".to_owned(),
-        Reason::Profile => "From the impedance table of the board".to_owned(),
-        Reason::Rule(name) => format!("From the rule {name}"),
-        Reason::Ohms { ohms, bus, over } => {
-            let over = over.map_or(String::new(), |l| format!(" over {}", doc.layer_name(l)));
-            match *bus {
-                "signal" => format!("{ohms} Ω{over}"),
-                bus => format!("{ohms} Ω for {bus}{over}"),
-            }
-        }
-        Reason::Amps { amps, degrees } => format!("{amps} A warm it by {degrees} °C"),
-    }
 }

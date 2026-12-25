@@ -3,7 +3,8 @@
 ## State
 - Done: single tracks and vias. Marks obstacles, walks around, shoves, tidies, drags sides, corners, arcs and vias; snapping; result as one board edit. Differential pairs, with vias.
 - In the window: single tracks (W; V via, F bend, Shift W width, M or mouse drags) and pairs (B one line or both, Alt W only pairs), with the width that `ecad-advice` finds and its tips.
-- Next, in this order: the command `ecad track BOARD PLACE PLACE...` (a place is a pad `U1.3` or `X,Y`); dragging pairs and several tracks; length tuning as trombone and sawtooth; several tracks side by side; parts that push tracks aside; thick tracks that narrow at pads; BGA fanout; finishing a track by itself (`maze.rs` can do it).
+- As a command: `ecad track BOARD J1.1 U2.5` (`crates/cli/src/track.rs`), with points and vias on the way.
+- Next, in this order: thick tracks and pairs that narrow at pads; dragging pairs and several tracks; length tuning as trombone and sawtooth; several tracks side by side; parts that push tracks aside; BGA fanout.
 - Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027), several tracks side by side (#2186), dragging pairs (#2005), pushing while parts are placed or dragged (#5291, #4214), dragging several tracks (#15766), BGA fanout (#9568).
 - Not done: filling areas again after a track.
 
@@ -12,6 +13,10 @@
 - Near narrow pads there can be too little room to come together. Then each line goes there for itself (`Wide::singly`).
 - In the window both lines are laid if the nets are partners in `ecad-intent` and the other half is within 5 mm. So `BAT+` and `BAT-` are no pair by themselves, but `DP` and `DM` are (`lane.rs`: `Lines`).
 - A width for 90 Ω on a thin two-layer board is often too wide for the pads of a chip. Then the pair turns red and the status line says what to do. Narrowing at the pads by itself is not done.
+
+## All the way by itself
+- A track takes one corner on its way to the pointer, as in KiCad. `Router::lead_to` (`lead.rs`) finds the other ones: it searches a way on a fine grid and lays the track along its corners, around what is fixed and pushing the rest. `ecad track` uses it, and a click on a pad in the window.
+- Tracks between two pads on one layer were taken off 13 demo boards of KiCad and laid again (`crates/route/tests/again.rs`): 926 of 1016 without this, 1001 with it, at most 30 ms each on average, the slowest 1.4 s. What is left is mostly between the balls of BGAs, where the way is hardly wider than the track.
 
 ## The tool in the window
 - `crates/app/src/routing.rs` is the tool, `lane.rs` the router on its own thread, `advice.rs` asks `ecad-advice`, one job at a time. The lane keeps asks that are not answered, so nothing is lost if its thread has just ended; steps that are out of date are skipped; a frame waits up to 4 ms for the answer.

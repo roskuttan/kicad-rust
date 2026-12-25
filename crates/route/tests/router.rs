@@ -212,3 +212,63 @@ fn a_thing_can_be_taken_by_name() {
         None
     });
 }
+
+#[test]
+fn a_track_is_led_out_of_a_trap() {
+    // Around the pad on the right are two rings of locked tracks, open on different sides.
+    let walls = [
+        [17, 6, 17, 13],
+        [17, 6, 24, 6],
+        [17, 13, 24, 13],
+        [24, 6, 24, 9],
+        [15, 4, 15, 16],
+        [15, 4, 26, 4],
+        [26, 4, 26, 16],
+        [15, 16, 20, 16],
+        [23, 16, 26, 16],
+    ];
+    let wall = |(i, [a, b, c, d]): (usize, [i32; 4])| {
+        format!(
+            "(segment (start {a} {b}) (end {c} {d}) (width 0.2) (locked yes) (layer \"F.Cu\") (net \"C\") (uuid \"w{i}\"))\n"
+        )
+    };
+    let walls: String = walls.into_iter().enumerate().map(wall).collect();
+    let mut board = Board::parse(BOARD.replace("(group", &(walls + "(group"))).unwrap();
+    for mode in [Mode::Shove, Mode::WalkAround] {
+        let is_done = route(&mut board, mode, |r| {
+            // Else it gets past both rings by itself.
+            r.settings.walk_steps = 1;
+            let from = r.spot(&pointer(at(10.0, 10.0)));
+            r.start_route(from, Layer::F_CU, Wish::default()).unwrap();
+            let to = r.spot(&pointer(at(20.0, 10.0)));
+            r.go_to(to);
+            assert_ne!(r.ends().unwrap().1, to.at, "it does not get there by itself");
+            let nowhere = Spot::from(at(17.0, 9.0));
+            assert!(!r.lead_to(nowhere, true), "the wall is there");
+            assert_eq!(r.ends().unwrap().0, from.at, "nothing is kept then");
+            assert!(r.lead_to(to, false) && r.is_done(), "{mode:?}");
+            r.finish(false)
+        });
+        assert!(is_done);
+        let new = board.tracks.iter().filter(|t| board.nets[t.net.0 as usize] == "A");
+        let long: f64 = new.map(|t| t.start.distance(t.end) * 1e-6).sum();
+        assert!((20.0..60.0).contains(&long), "{long}");
+        board.undo();
+    }
+}
+
+#[test]
+fn a_track_is_led_to_a_via() {
+    let mut board = Board::parse(BOARD).unwrap();
+    route(&mut board, Mode::Shove, |r| {
+        let from = r.spot(&pointer(at(10.0, 10.0)));
+        r.start_route(from, Layer::F_CU, Wish::default()).unwrap();
+        r.add_via(Layer::B_CU);
+        assert!(r.lead_to(at(15.0, 17.0).into(), false));
+        assert_eq!((r.layer(), r.is_placing_via()), (Some(Layer::B_CU), false));
+        assert!(r.lead_to(at(25.0, 17.0).into(), true));
+        r.finish(false)
+    });
+    assert_eq!((board.vias.len(), board.vias[1].position), (2, at(15.0, 17.0)));
+    assert_eq!(board.tracks.last().unwrap().layer, Layer::B_CU);
+}

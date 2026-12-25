@@ -638,15 +638,20 @@ dependencies = [
 name = "ecad-autoroute"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
  "ecad-board",
  "ecad-compute",
  "ecad-connect",
  "ecad-fill",
  "ecad-geom",
+ "ecad-guide",
+ "ecad-intent",
  "ecad-poly",
+ "ecad-roles",
  "ecad-rules",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-signal",
  "rayon",
  "serde_json",
 ]
@@ -665,6 +670,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-board",
  "ecad-intent",
+ "ecad-library",
  "ecad-roles",
  "ecad-rules",
  "ecad-schematic",
@@ -727,6 +733,7 @@ dependencies = [
  "ecad-project",
  "ecad-render",
  "ecad-roles",
+ "ecad-route",
  "ecad-rules",
  "ecad-scene",
  "ecad-schematic",

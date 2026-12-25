@@ -92,6 +92,11 @@ impl Function {
             && !matches!(self, ExistsOnLayer | FromTo | CustomProperty | HasCustomProperty)
     }
 
+    /// Whether the answer is the same for all items of a net.
+    pub fn is_about_nets(self) -> bool {
+        matches!(self, HasNetclass | HasExactNetclass | InDiffPair | InNetChain | HasNetChain | InNetChainClass)
+    }
+
     /// Whether the answer depends on outlines, which [`crate::Shapes`] knows.
     pub fn needs_shapes(self) -> bool {
         matches!(

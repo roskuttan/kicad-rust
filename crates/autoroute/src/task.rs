@@ -2,13 +2,18 @@
 //! clearances that the design rules ask for.
 
 use crate::solid::{Outline, Part, Solid};
-use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadKind, PadShape, Track, Via, Zone};
+use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadCopper, PadKind, PadShape, Track, Via, Zone};
 use ecad_connect::Contacts;
 use ecad_geom::{Angle, Nm, Pt, Rect, Vec2};
+use ecad_intent::Intent;
 use ecad_poly::{Fit, PolySet};
+use ecad_roles::{NetKind, Roles};
 use ecad_rules::{Checker, Item, Kind, Limit, Rules, Size, ZoneConnection};
 use ecad_shape::item::{Outlines, hole, pad_center};
 use ecad_shape::{Shape, closed};
+use ecad_sexpr::NodeId;
+use ecad_signal::Stack;
+use ecad_signal::current::Bar;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -26,6 +31,8 @@ pub struct Class {
     pub width: f64,
     /// The least width that the rules allow.
     pub thinnest: f64,
+    /// The largest width that they allow.
+    pub widest: f64,
     pub via: ViaSize,
     /// For places without room for the usual one.
     pub small_via: Option<ViaSize>,
@@ -45,22 +52,60 @@ pub struct Net {
     pub pins: Vec<u32>,
     /// The planes that carry this net.
     pub planes: Vec<u32>,
+    /// Of supplies and grounds.
+    pub power: Option<Power>,
+}
+
+/// What is known about the current in a net.
+#[derive(Clone, Debug, Default)]
+pub struct Power {
+    /// The most that it may carry.
+    pub amps: Option<f64>,
+    /// The pins where it comes from.
+    pub feeds: Vec<u32>,
 }
 
 /// Something to connect: a pad, or copper that is already there.
 #[derive(Clone, Debug)]
 pub struct Pin {
     pub net: u32,
+    /// Of a pad.
+    pub node: Option<NodeId>,
     /// Its shapes, each with the routing layers where it has this shape.
     pub copper: Vec<(u32, Arc<Solid>)>,
     pub center: Vec2,
     /// The width of its narrowest part.
     pub width: f64,
     pub is_pad: bool,
+    /// Where tracks end best.
+    pub middle: Option<Middle>,
     /// Pins of the same group are connected already.
     pub group: u32,
     /// How planes join it. Where nothing is said, copper that touches is connected.
     pub joints: Vec<Joint>,
+}
+
+/// The part of a pad that is far enough from its edges: a line in long ones, a dot in small round or
+/// square ones, and a box in large ones.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Middle {
+    pub center: Vec2,
+    pub half: Vec2,
+    pub turn: Angle,
+}
+
+impl Middle {
+    fn line(a: Vec2, b: Vec2) -> Middle {
+        let d = b - a;
+        Middle { center: (a + b).scaled(0.5), half: Vec2::new(d.length() / 2.0, 0.0), turn: Angle(-d.y.atan2(d.x).to_degrees()) }
+    }
+
+    /// The closest point in it.
+    pub fn closest(&self, p: Vec2) -> Vec2 {
+        let own = (p - self.center).rotated(Angle(-self.turn.0));
+        let own = Vec2::new(own.x.clamp(-self.half.x, self.half.x), own.y.clamp(-self.half.y, self.half.y));
+        self.center + own.rotated(self.turn)
+    }
 }
 
 /// How a plane joins a pad on a layer.
@@ -72,6 +117,9 @@ pub struct Joint {
     pub gap: f64,
     /// Lines from the middle of the pad to where the plane has to be for a spoke.
     pub spokes: Vec<(Vec2, Vec2)>,
+    pub width: f64,
+    /// How many spokes the rules ask for.
+    pub wanted: usize,
 }
 
 impl Pin {
@@ -135,6 +183,8 @@ pub struct Plane {
 
 pub struct Task {
     pub layers: Vec<Layer>,
+    /// The thickness of their copper, in millimetres.
+    pub thickness: Vec<f64>,
     /// Layers that are meant for planes only.
     pub plane_layers: u32,
     pub classes: Vec<Class>,
@@ -202,9 +252,11 @@ impl<'a> Reader<'a> {
             let track = track(l);
             let limit = self.checker.eval(Kind::TrackWidth, Item::Track(&track), None, Some(*l));
             let thinnest = limit.as_ref().map_or(0, Limit::min).max(THINNEST);
-            (wanted(limit, track.width).max(thinnest), thinnest)
+            let widest = limit.as_ref().and_then(|l| l.range.max).unwrap_or(Nm::MAX);
+            (wanted(limit, track.width).max(thinnest), thinnest, widest)
         });
-        let (width, thinnest) = widths.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))).unwrap_or((200_000, THINNEST));
+        let worst = widths.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2)));
+        let (width, thinnest, widest) = worst.unwrap_or((200_000, THINNEST, Nm::MAX));
         let wish = ViaSize {
             width: size(Size::ViaDiameter, 600_000) as f64,
             drill: size(Size::ViaDrill, 300_000) as f64,
@@ -215,7 +267,7 @@ impl<'a> Reader<'a> {
         let drill = of(Kind::HoleSize, wish.drill);
         let via = ViaSize { width: of(Kind::ViaDiameter, wish.width).max(drill + 2.0 * ring), drill };
         let small_via = self.small_via(net, via);
-        Class { name: class.name.clone(), width: width as f64, thinnest: thinnest as f64, via, small_via }
+        Class { name: class.name.clone(), width: width as f64, thinnest: thinnest as f64, widest: widest.max(width) as f64, via, small_via }
     }
 
     /// A clearly smaller via that the rules allow: one of the board's own list, or else the smallest
@@ -294,7 +346,7 @@ impl<'a> Reader<'a> {
                     Some(ZoneConnection::Solid) => {}
                     Some(ZoneConnection::None) => {
                         let gap = min(Kind::Clearance).map_or(0, |l| l.min()).max(z.clearance) as f64;
-                        out.push(Joint { plane: plane as u32, layer: l, gap, spokes: Vec::new() });
+                        out.push(Joint { plane: plane as u32, layer: l, gap, spokes: Vec::new(), width: 0.0, wanted: 0 });
                     }
                     _ => {
                         let gap = min(Kind::ThermalGap).map_or(0, |l| l.min()) as f64;
@@ -324,7 +376,8 @@ impl<'a> Reader<'a> {
                                 spokes.push((center, center + way.scaled(long).rotated(turned)));
                             }
                         }
-                        out.push(Joint { plane: plane as u32, layer: l, gap, spokes });
+                        let wanted = min(Kind::MinResolvedSpokes).map_or(0, |l| l.min()).max(0) as usize;
+                        out.push(Joint { plane: plane as u32, layer: l, gap, spokes, width: width as f64, wanted });
                     }
                 }
             }
@@ -335,6 +388,14 @@ impl<'a> Reader<'a> {
     fn mask(&self, layers: LayerSet) -> u32 {
         self.layers.iter().enumerate().fold(0, |m, (i, l)| m | (layers.contains(*l) as u32) << i)
     }
+}
+
+fn pad_middle(p: &Pad, copper: &PadCopper) -> Middle {
+    /// Tracks need not go further into large pads.
+    const DEEP: f64 = 750_000.0;
+    let half = Vec2::new(copper.size.x as f64 / 2.0, copper.size.y as f64 / 2.0);
+    let deep = half.x.min(half.y).min(DEEP);
+    Middle { center: pad_center(p, copper).vec(), half: Vec2::new(half.x - deep, half.y - deep), turn: p.angle }
 }
 
 /// The width of the narrowest part of a pad.
@@ -396,7 +457,14 @@ impl Task {
                 Item::Pad(f, p) => r.joints(f, p, &zones),
                 _ => Vec::new(),
             };
-            pins.push(Pin { net: c.net.0, copper, center, width, is_pad, group: groups.of(i) as u32, joints });
+            let middle = match c.item {
+                Item::Pad(_, p) => Some(pad_middle(p, p.stack.on(r.layers[copper[0].0.trailing_zeros() as usize]))),
+                Item::Track(t) if t.mid.is_none() => Some(Middle::line(t.start.vec(), t.end.vec())),
+                Item::Via(v) => Some(Middle::line(v.position.vec(), v.position.vec())),
+                _ => None,
+            };
+            let node = if let Item::Pad(_, p) = c.item { Some(p.node) } else { None };
+            pins.push(Pin { net: c.net.0, node, copper, center, width, is_pad, middle, group: groups.of(i) as u32, joints });
         }
         merge_classes(&mut r, &mut nets);
 
@@ -438,7 +506,9 @@ impl Task {
             ]))
         };
         let plane_layers = board.layers.iter().filter(|l| l.kind == "power").map(|l| l.layer).collect();
+        let stack = Stack::of(board);
         let mut task = Task {
+            thickness: r.layers.iter().map(|&l| stack.thickness(l)).collect(),
             plane_layers: r.mask(plane_layers),
             hole_gap: (rules.settings.setup.hole_to_hole as f64).max(LEAST_GAP),
             hole_to_copper: (rules.settings.setup.hole_clearance as f64).max(LEAST_GAP),
@@ -456,7 +526,34 @@ impl Task {
             bounds,
         };
         task.find_necks();
+        task.find_power(board, rules);
         task
+    }
+
+    /// Finds out what supplies and grounds carry.
+    fn find_power(&mut self, board: &Board, rules: &Rules) {
+        let roles = Roles::of(board);
+        let intent = Intent::of(board, &roles, rules);
+        let known = self.pins.iter().enumerate().filter_map(|(i, p)| Some((p.node?, i as u32)));
+        let known: HashMap<NodeId, u32> = known.collect();
+        let node = |r: &ecad_roles::PadRef| board.footprints[r.part as usize].pads[r.pad as usize].node;
+        for (net, it) in self.nets.iter_mut().zip(&intent.nets) {
+            if it.amps.is_none() && !matches!(it.kind, NetKind::Supply | NetKind::Ground) {
+                continue;
+            }
+            let amps = it.amps.as_ref().map(|a| a.amps);
+            let most = it.feeds.iter().max_by(|a, b| a.amps.total_cmp(&b.amps));
+            let feeds = most.iter().flat_map(|f| &f.pads).filter_map(|r| known.get(&node(r)).copied());
+            net.power = Some(Power { amps, feeds: feeds.collect() });
+        }
+    }
+
+    /// The width that keeps a track on a layer cool, for some amperes.
+    pub fn width_for(&self, amps: f64, layer: usize) -> f64 {
+        /// How much warmer than the board it may get, in degrees.
+        const WARMING: f64 = 10.0;
+        let is_inner = !matches!(self.layers[layer], Layer::F_CU | Layer::B_CU);
+        Bar { width: 1.0, thickness: self.thickness[layer], is_inner }.width_for(amps, WARMING) * 1e6
     }
 
     /// The distance between the points of a grid that suits the board: tracks side by side should be
@@ -495,7 +592,8 @@ impl Task {
         let tree = ecad_shape::Tree::new(&boxes);
         for n in 0..self.nets.len() {
             let net = &self.nets[n];
-            let class = &self.classes[net.class];
+            // Without pins it has none.
+            let Some(class) = self.classes.get(net.class) else { continue };
             let mut neck = class.width;
             for pin in net.pins.iter().map(|&p| &self.pins[p as usize]).filter(|p| p.is_pad) {
                 let reach = class.width / 2.0 + 1_000_000.0;
@@ -542,7 +640,7 @@ fn merge_classes(r: &mut Reader<'_>, nets: &mut [Net]) {
         let c = &r.classes[i];
         let same = kept.iter().position(|&k| {
             let o = &r.classes[k];
-            (o.width, o.thinnest, o.via, o.small_via) == (c.width, c.thinnest, c.via, c.small_via) && rows[k] == rows[i]
+            (o.width, o.thinnest, o.widest, o.via, o.small_via) == (c.width, c.thinnest, c.widest, c.via, c.small_via) && rows[k] == rows[i]
         });
         new[i] = same.unwrap_or_else(|| {
             kept.push(i);
