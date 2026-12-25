@@ -18,6 +18,7 @@ mod joins;
 mod labels;
 mod line;
 mod link;
+pub mod loose;
 mod measure;
 mod moving;
 pub mod names;

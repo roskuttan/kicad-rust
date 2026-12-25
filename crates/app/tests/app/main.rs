@@ -2,6 +2,7 @@
 
 mod board;
 mod drawing;
+mod loose;
 mod parts;
 mod person;
 mod project;

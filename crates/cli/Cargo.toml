@@ -20,6 +20,7 @@ ecad-roles.workspace = true
 ecad-schematic.workspace = true
 ecad-script.workspace = true
 ecad-render.workspace = true
+ecad-signal.workspace = true
 ecad-library.workspace = true
 ecad-update.workspace = true
 png = "0.18"
