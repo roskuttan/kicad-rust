@@ -2,7 +2,7 @@
 //! where it still happens, until every net has a way of its own.
 
 use crate::grid::{BLOCKED, FREE, Maps, Span, TrackMap, USE_BITS};
-use crate::plane::{Islands, Sheet, sheets};
+use crate::plane::{Islands, Sheet, join_covered, sheets};
 use crate::solid::{Part, closest};
 use crate::search::{Costs, Port, Query, Scratch, Window, thin_steps};
 use crate::task::Task;
@@ -108,7 +108,7 @@ impl<'a> Router<'a> {
     pub fn new(task: &'a Task, step: f64, watch: &'a Watch) -> Router<'a> {
         let maps = Maps::new(task, step);
         let world = World::new(task);
-        let entries = (0..task.pins.len()).into_par_iter().map(|p| entry(task, &maps, &world, p)).collect();
+        let entries: Vec<Entry> = (0..task.pins.len()).into_par_iter().map(|p| entry(task, &maps, &world, p)).collect();
         let layers = (0..task.layers.len()).map(|l| {
             let c = if task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 };
             [c, c, c]
@@ -116,7 +116,9 @@ impl<'a> Router<'a> {
         let costs = Costs { via: (2.0 * MM / step) as f32, layers: layers.collect(), neck: 1.5, conflict: 0.5 };
         let threads = rayon::current_num_threads() + 1;
         let mut maps = maps;
-        let sheets = sheets(task, &maps);
+        let mut sheets = sheets(task, &maps);
+        let sheet = maps.grid.sheet;
+        join_covered(task, &maps, &mut sheets, |pin, layer| entries[pin as usize].ports.iter().any(|p| p.node as usize / sheet == layer));
         for (layer, x, y) in sheets.iter().flatten().flat_map(|s| s.bridges(&maps.grid)) {
             let i = maps.history_at(layer, x, y);
             maps.history[i] = 0.7;

@@ -100,6 +100,8 @@ pub struct Thing {
     pub stops_vias: bool,
     /// Copper, which holes have to stay away from as well.
     pub is_copper: bool,
+    /// An area without tracks or vias. Planes have areas of their own that they stay out of.
+    pub is_area: bool,
 }
 
 /// A hole that is already there. Others need some distance whatever net they are on.
@@ -533,7 +535,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
                 let solid = Arc::new(Solid::of(&r.outlines.shape(item, front)));
                 let gaps = r.known_gaps(vec![Gap { track: 0.0, via: 0.0 }; r.classes.len()]);
                 let layers = r.mask(z.layers);
-                things.push(Thing { solid, layers, net: 0, gaps, stops_tracks: k.tracks, stops_vias: k.vias, is_copper: false });
+                things.push(Thing { solid, layers, net: 0, gaps, stops_tracks: k.tracks, stops_vias: k.vias, is_copper: false, is_area: true });
             }
             continue;
         }
@@ -558,7 +560,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
             }
             for (gaps, layers) in by_gaps {
                 let solid = solid.clone();
-                things.push(Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: !is_bare });
+                things.push(Thing { solid, layers, net, gaps, stops_tracks: true, stops_vias: true, is_copper: !is_bare, is_area: false });
             }
         }
         if let Some((line, width)) = hole(item) {
@@ -566,7 +568,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
             let gaps = r.gaps_to(Kind::HoleClearance, Some(item), line.a, front);
             let solid = Arc::new(Solid::new(vec![Part::Bar { a, b, radius }]));
             let net = if is_bare { 0 } else { net };
-            things.push(Thing { solid, layers: every, net, gaps, stops_tracks: true, stops_vias: true, is_copper: false });
+            things.push(Thing { solid, layers: every, net, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: false });
             let gap = r.min(Kind::HoleToHole, item, Some(item), None);
             holes.push(Hole { a, b, radius, gap: gap.max(r.checker.rules.settings.setup.hole_to_hole as f64) });
         }
@@ -583,7 +585,7 @@ fn obstacles(r: &mut Reader<'_>, every: u32) -> (Vec<Thing>, Vec<Hole>) {
             let least = if r.checker.rules.settings.setup.edge_clearance < 0 { s.width as f64 / 2.0 } else { 0.0 };
             let gaps = r.gaps[gaps as usize].iter().map(|g| Gap { track: g.track.max(least), via: g.via.max(least) });
             let gaps = r.known_gaps(gaps.collect());
-            things.push(Thing { solid, layers: every, net: 0, gaps, stops_tracks: true, stops_vias: true, is_copper: false });
+            things.push(Thing { solid, layers: every, net: 0, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: false });
         }
     }
     (things.into_iter().flat_map(split).collect(), holes)

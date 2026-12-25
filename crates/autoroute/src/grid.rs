@@ -8,7 +8,7 @@
 //! that are only as wide as a track are found although they are not on the grid.
 
 use crate::solid::point_to_side;
-use crate::task::{SLACK, Task, ViaSize};
+use crate::task::{SLACK, Task, Thing, ViaSize};
 use ecad_geom::{Nm, Rect, Vec2};
 use ecad_shape::Tree;
 use rayon::prelude::*;
@@ -48,8 +48,8 @@ pub struct Grid {
 pub struct TrackMap {
     pub class: usize,
     pub half: f64,
-    /// The least clearance, for the copper of planes.
-    pub floor: f64,
+    /// The least clearance, for the copper of planes. Tracks have none.
+    pub floor: Option<f64>,
     pub cells: Vec<u32>,
 }
 
@@ -138,7 +138,7 @@ impl Maps {
 
         let mut tracks: Vec<TrackMap> = Vec::new();
         let mut uses: Vec<usize> = Vec::new();
-        let mut map_of = |class: usize, width: f64, floor: f64, pins: usize| {
+        let mut map_of = |class: usize, width: f64, floor: Option<f64>, pins: usize| {
             let known = tracks.iter().position(|t| (t.class, t.half, t.floor) == (class, width / 2.0, floor));
             let i = known.unwrap_or_else(|| {
                 tracks.push(TrackMap { class, half: width / 2.0, floor, cells: Vec::new() });
@@ -150,10 +150,10 @@ impl Maps {
         };
         let of_net = task.nets.iter().map(|n| {
             let width = task.classes.get(n.class).map_or(0.0, |c| c.width);
-            if n.pins.len() < 2 { (0, 0) } else { (map_of(n.class, width, 0.0, 0), map_of(n.class, n.neck, 0.0, n.pins.len())) }
+            if n.pins.len() < 2 { (0, 0) } else { (map_of(n.class, width, None, 0), map_of(n.class, n.neck, None, n.pins.len())) }
         });
         let of_net = of_net.collect();
-        let planes = task.planes.iter().map(|p| map_of(task.nets[p.net as usize].class, p.min_width + PLANE_ROUNDING, p.clearance, 0));
+        let planes = task.planes.iter().map(|p| map_of(task.nets[p.net as usize].class, p.min_width + PLANE_ROUNDING, Some(p.clearance), 0));
         let plane_maps = planes.collect();
         let mut vias: Vec<ViaMap> = Vec::new();
         let via_of = (0..task.classes.len()).map(|class| {
@@ -227,7 +227,13 @@ impl Maps {
         }
         for layer in 0..grid.layers {
             let things = task.things.iter().filter(|t| t.stops_tracks && t.layers >> layer & 1 == 1);
-            let reach = |t| self.tracks.iter().map(|m| task.gap(t, m.class).track.max(if t.stops_vias { m.floor } else { 0.0 }) + m.half - SLACK).collect();
+            let reach = |t: &Thing| {
+                let reach = |m: &TrackMap| match m.floor {
+                    Some(_) if t.is_area => 0.0,
+                    floor => task.gap(t, m.class).track.max(floor.unwrap_or(0.0)) + m.half - SLACK,
+                };
+                self.tracks.iter().map(reach).collect()
+            };
             let walls: Vec<Wall> = things.map(|thing| Wall { thing, reach: reach(thing) }).collect();
             let sheet = layer * grid.sheet..(layer + 1) * grid.sheet;
             let shift = &self.shift[sheet.clone()];
@@ -266,7 +272,7 @@ impl Maps {
 
     pub fn track_reach(&self, task: &Task, class: usize, half: f64, map: usize) -> f64 {
         let m = &self.tracks[map];
-        half + m.half + task.between[class][m.class].track.max(m.floor) - SLACK
+        half + m.half + task.between[class][m.class].track.max(m.floor.unwrap_or(0.0)) - SLACK
     }
 
     /// Everything that a track is in the way of.
@@ -288,7 +294,7 @@ impl Maps {
     pub fn cover_via(&self, task: &Task, map: usize, class: usize, at: Vec2, out: &mut Vec<Span>) {
         let size = self.vias[map].size;
         for (k, m) in self.tracks.iter().enumerate() {
-            let ring = size.width / 2.0 + task.between[class][m.class].via.max(m.floor);
+            let ring = size.width / 2.0 + task.between[class][m.class].via.max(m.floor.unwrap_or(0.0));
             let reach = m.half + ring.max(size.drill / 2.0 + task.hole_to_copper) - SLACK;
             for layer in 0..self.grid.layers {
                 let shift = &self.shift[layer * self.grid.sheet..];

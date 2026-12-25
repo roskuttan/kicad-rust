@@ -78,6 +78,8 @@ impl Rows {
 /// The copper of a plane on one layer, if nothing else but fixed things were in the way.
 #[derive(Clone, Debug)]
 pub struct Sheet {
+    net: u32,
+    plane: u32,
     pub layer: usize,
     /// The map that says where it fits.
     pub map: usize,
@@ -99,7 +101,8 @@ impl Sheet {
 #[derive(Clone, Debug)]
 struct Spoke {
     pin: u32,
-    /// Points of the layer from the pad's edge to the plane. All must be free.
+    /// Points of the layer from the pad's edge to the plane. All must be free. It is one point of
+    /// the pad if the plane simply covers it.
     nodes: Vec<u32>,
 }
 
@@ -137,10 +140,28 @@ pub fn sheets(task: &Task, maps: &Maps) -> Vec<Vec<Sheet>> {
                 }
             }
             let keeps = p.keeps.map(|k| k / (grid.step * grid.step));
-            out[p.net as usize].push(Sheet { layer, map: maps.plane_maps[i] as usize, rows, spokes, keeps });
+            out[p.net as usize].push(Sheet { net: p.net, plane: i as u32, layer, map: maps.plane_maps[i] as usize, rows, spokes, keeps });
         }
     }
     out
+}
+
+/// Pads where no track can go may still have a plane across them.
+pub fn join_covered(task: &Task, maps: &Maps, sheets: &mut [Vec<Sheet>], has_ports: impl Fn(u32, usize) -> bool) {
+    let grid = &maps.grid;
+    for s in sheets.iter_mut().flatten() {
+        for &pin in &task.nets[s.net as usize].pins {
+            let p = &task.pins[pin as usize];
+            let is_apart = p.joints.iter().any(|j| (j.plane, j.layer) == (s.plane, s.layer));
+            let Some(solid) = p.on(s.layer).filter(|_| p.is_pad && !is_apart && !has_ports(pin, s.layer)) else { continue };
+            let [x0, y0, x1, y1] = grid.around(&solid.bounds, 0.0);
+            let points = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y)));
+            let points = points.filter(|&(x, y)| s.rows.contains(x, y) && solid.distance(maps.place(s.layer, y * grid.columns + x), 1.0) <= 0.0);
+            let nodes: Vec<u32> = points.map(|(x, y)| (y * grid.columns + x) as u32).collect();
+            // A few of them are enough, as other nets cannot cross the pad.
+            s.spokes.extend(nodes.iter().step_by(nodes.len().div_ceil(16).max(1)).map(|&n| Spoke { pin, nodes: vec![n] }));
+        }
+    }
 }
 
 fn spoke(grid: &Grid, pin: u32, solid: &Solid, from: Vec2, to: Vec2) -> Option<Spoke> {
