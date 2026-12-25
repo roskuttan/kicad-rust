@@ -23,6 +23,9 @@ const FARTHEST: f64 = 3_000_000.0;
 /// Pairs that are shorter gain nothing.
 const SHORTEST: f64 = 2_000_000.0;
 
+/// How long the straight ends in front of gates are, in pitches. They leave room for a corner there.
+pub const STRAIGHT: f64 = 0.75;
+
 /// Two nets that carry one signal, the positive one first, and the sizes for each layer.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Pair {
@@ -47,14 +50,22 @@ pub struct Gate {
     pub way: Vec2,
     /// From the middle of one line to that of the other, towards the positive one.
     pub across: Vec2,
-    /// From the pads to this place.
+    /// From the pads to a bit before this place, see [`STRAIGHT`].
     pub fans: [Vec<Vec2>; 2],
-    /// The parts of them that are not close to their pads, where others have to stay away anyway.
-    pub reserved: [Vec<Vec2>; 2],
     pub half: f64,
+    /// Half of the width of both lines side by side.
+    pub both: f64,
 }
 
 impl Gate {
+    /// What is needed in front of the place itself: pieces with half of their widths.
+    pub fn pieces(&self) -> impl Iterator<Item = (Vec2, Vec2, f64)> {
+        let ends = self.fans.each_ref().map(|f| f[f.len() - 1]);
+        let start = (ends[0] + ends[1]).scaled(0.5);
+        let fans = self.fans.iter().flat_map(|f| f.windows(2)).map(|p| (p[0], p[1], self.half));
+        fans.chain([(start, self.at, self.both)])
+    }
+
     /// On which side the positive line is, seen from the pads.
     pub fn side(&self) -> bool {
         self.way.cross(self.across) > 0.0
@@ -109,6 +120,7 @@ pub fn find(board: &Board, intent: &Intent, checker: &Checker<'_>, layers: &[Lay
             pair.width.push(best.0.clamp(least, most) as f64);
             pair.gap.push(best.1 as f64);
         }
+        if std::env::var("SIZES").is_ok() { eprintln!("{} {:?} {}", board.nets[p.0 as usize], pair, intent.nets[p.0 as usize].ohms.is_some()); }
         out.push(pair);
     }
     out
@@ -253,9 +265,8 @@ impl Task {
             halves.dedup();
             for turn in [1.0, -1.0] {
                 let way = Vec2::new(-unit.y, unit.x).scaled(turn);
-                // A straight piece at the end leaves room for a corner of the pair there.
                 let slant = (long / 2.0 - pitch / 2.0).abs();
-                let end = 0.75 * pitch;
+                let end = STRAIGHT * pitch;
                 let first = slant + end;
                 let gate = (0..((FAR - first) / STEP) as usize).find_map(|i| {
                     let far = first + i as f64 * STEP;
@@ -266,8 +277,15 @@ impl Task {
                     }
                     let fans = [(p, 1.0), (n, -1.0)].map(|(pin, side)| {
                         let to = at + across.scaled(side);
-                        vec![pin.center, pin.center + way.scaled(far - slant - end), to - way.scaled(end), to]
+                        vec![pin.center, pin.center + way.scaled(far - slant - end), to - way.scaled(end)].iter().map(|p| p.round().vec()).collect::<Vec<_>>()
                     });
+                    let is_straight = [1.0, -1.0].iter().zip(pair.nets).all(|(&side, net)| {
+                        let to = at + across.scaled(side);
+                        world.fits(&Piece { net, layers: 1 << layer, a: to - way.scaled(end), b: to, half: pair.width[layer] / 2.0, drill: 0.0 })
+                    });
+                    if !is_straight {
+                        return None;
+                    }
                     let fits = |half: f64| {
                         (0..2).all(|k| fans[k].windows(2).filter(|w| w[0] != w[1]).all(|w| {
                             world.fits(&Piece { net: pair.nets[k], layers: 1 << layer, a: w[0], b: w[1], half, drill: 0.0 })
@@ -275,35 +293,13 @@ impl Task {
                     };
                     let half = halves.iter().copied().find(|&h| fits(h))?;
                     let fans = fans.map(crate::route::straightened);
-                    let need = half + self.between[self.nets[pair.nets[0] as usize].class][self.nets[pair.nets[0] as usize].class].track;
-                    let reserved = [0, 1].map(|k| {
-                        let pad = [p, n][k].on(layer);
-                        far_part(&fans[k], |q| pad.is_none_or(|s| s.distance(q, need) >= need))
-                    });
-                    Some(Gate { layer, at, way, across, fans, reserved, half })
+                    Some(Gate { layer, at, way, across, fans, half, both: (pitch + pair.width[layer]) / 2.0 })
                 });
                 out.extend(gate);
             }
         }
         out
     }
-}
-
-/// A path from where it is far enough from something.
-fn far_part(path: &[Vec2], is_far: impl Fn(Vec2) -> bool) -> Vec<Vec2> {
-    const STEP: f64 = 50_000.0;
-    for (i, w) in path.windows(2).enumerate() {
-        let count = ((w[1] - w[0]).length() / STEP).ceil().max(1.0) as usize;
-        for k in 0..count {
-            let at = w[0] + (w[1] - w[0]).scaled(k as f64 / count as f64);
-            if is_far(at) {
-                let mut out = vec![at];
-                out.extend_from_slice(&path[i + 1..]);
-                return out;
-            }
-        }
-    }
-    path[path.len() - 1..].to_vec()
 }
 
 /// How far apart the middles of the two vias of a pair are.

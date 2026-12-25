@@ -41,6 +41,8 @@ pub struct Tidy<'a> {
     pub vias: Vec<PlacedVia>,
     /// What pairs need between their pads and gates, by their nets.
     fans: Vec<(u32, Handle)>,
+    /// Where tracks of a net end in a plane.
+    plane_ends: Vec<(u32, Vec2)>,
 }
 
 const NEARLY: f64 = 2.0;
@@ -231,7 +233,7 @@ fn guard<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>) -> Vec<u32> {
 impl<'a> Tidy<'a> {
     pub fn new(router: &Router<'a>) -> Tidy<'a> {
         let task = router.task;
-        let mut t = Tidy { task, world: World::new(task), strands: Vec::new(), vias: Vec::new(), fans: Vec::new() };
+        let mut t = Tidy { task, world: World::new(task), strands: Vec::new(), vias: Vec::new(), fans: Vec::new(), plane_ends: Vec::new() };
         (0..router.routes.len()).for_each(|net| t.add(router, net as u32));
         t
     }
@@ -245,8 +247,8 @@ impl<'a> Tidy<'a> {
         }
         self.drop_fans(net);
         for g in router.gates_of(&router.routes[net as usize].wires) {
-            for p in g.reserved.iter().flat_map(|r| r.windows(2)) {
-                let piece = Piece { net, layers: 1 << g.layer, a: p[0], b: p[1], half: g.half, drill: 0.0 };
+            for (a, b, half) in g.pieces() {
+                let piece = Piece { net, layers: 1 << g.layer, a, b, half, drill: 0.0 };
                 self.fans.push((net, self.world.add(piece)));
             }
         }
@@ -322,6 +324,16 @@ impl<'a> Tidy<'a> {
             let size = class.small_via.filter(|_| is_small).unwrap_or(class.via);
             PlacedVia { net, cell, at, half: size.width / 2.0, drill: size.drill, is_small, handle: None }
         }));
+        // All other tracks that end somewhere without a pin end in planes there.
+        let mut ends: BTreeMap<u32, u32> = BTreeMap::new();
+        for w in wires {
+            for (_, node) in w.pins.iter().zip([w.nodes.first(), w.nodes.last()]).filter(|(p, _)| p.is_none()) {
+                node.into_iter().for_each(|&n| *ends.entry(n).or_default() += 1);
+            }
+        }
+        ends.retain(|n, ends| count[n] == *ends && !vias.contains_key(&(n % sheet as u32)));
+        self.plane_ends.retain(|e| e.0 != net);
+        self.plane_ends.extend(ends.keys().map(|&n| (net, router.maps.place(n as usize / sheet, n as usize % sheet))));
         // A track that ends on a via or runs over one goes to its middle.
         let place = |i: u32| {
             let at = i as usize % sheet;
@@ -587,6 +599,10 @@ impl<'a> Tidy<'a> {
         found.is_some()
     }
 
+    pub(crate) fn is_plane_end(&self, net: u32, at: Vec2) -> bool {
+        self.plane_ends.contains(&(net, at))
+    }
+
     /// Moves a place where tracks of a net end, and the via there.
     fn move_joint(&mut self, net: u32, at: Vec2, missing: f64) -> bool {
         let ends = |s: &Strand| [s.points[0] == at, s.points[s.points.len() - 1] == at];
@@ -616,6 +632,7 @@ impl<'a> Tidy<'a> {
                 });
                 if vias_fit && strands.iter().all(|&i| self.fits(&self.strands[i], &self.strands[i].points)) {
                     vias.iter().for_each(|&i| self.vias[i].at = to);
+                    self.plane_ends.iter_mut().filter(|e| e.0 == net && e.1 == at).for_each(|e| e.1 = to);
                     done = true;
                     break 'found;
                 }

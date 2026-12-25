@@ -628,8 +628,8 @@ impl<'a> Router<'a> {
             }
         }
         for g in self.gates_of(wires) {
-            for p in g.reserved.iter().flat_map(|r| r.windows(2)) {
-                self.maps.cover_line(self.task, class, g.half, g.layer, p[0], p[1], &mut spans);
+            for (a, b, half) in g.pieces() {
+                self.maps.cover_line(self.task, class, half, g.layer, a, b, &mut spans);
             }
         }
         Maps::settle(&mut spans);

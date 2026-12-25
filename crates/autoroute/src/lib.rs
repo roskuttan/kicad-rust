@@ -110,9 +110,6 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
     let mut tidy = tidy::finished(&mut router);
     let made = split::split(&router, &mut tidy, &links);
     router.say(|| format!("{} of {} pairs lie side by side", made.len(), links.len()));
-    if made.is_empty() {
-        return Err(again());
-    }
     let mut lines = Copper::default();
     for p in made.iter().flat_map(|m| m.1.iter().flatten()) {
         lines.add(p, &task);
