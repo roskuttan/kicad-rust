@@ -8,11 +8,13 @@ rust-version.workspace = true
 
 [dependencies]
 ecad-board.workspace = true
+ecad-project.workspace = true
 ecad-sexpr.workspace = true
 ecad-geom.workspace = true
 ecad-scene.workspace = true
-
-[dev-dependencies]
+ecad-poly.workspace = true
+ecad-text.workspace = true
+ecad-barcode.workspace = true
 rayon.workspace = true
 
 [lints]

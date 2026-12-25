@@ -13,13 +13,16 @@ pub enum Fit {
     Inside,
     /// The polygon covers the shape: its sides touch the curve.
     Outside,
+    /// Like `Outside`, but the corners of circles, ovals and rounded rectangles stay on the
+    /// curve. KiCad builds solder masks this way.
+    OnCurve,
 }
 
 impl Fit {
     fn opposite(self) -> Fit {
         match self {
             Fit::Inside => Fit::Outside,
-            Fit::Outside => Fit::Inside,
+            Fit::Outside | Fit::OnCurve => Fit::Inside,
         }
     }
 }
@@ -351,7 +354,8 @@ fn add_corner(
         from = start - center;
         out.add(start);
     } else {
-        start += resized(perpendicular(incoming), -corner_offset(radius, segments));
+        let offset = if fit == Fit::OnCurve { 0 } else { corner_offset(radius, segments) };
+        start += resized(perpendicular(incoming), -offset);
         from = start - center;
         // Corners outside the sharp shape would stick out like ears, so the outline starts
         // where it crosses the incoming side.
@@ -509,10 +513,10 @@ pub fn arc_points(arc: &Arc, width: Nm, max_error: Nm) -> Vec<Pt> {
     let from_center = |p: Pt| {
         Vec2::new((p.x as i64 - center.x as i64) as f64, (p.y as i64 - center.y as i64) as f64)
     };
-    let (a, b) = (from_center(start), from_center(end));
+    let a = from_center(start);
     let radius = (a.x * a.x + a.y * a.y).sqrt();
     let first = normalized(angle::of(a));
-    let sweep = arc_sweep(arc, angle::of(b) - angle::of(a));
+    let sweep = sweep_about(center, arc);
 
     let outer = radius + width as f64 / 2.0;
     let half_error = (max_error as f64 / 2.0).max(1.0);
@@ -537,9 +541,14 @@ pub fn arc_points(arc: &Arc, width: Nm, max_error: Nm) -> Vec<Pt> {
     out
 }
 
-/// The angle an arc covers, given the difference between the directions of its ends.
-fn arc_sweep(arc: &Arc, difference: f64) -> f64 {
+/// The angle an arc covers in degrees, positive when it runs clockwise on screen.
+pub fn arc_sweep(arc: &Arc) -> f64 {
+    sweep_about(arc_center(arc.start, arc.mid, arc.end), arc)
+}
+
+fn sweep_about(center: Pt, arc: &Arc) -> f64 {
     let Arc { start, mid, end } = *arc;
+    let difference = angle::of(end.vec() - center.vec()) - angle::of(start.vec() - center.vec());
     if start == end {
         return 360.0;
     }
@@ -567,10 +576,28 @@ fn arc_sweep(arc: &Arc, difference: f64) -> f64 {
     }
 }
 
+const CENTER_MIN: f64 = i32::MIN as f64 + 100.0;
+const CENTER_MAX: f64 = i32::MAX as f64 - 100.0;
+
 /// The centre of the circle through three points, on a round position when one fits.
-fn arc_center(start: Pt, mid: Pt, end: Pt) -> Pt {
+pub fn arc_center(start: Pt, mid: Pt, end: Pt) -> Pt {
+    let c = far_center(start, mid, end);
+    let on_board = |v: f64| round(v.clamp(CENTER_MIN, CENTER_MAX));
+    pt(on_board(c.x), on_board(c.y))
+}
+
+/// Whether an arc is so flat that its centre is off the board. KiCad draws a line then.
+pub fn arc_is_straight(arc: &Arc) -> bool {
+    let Arc { start, mid, end } = *arc;
+    let c = far_center(start, mid, end);
+    let (m, e) = (mid.vec() - start.vec(), end.vec() - start.vec());
+    let on_board = |v: f64| (CENTER_MIN..=CENTER_MAX).contains(&v);
+    start != end && (m.cross(e) == 0.0 || !on_board(c.x) || !on_board(c.y))
+}
+
+fn far_center(start: Pt, mid: Pt, end: Pt) -> Vec2 {
     let (a, m, b) = (start.vec(), mid.vec(), end.vec());
-    let c = degenerate_center(a, m, b).unwrap_or_else(|| {
+    degenerate_center(a, m, b).unwrap_or_else(|| {
         let (bx, by) = (mid.x as i128 - start.x as i128, mid.y as i128 - start.y as i128);
         let (cx, cy) = (end.x as i128 - start.x as i128, end.y as i128 - start.y as i128);
         let (bb, cc) = (bx * bx + by * by, cx * cx + cy * cy);
@@ -584,9 +611,7 @@ fn arc_center(start: Pt, mid: Pt, end: Pt) -> Pt {
         let x = (start.x as i128 * d + bb * cy - cc * by) as f64 / d as f64;
         let y = (start.y as i128 * d + cc * bx - bb * cx) as f64 / d as f64;
         snapped_center(Vec2::new(x, y), [a, m, b])
-    });
-    let (min, max) = (i32::MIN as f64 + 100.0, i32::MAX as f64 - 100.0);
-    pt(round(c.x.clamp(min, max)), round(c.y.clamp(min, max)))
+    })
 }
 
 /// Points so close together that rounding decides where the centre is.

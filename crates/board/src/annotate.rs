@@ -170,18 +170,18 @@ impl Reader<'_> {
         })
     }
 
-    pub fn dimension(&mut self, node: NodeId, fp: Option<&Transform>) -> Option<Dimension> {
+    /// The same for a footprint: its dimensions are stored by where they are on the board.
+    pub fn dimension(&mut self, node: NodeId) -> Option<Dimension> {
         let doc = self.doc;
         let text = match doc.find(node, "gr_text") {
-            Some(n) => self.text_item(n, fp),
+            Some(n) => self.text_item(n, None),
             None => Text {
                 field: None,
                 text: String::new(),
                 layer: self.layer(node).unwrap_or(Layer::DWGS),
-                ..self.text_item(node, fp)
+                ..self.text_item(node, None)
             },
         };
-        let place = |p: Pt| fp.map_or(p, |fp| fp.apply(p));
         let mut d = Dimension {
             node,
             kind: DimensionKind::Center,
@@ -210,13 +210,13 @@ impl Reader<'_> {
             d.text.layer = layer;
         }
         let Some(kind) = doc.find(node, "type") else {
-            return self.old_dimension(d, fp);
+            return self.old_dimension(d);
         };
         let pts: Vec<Pt> = doc
             .find(node, "pts")
             .into_iter()
             .flat_map(|p| doc.find_all(p, "xy"))
-            .map(|p| place(self.point(p)))
+            .map(|p| self.point(p))
             .collect();
         let &[start, end] = &pts[..] else {
             self.warn(node, "a dimension needs two points");
@@ -309,13 +309,12 @@ impl Reader<'_> {
     }
 
     /// Before KiCad 6 a dimension was stored as the lines it is drawn with.
-    fn old_dimension(&mut self, mut d: Dimension, fp: Option<&Transform>) -> Option<Dimension> {
+    fn old_dimension(&mut self, mut d: Dimension) -> Option<Dimension> {
         let (doc, node) = (self.doc, d.node);
         let mut points = |name| -> Option<(Pt, Pt)> {
             let pts = doc.find(doc.find(node, name)?, "pts")?;
             let mut xy = doc.find_all(pts, "xy").map(|p| self.point(p));
-            let pair = (xy.next()?, xy.next()?);
-            Some(fp.map_or(pair, |fp| (fp.apply(pair.0), fp.apply(pair.1))))
+            Some((xy.next()?, xy.next()?))
         };
         let (Some(a), Some(b), Some(bar)) =
             (points("feature1"), points("feature2"), points("crossbar"))
@@ -341,7 +340,8 @@ fn units_of(text: &str) -> Units {
     let unit = text.trim().trim_start_matches(number).trim_start().to_lowercase();
     let unit: String = unit.chars().take(2).collect();
     match unit.as_str() {
-        "in" | "\"" => Units::Inch,
+        // Old boards leave the unit out when it is inches.
+        "in" | "\"" | "" => Units::Inch,
         "mi" | "th" => Units::Mils,
         "cm" => Units::Cm,
         "um" | "\u{b5}m" | "\u{3bc}m" => Units::Um,

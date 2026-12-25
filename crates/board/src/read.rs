@@ -183,7 +183,7 @@ impl Board {
                 "gr_text" => texts.push(r.text_item(n, None)),
                 "gr_text_box" => text_boxes.extend(r.text_box(n, None)),
                 "table" => tables.extend(r.table(n, None)),
-                "dimension" => dimensions.extend(r.dimension(n, None)),
+                "dimension" => dimensions.extend(r.dimension(n)),
                 "barcode" => barcodes.extend(r.barcode(n, None)),
                 "target" => targets.extend(r.target(n)),
                 _ if head.starts_with("gr_") => match r.shape(n, None) {
@@ -442,9 +442,18 @@ impl<'a> Reader<'a> {
         id
     }
 
+    /// A net's name in today's spelling.
+    fn net_name(&self, node: NodeId, i: usize) -> String {
+        let name = self.text(node, i);
+        match self.version {
+            ..=since::LAST_TILDE_PAIRS => ecad_sexpr::markup::modern_overbars(&name),
+            _ => name,
+        }
+    }
+
     /// `(net 3 "GND")` at the top of files before KiCad 10.
     fn declare_net(&mut self, n: NodeId) {
-        let name = self.text(n, 1);
+        let name = self.net_name(n, 1);
         match self.word(n, 0).parse() {
             Ok(code) => {
                 let id = self.intern_net(name);
@@ -468,7 +477,7 @@ impl<'a> Reader<'a> {
             if code > 0 {
                 // KiCad trusts the name here if there is one.
                 if doc.arg(n, 1).is_some() {
-                    let name = self.text(n, 1);
+                    let name = self.net_name(n, 1);
                     return self.intern_net(name);
                 }
                 self.warn(n, format!("net {code} does not exist"));
@@ -527,7 +536,7 @@ impl<'a> Reader<'a> {
                 "fp_text" => fp.texts.push(self.text_item(n, Some(&transform))),
                 "fp_text_box" => fp.text_boxes.extend(self.text_box(n, Some(&transform))),
                 "table" => fp.tables.extend(self.table(n, Some(&transform))),
-                "dimension" => fp.dimensions.extend(self.dimension(n, Some(&transform))),
+                "dimension" => fp.dimensions.extend(self.dimension(n)),
                 "barcode" => fp.barcodes.extend(self.barcode(n, Some(&transform))),
                 // Before KiCad 8 a property was a plain name and value and not an item.
                 "property" if doc.find(n, "at").is_some() => {
@@ -681,10 +690,14 @@ impl<'a> Reader<'a> {
                 PadShape::Rect
             }
         };
-        let size = match doc.find(n, "size") {
+        let mut size = match doc.find(n, "size") {
             Some(s) => self.point(s),
             None => inherit.map_or(Pt::default(), |i| i.size),
         };
+        if size.x <= 0 || size.y <= 0 {
+            // As in KiCad, so that nothing downstream has to deal with pads of no size.
+            size = pt(1000, 1000);
+        }
         let offset = doc.find(n, "offset").map_or(Pt::default(), |o| self.point(o));
         PadCopper { shape, size, offset }
     }
@@ -792,7 +805,7 @@ impl<'a> Reader<'a> {
         let doc = self.doc;
         let name = self.nets.get(via.net.0 as usize).map_or("", String::as_str);
         let has_net = |&class: &NodeId| {
-            doc.find_all(class, "add_net").any(|n| doc.arg(n, 0).is_some_and(|a| doc.text(a) == name))
+            doc.find_all(class, "add_net").any(|n| self.net_name(n, 0) == name)
         };
         let classes = || doc.find_all(doc.root(), "net_class");
         let (word, usual) = match via.kind {
@@ -843,7 +856,7 @@ impl<'a> Reader<'a> {
         let mut net = self.net(node);
         // The number was not always kept up to date in old files. The name wins.
         if let Some(n) = doc.find(node, "net_name") {
-            let name = self.text(n, 0);
+            let name = self.net_name(n, 0);
             if !name.is_empty() && self.nets[net.0 as usize] != name {
                 net = self.intern_net(name);
             }
@@ -939,8 +952,14 @@ impl<'a> Reader<'a> {
                 // KiCad 5 and older: the centre, the start and an angle, clockwise on screen.
                 (center, start, None) => {
                     let sweep = doc.find(node, "angle").and_then(|n| self.number(n, 0))?;
-                    let turned = |by: f64| (start - center).vec().rotated(Angle(-by)).round() + center;
-                    Geometry::Arc(Arc { start, mid: turned(sweep / 2.0), end: turned(sweep) })
+                    let turned = |p: Pt, by: f64| (p - center).vec().rotated(Angle(-by)).round() + center;
+                    let end = turned(start, sweep);
+                    // KiCad finds the middle from the rounded ends, clockwise.
+                    let (from, to) = if sweep < 0.0 { (end, start) } else { (start, end) };
+                    let at = |p: Pt| ((p - center).y as f64).atan2((p - center).x as f64).to_degrees();
+                    let whole = (at(to) - at(from)).rem_euclid(360.0);
+                    let mid = turned(from, if whole == 0.0 { 180.0 } else { whole / 2.0 });
+                    Geometry::Arc(Arc { start, mid, end })
                 }
             },
             "poly" => {

@@ -14,7 +14,9 @@ mod text;
 
 pub use board::build;
 pub use dimension::Drawing as DimensionDrawing;
-pub use text::shown;
+pub use flash::Copper;
+pub use pad::{mask_growth, paste_growth};
+pub use text::{shown, text_angle, text_pen, text_style};
 pub use sink::Counts;
 
 use ecad_board::{Layer, NetId};

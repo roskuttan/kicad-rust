@@ -21,7 +21,7 @@ pub(crate) fn letters(t: &Text, text: &str) -> Vec<Vec<Ring>> {
     if !t.drawn.is_empty() {
         return t.drawn.iter().map(|l| l.iter().map(|c| ring(c.flat(TOLERANCE))).collect()).collect();
     }
-    let style = crate::text::style(t);
+    let style = crate::text::text_style(t);
     let pen = style.pen as f64;
     let mut out = Vec::new();
     // KiCad places cut out letters by the width in the file, not by the one it draws with.
@@ -54,14 +54,14 @@ fn capsule(a: Vec2, b: Vec2, width: f64) -> Vec<Pt> {
 impl Sink {
     pub fn knockout_text(&mut self, s: Surface, t: &Text, text: &str) {
         let letters = letters(t, text);
-        let angle = crate::text::drawn_angle(t);
+        let angle = crate::text::text_angle(t);
         let back = |p: &IntPoint<i64>| (pt(p.x as i32, p.y as i32) - t.position).rotated(-angle);
         let mut area = Rect::EMPTY;
         letters.iter().flatten().flatten().for_each(|p| area.add(back(p)));
         if area.is_empty() {
             return;
         }
-        let pen = ecad_text::pen_width(t.size, t.thickness, t.bold) as f64;
+        let pen = crate::text::text_pen(t) as f64;
         let r = area.grown(round(pen / 2.0).max(round(t.size.y as f64 / 9.0)));
         let corners = [r.min, pt(r.max.x, r.min.y), r.max, pt(r.min.x, r.max.y)]
             .map(|p| p.rotated(angle) + t.position);

@@ -1,15 +1,17 @@
 //! Which copper layers a plated hole has a ring on.
 
-use ecad_board::{Board, Layer, LayerSet, NetId, PadKind, Unconnected};
+use ecad_board::{Board, Layer, LayerSet, NetId, Pad, PadKind, PadShape, Unconnected, Via};
 use ecad_sexpr::NodeId;
 use ecad_geom::{MM, Pt};
 use std::collections::HashMap;
 
 const CELL: i32 = 2 * MM;
 
-/// Ends of all tracks by net, layer and place, and all plated holes by net and place.
+/// Tells on which layers pads and vias have copper.
+///
+/// Knows the ends of all tracks by net, layer and place, and all plated holes by net and place.
 #[derive(Default)]
-pub(crate) struct Ends {
+pub struct Copper {
     tracks: HashMap<(NetId, Layer, i32, i32), Vec<Pt>>,
     holes: HashMap<(NetId, i32, i32), Vec<Hole>>,
     /// Half the size of the largest hole's copper.
@@ -28,18 +30,18 @@ struct Hole {
 }
 
 /// A plated hole that may lose its copper on some layers.
-pub(crate) struct Ring<'a> {
-    pub node: NodeId,
-    pub rule: &'a Unconnected,
+struct Ring<'a> {
+    node: NodeId,
+    rule: &'a Unconnected,
     /// Layers where a zone joins it.
-    pub zones: LayerSet,
+    zones: LayerSet,
     /// Its first and last layer.
-    pub ends: (Layer, Layer),
-    pub net: NetId,
-    pub at: Pt,
-    pub size: i32,
-    pub drill: i32,
-    pub footprint: Option<u32>,
+    ends: (Layer, Layer),
+    net: NetId,
+    at: Pt,
+    size: i32,
+    drill: i32,
+    footprint: Option<u32>,
 }
 
 impl Hole {
@@ -53,14 +55,14 @@ impl Hole {
     }
 }
 
-impl Ends {
-    pub fn new(board: &Board) -> Ends {
+impl Copper {
+    pub fn new(board: &Board) -> Copper {
         let any = board.vias.iter().any(|v| v.unconnected != Unconnected::Keep)
             || board
                 .footprints
                 .iter()
                 .any(|f| f.pads.iter().any(|p| p.unconnected != Unconnected::Keep));
-        let mut ends = Ends::default();
+        let mut ends = Copper::default();
         if !any {
             return ends;
         }
@@ -107,7 +109,55 @@ impl Ends {
         ends
     }
 
-    pub fn has_copper(&self, r: &Ring, layer: Layer) -> bool {
+    pub fn has_via(&self, v: &Via, layer: Layer) -> bool {
+        let ring = Ring {
+            node: v.node,
+            rule: &v.unconnected,
+            zones: v.zone_layers,
+            ends: (v.top, v.bottom),
+            net: v.net,
+            at: v.position,
+            size: v.size_on(layer),
+            drill: v.drill,
+            footprint: None,
+        };
+        self.has_copper(&ring, layer)
+    }
+
+    /// `footprint` is the index of the pad's footprint.
+    pub fn has_pad(&self, footprint: u32, p: &Pad, layer: Layer) -> bool {
+        let copper = p.stack.on(layer);
+        match (p.kind, p.drill) {
+            // A mechanical hole as large as its pad has no copper left.
+            (PadKind::Mechanical, Some(d)) => {
+                let covered = d.size.x >= copper.size.x
+                    && copper.offset == Pt::default()
+                    && match copper.shape {
+                        PadShape::Circle => !d.slot,
+                        PadShape::Oval => d.size.y >= copper.size.y,
+                        _ => false,
+                    };
+                !covered
+            }
+            (PadKind::ThroughHole, _) => {
+                let ring = Ring {
+                    node: p.node,
+                    rule: &p.unconnected,
+                    zones: p.zone_layers,
+                    ends: (Layer::F_CU, Layer::B_CU),
+                    net: p.net,
+                    at: p.position,
+                    size: copper.size.x.max(copper.size.y),
+                    drill: p.drill.map_or(0, |d| d.size.x.min(d.size.y)),
+                    footprint: Some(footprint),
+                };
+                self.has_copper(&ring, layer)
+            }
+            _ => true,
+        }
+    }
+
+    fn has_copper(&self, r: &Ring, layer: Layer) -> bool {
         let is_end = layer == r.ends.0 || layer == r.ends.1;
         match r.rule {
             Unconnected::Keep => true,

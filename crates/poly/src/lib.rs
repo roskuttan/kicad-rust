@@ -2,8 +2,9 @@
 //! points. Every function gives the same points in the same order as KiCad 11, so fills, solder
 //! masks and Gerbers come out the same.
 
-mod angle;
+pub mod angle;
 mod clip;
+mod curve;
 mod fracture;
 mod index;
 mod segment;
@@ -11,9 +12,11 @@ mod shapes;
 mod split;
 
 pub use clip::Corners;
+pub use curve::{bezier, ellipse};
 pub use segment::Segment;
 pub use shapes::{
-    CornerSet, Fit, arc, arc_points, circle, oval, rect, ring, round_rect, segments_for, trapezoid,
+    CornerSet, Fit, arc, arc_center, arc_is_straight, arc_points, arc_sweep, circle, oval, rect,
+    ring, round_rect, segments_for, trapezoid,
 };
 
 use ecad_geom::{Angle, Pt, Rect};

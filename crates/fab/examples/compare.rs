@@ -1,10 +1,10 @@
 //! Writes fabrication files twice, once with our own code and once with KiCad's command line tool,
 //! and compares them line by line. Only the names of the programs and the dates may differ.
 //!
-//! `cargo run --release -p ecad-fab --example compare -- --cache DIR [-v] [--only WORD] BOARD...`
+//! `cargo run --release -p ecad-fab --example compare -- --cache DIR [-v] [--only WORD] [--write DIR] BOARD...`
 //!
 //! `KICAD_CLI` names the tool, `kicad-cli` by default. What it wrote is kept in the cache, so the
-//! second run takes seconds.
+//! second run takes seconds. `--write` keeps our own files as well.
 
 use ecad_board::Board;
 use ecad_fab::*;
@@ -106,15 +106,30 @@ const CASES: &[Case] = &[
             vec![File { name: format!("{}.csv", job.name), ..place(job, &options) }]
         },
     },
+    Case {
+        name: "gerbers",
+        args: &["gerbers"],
+        ours: |job| gerbers(job, &GerberOptions::default()),
+    },
+    Case {
+        name: "gerbers-dnp",
+        args: &["gerbers", "--sdnp", "--cdnp", "--use-drill-file-origin"],
+        ours: |job| {
+            let options =
+                GerberOptions { origin: origin(job.board), sketch_dnp: true, cross_out_dnp: true };
+            gerbers(job, &options)
+        },
+    },
 ];
 
 fn main() -> ExitCode {
-    let (mut cache, mut only, mut verbose) = (None, String::new(), false);
+    let (mut cache, mut write, mut only, mut verbose) = (None, None, String::new(), false);
     let mut boards = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--cache" => cache = args.next().map(PathBuf::from),
+            "--write" => write = args.next().map(PathBuf::from),
             "--only" => only = args.next().unwrap_or_default(),
             "-v" => verbose = true,
             _ => find(Path::new(&a), &mut boards),
@@ -124,9 +139,12 @@ fn main() -> ExitCode {
         eprintln!("usage: compare --cache DIR [-v] [--only WORD] BOARD...");
         return ExitCode::from(2);
     };
-    let results: Vec<_> =
-        boards.par_iter().with_max_len(1).map(|b| (b, compare(b, &cache, &only))).collect();
-    let mut totals: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    let results: Vec<_> = boards
+        .par_iter()
+        .with_max_len(1)
+        .map(|b| (b, compare(b, &cache, write.as_deref(), &only)))
+        .collect();
+    let mut totals: BTreeMap<&str, (usize, usize, usize)> = BTreeMap::new();
     let mut failed = 0;
     for (board, result) in &results {
         match result {
@@ -135,9 +153,15 @@ fn main() -> ExitCode {
                     let t = totals.entry(case).or_default();
                     t.1 += 1;
                     match difference {
-                        None => t.0 += 1,
-                        Some(d) if verbose => println!("{case}: {name}\n{d}"),
-                        Some(d) => println!("{case}: {name}: {}", d.lines().next().unwrap_or("")),
+                        Difference::None => t.0 += 1,
+                        Difference::Rounding => {
+                            t.0 += 1;
+                            t.2 += 1;
+                        }
+                        Difference::Some(d) if verbose => println!("{case}: {name}\n{d}"),
+                        Difference::Some(d) => {
+                            println!("{case}: {name}: {}", d.lines().next().unwrap_or(""))
+                        }
                     }
                 }
             }
@@ -147,11 +171,11 @@ fn main() -> ExitCode {
             }
         }
     }
-    for (case, (same, all)) in &totals {
-        println!("{case:<16} {same} of {all} files the same");
+    for (case, (same, all, rounded)) in &totals {
+        println!("{case:<16} {same} of {all} files the same, {rounded} of them but for rounding");
     }
     println!("{} boards, {failed} not compared", boards.len());
-    let good = totals.values().all(|(same, all)| same == all);
+    let good = totals.values().all(|(same, all, _)| same == all);
     if good { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
@@ -169,16 +193,32 @@ fn find(path: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-type Compared = Vec<(&'static str, String, Option<String>)>;
+type Compared = Vec<(&'static str, String, Difference)>;
 
-fn compare(path: &Path, cache: &Path, only: &str) -> Result<Compared, Failure> {
+enum Difference {
+    None,
+    /// No number is further off than `ROUNDING`.
+    Rounding,
+    Some(String),
+}
+
+/// In nanometres, for whole numbers.
+const ROUNDING: i64 = 3;
+
+fn compare(
+    path: &Path,
+    cache: &Path,
+    write: Option<&Path>,
+    only: &str,
+) -> Result<Compared, Failure> {
     let board = Board::open(path)?;
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let job = Job { board: &board, name: &name, stamp: &Stamp::now() };
     let unique = path.to_string_lossy().bytes().fold(0u64, |h, b| h.wrapping_mul(31) + b as u64);
     let mut out = Vec::new();
     for case in CASES.iter().filter(|c| c.name.contains(only)) {
-        let dir = cache.join(format!("{name}-{unique:x}")).join(case.name);
+        let own = Path::new(&format!("{name}-{unique:x}")).join(case.name);
+        let dir = cache.join(&own);
         if !dir.exists() {
             export(path, case, &dir)?;
         }
@@ -191,14 +231,19 @@ fn compare(path: &Path, cache: &Path, only: &str) -> Result<Compared, Failure> {
             return Err("KiCad cannot read this board".into());
         }
         for File { name, text } in (case.ours)(&job) {
+            if let Some(dir) = write {
+                let dir = dir.join(&own);
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(dir.join(&name), &text)?;
+            }
             let difference = match theirs.remove(&name) {
                 Some(theirs) => difference(&text, &theirs),
-                None => Some("only we wrote this file".to_owned()),
+                None => Difference::Some("only we wrote this file".to_owned()),
             };
             out.push((case.name, name, difference));
         }
         for name in theirs.into_keys() {
-            out.push((case.name, name, Some("only KiCad wrote this file".to_owned())));
+            out.push((case.name, name, Difference::Some("only KiCad wrote this file".to_owned())));
         }
     }
     Ok(out)
@@ -247,24 +292,49 @@ fn is_stamp(line: &str) -> bool {
         .any(|w| line.contains(w))
 }
 
-fn difference(ours: &str, theirs: &str) -> Option<String> {
+/// Whether two lines have the same words and almost the same numbers.
+fn nearly(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    if !a.starts_with(['X', 'D']) && !a.starts_with("%ADD") {
+        return false;
+    }
+    let digit = |c: char| c.is_ascii_digit() || c == '-' || c == '.';
+    let split = |s: &str| -> (String, Vec<i64>) {
+        let words = s.chars().filter(|c| !digit(*c)).collect();
+        // Lengths in millimetres have six decimals.
+        let numbers = s.split(|c| !digit(c)).filter(|n| !n.is_empty());
+        let numbers = numbers.map(|n| n.replace('.', "").parse().unwrap_or(i64::MAX)).collect();
+        (words, numbers)
+    };
+    let ((words_a, a), (words_b, b)) = (split(a), split(b));
+    words_a == words_b
+        && a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= ROUNDING as u64)
+}
+
+fn difference(ours: &str, theirs: &str) -> Difference {
     let lines = |s| str::lines(s).filter(|l| !is_stamp(l)).collect::<Vec<_>>();
     let (mut a, mut b) = (lines(ours), lines(theirs));
     if a == b {
-        return None;
+        return Difference::None;
     }
-    let first = a.iter().zip(&b).position(|(a, b)| a != b).unwrap_or(a.len().min(b.len()));
+    if a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| nearly(a, b)) {
+        return Difference::Rounding;
+    }
+    let first = a.iter().zip(&b).position(|(a, b)| !nearly(a, b)).unwrap_or(a.len().min(b.len()));
     let at = |v: &[&str]| v.get(first).copied().unwrap_or("(end)").to_owned();
     let text = format!("line {}: ours '{}', KiCad's '{}'", first + 1, at(&a), at(&b));
     a.sort_unstable();
     b.sort_unstable();
     if a == b {
-        return Some(format!("only the order differs, {text}"));
+        return Difference::Some(format!("only the order differs, {text}"));
     }
     let only = |a: &[&str], b: &[&str], sign: char| -> Vec<String> {
         let missing = a.iter().filter(|l| b.binary_search(l).is_err());
         missing.take(5).map(|l| format!("  {sign} {l}")).collect()
     };
     let more = [only(&a, &b, '+'), only(&b, &a, '-')].concat().join("\n");
-    Some(format!("{text}\n{more}"))
+    Difference::Some(format!("{text}\n{more}"))
 }

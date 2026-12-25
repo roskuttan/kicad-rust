@@ -1,9 +1,9 @@
-use crate::flash::{Ends, Ring};
+use crate::flash::Copper;
 use crate::pad::{mask_growth, paste_growth};
 use crate::sink::Sink;
 use crate::stroke::{Dashes, Look};
 use crate::{dimension, ending};
-use crate::text::shown;
+use crate::text::{shown, text_pen};
 use crate::{Scene, Source, Surface, TOLERANCE};
 use ecad_board::*;
 use ecad_geom::{Pt, pt};
@@ -17,7 +17,7 @@ pub fn build(board: &Board) -> Scene {
     let b = Builder {
         board,
         enabled,
-        ends: Ends::new(board),
+        copper: Copper::new(board),
         dashes: Dashes { dash: board.dash_ratio, gap: board.gap_ratio },
         mask: board.margins.mask.unwrap_or(0),
     };
@@ -29,7 +29,7 @@ pub fn build(board: &Board) -> Scene {
 struct Builder<'a> {
     board: &'a Board,
     enabled: LayerSet,
-    ends: Ends,
+    copper: Copper,
     dashes: Dashes,
     /// How much solder mask openings grow, unless the item says otherwise.
     mask: i32,
@@ -154,18 +154,7 @@ impl Builder<'_> {
     fn via(&self, sink: &mut Sink, v: &Via) {
         for l in self.on(v.layers()) {
             let size = v.size_on(l);
-            let ring = Ring {
-                node: v.node,
-                rule: &v.unconnected,
-                zones: v.zone_layers,
-                ends: (v.top, v.bottom),
-                net: v.net,
-                at: v.position,
-                size,
-                drill: v.drill,
-                footprint: None,
-            };
-            if self.ends.has_copper(&ring, l) {
+            if self.copper.has_via(v, l) {
                 sink.disc(Surface::Layer(l), v.position.vec(), size as f64);
             }
         }
@@ -195,7 +184,7 @@ impl Builder<'_> {
             } else {
                 Pt::default()
             };
-            if l.is_copper() && !self.pad_has_copper(footprint, p, copper, l) {
+            if l.is_copper() && !self.copper.has_pad(footprint, p, l) {
                 continue;
             }
             sink.pad(Surface::Layer(l), p, copper, grow);
@@ -206,37 +195,6 @@ impl Builder<'_> {
                 _ => Surface::PlatedHoles,
             };
             sink.drill(s, p.position, d.size, d.slot, p.angle);
-        }
-    }
-
-    fn pad_has_copper(&self, footprint: u32, p: &Pad, copper: &PadCopper, l: Layer) -> bool {
-        match (p.kind, p.drill) {
-            // A mechanical hole as large as its pad has no copper left.
-            (PadKind::Mechanical, Some(d)) => {
-                let covered = d.size.x >= copper.size.x
-                    && copper.offset == Pt::default()
-                    && match copper.shape {
-                        PadShape::Circle => !d.slot,
-                        PadShape::Oval => d.size.y >= copper.size.y,
-                        _ => false,
-                    };
-                !covered
-            }
-            (PadKind::ThroughHole, _) => {
-                let ring = Ring {
-                    node: p.node,
-                    rule: &p.unconnected,
-                    zones: p.zone_layers,
-                    ends: (Layer::F_CU, Layer::B_CU),
-                    net: p.net,
-                    at: p.position,
-                    size: copper.size.x.max(copper.size.y),
-                    drill: p.drill.map_or(0, |d| d.size.x.min(d.size.y)),
-                    footprint: Some(footprint),
-                };
-                self.ends.has_copper(&ring, l)
-            }
-            _ => true,
         }
     }
 
@@ -303,7 +261,7 @@ impl Builder<'_> {
         }
         let s = Surface::Layer(t.layer);
         let text = shown(&t.text, self.board, fp, &t.layer.name());
-        let pen = ecad_text::pen_width(t.size, t.thickness, t.bold);
+        let pen = text_pen(t);
         let text = ecad_text::wrap(&text, b.column.saturating_sub(pen), t.size);
         if t.knockout {
             sink.knockout_box(s, b, &text);

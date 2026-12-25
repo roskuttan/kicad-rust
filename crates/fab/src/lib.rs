@@ -2,12 +2,14 @@
 
 mod drill;
 mod excellon;
+mod gerber;
 mod place;
 mod sorting;
 mod stamp;
 
 pub use drill::{Zeros, report};
 pub use excellon::{ExcellonOptions, excellon};
+pub use gerber::{GerberOptions, gerbers};
 pub use place::{PlaceOptions, Side, place};
 pub use stamp::Stamp;
 

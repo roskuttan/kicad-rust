@@ -291,10 +291,14 @@ dependencies = [
 name = "ecad-fab"
 version = "0.1.0"
 dependencies = [
+ "ecad-barcode",
  "ecad-board",
  "ecad-geom",
+ "ecad-poly",
+ "ecad-project",
  "ecad-scene",
  "ecad-sexpr",
+ "ecad-text",
  "rayon",
 ]
 
