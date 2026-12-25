@@ -33,7 +33,7 @@ mod solder;
 mod symbol;
 
 pub use draw::Area;
-pub use form::{Field, Form, Mistake};
+pub use form::{Field, Form, Mistake, Unmatched, match_pads};
 pub use names::plain_pin_name;
 pub use pins::{Kind, Pin, PinTable, Side};
 pub use size::{NotASize, Size};

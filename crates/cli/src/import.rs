@@ -11,7 +11,7 @@ pub fn run(file: &str, folder: Option<&str>) -> Outcome {
     };
     let Some(done) = ecad_formats::import(Path::new(file), goal)? else {
         if ecad_formats::read_library(file, &std::fs::read(file)?).is_some() {
-            return Err(format!("{file} is a library of parts, not a design").into());
+            return Err(format!("{file} is a library of parts: add it with ecad parts add").into());
         }
         return Err(format!("{file} is not a design of a program we know").into());
     };

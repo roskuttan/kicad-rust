@@ -1,6 +1,6 @@
 //! Footprints from answers in words.
 
-use ecad_package::{Density, Form};
+use ecad_package::{Density, Form, PinTable, Unmatched, match_pads};
 
 fn make(shape: Form, answers: &[(&str, &str)]) -> Result<ecad_package::Made, String> {
     let get = |key: &str| {
@@ -62,4 +62,16 @@ fn knows_the_names_of_packages() {
     }
     assert!(Form::ALL.iter().all(|s| Form::named(s.name()) == Some(*s)));
     assert_eq!(Form::named("TO-220"), None);
+}
+
+#[test]
+fn the_metal_area_is_a_pin_of_the_table() {
+    let made = make(Form::NoLeadTwo, &[("pins", "4")]).unwrap();
+    let pins = |text: &str| PinTable::read(text, 0).pins;
+    let mut all = pins("1\tVIN\n2\tGND\n3\tFB\n4\tOUT\nEP\tGND");
+    assert_eq!(match_pads(&mut all, &made), Unmatched::default());
+    assert_eq!(all[4].number, "5");
+    let mut some = pins("1\tVIN\n2\tGND\n3\tFB\n6\tOUT");
+    let lone = match_pads(&mut some, &made);
+    assert_eq!((lone.pins, lone.pads), (vec!["6".into()], vec!["4".into(), "5".into()]));
 }

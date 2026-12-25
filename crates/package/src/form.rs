@@ -1,7 +1,8 @@
 //! The questions that have to be answered to make a footprint, and the package that follows from
 //! the answers. A window shows them as fields, a command takes them as `key=value`.
 
-use crate::{Density, Made, Package, Pins, Size, Wrong};
+use crate::{Density, Made, Package, Pin, Pins, Size, Wrong};
+use std::collections::HashSet;
 use std::fmt;
 
 /// The kinds of packages, by what one sees.
@@ -427,5 +428,43 @@ impl<'a, F: Fn(&str) -> &'a str> Answers<'_, F> {
         read: impl Fn(&str) -> Result<T, Mistake>,
     ) -> Result<Option<T>, Mistake> {
         if self.text(key).is_empty() { Ok(None) } else { read(key).map(Some) }
+    }
+}
+
+/// What does not match between the pins of a part and the pads that were made for it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Unmatched {
+    pub pins: Vec<String>,
+    pub pads: Vec<String>,
+}
+
+/// Compares numbers. Datasheets call the metal area below a part `EP`, while its pad has the number
+/// after the last one: that pin gets the number of the pad.
+pub fn match_pads(pins: &mut [Pin], made: &Made) -> Unmatched {
+    let mut pads: Vec<String> = Vec::new();
+    for (pad, _) in made.pads.iter().filter(|p| !p.0.is_empty()) {
+        if !pads.contains(pad) {
+            pads.push(pad.clone());
+        }
+    }
+    let lone = |pins: &[Pin]| -> Vec<String> {
+        pads.iter().filter(|p| !pins.iter().any(|pin| pin.number == **p)).cloned().collect()
+    };
+    if let [pad] = &lone(pins)[..] {
+        let is_metal = |p: &&mut Pin| {
+            ["EP", "PAD", "EPAD", "TAB", "MP"].contains(&p.number.to_uppercase().as_str())
+        };
+        if let Some(pin) = pins.iter_mut().find(is_metal) {
+            pin.number.clone_from(pad);
+        }
+    }
+    let known: HashSet<&String> = pads.iter().collect();
+    Unmatched {
+        pins: pins
+            .iter()
+            .filter(|p| !known.contains(&p.number))
+            .map(|p| p.number.clone())
+            .collect(),
+        pads: lone(pins),
     }
 }
