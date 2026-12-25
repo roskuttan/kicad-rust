@@ -575,6 +575,7 @@ dependencies = [
  "ecad-geom",
  "ecad-intent",
  "ecad-library",
+ "ecad-neat",
  "ecad-render",
  "ecad-roles",
  "ecad-rules",
@@ -701,6 +702,18 @@ dependencies = [
  "ecad-project",
  "ecad-sexpr",
  "serde_json",
+]
+
+[[package]]
+name = "ecad-neat"
+version = "0.1.0"
+dependencies = [
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-scene",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "rayon",
 ]
 
 [[package]]

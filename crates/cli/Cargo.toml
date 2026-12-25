@@ -20,6 +20,7 @@ ecad-roles.workspace = true
 ecad-rules.workspace = true
 ecad-schematic.workspace = true
 ecad-script.workspace = true
+ecad-neat.workspace = true
 ecad-render.workspace = true
 ecad-intent.workspace = true
 ecad-signal.workspace = true
