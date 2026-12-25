@@ -21,6 +21,8 @@ pub struct State {
     pub watts: Vec<f64>,
     /// How the voltages at pads differ from those of their nets, if the copper was looked at.
     pub drops: HashMap<PadRef, f64>,
+    /// How warm each part gets inside, in °C, if the whole board was looked at.
+    pub celsius: Vec<f64>,
 }
 
 /// A supply with everything that takes from it.
@@ -152,6 +154,7 @@ impl Bench<'_> {
             amps: Vec::new(),
             watts: vec![0.0; self.roles.parts.len()],
             drops: drops.clone(),
+            celsius: Vec::new(),
         };
         for (e, ends) in self.elements.iter().zip(&ends) {
             let mut amps = Vec::new();
@@ -222,9 +225,12 @@ impl Bench<'_> {
         out
     }
 
-    /// What a part turns into how much heat makes it how warm, in °C. A rule of thumb by its
-    /// package, for a board of normal size in still air.
+    /// How warm a part gets inside, in °C: from the warmth of the whole board, or else by a rule of
+    /// thumb for its package, for a board of normal size in still air.
     pub fn celsius(&self, state: &State, part: u32) -> f64 {
+        if let Some(celsius) = state.celsius.get(part as usize) {
+            return *celsius;
+        }
         let watts = state.watts[part as usize].max(0.0);
         self.around + watts * crate::heat::rise(&self.view(), part)
     }

@@ -381,12 +381,17 @@ impl Solver {
     }
 
     /// The same, faster from voltages that are close already.
-    pub fn solve_from(&self, mut volts: Vec<f64>, amps: &[f64]) -> Vec<f64> {
+    pub fn solve_from(&self, volts: Vec<f64>, amps: &[f64]) -> Vec<f64> {
+        self.solve_until(volts, amps, GOOD)
+    }
+
+    /// The same, but it ends when no more than this part of all currents is wrong.
+    pub fn solve_until(&self, mut volts: Vec<f64>, amps: &[f64], good: f64) -> Vec<f64> {
         let Some((web, _)) = self.levels.first() else {
             self.last.solve(amps, &mut volts);
             return volts;
         };
-        let enough = dot(amps, amps) * GOOD * GOOD;
+        let enough = dot(amps, amps) * good * good;
         let mut rest = vec![0.0; amps.len()];
         web.currents(&volts, &mut rest);
         rest.iter_mut().zip(amps).for_each(|(r, a)| *r = a - *r);
