@@ -460,6 +460,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "ecad-board",
+ "ecad-edit",
  "ecad-geom",
  "ecad-render",
  "ecad-scene",

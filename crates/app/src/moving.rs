@@ -5,6 +5,7 @@ use crate::camera::Point;
 use crate::change::{Editable, middle};
 use crate::document::{Document, Target, footprint_of};
 use crate::facts::Unit;
+use crate::follow::{Followers, Way};
 use crate::theme;
 use ecad_board::{Board, Edit, EditError, NetId};
 use ecad_geom::{Angle, Pt, Rect, pt, round};
@@ -32,7 +33,7 @@ impl Step {
         }
     }
 
-    fn point(self, p: Pt, about: Pt) -> Pt {
+    pub fn point(self, p: Pt, about: Pt) -> Pt {
         match self {
             Step::Turn(n) => (p - about).rotated(Angle(90.0 * n as f64)) + about,
             Step::Flip => pt((2 * about.x as i64 - p.x as i64) as i32, p.y),
@@ -69,9 +70,14 @@ impl Step {
 
 /// Things that follow the pointer. The board itself only changes once they are put down.
 pub(crate) struct Moving {
+    found: Editable,
+    /// What moves as it is: the things themselves and what they carry along.
     nodes: Vec<NodeId>,
     pub targets: HashSet<Target>,
+    /// Everything that is not shown in its place meanwhile, in order.
     pub items: Vec<u32>,
+    /// Tracks that stay joined to what moves.
+    followers: Followers,
     /// The point that is kept on the grid, and that they are turned around.
     anchor: Pt,
     /// Where the pointer took hold. `None` until it is over the board.
@@ -88,9 +94,63 @@ pub(crate) struct Moving {
     pub title: String,
 }
 
+impl Moving {
+    fn new(doc: &Document, found: Editable, copy: bool, follow: bool) -> Moving {
+        let mut items = doc.items_of(&found.targets);
+        let followers =
+            if follow && !copy { Followers::of(doc, &items) } else { Followers::default() };
+        let mut nodes = found.nodes.clone();
+        nodes.extend(followers.carried.iter().map(|&i| doc.node(Target::Item(i))));
+        let mut targets = found.targets.clone();
+        targets.extend(followers.carried.iter().map(|&i| Target::Item(i)));
+        let title = match found.targets.as_slice() {
+            [one] => doc.brief(*one),
+            all => format!("{} things", all.len()),
+        };
+        items.extend(followers.carried.iter().chain(&followers.replaced));
+        items.sort_unstable();
+        items.dedup();
+        Moving {
+            nodes,
+            items,
+            anchor: pt(0, 0),
+            grab: None,
+            by: pt(0, 0),
+            steps: Vec::new(),
+            copy,
+            held: false,
+            shapes: doc.extract(&targets),
+            wires: wires(doc, &targets, &followers),
+            targets: targets.into_iter().collect(),
+            found,
+            followers,
+            title,
+        }
+    }
+
+    /// Changes what is shown around the anchor.
+    fn step(&mut self, step: Step, doc: &Document) {
+        step.show(&mut self.shapes, self.anchor, &doc.board);
+        for (p, _) in self.wires.iter_mut().flat_map(|w| &mut w.moving) {
+            *p = step.point(*p, self.anchor);
+        }
+        self.steps.push(step);
+    }
+
+    fn way(&self) -> Way<'_> {
+        Way { steps: &self.steps, about: self.anchor, by: self.by }
+    }
+
+    /// The tracks that follow, as they run now.
+    pub fn following(&self) -> Option<Scene> {
+        (!self.followers.is_empty()).then(|| self.followers.shapes(&self.way()))
+    }
+}
+
 /// A net that joins what moves to what stays.
 struct Wire {
-    moving: Vec<Pt>,
+    /// The second is set if a track follows from there anyway.
+    moving: Vec<(Pt, bool)>,
     staying: Vec<Pt>,
 }
 
@@ -126,7 +186,6 @@ impl App {
         let grab = held_at.or(self.pointer.filter(|_| !self.over_ui()));
         let grab = grab.map(|p| self.board_point(p));
         let Some(doc) = &self.doc else { return };
-        let items = doc.items_of(&found.targets);
         let bounds = doc.bounds_of(&found.targets);
         let near = grab.unwrap_or(middle(bounds));
         // What the pointer is on decides, or else the first.
@@ -136,31 +195,37 @@ impl App {
         };
         let lead = found.targets.iter().find(|t| body(t).contains(near));
         let Some(&lead) = lead.or(found.targets.first()) else { return };
-        let title = match found.targets.as_slice() {
-            [one] => doc.brief(*one),
-            all => format!("{} things", all.len()),
-        };
-        let moving = Moving {
-            anchor: doc.anchor(lead, near),
-            // Taken from afar, they jump to the pointer.
-            grab: grab.filter(|g| bounds.contains(*g)),
-            by: pt(0, 0),
-            steps: Vec::new(),
-            copy,
-            held: held_at.is_some(),
-            shapes: doc.extract(&found.targets),
-            wires: wires(doc, &found.targets),
-            targets: found.targets.iter().copied().collect(),
-            items,
-            nodes: found.nodes,
-            title,
-        };
-        self.select(found.targets);
-        self.moving = Some(moving);
-        self.changed.selection = true;
-        self.changed.board |= !copy;
-        self.drag = None;
+        let targets = found.targets.clone();
+        let mut moving = Moving::new(doc, found, copy, self.take_tracks);
+        moving.anchor = doc.anchor(lead, near);
+        // Taken from afar, they jump to the pointer.
+        moving.grab = grab.filter(|g| bounds.contains(*g));
+        moving.held = held_at.is_some();
+        self.select(targets);
         self.hover(None);
+        self.moving = Some(moving);
+        self.changed.all();
+        self.drag = None;
+    }
+
+    /// Whether tracks stay joined to what moves, from now on.
+    pub(crate) fn follow_or_not(&mut self) {
+        self.take_tracks = !self.take_tracks;
+        if let (Some(m), Some(doc)) = (self.moving.take(), &self.doc) {
+            let mut new = Moving::new(doc, m.found, m.copy, self.take_tracks);
+            (new.anchor, new.grab, new.by, new.held) = (m.anchor, m.grab, m.by, m.held);
+            for step in m.steps {
+                new.step(step, doc);
+            }
+            self.moving = Some(new);
+            self.changed.all();
+        }
+        let now = if self.take_tracks {
+            "Tracks follow what moves"
+        } else {
+            "Tracks stay where they are"
+        };
+        self.tell(now.to_owned(), false);
     }
 
     /// Lets what moves follow the pointer.
@@ -180,7 +245,10 @@ impl App {
             };
             by = pt(snap(m.anchor.x, by.x), snap(m.anchor.y, by.y));
         }
-        m.by = by;
+        if m.by != by {
+            m.by = by;
+            self.changed.hover = true;
+        }
     }
 
     /// The grid that things are put on: the visible one, but never too coarse to work with.
@@ -192,18 +260,16 @@ impl App {
     /// Changes what moves around its anchor.
     fn step_moving(&mut self, step: Step) {
         let (Some(m), Some(doc)) = (&mut self.moving, &self.doc) else { return };
-        step.show(&mut m.shapes, m.anchor, &doc.board);
-        for p in m.wires.iter_mut().flat_map(|w| &mut w.moving) {
-            *p = step.point(*p, m.anchor);
-        }
-        m.steps.push(step);
+        m.step(step, doc);
         self.changed.selection = true;
+        self.changed.hover = true;
     }
 
     /// Drops what moves where it was. Gives `false` if nothing moves.
     pub(crate) fn cancel_move(&mut self) -> bool {
         let Some(m) = self.moving.take() else { return false };
         self.changed.selection = true;
+        self.changed.hover = true;
         self.changed.board |= !m.copy;
         true
     }
@@ -220,7 +286,12 @@ impl App {
             (false, true) => "Rotate or flip",
             (false, false) => "Move",
         };
+        self.put(label, m);
+    }
+
+    fn put(&mut self, label: &str, m: Moving) {
         self.change(label, |e| {
+            m.followers.apply(e, &m.way())?;
             let copies = if m.copy { Some(e.duplicate(&m.nodes)?) } else { None };
             let nodes = copies.as_deref().unwrap_or(&m.nodes);
             for step in &m.steps {
@@ -282,7 +353,10 @@ impl App {
             }
         };
         let label = if step == Step::Flip { "Flip" } else { "Rotate" };
-        self.change(label, |e| step.apply(e, &found.nodes, about).map(|()| None));
+        let mut moving = Moving::new(doc, found, false, self.take_tracks);
+        moving.anchor = about;
+        moving.steps.push(step);
+        self.put(label, moving);
     }
 
     pub(crate) fn delete(&mut self) {
@@ -351,9 +425,10 @@ impl App {
         }
         let k = self.ui.scale;
         let mut lines = Vec::new();
+        let flipped = m.way().flips();
         for w in &m.wires {
-            let pairs =
-                w.moving.iter().flat_map(|a| w.staying.iter().map(move |b| (*a + m.by, *b)));
+            let open = w.moving.iter().filter(|(_, tied)| flipped || !tied);
+            let pairs = open.flat_map(|(a, _)| w.staying.iter().map(move |b| (*a + m.by, *b)));
             let Some((a, b)) = pairs.min_by_key(|(a, b)| a.distance_sq(*b)) else { continue };
             let on = |p: Pt| self.camera.to_screen([p.x as f64, p.y as f64]).map(|v| v as f32 / k);
             lines.push((on(a), on(b)));
@@ -373,7 +448,12 @@ impl App {
         let m = self.moving.as_ref()?;
         let [x, y] = [m.by.x, m.by.y].map(|v| self.unit.place(v as f64));
         let what = if m.copy { "Copy of " } else { "" };
-        Some(format!("{what}{}   Δ {x}, {y}   R turns, F flips, Esc cancels", m.title))
+        let tracks = match (self.take_tracks, m.followers.is_empty()) {
+            (true, false) => "T leaves tracks, ",
+            (false, _) if !m.copy => "T takes tracks along, ",
+            _ => "",
+        };
+        Some(format!("{what}{}   Δ {x}, {y}   R turns, F flips, {tracks}Esc cancels", m.title))
     }
 }
 
@@ -382,23 +462,24 @@ fn nearest(v: f64, step: f64) -> i32 {
 }
 
 /// The nets that lead from what moves to what stays. Those with a zone are joined by it anyway.
-fn wires(doc: &Document, targets: &[Target]) -> Vec<Wire> {
+fn wires(doc: &Document, targets: &[Target], followers: &Followers) -> Vec<Wire> {
     let b = &doc.board;
     let moved: HashSet<Target> = targets.iter().copied().collect();
     let poured: HashSet<NetId> = b.zones.iter().map(|z| z.net).collect();
-    let mut nets: HashMap<NetId, Vec<Pt>> = HashMap::new();
+    let mut nets: HashMap<NetId, Vec<(Pt, bool)>> = HashMap::new();
     for t in targets {
         let Target::Footprint(f) = *t else { continue };
-        for p in &b.footprints[f as usize].pads {
+        for (i, p) in (0u32..).zip(&b.footprints[f as usize].pads) {
             if p.net != NetId::NONE && !poured.contains(&p.net) {
-                nets.entry(p.net).or_default().push(p.position);
+                let tied = followers.tied.contains(&(f, i));
+                nets.entry(p.net).or_default().push((p.position, tied));
             }
         }
     }
     if nets.len() > MOST_WIRES {
         return Vec::new();
     }
-    let wire = |(net, moving): (NetId, Vec<Pt>)| {
+    let wire = |(net, moving): (NetId, Vec<(Pt, bool)>)| {
         let mut staying = Vec::new();
         for &i in doc.net_items(net) {
             let source = doc.item(i).source;

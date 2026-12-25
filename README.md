@@ -12,7 +12,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `schematic` | Schematic pages and their editing, the sheet hierarchy, and nets under KiCad's names |
 | `text` | KiCad's stroke font |
 | `scene`, `render` | Turns a board into shapes and draws them with the GPU |
-| `app` | The desktop window: look around a board, search it, move and change things, and save |
+| `app` | The desktop window: look around a board, search it, move parts with their tracks, change things, and save |
 | `poly` | Joins, cuts and grows polygons, with the same points as KiCad |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `cli` | The `ecad` command |
