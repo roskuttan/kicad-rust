@@ -14,7 +14,7 @@ use ecad_connect::Groups;
 use ecad_geom::Vec2;
 use rayon::prelude::*;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 /// A way between two pins or wires of a net.
@@ -778,44 +778,81 @@ impl<'a> Router<'a> {
         best
     }
 
-    /// Cuts off ends of wires that lead nowhere.
+    /// Cuts off ends of wires that lead nowhere, or that run on in a plane that they have reached.
     fn trim(&self, pins: &[u32], wires: &mut Vec<Wire>, islands: Option<&Islands>) {
+        if wires.is_empty() {
+            return;
+        }
         let sheet = self.maps.grid.sheet;
-        loop {
-            let mut count: HashMap<u32, u32> = HashMap::new();
-            for w in wires.iter() {
-                let mut own: Vec<u32> = w.nodes.clone();
-                for s in w.nodes.windows(2).filter(|s| s[0] as usize / sheet != s[1] as usize / sheet) {
-                    own.extend((0..self.maps.grid.layers).map(|l| (l * sheet + s[0] as usize % sheet) as u32));
-                }
-                own.sort_unstable();
-                own.dedup();
-                own.into_iter().for_each(|n| *count.entry(n).or_default() += 1);
+        let island_at = |n: u32| {
+            let (x, y) = self.place(n);
+            islands.and_then(|i| i.at(n as usize / sheet, x, y))
+        };
+        // The points of all ends, and whether one of the pins can be entered there.
+        let loose = |w: &Wire| w.pins.iter().any(|p| p.is_none());
+        let mut of_loose: Vec<u32> = wires.iter().filter(|w| loose(w)).flat_map(|w| w.nodes.iter().copied()).collect();
+        if of_loose.is_empty() {
+            return;
+        }
+        of_loose.sort_unstable();
+        let ports = pins.iter().flat_map(|&p| &self.entries[p as usize].ports).map(|q| q.node);
+        let on_pin: HashSet<u32> = ports.filter(|n| of_loose.binary_search(n).is_ok()).collect();
+        let points = |w: &Wire| {
+            let mut own: Vec<u32> = w.nodes.clone();
+            for s in w.nodes.windows(2).filter(|s| s[0] as usize / sheet != s[1] as usize / sheet) {
+                own.extend((0..self.maps.grid.layers).map(|l| (l * sheet + s[0] as usize % sheet) as u32));
             }
-            let on_plane = |n: u32| {
-                let (x, y) = self.place(n);
-                islands.is_some_and(|i| i.at(n as usize / sheet, x, y).is_some())
-            };
-            let on_pin = |n: u32| on_plane(n) || pins.iter().any(|&p| self.entries[p as usize].ports.iter().any(|q| q.node == n));
+            own.sort_unstable();
+            own.dedup();
+            own
+        };
+        // How many wires have a point.
+        let mut count: HashMap<u32, u32> = HashMap::new();
+        for w in wires.iter() {
+            points(w).into_iter().for_each(|n| *count.entry(n).or_default() += 1);
+        }
+        loop {
             let mut changed = false;
-            for w in wires.iter_mut() {
-                let used = |n: u32| count[&n] > 1;
+            for w in wires.iter_mut().filter(|w| loose(w)) {
+                let is_end = |n: u32| count[&n] > 1 || on_pin.contains(&n);
+                // How many points to leave out, seen from an end.
+                let extra = |nodes: &mut dyn Iterator<Item = u32>| {
+                    let mut last = None;
+                    let mut skip = 0;
+                    for (i, n) in nodes.enumerate() {
+                        let island = island_at(n);
+                        if last.is_some() && island != last {
+                            return i - 1;
+                        }
+                        if is_end(n) {
+                            return i;
+                        }
+                        last = island;
+                        skip = i + 1;
+                    }
+                    skip
+                };
+                let mut skip = [0; 2];
                 if w.pins[1].is_none() {
-                    let keep = w.nodes.iter().rposition(|&n| used(n) || on_pin(n)).map_or(0, |i| i + 1);
-                    if keep < w.nodes.len() {
-                        w.nodes.truncate(keep);
-                        w.thin.truncate(keep.saturating_sub(1));
-                        changed = true;
-                    }
+                    skip[1] = extra(&mut w.nodes.iter().rev().copied());
                 }
-                if w.pins[0].is_none() {
-                    let skip = w.nodes.iter().position(|&n| used(n) || on_pin(n)).unwrap_or(w.nodes.len());
-                    if skip > 0 {
-                        w.nodes.drain(..skip);
-                        w.thin.drain(..skip.min(w.thin.len()));
-                        changed = true;
-                    }
+                if w.pins[0].is_none() && skip[1] < w.nodes.len() {
+                    skip[0] = extra(&mut w.nodes[..w.nodes.len() - skip[1]].iter().copied());
                 }
+                if skip == [0; 2] {
+                    continue;
+                }
+                points(w).into_iter().for_each(|n| *count.get_mut(&n).unwrap() -= 1);
+                let keep = w.nodes.len() - skip[1];
+                w.nodes.truncate(keep);
+                w.thin.truncate(keep.saturating_sub(1));
+                w.nodes.drain(..skip[0]);
+                w.thin.drain(..skip[0].min(w.thin.len()));
+                if w.nodes.len() < 2 {
+                    w.nodes.clear();
+                }
+                points(w).into_iter().for_each(|n| *count.get_mut(&n).unwrap() += 1);
+                changed = true;
             }
             wires.retain(|w| w.nodes.len() > 1);
             if !changed {
