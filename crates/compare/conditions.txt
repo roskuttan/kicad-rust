@@ -1,0 +1,235 @@
+A.Type == 'Pad'
+A.Type == 'pad' && B.Type == 'track'
+A.Type != 'Via'
+A.Type == 'Tr*'
+A.Type == '?ia'
+A.Type == 'hole'
+A.Type == 'Zone' || B.Type == 'Zone'
+!(A.Type == 'Zone')
+A.Type == B.Type
+A.NetClass == 'Default'
+A.NetClass == B.NetClass
+A.NetClass != B.NetClass
+A.NetClass == 'P*'
+A.hasNetclass('Default')
+A.hasNetclass('*')
+A.hasExactNetclass('Default')
+A.hasNetclass(B.NetClass)
+A.NetName == 'GND'
+A.NetName == '*GND*'
+A.NetName == B.NetName
+A.NetName != B.NetName
+A.NetName == '/*'
+A.NetName == '*+3?3*'
+A.NetName < B.NetName
+A.Net == B.Net
+A.Net != B.Net
+A.Net == 0
+A.Net > 5
+A.Net + 1 == B.Net
+A.Net * 2 > B.Net - 3
+A.Width > 0.2mm
+A.Width >= 0.2mm
+A.Width == 0.25mm
+A.Width <= 10mil
+A.Width < 0.01in
+A.Width == B.Width
+A.Width * 2 > B.Width
+A.Width / 2 < 100000
+-A.Width < 0
+A.Width
+A.Hole_Size_X > 0.3mm
+A.Hole_Size_X > 0.3mm && A.isPlated()
+A.isPlated()
+!A.isPlated()
+A.isPlated() && B.isPlated()
+A.Pad_Type == 'Through-hole'
+A.Pad_Type == 'SMD'
+A.Pad_Type == 'NPTH, mechanical'
+A.Pad_Shape == 'Rectangle'
+A.Pad_Shape != 'Circle'
+A.Pad_Number == '1'
+A.Pad_Number == '1*'
+A.Pad_Number < 5
+A.Pin_Type == 'Passive'
+A.Pin_Type == '*nput*'
+A.Pin_Name == '*'
+A.Pin_Name == ''
+A.Reference == 'U*'
+A.Reference == 'R1'
+A.Value == '10k'
+A.Value == '*'
+A.Parent == B.Parent
+A.Parent != B.Parent
+A.memberOfFootprint('U*')
+A.memberOfFootprint('R1')
+A.memberOf('C?')
+A.memberOfFootprint('*:*')
+A.memberOfGroup('*')
+A.memberOfGroup('group*')
+A.memberOfSheet('/')
+A.memberOfSheet('*')
+A.memberOfSheet('/*/')
+A.memberOfSheetOrChildren('/')
+A.memberOfSheetOrChildren('*')
+A.getField('Value') == '*'
+A.getField('Reference') == 'J*'
+A.getField('Datasheet') == ''
+A.getField('Footprint') == '*'
+A.getField('nothing') == ''
+A.existsOnLayer('F.Cu')
+A.existsOnLayer('B.Cu')
+A.existsOnLayer('*.Cu')
+A.existsOnLayer('F.Silkscreen')
+A.existsOnLayer('F.SilkS')
+A.existsOnLayer('*.Mask')
+A.existsOnLayer('?.Mask')
+A.existsOnLayer('Edge.Cuts')
+A.existsOnLayer('nowhere')
+L == 'F.Cu'
+L.Layer == 'F.Cu'
+L == '*.Cu'
+L != 'B.Cu'
+A.Layer == 'F.Cu'
+A.Layer == 'B.*'
+A.Layer != 'F.Cu'
+A.Layer == L
+A.Layer == B.Layer
+A.Layer_Top == 'F.Cu'
+A.Layer_Bottom == 'B.Cu'
+A.Via_Type == 'Through'
+A.Via_Type == 'Micro'
+A.isMicroVia()
+A.isBlindBuriedVia()
+A.isBlindVia()
+A.isBuriedVia()
+A.Diameter > 0.5mm
+A.Hole > 0.3mm
+A.inDiffPair('*')
+A.inDiffPair('/USB')
+A.inDiffPair('*D*')
+A.isCoupledDiffPair()
+AB.isCoupledDiffPair()
+A.fromTo('*','*')
+A.fromTo('U1-1','*')
+A.hasComponentClass('*')
+A.hasComponentClass('')
+A.ComponentClass == ''
+A.Component_Class == ''
+A.hasComponentClass(B.ComponentClass)
+A.hasNetChain()
+A.inNetChain('*')
+A.inNetChainClass('*')
+A.hasCustomProperty('x')
+A.customProperty('x') == ''
+A.Locked
+A.Locked == true
+A.Locked && B.Locked
+A.Priority > 0
+A.Name == '*'
+A.Name == ''
+A.Keep_Out_Tracks
+A.Position_X > 100mm
+A.Position_X > B.Position_X
+A.Position_Y < 50mm || A.Position_X < 50mm
+A.Orientation == 90
+A.Orientation == 90deg
+A.Orientation > 0
+A.Mirrored
+A.Text == '*'
+A.Text == '${REFERENCE}'
+A.Thickness > 0
+A.Height > 1mm
+A.Clearance_Override > 0
+A.Clearance_Override == null
+A.Zone_Connection_Style == 'Solid'
+A.Fabrication_Property == 'None'
+A.Radius > 1mm
+A.Line_Width == 0.1mm
+A.Line_Style == 'Solid'
+A.Do_not_Populate
+A.Do_not_Populate == 0
+A.Exclude_From_Bill_of_Materials
+A.Footprint_Type == 'SMD'
+A.Library_Link == '*:R_*'
+A.Start_X == B.End_X
+A.Origin_X > 0
+1
+0
+1 == 1
+1 + 2 * 3 == 7
+(1 + 2) * 3 == 9
+10 / 4 == 2.5
+5 - 3 - 1 == 1
+2 > 1 && 1 > 0 || 0
+!1
+!0 && 1
+1mm == 1000000
+1mil == 25400
+1in == 25.4mm
+1.5mm > 1mm
+'a' == 'a'
+'a' == 'A'
+'a*' == 'abc'
+'abc' == 'a*'
+"a" == 'a'
+'10' == 10
+true
+false
+null == null
+A.Type == null
+A.Net == null
+A.Nothing == 1
+A.nothing()
+A.isPlated
+A.Type = 'Pad'
+A.Type == 'Pad' and B.Type == 'Pad'
+A.Type == 'Pad' &&
+&& A.Type == 'Pad'
+A.Type == 'Pad
+(A.Type == 'Pad'
+A.Type == 'Pad')
+A
+B
+AB
+C.Type == 'Pad'
+a.type == 'pad'
+A.type == 'pad'
+A.netclass == 'default'
+A.NETNAME == 'gnd'
+A.hasnetclass('Default')
+A.HASNETCLASS('Default')
+A.existsOnLayer()
+A.existsOnLayer('F.Cu', 'B.Cu')
+A.memberOfFootprint()
+A.inDiffPair()
+A.Width > 0.2
+A.Width > 0.2furlong
+A.Width > 0.2 mm
+A.Width>0.2mm
+1 2
+A.Type == 'Pad' # comment
+A.Type  ==  'Pad'   &&   B.Type  ==  'Pad'
+A.Type == 'Pad' & B.Type == 'Pad'
+A.Type == 'Pad' | B.Type == 'Pad'
+A.Net % 2 == 0
+A.Net ^ 2
+1 / 0
+0 / 0 == 0
+A.Parent.Type == 'Footprint'
+A.Parent.Reference == 'U*'
+A.Parent.Layer == 'B.Cu'
+A.ParentFootprint.Reference == 'R*'
+A.Footprint.Reference == 'R*'
+A.Parent
+A.Parent == '*'
+A.insideArea('*')
+A.intersectsArea('*')
+A.enclosedByArea('*')
+A.insideCourtyard('*')
+A.intersectsCourtyard('U*')
+A.intersectsFrontCourtyard('*')
+A.intersectsBackCourtyard('*')
+A.intersectsArea(B)
+A.intersectsKeepout('x')
+A.isStackedVia()

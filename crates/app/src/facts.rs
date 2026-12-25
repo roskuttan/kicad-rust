@@ -351,6 +351,7 @@ impl Document {
                     ..Facts::default()
                 }
             }
+            Source::Node(_) | Source::Pin { .. } | Source::Frame(_) => Facts::default(),
             Source::Target(i) => {
                 let t = &board.targets[i as usize];
                 Facts {

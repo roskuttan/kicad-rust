@@ -1,18 +1,24 @@
 use crate::Outcome;
 use ecad_board::Board;
 use ecad_render::{Renderer, View, look};
+use ecad_schematic::{Classes, Design, Nets};
 use std::process::ExitCode;
 use std::time::Instant;
 
-/// `ecad draw BOARD PICTURE [--back] [--width N] [--at X Y MM]`
+/// `ecad draw BOARD PICTURE [--back] [--page N] [--width N] [--at X Y MM]`
 pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
     let (mut back, mut width, mut window) = (false, 2400u32, None);
+    let mut page = None;
     let mut rest = options;
     loop {
         rest = match rest {
             [] => break,
             ["--back", r @ ..] => {
                 back = true;
+                r
+            }
+            ["--page", n, r @ ..] => {
+                page = Some(*n);
                 r
             }
             ["--width", n, r @ ..] => {
@@ -33,9 +39,21 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
         println!("{what:<12} {:8.1} ms", clock.elapsed().as_secs_f64() * 1e3);
         clock = Instant::now();
     };
-    let board = Board::open(board.as_ref())?;
-    lap("read");
-    let scene = ecad_scene::build(&board);
+    let is_page = board.ends_with(".kicad_sch");
+    let scene = if is_page {
+        let design = Design::load(board.as_ref())?;
+        let sheet = match page {
+            Some(n) => design.sheets.iter().position(|s| s.number == n).ok_or("no such page")?,
+            None => 0,
+        };
+        lap("read");
+        let classes = Classes::new(&design, &Nets::new(&design));
+        ecad_scene::build_page(&design, &classes, sheet)
+    } else {
+        let board = Board::open(board.as_ref())?;
+        lap("read");
+        ecad_scene::build(&board)
+    };
     lap("build");
     let (mut renderer, card) = Renderer::headless()?;
     lap("open card");
@@ -57,7 +75,11 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
         }
     };
     view.flipped = back;
-    let pixels = renderer.image(&model, &view, look::BACKGROUND, &look::layers(&scene, back))?;
+    let (paper, paints) = match is_page {
+        true => (look::PAPER, look::inks(&scene)),
+        false => (look::BACKGROUND, look::layers(&scene, back)),
+    };
+    let pixels = renderer.image(&model, &view, paper, &paints)?;
     lap("draw");
     save_png(picture, &pixels, view.width, view.height)?;
     let counts = scene.counts();

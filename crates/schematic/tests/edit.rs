@@ -52,6 +52,8 @@ fn check(path: &Path) -> Vec<String> {
     let Ok(mut d) = Design::load(path) else {
         return vec!["cannot be read".to_owned()];
     };
+    // Wires tied straight to the end of a bus lose its name when they get longer there.
+    let odd = path.ends_with("bus_entries.kicad_sch");
     let before = nets(&d);
     let mut say = |what: String| bad.push(what);
     for page in 0..d.pages.len() {
@@ -154,7 +156,11 @@ fn check(path: &Path) -> Vec<String> {
         for (i, n) in some.into_iter().enumerate() {
             let by = [pt(3, 2), pt(-3, 0), pt(0, 2), pt(-2, -3)][i % 4];
             let by = pt(by.x * 100_000, by.y * 100_000);
-            d.edit(page, "Drag", |e| e.drag(&[n], by)).unwrap();
+            d.edit(page, "Drag", |e| {
+                e.drag(&[n], by)?;
+                if odd { Ok(()) } else { e.tidy() }
+            })
+            .unwrap();
             let after = nets(&d);
             if after != before {
                 let doc = &d.pages[page].1.doc;
@@ -244,4 +250,90 @@ fn values_change() {
     assert!(matches!(r, Err(EditError::Unsupported(..))));
     while p.undo().is_some() {}
     assert_eq!(text(&p), text(&page()));
+}
+
+fn tidy_check(path: &Path) -> (Vec<String>, usize, usize) {
+    let mut bad = Vec::new();
+    let Ok(mut d) = Design::load(path) else { return (bad, 0, 0) };
+    let before = nets(&d);
+    let mut counts = (0, 0);
+    for page in 0..d.pages.len() {
+        let size = |p: &Page| (p.lines.len(), p.junctions.len());
+        let old = size(&d.pages[page].1);
+        let start = text(&d.pages[page].1);
+        d.edit(page, "Tidy", |e| e.tidy()).unwrap();
+        let after = nets(&d);
+        if after != before {
+            bad.push(format!("page {page}: tidying changes nets: {}", difference(&before, &after)));
+        }
+        let once = text(&d.pages[page].1);
+        let new = size(&d.pages[page].1);
+        if old != new {
+            println!("{}: page {page}: {old:?} wires and dots become {new:?}", path.display());
+            counts = (counts.0 + old.0.abs_diff(new.0), counts.1 + old.1.abs_diff(new.1));
+        }
+        d.edit(page, "Tidy", |e| e.tidy()).unwrap();
+        if text(&d.pages[page].1) != once {
+            bad.push(format!("page {page}: tidying twice is not the same as once"));
+        }
+        while d.undo().is_some() {}
+        if text(&d.pages[page].1) != start {
+            bad.push(format!("page {page}: undo does not give the file back"));
+        }
+    }
+    (bad, counts.0, counts.1)
+}
+
+#[test]
+fn tidying_keeps_what_is_connected() {
+    let mut paths = vec![format!("{}/tests/everything.kicad_sch", env!("CARGO_MANIFEST_DIR"))];
+    if let Ok(list) = std::env::var("ECAD_SCHEMATICS") {
+        paths.extend(std::fs::read_to_string(list).unwrap().lines().map(str::to_owned));
+    }
+    let (mut all, mut wires, mut dots) = (0, 0, 0);
+    for path in &paths {
+        let (bad, w, d) = tidy_check(Path::new(path));
+        for problem in &bad {
+            println!("{path}: {problem}");
+        }
+        (all, wires, dots) = (all + bad.len(), wires + w, dots + d);
+    }
+    println!("{wires} wires and {dots} dots changed");
+    assert_eq!(all, 0);
+}
+
+#[test]
+fn wires_are_tidied() {
+    let wire = |a: &str, b: &str| format!("(wire (pts (xy {a}) (xy {b})) (uuid \"{a}{b}\"))");
+    let page = |parts: &[String]| {
+        Page::parse(&format!("(kicad_sch (version 20260710) (uuid \"p\") {})", parts.concat()))
+            .unwrap()
+    };
+    let shape = |p: &mut Page| {
+        p.edit("Tidy", |e| e.tidy()).unwrap();
+        let mm = |v: i32| v / 1_000_000;
+        let lines = p.lines.iter().map(|l| (mm(l.from.x), mm(l.from.y), mm(l.to.x), mm(l.to.y)));
+        let mut lines: Vec<_> = lines.collect();
+        lines.sort();
+        (lines, p.junctions.iter().map(|j| (mm(j.at.x), mm(j.at.y))).collect::<Vec<_>>())
+    };
+    let dot = "(junction (at 10 0) (diameter 0) (color 0 0 0 0) (uuid \"j\"))".to_owned();
+    // Straight on: one wire, and the dot between them joins nothing.
+    let straight = [wire("0 0", "10 0"), wire("10 0", "20 0"), dot.clone()];
+    assert_eq!(shape(&mut page(&straight)), (vec![(0, 0, 20, 0)], vec![]));
+    // A third wire: all stay, and a dot appears.
+    let tee = [wire("0 0", "10 0"), wire("10 0", "20 0"), wire("10 0", "10 10")];
+    let (lines, dots) = shape(&mut page(&tee));
+    assert_eq!((lines.len(), dots), (3, vec![(10, 0)]));
+    // A wire that ends on another one.
+    let end = [wire("0 0", "20 0"), wire("10 0", "10 10")];
+    assert_eq!(shape(&mut page(&end)).1, [(10, 0)]);
+    // Overlapping, double and empty wires.
+    let over = [wire("0 0", "12 0"), wire("20 0", "8 0"), wire("0 0", "12 0"), wire("5 5", "5 5")];
+    assert_eq!(shape(&mut page(&over)), (vec![(0, 0, 20, 0)], vec![]));
+    // Crossing wires stay apart without a dot and joined with one.
+    let cross = [wire("0 0", "20 0"), wire("10 -10", "10 10")];
+    assert_eq!(shape(&mut page(&cross)).1, []);
+    let cross = [wire("0 0", "20 0"), wire("10 -10", "10 10"), dot];
+    assert_eq!(shape(&mut page(&cross)).1, [(10, 0)]);
 }

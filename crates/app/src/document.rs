@@ -589,7 +589,10 @@ pub fn footprint_of(s: Source) -> Option<u32> {
         | Source::Table(_)
         | Source::Dimension(_)
         | Source::Target(_)
-        | Source::Barcode(_) => None,
+        | Source::Barcode(_)
+        | Source::Node(_)
+        | Source::Pin { .. }
+        | Source::Frame(_) => None,
     }
 }
 

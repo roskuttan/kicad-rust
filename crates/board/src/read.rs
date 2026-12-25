@@ -616,7 +616,8 @@ impl<'a> Reader<'a> {
         let angle = Angle(at.and_then(|n| self.number(n, 2)).unwrap_or(0.0));
         let position = at.map_or(Pt::default(), |n| self.point(n));
 
-        let mut drill = None;
+        // As in KiCad, a plated hole of no size is a tiny one.
+        let mut drill = (kind == PadKind::ThroughHole).then_some(Drill { size: pt(1, 1), slot: false });
         let mut offset = Pt::default();
         if let Some(n) = doc.find(node, "drill") {
             let sizes: Vec<Nm> = doc
@@ -973,7 +974,9 @@ impl<'a> Reader<'a> {
             }
         }
         if doc.find(node, "placement").is_some() && zone.keepout.is_none() {
-            zone.keepout = Some(Keepout::default());
+            // What KiCad's rule areas forbid unless they say otherwise.
+            let copper = false;
+            zone.keepout = Some(Keepout { tracks: true, vias: true, pads: true, copper, footprints: false });
         }
         let pen = self.version < since::NO_FILL_PEN
             && doc.find(node, "filled_areas_thickness").is_none_or(|n| self.word(n, 0) != "no");

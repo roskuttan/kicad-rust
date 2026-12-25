@@ -23,6 +23,8 @@ pub struct Net {
     pub name: String,
     pub items: Vec<(usize, Item)>,
     pub nodes: Vec<Node>,
+    /// The names of the nets in it, if it is a bus.
+    pub members: Vec<String>,
 }
 
 /// A pad that is on a net.
@@ -788,22 +790,42 @@ impl Graph<'_> {
         }
     }
 
+    /// The nets in a bus, and in the buses in it.
+    fn member_names(&self, bus: ConnId) -> Vec<String> {
+        let mut all = Vec::new();
+        for &m in &self.conns[bus].members {
+            match self.conns[m].is_bus() {
+                true => all.extend(self.member_names(m)),
+                false => all.push(self.conns[m].full_name().to_owned()),
+            }
+        }
+        all
+    }
+
     fn finish(mut self) -> Nets {
-        let mut nets: HashMap<String, Vec<(usize, Item)>> = HashMap::new();
+        type Content = (Vec<(usize, Item)>, Vec<String>);
+        let mut nets: HashMap<String, Content> = HashMap::new();
         for id in self.living() {
             // The net of a bus member that nothing uses.
             if self.groups[id].driver.is_none() {
                 continue;
             }
             let name = self.name(id).to_owned();
+            let members = self.member_names(self.groups[id].conn);
             let g = &mut self.groups[id];
             let sheet = g.sheet;
             let items = std::mem::take(&mut g.items);
-            nets.entry(name).or_default().extend(items.into_iter().map(|i| (sheet, i)));
+            let net = nets.entry(name).or_default();
+            net.0.extend(items.into_iter().map(|i| (sheet, i)));
+            net.1.extend(members);
         }
         let mut all: Vec<Net> = nets
             .into_par_iter()
-            .map(|(name, items)| Net { nodes: self::nodes(self.design, &items), name, items })
+            .map(|(name, (items, mut members))| {
+                members.sort();
+                members.dedup();
+                Net { nodes: self::nodes(self.design, &items), name, items, members }
+            })
             .collect();
         all.par_sort_by(|a, b| natural_order(&a.name, &b.name).then_with(|| a.name.cmp(&b.name)));
         Nets { all }

@@ -4,26 +4,33 @@
 //! used by several sheet symbols appears several times. [`Nets`] tells what connects to what,
 //! under the names KiCad would give.
 
-mod bus;
+mod classes;
 mod connection;
 mod design;
 mod drag;
 mod edit;
+mod graphics;
 mod island;
+mod junction;
 mod model;
 mod motion;
 mod netlist;
 mod nets;
 mod read;
+mod tidy;
 mod variables;
 
+pub use classes::Classes;
 pub use design::{Design, LoadError, Part, PlacedPin, Sheet};
 pub use ecad_edit::EditError;
 pub use edit::Edit;
+pub use graphics::{
+    Drawing, DrawingKind, Figure, Margins, Note, NoteBox, Paint, Pen, Table, TextStyle,
+};
 pub use island::Item;
 pub use ecad_sexpr::markup::{escape_net_name, unescape};
 pub use model::*;
 pub use netlist::natural_order;
 pub use nets::{Net, Nets, Node};
-pub use ecad_project::{BusAlias, Project};
+pub use ecad_project::{BusAlias, NetClass, Project};
 pub use read::ReadError;

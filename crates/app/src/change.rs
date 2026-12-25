@@ -267,6 +267,8 @@ fn node_of(b: &Board, s: Source) -> NodeId {
         Source::FootprintBarcode { footprint, barcode } => {
             part(footprint).barcodes[barcode as usize].text.node
         }
+        Source::Node(n) => n,
+        Source::Pin { .. } | Source::Frame(_) => unreachable!("boards have none"),
     }
 }
 
