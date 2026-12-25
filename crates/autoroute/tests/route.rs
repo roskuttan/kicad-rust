@@ -1,0 +1,160 @@
+//! Routing small boards from the start.
+
+use ecad_autoroute::{Outcome, route, strip};
+use ecad_board::{Board, Layer};
+use ecad_compute::{Choice, Compute, Watch};
+use ecad_connect::{Contacts, anchors, missing};
+use ecad_rules::{Item, Kind, Rules};
+use ecad_shape::Places;
+use ecad_shape::item::{Outlines, hole};
+use std::num::NonZeroUsize;
+
+const START: &str = r#"(kicad_pcb (version 20260710) (generator "x")
+(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user) (25 "Edge.Cuts" user))
+(gr_rect (start 0 0) (end 20 20) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))"#;
+
+/// A board of 20 by 20 mm with pads of 1 mm on the front, and something else.
+fn board(pads: &[(f64, f64, &str)], more: &str) -> Board {
+    let pad = |(i, (x, y, net)): (usize, &(f64, f64, &str))| {
+        format!(
+            r#"(footprint "P" (layer "F.Cu") (uuid "f{i}") (at {x} {y})
+            (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "{net}") (uuid "p{i}")))"#
+        )
+    };
+    let pads: String = pads.iter().enumerate().map(pad).collect();
+    Board::parse(format!("{START}{pads}{more})")).unwrap()
+}
+
+fn routed(board: &mut Board, cores: usize) -> Outcome {
+    let compute = Compute::new(Choice { cores: NonZeroUsize::new(cores) });
+    let rules = Rules::load(board, &Places::new(board));
+    let found = route(board, &rules, &compute, &Watch::default());
+    found.copper.add_to(board).unwrap();
+    found
+}
+
+/// How many connections are missing, without a look at zones.
+fn open(board: &Board) -> usize {
+    let nets = anchors(board, 5_000, None);
+    nets.values().map(|a| missing(&a.iter().map(|a| a.place()).collect::<Vec<_>>()).len()).sum()
+}
+
+/// Pairs of things of different nets that are closer than the rules allow.
+fn too_close(board: &Board) -> usize {
+    let places = Places::new(board);
+    let rules = Rules::load(board, &places);
+    let checker = rules.on(board, &places);
+    let outlines = Outlines::new(board, &rules);
+    let contacts = Contacts::new(&outlines);
+    let items: Vec<Item<'_>> = contacts.items.iter().map(|c| c.item).collect();
+    let mut found = 0;
+    for (i, &a) in items.iter().enumerate() {
+        for &b in items[..i].iter().filter(|b| b.net() != a.net()) {
+            for layer in [Layer::F_CU, Layer::B_CU] {
+                if !outlines.has_copper(a, layer) || !outlines.has_copper(b, layer) {
+                    continue;
+                }
+                let gap = checker.eval(Kind::Clearance, a, Some(b), Some(layer)).map_or(0, |l| l.min());
+                found += outlines.shape(a, layer).touches(&outlines.shape(b, layer), gap - 500) as usize;
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn pads_side_by_side_get_a_straight_track() {
+    let mut b = board(&[(5.0, 10.0, "A"), (15.0, 10.0, "A")], "");
+    let found = routed(&mut b, 1);
+    assert_eq!((found.wanted, found.open.len(), found.copper.vias.len()), (1, 0, 0));
+    // It ends well inside of the pads.
+    assert_eq!(found.copper.tracks.len(), 1);
+    assert!((9.4..=10.0).contains(&found.copper.length()), "{found:?}");
+    assert_eq!((open(&b), too_close(&b)), (0, 0));
+}
+
+/// Four nets that all cross each other.
+const CROSSING: [(f64, f64, &str); 8] = [
+    (3.0, 10.0, "A"), (17.0, 10.0, "A"), (10.0, 3.0, "B"), (10.0, 17.0, "B"),
+    (4.0, 4.0, "C"), (16.0, 16.0, "C"), (16.0, 4.0, "D"), (4.0, 16.0, "D"),
+];
+
+#[test]
+fn crossing_nets_find_their_ways() {
+    let mut b = board(&CROSSING, "");
+    let found = routed(&mut b, 2);
+    assert_eq!((found.wanted, found.open.len()), (4, 0));
+    assert_eq!((open(&b), too_close(&b)), (0, 0));
+    // Everything is one step for undo.
+    b.undo().unwrap();
+    assert_eq!((b.tracks.len(), b.vias.len(), open(&b)), (0, 0, 4));
+}
+
+#[test]
+fn the_result_does_not_depend_on_the_cores() {
+    let [one, three] = [1, 3].map(|cores| routed(&mut board(&CROSSING, ""), cores));
+    assert_eq!(one, three);
+}
+
+#[test]
+fn tracks_that_are_there_stay_and_are_used() {
+    let old = r#"(segment (start 5 10) (end 12 10) (width 0.2) (layer "F.Cu") (net "A") (uuid "s1"))
+        (segment (start 10 2) (end 10 9.5) (width 0.2) (layer "F.Cu") (net "B") (uuid "s2"))"#;
+    let mut b = board(&[(5.0, 10.0, "A"), (15.0, 10.0, "A"), (10.0, 2.0, "B"), (10.0, 18.0, "B")], old);
+    let found = routed(&mut b, 1);
+    assert_eq!((found.wanted, found.open.len(), open(&b), too_close(&b)), (2, 0, 0, 0));
+    let of_a: f64 = found.copper.tracks.iter().filter(|t| b.nets[t.net.0 as usize] == "A").map(|t| t.a.distance(t.b)).sum();
+    assert!(of_a < 3.1e6, "{of_a}");
+    strip(&mut b).unwrap();
+    assert_eq!((b.tracks.len(), b.vias.len()), (0, 0));
+}
+
+#[test]
+fn what_cannot_be_reached_is_said_with_its_place() {
+    // A ring of holes in the board around one of the pads.
+    let ring = r#"(gr_circle (center 15 10) (end 17 10) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))"#;
+    let mut b = board(&[(5.0, 10.0, "A"), (15.0, 10.0, "A"), (5.0, 15.0, "B"), (15.0, 15.0, "B")], ring);
+    let found = routed(&mut b, 1);
+    assert_eq!((found.wanted, found.open.len()), (2, 1), "{found:?}");
+    let o = found.open[0];
+    assert!(o.is_impossible);
+    assert_eq!((b.nets[o.net.0 as usize].as_str(), o.from.distance(o.to)), ("A", 10e6));
+    assert_eq!((open(&b), too_close(&b)), (1, 0));
+}
+
+#[test]
+fn stopped_work_gives_what_is_good_so_far() {
+    let mut b = board(&CROSSING, "");
+    let rules = Rules::load(&b, &Places::new(&b));
+    let watch = Watch::default();
+    watch.stop();
+    let found = route(&b, &rules, &Compute::new(Choice::default()), &watch);
+    assert_eq!(found.open.len(), open(&b));
+    found.copper.add_to(&mut b).unwrap();
+    assert_eq!(too_close(&b), 0);
+}
+
+#[test]
+fn pads_in_a_plane_need_no_tracks() {
+    let zone = r#"(zone (net "GND") (layers "B.Cu" "F.Cu") (uuid "z1") (hatch edge 0.5) (connect_pads (clearance 0.3)) (min_thickness 0.25)
+        (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 0 0) (xy 20 0) (xy 20 20) (xy 0 20))))"#;
+    let mut b = board(&[(5.0, 10.0, "GND"), (15.0, 10.0, "GND"), (10.0, 5.0, "A"), (10.0, 15.0, "A")], zone);
+    let found = routed(&mut b, 1);
+    assert_eq!((found.wanted, found.open.len()), (2, 0));
+    assert!(found.copper.tracks.iter().all(|t| b.nets[t.net.0 as usize] == "A"));
+}
+
+#[test]
+fn holes_of_vias_stay_away_from_pads() {
+    let mut b = board(&CROSSING, "");
+    let found = routed(&mut b, 1);
+    let least = Rules::load(&b, &Places::new(&b)).settings.setup.hole_clearance as f64;
+    for v in &b.vias {
+        let (line, width) = hole(Item::Via(v)).unwrap();
+        for p in b.footprints.iter().flat_map(|f| &f.pads).filter(|p| p.net != v.net) {
+            let (dx, dy) = ((line.a.x - p.position.x).abs() as f64 - 5e5, (line.a.y - p.position.y).abs() as f64 - 5e5);
+            assert!(dx.max(0.0).hypot(dy.max(0.0)) >= width as f64 / 2.0 + least - 500.0);
+        }
+    }
+    assert_eq!(b.vias.len(), found.copper.vias.len());
+}

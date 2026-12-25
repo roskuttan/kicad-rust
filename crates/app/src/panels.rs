@@ -450,7 +450,8 @@ impl App {
         let after = self.loose_count(area);
 
         let hovered = || self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
-        let under = self.moving_note().or_else(|| self.drawing_note()).or_else(hovered);
+        let under = self.moving_note().or_else(|| self.drawing_note());
+        let under = under.or_else(|| self.work_note()).or_else(hovered);
         let lines = [(under, theme::TEXT), (self.move_warning(), theme::WARNING)];
         self.guide.left = after;
         let up = LINE + 8.0 + self.way_above_status(window) + self.scripts.height();

@@ -1,0 +1,213 @@
+//! Keeps the copper of areas right. After a change it flows around things anew, as a part of that
+//! change. Where that takes long it waits until it is asked for.
+
+use crate::app::App;
+use crate::document::Document;
+use ecad_board::{Board, LayerSet};
+use ecad_fill::Refill;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+
+/// Copper that takes longer than this does not follow each change by itself.
+const PATIENCE: Duration = Duration::from_secs(2);
+const LABEL: &str = "Fill the copper areas";
+
+/// The copper of a board's areas compared with everything else on it.
+#[derive(Default)]
+pub(crate) struct Filling {
+    /// The version of the board that was looked at last.
+    seen: usize,
+    /// Something has changed since it was found.
+    old: bool,
+    /// It is to be found as soon as nothing else is going on, and who wants that.
+    due: Option<Wish>,
+    running: Option<Running>,
+    is_slow: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Wish {
+    /// It follows from a change.
+    Change,
+    Person,
+}
+
+struct Running {
+    /// Of this state of the board. Weak, so that the next change need not copy the board.
+    board: Weak<Board>,
+    wish: Wish,
+    result: Receiver<(Refill, Duration)>,
+}
+
+impl Filling {
+    /// Whether something may have changed since the areas were filled.
+    pub fn is_old(&self) -> bool {
+        self.old
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.due.is_some() || self.running.is_some()
+    }
+}
+
+/// Whether there is something to fill.
+fn has_areas(board: &Board) -> bool {
+    let copper = |l: LayerSet| !(l & LayerSet::ALL_COPPER).is_empty();
+    board.zones.iter().any(|z| z.keepout.is_none() && copper(z.layers))
+}
+
+impl Document {
+    /// Puts new copper into the areas. `along` with the last change, or else as one of its own.
+    fn fill(&mut self, new: &Refill, along: bool) -> bool {
+        let kept = self.kept();
+        let board = Arc::make_mut(&mut self.board);
+        let done = match along {
+            true => board.edit_along(LABEL, |e| new.store(e)),
+            false => board.edit(LABEL, |e| new.store(e)),
+        };
+        if done.is_err() {
+            return false;
+        }
+        match along {
+            true => self.versions.became_another(),
+            false => self.versions.went_on(),
+        }
+        self.redraw();
+        self.selection = self.found(&kept);
+        true
+    }
+}
+
+impl App {
+    /// If the board has changed, its copper may have to flow anew.
+    pub(crate) fn copper_is_old(&mut self) {
+        let Some(doc) = self.doc.as_mut().filter(|d| !d.is_schematic()) else { return };
+        let filling = &mut doc.filling;
+        let now = doc.versions.now();
+        if std::mem::replace(&mut filling.seen, now) == now {
+            return;
+        }
+        if !has_areas(&doc.board) {
+            (filling.old, filling.due) = (false, None);
+            return;
+        }
+        filling.old = true;
+        if !filling.is_slow {
+            filling.due = filling.due.or(Some(Wish::Change));
+        }
+    }
+
+    /// An earlier or later state of the board is back, with the copper that it had. `unsure` if
+    /// a change may have overtaken the copper of the one before.
+    pub(crate) fn copper_is_back(&mut self, unsure: bool) {
+        if let Some(doc) = &mut self.doc {
+            (doc.filling.old, doc.filling.due) = (unsure, None);
+        }
+    }
+
+    pub(crate) fn fill_copper(&mut self) {
+        let Some(doc) = self.doc.as_mut().filter(|d| !d.is_schematic()) else { return };
+        if !has_areas(&doc.board) {
+            return self.tell("There is no copper area yet. Press P to draw one".to_owned(), false);
+        }
+        doc.filling.due = Some(Wish::Person);
+        self.look_at_copper();
+    }
+
+    /// Whether new copper would get in the way now.
+    fn has_hands_full(&self) -> bool {
+        let draws = self.drawing.as_ref().is_some_and(|d| d.is_busy() || d.is_held());
+        draws
+            || self.moving.is_some()
+            || self.drag.is_some()
+            || self.typing.is_some()
+            || self.menu.is_some()
+            || self.review.is_some()
+            || self.question.is_some()
+    }
+
+    /// Finds new copper in the background, and takes over what was found.
+    pub(crate) fn look_at_copper(&mut self) {
+        let full = self.has_hands_full();
+        let Some(doc) = self.doc.as_mut().filter(|d| !d.is_schematic()) else { return };
+        let filling = &mut doc.filling;
+        if let Some(running) = &filling.running {
+            let is_same = std::ptr::eq(running.board.as_ptr(), Arc::as_ptr(&doc.board));
+            if full && is_same {
+                return;
+            }
+            match running.result.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    (filling.running, filling.due) = (None, None);
+                    return self.tell("The copper areas could not be filled".to_owned(), true);
+                }
+                Ok((new, took)) => {
+                    let wish = running.wish;
+                    filling.running = None;
+                    filling.is_slow = took > PATIENCE;
+                    if is_same {
+                        filling.old = false;
+                        // It may have been asked for in the meantime.
+                        let wish =
+                            filling.due.take().map_or(wish, |d| if d > wish { d } else { wish });
+                        return self.take_copper(&new, wish);
+                    }
+                    if wish == Wish::Person {
+                        filling.due = Some(wish);
+                    } else if filling.is_slow {
+                        filling.due = filling.due.filter(|d| *d == Wish::Person);
+                    }
+                }
+            }
+        }
+        if full {
+            return;
+        }
+        let Some(wish) = filling.due.take() else { return };
+        let (send, result) = channel();
+        let (wake, board) = (self.wake.clone(), doc.board.clone());
+        self.compute.pool.spawn(move || {
+            let start = Instant::now();
+            let own = Arc::unwrap_or_clone(board);
+            let found = ecad_fill::refill(own);
+            if send.send((found, start.elapsed())).is_ok() {
+                wake();
+            }
+        });
+        doc.filling.running = Some(Running { board: Arc::downgrade(&doc.board), wish, result });
+    }
+
+    fn take_copper(&mut self, new: &Refill, wish: Wish) {
+        let Some(doc) = &mut self.doc else { return };
+        let asked = wish == Wish::Person;
+        if !new.is_empty() {
+            if !doc.fill(new, !asked) {
+                return self.tell("The copper areas could not be filled".to_owned(), true);
+            }
+            self.changed.all();
+            self.unsettle();
+            self.retitle();
+        }
+        if asked {
+            let words = match new.zones.len() {
+                0 => "The copper areas are filled already".to_owned(),
+                1 => "Filled 1 copper area".to_owned(),
+                n => format!("Filled {n} copper areas"),
+            };
+            self.tell(words, false);
+        }
+    }
+
+    /// What is going on in the background and is worth waiting for.
+    pub(crate) fn work_note(&self) -> Option<String> {
+        if self.tidying.is_some() {
+            return Some("Tidying up the page…".to_owned());
+        }
+        let filling = &self.doc.as_ref()?.filling;
+        let running = filling.running.as_ref()?;
+        let asked = running.wish == Wish::Person || filling.due == Some(Wish::Person);
+        (asked && !self.has_hands_full()).then(|| "Filling the copper areas…".to_owned())
+    }
+}

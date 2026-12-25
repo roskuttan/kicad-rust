@@ -25,6 +25,18 @@ impl History {
         self.redo.clear();
     }
 
+    /// Makes a change that was just made a part of the one before it, so that both are taken back
+    /// together. If there is none, or if something was undone since, it stands for itself.
+    pub fn extend(&mut self, label: String, nodes: Changes, items: HashSet<NodeId>) {
+        match self.undo.last_mut().filter(|_| self.redo.is_empty()) {
+            Some(last) => {
+                last.nodes.then(nodes);
+                last.items.extend(items);
+            }
+            None => self.push(label, nodes, items),
+        }
+    }
+
     /// Takes the last change back. Gives its name and the items it touched.
     pub fn undo(&mut self, doc: &mut Doc) -> Option<Step<'_>> {
         step(&mut self.undo, &mut self.redo, doc)

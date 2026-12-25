@@ -115,10 +115,7 @@ fn says_what_is_not_finished() {
 
     let open = r#"(gr_line (start 0 0) (end 40 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "d"))"#;
     let mut p = at("a.kicad_pcb".into(), board(open, TRACK, &fill(35.0)));
-    let all = [
-        "The board's outline is not closed",
-        "Copper areas touch another net in 1 place. Fill them again",
-    ];
+    let all = ["The board's outline is not closed", "Copper areas touch another net in 1 place"];
     assert_eq!(p.asks_for_files(), all);
 }
 
@@ -134,4 +131,19 @@ fn doubts_about_real_boards() {
         let found = p.asks_for_files();
         println!("{:6.0} ms {path}: {found:?}", start.elapsed().as_secs_f64() * 1e3);
     }
+}
+
+#[test]
+fn areas_can_be_filled_from_the_page() {
+    let mut p = at("a.kicad_pcb".into(), board(EDGE, TRACK, &fill(35.0)));
+    assert_eq!(p.asks_for_files(), ["Copper areas touch another net in 1 place"]);
+    assert!(p.app.doubts().unwrap()[0].can_fill);
+    p.presses(Key::Escape);
+    p.presses(Key::Letter('b'));
+    // The page waits for the copper.
+    assert_eq!(p.asks_for_files(), [""; 0]);
+    p.presses(Key::Escape);
+    // One undo, and the old copper is back.
+    p.app.run(Command::Undo);
+    assert_eq!(p.asks_for_files(), ["Copper areas touch another net in 1 place"]);
 }

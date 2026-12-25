@@ -398,6 +398,50 @@ fn wires_are_tidied() {
     assert_eq!(shape(&mut page(&cross)).1, [(10, 0)]);
 }
 
+/// A label or a dot joins two wires where they cross. One of them moves by less than a grid step, so the
+/// piece that keeps them together lies on both.
+#[test]
+fn wires_joined_by_a_label_stay_joined() {
+    let wire = |a: &str, b: &str| format!("(wire (pts (xy {a}) (xy {b})) (uuid \"{a}{b}\"))");
+    let label = |text: &str, at: &str| format!("(label \"{text}\" (at {at} 0) (uuid \"{text}\"))");
+    let dot = "(junction (at 10 10) (diameter 0) (color 0 0 0 0) (uuid \"j\"))".to_owned();
+    let texts = [label("A", "10 10"), dot].map(|join| {
+        let parts = [wire("10 0", "10 20"), wire("0 10", "20 10"), join];
+        format!("(kicad_sch (version 20260710) (uuid \"p\") {})", parts.concat())
+    });
+    let all = texts.iter().flat_map(|t| (0..2).map(move |moving| (t, moving)));
+    let ways = [pt(-200_000, -300_000), pt(200_000, 300_000), pt(2_540_000, 0), pt(0, 2_540_000)];
+    for (text, moving) in all {
+        for by in ways {
+            let mut p = Page::parse(text.clone()).unwrap();
+            let n = p.lines[moving].node;
+            p.edit("Drag", |e| e.drag(&[n], by).and_then(|_| e.tidy())).unwrap();
+            // All ends can be reached from the first one.
+            let dots: Vec<Pt> =
+                p.junctions.iter().map(|j| j.at).chain(p.labels.iter().map(|l| l.at)).collect();
+            let on = |l: [Pt; 2], q: Pt| {
+                let r = ecad_geom::Rect::of(l);
+                (r.min.x..=r.max.x).contains(&q.x) && (r.min.y..=r.max.y).contains(&q.y)
+            };
+            let lines: Vec<[Pt; 2]> = p.lines.iter().map(|l| [l.from, l.to]).collect();
+            let joined = |a: [Pt; 2], b: [Pt; 2]| {
+                a.iter().any(|q| b.contains(q)) || dots.iter().any(|&d| on(a, d) && on(b, d))
+            };
+            let mut reached = vec![0];
+            let mut next = 0;
+            while let Some(&i) = reached.get(next) {
+                for j in 0..lines.len() {
+                    if !reached.contains(&j) && joined(lines[i], lines[j]) {
+                        reached.push(j);
+                    }
+                }
+                next += 1;
+            }
+            assert_eq!(reached.len(), lines.len(), "wire {moving} by {by:?}: {lines:?} {dots:?}");
+        }
+    }
+}
+
 /// A sheet with four pins side by side, whose wires end at pins of another sheet or in labels.
 #[test]
 fn wires_side_by_side_stay_apart() {
@@ -500,7 +544,9 @@ fn two_pages(test: &str) -> (std::path::PathBuf, Design) {
         )
     };
     let page = |uuid: &str, more: &str| {
-        format!("(kicad_sch (version 20260101) (generator \"x\") (uuid \"{uuid}\") (paper \"A4\") (lib_symbols) {more})")
+        format!(
+            "(kicad_sch (version 20260101) (generator \"x\") (uuid \"{uuid}\") (paper \"A4\") (lib_symbols) {more})"
+        )
     };
     let top = page("a0", &(sheet("a1", "One", 50) + &sheet("a2", "Two", 100)));
     std::fs::write(folder.join("top.kicad_sch"), top).unwrap();

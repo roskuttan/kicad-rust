@@ -12,11 +12,13 @@ mod netlist;
 mod number;
 mod place;
 mod roles;
+mod route;
 mod roundtrip;
 mod script;
 mod serve;
 mod simulate;
 mod tidy;
+mod trace;
 mod update;
 mod widths;
 
@@ -46,6 +48,8 @@ ecad: tools for KiCad boards and schematics
       --by-rows  --by-columns  --hundreds  --thousands  --after NUMBER  --try
   ecad tidy SCHEMATIC           make all pages easier to read; what is connected stays the same
       --try                     only tell what would change
+  ecad trace SCHEMATIC NET PAGE.kicad_sch
+                            draw one signal through all sheets on a page of its own
   ecad place SCHEMATIC LIBRARY:NAME [X Y]
                             put a symbol on the first page, or all with LIBRARY:*
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
@@ -60,6 +64,10 @@ ecad: tools for KiCad boards and schematics
       --why                     say for each part why it goes there
       --all                     also move connectors and holes that are on the board
       --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
+  ecad route BOARD [-o FILE]    make all connections that are missing, and pour the zones
+      --again                   take the old tracks off first, but for locked ones
+      --seconds NUMBER          stop then, with what is good so far
+      --cores NUMBER            use only so many processor cores
   ecad intent BOARD             what each net carries: USB, clocks, supplies and their currents
   ecad widths BOARD [--gap MM]  the layer stack, and track widths for usual impedances
   ecad script FILE SCRIPT       read and change a board or a schematic with a script; \"-\" reads
@@ -94,6 +102,7 @@ fn main() -> ExitCode {
         ["roles", board, options @ ..] => roles::run(board, options),
         ["advice", board] => advice::run(board),
         ["arrange", board, options @ ..] => arrange::run(board, options),
+        ["route", board, options @ ..] => route::run(board, options),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),
         ["script", "--guide"] => {
@@ -106,6 +115,7 @@ fn main() -> ExitCode {
         }
         ["script", board, script, options @ ..] => script::run(board, script, options),
         ["tidy", schematic, options @ ..] => tidy::run(schematic, options),
+        ["trace", schematic, net, page] => trace::run(schematic, net, page),
         ["serve", file] => serve::run(file),
         ["draw", board, picture, options @ ..] => draw::run(board, picture, options),
         [] | ["help" | "--help" | "-h", ..] => {

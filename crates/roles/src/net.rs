@@ -12,6 +12,17 @@ pub enum NetKind {
     Signal,
 }
 
+impl NetKind {
+    /// What a name alone tells, or `None` if it could be anything.
+    pub fn of_name(name: &str) -> Option<NetKind> {
+        if is_ground(name) {
+            Some(NetKind::Ground)
+        } else {
+            is_supply(name).then_some(NetKind::Supply)
+        }
+    }
+}
+
 /// The name without the sheets it is on, in capitals. Names that KiCad made up from a pin, such as
 /// `Net-(U1-FB)`, say nothing.
 fn own_name(name: &str) -> Option<String> {
