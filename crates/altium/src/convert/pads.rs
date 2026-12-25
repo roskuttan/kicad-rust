@@ -397,7 +397,7 @@ impl Converter<'_> {
         // Where nothing is said, spokes of round pads run at 45 degrees and those of others at 90.
         let turned = own.turned != round;
         let differs = own.gap != usual.gap || own.spoke != usual.spoke;
-        let thermal = (own.connect == Connect::Thermal && (differs || turned)).then(|| Thermal {
+        let thermal = (own.connect == Connect::Thermal && (differs || turned)).then_some(Thermal {
             gap: own.gap,
             spoke: own.spoke,
             angle: Angle(if own.turned { 45.0 } else { 90.0 }),

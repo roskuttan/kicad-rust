@@ -33,6 +33,9 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
+| `import` | What designs of other programs become: one model, one writer and a report of what differs, for all formats |
+| `altium` | Reads designs of Altium Designer |
+| `formats` | Knows the files of other programs and turns them into projects |
 | `cli` | The `ecad` command |
 | `compare` | Compares our drawings, nets, design rules and connections with those of the real KiCad |
 
@@ -40,6 +43,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 cargo run --release -p ecad-app -- project.kicad_pro
 cargo run --release -p ecad-cli -- draw board.kicad_pcb board.png
 cargo run --release -p ecad-cli -- draw project.kicad_sch page.png
+cargo run --release -p ecad-cli -- import board.PcbDoc
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
 cargo run --release -p ecad-cli -- simulate project.kicad_sch --run ".tran 1u 10m" --measure "RMS V(/out)"
 cargo run --release -p ecad-cli -- roles board.kicad_pcb

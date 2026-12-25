@@ -605,6 +605,7 @@ dependencies = [
  "ecad-arrange",
  "ecad-board",
  "ecad-fab",
+ "ecad-formats",
  "ecad-geom",
  "ecad-intent",
  "ecad-library",
@@ -698,6 +699,14 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ecad-formats"
+version = "0.1.0"
+dependencies = [
+ "ecad-altium",
+ "ecad-import",
 ]
 
 [[package]]

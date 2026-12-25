@@ -38,7 +38,7 @@ fn u32_at(d: &[u8], at: usize) -> Option<u32> {
 }
 
 fn words(d: &[u8]) -> impl Iterator<Item = u32> + '_ {
-    d.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+    d.as_chunks().0.iter().map(|c| u32::from_le_bytes(*c))
 }
 
 /// The sectors of a stream in order. A loop in the table ends it.
@@ -92,7 +92,7 @@ impl Compound {
 
         let directory = read(u32_at(data, 48)?);
         let entries: Vec<Entry> =
-            directory.chunks_exact(DIRECTORY_ENTRY).filter_map(entry).collect();
+            directory.as_chunks::<DIRECTORY_ENTRY>().0.iter().filter_map(|e| entry(e)).collect();
         let root = entries.first()?;
         let smallest = u32_at(data, 56)? as u64;
         let small_table: Vec<u32> = words(&read(u32_at(data, 60)?)).collect();

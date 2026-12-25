@@ -2,6 +2,7 @@ mod arrange;
 mod draw;
 mod fab;
 mod files;
+mod import;
 mod info;
 mod intent;
 mod netlist;
@@ -22,6 +23,7 @@ ecad: tools for KiCad boards and schematics
 
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
   ecad info PATH...             what is on a board, or what we cannot read on many
+  ecad import FILE [FOLDER]     make a project of a design from another program: Altium boards
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
       --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
   ecad netlist SCHEMATIC        what connects to what, under KiCad's net names
@@ -68,6 +70,8 @@ fn main() -> ExitCode {
         ["roundtrip", "-v", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, true),
         ["roundtrip", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, false),
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
+        ["import", file] => import::run(file, None),
+        ["import", file, folder] => import::run(file, Some(folder)),
         ["netlist", schematic] => netlist::run(schematic),
         ["simulate", schematic, options @ ..] => simulate::run(schematic, options),
         ["number", schematic, options @ ..] => number::run(schematic, options),

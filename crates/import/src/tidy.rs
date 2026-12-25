@@ -1,6 +1,6 @@
 //! Small repairs for what other programs allow and ours would call wrong.
 
-use crate::board::{Board, Drawing, Footprint, Layer, LayerSet, Net};
+use crate::board::{Board, Footprint, Layer, LayerSet, Net};
 use crate::motion::same_geometry;
 use crate::outline::ERROR;
 use ecad_geom::{Geometry, Nm, Pt};
@@ -112,6 +112,7 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::Drawing;
     use ecad_geom::pt;
 
     #[test]

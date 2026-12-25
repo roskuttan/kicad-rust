@@ -225,7 +225,7 @@ impl<'a> Maker<'a> {
     }
 
     /// Lets `set` write the sizes of a rule into the class it is about.
-    fn into_classes(&mut self, rules: &[&Rule], set: impl Fn(&mut NetClass, &Rule)) {
+    fn put_into_classes(&mut self, rules: &[&Rule], set: impl Fn(&mut NetClass, &Rule)) {
         // The strongest comes last, so that it stays.
         for r in rules.iter().rev() {
             if r.scopes.iter().all(Scope::is_all) {
@@ -328,7 +328,7 @@ impl<'a> Maker<'a> {
         let rules = self.rules("Width");
         let general = ["MINLIMIT", "PREFEREDWIDTH", "MAXLIMIT"];
         let own = ["MINWIDTH", "PREFWIDTH", "MAXWIDTH"];
-        self.into_classes(&rules, |c, r| c.track_width = r.props.length("PREFEREDWIDTH"));
+        self.put_into_classes(&rules, |c, r| c.track_width = r.props.length("PREFEREDWIDTH"));
         let all = rules.iter().flat_map(|r| self.by_layer(&r.props, general, own));
         let min = least(&rules, all.filter_map(|(_, v)| v[0]));
         self.out.minimum.track_width = min;
@@ -344,7 +344,7 @@ impl<'a> Maker<'a> {
 
     fn vias(&mut self) {
         let rules = self.rules("RoutingVias");
-        self.into_classes(&rules, |c, r| {
+        self.put_into_classes(&rules, |c, r| {
             (c.via_diameter, c.via_hole) = (r.props.length("WIDTH"), r.props.length("HOLEWIDTH"));
         });
         self.out.minimum.via_diameter =

@@ -116,7 +116,7 @@ impl<'a> Reader<'a> {
 
 /// Up to the first zero.
 pub fn wide(bytes: &[u8]) -> String {
-    let units = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
+    let units = bytes.as_chunks().0.iter().map(|c| u16::from_le_bytes(*c));
     let units: Vec<u16> = units.take_while(|u| *u != 0).collect();
     String::from_utf16_lossy(&units)
 }
