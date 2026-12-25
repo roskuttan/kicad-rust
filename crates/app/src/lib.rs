@@ -10,6 +10,7 @@ mod asked;
 mod auto;
 mod blocks;
 mod book;
+mod bring;
 pub mod camera;
 pub mod change;
 pub mod checks;

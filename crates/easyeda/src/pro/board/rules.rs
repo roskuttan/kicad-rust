@@ -10,7 +10,7 @@ use ecad_import::board::{Board, Connect};
 use ecad_import::rules::{Constraint, Minimum, RuleLayer};
 use ecad_import::{Level, NetClass, Report, Rule, Rules};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What a rule is about: a name for people, and the condition for `A` or `B`.
 type Who<'a> = Option<(&'a str, &'a dyn Fn(&str) -> String)>;
@@ -439,7 +439,7 @@ impl Writer {
 pub fn rules(
     book: &Book,
     board: &Board,
-    regions: &HashMap<String, String>,
+    regions: &BTreeMap<String, String>,
     report: &mut Report,
 ) -> Rules {
     let out = Rules { flat_lengths: true, ..Rules::default() };
