@@ -460,7 +460,7 @@ pub enum Teardrop {
     Track,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct ZoneFill {
     pub layer: Layer,
     pub island: bool,

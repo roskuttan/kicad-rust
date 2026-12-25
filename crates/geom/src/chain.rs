@@ -46,12 +46,13 @@ impl Chain {
     }
 
     pub fn transform(&mut self, t: &Transform) {
-        for p in &mut self.points {
-            *p = t.apply(*p);
-        }
-        for (_, m) in &mut self.arcs {
-            *m = t.apply(*m);
-        }
+        self.map(|p| t.apply(p));
+    }
+
+    /// Moves each point, those in the middle of arcs too.
+    pub fn map(&mut self, f: impl Fn(Pt) -> Pt) {
+        self.points.iter_mut().for_each(|p| *p = f(*p));
+        self.arcs.iter_mut().for_each(|(_, middle)| *middle = f(*middle));
     }
 
     /// Calls `f` for each point of the outline with arcs replaced by short straight edges.
