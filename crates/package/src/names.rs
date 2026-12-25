@@ -57,7 +57,8 @@ pub(crate) fn with_line_over(name: &str) -> String {
 fn is_ground(plain: &str) -> bool {
     let first = plain.split(['_', '/', '(', ' ']).next().unwrap_or(plain);
     first.contains("GND")
-        || ["VSS", "VEE", "EP", "EPAD", "PAD", "V-", "GROUND", "EXPOSED", "POWERPAD", "THERMAL"].contains(&first)
+        || ["VSS", "VEE", "EP", "EPAD", "PAD", "V-", "GROUND", "EXPOSED", "POWERPAD", "THERMAL"]
+            .contains(&first)
         || first.starts_with("VSS")
 }
 

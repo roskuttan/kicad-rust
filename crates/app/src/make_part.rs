@@ -200,24 +200,17 @@ impl NewPart {
                 }
                 Err(_) if !missing.is_empty() => {
                     // A wrong answer is told at once, a missing one is only a next step.
-                    let wrong = form.fields().iter().filter(|f| {
-                        let t = self.text(Spot::Size(f.key));
-                        !t.trim().is_empty()
-                    });
-                    let wrong = wrong.filter_map(|f| {
-                        // With examples for the rest, only this one can be to blame.
-                        let own = self.text(Spot::Size(f.key));
-                        let get = |key: &str| {
-                            let of = form.fields().iter().find(|o| o.key == key);
-                            if key == f.key { own } else { of.map_or("", |o| o.example) }
-                        };
-                        let m = form.package("", get).err()?;
-                        (m.field == Some(f.key)).then_some((m.field, m.why))
-                    });
-                    let mut wrong = wrong;
-                    new.wrong = wrong
-                        .next()
-                        .or_else(|| Some((None, format!("Still needed: {}", missing.join("; ")))));
+                    // Examples stand in for what is missing.
+                    let get = |key: &str| {
+                        let field = form.fields().iter().find(|f| f.key == key);
+                        match (answer(key), field) {
+                            (own, Some(f)) if own.trim().is_empty() && f.is_needed => f.example,
+                            (own, _) => own,
+                        }
+                    };
+                    let needed = || (None, format!("Still needed: {}", missing.join("; ")));
+                    let wrong = form.package("", get).err().map(|m| (m.field, m.why));
+                    new.wrong = Some(wrong.unwrap_or_else(needed));
                 }
                 Err(m) => new.wrong = Some((m.field, m.why)),
             }
@@ -526,7 +519,7 @@ impl App {
                 (false, "") => "None".to_owned(),
                 (_, example) => format!("Such as {example}"),
             };
-            let is_count = matches!(f.key, "pins" | "without" | "polar");
+            let is_count = matches!(f.key, "pins" | "without" | "skip" | "polar");
             self.part_field(new, Spot::Size(f.key), place, &example, is_wrong);
             if !is_count {
                 let faint = text(theme::SMALL, theme::FAINT);

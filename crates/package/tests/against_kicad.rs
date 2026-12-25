@@ -84,14 +84,12 @@ fn specs(folder: &Path) -> Vec<(String, Mapping)> {
 }
 
 /// Changes by hand that no dimension of the package explains.
-const BY_HAND: [&str; 19] = [
+const BY_HAND: [&str; 17] = [
     "pad_overrides",
     "EP_size_x_overwrite",
     "pad_to_pad_min_x_overwrite",
     "pad_to_pad_min_y_overwrite",
     "pad_size_y_overwrite",
-    "deleted_pins",
-    "hidden_pins",
     "heel_reduction",
     "edge_heel_reduction",
     "pad_width",
@@ -110,7 +108,17 @@ fn leads(spec: &Mapping, is_no_lead: bool) -> Option<Package> {
     let size = |name: &str| size_of(spec, name);
     let count = |name: &str| Some(spec.get(name)?.as_u64()? as u32);
     let text = |name: &str| spec.get(name).and_then(Value::as_str);
-    let pins = Pins { rows: count("num_pins_y")?, columns: count("num_pins_x")? };
+    let gaps = |name: &str| match spec.get(name) {
+        Some(Value::Sequence(all)) => all.iter().filter_map(|v| Some(v.as_u64()? as u32)).collect(),
+        one => one.and_then(Value::as_u64).map(|n| n as u32).into_iter().collect::<Vec<_>>(),
+    };
+    let (deleted, hidden) = (gaps("deleted_pins"), gaps("hidden_pins"));
+    let pins = Pins {
+        rows: count("num_pins_y")?,
+        columns: count("num_pins_x")?,
+        keeps_numbers: !hidden.is_empty(),
+        gaps: if hidden.is_empty() { deleted } else { hidden },
+    };
     let middle = size("EP_size_x").zip(size("EP_size_y")).map(|(x, y)| [x, y]);
     let name = text("device_type").unwrap_or("").to_owned();
     let body = [size("body_size_x")?, size("body_size_y")?];
