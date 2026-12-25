@@ -1,0 +1,33 @@
+mod files;
+mod roundtrip;
+
+use std::process::ExitCode;
+
+const HELP: &str = "\
+ecad: tools for KiCad boards and schematics
+
+  ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
+";
+
+type Outcome = Result<ExitCode, Box<dyn std::error::Error>>;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let outcome: Outcome = match args.as_slice() {
+        ["roundtrip", "-v", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, true),
+        ["roundtrip", paths @ ..] if !paths.is_empty() => roundtrip::run(paths, false),
+        [] | ["help" | "--help" | "-h", ..] => {
+            print!("{HELP}");
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => {
+            eprint!("{HELP}");
+            Ok(ExitCode::from(2))
+        }
+    };
+    outcome.unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        ExitCode::FAILURE
+    })
+}

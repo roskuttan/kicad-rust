@@ -1,0 +1,18 @@
+[package]
+name = "ecad-cli"
+description = "Command line tools for boards and schematics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "ecad"
+path = "src/main.rs"
+
+[dependencies]
+ecad-sexpr.workspace = true
+rayon.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "ecad-sexpr"
+description = "Lossless reader and writer for KiCad's s-expression files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+memchr.workspace = true
+
+[lints]
+workspace = true
