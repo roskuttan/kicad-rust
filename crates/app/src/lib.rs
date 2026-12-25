@@ -23,6 +23,7 @@ mod lessons;
 mod line;
 mod link;
 pub mod loose;
+pub mod make;
 mod measure;
 mod moving;
 pub mod names;

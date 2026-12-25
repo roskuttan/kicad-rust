@@ -8,6 +8,7 @@ use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
+use crate::make::Making;
 use crate::moving::{Moving, Step};
 use crate::pages::is_fill;
 use crate::panels::Palette;
@@ -21,15 +22,15 @@ use crate::text::Letters;
 use crate::theme;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
-use ecad_board::{Layer, NetId};
+use ecad_board::{Board, Layer, NetId};
 use ecad_compute::{Choice, Compute};
 use ecad_geom::{Pt, Rect, pt, round};
 use ecad_render::{Paint, View};
 use ecad_scene::Surface;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Weak};
 
 /// How far from a shape a click still counts, in points.
 const REACH: f64 = 4.0;
@@ -58,6 +59,8 @@ pub enum Request {
     Prefs,
     /// Wants to know the graphics cards, as `Event::Cards`.
     FindCards,
+    /// Opens a folder in the file manager.
+    Show(PathBuf),
     Close,
     /// `App::kept` is another now.
     Keep,
@@ -137,6 +140,7 @@ commands! {
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
     Update "Update the board from the schematic" "F8",
+    Make "Make the files for the board house" "Ctrl M",
     NextLoose "Go to the next open connection" "J",
     Loose "Hide or show open connections" "K",
     Panels "Hide or show panels" "H",
@@ -156,7 +160,7 @@ impl Command {
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
             Lock | Front | Back | Copper | Default | Outline | Zone | Line | Arc | Rectangle
-            | Circle | Polygon | BoardText | NextLoose | Loose => {
+            | Circle | Polygon | BoardText | NextLoose | Loose | Make => {
                 doc.is_some_and(|d| !d.is_schematic())
             }
             Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text => {
@@ -274,6 +278,9 @@ pub struct App {
     /// Pixels in a point, as the system wants it.
     system_scale: f32,
     pub review: Option<Review>,
+    pub(crate) making: Option<Making>,
+    /// The board whose files were written last.
+    pub(crate) made: Option<Weak<Board>>,
     pub(crate) chooser: Option<Chooser>,
     pub(crate) shelves: Shelves,
     /// The schematic was changed since the board was updated from it.
@@ -340,6 +347,8 @@ impl App {
             compute: Compute::new(Choice::default()),
             system_scale: scale as f32,
             review: None,
+            making: None,
+            made: None,
             chooser: None,
             shelves: Shelves::default(),
             behind: false,
@@ -685,6 +694,7 @@ impl App {
             Command::Preferences => self.open_prefs(),
             Command::Switch => self.switch(),
             Command::Update => self.review_update(),
+            Command::Make => self.make_files(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
@@ -845,6 +855,7 @@ impl App {
             || self.question.is_some()
             || self.menu.is_some()
             || self.review.is_some()
+            || self.making.is_some()
             || self.prefs_open
             || self.chooser.is_some()
     }
@@ -882,7 +893,8 @@ impl App {
 
     fn key(&mut self, key: Key) {
         let mods = self.ui.input.mods;
-        if self.question.is_some() || self.review.is_some() || self.prefs_open {
+        let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
+        if asks || self.prefs_open {
             self.ui.input.keys.push(key);
             return;
         }
@@ -939,6 +951,7 @@ impl App {
             (true, Key::Letter('y')) => Command::Redo,
             (true, Key::Letter('d')) => Command::Duplicate,
             (true, Key::Letter(',')) => Command::Preferences,
+            (true, Key::Letter('m')) => Command::Make,
             (true, _) => return,
             (_, Key::Letter('m')) => Command::Move,
             (_, Key::Letter('r')) if mods.shift => Command::TurnBack,

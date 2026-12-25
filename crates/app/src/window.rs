@@ -7,7 +7,7 @@ use crate::kept::Kept;
 use crate::prefs::{self, Card};
 use crate::question::Next;
 use crate::recent;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -141,6 +141,21 @@ fn card_of(adapter: &wgpu::Adapter, draws: bool) -> Card {
     Card { name: info.name, software, draws }
 }
 
+/// Opens a folder in the file manager of the system.
+fn show_folder(folder: &Path) -> std::io::Result<()> {
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(program).arg(folder).spawn()?;
+    // Nobody else waits for it to end.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 impl Open {
     fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
         if self.clipboard.is_none() {
@@ -158,6 +173,11 @@ impl Open {
                 Request::Recent => recent::save(&self.app.recent),
                 Request::Prefs => prefs::save(&self.app.prefs),
                 Request::FindCards => self.find_cards(proxy),
+                Request::Show(folder) => {
+                    if let Err(e) = show_folder(&folder) {
+                        self.app.tell(format!("The folder cannot be shown: {e}"), true);
+                    }
+                }
                 Request::Keep => self.app.kept.save(),
                 Request::ChooseFile => self.choose(proxy),
                 Request::NameProject => self.name_project(proxy),
