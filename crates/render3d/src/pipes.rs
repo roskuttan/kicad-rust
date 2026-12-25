@@ -101,6 +101,8 @@ struct Step<'a> {
     target: Option<wgpu::ColorTargetState>,
     depth: Option<wgpu::DepthStencilState>,
     samples: u32,
+    /// How solid the colour is tells how many samples it covers.
+    fades: bool,
     cull: Option<wgpu::Face>,
 }
 
@@ -143,7 +145,11 @@ impl Pipes {
                     ..Default::default()
                 },
                 depth_stencil: s.depth,
-                multisample: wgpu::MultisampleState { count: s.samples, ..Default::default() },
+                multisample: wgpu::MultisampleState {
+                    count: s.samples,
+                    alpha_to_coverage_enabled: s.fades,
+                    ..Default::default()
+                },
                 fragment: targets[0].is_some().then_some(wgpu::FragmentState {
                     module: s.module,
                     entry_point: Some(s.entries[1]),
@@ -236,6 +242,7 @@ impl Pipes {
                         ),
                         depth: None,
                         samples: SAMPLES,
+                        fades: false,
                         cull: None,
                     },
                 )
@@ -263,6 +270,7 @@ impl Pipes {
             target: color(COLOR, blend, all),
             depth: depth(write, nearer),
             samples: SAMPLES,
+            fades: false,
             cull: None,
         };
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
@@ -275,6 +283,7 @@ impl Pipes {
             target,
             depth: (samples > 1).then(|| depth(false, wgpu::CompareFunction::Always)).flatten(),
             samples,
+            fades: false,
             cull: None,
         };
         // Each new picture gets its share of the mean.
@@ -304,6 +313,7 @@ impl Pipes {
                         bias: wgpu::DepthBiasState { constant: 2, slope_scale: 1.5, clamp: 0.0 },
                     }),
                     samples: 1,
+                    fades: false,
                     cull: None,
                 },
             ),
@@ -319,9 +329,11 @@ impl Pipes {
                     groups: &[Some(&l.scene), Some(&l.layers)],
                     buffers: &[flat],
                     topology: triangles,
-                    target: color(COLOR, None, all),
+                    // The picture itself stays solid.
+                    target: color(COLOR, None, wgpu::ColorWrites::COLOR),
                     depth: depth(true, nearer),
                     samples: SAMPLES,
+                    fades: true,
                     cull: None,
                 },
             ),
