@@ -1,4 +1,5 @@
-//! With `--nets`, compares the nets of schematics instead. See `nets.rs`.
+//! With `--nets`, compares the nets of schematics instead, and with `--pages` their pictures. See
+//! `nets.rs` and `pages.rs`.
 //! With `--rules`, compares design rules. See `rules.rs`.
 //!
 //! Draws every layer of the given boards twice, once with our own code and once with KiCad's
@@ -10,6 +11,7 @@
 //! next to it in the other picture matches it, so the edges' softness does not matter.
 
 mod nets;
+mod pages;
 mod rules;
 
 use ecad_board::{Board, Layer};
@@ -26,7 +28,8 @@ use std::sync::Mutex;
 const WIDTH: u32 = 2000;
 
 struct Outcome {
-    layer: Layer,
+    /// Of the layer or page.
+    name: String,
     /// Pixels only we drew, only KiCad drew, and that KiCad drew in all.
     ours: usize,
     theirs: usize,
@@ -36,7 +39,7 @@ struct Outcome {
 fn main() -> ExitCode {
     let mut save = None;
     let mut newest = u32::MAX;
-    let (mut nets, mut saved) = (false, false);
+    let (mut nets, mut saved, mut pages, mut frames) = (false, false, false, false);
     let (mut with_rules, mut answers) = (false, None);
     let mut boards = Vec::new();
     let mut args = std::env::args().skip(1);
@@ -48,8 +51,10 @@ fn main() -> ExitCode {
             "--saved" => saved = true,
             "--nets" => nets = true,
             "--rules" => with_rules = true,
+            "--pages" => pages = true,
+            "--frames" => (pages, frames) = (true, true),
             _ if with_rules => rules::find(Path::new(&a), &mut boards),
-            _ if nets => nets::find(Path::new(&a), &mut boards),
+            _ if nets || pages => nets::find(Path::new(&a), &mut boards),
             _ => find(Path::new(&a), &mut boards),
         }
     }
@@ -73,7 +78,14 @@ fn main() -> ExitCode {
     let results: Vec<_> = boards
         .par_iter()
         .with_max_len(1)
-        .map(|b| (b, compare(b, newest, save.as_deref(), &renderer)))
+        .map(|b| {
+            let save = save.as_deref();
+            let result = match pages {
+                true => pages::compare(frames, b, newest, save, &renderer),
+                false => compare(b, newest, save, &renderer),
+            };
+            (b, result)
+        })
         .collect();
 
     let (mut layers, mut good, mut checked) = (0, 0, 0);
@@ -90,8 +102,8 @@ fn main() -> ExitCode {
                         good += 1;
                     } else {
                         println!(
-                            "{name:<44} {:<12} {:7.3} %   only ours {:<8} only KiCad {:<8} of {}",
-                            o.layer.name(), share * 100.0, o.ours, o.theirs, o.total
+                            "{name:<44} {:<16} {:7.3} %   only ours {:<8} only KiCad {:<8} of {}",
+                            o.name, share * 100.0, o.ours, o.theirs, o.total
                         );
                     }
                 }
@@ -99,7 +111,8 @@ fn main() -> ExitCode {
             Err(e) => println!("{name:<44} {e}"),
         }
     }
-    println!("{checked} boards, {layers} layers, {good} the same");
+    let what = if pages { ["schematics", "pages"] } else { ["boards", "layers"] };
+    println!("{checked} {}, {layers} {}, {good} the same", what[0], what[1]);
     if good == layers { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
@@ -162,39 +175,51 @@ fn compare(path: &Path, newest: u32, save: Option<&Path>, renderer: &Mutex<Rende
             let pixels = r.image(&model, &view, [0.0, 0.0, 0.0, 1.0], &[paint])?;
             pixels.chunks_exact(4).map(|p| p[0]).collect()
         };
-        let (only_ours, only_theirs) =
-            (unmatched(&ours, &theirs, &view), unmatched(&theirs, &ours, &view));
-        let count = |v: &[bool]| v.iter().filter(|&&d| d).count();
-        let outcome = Outcome {
-            layer,
-            ours: count(&only_ours),
-            theirs: count(&only_theirs),
-            total: theirs.iter().filter(|&&v| v > 127).count(),
-        };
-        if let Some(dir) = save
-            && outcome.ours + outcome.theirs > 20
-        {
-            std::fs::create_dir_all(dir)?;
-            // Same: grey. Only ours: red. Only KiCad's: green.
-            let pixels: Vec<u8> = (0..ours.len())
-                .flat_map(|i| match (only_ours[i], only_theirs[i]) {
-                    (true, _) => [255, 40, 40],
-                    (_, true) => [40, 255, 40],
-                    _ => [ours[i] / 3; 3],
-                })
-                .collect();
-            let file = std::fs::File::create(dir.join(format!("{stem}-{}.png", layer.name())))?;
-            let mut png = png::Encoder::new(std::io::BufWriter::new(file), view.width, view.height);
-            png.set_color(png::ColorType::Rgb);
-            png.write_header()?.write_image_data(&pixels)?;
-        }
-        out.push(outcome);
+        let name = layer.name();
+        out.push(judge(&ours, &theirs, &view, name, save.map(|d| (d, stem.as_str())))?);
     }
     std::fs::remove_dir_all(&work)?;
     match failure {
         Some(e) => Err(e),
         None => Ok(Some(out)),
     }
+}
+
+/// Counts the differences, and draws them if `save` names a folder and how the file starts.
+fn judge(
+    ours: &[u8],
+    theirs: &[u8],
+    view: &View,
+    name: String,
+    save: Option<(&Path, &str)>,
+) -> Result<Outcome, Box<dyn Error + Send + Sync>> {
+    let (only_ours, only_theirs) =
+        (unmatched(ours, theirs, view), unmatched(theirs, ours, view));
+    let count = |v: &[bool]| v.iter().filter(|&&d| d).count();
+    let outcome = Outcome {
+        name,
+        ours: count(&only_ours),
+        theirs: count(&only_theirs),
+        total: theirs.iter().filter(|&&v| v > 127).count(),
+    };
+    if let Some((dir, stem)) = save
+        && outcome.ours + outcome.theirs > 20
+    {
+        std::fs::create_dir_all(dir)?;
+        // Same: grey. Only ours: red. Only KiCad's: green.
+        let pixels: Vec<u8> = (0..ours.len())
+            .flat_map(|i| match (only_ours[i], only_theirs[i]) {
+                (true, _) => [255, 40, 40],
+                (_, true) => [40, 255, 40],
+                _ => [ours[i] / 3; 3],
+            })
+            .collect();
+        let file = std::fs::File::create(dir.join(format!("{stem}-{}.png", outcome.name.replace('/', "_"))))?;
+        let mut png = png::Encoder::new(std::io::BufWriter::new(file), view.width, view.height);
+        png.set_color(png::ColorType::Rgb);
+        png.write_header()?.write_image_data(&pixels)?;
+    }
+    Ok(outcome)
 }
 
 /// Covered pixels of `a` with nothing at all in `b` at or next to them.
@@ -239,7 +264,12 @@ fn plot(
             + &String::from_utf8_lossy(&output.stdout);
         return Err(format!("KiCad could not draw it: {}", error.trim()).into());
     };
-    let tree = usvg::Tree::from_str(&text, &usvg::Options::default(), &usvg::Resolvers::default())?;
+    raster(&text, view)
+}
+
+/// The coverage of a drawing in millimetres.
+fn raster(svg: &str, view: &View) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default())?;
     let mut picture = tiny_skia::Pixmap::new(view.width, view.height).ok_or("empty picture")?;
     // One SVG pixel is 1/96 inch.
     let scale = view.scale * 25.4e6 / 96.0;

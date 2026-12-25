@@ -1,5 +1,6 @@
 //! Moves items together with the wires at their ends.
 
+use crate::design::PlacedPin;
 use crate::edit::Edit;
 use crate::model::*;
 use crate::motion::{Motion, set_ends};
@@ -26,7 +27,7 @@ impl Wire {
     }
 }
 
-fn on_segment([a, b]: [Pt; 2], p: Pt) -> bool {
+pub(crate) fn on_segment([a, b]: [Pt; 2], p: Pt) -> bool {
     let (d, e) = (b - a, p - a);
     let cross = d.x as i64 * e.y as i64 - d.y as i64 * e.x as i64;
     cross == 0
@@ -35,16 +36,21 @@ fn on_segment([a, b]: [Pt; 2], p: Pt) -> bool {
 }
 
 impl Page {
+    /// The pins of all units that a symbol is on some sheet.
+    pub(crate) fn pins<'a>(&'a self, s: &'a Symbol) -> impl Iterator<Item = PlacedPin<'a>> {
+        let units: HashSet<u32> = s.instances.iter().map(|i| i.unit).chain([s.unit]).collect();
+        let pins = self.lib(s).map_or(&[][..], |l| &l.pins).iter().enumerate();
+        let mine = pins.filter(move |(_, p)| {
+            (p.unit == 0 || units.contains(&p.unit)) && (p.body == 0 || p.body == s.body)
+        });
+        mine.map(|(i, p)| s.place(i, p))
+    }
+
     /// Where wires can connect to an item, other than the pins of symbols that are hidden.
     pub fn connection_points(&self) -> HashMap<NodeId, Vec<Pt>> {
         let mut all: HashMap<NodeId, Vec<Pt>> = HashMap::new();
         for s in &self.symbols {
-            let units: HashSet<u32> = s.instances.iter().map(|i| i.unit).chain([s.unit]).collect();
-            let pins = self.lib(s).map_or(&[][..], |l| &l.pins);
-            let mine = pins.iter().filter(|p| {
-                (p.unit == 0 || units.contains(&p.unit)) && (p.body == 0 || p.body == s.body)
-            });
-            all.insert(s.node, mine.map(|p| s.at + s.turn.apply(p.at)).collect());
+            all.insert(s.node, self.pins(s).map(|p| p.at).collect());
         }
         for s in &self.sheets {
             all.insert(s.node, s.pins.iter().map(|p| p.at).collect());

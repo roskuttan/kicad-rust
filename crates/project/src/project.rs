@@ -1,3 +1,4 @@
+use crate::NetClasses;
 use serde_json::Value;
 use std::path::Path;
 
@@ -19,6 +20,11 @@ pub struct Project {
     /// Width of new lines on a board's fabrication layers, in millimetres.
     pub fab_line_width: Option<f64>,
     pub mask: MaskRules,
+    pub drawing: DrawingRules,
+    /// The files with the frames around schematic pages and around boards, if not the usual ones.
+    pub page_frame: String,
+    pub board_frame: String,
+    pub classes: NetClasses,
 }
 
 /// How solder mask and paste differ from the copper, in millimetres. Boards say this themselves,
@@ -29,6 +35,98 @@ pub struct MaskRules {
     pub min_width: Option<f64>,
     pub paste_margin: Option<f64>,
     pub paste_ratio: Option<f64>,
+}
+
+/// How schematics are drawn. Lengths are in nanometres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawingRules {
+    pub line_width: i32,
+    /// Between a wire and the text on it, in letter heights.
+    pub text_offset: f64,
+    /// Around the text of global labels, in letter heights.
+    pub label_margin: f64,
+    /// Half the size of the marks at pins. 0 lets the text of the pin decide.
+    pub pin_symbol: i32,
+    /// Diameter of junctions, in widths of the default wire.
+    pub junction: f64,
+    /// Radius of the bows where wires cross, in line widths. 0 draws none.
+    pub hop: f64,
+    /// Lengths of dashes and gaps, in line widths.
+    pub dash: f64,
+    pub gap: f64,
+    /// Whether parts that are not fitted are crossed out.
+    pub dnp_marks: bool,
+    pub sheet_refs: SheetRefs,
+}
+
+/// The list of other pages that a global label can show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SheetRefs {
+    pub shown: bool,
+    /// Whether the label's own page is in the list.
+    pub own_page: bool,
+    /// `1..5` instead of `1,2,5`.
+    pub short: bool,
+    pub prefix: String,
+    pub suffix: String,
+}
+
+const MIL: f64 = 25_400.0;
+
+impl Default for DrawingRules {
+    fn default() -> DrawingRules {
+        DrawingRules {
+            line_width: 152_400,
+            text_offset: 0.15,
+            label_margin: 0.375,
+            pin_symbol: 635_000,
+            junction: 6.0,
+            hop: 0.0,
+            dash: 12.0,
+            gap: 3.0,
+            dnp_marks: true,
+            sheet_refs: SheetRefs {
+                shown: false,
+                own_page: true,
+                short: false,
+                prefix: "[".to_owned(),
+                suffix: "]".to_owned(),
+            },
+        }
+    }
+}
+
+impl DrawingRules {
+    fn take(&mut self, json: &Value) {
+        const DOTS: [f64; 6] = [0.0, 1.7, 4.0, 6.0, 9.0, 12.0];
+        let number = |name: &str| json[name].as_f64();
+        let mils = |name: &str, low: f64| {
+            number(name).filter(|v| (low..=1000.0).contains(v)).map(|v| (v * MIL).round() as i32)
+        };
+        let ratio = |name: &str| number(name).filter(|v| (0.0..=2.0).contains(v));
+        let choice = |name: &str| DOTS.get(json[name].as_u64()? as usize).copied();
+        let d = DrawingRules::default();
+        let yes = |name: &str, usual| json[name].as_bool().unwrap_or(usual);
+        let text = |name: &str, usual| json[name].as_str().map_or(usual, str::to_owned);
+        *self = DrawingRules {
+            line_width: mils("default_line_thickness", 5.0).unwrap_or(d.line_width),
+            text_offset: ratio("text_offset_ratio").unwrap_or(d.text_offset),
+            label_margin: ratio("label_size_ratio").unwrap_or(d.label_margin),
+            pin_symbol: mils("pin_symbol_size", 0.0).unwrap_or(d.pin_symbol),
+            junction: choice("junction_size_choice").unwrap_or(d.junction),
+            hop: choice("hop_over_size_choice").unwrap_or(d.hop),
+            dash: number("dashed_lines_dash_length_ratio").unwrap_or(d.dash),
+            gap: number("dashed_lines_gap_length_ratio").unwrap_or(d.gap),
+            dnp_marks: yes("show_dnp_markers", d.dnp_marks),
+            sheet_refs: SheetRefs {
+                shown: yes("intersheets_ref_show", d.sheet_refs.shown),
+                own_page: yes("intersheets_ref_own_page", d.sheet_refs.own_page),
+                short: yes("intersheets_ref_short", d.sheet_refs.short),
+                prefix: text("intersheets_ref_prefix", d.sheet_refs.prefix),
+                suffix: text("intersheets_ref_suffix", d.sheet_refs.suffix),
+            },
+        };
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +154,10 @@ impl Project {
             max_error: None,
             fab_line_width: None,
             mask: MaskRules::default(),
+            drawing: DrawingRules::default(),
+            page_frame: String::new(),
+            board_frame: String::new(),
+            classes: NetClasses::default(),
         }
     }
 
@@ -103,6 +205,15 @@ impl Project {
             let alias = |(k, v): (&String, &Value)| BusAlias { name: k.clone(), members: members(v) };
             self.bus_aliases = Some(all.iter().map(alias).collect());
         }
+        self.page_frame = text(&sch["page_layout_descr_file"]);
+        self.board_frame = text(&json["pcbnew"]["page_layout_descr_file"]);
+        self.drawing.take(&sch["drawing"]);
+        // KiCad 6 had one value for both.
+        let ratio = sch["drawing"]["text_offset_ratio"].as_f64();
+        if let (Some(0), Some(ratio)) = (sch["meta"]["version"].as_i64(), ratio) {
+            self.drawing.label_margin = ratio;
+        }
+        self.classes = NetClasses::read(&json["net_settings"]);
         for s in sch["top_level_sheets"].as_array().into_iter().flatten() {
             self.top_sheets.push(TopSheet {
                 file: text(&s["filename"]),

@@ -11,6 +11,8 @@ use std::f64::consts::TAU;
 pub(crate) struct Dashes {
     pub dash: f64,
     pub gap: f64,
+    /// Whether each straight edge starts with a new dash. Curves always carry it on.
+    pub restart: bool,
 }
 
 /// How a drawing is drawn.
@@ -138,7 +140,8 @@ impl Sink {
         if closed && fill == Fill::Solid {
             self.polygon(s, points.clone());
         } else if closed && fill != Fill::None {
-            self.hatch(s, &points, width, fill);
+            // KiCad's spacing: ten line widths, measured along the axis.
+            self.hatch(s, &points, width, 10.0 * width as f64, fill);
         }
         if pen <= 0.0 {
             return;
@@ -150,11 +153,10 @@ impl Sink {
         if pattern.is_empty() {
             return self.polyline(s, points, pen as Nm);
         }
-        // Straight edges each start their own dash, curves carry it on.
-        let smooth = !matches!(g, Geometry::Line(..) | Geometry::Rect { .. } | Geometry::Polygon(_));
+        let restart = dashes.restart && matches!(g, Geometry::Line(..) | Geometry::Rect { .. } | Geometry::Polygon(_));
         let (mut step, mut left) = (0, pattern[0]);
         for w in points.windows(2) {
-            if !smooth {
+            if restart {
                 (step, left) = (0, pattern[0]);
             }
             let (a, d) = (w[0].vec(), w[1].vec() - w[0].vec());
@@ -168,7 +170,8 @@ impl Sink {
                 }
                 left -= to - done;
                 done = to;
-                if left <= 0.0 {
+                // A rest too small to add to `done` would never end.
+                if left < 0.001 {
                     step = (step + 1) % pattern.len();
                     left = pattern[step];
                 }
@@ -176,11 +179,13 @@ impl Sink {
         }
     }
 
-    fn hatch(&mut self, s: Surface, outline: &[Pt], width: Nm, fill: Fill) {
+    /// Slanted lines inside an outline, `pitch` apart along the axis.
+    pub fn hatch(&mut self, s: Surface, outline: &[Pt], width: Nm, pitch: f64, fill: Fill) {
         let pen = (width as f64).max(1.0);
-        // KiCad's spacing: ten line widths, measured along the axis.
-        let pitch = pen * 10.0;
         let box_ = Rect::of(outline.iter().copied());
+        // Large areas get a hundred lines at most.
+        let (w, h) = box_.size();
+        let pitch = pitch.max(w.max(h) as f64 / 100.0).max(1.0);
         let slopes: &[f64] = match fill {
             Fill::Hatch => &[-1.0],
             Fill::ReverseHatch => &[1.0],

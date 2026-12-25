@@ -3,10 +3,12 @@
 
 mod arc;
 mod chain;
+mod drawing;
 mod num;
 
 pub use arc::{Arc, circle_segments};
 pub use chain::Chain;
+pub use drawing::{Color, EndShape, Fill, Geometry, HAlign, LineEnd, LineStyle, Stroke, VAlign};
 pub use num::{format_mm, parse_mm};
 
 use std::ops::{Add, AddAssign, Neg, Sub};

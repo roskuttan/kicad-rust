@@ -3,6 +3,7 @@ use crate::layer::{Layer, LayerSet};
 use crate::read::Names;
 pub use ecad_barcode::{Correction, Kind as BarcodeKind};
 use ecad_geom::{Angle, Arc, Chain, Nm, Pt, Transform};
+pub use ecad_geom::{EndShape, Fill, Geometry, HAlign, LineEnd, LineStyle, Stroke, VAlign};
 use ecad_project::Project;
 use ecad_sexpr::{Doc, NodeId};
 use std::path::PathBuf;
@@ -405,25 +406,6 @@ pub struct Shape {
     pub ends: [Option<LineEnd>; 2],
 }
 
-/// An arrowhead or another figure at the end of a line.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct LineEnd {
-    pub shape: EndShape,
-    /// Size along the line and across it. 0 follows the other one, or the line's width.
-    pub length: Nm,
-    pub width: Nm,
-    /// Width of its own outline.
-    pub pen: Nm,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum EndShape {
-    Arrow,
-    OpenArrow,
-    Circle,
-    Square,
-}
-
 /// A cross in a circle, for lining up films.
 #[derive(Clone, Debug)]
 pub struct Target {
@@ -434,55 +416,6 @@ pub struct Target {
     pub layer: Layer,
     /// The cross is an X instead of a plus.
     pub diagonal: bool,
-}
-
-#[derive(Clone, PartialEq, Debug)]
-pub enum Geometry {
-    Line(Pt, Pt),
-    /// Opposite corners, and a corner radius. `angle` turns it around the first corner.
-    Rect { a: Pt, b: Pt, radius: Nm, angle: Angle },
-    Circle { center: Pt, radius: Nm },
-    Arc(Arc),
-    Polygon(Chain),
-    Bezier([Pt; 4]),
-    /// `arc` gives start and end angles when it is not a whole ellipse.
-    Ellipse { center: Pt, major: Nm, minor: Nm, rotation: Angle, arc: Option<(Angle, Angle)> },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum LineStyle {
-    #[default]
-    Solid,
-    Dash,
-    Dot,
-    DashDot,
-    DashDotDot,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Fill {
-    #[default]
-    None,
-    Solid,
-    Hatch,
-    ReverseHatch,
-    CrossHatch,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum HAlign {
-    Left,
-    #[default]
-    Center,
-    Right,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum VAlign {
-    Top,
-    #[default]
-    Center,
-    Bottom,
 }
 
 #[derive(Clone, Debug)]
@@ -543,12 +476,6 @@ pub struct TextBox {
     pub column: Nm,
     pub border: Option<Stroke>,
     pub locked: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Stroke {
-    pub width: Nm,
-    pub style: LineStyle,
 }
 
 #[derive(Clone, Debug)]

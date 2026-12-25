@@ -1,0 +1,85 @@
+//! Draws small schematics.
+
+use ecad_scene::{Ink, Scene, Surface, build_page};
+use ecad_schematic::{Classes, Design, Nets};
+use std::path::PathBuf;
+
+/// Writes a project to a folder of its own and draws its first page.
+fn draw(name: &str, page: &str, project: &str) -> Scene {
+    let folder: PathBuf =
+        std::env::temp_dir().join(format!("ecad-page-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("test.kicad_sch");
+    std::fs::write(&file, page).unwrap();
+    std::fs::write(folder.join("test.kicad_pro"), project).unwrap();
+    let design = Design::load(&file).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    build_page(&design, &Classes::new(&design, &Nets::new(&design)), 0)
+}
+
+fn page(items: &str) -> String {
+    format!("(kicad_sch (version 20261130) (uuid \"a\") (paper \"A4\") (lib_symbols) {items})")
+}
+
+/// Widths of all lines of an ink.
+fn widths(scene: &Scene, ink: Ink) -> Vec<f32> {
+    let sheets =
+        scene.sheets.iter().filter(|s| matches!(s.surface, Surface::Ink(i, _) if i == ink));
+    sheets.flat_map(|s| s.bars.iter().map(|b| b.across * 2.0)).collect()
+}
+
+#[test]
+fn dashes_end_on_every_line() {
+    // Rounding once kept the last dash of this outline from ever ending.
+    let points = "(xy 223.52 20.32) (xy 223.52 74.93) (xy 113.03 74.93) (xy 113.03 20.32)";
+    let area = format!(
+        "(rule_area (polyline (pts {points}) (stroke (width 0) (type dash)) (fill (type none))))"
+    );
+    let scene = draw("dashes", &page(&area), "{}");
+    let dashes = widths(&scene, Ink::RuleArea).len();
+    // 330.2 mm, with a dash every 15 line widths.
+    assert!((140..=155).contains(&dashes), "{dashes}");
+}
+
+#[test]
+fn flags_and_patterns_give_wires_their_class() {
+    let project = r#"{"net_settings": {
+        "meta": {"version": 4},
+        "classes": [
+            {"name": "Default", "wire_width": 6},
+            {"name": "Power", "wire_width": 20, "priority": 0},
+            {"name": "Clock", "wire_width": 10, "priority": 1}
+        ],
+        "netclass_patterns": [{"netclass": "Clock", "pattern": "*CLK*"}]
+    }}"#;
+    let wire =
+        |y: i32| format!("(wire (pts (xy 20 {y}) (xy 40 {y})) (stroke (width 0) (type default)))");
+    let font = "(effects (font (size 1.27 1.27)))";
+    let flag = format!(
+        "(netclass_flag \"\" (length 2.54) (shape round) (at 30 20 0) {font}
+            (property \"Netclass\" \"Power\" (at 30 15 0) {font}))"
+    );
+    // As in KiCad, a flag does nothing on a wire without a name.
+    let label = |name: &str, y: i32| format!("(label \"{name}\" (at 20 {y} 0) {font})");
+    let all = [wire(20), wire(30), wire(40), flag, label("VCC", 20), label("CLK1", 30)].concat();
+    let mut found = widths(&draw("classes", &page(&all), project), Ink::Wire);
+    found.sort_by(f32::total_cmp);
+    assert_eq!(found, [6.0, 10.0, 20.0].map(|mils| mils * 25_400.0));
+}
+
+#[test]
+fn an_empty_board_can_be_drawn() {
+    let text = "(kicad_pcb (version 20240108) (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal)))";
+    let board = ecad_board::Board::parse(text).unwrap();
+    assert!(ecad_scene::build(&board).bounds.is_empty());
+}
+
+#[test]
+fn pages_have_a_frame() {
+    let scene = draw("frame", &page(""), "{}");
+    let (w, h) = scene.bounds.size();
+    // A4, less a margin of 10 mm. Lines are 0.15 mm wide.
+    assert!((w - 277_150_000).abs() < 100 && (h - 190_150_000).abs() < 100, "{w} {h}");
+    let empty = r#"{"schematic": {"page_layout_descr_file": "empty.kicad_wks"}}"#;
+    assert!(draw("bare", &page(""), empty).bounds.is_empty());
+}

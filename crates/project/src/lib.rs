@@ -1,9 +1,16 @@
 //! What schematics and boards of a project share: its settings, text variables and formulas.
 
+pub mod bus;
+mod classes;
+mod embedded;
 mod formula;
+mod frame;
 mod project;
 mod variables;
 
+pub use classes::{NetClass, NetClasses, Pattern};
+pub use embedded::embedded_file;
 pub use formula::evaluate;
-pub use project::{BusAlias, MaskRules, Project, TopSheet};
+pub use frame::{Anchor, Frame, FrameItem, FrameKind, FrameText, Paper};
+pub use project::{BusAlias, DrawingRules, MaskRules, Project, SheetRefs, TopSheet};
 pub use variables::{expand, has_variable};
