@@ -285,11 +285,25 @@ impl Builder {
         Rect::of(corners.map(|p| f.transform.invert(p).rotated(base)))
     }
 
+    /// Copper of a part that is drawn and not a pad, such as a fiducial made of a circle, with its side.
+    fn drawn_copper(&self, f: &Footprint, base: Angle) -> Vec<(usize, Rect)> {
+        let mut out = Vec::new();
+        for s in &f.shapes {
+            let sides = [(FRONT, Layer::F_CU), (BACK, Layer::B_CU)].into_iter().filter(|(_, l)| s.layers.contains(*l));
+            let b = drawing(&s.geometry, s.width, true, MAX_ERROR).iter().fold(Rect::EMPTY, |a, s| a.union(s.bounds()));
+            let corners = [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)];
+            let own = Rect::of(corners.map(|p| f.transform.invert(p).rotated(base))).grown(self.half_clearance);
+            out.extend(sides.filter(|_| !b.is_empty()).map(|(on, _)| (on, own)));
+        }
+        out
+    }
+
     /// The first pose of a part, on the side it is on. What is ahead of its `front` may be off the
     /// board.
     fn shape(&self, f: &Footprint, kind: Kind, base: Angle, side: usize, front: Option<&mut Facing>) -> (Shape, Vec<u32>) {
         let mut shape = Shape::default();
-        if kind == Kind::Graphic {
+        let drawn = self.drawn_copper(f, base);
+        if kind == Kind::Graphic && drawn.is_empty() {
             return (shape, Vec::new());
         }
         let layers = [Layer::F_COURTYARD, Layer::B_COURTYARD];
@@ -347,6 +361,9 @@ impl Builder {
         }
         if !has_courtyard {
             shape.boxes[1 - side].extend(loose.iter().filter(|l| l.0 != side).map(|l| l.1));
+        }
+        for (on, own) in drawn {
+            shape.boxes[on].push(own);
         }
         // A slot takes the room on both sides.
         let slots = f.shapes.iter().filter(|s| s.layers.contains(Layer::EDGE));
