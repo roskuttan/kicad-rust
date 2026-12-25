@@ -567,6 +567,7 @@ dependencies = [
  "ecad-geom",
  "ecad-poly",
  "ecad-project",
+ "ecad-rules",
  "ecad-scene",
  "ecad-sexpr",
  "ecad-text",

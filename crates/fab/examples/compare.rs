@@ -330,9 +330,19 @@ fn export(path: &Path, case: &Case, dir: &Path) -> Result<(), Failure> {
 
 /// Lines that name the program or the time.
 fn is_stamp(line: &str) -> bool {
-    ["DRILL file", "CreationDate", "GenerationSoftware", "reated on", "Printed by", "reated by"]
-        .iter()
-        .any(|w| line.contains(w))
+    [
+        "DRILL file",
+        "CreationDate",
+        "GenerationSoftware",
+        "reated on",
+        "Printed by",
+        "reated by",
+        "\"Vendor\"",
+        "\"Application\"",
+        "\"Version\"",
+    ]
+    .iter()
+    .any(|w| line.contains(w))
 }
 
 /// Whether two lines have the same words and almost the same numbers.
