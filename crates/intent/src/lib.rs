@@ -1,5 +1,5 @@
 //! What each net of a board carries, and what its tracks have to be like: which nets are a USB
-//! for (i, part) in self.roles.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Crystal) {air, a clock or a supply, which impedance they want, how quick their edges are, and how much
+//! pair, a clock or a supply, which impedance they want, how quick their edges are, and how much
 //! current they may carry.
 //!
 //! Nothing has to be set up. All of it comes from the names of nets and pins, from the parts, and

@@ -35,6 +35,7 @@ ecad-signal.workspace = true
 ecad-sim.workspace = true
 ecad-simulate.workspace = true
 ecad-library.workspace = true
+ecad-trace.workspace = true
 ecad-update.workspace = true
 png = "0.18"
 rayon.workspace = true
