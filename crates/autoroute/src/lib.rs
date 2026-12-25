@@ -1,5 +1,20 @@
 //! Routes whole boards by itself.
-#![allow(dead_code)]
+//!
+//! All nets are planned at once on a fine grid. They may cross at first, and each round makes that
+//! more expensive, until every net has a way of its own. Then the tracks are pulled tight, with the
+//! exact distances that the design rules ask for. What could not be connected is said, with its
+//! place, and nothing is left too close to anything else.
+//!
+//! There is nothing to set up: widths, distances, vias and planes come from the board and its rules.
+//!
+//! ```no_run
+//! # let mut board = ecad_board::Board::open("board.kicad_pcb".as_ref()).unwrap();
+//! let rules = ecad_rules::Rules::load(&board, &ecad_shape::Places::new(&board));
+//! let compute = ecad_compute::Compute::new(Default::default());
+//! let found = ecad_autoroute::route(&board, &rules, &compute, &Default::default());
+//! found.copper.add_to(&mut board).unwrap();
+//! println!("{} of {} connections are open", found.open.len(), found.wanted);
+//! ```
 
 pub mod grid;
 pub mod plane;
@@ -11,8 +26,64 @@ pub mod tidy;
 pub mod world;
 
 use ecad_board::{Board, EditError, Layer, NetId};
+use ecad_compute::{Compute, Watch};
 use ecad_geom::{Nm, Pt, format_mm};
+use ecad_rules::Rules;
 use ecad_sexpr::NodeId;
+use ecad_shape::Places;
+use crate::route::Router;
+use crate::task::Task;
+
+/// What came out of routing a board.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Outcome {
+    /// Keeps all the rules, also if the work was stopped early.
+    pub copper: Copper,
+    pub open: Vec<Open>,
+    /// How many connections there were to make.
+    pub wanted: u32,
+}
+
+/// A connection that could not be made: the two places that are closest to each other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Open {
+    pub net: NetId,
+    pub from: Pt,
+    pub to: Pt,
+    /// Parts, holes, edges or tracks that were there before leave no room. Otherwise it is only that
+    /// no way was found next to the other nets.
+    pub is_impossible: bool,
+}
+
+/// Makes the connections that a board still needs. Tracks that are there already stay as they are,
+/// so take them off with [`strip`] to route a board from the start.
+///
+/// `watch` counts connections. If it is stopped, this gives what is good so far.
+pub fn route(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> Outcome {
+    compute.pool.install(|| {
+        let places = Places::new(board);
+        let task = Task::new(board, rules, &places);
+        if task.layers.is_empty() || task.pins.is_empty() {
+            return Outcome::default();
+        }
+        let mut router = Router::new(&task, task.grid_step(), watch);
+        router.run();
+        outcome(&mut router)
+    })
+}
+
+/// Turns what the router found into tracks.
+pub fn outcome(router: &mut Router<'_>) -> Outcome {
+    let tidy = tidy::finish(router);
+    let open = router.nets().into_iter().flat_map(|net| router.open(net)).map(|o| Open {
+        net: NetId(o.net),
+        from: o.from.round(),
+        to: o.to.round(),
+        is_impossible: o.is_impossible,
+    });
+    let open: Vec<Open> = open.collect();
+    Outcome { copper: copper(&tidy, router.task), open, wanted: router.wanted }
+}
 
 /// Tracks and vias to add to a board.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,7 +145,7 @@ impl Copper {
 }
 
 /// The copper of a routed board.
-pub fn copper(tidy: &tidy::Tidy<'_>, task: &task::Task) -> Copper {
+fn copper(tidy: &tidy::Tidy<'_>, task: &task::Task) -> Copper {
     let mut out = Copper::default();
     for s in &tidy.strands {
         for p in s.points.windows(2) {

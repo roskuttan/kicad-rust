@@ -555,6 +555,7 @@ name = "ecad-autoroute"
 version = "0.1.0"
 dependencies = [
  "ecad-board",
+ "ecad-compute",
  "ecad-connect",
  "ecad-geom",
  "ecad-poly",

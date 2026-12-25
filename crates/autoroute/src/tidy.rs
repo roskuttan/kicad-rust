@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Clone, Debug)]
 pub struct Strand {
     pub net: u32,
+    /// The wire of the net that it belongs to.
+    wire: usize,
     pub layer: usize,
     pub half: f64,
     pub points: Vec<Vec2>,
@@ -106,18 +108,18 @@ pub fn finish<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     // Tracks that moved may have cut planes in other places than before.
     for _ in 0..5 {
         router.mend(&with_planes);
-        if with_planes.iter().all(|&n| router.open_in(n) == 0) {
+        if with_planes.iter().all(|&n| router.open(n).is_empty()) {
             break;
         }
     }
     with_planes.iter().for_each(|&n| tidy.renew(router, n));
     tidy.mend();
     with_planes.iter().for_each(|&n| tidy.tell(router, n));
-    let mut open: usize = with_planes.iter().map(|&n| router.open_in(n)).sum();
+    let mut open: usize = with_planes.iter().map(|&n| router.open(n).len()).sum();
     for &net in &with_planes {
         tidy.run(|n| n == net);
         tidy.tell(router, net);
-        let now = with_planes.iter().map(|&n| router.open_in(n)).sum();
+        let now = with_planes.iter().map(|&n| router.open(n).len()).sum();
         if now > open {
             tidy.renew(router, net);
             tidy.mend();
@@ -126,7 +128,36 @@ pub fn finish<'a>(router: &mut Router<'a>) -> Tidy<'a> {
             open = now;
         }
     }
+    guard(router, &mut tidy);
     tidy
+}
+
+/// Makes sure that nothing is too close to anything else: thins tracks that still are, or else
+/// takes them away.
+fn guard<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>) {
+    loop {
+        let faults = tidy.mend();
+        let Some(worst) = faults.iter().max_by(|a, b| a.missing.total_cmp(&b.missing)) else { break };
+        let net = worst.piece.net;
+        let at_via = |s: &Strand| s.net == net && s.points.contains(&worst.piece.a);
+        let strand = match worst.what {
+            What::Side(i, _) => Some(i),
+            What::Via(_) => tidy.strands.iter().position(at_via),
+        };
+        let neck = router.task.nets[net as usize].neck / 2.0;
+        match strand {
+            Some(i) if matches!(worst.what, What::Side(..)) && tidy.strands[i].half > neck => {
+                tidy.lift(i);
+                tidy.strands[i].half = neck;
+                tidy.put(i);
+            }
+            _ => {
+                router.remove(net, strand.map_or(0, |i| tidy.strands[i].wire));
+                tidy.renew(router, net);
+            }
+        }
+        tidy.tell(router, net);
+    }
 }
 
 impl<'a> Tidy<'a> {
@@ -192,7 +223,7 @@ impl<'a> Tidy<'a> {
         };
         let is_joint = |i: u32| count[&i] > 1 || vias.contains_key(&(i % sheet as u32));
         let half = |thin: bool| if thin { n.neck } else { class.width } / 2.0;
-        for w in wires {
+        for (wire, w) in wires.iter().enumerate() {
             let layer_of = |i: usize| w.nodes[i] as usize / sheet;
             let last = w.nodes.len() - 1;
             // Pieces with a layer and a width, from one end to the other.
@@ -222,16 +253,16 @@ impl<'a> Tidy<'a> {
                 points.push(b);
                 let next = sides.get(i + 1);
                 if ends || next.is_none_or(|n| (n.0, n.1) != (layer, half)) {
-                    self.push(net, layer, half, std::mem::take(&mut points));
+                    self.push(net, wire, layer, half, std::mem::take(&mut points));
                 }
             }
         }
     }
 
-    fn push(&mut self, net: u32, layer: usize, half: f64, points: Vec<Vec2>) {
+    fn push(&mut self, net: u32, wire: usize, layer: usize, half: f64, points: Vec<Vec2>) {
         let points = crate::route::straightened(points);
         if points.len() > 1 {
-            self.strands.push(Strand { net, layer, half, points, handles: Vec::new() });
+            self.strands.push(Strand { net, wire, layer, half, points, handles: Vec::new() });
         }
     }
 

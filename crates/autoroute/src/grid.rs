@@ -270,6 +270,7 @@ impl Maps {
     }
 
     /// Everything that a track is in the way of.
+    #[allow(clippy::too_many_arguments)]
     pub fn cover_line(&self, task: &Task, class: usize, half: f64, layer: usize, a: Vec2, b: Vec2, out: &mut Vec<Span>) {
         for k in 0..self.tracks.len() {
             let shift = &self.shift[layer * self.grid.sheet..];

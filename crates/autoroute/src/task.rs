@@ -428,6 +428,22 @@ impl Task {
         task
     }
 
+    /// The distance between the points of a grid that suits the board: tracks side by side should be
+    /// a whole number of steps apart.
+    pub fn grid_step(&self) -> f64 {
+        const USUAL: f64 = 100_000.0;
+        let mut pins = vec![0; self.classes.len()];
+        self.nets.iter().filter(|n| n.pins.len() > 1).for_each(|n| pins[n.class] += n.pins.len());
+        let Some(most) = (0..pins.len()).max_by_key(|&c| pins[c]) else { return USUAL };
+        let pitch = self.classes[most].width + self.between[most][most].track;
+        let step = pitch / (pitch / USUAL).ceil().max(3.0);
+        // Large boards would need too much memory.
+        const MOST_POINTS: f64 = 60e6;
+        let size = self.bounds.size();
+        let least = (size.0 as f64 * size.1 as f64 * self.layers.len() as f64 / MOST_POINTS).sqrt();
+        step.clamp(50_000.0, USUAL).max(least)
+    }
+
     pub fn gap(&self, thing: &Thing, class: usize) -> Gap {
         self.gaps[thing.gaps as usize][class]
     }

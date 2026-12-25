@@ -1,7 +1,8 @@
 //! Takes the tracks off finished boards, routes them again, and lets KiCad compare both.
 
-use ecad_autoroute::{copper, route::Router, strip, task::Task, tidy::finish};
+use ecad_autoroute::{Outcome, outcome, route::Router, strip, task::Task};
 use ecad_board::Board;
+use ecad_compute::Watch;
 use ecad_rules::Rules;
 use ecad_shape::Places;
 use std::collections::BTreeMap;
@@ -56,13 +57,21 @@ fn main() {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let human = (board.tracks.iter().map(|t| t.start.distance(t.end)).sum::<f64>() / 1e6, board.vias.len());
         strip(&mut board).unwrap();
+        let watch = std::sync::Arc::new(Watch::default());
+        if let Some(s) = std::env::var("STOP").ok().and_then(|s| s.parse().ok()) {
+            let watch = watch.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs_f64(s));
+                watch.stop();
+            });
+        }
         let start = Instant::now();
         let places = Places::new(&board);
         let rules = Rules::load(&board, &places);
         let task = Task::new(&board, &rules, &places);
-        let step = std::env::var("STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(0.1) * 1e6;
+        let step = std::env::var("STEP").ok().and_then(|s| s.parse().ok()).map_or(task.grid_step(), |mm: f64| mm * 1e6);
         let conns: usize = task.nets.iter().skip(1).map(|n| n.pins.len().saturating_sub(1)).sum();
-        let mut router = Router::new(&task, step);
+        let mut router = Router::new(&task, step, &watch);
         router.log = std::env::var("LOG").is_ok();
         if router.log {
             for c in &task.classes {
@@ -73,21 +82,14 @@ fn main() {
         }
         router.run();
         let routed_in = start.elapsed();
-        let mut tidy = finish(&mut router);
-        let new = copper(&tidy, &task);
+        let Outcome { copper: new, open: left, .. } = outcome(&mut router);
         if router.log {
-            let left = tidy.faults();
-            eprintln!("tidied in {:?}: {:.0} mm, {} pieces, {} faults", start.elapsed() - routed_in, new.length(), new.tracks.len(), left.len());
-            for (p, m) in left.iter().take(10).map(|f| (f.piece, f.missing)) {
-                eprintln!("  {} misses {:.4} mm at {:?} {:?} of {}", board.nets[p.net as usize], m / 1e6, p.a.scaled(1e-6), p.b.scaled(1e-6), p.half / 5e5);
+            eprintln!("step {:.4} mm, tidied in {:?}: {:.0} mm, {} pieces", step / 1e6, start.elapsed() - routed_in, new.length(), new.tracks.len());
+            for o in left.iter().take(10) {
+                eprintln!("open: {} from {} {} to {} {}{}", board.nets[o.net.0 as usize], o.from.x as f64 / 1e6, o.from.y as f64 / 1e6, o.to.x as f64 / 1e6, o.to.y as f64 / 1e6, if o.is_impossible { ", impossible" } else { "" });
             }
         }
-        let missing: u32 = router.routes.iter().map(|r| r.missing).sum();
-        if router.log {
-            for (n, r) in router.routes.iter().enumerate().filter(|r| r.1.missing > 0) {
-                eprintln!("{} is missing {} connections", board.nets[n], r.missing);
-            }
-        }
+        let missing = left.len();
         let seconds = start.elapsed().as_secs_f64();
         let folder = out.join(&name);
         let _ = std::fs::create_dir_all(&folder);

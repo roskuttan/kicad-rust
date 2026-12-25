@@ -23,7 +23,7 @@ impl Rows {
         let row = |y: usize| {
             let at = grid.point(y * grid.columns).y;
             let mut runs = Vec::new();
-            for side in plane.outline.crossings(at).chunks_exact(2) {
+            for side in plane.outline.crossings(at).as_chunks::<2>().0 {
                 let column = |x: f64| ((x - grid.corner.x) / grid.step).ceil().clamp(0.0, grid.columns as f64) as u16;
                 let (from, to) = (column(side[0]), column(side[1]));
                 if from < to {
