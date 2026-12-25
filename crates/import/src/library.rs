@@ -150,6 +150,10 @@ impl Import {
                 uses.entry((p.symbol, p.field("Footprint"))).or_default().push(p);
             }
         }
+        // Parts that are on no board say less about a symbol than the others.
+        let linked: HashSet<usize> =
+            uses.keys().filter(|(_, link)| names.contains_key(*link)).map(|(s, _)| *s).collect();
+        uses.retain(|(s, link), _| names.contains_key(*link) || !linked.contains(s));
         let mut taken = HashSet::new();
         for ((symbol, link), parts) in &uses {
             let mut own = s.symbols[*symbol].clone();

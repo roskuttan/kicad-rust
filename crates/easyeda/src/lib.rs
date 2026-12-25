@@ -6,6 +6,8 @@ mod library;
 mod path;
 mod record;
 mod sheet;
+#[cfg(test)]
+mod tests;
 
 use board::Converted;
 use document::{Document, File, Kind};

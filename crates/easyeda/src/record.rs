@@ -40,6 +40,11 @@ impl<'a> Record<'a> {
         self.number(at).map(length)
     }
 
+    /// How large a pad or its hole is.
+    pub fn size(&self, at: usize) -> Option<Nm> {
+        self.length(at).map(|v| v.clamp(-LARGEST, LARGEST))
+    }
+
     pub fn angle(&self, at: usize) -> Angle {
         Angle(self.number(at).unwrap_or(0.0)).normalized()
     }
@@ -75,8 +80,14 @@ pub fn number(text: &str) -> Option<f64> {
     end.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+/// How far from zero something may be, so that all distances still have a number. The largest
+/// sheets reach 1.2 m to the right and 0.9 m up, and only damaged files have more.
+pub const FAR: (f64, f64) = (-0.9e9, 1.2e9);
+/// No pad is larger.
+pub const LARGEST: Nm = 400_000_000;
+
 pub fn length(value: f64) -> Nm {
-    round(value * UNIT)
+    round((value * UNIT).clamp(FAR.0, FAR.1))
 }
 
 /// Names with their values, as `name`value`name`value`.

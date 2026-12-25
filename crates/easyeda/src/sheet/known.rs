@@ -2,6 +2,7 @@
 //! on the sheet, which are put back into the one they come from.
 
 use super::part::{Body, Drawn};
+use crate::record::FAR;
 use ecad_geom::{Nm, Pt, pt};
 use ecad_import::Symbols;
 use ecad_import::schematic::{
@@ -127,6 +128,10 @@ fn find(drawn: &Drawn, symbol: &Body) -> Option<(Pt, Turn)> {
             (Some(p), Some(s)) => p.at - turn.apply(s.at),
             _ => drawn.at,
         };
+        let far = |v: Nm| !(FAR.0..=FAR.1).contains(&f64::from(v));
+        if far(at.x) || far(at.y) {
+            return None;
+        }
         drawn.body.seen_from(at, turn).is_like(symbol).then_some((at, turn))
     })
 }

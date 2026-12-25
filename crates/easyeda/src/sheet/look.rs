@@ -2,7 +2,7 @@
 
 use crate::board::content;
 use crate::path::Path;
-use crate::record::{Origin, Record, length, number};
+use crate::record::{FAR, Origin, Record, length, number};
 use ecad_geom::{Color, Geometry, HAlign, LineStyle, Nm, Pt, Rect, VAlign, pt};
 use ecad_import::schematic::{Figure, Paint, Pen, Shape, Text, TextStyle, Turn};
 use ecad_poly::Polygon;
@@ -16,7 +16,7 @@ const NARROW: f64 = 0.85;
 
 /// Schematics have a grid of 100 nm.
 pub fn step(p: Pt) -> Pt {
-    let v = |v: Nm| (f64::from(v) / 100.0).round() as Nm * 100;
+    let v = |v: Nm| (f64::from(v).clamp(FAR.0, FAR.1) / 100.0).round() as Nm * 100;
     pt(v(p.x), v(p.y))
 }
 

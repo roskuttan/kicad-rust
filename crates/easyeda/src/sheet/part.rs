@@ -117,13 +117,15 @@ impl Drawn {
             self.package.clone(),
         ];
         let name = names.into_iter().find(|n| said(n)).unwrap_or_else(|| "Part".to_owned());
-        self.name = one_line(&name);
         let letters = |t: &str| t.chars().take_while(|c| c.is_alphabetic() || *c == '_').collect();
         let prefix: String = [self.reference.text.text.as_str(), &find("pre"), &find("spicePre")]
             .into_iter()
             .map(letters)
             .find(|p: &String| !p.is_empty())
             .unwrap_or_else(|| "U".to_owned());
+        // `10k` says nothing about the symbol.
+        let is_plain = matches!(prefix.as_str(), "R" | "C" | "L") && name == self.value.text.text;
+        self.name = one_line(if is_plain { &prefix } else { &name });
         self.prefix = prefix;
         self.values = values(params);
     }

@@ -547,6 +547,6 @@ impl Symbol {
             (n, *k, *s)
         });
         let at = self.turn.apply(pin.at);
-        PlacedPin { pin, index, at: pt(self.at.x + at.x, self.at.y + at.y), name, kind, shape }
+        PlacedPin { pin, index, at: self.at + at, name, kind, shape }
     }
 }

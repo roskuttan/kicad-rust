@@ -212,11 +212,11 @@ impl<'a> Converter<'a> {
     }
 
     fn via(&self, r: &Record, net: Net) -> Option<Via> {
-        let hole = r.length(5)?.checked_mul(2).filter(|h| *h > 0)?;
+        let hole = r.size(5)?.checked_mul(2).filter(|h| *h > 0)?;
         Some(Via {
             position: self.origin.at(r, 1),
             hole,
-            size: r.length(3)?.max(hole),
+            size: r.size(3)?.max(hole),
             sizes: Vec::new(),
             top: Layer::F_CU,
             bottom: Layer::B_CU,

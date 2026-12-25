@@ -3,7 +3,7 @@
 use super::layers::number;
 use super::{Converter, head_values, text, values};
 use crate::path::{Path, area};
-use crate::record::{Group, Record, find, plain};
+use crate::record::{Group, LARGEST, Record, find, plain};
 use ecad_geom::{Angle, Chain, Geometry, Nm, Pt, pt};
 use ecad_import::board::*;
 use ecad_import::{Level, file_name, map_geometry};
@@ -90,9 +90,9 @@ impl<'a> Converter<'a> {
                     }
                 }
                 "HOLE" => {
-                    let size = r.length(3).unwrap_or(0).saturating_mul(2);
+                    let size = r.size(3).unwrap_or(0).saturating_mul(2);
                     if size > 0 {
-                        f.pads.push(hole_pad(f.local(self.origin.at(&r, 1)), size));
+                        f.pads.push(hole_pad(inside(f, self.origin.at(&r, 1)), size));
                     }
                 }
                 "VIA" => {
@@ -118,14 +118,14 @@ impl<'a> Converter<'a> {
                         if on_part && f.back {
                             d.layers = LayerSet::of(&[Layer::B_FAB]);
                         }
-                        d.geometry = map_geometry(&d.geometry, &|p| f.local(p));
+                        d.geometry = map_geometry(&d.geometry, &|p| inside(f, p));
                         f.drawings.push(d);
                     }
                 }
             }
         }
         for via in vias {
-            let at = f.local(via.position);
+            let at = inside(f, via.position);
             let under = |p: &&Pad| {
                 let on = |l: Layer| p.layers.contains(l) && p.area_on(l).contains(at);
                 !p.number.is_empty() && p.net == via.net && (on(Layer::F_CU) || on(Layer::B_CU))
@@ -159,7 +159,7 @@ impl<'a> Converter<'a> {
         };
         let Some(mut t) = text::text(r, self.origin, layer) else { return };
         self.has_fonts |= t.visible && text::has_font(r);
-        t.position = f.local(t.position);
+        t.position = inside(f, t.position);
         match field {
             Some(at) => f.fields[at].text = t,
             None if t.visible => f.texts.push(t),
@@ -169,8 +169,8 @@ impl<'a> Converter<'a> {
 
     fn pad(&mut self, r: &Record<'a>, f: &Footprint) -> Option<Pad> {
         let center = self.origin.at(r, 2);
-        let size = pt(r.length(4).unwrap_or(0), r.length(5).unwrap_or(0));
-        let hole = r.length(9).unwrap_or(0).max(0).saturating_mul(2);
+        let size = pt(r.size(4).unwrap_or(0), r.size(5).unwrap_or(0));
+        let hole = r.size(9).unwrap_or(0).max(0).saturating_mul(2);
         let layer: u32 = r.text(6).parse().unwrap_or(number::TOP);
         let number = plain(r.text(8));
         let what = || format!("{} of {}", number, f.name);
@@ -228,7 +228,9 @@ impl<'a> Converter<'a> {
                     self.report.item(Level::Lost, "Pads without a shape", what());
                     return None;
                 }
-                let ring = ring.into_iter().map(|p| (p - center).rotated(-turn));
+                let near = |v: Nm| v.clamp(-LARGEST, LARGEST);
+                let ring = ring.into_iter().map(|p| p - center);
+                let ring = ring.map(|p| pt(near(p.x), near(p.y)).rotated(-turn));
                 let mut own = area([ring.collect()]);
                 own.fracture();
                 self.custom(own, hole_size)?
@@ -265,13 +267,13 @@ impl<'a> Converter<'a> {
             copper: Stack::Same(copper),
             mask_margin: margin.filter(|m| *m != self.layers.mask_margin && *m > NO_PASTE),
             paste_margin: (paste != 0 && paste > NO_PASTE).then_some(paste),
-            ..Pad::smd(number, f.local(center), size, layers)
+            ..Pad::smd(number, inside(f, center), size, layers)
         })
     }
 
     /// The length and the direction of the hole of a pad, if it is not round.
     fn slot(&self, r: &Record, hole: Nm) -> Option<(Nm, Angle)> {
-        let length = r.length(13).filter(|l| *l > hole)?;
+        let length = r.size(13).filter(|l| *l > hole)?;
         let points = Path::points(r.text(14));
         let along = match points[..] {
             [a, .., b] if a != b => Angle((a.y - b.y).atan2(b.x - a.x).to_degrees()),
@@ -316,7 +318,7 @@ impl<'a> Converter<'a> {
             self.pad(r, &f)
         } else {
             f.locked = r.yes(5);
-            let size = r.length(3).unwrap_or(0).saturating_mul(2);
+            let size = r.size(3).unwrap_or(0).saturating_mul(2);
             (size > 0).then(|| hole_pad(Pt::default(), size))
         };
         let Some(pad) = pad else { return };
@@ -395,4 +397,11 @@ fn shape_of(r: &Record, size: Pt) -> Copper {
         _ => PadShape::Oval,
     };
     Copper { shape, size, offset: Pt::default() }
+}
+
+/// Where something is in a part. In damaged files it can be further away than areas can reach.
+fn inside(f: &Footprint, p: Pt) -> Pt {
+    let near = |v: Nm| v.clamp(-2 * LARGEST, 2 * LARGEST);
+    let p = f.local(p);
+    pt(near(p.x), near(p.y))
 }
