@@ -1,4 +1,5 @@
 //! With `--nets`, compares the nets of schematics instead. See `nets.rs`.
+//! With `--rules`, compares design rules. See `rules.rs`.
 //!
 //! Draws every layer of the given boards twice, once with our own code and once with KiCad's
 //! command line tool, and counts the pixels that differ.
@@ -9,6 +10,7 @@
 //! next to it in the other picture matches it, so the edges' softness does not matter.
 
 mod nets;
+mod rules;
 
 use ecad_board::{Board, Layer};
 use ecad_geom::Rect;
@@ -35,20 +37,27 @@ fn main() -> ExitCode {
     let mut save = None;
     let mut newest = u32::MAX;
     let (mut nets, mut saved) = (false, false);
+    let (mut with_rules, mut answers) = (false, None);
     let mut boards = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--save" => save = args.next().map(PathBuf::from),
             "--newest" => newest = args.next().and_then(|v| v.parse().ok()).unwrap_or(newest),
+            "--saved" if with_rules => answers = args.next().map(PathBuf::from),
             "--saved" => saved = true,
             "--nets" => nets = true,
+            "--rules" => with_rules = true,
+            _ if with_rules => rules::find(Path::new(&a), &mut boards),
             _ if nets => nets::find(Path::new(&a), &mut boards),
             _ => find(Path::new(&a), &mut boards),
         }
     }
     if nets {
         return nets::run(&boards, newest, saved);
+    }
+    if with_rules {
+        return rules::run(&boards, answers.as_deref());
     }
     if boards.is_empty() {
         eprintln!("usage: ecad-compare [--save DIR] [--newest VERSION] BOARD...");

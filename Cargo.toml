@@ -16,6 +16,7 @@ ecad-project = { path = "crates/project" }
 ecad-barcode = { path = "crates/barcode" }
 ecad-board = { path = "crates/board" }
 ecad-schematic = { path = "crates/schematic" }
+ecad-rules = { path = "crates/rules" }
 ecad-text = { path = "crates/text" }
 ecad-scene = { path = "crates/scene" }
 ecad-render = { path = "crates/render" }
