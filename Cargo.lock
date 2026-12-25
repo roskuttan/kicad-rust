@@ -531,6 +531,7 @@ dependencies = [
  "ecad-geom",
  "ecad-guide",
  "ecad-library",
+ "ecad-project",
  "ecad-render",
  "ecad-render3d",
  "ecad-rules",

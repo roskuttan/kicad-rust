@@ -10,6 +10,7 @@ use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
 use crate::make::Making;
 use crate::moving::{Moving, Step};
+use crate::number::Numbering;
 use crate::pages::is_fill;
 use crate::panels::Palette;
 use crate::parts::{Chooser, Shelves};
@@ -141,6 +142,7 @@ commands! {
     Space "Show the board in 3D, or flat again" "Alt 3",
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
+    Number "Number the parts" "Shift N",
     Update "Update the board from the schematic" "F8",
     Make "Make the files for the board house" "Ctrl M",
     NextLoose "Go to the next open connection" "J",
@@ -165,7 +167,7 @@ impl Command {
             | Circle | Polygon | BoardText | NextLoose | Loose | Make => {
                 doc.is_some_and(|d| !d.is_schematic())
             }
-            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text => {
+            Fields | Footprint | Part | Power | Wire | Bus | Label | Unused | Text | Number => {
                 doc.is_some_and(Document::is_schematic)
             }
             _ => doc.is_some(),
@@ -294,6 +296,7 @@ pub struct App {
     system_scale: f32,
     pub review: Option<Review>,
     pub(crate) making: Option<Making>,
+    pub(crate) numbering: Option<Numbering>,
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
     pub(crate) chooser: Option<Chooser>,
@@ -364,6 +367,7 @@ impl App {
             system_scale: scale as f32,
             review: None,
             making: None,
+            numbering: None,
             made: None,
             chooser: None,
             shelves: Shelves::default(),
@@ -728,6 +732,7 @@ impl App {
             Command::Switch => self.switch(),
             Command::Update => self.review_update(),
             Command::Make => self.make_files(),
+            Command::Number => self.number_parts(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
@@ -903,6 +908,7 @@ impl App {
             || self.menu.is_some()
             || self.review.is_some()
             || self.making.is_some()
+            || self.numbering.is_some()
             || self.prefs_open
             || self.chooser.is_some()
     }
@@ -941,7 +947,7 @@ impl App {
     fn key(&mut self, key: Key) {
         let mods = self.ui.input.mods;
         let asks = self.question.is_some() || self.review.is_some() || self.making.is_some();
-        if asks || self.prefs_open {
+        if asks || self.numbering.is_some() || self.prefs_open {
             self.ui.input.keys.push(key);
             return;
         }
@@ -1026,6 +1032,7 @@ impl App {
             (_, Key::Letter('f')) if !mods.shift && self.has_selection() => Command::Swap,
             (_, Key::Letter('/')) => Command::Search,
             (_, Key::Letter('f')) => Command::Flip,
+            (_, Key::Letter('n')) if mods.shift && self.on_schematic() => Command::Number,
             (_, Key::Letter('n')) => Command::SelectNet,
             (_, Key::Letter('u')) => Command::Units,
             (_, Key::Letter('z')) => Command::ZoomToSelection,

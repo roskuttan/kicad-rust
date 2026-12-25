@@ -27,6 +27,7 @@ pub mod make;
 mod measure;
 mod moving;
 pub mod names;
+pub mod number;
 mod page_change;
 mod page_facts;
 pub mod pages;
