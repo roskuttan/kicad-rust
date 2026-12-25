@@ -1,9 +1,9 @@
-use ecad_sexpr::markup::escape_net_name;
+use crate::Project;
 use crate::model::*;
 use crate::netlist::natural_order;
-use crate::Project;
 use crate::read::ReadError;
 use ecad_geom::{Pt, pt};
+use ecad_sexpr::markup::escape_net_name;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt;
@@ -99,7 +99,10 @@ impl Design {
         let file = path.file_name().unwrap_or_default();
         // The other top pages only belong to it if the project knows this page at all.
         let tops = d.project.top_sheets.clone();
-        let named = tops.iter().find(|t| Path::new(&t.file).file_name() == Some(file)).cloned();
+        let named = tops
+            .iter()
+            .find(|t| Path::new(&t.file).file_name() == Some(file))
+            .cloned();
         if tops.len() > 1 && named.is_some() {
             for top in tops {
                 let path = folder.join(&top.file);
@@ -109,7 +112,12 @@ impl Design {
             }
         } else {
             let name = named.map_or(String::new(), |t| t.name);
-            d.add_top(path, if name.is_empty() { "Root" } else { &name }, "", false)?;
+            d.add_top(
+                path,
+                if name.is_empty() { "Root" } else { &name },
+                "",
+                false,
+            )?;
         }
         d.sort_sheets();
         d.place_parts();
@@ -150,7 +158,10 @@ impl Design {
         let symbol = &page.symbols[part.symbol];
         let choice = &symbol.pin_map;
         let of_pin = |entries: &[(String, String)]| {
-            entries.iter().find(|(pin, _)| pin == number).map(|(_, pad)| pad.clone())
+            entries
+                .iter()
+                .find(|(pin, _)| pin == number)
+                .map(|(_, pad)| pad.clone())
         };
         let Some(lib) = page.lib(symbol).filter(|_| !choice.none) else {
             return number.to_owned();
@@ -177,21 +188,42 @@ impl Design {
         let Some(lib) = page.lib(&page.symbols[part.symbol]).filter(|l| l.units > 1) else {
             return part.reference.clone();
         };
-        let own = lib.unit_names.iter().find(|(u, _)| *u == part.unit).map(|(_, n)| n.clone());
+        let own = lib
+            .unit_names
+            .iter()
+            .find(|(u, _)| *u == part.unit)
+            .map(|(_, n)| n.clone());
         let unit = own.unwrap_or_else(|| self.project.unit_name(part.unit));
-        let separator = self.project.unit_separator.map_or(String::new(), String::from);
+        let separator = self
+            .project
+            .unit_separator
+            .map_or(String::new(), String::from);
         format!("{}{separator}{unit}", part.reference)
     }
 
-    fn add_top(&mut self, path: &Path, name: &str, uuid: &str, several: bool) -> Result<(), LoadError> {
+    fn add_top(
+        &mut self,
+        path: &Path,
+        name: &str,
+        uuid: &str,
+        several: bool,
+    ) -> Result<(), LoadError> {
         let page = self.open(path)?;
         let own = &self.pages[page].1.uuid;
-        let uuid = if uuid.is_empty() || uuid == NO_UUID { own.clone() } else { uuid.to_owned() };
+        let uuid = if uuid.is_empty() || uuid == NO_UUID {
+            own.clone()
+        } else {
+            uuid.to_owned()
+        };
         let sheet = Sheet {
             page,
             parent: None,
             path: format!("/{uuid}"),
-            name: if several { format!("/{}/", escape_net_name(name)) } else { "/".to_owned() },
+            name: if several {
+                format!("/{}/", escape_net_name(name))
+            } else {
+                "/".to_owned()
+            },
             own_name: name.to_owned(),
             number: String::new(),
             depth: 1,
@@ -215,10 +247,18 @@ impl Design {
         let page = sheet.page;
         let index = self.sheets.len();
         self.sheets.push(sheet);
-        let folder = self.pages[page].0.parent().unwrap_or(Path::new("")).to_owned();
+        let folder = self.pages[page]
+            .0
+            .parent()
+            .unwrap_or(Path::new(""))
+            .to_owned();
         for i in 0..self.pages[page].1.sheets.len() {
             let symbol = &self.pages[page].1.sheets[i];
-            let (file, uuid, name) = (symbol.file.clone(), symbol.uuid.clone(), symbol.name.clone());
+            let (file, uuid, name) = (
+                symbol.file.clone(),
+                symbol.uuid.clone(),
+                symbol.name.clone(),
+            );
             // Windows paths appear in shared projects.
             let child = match self.open(&folder.join(file.replace('\\', "/"))) {
                 Ok(child) => child,
@@ -269,9 +309,14 @@ impl Design {
                 all.iter().find(|(p, _)| p == path).map(|(_, n)| n.clone())
             };
             let own = s.parent.and_then(|(parent, symbol)| {
-                of(&self.page(parent).sheets[symbol].page_numbers, &self.sheets[parent].path)
+                of(
+                    &self.page(parent).sheets[symbol].page_numbers,
+                    &self.sheets[parent].path,
+                )
             });
-            let number = own.or_else(|| of(&old_numbers, below_root)).unwrap_or_default();
+            let number = own
+                .or_else(|| of(&old_numbers, below_root))
+                .unwrap_or_default();
             self.sheets[i].number = number;
         }
         let mut order: Vec<usize> = (0..self.sheets.len()).collect();
@@ -279,7 +324,10 @@ impl Design {
             page_order(&self.sheets[a].number, &self.sheets[b].number).then(a.cmp(&b))
         });
         let mut new_index = vec![0; order.len()];
-        order.iter().enumerate().for_each(|(new, &old)| new_index[old] = new);
+        order
+            .iter()
+            .enumerate()
+            .for_each(|(new, &old)| new_index[old] = new);
         self.sheets = order.iter().map(|&old| self.sheets[old].clone()).collect();
         for s in &mut self.sheets {
             s.parent = s.parent.map(|(p, symbol)| (new_index[p], symbol));
@@ -287,10 +335,17 @@ impl Design {
     }
 
     fn place_parts(&mut self) {
-        let top = self.sheets.iter().find(|s| s.parent.is_none()).map_or(0, |s| s.page);
+        let top = self
+            .sheets
+            .iter()
+            .find(|s| s.parent.is_none())
+            .map_or(0, |s| s.page);
         let root = &self.pages[top].1;
         let old: HashMap<&str, &SymbolInstance> = if root.version < 20221002 {
-            root.symbol_instances.iter().map(|i| (i.path.as_str(), i)).collect()
+            root.symbol_instances
+                .iter()
+                .map(|i| (i.path.as_str(), i))
+                .collect()
         } else {
             HashMap::new()
         };
@@ -362,10 +417,19 @@ impl Design {
 
 impl Symbol {
     fn place<'a>(&'a self, index: usize, pin: &'a LibPin) -> PlacedPin<'a> {
-        let chosen = self.alternates.iter().find(|(number, _)| *number == pin.number);
+        let chosen = self
+            .alternates
+            .iter()
+            .find(|(number, _)| *number == pin.number);
         let other = chosen.and_then(|(_, a)| pin.alternates.iter().find(|(name, _)| name == a));
         let (name, kind) = other.map_or((&pin.name, pin.kind), |(n, k)| (n, *k));
         let at = self.turn.apply(pin.at);
-        PlacedPin { pin, index, at: pt(self.at.x + at.x, self.at.y + at.y), name, kind }
+        PlacedPin {
+            pin,
+            index,
+            at: pt(self.at.x + at.x, self.at.y + at.y),
+            name,
+            kind,
+        }
     }
 }

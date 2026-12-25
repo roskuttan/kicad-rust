@@ -30,11 +30,23 @@ pub fn find(doc: Option<&Document>, query: &str) -> Vec<Entry> {
         if doc.is_none() && c.needs_board() {
             continue;
         }
-        let score = if query.is_empty() { Some(0) } else { score(&query, c.name()) };
+        let score = if query.is_empty() {
+            Some(0)
+        } else {
+            score(&query, c.name())
+        };
         if let Some(score) = score {
             let note = c.keys().to_owned();
             let title = c.name().to_owned();
-            found.push((score, Entry { kind: "Command", title, note, action: Action::Run(c) }));
+            found.push((
+                score,
+                Entry {
+                    kind: "Command",
+                    title,
+                    note,
+                    action: Action::Run(c),
+                },
+            ));
         }
     }
     if let Some(doc) = doc.filter(|_| !query.is_empty()) {
@@ -42,7 +54,11 @@ pub fn find(doc: Option<&Document>, query: &str) -> Vec<Entry> {
             let own = score(&query, f.reference());
             let value = score(&query, f.value()).map(|s| s - 400);
             let name = score(&query, &f.lib_id).map(|s| s - 600);
-            if let Some(score) = own.max(value).max(name).filter(|_| !f.reference().is_empty()) {
+            if let Some(score) = own
+                .max(value)
+                .max(name)
+                .filter(|_| !f.reference().is_empty())
+            {
                 let entry = Entry {
                     kind: "Part",
                     title: f.reference().to_owned(),
@@ -78,7 +94,15 @@ pub fn find(doc: Option<&Document>, query: &str) -> Vec<Entry> {
         for r in &doc.layers {
             if let Some(score) = score(&query, &r.name) {
                 let (title, action) = (r.name.clone(), Action::Layer(r.surface));
-                found.push((score, Entry { kind: "Layer", title, note: String::new(), action }));
+                found.push((
+                    score,
+                    Entry {
+                        kind: "Layer",
+                        title,
+                        note: String::new(),
+                        action,
+                    },
+                ));
             }
         }
     }
@@ -98,7 +122,10 @@ fn score(query: &str, text: &str) -> Option<i32> {
     let text = text.to_lowercase();
     let at = text.find(query)?;
     let rest = (text.len() - query.len()).min(90) as i32;
-    let starts_word = text[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+    let starts_word = text[..at]
+        .chars()
+        .next_back()
+        .is_none_or(|c| !c.is_alphanumeric());
     Some(match (at, rest) {
         (0, 0) => 1000,
         (0, _) => 800 - rest,

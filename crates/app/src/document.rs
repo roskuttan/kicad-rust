@@ -117,7 +117,11 @@ impl Document {
             let i = i as u32;
             if let Some(f) = footprint_of(item.source) {
                 let part: &mut Range<u32> = &mut parts[f as usize];
-                *part = if part.start == part.end { i..i + 1 } else { part.start..i + 1 };
+                *part = if part.start == part.end {
+                    i..i + 1
+                } else {
+                    part.start..i + 1
+                };
             }
             if item.net != NetId::NONE
                 && let Some(net) = nets.get_mut(item.net.0 as usize)
@@ -134,7 +138,10 @@ impl Document {
         });
         let bodies = bodies.collect();
         let (wide_pads, wide_tracks) = nameable(&board);
-        let first_track = scene.items.iter().position(|i| i.source == Source::Track(0));
+        let first_track = scene
+            .items
+            .iter()
+            .position(|i| i.source == Source::Track(0));
         let first_track = first_track.unwrap_or(0) as u32;
         let net_names = board.nets.iter().map(|n| unescape(n)).collect();
         let layers = rows(&board, &scene);
@@ -159,16 +166,29 @@ impl Document {
 
     /// The file's name without its ending.
     pub fn name(&self) -> String {
-        self.path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+        self.path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
     }
 
     /// The board's edge, or everything if it has none.
     pub fn outline(&self) -> Rect {
-        let edge = self.scene.sheet(Surface::Layer(Layer::EDGE)).map_or(Rect::EMPTY, |s| {
-            let corners = s.vertices.iter().map(|v| ecad_geom::pt(v.at[0], v.at[1]));
-            s.bars.iter().fold(Rect::of(corners), |r, b| r.union(b.bounds()))
-        });
-        if edge.is_empty() { self.scene.bounds } else { edge }
+        let edge = self
+            .scene
+            .sheet(Surface::Layer(Layer::EDGE))
+            .map_or(Rect::EMPTY, |s| {
+                let corners = s.vertices.iter().map(|v| ecad_geom::pt(v.at[0], v.at[1]));
+                s.bars
+                    .iter()
+                    .fold(Rect::of(corners), |r, b| r.union(b.bounds()))
+            });
+        if edge.is_empty() {
+            self.scene.bounds
+        } else {
+            edge
+        }
     }
 
     /// Box around a footprint without its texts.
@@ -206,7 +226,9 @@ impl Document {
 
     pub fn pad_item(&self, footprint: u32, pad: u32) -> Option<u32> {
         let wanted = Source::Pad { footprint, pad };
-        self.parts[footprint as usize].clone().find(|&i| self.item(i).source == wanted)
+        self.parts[footprint as usize]
+            .clone()
+            .find(|&i| self.item(i).source == wanted)
     }
 
     /// The items of some targets, in order and each once.
@@ -226,7 +248,9 @@ impl Document {
 
     pub fn bounds_of(&self, targets: &[Target]) -> Rect {
         let boxes = &self.index.boxes;
-        self.items_of(targets).iter().fold(Rect::EMPTY, |r, &i| r.union(boxes[i as usize]))
+        self.items_of(targets)
+            .iter()
+            .fold(Rect::EMPTY, |r, &i| r.union(boxes[i as usize]))
     }
 
     /// Where an item has shapes.
@@ -237,15 +261,28 @@ impl Document {
             s.bars.get(bar).is_some_and(|b| b.item == item)
                 || s.vertices.get(vertex).is_some_and(|v| v.item == item)
         };
-        self.scene.sheets.iter().filter(has).map(|s| s.surface).collect()
+        self.scene
+            .sheets
+            .iter()
+            .filter(has)
+            .map(|s| s.surface)
+            .collect()
     }
 
     /// Visible sheets from the bottom up with their colours.
     pub fn paints(&self, flipped: bool) -> Vec<Paint> {
-        let (near, far) = if flipped { (BACK, FRONT) } else { (FRONT, BACK) };
+        let (near, far) = if flipped {
+            (BACK, FRONT)
+        } else {
+            (FRONT, BACK)
+        };
         let layer = |l: &Layer| Surface::Layer(*l);
         let mut order: Vec<Surface> = far.iter().rev().map(layer).collect();
-        let copper = self.layers.iter().filter(|r| r.is_copper()).map(|r| r.surface);
+        let copper = self
+            .layers
+            .iter()
+            .filter(|r| r.is_copper())
+            .map(|r| r.surface);
         if flipped {
             order.extend(copper);
         } else {
@@ -265,7 +302,10 @@ impl Document {
         }
         // Holes go through all copper but leave the drawings above it alone.
         let is_copper = |s: &Surface| matches!(s, Surface::Layer(l) if l.is_copper());
-        let above = order.iter().rposition(is_copper).map_or(order.len(), |i| i + 1);
+        let above = order
+            .iter()
+            .rposition(is_copper)
+            .map_or(order.len(), |i| i + 1);
         order.splice(above..above, [Surface::PlatedHoles, Surface::BareHoles]);
         order.retain(|s| self.is_visible(*s));
         let top = order.iter().rfind(|s| is_copper(s)).copied();
@@ -349,22 +389,32 @@ impl Document {
             w as i128 * h as i128
         };
         for (depth, p) in paints.iter().rev().enumerate() {
-            self.index.near(&self.scene, p.surface, at, reach, |Hit { item, distance }| {
-                let kind = match self.item(item).source {
-                    s if is_zone(s) => 4,
-                    // Seen through the board, so what is on this side comes first.
-                    _ if hidden.contains(&p.surface) => 3,
-                    Source::Pad { .. } => 0,
-                    s if footprint_of(s).is_some() => 1,
-                    _ => 0,
-                };
-                let size = area(self.index.boxes[item as usize]);
-                found.push(((distance > 0.0, kind, depth, size), self.target(item)));
-            });
+            self.index.near(
+                &self.scene,
+                p.surface,
+                at,
+                reach,
+                |Hit { item, distance }| {
+                    let kind = match self.item(item).source {
+                        s if is_zone(s) => 4,
+                        // Seen through the board, so what is on this side comes first.
+                        _ if hidden.contains(&p.surface) => 3,
+                        Source::Pad { .. } => 0,
+                        s if footprint_of(s).is_some() => 1,
+                        _ => 0,
+                    };
+                    let size = area(self.index.boxes[item as usize]);
+                    found.push(((distance > 0.0, kind, depth, size), self.target(item)));
+                },
+            );
         }
         let sides = [Layer::F_CU, Layer::B_CU].map(|l| self.is_visible(Surface::Layer(l)));
         for (f, footprint) in self.board.footprints.iter().enumerate() {
-            let shown = if footprint.side == Layer::B_CU { sides[1] } else { sides[0] };
+            let shown = if footprint.side == Layer::B_CU {
+                sides[1]
+            } else {
+                sides[0]
+            };
             let body = self.bodies[f];
             if shown && body.contains(at) {
                 found.push(((false, 2, 0, area(body)), Target::Footprint(f as u32)));
@@ -372,7 +422,11 @@ impl Document {
         }
         found.sort_unstable_by_key(|f| f.0);
         let mut seen = HashSet::new();
-        found.into_iter().map(|f| f.1).filter(|t| seen.insert(*t)).collect()
+        found
+            .into_iter()
+            .map(|f| f.1)
+            .filter(|t| seen.insert(*t))
+            .collect()
     }
 
     /// What a selection box takes: all it touches, or only what is wholly inside.
@@ -414,8 +468,18 @@ impl Document {
     /// Only the shapes of some targets, to be drawn over the board.
     pub fn extract(&self, targets: &[Target]) -> Scene {
         let items = self.items_of(targets);
-        let sheets = self.scene.sheets.par_iter().map(|s| extract(s, &items)).collect();
-        Scene { sheets, items: Vec::new(), bounds: Rect::EMPTY, bad_outlines: Vec::new() }
+        let sheets = self
+            .scene
+            .sheets
+            .par_iter()
+            .map(|s| extract(s, &items))
+            .collect();
+        Scene {
+            sheets,
+            items: Vec::new(),
+            bounds: Rect::EMPTY,
+            bad_outlines: Vec::new(),
+        }
     }
 
     /// What lights up under the pointer. A zone would light up half the board, so it does not.
@@ -507,24 +571,35 @@ pub fn footprint_of(s: Source) -> Option<u32> {
 
 /// Shapes lie in a sheet in the order of their items, so each item is one piece of it.
 fn extract(s: &Sheet, items: &[u32]) -> Sheet {
-    let mut out =
-        Sheet { surface: s.surface, bars: Vec::new(), vertices: Vec::new(), indices: Vec::new() };
+    let mut out = Sheet {
+        surface: s.surface,
+        bars: Vec::new(),
+        vertices: Vec::new(),
+        indices: Vec::new(),
+    };
     let owner = |triangle: usize| s.vertices[s.indices[triangle * 3] as usize].item;
     let triangles = s.indices.len() / 3;
     for &item in items {
         let from = s.bars.partition_point(|b| b.item < item);
-        out.bars.extend(s.bars[from..].iter().take_while(|b| b.item == item));
+        out.bars
+            .extend(s.bars[from..].iter().take_while(|b| b.item == item));
         let from = s.vertices.partition_point(|v| v.item < item);
         let base = out.vertices.len();
-        out.vertices.extend(s.vertices[from..].iter().take_while(|v| v.item == item));
+        out.vertices
+            .extend(s.vertices[from..].iter().take_while(|v| v.item == item));
         let (mut low, mut high) = (0, triangles);
         while low < high {
             let mid = (low + high) / 2;
-            if owner(mid) < item { low = mid + 1 } else { high = mid }
+            if owner(mid) < item {
+                low = mid + 1
+            } else {
+                high = mid
+            }
         }
         while low < triangles && owner(low) == item {
             let t = &s.indices[low * 3..low * 3 + 3];
-            out.indices.extend(t.iter().map(|&i| (i as usize - from + base) as u32));
+            out.indices
+                .extend(t.iter().map(|&i| (i as usize - from + base) as u32));
             low += 1;
         }
     }
@@ -542,7 +617,9 @@ fn rows(board: &Board, scene: &Scene) -> Vec<LayerRow> {
                 let def = board.layers.iter().find(|d| d.layer == l);
                 Some(LayerRow {
                     surface: s.surface,
-                    name: def.and_then(|d| d.user_name.clone()).unwrap_or_else(|| l.name()),
+                    name: def
+                        .and_then(|d| d.user_name.clone())
+                        .unwrap_or_else(|| l.name()),
                     color: look::color(s.surface),
                     visible: start.iter().any(|p| p.surface == s.surface),
                 })

@@ -3,7 +3,11 @@
 use std::path::PathBuf;
 
 fn file() -> Option<PathBuf> {
-    let dir = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = |name| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
     let base = if cfg!(windows) {
         dir("APPDATA")?
     } else if cfg!(target_os = "macos") {
@@ -16,8 +20,13 @@ fn file() -> Option<PathBuf> {
 
 /// Those that still exist, the newest first.
 pub fn load() -> Vec<PathBuf> {
-    let text = file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
-    text.lines().map(PathBuf::from).filter(|p| p.is_file()).collect()
+    let text = file()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .unwrap_or_default();
+    text.lines()
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .collect()
 }
 
 /// Saves the list. Not being able to is no reason to bother anyone.

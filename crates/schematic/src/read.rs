@@ -1,8 +1,8 @@
 //! Reads schematic pages from KiCad 6 to KiCad 11. Follows `SCH_IO_KICAD_SEXPR_PARSER`.
 
 use crate::model::*;
-use ecad_project::BusAlias;
 use ecad_geom::{Nm, Pt, parse_mm, pt};
+use ecad_project::BusAlias;
 use ecad_sexpr::{Doc, NodeId};
 use std::collections::HashMap;
 use std::fmt;
@@ -92,8 +92,14 @@ impl Page {
                     let to = pt(from.x + size.x, from.y + size.y);
                     page.bus_entries.push(BusEntry { node: n, from, to });
                 }
-                "junction" => page.junctions.push(Mark { node: n, at: r.at(n) }),
-                "no_connect" => page.no_connects.push(Mark { node: n, at: r.at(n) }),
+                "junction" => page.junctions.push(Mark {
+                    node: n,
+                    at: r.at(n),
+                }),
+                "no_connect" => page.no_connects.push(Mark {
+                    node: n,
+                    at: r.at(n),
+                }),
                 "label" => page.labels.push(r.label(n, LabelKind::Local)),
                 "global_label" => page.labels.push(r.label(n, LabelKind::Global)),
                 "hierarchical_label" => page.labels.push(r.label(n, LabelKind::Hierarchical)),
@@ -101,19 +107,27 @@ impl Page {
                 "bus_alias" => page.bus_aliases.push(BusAlias {
                     name: r.overbars(r.text(n, 0)),
                     members: doc.find(n, "members").map_or(Vec::new(), |m| {
-                        doc.args(m).map(|a| r.overbars(doc.text(a).into_owned())).collect()
+                        doc.args(m)
+                            .map(|a| r.overbars(doc.text(a).into_owned()))
+                            .collect()
                     }),
                 }),
                 "symbol_instances" => {
-                    page.symbol_instances =
-                        doc.find_all(n, "path").map(|p| r.symbol_instance(p)).collect();
+                    page.symbol_instances = doc
+                        .find_all(n, "path")
+                        .map(|p| r.symbol_instance(p))
+                        .collect();
                 }
                 "sheet_instances" => page.page_numbers = r.page_numbers(n),
                 other => page.others.push((other.to_owned(), n)),
             }
         }
-        let by_name: HashMap<&str, usize> =
-            page.library.iter().enumerate().map(|(i, l)| (l.name.as_str(), i)).collect();
+        let by_name: HashMap<&str, usize> = page
+            .library
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (l.name.as_str(), i))
+            .collect();
         for s in &mut page.symbols {
             // `lib_id` holds the name the page's library knows this symbol by, until here.
             let own = doc.find(s.node, "lib_name").map(|l| no_slash(r.text(l, 0)));
@@ -131,7 +145,11 @@ impl Page {
 
 /// Early files wrote a slash in a library name this way.
 fn no_slash(s: String) -> String {
-    if s.contains("{slash}") { s.replace("{slash}", "/") } else { s }
+    if s.contains("{slash}") {
+        s.replace("{slash}", "/")
+    } else {
+        s
+    }
 }
 
 struct Reader<'a> {
@@ -141,29 +159,47 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn text(&self, n: NodeId, index: usize) -> String {
-        self.doc.arg(n, index).map_or(String::new(), |a| self.doc.text(a).into_owned())
+        self.doc
+            .arg(n, index)
+            .map_or(String::new(), |a| self.doc.text(a).into_owned())
     }
 
     /// The text of the first argument of the child called `head`.
     fn text_of(&self, n: NodeId, head: &str) -> String {
-        self.doc.find(n, head).map_or(String::new(), |c| self.text(c, 0))
+        self.doc
+            .find(n, head)
+            .map_or(String::new(), |c| self.text(c, 0))
     }
 
     fn int(&self, n: NodeId, head: &str) -> Option<u32> {
-        self.doc.raw(self.doc.arg(self.doc.find(n, head)?, 0)?).parse().ok()
+        self.doc
+            .raw(self.doc.arg(self.doc.find(n, head)?, 0)?)
+            .parse()
+            .ok()
     }
 
     /// `(hide yes)`, `(hide)` or a bare `hide`.
     fn flag(&self, n: NodeId, head: &str, default: bool) -> bool {
         if let Some(c) = self.doc.find(n, head) {
-            return self.doc.arg(c, 0).is_none_or(|a| matches!(self.doc.raw(a), "yes" | "true"));
+            return self
+                .doc
+                .arg(c, 0)
+                .is_none_or(|a| matches!(self.doc.raw(a), "yes" | "true"));
         }
-        default || self.doc.args(n).any(|a| self.doc.head(a).is_none() && self.doc.raw(a) == head)
+        default
+            || self
+                .doc
+                .args(n)
+                .any(|a| self.doc.head(a).is_none() && self.doc.raw(a) == head)
     }
 
     /// Schematics work in steps of 100 nm, and points only connect if they are equal.
     fn length(&self, n: NodeId, index: usize) -> Nm {
-        let v = self.doc.arg(n, index).and_then(|a| parse_mm(self.doc.raw(a))).unwrap_or(0);
+        let v = self
+            .doc
+            .arg(n, index)
+            .and_then(|a| parse_mm(self.doc.raw(a)))
+            .unwrap_or(0);
         ((v as i64 + 50 * v.signum() as i64) / 100 * 100) as Nm
     }
 
@@ -177,15 +213,26 @@ impl Reader<'_> {
 
     fn degrees(&self, n: NodeId) -> i32 {
         let angle = self.doc.find(n, "at").and_then(|a| self.doc.arg(a, 2));
-        angle.and_then(|a| self.doc.raw(a).parse::<f64>().ok()).unwrap_or(0.0).round() as i32
+        angle
+            .and_then(|a| self.doc.raw(a).parse::<f64>().ok())
+            .unwrap_or(0.0)
+            .round() as i32
     }
 
     fn overbars(&self, s: String) -> String {
-        if self.version <= LAST_TILDE_PAIRS { ecad_sexpr::markup::modern_overbars(&s) } else { s }
+        if self.version <= LAST_TILDE_PAIRS {
+            ecad_sexpr::markup::modern_overbars(&s)
+        } else {
+            s
+        }
     }
 
     fn maybe_empty(&self, s: String) -> String {
-        if s == "~" && self.version <= LAST_TILDE_IS_EMPTY { String::new() } else { s }
+        if s == "~" && self.version <= LAST_TILDE_IS_EMPTY {
+            String::new()
+        } else {
+            s
+        }
     }
 
     fn title_block(&self, n: NodeId) -> Vec<(String, String)> {
@@ -210,8 +257,16 @@ impl Reader<'_> {
     fn fields(&self, n: NodeId) -> Vec<Field> {
         let field = |p| {
             let (name, value) = (self.text(p, 0), self.maybe_empty(self.text(p, 1)));
-            let value = if name == "Value" { self.overbars(value) } else { value };
-            Field { node: p, name, value }
+            let value = if name == "Value" {
+                self.overbars(value)
+            } else {
+                value
+            };
+            Field {
+                node: p,
+                name,
+                value,
+            }
         };
         self.doc.find_all(n, "property").map(field).collect()
     }
@@ -238,14 +293,19 @@ impl Reader<'_> {
                     .map(|c| doc.children(c).map(|x| doc.text(x).into_owned()).collect())
                     .collect()
             }),
-            footprints: doc.find(n, "associated_footprints").map_or(Vec::new(), |f| {
-                doc.find_all(f, "footprint")
-                    .map(|f| (self.text(f, 0), self.text_of(f, "map")))
-                    .collect()
-            }),
+            footprints: doc
+                .find(n, "associated_footprints")
+                .map_or(Vec::new(), |f| {
+                    doc.find_all(f, "footprint")
+                        .map(|f| (self.text(f, 0), self.text_of(f, "map")))
+                        .collect()
+                }),
             pin_maps: doc.find(n, "pin_maps").map_or(Vec::new(), |m| {
                 doc.find_all(m, "pin_map")
-                    .map(|m| PinMap { name: self.text(m, 0), entries: self.pairs(m, "entry") })
+                    .map(|m| PinMap {
+                        name: self.text(m, 0),
+                        entries: self.pairs(m, "entry"),
+                    })
                     .collect()
             }),
             name,
@@ -255,7 +315,8 @@ impl Reader<'_> {
                 s.reference = self.text(p, 1);
             }
         }
-        s.pins.extend(doc.find_all(n, "pin").map(|p| self.lib_pin(p, 1, 1)));
+        s.pins
+            .extend(doc.find_all(n, "pin").map(|p| self.lib_pin(p, 1, 1)));
         for part in doc.find_all(n, "symbol") {
             // The name ends in the unit and the body style, such as `LM358_1_1`.
             let part_name = self.text(part, 0);
@@ -266,14 +327,20 @@ impl Reader<'_> {
             if let Some(u) = doc.find(part, "unit_name") {
                 s.unit_names.push((unit, self.text(u, 0)));
             }
-            s.pins.extend(doc.find_all(part, "pin").map(|p| self.lib_pin(p, unit, body)));
+            s.pins.extend(
+                doc.find_all(part, "pin")
+                    .map(|p| self.lib_pin(p, unit, body)),
+            );
         }
         s
     }
 
     /// The two texts in every child called `head`.
     fn pairs(&self, n: NodeId, head: &str) -> Vec<(String, String)> {
-        self.doc.find_all(n, head).map(|e| (self.text(e, 0), self.text(e, 1))).collect()
+        self.doc
+            .find_all(n, head)
+            .map(|e| (self.text(e, 0), self.text(e, 1)))
+            .collect()
     }
 
     fn lib_pin(&self, n: NodeId, unit: u32, body: u32) -> LibPin {
@@ -320,7 +387,10 @@ impl Reader<'_> {
             at: self.at(n),
             turn: Turn::new(self.degrees(n), mirror),
             unit: self.int(n, "unit").unwrap_or(1),
-            body: self.int(n, "body_style").or_else(|| self.int(n, "convert")).unwrap_or(1),
+            body: self
+                .int(n, "body_style")
+                .or_else(|| self.int(n, "convert"))
+                .unwrap_or(1),
             on_board: self.yes(n, "on_board"),
             in_bom: self.yes(n, "in_bom"),
             dnp: self.flag(n, "dnp", false),
@@ -330,20 +400,24 @@ impl Reader<'_> {
                 .find_all(n, "pin")
                 .filter_map(|p| Some((self.text(p, 0), self.text(doc.find(p, "alternate")?, 0))))
                 .collect(),
-            pin_map: doc.find(n, "pin_map_override").map_or(PinMapChoice::default(), |o| {
-                let mode = self.text_of(o, "mode");
-                PinMapChoice {
-                    none: mode == "identity",
-                    map: (mode == "named_map").then(|| self.text_of(o, "map")),
-                    entries: self.pairs(o, "edit"),
-                }
-            }),
+            pin_map: doc
+                .find(n, "pin_map_override")
+                .map_or(PinMapChoice::default(), |o| {
+                    let mode = self.text_of(o, "mode");
+                    PinMapChoice {
+                        none: mode == "identity",
+                        map: (mode == "named_map").then(|| self.text_of(o, "map")),
+                        entries: self.pairs(o, "edit"),
+                    }
+                }),
         }
     }
 
     /// A setting that is on unless the file says no.
     fn yes(&self, n: NodeId, head: &str) -> bool {
-        self.doc.find(n, head).is_none_or(|_| self.flag(n, head, true))
+        self.doc
+            .find(n, head)
+            .is_none_or(|_| self.flag(n, head, true))
     }
 
     fn symbol_instance(&self, path: NodeId) -> SymbolInstance {
@@ -362,9 +436,18 @@ impl Reader<'_> {
     }
 
     fn line(&self, n: NodeId, is_bus: bool) -> Line {
-        let mut points = self.doc.find(n, "pts").into_iter().flat_map(|p| self.doc.args(p));
+        let mut points = self
+            .doc
+            .find(n, "pts")
+            .into_iter()
+            .flat_map(|p| self.doc.args(p));
         let mut next = || points.next().map_or(pt(0, 0), |p| self.point(p));
-        Line { node: n, from: next(), to: next(), is_bus }
+        Line {
+            node: n,
+            from: next(),
+            to: next(),
+            is_bus,
+        }
     }
 
     fn shape(&self, word: &str) -> Shape {
@@ -413,7 +496,9 @@ impl Reader<'_> {
                 })
                 .collect(),
             page_numbers: doc.find(n, "instances").map_or(Vec::new(), |i| {
-                doc.find_all(i, "project").flat_map(|p| self.page_numbers(p)).collect()
+                doc.find_all(i, "project")
+                    .flat_map(|p| self.page_numbers(p))
+                    .collect()
             }),
             fields,
         }

@@ -7,7 +7,11 @@ use ecad_geom::{Nm, Pt};
 pub fn wrap(text: &str, width: Nm, size: Pt) -> String {
     let space = advance(" ", size) as i64;
     let mut out = String::with_capacity(text.len() + 8);
-    let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(text).split('\n').collect();
+    let lines: Vec<&str> = text
+        .strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .collect();
     for (i, line) in lines.iter().enumerate() {
         if i > 0 {
             out.push('\n');
@@ -54,7 +58,10 @@ fn words(line: &str, size: Pt) -> Vec<Word> {
                 last.text.push_str(text);
                 last.width += width;
             }
-            None => out.push(Word { text: text.to_owned(), width }),
+            None => out.push(Word {
+                text: text.to_owned(),
+                width,
+            }),
         }
     };
     let mut depth = 0;

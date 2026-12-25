@@ -29,7 +29,10 @@ impl Design {
         }
         expand(value, 0, &|name, depth| {
             // The field names of symbols are found in capitals, as `${VALUE}`.
-            let own = symbol.fields.iter().find(|f| f.name == name || f.name.to_uppercase() == name);
+            let own = symbol
+                .fields
+                .iter()
+                .find(|f| f.name == name || f.name.to_uppercase() == name);
             match own {
                 Some(f) if f.value != value => {
                     Some(self.shown_at(&f.value, sheet, &symbol.fields, depth))
@@ -68,10 +71,18 @@ impl Design {
         match name {
             "SHEETNAME" => return Some(s.own_name.clone()),
             "FILENAME" => {
-                return Some(self.pages[s.page].0.file_name()?.to_string_lossy().into_owned());
+                return Some(
+                    self.pages[s.page]
+                        .0
+                        .file_name()?
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
             _ => {}
         }
-        self.project.variable(name).map(|v| self.shown_at(v, sheet, &[], depth))
+        self.project
+            .variable(name)
+            .map(|v| self.shown_at(v, sheet, &[], depth))
     }
 }

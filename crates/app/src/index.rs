@@ -30,7 +30,11 @@ pub struct Hit {
 
 impl Index {
     pub fn new(scene: &Scene) -> Index {
-        let trees = scene.sheets.par_iter().map(|s| (s.surface, Tree::new(s))).collect();
+        let trees = scene
+            .sheets
+            .par_iter()
+            .map(|s| (s.surface, Tree::new(s)))
+            .collect();
         let mut boxes = vec![Rect::EMPTY; scene.items.len()];
         for s in &scene.sheets {
             for b in &s.bars {
@@ -45,12 +49,17 @@ impl Index {
     }
 
     fn tree(&self, surface: Surface) -> Option<&Tree> {
-        self.trees.iter().find(|(s, _)| *s == surface).map(|(_, t)| t)
+        self.trees
+            .iter()
+            .find(|(s, _)| *s == surface)
+            .map(|(_, t)| t)
     }
 
     /// Calls `found` with the shapes of a layer that are at most `reach` away from `at`.
     pub fn near(&self, scene: &Scene, on: Surface, at: Pt, reach: f64, mut found: impl FnMut(Hit)) {
-        let (Some(tree), Some(sheet)) = (self.tree(on), scene.sheet(on)) else { return };
+        let (Some(tree), Some(sheet)) = (self.tree(on), scene.sheet(on)) else {
+            return;
+        };
         let p = at.vec();
         tree.search(&Rect::of([at]).grown(ecad_geom::round(reach)), |shape| {
             let (item, distance) = match shape_at(sheet, shape) {
@@ -65,7 +74,9 @@ impl Index {
 
     /// Calls `found` with the item of each shape of a layer that `area` touches.
     pub fn touching(&self, scene: &Scene, on: Surface, area: Rect, mut found: impl FnMut(u32)) {
-        let (Some(tree), Some(sheet)) = (self.tree(on), scene.sheet(on)) else { return };
+        let (Some(tree), Some(sheet)) = (self.tree(on), scene.sheet(on)) else {
+            return;
+        };
         tree.search(&area, |shape| match shape_at(sheet, shape) {
             Shape::Bar(b) => {
                 if overlap(&area, &corners(b)) {
@@ -95,14 +106,24 @@ impl Tree {
             }))
             .collect();
         let all = boxes.iter().fold(Rect::EMPTY, |a, b| a.union(*b));
-        let mut order: Vec<(u32, u32)> =
-            boxes.iter().enumerate().map(|(i, b)| (curve(b, &all), i as u32)).collect();
+        let mut order: Vec<(u32, u32)> = boxes
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (curve(b, &all), i as u32))
+            .collect();
         order.par_sort_unstable();
         let shapes: Vec<u32> = order.into_iter().map(|(_, i)| i).collect();
-        let mut levels = vec![shapes.iter().map(|&i| boxes[i as usize]).collect::<Vec<_>>()];
+        let mut levels = vec![
+            shapes
+                .iter()
+                .map(|&i| boxes[i as usize])
+                .collect::<Vec<_>>(),
+        ];
         while let Some(last) = levels.last().filter(|l| l.len() > FAN) {
-            let up =
-                last.chunks(FAN).map(|c| c.iter().fold(Rect::EMPTY, |a, b| a.union(*b))).collect();
+            let up = last
+                .chunks(FAN)
+                .map(|c| c.iter().fold(Rect::EMPTY, |a, b| a.union(*b)))
+                .collect();
             levels.push(up);
         }
         Tree { shapes, levels }
@@ -164,7 +185,11 @@ fn shape_at(sheet: &Sheet, shape: u32) -> Shape<'_> {
 fn axes(b: &Bar) -> (Vec2, Vec2, f64) {
     let along = Vec2::new(b.along[0] as f64, b.along[1] as f64);
     let length = along.length();
-    let x = if length > 0.0 { along.scaled(1.0 / length) } else { Vec2::new(1.0, 0.0) };
+    let x = if length > 0.0 {
+        along.scaled(1.0 / length)
+    } else {
+        Vec2::new(1.0, 0.0)
+    };
     (x, Vec2::new(-x.y, x.x), length)
 }
 
@@ -172,8 +197,10 @@ fn bar_distance(b: &Bar, p: Vec2) -> f64 {
     let (x, y, length) = axes(b);
     let d = p - pt(b.center[0], b.center[1]).vec();
     let radius = b.radius as f64;
-    let q =
-        Vec2::new(d.dot(x).abs() - (length - radius), d.dot(y).abs() - (b.across as f64 - radius));
+    let q = Vec2::new(
+        d.dot(x).abs() - (length - radius),
+        d.dot(y).abs() - (b.across as f64 - radius),
+    );
     let outside = Vec2::new(q.x.max(0.0), q.y.max(0.0)).length();
     (outside + q.x.max(q.y).min(0.0) - radius).max(0.0)
 }
@@ -214,7 +241,9 @@ fn overlap(area: &Rect, outline: &[Vec2]) -> bool {
             points
                 .iter()
                 .map(|p| p.dot(axis))
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |r, v| (r.0.min(v), r.1.max(v)))
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |r, v| {
+                    (r.0.min(v), r.1.max(v))
+                })
         };
         let (a, b) = (range(&square), range(outline));
         a.1 < b.0 || b.1 < a.0
@@ -245,14 +274,23 @@ mod tests {
             radius: 100.0,
             item,
         };
-        let mut bars: Vec<Bar> =
-            (0..1000).map(|i| bar(i % 40 * 1000, i / 40 * 1000, [300.0, 0.0], i as u32)).collect();
+        let mut bars: Vec<Bar> = (0..1000)
+            .map(|i| bar(i % 40 * 1000, i / 40 * 1000, [300.0, 0.0], i as u32))
+            .collect();
         bars.push(bar(100_000, 100_000, [20_000.0, 20_000.0], 1000));
         let vertices = [[-50_000, 0], [-40_000, 0], [-50_000, 10_000]];
         let vertices = vertices.map(|at| Vertex { at, item: 1001 }).to_vec();
-        let item = |i| Item { source: Source::Track(i), net: NetId::NONE };
+        let item = |i| Item {
+            source: Source::Track(i),
+            net: NetId::NONE,
+        };
         Scene {
-            sheets: vec![Sheet { surface: ON, bars, vertices, indices: vec![0, 1, 2] }],
+            sheets: vec![Sheet {
+                surface: ON,
+                bars,
+                vertices,
+                indices: vec![0, 1, 2],
+            }],
             items: (0..1002).map(item).collect(),
             bounds: Rect::EMPTY,
             bad_outlines: Vec::new(),

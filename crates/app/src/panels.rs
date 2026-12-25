@@ -30,7 +30,12 @@ pub struct Palette {
 impl Palette {
     pub fn new(doc: Option<&Document>) -> Palette {
         let found = search::find(doc, "");
-        Palette { query: String::new(), caret: 0, chosen: 0, found }
+        Palette {
+            query: String::new(),
+            caret: 0,
+            chosen: 0,
+            found,
+        }
     }
 
     fn edit(&mut self, doc: Option<&Document>, change: impl FnOnce(&mut String, &mut usize)) {
@@ -46,7 +51,10 @@ impl Palette {
                 .next()
                 .map_or(self.caret, |c| self.caret + c.len_utf8())
         } else {
-            self.query[..self.caret].char_indices().next_back().map_or(0, |(i, _)| i)
+            self.query[..self.caret]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(i, _)| i)
         }
     }
 }
@@ -69,14 +77,17 @@ impl App {
         self.search(window);
         if self.file_over {
             let area = window.inset(6.0, 6.0);
-            self.ui.frame(area, 12.0, theme::ACCENT.fade(0.08), theme::ACCENT);
+            self.ui
+                .frame(area, 12.0, theme::ACCENT.fade(0.08), theme::ACCENT);
             let style = text(20.0, theme::TEXT).semibold();
             self.ui.text(area, Side::Center, "Drop to open", style);
         }
     }
 
     fn bar(&mut self) {
-        let Some(name) = self.doc.as_ref().map(Document::name) else { return };
+        let Some(name) = self.doc.as_ref().map(Document::name) else {
+            return;
+        };
         let title = text(theme::BODY, theme::TEXT).semibold();
         let name_width = self.ui.width(&name, title).min(240.0);
         let (search, buttons) = (220.0, 3.0 * 36.0);
@@ -84,24 +95,36 @@ impl App {
         let area = Area::new(theme::MARGIN, theme::MARGIN, width, BAR);
         self.ui.panel(area);
         let mut row = area.inset(6.0, 6.0);
-        if self.ui.icon_button("open", row.cut_left(34.0), Icon::Folder, false) {
+        if self
+            .ui
+            .icon_button("open", row.cut_left(34.0), Icon::Folder, false)
+        {
             self.run(Command::Open);
         }
         row.cut_left(4.0);
-        self.ui.text(row.cut_left(name_width + 1.0), Side::Left, &name, title);
+        self.ui
+            .text(row.cut_left(name_width + 1.0), Side::Left, &name, title);
         row.cut_left(15.0);
 
         let field = row.cut_left(search);
         let r = self.ui.sense(id("search field"), field);
         let edge = self.ui.glide(id("search edge"), r.hovered as u8 as f32);
         let edge = theme::PANEL_EDGE.mix(theme::FAINT, edge);
-        self.ui.frame(field, theme::SMALL_RADIUS, theme::FIELD, edge);
+        self.ui
+            .frame(field, theme::SMALL_RADIUS, theme::FIELD, edge);
         let mut inner = field;
-        self.ui.icon(inner.cut_left(30.0), Icon::Search, 15.0, theme::FAINT);
+        self.ui
+            .icon(inner.cut_left(30.0), Icon::Search, 15.0, theme::FAINT);
         inner.cut_right(10.0);
         let quiet = text(theme::BODY, theme::QUIET);
-        self.ui.text(inner, Side::Left, "Part, net or command", quiet);
-        self.ui.text(inner, Side::Right, "Ctrl K", text(theme::SMALL, theme::FAINT));
+        self.ui
+            .text(inner, Side::Left, "Part, net or command", quiet);
+        self.ui.text(
+            inner,
+            Side::Right,
+            "Ctrl K",
+            text(theme::SMALL, theme::FAINT),
+        );
         if r.clicked {
             self.run(Command::Search);
         }
@@ -127,11 +150,15 @@ impl App {
     /// Says what a button does, below it.
     fn hint(&mut self, under: Area, command: Command) {
         let (name, keys) = (command.name(), command.keys());
-        let (main, side) = (text(theme::SMALL, theme::TEXT), text(theme::SMALL, theme::FAINT));
+        let (main, side) = (
+            text(theme::SMALL, theme::TEXT),
+            text(theme::SMALL, theme::FAINT),
+        );
         let (a, b) = (self.ui.width(name, main), self.ui.width(keys, side));
         let x = (under.x + under.w / 2.0 - (a + b + 32.0) / 2.0).max(theme::MARGIN);
         let area = Area::new(x, under.bottom() + 12.0, a + b + 32.0, 26.0);
-        self.ui.frame(area, theme::SMALL_RADIUS, theme::HOVER, theme::PANEL_EDGE);
+        self.ui
+            .frame(area, theme::SMALL_RADIUS, theme::HOVER, theme::PANEL_EDGE);
         let inner = area.inset(10.0, 0.0);
         self.ui.text(inner, Side::Left, name, main);
         self.ui.text(inner, Side::Right, keys, side);
@@ -156,10 +183,20 @@ impl App {
         self.ui.panel(area);
         let mut rest = area;
         let head = rest.cut_top(38.0).inset(theme::PADDING, 0.0);
-        self.ui.text(head, Side::Left, "Layers", text(theme::BODY, theme::TEXT).semibold());
+        self.ui.text(
+            head,
+            Side::Left,
+            "Layers",
+            text(theme::BODY, theme::TEXT).semibold(),
+        );
         let mut tabs = rest.cut_top(30.0).inset(theme::PADDING - 2.0, 1.0);
         let width = tabs.w / 4.0;
-        for command in [Command::Front, Command::Back, Command::Copper, Command::Default] {
+        for command in [
+            Command::Front,
+            Command::Back,
+            Command::Copper,
+            Command::Default,
+        ] {
             let place = tabs.cut_left(width).inset(2.0, 0.0);
             let label = match command {
                 Command::Front => "Front",
@@ -167,7 +204,8 @@ impl App {
                 Command::Copper => "Copper",
                 _ => "Default",
             };
-            self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
+            self.ui
+                .frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
             if self.ui.button(label, place, label, false) {
                 self.run(command);
             }
@@ -202,8 +240,11 @@ impl App {
                 let r = ui.sense(id, left);
                 let e = ui.sense(id ^ 1, eye);
                 let near = r.hovered || e.hovered;
-                let back =
-                    if on_top { theme::PRESSED } else { theme::HOVER.fade(near as u8 as f32) };
+                let back = if on_top {
+                    theme::PRESSED
+                } else {
+                    theme::HOVER.fade(near as u8 as f32)
+                };
                 ui.fill(area, theme::SMALL_RADIUS, back);
                 let shown = if row.visible { 1.0 } else { 0.35 };
                 let swatch = left.cut_left(26.0);
@@ -211,13 +252,32 @@ impl App {
                 let [cr, cg, cb, _] = row.color;
                 ui.fill(dot, 3.0, Color([cr, cg, cb, shown]));
                 left.cut_left(4.0);
-                let color = if row.visible { theme::TEXT } else { theme::FAINT };
-                let style = text(theme::BODY, color);
-                ui.text(left, Side::Left, &row.name, if on_top { style.medium() } else { style });
-                let (icon, color) = if row.visible {
-                    (Icon::Eye, if e.hovered { theme::TEXT } else { theme::QUIET })
+                let color = if row.visible {
+                    theme::TEXT
                 } else {
-                    (Icon::EyeOff, if e.hovered { theme::TEXT } else { theme::FAINT.fade(0.7) })
+                    theme::FAINT
+                };
+                let style = text(theme::BODY, color);
+                ui.text(
+                    left,
+                    Side::Left,
+                    &row.name,
+                    if on_top { style.medium() } else { style },
+                );
+                let (icon, color) = if row.visible {
+                    (
+                        Icon::Eye,
+                        if e.hovered { theme::TEXT } else { theme::QUIET },
+                    )
+                } else {
+                    (
+                        Icon::EyeOff,
+                        if e.hovered {
+                            theme::TEXT
+                        } else {
+                            theme::FAINT.fade(0.7)
+                        },
+                    )
                 };
                 ui.icon(eye, icon, 15.0, color);
                 if r.clicked {
@@ -245,13 +305,29 @@ impl App {
             if !facts.links.is_empty() {
                 wanted += 34.0 + facts.links.len() as f32 * theme::ROW;
             }
-            let area = Area { h: wanted.min(area.h), ..area };
+            let area = Area {
+                h: wanted.min(area.h),
+                ..area
+            };
             self.ui.panel(area);
             let mut rest = area;
             let head = rest.cut_top(62.0).inset(theme::PADDING, 0.0);
-            let kind = Area { y: head.y + 10.0, h: 18.0, ..head };
-            self.ui.text(kind, Side::Left, &facts.kind, text(theme::SMALL, theme::QUIET));
-            let title = Area { y: head.y + 29.0, h: 22.0, ..head };
+            let kind = Area {
+                y: head.y + 10.0,
+                h: 18.0,
+                ..head
+            };
+            self.ui.text(
+                kind,
+                Side::Left,
+                &facts.kind,
+                text(theme::SMALL, theme::QUIET),
+            );
+            let title = Area {
+                y: head.y + 29.0,
+                h: 22.0,
+                ..head
+            };
             let style = text(theme::TITLE, theme::TEXT).semibold();
             self.ui.text(title, Side::Left, &facts.title, style);
             if self.ui.icon_button(
@@ -264,16 +340,23 @@ impl App {
             }
             for (name, value) in &facts.rows {
                 let row = rest.cut_top(FACT).inset(theme::PADDING, 0.0);
-                let used = self.ui.text(row, Side::Left, name, text(theme::BODY, theme::QUIET));
+                let used = self
+                    .ui
+                    .text(row, Side::Left, name, text(theme::BODY, theme::QUIET));
                 let mut place = row;
                 place.cut_left(used + 12.0);
-                self.ui.text(place, Side::Right, value, text(theme::BODY, theme::TEXT));
+                self.ui
+                    .text(place, Side::Right, value, text(theme::BODY, theme::TEXT));
             }
             if facts.links.is_empty() {
                 return;
             }
             let head = rest.cut_top(34.0).inset(theme::PADDING, 0.0);
-            let head = Area { y: head.y + 8.0, h: 22.0, ..head };
+            let head = Area {
+                y: head.y + 8.0,
+                h: 22.0,
+                ..head
+            };
             let quiet = text(theme::SMALL, theme::QUIET);
             self.ui.text(head, Side::Left, &facts.links_title, quiet);
             rest.h -= 8.0;
@@ -298,7 +381,12 @@ impl App {
                     let label = text(theme::BODY, theme::TEXT).medium();
                     let used = ui.text(inner, Side::Left, &link.label, label);
                     inner.cut_left(used + 12.0);
-                    ui.text(inner, Side::Right, &link.note, text(theme::BODY, theme::QUIET));
+                    ui.text(
+                        inner,
+                        Side::Right,
+                        &link.note,
+                        text(theme::BODY, theme::QUIET),
+                    );
                 }
                 y - at.y
             });
@@ -319,21 +407,34 @@ impl App {
             }
             let others = doc.selection.len() - parts - nets;
             let count = doc.selection.len();
-            let rows: Vec<(&str, usize)> =
-                [("Parts", parts), ("Nets", nets), ("Tracks, vias and others", others)]
-                    .into_iter()
-                    .filter(|r| r.1 > 0)
-                    .collect();
-            let area = Area { h: 48.0 + rows.len() as f32 * FACT + 10.0, ..area };
+            let rows: Vec<(&str, usize)> = [
+                ("Parts", parts),
+                ("Nets", nets),
+                ("Tracks, vias and others", others),
+            ]
+            .into_iter()
+            .filter(|r| r.1 > 0)
+            .collect();
+            let area = Area {
+                h: 48.0 + rows.len() as f32 * FACT + 10.0,
+                ..area
+            };
             self.ui.panel(area);
             let mut rest = area;
             let head = rest.cut_top(48.0).inset(theme::PADDING, 0.0);
             let style = text(theme::TITLE, theme::TEXT).semibold();
-            self.ui.text(head, Side::Left, &format!("{count} selected"), style);
+            self.ui
+                .text(head, Side::Left, &format!("{count} selected"), style);
             for (name, n) in rows {
                 let row = rest.cut_top(FACT).inset(theme::PADDING, 0.0);
-                self.ui.text(row, Side::Left, name, text(theme::BODY, theme::QUIET));
-                self.ui.text(row, Side::Right, &n.to_string(), text(theme::BODY, theme::TEXT));
+                self.ui
+                    .text(row, Side::Left, name, text(theme::BODY, theme::QUIET));
+                self.ui.text(
+                    row,
+                    Side::Right,
+                    &n.to_string(),
+                    text(theme::BODY, theme::TEXT),
+                );
             }
         }
     }
@@ -353,11 +454,15 @@ impl App {
             self.ui.text(place, Side::Left, &value, number);
         }
         let button = row.cut_left(36.0);
-        if self.ui.button("unit", button.inset(0.0, 4.0), unit.name(), false) {
+        if self
+            .ui
+            .button("unit", button.inset(0.0, 4.0), unit.name(), false)
+        {
             self.run(Command::Units);
         }
         let grid = format!("Grid {}", unit.length(self.grid_step()));
-        self.ui.text(row, Side::Right, &grid, text(theme::SMALL, theme::QUIET));
+        self.ui
+            .text(row, Side::Right, &grid, text(theme::SMALL, theme::QUIET));
 
         let under = self.doc.as_ref().and_then(|d| Some(d.brief(d.hover?)));
         if let Some(under) = under.filter(|s| !s.is_empty()) {
@@ -365,7 +470,8 @@ impl App {
             let width = (self.ui.width(&under, style) + 24.0).min(420.0);
             let place = Area::new(area.right() + 8.0, area.y, width, 28.0);
             self.ui.panel(place);
-            self.ui.text(place.inset(theme::PADDING, 0.0), Side::Left, &under, style);
+            self.ui
+                .text(place.inset(theme::PADDING, 0.0), Side::Left, &under, style);
         }
     }
 
@@ -374,19 +480,32 @@ impl App {
             return;
         }
         let recent = self.recent.clone();
-        let height =
-            150.0 + if recent.is_empty() { 0.0 } else { 38.0 + recent.len() as f32 * 44.0 };
+        let height = 150.0
+            + if recent.is_empty() {
+                0.0
+            } else {
+                38.0 + recent.len() as f32 * 44.0
+            };
         let (w, h) = (420.0f32.min(window.w - 24.0), height.min(window.h - 24.0));
         let area = Area::new((window.w - w) / 2.0, (window.h - h) / 2.0, w, h);
         self.ui.panel(area);
         let mut rest = area.inset(24.0, 0.0);
         rest.cut_top(22.0);
         let head = text(20.0, theme::TEXT).semibold();
-        self.ui.text(rest.cut_top(28.0), Side::Left, "Open a board", head);
+        self.ui
+            .text(rest.cut_top(28.0), Side::Left, "Open a board", head);
         let hint = "Drop a .kicad_pcb file here, or choose one.";
-        self.ui.text(rest.cut_top(24.0), Side::Left, hint, text(theme::BODY, theme::QUIET));
+        self.ui.text(
+            rest.cut_top(24.0),
+            Side::Left,
+            hint,
+            text(theme::BODY, theme::QUIET),
+        );
         rest.cut_top(12.0);
-        let place = Area { w: 130.0, ..rest.cut_top(34.0) };
+        let place = Area {
+            w: 130.0,
+            ..rest.cut_top(34.0)
+        };
         let r = self.ui.sense(id("choose"), place);
         let lit = self.ui.glide(id("choose lit"), r.hovered as u8 as f32);
         let back = theme::ACCENT.mix(theme::TEXT, lit * 0.35);
@@ -401,7 +520,8 @@ impl App {
         }
         rest.cut_top(22.0);
         let quiet = text(theme::SMALL, theme::QUIET);
-        self.ui.text(rest.cut_top(22.0), Side::Left, "Recent", quiet);
+        self.ui
+            .text(rest.cut_top(22.0), Side::Left, "Recent", quiet);
         let mut open: Option<PathBuf> = None;
         for (i, path) in recent.iter().enumerate() {
             let row = rest.cut_top(44.0);
@@ -412,10 +532,14 @@ impl App {
             }
             let mut inner = row.inset(10.0, 4.0);
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let folder = path.parent().map(|p| p.to_string_lossy()).unwrap_or_default();
+            let folder = path
+                .parent()
+                .map(|p| p.to_string_lossy())
+                .unwrap_or_default();
             let style = text(theme::BODY, theme::TEXT).medium();
             self.ui.text(inner.cut_top(18.0), Side::Left, &name, style);
-            self.ui.text(inner.cut_top(18.0), Side::Left, &folder, quiet);
+            self.ui
+                .text(inner.cut_top(18.0), Side::Left, &folder, quiet);
             if r.clicked {
                 open = Some(path.clone());
             }
@@ -426,7 +550,9 @@ impl App {
     }
 
     fn progress_note(&mut self, window: Area) {
-        let Some((name, time)) = self.progress() else { return };
+        let Some((name, time)) = self.progress() else {
+            return;
+        };
         // Most boards open too fast for this to be more than a flicker.
         if time < 0.25 {
             return;
@@ -437,11 +563,16 @@ impl App {
         let area = Area::new((window.w - w) / 2.0, window.h / 2.0 - 30.0, w, 60.0);
         self.ui.panel(area);
         let mut inner = area.inset(20.0, 12.0);
-        self.ui.text(inner.cut_top(20.0), Side::Center, &label, style);
+        self.ui
+            .text(inner.cut_top(20.0), Side::Center, &label, style);
         let line = Area::new(inner.x, inner.bottom() - 6.0, inner.w, 3.0);
         self.ui.fill(line, 1.5, theme::PRESSED);
         let t = (time * 0.9).fract() as f32;
-        let part = Area { x: line.x + (line.w * 1.3) * t - line.w * 0.3, w: line.w * 0.3, ..line };
+        let part = Area {
+            x: line.x + (line.w * 1.3) * t - line.w * 0.3,
+            w: line.w * 0.3,
+            ..line
+        };
         self.ui.fill(part.overlap(line), 1.5, theme::ACCENT);
     }
 
@@ -455,7 +586,11 @@ impl App {
         let area = Area::new((window.w - w) / 2.0, y, w, 40.0);
         self.ui.panel(area);
         let color = if error { theme::ERROR } else { theme::ACCENT };
-        self.ui.fill(Area::new(area.x + 16.0, area.y + 17.0, 6.0, 6.0), 3.0, color);
+        self.ui.fill(
+            Area::new(area.x + 16.0, area.y + 17.0, 6.0, 6.0),
+            3.0,
+            color,
+        );
         let mut inner = area;
         inner.cut_left(32.0);
         inner.cut_right(16.0);
@@ -463,7 +598,9 @@ impl App {
     }
 
     fn search(&mut self, window: Area) {
-        let Some(mut palette) = self.palette.take() else { return };
+        let Some(mut palette) = self.palette.take() else {
+            return;
+        };
         self.ui.covered = true;
         self.ui.fill(window, 0.0, Color::hex(0).fade(0.35));
         let doc = self.doc.as_ref();
@@ -514,23 +651,39 @@ impl App {
         self.ui.panel(area);
         let mut rest = area;
         let mut field = rest.cut_top(52.0);
-        self.ui.icon(field.cut_left(48.0), Icon::Search, 18.0, theme::QUIET);
+        self.ui
+            .icon(field.cut_left(48.0), Icon::Search, 18.0, theme::QUIET);
         field.cut_right(16.0);
         let style = text(16.0, theme::TEXT);
         if palette.query.is_empty() {
             let hint = "Find a part, value, net or command";
-            self.ui.text(field, Side::Left, hint, text(16.0, theme::FAINT));
+            self.ui
+                .text(field, Side::Left, hint, text(16.0, theme::FAINT));
         }
         self.ui.text(field, Side::Left, &palette.query, style);
-        let x = field.x + self.ui.offset(&palette.query, palette.caret, style).min(field.w);
-        self.ui.fill(Area::new(x, field.y + 16.0, 1.5, 20.0), 0.0, theme::ACCENT);
-        self.ui.fill(Area::new(area.x + 1.0, rest.y, area.w - 2.0, 1.0), 0.0, theme::PANEL_EDGE);
+        let x = field.x
+            + self
+                .ui
+                .offset(&palette.query, palette.caret, style)
+                .min(field.w);
+        self.ui
+            .fill(Area::new(x, field.y + 16.0, 1.5, 20.0), 0.0, theme::ACCENT);
+        self.ui.fill(
+            Area::new(area.x + 1.0, rest.y, area.w - 2.0, 1.0),
+            0.0,
+            theme::PANEL_EDGE,
+        );
         rest.cut_top(6.0);
         rest.h -= 6.0;
 
         if palette.found.is_empty() {
             let place = rest.cut_top(RESULT);
-            self.ui.text(place, Side::Center, "Nothing found", text(theme::BODY, theme::QUIET));
+            self.ui.text(
+                place,
+                Side::Center,
+                "Nothing found",
+                text(theme::BODY, theme::QUIET),
+            );
         }
         let mut chosen = palette.chosen;
         let moved = self.ui.input.pointer != self.palette_pointer;
@@ -567,10 +720,13 @@ impl App {
         }
 
         // What Enter would go to is lit on the board already.
-        let shown = palette.found.get(palette.chosen).and_then(|e| match e.action {
-            Action::Select(t) => Some(t),
-            _ => None,
-        });
+        let shown = palette
+            .found
+            .get(palette.chosen)
+            .and_then(|e| match e.action {
+                Action::Select(t) => Some(t),
+                _ => None,
+            });
         if let Some(entry) = run {
             self.hover(None);
             match entry.action {

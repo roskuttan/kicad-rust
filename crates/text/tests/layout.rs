@@ -35,13 +35,25 @@ fn a_capital_is_as_high_as_its_size() {
 #[test]
 fn mirrored_text_goes_the_other_way() {
     let (lo, hi) = bounds("HE", &style());
-    let (mlo, mhi) = bounds("HE", &Style { mirror: true, ..style() });
+    let (mlo, mhi) = bounds(
+        "HE",
+        &Style {
+            mirror: true,
+            ..style()
+        },
+    );
     assert!((mlo.x + hi.x).abs() < 1.0 && (mhi.x + lo.x).abs() < 1.0);
 }
 
 #[test]
 fn turned_text_goes_up() {
-    let (lo, hi) = bounds("HEAT", &Style { angle: Angle(90.0), ..style() });
+    let (lo, hi) = bounds(
+        "HEAT",
+        &Style {
+            angle: Angle(90.0),
+            ..style()
+        },
+    );
     assert!(hi.y < 0.0 && lo.y < -3e6 && (hi.x - lo.x - 1e6).abs() < 1.0);
 }
 
@@ -49,7 +61,12 @@ fn turned_text_goes_up() {
 fn an_overbar_sits_above_the_letters() {
     let (lo, _) = bounds("HTI", &style());
     let (bar, _) = bounds("~{HTI}", &style());
-    assert!((lo.y - bar.y - (0.23 + 1.0 / 21.0) * 1e6).abs() < 2.0, "{} {}", lo.y, bar.y);
+    assert!(
+        (lo.y - bar.y - (0.23 + 1.0 / 21.0) * 1e6).abs() < 2.0,
+        "{} {}",
+        lo.y,
+        bar.y
+    );
     assert_eq!(advance("~{RST}", pt(MM, MM)), advance("RST", pt(MM, MM)));
 }
 
@@ -86,11 +103,19 @@ fn bounds_hold_the_text() {
     for h_align in [Align::Start, Align::Center, Align::End] {
         for v_align in [Align::Start, Align::Center, Align::End] {
             for mirror in [false, true] {
-                let style = Style { h_align, v_align, mirror, ..style() };
+                let style = Style {
+                    h_align,
+                    v_align,
+                    mirror,
+                    ..style()
+                };
                 let text = "Hg\nlonger";
                 let r = ecad_text::bounds(text, pt(0, 0), &style);
                 let (lo, hi) = bounds(text, &style);
-                assert!(r.contains(lo.round()) && r.contains(hi.round()), "{style:?} {r:?}");
+                assert!(
+                    r.contains(lo.round()) && r.contains(hi.round()),
+                    "{style:?} {r:?}"
+                );
             }
         }
     }

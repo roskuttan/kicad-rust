@@ -20,6 +20,7 @@ ecad-scene = { path = "crates/scene" }
 ecad-render = { path = "crates/render" }
 memchr = "2"
 rayon = "1"
+uuid = { version = "1", features = ["v4"] }
 
 [workspace.lints.rust]
 unsafe_code = "warn"

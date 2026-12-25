@@ -8,10 +8,14 @@
 //! ```
 
 mod annotate;
+mod edit;
+mod items;
 mod layer;
 mod model;
+mod motion;
 mod read;
 
+pub use edit::{Edit, EditError};
 pub use layer::{Layer, LayerSet};
 pub use model::*;
 pub use read::ReadError;

@@ -45,7 +45,10 @@ mod tests {
     #[test]
     fn marks_become_bars() {
         let n = read("HUB_~{WP}");
-        assert_eq!((n.text.as_str(), n.bars.as_slice()), ("HUB_WP", std::slice::from_ref(&(4..6))));
+        assert_eq!(
+            (n.text.as_str(), n.bars.as_slice()),
+            ("HUB_WP", std::slice::from_ref(&(4..6)))
+        );
         assert_eq!(read("SPI_{HUB}.~{CS0}").text, "SPI_HUB.CS0");
         assert_eq!(read("A~{B_{1}}").bars, vec![Range { start: 1, end: 4 }]);
     }
@@ -53,7 +56,13 @@ mod tests {
     #[test]
     fn other_braces_stay() {
         for plain in ["~X", "{A}", "a_{b", "D[0..7]", "~"] {
-            assert_eq!(read(plain), Name { text: plain.to_owned(), bars: Vec::new() });
+            assert_eq!(
+                read(plain),
+                Name {
+                    text: plain.to_owned(),
+                    bars: Vec::new()
+                }
+            );
         }
     }
 }

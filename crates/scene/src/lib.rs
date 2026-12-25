@@ -14,8 +14,8 @@ mod text;
 
 pub use board::build;
 pub use dimension::Drawing as DimensionDrawing;
-pub use text::shown;
 pub use sink::Counts;
+pub use text::shown;
 
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Nm, Pt, Rect};
@@ -118,14 +118,28 @@ impl Bar {
         let [x, y] = self.along.map(f64::from);
         let length = x.hypot(y);
         let (across, radius) = (self.across as f64, self.radius as f64);
-        let (ux, uy) = if length > 0.0 { (x / length, y / length) } else { (1.0, 0.0) };
+        let (ux, uy) = if length > 0.0 {
+            (x / length, y / length)
+        } else {
+            (1.0, 0.0)
+        };
         let (l, a) = ((length - radius).max(0.0), (across - radius).max(0.0));
-        let half = |along: f64, side: f64| (l * along.abs() + a * side.abs() + radius).ceil() as Nm + 1;
+        let half =
+            |along: f64, side: f64| (l * along.abs() + a * side.abs() + radius).ceil() as Nm + 1;
         let (hx, hy) = (half(ux, uy), half(uy, ux));
-        let c = Pt { x: self.center[0], y: self.center[1] };
+        let c = Pt {
+            x: self.center[0],
+            y: self.center[1],
+        };
         Rect::of([
-            Pt { x: c.x.saturating_sub(hx), y: c.y.saturating_sub(hy) },
-            Pt { x: c.x.saturating_add(hx), y: c.y.saturating_add(hy) },
+            Pt {
+                x: c.x.saturating_sub(hx),
+                y: c.y.saturating_sub(hy),
+            },
+            Pt {
+                x: c.x.saturating_add(hx),
+                y: c.y.saturating_add(hy),
+            },
         ])
     }
 }

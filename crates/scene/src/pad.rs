@@ -1,6 +1,6 @@
+use crate::Surface;
 use crate::sink::Sink;
 use crate::stroke::{Dashes, Look, path, rounded};
-use crate::Surface;
 use ecad_board::{Fill, Geometry, LineStyle, Pad, PadCopper, PadShape};
 use ecad_geom::{Pt, Transform, Vec2, pt};
 
@@ -38,9 +38,17 @@ impl Sink {
                 ];
                 self.outline(s, &corners, center, pad, g);
             }
-            PadShape::ChamferedRect { radius_ratio, chamfer_ratio, corners } => {
+            PadShape::ChamferedRect {
+                radius_ratio,
+                chamfer_ratio,
+                corners,
+            } => {
                 // KiCad scales the shape when it shrinks and grows it evenly otherwise.
-                let (size, g) = if even && g > 0.0 { (copper.size.vec(), g) } else { (full, 0.0) };
+                let (size, g) = if even && g > 0.0 {
+                    (copper.size.vec(), g)
+                } else {
+                    (full, 0.0)
+                };
                 let short = size.x.min(size.y);
                 if short <= 0.0 {
                     return;
@@ -66,20 +74,30 @@ impl Sink {
                 points.dedup_by(|a, b| (a.0 - b.0).length() < 1.0);
                 self.outline(s, &rounded(&points), center, pad, g);
             }
-            PadShape::Custom { round_anchor, shapes } => {
+            PadShape::Custom {
+                round_anchor,
+                shapes,
+            } => {
                 if *round_anchor {
                     self.disc(s, center, full.x);
                 } else {
                     self.block(s, center, full, g.max(0.0), pad.angle);
                 }
-                let place = Transform { translate: center.round(), rotate: pad.angle, ..Transform::default() };
+                let place = Transform {
+                    translate: center.round(),
+                    rotate: pad.angle,
+                    ..Transform::default()
+                };
                 for shape in shapes {
                     // Turned as points, so that every kind of drawing can be at any angle.
                     let (points, closed) = path(&shape.geometry);
                     let points: Vec<Pt> = points.into_iter().map(|p| place.apply(p)).collect();
                     let filled = closed && shape.fill != Fill::None;
                     let geometry = match shape.geometry {
-                        Geometry::Circle { center, radius } => Geometry::Circle { center: place.apply(center), radius },
+                        Geometry::Circle { center, radius } => Geometry::Circle {
+                            center: place.apply(center),
+                            radius,
+                        },
                         _ if closed => Geometry::Polygon(ecad_geom::Chain::from_points(points)),
                         _ => {
                             self.polyline(s, points, shape.width + 2 * grow.x);
@@ -87,9 +105,22 @@ impl Sink {
                         }
                     };
                     let fill = if filled { Fill::Solid } else { Fill::None };
-                    let dashes = Dashes { dash: 0.0, gap: 0.0 };
+                    let dashes = Dashes {
+                        dash: 0.0,
+                        gap: 0.0,
+                    };
                     let style = LineStyle::Solid;
-                    self.drawing(s, &geometry, Look { width: shape.width, style, fill, dashes, grow: grow.x });
+                    self.drawing(
+                        s,
+                        &geometry,
+                        Look {
+                            width: shape.width,
+                            style,
+                            fill,
+                            dashes,
+                            grow: grow.x,
+                        },
+                    );
                 }
             }
         }
@@ -99,9 +130,15 @@ impl Sink {
     ///
     /// Shrinking is exact for convex outlines, which all callers have.
     fn outline(&mut self, s: Surface, corners: &[Vec2], center: Vec2, pad: &Pad, grow: f64) {
-        let inset = if grow < 0.0 { shrink(corners, -grow) } else { corners.to_vec() };
-        let points: Vec<Pt> =
-            inset.iter().map(|p| (p.rotated(pad.angle) + center).round()).collect();
+        let inset = if grow < 0.0 {
+            shrink(corners, -grow)
+        } else {
+            corners.to_vec()
+        };
+        let points: Vec<Pt> = inset
+            .iter()
+            .map(|p| (p.rotated(pad.angle) + center).round())
+            .collect();
         if points.is_empty() {
             return;
         }
@@ -168,7 +205,10 @@ pub(crate) fn paste_growth(pad: &Pad, margins: &ecad_board::Margins, copper: &Pa
     if !pad.layers.iter().any(|l| l.is_copper()) {
         return Pt::default();
     }
-    let (base, ratio) = (margins.paste.unwrap_or(0), margins.paste_ratio.unwrap_or(0.0));
+    let (base, ratio) = (
+        margins.paste.unwrap_or(0),
+        margins.paste_ratio.unwrap_or(0.0),
+    );
     let grow = |size: i32| (base + ecad_geom::round(size as f64 * ratio)).max(-size / 2);
     pt(grow(copper.size.x), grow(copper.size.y))
 }

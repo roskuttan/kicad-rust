@@ -12,7 +12,10 @@ pub struct Chain {
 
 impl Chain {
     pub fn from_points(points: Vec<Pt>) -> Chain {
-        Chain { points, arcs: Vec::new() }
+        Chain {
+            points,
+            arcs: Vec::new(),
+        }
     }
 
     pub fn push(&mut self, p: Pt) {
@@ -55,7 +58,11 @@ impl Chain {
         for (i, &p) in self.points.iter().enumerate() {
             f(p);
             if let Some(&(_, mid)) = arcs.next_if(|a| a.0 as usize == i) {
-                let arc = Arc { start: p, mid, end: self.points[i + 1] };
+                let arc = Arc {
+                    start: p,
+                    mid,
+                    end: self.points[i + 1],
+                };
                 let pts = arc.points(tolerance);
                 pts[1..pts.len() - 1].iter().for_each(|&q| f(q));
             }
@@ -72,15 +79,28 @@ impl Chain {
         let mut r = Rect::of(self.points.iter().copied());
         for &(i, mid) in &self.arcs {
             let i = i as usize;
-            r = r.union(Arc { start: self.points[i], mid, end: self.points[i + 1] }.bounds());
+            r = r.union(
+                Arc {
+                    start: self.points[i],
+                    mid,
+                    end: self.points[i + 1],
+                }
+                .bounds(),
+            );
         }
         r
     }
 
     /// Area in nm², ignoring the bulge of arcs. Positive when clockwise on screen.
     pub fn signed_area(&self) -> f64 {
-        let Some(&origin) = self.points.first() else { return 0.0 };
+        let Some(&origin) = self.points.first() else {
+            return 0.0;
+        };
         let rel = |p: Pt| (p - origin).vec();
-        self.points.windows(2).map(|w| rel(w[0]).cross(rel(w[1]))).sum::<f64>() / 2.0
+        self.points
+            .windows(2)
+            .map(|w| rel(w[0]).cross(rel(w[1])))
+            .sum::<f64>()
+            / 2.0
     }
 }

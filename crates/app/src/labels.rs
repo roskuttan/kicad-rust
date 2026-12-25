@@ -76,7 +76,9 @@ impl App {
     }
 
     fn pad_labels(&self, out: &mut Vec<Label>) {
-        let (Some(doc), Some(top)) = (&self.doc, self.top_copper()) else { return };
+        let (Some(doc), Some(top)) = (&self.doc, self.top_copper()) else {
+            return;
+        };
         let (scale, seen) = (self.camera.scale(), self.seen());
         let selected: HashSet<Target> = doc.selection.iter().copied().collect();
         let least = (SMALLEST * self.ui.scale) as f64 / scale;
@@ -112,7 +114,9 @@ impl App {
                 let net = short(doc.net_name(p.net));
                 let (f, i) = n.index;
                 let lit = selected.contains(&Target::Footprint(f))
-                    || doc.pad_item(f, i).is_some_and(|i| selected.contains(&Target::Item(i)));
+                    || doc
+                        .pad_item(f, i)
+                        .is_some_and(|i| selected.contains(&Target::Item(i)));
                 let place = self.camera.to_screen([at.x, at.y]);
                 let two = !net.is_empty() && size[1] > (SMALLEST * 2.6 * self.ui.scale) as f64;
                 let height = size[1] * if two { 0.38 } else { 0.6 };
@@ -125,7 +129,14 @@ impl App {
                             (place[0] - along[1] as f64 * shift) as f32,
                             (place[1] + along[0] as f64 * shift) as f32,
                         ];
-                        out.push(Label { at, along, text: text.to_owned(), size, net: p.net, lit });
+                        out.push(Label {
+                            at,
+                            along,
+                            text: text.to_owned(),
+                            size,
+                            net: p.net,
+                            lit,
+                        });
                     }
                 };
                 if two {
@@ -142,21 +153,33 @@ impl App {
         let Some(doc) = &self.doc else { return false };
         let [x, y] = self.camera.to_board(at.map(f64::from));
         let mut found = false;
-        doc.index.near(&doc.scene, Surface::Layer(layer), pt(round(x), round(y)), 0.0, |h| {
-            found |= matches!(doc.item(h.item).source, Source::Pad { .. });
-        });
+        doc.index.near(
+            &doc.scene,
+            Surface::Layer(layer),
+            pt(round(x), round(y)),
+            0.0,
+            |h| {
+                found |= matches!(doc.item(h.item).source, Source::Pad { .. });
+            },
+        );
         found
     }
 
     fn track_labels(&self, out: &mut Vec<Label>) {
-        let (Some(doc), Some(top)) = (&self.doc, self.top_copper()) else { return };
+        let (Some(doc), Some(top)) = (&self.doc, self.top_copper()) else {
+            return;
+        };
         let (scale, seen) = (self.camera.scale(), self.seen());
         let k = self.ui.scale;
         let [w, h] = self.camera.size().map(|v| v as f32);
         let screen = Area::new(0.0, 0.0, w, h);
         let selected: HashSet<Target> = doc.selection.iter().copied().collect();
         let least = (SMALLEST * k) as f64 / FILL / scale;
-        for n in doc.wide_tracks.iter().take_while(|n| n.width as f64 >= least) {
+        for n in doc
+            .wide_tracks
+            .iter()
+            .take_while(|n| n.width as f64 >= least)
+        {
             if !n.bounds.touches(&seen) {
                 continue;
             }
@@ -164,9 +187,17 @@ impl App {
             if t.layer != top {
                 continue;
             }
-            let Some(size) = self.letter_size(t.width as f64 * scale * FILL) else { continue };
-            let on = |p: Pt| self.camera.to_screen([p.x as f64, p.y as f64]).map(|v| v as f32);
-            let Some((a, b)) = inside(on(t.start), on(t.end), screen) else { continue };
+            let Some(size) = self.letter_size(t.width as f64 * scale * FILL) else {
+                continue;
+            };
+            let on = |p: Pt| {
+                self.camera
+                    .to_screen([p.x as f64, p.y as f64])
+                    .map(|v| v as f32)
+            };
+            let Some((a, b)) = inside(on(t.start), on(t.end), screen) else {
+                continue;
+            };
             let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
             let length = dx.hypot(dy);
             let name = short(doc.net_name(t.net));
@@ -184,11 +215,20 @@ impl App {
                     return None;
                 }
                 let point = |t: f32| [a[0] + dx * t, a[1] + dy * t];
-                let free = [t - half, t, t + half].into_iter().all(|t| !self.on_pad(top, point(t)));
+                let free = [t - half, t, t + half]
+                    .into_iter()
+                    .all(|t| !self.on_pad(top, point(t)));
                 free.then(|| point(t))
             });
             if let Some(at) = place {
-                out.push(Label { at, along, text: name.to_owned(), size, net: t.net, lit });
+                out.push(Label {
+                    at,
+                    along,
+                    text: name.to_owned(),
+                    size,
+                    net: t.net,
+                    lit,
+                });
             }
         }
     }

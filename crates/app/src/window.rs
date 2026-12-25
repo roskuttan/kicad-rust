@@ -85,7 +85,10 @@ impl Shell {
         // Colours are mixed as they are on screen, so the window must not convert them.
         let formats = surface.get_capabilities(&adapter).formats;
         if let Some(plain) = formats.iter().find(|f| {
-            matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm)
+            matches!(
+                f,
+                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+            )
         }) {
             config.format = *plain;
         }
@@ -103,7 +106,15 @@ impl Shell {
         if let Some(file) = &self.file {
             app.open(file.clone());
         }
-        Ok(Open { window, surface, config, stage, app, events: Vec::new(), choosing: false })
+        Ok(Open {
+            window,
+            surface,
+            config,
+            stage,
+            app,
+            events: Vec::new(),
+            choosing: false,
+        })
     }
 }
 
@@ -121,8 +132,10 @@ impl Open {
             // Hidden or busy: the system asks again when there is something to see.
             _ => return None,
         };
-        let more =
-            self.app.draw(&mut self.stage, &texture.texture.create_view(&Default::default()));
+        let more = self.app.draw(
+            &mut self.stage,
+            &texture.texture.create_view(&Default::default()),
+        );
         self.window.pre_present_notify();
         self.stage.queue().present(texture);
         self.window.set_cursor(match self.app.ui.cursor {
@@ -283,8 +296,16 @@ fn translate(event: WindowEvent) -> Option<Event> {
 }
 
 fn mods(m: ModifiersState) -> input::Mods {
-    let command = if cfg!(target_os = "macos") { m.super_key() } else { m.control_key() };
-    input::Mods { command, shift: m.shift_key(), alt: m.alt_key() }
+    let command = if cfg!(target_os = "macos") {
+        m.super_key()
+    } else {
+        m.control_key()
+    };
+    input::Mods {
+        command,
+        shift: m.shift_key(),
+        alt: m.alt_key(),
+    }
 }
 
 fn key(key: &Pressed) -> Option<Key> {

@@ -10,8 +10,9 @@ ecad-app: opens a KiCad board in a window
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let file = args.next().map(PathBuf::from);
-    let wants_help =
-        file.as_ref().is_some_and(|f| f.as_os_str().to_string_lossy().starts_with('-'));
+    let wants_help = file
+        .as_ref()
+        .is_some_and(|f| f.as_os_str().to_string_lossy().starts_with('-'));
     if wants_help || args.next().is_some() {
         print!("{HELP}");
         return ExitCode::from(2);

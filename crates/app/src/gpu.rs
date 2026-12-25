@@ -158,7 +158,11 @@ impl Stage {
         let window = buffer("window", 16, wgpu::BufferUsages::UNIFORM);
         let letters = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("letters"),
-            size: wgpu::Extent3d { width: ATLAS, height: ATLAS, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: ATLAS,
+                height: ATLAS,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -170,13 +174,19 @@ impl Stage {
         let grid_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("grid"),
             layout: &grid_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: grid.as_entire_binding() }],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: grid.as_entire_binding(),
+            }],
         });
         let quads_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("quads"),
             layout: &quad_layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: window.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: window.as_entire_binding(),
+                },
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(
@@ -208,7 +218,10 @@ impl Stage {
                     compilation_options: Default::default(),
                     buffers,
                 },
-                primitive: wgpu::PrimitiveState { topology, ..Default::default() },
+                primitive: wgpu::PrimitiveState {
+                    topology,
+                    ..Default::default()
+                },
                 depth_stencil: None,
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
@@ -225,7 +238,13 @@ impl Stage {
                 cache: None,
             })
         };
-        let dots = pipeline("dots", &canvas, ["everywhere", "dots"], &[Some(&grid_layout)], &[]);
+        let dots = pipeline(
+            "dots",
+            &canvas,
+            ["everywhere", "dots"],
+            &[Some(&grid_layout)],
+            &[],
+        );
         let groups = [Some(&grid_layout), Some(&picture_layout)];
         let lay = pipeline("lay", &canvas, ["everywhere", "lay"], &groups, &[]);
         let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4,
@@ -247,8 +266,11 @@ impl Stage {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let quad_buffer =
-            buffer("quads", 1024 * size_of::<Quad>() as u64, wgpu::BufferUsages::VERTEX);
+        let quad_buffer = buffer(
+            "quads",
+            1024 * size_of::<Quad>() as u64,
+            wgpu::BufferUsages::VERTEX,
+        );
         let pictures = std::array::from_fn(|_| Picture {
             model: None,
             drawn: None,
@@ -348,7 +370,9 @@ impl Stage {
     /// Draws a part again if it changed. Gives `true` if it was put off.
     fn update(&mut self, i: usize, view: &View, paints: &[Paint], opacity: f32) -> bool {
         let picture = &mut self.pictures[i];
-        let Some(model) = &picture.model else { return false };
+        let Some(model) = &picture.model else {
+            return false;
+        };
         if opacity <= 0.0 {
             return false;
         }
@@ -373,29 +397,36 @@ impl Stage {
                 Some(d) if same_size(&d.view) => (d.texture, d.bind),
                 _ => {
                     let texture = new_picture(&self.renderer.device, view);
-                    let bind = self.renderer.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("picture"),
-                        layout: &self.picture_layout,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::TextureView(&texture),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::Sampler(&self.sampler),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: picture.place.as_entire_binding(),
-                            },
-                        ],
-                    });
+                    let bind = self
+                        .renderer
+                        .device
+                        .create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("picture"),
+                            layout: &self.picture_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(&texture),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 2,
+                                    resource: picture.place.as_entire_binding(),
+                                },
+                            ],
+                        });
                     (texture, bind)
                 }
             };
-            let mut encoder = self.renderer.device.create_command_encoder(&Default::default());
-            self.renderer.draw(&mut encoder, &texture, model, view, [0.0; 4], paints);
+            let mut encoder = self
+                .renderer
+                .device
+                .create_command_encoder(&Default::default());
+            self.renderer
+                .draw(&mut encoder, &texture, model, view, [0.0; 4], paints);
             // Sent on its own, as the next part uses the renderer's buffers again.
             self.renderer.queue.submit([encoder.finish()]);
             let (at, cost) = (Instant::now(), Arc::new(AtomicU64::new(0)));
@@ -403,12 +434,20 @@ impl Stage {
             self.renderer.queue.on_submitted_work_done(move || {
                 report.store((at.elapsed().as_micros() as u64).max(1), Ordering::Relaxed);
             });
-            picture.drawn =
-                Some(Drawn { view: *view, paints: paints.to_vec(), texture, bind, at, cost });
+            picture.drawn = Some(Drawn {
+                view: *view,
+                paints: paints.to_vec(),
+                texture,
+                bind,
+                at,
+                cost,
+            });
         }
         if let Some(d) = &picture.drawn {
             let place = place(&d.view, view, opacity);
-            self.renderer.queue.write_buffer(&picture.place, 0, bytemuck::bytes_of(&place));
+            self.renderer
+                .queue
+                .write_buffer(&picture.place, 0, bytemuck::bytes_of(&place));
         }
         late
     }
@@ -416,8 +455,12 @@ impl Stage {
     fn upload(&mut self, frame: &Frame) {
         let queue = &self.renderer.queue;
         if let Some(g) = frame.grid {
-            let uniform =
-                GridUniform { color: g.color, origin: g.origin, step: g.step, radius: g.radius };
+            let uniform = GridUniform {
+                color: g.color,
+                origin: g.origin,
+                step: g.step,
+                radius: g.radius,
+            };
             queue.write_buffer(&self.grid, 0, bytemuck::bytes_of(&uniform));
         }
         let size = [frame.view.width as f32, frame.view.height as f32, 0.0, 0.0];
@@ -427,7 +470,11 @@ impl Stage {
                 wgpu::TexelCopyTextureInfo {
                     texture: &self.letters,
                     mip_level: 0,
-                    origin: wgpu::Origin3d { x: p.at[0], y: p.at[1], z: 0 },
+                    origin: wgpu::Origin3d {
+                        x: p.at[0],
+                        y: p.at[1],
+                        z: 0,
+                    },
                     aspect: wgpu::TextureAspect::All,
                 },
                 &p.pixels,
@@ -436,7 +483,11 @@ impl Stage {
                     bytes_per_row: Some(p.size[0]),
                     rows_per_image: None,
                 },
-                wgpu::Extent3d { width: p.size[0], height: p.size[1], depth_or_array_layers: 1 },
+                wgpu::Extent3d {
+                    width: p.size[0],
+                    height: p.size[1],
+                    depth_or_array_layers: 1,
+                },
             );
         }
         let bytes: &[u8] = bytemuck::cast_slice(frame.quads);
@@ -472,7 +523,11 @@ fn place(drawn: &View, now: &View, opacity: f32) -> PlaceUniform {
     ];
     let offset =
         std::array::from_fn(|i| (half[i] - half[i] * ratio + moved[i] * drawn.scale) as f32);
-    PlaceUniform { offset, scale: ratio as f32, opacity }
+    PlaceUniform {
+        offset,
+        scale: ratio as f32,
+        opacity,
+    }
 }
 
 fn new_picture(device: &wgpu::Device, view: &View) -> wgpu::TextureView {
@@ -502,9 +557,17 @@ mod tests {
     #[test]
     fn a_moved_picture_shows_the_same_board_point() {
         for flipped in [false, true] {
-            let view =
-                |x, y, scale| View { center: pt(x, y), scale, flipped, width: 1000, height: 600 };
-            let (old, new) = (view(1_000_000, 2_000_000, 1e-4), view(1_300_000, 1_500_000, 3e-4));
+            let view = |x, y, scale| View {
+                center: pt(x, y),
+                scale,
+                flipped,
+                width: 1000,
+                height: 600,
+            };
+            let (old, new) = (
+                view(1_000_000, 2_000_000, 1e-4),
+                view(1_300_000, 1_500_000, 3e-4),
+            );
             let side = if flipped { -1.0 } else { 1.0 };
             let pixel = |v: &View, p: [f64; 2]| {
                 [
