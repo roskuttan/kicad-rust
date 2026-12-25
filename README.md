@@ -10,19 +10,21 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `board` | The board data model |
 | `edit` | Undo and other things that all editors share |
 | `schematic` | Schematic pages and their editing, the sheet hierarchy, and nets under KiCad's names |
+| `rules` | Net classes and design rules, and what they mean for actual items |
 | `text` | KiCad's stroke font |
 | `scene`, `render` | Turns a board into shapes and draws them with the GPU |
 | `app` | The desktop window: look around a board, search it, move parts with their tracks, change things, and save |
 | `poly` | Joins, cuts and grows polygons, with the same points as KiCad |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `cli` | The `ecad` command |
-| `compare` | Compares our drawings and nets with those of the real KiCad |
+| `compare` | Compares our drawings, nets and design rules with those of the real KiCad |
 
 ```sh
 cargo run --release -p ecad-app -- board.kicad_pcb
 cargo run --release -p ecad-cli -- draw board.kicad_pcb board.png
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
 cargo run --release -p ecad-compare -- --nets path/to/projects
+cargo run --release -p ecad-compare -- --rules path/to/boards
 ```
 
 Licensed under the GNU GPL, version 3 or later, like KiCad.

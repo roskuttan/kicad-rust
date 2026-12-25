@@ -1,0 +1,451 @@
+Makes `kicad-cli pcb drc` write down what its design rules say, for `ecad-compare --rules`.
+For KiCad's master branch at 66dc8bce3cc5eda1d88fc2b71d4c55594890e2d2: `git apply kicad-probe.patch`.
+
+diff --git a/pcbnew/drc/drc_engine.h b/pcbnew/drc/drc_engine.h
+index 62e423ba..c96f6e88 100644
+--- a/pcbnew/drc/drc_engine.h
++++ b/pcbnew/drc/drc_engine.h
+@@ -416,7 +416,7 @@ protected:
+     static bool pendingViolationLess( const std::unique_ptr<PENDING_VIOLATION>& a,
+                                       const std::unique_ptr<PENDING_VIOLATION>& b );
+ 
+-protected:
++public:
+     BOARD_DESIGN_SETTINGS*     m_designSettings;
+     BOARD*                     m_board;
+     DS_PROXY_VIEW_ITEM*        m_drawingSheet;
+diff --git a/pcbnew/ecad_probe.inc b/pcbnew/ecad_probe.inc
+new file mode 100644
+index 00000000..c88dc5a4
+--- /dev/null
++++ b/pcbnew/ecad_probe.inc
+@@ -0,0 +1,391 @@
++// Writes down what the rule engine answers, for a comparison with other programs. Not part of KiCad.
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
++#include <sstream>
++#include <drc/drc_rule_condition.h>
++#include <drc/drc_rule.h>
++#include <pcbexpr_evaluator.h>
++#include <project/net_settings.h>
++#include <netclass.h>
++#include <properties/property_mgr.h>
++#include <advanced_config.h>
++#include <geometry/shape_compound.h>
++#include <geometry/shape_segment.h>
++#include <layer_range.h>
++
++namespace ECAD_PROBE
++{
++static uint64_t mix( uint64_t x )
++{
++    x += 0x9e3779b97f4a7c15ULL;
++    x = ( x ^ ( x >> 30 ) ) * 0xbf58476d1ce4e5b9ULL;
++    x = ( x ^ ( x >> 27 ) ) * 0x94d049bb133111ebULL;
++    return x ^ ( x >> 31 );
++}
++
++static std::string esc( const wxString& s )
++{
++    std::string out;
++    for( char c : std::string( s.ToUTF8() ) )
++    {
++        if( c == '\n' ) out += "\\n";
++        else if( c == '\t' ) out += "\\t";
++        else if( c == '\\' ) out += "\\\\";
++        else out += c;
++    }
++    return out;
++}
++
++static std::string mm( const MINOPTMAX<int>& v )
++{
++    std::string s;
++    s += v.HasMin() ? std::to_string( v.Min() ) : "-";
++    s += ":";
++    s += v.HasOpt() ? std::to_string( v.Opt() ) : "-";
++    s += ":";
++    s += v.HasMax() ? std::to_string( v.Max() ) : "-";
++    return s;
++}
++
++static std::string opts( const DRC_CONSTRAINT& c )
++{
++    std::string s;
++    s += c.GetOption( DRC_CONSTRAINT::OPTIONS::SKEW_WITHIN_DIFF_PAIRS ) ? 'w' : '-';
++    s += c.GetOption( DRC_CONSTRAINT::OPTIONS::SPACE_DOMAIN ) ? 's' : '-';
++    s += c.GetOption( DRC_CONSTRAINT::OPTIONS::TIME_DOMAIN ) ? 't' : '-';
++    return s;
++}
++
++static std::string show( const DRC_CONSTRAINT& c )
++{
++    std::ostringstream o;
++    o << (int) c.m_Type << '\t' << mm( c.GetValue() ) << '\t' << c.m_DisallowFlags << '\t'
++      << (int) c.m_ZoneConnection << '\t' << opts( c ) << '\t' << (int) c.GetSeverity() << '\t'
++      << esc( c.GetName() );
++    return o.str();
++}
++
++static std::string value( LIBEVAL::VALUE* v )
++{
++    if( !v ) return "none";
++    switch( v->GetType() )
++    {
++    case LIBEVAL::VT_STRING: return "s:" + esc( v->AsString() );
++    case LIBEVAL::VT_NUMERIC: { char b[64]; snprintf( b, 64, "n:%.17g", v->AsDouble() ); return b; }
++    case LIBEVAL::VT_NULL: return "null";
++    default: return "undef";
++    }
++}
++
++static void run( BOARD* brd, std::shared_ptr<DRC_ENGINE> eng, const char* path, const wxString& err )
++{
++    // What the checks prepare before they start.
++    for( FOOTPRINT* footprint : brd->Footprints() )
++    {
++        footprint->BuildCourtyardCaches();
++        footprint->BuildNetTieCache();
++    }
++
++    std::ofstream out( path );
++    BOARD_DESIGN_SETTINGS& bds = brd->GetDesignSettings();
++
++    out << "engine\t" << ( eng->RulesValid() ? 1 : 0 ) << '\t' << esc( err ) << '\n';
++    out << "setup\t" << bds.m_MinClearance << ' ' << bds.m_MinConn << ' ' << bds.m_TrackMinWidth << ' '
++        << bds.m_ViasMinAnnularWidth << ' ' << bds.m_ViasMinSize << ' ' << bds.m_MinThroughDrill << ' '
++        << bds.m_MicroViasMinSize << ' ' << bds.m_MicroViasMinDrill << ' ' << bds.m_CopperEdgeClearance << ' '
++        << bds.m_HoleClearance << ' ' << bds.m_HoleToHoleMin << ' ' << bds.m_SilkClearance << ' '
++        << bds.m_MinResolvedSpokes << ' ' << bds.m_MinSilkTextHeight << ' ' << bds.m_MinSilkLineWidth << ' '
++        << bds.m_MinGrooveWidth << ' ' << bds.m_MaxError << ' ' << bds.m_SolderMaskToCopperClearance << ' '
++        << bds.m_ZoneKeepExternalFillets << ' ' << bds.m_UseHeightForLengthCalcs << ' '
++        << bds.m_SolderMaskExpansion << ' ' << bds.m_SolderMaskMinWidth << ' ' << bds.m_SolderPasteMargin << ' '
++        << bds.m_SolderPasteMarginRatio << ' ' << bds.m_AllowSoldermaskBridgesInFPs << '\n';
++
++    for( const auto& [code, sev] : bds.m_DRCSeverities )
++    {
++        std::shared_ptr<DRC_ITEM> it = DRC_ITEM::Create( code );
++        if( it )
++            out << "severity\t" << esc( it->GetSettingsKey() ) << '\t' << (int) sev << '\n';
++    }
++
++    auto cls = [&]( const char* tag, const wxString& key, NETCLASS* nc )
++    {
++        auto o = []( bool has, int v ) { return has ? std::to_string( v ) : std::string( "-" ); };
++        out << tag << '\t' << esc( key ) << '\t' << esc( nc->GetName() ) << '\t' << nc->GetPriority() << '\t'
++            << o( nc->HasClearance(), nc->HasClearance() ? nc->GetClearance() : 0 ) << ' '
++            << o( nc->HasTrackWidth(), nc->HasTrackWidth() ? nc->GetTrackWidth() : 0 ) << ' '
++            << o( nc->HasViaDiameter(), nc->HasViaDiameter() ? nc->GetViaDiameter() : 0 ) << ' '
++            << o( nc->HasViaDrill(), nc->HasViaDrill() ? nc->GetViaDrill() : 0 ) << ' '
++            << o( nc->HasuViaDiameter(), nc->HasuViaDiameter() ? nc->GetuViaDiameter() : 0 ) << ' '
++            << o( nc->HasuViaDrill(), nc->HasuViaDrill() ? nc->GetuViaDrill() : 0 ) << ' '
++            << o( nc->HasDiffPairWidth(), nc->HasDiffPairWidth() ? nc->GetDiffPairWidth() : 0 ) << ' '
++            << o( nc->HasDiffPairGap(), nc->HasDiffPairGap() ? nc->GetDiffPairGap() : 0 ) << ' '
++            << o( nc->HasDiffPairViaGap(), nc->HasDiffPairViaGap() ? nc->GetDiffPairViaGap() : 0 ) << '\t'
++            << esc( nc->GetTuningProfile() ) << '\n';
++    };
++
++    cls( "class", "Default", bds.m_NetSettings->GetDefaultNetclass().get() );
++    for( const auto& [name, nc] : bds.m_NetSettings->GetNetclasses() )
++        cls( "class", name, nc.get() );
++
++    std::map<wxString, NETINFO_ITEM*> nets;
++    for( NETINFO_ITEM* n : brd->GetNetInfo() )
++        nets[n->GetNetname()] = n;
++    for( auto& [name, n] : nets )
++        cls( "net", name, n->GetNetClass() );
++
++    for( const std::shared_ptr<DRC_RULE>& r : eng->m_rules )
++    {
++        out << "rule\t" << esc( r->m_Name ) << '\t' << ( r->IsImplicit() ? 1 : 0 ) << '\t'
++            << (int) r->m_Severity << '\t' << esc( r->m_LayerSource ) << '\t';
++        for( PCB_LAYER_ID l : r->m_LayerCondition.Seq() )
++            out << (int) l << ',';
++        out << '\t' << ( r->m_Condition ? esc( r->m_Condition->GetExpression() ) : "" ) << '\n';
++        for( const DRC_CONSTRAINT& c : r->m_Constraints )
++            out << "  con\t" << (int) c.m_Type << '\t' << mm( c.GetValue() ) << '\t' << c.m_DisallowFlags << '\t'
++                << (int) c.m_ZoneConnection << '\t' << opts( c ) << '\t' << esc( c.m_ReferenceLayer ) << '\t'
++                << esc( c.m_ReferenceNet ) << '\t' << ( c.m_Test ? esc( c.m_Test->GetExpression() ) : "" ) << '\n';
++    }
++
++    // Every item, sorted by id so both programs agree on the numbering.
++    std::map<std::string, BOARD_ITEM*> byId;
++    auto add = [&]( BOARD_ITEM* i ) { byId.emplace( std::string( i->m_Uuid.AsString().ToUTF8() ), i ); };
++    for( PCB_TRACK* t : brd->Tracks() ) add( t );
++    for( ZONE* z : brd->Zones() ) add( z );
++    for( BOARD_ITEM* d : brd->Drawings() ) add( d );
++    for( FOOTPRINT* f : brd->Footprints() )
++    {
++        add( f );
++        for( PAD* p : f->Pads() ) add( p );
++        for( ZONE* z : f->Zones() ) add( z );
++        for( BOARD_ITEM* g : f->GraphicalItems() ) add( g );
++        for( PCB_FIELD* g : f->GetFields() ) add( g );
++    }
++    std::vector<BOARD_ITEM*> items;
++    for( auto& [id, i] : byId ) items.push_back( i );
++    std::map<BOARD_ITEM*, size_t> index;
++    for( size_t i = 0; i < items.size(); ++i )
++    {
++        index[items[i]] = i;
++        out << "item\t" << i << '\t' << std::string( items[i]->m_Uuid.AsString().ToUTF8() ) << '\t'
++            << (int) items[i]->Type() << '\t' << (int) items[i]->GetLayer() << '\t'
++            << esc( items[i]->GetClass() ) << '\n';
++    }
++
++    const char* limEnv = getenv( "ECAD_PROBE_PAIRS" );
++    size_t      lim = limEnv ? atoi( limEnv ) : 2000;
++    size_t      n = items.size();
++    if( n == 0 ) { out << "end\n"; out.close(); std::_Exit( 0 ); }
++
++    std::vector<std::pair<size_t, size_t>> pairs;
++    if( n * n <= lim )
++    {
++        for( size_t a = 0; a < n; ++a ) for( size_t b = 0; b < n; ++b ) if( a != b ) pairs.emplace_back( a, b );
++    }
++    else
++    {
++        for( size_t i = 0; pairs.size() < lim && i < lim * 4; ++i )
++        {
++            size_t a = mix( 2 * i ) % n, b = mix( 2 * i + 1 ) % n;
++            if( a != b ) pairs.emplace_back( a, b );
++        }
++    }
++
++    auto layersOf = [&]( BOARD_ITEM* a )
++    {
++        std::vector<int> l = { F_Cu, B_Cu };
++        if( a->GetLayer() != F_Cu && a->GetLayer() != B_Cu ) l.push_back( a->GetLayer() );
++        return l;
++    };
++
++    if( !getenv( "ECAD_PROBE_NO_EVAL" ) )
++    {
++        const int one[] = { HOLE_SIZE_CONSTRAINT, TEXT_HEIGHT_CONSTRAINT, LINE_WIDTH_CONSTRAINT, TRACK_WIDTH_CONSTRAINT,
++                            TRACK_ANGLE_CONSTRAINT, TRACK_SEGMENT_LENGTH_CONSTRAINT, CONNECTION_WIDTH_CONSTRAINT,
++                            ANNULAR_WIDTH_CONSTRAINT, VIA_DIAMETER_CONSTRAINT, MIN_RESOLVED_SPOKES_CONSTRAINT,
++                            DISALLOW_CONSTRAINT, SOLDER_MASK_EXPANSION_CONSTRAINT, SOLDER_PASTE_ABS_MARGIN_CONSTRAINT,
++                            SOLDER_PASTE_REL_MARGIN_CONSTRAINT, VIA_DANGLING_CONSTRAINT, BRIDGED_MASK_CONSTRAINT,
++                            VIA_COUNT_CONSTRAINT, LENGTH_CONSTRAINT, CLEARANCE_CONSTRAINT };
++        size_t step = std::max<size_t>( 1, n * std::size( one ) * 2 / ( lim * 10 + 1 ) );
++        for( size_t i = 0; i < n; i += step )
++        {
++            for( int t : one )
++            {
++                for( int l : layersOf( items[i] ) )
++                {
++                    DRC_CONSTRAINT c = eng->EvalRules( (DRC_CONSTRAINT_T) t, items[i], nullptr, (PCB_LAYER_ID) l );
++                    out << "one\t" << t << '\t' << i << '\t' << l << '\t' << show( c ) << '\n';
++                }
++            }
++        }
++
++        const int two[] = { CLEARANCE_CONSTRAINT, HOLE_CLEARANCE_CONSTRAINT, HOLE_TO_HOLE_CONSTRAINT,
++                            EDGE_CLEARANCE_CONSTRAINT, COURTYARD_CLEARANCE_CONSTRAINT, SILK_CLEARANCE_CONSTRAINT,
++                            PHYSICAL_CLEARANCE_CONSTRAINT, PHYSICAL_HOLE_CLEARANCE_CONSTRAINT, DIFF_PAIR_GAP_CONSTRAINT,
++                            CREEPAGE_CONSTRAINT, SKEW_CONSTRAINT, MAX_UNCOUPLED_CONSTRAINT };
++        for( auto [a, b] : pairs )
++        {
++            for( int t : two )
++            {
++                for( int l : layersOf( items[a] ) )
++                {
++                    DRC_CONSTRAINT c = eng->EvalRules( (DRC_CONSTRAINT_T) t, items[a], items[b], (PCB_LAYER_ID) l );
++                    out << "two\t" << t << '\t' << a << '\t' << b << '\t' << l << '\t' << show( c ) << '\n';
++                }
++            }
++        }
++
++        std::vector<size_t> pads, zones;
++        for( size_t i = 0; i < n; ++i )
++        {
++            if( items[i]->Type() == PCB_PAD_T ) pads.push_back( i );
++            if( items[i]->Type() == PCB_ZONE_T && !static_cast<ZONE*>( items[i] )->GetIsRuleArea() ) zones.push_back( i );
++        }
++        if( !pads.empty() && !zones.empty() )
++        {
++            size_t tot = pads.size() * zones.size();
++            size_t st = std::max<size_t>( 1, tot / lim );
++            for( size_t k = 0; k < tot; k += st )
++            {
++                size_t a = pads[k % pads.size()], b = zones[k / pads.size()];
++                PCB_LAYER_ID l = static_cast<ZONE*>( items[b] )->GetFirstLayer();
++                DRC_CONSTRAINT c = eng->EvalZoneConnection( items[a], items[b], l );
++                out << "zc\t" << ZONE_CONNECTION_CONSTRAINT << '\t' << a << '\t' << b << '\t' << (int) l << '\t' << show( c ) << '\n';
++                for( int t : { ZONE_CONNECTION_CONSTRAINT, THERMAL_RELIEF_GAP_CONSTRAINT, THERMAL_SPOKE_WIDTH_CONSTRAINT } )
++                {
++                    c = eng->EvalRules( (DRC_CONSTRAINT_T) t, items[a], items[b], l );
++                    out << "two\t" << t << '\t' << a << '\t' << b << '\t' << (int) l << '\t' << show( c ) << '\n';
++                }
++            }
++        }
++    }
++
++    if( const char* pf = getenv( "ECAD_PROBE_PROPS" ) )
++    {
++        std::set<wxString> names;
++        std::ifstream in( pf );
++        std::string line;
++        while( std::getline( in, line ) ) if( !line.empty() ) names.insert( wxString::FromUTF8( line ) );
++        if( names.empty() )
++        {
++            for( const auto& cls : PROPERTY_MANAGER::Instance().GetAllClasses() )
++                for( PROPERTY_BASE* p : cls.properties )
++                {
++                    wxString nm = p->Name();
++                    nm.Replace( wxT( " " ), wxT( "_" ) );
++                    names.insert( nm );
++                }
++        }
++        size_t step = std::max<size_t>( 1, n * names.size() / ( lim * 10 + 1 ) );
++        for( const wxString& nm : names )
++        {
++            PCBEXPR_UCODE code;
++            std::unique_ptr<LIBEVAL::VAR_REF> ref = code.CreateVarRef( wxT( "A" ), nm );
++            if( !ref ) { out << "prop\t" << esc( nm ) << "\tnoref\n"; continue; }
++            for( size_t i = 0; i < n; i += step )
++            {
++                PCBEXPR_CONTEXT ctx( 0, F_Cu );
++                ctx.SetItems( items[i], nullptr );
++                out << "prop\t" << esc( nm ) << '\t' << i << '\t' << value( ref->GetValue( &ctx ) ) << '\n';
++            }
++        }
++    }
++
++    if( const char* ef = getenv( "ECAD_PROBE_EXPR" ) )
++    {
++        std::ifstream in( ef );
++        std::string line;
++        while( std::getline( in, line ) )
++        {
++            size_t tab = line.find( '\t' );
++            if( tab == std::string::npos ) continue;
++            int t = atoi( line.substr( 0, tab ).c_str() );
++            wxString e = wxString::FromUTF8( line.substr( tab + 1 ) );
++            DRC_RULE_CONDITION cond( e );
++            WX_STRING_REPORTER rep;
++            bool ok = cond.Compile( &rep );
++            out << "expr\t" << line << '\t' << ( ok ? 1 : 0 ) << '\t' << esc( rep.GetMessages() ) << '\t';
++            if( ok )
++            {
++                for( auto [a, b] : pairs )
++                    out << ( cond.EvaluateFor( items[a], items[b], t, F_Cu ) ? '1' : '0' );
++            }
++            out << '\n';
++        }
++    }
++    if( const char* hf = getenv( "ECAD_PROBE_HITS" ) )
++    {
++        // Shapes of the items, and how close neighbours are to each other.
++        size_t most = std::max( 1, atoi( hf ) );
++        auto   box = [&]( const SHAPE* s ) -> std::string
++        {
++            if( !s || s->Type() == SH_NULL ) return "-";
++            if( s->Type() == SH_COMPOUND && static_cast<const SHAPE_COMPOUND*>( s )->Size() == 0 ) return "-";
++            BOX2I b = s->BBox();
++            return std::to_string( b.GetLeft() ) + ' ' + std::to_string( b.GetTop() ) + ' '
++                   + std::to_string( b.GetRight() ) + ' ' + std::to_string( b.GetBottom() );
++        };
++        struct ENTRY { size_t item; std::shared_ptr<SHAPE> shape; BOX2I bbox; };
++        size_t perLayer = most / 8 + 1;
++        for( PCB_LAYER_ID l : LSET::AllLayersMask().Seq() )
++        {
++            std::vector<ENTRY> on;
++            for( size_t i = 0; i < n; ++i )
++            {
++                if( !items[i]->IsOnLayer( l ) || items[i]->Type() == PCB_FOOTPRINT_T ) continue;
++                std::shared_ptr<SHAPE> s = items[i]->GetEffectiveShape( l );
++                if( !s ) continue;
++                if( on.size() < most )
++                    out << "shape\t" << i << '\t' << (int) l << '\t' << (int) s->Type() << '\t' << box( s.get() ) << '\n';
++                if( box( s.get() ) != "-" ) on.push_back( { i, s, s->BBox() } );
++            }
++            std::sort( on.begin(), on.end(), []( const ENTRY& a, const ENTRY& b )
++                       { return std::pair( a.bbox.GetLeft(), a.item ) < std::pair( b.bbox.GetLeft(), b.item ); } );
++            size_t count = 0;
++            size_t step = std::max<size_t>( 1, on.size() * 4 / perLayer );
++            for( size_t i = 0; i < on.size() && count < perLayer; i += step )
++            {
++                size_t of = 0;
++                for( size_t j = i + 1; j < on.size() && of < 12; ++j )
++                {
++                    int  clearance = (int) ( mix( i * 31 + j ) % 1500000 );
++                    BOX2I near = on[i].bbox;
++                    near.Inflate( clearance );
++                    if( on[j].bbox.GetLeft() > near.GetRight() ) break;
++                    if( !near.Intersects( on[j].bbox ) ) continue;
++                    const ENTRY& a = ( mix( j ) & 1 ) ? on[i] : on[j];
++                    const ENTRY& b = ( mix( j ) & 1 ) ? on[j] : on[i];
++                    int      actual = -1;
++                    VECTOR2I at;
++                    bool     hit = a.shape->Collide( b.shape.get(), clearance, &actual, &at );
++                    out << "hit\t" << a.item << '\t' << b.item << '\t' << (int) l << '\t' << clearance << '\t'
++                        << ( hit ? 1 : 0 ) << '\t' << ( hit ? actual : 0 ) << '\t' << ( hit ? at.x : 0 ) << ' '
++                        << ( hit ? at.y : 0 ) << '\n';
++                    ++count; ++of;
++                }
++            }
++        }
++        for( size_t i = 0; i < n; ++i )
++        {
++            if( !items[i]->HasHole() ) continue;
++            std::shared_ptr<SHAPE_SEGMENT> h = items[i]->GetEffectiveHoleShape();
++            out << "hole\t" << i << '\t' << h->GetSeg().A.x << ' ' << h->GetSeg().A.y << ' ' << h->GetSeg().B.x << ' '
++                << h->GetSeg().B.y << ' ' << h->GetWidth() << '\n';
++        }
++        for( size_t i = 0; i < n; ++i )
++        {
++            if( items[i]->Type() != PCB_FOOTPRINT_T ) continue;
++            FOOTPRINT* f = static_cast<FOOTPRINT*>( items[i] );
++            for( PCB_LAYER_ID l : { F_CrtYd, B_CrtYd } )
++            {
++                const SHAPE_POLY_SET& c = f->GetCourtyard( l );
++                out << "court\t" << i << '\t' << (int) l << '\t' << c.OutlineCount() << '\t' << c.TotalVertices() << '\t'
++                    << ( c.OutlineCount() ? box( &c ) : "-" ) << '\n';
++            }
++        }
++    }
++    out << "end\n";
++    out.close();
++    std::_Exit( 0 );
++}
++}
+diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
+index 49aad308..25e9dec4 100644
+--- a/pcbnew/pcbnew_jobs_handler.cpp
++++ b/pcbnew/pcbnew_jobs_handler.cpp
+@@ -2924,6 +2924,8 @@ int PCBNEW_JOBS_HANDLER::doFpExportSvg( JOB_FP_EXPORT_SVG* aSvgJob, const FOOTPR
+ }
+ 
+ 
++#include "ecad_probe.inc"
++
+ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+ {
+     JOB_PCB_DRC* drcJob = dynamic_cast<JOB_PCB_DRC*>( aJob );
+@@ -3018,12 +3020,24 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+     }
+     catch( const IO_ERROR& error )
+     {
++        if( const char* probe = getenv( "ECAD_PROBE" ) )
++        {
++            ECAD_PROBE::run( brd, drcEngine, probe, error.What() );
++            return CLI::EXIT_CODES::OK;
++        }
++
+         m_reporter->Report( _( "DRC incomplete: could not compile custom design rules." )
+                                    + wxS( "\n" ) + error.What() + wxS( "\n" ),
+                            RPT_SEVERITY_ERROR );
+         return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
+     }
+ 
++    if( const char* probe = getenv( "ECAD_PROBE" ) )
++    {
++        ECAD_PROBE::run( brd, drcEngine, probe, wxEmptyString );
++        return CLI::EXIT_CODES::OK;
++    }
++
+     std::unique_ptr<DS_PROXY_VIEW_ITEM> drawingSheet( getDrawingSheetProxyView( brd ) );
+     drcEngine->SetDrawingSheet( drawingSheet.get() );
+     wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetDrawingSheet, nullptr );
