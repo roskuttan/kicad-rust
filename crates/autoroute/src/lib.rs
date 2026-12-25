@@ -162,6 +162,9 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         if open.len() <= hopeless || watch.is_stopped() {
             return Ok(best.unwrap());
         }
+        for o in &open {
+            router.say(|| format!("open: net {} {} from {:?} to {:?} impossible {}", o.net.0, board.nets[o.net.0 as usize], o.from, o.to, o.is_impossible));
+        }
         // Without the pairs that are closest, there may be room.
         let before = made.len();
         for o in &open {

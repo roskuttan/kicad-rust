@@ -62,7 +62,7 @@ pub struct Net {
     /// Of supplies and grounds.
     pub power: Option<Power>,
     /// The other net of its pair, and how close their tracks may come.
-    pub partner: Option<(u32, f64)>,
+    pub partner: Option<Partner>,
     /// The number of the pair, for a net that stands for both of its lines.
     pub of_pair: Option<usize>,
     /// Layers that it must not use.
@@ -154,6 +154,14 @@ impl Pin {
 pub struct Gap {
     pub track: f64,
     pub via: f64,
+}
+
+/// The other net of a pair, and how far tracks have to stay away from its tracks and pads.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Partner {
+    pub net: u32,
+    pub track: f64,
+    pub pad: f64,
 }
 
 /// Something that does not move and is in the way of other nets.
@@ -553,7 +561,7 @@ impl Task {
         task.pairs = pairs::find(board, &intent, &r.checker, &task.layers, stack, with_planes);
         for p in &task.pairs {
             for (a, b) in [(0, 1), (1, 0)] {
-                task.nets[p.nets[a] as usize].partner = Some((p.nets[b], p.clearance));
+                task.nets[p.nets[a] as usize].partner = Some(Partner { net: p.nets[b], track: p.clearance, pad: p.pad_clearance });
             }
         }
         task.find_necks();

@@ -260,13 +260,19 @@ impl Splitter<'_> {
         if self.pair.is_fast {
             self.make_even(&mut paths, m, &sides, &halves);
         }
+        // Tracks in pads next to them may need more room than the pads.
+        let at_pads = m.gates.map(|g| {
+            let halves = [g.half, (g.half + class.thinnest / 2.0) / 2.0, class.thinnest / 2.0];
+            let fits = |&half: &f64| (0..2).all(|line| self.fits(line, g.layer, half, &g.fans[line]));
+            halves.into_iter().find(fits).unwrap_or(g.half)
+        });
         let mut out: Lines = [Vec::new(), Vec::new()];
         for line in 0..2 {
             for (i, path) in paths[line].iter().enumerate() {
                 out[line].extend(path.windows(2).map(|w| self.piece(line, m.legs[i].0, halves(i), w[0], w[1])));
             }
-            for g in m.gates {
-                out[line].extend(g.fans[line].windows(2).map(|w| self.piece(line, g.layer, g.half, w[0], w[1])));
+            for (g, half) in m.gates.iter().zip(at_pads) {
+                out[line].extend(g.fans[line].windows(2).map(|w| self.piece(line, g.layer, half, w[0], w[1])));
             }
             for (at, size) in &vias {
                 let layers = (1u32 << self.task.layers.len()) - 1;
@@ -282,7 +288,6 @@ impl Splitter<'_> {
             }
         };
         if let Some(p) = out.iter().flatten().find(|p| !self.world.fits(p)) {
-            if std::env::var("PAIRDBG").is_ok() { self.world.dbg(p); }
             return Err(fault(p));
         }
         match self.too_close(&out) {

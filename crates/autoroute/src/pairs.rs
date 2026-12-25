@@ -36,6 +36,8 @@ pub struct Pair {
     pub gap: Vec<f64>,
     /// How far apart its tracks have to be at least.
     pub clearance: f64,
+    /// The same between a track and a pad of the other line.
+    pub pad_clearance: f64,
     /// Whether its impedance and equal lengths matter. Other pairs should only lie together.
     pub is_fast: bool,
     /// The width and gap to take on each layer where the lines above find no room.
@@ -132,7 +134,8 @@ pub fn find(board: &Board, intent: &Intent, checker: &Checker<'_>, layers: &[Lay
         let is_fast = net.ohms.is_some() || net.bus.is_fast();
         // What KiCad gives to all classes is not anyone's choice.
         let is_chosen = (class.get(Size::PairWidth), class.get(Size::PairGap)) != (Some(200_000), Some(250_000));
-        let mut pair = Pair { nets: [p.0, n.0], width: Vec::new(), gap: Vec::new(), clearance: 0.0, is_fast, narrow: Vec::new() };
+        let mut pair = Pair { nets: [p.0, n.0], width: Vec::new(), gap: Vec::new(), clearance: 0.0, pad_clearance: 0.0, is_fast, narrow: Vec::new() };
+        let pads: Vec<Item<'_>> = Item::all(board).filter(|i| matches!(i, Item::Pad(..)) && (i.net() == Some(p) || i.net() == Some(n))).collect();
         for (l, &layer) in layers.iter().enumerate() {
             let track = |net: NetId| Track {
                 node: board.doc.root(), start: Default::default(), end: Default::default(), mid: None,
@@ -172,6 +175,11 @@ pub fn find(board: &Board, intent: &Intent, checker: &Checker<'_>, layers: &[Lay
             let slim = usual.min(best.0).clamp(least, most);
             pair.narrow.push((slim as f64, limit(own_gap.min(best.1)) as f64));
             pair.clearance = pair.clearance.max(clearance as f64);
+            for &item in &pads {
+                let other = if item.net() == Some(p) { &b } else { &a };
+                let gap = checker.eval(Kind::Clearance, Item::Track(other), Some(item), Some(layer)).map_or(0, |l| l.min());
+                pair.pad_clearance = pair.pad_clearance.max(gap as f64);
+            }
         }
         if std::env::var("SIZES").is_ok() { eprintln!("{} {:?} {}", board.nets[p.0 as usize], pair, intent.nets[p.0 as usize].ohms.is_some()); }
         out.push(pair);

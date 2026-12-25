@@ -119,19 +119,6 @@ impl<'a> World<'a> {
         self.unused.push(handle);
     }
 
-    pub fn dbg(&self, p: &Piece) {
-        for o in self.pieces.iter().flatten() {
-            if o.net != p.net && o.layers & p.layers != 0 && side_to_side(p.a, p.b, o.a, o.b) < p.half + o.half + 200_000.0 {
-                eprintln!("NEAR {p:?}\n   piece {o:?} {}", side_to_side(p.a, p.b, o.a, o.b) - p.half - o.half);
-            }
-        }
-        for t in self.task.things.iter() {
-            if (t.net != p.net || t.net == 0) && t.layers & p.layers != 0 && t.stops_tracks && t.solid.distance_to_line(p.a, p.b, 1e6) < p.half + 200_000.0 {
-                eprintln!("NEAR {p:?}\n   thing net {} {:?} {}", t.net, t.solid.bounds, t.solid.distance_to_line(p.a, p.b, 1e6) - p.half);
-            }
-        }
-    }
-
     pub fn fits(&self, p: &Piece) -> bool {
         self.missing(p, false) <= SLACK
     }
@@ -176,14 +163,14 @@ impl<'a> World<'a> {
     /// How close a track may come to copper of its partner, if that is what it is.
     fn partly(&self, net: u32, t: &crate::task::Thing) -> f64 {
         let is_one_layer = t.is_copper && t.layers.is_power_of_two();
-        self.task.nets[net as usize].partner.filter(|p| p.0 == t.net && is_one_layer).map_or(f64::INFINITY, |p| p.1)
+        self.task.nets[net as usize].partner.filter(|p| p.net == t.net && is_one_layer).map_or(f64::INFINITY, |p| p.pad)
     }
 
     /// How far a track must be from that of another net.
     fn between(&self, net: u32, other: u32) -> f64 {
         let nets = &self.task.nets;
         let usual = self.task.between[nets[net as usize].class][nets[other as usize].class].track;
-        nets[net as usize].partner.filter(|p| p.0 == other).map_or(usual, |p| p.1.min(usual))
+        nets[net as usize].partner.filter(|p| p.net == other).map_or(usual, |p| p.track.min(usual))
     }
 
     /// How many nanometres are missing to the clearance of what is closest. 0 or less if all is
