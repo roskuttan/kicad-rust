@@ -206,7 +206,7 @@ impl App {
             Search::Due => {
                 let (send, result) = channel();
                 let (wake, board) = (self.wake.clone(), doc.board.clone());
-                rayon::spawn(move || {
+                self.compute.pool.spawn(move || {
                     let found = Loose::of(&board);
                     // Before the answer, so that the next change need not copy the board.
                     drop(board);

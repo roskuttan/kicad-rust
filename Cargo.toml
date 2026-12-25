@@ -26,6 +26,7 @@ ecad-shape = { path = "crates/shape" }
 ecad-solid = { path = "crates/solid" }
 ecad-space = { path = "crates/space" }
 ecad-render3d = { path = "crates/render3d" }
+ecad-compute = { path = "crates/compute" }
 ecad-connect = { path = "crates/connect" }
 ecad-congest = { path = "crates/congest" }
 ecad-spice = { path = "crates/spice" }

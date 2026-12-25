@@ -14,6 +14,8 @@ pub enum Unit {
 }
 
 impl Unit {
+    pub const ALL: [Unit; 3] = [Unit::Millimetre, Unit::Mil, Unit::Inch];
+
     pub fn next(self) -> Unit {
         match self {
             Unit::Millimetre => Unit::Mil,

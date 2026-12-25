@@ -149,6 +149,7 @@ mod tests {
     use super::*;
     use crate::Camera;
     use ecad_board::Board;
+    use ecad_compute::{Choice, Compute};
     use ecad_space::Finder;
     use glam::{Vec2, vec3};
 
@@ -162,7 +163,7 @@ mod tests {
         )
         .unwrap();
         let space = Space::new(&board, &mut Finder::default());
-        let shelf = Shelf::new(None, || {});
+        let shelf = Shelf::new(None, Compute::new(Choice::default()), || {});
         let picker = Picker { space: &space, shelf: &shelf };
         let size = Vec2::new(400.0, 200.0);
         let mut camera = Camera::default();

@@ -411,9 +411,10 @@ impl App {
         let s = &mut self.depth;
         if s.shelf.is_none() {
             let wake = self.wake.clone();
-            s.shelf = Some(Shelf::new(s.folder.clone(), move || wake()));
+            s.shelf = Some(Shelf::new(s.folder.clone(), self.compute.clone(), move || wake()));
         }
         let Some(shelf) = &mut s.shelf else { return };
+        shelf.compute = self.compute.clone();
         if std::mem::take(&mut s.stale) || s.space.is_none() {
             let finder = s.finder.get_or_insert_with(|| {
                 let folder = doc.path.parent().map(PathBuf::from).unwrap_or_default();

@@ -30,6 +30,7 @@ mod page_facts;
 pub mod pages;
 mod panels;
 mod parts;
+pub mod prefs;
 pub mod project;
 mod properties;
 pub mod question;
