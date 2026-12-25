@@ -1,6 +1,7 @@
 //! With `--nets`, compares the nets of schematics instead, and with `--pages` their pictures. See
 //! `nets.rs` and `pages.rs`.
-//! With `--rules`, compares design rules. See `rules.rs`.
+//! With `--rules`, compares design rules, and with `--fills` the copper of zones and what it
+//! connects. See `rules.rs` and `fills.rs`.
 //!
 //! Draws every layer of the given boards twice, once with our own code and once with KiCad's
 //! command line tool, and counts the pixels that differ.
@@ -10,8 +11,10 @@
 //! `KICAD_CLI` names the tool, `kicad-cli` by default. A pixel counts as different if no pixel
 //! next to it in the other picture matches it, so the edges' softness does not matter.
 
+mod fills;
 mod nets;
 mod pages;
+mod probe;
 mod rules;
 
 use ecad_board::{Board, Layer};
@@ -40,20 +43,21 @@ fn main() -> ExitCode {
     let mut save = None;
     let mut newest = u32::MAX;
     let (mut nets, mut saved, mut pages, mut frames) = (false, false, false, false);
-    let (mut with_rules, mut answers) = (false, None);
+    let (mut with_rules, mut with_fills, mut answers) = (false, false, None);
     let mut boards = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--save" => save = args.next().map(PathBuf::from),
             "--newest" => newest = args.next().and_then(|v| v.parse().ok()).unwrap_or(newest),
-            "--saved" if with_rules => answers = args.next().map(PathBuf::from),
+            "--saved" if with_rules || with_fills => answers = args.next().map(PathBuf::from),
             "--saved" => saved = true,
             "--nets" => nets = true,
             "--rules" => with_rules = true,
+            "--fills" => with_fills = true,
             "--pages" => pages = true,
             "--frames" => (pages, frames) = (true, true),
-            _ if with_rules => rules::find(Path::new(&a), &mut boards),
+            _ if with_rules || with_fills => probe::find(Path::new(&a), &mut boards),
             _ if nets || pages => nets::find(Path::new(&a), &mut boards),
             _ => find(Path::new(&a), &mut boards),
         }
@@ -61,8 +65,12 @@ fn main() -> ExitCode {
     if nets {
         return nets::run(&boards, newest, saved);
     }
+    let answers = answers.as_deref();
     if with_rules {
-        return rules::run(&boards, answers.as_deref());
+        return probe::run(&boards, |b| rules::compare(b, answers));
+    }
+    if with_fills {
+        return probe::run(&boards, |b| fills::compare(b, answers));
     }
     if boards.is_empty() {
         eprintln!("usage: ecad-compare [--save DIR] [--newest VERSION] BOARD...");

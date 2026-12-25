@@ -1,4 +1,5 @@
-Makes `kicad-cli pcb drc` write down what its design rules say, for `ecad-compare --rules`.
+Makes `kicad-cli pcb drc` write down what its design rules say, for `ecad-compare --rules`, and how it
+fills zones and what is connected, for `ecad-compare --fills`.
 For KiCad's master branch at 66dc8bce3cc5eda1d88fc2b71d4c55594890e2d2: `git apply kicad-probe.patch`.
 
 diff --git a/pcbnew/drc/drc_engine.h b/pcbnew/drc/drc_engine.h
@@ -14,6 +15,153 @@ index 62e423ba..c96f6e88 100644
      BOARD_DESIGN_SETTINGS*     m_designSettings;
      BOARD*                     m_board;
      DS_PROXY_VIEW_ITEM*        m_drawingSheet;
+diff --git a/pcbnew/ecad_fill.inc b/pcbnew/ecad_fill.inc
+new file mode 100644
+index 00000000..5ade7696
+--- /dev/null
++++ b/pcbnew/ecad_fill.inc
+@@ -0,0 +1,141 @@
++// Writes down zone fills and what they depend on, for a comparison with other programs. Not part of KiCad.
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
++#include <map>
++#include <board.h>
++#include <footprint.h>
++#include <pad.h>
++#include <pcb_track.h>
++#include <zone.h>
++#include <zone_filler.h>
++#include <connectivity/connectivity_data.h>
++#include <connectivity/connectivity_algo.h>
++#include <connectivity/connectivity_items.h>
++
++namespace ECAD_FILL
++{
++static void points( std::ostream& out, const SHAPE_LINE_CHAIN& c )
++{
++    VECTOR2I last( 0, 0 );
++    for( const VECTOR2I& p : c.CPoints() )
++    {
++        out << ' ' << p.x - last.x << ' ' << p.y - last.y;
++        last = p;
++    }
++}
++
++static void fills( std::ostream& out, BOARD* brd, const char* what )
++{
++    int n = 0;
++    for( ZONE* z : brd->Zones() )
++    {
++        for( PCB_LAYER_ID l : z->GetLayerSet().Seq() )
++        {
++            if( !z->HasFilledPolysForLayer( l ) ) continue;
++            std::shared_ptr<SHAPE_POLY_SET> fill = z->GetFilledPolysList( l );
++            for( int i = 0; i < fill->OutlineCount(); ++i )
++            {
++                out << what << '\t' << n << '\t' << (int) l << '\t' << i << '\t' << ( z->IsIsland( l, i ) ? 1 : 0 ) << '\t';
++                points( out, fill->COutline( i ) );
++                out << '\n';
++            }
++        }
++        ++n;
++    }
++}
++
++// Names an item by its place in the board: `t3` is the fourth track, via or arc, `p2.5` a pad, `z1.0.4` a piece of a fill.
++struct NAMES
++{
++    std::map<const BOARD_ITEM*, std::string> names;
++
++    NAMES( BOARD* brd )
++    {
++        int n = 0;
++        for( PCB_TRACK* t : brd->Tracks() ) names[t] = "t" + std::to_string( n++ );
++        n = 0;
++        for( ZONE* z : brd->Zones() ) names[z] = "z" + std::to_string( n++ );
++        n = 0;
++        for( BOARD_ITEM* d : brd->Drawings() ) names[d] = "d" + std::to_string( n++ );
++        n = 0;
++        for( FOOTPRINT* f : brd->Footprints() )
++        {
++            int p = 0;
++            for( PAD* pad : f->Pads() ) names[pad] = "p" + std::to_string( n ) + "." + std::to_string( p++ );
++            ++n;
++        }
++    }
++
++    std::string of( CN_ITEM* i )
++    {
++        std::string s = names[i->Parent()];
++        if( CN_ZONE_LAYER* z = dynamic_cast<CN_ZONE_LAYER*>( i ) )
++            s += "." + std::to_string( (int) z->GetLayer() ) + "." + std::to_string( z->SubpolyIndex() );
++        return s;
++    }
++};
++
++static void links( std::ostream& out, BOARD* brd, NAMES& names, const char* what )
++{
++    std::shared_ptr<CN_CONNECTIVITY_ALGO> algo = brd->GetConnectivity()->GetConnectivityAlgo();
++    std::vector<std::string> lines;
++    for( CN_ITEM* i : algo->ItemList() )
++    {
++        if( !i->Valid() ) continue;
++        std::string a = names.of( i );
++        for( CN_ITEM* c : i->ConnectedItems() )
++        {
++            std::string b = names.of( c );
++            if( c->Valid() && a < b ) lines.push_back( a + '\t' + b );
++        }
++    }
++    std::sort( lines.begin(), lines.end() );
++    lines.erase( std::unique( lines.begin(), lines.end() ), lines.end() );
++    for( const std::string& l : lines ) out << what << '\t' << l << '\n';
++}
++
++static void run( BOARD* brd, const char* path )
++{
++    std::ofstream out( path );
++    NAMES         names( brd );
++
++    for( auto& [item, name] : names.names )
++    {
++        if( const BOARD_CONNECTED_ITEM* c = dynamic_cast<const BOARD_CONNECTED_ITEM*>( item ) )
++            out << "net\t" << name << '\t' << std::string( item->m_Uuid.AsString().ToUTF8() ) << '\t'
++                << std::string( c->GetNetname().ToUTF8() ) << '\n';
++    }
++
++    links( out, brd, names, "link" );
++
++    std::vector<ZONE*> zones;
++    for( ZONE* z : brd->Zones() ) zones.push_back( z );
++    ZONE_FILLER filler( brd, nullptr );
++    bool        ok = filler.Fill( zones );
++    out << "filled\t" << ( ok ? 1 : 0 ) << '\n';
++
++    LSET copper = LSET::AllCuMask( brd->GetCopperLayerCount() );
++    for( PCB_TRACK* t : brd->Tracks() )
++    {
++        if( t->Type() != PCB_VIA_T ) continue;
++        PCB_VIA* v = static_cast<PCB_VIA*>( t );
++        if( !v->GetRemoveUnconnected() ) continue;
++        for( PCB_LAYER_ID l : LSET( v->GetLayerSet() & copper ).Seq() )
++            out << "flash\t" << names.names[v] << '\t' << (int) l << '\t' << (int) v->GetZoneLayerOverride( l ) << '\n';
++    }
++    for( FOOTPRINT* f : brd->Footprints() )
++    {
++        for( PAD* p : f->Pads() )
++        {
++            if( !p->GetRemoveUnconnected() ) continue;
++            for( PCB_LAYER_ID l : LSET( p->GetLayerSet() & copper ).Seq() )
++                out << "flash\t" << names.names[p] << '\t' << (int) l << '\t' << (int) p->GetZoneLayerOverride( l ) << '\n';
++        }
++    }
++    fills( out, brd, "fill" );
++    out << "end\n";
++    out.close();
++    std::_Exit( 0 );
++}
++}
 diff --git a/pcbnew/ecad_probe.inc b/pcbnew/ecad_probe.inc
 new file mode 100644
 index 00000000..c88dc5a4
@@ -412,22 +560,29 @@ index 00000000..c88dc5a4
 +}
 +}
 diff --git a/pcbnew/pcbnew_jobs_handler.cpp b/pcbnew/pcbnew_jobs_handler.cpp
-index 49aad308..25e9dec4 100644
+index 49aad308..de453ec8 100644
 --- a/pcbnew/pcbnew_jobs_handler.cpp
 +++ b/pcbnew/pcbnew_jobs_handler.cpp
-@@ -2924,6 +2924,8 @@ int PCBNEW_JOBS_HANDLER::doFpExportSvg( JOB_FP_EXPORT_SVG* aSvgJob, const FOOTPR
+@@ -2924,6 +2924,9 @@ int PCBNEW_JOBS_HANDLER::doFpExportSvg( JOB_FP_EXPORT_SVG* aSvgJob, const FOOTPR
  }
  
  
 +#include "ecad_probe.inc"
++#include "ecad_fill.inc"
 +
  int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
  {
      JOB_PCB_DRC* drcJob = dynamic_cast<JOB_PCB_DRC*>( aJob );
-@@ -3018,12 +3020,24 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
+@@ -3018,12 +3021,36 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
      }
      catch( const IO_ERROR& error )
      {
++        if( const char* fill = getenv( "ECAD_FILL" ) )
++        {
++            ECAD_FILL::run( brd, fill );
++            return CLI::EXIT_CODES::OK;
++        }
++
 +        if( const char* probe = getenv( "ECAD_PROBE" ) )
 +        {
 +            ECAD_PROBE::run( brd, drcEngine, probe, error.What() );
@@ -440,6 +595,12 @@ index 49aad308..25e9dec4 100644
          return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
      }
  
++    if( const char* fill = getenv( "ECAD_FILL" ) )
++    {
++        ECAD_FILL::run( brd, fill );
++        return CLI::EXIT_CODES::OK;
++    }
++
 +    if( const char* probe = getenv( "ECAD_PROBE" ) )
 +    {
 +        ECAD_PROBE::run( brd, drcEngine, probe, wxEmptyString );
@@ -449,3 +610,55 @@ index 49aad308..25e9dec4 100644
      std::unique_ptr<DS_PROXY_VIEW_ITEM> drawingSheet( getDrawingSheetProxyView( brd ) );
      drcEngine->SetDrawingSheet( drawingSheet.get() );
      wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetDrawingSheet, nullptr );
+diff --git a/pcbnew/zone_filler.cpp b/pcbnew/zone_filler.cpp
+index 9be362e8..6d7336de 100644
+--- a/pcbnew/zone_filler.cpp
++++ b/pcbnew/zone_filler.cpp
+@@ -68,6 +68,7 @@
+ #include "project.h"
+ #include "project/project_local_settings.h"
+ #include "pcb_barcode.h"
++#include <fstream>
+ 
+ // Helper classes for connect_nearby_polys
+ class RESULTS
+@@ -3326,8 +3327,38 @@ void ZONE_FILLER::postKnockoutMinWidthPrune( const ZONE* aZone, SHAPE_POLY_SET&
+ }
+ 
+ 
++// ECAD_FILL_STEPS names a file for the steps of one zone, ECAD_FILL_ZONE its place in the board, a colon and the layer
++static void ecadStep( BOARD* aBoard, const ZONE* aZone, PCB_LAYER_ID aLayer, const SHAPE_POLY_SET& aPolys,
++                      const wxString& aName )
++{
++    static const char* path = getenv( "ECAD_FILL_STEPS" );
++    static const char* which = getenv( "ECAD_FILL_ZONE" );
++    if( !path || !which ) return;
++    size_t n = 0;
++    while( n < aBoard->Zones().size() && aBoard->Zones()[n] != aZone ) ++n;
++    if( std::to_string( n ) + ":" + std::to_string( (int) aLayer ) != which ) return;
++    std::ofstream out( path, std::ios::app );
++    out << "step\t" << aName.ToStdString() << '\n';
++    for( int i = 0; i < aPolys.OutlineCount(); ++i )
++    {
++        for( const SHAPE_LINE_CHAIN& c : aPolys.CPolygon( i ) )
++        {
++            out << ( &c == &aPolys.COutline( i ) ? "outline\t" : "hole\t" );
++            VECTOR2I last( 0, 0 );
++            for( const VECTOR2I& p : c.CPoints() )
++            {
++                out << ' ' << p.x - last.x << ' ' << p.y - last.y;
++                last = p;
++            }
++            out << '\n';
++        }
++    }
++}
++
++
+ #define DUMP_POLYS_TO_COPPER_LAYER( a, b, c ) \
+-    { if( m_debugZoneFiller && aDebugLayer == b ) \
++    { ecadStep( m_board, aZone, aLayer, a, c ); \
++      if( m_debugZoneFiller && aDebugLayer == b ) \
+         { \
+             m_board->SetLayerName( b, c ); \
+             SHAPE_POLY_SET d = a; \

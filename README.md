@@ -16,9 +16,10 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `app` | The desktop window: look around boards and schematics, search them, change and save them, and go from one to the other |
 | `poly` | Joins, cuts and grows polygons, with the same points as KiCad |
 | `shape` | The outlines of everything on a board, the distances between them, the board's edge and courtyards |
+| `connect` | What touches what, and the nets that copper takes from pads and zones |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `cli` | The `ecad` command |
-| `compare` | Compares our drawings, nets and design rules with those of the real KiCad |
+| `compare` | Compares our drawings, nets, design rules and connections with those of the real KiCad |
 
 ```sh
 cargo run --release -p ecad-app -- project.kicad_pro
@@ -27,6 +28,7 @@ cargo run --release -p ecad-cli -- draw project.kicad_sch page.png
 cargo run --release -p ecad-cli -- netlist project.kicad_sch
 cargo run --release -p ecad-compare -- --nets path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards
+cargo run --release -p ecad-compare -- --fills path/to/boards
 ```
 
 Licensed under the GNU GPL, version 3 or later, like KiCad.
