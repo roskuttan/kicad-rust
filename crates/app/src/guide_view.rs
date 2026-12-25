@@ -2,13 +2,13 @@
 //! thing to do above it, and marks where something is open.
 
 use crate::app::{App, Command};
-use crate::guide::points;
+use crate::guide::{Run, points};
 use crate::icons::Icon;
 use crate::panels::SIDE;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, TextStyle, Ui, id, text};
 use ecad_geom::Pt;
-use ecad_guide::{Level, Shape, Stage, State, Tip, lesson};
+use ecad_guide::{Do, Level, Shape, Stage, State, Tip, lesson};
 
 /// Width of the status line at the left.
 pub(crate) const STATUS: f32 = 330.0;
@@ -31,6 +31,11 @@ pub(crate) enum Click {
     /// Goes to a tip and starts a command there.
     Settle(usize, Command),
     Read(&'static str),
+    /// Does what a task of a course is about.
+    Act(&'static Do),
+    /// Goes back to the course.
+    Course,
+    EndCourse,
 }
 
 /// A part of the card.
@@ -39,7 +44,11 @@ enum Piece {
         title: String,
         note: String,
     },
+    /// How much of a course is done.
+    Progress(usize, usize),
     Title(String),
+    /// What is open for a task.
+    Part(String),
     Says(String),
     /// What to press. The first one is what one most likely wants.
     Buttons(Vec<(String, Click)>),
@@ -68,6 +77,8 @@ impl Piece {
         let lines = |ui: &mut Ui, t: &str, style| ui.wrapped(t, w, 12, style).len() as f32;
         match self {
             Piece::Head { .. } => 36.0,
+            Piece::Progress(..) => 14.0,
+            Piece::Part(_) => 28.0,
             Piece::Title(t) => lines(ui, t, title_style()) * 21.0 + 2.0,
             Piece::Says(t) => lines(ui, t, says_style()) * STEP + 4.0,
             Piece::Buttons(_) => 46.0,
@@ -244,6 +255,9 @@ impl App {
     fn pieces(&self) -> Vec<Piece> {
         let Some(path) = self.guide.path() else { return Vec::new() };
         let learn = |id: &'static str| ("Why?".to_owned(), Click::Read(id));
+        if let Some(run) = self.guide.run.as_ref().filter(|_| self.guide.stage.is_none()) {
+            return self.course_pieces(run);
+        }
         let Some(stage) = self.guide.at() else {
             return vec![
                 Piece::Head { title: "All steps are done".to_owned(), note: String::new() },
@@ -282,6 +296,71 @@ impl App {
             all.push(Piece::Title(title));
             all.push(Piece::Says(short()));
             all.push(Piece::Buttons(vec![learn(stage.lesson())]));
+        }
+        let row = all.iter_mut().find_map(|p| match p {
+            Piece::Buttons(row) => Some(row),
+            _ => None,
+        });
+        if let (Some(_), Some(row)) = (&self.guide.run, row) {
+            row.push(("Back to the course".to_owned(), Click::Course));
+        }
+        all
+    }
+
+    /// The task of a course that comes next.
+    fn course_pieces(&self, run: &Run) -> Vec<Piece> {
+        let head = |note| Piece::Head { title: run.course.title.clone(), note };
+        let total = run.done.len();
+        let Some((i, task)) = run.task() else {
+            if total == 0 {
+                return vec![head(String::new())];
+            }
+            let says = "That is a board of your own, from the idea to the files. Change it, or \
+                        begin another one: from here on the way is always the same.";
+            return vec![
+                head("done".to_owned()),
+                Piece::Progress(total, total),
+                Piece::Title("You made it".to_owned()),
+                Piece::Says(says.to_owned()),
+                Piece::Buttons(vec![("Finish the course".to_owned(), Click::EndCourse)]),
+            ];
+        };
+        let mut all = vec![
+            head(format!("step {} of {total}", i + 1)),
+            Piece::Progress(i, total),
+            Piece::Title(task.title.clone()),
+            Piece::Says(task.says.clone()),
+        ];
+        let label = match &task.act {
+            Do::Place(_) | Do::Power(_) => "Find it",
+            Do::Wire => "Draw a wire",
+            Do::Value => "Set the value",
+            Do::Footprint => "Choose a footprint",
+            Do::Update => "Update the board",
+            Do::Outline => "Draw the edge",
+            Do::Zone => "Draw the area",
+            Do::Next => "",
+        };
+        let why = task.lesson.as_deref().and_then(lesson);
+        let why = why.map(|l| ("Why?".to_owned(), Click::Read(l.id)));
+        if !label.is_empty() {
+            let own = [(label.to_owned(), Click::Act(&task.act))];
+            all.push(Piece::Buttons(own.into_iter().chain(why).collect()));
+            return all;
+        }
+        let (Some(path), Some(stage)) = (self.guide.path(), self.guide.at()) else { return all };
+        let step = path.step(stage);
+        if let Some((i, tip)) = self.guide.tip().and_then(|i| Some((i, step.tips.get(i)?))) {
+            all.push(Piece::Part(tip.title.clone()));
+            all.push(Piece::Buttons(buttons(tip, i)));
+            if step.tips.len() > 1 {
+                let rows = step.tips.iter().map(|t| (t.level, t.title.clone())).collect();
+                all.push(Piece::Rows(rows, Some(i)));
+            }
+        } else {
+            let next = path.next_in(stage).and_then(|n| App::command_for(n.act));
+            let own = next.map(|(l, c)| (l.to_owned(), Click::Run(c)));
+            all.push(Piece::Buttons(own.into_iter().chain(why).collect()));
         }
         all
     }
@@ -324,6 +403,9 @@ impl App {
             Some(Click::Fix(i)) => self.fix_tip(i),
             Some(Click::Settle(i, c)) => self.settle_tip(i, c),
             Some(Click::Read(l)) => self.read(l),
+            Some(Click::Act(act)) => self.act(act),
+            Some(Click::Course) => self.guide.stage = None,
+            Some(Click::EndCourse) => self.end_course(),
         }
     }
 
@@ -340,6 +422,21 @@ impl App {
                 let used = self.ui.text(row, Side::Left, title, style);
                 row.cut_left(used + 8.0);
                 self.ui.text(row, Side::Left, note, text(theme::SMALL, theme::FAINT));
+            }
+            Piece::Progress(done, total) => {
+                let line = Area { h: 3.0, y: area.y + 1.0, ..area };
+                self.ui.fill(line, 1.5, theme::PRESSED);
+                let part = *done as f32 / (*total).max(1) as f32;
+                let part = self.ui.glide(id("course progress"), part);
+                self.ui.fill(Area { w: line.w * part, ..line }, 1.5, theme::ACCENT);
+            }
+            Piece::Part(t) => {
+                let mut row = Area { y: area.y + 6.0, h: 22.0, ..area };
+                let dot = row.cut_left(14.0);
+                let dot = Area::new(dot.x, dot.y + 8.0, 6.0, 6.0);
+                self.ui.fill(dot, 3.0, theme::WARNING);
+                let style = text(theme::BODY, theme::TEXT).medium();
+                self.ui.text(row, Side::Left, t, style);
             }
             Piece::Title(t) => {
                 self.ui.paragraph(area, t, 21.0, title_style());
@@ -362,7 +459,7 @@ impl App {
                     } else {
                         self.ui.width(keys, small) + 8.0
                     };
-                    let is_main = i == 0 && !matches!(does, Click::Read(_));
+                    let is_main = i == 0 && !matches!(does, Click::Read(_) | Click::Course);
                     let place = row.cut_left(self.ui.width(label, style) + extra + 26.0);
                     row.cut_left(8.0);
                     let clicked = if is_main {
@@ -430,7 +527,13 @@ impl App {
         let Some(path) = self.guide.path() else { return };
         let Some(doc) = &self.doc else { return };
         let sheet = doc.pages.as_ref().map(|p| p.sheet);
-        let chosen = self.guide.tip();
+        // While parts are put down, that their pins are open goes without saying.
+        let task = self.guide.run.as_ref().filter(|_| self.guide.stage.is_none());
+        let act = task.and_then(Run::task).map(|(_, t)| &t.act);
+        if !matches!(act, None | Some(Do::Next | Do::Wire)) {
+            return;
+        }
+        let chosen = self.guide.tip().filter(|_| act != Some(&Do::Wire));
         let k = self.ui.scale as f64;
         let on = |p: Pt| {
             let at = self.camera.to_screen([p.x as f64, p.y as f64]);
