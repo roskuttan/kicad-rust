@@ -51,7 +51,7 @@ impl Glyph {
         (value(self.code[1]) - value(self.code[0])) as f64 * UNIT
     }
 
-    /// Pen strokes, in letter sizes: a capital is 1 high and stands on y = 0, going up to -1.
+    /// Pen strokes, in letter sizes: a capital is 1 high, from 1/21 below the origin upwards.
     pub fn strokes(self) -> impl Iterator<Item = impl Iterator<Item = Vec2>> {
         let left = value(self.code[0]);
         let (pairs, _) = self.code[2..].as_chunks::<2>();

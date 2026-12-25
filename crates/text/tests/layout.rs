@@ -49,7 +49,7 @@ fn turned_text_goes_up() {
 fn an_overbar_sits_above_the_letters() {
     let (lo, _) = bounds("HTI", &style());
     let (bar, _) = bounds("~{HTI}", &style());
-    assert!((lo.y - bar.y - 0.23e6).abs() < 2.0);
+    assert!((lo.y - bar.y - (0.23 + 1.0 / 21.0) * 1e6).abs() < 2.0, "{} {}", lo.y, bar.y);
     assert_eq!(advance("~{RST}", pt(MM, MM)), advance("RST", pt(MM, MM)));
 }
 
