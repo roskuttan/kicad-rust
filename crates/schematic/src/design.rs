@@ -177,6 +177,15 @@ impl Design {
         Some((page, label))
     }
 
+    /// The name of the change that [`Design::undo`] would take back.
+    pub fn next_undo(&self) -> Option<&str> {
+        self.pages[*self.undo.last()?].1.next_undo()
+    }
+
+    pub fn next_redo(&self) -> Option<&str> {
+        self.pages[*self.redo.last()?].1.next_redo()
+    }
+
     /// Works out the sheets and parts from the pages.
     fn arrange(&mut self) {
         self.sheets.clear();

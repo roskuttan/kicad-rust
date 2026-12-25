@@ -38,7 +38,7 @@ impl Wire {
 }
 
 /// Whether `p` is on a line, but not at an end.
-fn on_inside(line: [Pt; 2], p: Pt) -> bool {
+pub(crate) fn on_inside(line: [Pt; 2], p: Pt) -> bool {
     on_segment(line, p) && !line.contains(&p)
 }
 
@@ -279,13 +279,28 @@ impl Edit<'_> {
             for &p in &held {
                 taken.place(nets.of(p), p);
             }
-            for &p in &pins {
+            for &p in &from {
                 taken.place(nets.of(p), target(p));
+            }
+            // A label connects all wires that cross where it is.
+            let marks = page.junctions.iter().chain(&page.no_connects).map(|m| (m.node, m.at));
+            let at: HashMap<NodeId, Pt> =
+                page.labels.iter().map(|l| (l.node, l.at)).chain(marks).collect();
+            for (n, by) in &shifts {
+                taken.place(nets.of(at[n]), at[n] + *by);
             }
             for &(_, at) in &loose {
                 if !order.iter().any(|&i| on_segment(wires[i].ends, at)) {
                     taken.place(nets.of(at), at);
                 }
+            }
+        }
+
+        // Labels stay on wires that get shorter.
+        for w in wires.iter().filter(|w| !bends(w)) {
+            let Some(e) = w.one_moved() else { continue };
+            for (n, at) in loose.extract_if(.., |(_, p)| w.passes(*p) && !on_segment(w.new, *p)) {
+                shifts.push((n, w.new[e] - at));
             }
         }
 
@@ -341,7 +356,8 @@ impl Edit<'_> {
                 loose.retain(|&(n, at)| {
                     let lost = || on_segment(wires[k].ends, at) && !on_segment(wires[k].new, at);
                     let by = match on_segment(line, at) {
-                        true => across,
+                        true if on_segment(wires[i].new, at + across) => across,
+                        true => end - at,
                         false if lost() => to - at,
                         false => return true,
                     };
@@ -402,13 +418,7 @@ impl Edit<'_> {
                 continue;
             }
             match model {
-                Some(model) => {
-                    let doc = &mut self.page.doc;
-                    let copy = doc.copy(model);
-                    renew_ids(doc, copy, &mut HashMap::new());
-                    doc.insert_after(model, copy);
-                    set_ends(doc, copy, a, b);
-                }
+                Some(model) => self.copy_wire(model, a, b),
                 None => {
                     self.add_wire(&[a, b], false)?;
                 }
@@ -422,6 +432,15 @@ impl Edit<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Adds a wire that looks like another one.
+    pub(crate) fn copy_wire(&mut self, model: NodeId, from: Pt, to: Pt) {
+        let doc = &mut self.page.doc;
+        let copy = doc.copy(model);
+        renew_ids(doc, copy, &mut HashMap::new());
+        doc.insert_after(model, copy);
+        set_ends(doc, copy, from, to);
     }
 
     /// Sheet pins that move by themselves, and where they end up.

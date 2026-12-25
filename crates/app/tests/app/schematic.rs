@@ -3,6 +3,7 @@
 use crate::person::Person;
 use ecad_app::document::{Document, Goal, Target};
 use ecad_app::input::{Event, Key, Mods};
+use ecad_schematic::Page;
 use std::path::PathBuf;
 
 const LIBRARY: &str = r#"
@@ -176,4 +177,151 @@ fn a_part_shows_its_fields_and_nets() {
     assert_eq!(facts.fields, [("MPN".to_owned(), "RC0402".to_owned())]);
     let pins: Vec<_> = facts.links.iter().map(|l| (l.label.as_str(), l.note.as_str())).collect();
     assert_eq!(pins, [("1", "not connected"), ("2", "/IN")]);
+}
+
+impl Person {
+    fn page(&self) -> &Page {
+        self.doc().pages.as_ref().unwrap().page()
+    }
+
+    fn symbol(&self, reference: &str) -> [f64; 2] {
+        let pages = self.doc().pages.as_ref().unwrap();
+        let part = pages.design.parts.iter().find(|p| p.reference == reference).unwrap();
+        let at = pages.design.symbol(part).at;
+        [at.x as f64 / 1e6, at.y as f64 / 1e6]
+    }
+
+    /// The pins of a net, wherever they are.
+    fn net(&self, name: &str) -> Vec<String> {
+        let pages = self.doc().pages.as_ref().unwrap();
+        let net = pages.nets.all.iter().find(|n| n.name == name).unwrap();
+        let mut pins: Vec<String> =
+            net.nodes.iter().map(|n| format!("{} {}", n.reference, n.pin)).collect();
+        pins.sort();
+        pins
+    }
+}
+
+#[test]
+fn a_dragged_part_takes_its_wires_along() {
+    let (mut p, _) = Person::with_schematic("drag");
+    p.clicks(76.2, 50.8);
+    p.drags([76.2, 50.8], [76.6, 61.2]);
+    // On the grid.
+    assert_eq!(p.symbol("R2"), [76.2, 60.96]);
+    assert_eq!(p.has(), ["Part  R2"]);
+    assert_eq!(p.net("/IN"), ["R1 2", "R2 1"]);
+    assert!(p.page().lines.len() > 2, "the wires have bends");
+    assert!(p.page().lines.iter().all(|l| l.from.x == l.to.x || l.from.y == l.to.y));
+    p.command('z');
+    assert_eq!((p.symbol("R2"), p.page().lines.len()), ([76.2, 50.8], 2));
+    assert!(!p.doc().is_unsaved());
+}
+
+#[test]
+fn wires_stay_when_told_to() {
+    let (mut p, _) = Person::with_schematic("leave");
+    p.presses(Key::Letter('t'));
+    p.clicks(76.2, 50.8);
+    p.drags([76.2, 50.8], [76.2, 60.96]);
+    assert_eq!((p.symbol("R2"), p.page().lines.len()), ([76.2, 60.96], 2));
+    assert_eq!(p.net("/IN"), ["R1 2"]);
+}
+
+#[test]
+fn what_is_shown_while_moving_is_what_comes_out() {
+    let (mut p, _) = Person::with_schematic("shown");
+    p.clicks(76.2, 50.8);
+    p.points(76.2, 50.8);
+    p.presses(Key::Letter('m'));
+    p.points(86.36, 71.12);
+    p.presses(Key::Letter('r'));
+    p.presses(Key::Letter('f'));
+    let shown = p.app.on_trial().unwrap().bounds;
+    // Nothing has changed until it is put down.
+    assert_eq!((p.symbol("R2"), p.doc().is_unsaved()), ([76.2, 50.8], false));
+    p.clicks(86.36, 71.12);
+    assert_eq!((p.symbol("R2"), p.doc().scene.bounds), ([86.36, 71.12], shown));
+    p.command('z');
+    assert_eq!(p.symbol("R2"), [76.2, 50.8]);
+}
+
+#[test]
+fn escape_puts_things_back() {
+    let (mut p, _) = Person::with_schematic("escape");
+    p.clicks(76.2, 50.8);
+    p.presses(Key::Letter('m'));
+    p.points(100.0, 90.0);
+    p.presses(Key::Escape);
+    assert!(p.app.on_trial().is_none());
+    assert_eq!((p.symbol("R2"), p.doc().can_undo()), ([76.2, 50.8], false));
+}
+
+#[test]
+fn a_copy_gets_the_next_free_reference() {
+    let (mut p, _) = Person::with_schematic("copy");
+    p.clicks(50.8, 50.8);
+    p.command('d');
+    p.clicks(50.8, 81.28);
+    // R3 is on the other sheet.
+    assert_eq!(p.has(), ["Part  R4"]);
+    assert_eq!((p.symbol("R1"), p.symbol("R4")), ([50.8, 50.8], [50.8, 81.28]));
+    p.clicks(110.0, 60.0);
+    p.command('d');
+    assert!(p.app.notice.as_ref().unwrap().text.contains("Sheets"));
+}
+
+#[test]
+fn delete_takes_parts_and_the_wires_of_a_net() {
+    let (mut p, _) = Person::with_schematic("delete");
+    p.clicks(50.8, 50.8);
+    p.presses(Key::Delete);
+    assert_eq!((p.page().symbols.len(), p.has().len()), (1, 0));
+    p.wait(1.0);
+    p.double_clicks(68.0, 50.8);
+    p.presses(Key::Delete);
+    assert_eq!((p.page().lines.len(), p.page().labels.len()), (1, 1));
+    p.command('z');
+    p.command('z');
+    assert_eq!((p.page().symbols.len(), p.page().lines.len()), (2, 2));
+}
+
+#[test]
+fn a_field_moves_by_itself() {
+    let (mut p, _) = Person::with_schematic("field");
+    let at = |p: &Person| p.page().symbols[0].fields[0].at;
+    let before = at(&p);
+    p.clicks(50.8, 45.72);
+    assert_eq!(p.has(), ["Reference  R1"]);
+    p.drags([50.8, 45.72], [58.42, 45.72]);
+    assert_eq!((at(&p).x - before.x, p.symbol("R1")), (7_620_000, [50.8, 50.8]));
+}
+
+#[test]
+fn undo_goes_to_the_sheet_and_saving_writes_only_changed_pages() {
+    let (mut p, dir) = Person::with_schematic("save");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    p.presses(Key::PageDown);
+    p.clicks(50.8, 101.6);
+    p.presses(Key::Letter('r'));
+    p.presses(Key::PageUp);
+    p.command('z');
+    assert_eq!((p.sheet(), p.doc().is_unsaved()), ("Power", false));
+    p.does(Event::Mods(Mods { command: true, shift: true, ..Mods::default() }));
+    p.presses(Key::Letter('z'));
+    p.does(Event::Mods(Mods::default()));
+    assert!(p.doc().is_unsaved());
+    p.command('s');
+    assert!(!p.doc().is_unsaved());
+    let [(top, before), (below, _)] = files();
+    assert_eq!(read(top), before);
+    assert!(read(below).contains("(at 50.8 101.6 90)"));
+
+    // Another program's work is not overwritten without a question.
+    p.presses(Key::Letter('r'));
+    std::fs::write(dir.join(below), "(kicad_sch (version 20231120))").unwrap();
+    p.command('s');
+    assert!(p.app.question.is_some());
+    p.presses(Key::Escape);
+    assert_eq!(read(below), "(kicad_sch (version 20231120))");
 }

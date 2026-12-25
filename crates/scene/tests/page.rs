@@ -98,3 +98,27 @@ fn pictures_have_their_place() {
     assert_eq!(tile.across[1].round(), -12_700_000.0);
     assert_eq!(scene.bounds.size(), (25_400_000, 25_400_000));
 }
+
+#[test]
+fn close_mask_openings_are_joined() {
+    let pad = |x: f64| format!("(pad \"1\" smd rect (at {x} 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\"))");
+    let shapes = |web: f64| {
+        let text = format!(
+            "(kicad_pcb (version 20240108)
+             (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (39 \"F.Mask\" user))
+             (setup (pad_to_mask_clearance 0) (solder_mask_min_width {web}))
+             (footprint \"x\" (layer \"F.Cu\") (at 10 10) {}))",
+            [0.0, 1.2, 2.6].map(pad).concat()
+        );
+        let board = ecad_board::Board::parse(&text).unwrap();
+        let scene = ecad_scene::build(&board);
+        let mask = scene.sheet(Surface::Layer(ecad_board::Layer::F_MASK)).unwrap().clone();
+        (mask.bars.len(), mask.vertices)
+    };
+    assert_eq!(shapes(0.2), (3, vec![]));
+    // The first two are 0.2 mm apart, the others 0.4.
+    let (bars, bridge) = shapes(0.25);
+    let x = bridge.iter().map(|v| v.at[0]);
+    assert_eq!((bars, x.clone().min(), x.max()), (3, Some(9_500_000), Some(11_700_000)));
+    assert!(shapes(0.45).1.iter().any(|v| v.at[0] == 13_100_000));
+}

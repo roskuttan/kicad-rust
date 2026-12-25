@@ -101,19 +101,25 @@ impl Command {
         use Command::*;
         match self {
             Open | Search | Units => true,
-            Fit | ZoomToSelection | SelectNet | Panels | Reload => doc.is_some(),
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
                 pages.is_some_and(|p| p.design.sheets.len() > 1)
             }
-            _ => doc.is_some_and(|d| !d.is_schematic()),
+            Lock | Front | Back | Copper | Default => doc.is_some_and(|d| !d.is_schematic()),
+            _ => doc.is_some(),
         }
     }
 
     /// The name that fits what is open.
     pub fn title(self, doc: Option<&Document>) -> &'static str {
+        if !doc.is_some_and(Document::is_schematic) {
+            return self.name();
+        }
         match self {
-            Command::Fit if doc.is_some_and(Document::is_schematic) => "Show the whole page",
+            Command::Fit => "Show the whole page",
+            Command::Swap => "Mirror left to right",
+            Command::Flip => "Mirror top to bottom",
+            Command::Follow => "Take wires along, or leave them",
             _ => self.name(),
         }
     }
@@ -174,8 +180,8 @@ pub struct App {
     pub ui: Ui,
     pub camera: Camera,
     pub doc: Option<Document>,
-    /// Where one looked last on the sheets of a schematic.
-    views: HashMap<usize, Pose>,
+    /// Where one looked last on the sheets of a schematic, by their paths.
+    views: HashMap<String, Pose>,
     pub palette: Option<Palette>,
     pub question: Option<Question>,
     pub(crate) moving: Option<Moving>,
@@ -353,18 +359,23 @@ impl App {
     /// Shows another sheet of a schematic, where one looked last.
     pub fn show_sheet(&mut self, sheet: usize) {
         let Some(doc) = &mut self.doc else { return };
-        let Some(now) = doc.pages.as_ref().map(|p| p.sheet).filter(|s| *s != sheet) else {
-            return;
-        };
-        self.views.insert(now, self.camera.pose());
+        let Some(pages) = doc.pages.as_ref().filter(|p| p.sheet != sheet) else { return };
+        let before = pages.path().to_owned();
         doc.show_sheet(sheet);
-        let page = doc.outline();
-        match self.views.get(&sheet) {
+        self.look_at_sheet(&before);
+        self.after_change();
+    }
+
+    /// Sets the view for the sheet that is shown now, if it is another than before.
+    pub(crate) fn look_at_sheet(&mut self, before: &str) {
+        let Some(doc) = &self.doc else { return };
+        let Some(pages) = doc.pages.as_ref().filter(|p| p.path() != before) else { return };
+        self.views.insert(before.to_owned(), self.camera.pose());
+        match self.views.get(pages.path()) {
             Some(pose) => self.camera.set(*pose),
-            None => self.camera.jump(page, self.insets()),
+            None => self.camera.jump(doc.outline(), self.insets()),
         }
         self.last_click = None;
-        self.after_change();
     }
 
     /// Goes `by` sheets on, in the order of the page numbers.
@@ -462,6 +473,7 @@ impl App {
                 self.camera.fly(area, self.insets(), 1.0);
             }
             Command::ZoomToSelection => self.zoom_to_selection(),
+            Command::Flip if self.on_schematic() => self.turn_or_flip(Step::Over),
             Command::Flip => self.flip(),
             Command::SelectNet => self.select_net(),
             Command::OpenSheet => self.open_selected_sheet(),
@@ -769,7 +781,7 @@ impl App {
     /// only move on command.
     fn starts_move(&self, start: Point) -> bool {
         let Some(doc) = &self.doc else { return false };
-        if self.ui.input.mods.shift || doc.selection.is_empty() || doc.is_schematic() {
+        if self.ui.input.mods.shift || doc.selection.is_empty() {
             return false;
         }
         let selected = doc.editable(&doc.selection, true).targets;
@@ -891,6 +903,7 @@ impl App {
             && let Some(doc) = &mut self.doc
         {
             match &self.moving {
+                Some(Moving { trial: Some(t), .. }) => stage.set(Part::Board, Some(&t.scene)),
                 Some(m) if !m.copy => {
                     doc.with_hidden(&m.items, |s| stage.set(Part::Board, Some(s)));
                 }
@@ -901,7 +914,10 @@ impl App {
             let shapes = |targets: &[Target]| (!targets.is_empty()).then(|| doc.extract(targets));
             if changed.selection {
                 match &self.moving {
-                    Some(m) => stage.set(Part::Selection, Some(&m.shapes)),
+                    Some(m) => {
+                        let lit = m.trial.as_ref().map_or(&m.shapes, |t| &t.lit);
+                        stage.set(Part::Selection, Some(lit));
+                    }
                     None => stage.set(Part::Selection, shapes(&doc.selection).as_ref()),
                 }
             }
@@ -949,7 +965,7 @@ impl App {
             view: View { thinnest, ..self.camera.view() },
             grid: self.grid(),
             parts,
-            moved: self.moving.as_ref().map_or(pt(0, 0), |m| m.by),
+            moved: self.moving.as_ref().map_or(pt(0, 0), Moving::offset),
             quads: &self.ui.quads,
             patches: std::mem::take(&mut self.ui.letters.patches),
         };

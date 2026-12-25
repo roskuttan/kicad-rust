@@ -13,7 +13,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `rules` | Net classes and design rules, and what they mean for actual items |
 | `text` | KiCad's stroke font |
 | `scene`, `render` | Turns boards and schematic pages into shapes and draws them with the GPU |
-| `app` | The desktop window: look around boards and schematics and search them, and change and save boards |
+| `app` | The desktop window: look around boards and schematics, search them, change and save them |
 | `poly` | Joins, cuts and grows polygons, with the same points as KiCad |
 | `shape` | The outlines of everything on a board, the distances between them, the board's edge and courtyards |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
