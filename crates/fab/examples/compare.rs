@@ -153,15 +153,10 @@ const CASES: &[Case] = &[
         name: "gerbers-dnp",
         args: &["gerbers", "--sdnp", "--cdnp", "--use-drill-file-origin"],
         ours: |job| {
-            let origin = origin(job.board);
-            let dnp = GerberOptions { origin, sketch_dnp: true, cross_out_dnp: true, only: None };
-            gerbers(job, &dnp)
+            let options =
+                GerberOptions { origin: origin(job.board), sketch_dnp: true, cross_out_dnp: true };
+            gerbers(job, &options)
         },
-    },
-    Case {
-        name: "gerbers-to-make",
-        args: &["gerbers", "--layers=*.Cu,*.Mask,*.Paste,*.Silkscreen,Edge.Cuts"],
-        ours: |job| gerbers(job, &GerberOptions::to_make()),
     },
 ];
 

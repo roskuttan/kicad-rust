@@ -52,7 +52,6 @@ impl App {
             || self.palette.is_some()
             || self.chooser.is_some()
             || self.prefs_open
-            || self.making.is_some()
             || self.question.is_some()
             || self.menu.is_some();
         if self.is_at_start() {
@@ -72,6 +71,7 @@ impl App {
             if self.panels {
                 self.guide(window);
             }
+            self.show_script(window);
         }
         if let Some((under, command)) = self.tip.take() {
             self.hint(under, command, window);
@@ -87,7 +87,6 @@ impl App {
         self.show_review(window);
         self.show_chooser(window);
         self.show_prefs(window);
-        self.show_making(window);
         self.search(window);
         self.ask(window);
         if self.file_over {
@@ -447,8 +446,8 @@ impl App {
         let under = self.moving_note().or_else(|| self.drawing_note()).or_else(hovered);
         let lines = [(under, theme::TEXT), (self.move_warning(), theme::WARNING)];
         self.guide.left = after;
-        let up = LINE + 8.0 + self.way_above_status(window);
-        let mut place = Area::new(area.x, area.y - up, 0.0, LINE);
+        let up = LINE + 8.0 + self.way_above_status(window) + self.scripts.height();
+        let mut place = Area::new(self.scripts.left().unwrap_or(area.x), area.y - up, 0.0, LINE);
         for (line, color) in lines {
             let Some(line) = line.filter(|s| !s.is_empty()) else { continue };
             let style = text(theme::SMALL, color);
@@ -516,6 +515,7 @@ impl App {
         let show = self.ui.appear(id(("notice", &label)));
         // Above what the guide shows at the bottom.
         let top = self.guide.top.unwrap_or(window.h - theme::MARGIN - LINE);
+        let top = self.scripts.top().unwrap_or(top);
         let y = top - 52.0 + (1.0 - show) * 10.0;
         let area = Area::new((window.w - w) / 2.0, y, w, 40.0);
         self.ui.panel(area);

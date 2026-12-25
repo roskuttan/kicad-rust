@@ -42,7 +42,7 @@ pub struct Loose {
 }
 
 impl Loose {
-    pub(crate) fn of(board: &Board) -> Loose {
+    fn of(board: &Board) -> Loose {
         let nets = ecad_connect::anchors(board, CURVES, None);
         let of_net = |(&net, all): (&NetId, &Vec<Anchor>)| {
             let line = |ends: [usize; 2]| Line { net, ends: ends.map(|i| all[i]) };

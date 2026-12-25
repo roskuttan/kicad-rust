@@ -190,7 +190,7 @@ fn columns(job: &Job, parts: &[Part], o: &PlaceOptions) -> String {
     out
 }
 
-pub(crate) fn one_line(text: &str) -> String {
+fn one_line(text: &str) -> String {
     text.replace("\r\n", " ").replace(['\r', '\n', '\t'], " ")
 }
 

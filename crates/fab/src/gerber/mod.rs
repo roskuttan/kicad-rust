@@ -19,7 +19,7 @@ mod text;
 mod writer;
 
 use crate::{File, Job, copper_number};
-use ecad_board::{Board, Layer, LayerSet};
+use ecad_board::{Board, Layer};
 use ecad_geom::{MM, Pt, round};
 use ecad_scene::Copper;
 pub use holes::{GerberDrillOptions, gerber_drills};
@@ -35,18 +35,6 @@ pub struct GerberOptions {
     pub sketch_dnp: bool,
     /// Crosses out parts that are not to be placed on the fabrication layers.
     pub cross_out_dnp: bool,
-    /// Leaves out all other layers.
-    pub only: Option<LayerSet>,
-}
-
-impl GerberOptions {
-    /// Only what a board is made from, without layers for documents.
-    pub fn to_make() -> GerberOptions {
-        use Layer as L;
-        let both = [L::F_MASK, L::B_MASK, L::F_PASTE, L::B_PASTE, L::F_SILK, L::B_SILK, L::EDGE];
-        let only = Some(LayerSet::ALL_COPPER | LayerSet::of(&both));
-        GerberOptions { only, ..GerberOptions::default() }
-    }
 }
 
 /// What all layers need to know.
@@ -69,8 +57,7 @@ impl Shared<'_> {
 pub fn gerbers(job: &Job, options: &GerberOptions) -> Vec<File> {
     let board = job.board;
     let shared = Shared::new(board, *options);
-    let mut layers = plotted_layers(board);
-    layers.retain(|&l| options.only.is_none_or(|only| only.contains(l)));
+    let layers = plotted_layers(board);
     let plot = |&layer: &Layer| {
         let writer = layer::plot(&shared, layer);
         let (function, polarity) = function(board, layer);

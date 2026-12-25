@@ -44,7 +44,7 @@ sheets() list
 on(sheet:sheet|str|num) +sheet
 selected list
 part(ref:str) part
-parts(pattern:str=,value:str=,lib:str=,net:net|str=,sheet:sheet|str=) list
+parts(pattern:str|list=,value:str=,lib:str=,net:net|str=,sheet:sheet|str=) list
 add(symbol:str,ref:str=,x:num|list=,y:num=,rot:num=,mirror:bool=,value:str=,footprint:str=,unit:num=) +part
 symbols(pattern:str) list
 net(name:str) net
