@@ -72,7 +72,8 @@ fn the_way_goes_around_slots() {
     assert!(check("long-slot", RULE, &(board() + &pads + &frame([-0.5, -5.0, 0.5, 5.0]))).is_empty());
     // A slot that is open to one side of the board leaves only one way.
     let notch = |depth: f64| {
-        let corners = format!("(xy -9 -9) (xy 9 -9) (xy 9 9) (xy 0.5 9) (xy 0.5 {depth}) (xy -0.5 {depth}) (xy -0.5 9) (xy -9 9)");
+        let cut = format!("(xy 0.5 9) (xy 0.5 {depth}) (xy -0.5 {depth}) (xy -0.5 9)");
+        let corners = format!("(xy -9 -9) (xy 9 -9) (xy 9 9) {cut} (xy -9 9)");
         let line = r#"(stroke (width 0.05) (type solid)) (fill no) (layer "Edge.Cuts")"#;
         format!("(gr_poly (pts {corners}) {line})")
     };
@@ -203,8 +204,8 @@ fn ways_through_many_slots_are_the_shortest() {
             let (x, y) = (dice.between(-15.0, 15.0), dice.between(-15.0, 15.0));
             let (w, h) = (dice.between(0.2, 8.0), dice.between(0.2, 8.0));
             let new = [x, y, x + w, y + h];
-            let is_free = |s: &Slot| new[0] > s[2] + 0.3 || s[0] > new[2] + 0.3 || new[1] > s[3] + 0.3 || s[1] > new[3] + 0.3;
-            if slots.iter().all(is_free) {
+            let is_apart = |a: &Slot, b: &Slot| a[0] > b[2] + 0.3 || a[1] > b[3] + 0.3;
+            if slots.iter().all(|s| is_apart(s, &new) || is_apart(&new, s)) {
                 slots.push(new);
             }
         }
