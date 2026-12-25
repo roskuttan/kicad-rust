@@ -5,7 +5,7 @@ use crate::edit::{Edit, field_name};
 use crate::model::*;
 use ecad_edit::EditError;
 use ecad_edit::values::*;
-use ecad_geom::{Angle, Pt, format_mm, parse_mm, pt};
+use ecad_geom::{Angle, HAlign, Pt, format_mm, parse_mm, pt};
 use ecad_sexpr::{Doc, NodeId};
 
 /// A turn around a point, or a shift.
@@ -71,6 +71,9 @@ fn degrees_of(way: Pt) -> i32 {
 fn way_of(degrees: i32) -> Pt {
     Turn::new(degrees, None).apply(RIGHT)
 }
+
+/// Files before this version say `(fields_autoplaced)` without `yes`.
+const PLACED_YES: u32 = 20231120;
 
 impl Edit<'_> {
     fn doc(&mut self) -> &mut Doc {
@@ -358,6 +361,48 @@ impl Edit<'_> {
             if degrees_of(out) != at_angle(doc, at).0.round() as i32 {
                 face(doc, n, out);
             }
+        }
+        Ok(())
+    }
+
+    /// Puts a field of a symbol at a place on the page. `vertical` and `h_align` are as in
+    /// [`Field`], before the turn of the symbol.
+    pub fn put_field(
+        &mut self,
+        field: NodeId,
+        to: Pt,
+        vertical: bool,
+        h_align: HAlign,
+    ) -> Result<(), EditError> {
+        let doc = &mut self.page.doc;
+        let Some(at) = doc.find(field, "at").filter(|_| doc.head(field) == Some("property")) else {
+            return Err(EditError::NotAnItem(field));
+        };
+        set_point(doc, at, to);
+        set_at_angle(doc, at, Angle(if vertical { 90.0 } else { 0.0 }));
+        let side = match h_align {
+            HAlign::Left => 1,
+            HAlign::Center => 0,
+            HAlign::Right => -1,
+        };
+        set_justify(doc, field, side, 0);
+        Ok(())
+    }
+
+    /// Notes in the file that the fields of this symbol are where the program put them, so that
+    /// they are placed again when the symbol turns.
+    pub fn mark_fields_placed(&mut self, symbol: NodeId) -> Result<(), EditError> {
+        let bare = self.page.version < PLACED_YES;
+        let doc = &mut self.page.doc;
+        if doc.find(symbol, "fields_autoplaced").is_some() {
+            return Ok(());
+        }
+        let text = if bare { "(fields_autoplaced)" } else { "(fields_autoplaced yes)" };
+        let mark = doc.new_from_text(text)?;
+        let before = ["dnp", "in_pos_files", "on_board", "in_bom", "unit", "at"];
+        match before.iter().find_map(|h| doc.find(symbol, h)) {
+            Some(before) => doc.insert_after(before, mark),
+            None => doc.append(symbol, mark),
         }
         Ok(())
     }
