@@ -80,7 +80,9 @@ impl Router<'_> {
                 let nets = Some(own).filter(|n| n[0].code().is_some_and(|c| c > 0));
                 Wanted { nets, layer: (!p.is_placing_via()).then_some(p.layer()) }
             }
-            Action::Drag(d) => Wanted { nets: Some(vec![d.net()]), layer: d.layer() },
+            Action::Drag(d) => {
+                Wanted { nets: Some(d.nets()[..1].to_vec()), layer: d.layer() }
+            }
         };
         let item = self.pick(pointer, &wanted).filter(|&id| match &self.action {
             // The pointer would stick to where the dragged thing was.

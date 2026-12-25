@@ -2,6 +2,8 @@
 //! Single tracks go as KiCad's push-and-shove router leads them. The two lines of a pair are led as
 //! one wide line, which finds ways that KiCad does not see.
 
+mod bent;
+mod bundle;
 mod chain;
 mod changes;
 mod circle;
@@ -35,6 +37,7 @@ mod rules;
 mod seg;
 mod settings;
 mod shove;
+mod slide;
 #[cfg(test)]
 mod tests;
 mod trail;
