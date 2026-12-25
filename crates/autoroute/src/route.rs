@@ -748,8 +748,9 @@ impl<'a> Router<'a> {
             // It looks from the end first, which should be the smaller part.
             let is_start = |i: usize| part_of[i] == part_of[to.0];
             // The lines of a pair must not cross, so the positive one leaves on one side and arrives on
-            // the other, seen from the pads there.
-            let sides: &[Option<bool>] = if task.pins[pins[0] as usize].gates.is_empty() { &[None] } else { &[Some(false), Some(true)] };
+            // the other, seen from the pads there. But they can change sides at vias.
+            const SIDES: [Option<[bool; 2]>; 4] = [Some([false, true]), Some([true, false]), Some([false, false]), Some([true, true])];
+            let sides: &[Option<[bool; 2]>] = if task.pins[pins[0] as usize].gates.is_empty() { &[None] } else { &SIDES };
             let mut starts = Vec::new();
             let mut ends = Vec::new();
             if sides.len() == 1 {
@@ -794,7 +795,7 @@ impl<'a> Router<'a> {
             };
             let far = (from.1 - to.1).length();
             let near = ecad_geom::Rect::of([from.1.round(), to.1.round()]);
-            let mut way: Option<(crate::search::Way, Option<bool>)> = None;
+            let mut way: Option<(crate::search::Way, Option<[bool; 2]>)> = None;
             let mut saw_all = false;
             // Before it looks at more of the board, it makes sure that neither side is shut in. Other
             // nets that must not be crossed can do that, too, and then the room may be larger.
@@ -808,7 +809,7 @@ impl<'a> Router<'a> {
                     let own = pins.iter().enumerate().filter(|(i, _)| is_start(*i) == at_start);
                     own.flat_map(|(_, &p)| {
                         let e = &self.entries[p as usize];
-                        e.of_side(side.map(|s| s == at_start)).map(|i| e.ports[i])
+                        e.of_side(side.map(|s| s[!at_start as usize])).map(|i| e.ports[i])
                     }).collect()
                 };
                 let of_side = side.map(|_| [ports_of(true), ports_of(false)]);
@@ -824,7 +825,13 @@ impl<'a> Router<'a> {
                 let window = Window { x0: x0 / SQUARE * SQUARE, y0: y0 / SQUARE * SQUARE, x1, y1 };
                 let found = Query { window, ..query }.run(scratch);
                 saw_all = (x0, y0, x1, y1) == (0, 0, grid.columns, grid.rows);
-                if side.is_some() {
+                if let Some(ends) = side {
+                    let changes = ends[0] == ends[1];
+                    let has_vias = |w: &crate::search::Way| w.nodes.windows(2).any(|s| s[0] as usize / sheet != s[1] as usize / sheet);
+                    let found = found.filter(|w| !changes || has_vias(w)).map(|mut w| {
+                        w.cost *= if changes { 1.2 } else { 1.0 };
+                        w
+                    });
                     if let Some(found) = found
                         && way.as_ref().is_none_or(|w| found.cost < w.0.cost)
                     {
@@ -867,7 +874,7 @@ impl<'a> Router<'a> {
                 let own = pins.iter().enumerate().filter(|(i, _)| is_start(*i) == at_start);
                 own.map(|(_, &p)| p).find_map(|p| {
                     let entry = &self.entries[p as usize];
-                    let i = entry.of_side(side.map(|s| s == at_start)).find(|&i| entry.ports[i].node == node)?;
+                    let i = entry.of_side(side.map(|s| s[!at_start as usize])).find(|&i| entry.ports[i].node == node)?;
                     Some((p, entry.landings[i]))
                 })
             };

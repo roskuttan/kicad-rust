@@ -32,9 +32,20 @@ pub struct Pair {
     pub nets: [u32; 2],
     pub width: Vec<f64>,
     pub gap: Vec<f64>,
+    /// How far apart its tracks have to be at least.
+    pub clearance: f64,
+    /// The width and gap to take on each layer where the lines above find no room.
+    pub narrow: Vec<(f64, f64)>,
 }
 
 impl Pair {
+    /// Takes thinner lines, if there are any.
+    pub fn slim(&mut self) -> bool {
+        let old = self.clone();
+        (self.width, self.gap) = self.narrow.iter().copied().unzip();
+        *self != old
+    }
+
     /// From the middle of one line to that of the other.
     pub fn pitch(&self, layer: usize) -> f64 {
         self.width[layer] + self.gap[layer]
@@ -86,7 +97,7 @@ pub fn find(board: &Board, intent: &Intent, checker: &Checker<'_>, layers: &[Lay
     let mut out = Vec::new();
     for (p, n) in intent.pairs() {
         let class = checker.rules.net_class(p);
-        let mut pair = Pair { nets: [p.0, n.0], width: Vec::new(), gap: Vec::new() };
+        let mut pair = Pair { nets: [p.0, n.0], width: Vec::new(), gap: Vec::new(), clearance: 0.0, narrow: Vec::new() };
         for (l, &layer) in layers.iter().enumerate() {
             let track = |net: NetId| Track {
                 node: board.doc.root(), start: Default::default(), end: Default::default(), mid: None,
@@ -119,6 +130,10 @@ pub fn find(board: &Board, intent: &Intent, checker: &Checker<'_>, layers: &[Lay
             }
             pair.width.push(best.0.clamp(least, most) as f64);
             pair.gap.push(best.1 as f64);
+            let usual = own.into_iter().chain(class.get(Size::TrackWidth)).min().unwrap_or(best.0);
+            let slim = usual.min(best.0).clamp(least, most);
+            pair.narrow.push((slim as f64, limit(own_gap.min(best.1)) as f64));
+            pair.clearance = pair.clearance.max(clearance as f64);
         }
         if std::env::var("SIZES").is_ok() { eprintln!("{} {:?} {}", board.nets[p.0 as usize], pair, intent.nets[p.0 as usize].ohms.is_some()); }
         out.push(pair);

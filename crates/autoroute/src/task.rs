@@ -61,6 +61,8 @@ pub struct Net {
     pub planes: Vec<u32>,
     /// Of supplies and grounds.
     pub power: Option<Power>,
+    /// The other net of its pair, and how close their tracks may come.
+    pub partner: Option<(u32, f64)>,
 }
 
 /// What is known about the current in a net.
@@ -542,6 +544,11 @@ impl Task {
         let intent = Intent::of(board, &roles, rules);
         let with_planes = task.planes.iter().fold(task.plane_layers, |l, p| l | p.layers);
         task.pairs = pairs::find(board, &intent, &r.checker, &task.layers, stack, with_planes);
+        for p in &task.pairs {
+            for (a, b) in [(0, 1), (1, 0)] {
+                task.nets[p.nets[a] as usize].partner = Some((p.nets[b], p.clearance));
+            }
+        }
         task.find_necks();
         task.find_power(board, &roles, &intent);
         task.find_widths();

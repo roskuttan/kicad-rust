@@ -41,6 +41,7 @@ use ecad_geom::{Nm, Pt, format_mm};
 use ecad_rules::Rules;
 use ecad_sexpr::NodeId;
 use ecad_shape::Places;
+use std::collections::BTreeSet;
 use crate::route::Router;
 use crate::task::Task;
 
@@ -96,14 +97,26 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
     if task.pairs.is_empty() {
         return Err(task);
     }
-    let links = task.join_pairs();
+    let mut links = task.join_pairs();
     let again = || Task::new(board, rules, &Places::new(board));
     if links.is_empty() {
         return Err(again());
     }
+    let mut slim = again();
     let mut router = Router::new(&task, task.grid_step(), watch);
     router.log = log;
     router.run();
+    // Some may have more room with thinner lines.
+    let lost: BTreeSet<usize> = links.iter().filter(|l| router.missing_of(l.net) > 0).map(|l| l.pair).collect();
+    let lost = lost.into_iter().filter(|&p| slim.pairs[p].slim()).count();
+    if lost > 0 {
+        router.say(|| format!("{lost} pairs need thinner lines"));
+        links = slim.join_pairs();
+        let mut second = Router::new(&slim, slim.grid_step(), watch);
+        second.log = log;
+        second.run_from(&router);
+        router = second;
+    }
     if router.is_stopped() {
         return Err(again());
     }
