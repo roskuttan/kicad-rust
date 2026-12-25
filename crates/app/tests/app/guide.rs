@@ -20,7 +20,7 @@ impl Person {
     }
 
     /// The tips of a step, by their titles.
-    fn open_in(&self, stage: Stage) -> Vec<String> {
+    pub fn open_in(&self, stage: Stage) -> Vec<String> {
         let step = self.app.guide.path().unwrap().step(stage);
         step.tips.iter().map(|t| t.title.clone()).collect()
     }

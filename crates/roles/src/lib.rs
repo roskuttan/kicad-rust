@@ -1,4 +1,4 @@
-//! What the let on = |kind| any(|p| this.has_inductor(p.net, i as u32))art.pads.iter().filter(move |p| this.kind(p.net) == kind);arts and nets of a board are for, and which parts belong together: a decoupling
+//! What the parts and nets of a board are for, and which parts belong together: a decoupling
 //! capacitor with the pin it serves, a crystal with its chip, a surge diode with its connector.
 //!
 //! All of it is worked out from what KiCad keeps on the board: names, libraries, values, and the

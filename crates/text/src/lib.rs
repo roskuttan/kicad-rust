@@ -2,7 +2,7 @@
 //! KiCad puts it.
 
 mod font;
-mod markup;
+pub mod markup;
 mod wrap;
 
 pub use wrap::wrap;

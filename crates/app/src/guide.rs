@@ -274,6 +274,8 @@ impl App {
             return;
         }
         self.go_to_half(tip.sheet.is_some());
+        // Its marks are on the flat board.
+        self.leave_space();
         let Some(doc) = &self.doc else { return };
         if doc.is_schematic() != tip.sheet.is_some() {
             return;

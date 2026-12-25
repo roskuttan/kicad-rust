@@ -538,7 +538,8 @@ impl Renderer {
         show: &Show,
     ) -> bool {
         let size = (size.0.max(1), size.1.max(1));
-        let now = (*camera, size, *show);
+        // Whether to go on makes no other picture.
+        let now = (*camera, size, Show { refine: true, ..*show });
         if self.last != Some(now) {
             self.last = Some(now);
             self.round = 0;

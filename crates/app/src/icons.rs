@@ -21,6 +21,7 @@ pub enum Icon {
     Wire,
     Close,
     Copy,
+    Cube,
     Delete,
     Eye,
     EyeOff,
@@ -76,6 +77,9 @@ impl Icon {
             }
             Icon::Close => "M6 6 L18 18 M18 6 L6 18",
             Icon::Copy => "M9 9 L20 9 L20 20 L9 20 Z M5.5 15 L4 15 L4 4 L15 4 L15 5.5",
+            Icon::Cube => {
+                "M12 3 L20 7.5 L20 16.5 L12 21 L4 16.5 L4 7.5 Z M4 7.5 L12 12 L20 7.5 M12 12 L12 21"
+            }
             Icon::Delete => {
                 "M4 6.5 L20 6.5 M9 6.5 L9 4 L15 4 L15 6.5 M6 6.5 L7 20 L17 20 L18 6.5 \
                  M10 10.5 L10 16 M14 10.5 L14 16"
