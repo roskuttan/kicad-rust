@@ -291,9 +291,9 @@ dependencies = [
 
 [[package]]
 name = "clipper2-rust"
-version = "2.0.4"
+version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2051deceb1032218f832cefd81bcfb63522641251ab1a9bdf96ff2f43767e6f"
+checksum = "2b03cc4a399b57b5e27e43a11614e1ad83244ea444603cdb7dce23a52b697ca4"
 dependencies = [
  "num-traits",
 ]
@@ -517,6 +517,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-advice"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-guide",
+ "ecad-intent",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+ "rayon",
+]
+
+[[package]]
+name = "ecad-altium"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "ecad-text",
+ "flate2",
+]
+
+[[package]]
 name = "ecad-app"
 version = "0.1.0"
 dependencies = [
@@ -546,6 +574,7 @@ dependencies = [
  "pollster 0.4.0",
  "rayon",
  "rfd",
+ "serde_json",
  "wgpu",
  "winit",
  "zeno",
@@ -590,12 +619,17 @@ dependencies = [
 name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
  "ecad-arrange",
  "ecad-board",
+ "ecad-erc",
  "ecad-fab",
+ "ecad-fill",
+ "ecad-formats",
  "ecad-geom",
  "ecad-intent",
  "ecad-library",
+ "ecad-neat",
  "ecad-render",
  "ecad-roles",
  "ecad-rules",
@@ -603,6 +637,7 @@ dependencies = [
  "ecad-schematic",
  "ecad-script",
  "ecad-sexpr",
+ "ecad-shape",
  "ecad-signal",
  "ecad-sim",
  "ecad-simulate",
@@ -618,7 +653,9 @@ version = "0.1.0"
 dependencies = [
  "ecad-board",
  "ecad-connect",
+ "ecad-fill",
  "ecad-geom",
+ "ecad-poly",
  "ecad-project",
  "ecad-render",
  "ecad-rules",
@@ -669,6 +706,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-erc"
+version = "0.1.0"
+dependencies = [
+ "ecad-finding",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-fab"
 version = "0.1.0"
 dependencies = [
@@ -686,6 +736,38 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ecad-fill"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
+]
+
+[[package]]
+name = "ecad-finding"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-sexpr",
+]
+
+[[package]]
+name = "ecad-formats"
+version = "0.1.0"
+dependencies = [
+ "ecad-altium",
+ "ecad-board",
+ "ecad-fill",
+ "ecad-import",
 ]
 
 [[package]]
@@ -707,6 +789,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-import"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-sexpr",
+ "ecad-solid",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-intent"
 version = "0.1.0"
 dependencies = [
@@ -724,7 +818,30 @@ version = "0.1.0"
 dependencies = [
  "ecad-project",
  "ecad-sexpr",
+ "rayon",
+ "ruzstd",
  "serde_json",
+]
+
+[[package]]
+name = "ecad-neat"
+version = "0.1.0"
+dependencies = [
+ "ecad-edit",
+ "ecad-geom",
+ "ecad-scene",
+ "ecad-schematic",
+ "ecad-sexpr",
+ "rayon",
+]
+
+[[package]]
+name = "ecad-package"
+version = "0.1.0"
+dependencies = [
+ "ecad-library",
+ "ecad-sexpr",
+ "serde_yaml_ng",
 ]
 
 [[package]]
@@ -3034,6 +3151,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ryu"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3111,6 +3234,19 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_yaml_ng"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b4db627b98b36d4203a7b458cf3573730f2bb591b28871d916dfa9efabfd41f"
+dependencies = [
+ "indexmap",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
 ]
 
 [[package]]
@@ -3554,6 +3690,12 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "usvg"
@@ -4353,6 +4495,12 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 [[package]]
 name = "xtask"
 version = "0.1.0"
+dependencies = [
+ "ecad-library",
+ "ecad-sexpr",
+ "rayon",
+ "zstd",
+]
 
 [[package]]
 name = "yazi"
@@ -4441,6 +4589,34 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zstd"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.1+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
 
 [[package]]
 name = "zune-core"

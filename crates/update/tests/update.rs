@@ -86,7 +86,7 @@ impl Project {
             project: self.0.clone(),
             settings: self.0.join("none"),
             installed: self.0.join("none"),
-            variables: Default::default(),
+            ..Places::default()
         })
     }
 }

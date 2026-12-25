@@ -6,3 +6,16 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish = false
+
+[features]
+# Compressing well needs the C library. It is only for this job, so it is not built otherwise.
+pack = ["dep:zstd"]
+
+[dependencies]
+ecad-library.workspace = true
+ecad-sexpr.workspace = true
+rayon.workspace = true
+zstd = { version = "0.13", features = ["experimental"], optional = true }
+
+[lints]
+workspace = true

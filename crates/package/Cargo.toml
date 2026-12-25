@@ -1,0 +1,17 @@
+[package]
+name = "ecad-package"
+description = "Makes footprints from the dimensions of a package, as a datasheet gives them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-sexpr.workspace = true
+
+[dev-dependencies]
+ecad-library.workspace = true
+serde_yaml_ng = "0.10"
+
+[lints]
+workspace = true

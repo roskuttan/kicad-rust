@@ -1,6 +1,6 @@
 //! What touches what on one sheet. Port of the first half of `CONNECTION_GRAPH`.
 
-use ecad_project::bus;
+use crate::area::Area;
 use crate::design::{Design, PlacedPin};
 use ecad_sexpr::markup::escape_net_name;
 use crate::model::*;
@@ -58,16 +58,31 @@ pub struct Driver {
 #[derive(Debug, Clone, Default)]
 pub struct Island {
     pub items: Vec<Item>,
+    /// What is free on each item: 1 and 2 for its ends, and [`TOUCHED`].
+    pub open: Vec<u8>,
     pub drivers: Vec<Driver>,
     /// Has a no-connect mark, or is a pin that must stay open.
     pub not_connected: bool,
     pub has_mark: bool,
+    pub has_wire: bool,
+    pub has_bus: bool,
+    /// Pins that must stay open, with what touches them. In the islands of both.
+    pub refused: Vec<(Item, Item)>,
+    /// Its net in [`crate::Wiring`], if it has one.
+    pub net: Option<u32>,
+    /// The bus entries on it, each with the bus it starts from.
+    pub from_bus: Vec<(Item, Item)>,
 }
+
+/// In `Island::open`, for pins: something that uses the pin is at its end.
+pub const TOUCHED: u8 = 4;
 
 struct Node<'a> {
     item: Item,
     at: Pt,
     pin: Option<PlacedPin<'a>>,
+    /// The first of the pins that are the same connection.
+    vertex: u32,
 }
 
 struct Groups(Vec<u32>);
@@ -113,18 +128,21 @@ impl<'a> Lines<'a> {
         s
     }
 
-    fn through(&self, p: Pt, within: f64) -> impl Iterator<Item = u32> + '_ {
-        let level = self.level.get(&p.y).into_iter().flatten();
-        let upright = self.upright.get(&p.x).into_iter().flatten();
-        let near = level.chain(upright).chain(&self.slanted);
-        near.copied().filter(move |&i| distance(&self.all[i as usize], p) <= within)
+    /// The lines that have the point between their ends.
+    fn through(&self, p: Pt) -> impl Iterator<Item = u32> + '_ {
+        let steps = [-100, 0, 100];
+        let level = steps.into_iter().filter_map(move |d| self.level.get(&(p.y + d))).flatten();
+        let upright = steps.into_iter().filter_map(move |d| self.upright.get(&(p.x + d))).flatten();
+        let near = level.chain(upright).chain(&self.slanted).copied();
+        near.filter(move |&i| is_inside(&self.all[i as usize], p))
     }
+}
 
-    /// A bus counts from a bit beside it on, as wide as it is drawn.
-    fn has_bus(&self, buses: &[u32], p: Pt) -> bool {
-        const HALF_WIDTH: f64 = 152_500.0;
-        buses.iter().any(|&i| distance(&self.all[i as usize], p) <= HALF_WIDTH)
-    }
+/// Whether a point is on a line, but not at one of its ends.
+pub(crate) fn is_inside(l: &Line, p: Pt) -> bool {
+    // Rounding may have moved it to the next step of the file's grid.
+    const NEAR: f64 = 173.3;
+    p != l.from && p != l.to && distance(l, p) <= NEAR
 }
 
 fn distance(l: &Line, p: Pt) -> f64 {
@@ -135,106 +153,156 @@ fn distance(l: &Line, p: Pt) -> f64 {
     (to_point - along.scaled(t)).length()
 }
 
-/// Splits the sheet into sets of touching items.
+/// How an item meets others at a point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Touch {
+    /// Pins, labels and marks, which join whatever is there.
+    Anchor,
+    Wire,
+    Bus,
+    Entry,
+    /// The end of a bus entry that is on a bus.
+    EntryOnBus,
+    /// A pin that nothing joins.
+    Never,
+}
+
+struct Port {
+    node: u32,
+    /// Which end of the item: 1, 2, or 0 between them.
+    end: u8,
+    touch: Touch,
+}
+
+/// Splits the sheet into sets of touching items. Port of KiCad's `BuildScreenIslands`.
 pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
     let page = design.page(sheet);
     let mut nodes: Vec<Node> = Vec::new();
-    let mut at_point: HashMap<Pt, Vec<u32>> = HashMap::new();
+    let mut points: HashMap<Pt, Vec<Port>> = HashMap::new();
+    let mut add = |item, ends: &[Pt], touch, pin| {
+        let node = nodes.len() as u32;
+        for (at, end) in ends.iter().zip([1, 2]) {
+            points.entry(*at).or_default().push(Port { node, end, touch });
+        }
+        nodes.push(Node { item, at: ends[0], pin, vertex: node });
+    };
     // The nodes of the lines come first, so that a line's index is also its node's.
     for (i, l) in page.lines.iter().enumerate() {
-        nodes.push(Node { item: Item::Line(i as u32), at: l.from, pin: None });
-        at_point.entry(l.from).or_default().push(i as u32);
-        at_point.entry(l.to).or_default().push(i as u32);
+        let touch = if l.is_bus { Touch::Bus } else { Touch::Wire };
+        add(Item::Line(i as u32), &[l.from, l.to], touch, None);
     }
-    let mut add = |item, at, pin| {
-        at_point.entry(at).or_default().push(nodes.len() as u32);
-        nodes.push(Node { item, at, pin });
-    };
-    for (i, _) in page.sheets.iter().enumerate() {
-        for (k, p) in page.sheets[i].pins.iter().enumerate() {
-            add(Item::SheetPin { sheet: i as u32, pin: k as u32 }, p.at, None);
+    for (i, s) in page.sheets.iter().enumerate() {
+        for (k, p) in s.pins.iter().enumerate() {
+            add(Item::SheetPin { sheet: i as u32, pin: k as u32 }, &[p.at], Touch::Anchor, None);
         }
     }
     for (i, l) in page.labels.iter().enumerate() {
-        add(Item::Label(i as u32), l.at, None);
+        add(Item::Label(i as u32), &[l.at], Touch::Anchor, None);
     }
     for (i, f) in page.directives.iter().enumerate() {
-        add(Item::Directive(i as u32), f.at, None);
+        add(Item::Directive(i as u32), &[f.at], Touch::Anchor, None);
     }
     for (i, j) in page.junctions.iter().enumerate() {
-        add(Item::Junction(i as u32), j.at, None);
+        add(Item::Junction(i as u32), &[j.at], Touch::Anchor, None);
     }
     for (i, n) in page.no_connects.iter().enumerate() {
-        add(Item::NoConnect(i as u32), n.at, None);
+        add(Item::NoConnect(i as u32), &[n.at], Touch::Anchor, None);
     }
     for i in design.sheets[sheet].parts.clone() {
         for p in design.pins(&design.parts[i]) {
-            add(Item::Pin { part: i as u32, pin: p.index as u32 }, p.at, Some(p));
+            let touch = if p.kind == PinKind::NoConnect { Touch::Never } else { Touch::Anchor };
+            add(Item::Pin { part: i as u32, pin: p.index as u32 }, &[p.at], touch, Some(p));
         }
     }
     for (i, e) in page.bus_entries.iter().enumerate() {
-        let index = nodes.len() as u32;
-        nodes.push(Node { item: Item::BusEntry(i as u32), at: e.from, pin: None });
-        at_point.entry(e.from).or_default().push(index);
-        at_point.entry(e.to).or_default().push(index);
-    }
-
-    // A label holds together all lines below it, and a junction those that pass through it.
-    let lines = Lines::new(&page.lines);
-    let buses: Vec<u32> =
-        (0..page.lines.len() as u32).filter(|&i| page.lines[i as usize].is_bus).collect();
-    for at in page.labels.iter().map(|l| l.at).chain(page.directives.iter().map(|f| f.at)) {
-        let below: Vec<u32> = lines.through(at, 100.0).collect();
-        let here = at_point.entry(at).or_default();
-        // On a pin, the label belongs to that and not to a wire that happens to pass by.
-        let taken = |&i: &u32| matches!(nodes[i as usize].item, Item::Pin { .. } | Item::NoConnect(_));
-        if below.len() >= 2 || !here.iter().any(taken) {
-            here.extend(below);
-        }
-    }
-    for j in &page.junctions {
-        let through = lines.through(j.at, 0.5);
-        at_point.entry(j.at).or_default().extend(through);
+        add(Item::BusEntry(i as u32), &[e.from, e.to], Touch::Entry, None);
     }
 
     let mut groups = Groups((0..nodes.len() as u32).collect());
-    for (p, here) in &mut at_point {
-        here.sort_unstable();
-        here.dedup();
-        let touches_entry = here.iter().any(|&i| matches!(nodes[i as usize].item, Item::BusEntry(_)));
-        let bus_here = touches_entry && lines.has_bus(&buses, *p);
-        // Everything that is alike joins through its first member.
-        let mut firsts: [Option<u32>; 4] = [None; 4];
-        for &i in here.iter() {
-            let class = match nodes[i as usize].item {
-                Item::Pin { .. } if is_open(&nodes[i as usize]) => continue,
-                Item::BusEntry(_) => 0,
-                Item::Line(l) if page.lines[l as usize].is_bus => 1,
-                Item::Line(_) => 2,
-                _ => 3,
-            };
-            // Two bus entries that meet stay apart.
-            if class == 0 {
-                if !bus_here {
-                    for &other in here.iter() {
-                        if joins_entry(page, &nodes[other as usize]) {
-                            groups.join(i, other);
-                        }
+    join_inside_parts(design, sheet, &mut nodes, &mut groups);
+    let nodes = nodes;
+    let mut open = vec![0u8; nodes.len()];
+    for (i, n) in nodes.iter().enumerate() {
+        open[i] = match n.item {
+            Item::Line(_) | Item::BusEntry(_) => 3,
+            Item::Junction(_) | Item::NoConnect(_) => 0,
+            Item::Pin { .. } if n.is_free() => 0,
+            _ => 1,
+        };
+    }
+    let lines = Lines::new(&page.lines);
+    // The ends of bus entries that have a wire, and those that have a bus.
+    let mut entry_ends = vec![[0u8; 2]; page.bus_entries.len()];
+    let mut refused: Vec<(u32, u32)> = Vec::new();
+    let mut from_bus: Vec<(u32, u32)> = Vec::new();
+    for (&at, here) in &mut points {
+        for i in lines.through(at) {
+            let touch = if page.lines[i as usize].is_bus { Touch::Bus } else { Touch::Wire };
+            here.push(Port { node: i, end: 0, touch });
+        }
+        if here.iter().any(|p| p.touch == Touch::Bus) {
+            for p in here.iter_mut() {
+                match nodes[p.node as usize].item {
+                    Item::BusEntry(_) => p.touch = Touch::EntryOnBus,
+                    Item::Junction(_) => p.touch = Touch::Bus,
+                    _ => {}
+                }
+            }
+        }
+        for (k, a) in here.iter().enumerate() {
+            for b in &here[k + 1..] {
+                let (na, nb) = (&nodes[a.node as usize], &nodes[b.node as usize]);
+                if na.vertex == nb.vertex {
+                    continue;
+                }
+                for (one, n, m) in [(a, na, nb), (b, nb, na)] {
+                    if n.is_closed_by(m, page) {
+                        open[one.node as usize] &= !one.end;
+                    }
+                    if n.pin.is_some() && m.counts_for_power(n, design, page) {
+                        open[one.node as usize] |= TOUCHED;
                     }
                 }
-                continue;
+                if a.touch == Touch::Never || b.touch == Touch::Never {
+                    if a.touch != b.touch {
+                        refused.push((a.node, b.node));
+                    }
+                    continue;
+                }
+                for (one, other) in [(a, b), (b, a)] {
+                    let Item::BusEntry(i) = nodes[one.node as usize].item else { continue };
+                    match other.touch {
+                        Touch::Wire => entry_ends[i as usize][0] |= one.end,
+                        Touch::Bus => {
+                            entry_ends[i as usize][1] |= one.end;
+                            from_bus.push((one.node, other.node));
+                        }
+                        _ => {}
+                    }
+                }
+                if a.touch.joins(b.touch) {
+                    groups.join(a.node, b.node);
+                }
             }
-            match firsts[class] {
-                Some(first) => groups.join(first, i),
-                None => firsts[class] = Some(i),
-            }
-        }
-        // A wire and a bus that meet stay apart, unless something else is there too.
-        if let Some(other) = firsts[3] {
-            firsts[1].into_iter().chain(firsts[2]).for_each(|i| groups.join(other, i));
         }
     }
-    join_inside_parts(design, sheet, &nodes, &mut groups);
+    for (i, n) in nodes.iter().enumerate() {
+        let Item::BusEntry(e) = n.item else { continue };
+        let [wire, bus] = entry_ends[e as usize];
+        open[i] = match (wire & 1 != 0, wire & 2 != 0, bus & 1 != 0, bus & 2 != 0) {
+            (true, _, _, true) | (_, true, true, _) => 0,
+            (true, ..) | (_, _, true, _) => 2,
+            (_, true, ..) | (.., true) => 1,
+            _ => 3,
+        };
+    }
+
+    let on_edges: Vec<usize> = Area::all_on(page).into_iter().flat_map(|a| a.directives).collect();
+    for (i, n) in nodes.iter().enumerate() {
+        if matches!(n.item, Item::Directive(d) if on_edges.contains(&(d as usize))) {
+            open[i] = 0;
+        }
+    }
 
     let mut index_of: HashMap<u32, usize> = HashMap::new();
     let mut islands: Vec<Island> = Vec::new();
@@ -247,10 +315,31 @@ pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
             islands.len() - 1
         });
         let island = &mut islands[k];
-        island.items.push(nodes[i as usize].item);
+        let node = &nodes[i as usize];
+        island.items.push(node.item);
+        island.open.push(open[i as usize]);
         members[k].push(i);
-        island.has_mark |= matches!(nodes[i as usize].item, Item::NoConnect(_));
-        island.not_connected |= is_open(&nodes[i as usize]);
+        island.has_mark |= matches!(node.item, Item::NoConnect(_));
+        island.not_connected |= is_open(node);
+        if let Item::Line(l) = node.item {
+            match page.lines[l as usize].is_bus {
+                true => island.has_bus = true,
+                false => island.has_wire = true,
+            }
+        }
+    }
+    let island_of = |groups: &mut Groups, node| index_of[&groups.find(node)];
+    for (a, b) in refused {
+        let (one, other) = (island_of(&mut groups, a), island_of(&mut groups, b));
+        let pair = (nodes[a as usize].item, nodes[b as usize].item);
+        islands[one].refused.push(pair);
+        if other != one {
+            islands[other].refused.push(pair);
+        }
+    }
+    for (entry, bus) in from_bus {
+        let on = island_of(&mut groups, entry);
+        islands[on].from_bus.push((nodes[entry as usize].item, nodes[bus as usize].item));
     }
     for (island, members) in islands.iter_mut().zip(members) {
         island.not_connected |= island.has_mark;
@@ -261,55 +350,99 @@ pub fn find(design: &Design, sheet: usize) -> Vec<Island> {
     islands
 }
 
+impl Touch {
+    fn joins(self, other: Touch) -> bool {
+        use Touch::*;
+        match (self, other) {
+            (Never | EntryOnBus, _) | (_, Never | EntryOnBus) => false,
+            (Anchor, _) | (_, Anchor) => true,
+            (Wire, Wire | Entry) | (Entry, Wire) | (Bus, Bus) => true,
+            (Wire, Bus) | (Bus, Wire) | (Bus, Entry) | (Entry, Bus | Entry) => false,
+        }
+    }
+}
+
+impl Node<'_> {
+    /// Pins that may stay open.
+    fn is_free(&self) -> bool {
+        self.pin.is_some_and(|p| matches!(p.kind, PinKind::NoConnect | PinKind::Free))
+    }
+
+    /// Whether this end is no longer free when `other` is there too.
+    fn is_closed_by(&self, other: &Node, page: &Page) -> bool {
+        let is_bus = |l: u32| page.lines[l as usize].is_bus;
+        let other_bus = matches!(other.item, Item::Line(l) if is_bus(l));
+        let other_wire = matches!(other.item, Item::Line(l) if !is_bus(l));
+        match (self.item, other.item) {
+            (Item::Pin { part, .. }, Item::Pin { part: p, .. }) => part != p,
+            (Item::Pin { .. }, Item::BusEntry(_)) => false,
+            (Item::Pin { .. }, _) => !other_bus,
+            (Item::Line(l), _) if !is_bus(l) => !other_bus,
+            (Item::Line(_), Item::Pin { .. }) => false,
+            (Item::Line(_), _) => !other_wire,
+            (Item::Label(_) | Item::Directive(_) | Item::SheetPin { .. }, o) => {
+                !matches!(o, Item::Junction(_) | Item::BusEntry(_))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether this makes use of a power symbol's pin that it touches.
+    fn counts_for_power(&self, pin: &Node, design: &Design, page: &Page) -> bool {
+        match (self.item, pin.item) {
+            (Item::Pin { part, .. }, Item::Pin { part: p, .. }) => {
+                let lib = page.lib(design.symbol(&design.parts[part as usize]));
+                let is_symbol = lib.is_some_and(|l| l.power != Power::No);
+                let is_flag = is_symbol && self.pin.is_some_and(|p| p.kind == PinKind::PowerOut);
+                part != p && !is_flag
+            }
+            (Item::Line(l), _) => !page.lines[l as usize].is_bus,
+            (Item::BusEntry(_), _) => false,
+            _ => true,
+        }
+    }
+}
+
 /// A pin that must not be connected never is, whatever touches it.
 fn is_open(node: &Node) -> bool {
     node.pin.is_some_and(|p| p.kind == PinKind::NoConnect)
 }
 
-/// Whether the free end of a bus entry connects to this.
-fn joins_entry(page: &Page, node: &Node) -> bool {
-    match node.item {
-        Item::BusEntry(_) => false,
-        Item::Line(l) => !page.lines[l as usize].is_bus,
-        Item::Label(l) => {
-            let l = &page.labels[l as usize];
-            l.kind != LabelKind::Local || !bus::is_bus(&l.text)
-        }
-        _ => !is_open(node),
-    }
-}
-
-/// Jumpers and the like connect some of their own pins.
-fn join_inside_parts(design: &Design, sheet: usize, nodes: &[Node], groups: &mut Groups) {
+/// Joins pins that share a number, if they are in one place or the part joins them, and those
+/// that jumpers connect.
+fn join_inside_parts(design: &Design, sheet: usize, nodes: &mut [Node], groups: &mut Groups) {
     let page = design.page(sheet);
-    let has_joined = |l: &LibSymbol| l.same_number_joined || !l.jumpers.is_empty();
-    if !page.library.iter().any(has_joined) {
-        return;
-    }
-    let mut by_part: HashMap<u32, Vec<(u32, &str)>> = HashMap::new();
-    for (i, n) in nodes.iter().enumerate() {
-        if let (Item::Pin { part, .. }, Some(p)) = (n.item, &n.pin) {
-            by_part.entry(part).or_default().push((i as u32, &p.pin.number));
+    let mut start = 0;
+    while start < nodes.len() {
+        let Item::Pin { part, .. } = nodes[start].item else {
+            start += 1;
+            continue;
+        };
+        let same = |n: &Node| matches!(n.item, Item::Pin { part: p, .. } if p == part);
+        let count = nodes[start..].iter().take_while(|n| same(n)).count();
+        let lib = page.lib(design.symbol(&design.parts[part as usize]));
+        let anywhere = lib.is_some_and(|l| l.same_number_joined);
+        let mut first: HashMap<(&str, Pt), u32> = HashMap::new();
+        for i in start..start + count {
+            let Some(p) = nodes[i].pin.filter(|_| !is_open(&nodes[i])) else { continue };
+            let place = if anywhere { Pt::default() } else { p.at };
+            let vertex = *first.entry((&p.pin.number, place)).or_insert(i as u32);
+            nodes[i].vertex = vertex;
+            groups.join(vertex, i as u32);
         }
-    }
-    for (part, pins) in by_part {
-        let Some(lib) = page.lib(design.symbol(&design.parts[part as usize])) else { continue };
-        if lib.same_number_joined {
-            for (i, (a, number)) in pins.iter().enumerate() {
-                let same = pins[..i].iter().find(|(_, n)| n == number);
-                same.into_iter().for_each(|(b, _)| groups.join(*a, *b));
+        for jumper in lib.into_iter().flat_map(|l| &l.jumpers) {
+            let mut before = None;
+            for i in start..start + count {
+                let Some(p) = nodes[i].pin.filter(|_| !is_open(&nodes[i])) else { continue };
+                let number = &p.pin.number;
+                let on = |w: &String| w == number || stacked_numbers(number).contains(w);
+                if jumper.iter().any(on) {
+                    before.into_iter().for_each(|b| groups.join(b, i as u32));
+                    before = Some(i as u32);
+                }
             }
         }
-        for jumper in &lib.jumpers {
-            let has = |number: &str, wanted: &String| {
-                number == wanted || stacked_numbers(number).contains(wanted)
-            };
-            let found: Vec<u32> = jumper
-                .iter()
-                .filter_map(|w| pins.iter().find(|(_, n)| has(n, w)).map(|(i, _)| *i))
-                .collect();
-            found.windows(2).for_each(|w| groups.join(w[0], w[1]));
-        }
+        start += count;
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::Places;
+use crate::pack::PackedLibrary;
 use ecad_sexpr::Doc;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +8,8 @@ use std::path::{Path, PathBuf};
 pub enum Scope {
     Project,
     User,
+    /// Part of the program.
+    BuiltIn,
 }
 
 /// A line of a library table.
@@ -46,6 +49,39 @@ pub(crate) fn read_all(places: &Places, name: &str, warnings: &mut Vec<String>) 
     user.retain(|u: &Library| !out.iter().any(|o: &Library| o.name == u.name));
     out.extend(user);
     out
+}
+
+/// Adds the libraries of the program that no table has. They also stand in for those that KiCad
+/// installs, so that everybody has the same and newest ones, and for those that are not there.
+pub(crate) fn add_built_in(places: &Places, list: &mut Vec<Library>, own: &[PackedLibrary]) {
+    for packed in own {
+        let library = Library {
+            name: packed.name.clone(),
+            uri: String::new(),
+            kind: "KiCad".to_owned(),
+            description: packed.description.clone(),
+            scope: Scope::BuiltIn,
+            disabled: false,
+            hidden: false,
+            path: None,
+        };
+        match list.iter_mut().find(|l| l.name == packed.name) {
+            None => list.push(library),
+            Some(there) if is_from_kicad(places, there) => {
+                *there = Library { disabled: there.disabled, hidden: there.hidden, ..library };
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+/// Whether a table means the library that comes with KiCad, and not a changed one elsewhere.
+fn is_from_kicad(places: &Places, library: &Library) -> bool {
+    let variable = library.uri.strip_prefix("${").or_else(|| library.uri.strip_prefix("$("));
+    let is_standard = variable.is_some_and(|v| v.starts_with("KICAD") || v.starts_with("KISYSMOD"));
+    let installed = &places.installed;
+    let is_installed = |p: &PathBuf| !installed.as_os_str().is_empty() && p.starts_with(installed);
+    is_standard && library.path.as_ref().is_none_or(|p| is_installed(p) || !p.exists())
 }
 
 fn read(

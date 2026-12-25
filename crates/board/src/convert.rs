@@ -10,7 +10,7 @@ use ecad_sexpr::{Doc, Kind, NodeId};
 /// From this date reference, value and all other fields are items of the same kind.
 pub(crate) const FIELD_ITEMS: u32 = 20230620;
 /// From this date flags are `(hide yes)` instead of `hide`, and ids are called `uuid`.
-const PLAIN_FLAGS: u32 = 20231014;
+pub(crate) const PLAIN_FLAGS: u32 = 20231014;
 /// Until then the id of a group is called `id`.
 const GROUP_UUID: u32 = 20231215;
 const FOOTPRINT_WORD: u32 = 20201115;

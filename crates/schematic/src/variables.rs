@@ -7,6 +7,9 @@ use ecad_project::{expand, has_variable};
 /// What a frame shows as the program that made it.
 const PROGRAM: &str = concat!("ecad ", env!("CARGO_PKG_VERSION"));
 
+const SIMULATION: [&str; 6] =
+    ["SIM.DEVICE", "SIM.TYPE", "SIM.PINS", "SIM.PARAMS", "SIM.LIBRARY", "SIM.NAME"];
+
 impl Design {
     /// `text` as it reads on the sheet `sheet`, on an item with these fields.
     pub fn shown(&self, text: &str, sheet: usize, fields: &[Field]) -> String {
@@ -100,6 +103,8 @@ impl Design {
                 Some(f) if f.value != value => {
                     Some(self.shown_at(&f.value, sheet, &symbol.fields, depth))
                 }
+                // Parts without a simulation model have nothing here, which is not an error.
+                None if SIMULATION.contains(&name) => Some(String::new()),
                 _ => self.sheet_variable(name, sheet, depth),
             }
         })
