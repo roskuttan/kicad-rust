@@ -95,9 +95,15 @@ pub fn ask(file: &Path, saved: Option<&Path>, probe: &str, inputs: &[(&str, &str
             std::fs::copy(&from, work.join(from.file_name().unwrap_or_default()))?;
         }
     }
+    // The libraries stay where they are.
+    if let Ok(table) = std::fs::read_to_string(file.with_file_name("fp-lib-table")) {
+        let folder = std::path::absolute(file)?.parent().map_or(String::new(), |f| f.display().to_string());
+        let table = table.replace("${KIPRJMOD}", &folder).replace("$(KIPRJMOD)", &folder);
+        std::fs::write(work.join("fp-lib-table"), table)?;
+    }
     let out = work.join("answers.txt");
     let mut command = crate::kicad();
-    command.args(["pcb", "drc", "-o"]).arg(work.join("report.rpt"));
+    command.args(["pcb", "drc", "--severity-all", "--all-track-errors", "-o"]).arg(work.join("report.rpt"));
     command.arg(work.join(file.file_name().unwrap_or_default())).env(probe, &out);
     for (name, content) in inputs {
         if std::env::var_os(name).is_none() {

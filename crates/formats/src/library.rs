@@ -34,3 +34,8 @@ pub fn read_library(_name: &str, bytes: &[u8]) -> Option<Library> {
         report: library.report,
     })
 }
+
+/// Whether a zip is one file of another program, whose parts only make sense together.
+pub fn is_archive(bytes: &[u8]) -> bool {
+    ecad_easyeda::is_archive(bytes)
+}

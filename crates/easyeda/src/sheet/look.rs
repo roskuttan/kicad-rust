@@ -79,7 +79,11 @@ fn style(text: &str) -> LineStyle {
 
 /// How the inside of a figure is filled. The value stands after those of its line.
 fn paint(r: &Record, at: usize) -> Paint {
-    let (line, fill) = (r.text(at), r.text(at + 3));
+    filling(r.text(at), r.text(at + 3))
+}
+
+/// How the inside of a figure is filled, by the colors of its line and of what is inside.
+pub fn filling(line: &str, fill: &str) -> Paint {
     let Some(own) = rgb(fill) else { return Paint::None };
     let Color([r, g, b, _]) = own;
     if fill.eq_ignore_ascii_case(line) || color(fill).is_none() {
@@ -242,6 +246,7 @@ const LINES: f64 = 1.61;
 /// A text that stands on its place, turned with the clock.
 pub fn standing(text: String, at: Pt, degrees: Option<f64>, style: TextStyle) -> Text {
     let below = text.trim_end().lines().count().saturating_sub(1) as f64;
+    let below = if style.v_align == VAlign::Bottom { below } else { 0.0 };
     let turn = turn(degrees.map(|d| -d));
     // The first line is the one on the place, not the last one.
     let by = pt(0, (below * LINES * f64::from(style.size.y)) as Nm);

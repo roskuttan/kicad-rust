@@ -39,6 +39,8 @@ pub struct Board {
     pub vias: Vec<Via>,
     pub zones: Vec<Zone>,
     pub drawings: Vec<Drawing>,
+    /// The names of what several drawings make together.
+    pub groups: Vec<String>,
     pub texts: Vec<Text>,
     pub dimensions: Vec<Dimension>,
     pub barcodes: Vec<Barcode>,
@@ -346,6 +348,8 @@ pub struct Drawing {
     pub locked: bool,
     /// Grows the solder mask opening if a mask layer is in `layers`.
     pub mask_margin: Option<Nm>,
+    /// An index into [`Board::groups`], for drawings of the board.
+    pub group: Option<usize>,
 }
 
 impl Drawing {
@@ -358,6 +362,7 @@ impl Drawing {
             layers: LayerSet::of(&[layer]),
             net: 0,
             locked: false,
+            group: None,
             mask_margin: None,
         }
     }

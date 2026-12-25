@@ -759,6 +759,7 @@ dependencies = [
  "ecad-drc",
  "ecad-fill",
  "ecad-geom",
+ "ecad-library",
  "ecad-poly",
  "ecad-project",
  "ecad-render",
@@ -808,6 +809,7 @@ dependencies = [
  "ecad-connect",
  "ecad-finding",
  "ecad-geom",
+ "ecad-library",
  "ecad-poly",
  "ecad-project",
  "ecad-rules",
@@ -1158,6 +1160,7 @@ version = "0.1.0"
 dependencies = [
  "earcut",
  "ecad-board",
+ "ecad-drc",
  "ecad-edit",
  "ecad-geom",
  "ecad-poly",

@@ -109,6 +109,27 @@ pub fn join(
     }
 
     let differences = report.notes.len();
+    let mut open = Vec::new();
+    for (f, c) in board.footprints.iter().zip(&found) {
+        let Some(c) = c else { continue };
+        let pads: HashSet<&str> = f.pads.iter().map(|p| p.number.as_str()).collect();
+        let pins = f.pins(&circuit.components[*c]);
+        let bare = pins.values().filter(|p| !pads.contains(p.number.as_str()));
+        let (loose, wired): (Vec<&Terminal>, _) =
+            bare.partition(|p| p.net.is_empty() || p.net.starts_with("unconnected-("));
+        let list = |pins: &[&Terminal]| {
+            let numbers: Vec<&str> = pins.iter().map(|p| p.number.as_str()).collect();
+            format!("{} {}", f.reference(), numbers.join(" "))
+        };
+        if !wired.is_empty() {
+            let text =
+                "Pins on a net whose part on the board has no pad for them, in the original too";
+            report.item(Level::Info, text, list(&wired));
+        }
+        if !loose.is_empty() {
+            open.push(list(&loose));
+        }
+    }
     let joined = name_nets(circuit, board, &found, report);
     if matching > 0 && report.notes.len() == differences {
         let nets = board.nets.iter().skip(1).filter(|n| !n.starts_with("unconnected-(")).count();
@@ -116,6 +137,10 @@ pub fn join(
             Level::Info,
             format!("Checked: the schematic and the board agree on all {nets} nets of the {matching} parts they share"),
         );
+    }
+    for pins in open {
+        let text = "Unused pins whose part on the board has no pad for them, in the original too";
+        report.item(Level::Info, text, pins);
     }
     joined
 }

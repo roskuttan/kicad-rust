@@ -6,8 +6,8 @@ use crate::path::{Path, area};
 use crate::record::{Group, LARGEST, Record, find, plain};
 use ecad_geom::{Angle, Chain, Geometry, Nm, Pt, pt};
 use ecad_import::board::*;
-use ecad_import::{Level, file_name, map_geometry};
-use std::collections::HashSet;
+use ecad_import::{Level, Report, file_name, map_geometry};
+use std::collections::{HashMap, HashSet};
 
 /// Less paste than this means none at all.
 const NO_PASTE: Nm = -10_000_000;
@@ -18,7 +18,7 @@ pub fn hidden(name: &str, text: impl Into<String>, back: bool) -> Field {
 }
 
 /// A pad with a hole for a via of a part.
-fn via_pad(via: &Via, at: Pt, number: String) -> Pad {
+pub fn via_pad(via: &Via, at: Pt, number: String) -> Pad {
     let size = pt(via.size, via.size);
     Pad {
         kind: PadKind::ThroughHole,
@@ -31,7 +31,7 @@ fn via_pad(via: &Via, at: Pt, number: String) -> Pad {
 }
 
 /// A hole without copper.
-fn hole_pad(at: Pt, size: Nm) -> Pad {
+pub fn hole_pad(at: Pt, size: Nm) -> Pad {
     let size = pt(size, size);
     let layers = LayerSet::ALL_COPPER | LayerSet::of(&[Layer::F_MASK, Layer::B_MASK]);
     Pad {
@@ -205,35 +205,24 @@ impl<'a> Converter<'a> {
             _ => None,
         };
         // A slot has to lie along one of the pad's sides, so another one turns the pad.
-        let mut custom = ring;
+        let mut own = ring;
         let mut hole_size = pt(hole, hole);
         if let Some((length, along)) = slot {
-            let off = (along.0 - turn.0).rem_euclid(180.0);
-            let near = |a: f64| (off - a).abs() < 0.5;
-            hole_size = if near(0.0) || near(180.0) {
-                pt(length, hole)
-            } else if near(90.0) {
-                pt(hole, length)
-            } else {
-                let own = shape_of(r, size).area(center, turn);
-                custom = custom.or_else(|| own.polygons.into_iter().next().map(|p| p.outline));
+            hole_size = slot_in(turn, pt(length, hole), along).unwrap_or_else(|| {
+                let shape = shape_of(r, size).area(center, turn);
+                own = own.take().or(shape.polygons.into_iter().next().map(|p| p.outline));
                 turn = along;
                 pt(length, hole)
-            };
+            });
         }
-        let copper = match custom {
+        let copper = match own {
             None => shape_of(r, size),
             Some(ring) => {
                 if ring.len() < 3 {
                     self.report.item(Level::Lost, "Pads without a shape", what());
                     return None;
                 }
-                let near = |v: Nm| v.clamp(-LARGEST, LARGEST);
-                let ring = ring.into_iter().map(|p| p - center);
-                let ring = ring.map(|p| pt(near(p.x), near(p.y)).rotated(-turn));
-                let mut own = area([ring.collect()]);
-                own.fracture();
-                self.custom(own, hole_size)?
+                custom(ring, center, turn, hole_size)?
             }
         };
         let copper = Copper { offset: Pt::default(), ..copper };
@@ -284,33 +273,10 @@ impl<'a> Converter<'a> {
         Some((length, along.normalized()))
     }
 
-    /// Copper with a shape of its own around the pad's middle.
-    fn custom(&self, own: ecad_poly::PolySet, hole: Pt) -> Option<Copper> {
-        let polygon = own.polygons.first()?;
-        let zero = Pt::default();
-        // KiCad joins the shape with a small pad, which must not reach out of it.
-        let room = polygon.outline.iter().map(|p| p.distance(zero)).fold(f64::MAX, f64::min);
-        let edges = ecad_poly::edges(&polygon.outline);
-        let near = edges.map(|e| f64::from(e.distance_to(zero))).fold(room, f64::min);
-        let across = if polygon.contains(zero) { (near * 1.8) as Nm } else { 0 };
-        let across = across.min(2_000_000).max(hole.x.min(hole.y)).max(1_000);
-        let chain =
-            |p: &ecad_poly::Polygon| Geometry::Polygon(Chain::from_points(p.outline.clone()));
-        let shapes = own.polygons.iter().map(|p| Drawing::filled(chain(p), Layer::F_CU)).collect();
-        let shape = PadShape::Custom { round_anchor: true, shapes };
-        Some(Copper { shape, size: pt(across, across), offset: zero })
-    }
-
     /// A pad or a hole that lies on the board by itself becomes a part.
     pub fn free_pad(&mut self, r: &Record<'a>) {
-        let at = self.origin.at(r, if r.kind() == "PAD" { 2 } else { 1 });
-        let mut f = Footprint {
-            position: at,
-            board_only: true,
-            not_in_bom: true,
-            not_in_positions: true,
-            ..Footprint::default()
-        };
+        let position = self.origin.at(r, if r.kind() == "PAD" { 2 } else { 1 });
+        let mut f = Footprint { position, ..Footprint::default() };
         let pad = if r.kind() == "PAD" {
             f.back = r.text(6) == "2";
             f.angle = r.angle(11);
@@ -321,71 +287,116 @@ impl<'a> Converter<'a> {
             let size = r.size(3).unwrap_or(0).saturating_mul(2);
             (size > 0).then(|| hole_pad(Pt::default(), size))
         };
-        let Some(pad) = pad else { return };
-        let mm = |v: Nm| ecad_geom::format_mm((v + 5_000) / 10_000 * 10_000);
-        let size = pad.copper.front().size;
-        let round = |s: Pt| if s.x == s.y { mm(s.x) } else { format!("{}x{}", mm(s.x), mm(s.y)) };
-        let (kind, start, measure) = match pad.hole {
-            Some(h) if pad.kind == PadKind::Mechanical => ("Hole", "H", round(h.size)),
-            Some(h) => ("PlatedHole", "H", round(h.size)),
-            None => ("Pad", "PAD", format!("{}x{}", mm(size.x), mm(size.y))),
-        };
-        let count = self.free.entry(start).or_default();
-        *count += 1;
-        f.key = format!("{kind} {count} {} {}", at.x, at.y);
-        f.name = format!("{kind}_{measure}mm");
-        f.fields = vec![
-            hidden("Reference", format!("{start}{count}"), f.back),
-            hidden("Value", format!("{kind} {measure} mm"), f.back),
-        ];
-        f.pads = vec![pad];
-        self.board.footprints.push(f);
-    }
-
-    /// Makes ids and designators differ from each other.
-    pub fn name_parts(&mut self) {
-        let mut keys = HashSet::new();
-        let real = |f: &Footprint| !f.board_only;
-        let given = self.board.footprints.iter().filter(|f| real(f));
-        let mut taken: HashSet<String> = given.map(|f| f.reference().to_owned()).collect();
-        let mut twice = HashSet::new();
-        let mut number = 0;
-        for (i, f) in self.board.footprints.iter_mut().enumerate() {
-            if !keys.insert(f.key.clone()) {
-                f.key = format!("{} {i}", f.key);
-                keys.insert(f.key.clone());
-            }
-            let own = f.reference().to_owned();
-            if real(f) && !own.is_empty() {
-                if !twice.insert(own.clone()) {
-                    let text = "Designators that several parts have, in the original too";
-                    self.report.item(Level::Info, text, own);
-                }
-                continue;
-            }
-            // Those of holes are ours, so they give way.
-            if !real(f) && taken.insert(own.clone()) {
-                continue;
-            }
-            let start = own.trim_end_matches(|c: char| c.is_ascii_digit());
-            let start = if start.is_empty() { "UNK" } else { start };
-            let free = loop {
-                number += 1;
-                let name = format!("{start}{number}");
-                if taken.insert(name.clone()) {
-                    break name;
-                }
-            };
-            if real(f) {
-                let text = "Parts without a designator got one";
-                self.report.item(Level::Info, text, free.as_str());
-            }
-            f.fields[0].text.text = free;
+        if let Some(pad) = pad {
+            self.board.footprints.push(lone_pad(pad, f, &mut self.free));
         }
     }
 }
 
-fn without(layers: LayerSet, gone: [Layer; 2]) -> LayerSet {
+/// How many parts were made for pads without one, by the start of their name.
+pub type Free = HashMap<&'static str, u32>;
+
+/// Makes a part of a pad or a hole that lies on the board by itself. `at` says where.
+pub fn lone_pad(pad: Pad, at: Footprint, free: &mut Free) -> Footprint {
+    let mm = |v: Nm| ecad_geom::format_mm((v + 5_000) / 10_000 * 10_000);
+    let size = pad.copper.front().size;
+    let round = |s: Pt| if s.x == s.y { mm(s.x) } else { format!("{}x{}", mm(s.x), mm(s.y)) };
+    let (kind, start, measure) = match pad.hole {
+        Some(h) if pad.kind == PadKind::Mechanical => ("Hole", "H", round(h.size)),
+        Some(h) => ("PlatedHole", "H", round(h.size)),
+        None => ("Pad", "PAD", format!("{}x{}", mm(size.x), mm(size.y))),
+    };
+    let count = free.entry(start).or_default();
+    *count += 1;
+    Footprint {
+        key: format!("{kind} {count} {} {}", at.position.x, at.position.y),
+        name: format!("{kind}_{measure}mm"),
+        fields: vec![
+            hidden("Reference", format!("{start}{count}"), at.back),
+            hidden("Value", format!("{kind} {measure} mm"), at.back),
+        ],
+        pads: vec![pad],
+        board_only: true,
+        not_in_bom: true,
+        not_in_positions: true,
+        ..at
+    }
+}
+
+/// The size of a slot as a pad has it that is turned by `turn`. `None` if it lies along none of the
+/// pad's sides.
+pub fn slot_in(turn: Angle, size: Pt, along: Angle) -> Option<Pt> {
+    let off = (along.0 - turn.0).rem_euclid(180.0);
+    let near = |a: f64| (off - a).abs() < 0.5;
+    if near(0.0) || near(180.0) {
+        return Some(size);
+    }
+    near(90.0).then(|| pt(size.y, size.x))
+}
+
+/// Copper with the shape of a ring, for a pad at `center` that is turned.
+pub fn custom(ring: Vec<Pt>, center: Pt, turn: Angle, hole: Pt) -> Option<Copper> {
+    let near = |v: Nm| v.clamp(-LARGEST, LARGEST);
+    let ring = ring.into_iter().map(|p| p - center);
+    let mut own = area([ring.map(|p| pt(near(p.x), near(p.y)).rotated(-turn)).collect()]);
+    own.fracture();
+    let polygon = own.polygons.first()?;
+    let zero = Pt::default();
+    // KiCad joins the shape with a small pad, which must not reach out of it.
+    let room = polygon.outline.iter().map(|p| p.distance(zero)).fold(f64::MAX, f64::min);
+    let edges = ecad_poly::edges(&polygon.outline);
+    let near = edges.map(|e| f64::from(e.distance_to(zero))).fold(room, f64::min);
+    let across = if polygon.contains(zero) { (near * 1.8) as Nm } else { 0 };
+    let across = across.min(2_000_000).max(hole.x.min(hole.y)).max(1_000);
+    let chain = |p: &ecad_poly::Polygon| Geometry::Polygon(Chain::from_points(p.outline.clone()));
+    let shapes = own.polygons.iter().map(|p| Drawing::filled(chain(p), Layer::F_CU)).collect();
+    let shape = PadShape::Custom { round_anchor: true, shapes };
+    Some(Copper { shape, size: pt(across, across), offset: zero })
+}
+
+/// Makes ids and designators differ from each other.
+pub fn name_parts(board: &mut Board, report: &mut Report) {
+    let mut keys = HashSet::new();
+    let real = |f: &Footprint| !f.board_only;
+    let given = board.footprints.iter().filter(|f| real(f));
+    let mut taken: HashSet<String> = given.map(|f| f.reference().to_owned()).collect();
+    let mut twice = HashSet::new();
+    let mut number = 0;
+    for (i, f) in board.footprints.iter_mut().enumerate() {
+        if !keys.insert(f.key.clone()) {
+            f.key = format!("{} {i}", f.key);
+            keys.insert(f.key.clone());
+        }
+        let own = f.reference().to_owned();
+        if real(f) && !own.is_empty() {
+            if !twice.insert(own.clone()) {
+                let text = "Designators that several parts have, in the original too";
+                report.item(Level::Info, text, own);
+            }
+            continue;
+        }
+        // Those of holes are ours, so they give way.
+        if !real(f) && taken.insert(own.clone()) {
+            continue;
+        }
+        let start = own.trim_end_matches(|c: char| c.is_ascii_digit());
+        let start = if start.is_empty() { "UNK" } else { start };
+        let free = loop {
+            number += 1;
+            let name = format!("{start}{number}");
+            if taken.insert(name.clone()) {
+                break name;
+            }
+        };
+        if real(f) {
+            let text = "Parts without a designator got one";
+            report.item(Level::Info, text, free.as_str());
+        }
+        f.fields[0].text.text = free;
+    }
+}
+
+pub fn without(layers: LayerSet, gone: [Layer; 2]) -> LayerSet {
     layers.iter().filter(|l| !gone.contains(l)).collect()
 }
 
@@ -400,7 +411,7 @@ fn shape_of(r: &Record, size: Pt) -> Copper {
 }
 
 /// Where something is in a part. In damaged files it can be further away than areas can reach.
-fn inside(f: &Footprint, p: Pt) -> Pt {
+pub fn inside(f: &Footprint, p: Pt) -> Pt {
     let near = |v: Nm| v.clamp(-2 * LARGEST, 2 * LARGEST);
     let p = f.local(p);
     pt(near(p.x), near(p.y))
