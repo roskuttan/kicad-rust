@@ -151,24 +151,35 @@ impl App {
         &self.advice.tips
     }
 
-    /// The width that a track needs, unless the rules say it all or the track goes on with
+    /// The sizes that a track needs, unless the rules say it all or the track goes on with
     /// another one.
-    pub(crate) fn needed_width(&self) -> Option<(Nm, &Sizing)> {
+    pub(crate) fn needed_sizes(&self) -> Option<Needed<'_>> {
         let (net, layer, from) = self.track_net()?;
         let sizing = self.advice.sizes.get(&(net, layer))?;
         let board = &self.doc.as_ref()?.board;
-        match from {
-            Some(Place::Track(i)) if board.tracks.get(i as usize)?.layer == layer => None,
+        let gap = sizing.gap.filter(|_| self.laying().is_some_and(|t| t.takes_pair()));
+        let width = match from {
+            Some(Place::Track(i)) if board.tracks.get(i as usize)?.layer == layer => return None,
             // What carries a current is wide, but should not reach the pads next to it.
             Some(Place::Pad(f, i)) if matches!(sizing.reason, Reason::Amps { .. }) => {
                 let pad = board.footprints.get(f as usize)?.pads.get(i as usize)?;
                 let size = pad.stack.on(layer).size;
-                Some((sizing.width.min(size.x.min(size.y)), sizing))
+                sizing.width.min(size.x.min(size.y))
             }
-            _ if sizing.reason == Reason::Class => None,
-            _ => Some((sizing.width, sizing)),
-        }
+            _ if sizing.reason == Reason::Class && gap.is_none() => return None,
+            _ => sizing.width,
+        };
+        Some(Needed { width, gap, sizing })
     }
+}
+
+/// The sizes that a track needs.
+pub(crate) struct Needed<'a> {
+    pub width: Nm,
+    /// Between the lines of a pair.
+    pub gap: Option<Nm>,
+    /// Without regard to where the track starts.
+    pub sizing: &'a Sizing,
 }
 
 /// Says in a few words where sizes come from.

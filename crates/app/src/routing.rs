@@ -9,9 +9,10 @@ use crate::drawing::Drawing;
 use crate::guide_view::color_of;
 use crate::icons::Icon;
 use crate::input::Key;
-use crate::lane::{Answer, Ask, Laid, Lane, News};
+use crate::lane::{Answer, Ask, How, Laid, LaidLine, Lane, Lines, News};
 use crate::theme;
 use crate::ui::{Area, Side, text};
+use ecad_advice::Reason;
 use ecad_board::{Layer, LayerSet, NetId};
 use ecad_geom::{Nm, Pt, pt};
 use ecad_route::{Changes, Grid, Mode, Place, Pointer, Refusal, Settings, Wish};
@@ -31,6 +32,9 @@ const WIDTHS: [Nm; 13] = [
     100_000, 150_000, 200_000, 250_000, 300_000, 400_000, 500_000, 600_000, 800_000, 1_000_000,
     1_500_000, 2_000_000, 3_000_000,
 ];
+/// Gaps that are often used between the lines of a pair.
+const GAPS: [Nm; 10] =
+    [100_000, 125_000, 150_000, 175_000, 200_000, 250_000, 300_000, 400_000, 500_000, 1_000_000];
 /// Vias that are often used: diameter and drill.
 const VIAS: [(Nm, Nm); 7] = [
     (450_000, 200_000),
@@ -46,11 +50,13 @@ const VIAS: [(Nm, Nm); 7] = [
 pub(crate) struct Ways {
     pub mode: Mode,
     pub wish: Wish,
+    /// Lay both lines of a pair together.
+    pub pairs: bool,
 }
 
 impl Default for Ways {
     fn default() -> Ways {
-        Ways { mode: Mode::Shove, wish: Wish::default() }
+        Ways { mode: Mode::Shove, wish: Wish::default(), pairs: true }
     }
 }
 
@@ -58,6 +64,10 @@ impl Ways {
     fn settings(&self) -> Settings {
         let allow_violations = self.mode == Mode::MarkObstacles;
         Settings { mode: self.mode, allow_violations, ..Settings::default() }
+    }
+
+    fn lines(&self) -> Lines {
+        if self.pairs { Lines::Fitting } else { Lines::One }
     }
 }
 
@@ -78,17 +88,23 @@ pub(crate) struct Laying {
     spot: Option<(Pt, bool)>,
     /// What the pointer is on.
     on: Option<Place>,
+    /// Where the second line of a pair would start.
+    second: Option<Pt>,
     width: Nm,
+    gap: Nm,
     via: (Nm, Nm),
     /// The sizes that the router was told to take.
     wish: Wish,
+    lines: Lines,
+    /// Taken up for pairs, and for nothing else.
+    only_pairs: bool,
     pub laid: Option<Laid>,
     /// Items of the board that are not in their place now, in order.
     pub hidden: Vec<u32>,
 }
 
 impl Laying {
-    fn new(layer: Layer, before: Option<Surface>, wish: Wish) -> Laying {
+    fn new(layer: Layer, before: Option<Surface>, wish: Wish, lines: Lines) -> Laying {
         Laying {
             lane: None,
             is_on: false,
@@ -98,9 +114,13 @@ impl Laying {
             pressed: [0.0; 2],
             spot: None,
             on: None,
+            second: None,
             width: 0,
+            gap: 0,
             via: (0, 0),
             wish,
+            lines,
+            only_pairs: false,
             laid: None,
             hidden: Vec::new(),
         }
@@ -108,9 +128,23 @@ impl Laying {
 
     /// Forgets what is begun.
     pub fn clear(&mut self) {
-        let (layer, before) = (self.layer, self.before);
-        let (width, via) = (self.width, self.via);
-        *self = Laying { width, via, ..Laying::new(layer, before, self.wish) };
+        let Laying { layer, before, wish, lines, .. } = *self;
+        let Laying { width, gap, via, only_pairs, .. } = *self;
+        let new = Laying::new(layer, before, wish, lines);
+        *self = Laying { width, gap, via, only_pairs, ..new };
+    }
+
+    /// The nets of a pair that is being laid.
+    fn pair(&self) -> Option<[NetId; 2]> {
+        match &self.laid.as_ref()?.lines[..] {
+            [p, n] => Some([p.net, n.net]),
+            _ => None,
+        }
+    }
+
+    /// Whether a pair is being laid, or would be from here.
+    pub fn takes_pair(&self) -> bool {
+        if self.laid.is_some() { self.pair().is_some() } else { self.second.is_some() }
     }
 
     /// Whether the router still has something to do.
@@ -136,7 +170,7 @@ fn why_not(why: Refusal) -> String {
         Refusal::Text => "Tracks cannot start at a text",
         Refusal::TooClose => "Too close to something else to start here",
         Refusal::NoPair => {
-            "This net is not half of a pair. Name both the same, but for + and - or P and N at the end"
+            "Start at one half of a pair: nets with the same name but for + and -, or P and N, at the end"
         }
         Refusal::NoOtherHalf => "The other net of the pair has nothing to connect here",
     };
@@ -170,13 +204,20 @@ impl App {
     }
 
     /// Takes up the tool. If it is in use already, it starts a track where the pointer is, or
-    /// goes away if nothing is there.
-    pub(crate) fn take_track(&mut self) {
+    /// goes away if nothing is there. `only_pairs` lays both lines of a pair and nothing else.
+    pub(crate) fn take_track(&mut self, only_pairs: bool) {
         let aim = self.pointer.filter(|_| !self.over_ui()).map(|p| (p, self.aim(p)));
+        let lines = if only_pairs { Lines::Both } else { self.habits.ways.lines() };
         if let Some(t) = self.laying().filter(|_| !self.is_dragging_copper()) {
-            match aim.filter(|_| t.spot.is_some_and(|s| s.1)) {
-                Some((_, Some(at))) => self.route(Ask::Start(at)),
-                _ => drop(self.drop_tool()),
+            let is_other = t.only_pairs != only_pairs;
+            let start = aim.filter(|_| t.spot.is_some_and(|s| s.1)).and_then(|a| a.1);
+            if is_other {
+                self.lay_lines(lines, only_pairs);
+            }
+            match start {
+                Some(at) => self.route(Ask::Start(at)),
+                None if is_other => {}
+                None => drop(self.drop_tool()),
             }
             return;
         }
@@ -192,7 +233,8 @@ impl App {
         self.hover(None);
         self.drag = None;
         let wish = self.habits.ways.wish;
-        self.drawing = Some(Drawing::laying(Laying::new(layer, before, wish)));
+        let laying = Laying { only_pairs, ..Laying::new(layer, before, wish, lines) };
+        self.drawing = Some(Drawing::laying(laying));
         self.show_track_layer();
         let Some(goal) = goal else {
             // By key, it starts at once if the pointer is on something.
@@ -249,7 +291,8 @@ impl App {
         self.hover(None);
         self.drag = None;
         let wish = self.habits.ways.wish;
-        let mut drawing = Drawing::laying(Laying { is_on: true, ..Laying::new(layer, None, wish) });
+        let laying = Laying { is_on: true, ..Laying::new(layer, None, wish, Lines::One) };
+        let mut drawing = Drawing::laying(laying);
         (drawing.held, drawing.once) = (held_at.is_some(), true);
         self.drawing = Some(drawing);
         let grid = Some(Grid { origin: pt(0, 0), step: self.snap_step() });
@@ -262,7 +305,8 @@ impl App {
         let Some(doc) = &self.doc else { return };
         let Some(t) = self.drawing.as_mut().and_then(|d| d.laying.as_mut()) else { return };
         let settings = self.habits.ways.settings();
-        let new = || Lane::new(doc.board.clone(), settings, t.wish, self.wake.clone());
+        let how = How { settings, wish: t.wish, lines: t.lines };
+        let new = || Lane::new(doc.board.clone(), how, self.wake.clone());
         t.lane.get_or_insert_with(new).ask(ask);
     }
 
@@ -329,10 +373,18 @@ impl App {
 
     /// Gives `false` for keys that mean nothing here.
     pub(crate) fn track_key(&mut self, key: Key) -> bool {
-        let shift = self.ui.input.mods.shift;
+        let (shift, alt) = (self.ui.input.mods.shift, self.ui.input.mods.alt);
         let drags = self.is_dragging_copper();
         let Some(t) = self.laying_mut() else { return false };
         let ask = match key {
+            Key::Letter(_) if alt => return false,
+            Key::Letter('b') if !drags => {
+                let has_line = t.laid.is_some() || t.second.is_some();
+                let is_pair = t.takes_pair();
+                let before = if has_line { is_pair } else { self.habits.ways.pairs };
+                self.use_pairs(!before);
+                return true;
+            }
             Key::Escape if t.is_on && !drags => {
                 t.is_on = false;
                 Ask::End
@@ -423,11 +475,19 @@ impl App {
         self.changed.hidden |= hidden != t.hidden;
         self.changed.selection |= a.laid.is_some() || t.laid.is_some();
         self.changed.hover |= a.laid.is_some() || t.laid.is_some();
-        (t.spot, t.on, t.hidden) = (a.spot, a.on, hidden);
-        (t.width, t.via) = (a.width, a.via);
+        (t.spot, t.on, t.second, t.hidden) = (a.spot, a.on, a.second, hidden);
+        (t.width, t.gap, t.via) = (a.width, a.gap, a.via);
         t.laid = a.laid;
         if !t.is_due() {
             t.is_on = t.laid.is_some();
+        }
+        if a.refusal.is_some() && !t.only_pairs {
+            // The router goes on as before.
+            t.lines = match &t.laid {
+                Some(l) if l.lines.len() == 2 => Lines::Both,
+                Some(_) => Lines::One,
+                None => self.habits.ways.lines(),
+            };
         }
         let (is_on, layer) = (t.is_on, t.laid.as_ref().filter(|l| !l.is_drag).map(|l| l.layer));
         if let Some(layer) = layer.filter(|&l| l != t.layer) {
@@ -446,6 +506,10 @@ impl App {
     /// Puts the result on the board.
     fn put_track(&mut self, changes: &Changes) {
         let drags = self.is_dragging_copper();
+        let lines = self.habits.ways.lines();
+        if let Some(t) = self.laying_mut().filter(|t| !t.only_pairs) {
+            t.lines = lines;
+        }
         let before = self.laying_mut().and_then(|t| t.lane.take());
         let label = if drags { "Drag a track" } else { "Lay a track" };
         // This also puts the tool away if it was only there to drag something.
@@ -505,30 +569,52 @@ impl App {
 
     // The sizes
 
+    /// The sizes as chosen, or else as the track needs them.
+    fn wanted_sizes(&self) -> Wish {
+        let (wish, needed) = (self.habits.ways.wish, self.needed_sizes());
+        let width = wish.width.or(needed.as_ref().map(|n| n.width));
+        Wish { width, gap: wish.gap.or(needed.and_then(|n| n.gap)), ..wish }
+    }
+
     fn use_ways(&mut self) {
-        let mut wish = self.habits.ways.wish;
-        wish.width = wish.width.or(self.needed_width().map(|n| n.0));
-        let settings = self.habits.ways.settings();
-        if let Some(t) = self.laying_mut() {
-            t.wish = wish;
-        }
-        self.route(Ask::Use(settings, wish));
+        let (settings, wish) = (self.habits.ways.settings(), self.wanted_sizes());
+        let Some(t) = self.laying_mut() else { return };
+        t.wish = wish;
+        let lines = t.lines;
+        self.route(Ask::Use(How { settings, wish, lines }));
     }
 
     /// Tells the router when a track needs other sizes than before.
     pub(crate) fn keep_sizes(&mut self) {
         let Some(t) = self.laying().filter(|_| !self.is_dragging_copper()) else { return };
-        let chosen = self.habits.ways.wish.width;
-        if t.wish.width != chosen.or(self.needed_width().map(|n| n.0)) {
+        let wanted = self.wanted_sizes();
+        if (t.wish.width, t.wish.gap) != (wanted.width, wanted.gap) {
             self.use_ways();
         }
+    }
+
+    /// Lays both lines of pairs together from now on, or each by itself.
+    fn use_pairs(&mut self, both: bool) {
+        self.habits.ways.pairs = both;
+        self.lay_lines(if both { Lines::Both } else { Lines::One }, false);
+    }
+
+    /// The same for the track that is being laid. If there is none yet, both lines are for where
+    /// they fit.
+    fn lay_lines(&mut self, lines: Lines, only_pairs: bool) {
+        let usual = self.habits.ways.lines();
+        let Some(t) = self.laying_mut() else { return };
+        t.only_pairs = only_pairs;
+        t.lines = if t.is_on || only_pairs { lines } else { usual };
+        self.use_ways();
     }
 
     /// The net and layer of the track, or of what one could start at now, and what it starts at.
     pub(crate) fn track_net(&self) -> Option<(NetId, Layer, Option<Place>)> {
         let (t, doc) = (self.laying()?, self.doc.as_ref()?);
         if let Some(l) = &t.laid {
-            return (l.net != NetId::NONE).then_some((l.net, l.layer, l.start));
+            let line = l.lines.first().filter(|l| l.net != NetId::NONE)?;
+            return Some((line.net, l.layer, line.start));
         }
         let on = t.on?;
         let net = match on.on(&doc.board) {
@@ -543,10 +629,17 @@ impl App {
     /// Takes the next wider or narrower track.
     fn widen(&mut self, wider: bool) {
         let Some(t) = self.laying() else { return };
-        let chosen = self.habits.ways.wish.width;
-        let now = chosen.or(self.needed_width().map(|n| n.0)).unwrap_or(t.width);
+        let now = self.wanted_sizes().width.unwrap_or(t.width);
         let Some(width) = step(&WIDTHS, now, wider) else { return };
         self.habits.ways.wish.width = Some(width);
+        self.use_ways();
+    }
+
+    fn part_lines(&mut self, further: bool) {
+        let Some(t) = self.laying() else { return };
+        let now = self.wanted_sizes().gap.unwrap_or(t.gap);
+        let Some(gap) = step(&GAPS, now, further) else { return };
+        self.habits.ways.wish.gap = Some(gap);
         self.use_ways();
     }
 
@@ -567,80 +660,109 @@ impl App {
         }
         let marks = self.marks_of(self.track_tips().iter().map(|t| (t, false)));
         self.mark(marks);
-        let Some((at, caught)) = self.laying().and_then(|t| t.spot) else { return };
+        let Some(t) = self.laying() else { return };
+        let spots = t.spot.into_iter().chain(t.second.map(|at| (at, true)));
         let k = self.ui.scale as f64;
-        let [x, y] = self.camera.to_screen([at.x as f64, at.y as f64]);
-        let r = if caught { 6.0 } else { 2.5 };
-        let fill = if caught { self.ui.light.fade(0.18) } else { self.ui.light };
-        let place = Area::new((x / k) as f32 - r, (y / k) as f32 - r, 2.0 * r, 2.0 * r);
-        self.ui.frame(place, r, fill, self.ui.light);
+        for (at, caught) in spots.collect::<Vec<_>>() {
+            let [x, y] = self.camera.to_screen([at.x as f64, at.y as f64]);
+            let r = if caught { 6.0 } else { 2.5 };
+            let fill = if caught { self.ui.light.fade(0.18) } else { self.ui.light };
+            let place = Area::new((x / k) as f32 - r, (y / k) as f32 - r, 2.0 * r, 2.0 * r);
+            self.ui.frame(place, r, fill, self.ui.light);
+        }
     }
 
-    pub(crate) fn track_note(&self) -> Option<String> {
+    /// What the track belongs to: `USB_D+` for one net, and `USB_D+ / -` for a pair.
+    fn laid_name(&self) -> Option<String> {
+        let (laid, doc) = (self.laying()?.laid.as_ref()?, self.doc.as_ref()?);
+        let nets: Vec<NetId> = laid.lines.iter().map(|l| l.net).collect();
+        doc.name_of_nets(&nets)
+    }
+
+    /// What the foot says about the track.
+    pub fn track_note(&self) -> Option<String> {
         let (t, doc) = (self.laying()?, self.doc.as_ref()?);
-        let name = |l: &Laid| match l.net {
-            NetId::NONE => String::new(),
-            n => format!("{}   ", ecad_schematic::unescape(doc.net_name(n))),
-        };
+        let name = self.laid_name().map_or(String::new(), |n| format!("{n}   "));
+        let is_pair = t.takes_pair();
         Some(match &t.laid {
             Some(l) if l.is_drag && !l.is_ok => {
-                format!("{}Too close here, it would go back   Esc cancels", name(l))
+                format!("{name}Too close here, it would go back   Esc cancels")
             }
-            Some(l) if l.is_drag => format!("{}Others move aside   Esc cancels", name(l)),
+            Some(l) if l.is_drag => format!("{name}Others move aside   Esc cancels"),
+            Some(l) if l.places_via && is_pair => {
+                format!("{name}Click puts the vias down, V takes them away")
+            }
             Some(l) if l.places_via => {
-                format!("{}Click puts the via down, V takes it away", name(l))
+                format!("{name}Click puts the via down, V takes it away")
             }
-            Some(l) => format!(
-                "{}Click sets a corner, double click ends   V via   F other bend   W wider",
-                name(l)
+            Some(_) if is_pair => format!(
+                "{name}Click sets a corner, double click ends   V vias   F other bend   B one line"
+            ),
+            Some(_) => format!(
+                "{name}Click sets a corner, double click ends   V via   F other bend   W wider"
             ),
             None if t.is_on => return None,
             None => {
                 let layer = doc.layer_name(t.layer);
-                format!("Track   Click on a pad or track to start   On {layer}")
+                match (is_pair, t.only_pairs) {
+                    (true, true) => format!("Pair   Click lays both lines   On {layer}"),
+                    (true, false) => {
+                        format!("Pair   Click lays both lines, B only one   On {layer}")
+                    }
+                    (false, true) => {
+                        format!("Pair   Click on one of its pads to start   On {layer}")
+                    }
+                    _ => format!("Track   Click on a pad or track to start   On {layer}"),
+                }
             }
         })
     }
 
-    /// From the tip of the track to where its net still has to go, and which group of the net the
-    /// track belongs to.
-    pub(crate) fn track_goal(&self) -> Option<(NetId, u32, Option<[Pt; 2]>)> {
-        let (doc, laid) = (self.doc.as_ref()?, self.laying()?.laid.as_ref()?);
-        if laid.is_drag {
-            return None;
-        }
-        let node = doc.node(Target::Item(doc.item_of(laid.start?)?));
-        let places = doc.loose.as_ref()?.places_of(laid.net);
-        let group = places.iter().find(|a| a.node == node)?.group;
-        let others = places.iter().filter(|a| a.group != group).map(|a| a.at);
-        let nearest = others.min_by_key(|p| p.distance_sq(laid.to));
-        Some((laid.net, group, nearest.map(|p| [laid.to, p])))
+    /// For each net of the track, which group of it the track belongs to, and the line from the
+    /// tip to where the net still has to go.
+    pub(crate) fn track_goals(&self) -> Vec<(NetId, u32, Option<[Pt; 2]>)> {
+        let (Some(doc), Some(t)) = (&self.doc, self.laying()) else { return Vec::new() };
+        let Some(laid) = t.laid.as_ref().filter(|l| !l.is_drag) else { return Vec::new() };
+        let goal = |l: &LaidLine| {
+            let node = doc.node(Target::Item(doc.item_of(l.start?)?));
+            let places = doc.loose.as_ref()?.places_of(l.net);
+            let group = places.iter().find(|a| a.node == node)?.group;
+            let others = places.iter().filter(|a| a.group != group).map(|a| a.at);
+            let nearest = others.min_by_key(|p| p.distance_sq(l.to));
+            Some((l.net, group, nearest.map(|p| [l.to, p])))
+        };
+        laid.lines.iter().filter_map(goal).collect()
     }
 
     /// What the track is like and what can be chosen, at the side.
     pub(crate) fn track_panel(&mut self, area: Area) {
         let (Some(t), Some(doc)) = (self.laying(), &self.doc) else { return };
-        let (title, length) = match &t.laid {
-            Some(l) if l.net != NetId::NONE => {
-                (ecad_schematic::unescape(doc.net_name(l.net)), Some(l.length))
-            }
-            Some(l) => ("No net".to_owned(), Some(l.length)),
-            None => ("New track".to_owned(), None),
+        let is_pair = t.takes_pair();
+        let lengths = t.laid.iter().flat_map(|l| &l.lines).map(|l| l.length);
+        let (length, shorter) = (lengths.clone().reduce(f64::max), lengths.reduce(f64::min));
+        let apart = length.zip(shorter).filter(|_| is_pair).map(|(a, b)| a - b);
+        let title = match (&t.laid, is_pair) {
+            (Some(_), _) => self.laid_name().unwrap_or("No net".to_owned()),
+            (None, true) => "New pair".to_owned(),
+            (None, false) => "New track".to_owned(),
         };
         let unit = self.unit;
         let layer = doc.layer_name(t.layer).to_owned();
         let ways = self.habits.ways.clone();
         let width = ways.wish.width.unwrap_or(t.width);
+        let gap = ways.wish.gap.unwrap_or(t.gap);
         let via = ways.wish.via.unwrap_or(t.via);
         let size = |v: Nm| if v > 0 { unit.length(v as f64) } else { "by the rules".to_owned() };
         let short = |v: Nm| unit.length(v as f64).split(' ').next().unwrap_or("").to_owned();
         let via = if via.0 > 0 { format!("{} / {}", short(via.0), size(via.1)) } else { size(0) };
 
-        let needs = self.needed_width().map(|(w, s)| (w, s.width, why(&s.reason, doc)));
+        let needs = self.needed_sizes().filter(|n| n.sizing.reason != Reason::Class);
+        let needs = needs.map(|n| (n.width, n.sizing.width, why(&n.sizing.reason, doc)));
         let mut rest = area;
         let head = rest.cut_top(62.0).inset(theme::PADDING, 0.0);
         let kind = Area { y: head.y + 10.0, h: 18.0, ..head };
-        self.ui.text(kind, Side::Left, "Track", text(theme::SMALL, theme::QUIET));
+        let word = if is_pair { "Pair" } else { "Track" };
+        self.ui.text(kind, Side::Left, word, text(theme::SMALL, theme::QUIET));
         let name = Area { y: head.y + 29.0, h: 22.0, w: head.w - 28.0, ..head };
         self.ui.text(name, Side::Left, &title, text(theme::TITLE, theme::TEXT).semibold());
         let close = Area::new(area.right() - 36.0, area.y + 8.0, 28.0, 28.0);
@@ -648,19 +770,24 @@ impl App {
             self.drop_tool();
             return;
         }
-        let length = length.map_or("–".to_owned(), |l| unit.length((l / 1e3).round() * 1e3));
-        let rows = [("Layer", layer), ("Length", length)];
-        for (label, value) in rows {
+        let shown = |l: f64| unit.length((l / 1e3).round() * 1e3);
+        let rows = [
+            Some(("Layer", layer)),
+            Some(("Length", length.map_or("–".to_owned(), shown))),
+            apart.map(|a| ("One line is longer by", shown(a))),
+        ];
+        for (label, value) in rows.into_iter().flatten() {
             let row = rest.cut_top(theme::ROW).inset(theme::PADDING, 0.0);
             self.ui.text(row, Side::Left, label, text(theme::BODY, theme::QUIET));
             self.ui.text(row, Side::Right, &value, text(theme::BODY, theme::TEXT));
         }
         let mut resize = None;
         let sizes = [
-            ("Width", size(width), ways.wish.width.is_some()),
-            ("Via", via, ways.wish.via.is_some()),
+            Some(("Width", size(width), ways.wish.width.is_some())),
+            is_pair.then(|| ("Gap", size(gap), ways.wish.gap.is_some())),
+            Some(("Via", via, ways.wish.via.is_some())),
         ];
-        for (label, value, is_chosen) in sizes {
+        for (label, value, is_chosen) in sizes.into_iter().flatten() {
             let mut row = rest.cut_top(theme::BUTTON).inset(theme::PADDING, 1.0);
             let more = row.cut_right(24.0);
             let mut place = row;
@@ -696,26 +823,36 @@ impl App {
         }
         match resize {
             Some(("Width", Some(more))) => self.widen(more),
+            Some(("Gap", Some(more))) => self.part_lines(more),
             Some((_, Some(more))) => self.resize_via(more),
             Some((label, None)) => {
                 let wish = &mut self.habits.ways.wish;
-                if label == "Width" {
-                    wish.width = None
-                } else {
-                    wish.via = None
+                match label {
+                    "Width" => wish.width = None,
+                    "Gap" => wish.gap = None,
+                    _ => wish.via = None,
                 }
                 self.use_ways();
             }
             None => {}
         }
-        let caption = rest.cut_top(26.0).inset(theme::PADDING, 0.0);
         let quiet = text(theme::SMALL, theme::QUIET);
-        self.ui.text(
-            Area { y: caption.y + 3.0, ..caption },
-            Side::Left,
-            "What is in the way",
-            quiet,
-        );
+        let caption = |rest: &mut Area| {
+            let row = rest.cut_top(26.0).inset(theme::PADDING, 0.0);
+            Area { y: row.y + 3.0, ..row }
+        };
+        if !self.laying().is_some_and(|t| t.only_pairs) {
+            self.ui.text(caption(&mut rest), Side::Left, "At a pair of nets, such as USB", quiet);
+            let mut row = rest.cut_top(theme::BUTTON).inset(theme::PADDING - 2.0, 0.0);
+            let w = row.w / 2.0;
+            for (both, label) in [(true, "Lay both lines"), (false, "Lay one line")] {
+                let place = row.cut_left(w).inset(2.0, 0.0);
+                if self.ui.button(label, place, label, ways.pairs == both) && ways.pairs != both {
+                    self.use_pairs(both);
+                }
+            }
+        }
+        self.ui.text(caption(&mut rest), Side::Left, "What is in the way", quiet);
         let mut row = rest.cut_top(theme::BUTTON).inset(theme::PADDING - 2.0, 0.0);
         let modes = [
             (Mode::Shove, "Push"),
@@ -748,6 +885,20 @@ impl App {
 }
 
 impl Document {
+    /// `USB_D+` for one net, and `USB_D+ / -` for a pair.
+    pub(crate) fn name_of_nets(&self, nets: &[NetId]) -> Option<String> {
+        let name = |n: &NetId| ecad_schematic::unescape(self.net_name(*n));
+        let mut names = nets.iter().filter(|&&n| n != NetId::NONE).map(name);
+        let (first, second) = (names.next()?, names.next());
+        Some(match second {
+            Some(second) => {
+                let same = first.chars().zip(second.chars()).take_while(|(a, b)| a == b).count();
+                format!("{first} / {}", second.chars().skip(same).collect::<String>())
+            }
+            None => first,
+        })
+    }
+
     /// What was drawn for a track or via.
     pub(crate) fn item_of(&self, p: Place) -> Option<u32> {
         match p {

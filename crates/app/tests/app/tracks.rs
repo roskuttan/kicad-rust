@@ -373,3 +373,91 @@ fn it_says_what_is_wrong_while_a_track_is_laid() {
     p.waits_for_advice();
     assert!(p.app.track_tips().is_empty());
 }
+
+/// The ends of all tracks of a net on a board like `fast`.
+fn has_ends(p: &Person, net: u32, ends: [Pt; 2]) -> bool {
+    let all = tracks(p, net);
+    ends.iter().all(|&e| ends_at(&all, e))
+}
+
+#[test]
+fn both_lines_of_a_pair_go_together() {
+    let mut p = fast();
+    p.app.run(Command::Track);
+    p.points(10.0, 10.0);
+    p.waits_for_advice();
+    assert!(p.app.track_note().unwrap().contains("both lines"), "{:?}", p.app.track_note());
+    p.clicks(10.0, 10.0);
+    p.points(30.0, 14.0);
+    p.waits_for_advice();
+    assert!(p.app.track_note().unwrap().starts_with("/USB_D+ / -"), "{:?}", p.app.track_note());
+    p.clicks(50.0, 10.0);
+    p.waits_for_advice();
+    assert!(p.app.laid().is_none());
+    assert!(has_ends(&p, 1, [mm(10.0, 10.0), mm(50.0, 10.0)]), "{:?}", tracks(&p, 1));
+    assert!(has_ends(&p, 2, [mm(10.0, 10.6), mm(50.0, 10.6)]), "{:?}", tracks(&p, 2));
+    // One step back takes both away.
+    p.app.run(Command::Undo);
+    assert!(tracks(&p, 1).is_empty() && tracks(&p, 2).is_empty());
+}
+
+#[test]
+fn a_pair_can_be_split_and_joined_on_the_way() {
+    let mut p = fast();
+    p.app.run(Command::Track);
+    p.clicks(10.0, 10.0);
+    p.points(30.0, 10.0);
+    p.presses(Key::Letter('b'));
+    p.waits_for_advice();
+    assert!(p.app.track_note().unwrap().starts_with("/USB_D+   "), "{:?}", p.app.track_note());
+    p.presses(Key::Letter('b'));
+    p.waits_for_advice();
+    assert!(p.app.track_note().unwrap().starts_with("/USB_D+ / -"), "{:?}", p.app.track_note());
+    p.presses(Key::Letter('b'));
+    p.clicks(50.0, 10.0);
+    p.waits_for_advice();
+    assert!(has_ends(&p, 1, [mm(10.0, 10.0), mm(50.0, 10.0)]));
+    assert!(tracks(&p, 2).is_empty());
+    // It stays so until it is changed again.
+    p.wait(1.0);
+    p.clicks(10.0, 10.6);
+    p.clicks(50.0, 10.6);
+    p.waits_for_advice();
+    assert!(has_ends(&p, 2, [mm(10.0, 10.6), mm(50.0, 10.6)]));
+}
+
+#[test]
+fn a_pair_changes_sides_with_two_vias() {
+    let mut p = fast();
+    p.app.run(Command::Pair);
+    p.clicks(10.0, 10.0);
+    p.points(20.0, 10.0);
+    p.presses(Key::Letter('v'));
+    p.clicks(20.0, 10.3);
+    p.points(30.0, 10.3);
+    p.waits_for_advice();
+    p.presses(Key::Enter);
+    p.waits_for_advice();
+    let board = &p.doc().board;
+    let vias: Vec<u32> = board.vias.iter().map(|v| v.net.0).collect();
+    assert!(vias == [1, 2] || vias == [2, 1], "{vias:?}");
+    for net in [1, 2] {
+        let back = board.tracks.iter().filter(|t| t.net.0 == net && t.layer == Layer::B_CU);
+        assert!(back.count() > 0, "{net}");
+    }
+}
+
+#[test]
+fn a_net_without_a_partner_makes_no_pair() {
+    let mut p = fast();
+    p.app.run(Command::Pair);
+    p.clicks(10.0, 20.0);
+    p.waits_for_advice();
+    assert!(p.app.laid().is_none());
+    // The other tool lays it.
+    p.app.run(Command::Track);
+    p.clicks(10.0, 20.0);
+    p.points(20.0, 20.0);
+    p.waits_for_advice();
+    assert!(p.app.laid().is_some());
+}

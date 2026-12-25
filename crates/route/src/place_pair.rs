@@ -701,6 +701,14 @@ impl Lay for PairPlacer {
         (self.from.middle(), self.end)
     }
 
+    fn all_ends(&self) -> Vec<(Pt, Pt)> {
+        let ends = |i| {
+            let from = self.from.at[i];
+            (from, self.trace.line(i).chain.points().last().copied().unwrap_or(from))
+        };
+        vec![ends(P), ends(N)]
+    }
+
     fn lines(&self) -> Vec<Line> {
         vec![self.trace.line(P), self.trace.line(N)]
     }

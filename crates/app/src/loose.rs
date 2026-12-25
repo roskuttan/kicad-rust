@@ -299,12 +299,14 @@ impl App {
             let quiet =
                 theme::QUIET.fade(if marked.is_empty() && nets.is_empty() { 0.75 } else { 0.4 });
             // A track that is being laid takes the lines from its start along.
-            let goal = self.track_goal();
-            let is_there = |l: &Line| match goal {
-                Some((net, group, _)) => l.net != net || l.ends.iter().all(|e| e.group != group),
-                None => true,
+            let goals = self.track_goals();
+            let is_there = |l: &Line| {
+                let is_it = |(net, group, _): &(NetId, u32, _)| {
+                    l.net == *net && l.ends.iter().any(|e| e.group == *group)
+                };
+                !goals.iter().any(is_it)
             };
-            let to = goal.and_then(|g| g.2);
+            let to = goals.iter().filter_map(|g| g.2);
             lines.extend(to.map(|l| (l, 1.25, self.ui.light.fade(0.85))));
             let is_still =
                 |l: &&Line| is_there(l) && pulls.is_none_or(|p| !p.touched.contains(&l.net));

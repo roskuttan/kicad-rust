@@ -6,14 +6,34 @@ use crate::document::track_length;
 use crate::update::BLANK;
 use ecad_board::{Board, Layer, NetId, Track, Via};
 use ecad_geom::{Nm, Pt};
+use ecad_intent::Intent;
+use ecad_roles::Roles;
 use ecad_route::{Changes, Copper, Place, Pointer, Refusal, Router, Settings, Spot, Wish};
 use ecad_rules::{Item, Rules};
 use ecad_scene::Scene;
 use ecad_shape::Places;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
+
+/// Whether the two lines of a differential pair are laid together.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Lines {
+    One,
+    /// Both, where a track starts at one line of a pair and the other one is next to it.
+    Fitting,
+    /// Both, and nothing else.
+    Both,
+}
+
+/// How tracks are laid.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct How {
+    pub settings: Settings,
+    pub wish: Wish,
+    pub lines: Lines,
+}
 
 /// What the user does, in order.
 #[derive(Clone, Debug)]
@@ -42,10 +62,10 @@ pub(crate) enum Ask {
     /// Ends the track at the last click. What is dragged goes back.
     End,
     /// How to go on from now on.
-    Use(Settings, Wish),
+    Use(How),
 }
 
-/// All that the net of a track has got since it was started.
+/// All that the nets of a track have got since it was started.
 #[derive(Debug, Default)]
 pub(crate) struct Own {
     pub tracks: Vec<Track>,
@@ -56,14 +76,10 @@ pub(crate) struct Own {
 #[derive(Clone, Debug)]
 pub(crate) struct Laid {
     pub is_drag: bool,
-    pub net: NetId,
     pub layer: Layer,
     pub places_via: bool,
-    /// What the track started at.
-    pub start: Option<Place>,
-    /// Where it got to, which may be short of the pointer.
-    pub to: Pt,
-    pub length: f64,
+    /// One, or both of a pair with the positive one first.
+    pub lines: Vec<LaidLine>,
     /// False if what is dragged is too close to something.
     pub is_ok: bool,
     /// Tracks and vias that are not where they were.
@@ -75,6 +91,16 @@ pub(crate) struct Laid {
     pub pushed: Scene,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct LaidLine {
+    pub net: NetId,
+    /// What it started at.
+    pub start: Option<Place>,
+    /// Where it got to, which may be short of the pointer.
+    pub to: Pt,
+    pub length: f64,
+}
+
 /// How things are once `count` things that were asked for are done.
 pub(crate) struct Answer {
     pub count: usize,
@@ -82,8 +108,11 @@ pub(crate) struct Answer {
     pub spot: Option<(Pt, bool)>,
     /// What it would be on, if that is on the board.
     pub on: Option<Place>,
-    /// The width of the track, and the diameter and drill of a via.
+    /// Where the second line of a pair would start with a click.
+    pub second: Option<Pt>,
+    /// The width of the track, the gap of a pair, and the diameter and drill of a via.
     pub width: Nm,
+    pub gap: Nm,
     pub via: (Nm, Nm),
     pub laid: Option<Laid>,
     pub refusal: Option<Refusal>,
@@ -108,7 +137,7 @@ pub(crate) struct Lane {
 }
 
 impl Lane {
-    pub fn new(board: Arc<Board>, settings: Settings, wish: Wish, wake: Wake) -> Lane {
+    pub fn new(board: Arc<Board>, how: How, wake: Wake) -> Lane {
         let (asks, asked) = channel();
         let (send, news) = channel();
         std::thread::spawn(move || {
@@ -117,7 +146,7 @@ impl Lane {
                 wake();
                 heard
             };
-            let end = work(&board, settings, wish, &asked, |a| tell(News::Now(a)));
+            let end = work(&board, how, &asked, |a| tell(News::Now(a)));
             // First, so that changing the board does not have to copy it.
             drop(board);
             if let Some((changes, count)) = end {
@@ -156,24 +185,33 @@ impl Lane {
 /// many things it has done.
 fn work(
     board: &Board,
-    settings: Settings,
-    wish: Wish,
+    how: How,
     asked: &Receiver<Ask>,
     mut tell: impl FnMut(Answer) -> bool,
 ) -> Option<(Changes, usize)> {
     let rules = Rules::load(board, &Places::new(board));
     let places = Places::with_rules(board, &rules);
+    let (mut router, intent) = std::thread::scope(|s| {
+        let intent = s.spawn(|| Intent::of(board, &Roles::of(board), &rules));
+        let router = Router::new(rules.on(board, &places), how.settings);
+        (router, intent.join().expect("nets can be read"))
+    });
+    router.add_pairs(intent.pairs());
+    router.set_wish(how.wish);
     let mut hand = Hand {
         board,
-        router: Router::new(rules.on(board, &places), settings),
-        wish,
+        router,
+        wish: how.wish,
+        lines: how.lines,
+        paired: intent.pairs().flat_map(|(p, n)| [p, n]).collect(),
         blank: blank_like(board),
         at: None,
         start: None,
+        for_pair: false,
+        starts: Vec::new(),
         clicks: 0,
         kept: None,
     };
-    hand.router.set_wish(wish);
     let mut count = 0;
     while let Ok(first) = asked.recv() {
         let mut all = std::iter::once(first).chain(asked.try_iter()).peekable();
@@ -202,12 +240,19 @@ struct Hand<'a> {
     board: &'a Board,
     router: Router<'a>,
     wish: Wish,
+    lines: Lines,
+    /// The nets of pairs that signals run on. Others only have such names, as `BAT+` and `BAT-`.
+    paired: HashSet<NetId>,
     /// A board to draw on.
     blank: Board,
     /// Where the pointer is, and what it has jumped to.
     at: Option<(Spot, Pointer)>,
     /// Where the track or drag started, and whether it is a drag.
     start: Option<(Spot, bool)>,
+    /// Whether it was to be a pair.
+    for_pair: bool,
+    /// What each net started at.
+    starts: Vec<(NetId, Place)>,
     /// Those that have kept a part of the track.
     clicks: usize,
     /// What was laid before the router was told to go on in another way.
@@ -287,10 +332,18 @@ impl Hand<'_> {
                 self.start = None;
             }
             Ask::End => return Ok(self.end()),
-            Ask::Use(settings, wish) => {
+            Ask::Use(How { settings, wish, lines }) => {
                 self.wish = wish;
-                if !is_drag && self.start.is_some() && settings != self.router.settings {
-                    self.go_on_with(settings);
+                let before = std::mem::replace(&mut self.lines, lines);
+                let lays = !is_drag && self.start.is_some();
+                let changes = self.start.is_some_and(|s| self.takes_pair(s.0) != self.for_pair);
+                if lays && (changes || settings != self.router.settings) {
+                    if let Err(why) = self.go_on_with(settings.clone()) {
+                        // As before, then.
+                        self.lines = before;
+                        self.go_on_with(settings)?;
+                        return Err(why);
+                    }
                 } else {
                     self.router.settings = settings;
                     self.router.set_wish(wish);
@@ -308,10 +361,41 @@ impl Hand<'_> {
     }
 
     fn begin(&mut self, spot: Spot, layer: Layer) -> Result<(), Refusal> {
-        self.router.start_route(spot, layer, self.wish)?;
+        let mut items = [spot.item, None];
+        self.for_pair = self.takes_pair(spot);
+        let as_pair = self.for_pair.then(|| {
+            items[1] = self.router.starts_of_pair(spot).map(|s| s.items[1]);
+            self.router.start_pair(spot, layer, self.wish)
+        });
+        match as_pair {
+            Some(Ok(())) => {}
+            Some(Err(why)) if self.lines == Lines::Both => return Err(why),
+            _ => self.router.start_route(spot, layer, self.wish)?,
+        }
+        if self.kept.is_none() {
+            self.starts.clear();
+        }
+        for item in items.into_iter().flatten() {
+            let (net, place) = (self.router.net_of(item), self.router.place(item));
+            if self.starts.iter().all(|s| s.0 != net) {
+                self.starts.extend(place.map(|p| (net, p)));
+            }
+        }
         self.start = Some((spot, false));
         self.clicks = 0;
         Ok(())
+    }
+
+    /// Whether a pair would start here, and not a single track.
+    fn takes_pair(&self, spot: Spot) -> bool {
+        let is_paired = || spot.item.is_some_and(|i| self.paired.contains(&self.router.net_of(i)));
+        match self.lines {
+            Lines::One => false,
+            Lines::Both => true,
+            Lines::Fitting => {
+                is_paired() && self.router.starts_of_pair(spot).is_some_and(|s| s.is_likely)
+            }
+        }
     }
 
     fn end(&mut self) -> Option<Changes> {
@@ -322,23 +406,25 @@ impl Hand<'_> {
     }
 
     /// The track so far stays, and a new one goes on from there.
-    fn go_on_with(&mut self, settings: Settings) {
-        let (Some((from, _)), Some(layer)) = (self.router.ends(), self.router.layer()) else {
-            return;
+    fn go_on_with(&mut self, settings: Settings) -> Result<(), Refusal> {
+        let pointer = self.at.map(|a| a.1.at);
+        let from = self.router.all_ends().into_iter().map(|e| e.0);
+        // If only one line of a pair goes on, it is the one that the user points at.
+        let from = from.min_by_key(|p| pointer.map(|at| p.distance_sq(at)));
+        let layer = self.router.layer().or(self.at.map(|a| a.1.layer));
+        let (Some(from), Some(layer)) = (from.or(self.start.map(|s| s.0.at)), layer) else {
+            return Ok(());
         };
         self.kept = self.router.finish(false).or(self.kept.take());
         self.router.settings = settings;
         let here =
             Pointer { at: from, reach: 0, grid: None, snaps: true, layer, ..self.at_or(from) };
         let spot = self.router.spot(&here);
-        // It was there a moment ago, so there is room for it.
-        if self.router.start_route(spot, layer, self.wish).is_err() {
-            self.start = None;
-        }
-        self.clicks = 0;
+        self.begin(spot, layer)?;
         if let Some((_, at)) = self.at {
             self.go_to(at);
         }
+        Ok(())
     }
 
     fn at_or(&self, at: Pt) -> Pointer {
@@ -349,12 +435,17 @@ impl Hand<'_> {
 
     fn answer(&mut self, count: usize, refusal: Option<Refusal>) -> Answer {
         let (spot, layer) = self.at.map_or((Spot::default(), Layer::F_CU), |(s, p)| (s, p.layer));
-        let sizes = self.router.sizes(spot, layer);
+        let is_new = self.start.is_none() && self.takes_pair(spot);
+        let second = self.router.starts_of_pair(spot).filter(|_| is_new).map(|s| s.at[1]);
+        let sizes = second.and_then(|_| self.router.pair_sizes(spot, layer));
+        let sizes = sizes.unwrap_or_else(|| self.router.sizes(spot, layer));
         Answer {
             count,
             spot: self.at.map(|(s, _)| (s.at, s.item.is_some())),
             on: spot.item.and_then(|i| self.router.place(i)),
+            second,
             width: sizes.width,
+            gap: sizes.gap,
             via: (sizes.via_diameter, sizes.via_drill),
             laid: self.laid(),
             refusal,
@@ -364,25 +455,36 @@ impl Hand<'_> {
     /// How it all looks now.
     fn laid(&mut self) -> Option<Laid> {
         let (start, is_drag) = self.start?;
-        let net = *self.router.nets().first()?;
+        let nets = self.router.nets();
         let changes = self.router.changes();
         let mut head = self.router.head();
         let (mut own, mut pushed) = (Vec::new(), Vec::new());
         for copper in changes.shown().filter(|&c| !head.contains(c)) {
             // What earlier clicks have kept is a part of the track.
-            let is_own = !is_drag && copper_net(copper) == net;
+            let is_own = !is_drag && nets.contains(&copper_net(copper));
             if is_own { own.push(copper.clone()) } else { pushed.push(copper.clone()) }
         }
         head.append(&mut own);
-        // All that the net has got, less what went away for it.
-        let lost = changes.hidden().map(|p| match p.on(self.board) {
-            Item::Track(t) if t.net == net => track_length(t),
-            _ => 0.0,
-        });
-        let new = head.iter().chain(&pushed).map(|c| match c {
-            Copper::Track(t) if t.net == net => track_length(t),
-            _ => 0.0,
-        });
+        // All that a net has got, less what went away for it.
+        let length = |net: NetId| {
+            let lost = changes.hidden().map(|p| match p.on(self.board) {
+                Item::Track(t) if t.net == net => track_length(t),
+                _ => 0.0,
+            });
+            let new = head.iter().chain(&pushed).map(|c| match c {
+                Copper::Track(t) if t.net == net => track_length(t),
+                _ => 0.0,
+            });
+            new.sum::<f64>() - lost.sum::<f64>()
+        };
+        let ends = self.router.all_ends();
+        let line = |(i, &net): (usize, &NetId)| LaidLine {
+            net,
+            start: self.starts.iter().find(|s| s.0 == net).map(|s| s.1),
+            to: ends.get(i).map_or(start.at, |e| e.1),
+            length: length(net),
+        };
+        let lines: Vec<LaidLine> = nets.iter().enumerate().map(line).collect();
         let mut all = Own::default();
         for copper in head.iter().filter(|_| !is_drag) {
             match copper {
@@ -392,12 +494,9 @@ impl Hand<'_> {
         }
         Some(Laid {
             is_drag,
-            net,
             layer: self.router.layer().unwrap_or(Layer::F_CU),
             places_via: self.router.is_placing_via(),
-            start: start.item.and_then(|i| self.router.place(i)),
-            to: self.router.ends().map_or(start.at, |e| e.1),
-            length: new.sum::<f64>() - lost.sum::<f64>(),
+            lines,
             is_ok: self.router.is_ok(),
             hidden: changes.hidden().collect(),
             pushed: self.draw(pushed),
