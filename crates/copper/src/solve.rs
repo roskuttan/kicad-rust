@@ -126,12 +126,21 @@ impl Web {
                 }
                 _ => {}
             }
-            let strongest = self.links(i).map(|l| l.1).fold(0.0, f64::max);
+            let start = (i, 0.0);
+            let strongest =
+                self.links(i).fold(start, |best, l| if l.1 > best.1 { l } else { best });
             let mut best: Option<(usize, f64)> = None;
             for (n, g) in self.links(i) {
-                if group[n] == FREE && g >= 0.25 * strongest && best.is_none_or(|b| g > b.1) {
+                if group[n] == FREE && g >= 0.25 * strongest.1 && best.is_none_or(|b| g > b.1) {
                     best = Some((n, g));
                 }
+            }
+            // Many can hang on the same node, such as all squares around a pad.
+            let hub = strongest.0;
+            let is_hub = self.start[hub + 1] - self.start[hub] >= HUB;
+            if best.is_none() && is_hub && strongest.1 >= HANGS * self.sum[i] {
+                group[i] = group[hub];
+                continue;
             }
             group[i] = count;
             if let Some((n, _)) = best {
@@ -155,6 +164,11 @@ impl Web {
         Web::new(count, &links, ground)
     }
 }
+
+/// A node with this part of its links going to a single other one hangs on it.
+const HANGS: f64 = 0.3;
+/// From so many links on, others may hang on a node.
+const HUB: u32 = 8;
 
 /// The group of a node without links.
 const ALONE: u32 = u32::MAX;

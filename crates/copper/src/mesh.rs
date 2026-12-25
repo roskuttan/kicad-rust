@@ -31,7 +31,17 @@ pub struct Mesh {
     pub links: Vec<(u32, u32, f64)>,
 }
 
-const NONE: u32 = u32::MAX;
+/// A mesh with contacts on it.
+#[derive(Clone, Debug)]
+pub struct Joined {
+    /// As in [`Mesh::links`]. Squares keep their numbers, those from their count upwards are the
+    /// contacts. Squares under contacts have no links.
+    pub links: Vec<(u32, u32, f64)>,
+    /// The contact that each square lies under, or [`NONE`].
+    pub under: Vec<u32>,
+}
+
+pub const NONE: u32 = u32::MAX;
 /// The largest squares have two to the power of this as many small ones along their side.
 const LEVELS: usize = 5;
 /// A side counts as open if at least this part is copper.
@@ -252,6 +262,11 @@ impl Mesh {
         Mesh { corner, step, wide, high, owner, squares, links }
     }
 
+    /// The side of the smallest squares, in millimetres.
+    pub fn step(&self) -> f64 {
+        self.step / f64::from(MM)
+    }
+
     /// The square at a point.
     pub fn at(&self, p: Pt) -> Option<u32> {
         let x = (f64::from(p.x) - self.corner.0) / self.step;
@@ -298,10 +313,9 @@ impl Mesh {
         out
     }
 
-    /// The links with something at the same voltage all over in place of the squares under each of
-    /// `contacts`. Squares keep their numbers, `count` upwards are the contacts. Contacts must not
-    /// touch each other.
-    pub fn with_contacts(&self, contacts: &[Shape]) -> Vec<(u32, u32, f64)> {
+    /// Puts something at the same voltage all over in place of the squares under each of `contacts`,
+    /// which must not touch each other.
+    pub fn with_contacts(&self, contacts: &[Shape]) -> Joined {
         let count = self.squares.len() as u32;
         let mut under = vec![NONE; self.squares.len()];
         let mut links = Vec::with_capacity(self.links.len() + contacts.len());
@@ -331,7 +345,7 @@ impl Mesh {
             let node = |square: u32, at: u32| if at == NONE { square } else { count + at };
             links.push((node(a, at_a), node(b, at_b), value / outside.max(0.1)));
         }
-        links
+        Joined { links, under }
     }
 
     /// The square with a contact that is too small to have squares of its own, and how well they
@@ -365,7 +379,7 @@ mod tests {
 
     /// The resistance between two contacts, for a sheet of 1 ohm per square.
     fn ohms(mesh: &Mesh, contacts: &[Shape; 2]) -> f64 {
-        let links = mesh.with_contacts(contacts);
+        let links = mesh.with_contacts(contacts).links;
         let (a, b) = (mesh.squares.len(), mesh.squares.len() + 1);
         // Squares below the contacts are left without links.
         let mut ground = vec![0.0; b + 1];
