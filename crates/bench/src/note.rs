@@ -9,11 +9,22 @@ use ecad_board::{Layer, NetId};
 use ecad_heat::{Body, Warmth};
 use ecad_roles::{Kind, NetKind};
 
+/// What a board goes through over time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum During {
+    /// It is plugged in, and its supplies come up.
+    Start,
+    /// All chips start to take their most at once.
+    Burst,
+}
+
 /// Something that looks wrong, or close to it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Note {
     pub part: Option<u32>,
     pub net: Option<NetId>,
+    /// When the net does that. None if it does at rest.
+    pub during: Option<During>,
     /// Whether it already happens in normal use.
     pub is_bad: bool,
     /// One sentence.
@@ -60,14 +71,21 @@ impl Bench<'_> {
         out
     }
 
+    /// The part at a net that is made for the least, and how much that is.
+    pub(crate) fn weakest(&self, net: NetId) -> Option<(u32, f64)> {
+        let takers = self.takers(net);
+        let limits = takers.iter().filter_map(|&(part, limit)| Some((part, limit?)));
+        limits.min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     /// What goes wrong when the board is plugged in, or when its chips suddenly take more.
     pub fn story_notes(&self, story: &Story) -> Vec<Note> {
         let view = self.view();
         let mut out = Vec::new();
         for c in &story.courses {
             let name = view.net_name(c.net);
-            let mut add = |part: Option<u32>, is_bad: bool, text: String| {
-                out.push(Note { part, net: Some(c.net), is_bad, text });
+            let mut add = |part: Option<u32>, during: During, is_bad: bool, text: String| {
+                out.push(Note { part, net: Some(c.net), during: Some(during), is_bad, text });
             };
             let input = self.inputs.iter().find(|i| self.rails.of(i.net) == self.rails.of(c.net));
             let from = input.and_then(|i| i.part);
@@ -87,26 +105,33 @@ impl Bench<'_> {
                      no ceramic one."
                 }
             };
-            let takers = self.takers(c.net);
-            let limits = takers.iter().filter_map(|&(part, limit)| Some((part, limit?)));
-            let weakest = limits.min_by(|a, b| a.1.total_cmp(&b.1));
-            let all_known = takers.iter().all(|t| t.1.is_some());
-            match weakest.filter(|w| c.peak.abs() > MOMENT * w.1) {
+            let all_known = self.takers(c.net).iter().all(|t| t.1.is_some());
+            match c.weakest.filter(|w| c.peak.abs() > MOMENT * w.1) {
                 // More than it takes at rest is another matter.
                 Some((_, limit)) if c.rest.abs() > limit => {}
                 Some((part, limit)) => {
                     let who = view.name(part);
                     let text =
                         format!("{jumps}, and {who} is made for {} V. {helps}", three(limit));
-                    add(Some(part), true, text);
+                    add(Some(part), During::Start, true, text);
                 }
                 None if !all_known && c.peak.abs() > (JUMP * c.rest.abs()).max(6.5) => {
-                    add(from, false, format!("{jumps}. Not every part can take that. {helps}"));
+                    add(
+                        from,
+                        During::Start,
+                        false,
+                        format!("{jumps}. Not every part can take that. {helps}"),
+                    );
                 }
                 None => {}
             }
             if c.up.is_none() {
-                add(None, true, format!("{name} doesn't come up after the board is plugged in."));
+                add(
+                    None,
+                    During::Start,
+                    true,
+                    format!("{name} doesn't come up after the board is plugged in."),
+                );
                 continue;
             }
             let lost = |volts: f64| 1.0 - volts / c.rest;
@@ -125,7 +150,7 @@ impl Bench<'_> {
                 true => continue,
                 false => format!("{falls}, and then recovers. More capacitors at it help."),
             };
-            add(None, false, text);
+            add(None, During::Burst, false, text);
         }
         out
     }
@@ -143,7 +168,13 @@ impl Bench<'_> {
                 names.join(", "),
                 view.net_name(w.net)
             );
-            out.push(Note { part: Some(w.from), net: Some(w.net), is_bad: true, text });
+            out.push(Note {
+                part: Some(w.from),
+                net: Some(w.net),
+                during: None,
+                is_bad: true,
+                text,
+            });
         }
         for w in losses.ways.iter().filter(|w| view.roles.kind(w.net) != NetKind::Ground) {
             let volts = most.volts[w.net.0 as usize];
@@ -166,7 +197,13 @@ impl Bench<'_> {
                 view.net_name(w.net),
                 view.name(worst.part),
             );
-            out.push(Note { part: Some(worst.part), net: Some(w.net), is_bad: false, text });
+            out.push(Note {
+                part: Some(worst.part),
+                net: Some(w.net),
+                during: None,
+                is_bad: false,
+                text,
+            });
         }
         out
     }
@@ -184,7 +221,13 @@ impl Bench<'_> {
             self.view().name(by),
             watts(most.watts[by as usize])
         );
-        (hottest > HOT_BOARD).then_some(Note { part: Some(by), net: None, is_bad: false, text })
+        (hottest > HOT_BOARD).then_some(Note {
+            part: Some(by),
+            net: None,
+            during: None,
+            is_bad: false,
+            text,
+        })
     }
 
     /// Compares what was found with what parts can take. The worst first.
@@ -200,14 +243,20 @@ impl Bench<'_> {
                 three(c.made),
                 three(c.named)
             );
-            out.push(Note { part: Some(c.part), net: Some(c.net), is_bad: true, text });
+            out.push(Note {
+                part: Some(c.part),
+                net: Some(c.net),
+                during: None,
+                is_bad: true,
+                text,
+            });
         }
         for &(part, net) in &self.off {
             let (name, made) = (view.name(part), view.net_name(net));
             let text = format!(
                 "{name} is off, as its enable pin is at ground. {made} has no power from it."
             );
-            out.push(Note { part: Some(part), net: Some(net), is_bad: true, text });
+            out.push(Note { part: Some(part), net: Some(net), during: None, is_bad: true, text });
         }
         for (state, work) in [(normal, Work::Normal), (most, Work::Most)] {
             let when = if work == Work::Normal { "" } else { " when all chips take their most" };
@@ -217,6 +266,7 @@ impl Bench<'_> {
                     out.push(Note {
                         part,
                         net,
+                        during: None,
                         is_bad: work == Work::Normal,
                         text: format!("{text}{when}."),
                     });
@@ -334,7 +384,7 @@ impl Bench<'_> {
                     view.name(part),
                     self::watts(state.watts[part as usize])
                 );
-                out.push(Note { part: Some(part), net: None, is_bad: false, text });
+                out.push(Note { part: Some(part), net: None, during: None, is_bad: false, text });
             }
         }
         for f in self.fades(most).unwrap_or_default() {

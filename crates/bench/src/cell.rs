@@ -96,7 +96,7 @@ impl Bench<'_> {
              so the board stops before the battery is empty.",
             three((f.below * 20.0).round() / 20.0)
         );
-        Note { part: None, net: Some(f.net), is_bad: false, text }
+        Note { part: None, net: Some(f.net), during: None, is_bad: false, text }
     }
 }
 
