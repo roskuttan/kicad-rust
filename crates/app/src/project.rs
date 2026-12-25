@@ -1,6 +1,6 @@
 //! The two halves of a project, its schematic and its board. One is shown, the other waits.
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::camera::Pose;
 use crate::document::{Document, Goal, Target};
 use crate::link::across;
@@ -17,8 +17,8 @@ pub struct Half {
 pub(crate) struct LoadingHalf {
     path: PathBuf,
     result: Receiver<Result<Document, String>>,
-    /// Show it as soon as it is there.
-    pub wanted: bool,
+    /// What to do as soon as it is there.
+    pub then: Option<Command>,
 }
 
 const ENDINGS: [&str; 2] = ["kicad_sch", "kicad_pcb"];
@@ -59,7 +59,7 @@ impl App {
                 wake();
             }
         });
-        self.loading_other = Some(LoadingHalf { path, result, wanted: false });
+        self.loading_other = Some(LoadingHalf { path, result, then: None });
     }
 
     pub(crate) fn finish_loading_other(&mut self) {
@@ -73,8 +73,8 @@ impl App {
         match result {
             Ok(doc) => {
                 self.meet(doc);
-                if loading.wanted {
-                    self.switch();
+                if let Some(command) = loading.then {
+                    self.run(command);
                 }
             }
             Err(e) => {
@@ -95,6 +95,10 @@ impl App {
         self.changed.all();
     }
 
+    pub fn is_loading_other(&self) -> bool {
+        self.loading_other.is_some()
+    }
+
     pub fn has_other_half(&self) -> bool {
         self.other.is_some() || self.loading_other.is_some()
     }
@@ -112,7 +116,7 @@ impl App {
     /// Goes from the board to the schematic or back, and selects the same there.
     pub(crate) fn switch(&mut self) {
         if let Some(loading) = &mut self.loading_other {
-            loading.wanted = true;
+            loading.then = Some(Command::Switch);
             return;
         }
         self.cancel_move();

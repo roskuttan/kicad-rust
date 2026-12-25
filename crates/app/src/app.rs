@@ -16,6 +16,7 @@ use crate::settings::Setting;
 use crate::text::Letters;
 use crate::theme;
 use crate::ui::{Area, Ui};
+use crate::update::Review;
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Pt, Rect, pt, round};
 use ecad_render::{Paint, View};
@@ -108,6 +109,7 @@ commands! {
     Default "Show the default layers" "4",
     Units "Change units" "U",
     Switch "Go to the schematic" "Tab",
+    Update "Update the board from the schematic" "F8",
     Panels "Hide or show panels" "H",
     Reload "Read the file again" "F5",
 }
@@ -214,6 +216,9 @@ pub struct App {
     views: HashMap<String, Pose>,
     pub palette: Option<Palette>,
     pub question: Option<Question>,
+    pub review: Option<Review>,
+    /// The schematic was changed since the board was updated from it.
+    pub(crate) behind: bool,
     pub(crate) moving: Option<Moving>,
     /// The tool in use, if things are drawn and not selected.
     pub(crate) drawing: Option<Drawing>,
@@ -262,6 +267,8 @@ impl App {
             views: HashMap::new(),
             palette: None,
             question: None,
+            review: None,
+            behind: false,
             moving: None,
             drawing: None,
             habits: Habits::default(),
@@ -339,10 +346,10 @@ impl App {
         } else {
             self.views.clear();
             self.other = None;
+            self.behind = false;
             if doc.is_schematic() && self.camera.flipped() {
                 self.camera.flip();
             }
-            self.camera.jump(doc.outline(), self.insets());
         }
         self.requests.push(Request::Recent);
         self.recent.retain(|p| *p != doc.path);
@@ -354,7 +361,11 @@ impl App {
             let s = if unread == 1 { "part" } else { "parts" };
             self.tell(format!("{unread} {s} of this file could not be read"), false);
         }
+        let outline = doc.outline();
         self.doc = Some(doc);
+        if !again {
+            self.camera.jump(outline, self.insets());
+        }
         (self.moving, self.drawing) = (None, None);
         self.after_change();
         self.load_other();
@@ -570,6 +581,7 @@ impl App {
             Command::Default => self.show_layers(Preset::Default),
             Command::Units => self.unit = self.unit.next(),
             Command::Switch => self.switch(),
+            Command::Update => self.review_update(),
             Command::Panels => self.panels = !self.panels,
             Command::Reload => {
                 if let Some(path) = self.doc.as_ref().map(|d| d.path.clone()) {
@@ -708,7 +720,11 @@ impl App {
     }
 
     pub(crate) fn over_ui(&self) -> bool {
-        self.ui.covered || self.palette.is_some() || self.question.is_some() || self.menu.is_some()
+        self.ui.covered
+            || self.palette.is_some()
+            || self.question.is_some()
+            || self.menu.is_some()
+            || self.review.is_some()
     }
 
     /// Whether letters are typed into something, and are not commands.
@@ -738,7 +754,7 @@ impl App {
 
     fn key(&mut self, key: Key) {
         let mods = self.ui.input.mods;
-        if self.question.is_some() {
+        if self.question.is_some() || self.review.is_some() {
             self.ui.input.keys.push(key);
             return;
         }
@@ -808,6 +824,7 @@ impl App {
             (_, Key::Letter('3')) => Command::Copper,
             (_, Key::Letter('4')) => Command::Default,
             (_, Key::Home) => Command::Fit,
+            (_, Key::F8) => Command::Update,
             (_, Key::Tab) => Command::Switch,
             (_, Key::Letter('h')) => Command::Panels,
             (_, Key::Space) => {
@@ -834,7 +851,7 @@ impl App {
         self.run(command);
     }
 
-    fn has_selection(&self) -> bool {
+    pub(crate) fn has_selection(&self) -> bool {
         self.doc.as_ref().is_some_and(|d| !d.selection.is_empty())
     }
 
@@ -1156,7 +1173,7 @@ impl App {
             || self.ui.moving
             || self.ui.letters.is_full()
             || self.loading.is_some()
-            || self.loading_other.as_ref().is_some_and(|l| l.wanted)
+            || self.loading_other.as_ref().is_some_and(|l| l.then.is_some())
     }
 
     /// When something on screen will change on its own, in seconds from now.

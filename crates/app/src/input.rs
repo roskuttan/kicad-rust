@@ -28,6 +28,7 @@ pub enum Key {
     PageUp,
     PageDown,
     F5,
+    F8,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]

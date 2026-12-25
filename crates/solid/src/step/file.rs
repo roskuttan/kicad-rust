@@ -109,12 +109,21 @@ impl<'a> File<'a> {
             }
         }
         if records.is_empty() {
+            // A header with its quotes in disorder hides everything behind it.
+            if let Some((_, data)) = text.split_once("DATA;").filter(|(h, _)| h.contains("HEADER;"))
+            {
+                return File::new(data);
+            }
             return Err(Error::Damaged("it holds no records".to_owned()));
         }
         if !records.is_sorted_by_key(|r| r.id) {
             records.sort_by_key(|r| r.id);
         }
         Ok(File { records })
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = (u64, &'a str)> + '_ {
+        self.records.iter().map(|r| (r.id, r.text))
     }
 
     pub fn text(&self, id: u64) -> Option<&'a str> {
@@ -355,6 +364,12 @@ mod tests {
         assert_eq!(c.values()[1], Value::Nothing);
         assert_eq!(f.below([30]), [30, 2, 1]);
         assert_eq!(f.find(|n| n == "B").len(), 1);
+    }
+
+    #[test]
+    fn copes_with_broken_headers() {
+        let f = File::new("HEADER;FILE_NAME(a','b');ENDSEC;DATA;#1=A('');").unwrap();
+        assert_eq!(f.text(1), Some("A('')"));
     }
 
     #[test]

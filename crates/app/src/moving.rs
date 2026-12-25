@@ -483,6 +483,7 @@ impl App {
         if let Err(e) = doc.change_page(label, f) {
             self.tell(format!("{label} did not work: {e}"), true);
         }
+        self.behind = true;
         self.after_change();
     }
 
@@ -613,6 +614,7 @@ impl App {
                 if let Some(before) = before {
                     self.look_at_sheet(&before);
                 }
+                self.behind |= self.on_schematic();
                 self.after_change();
                 self.tell(format!("{word}: {label}"), false);
             }

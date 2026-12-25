@@ -526,10 +526,12 @@ dependencies = [
  "ecad-board",
  "ecad-edit",
  "ecad-geom",
+ "ecad-library",
  "ecad-render",
  "ecad-scene",
  "ecad-schematic",
  "ecad-sexpr",
+ "ecad-update",
  "png",
  "pollster 0.4.0",
  "rayon",
@@ -769,6 +771,23 @@ dependencies = [
  "occt-io",
  "occt-mesh",
  "occt-topo",
+ "rayon",
+]
+
+[[package]]
+name = "ecad-space"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "earcut",
+ "ecad-board",
+ "ecad-geom",
+ "ecad-library",
+ "ecad-poly",
+ "ecad-project",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-solid",
  "rayon",
 ]
 
