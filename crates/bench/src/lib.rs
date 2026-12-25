@@ -22,28 +22,35 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod capacitor;
 mod cell;
 mod copper;
 mod drive;
 mod element;
 mod feed;
+mod guard;
 mod heat;
 mod input;
 mod known;
 mod note;
 mod pins;
+mod report;
 mod stand;
 mod state;
+mod time;
 mod view;
+mod warm;
 
 pub use cell::Fades;
 pub use copper::{Copper, Losses, Mostly, Reached, Way};
 pub use drive::Switched;
 pub use element::{Curve, Does, Element, End};
 pub use input::Input;
-pub use note::Note;
+pub use note::{During, Note};
 pub use pins::pins;
+pub use report::{Fed, Hot, Rail, Report, Runs, all_pins, filled};
 pub use state::{State, Supply};
+pub use time::{Course, Plugged, Story};
 
 use ecad_board::{Board, NetId};
 use ecad_intent::Intent;
@@ -96,11 +103,19 @@ pub struct Settings {
     pub parts: Vec<(u32, f64)>,
     /// The temperature around the board, in °C.
     pub around: f64,
+    /// Wind along the board, in metres a second.
+    pub wind: f64,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { volts: Vec::new(), loads: Vec::new(), parts: Vec::new(), around: 25.0 }
+        Settings {
+            volts: Vec::new(),
+            loads: Vec::new(),
+            parts: Vec::new(),
+            around: 25.0,
+            wind: 0.0,
+        }
     }
 }
 
@@ -119,6 +134,7 @@ pub struct Bench<'a> {
     roles: &'a Roles,
     intent: &'a Intent,
     around: f64,
+    wind: f64,
     pub elements: Vec<Element>,
     /// In the order of [`Roles::parts`].
     pub parts: Vec<Stand>,
@@ -214,6 +230,7 @@ impl<'a> Bench<'a> {
             roles,
             intent,
             around: settings.around,
+            wind: settings.wind,
             elements,
             parts,
             inputs,

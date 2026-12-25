@@ -34,6 +34,7 @@ ecad-space = { path = "crates/space" }
 ecad-render3d = { path = "crates/render3d" }
 ecad-compute = { path = "crates/compute" }
 ecad-copper = { path = "crates/copper" }
+ecad-heat = { path = "crates/heat" }
 ecad-connect = { path = "crates/connect" }
 ecad-congest = { path = "crates/congest" }
 ecad-autoroute = { path = "crates/autoroute" }
@@ -57,6 +58,7 @@ ecad-advice = { path = "crates/advice" }
 ecad-script = { path = "crates/script" }
 ecad-import = { path = "crates/import" }
 ecad-altium = { path = "crates/altium" }
+ecad-cadence = { path = "crates/cadence" }
 ecad-eagle = { path = "crates/eagle" }
 ecad-easyeda = { path = "crates/easyeda" }
 ecad-formats = { path = "crates/formats" }

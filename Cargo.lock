@@ -569,6 +569,7 @@ dependencies = [
  "ecad-altium",
  "ecad-arrange",
  "ecad-autoroute",
+ "ecad-bench",
  "ecad-blocks",
  "ecad-board",
  "ecad-compute",
@@ -583,6 +584,7 @@ dependencies = [
  "ecad-formats",
  "ecad-geom",
  "ecad-guide",
+ "ecad-heat",
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
@@ -671,7 +673,9 @@ version = "0.1.0"
 dependencies = [
  "ecad-board",
  "ecad-copper",
+ "ecad-fill",
  "ecad-geom",
+ "ecad-heat",
  "ecad-intent",
  "ecad-library",
  "ecad-roles",
@@ -709,6 +713,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-cadence"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "flate2",
+]
+
+[[package]]
 name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
@@ -727,6 +742,7 @@ dependencies = [
  "ecad-finish",
  "ecad-formats",
  "ecad-geom",
+ "ecad-heat",
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
@@ -777,6 +793,7 @@ dependencies = [
  "png",
  "rayon",
  "resvg",
+ "serde_json",
 ]
 
 [[package]]
@@ -834,9 +851,11 @@ dependencies = [
  "ecad-project",
  "ecad-rules",
  "ecad-scene",
+ "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
@@ -966,6 +985,7 @@ version = "0.1.0"
 dependencies = [
  "ecad-altium",
  "ecad-board",
+ "ecad-cadence",
  "ecad-eagle",
  "ecad-easyeda",
  "ecad-erc",
@@ -991,6 +1011,22 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-update",
+]
+
+[[package]]
+name = "ecad-heat"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-copper",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-text",
+ "rayon",
 ]
 
 [[package]]
@@ -1195,6 +1231,7 @@ dependencies = [
  "ecad-board",
  "ecad-drc",
  "ecad-edit",
+ "ecad-fill",
  "ecad-geom",
  "ecad-poly",
  "ecad-rules",

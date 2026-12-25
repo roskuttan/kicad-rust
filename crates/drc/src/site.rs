@@ -1,6 +1,7 @@
 //! What the checks read about a board, worked out once.
 
 use crate::Kind;
+use crate::live::Moves;
 use crate::report::Report;
 use crate::sheet::{Sheet, Thing, is_drawn};
 use ecad_board::{Board, Layer, LayerSet, NetId, PadStack, Track, ViaKind};
@@ -8,6 +9,7 @@ use ecad_connect::Network;
 use ecad_finding::{Finding, Severity};
 use ecad_geom::{Nm, Pt, Rect, pt, round};
 use ecad_rules::{Checker, Item, Limit, Rules, Setup};
+use ecad_schematic::Component;
 use ecad_shape::closed::board_outline;
 use ecad_shape::item::Outlines;
 use ecad_shape::{Area, Machining, Shape};
@@ -34,8 +36,12 @@ pub(crate) struct Site<'a> {
     pub tracks: Vec<Item<'a>>,
     /// The copper layers by their numbers: the front, the back, then the inner ones.
     pub sheets: Vec<Sheet<'a>>,
+    /// What the schematic asks for, if it is known.
+    pub components: Option<&'a [Component]>,
     /// Findings that the project ignores are wanted, too.
     pub everything: bool,
+    /// Set if only what moved is of interest.
+    pub moves: Option<&'a Moves>,
     /// How many findings there are besides those that the checks give.
     pub left_out: AtomicUsize,
     /// What the board's outline surrounds, and whether the outline is good.
@@ -44,7 +50,12 @@ pub(crate) struct Site<'a> {
 }
 
 impl<'a> Site<'a> {
-    pub fn new(network: &'a Network<'a>, check: &'a Checker<'a>, everything: bool) -> Site<'a> {
+    pub fn new(
+        network: &'a Network<'a>,
+        check: &'a Checker<'a>,
+        components: Option<&'a [Component]>,
+        everything: bool,
+    ) -> Site<'a> {
         let outlines = network.contacts.outlines;
         let board = outlines.board;
         let rules = check.rules;
@@ -65,7 +76,9 @@ impl<'a> Site<'a> {
             copper,
             tracks,
             sheets,
+            components,
             everything,
+            moves: None,
             left_out: AtomicUsize::new(0),
             board_area: OnceLock::new(),
             prints: (0..Layer::COUNT).map(|_| OnceLock::new()).collect(),
@@ -122,6 +135,11 @@ impl<'a> Site<'a> {
             Given::Warning => Severity::Warning,
             _ => Severity::Error,
         }
+    }
+
+    /// Whether it is of interest how close two things are.
+    pub fn matter(&self, a: Item, b: Item) -> bool {
+        self.moves.is_none_or(|m| m.matter([a.node(), b.node()]))
     }
 
     pub fn wants(&self, kind: Kind) -> bool {

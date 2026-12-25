@@ -16,7 +16,24 @@ pub struct Paths<'n, 'a> {
     known: RwLock<Vec<Known>>,
 }
 
+/// What was once found out about ways, for a board that only shows a part of the real one.
+#[derive(Clone, Default)]
+pub struct Ways(Vec<Known>);
+
+impl Ways {
+    /// Finds the ways between some pads, given as in [`Paths::holds`].
+    pub fn new(network: &Network, wanted: &[(String, String)]) -> Ways {
+        let paths = Paths::new(network);
+        let find = |(from, to): &(String, String)| {
+            let items = Arc::new(OnceLock::from(paths.find(from, to)));
+            Known { from: from.clone(), to: to.clone(), items }
+        };
+        Ways(wanted.iter().map(find).collect())
+    }
+}
+
 /// The items on the way from pads of one name to those of another.
+#[derive(Clone)]
 struct Known {
     from: String,
     to: String,
@@ -32,7 +49,12 @@ struct Links {
 
 impl<'n, 'a> Paths<'n, 'a> {
     pub fn new(network: &'n Network<'a>) -> Paths<'n, 'a> {
-        Paths { network, links: OnceLock::new(), known: RwLock::default() }
+        Paths::with(network, &Ways::default())
+    }
+
+    /// Keeps to the ways that are known already.
+    pub fn with(network: &'n Network<'a>, ways: &Ways) -> Paths<'n, 'a> {
+        Paths { network, links: OnceLock::new(), known: RwLock::new(ways.0.clone()) }
     }
 
     /// Whether an item is on the way from a pad to the only one that it is connected to. Pads are

@@ -106,6 +106,27 @@ static REGULATORS: Table<Regulator> = LazyLock::new(|| {
     entries(include_str!("regulators.txt")).filter_map(read).collect()
 });
 
+/// What a regulator is made for, and how fast it is.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub struct Limits {
+    /// The highest voltage at its input.
+    pub volts: Option<f64>,
+    /// How long it takes to come up, in seconds.
+    pub start: Option<f64>,
+    /// Up to this frequency it follows a change of its load, in hertz.
+    pub speed: Option<f64>,
+}
+
+static LIMITS: Table<Limits> = LazyLock::new(|| {
+    let read = |words: Vec<&'static str>| {
+        let [name, volts, start, speed] = words[..] else { return None };
+        let number = |text: &str, unit: f64| text.parse::<f64>().ok().map(|v| v * unit);
+        let speed = number(speed, 1e3);
+        Some((name, Limits { volts: number(volts, 1.0), start: number(start, 1e-3), speed }))
+    };
+    entries(include_str!("limits.txt")).filter_map(read).collect()
+});
+
 /// The entry with the longest name that a word of the text starts with. Names of makers in front of
 /// the type, as in `SN74LVC1G14`, are looked behind as well.
 fn find<T: Copy>(table: &HashMap<&'static str, T>, text: &str) -> Option<T> {
@@ -127,6 +148,10 @@ pub fn chip(name: &str) -> Option<Chip> {
 
 pub fn regulator(name: &str) -> Option<Regulator> {
     find(&REGULATORS, name)
+}
+
+pub fn limits(name: &str) -> Limits {
+    find(&LIMITS, name).unwrap_or_default()
 }
 
 /// The voltage that the name of a fixed regulator ends with: `AMS1117-3.3`, `7805`, `TLV1117LV33`,
@@ -165,6 +190,16 @@ pub fn fixed_volts(name: &str) -> Option<f64> {
     // `XC6206P332` counts like the marking of a resistor.
     if let Some(code) = word.strip_prefix("XC6206P").and_then(|rest| rest.get(..2)) {
         return code.parse::<f64>().ok().map(|v| v / 10.0);
+    }
+    // Precise ones: `REF5030AID`, `ADR4540`.
+    let precise = ["REF30", "REF31", "REF33", "REF50", "ADR45"].iter();
+    if let Some(code) = precise.filter_map(|p| word.strip_prefix(p)?.get(..2)).next() {
+        return match code {
+            "12" => Some(1.25),
+            "20" => Some(2.048),
+            "40" => Some(4.096),
+            _ => code.parse::<f64>().ok().map(|v| v / 10.0),
+        };
     }
     // `LV33`, `C33`, `-33GB`: the last two digits that stand alone behind the number of the type.
     // Only voltages that are usual, as other digits mean anything.
@@ -230,6 +265,9 @@ mod tests {
             ("XC6206P332MR", 3.3),
             ("LP2985-3V3", 3.3),
             ("R-78E5.0-0.5", 5.0),
+            ("REF5030AID", 3.0),
+            ("REF3020AIDBZ", 2.048),
+            ("ADR4540ARZ", 4.096),
         ] {
             assert_eq!(fixed_volts(name), Some(volts), "{name}");
         }

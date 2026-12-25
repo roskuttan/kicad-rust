@@ -3,7 +3,7 @@
 //! `shot BOARD WIDTH HEIGHT SCALE STEP...` where a step is one of
 //! `at X Y`, `press`, `release`, `click`, `middle`, `wheel N`, `key NAME`, `type TEXT`, `new FOLDER/NAME`, `drop FILE`,
 //! `ctrl`, `shift`, `alt`, `up`, `wait SECONDS`, `sleep SECONDS` for work in the background, `models` until all 3D models
-//! are read, `router` until the router is done, `save FILE`, `time`, and `took` for the step before
+//! are read, `router` until the router is done, `power` until the simulation is, `save FILE`, `time`, and `took` for the step before
 //! it. Places are in points.
 
 use ecad_app::app::{App, Request};
@@ -105,6 +105,15 @@ fn main() -> Outcome<()> {
                     run.app.update([], run.now);
                 }
                 println!("router {:7.1} ms", from.elapsed().as_secs_f64() * 1e3);
+            }
+            // Until the simulation of the board has answered.
+            "power" => {
+                run.settle(0.1);
+                while run.app.power.is_busy() {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    run.settle(0.02);
+                }
+                run.settle(0.2);
             }
             "models" => {
                 while run.app.depth.waiting() > 0 {

@@ -132,7 +132,7 @@ impl<'a> World<'a> {
         self.things.visit(&near.grown((p.half + self.widest_wall) as Nm + 1), |i| {
             let t = &task.things[i];
             if (t.net != p.net || t.net == 0) && t.layers & p.layers != 0 && t.stops_tracks {
-                let need = p.half + task.gap(t, class).track;
+                let need = p.half + task.gap(t, class).track.min(self.partly(p.net, t));
                 let missing = need - t.solid.distance_to_line(p.a, p.b, need);
                 if missing > SLACK && worst.is_none_or(|w| missing > w.0) {
                     let at = closest_place(p, |q| t.solid.distance(q, need));
@@ -144,8 +144,8 @@ impl<'a> World<'a> {
         let (xs, ys) = self.squares_of(&near, p.half + self.reach);
         for h in ys.flat_map(|y| xs.clone().flat_map(move |x| &self.squares[y * self.columns + x])) {
             let Some(o) = self.pieces[*h as usize].as_ref().filter(|o| o.net != p.net && o.layers & p.layers != 0) else { continue };
-            let gap = task.between[class][task.nets[o.net as usize].class];
-            let mut need = p.half + o.half + if o.drill > 0.0 { gap.via } else { gap.track };
+            let via_gap = task.between[class][task.nets[o.net as usize].class].via;
+            let mut need = p.half + o.half + if o.drill > 0.0 { via_gap } else { self.between(p.net, o.net) };
             if o.drill > 0.0 {
                 need = need.max(o.drill / 2.0 + task.hole_to_copper + p.half);
             }
@@ -158,6 +158,19 @@ impl<'a> World<'a> {
             }
         }
         worst.map(|w| (w.1, w.2)).filter(|w| w.1 != Vec2::default())
+    }
+
+    /// How close a track may come to copper of its partner, if that is what it is.
+    fn partly(&self, net: u32, t: &crate::task::Thing) -> f64 {
+        let is_one_layer = t.is_copper && t.layers.is_power_of_two();
+        self.task.nets[net as usize].partner.filter(|p| p.net == t.net && is_one_layer).map_or(f64::INFINITY, |p| p.pad)
+    }
+
+    /// How far a track must be from that of another net.
+    fn between(&self, net: u32, other: u32) -> f64 {
+        let nets = &self.task.nets;
+        let usual = self.task.between[nets[net as usize].class][nets[other as usize].class].track;
+        nets[net as usize].partner.filter(|p| p.net == other).map_or(usual, |p| p.track.min(usual))
     }
 
     /// How many nanometres are missing to the clearance of what is closest. 0 or less if all is
@@ -177,7 +190,7 @@ impl<'a> World<'a> {
                 return true;
             }
             let gap = task.gap(t, class);
-            let mut need = p.half + if is_via { gap.via } else { gap.track };
+            let mut need = p.half + if is_via { gap.via } else { gap.track.min(self.partly(p.net, t)) };
             if is_via && t.is_copper {
                 need = need.max(p.drill / 2.0 + task.hole_to_copper);
             }
@@ -218,7 +231,7 @@ impl<'a> World<'a> {
                         let gap = task.between[class][task.nets[o.net as usize].class];
                         let mut need = 0.0f64;
                         if p.layers & o.layers != 0 {
-                            need = p.half + o.half + if is_via || o.drill > 0.0 { gap.via } else { gap.track };
+                            need = p.half + o.half + if is_via || o.drill > 0.0 { gap.via } else { self.between(p.net, o.net) };
                         }
                         if is_via {
                             need = need.max(p.drill / 2.0 + task.hole_to_copper + o.half);

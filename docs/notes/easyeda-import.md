@@ -1,5 +1,5 @@
 # EasyEDA import (crate `easyeda`)
-Standard is on main (PR 140, 2026-12-25): boards, schematics, projects, libraries, several designs in one file. Pro is next, on branch `claude/project-thread-4r9ofm`.
+Standard is on main (PR 140, 2026-12-25): boards, schematics, projects, libraries, several designs in one file. Schematic and board exported as two files (`SCH_…`, `PCB_…`) are joined (PR 151). Pro is on main (PR 147).
 Test files in KiCad's source: `qa/data/pcbnew/plugins/easyeda`, `qa/data/eeschema/io/easyeda`; Pro: `.../plugins/easyedapro` (4 projects of version 2, one `.epro2` of version 3, two `.elibz2`, one `.efoo`). KiCad's readers: `pcbnew/pcb_io/easyeda`, `eeschema/sch_io/easyeda`, `common/io/easyeda` and the same with `easyedapro`.
 
 ## Format (Standard)
@@ -11,8 +11,7 @@ Test files in KiCad's source: `qa/data/pcbnew/plugins/easyeda`, `qa/data/eeschem
 - Angles of parts, pins and flags go against the clock, those of texts with it. Parts on the back: angle minus 180.
 
 ## Format (Pro)
-- Zip. Version 2: `project.json` (boards name a schematic and a PCB; devices, symbols, footprints), `SHEET/<schematic>/<n>.esch`, `PCB/*.epcb`, `SYMBOL/*.esym`, `FOOTPRINT/*.efoo`, `POUR/*.ecop`, `BLOB`, `FONT`. A JSON list per line: `["WIRE",id,...]`. Version 3: `project2.json` and one `.epru`.
-- symbolType: 2 part, 18 power, 19 port, 20 page frame, 22 short.
+In a document of its own: `easyeda-pro-format.md`.
 
 ## Decisions
 - Better than KiCad's import: a net name counts on all sheets (KiCad loses it), equal parts share one symbol (found by comparing drawings in all 8 orientations, `sheet/known.rs`), board joined with schematic, simple 3D bodies, a report.

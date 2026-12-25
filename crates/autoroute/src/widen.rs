@@ -1,12 +1,12 @@
-//! Makes tracks of supplies as wide as their current needs, where there is room.
+//! Makes tracks of supplies as wide as their current needs, where there is room, and gives their vias
+//! company that share it.
 
-use crate::polish::{Joint, key};
-use crate::task::Power;
+use crate::current::Planes;
+use crate::polish::Joint;
 use crate::tidy::{Strand, Tidy, track_piece};
 use crate::world::Piece;
-use ecad_connect::Groups;
 use ecad_geom::{Rect, Vec2};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 
 /// Tracks are looked at in pieces of this length.
 const PIECE: f64 = 250_000.0;
@@ -21,7 +21,7 @@ const STEADY: f64 = 2.0;
 
 impl Tidy<'_> {
     /// Widens the tracks of supplies and grounds among some nets, inside of an area.
-    pub fn widen(&mut self, nets: &BTreeSet<u32>, area: Rect) {
+    pub fn widen(&mut self, planes: &Planes, nets: &BTreeSet<u32>, area: Rect) {
         let mut joints: HashMap<u32, Vec<Joint>> = HashMap::new();
         for joint in self.joints(nets) {
             joints.entry(joint.net).or_default().push(joint);
@@ -33,7 +33,7 @@ impl Tidy<'_> {
         order.sort_by(|&a, &b| amps(b).total_cmp(&amps(a)));
         for net in order {
             let (Some(power), Some(joints)) = (&task.nets[net as usize].power, joints.get(&net)) else { continue };
-            for (i, amps) in self.loads(net, power, joints) {
+            for (i, amps) in self.loads(net, power, joints, planes).strands {
                 let Some(mut parts) = self.widened(&self.strands[i], amps, area) else { continue };
                 self.lift(i);
                 // Its number stays, as joints know it.
@@ -45,76 +45,6 @@ impl Tidy<'_> {
                 }
             }
         }
-    }
-
-    /// The tracks of a net with the current that each has to be made for. How the parts share the
-    /// current is not known, so all of them count the same.
-    fn loads(&self, net: u32, power: &Power, joints: &[Joint]) -> Vec<(usize, Option<f64>)> {
-        let own = &self.task.nets[net as usize];
-        // Joints, then the pins, then the planes of the net together.
-        let first_pin = joints.len();
-        let plane = first_pin + own.pins.len();
-        let mut groups = Groups::new(plane + 1);
-        let place: HashMap<u32, usize> = own.pins.iter().enumerate().map(|(i, &p)| (p, first_pin + i)).collect();
-        let mut by_group: HashMap<u32, usize> = HashMap::new();
-        for (i, &p) in own.pins.iter().enumerate() {
-            let first = *by_group.entry(self.task.pins[p as usize].group).or_insert(first_pin + i);
-            groups.join(first, first_pin + i);
-        }
-        let mut at: HashMap<_, usize> = HashMap::new();
-        for (i, j) in joints.iter().enumerate() {
-            at.insert(key(net, j.at), i);
-            let layers: BTreeSet<usize> = j.ends.iter().map(|e| self.strands[e.0].layer).collect();
-            let pins: Vec<u32> = layers.iter().flat_map(|&l| self.pins_at(net, l, j.at)).collect();
-            pins.iter().for_each(|p| groups.join(i, place[p]));
-            let is_loose = pins.is_empty() && j.ends.len() == 1;
-            if !own.planes.is_empty() && (is_loose || !j.vias.is_empty()) {
-                groups.join(i, plane);
-            }
-        }
-        power.feeds.windows(2).for_each(|w| groups.join(place[&w[0]], place[&w[1]]));
-        let strands: BTreeSet<usize> = joints.iter().flat_map(|j| j.ends.iter().map(|e| e.0)).collect();
-        let ends = |i: usize| {
-            let p = &self.strands[i].points;
-            [at[&key(net, p[0])], at[&key(net, p[p.len() - 1])]]
-        };
-        let (Some(amps), Some(from)) = (power.amps, power.feeds.first().map(|p| groups.of(place[p]))) else {
-            return strands.into_iter().map(|i| (i, power.amps)).collect();
-        };
-        let mut next: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
-        for &i in &strands {
-            let [a, b] = ends(i).map(|j| groups.of(j));
-            if a != b {
-                next.entry(a).or_default().push((i, b));
-                next.entry(b).or_default().push((i, a));
-            }
-        }
-        // The parts behind each place, seen from where the current comes from.
-        let mut parts: HashMap<usize, f64> = HashMap::new();
-        for &p in own.pins.iter().filter(|p| self.task.pins[**p as usize].is_pad) {
-            *parts.entry(groups.of(place[&p])).or_default() += 1.0;
-        }
-        parts.remove(&from);
-        let all: f64 = parts.values().sum();
-        let mut order = vec![(from, None)];
-        let mut seen: BTreeSet<usize> = [from].into();
-        let mut queue = VecDeque::from([from]);
-        while let Some(a) = queue.pop_front() {
-            for &(strand, b) in next.get(&a).into_iter().flatten() {
-                if seen.insert(b) {
-                    order.push((b, Some((strand, a))));
-                    queue.push_back(b);
-                }
-            }
-        }
-        let mut share: HashMap<usize, f64> = HashMap::new();
-        for &(b, way) in order.iter().rev() {
-            let Some((strand, a)) = way else { continue };
-            let behind = parts.get(&b).copied().unwrap_or(0.0);
-            share.insert(strand, behind);
-            *parts.entry(a).or_default() += behind;
-        }
-        strands.into_iter().map(|i| (i, Some(amps * share.get(&i).map_or(0.0, |s| s / all.max(1.0))))).collect()
     }
 
     /// A track in pieces that are as wide as wished or as there is room, if that is wider than now.

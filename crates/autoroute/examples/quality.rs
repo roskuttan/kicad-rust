@@ -5,6 +5,8 @@ use ecad_advice::Advisor;
 use ecad_board::{Board, NetId};
 use ecad_geom::Pt;
 use ecad_guide::Level;
+use ecad_intent::Intent;
+use ecad_roles::Roles;
 use ecad_rules::Rules;
 use ecad_shape::Places;
 use std::collections::{BTreeMap, HashMap};
@@ -22,6 +24,8 @@ struct Looks {
     tiny: usize,
     odd: usize,
     tips: BTreeMap<String, usize>,
+    /// Millimetres of pairs, those of them side by side, and the differences in length.
+    pairs: (f64, f64, Vec<(f64, String)>),
 }
 
 /// The length of the shortest tree of straight lines.
@@ -101,6 +105,7 @@ fn look(path: &Path) -> Looks {
         }
     }
     out.detours.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out.pairs = pairs(&board, &rules);
     let advisor = Advisor::new(&board, &rules);
     for t in advisor.tracks(&board).iter().filter(|t| t.level != Level::Good) {
         *out.tips.entry(t.key.to_string()).or_default() += 1;
@@ -108,6 +113,34 @@ fn look(path: &Path) -> Looks {
             println!("{}: {}\n    {}", path.display(), t.title, t.says);
         }
     }
+    out
+}
+
+/// How well the two lines of pairs stay together.
+fn pairs(board: &Board, rules: &Rules) -> (f64, f64, Vec<(f64, String)>) {
+    let intent = Intent::of(board, &Roles::of(board), rules);
+    let mut out = (0.0, 0.0, Vec::new());
+    for (p, n) in intent.pairs() {
+        let of = |net: NetId| board.tracks.iter().filter(move |t| t.net == net);
+        let long = |net: NetId| of(net).map(|t| t.start.distance(t.end)).sum::<f64>() / 1e6;
+        if long(p).min(long(n)) < 1.0 {
+            continue;
+        }
+        out.0 += long(p);
+        for t in of(p) {
+            let count = (t.start.distance(t.end) / 50_000.0).ceil().max(1.0);
+            for i in 0..count as usize {
+                let at = t.start.vec() + (t.end - t.start).vec().scaled((i as f64 + 0.5) / count);
+                let is_near = of(n).filter(|o| o.layer == t.layer).any(|o| {
+                    let far = ecad_autoroute::solid::point_to_side(at, o.start.vec(), o.end.vec());
+                    far - (t.width + o.width) as f64 / 2.0 < 300_000.0
+                });
+                out.1 += if is_near { t.start.distance(t.end) / 1e6 / count } else { 0.0 };
+            }
+        }
+        out.2.push(((long(p) - long(n)).abs(), board.nets[p.0 as usize].clone()));
+    }
+    out.2.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
 }
 
@@ -133,6 +166,14 @@ fn main() {
             two(&|l| l.tiny.to_string()),
             two(&|l| l.odd.to_string()),
         );
+        if !a.pairs.2.is_empty() || !b.pairs.2.is_empty() {
+            let share = |l: &Looks| format!("{:.0}%", 100.0 * l.pairs.1 / l.pairs.0.max(0.001));
+            let skew = |l: &Looks, k: f64| l.pairs.2.get(((l.pairs.2.len() as f64 * k) as usize).min(l.pairs.2.len().max(1) - 1)).map_or(String::new(), |s| format!("{:.2}", s.0));
+            println!(
+                "    {} pairs: side by side {}, difference in length {} mm, 90 of 100 {}, worst {} (ours: {})",
+                b.pairs.2.len(), two(&share), two(&|l| skew(l, 0.5)), two(&|l| skew(l, 0.9)), two(&|l| skew(l, 1.0)), b.pairs.2.last().map_or("", |s| &s.1),
+            );
+        }
         if let Some(w) = b.detours.last() {
             println!("    our worst: {} with {:.2}", w.1, w.0);
         }

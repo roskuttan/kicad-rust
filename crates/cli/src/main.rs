@@ -3,6 +3,7 @@ mod around;
 mod block;
 mod arrange;
 mod convert;
+mod drag;
 mod draw;
 mod drc;
 mod erc;
@@ -70,8 +71,12 @@ ecad: tools for KiCad boards and schematics
                                 a model get one that is common for their kind
       --supply VIN=12           a voltage that you know better
       --load +3V3=0.5           a current that something outside takes, or a part: U1=80m
-      --around 40               the temperature around the board
+      --around 40  --wind 1     the temperature around the board, and moving air in m/s
+      --picture WARM.png        a picture of how warm both sides get
+      --table FILE.csv          save how all supplies come up when the board is plugged in, and what
+                                happens to them when all chips take their most at once
       --all  --netlist          list every part and its model; write the netlist for SPICE
+      --netlist --over-time     that of the board when it is plugged in
   ecad erc SCHEMATIC            find electrical mistakes
       --errors                  leave out warnings
       --all  --json             add what the project excluded; print for programs
@@ -133,9 +138,16 @@ ecad: tools for KiCad boards and schematics
       --about TEXT  --like NAME  --rename NEW  --delete
       The commands draw, erc, drc, simulate and fab take --variant NAME.
   ecad fill BOARD [-o FILE]     pour the copper of all zones anew
-  ecad drc BOARD                find what breaks the design rules; not all checks are there yet
-      --errors                  leave out warnings
-      --all  --json             add what the project ignores; print for programs
+  ecad drc BOARD                find what breaks the design rules, and what differs from the
+                                schematic next to it
+      --errors  --no-schematic  leave out warnings, or the schematic
+      --all  --json             add what the project hides and what was accepted; print for programs
+      --accept NAME... --why REASON  --object NAME...
+                                decide that findings are fine, or that they are not after all;
+                                NAME is in brackets behind each, or a kind for all of that kind
+      --hide KIND...  --show KIND...  decide which kinds matter in this project
+      --move PART X Y [ANGLE]   only tell what would be in the way of a part if it were there, in mm;
+                                give several to move them together
   ecad fab BOARD FOLDER         Gerbers, drill files, part positions and test points for making a
                                 board
       --drill-origin            measure from the board's drill and place origin
@@ -160,6 +172,14 @@ ecad: tools for KiCad boards and schematics
       --one-width               don't get narrower at pads that are smaller than the track
       --layer NAME              where to start if the first pad goes through the board
       --around                  don't push anything
+      -o FILE  --try            save it there, or nothing
+  ecad drag BOARD FROM TO       drag the track or via at a point, as in 120.5,80 120.5,82, and
+                                push others aside; or 120.5,80 by 0,2. Its ends stay connected
+      --with POINT              and this one too, which keeps its distance; can be repeated
+      --single                  only one line of a differential pair, not both
+      --layer NAME              if there are tracks on several layers
+      --around                  don't push anything
+      --far                     as far as there is room, if there is none at the end
       -o FILE  --try            save it there, or nothing
   ecad intent BOARD             what each net carries: USB, clocks, supplies and their currents
   ecad widths BOARD [--gap MM]  the layer stack, and track widths for usual impedances
@@ -203,6 +223,7 @@ fn main() -> ExitCode {
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),
+        ["drag", board, words @ ..] => drag::run(board, words),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),
         ["script", "--guide"] => {

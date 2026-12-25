@@ -74,6 +74,56 @@ fn what_is_fine_leaves_the_list_and_can_come_back() {
 }
 
 #[test]
+fn what_is_fine_on_a_board_stays_fine() {
+    let dir = std::env::temp_dir().join(format!("ecad-fine-board-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("test.kicad_pcb");
+    let via = |x: f64, id: u8| {
+        let id = format!("a0000000-0000-4000-8000-00000000000{id}");
+        format!(
+            r#"(via (at {x} 20) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net "") (uuid "{id}"))"#
+        )
+    };
+    let vias = [20.0, 20.5, 30.0, 30.5].into_iter().zip(1..).map(|(x, id)| via(x, id));
+    let text = format!(
+        r#"(kicad_pcb (version 20260206) (generator "test")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+  (gr_rect (start 0 0) (end 80 40) (stroke (width 0.1)) (layer "Edge.Cuts") (uuid "edge"))
+  {})"#,
+        vias.collect::<String>()
+    );
+    std::fs::write(&file, text).unwrap();
+    let start = || Person::at(ecad_app::document::Document::open(&file).unwrap());
+    let mut p = start();
+    p.presses(Key::F(7));
+    let holes = |p: &mut Person| {
+        p.hears_of_mistakes();
+        let found = p.app.checks.found().unwrap().iter().enumerate();
+        let near = |f: &ecad_app::checks::Finding| f.kind.title() == "Drilled hole too close to other hole";
+        found.filter(|(_, f)| near(f)).map(|(i, f)| (i, f.at)).collect::<Vec<_>>()
+    };
+    let all = holes(&mut p);
+    assert_eq!(all.len(), 2);
+    p.app.decide(Decision::Leave(all[0].0));
+    let left = holes(&mut p);
+    assert_eq!((left.len(), left[0].1), (1, all[1].1));
+    // Another program start knows it.
+    let mut q = start();
+    assert_eq!(holes(&mut q), left);
+    assert_eq!(q.app.checks.left_out(), [1, 0]);
+
+    p.app.decide(Decision::Mind(0));
+    assert_eq!(holes(&mut p), all);
+    p.app.decide(Decision::Hide(all[1].0));
+    assert_eq!(holes(&mut p), []);
+    assert_eq!(p.app.checks.left_out(), [0, 1]);
+    p.app.decide(Decision::Unhide(0));
+    assert_eq!(holes(&mut p), all);
+    assert!(!p.doc().is_unsaved(), "the board is as it was");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_board_has_a_list_of_its_own() {
     let mut p = Person::at(ecad_app::document::Document::new("t.kicad_pcb".into(), {
         let via = |x: f64, net: u8| {

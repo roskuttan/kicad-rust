@@ -49,6 +49,12 @@ impl Way<'_> {
         self.steps.iter().fold(p, |p, s| s.point(p, self.about)) + self.by
     }
 
+    /// Takes things there that move as they are.
+    pub fn apply(&self, e: &mut Edit, nodes: &[NodeId]) -> Result<(), EditError> {
+        self.steps.iter().try_for_each(|s| s.apply(e, nodes, self.about))?;
+        if self.by == pt(0, 0) { Ok(()) } else { e.translate(nodes, self.by) }
+    }
+
     pub fn flips(&self) -> bool {
         self.steps.iter().filter(|s| !matches!(s, Step::Turn(_))).count() % 2 == 1
     }
@@ -184,6 +190,11 @@ impl Followers {
             bounds: Rect::EMPTY,
             bad_outlines: Vec::new(),
         }
+    }
+
+    /// The tracks that get another form.
+    pub fn pulled(&self) -> Vec<NodeId> {
+        self.loose.iter().filter(|l| !l.is_new).map(|l| l.node).collect()
     }
 
     /// Changes the tracks in the board.
