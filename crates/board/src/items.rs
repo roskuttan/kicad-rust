@@ -107,16 +107,19 @@ pub(crate) fn is_setting(head: &str) -> bool {
             | "setup"
             | "layers"
             | "net"
+            | "variants"
     )
 }
 
 impl Board {
     /// Reads the items in `changed` again. The others keep their order.
     pub(crate) fn refresh(&mut self, changed: &HashSet<NodeId>) {
+        self.read_head();
         let mut old = Items::take_from(self);
         let mut items = Items::default();
         let (names, nets) = (std::mem::take(&mut self.names), std::mem::take(&mut self.nets));
         let mut r = Reader::resume(&self.doc, self.version, names, nets);
+        r.variant.clone_from(&self.variant);
         for n in self.doc.args(self.doc.root()) {
             let Some(head) = self.doc.head(n) else {
                 continue;

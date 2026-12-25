@@ -1,5 +1,7 @@
+use crate::Variant;
 use crate::{NetClasses, NumberRules};
 use serde_json::Value;
+use std::io;
 use std::path::Path;
 
 /// What schematics and boards need to know from the `.kicad_pro` file next to them.
@@ -28,6 +30,8 @@ pub struct Project {
     pub numbers: NumberRules,
     /// The file with the simulations of the schematic. Empty if there is none.
     pub workbook: String,
+    /// The versions of the design that differ in their parts. Symbols can name more of them.
+    pub variants: Vec<Variant>,
 }
 
 /// How solder mask and paste differ from the copper, in millimetres. Boards say this themselves,
@@ -163,6 +167,7 @@ impl Project {
             classes: NetClasses::default(),
             numbers: NumberRules::default(),
             workbook: String::new(),
+            variants: Vec::new(),
         }
     }
 
@@ -185,6 +190,19 @@ impl Project {
             project.take_old(&old);
         }
         project
+    }
+
+    /// Writes the variants to the project file beside `page`, and leaves everything else in it.
+    pub fn save_variants(&self, page: &Path) -> io::Result<()> {
+        change_file(page, |json| {
+            let one = |v: &Variant| match v.description.is_empty() {
+                true => serde_json::json!({ "name": v.name }),
+                false => serde_json::json!({ "name": v.name, "description": v.description }),
+            };
+            let mut all = self.variants.clone();
+            all.sort_by(|a, b| a.name.cmp(&b.name));
+            json["schematic"]["variants"] = all.iter().map(one).collect();
+        })
     }
 
     /// KiCad 5 and older. Lines after `[text_variables]` read `1=NAME:value`.
@@ -228,6 +246,12 @@ impl Project {
             self.drawing.label_margin = ratio;
         }
         self.classes = NetClasses::read(&json["net_settings"]);
+        for v in sch["variants"].as_array().into_iter().flatten() {
+            let variant = Variant { name: text(&v["name"]), description: text(&v["description"]) };
+            if !variant.name.is_empty() && !self.variants.iter().any(|v| v.name == variant.name) {
+                self.variants.push(variant);
+            }
+        }
         for s in sch["top_level_sheets"].as_array().into_iter().flatten() {
             self.top_sheets.push(TopSheet {
                 file: text(&s["filename"]),
@@ -266,4 +290,23 @@ impl Project {
         }
         letters.iter().rev().collect()
     }
+}
+
+/// Changes the `.kicad_pro` file beside a schematic or board, or makes one if there is none.
+/// What `f` does not touch stays.
+pub fn change_file(page: &Path, f: impl FnOnce(&mut Value)) -> io::Result<()> {
+    let file = page.with_extension("kicad_pro");
+    let mut json: Value = match std::fs::read(&file) {
+        Ok(text) => serde_json::from_slice(&text)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            serde_json::json!({ "meta": { "filename": name, "version": 3 } })
+        }
+        Err(e) => return Err(e),
+    };
+    f(&mut json);
+    // Never leaves half a file behind.
+    let beside = file.with_extension("kicad_pro.new");
+    std::fs::write(&beside, format!("{json:#}\n"))?;
+    std::fs::rename(beside, file)
 }

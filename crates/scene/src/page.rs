@@ -223,8 +223,9 @@ impl<'a> Drawer<'a> {
         for d in &page.drawings {
             self.page_drawing(d);
         }
-        for s in &page.sheets {
-            self.sheet(s);
+        for (i, s) in page.sheets.iter().enumerate() {
+            let below = self.design.below(self.sheet, i);
+            self.sheet(below.and_then(|b| self.design.sheet_symbol(b)).unwrap_or(s));
         }
         for (i, l) in page.lines.iter().enumerate() {
             self.begin(l.node);
@@ -236,8 +237,8 @@ impl<'a> Drawer<'a> {
             self.wire(Ink::Wire, e.from, e.to, e.pen, self.class(Item::BusEntry(i as u32)));
         }
         let parts = &self.design.parts[self.design.sheets[self.sheet].parts.clone()];
-        for (part, s) in parts.iter().zip(&page.symbols) {
-            self.symbol(part, s);
+        for part in parts {
+            self.symbol(part, self.design.symbol(part));
         }
         for (i, l) in page.labels.iter().enumerate() {
             self.label(l, self.class(Item::Label(i as u32)));

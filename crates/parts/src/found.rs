@@ -1,6 +1,7 @@
 //! Looks through files for parts.
 
 use crate::old;
+use ecad_formats::Library;
 use ecad_library::SymbolLibrary;
 use ecad_sexpr::Doc;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -32,6 +33,13 @@ pub struct Found {
     /// The content of 3D models by file name.
     pub models: BTreeMap<String, Vec<u8>>,
     pub left_out: Vec<LeftOut>,
+    /// What libraries of other programs lost on the way, a sentence each.
+    pub notes: Vec<String>,
+    /// Libraries of other programs in the zip that is being read.
+    foreign: Vec<(String, Library)>,
+    /// How many symbols and footprints of KiCad that zip had.
+    own: [usize; 2],
+    is_in_zip: bool,
     /// How new the format of each footprint is, to keep the newest.
     versions: BTreeMap<String, u32>,
     /// Those that came in the old format, which any new one replaces.
@@ -122,6 +130,7 @@ impl Found {
                 for (name, symbol) in old::symbols(&text()) {
                     match symbol {
                         Ok(doc) if !self.symbols.contains_key(&name) => {
+                            self.own[0] += 1;
                             self.old.insert(name.clone());
                             self.symbols.insert(name, doc);
                         }
@@ -140,13 +149,59 @@ impl Found {
             }
             "mod" => self.leave(file, "A footprint in the format of KiCad before version 4"),
             "schlib" | "pcblib" | "intlib" | "lbr" | "asc" | "dra" | "psm" | "olb" | "pad" => {
-                self.leave(file, "A library of another program");
+                match ecad_formats::read_library(plain, bytes) {
+                    Some(library) => {
+                        self.foreign.push((file.to_owned(), library));
+                        if !self.is_in_zip {
+                            self.take_foreign();
+                        }
+                    }
+                    None => self.leave(file, "A library of another program"),
+                }
             }
             _ => {}
         }
     }
 
+    /// Uses libraries of other programs. Zips from part sites hold the same part for many
+    /// programs, and then KiCad's files need no conversion.
+    fn take_foreign(&mut self) {
+        let [has_symbols, has_footprints] = std::mem::take(&mut self.own).map(|n| n > 0);
+        for (file, library) in std::mem::take(&mut self.foreign) {
+            let symbols = library.symbols.into_iter().filter(|_| !has_symbols);
+            let footprints = library.footprints.into_iter().filter(|_| !has_footprints);
+            let mut is_used = false;
+            for (name, doc) in symbols {
+                is_used = true;
+                self.symbols.entry(name).or_insert(doc);
+            }
+            for (name, doc) in footprints {
+                is_used = true;
+                self.footprints.entry(name).or_insert(doc);
+            }
+            if is_used {
+                for (name, model) in library.models {
+                    self.models.entry(name).or_insert(model);
+                }
+                self.notes
+                    .extend(library.report.notes.iter().map(|n| format!("{file}: {}", n.line())));
+            }
+        }
+    }
+
     fn add_zip(&mut self, file: &str, bytes: &[u8], depth: u32) {
+        let is_outer = !std::mem::replace(&mut self.is_in_zip, true);
+        if is_outer {
+            self.own = [0; 2];
+        }
+        self.read_zip(file, bytes, depth);
+        if is_outer {
+            self.is_in_zip = false;
+            self.take_foreign();
+        }
+    }
+
+    fn read_zip(&mut self, file: &str, bytes: &[u8], depth: u32) {
         let mut zip = match zip::ZipArchive::new(Cursor::new(bytes)) {
             Ok(zip) => zip,
             Err(e) => return self.leave(file, format!("Not a zip that can be read: {e}")),
@@ -184,6 +239,7 @@ impl Found {
         for name in library.names() {
             match library.symbol(name) {
                 Ok(symbol) => {
+                    self.own[0] += 1;
                     if !self.symbols.contains_key(name) || self.old.remove(name) {
                         self.symbols.insert(name.to_owned(), symbol.doc);
                     }
@@ -200,6 +256,7 @@ impl Found {
         if !matches!(doc.head(root), Some("footprint" | "module")) {
             return Err("Holds no footprint".to_owned());
         }
+        self.own[1] += 1;
         // A library names its footprints by their files.
         let own = file.rsplit_once('.').map_or(file, |(name, _)| name).to_owned();
         let version = doc.find(root, "version").and_then(|v| doc.arg(v, 0));

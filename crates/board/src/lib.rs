@@ -17,10 +17,13 @@ mod model;
 mod motion;
 mod place;
 mod read;
+mod variants;
 
 pub use clip::Pasted;
 pub use ecad_edit::EditError;
 pub use edit::Edit;
 pub use layer::{Layer, LayerSet};
 pub use model::*;
+pub use ecad_project::{Setting, Variant, Vary};
 pub use read::ReadError;
+pub use variants::{Difference, differences};

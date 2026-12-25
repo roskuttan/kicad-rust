@@ -1,8 +1,9 @@
 //! Changes to the pages of a design, each one step to undo, whatever pages it is on.
 
-use crate::Design;
+use crate::{Design, Page};
 use crate::edit::Edit;
 use ecad_edit::EditError;
+use std::path::PathBuf;
 
 /// The ways to change a design, inside [`Design::edit_all`].
 pub struct EditAll<'a> {
@@ -89,6 +90,12 @@ impl Design {
             self.redo.clear();
         }
         result
+    }
+
+    /// The pages that all changes that can be undone are on, with their paths.
+    pub fn changed_pages(&self) -> Vec<&(PathBuf, Page)> {
+        let changed = |i: &usize| self.undo.iter().flatten().any(|p| p == i);
+        (0..self.pages.len()).filter(changed).map(|i| &self.pages[i]).collect()
     }
 
     /// Takes the last change back. Gives the pages it was on, and its name.

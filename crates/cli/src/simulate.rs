@@ -54,8 +54,9 @@ impl<'a> Options<'a> {
 }
 
 pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
-    let options = Options::read(options)?;
-    let design = Design::load(schematic.as_ref())?;
+    let (variant, options) = crate::variants::taken(options)?;
+    let options = Options::read(&options)?;
+    let design = crate::variants::design(schematic, variant)?;
     let nets = Nets::new(&design);
     let sources = Sources::of(&design);
     let circuit = Circuit::new(&design, &nets, &sources);

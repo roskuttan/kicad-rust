@@ -456,7 +456,7 @@ impl Edit<'_> {
 
     // ---- help ------------------------------------------------------------------------------
 
-    fn whole(&self, node: NodeId) -> Result<(), EditError> {
+    pub(crate) fn whole(&self, node: NodeId) -> Result<(), EditError> {
         match self.locate(HashSet::from([node]))?.first() {
             Some(Found { owner: Some(_), .. }) => Err(EditError::PartOfAnother(node)),
             _ => Ok(()),
@@ -542,7 +542,7 @@ fn is_required(doc: &Doc, field: NodeId) -> bool {
 }
 
 /// The uses of a symbol, each a `(path ...)`.
-fn instances(doc: &Doc, symbol: NodeId) -> Vec<NodeId> {
+pub(crate) fn instances(doc: &Doc, symbol: NodeId) -> Vec<NodeId> {
     let all = doc.find(symbol, "instances").into_iter();
     let projects = all.flat_map(|i| doc.find_all(i, "project"));
     projects.flat_map(|p| doc.find_all(p, "path")).collect()

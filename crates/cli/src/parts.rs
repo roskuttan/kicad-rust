@@ -1,0 +1,254 @@
+use crate::Outcome;
+use ecad_library::search::{Query, Searchable};
+use ecad_library::{Libraries, Library, SymbolInfo};
+use ecad_package::{Density, Form, PinTable, Symbol, match_pads};
+use ecad_parts::{Added, Found, Same, Store};
+use rayon::prelude::*;
+use std::collections::HashMap;
+use std::error::Error;
+use std::io::Read;
+use std::path::Path;
+use std::process::ExitCode;
+
+const SHOWN: usize = 20;
+
+pub fn run(what: &str, words: &[&str]) -> Outcome {
+    match what {
+        "find" => find(words),
+        "add" => add(words),
+        "make" => make(words),
+        "packages" => packages(),
+        _ => Err(format!("ecad parts can find, add, make and packages, not {what}").into()),
+    }
+}
+
+/// Looks through all libraries, those inside the program included.
+fn find(words: &[&str]) -> Outcome {
+    let (mut footprints, mut folder, mut query) = (false, ".", Vec::new());
+    let mut words = words.iter();
+    while let Some(&word) = words.next() {
+        match word {
+            "--footprints" => footprints = true,
+            "--project" => folder = words.next().ok_or("--project needs a folder")?,
+            w if w.starts_with("--") => return Err(format!("unknown option {w}").into()),
+            w => query.push(w),
+        }
+    }
+    let query = Query::new(&query.join(" "));
+    if query.is_empty() {
+        return Err("what are you looking for?".into());
+    }
+    let libraries = Libraries::for_project(Path::new(folder));
+    libraries.warnings.iter().for_each(|w| eprintln!("warning: {w}"));
+    let list = if footprints { &libraries.footprints } else { &libraries.symbols };
+    let read = |l: &Library| -> Vec<(String, SymbolInfo, Searchable)> {
+        let all = if footprints { l.footprint_infos() } else { l.symbol_infos() };
+        let all = all.unwrap_or_else(|e| {
+            eprintln!("warning: {e}");
+            Vec::new()
+        });
+        let entry = |(name, info): (String, SymbolInfo)| {
+            let id = format!("{}:{name}", l.name);
+            let text = Searchable::new(&id, &info);
+            (id, info, text)
+        };
+        all.into_iter().map(entry).collect()
+    };
+    let all: Vec<_> =
+        list.par_iter().filter(|l| !l.disabled && !l.hidden).flat_map_iter(read).collect();
+    let search = |query: &Query| {
+        let score = |(id, info, text): &'_ (String, SymbolInfo, Searchable)| {
+            Some((query.score(text)?, id.clone(), info.clone()))
+        };
+        let mut hits: Vec<_> = all.par_iter().filter_map(score).collect();
+        hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        hits
+    };
+    let mut hits = search(&query);
+    if hits.is_empty() {
+        hits = search(&query.loose());
+    }
+    for (_, id, info) in hits.iter().take(SHOWN) {
+        println!("{id}\t{}", info.description);
+    }
+    match hits.len() {
+        0 => eprintln!("nothing found among {} parts", all.len()),
+        n if n > SHOWN => eprintln!("the best {SHOWN} of {n}"),
+        _ => {}
+    }
+    Ok(if hits.is_empty() { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+}
+
+/// Where parts go, and what happens to one of the same name.
+struct Goal<'a> {
+    folder: Option<&'a str>,
+    same: Same,
+}
+
+impl Goal<'_> {
+    fn store(&self, found: &Found) -> Outcome {
+        let store = match self.folder {
+            Some(f) => Store::at(std::path::absolute(f)?),
+            None => Store::of_user().ok_or("no folder for own parts is known: use --to FOLDER")?,
+        };
+        found.left_out.iter().for_each(|l| eprintln!("left out: {}: {}", l.file, l.why));
+        found.notes.iter().for_each(|n| eprintln!("note: {n}"));
+        let added = store.add(found, self.same)?;
+        added.iter().for_each(|a| println!("{}", line(a)));
+        if added.is_empty() {
+            return Err("there is no part in it".into());
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+fn line(a: &Added) -> String {
+    let mut line = a.name.clone();
+    if let Some(f) = a.footprint.as_ref().filter(|f| **f != a.name) {
+        line += &format!("  with {f}");
+    }
+    if !a.models.is_empty() {
+        line += "  and a 3D model";
+    }
+    if a.was_there {
+        line += "  (was there already)";
+    }
+    if !a.without_pad.is_empty() {
+        line += &format!("\n  pins without a pad: {}", a.without_pad.join(", "));
+    }
+    line
+}
+
+fn add(words: &[&str]) -> Outcome {
+    let (mut found, mut any) = (Found::default(), false);
+    let mut goal = Goal { folder: None, same: Same::KeepBoth };
+    let mut words = words.iter();
+    while let Some(&word) = words.next() {
+        match word {
+            "--replace" => goal.same = Same::Replace,
+            "--to" => goal.folder = Some(words.next().ok_or("--to needs a folder")?),
+            w if w.starts_with("--") => return Err(format!("unknown option {w}").into()),
+            file => {
+                std::fs::metadata(file).map_err(|e| format!("{file}: {e}"))?;
+                found.open(Path::new(file));
+                any = true;
+            }
+        }
+    }
+    if !any {
+        return Err("which file? A zip, a library, a symbol or a footprint".into());
+    }
+    goal.store(&found)
+}
+
+fn make(words: &[&str]) -> Outcome {
+    let mut goal = Goal { folder: None, same: Same::KeepBoth };
+    let mut symbol = Symbol::default();
+    let (mut pins, mut package, mut density) = (None, None, Density::default());
+    let mut column = 0;
+    let mut answers: HashMap<&str, &str> = HashMap::new();
+    let mut words = words.iter();
+    while let Some(&word) = words.next() {
+        let mut next = || words.next().copied().ok_or(format!("{word} needs a value"));
+        match word {
+            "--pins" => pins = Some(next()?),
+            "--column" => {
+                let n: usize = next()?.parse()?;
+                column = n.checked_sub(1).ok_or("columns are counted from 1")?;
+            }
+            "--package" => package = Some(next()?),
+            "--footprint" => next()?.clone_into(&mut symbol.footprint),
+            "--description" => next()?.clone_into(&mut symbol.description),
+            "--keywords" => next()?.clone_into(&mut symbol.keywords),
+            "--datasheet" => next()?.clone_into(&mut symbol.datasheet),
+            "--reference" => next()?.clone_into(&mut symbol.reference),
+            "--small-pads" => density = Density::Least,
+            "--large-pads" => density = Density::Most,
+            "--replace" => goal.same = Same::Replace,
+            "--to" => goal.folder = Some(next()?),
+            w if w.starts_with("--") => return Err(format!("unknown option {w}").into()),
+            w => match w.split_once('=') {
+                Some((key, value)) => drop(answers.insert(key, value)),
+                None if symbol.name.is_empty() => w.clone_into(&mut symbol.name),
+                None => return Err(format!("what is {w}? Dimensions look like pitch=1.27").into()),
+            },
+        }
+    }
+    let made = match package {
+        Some(name) => {
+            let form = Form::named(name)
+                .ok_or(format!("{name} is no known package: see ecad parts packages"))?;
+            let known = |key: &str| form.fields().iter().any(|f| f.key == key);
+            if let Some(key) = answers.keys().find(|k| !known(k)) {
+                let all: Vec<_> = form.fields().iter().map(|f| f.key).collect();
+                return Err(format!("{name} has no {key}, but {}", all.join(", ")).into());
+            }
+            let get = |key: &str| answers.get(key).copied().unwrap_or_default();
+            Some(form.footprint(name, density, get)?)
+        }
+        None if !answers.is_empty() => return Err("dimensions need a --package".into()),
+        None => None,
+    };
+    let mut found = Found::default();
+    if let Some(file) = pins {
+        symbol.pins = read_pins(file, column)?;
+        if let Some(made) = &made {
+            let lone = match_pads(&mut symbol.pins, made);
+            if !lone.pads.is_empty() {
+                eprintln!("pads without a pin: {}", lone.pads.join(", "));
+            }
+            symbol.footprint.clone_from(&made.name);
+        }
+        let guessed = symbol.pins.iter().filter(|p| !p.is_kind_given);
+        let guessed: Vec<_> =
+            guessed.map(|p| format!("{} {} {}", p.number, p.name, p.kind.in_file())).collect();
+        if !guessed.is_empty() {
+            eprintln!("kinds taken from the names of pins, check them: {}", guessed.join(", "));
+        }
+        found.add("made.kicad_sym", symbol.make()?.text.as_bytes());
+    } else if made.is_none() {
+        return Err("a part needs --pins, a --package or both".into());
+    }
+    if let Some(made) = made {
+        found.add(&format!("{}.kicad_mod", made.name), made.text.as_bytes());
+    }
+    goal.store(&found)
+}
+
+fn read_pins(file: &str, column: usize) -> Result<Vec<ecad_package::Pin>, Box<dyn Error>> {
+    let mut text = String::new();
+    match file {
+        "-" => drop(std::io::stdin().read_to_string(&mut text)?),
+        file => text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?,
+    }
+    let table = PinTable::read(&text, column);
+    for (line, text) in &table.left_out {
+        eprintln!("line {line} has no pin: {text}");
+    }
+    if table.packages.len() > 1 {
+        let names = table.packages.join(", ");
+        eprintln!("the table has numbers for {names}: --column says which to take");
+    }
+    if table.pins.is_empty() {
+        return Err("there are no pins in the table. Each line needs a number and a name".into());
+    }
+    Ok(table.pins)
+}
+
+fn packages() -> Outcome {
+    for form in Form::ALL {
+        println!("{}  {}", form.name(), form.about());
+        for f in form.fields() {
+            let example = if f.example.is_empty() {
+                String::new()
+            } else {
+                format!(", such as {}", f.example)
+            };
+            let free = if f.is_needed { "" } else { " (can be left out)" };
+            println!("    {:<9} {}{example}{free}", f.key, f.label);
+        }
+    }
+    println!("All in millimetres. A size can have limits: 5.8..6.2 or 6.0±0.2.");
+    println!("Names that end the same mean the same: --package TSSOP asks what SOIC does.");
+    Ok(ExitCode::SUCCESS)
+}

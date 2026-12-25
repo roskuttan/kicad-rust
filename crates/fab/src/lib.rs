@@ -1,5 +1,6 @@
 //! Writes the files a board house needs, in the same form as KiCad: layers, holes, part positions and parts.
 
+mod assembly;
 mod bom;
 mod drill;
 mod excellon;
@@ -9,6 +10,7 @@ mod sorting;
 mod stamp;
 mod zip;
 
+pub use assembly::{Assembly, assembly};
 pub use bom::parts_list;
 pub use drill::{Zeros, report};
 pub use excellon::{ExcellonOptions, excellon};

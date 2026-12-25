@@ -8,7 +8,7 @@ use crate::theme::{self, Color};
 use crate::ui::{Area, Side, text};
 use ecad_board::{Board, EditError};
 use ecad_library::Libraries;
-use ecad_schematic::{Audience, Component};
+use ecad_schematic::{Audience, Component, Variant};
 use ecad_update::{Change, Note, NoteKind, Options, Report, What};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -53,6 +53,7 @@ pub struct Review {
     pub report: Report,
     options: Options,
     components: Vec<Component>,
+    variants: Vec<Variant>,
     libraries: Libraries,
     rows: Vec<Row>,
 }
@@ -104,8 +105,13 @@ impl Review {
     }
 
     fn look(&mut self, board: &mut Document) -> Result<(), EditError> {
-        let all = (&self.components, &self.libraries, &self.options);
-        self.report = ecad_update::preview(Arc::make_mut(&mut board.board), all.0, all.1, all.2)?;
+        self.report = ecad_update::preview(
+            Arc::make_mut(&mut board.board),
+            &self.components,
+            &self.variants,
+            &self.libraries,
+            &self.options,
+        )?;
         self.rows = rows(&self.report);
         Ok(())
     }
@@ -144,6 +150,11 @@ fn rows(report: &Report) -> Vec<Row> {
                 folds.add(Weight::Change, 5, what, r.clone());
             }
             Attribute { .. } => fold(5, r.clone()),
+            Variant { .. } | VariantGone { .. } => fold(5, String::new()),
+            RemovedVariant { .. } => fold(1, r.clone()),
+            VariantAttribute { .. } | VariantField { .. } | VariantSame { .. } => {
+                fold(5, r.clone());
+            }
             Net { from, to, .. } if is_loose(from) && is_loose(to) => {
                 let what = format!("New names for unconnected pads of {PARTS}");
                 folds.add(Weight::Change, 7, what, r.clone());
@@ -273,6 +284,7 @@ impl App {
             report: Report::default(),
             options: Options::default(),
             components: schematic.components(),
+            variants: schematic.pages.as_ref().map_or(Vec::new(), |p| p.design.variants()),
             libraries: Libraries::for_project(&folder),
             rows: Vec::new(),
         };
@@ -295,7 +307,8 @@ impl App {
     pub(crate) fn update_board(&mut self) {
         let Some(review) = self.review.take() else { return };
         let Some((board, _)) = self.board_and_schematic() else { return };
-        let done = board.update(&review.components, &review.libraries, &review.options);
+        let Review { components, variants, libraries, options, .. } = &review;
+        let done = board.update(components, variants, libraries, options);
         let report = match done {
             Ok(report) => report,
             Err(e) => return self.tell(format!("The board was not updated: {e}"), true),

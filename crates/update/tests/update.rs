@@ -1,6 +1,6 @@
 use ecad_board::{Board, Footprint};
 use ecad_library::{Libraries, Places};
-use ecad_schematic::{Audience, Component, Design, Nets};
+use ecad_schematic::{Audience, Component, Design, Nets, Setting, Vary};
 use ecad_sexpr::{NodeId, Style};
 use ecad_update::{Options, Report, What, apply, links, preview};
 use std::fs;
@@ -128,9 +128,9 @@ fn a_schematic_becomes_a_board() {
     let before = text(&board);
     let options = Options::default();
 
-    let planned = preview(&mut board, &components, &p.libraries(), &options).unwrap();
+    let planned = preview(&mut board, &components, &[], &p.libraries(), &options).unwrap();
     assert_eq!(text(&board), before, "a preview changes nothing");
-    let report = apply(&mut board, &components, &p.libraries(), &options).unwrap();
+    let report = apply(&mut board, &components, &[], &p.libraries(), &options).unwrap();
     assert_eq!(texts(&planned), texts(&report));
     assert_eq!(report.added.len(), 2);
     assert!(report.notes.is_empty(), "{:?}", report.notes);
@@ -148,7 +148,7 @@ fn a_schematic_becomes_a_board() {
 
     // What was written can be read, and needs nothing more.
     let mut again = Board::parse(text(&board)).unwrap();
-    let second = apply(&mut again, &components, &p.libraries(), &options).unwrap();
+    let second = apply(&mut again, &components, &[], &p.libraries(), &options).unwrap();
     assert!(second.is_empty(), "{:?}", texts(&second));
 
     board.undo();
@@ -162,7 +162,7 @@ fn copper_follows_a_renamed_net() {
         [symbol("R1", 1, 50, "10k", "Parts:Small"), symbol("R2", 2, 100, "22k", "Parts:Small")];
     let options = Options::default();
     let mut board = Board::parse(EMPTY).unwrap();
-    apply(&mut board, &p.components(&parts, "OLD"), &p.libraries(), &options).unwrap();
+    apply(&mut board, &p.components(&parts, "OLD"), &[], &p.libraries(), &options).unwrap();
     let from = part(&board, "R1").pads[1].position;
     let (x, y) = (from.x as f64 / 1e6, from.y as f64 / 1e6);
     let track = format!(
@@ -175,7 +175,7 @@ fn copper_follows_a_renamed_net() {
     });
     added.unwrap();
 
-    apply(&mut board, &p.components(&parts, "NEW"), &p.libraries(), &options).unwrap();
+    apply(&mut board, &p.components(&parts, "NEW"), &[], &p.libraries(), &options).unwrap();
     assert_eq!(net(&board, "R1", 1), "/NEW");
     assert_eq!(board.nets[board.tracks[0].net.0 as usize], "/NEW");
 }
@@ -186,17 +186,17 @@ fn a_changed_footprint_takes_the_place_of_the_old() {
     let options = Options::default();
     let mut board = Board::parse(EMPTY).unwrap();
     let small = [symbol("R1", 1, 50, "10k", "Parts:Small")];
-    apply(&mut board, &p.components(&small, "MID"), &p.libraries(), &options).unwrap();
+    apply(&mut board, &p.components(&small, "MID"), &[], &p.libraries(), &options).unwrap();
     let old = (part(&board, "R1").transform, part(&board, "R1").node);
 
     // The reference changes too: the link is by the symbol, not by the name.
     let large = [symbol("R7", 1, 50, "11k", "Parts:Large")];
     let components = p.components(&large, "MID");
     let keep = Options { replace_footprints: false, ..Options::default() };
-    let kept = preview(&mut board, &components, &p.libraries(), &keep).unwrap();
+    let kept = preview(&mut board, &components, &[], &p.libraries(), &keep).unwrap();
     assert!(!kept.changes.iter().any(|c| matches!(c.what, What::Replaced { .. })));
 
-    apply(&mut board, &components, &p.libraries(), &options).unwrap();
+    apply(&mut board, &components, &[], &p.libraries(), &options).unwrap();
     assert_eq!(board.footprints.len(), 1);
     let new = part(&board, "R7");
     assert_eq!((new.lib_id.as_str(), new.transform), ("Parts:Large", old.0));
@@ -209,17 +209,19 @@ fn parts_without_a_symbol_go_only_when_asked() {
     let mut board = Board::parse(EMPTY).unwrap();
     let two =
         [symbol("R1", 1, 50, "10k", "Parts:Small"), symbol("R2", 2, 100, "22k", "Parts:Small")];
-    apply(&mut board, &p.components(&two, "MID"), &p.libraries(), &Options::default()).unwrap();
+    apply(&mut board, &p.components(&two, "MID"), &[], &p.libraries(), &Options::default())
+        .unwrap();
     let one = p.components(&two[..1], "MID");
     let locked = part(&board, "R2").node;
 
     let delete = Options { delete_extra: true, ..Options::default() };
-    preview(&mut board, &one, &p.libraries(), &Options::default()).unwrap();
+    preview(&mut board, &one, &[], &p.libraries(), &Options::default()).unwrap();
     assert_eq!(board.footprints.len(), 2);
     board.edit("Lock", |e| e.set_locked(locked, true)).unwrap();
-    apply(&mut board, &one, &p.libraries(), &delete).unwrap();
+    apply(&mut board, &one, &[], &p.libraries(), &delete).unwrap();
     assert_eq!(board.footprints.len(), 2, "locked parts stay");
-    apply(&mut board, &one, &p.libraries(), &Options { override_locks: true, ..delete }).unwrap();
+    apply(&mut board, &one, &[], &p.libraries(), &Options { override_locks: true, ..delete })
+        .unwrap();
     assert_eq!(board.footprints.len(), 1);
 }
 
@@ -239,12 +241,12 @@ fn real_projects() {
         let options = Options::default();
         let mut fail = |what: &str| failed.push(format!("{}: {what}", path.display()));
         let before = text(&board);
-        preview(&mut board, &components, &libraries, &options).unwrap();
+        preview(&mut board, &components, &[], &libraries, &options).unwrap();
         if text(&board) != before {
             fail("the preview left something");
         }
-        apply(&mut board, &components, &libraries, &options).unwrap();
-        let second = preview(&mut board, &components, &libraries, &options).unwrap();
+        apply(&mut board, &components, &[], &libraries, &options).unwrap();
+        let second = preview(&mut board, &components, &[], &libraries, &options).unwrap();
         if !second.is_empty() {
             fail(&format!("the second time: {:?}", texts(&second)));
         }
@@ -254,8 +256,8 @@ fn real_projects() {
         }
         let all: Vec<NodeId> = board.footprints.iter().map(|f| f.node).collect();
         board.edit("Clear", |e| e.delete(&all)).unwrap();
-        apply(&mut board, &components, &libraries, &options).unwrap();
-        let second = preview(&mut board, &components, &libraries, &options).unwrap();
+        apply(&mut board, &components, &[], &libraries, &options).unwrap();
+        let second = preview(&mut board, &components, &[], &libraries, &options).unwrap();
         if !second.is_empty() {
             fail(&format!("the second time with new parts: {:?}", texts(&second)));
         }
@@ -319,4 +321,71 @@ fn library_footprints_land_on_the_old_ones() {
         board.undo();
         assert_eq!(text(&board), before);
     }
+}
+
+#[test]
+fn variants_come_to_the_board() {
+    let p = Project::new("variants");
+    let parts =
+        [symbol("R1", 1, 50, "10k", "Parts:Small"), symbol("R2", 2, 100, "22k", "Parts:Small")];
+    let path = p.0.join("p.kicad_sch");
+    fs::write(&path, schematic(&parts, "MID")).unwrap();
+    let mut design = Design::load(&path).unwrap();
+    let fitted = |on| Vary::Setting(Setting::Fitted, Some(on));
+    design.describe_variant("Big", "");
+    design
+        .edit_all("Vary", |all| {
+            all.vary("R1", "Big", Vary::Field("Footprint", Some("Parts:Large")))?;
+            all.vary("R1", "Big", Vary::Field("Value", Some("1M")))?;
+            all.vary("R1", "Less", fitted(false))?;
+            all.vary("R2", "Less", Vary::Field("Value", Some("33k")))
+        })
+        .unwrap();
+    let update = |board: &mut Board, design: &Design| {
+        let components = design.components(&Nets::new(design), Audience::Board);
+        let (all, options) = (design.variants(), Options::default());
+        let planned = preview(board, &components, &all, &p.libraries(), &options).unwrap();
+        let done = apply(board, &components, &all, &p.libraries(), &options).unwrap();
+        assert_eq!(texts(&planned), texts(&done));
+        texts(&done)
+    };
+    // What is on the board in a variant: the footprint and value of each part.
+    let on_board = |board: &mut Board, variant: &str| {
+        assert!(board.choose_variant(variant));
+        let fitted = board.footprints.iter().filter(|f| !f.has_attribute("dnp"));
+        let mut all: Vec<_> =
+            fitted.map(|f| format!("{} {} {}", f.reference(), f.lib_id, f.value())).collect();
+        all.sort();
+        all.join(", ")
+    };
+    let mut board = Board::parse(EMPTY).unwrap();
+    update(&mut board, &design);
+    assert_eq!(board.footprints.len(), 3);
+    let check = |board: &mut Board| {
+        assert_eq!(on_board(board, ""), "R1 Parts:Small 10k, R2 Parts:Small 22k");
+        assert_eq!(on_board(board, "Big"), "R1 Parts:Large 1M, R2 Parts:Small 22k");
+        assert_eq!(on_board(board, "Less"), "R2 Parts:Small 33k");
+    };
+    check(&mut board);
+    // The chosen variant is no reason to change anything.
+    for variant in ["", "Big", "Less"] {
+        assert!(board.choose_variant(variant));
+        assert_eq!(update(&mut board, &design), [""; 0]);
+    }
+    let mut again = Board::parse(text(&board)).unwrap();
+    assert_eq!(update(&mut again, &design), [""; 0]);
+    check(&mut again);
+
+    design.edit_all("Same", |all| all.vary("R1", "Big", Vary::Same)).unwrap();
+    let changes = update(&mut board, &design);
+    assert_eq!(
+        changes,
+        ["In Big, R1 is as usual", "Remove R1 (Parts:Large), which no variant uses"]
+    );
+    assert_eq!(on_board(&mut board, "Big"), "R1 Parts:Small 10k, R2 Parts:Small 22k");
+    assert_eq!(on_board(&mut board, "Less"), "R2 Parts:Small 33k");
+    design.delete_variant("Less").unwrap();
+    design.delete_variant("Big").unwrap();
+    update(&mut board, &design);
+    assert!(board.variants().is_empty() && board.footprints.iter().all(|f| f.variants.is_empty()));
 }

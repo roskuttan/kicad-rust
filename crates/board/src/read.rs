@@ -124,6 +124,8 @@ impl Board {
             path: PathBuf::new(),
             project: Project::empty(""),
             properties: Vec::new(),
+            listed_variants: Vec::new(),
+            variant: String::new(),
             layers: Vec::new(),
             nets: vec![String::new()],
             footprints: Vec::new(),
@@ -152,6 +154,7 @@ impl Board {
             net_names: HashMap::from([(String::new(), NetId::NONE)]),
             nets: vec![String::new()],
             warnings: Vec::new(),
+            variant: String::new(),
         };
         // Nets and layers come before everything that names them, in every version.
         let mut items = Items::default();
@@ -202,6 +205,7 @@ impl Board {
                 }
                 "layers" => board.layers = r.layers(n),
                 "net" => r.declare_net(n),
+                "variants" => board.listed_variants = crate::variants::listed(r.doc, n),
                 _ => items.read(&mut r, n, head),
             }
         }
@@ -248,6 +252,8 @@ pub(crate) struct Reader<'a> {
     net_names: HashMap<String, NetId>,
     nets: Vec<String>,
     warnings: Vec<Warning>,
+    /// Footprints are read as they are in this variant.
+    pub variant: String,
 }
 
 impl<'a> Reader<'a> {
@@ -270,6 +276,7 @@ impl<'a> Reader<'a> {
             net_names,
             nets,
             warnings: Vec::new(),
+            variant: String::new(),
         }
     }
 
@@ -584,6 +591,7 @@ impl<'a> Reader<'a> {
             dimensions: Vec::new(),
             barcodes: Vec::new(),
             others: Vec::new(),
+            variants: Vec::new(),
         };
         for n in doc.args(node) {
             let Some(head) = doc.head(n) else { continue };
@@ -602,6 +610,7 @@ impl<'a> Reader<'a> {
                     fp.texts.push(self.text_item(n, Some(&transform)));
                 }
                 "zone" => fp.zones.push(self.zone(n, Some(&transform))),
+                "variant" => fp.variants.extend(crate::variants::difference(doc, n)),
                 _ if head.starts_with("fp_") => match self.shape(n, Some(&transform)) {
                     Some(s) => fp.shapes.push(s),
                     None => fp.others.push((head.to_owned(), n)),
@@ -612,6 +621,7 @@ impl<'a> Reader<'a> {
                 _ => fp.others.push((head.to_owned(), n)),
             }
         }
+        fp.vary(&self.variant);
         fp
     }
 
