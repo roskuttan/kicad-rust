@@ -6,6 +6,7 @@ use crate::camera::Point;
 use crate::change::nearest;
 use crate::input::{Button, Key, Mods};
 use crate::spots;
+use crate::theme;
 use crate::ui::Area;
 use ecad_geom::{Pt, pt};
 
@@ -28,7 +29,7 @@ fn way_of(key: Key) -> Option<[i32; 2]> {
 impl App {
     /// Moves the cross, or what is selected. Gives `false` for all other keys.
     pub(crate) fn point_key(&mut self, key: Key, mods: Mods) -> bool {
-        if self.doc.is_none() || self.in_space() || self.over_ui() || mods.alt {
+        if self.doc.is_none() || self.in_space() || self.in_window() || mods.alt {
             return false;
         }
         let Some([x, y]) = way_of(key) else { return false };
@@ -54,6 +55,13 @@ impl App {
         true
     }
 
+    /// Whether a place on screen shows the design, and not a panel.
+    fn is_on_design(&self, p: Point) -> bool {
+        let [left, top, right, bottom] = self.insets();
+        let [w, h] = self.camera.size();
+        (left..w - right).contains(&p[0]) && (top..h - bottom).contains(&p[1])
+    }
+
     /// Where the cross begins: at the pointer, at what is moved, or in the middle.
     fn first_place(&self) -> Pt {
         if let Some(at) = self.moving.as_ref().map(|m| m.held_at()) {
@@ -61,10 +69,8 @@ impl App {
         }
         let [left, top, right, bottom] = self.insets();
         let [w, h] = self.camera.size();
-        let sees =
-            |p: &Point| (left..w - right).contains(&p[0]) && (top..h - bottom).contains(&p[1]);
         let middle = [(left + w - right) / 2.0, (top + h - bottom) / 2.0];
-        let at = self.board_point(self.pointer.filter(sees).unwrap_or(middle));
+        let at = self.board_point(self.pointer.filter(|p| self.is_on_design(*p)).unwrap_or(middle));
         let step = self.snap_step();
         pt(nearest(at.x as f64, step), nearest(at.y as f64, step))
     }
@@ -91,7 +97,7 @@ impl App {
 
     /// Something was taken by key and wants to be seen, wherever the mouse is.
     pub(crate) fn show_in_hand(&mut self) {
-        if self.pointer.is_none() {
+        if !self.pointer.is_some_and(|p| self.is_on_design(p)) {
             self.point_at(self.first_place());
         }
     }
@@ -113,7 +119,7 @@ impl App {
     /// Whether Enter is a click at the cross.
     pub(crate) fn hand_clicks(&self) -> bool {
         self.hand.is_some()
-            && !self.over_ui()
+            && !self.in_window()
             && !self.takes_text()
             && self.ui.focus().is_none()
             && (self.moving.is_some() || self.drawing.is_some() || !self.has_selection())
@@ -160,14 +166,17 @@ impl App {
         let Some(at) = self.hand else { return };
         let k = self.ui.scale as f64;
         let [x, y] = self.camera.to_screen([at.x as f64, at.y as f64]).map(|v| (v / k) as f32);
-        let color = self.ui.light;
-        for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0f32)] {
-            let (near, far) = (6.0, 18.0);
-            let from = [x + dx * near, y + dy * near];
-            let to = [x + dx * far, y + dy * far];
-            let (l, t) = (from[0].min(to[0]) - 0.75, from[1].min(to[1]) - 0.75);
-            let (w, h) = ((from[0] - to[0]).abs() + 1.5, (from[1] - to[1]).abs() + 1.5);
-            self.ui.fill(Area::new(l, t, w, h), 0.0, color);
+        // White on a dark rim, to be seen on copper of any colour.
+        for (rim, color) in [(1.0, theme::GROUND), (0.0, theme::TEXT)] {
+            for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0f32)] {
+                let (near, far) = (5.0, 17.0);
+                let from = [x + dx * near, y + dy * near];
+                let to = [x + dx * far, y + dy * far];
+                let half = 0.75 + rim;
+                let (l, t) = (from[0].min(to[0]) - half, from[1].min(to[1]) - half);
+                let (w, h) = ((from[0] - to[0]).abs(), (from[1] - to[1]).abs());
+                self.ui.fill(Area::new(l, t, w + 2.0 * half, h + 2.0 * half), 0.0, color);
+            }
         }
     }
 }

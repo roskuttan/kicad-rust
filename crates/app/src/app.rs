@@ -1057,8 +1057,12 @@ impl App {
     }
 
     pub(crate) fn over_ui(&self) -> bool {
-        self.ui.covered
-            || self.palette.is_some()
+        self.ui.covered || self.in_window()
+    }
+
+    /// Whether something lies over the design and wants an answer first.
+    pub(crate) fn in_window(&self) -> bool {
+        self.palette.is_some()
             || self.question.is_some()
             || self.menu.is_some()
             || self.review.is_some()

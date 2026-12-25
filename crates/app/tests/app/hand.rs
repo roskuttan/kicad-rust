@@ -45,6 +45,12 @@ fn a_wire_is_drawn_without_a_mouse() {
     // A mouse that moves takes over.
     p.points(20.0, 20.0);
     assert_eq!(p.app.hand, None);
+
+    // One that rests on a panel is not in the way.
+    p.does(Event::Pointer([20.0, 90.0]));
+    p.presses(Key::Escape);
+    p.presses(Key::Right);
+    assert!(p.app.hand.is_some());
 }
 
 #[test]
