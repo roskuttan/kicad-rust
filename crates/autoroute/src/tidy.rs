@@ -143,6 +143,24 @@ pub fn finish<'a>(router: &mut Router<'a>, look: impl Fn(&mut Router<'a>, &Tidy<
     (tidy, Some(seen.gaps))
 }
 
+/// Draws the tracks of some nets as well as it goes, and those of all others only on the grid.
+pub(crate) fn drawn<'a>(router: &mut Router<'a>, nets: &[u32]) -> Tidy<'a> {
+    let mut tidy = Tidy::new(router);
+    draw(router, &mut tidy, nets);
+    tidy
+}
+
+/// Makes tracks of the ways of some nets on the grid.
+pub(crate) fn draw<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>, nets: &[u32]) {
+    let board = router.task.bounds.grown(1_000_000);
+    tidy.mend();
+    tidy.run(|n| nets.contains(&n));
+    nets.iter().for_each(|&n| tidy.tell(router, n));
+    guard(router, tidy);
+    let open = count_open(router);
+    tidy.change(router, nets, open, board, "polished", &|t, nets, area| t.polish(nets, area));
+}
+
 pub(crate) fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     let mut tidy = Tidy::new(router);
     tidy.mend();

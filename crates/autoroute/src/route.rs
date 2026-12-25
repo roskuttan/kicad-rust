@@ -91,7 +91,7 @@ pub struct Router<'a> {
     /// How far around a connection to look for ways, in steps.
     margin: usize,
     workers: Vec<Mutex<Worker>>,
-    watch: &'a Watch,
+    pub watch: &'a Watch,
     /// How many connections there are.
     pub wanted: u32,
     /// Connections of the nets that have been tried once.
@@ -201,27 +201,105 @@ impl<'a> Router<'a> {
         self.negotiate(&nets, 60);
         self.settle_fights(&nets);
         self.rescue(&nets);
-        for (l, costs) in self.costs.layers.iter_mut().enumerate() {
-            *costs = [if self.task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 }; 3];
-        }
+        self.price_planes();
+        self.improve_all(&nets);
+    }
+
+    fn improve_all(&mut self, nets: &[u32]) {
         self.price_again();
         for _ in 0..3 {
             if self.watch.is_stopped() {
                 return;
             }
             let before = self.cost();
-            self.improve(&nets);
-            self.mend(&nets);
+            self.improve(nets);
+            self.mend(nets);
             self.say(|| format!("improved: {before:.0} to {:.0}, {:.0} mm", self.cost(), self.length()));
             if self.cost() > before * 0.998 {
                 break;
             }
         }
-        self.rescue(&nets);
+        self.rescue(nets);
+    }
+
+    /// Finds ways for the pairs, and for all others only as far as it shows where there is room.
+    pub fn plan(&mut self, links: &[u32]) {
+        let nets = self.nets();
+        self.wanted = nets.iter().map(|&n| self.connections(n)).sum();
+        self.watch.set(0, self.wanted);
+        self.route(&nets.iter().map(|&n| (n, Vec::new())).collect::<Vec<_>>());
+        self.negotiate(&nets, 30);
+        self.settle_plan(&nets, links);
+    }
+
+    /// Like [`Router::plan`], but goes on from the ways that another router found.
+    pub fn plan_from(&mut self, old: &Router<'_>, links: &[u32]) {
+        let kept = self.kept_of(old);
+        self.route(&kept);
+        let nets = self.nets();
+        self.costs.conflict = 2.0;
+        self.negotiate(&nets, 30);
+        self.settle_plan(&nets, links);
+    }
+
+    fn settle_plan(&mut self, nets: &[u32], links: &[u32]) {
+        self.settle_fights(nets);
+        self.price_planes();
+        self.price_again();
+        let open = links.iter().filter(|&&n| self.is_open(n)).count();
+        self.say(|| format!("{open} of {} pairs have no way yet, {} others", links.len(), self.missing() as usize - open));
+    }
+
+    /// Tries harder to find ways for pairs, and better ones.
+    pub fn improve_plan(&mut self, links: &[u32]) {
+        if links.iter().any(|&n| self.is_open(n)) {
+            let nets = self.nets();
+            self.rescue_for(&nets, links, 4);
+        }
+        self.costs.conflict = f32::INFINITY;
+        if !self.watch.is_stopped() {
+            self.improve(links);
+        }
+    }
+
+    /// Routes a net again that must keep away from a place, on some layers or with its vias there.
+    pub fn route_elsewhere(&mut self, net: u32, at: Vec2, layers: Option<u32>) {
+        /// How far, in steps.
+        const FAR: i32 = 4;
+        let step = self.maps.grid.step;
+        for y in -FAR..=FAR {
+            let end = |x: i32| at + Vec2::new(x as f64 * step, y as f64 * step);
+            let drill = if layers.is_some() { 0.0 } else { 1.0 };
+            self.avoid(&Piece { net, layers: layers.unwrap_or(u32::MAX), a: end(-FAR), b: end(FAR), half: 0.0, drill });
+        }
+        while !self.routes[net as usize].wires.is_empty() {
+            self.remove(net, 0);
+        }
+        self.costs.conflict = f32::INFINITY;
+        self.route(&[(net, Vec::new())]);
+    }
+
+    fn price_planes(&mut self) {
+        for (l, costs) in self.costs.layers.iter_mut().enumerate() {
+            *costs = [if self.task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 }; 3];
+        }
     }
 
     /// Goes on from the ways that another router found for almost the same board.
     pub fn run_from(&mut self, old: &Router<'_>) {
+        let nets = self.nets();
+        let kept = self.kept_of(old);
+        self.price_planes();
+        self.route(&kept);
+        self.say(|| format!("{} missing after the pairs, {:.0} mm", self.missing(), self.length()));
+        self.costs.conflict = f32::INFINITY;
+        self.settle_fights(&nets);
+        self.rescue(&nets);
+        self.improve_all(&nets);
+    }
+
+    /// The wires of another router that can stay.
+    fn kept_of(&mut self, old: &Router<'_>) -> Vec<(u32, Vec<Wire>)> {
         let nets = self.nets();
         self.wanted = nets.iter().map(|&n| self.connections(n)).sum();
         self.watch.set(0, self.wanted);
@@ -243,20 +321,7 @@ impl<'a> Router<'a> {
                 }
             }
         }
-        for (l, costs) in self.costs.layers.iter_mut().enumerate() {
-            *costs = [if self.task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 }; 3];
-        }
-        self.route(&kept);
-        self.say(|| format!("{} missing after the pairs, {:.0} mm", self.missing(), self.length()));
-        self.costs.conflict = f32::INFINITY;
-        self.settle_fights(&nets);
-        self.rescue(&nets);
-        self.price_again();
-        if !self.watch.is_stopped() {
-            self.improve(&nets);
-            self.mend(&nets);
-            self.rescue(&nets);
-        }
+        kept
     }
 
     /// Whether nothing that does not move is in the way of a wire.
@@ -312,10 +377,16 @@ impl<'a> Router<'a> {
 
     /// Lets nets cross each other again where some have no way, and looks for a better order.
     pub fn rescue(&mut self, nets: &[u32]) {
+        self.rescue_for(nets, &[], 8);
+    }
+
+    /// Tries up to so many times to make missing connections. `links` count more than others.
+    fn rescue_for(&mut self, nets: &[u32], links: &[u32], tries: usize) {
+        let lacking = |r: &Self| r.missing() + 3 * links.iter().map(|&n| r.missing_of(n)).sum::<u32>();
         // What each try learns about crowded places helps the next one.
         let mut learned = self.maps.history.clone();
-        for (try_nr, conflict) in [1.0, 4.0, 0.5, 10.0, 2.0, 1.0, 5.0, 0.5].into_iter().enumerate() {
-            let before = self.missing();
+        for (try_nr, conflict) in [1.0, 4.0, 0.5, 10.0, 2.0, 1.0, 5.0, 0.5].into_iter().take(tries).enumerate() {
+            let before = lacking(self);
             if before == 0 || self.watch.is_stopped() {
                 break;
             }
@@ -329,8 +400,9 @@ impl<'a> Router<'a> {
             }
             self.settle_fights(nets);
             self.mend(nets);
-            self.say(|| format!("rescue: {before} missing to {}", self.missing()));
-            if self.missing() >= before {
+            let now = lacking(self);
+            self.say(|| format!("rescue: {before} missing to {now}"));
+            if now >= before {
                 self.restore(old);
             }
         }
@@ -792,6 +864,7 @@ impl<'a> Router<'a> {
                 vias: &vias,
                 via_distance: task.classes[class].via.drill + task.hole_gap,
                 planes: islands.map(|islands| Planes { islands, starts: &start_islands, ends: &end_islands }),
+                is_pair: sides.len() > 1,
             };
             let far = (from.1 - to.1).length();
             let near = ecad_geom::Rect::of([from.1.round(), to.1.round()]);
@@ -1012,9 +1085,11 @@ impl<'a> Router<'a> {
     /// Takes away wires until nothing is in conflict, and looks for ways that are free.
     fn settle_fights(&mut self, nets: &[u32]) {
         let mut open = Vec::new();
-        let mut fighting: Vec<(u32, u32)> = nets.iter().map(|&n| (self.fights(n).iter().sum(), n)).filter(|f| f.0 > 0).collect();
+        // Pairs go before others.
+        let is_single = |n: u32| self.task.nets[n as usize].pins.iter().all(|&p| self.task.pins[p as usize].gates.is_empty());
+        let mut fighting: Vec<(bool, u32, u32)> = nets.iter().map(|&n| (is_single(n), self.fights(n).iter().sum(), n)).filter(|f| f.1 > 0).collect();
         fighting.sort_unstable();
-        for (_, net) in fighting.into_iter().rev() {
+        for (.., net) in fighting.into_iter().rev() {
             // What is removed only makes room, so once a net is clean it stays so.
             loop {
                 let bad = self.fights(net);

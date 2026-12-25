@@ -63,6 +63,8 @@ pub struct Gate {
     pub across: Vec2,
     /// From the pads to a bit before this place, see [`STRAIGHT`].
     pub fans: [Vec<Vec2>; 2],
+    /// The parts of them that are not on their pads. Another track of the pair may start there.
+    pub outside: [Vec<Vec2>; 2],
     pub half: f64,
     /// Half of the width of both lines side by side.
     pub both: f64,
@@ -73,7 +75,7 @@ impl Gate {
     pub fn pieces(&self) -> impl Iterator<Item = (Vec2, Vec2, f64)> {
         let ends = self.fans.each_ref().map(|f| f[f.len() - 1]);
         let start = (ends[0] + ends[1]).scaled(0.5);
-        let fans = self.fans.iter().flat_map(|f| f.windows(2)).map(|p| (p[0], p[1], self.half));
+        let fans = self.outside.iter().flat_map(|f| f.windows(2)).map(|p| (p[0], p[1], self.half));
         fans.chain([(start, self.at, self.both)])
     }
 
@@ -308,13 +310,34 @@ impl Task {
                     };
                     let half = halves.iter().copied().find(|&h| fits(h))?;
                     let fans = fans.map(crate::route::straightened);
-                    Some(Gate { layer, at, way, across, fans, half, both: (pitch + pair.width[layer]) / 2.0 })
+                    let outside = [0, 1].map(|k| {
+                        let pad = [p, n][k].on(layer);
+                        far_part(&fans[k], |q| pad.is_none_or(|s| s.distance(q, 1.0) > 0.0))
+                    });
+                    Some(Gate { layer, at, way, across, fans, outside, half, both: (pitch + pair.width[layer]) / 2.0 })
                 });
                 out.extend(gate);
             }
         }
         out
     }
+}
+
+/// A path from where it is far enough from something.
+fn far_part(path: &[Vec2], is_far: impl Fn(Vec2) -> bool) -> Vec<Vec2> {
+    const STEP: f64 = 10_000.0;
+    for (i, w) in path.windows(2).enumerate() {
+        let count = ((w[1] - w[0]).length() / STEP).ceil().max(1.0) as usize;
+        for k in 0..count {
+            let at = w[0] + (w[1] - w[0]).scaled(k as f64 / count as f64);
+            if is_far(at) {
+                let mut out = vec![at];
+                out.extend_from_slice(&path[i + 1..]);
+                return out;
+            }
+        }
+    }
+    path[path.len() - 1..].to_vec()
 }
 
 /// How far apart the middles of the two vias of a pair are.

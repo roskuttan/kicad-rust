@@ -4,7 +4,7 @@ use crate::pairs::{Gate, Link, Pair, STRAIGHT, via_pitch};
 use crate::route::{Router, straightened};
 use crate::solid::side_to_side;
 use crate::task::{SLACK, Task, ViaSize};
-use crate::tidy::{Tidy, is_octilinear};
+use crate::tidy::{self, Tidy, is_octilinear};
 use crate::world::{Piece, World};
 use ecad_geom::{Angle, Vec2};
 
@@ -25,45 +25,73 @@ const BACK: f64 = 1_500_000.0;
 /// Lines that differ by less in length are as good as equal.
 const EVEN: f64 = 60_000.0;
 
-/// Makes lines of all pairs that were routed, takes the wide tracks off and puts the lines on. Gives
-/// the links that worked and what they became.
-pub fn split(router: &Router<'_>, tidy: &mut Tidy<'_>, links: &[Link]) -> Vec<(Link, Lines)> {
-    let task = router.task;
+/// Why there are no lines for a pair.
+enum Fault {
+    /// Its vias do not fit here.
+    Vias(Vec2),
+    /// Something is too close to it here, on some layers.
+    Place(Vec2, u32),
+    Other(&'static str),
+}
+
+/// Makes lines of all pairs that were routed, takes the wide tracks off and puts the lines on. Where
+/// that does not work, it looks for other ways. Gives the links that worked and what they became.
+pub fn split<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>, links: &[Link]) -> Vec<(Link, Lines)> {
+    const TRIES: usize = 8;
     let mut out = Vec::new();
-    for link in links {
+    let mut left: Vec<&Link> = links.iter().collect();
+    for _ in 0..TRIES {
+        let mut again = Vec::new();
+        for link in left {
+            match split_one(router, tidy, links, link) {
+                Ok(lines) => out.push((link.clone(), lines)),
+                Err(Fault::Vias(at)) => again.push((link, at, None)),
+                Err(Fault::Place(at, layers)) => again.push((link, at, Some(layers))),
+                Err(Fault::Other(why)) => router.say(|| format!("pair {:?} cannot be split: {why}", router.task.pairs[link.pair].nets)),
+            }
+        }
+        if again.is_empty() || router.is_stopped() {
+            break;
+        }
+        router.say(|| format!("{} pairs have to go elsewhere", again.len()));
+        left = Vec::new();
+        for (link, at, layers) in again {
+            router.route_elsewhere(link.net, at, layers);
+            tidy.renew(router, link.net);
+            tidy::draw(router, tidy, &[link.net]);
+            left.push(link);
+        }
+    }
+    out
+}
+
+fn split_one(router: &Router<'_>, tidy: &mut Tidy<'_>, links: &[Link], link: &Link) -> Result<Lines, Fault> {
+    let task = router.task;
+    {
         let pair = &task.pairs[link.pair];
         let middle = middle_of(router, tidy, link.net);
         tidy.take_off(|n| n == link.net);
         // Those of its other links may start at the same pads.
         links.iter().filter(|l| l.pair == link.pair).for_each(|l| tidy.drop_fans(l.net));
         let Some(middle) = middle else {
-            router.say(|| format!("no way for pair {:?}", pair.nets));
-            continue;
+            return Err(Fault::Other("there is no way for it"));
         };
         let work = Splitter { task, world: &tidy.world, pair };
-        if std::env::var("JOIN").is_ok() {
-            eprintln!("LINK {:?} {:?} {:?}", pair.nets, middle.gates, middle.legs);
-        }
         // Where they arrive with their sides changed, they do so at one of the vias.
         let swaps: Vec<usize> = if middle.gates[0].side() != middle.gates[1].side() { vec![usize::MAX] } else { (0..middle.vias.len()).collect() };
-        let mut lines = Err("its lines would have to cross".to_string());
+        let mut lines = Err(Fault::Other("its lines would have to cross"));
         for swap in swaps {
             lines = work.lines(&middle, swap);
             if lines.is_ok() {
                 break;
             }
         }
-        match lines {
-            Ok(lines) => {
-                lines.iter().flatten().for_each(|p| {
-                    tidy.world.add(*p);
-                });
-                out.push((link.clone(), lines));
-            }
-            Err(why) => router.say(|| format!("pair {:?} cannot be split: {why}", pair.nets)),
-        }
+        lines.inspect(|lines| {
+            lines.iter().flatten().for_each(|p| {
+                tidy.world.add(*p);
+            });
+        })
     }
-    out
 }
 
 /// Follows the tracks of a net from its first gate to the second one.
@@ -176,7 +204,7 @@ impl Splitter<'_> {
     }
 
     /// The lines change sides at the via with the number `swap`.
-    fn lines(&self, m: &Middle<'_>, swap: usize) -> Result<Lines, String> {
+    fn lines(&self, m: &Middle<'_>, swap: usize) -> Result<Lines, Fault> {
         let class = &self.task.classes[self.task.nets[self.pair.nets[0] as usize].class];
         let count = m.legs.len();
         // Where the positive line is.
@@ -191,17 +219,14 @@ impl Splitter<'_> {
             if i + 1 == count { points.push(points[points.len() - 1] + last.scaled(straight)) }
             let points = straightened(points);
             for (line, sign) in [(0, sides[i]), (1, -sides[i])] {
-                let path = beside(&points, sign * self.pair.pitch(*layer) / 2.0, [i > 0, i + 1 < count]).ok_or_else(|| format!("too tight a bend: {points:?}"))?;
+                let path = beside(&points, sign * self.pair.pitch(*layer) / 2.0, [i > 0, i + 1 < count]).ok_or(Fault::Place(points[points.len() / 2], 1 << layer))?;
                 paths[line].push(path);
             }
         }
         let mut vias: Vec<([Vec2; 2], ViaSize)> = Vec::new();
         for (i, &(at, is_small)) in m.vias.iter().enumerate() {
             let size = class.small_via.filter(|_| is_small).unwrap_or(class.via);
-            let places = self.join(&mut paths, i, at, size, [m.legs[i].0, m.legs[i + 1].0]).ok_or_else(|| {
-                let (a, b) = (&m.legs[i].1, &m.legs[i + 1].1);
-                format!("no room for its vias at {:?}, from {:?} to {:?}, {} {}", at, unit(at - a[a.len() - 2]), unit(b[1] - at), m.legs[i].0, m.legs[i + 1].0)
-            })?;
+            let places = self.join(&mut paths, i, at, size, [m.legs[i].0, m.legs[i + 1].0]).ok_or(Fault::Vias(at))?;
             vias.push((places, size));
         }
         for path in paths.iter_mut().flatten() {
@@ -212,7 +237,7 @@ impl Splitter<'_> {
             let fans = m.gates.map(|g| *g.fans[line].last().unwrap());
             let off = (fans[0] - ends[0]).length().max((fans[1] - ends[1]).length());
             if off > 10.0 {
-                return Err(format!("line {line} misses its gate by {off:.0}"));
+                return Err(Fault::Other("it misses its gate"));
             }
             paths[line][0][0] = fans[0];
             *paths[line][count - 1].last_mut().unwrap() = fans[1];
@@ -233,16 +258,16 @@ impl Splitter<'_> {
             }
         }
         if let Some(p) = out.iter().flatten().find(|p| !self.world.fits(p)) {
-            return Err(format!("{:.0} nm are missing for {p:?}", self.world.missing(p, true)));
+            return Err(if p.drill > 0.0 { Fault::Vias(p.a) } else { Fault::Place((p.a + p.b).scaled(0.5), p.layers) });
         }
-        if let Some((a, b, gap)) = self.too_close(&out) {
-            return Err(format!("its lines come as close as {gap:.0} at {:?} and {:?}", a.a, b.a));
+        if let Some(p) = self.too_close(&out) {
+            return Err(Fault::Place((p.a + p.b).scaled(0.5), p.layers));
         }
         Ok(out)
     }
 
-    /// Two pieces of different lines that are closer than the rules allow, and their gap.
-    fn too_close(&self, lines: &Lines) -> Option<(Piece, Piece, f64)> {
+    /// A piece that is closer to the other line than the rules allow.
+    fn too_close(&self, lines: &Lines) -> Option<Piece> {
         let class = self.task.nets[self.pair.nets[0] as usize].class;
         let clearance = self.task.between[class][class];
         for a in &lines[0] {
@@ -260,7 +285,7 @@ impl Splitter<'_> {
                 };
                 let gap = side_to_side(a.a, a.b, b.a, b.b) - a.half - b.half;
                 if gap < need - SLACK - 1.0 {
-                    return Some((*a, *b, gap));
+                    return Some(*a);
                 }
             }
         }
@@ -284,9 +309,7 @@ impl Splitter<'_> {
             let way = Vec2::new(1.0, 0.0).rotated(Angle(22.5 * turn as f64)).scaled(apart / 2.0 + 500.0);
             let places = [(at + way).round().vec(), (at - way).round().vec()];
             let via = |line: usize| Piece { net: self.pair.nets[line], layers: every, a: places[line], b: places[line], half: size.width / 2.0, drill: size.drill };
-            let dbg = std::env::var("JOIN").is_ok();
             if !(0..2).all(|line| self.world.fits(&via(line))) {
-                if dbg { eprintln!("JOIN {i} {turn} vias: {:.0} {:.0}", self.world.missing(&via(0), true), self.world.missing(&via(1), true)); }
                 continue;
             }
             // For each of both legs, a way for each line that keeps clear of the other one.
@@ -305,7 +328,6 @@ impl Splitter<'_> {
                         let keeps_off = w.1.windows(2).all(|s| side_to_side(s[0], s[1], other, other) >= half + size.width / 2.0 + clearance.via);
                         keeps_off
                     });
-                    let all = ways.len();
                     let mut good = Vec::new();
                     for w in ways {
                         if self.fits(line, layer, half, &w.1) {
@@ -315,7 +337,6 @@ impl Splitter<'_> {
                             }
                         }
                     }
-                    if dbg { eprintln!("JOIN {i} {turn} leg {k} line {line}: {} long, {all} keep off, {} good", length(&path), good.len()); }
                     good
                 });
                 for a in &ways[0] {
@@ -329,7 +350,6 @@ impl Splitter<'_> {
                     }
                 }
             }
-            if dbg { eprintln!("JOIN {i} {turn} found {:?}", both.each_ref().map(|b| b.is_some())); }
             let [Some(a), Some(b)] = both else { continue };
             let cost = a.0 + b.0;
             if best.as_ref().is_none_or(|b| cost < b.0) {

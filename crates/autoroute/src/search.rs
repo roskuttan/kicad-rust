@@ -53,6 +53,8 @@ const START: u32 = 8;
 const VIA: u32 = 16;
 /// Extra cost for turning by 0, 45, 90, 135 and 180 degrees.
 const TURN: [f32; 5] = [0.0, 0.2, 1.5, 8.0, f32::INFINITY];
+/// The same for pairs that turn at their vias.
+const TURN_AT_VIAS: [f32; 5] = [0.0, 0.5, 3.0, 12.0, 20.0];
 
 /// How much worse a small via is than the usual one.
 pub const SMALL_VIA: f32 = 1.3;
@@ -200,6 +202,8 @@ pub struct Query<'a> {
     pub vias: &'a [u32],
     pub via_distance: f64,
     pub planes: Option<Planes<'a>>,
+    /// Whether this is for two lines side by side, which cannot easily turn at vias.
+    pub is_pair: bool,
 }
 
 /// The copper of a net's planes, and which pieces of it are a start or an end.
@@ -379,10 +383,14 @@ impl Query<'_> {
             let here = layer * grid.sheet + y * grid.columns + x;
             let how = node.mark & HOW;
             let costs = &self.costs.layers[layer];
+            let before_via = if self.is_pair && how >= VIA { s.nodes[i % (w * h) + (how - VIA) as usize * w * h].mark & HOW } else { START };
             for (d, &(dx, dy)) in STEPS.iter().enumerate() {
                 let turn = if how < 8 {
                     let t = (d as i32 - how as i32).unsigned_abs() as usize;
                     TURN[t.min(8 - t)]
+                } else if before_via < 8 {
+                    let t = (d as i32 - before_via as i32).unsigned_abs() as usize;
+                    TURN_AT_VIAS[t.min(8 - t)]
                 } else {
                     0.0
                 };

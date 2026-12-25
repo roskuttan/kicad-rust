@@ -42,6 +42,7 @@ use ecad_rules::Rules;
 use ecad_sexpr::NodeId;
 use ecad_shape::Places;
 use std::collections::BTreeSet;
+use crate::pairs::Link;
 use crate::route::Router;
 use crate::task::Task;
 
@@ -94,6 +95,8 @@ pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
 /// Routes pairs side by side along with all others, and then the rest again around their lines.
 /// Gives the task back if there are none.
 fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool) -> Result<Outcome, Task> {
+    /// Pairs so close to an open connection may be what is in its way.
+    const NEAR: f64 = 3_000_000.0;
     if task.pairs.is_empty() {
         return Err(task);
     }
@@ -102,10 +105,11 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
     if links.is_empty() {
         return Err(again());
     }
-    let mut slim = again();
+    let (mut slim, whole) = (again(), again());
     let mut router = Router::new(&task, task.grid_step(), watch);
     router.log = log;
-    router.run();
+    let nets = |links: &[Link]| links.iter().map(|l| l.net).collect::<Vec<u32>>();
+    router.plan(&nets(&links));
     // Some may have more room with thinner lines.
     let lost: BTreeSet<usize> = links.iter().filter(|l| router.missing_of(l.net) > 0).map(|l| l.pair).collect();
     let lost = lost.into_iter().filter(|&p| slim.pairs[p].slim()).count();
@@ -114,33 +118,72 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         links = slim.join_pairs();
         let mut second = Router::new(&slim, slim.grid_step(), watch);
         second.log = log;
-        second.run_from(&router);
+        second.plan_from(&router, &nets(&links));
         router = second;
     }
     if router.is_stopped() {
         return Err(again());
     }
-    let mut tidy = tidy::finished(&mut router);
-    let made = split::split(&router, &mut tidy, &links);
+    router.improve_plan(&nets(&links));
+    let mut tidy = tidy::drawn(&mut router, &nets(&links));
+    let mut made = split::split(&mut router, &mut tidy, &links);
     router.say(|| format!("{} of {} pairs lie side by side", made.len(), links.len()));
+    drop(tidy);
+    // What cannot be connected even if nothing else is in the way.
+    let hopeless = router.nets().iter().map(|&n| router.routes[n as usize].hopeless() as usize).sum::<usize>();
+    let mut best: Option<Outcome> = None;
+    let mut better = |out: Outcome| {
+        if best.as_ref().is_none_or(|b| out.open.len() < b.open.len()) {
+            best = Some(out);
+        }
+    };
+    while !made.is_empty() {
+        let Some(out) = around(&router, &made, board, rules) else { break };
+        let open = out.open.clone();
+        better(out);
+        if open.len() <= hopeless || watch.is_stopped() {
+            return Ok(best.unwrap());
+        }
+        // Without the pairs that are closest, there may be room.
+        let before = made.len();
+        for o in &open {
+            let far = |lines: &split::Lines| {
+                let (a, b) = (o.from.vec(), o.to.vec());
+                lines.iter().flatten().map(|p| solid::side_to_side(a, b, p.a, p.b)).fold(f64::INFINITY, f64::min)
+            };
+            let near = (0..made.len()).map(|i| (far(&made[i].1), i)).min_by(|a, b| a.partial_cmp(b).unwrap());
+            if let Some((_, i)) = near.filter(|n| n.0 < NEAR) {
+                made.remove(i);
+            }
+        }
+        if made.len() == before {
+            break;
+        }
+        router.say(|| format!("{} are open, {} pairs less", open.len(), before - made.len()));
+    }
+    let mut plain = Router::new(&whole, whole.grid_step(), watch);
+    plain.log = log;
+    plain.run_from(&router);
+    better(outcome(&mut plain, board, rules));
+    Ok(best.unwrap())
+}
+
+/// Routes everything but the pairs around them.
+fn around(router: &Router<'_>, made: &[(Link, split::Lines)], board: &Board, rules: &Rules) -> Option<Outcome> {
     let mut lines = Copper::default();
-    for p in made.iter().flat_map(|m| m.1.iter().flatten()) {
-        lines.add(p, &task);
-    }
+    made.iter().flat_map(|m| m.1.iter().flatten()).for_each(|p| lines.add(p, router.task));
     let mut paired = board.clone();
-    if lines.add_to(&mut paired).is_err() {
-        return Err(again());
-    }
-    let rest = Task::new(&paired, rules, &Places::new(&paired));
-    let mut second = Router::new(&rest, rest.grid_step(), watch);
-    second.log = log;
-    second.run_from(&router);
-    let mut out = outcome(&mut second, &paired, rules);
+    lines.add_to(&mut paired).ok()?;
+    let task = Task::new(&paired, rules, &Places::new(&paired));
+    let mut own = Router::new(&task, task.grid_step(), router.watch);
+    own.log = router.log;
+    own.run_from(router);
+    let mut out = outcome(&mut own, &paired, rules);
     out.wanted += 2 * made.len() as u32;
     lines.tracks.append(&mut out.copper.tracks);
     lines.vias.append(&mut out.copper.vias);
     out.copper = lines;
-    Ok(out)
+    Some(out)
 }
 
 /// Turns what the router found into tracks.
