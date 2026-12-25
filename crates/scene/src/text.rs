@@ -1,7 +1,7 @@
 use crate::sink::Sink;
 use crate::{Surface, TOLERANCE};
 use ecad_board::{Board, Footprint, HAlign, Text, VAlign};
-use ecad_geom::Angle;
+use ecad_geom::{Angle, Nm};
 use ecad_project::{expand, has_variable};
 use ecad_sexpr::markup::unescape;
 use ecad_text::{Align, Style};
@@ -110,7 +110,7 @@ impl Sink {
             }
             return;
         }
-        let style = style(t);
+        let style = text_style(t);
         ecad_text::layout(text, t.position, &style, |stroke| {
             if let [p] = stroke {
                 self.disc(s, *p, style.pen as f64);
@@ -122,7 +122,8 @@ impl Sink {
     }
 }
 
-pub(crate) fn drawn_angle(t: &Text) -> Angle {
+/// The angle a text is drawn at.
+pub fn text_angle(t: &Text) -> Angle {
     let mut a = t.angle.normalized().0;
     if t.keep_upright && a > 90.0 && a <= 270.0 {
         a -= 180.0;
@@ -130,11 +131,19 @@ pub(crate) fn drawn_angle(t: &Text) -> Angle {
     Angle(a)
 }
 
-pub(crate) fn style(t: &Text) -> Style {
+/// The pen a text is drawn with.
+pub fn text_pen(t: &Text) -> Nm {
+    // Only KiCad's own letters get a wider pen when bold. Other fonts have bold letters.
+    let bold = t.bold && (t.font.is_none() || t.thickness.is_none());
+    ecad_text::pen_width(t.size, t.thickness, bold)
+}
+
+/// How the letters of a text are placed.
+pub fn text_style(t: &Text) -> Style {
     Style {
         size: t.size,
-        pen: ecad_text::pen_width(t.size, t.thickness, t.bold),
-        angle: drawn_angle(t),
+        pen: text_pen(t),
+        angle: text_angle(t),
         mirror: t.mirror,
         italic: t.italic,
         h_align: match t.h_align {

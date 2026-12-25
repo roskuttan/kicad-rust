@@ -342,7 +342,8 @@ fn units_of(text: &str) -> Units {
     let unit = text.trim().trim_start_matches(number).trim_start().to_lowercase();
     let unit: String = unit.chars().take(2).collect();
     match unit.as_str() {
-        "in" | "\"" => Units::Inch,
+        // Old boards leave the unit out when it is inches.
+        "in" | "\"" | "" => Units::Inch,
         "mi" | "th" => Units::Mils,
         "cm" => Units::Cm,
         "um" | "\u{b5}m" | "\u{3bc}m" => Units::Um,

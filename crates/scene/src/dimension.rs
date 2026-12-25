@@ -1,5 +1,6 @@
 //! Works out what a dimension looks like. Follows `PCB_DIMENSION_BASE` and its kinds.
 
+use crate::text::text_pen;
 use ecad_board::{Dimension, DimensionFormat, DimensionKind, Text, TextFrame, TextPlace, Units, UnitsStyle};
 use ecad_geom::{Angle, Nm, Pt, Rect, pt, round};
 
@@ -71,7 +72,7 @@ impl Drawing {
         }
 
         let bar = bar_end - bar_start;
-        let middle = pt(bar.x / 2, bar.y / 2);
+        let middle = pt(round(bar.x as f64 / 2.0), round(bar.y as f64 / 2.0));
         let t = &mut self.text;
         match d.text_place {
             TextPlace::Outside => {
@@ -79,7 +80,7 @@ impl Drawing {
                     (0, y) => -90.0 * y as f64,
                     (x, _) => 90.0 * x as f64,
                 };
-                let away = resized(middle.rotated(Angle(quarter)), pen(t) + t.size.y);
+                let away = resized(middle.rotated(Angle(quarter)), text_pen(t) + t.size.y);
                 t.position = bar_start + middle + away;
             }
             TextPlace::Inline => t.position = bar_start + middle,
@@ -89,7 +90,7 @@ impl Drawing {
             t.angle = readable(-direction(middle));
         }
         t.text = resolve(&words(&d.format, measured));
-        let grow = if vertical.is_none() { -pen(t) } else { pen(t) };
+        let grow = if vertical.is_none() { -text_pen(t) } else { text_pen(t) };
         let frame = frame(t, grow);
         self.cut_line(&frame, bar_start, bar_end);
 
@@ -102,10 +103,10 @@ impl Drawing {
     fn leader(&mut self, d: &Dimension, style: TextFrame, resolve: &dyn Fn(&str) -> String) {
         self.text.text = resolve(&words(&d.format, 0));
         let t = &self.text;
-        let grown = grown_bounds(t, 2 * pen(t));
-        let frame = frame(t, 2 * pen(t));
+        let grown = grown_bounds(t, 2 * text_pen(t));
+        let frame = frame(t, 2 * text_pen(t));
         let middle = center(grown);
-        let radius = grown.size().0 as f64 / 2.0 - pen(t) as f64 / 2.0;
+        let radius = grown.size().0 as f64 / 2.0 - text_pen(t) as f64 / 2.0;
         let first = d.end - d.start;
         let start = d.start + resized(first, d.extension_offset);
         let hit = |a: Pt, b: Pt| match style {
@@ -138,7 +139,7 @@ impl Drawing {
             t.angle = Angle(readable(-direction(t.position - knee)).0.round());
         }
         t.text = resolve(&words(&d.format, round(radius.vec().length())));
-        let (frame, at) = (frame(t, pen(t)), t.position);
+        let (frame, at) = (frame(t, text_pen(t)), t.position);
         self.cut_line(&frame, d.end, knee);
         self.cut_line(&frame, knee, at);
         self.arrow(d.end, direction(knee - d.end), d.arrow_length, 0);
@@ -171,10 +172,6 @@ impl Drawing {
     }
 }
 
-fn pen(t: &Text) -> Nm {
-    ecad_text::pen_width(t.size, t.thickness, t.bold)
-}
-
 /// Direction of `v`, clockwise on screen.
 fn direction(v: Pt) -> Angle {
     Angle((v.y as f64).atan2(v.x as f64).to_degrees())
@@ -196,7 +193,7 @@ fn center(r: Rect) -> Pt {
 }
 
 fn grown_bounds(t: &Text, up: Nm) -> Rect {
-    let r = ecad_text::bounds(&t.text, t.position, &crate::text::style(t));
+    let r = ecad_text::bounds(&t.text, t.position, &crate::text::text_style(t));
     let by = pt(t.size.x / 2, up);
     Rect { min: r.min - by, max: r.max + by }
 }

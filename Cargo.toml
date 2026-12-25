@@ -19,6 +19,8 @@ ecad-schematic = { path = "crates/schematic" }
 ecad-text = { path = "crates/text" }
 ecad-scene = { path = "crates/scene" }
 ecad-render = { path = "crates/render" }
+ecad-fab = { path = "crates/fab" }
+ecad-poly = { path = "crates/poly" }
 memchr = "2"
 rayon = "1"
 uuid = { version = "1", features = ["v4"] }

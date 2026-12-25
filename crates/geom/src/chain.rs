@@ -36,6 +36,11 @@ impl Chain {
         self.arcs.len()
     }
 
+    /// `(i, mid)`: the edge from point `i` to the next one is an arc through `mid`.
+    pub fn arcs(&self) -> &[(u32, Pt)] {
+        &self.arcs
+    }
+
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
     }

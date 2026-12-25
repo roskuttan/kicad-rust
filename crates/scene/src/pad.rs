@@ -155,7 +155,7 @@ fn shrink(corners: &[Vec2], by: f64) -> Vec<Vec2> {
 }
 
 /// How much larger than the copper the solder mask opening is.
-pub(crate) fn mask_growth(pad: &Pad, margin: Option<i32>, copper: &PadCopper) -> Pt {
+pub fn mask_growth(pad: &Pad, margin: Option<i32>, copper: &PadCopper) -> Pt {
     if !pad.layers.iter().any(|l| l.is_copper()) {
         return Pt::default();
     }
@@ -164,7 +164,8 @@ pub(crate) fn mask_growth(pad: &Pad, margin: Option<i32>, copper: &PadCopper) ->
     pt(m, m)
 }
 
-pub(crate) fn paste_growth(pad: &Pad, margins: &ecad_board::Margins, copper: &PadCopper) -> Pt {
+/// How much larger than the copper the opening for solder paste is.
+pub fn paste_growth(pad: &Pad, margins: &ecad_board::Margins, copper: &PadCopper) -> Pt {
     if !pad.layers.iter().any(|l| l.is_copper()) {
         return Pt::default();
     }
