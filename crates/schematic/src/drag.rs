@@ -279,8 +279,15 @@ impl Edit<'_> {
             for &p in &held {
                 taken.place(nets.of(p), p);
             }
-            for &p in &pins {
+            for &p in &from {
                 taken.place(nets.of(p), target(p));
+            }
+            // A label connects all wires that cross where it is.
+            let marks = page.junctions.iter().chain(&page.no_connects).map(|m| (m.node, m.at));
+            let at: HashMap<NodeId, Pt> =
+                page.labels.iter().map(|l| (l.node, l.at)).chain(marks).collect();
+            for (n, by) in &shifts {
+                taken.place(nets.of(at[n]), at[n] + *by);
             }
             for &(_, at) in &loose {
                 if !order.iter().any(|&i| on_segment(wires[i].ends, at)) {

@@ -464,3 +464,27 @@ fn labels_stay_on_wires_that_get_shorter() {
         p.undo();
     }
 }
+
+/// A label joins wires that cross where it is, so new corners keep away from it.
+#[test]
+fn wires_do_not_cross_on_labels() {
+    let mut p = Page::parse(
+        "(kicad_sch (version 20260710) (uuid \"p\")
+         (sheet (at 0 0) (size 20 50) (uuid \"s\")
+          (property \"Sheetname\" \"S\") (property \"Sheetfile\" \"s.kicad_sch\")
+          (pin \"a\" input (at 20 10 0) (uuid \"a\")) (pin \"b\" input (at 20 14 0) (uuid \"b\")))
+         (sheet (at 40 0) (size 20 50) (uuid \"t\")
+          (property \"Sheetname\" \"T\") (property \"Sheetfile\" \"t.kicad_sch\")
+          (pin \"b\" input (at 40 14 180) (uuid \"c\")))
+         (wire (pts (xy 20 10) (xy 30 10)) (uuid \"v\"))
+         (wire (pts (xy 20 14) (xy 40 14)) (uuid \"w\"))
+         (label \"L\" (at 21.27 10 0) (uuid \"l\")))",
+    )
+    .unwrap();
+    let sheet = p.sheets[0].node;
+    p.edit("Drag", |e| e.drag(&[sheet], pt(0, 6_000_000)).and_then(|_| e.tidy())).unwrap();
+    assert_eq!(p.labels[0].at, pt(21_270_000, 16_000_000));
+    let upright = p.lines.iter().find(|l| l.from.x == l.to.x).unwrap();
+    assert_eq!(upright.from.x, 22_540_000);
+    assert_eq!((p.lines.len(), p.junctions.len()), (4, 0));
+}
