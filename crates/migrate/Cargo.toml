@@ -1,0 +1,19 @@
+[package]
+name = "ecad-migrate"
+description = "Brings over whole folders of other programs: all designs and all libraries of parts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-formats.workspace = true
+ecad-library.workspace = true
+ecad-parts.workspace = true
+ecad-sexpr.workspace = true
+rayon.workspace = true
+# Only reads, and in Rust.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[lints]
+workspace = true

@@ -54,27 +54,34 @@ pub(crate) fn read_all(places: &Places, name: &str, warnings: &mut Vec<String>) 
 /// The library with the parts that the user added.
 pub const OWN_LIBRARY: &str = "My_Parts";
 
-/// Adds the parts of the user if there are any, before all but the libraries of the project.
+/// Adds the parts of the user if there are any, before all but the libraries of the project: first
+/// those that were added one by one, then whole libraries that came from other programs.
 pub(crate) fn add_own(places: &Places, list: &mut Vec<Library>, ending: &str) {
-    let path = places.own.join(format!("{OWN_LIBRARY}.{ending}"));
-    let is_there = !places.own.as_os_str().is_empty() && path.is_dir();
-    if !is_there || list.iter().any(|l| l.name == OWN_LIBRARY) {
-        return;
-    }
+    let all =
+        Some(&places.own).filter(|p| !p.as_os_str().is_empty()).and_then(|p| p.read_dir().ok());
+    let paths = all.into_iter().flatten().filter_map(|f| Some(f.ok()?.path()));
+    let mut own: Vec<(String, PathBuf)> = paths
+        .filter(|p| p.extension().is_some_and(|e| e == ending) && p.is_dir())
+        .filter_map(|p| Some((p.file_stem()?.to_str()?.to_owned(), p)))
+        .filter(|(name, _)| !list.iter().any(|l| l.name == *name))
+        .collect();
+    own.sort_by_key(|(name, _)| (name != OWN_LIBRARY, name.to_lowercase()));
     let at = list.iter().take_while(|l| l.scope == Scope::Project).count();
-    list.insert(
-        at,
+    let library = |(name, path): (String, PathBuf)| {
+        let is_first = name == OWN_LIBRARY;
+        let about = if is_first { "Parts that you added" } else { "A library that you added" };
         Library {
-            name: OWN_LIBRARY.to_owned(),
+            name,
             uri: path.to_string_lossy().into_owned(),
             kind: "KiCad".to_owned(),
-            description: "Parts that you added".to_owned(),
+            description: about.to_owned(),
             scope: Scope::User,
             disabled: false,
             hidden: false,
             path: Some(path),
-        },
-    );
+        }
+    };
+    list.splice(at..at, own.into_iter().map(library));
 }
 
 /// Adds the libraries of the program that no table has. They also stand in for those that KiCad
