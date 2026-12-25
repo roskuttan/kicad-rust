@@ -2,13 +2,14 @@
 //! list of what needs a look, the warmest parts and the supplies. It follows each change.
 
 use crate::app::{App, Command};
+use crate::course;
 use crate::document::{Document, Target};
 use crate::icons::Icon;
 use crate::input::Key;
 use crate::line::Line;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
-use ecad_bench::{Fed, Hot, Note, Rail, Report, Settings, amps, three};
+use ecad_bench::{Course, Fed, Hot, Note, Rail, Report, Settings, Story, amps, three};
 use ecad_board::{Board, Layer, NetId};
 use ecad_geom::{Pt, pt};
 use ecad_project::Picture;
@@ -91,8 +92,12 @@ pub struct Power {
     typing: Option<(Spot, Line)>,
     /// Where the voltages of supplies can be typed, in pixels.
     places: Vec<(String, [f64; 2])>,
+    /// Where a click shows a supply over time.
+    rails: Vec<(String, [f64; 2])>,
     /// The note that is shown whole.
     picked: Option<usize>,
+    /// The supply that is shown over time, by its name. None at first: then it is the largest.
+    watched: Option<String>,
     whole: Vec<List>,
 }
 
@@ -116,9 +121,23 @@ impl Power {
         self.running.is_some()
     }
 
+    /// The name of the supply that is shown over time.
+    pub fn watched(&self, doc: &Document) -> Option<String> {
+        let largest = || {
+            let rail = self.report.as_ref()?.rails.first()?;
+            doc.board.nets.get(rail.net.0 as usize).cloned()
+        };
+        self.watched.clone().or_else(largest)
+    }
+
     /// Where a click changes the voltage of a net that brings power, in pixels.
     pub fn place_of_volts(&self, net: &str) -> Option<[f64; 2]> {
         self.places.iter().find(|p| p.0 == net).map(|p| p.1)
+    }
+
+    /// Where a click shows a supply over time, in pixels.
+    pub fn place_of_supply(&self, net: &str) -> Option<[f64; 2]> {
+        self.rails.iter().find(|p| p.0 == net).map(|p| p.1)
     }
 
     pub(crate) fn is_typing(&self) -> bool {
@@ -191,6 +210,16 @@ fn watts(watts: f64) -> String {
 
 fn volts(volts: f64) -> String {
     amps(volts).replace('A', "V")
+}
+
+fn seconds(seconds: f64) -> String {
+    amps(seconds).replace('A', "s")
+}
+
+/// What a supply does over time.
+fn course_of(report: &Report, net: NetId) -> Option<(&Story, &Course)> {
+    let story = report.story.as_ref()?;
+    Some((story, story.courses.iter().find(|c| c.net == net)?))
 }
 
 fn degrees(celsius: f64) -> String {
@@ -452,6 +481,7 @@ impl Power {
             ui.text(top, Side::Right, "Working…", text(theme::SMALL, theme::QUIET));
         }
         self.hear(ui);
+        let watched = self.watched(doc);
         let report = self.report.take();
         if let Some(r) = &report {
             scale(ui, rest.cut_top(52.0).inset(14.0, 0.0), r.scale, here);
@@ -475,15 +505,26 @@ impl Power {
                 return y - at.y;
             };
             let name = |part: u32| doc.board.footprints[part as usize].reference();
+            let label = |part: u32| {
+                doc.board.footprints.get(part as usize).map_or("", |f| f.reference()).to_owned()
+            };
             // The board may have lost parts since.
             let is_there = |part: u32| (part as usize) < doc.board.footprints.len();
             let has_net = |net: NetId| (net.0 as usize) < doc.board.nets.len();
+            let own_name = |net: NetId| doc.board.nets[net.0 as usize].as_str();
 
             if !report.notes.is_empty() {
                 head(ui, at, &mut y, "To look at", Some(report.notes.len()));
                 let few = self.shown(List::Notes, report.notes.len());
                 for (i, note) in report.notes[..few].iter().enumerate() {
-                    if self.note(ui, at, &mut y, i, note) {
+                    let was_clicked = self.note(ui, at, &mut y, i, note);
+                    let course = note.net.and_then(|net| course_of(report, net));
+                    let course = course.filter(|_| self.picked == Some(i) && note.during.is_some());
+                    if let Some(course) = course {
+                        y += 4.0;
+                        course::show(ui, at.inset(14.0, 0.0), &mut y, course, note.during, label);
+                    }
+                    if was_clicked {
                         goal = match (note.part, note.net) {
                             (Some(p), _) if is_there(p) => Some(Goal::Part(p)),
                             (_, Some(n)) if has_net(n) => Some(Goal::Net(n)),
@@ -523,25 +564,56 @@ impl Power {
 
             let rails: Vec<&Rail> = report.rails.iter().filter(|r| has_net(r.net)).collect();
             head(ui, at, &mut y, "Supplies, at most", Some(rails.len()));
+            self.rails.clear();
             for r in &rails[..self.shown(List::Rails, rails.len())] {
+                let course = course_of(report, r.net);
+                let is_watched = course.is_some() && watched.as_deref() == Some(own_name(r.net));
                 let lost = r.lost.filter(|l| l.0 > 0.01 * r.volts.abs() && is_there(l.1));
-                let h = theme::ROW + if lost.is_some() { STEP - 3.0 } else { 0.0 };
+                let mut words: Vec<String> = Vec::new();
+                match course.map(|c| c.1.up) {
+                    Some(Some(up)) => words.push(format!("Up after {}", seconds(up))),
+                    Some(None) => words.push("Doesn't come up".to_owned()),
+                    None => {}
+                }
+                words.extend(lost.map(|(v, part)| format!("{} less at {}", volts(v), name(part))));
+                let h = theme::ROW + if words.is_empty() { 0.0 } else { STEP - 3.0 };
                 let (mut inner, clicked) = row(ui, at, &mut y, h, ("rail", r.net.0));
+                let middle = [inner.x + inner.w / 2.0, inner.y + inner.h / 2.0];
+                let place = middle.map(|v| f64::from(v * ui.scale));
+                self.rails.push((own_name(r.net).to_owned(), place));
                 if clicked {
                     goal = Some(Goal::Net(r.net));
+                    // An empty name is that of no supply.
+                    let now = if is_watched { "" } else { own_name(r.net) };
+                    self.watched = Some(now.to_owned());
                 }
                 let (body, small) =
                     (text(theme::BODY, theme::TEXT), text(theme::SMALL, theme::QUIET));
+                let sign = inner.cut_left(16.0);
+                if course.is_some() {
+                    let icon = if is_watched { Icon::Below } else { Icon::After };
+                    ui.icon(Area { h: theme::ROW, ..sign }, icon, 14.0, theme::QUIET);
+                }
                 let mut line = inner.cut_top(theme::ROW);
                 ui.text(line.cut_right(62.0), Side::Right, &amps(r.most), small);
                 let value = format!("{} V", three(r.volts));
                 ui.text(line.cut_right(66.0), Side::Right, &value, body);
                 line.cut_right(6.0);
                 ui.text(line, Side::Left, doc.net_name(r.net), body);
-                if let Some((lost, part)) = lost {
-                    let words = format!("{} less at {}", volts(lost), name(part));
+                if !words.is_empty() {
                     let line = Area { y: inner.y - 4.0, h: STEP, ..inner };
-                    ui.text(line, Side::Left, &words, small);
+                    ui.text(line, Side::Left, &words.join(", "), small);
+                }
+                let Some((story, course)) = course.filter(|_| is_watched) else { continue };
+                y += 2.0;
+                let place = at.inset(14.0, 0.0);
+                course::show(ui, place, &mut y, (story, course), None, label);
+                let first = story.plugged.iter().find(|p| p.net == r.net).map_or(0.0, |p| p.peak);
+                if first > 1.5 * r.most {
+                    let words = format!("Takes up to {} at first.", amps(first));
+                    let place = Area { y, h: STEP, ..place };
+                    ui.text(place, Side::Left, &words, small);
+                    y += STEP + GAP;
                 }
             }
             self.rest(ui, at, &mut y, List::Rails, rails.len());

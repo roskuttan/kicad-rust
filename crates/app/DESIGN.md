@@ -36,6 +36,12 @@ The window is the faceplate of an instrument, and the design is on its screen. T
   check this; add new colours there.
 - Never by colour alone: an active row is also bold, a hidden layer has a crossed-out eye.
 
+## Plots
+A plot is the screen of an oscilloscope (`course.rs`): `GROUND` with thin lines of `PANEL_EDGE`, and
+one trace in `TEXT`. The voltages that count stand beside it, the unit only at the last number below.
+What a part is made for is a line of `CONTROL`, or of `ERROR` if the trace goes over it, with words.
+Two things of different size are two plots, never two scales in one. The pointer reads values.
+
 ## Letters
 
 DINish, after the lettering of technical drawings. JetBrains Mono for scripts only.

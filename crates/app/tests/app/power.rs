@@ -127,3 +127,24 @@ fn a_board_without_a_supply_says_so() {
     p.waits_for_power();
     assert!(p.app.power.trouble().is_some_and(|t| t.contains("no supply")));
 }
+
+#[test]
+fn supplies_are_shown_over_time() {
+    let mut p = Person::at(Document::new("a.kicad_pcb".into(), board("Power", "+5V")));
+    p.presses(Key::F(10));
+    p.waits_for_power();
+    p.wait(1.0);
+    let report = p.app.power.report().expect("it has a supply");
+    let story = report.story.as_ref().expect("it comes up");
+    // The cable loses some of it.
+    let last = story.courses[0].volts.last().copied().unwrap();
+    assert!((4.9..5.0).contains(&last), "{last}");
+    let watched = |p: &Person| p.app.power.watched(p.doc()).unwrap();
+    assert_eq!(watched(&p), "+5V");
+    // A click closes it and picks the net, and another one opens it again.
+    for wanted in ["", "+5V"] {
+        p.presses_at(p.app.power.place_of_supply("+5V").expect("it is in the list"));
+        p.wait(0.5);
+        assert_eq!(watched(&p), wanted);
+    }
+}
