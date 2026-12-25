@@ -265,7 +265,7 @@ impl<'q> Look<'q> {
             [times * (1.0 + each * r.across as f32), times * (1.0 + each * r.down as f32)]
         };
         let wide = cost(own.in_square(0, all, self.wide), 1.0);
-        let neck = cost(own.in_square(1, all, self.neck), self.q.costs.neck);
+        let neck = cost(own.in_square(1, all, self.neck), self.q.maps.narrow[self.q.net as usize]);
         let history = 1.0 + self.q.maps.least_history(layer, i);
         [wide[0].min(neck[0]) * history, wide[1].min(neck[1]) * history]
     }

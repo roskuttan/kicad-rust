@@ -1,6 +1,6 @@
 //! Takes the tracks off finished boards, routes them again, and lets KiCad compare both.
 
-use ecad_autoroute::{Outcome, outcome, real::gaps, route::Router, strip, task::Task};
+use ecad_autoroute::{Outcome, real::gaps, route_task, strip, task::Task};
 use ecad_board::Board;
 use ecad_compute::Watch;
 use ecad_rules::Rules;
@@ -85,26 +85,20 @@ fn main() {
         let start = Instant::now();
         let places = Places::new(&board);
         let rules = Rules::load(&board, &places);
-        let task = Task::new(&board, &rules, &places);
-        let step = std::env::var("STEP").ok().and_then(|s| s.parse().ok()).map_or(task.grid_step(), |mm: f64| mm * 1e6);
+        let mut task = Task::new(&board, &rules, &places);
+        if std::env::var("PAIRS").is_ok_and(|p| p == "0") {
+            task.pairs.clear();
+        }
         let conns: usize = task.nets.iter().skip(1).map(|n| n.pins.len().saturating_sub(1)).sum();
-        let mut router = Router::new(&task, step, &watch);
-        router.log = std::env::var("LOG").is_ok();
-        if router.log {
+        let log = std::env::var("LOG").is_ok();
+        let layers = task.layers.len();
+        if log {
             for c in &task.classes {
                 eprintln!("{c:?}");
             }
-            let g = &router.maps.grid;
-            eprintln!("{} maps of tracks, {} of vias, {}x{}x{}; set up in {:?}", router.maps.tracks.len(), router.maps.vias.len(), g.columns, g.rows, g.layers, start.elapsed());
         }
-        router.run();
-        if router.log {
-            eprintln!("routed in {:?}", start.elapsed());
-        }
-        let routed_in = start.elapsed();
-        let Outcome { copper: new, open: left, .. } = outcome(&mut router, &board, &rules);
-        if router.log {
-            eprintln!("step {:.4} mm, tidied in {:?}: {:.0} mm, {} pieces", step / 1e6, start.elapsed() - routed_in, new.length(), new.tracks.len());
+        let Outcome { copper: new, open: left, .. } = route_task(task, &board, &rules, &watch, log);
+        if log {
             for o in left.iter().take(10) {
                 eprintln!("open: {} from {} {} to {} {}{}", board.nets[o.net.0 as usize], o.from.x as f64 / 1e6, o.from.y as f64 / 1e6, o.to.x as f64 / 1e6, o.to.y as f64 / 1e6, if o.is_impossible { ", impossible" } else { "" });
             }
@@ -134,16 +128,16 @@ fn main() {
             let wrong_in = |m: &BTreeMap<String, usize>| m.get(WRONG).copied().unwrap_or(0);
             open = format!("{}/{}", open_in(&ours), open_in(&theirs));
             wrong = format!("{}/{}", wrong_in(&ours), wrong_in(&theirs));
-            if router.log {
+            if log {
                 eprintln!("ours {ours:?}\ntheirs {theirs:?}");
             }
         }
         if !with_drc {
-            open = count_gaps(&routed, &rules, router.log).to_string();
+            open = count_gaps(&routed, &rules, log).to_string();
         }
-        if router.log && open.split('/').next() != Some(&missing.to_string()) {
+        if log && open.split('/').next() != Some(&missing.to_string()) {
             eprintln!("the router thinks that {missing} are open");
         }
-        println!("{name:28} {conns:5} {:6} {open:>12} {:>13} {:>11} {wrong:>11} {seconds:7.1}", task.layers.len(), format!("{:.0}/{:.0}", new.length(), human.0), format!("{}/{}", new.vias.len(), human.1));
+        println!("{name:28} {conns:5} {:6} {open:>12} {:>13} {:>11} {wrong:>11} {seconds:7.1}", layers, format!("{:.0}/{:.0}", new.length(), human.0), format!("{}/{}", new.vias.len(), human.1));
     }
 }
