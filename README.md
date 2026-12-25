@@ -18,6 +18,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `shape` | The outlines of everything on a board, the distances between them, the board's edge and courtyards |
 | `compute` | How much of the computer heavy work may use |
 | `connect` | What touches what, the nets that copper takes from pads and zones, and connections that are still missing |
+| `route` | Lays and drags tracks and vias that go around others or push them aside, like KiCad's router |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
 | `guide` | What a design still needs and why: open points as tips, short [lessons](crates/guide/lessons/en), and courses that build a real board |
