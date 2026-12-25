@@ -86,6 +86,9 @@ fn a_board_is_made_from_a_schematic_and_follows_it() {
 fn a_whole_board_is_made_in_one_go() {
     let (mut p, dir) = Person::with_schematic("whole");
     library(&dir);
+    let schematic = &p.doc().path;
+    let rules = r#"{"net_settings": {"classes": [{"name": "Default", "track_width": 0.7}]}}"#;
+    std::fs::write(schematic.with_extension("kicad_pro"), rules).unwrap();
     for (x, y) in [(50.8, 50.8), (76.2, 50.8)] {
         p.clicks(x, y);
         let doc = p.app.doc.as_mut().unwrap();
@@ -100,6 +103,8 @@ fn a_whole_board_is_made_in_one_go() {
     p.presses(Key::Enter);
     p.waits_until("it is placed", |p| !p.doc().is_schematic() && !p.doc().board.shapes.is_empty());
     p.waits_until("it is routed", |p| !p.doc().board.tracks.is_empty());
+    // As the project says, though the board was only just made.
+    assert!(p.doc().board.tracks.iter().all(|t| t.width == 700_000));
     let places: Vec<_> = p.doc().board.footprints.iter().map(|f| f.transform.translate).collect();
     assert!(places.len() == 2 && places[0] != places[1]);
     std::fs::remove_dir_all(dir).unwrap();
