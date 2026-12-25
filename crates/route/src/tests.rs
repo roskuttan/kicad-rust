@@ -1,6 +1,7 @@
 //! Whole moves on small boards.
 
-use crate::drag::Dragger;
+use crate::bundle::Bundle;
+use crate::drag::{Drag, Dragger};
 use crate::item::{Item, Kinds, Layers, Net, Thing};
 use crate::lay::Lay;
 use crate::place::Placer;
@@ -116,6 +117,43 @@ fn dragged_track_pushes_others() {
     let node = dragger.finish(&mut board.world, false).unwrap();
     board.world.commit(node);
     board.check(ROOT);
+}
+
+#[test]
+fn vias_stay_on_their_pads() {
+    // The pad is on the front, and the track passes on the back.
+    for like_kicad in [false, true] {
+        let mut board = Board::new();
+        for x in [0.0, 20.0] {
+            board.pad(1, x, 0.0);
+        }
+        board.track(1, &[(0.0, 0.0), (20.0, 0.0)]);
+        let shape = Shape::Circle { center: at(10.0, 2.0), radius: MM / 2 };
+        board.world.add(ROOT, Item::solid(at(10.0, 2.0), shape, Net::new(2), Layers::one(1)));
+        let spot = at(10.0, 1.9);
+        let via = Item::via(
+            spot,
+            Layers::new(0, 1),
+            6 * MM / 10,
+            3 * MM / 10,
+            Net::new(2),
+            ViaKind::Through,
+        );
+        board.world.add(ROOT, via);
+        board.world.tidy();
+        let settings = Settings { mode: Mode::Shove, like_kicad, ..Settings::default() };
+        let held = board.tracks[0];
+        let mut dragger =
+            Dragger::new(&mut board.world, settings, at(6.0, 0.0), held, false).unwrap();
+        for step in 1..25 {
+            dragger.go_to(&mut board.world, at(6.0, step as f64 / 10.0));
+        }
+        let node = dragger.node();
+        board.check(node);
+        let vias = board.world.in_net(node, Net::new(2), Kinds::VIA);
+        let at_end = board.world.item(vias[0]).pos;
+        assert_eq!((at_end - at(10.0, 2.0)).vec().length() > (MM / 2) as f64, like_kicad);
+    }
 }
 
 #[test]
@@ -265,5 +303,163 @@ fn via_is_dragged_with_its_tracks() {
             assert!(dragger.go_to(&mut board.world, at(x, 0.0)), "{mode:?} at {x}");
             board.check(dragger.node());
         }
+    }
+}
+
+fn grid_settings(mode: Mode) -> Settings {
+    Settings { mode, ..Settings::default() }
+}
+
+/// The corners of what is dragged, in millimetres.
+fn ways_of(drag: &dyn Drag) -> Vec<Vec<(f64, f64)>> {
+    let mut out = Vec::new();
+    for moved in drag.moved() {
+        if let crate::drag::Moved::Line(line) = moved {
+            let mm = |v: Nm| v as f64 / MM as f64;
+            out.push(line.chain.points().iter().map(|p| (mm(p.x), mm(p.y))).collect());
+        }
+    }
+    out
+}
+
+#[test]
+fn both_lines_of_a_pair_are_dragged() {
+    // The gap is 0.25 mm. Net 3 is in the way and has to go.
+    let mut board = Board::new();
+    board.track(1, &[(0.0, 0.0), (3.0, 0.0), (4.0, 1.0), (16.0, 1.0), (17.0, 0.0), (20.0, 0.0)]);
+    let off = 0.5 * (std::f64::consts::SQRT_2 - 1.0);
+    board.track(
+        2,
+        &[
+            (0.0, 0.5),
+            (3.0 - off, 0.5),
+            (4.0 - off, 1.5),
+            (16.0 + off, 1.5),
+            (17.0 + off, 0.5),
+            (20.0, 0.5),
+        ],
+    );
+    board.track(3, &[(0.0, 3.0), (20.0, 3.0)]);
+    for (net, y) in [(1, 0.0), (2, 0.5), (3, 3.0)] {
+        for x in [-0.5, 20.5] {
+            let center = at(x, y);
+            let shape = Shape::Circle { center, radius: MM / 8 };
+            let id =
+                board.world.add(ROOT, Item::solid(center, shape, Net::new(net), Layers::one(0)));
+            board.tracks.push(id);
+        }
+        board.track(net, &[(-0.5, y), (0.0, y)]);
+        board.track(net, &[(20.0, y), (20.5, y)]);
+    }
+    board.world.tidy();
+    let held = board.tracks[2];
+    let mut bundle =
+        Bundle::new(&mut board.world, grid_settings(Mode::Shove), at(10.0, 1.0), held, &[], true)
+            .unwrap();
+    assert_eq!(bundle.nets().len(), 2);
+    for step in 1..30 {
+        let y = 1.0 + step as f64 / 10.0;
+        assert!(bundle.go_to(&mut board.world, at(10.0, y)), "no way at {y}");
+        board.check(bundle.node());
+        let [p, n] = &ways_of(&bundle)[..] else { panic!("{:?}", ways_of(&bundle)) };
+        // As much coupled as before: six sides, of which the middle one is now elsewhere.
+        assert_eq!((p.len(), n.len()), (6, 6), "{p:?} {n:?}");
+        assert_eq!((p[2].1, n[2].1), (y, y + 0.5));
+    }
+    for y in [1.0, 0.0, -1.0] {
+        assert!(bundle.go_to(&mut board.world, at(10.0, y)), "no way at {y}");
+        board.check(bundle.node());
+    }
+    // The other track is back.
+    assert_eq!(board.length(bundle.node(), 3), 21.0 * MM as f64);
+    let node = bundle.finish(&mut board.world, false).unwrap();
+    board.world.commit(node);
+    board.check(ROOT);
+}
+
+#[test]
+fn dragged_tracks_stay_on_what_they_cross() {
+    for (mode, x) in [(Mode::Shove, 5.0), (Mode::WalkAround, 5.0), (Mode::Shove, 15.0)] {
+        let mut board = Board::new();
+        for net in [1, 2] {
+            let y = 0.5 * net as f64;
+            board.track(net, &[(0.0, y), (20.0, y)]);
+            for x in [0.0, 20.0] {
+                let center = at(x, y);
+                let shape = Shape::Circle { center, radius: MM / 8 };
+                board.world.add(ROOT, Item::solid(center, shape, Net::new(net), Layers::one(0)));
+            }
+        }
+        // The first track only passes over the edge of this pad.
+        let center = at(10.0, 0.1);
+        let shape = Shape::Circle { center, radius: MM * 3 / 10 };
+        board.world.add(ROOT, Item::solid(center, shape, Net::new(1), Layers::one(0)));
+        board.world.tidy();
+        let held = board.tracks[0];
+        let mut bundle =
+            Bundle::new(&mut board.world, grid_settings(mode), at(x, 0.5), held, &[], true)
+                .unwrap();
+        for step in 1..15 {
+            bundle.go_to(&mut board.world, at(x, 0.5 + step as f64 / 10.0));
+            let ways = ways_of(&bundle);
+            let near = |w: &[(f64, f64)]| {
+                w.iter().map(|p| (p.0 - 10.0).hypot(p.1 - 0.5)).fold(f64::INFINITY, f64::min)
+            };
+            assert!(near(&ways[0]) < 0.3, "{x} {step}: {ways:?}");
+            assert!(ways[0].iter().any(|p| p.1 > 0.5), "{x} {step}: {ways:?}");
+        }
+        let node = bundle.finish(&mut board.world, false).unwrap();
+        board.world.commit(node);
+        board.check(ROOT);
+    }
+}
+
+#[test]
+fn several_tracks_go_around_a_pad() {
+    for mode in [Mode::Shove, Mode::WalkAround] {
+        let mut board = Board::new();
+        for net in 4..8 {
+            let y = net as f64 * 0.6;
+            board.track(net, &[(0.0, y), (20.0, y)]);
+            for x in [0.0, 20.0] {
+                let center = at(x, y);
+                let shape = Shape::Circle { center, radius: MM / 8 };
+                board.world.add(ROOT, Item::solid(center, shape, Net::new(net), Layers::one(0)));
+            }
+        }
+        board.pad(9, 10.0, 7.0);
+        board.world.tidy();
+        let tracks = board.tracks.clone();
+        let mut bundle = Bundle::new(
+            &mut board.world,
+            grid_settings(mode),
+            at(10.0, 2.4),
+            tracks[0],
+            &tracks[1..],
+            true,
+        )
+        .unwrap();
+        for step in 1..40 {
+            let y = 2.4 + step as f64 / 10.0;
+            assert!(bundle.go_to(&mut board.world, at(10.0, y)), "{mode:?} {step}");
+            assert!(bundle.is_ok());
+            board.check(bundle.node());
+            let ways = ways_of(&bundle);
+            assert_eq!(ways.len(), 4);
+            // They keep their distance, and turn as little as the pads allow.
+            let level = |i: usize| ways[i][ways[i].len() / 2].1;
+            for (i, way) in ways.iter().enumerate() {
+                assert!(way.len() <= 6, "{way:?}");
+                assert!((level(i) - level(0) - i as f64 * 0.6).abs() < 2e-6, "{ways:?}");
+            }
+            // There is room for 1.975 mm below the pad. All of them go to the other side of it
+            // when that is nearer to the pointer.
+            let (below, above) = (4.375, 7.825);
+            let nearest = if y < (below + above) / 2.0 + 0.1 { y.min(below) } else { above };
+            assert!((level(0) - nearest).abs() < 1e-6, "{y}: {ways:?}");
+        }
+        let node = bundle.finish(&mut board.world, false).unwrap();
+        board.world.commit(node);
+        board.check(ROOT);
     }
 }

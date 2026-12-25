@@ -47,9 +47,9 @@ pub(crate) enum Ask {
         at: Pointer,
         double: bool,
     },
-    /// Takes hold of a track or via.
+    /// Takes hold of tracks and vias. The pointer is at the first one.
     Drag {
-        what: Place,
+        what: Vec<Place>,
         at: Pointer,
     },
     /// Puts a via at the pointer, or takes it away again.
@@ -76,6 +76,8 @@ pub(crate) struct Own {
 #[derive(Clone, Debug)]
 pub(crate) struct Laid {
     pub is_drag: bool,
+    /// One line of a pair is dragged. The other one may come along.
+    pub is_half: bool,
     pub layer: Layer,
     pub places_via: bool,
     /// The vias fit where the track got to.
@@ -118,6 +120,8 @@ pub(crate) struct Answer {
     pub via: (Nm, Nm),
     pub laid: Option<Laid>,
     pub refusal: Option<Refusal>,
+    /// What was to be dragged can't be, at least not together.
+    pub is_stuck: bool,
 }
 
 #[allow(clippy::large_enum_variant)] // There are only few of them at any time.
@@ -209,6 +213,8 @@ fn work(
         blank: blank_like(board),
         at: None,
         start: None,
+        dragged: None,
+        is_stuck: false,
         for_pair: false,
         starts: Vec::new(),
         clicks: 0,
@@ -251,6 +257,9 @@ struct Hand<'a> {
     at: Option<(Spot, Pointer)>,
     /// Where the track or drag started, and whether it is a drag.
     start: Option<(Spot, bool)>,
+    /// What is dragged, and where it was taken.
+    dragged: Option<(Vec<Place>, Pointer)>,
+    is_stuck: bool,
     /// Whether it was to be a pair.
     for_pair: bool,
     /// What each net started at.
@@ -264,6 +273,10 @@ struct Hand<'a> {
 impl Hand<'_> {
     /// Gives the changes to the board once a track or drag is complete.
     fn does(&mut self, ask: Ask) -> Result<Option<Changes>, Refusal> {
+        if self.is_stuck {
+            // The window has not heard of it yet.
+            return Ok(None);
+        }
         let is_drag = matches!(self.start, Some((_, true)));
         match ask {
             Ask::To(at) => {
@@ -309,11 +322,8 @@ impl Hand<'_> {
             }
             Ask::Start(_) => {}
             Ask::Drag { what, at } => {
-                let spot = self.router.spot_on(what, &at);
-                if let Some(spot) = spot.filter(|&s| self.router.start_drag(s, false)) {
-                    self.start = Some((spot, true));
-                    self.go_to(at);
-                }
+                self.dragged = Some((what, at));
+                self.is_stuck = !self.drag(at);
             }
             Ask::Via if self.router.is_placing_via() => self.router.remove_via(),
             Ask::Via => {
@@ -344,7 +354,15 @@ impl Hand<'_> {
             Ask::Use(How { settings, wish, lines }) => {
                 self.wish = wish;
                 let before = std::mem::replace(&mut self.lines, lines);
-                let lays = !is_drag && self.start.is_some();
+                if is_drag {
+                    self.router.settings = settings;
+                    if (before == Lines::One) != (lines == Lines::One) {
+                        // Once more from the start.
+                        self.is_stuck = !self.drag(self.at.map_or(self.at_or(Pt::default()), |a| a.1));
+                    }
+                    return Ok(None);
+                }
+                let lays = self.start.is_some();
                 let changes = self.start.is_some_and(|s| self.takes_pair(s.0) != self.for_pair);
                 if lays && (changes || settings != self.router.settings) {
                     if let Err(why) = self.go_on_with(settings.clone()) {
@@ -367,6 +385,31 @@ impl Hand<'_> {
         self.at = Some((spot, at));
         self.router.go_to(spot);
         spot
+    }
+
+    /// Takes hold of what is dragged, and brings it to the pointer. False if that is not possible.
+    fn drag(&mut self, to: Pointer) -> bool {
+        self.router.cancel();
+        self.start = None;
+        let Some((what, from)) = &self.dragged else { return false };
+        let Some(spot) = what.first().and_then(|&w| self.router.spot_on(w, from)) else {
+            return false;
+        };
+        let others = if what.len() > 1 { self.router.items_of(&what[1..]) } else { Vec::new() };
+        let usual = self.router.settings.drag_pairs;
+        self.router.settings.drag_pairs = self.lines != Lines::One && self.is_paired(spot);
+        let starts = self.router.start_drag_with(spot, &others, false);
+        self.router.settings.drag_pairs = usual;
+        if starts {
+            self.start = Some((spot, true));
+            self.go_to(to);
+        }
+        starts
+    }
+
+    /// Whether this belongs to a net of a pair that signals run on.
+    fn is_paired(&self, spot: Spot) -> bool {
+        spot.item.is_some_and(|i| self.paired.contains(&self.router.net_of(i)))
     }
 
     fn begin(&mut self, spot: Spot, layer: Layer) -> Result<(), Refusal> {
@@ -397,12 +440,11 @@ impl Hand<'_> {
 
     /// Whether a pair would start here, and not a single track.
     fn takes_pair(&self, spot: Spot) -> bool {
-        let is_paired = || spot.item.is_some_and(|i| self.paired.contains(&self.router.net_of(i)));
         match self.lines {
             Lines::One => false,
             Lines::Both => true,
             Lines::Fitting => {
-                is_paired() && self.router.starts_of_pair(spot).is_some_and(|s| s.is_likely)
+                self.is_paired(spot) && self.router.starts_of_pair(spot).is_some_and(|s| s.is_likely)
             }
         }
     }
@@ -458,6 +500,7 @@ impl Hand<'_> {
             via: (sizes.via_diameter, sizes.via_drill),
             laid: self.laid(),
             refusal,
+            is_stuck: self.is_stuck,
         }
     }
 
@@ -504,6 +547,7 @@ impl Hand<'_> {
         }
         Some(Laid {
             is_drag,
+            is_half: is_drag && self.is_paired(start),
             layer: self.router.layer().unwrap_or(Layer::F_CU),
             places_via: self.router.is_placing_via(),
             has_room,

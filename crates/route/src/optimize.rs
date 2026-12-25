@@ -5,7 +5,7 @@ use crate::dir::{CornerMode, Dir, Turn, is_one_of};
 use crate::item::{Item, Kinds, Net};
 use crate::line::{Line, count_corners};
 use crate::seg::{Line as _, seg};
-use crate::world::{Filter, ItemId, NodeId, Search, World};
+use crate::world::{Filter, ItemId, NodeId, Override, Search, World};
 use ecad_geom::{Nm, Pt, Rect, pt};
 use ecad_poly::Segment;
 use ecad_poly::angle::{of, rotated};
@@ -36,6 +36,7 @@ pub struct Optimizer<'a> {
     /// What counts as in the way.
     pub kinds: Kinds,
     pub filter: Option<Filter<'a>>,
+    pub clearance: Option<Override<'a>>,
     pub effort: Effort,
     /// The line has to go on passing through this point.
     pub keep: Option<Pt>,
@@ -89,7 +90,16 @@ fn area_between(old: [Pt; 3], new: &Chain) -> f64 {
 
 impl<'a> Optimizer<'a> {
     pub fn new(world: &'a World, node: NodeId, effort: Effort) -> Optimizer<'a> {
-        Optimizer { world, node, kinds: Kinds::ANY, filter: None, effort, keep: None, area: None }
+        Optimizer {
+            world,
+            node,
+            kinds: Kinds::ANY,
+            filter: None,
+            clearance: None,
+            effort,
+            keep: None,
+            area: None,
+        }
     }
 
     /// Changes the line for the better. False if there was nothing to do. The line is no longer
@@ -119,7 +129,8 @@ impl<'a> Optimizer<'a> {
 
     fn is_free(&self, line: &Line, way: &Chain) -> bool {
         let line = line.along(way.clone());
-        let search = Search { filter: self.filter, ..Search::any(self.kinds) };
+        let search =
+            Search { filter: self.filter, clearance: self.clearance, ..Search::any(self.kinds) };
         self.world.line_hit(self.node, &line, &search).is_none()
     }
 

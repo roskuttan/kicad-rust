@@ -67,24 +67,35 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     if options.only_try {
         return Ok(ExitCode::SUCCESS);
     }
-    board.edit("Lay a track", |e| laid.changes.apply(e))?;
+    put(&mut board, "Lay a track", &laid.changes, options.out.unwrap_or(file))
+}
+
+/// Makes the changes, pours the areas again that were poured, and saves the board.
+pub fn put(board: &mut Board, label: &str, changes: &Changes, out: &str) -> crate::Outcome {
+    board.edit(label, |e| changes.apply(e))?;
     if board.zones.iter().any(|z| !z.fills.is_empty()) {
         let poured = ecad_fill::refill(board.clone());
         board.edit("Fill zones", |e| poured.store(e))?;
     }
-    let out = options.out.unwrap_or(file);
     std::fs::write(out, board.doc.write(Default::default()))?;
     println!("wrote {out}");
     Ok(ExitCode::SUCCESS)
 }
 
+/// A point such as `120.5,80`.
+pub fn place(word: &str) -> Option<Pt> {
+    let (x, y) = word.split_once(',')?;
+    Some(Pt { x: parse_mm(x)?, y: parse_mm(y)? })
+}
+
+pub fn copper_layer(board: &Board, name: &str) -> Result<Layer, String> {
+    let on_board = |l: &Layer| l.is_copper() && board.layers.iter().any(|b| b.layer == *l);
+    Layer::from_name(name).filter(on_board).ok_or(format!("{name} is no copper layer of the board"))
+}
+
 fn read<'a>(board: &Board, words: &[&'a str]) -> Result<(Vec<Stop<'a>>, Options<'a>), String> {
     let (mut stops, mut options): (Vec<Stop>, _) = (Vec::new(), Options::default());
     let mut words = words.iter().copied().peekable();
-    let copper = |name: &str| {
-        let on_board = |l: &Layer| l.is_copper() && board.layers.iter().any(|b| b.layer == *l);
-        Layer::from_name(name).filter(on_board)
-    };
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or(format!("expected something after {word}"));
         let length = |w: &str| parse_mm(w).filter(|&l| l > 0).ok_or(format!("{w} is no length in mm"));
@@ -92,10 +103,7 @@ fn read<'a>(board: &Board, words: &[&'a str]) -> Result<(Vec<Stop<'a>>, Options<
             "-o" => options.out = Some(value()?),
             "--width" => options.width = Some(length(value()?)?),
             "--gap" => options.gap = Some(length(value()?)?),
-            "--layer" => {
-                let name = value()?;
-                options.layer = Some(copper(name).ok_or(format!("{name} is no copper layer of the board"))?);
-            }
+            "--layer" => options.layer = Some(copper_layer(board, value()?)?),
             "--pair" => options.pair = Some(true),
             "--single" => options.pair = Some(false),
             "--around" => options.around = true,
@@ -104,7 +112,7 @@ fn read<'a>(board: &Board, words: &[&'a str]) -> Result<(Vec<Stop<'a>>, Options<
             "via" => {
                 let last = stops.last_mut().filter(|s| s.via.is_none());
                 let last = last.ok_or("a via comes right after its place, as in \"120.5,80 via\"")?;
-                let layer = words.peek().and_then(|w| copper(w));
+                let layer = words.peek().and_then(|w| copper_layer(board, w).ok());
                 if layer.is_some() {
                     words.next();
                 }
@@ -129,10 +137,8 @@ fn read<'a>(board: &Board, words: &[&'a str]) -> Result<(Vec<Stop<'a>>, Options<
 }
 
 fn stop<'a>(board: &Board, word: &'a str) -> Result<Stop<'a>, String> {
-    if let Some((x, y)) = word.split_once(',')
-        && let (Some(x), Some(y)) = (parse_mm(x), parse_mm(y))
-    {
-        return Ok(Stop { word, pads: Vec::new(), at: Pt { x, y }, via: None });
+    if let Some(at) = place(word) {
+        return Ok(Stop { word, pads: Vec::new(), at, via: None });
     }
     let unknown = || format!("expected a pad such as U1.3, or a point such as 120.5,80, not {word}");
     let (part, number) = word.rsplit_once('.').ok_or_else(unknown)?;
@@ -298,7 +304,7 @@ fn refused(why: &Refusal, place: &str) -> String {
     }
 }
 
-fn point(p: Pt) -> String {
+pub fn point(p: Pt) -> String {
     format!("{:.2},{:.2}", p.x as f64 * 1e-6, p.y as f64 * 1e-6)
 }
 

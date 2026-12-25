@@ -303,10 +303,21 @@ impl App {
         let Some(found) = self.subject(copy) else { return };
         if !copy
             && self.take_tracks
-            && let Some(what) = self.one_copper(&found.targets)
+            && let Some(what) = self.all_copper(&found.targets)
         {
-            return self.drag_copper(what, found.targets[0], held_at);
+            return self.drag_copper(what, found.targets, held_at);
         }
+        self.move_these(found, copy, held_at);
+    }
+
+    /// The same without the router.
+    pub(crate) fn move_alone(&mut self, held_at: Option<Point>) {
+        if let Some(found) = self.subject(false) {
+            self.move_these(found, false, held_at);
+        }
+    }
+
+    fn move_these(&mut self, found: Editable, copy: bool, held_at: Option<Point>) {
         let grab = held_at.or(self.pointer.filter(|_| !self.over_ui()));
         let grab = grab.map(|p| self.board_point(p));
         let Some(doc) = &self.doc else { return };
@@ -386,7 +397,7 @@ impl App {
         self.take_tracks = !self.take_tracks;
         // A track goes on alone now, or goes back to the router.
         let copper = self.moving.as_ref().filter(|m| !m.copy);
-        let copper = copper.is_some_and(|m| self.one_copper(&m.found.targets).is_some());
+        let copper = copper.is_some_and(|m| self.all_copper(&m.found.targets).is_some());
         if copper || self.is_dragging_copper() {
             let held = self.drawing.as_ref().is_some_and(|d| d.held);
             let held = held || self.moving.as_ref().is_some_and(|m| m.held);
