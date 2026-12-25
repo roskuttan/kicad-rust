@@ -264,6 +264,11 @@ impl<'a> BoardRules<'a> {
     }
 }
 
+/// A track without length.
+fn track_item(at: Pt, width: Nm, net: Net, layer: i16) -> crate::item::Item {
+    crate::item::Item::segment(Segment { a: at, b: at }, width, net, layer)
+}
+
 /// Whether two things may touch as far as nets go.
 fn is_exempt(a: &Thing, b: &Thing) -> bool {
     a.net().is_some() && a.net() == b.net() || a.item.traits.free_pad || b.item.traits.free_pad
@@ -319,6 +324,15 @@ impl Rules for BoardRules<'_> {
 
     fn pair(&self, net: Net) -> Option<[Net; 2]> {
         self.pairs.get(&net).copied()
+    }
+
+    fn least_width(&self, net: Net, at: Pt, layer: i16) -> Nm {
+        let least = self.checker.rules.settings.setup.track_width;
+        let track = track_item(at, least, net, layer);
+        let Some(layer) = self.layers.layer(layer) else { return least };
+        let track = self.subject(&(&track).into(), layer);
+        let limit = self.checker.eval(Kind::TrackWidth, track.item(), None, Some(layer));
+        limit.map_or(0, |l| l.min()).max(least)
     }
 
     fn add_pairs(&mut self, pairs: &[[Net; 2]]) {

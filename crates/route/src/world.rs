@@ -114,6 +114,11 @@ pub trait Rules {
 
     /// Makes these nets pairs, too, unless they are in one already.
     fn add_pairs(&mut self, _pairs: &[[Net; 2]]) {}
+
+    /// The least width of a track there.
+    fn least_width(&self, _net: Net, _at: Pt, _layer: i16) -> Nm {
+        0
+    }
 }
 
 /// Which things may be reported as in the way.
@@ -315,6 +320,21 @@ impl<'a> World<'a> {
         self.nodes.push(Some(Box::new(child)));
         self.node_mut(node).children.push(id);
         id
+    }
+
+    /// The next branch will have this number.
+    pub fn next_node(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Throws away all branches from a number on.
+    pub fn kill_since(&mut self, first: usize) {
+        for i in first..self.nodes.len() {
+            let id = NodeId(i as u32);
+            if self.is_alive(id) {
+                self.kill(id);
+            }
+        }
     }
 
     pub fn kill_children(&mut self, node: NodeId) {

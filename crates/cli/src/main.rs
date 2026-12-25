@@ -152,6 +152,7 @@ ecad: tools for KiCad boards and schematics
       --pair  --single          both lines of a differential pair, or only one; if left out, both
                                 where they start next to each other
       --width MM  --gap MM      other sizes than the signal or current needs
+      --one-width               don't get narrower at pads that are smaller than the track
       --layer NAME              where to start if the first pad goes through the board
       --around                  don't push anything
       -o FILE  --try            save it there, or nothing

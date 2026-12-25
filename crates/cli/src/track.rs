@@ -26,6 +26,8 @@ struct Options<'a> {
     /// Both lines of a pair, or only one. None if it is as it fits.
     pair: Option<bool>,
     around: bool,
+    /// The same width all the way, also at small pads.
+    one_width: bool,
     only_try: bool,
 }
 
@@ -97,6 +99,7 @@ fn read<'a>(board: &Board, words: &[&'a str]) -> Result<(Vec<Stop<'a>>, Options<
             "--pair" => options.pair = Some(true),
             "--single" => options.pair = Some(false),
             "--around" => options.around = true,
+            "--one-width" => options.one_width = true,
             "--try" => options.only_try = true,
             "via" => {
                 let last = stops.last_mut().filter(|s| s.via.is_none());
@@ -167,7 +170,8 @@ fn lay(
 ) -> Result<Laid, String> {
     let places = Places::with_rules(board, rules);
     let mode = if options.around { Mode::WalkAround } else { Mode::Shove };
-    let mut router = Router::new(rules.on(board, &places), Settings { mode, ..Settings::default() });
+    let settings = Settings { mode, necks: !options.one_width, ..Settings::default() };
+    let mut router = Router::new(rules.on(board, &places), settings);
     router.add_pairs(advisor.intent.pairs());
     let first = &stops[0];
     let layer = layer_of(board, first).or(options.layer);
@@ -189,10 +193,8 @@ fn lay(
         let sizing = advisor.sizes(net, layer);
         let gap = sizing.gap.filter(|_| is_pair);
         let is_usual = sizing.reason == Reason::Class && gap.is_none();
-        let pad = first.pads.first().and_then(|&p| pad_of(board, p));
-        let width = pad.map_or(sizing.width, |p| sizing.width_at(p, layer));
         Wish {
-            width: options.width.or((!is_usual).then_some(width)),
+            width: options.width.or((!is_usual).then_some(sizing.width)),
             gap: options.gap.or(gap),
             ..Wish::default()
         }
