@@ -15,10 +15,10 @@ text center text 200,68 return, right below
 text center quiet 160,103 back side filled with ground
 ```
 
-Fast signals take their way back directly under the track. If a gap in the copper is in the way, the current makes a detour, and the loop works like an antenna.
+Fast signals take their way back directly under the track. A gap in the copper forces them into a detour, and that works like an antenna.
 
 rule: On two layers, put tracks on the front and keep the back as one whole area of ground, with as few and short cuts as you can.
 
 try: On the board press P, choose GND and draw around the whole board.
 
-see: ground, layers
+see: ground, return-path, layers
