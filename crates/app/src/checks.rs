@@ -11,7 +11,7 @@ use crate::ui::{Area, Side, Ui, id, text};
 use ecad_board::Board;
 use ecad_drc::Kind as OnBoard;
 use ecad_erc::{Kind as OnPage, Settings, Severity};
-use ecad_geom::Rect;
+use ecad_geom::{Pt, Rect};
 use ecad_guide::{Level, Tip};
 use ecad_helper::join::{self, Slip};
 use ecad_scene::Source;
@@ -257,6 +257,10 @@ fn remedy(kind: Kind) -> Option<&'static str> {
 fn remedy_on_board(kind: OnBoard) -> Option<&'static str> {
     Some(match kind {
         OnBoard::Clearance => "These are too close, and could touch once made. Move one away.",
+        OnBoard::Creepage => {
+            "Dirt and damp can let current creep along the surface here. Move them apart, or put a \
+             slot between them."
+        }
         OnBoard::ShortingItems | OnBoard::TracksCrossing => {
             "Copper of two nets touches here. Move one away, or change to another layer with a via."
         }
@@ -414,12 +418,25 @@ impl App {
             return self.go_to_all(goals);
         }
         let targets: Vec<Target> = f.items.iter().filter_map(|n| doc.item_at(n.node)).collect();
-        let place = Rect::of([f.at]).grown(NEAR);
+        let place = Rect::of(f.path.iter().copied().chain([f.at])).grown(NEAR);
         self.leave_space();
         self.checks.list_mut().shown = Some(i);
         self.select(targets);
         // A track may cross the whole board. The place matters.
         self.camera.fly(place, self.insets(), f64::MAX);
+    }
+
+    /// Draws the way that was measured for the finding that is shown.
+    pub(crate) fn measured_way(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        let list = self.checks.list();
+        if !self.checks.open || !list.seen.is(doc) {
+            return;
+        }
+        let shown = self.checks.found().zip(list.shown).and_then(|(all, i)| all.get(i));
+        let lines: Vec<[Pt; 2]> =
+            shown.iter().flat_map(|f| f.path.windows(2)).map(|w| [w[0], w[1]]).collect();
+        self.draw_lines(lines.into_iter().map(|l| (l, 2.0, theme::WARNING)));
     }
 
     /// Saves a decision with the project, as KiCad does, and looks again.

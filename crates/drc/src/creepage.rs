@@ -5,6 +5,7 @@ use crate::pile::{Gap, Pile, between, pieces_of};
 use crate::report::{Broken, Report};
 use crate::sheet::Sheet;
 use crate::site::{MOST, Site};
+use crate::sizes::is_ignored;
 use crate::surface::{Corner, FINE, Surface};
 use ecad_board::{Layer, NetId};
 use ecad_finding::Finding;
@@ -65,9 +66,9 @@ pub(crate) fn creepage(site: &Site) -> Vec<Finding<Kind>> {
     let ways = surface.ways(f64::from(worst));
     let ground = Ground { surface, ways };
     let mut found: Vec<Short> = site.sheets.iter().flat_map(|s| on_layer(site, &ground, s, worst)).collect();
-    found.sort_by_key(|s| (s.nets.map(|n| n.0), s.layer.copper_depth()));
+    found.sort_by_key(|s| (s.nets.map(|n| n.0), s.distance, s.layer.copper_depth()));
     let mut seen = HashSet::new();
-    // What goes through the board is often too close on all layers.
+    // What goes through the board is often too close on all layers. The worst one counts.
     found.retain(|s| seen.insert(s.items.map(|i| i.node())));
     if found.len() > MOST {
         site.left_out.fetch_add(found.len() - MOST, Relaxed);
@@ -163,7 +164,7 @@ fn neighbours<'a>(site: &Site<'a>, groups: &[Group<'a>], layer: Layer, worst: Nm
         let wanted = near.filter_map(|j| {
             let limit = site.check.eval(rules::Kind::Creepage, groups[i].item, Some(groups[j].item), Some(layer))?;
             let is_near = between(&boxes[i], &boxes[j]) < f64::from(limit.min());
-            is_near.then_some((j as u32, limit))
+            (is_near && !is_ignored(&limit)).then_some((j as u32, limit))
         });
         wanted.collect()
     };

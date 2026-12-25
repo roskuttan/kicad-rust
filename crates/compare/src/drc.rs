@@ -4,8 +4,9 @@
 //! as `--rules` does.
 
 use crate::probe::{Failure, Tallies, ask, count};
-use ecad_board::{Board, Layer, LayerSet};
+use ecad_board::{Board, Layer, LayerSet, NetId};
 use ecad_drc::{Finding, Kind};
+use ecad_poly::Segment;
 use ecad_rules::{Item, NoShapes, Rules};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -60,8 +61,9 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
         let is_loose = count > 0 || is_shared || is_silk || is_bridge || in_frame;
         found.entry((kind, what)).or_default()[side].push(Spot { at, actual, edge, is_loose });
     };
-    let ours = ecad_drc::check(board, true);
-    for f in &ours.findings {
+    let ours = ecad_drc::check(board.clone(), true);
+    compare_creepage(board, &ours.findings, &theirs, &mut all);
+    for f in ours.findings.iter().filter(|f| f.kind != Kind::Creepage) {
         let ids: Vec<&str> = f.items.iter().map(|i| i.uuid.as_str()).collect();
         let layer = f.layer.as_deref().and_then(Layer::from_name).map_or(-1, |l| l.index() as i32);
         let Finding { at, rule, message, .. } = f;
@@ -78,7 +80,7 @@ pub fn compare(file: &Path, saved: Option<&Path>) -> Result<Tallies, Failure> {
             continue;
         }
         let at = [x, y].map(|v| v.parse().unwrap_or_default());
-        if let Some(kind) = ecad_drc::kinds().map(Kind::key).find(|k| *k == kind) {
+        if let Some(kind) = ecad_drc::kinds().filter(|k| *k != Kind::Creepage).map(Kind::key).find(|k| *k == kind) {
             let mut ids: Vec<&str> = items.split(',').filter(|i| !i.is_empty()).collect();
             // KiCad fills up some of its lists to four with empty ids.
             if let [_, _, "00000000-0000-0000-0000-000000000000", _] = ids[..] {
@@ -153,6 +155,49 @@ fn compare_spots(what: &str, ours: &Spot, theirs: &Spot, all: &mut Tallies) {
     let is_near = (0..2).all(|i| ours.at[i].abs_diff(theirs.at[i]) <= 2);
     let at = if is_near { theirs.at } else { ours.at };
     count(all, "markers", &format!("{at:?}"), &format!("{:?}", theirs.at), || what.to_owned());
+}
+
+/// The shortest way between each two nets. KiCad takes any of several items and places that are
+/// equally near, and does not let ways go over a straight track, whatever its net.
+fn compare_creepage(mut board: Board, ours: &[Finding<Kind>], theirs: &str, all: &mut Tallies) {
+    ecad_connect::settle_nets(&mut board);
+    let nets = Item::all(&board).filter_map(|i| Some((i.id(&board)?.to_ascii_lowercase(), i.net()?)));
+    let nets: HashMap<String, NetId> = nets.collect();
+    let both = |ids: &[&str]| {
+        let mut nets = ids.iter().filter_map(|i| nets.get(*i)).map(|n| n.0).collect::<Vec<_>>();
+        nets.sort_unstable();
+        nets
+    };
+    let mut found: BTreeMap<Vec<u32>, [f64; 2]> = BTreeMap::new();
+    let mut over_track = HashSet::new();
+    let far = |message: &str| without_actual(message).1;
+    for f in ours.iter().filter(|f| f.kind == Kind::Creepage) {
+        let nets = both(&f.items.iter().map(|i| i.uuid.as_str()).collect::<Vec<_>>());
+        let layer = f.layer.as_deref().and_then(Layer::from_name);
+        let mut tracks = board.tracks.iter().filter(|t| Some(t.layer) == layer && t.mid.is_none());
+        let ways: Vec<Segment> = f.path.windows(2).map(|w| Segment { a: w[0], b: w[1] }).collect();
+        if tracks.any(|t| ways.iter().any(|w| w.crosses(&Segment { a: t.start, b: t.end }))) {
+            over_track.insert(nets.clone());
+        }
+        let best = &mut found.entry(nets).or_insert([f64::INFINITY; 2])[0];
+        *best = best.min(far(&f.message));
+    }
+    for line in theirs.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [kind, _, _, _, items, _, message] = f[..] else { continue };
+        if kind == Kind::Creepage.key() {
+            let nets = both(&items.split(',').collect::<Vec<_>>());
+            let best = &mut found.entry(nets).or_insert([f64::INFINITY; 2])[1];
+            *best = best.min(far(message));
+        }
+    }
+    for (nets, [ours, theirs]) in found {
+        let is_same = (ours - theirs).abs() < 0.00015;
+        let is_over = ours < theirs && over_track.contains(&nets);
+        let topic = if is_over && !is_same { "creepage over tracks" } else { Kind::Creepage.key() };
+        let theirs = if is_same || is_over { ours } else { theirs };
+        count(all, topic, &ours.to_string(), &theirs.to_string(), || format!("nets {nets:?}"));
+    }
 }
 
 /// The ids of a board's items. KiCad makes up ids for items that have none in the file, a broken
