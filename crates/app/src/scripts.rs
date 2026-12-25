@@ -993,7 +993,7 @@ fn scripts(ui: &mut Ui, area: Area, slot: &Slot, examples: &[&str]) -> Option<Cl
                 let is_open =
                     matches!(pick, Pick::File(i) if book.file.as_ref() == Some(&book.files[i]));
                 let color = match is_open {
-                    true => theme::ACCENT,
+                    true => ui.light,
                     false => theme::QUIET.mix(theme::TEXT, 0.5 + lit / 2.0),
                 };
                 ui.text(words, Side::Left, name, text(theme::BODY, color));
