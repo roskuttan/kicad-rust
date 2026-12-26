@@ -1,6 +1,6 @@
 //! Real boards, with groups of tracks laid once more, all at once.
 
-use ecad_board::{Board, LayerSet, NetId};
+use ecad_board::{Board, Layer, LayerSet, NetId};
 use ecad_drc::Kind;
 use ecad_geom::{Pt, Vec2};
 use ecad_route::{Copper, Mode, Place, Pointer, Router, Settings, Spot, Wish};
@@ -56,7 +56,8 @@ fn groups(board: &Board) -> Vec<(ecad_board::Layer, Vec<[(Place, Pt); 2]>)> {
 /// Takes groups of tracks that lead from one part to another on one layer off real boards, and
 /// lays them again side by side: moves the pointer there, and clicks on one of the pads.
 /// `ROUTE_BOARDS` is a list of files, `ROUTE_CHECK` runs the design checks on each, and
-/// `ROUTE_EMPTY` takes all other tracks and vias off too.
+/// `ROUTE_EMPTY` takes all other tracks and vias off too. `ROUTE_VIAS` lays them
+/// over to the back with a row of vias halfway, and most of the way there.
 #[test]
 #[ignore = "needs boards"]
 fn lays_groups_where_some_were() {
@@ -65,6 +66,7 @@ fn lays_groups_where_some_were() {
     let checks = std::env::var_os("ROUTE_CHECK").is_some();
     let around = std::env::var_os("ROUTE_AROUND").is_some();
     let empty = std::env::var_os("ROUTE_EMPTY").is_some();
+    let with_vias = std::env::var_os("ROUTE_VIAS").is_some();
     let talks = std::env::var_os("ROUTE_TALK").is_some();
     let save = std::env::var("ROUTE_SAVE").ok();
     let only: Option<usize> = std::env::var("ROUTE_ONLY").ok().map(|n| n.parse().unwrap());
@@ -141,7 +143,20 @@ fn lays_groups_where_some_were() {
             }
             moves_there += free;
             shown += usize::from(free * 2 > STEPS);
-            let is_there = router.fix(end, false);
+            let is_there = if with_vias {
+                // Halfway to the other side with a row of vias, and on from there.
+                let on_way = |part: f64| {
+                    Spot::from(Vec2::round(start.vec() + (end.at - start).vec().scaled(part)))
+                };
+                router.go_to(on_way(0.1));
+                router.add_via(Layer::B_CU);
+                router.go_to(on_way(0.5));
+                let has_vias = router.is_ok();
+                router.fix(on_way(0.5), false);
+                has_vias && router.go_to(on_way(0.9)) | router.fix(on_way(0.9), true)
+            } else {
+                router.fix(end, false)
+            };
             ended += usize::from(is_there);
             here[2] += usize::from(is_there);
             if talks {
@@ -167,6 +182,9 @@ fn lays_groups_where_some_were() {
                         println!("    {new}");
                     }
                 }
+            }
+            if with_vias {
+                continue;
             }
             let is_new = |net| changes.added.iter().any(|a| matches!(&a.copper, Copper::Track(t) if t.net == net));
             assert!(starts.iter().all(|s| is_new(net_of(router.place(s.item.unwrap()).unwrap()))));

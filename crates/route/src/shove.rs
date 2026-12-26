@@ -131,7 +131,7 @@ pub struct Shove {
     pub view: Option<Rect>,
     /// Push lines this far apart, whatever the rules say.
     pub clearance: Option<Nm>,
-    /// Nothing with these nets is ever in the way.
+    /// Nothing with these nets is ever in the way of each other.
     pub skipped: Vec<Net>,
     /// Give up then, even within a step. One around many hulls can take seconds.
     until: Option<Instant>,
@@ -1031,8 +1031,10 @@ impl Shove {
     }
 
     fn nearest(&self, world: &World, line: &Line, settings: &Settings) -> Option<Obstacle> {
+        // KiCad also pushes others onto the pads of these nets.
+        let skips = settings.like_kicad || self.skipped.contains(&line.net);
         let filter = |id: ItemId, thing: &Thing| {
-            if thing.net().is_some() && self.skipped.contains(&thing.net()) {
+            if skips && thing.net().is_some() && self.skipped.contains(&thing.net()) {
                 return false;
             }
             let is_linked = !id.is_hole() && world.kind(id) != Kinds::SOLID;

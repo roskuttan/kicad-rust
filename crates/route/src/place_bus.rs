@@ -4,7 +4,7 @@
 //! They are laid anew from their start for each move.
 
 use crate::chain::Chain;
-use crate::dir::Dir;
+use crate::dir::{CornerMode, Dir};
 use crate::fan::{End, Fan, Lanes, fans};
 use crate::item::{Item, Kinds, Layers, Net, Origin, Thing};
 use crate::lay::Lay;
@@ -66,6 +66,8 @@ struct Exit {
     fan: Fan,
     from: Pt,
     cost: i64,
+    /// Far enough after the fan for a turn right at the start.
+    can_turn: bool,
 }
 
 /// What was found for one move.
@@ -324,10 +326,13 @@ impl BusPlacer {
         }
         let outcome = self.shove.run(world, &self.settings);
         self.node = self.shove.current();
+        // Own things are looked at later, when loops are gone.
+        let is_other = |_: ItemId, t: &Thing| !self.nets.contains(&t.net());
+        let search = Search { filter: Some(&is_other), ..Search::any(Kinds::ANY) };
         // Lines that are pushed themselves would not be side by side any more.
         outcome == Outcome::Done
             && !(0..lines.len()).any(|i| self.shove.is_head_changed(i))
-            && !lines.iter().any(|line| world.is_blocked(self.node, line))
+            && !lines.iter().any(|line| world.line_hit(self.node, line, &search).is_some())
     }
 
     /// Finds a way to a point. If there is none, the best part of one. True if it gets there.
@@ -440,7 +445,7 @@ impl Way<'_> {
         const PLACES: usize = 4;
         let bus = self.bus;
         let mut out = Found::default();
-        let mut starts = self.exits(&bus.from);
+        let mut starts = self.exits(&bus.from, &[]);
         if starts.is_empty() {
             let ahead = Dir::of(to - middle_of(bus.from.iter().map(|e| e.at)));
             // Lanes on a slant would not lie on the grid that the ways are found on.
@@ -457,7 +462,7 @@ impl Way<'_> {
             Goal::Point => self.connect(&starts, None, to, &mut out),
             Goal::Things(all) => {
                 let ends: Vec<End> = all.iter().map(|e| e.0.clone()).collect();
-                self.connect(&starts, Some((&self.exits(&ends), None)), to, &mut out);
+                self.connect(&starts, Some((&self.exits(&ends, &[]), None)), to, &mut out);
                 match &mut out.whole {
                     Some(whole) => whole.target = Some(all.iter().map(|e| e.1).collect()),
                     None => out.whole = self.singly(all),
@@ -583,7 +588,12 @@ impl Way<'_> {
             });
             let cost = ties.iter().map(|t| t.chain.length()).sum::<i64>() / count as i64;
             let ways = ties.iter().map(|t| t.chain.points().to_vec()).collect();
-            is_even.then_some(Exit { fan: Fan { order, ways, middle: at, dir, cost }, from: at, cost })
+            is_even.then_some(Exit {
+                fan: Fan { order, ways, middle: at, dir, cost },
+                from: at,
+                cost,
+                can_turn: false,
+            })
         };
         let found = places.filter(is_open).take(PLACES).find_map(exit);
         bus.known.borrow_mut().gathered.insert(key, found.clone());
@@ -591,18 +601,29 @@ impl Way<'_> {
     }
 
     /// All ways into lanes that nothing is in the way of. One for each direction and order.
-    fn exits(&self, ends: &[End]) -> Vec<Exit> {
+    /// `vias` are at these ends and not on the board yet, if there are any.
+    fn exits(&self, ends: &[End], vias: &[Item]) -> Vec<Exit> {
         let mut out: Vec<Exit> = Vec::new();
         for dir in Dir::all() {
             let near = [dir, dir.left(), dir.right(), dir.left().left(), dir.right().right()];
             for first in near {
                 let mut all = fans(ends, first, dir, &self.bus.apart);
-                let Some(exit) = all.find_map(|fan| self.exit(fan)) else { continue };
-                let same = |e: &&mut Exit| e.fan.dir == dir && e.fan.order == exit.fan.order;
-                match out.iter_mut().find(same) {
-                    Some(old) if old.cost <= exit.cost => {}
-                    Some(old) => *old = exit,
-                    None => out.push(exit),
+                let is_clear = |fan: &Fan| {
+                    let chain = |way: &Vec<Pt>| way.iter().copied().collect();
+                    vias.is_empty() || self.pass(&fan.ways.iter().map(chain).collect::<Vec<_>>(), vias)
+                };
+                let found = all.find_map(|fan| self.exit(Some(fan).filter(is_clear)?));
+                let Some(found) = found else { continue };
+                for exit in found.into_iter().flatten() {
+                    let kind = |e: &Exit| (e.fan.dir, e.can_turn);
+                    let is_same = |e: &&mut Exit| {
+                        kind(e) == kind(&exit) && e.fan.order == exit.fan.order
+                    };
+                    match out.iter_mut().find(is_same) {
+                        Some(old) if old.cost <= exit.cost => {}
+                        Some(old) => *old = exit,
+                        None => out.push(exit),
+                    }
                 }
             }
         }
@@ -611,7 +632,12 @@ impl Way<'_> {
 
     /// Where the wide line can start after a fan. Its end is round, so it may touch something
     /// beside the lines that they pass. Then they go straight on for longer first.
-    fn exit(&self, fan: Fan) -> Option<Exit> {
+    ///
+    /// Lines on the inside of a turn by 45 degrees turn earlier than the middle, by a fifth of the
+    /// width at most. So there is one more start that is as far on, if there is room for it.
+    fn exit(&self, fan: Fan) -> Option<[Option<Exit>; 2]> {
+        /// In steps of an eighth of the width.
+        const TURN: Nm = 2;
         let bus = self.bus;
         let is_open = |(i, way): (usize, &Vec<Pt>)| {
             self.is_free(&bus.line(i, way.iter().copied().collect()))
@@ -622,16 +648,26 @@ impl Way<'_> {
         let line = self.wide();
         let step = (line.width / 8).max(1);
         let place = |n: Nm| fan.middle + resized(fan.dir.vector(), step * n);
-        let from = (0..=8).map(place).find(|&at| {
-            self.is_wide_free(&line.along([at, at + pt(1, 0)].into_iter().collect()))
-        })?;
-        let ahead = from - fan.middle;
-        let is_straight_free = fan.ways.iter().enumerate().all(|(i, way)| {
-            let at = way[way.len() - 1];
-            self.is_free(&bus.line(i, [at, at + ahead].into_iter().collect()))
-        });
-        let cost = fan.cost + distance(from, fan.middle) as i64;
-        is_straight_free.then_some(Exit { fan, from, cost })
+        let exit = |first: Nm| {
+            let mut steps = first..=8;
+            let n = steps.find(|&n| {
+                let at = place(n);
+                self.is_wide_free(&line.along([at, at + pt(1, 0)].into_iter().collect()))
+            })?;
+            let from = place(n);
+            let ahead = from - fan.middle;
+            let is_straight_free = fan.ways.iter().enumerate().all(|(i, way)| {
+                let at = way[way.len() - 1];
+                self.is_free(&bus.line(i, [at, at + ahead].into_iter().collect()))
+            });
+            let cost = fan.cost + distance(from, fan.middle) as i64;
+            is_straight_free.then(|| Exit { fan: fan.clone(), from, cost, can_turn: n >= TURN })
+        };
+        let mut first = exit(0)?;
+        let second = if first.can_turn { None } else { exit(TURN) };
+        // The one that can turn is as good if the way goes straight on, so it comes first.
+        first.cost += if second.is_some() { i64::from(line.width) } else { 0 };
+        Some([Some(first), second])
     }
 
     /// Rows of vias around a point, the nearest first, with the ways out of them for lines in any
@@ -647,7 +683,8 @@ impl Way<'_> {
         // In a slanted row, the line of the one before passes at the side.
         let pitch = s.via_diameter + s.via_gap;
         let widest = bus.gaps.iter().copied().max().unwrap_or(0);
-        let slant = pitch.max(((s.via_diameter + s.width) / 2 + widest) * 141422 / 100000);
+        let slant = f64::from((s.via_diameter + s.width) / 2 + widest) * std::f64::consts::SQRT_2;
+        let slant = pitch.max(slant.ceil() as Nm + ROUNDING);
         let places = (0..=RINGS).flat_map(move |ring| {
             let count = if ring == 0 { 1 } else { 8 * ring.min(2) };
             (0..count).map(move |i| {
@@ -676,7 +713,7 @@ impl Way<'_> {
                         if !all.iter().all(|via| self.has_room(via)) {
                             continue;
                         }
-                        for exit in self.exits(&ends) {
+                        for exit in self.exits(&ends, &all) {
                             vias.push(all.clone());
                             exits.push(exit);
                         }
@@ -739,6 +776,9 @@ impl Way<'_> {
                 let chains = self.shortened(from[path.start], Some(end.1), &path.chain)?;
                 let count = order.len();
                 let vias = ends?.1.map(|v| v[end.0 * count..][..count].to_vec());
+                if vias.as_ref().is_some_and(|vias| !self.pass(&chains, vias)) {
+                    return None;
+                }
                 Some(Trace { chains, vias, target: None })
             });
             if let Some(trace) = found {
@@ -831,6 +871,16 @@ impl Way<'_> {
     }
 
     fn shortened(&self, start: &Exit, end: Option<&Exit>, way: &Chain) -> Option<Vec<Chain>> {
+        let gates = (start.fan.dir, end.map(|e| e.fan.dir));
+        // Nothing is shorter than a way with one corner.
+        let direct = [false, true].into_iter().filter_map(|diagonal| {
+            let way = Dir::NONE.trace(way.first(), way.last(), diagonal, CornerMode::Mitered45);
+            let is_good = fits(&way, gates) && self.is_wide_free(&self.wide().along(way.clone()));
+            is_good.then_some(way)
+        });
+        if let Some(chains) = direct.into_iter().find_map(|way| self.split(start, end, &way)) {
+            return Some(chains);
+        }
         let mut shorter = self.wide().along(way.clone());
         let effort = Effort { merge: true, ..Effort::default() };
         let mut optimizer = Optimizer::new(self.world, self.bus.node, effort);
@@ -875,6 +925,19 @@ impl Way<'_> {
             chains[i] = chain;
         }
         self.is_sound(&chains).then_some(chains)
+    }
+
+    /// Whether each line keeps clear of the vias that the others end at.
+    fn pass(&self, chains: &[Chain], vias: &[Item]) -> bool {
+        let bus = self.bus;
+        let half = (bus.sizes.via_diameter + bus.sizes.width) / 2;
+        let is_clear = |i: usize, j: usize| {
+            let at = vias[j].anchor(0);
+            let dot = [at, at + pt(1, 0)].into_iter().collect();
+            let least = half + bus.gaps[i * chains.len() + j] - ROUNDING;
+            i == j || are_apart(&chains[i], &dot, least)
+        };
+        (0..chains.len()).all(|i| (0..vias.len()).all(|j| is_clear(i, j)))
     }
 
     /// Whether the lines are clear of each other and of all else.
