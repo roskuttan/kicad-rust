@@ -177,7 +177,7 @@ pub struct Broken {
 
 /// So far from its edge a part still counts as standing there, in millimetres: also on round boards and
 /// where the edge has a gap for it.
-const AT_EDGE: f64 = 2.5;
+pub(crate) const AT_EDGE: f64 = 2.5;
 
 /// The parts of a finished board that are not where their field wants them.
 pub fn misplaced(board: &Board) -> Vec<Broken> {
@@ -200,10 +200,7 @@ pub fn misplaced(board: &Board) -> Vec<Broken> {
                 continue;
             }
         };
-        let is_there = wish.side.is_none_or(|s| (s == BACK) == (f.side == Layer::B_CU))
-            && wish.turned.is_none_or(|a| ((a - f.transform.rotate.0 + 180.0).rem_euclid(360.0) - 180.0).abs() < 0.5)
-            && region.as_ref().is_none_or(|r| is_at(f, wish.spot, r));
-        if !is_there {
+        if !crate::here::is_there(f, &wish, region.as_ref()) {
             tell(format!("{name} is not where its field {FIELD} wants it: {wish}"));
         } else if wish.spot.is_some() && closed.is_good && !closed.area.is_empty() {
             let points = Rect::of(f.pads.iter().map(|p| p.position));
@@ -216,7 +213,7 @@ pub fn misplaced(board: &Board) -> Vec<Broken> {
     out
 }
 
-fn is_at(f: &Footprint, spot: Option<Spot>, region: &Region) -> bool {
+pub(crate) fn is_at(f: &Footprint, spot: Option<Spot>, region: &Region) -> bool {
     let b = &region.bounds;
     let at = f.transform.translate;
     let near = |p: Pt| at.distance(p) < 0.03 * f64::from(MM);

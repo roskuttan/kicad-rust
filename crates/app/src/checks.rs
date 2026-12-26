@@ -6,11 +6,15 @@ use crate::decided::{Decided, Verdicts};
 use crate::document::{Document, Goal, Target};
 use crate::guide::Checked;
 use crate::icons::Icon;
+use crate::keep;
 use crate::theme;
 use crate::ui::{Area, Side, Ui, id, text};
+use ecad_arrange::tall::too_tall;
+use ecad_arrange::wish::misplaced;
 use ecad_board::Board;
 use ecad_drc::Kind as OnBoard;
 use ecad_erc::{Kind as OnPage, Settings, Severity};
+use ecad_finding::Involved;
 use ecad_geom::{Pt, Rect};
 use ecad_guide::{Level, Tip};
 use ecad_helper::join::{self, Slip};
@@ -28,6 +32,15 @@ pub enum Kind {
     /// How chips are joined, which KiCad does not look at.
     Join(Slip),
     Board(OnBoard),
+    /// What a person decided about parts, which KiCad does not know.
+    Wish(Unmet),
+}
+
+/// What is not as a person wants it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Unmet {
+    Place,
+    Height,
 }
 
 impl Kind {
@@ -36,6 +49,8 @@ impl Kind {
             Kind::Page(k) => k.title(),
             Kind::Join(k) => k.title(),
             Kind::Board(k) => k.title(),
+            Kind::Wish(Unmet::Place) => "Part is not where it is wanted",
+            Kind::Wish(Unmet::Height) => "Part is too tall",
         }
     }
 
@@ -44,6 +59,7 @@ impl Kind {
             Kind::Page(k) => (1, OnPage::ALL.iter().position(|a| *a == k)),
             Kind::Join(k) => (0, Slip::ALL.iter().position(|a| *a == k)),
             Kind::Board(k) => (0, OnBoard::ALL.iter().position(|a| *a == k)),
+            Kind::Wish(k) => (2, Some(k as usize)),
         }
     }
 }
@@ -152,6 +168,12 @@ pub enum Decision {
     Mind(usize),
     /// Takes back that a kind is hidden.
     Unhide(usize),
+    /// The part goes where it is wanted.
+    Put(usize),
+    /// The part is wanted where it is.
+    Keep(usize),
+    /// Shows how tall parts may be.
+    Heights,
 }
 
 #[derive(Default)]
@@ -223,7 +245,8 @@ impl Looked {
             let kind = Kind::Board(f.kind);
             renamed(f, kind)
         });
-        let (fine, found) = found.partition(|f| f.excluded.is_some());
+        let (fine, mut found): (Vec<_>, Vec<_>) = found.partition(|f| f.excluded.is_some());
+        found.extend(unmet(board));
         let trouble =
             checked.rule_error.map(|e| format!("The file with the rules is not used: {e}"));
         let more = checked.left_out;
@@ -232,6 +255,20 @@ impl Looked {
         let hidden = checked.hidden.into_iter().map(Kind::Board).collect();
         Looked { found, fine, hidden, trouble, wanted }.sorted()
     }
+}
+
+/// The parts that are not where a person wants them, or taller than they may be.
+fn unmet(board: &Board) -> impl Iterator<Item = Finding> {
+    let places = misplaced(board).into_iter().map(|b| (Unmet::Place, b));
+    let all = places.chain(too_tall(board).into_iter().map(|b| (Unmet::Height, b)));
+    all.filter_map(|(kind, b)| {
+        let f = board.footprints.iter().find(|f| f.node == b.node)?;
+        let at = f.transform.translate;
+        let mut finding = Finding::new(Kind::Wish(kind), Severity::Error, b.text, at);
+        let name = f.reference().to_owned();
+        finding.items.push(Involved { node: b.node, uuid: String::new(), sheet: None, at, name });
+        Some(finding)
+    })
 }
 
 /// What to do about a finding, for kinds that come up often.
@@ -263,6 +300,12 @@ fn remedy(kind: Kind) -> Option<&'static str> {
         Kind::Page(k) => k,
         Kind::Join(k) => return Some(k.remedy()),
         Kind::Board(k) => return remedy_on_board(k),
+        Kind::Wish(Unmet::Place) => return None,
+        Kind::Wish(Unmet::Height) => {
+            return Some(
+                "Take a lower part, put it on the other side, or allow more height at the board's edge (O).",
+            );
+        }
     };
     Some(match kind {
         OnPage::PinNotConnected => {
@@ -547,6 +590,29 @@ impl App {
         self.draw_lines(lines.into_iter().map(|l| (l, 2.0, theme::WARNING)));
     }
 
+    /// Brings together where a part is and where it is wanted.
+    fn settle_wish(&mut self, what: Decision) {
+        match what {
+            Decision::Put(i) | Decision::Keep(i) => {
+                self.show_finding(i);
+                if self.picked().is_empty() {
+                    return;
+                }
+                match what {
+                    Decision::Put(_) => self.put_there(),
+                    _ => drop(self.set_place(keep::HERE)),
+                }
+            }
+            _ => self.run(Command::Outline),
+        }
+    }
+
+    /// Looks again, as something beside the board has changed.
+    pub(crate) fn check_again(&mut self) {
+        let list = self.checks.list_mut();
+        (list.seen, list.shown) = (Seen::Nothing, None);
+    }
+
     /// Saves a decision with the project, as KiCad does, and looks again.
     pub fn decide(&mut self, what: Decision) {
         if self.refuses() {
@@ -712,7 +778,7 @@ impl App {
                         lines = ui.wrapped(&lines[0], wide, 6, body);
                         // On a board the message has the sizes.
                         let words = match (remedy_of(f), kind) {
-                            (Some(r), Kind::Board(_) | Kind::Join(_)) => {
+                            (Some(r), Kind::Board(_) | Kind::Join(_) | Kind::Wish(_)) => {
                                 format!("{}. {r}", f.message)
                             }
                             (Some(r), _) => r.to_owned(),
@@ -763,11 +829,18 @@ impl App {
                         ui.text(inner.cut_top(STEP), Side::Left, line, small);
                     }
                     inner.cut_top(GAP);
-                    let choices = [
-                        ("This is fine", Decision::Leave(i)),
-                        ("Hide this kind", Decision::Hide(i)),
-                    ];
-                    for (label, choice) in choices {
+                    let choices: &[(&str, Decision)] = match kind {
+                        Kind::Wish(Unmet::Place) => &[
+                            ("Put it there", Decision::Put(i)),
+                            ("Keep it here", Decision::Keep(i)),
+                        ],
+                        Kind::Wish(Unmet::Height) => &[("Free height", Decision::Heights)],
+                        _ => &[
+                            ("This is fine", Decision::Leave(i)),
+                            ("Hide this kind", Decision::Hide(i)),
+                        ],
+                    };
+                    for &(label, choice) in choices {
                         let w = ui.width(label, body) + 20.0;
                         if ui.side_button(label, inner.cut_left(w), label) {
                             decision = Some(choice);
@@ -853,7 +926,11 @@ impl App {
         if close {
             self.checks.open = false;
         }
-        if let Some(decision) = decision {
+        if let Some(decision @ (Decision::Put(_) | Decision::Keep(_) | Decision::Heights)) =
+            decision
+        {
+            self.settle_wish(decision);
+        } else if let Some(decision) = decision {
             self.decide(decision);
         } else if let Some(i) = go {
             self.show_finding(i);

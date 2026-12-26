@@ -260,6 +260,29 @@ fn way_out(kind: Kind, pins: &[PinShape], copper: Rect, via: Nm) -> Vec<Rect> {
     out
 }
 
+/// The pad's copper around the part's origin, turned to the first pose.
+pub(crate) fn pad_box(f: &Footprint, base: Angle, pad: &Pad) -> Rect {
+    let on = if pad.layers.contains(Layer::F_CU) { Layer::F_CU } else { Layer::B_CU };
+    let shapes = pad_copper(pad, pad.stack.on(on), MAX_ERROR);
+    let mut points = Vec::new();
+    for s in &shapes {
+        let b = s.bounds();
+        points.extend([b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)]);
+    }
+    let hole = pad.drill.map_or(0, |d| d.size.x.max(d.size.y) / 2);
+    points.extend([pad.position - pt(hole, hole), pad.position + pt(hole, hole)]);
+    // Corners of a pad that lies aslant would be too far out if its box were turned back.
+    let level = (pad.angle.0 - f.transform.rotate.0 + base.0).rem_euclid(90.0) == 0.0;
+    if level && !shapes.is_empty() && f.transform.rotate.0.rem_euclid(90.0) != base.0.rem_euclid(90.0) {
+        let copper = pad.stack.on(on);
+        let own = Angle(pad.angle.0 - f.transform.rotate.0 + base.0);
+        let at = f.transform.invert(ecad_shape::item::pad_center(pad, copper)).rotated(base);
+        let half = pt(copper.size.x / 2, copper.size.y / 2).rotated(own);
+        return Rect::of([at - half, at + half]);
+    }
+    Rect::of(points.into_iter().map(|p| f.transform.invert(p).rotated(base)))
+}
+
 impl Builder {
     /// The bits of a pad's copper among the layers for tracks.
     fn layer_bits(&self, pad: &Pad) -> u32 {
@@ -267,29 +290,6 @@ impl Builder {
             return (1 << self.track_layers) - 1;
         }
         if pad.layers.contains(Layer::B_CU) { 1 << (self.track_layers - 1) } else { 1 }
-    }
-
-    /// The pad's copper around the part's origin, turned to the first pose.
-    fn pad_box(&self, f: &Footprint, base: Angle, pad: &Pad) -> Rect {
-        let on = if pad.layers.contains(Layer::F_CU) { Layer::F_CU } else { Layer::B_CU };
-        let shapes = pad_copper(pad, pad.stack.on(on), MAX_ERROR);
-        let mut points = Vec::new();
-        for s in &shapes {
-            let b = s.bounds();
-            points.extend([b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)]);
-        }
-        let hole = pad.drill.map_or(0, |d| d.size.x.max(d.size.y) / 2);
-        points.extend([pad.position - pt(hole, hole), pad.position + pt(hole, hole)]);
-        // Corners of a pad that lies aslant would be too far out if its box were turned back.
-        let level = (pad.angle.0 - f.transform.rotate.0 + base.0).rem_euclid(90.0) == 0.0;
-        if level && !shapes.is_empty() && f.transform.rotate.0.rem_euclid(90.0) != base.0.rem_euclid(90.0) {
-            let copper = pad.stack.on(on);
-            let own = Angle(pad.angle.0 - f.transform.rotate.0 + base.0);
-            let at = f.transform.invert(ecad_shape::item::pad_center(pad, copper)).rotated(base);
-            let half = pt(copper.size.x / 2, copper.size.y / 2).rotated(own);
-            return Rect::of([at - half, at + half]);
-        }
-        Rect::of(points.into_iter().map(|p| f.transform.invert(p).rotated(base)))
     }
 
     fn courtyard(&self, f: &Footprint, base: Angle, side: Layer) -> Vec<Rect> {
@@ -349,7 +349,7 @@ impl Builder {
         let mut loose = Vec::new();
         for (i, p) in f.pads.iter().enumerate() {
             let has_copper = !(p.layers & LayerSet::ALL_COPPER).is_empty() && p.kind != PadKind::Mechanical;
-            let size = self.pad_box(f, base, p);
+            let size = pad_box(f, base, p);
             let (front, back) = (p.layers.contains(Layer::F_CU), p.layers.contains(Layer::B_CU));
             // Others keep half a clearance themselves.
             let gap = if has_copper { self.half_clearance } else { self.half_clearance.max(self.hole_clearance - self.half_clearance) };

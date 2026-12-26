@@ -18,6 +18,7 @@ use crate::film::Watched;
 use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
+use crate::keep::Noted;
 use crate::kept::Kept;
 use crate::lay::Layouts;
 use crate::live::{DUSK, Live};
@@ -158,6 +159,7 @@ commands! {
     Paste "Paste" "Ctrl V",
     Delete "Delete" "Del",
     Lock "Lock or unlock" "Shift L",
+    Keep "Keep it here, or let it go" "Shift K",
     Pointer "Select and move" "Esc",
     Part "Place a part" "A",
     AddParts "Add downloaded parts…" "",
@@ -251,7 +253,7 @@ impl Command {
 
     pub(crate) fn is_for_board(self) -> bool {
         use Command::*;
-        matches!(self, Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline)
+        matches!(self, Lock | Keep | Front | Back | Copper | Default | OnFront | OnBack | Outline)
             || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
             || matches!(
                 self,
@@ -433,6 +435,7 @@ pub struct App {
     /// Finished boards to choose from, and the packages in the schematic that came with one.
     pub(crate) compared: Option<Compared>,
     pub(crate) along: Vec<Along>,
+    pub(crate) noted: Vec<Noted>,
     pub(crate) layers: crate::layers::Layers,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
@@ -553,6 +556,7 @@ impl App {
             layouts: Layouts::default(),
             compared: None,
             along: Vec::new(),
+            noted: Vec::new(),
             layers: Default::default(),
             arrival: None,
             adding: Adding::default(),
@@ -727,7 +731,7 @@ impl App {
         self.auto = Auto::default();
         self.whole = Whole::default();
         self.layouts = Layouts::default();
-        (self.compared, self.along) = Default::default();
+        (self.compared, self.along, self.noted) = Default::default();
         if !again {
             self.camera.jump(view, self.insets());
         }
@@ -974,6 +978,7 @@ impl App {
             Command::Swap => self.turn_or_flip(Step::Flip),
             Command::Delete => self.delete(),
             Command::Lock => self.lock_or_unlock(),
+            Command::Keep => self.keep_or_free(),
             Command::Edit => self.begin_with(&[]),
             Command::Value => self.begin_with(&[Setting::Value, Setting::Width, Setting::Words]),
             Command::Pointer => {
@@ -1563,6 +1568,7 @@ impl App {
             (_, Key::Tab) => Command::Switch,
             (_, Key::Letter('h')) => Command::Panels,
             (_, Key::Letter('j')) => Command::NextLoose,
+            (_, Key::Letter('k')) if mods.shift && !self.on_schematic() => Command::Keep,
             (_, Key::Letter('k')) => Command::Loose,
             (_, Key::Space) => {
                 self.space = true;
@@ -1634,6 +1640,7 @@ impl App {
         self.clash_marks();
         self.plan_lines();
         self.cross_out();
+        self.place_signs(window);
         self.draw_mark();
         self.draw_hand();
         self.guide_marks();

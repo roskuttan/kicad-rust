@@ -25,6 +25,7 @@ ecad-shape.workspace = true
 ecad-space.workspace = true
 ecad-tune.workspace = true
 rayon.workspace = true
+serde_json = "1"
 
 [lints]
 workspace = true

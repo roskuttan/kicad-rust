@@ -6,6 +6,7 @@ use crate::facts::{Link, Unit};
 use crate::icons::Icon;
 use crate::input::Key;
 use crate::joins::Joints;
+use crate::keep;
 use crate::line::Line;
 use crate::settings::{Control, Setting};
 use crate::theme;
@@ -151,7 +152,11 @@ impl Document {
             .collect();
         rows.extend(settings.into_iter().map(|(name, s)| Row {
             name: if name.is_empty() { "Layer".to_owned() } else { name },
-            value: self.common(&s, unit).unwrap_or_else(|| "different".to_owned()),
+            value: match self.common(&s, unit) {
+                Some(text) if s == Setting::Place => keep::words(&text, unit),
+                Some(text) => text,
+                None => "different".to_owned(),
+            },
             set: Some(s),
             usual: None,
         }));
@@ -173,7 +178,11 @@ impl App {
                 self.set(&what, new);
             }
             Control::Choose(options) => {
-                let chosen = options.iter().position(|o| *o == before).unwrap_or(0);
+                let now = match what {
+                    Setting::Place => keep::choice_of(&before),
+                    _ => &before,
+                };
+                let chosen = options.iter().position(|o| o == now).unwrap_or(0);
                 self.menu = Some(Menu { under, what, options, chosen, query: Line::default() });
             }
             control => {
@@ -207,9 +216,24 @@ impl App {
 
     /// Changes a setting of the selection. Gives `false` if that cannot be done.
     pub(crate) fn set(&mut self, what: &Setting, new: &str) -> bool {
+        if *what == Setting::Place { self.set_place(new) } else { self.set_directly(what, new) }
+    }
+
+    /// Lets one type a setting that has a list to choose from as well.
+    pub(crate) fn type_setting(&mut self, what: Setting, under: Area) {
+        let Some(doc) = &self.doc else { return };
+        let before = doc.common(&what, self.unit).unwrap_or_default();
+        let line = Line::new(before.clone());
+        self.panels = true;
+        self.typing = Some(Typing { what: Some(what), line, before, area: under });
+    }
+
+    pub(crate) fn set_directly(&mut self, what: &Setting, new: &str) -> bool {
         if self.refuses() {
             return false;
         }
+        let shifts = matches!(what, Setting::X | Setting::Y | Setting::Angle);
+        let held = if shifts { self.held(&self.picked()) } else { Vec::new() };
         let unit = self.unit;
         let Some(doc) = &mut self.doc else { return false };
         let targets = doc.selection.clone();
@@ -224,6 +248,9 @@ impl App {
         let rewired = rewired.and_then(|(p, b)| b.compare(&p.design, &p.nets).words(true));
         self.behind |= self.on_schematic();
         self.after_change();
+        if shifts {
+            self.keep_up(&format!("Change the {}", what.name()), held);
+        }
         if let Some(words) = rewired {
             self.tell(format!("{words}. Ctrl Z takes it back"), true);
         } else if taken {
@@ -430,7 +457,8 @@ impl App {
             self.ui.text(Area { w: column - 8.0, ..name }, Side::Left, &row.name, quiet);
             let mut field = Area::new(place.x, area.y + 2.0, place.w, FACT - 4.0);
             if is_typed(&row.set) {
-                self.field(field, "", theme::BODY);
+                let hint = if row.set == Some(Setting::Place) { keep::HINT } else { "" };
+                self.field(field, hint, theme::BODY);
                 continue;
             }
             let nothing = row.value.is_empty() || row.value == "different";
@@ -451,7 +479,9 @@ impl App {
                     begin = Some((s.clone(), field));
                 }
                 let sign = match s {
-                    Setting::Shape | Setting::Layer | Setting::Net => Some(Icon::Below),
+                    Setting::Shape | Setting::Layer | Setting::Net | Setting::Place => {
+                        Some(Icon::Below)
+                    }
                     _ if self.on_schematic() && *s == Setting::Field("Footprint".to_owned()) => {
                         Some(Icon::Search)
                     }
@@ -639,7 +669,10 @@ impl App {
             count as f32 * ROW
         });
         if take && let Some(option) = shown.get(menu.chosen) {
-            self.set(&menu.what, option);
+            match option == keep::TYPED {
+                true => self.type_setting(menu.what, menu.under),
+                false => drop(self.set(&menu.what, option)),
+            }
         } else if !done && (self.ui.input.pressed.is_none() || self.ui.hovers(area)) {
             self.menu = Some(menu);
         }
