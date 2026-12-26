@@ -66,6 +66,11 @@ impl Guide {
         self.due.is_some() || self.asked.is_some()
     }
 
+    /// Opens the card on what comes next.
+    pub(crate) fn show_next(&mut self) {
+        (self.shown, self.stage, self.chosen) = (true, None, None);
+    }
+
     /// Whether the line with the next thing to do is there.
     pub(crate) fn is_open(&self) -> bool {
         self.shown && self.path.is_some()

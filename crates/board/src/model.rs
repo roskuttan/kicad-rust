@@ -17,6 +17,20 @@ impl NetId {
     pub const NONE: NetId = NetId(0);
 }
 
+/// Boards that this one took the place of, or that took its place and were taken back.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Swaps {
+    pub before: Option<std::sync::Arc<Swap>>,
+    pub after: Option<std::sync::Arc<Swap>>,
+}
+
+/// The other board, and the name of the change between the two.
+#[derive(Clone, Debug)]
+pub(crate) struct Swap {
+    pub label: String,
+    pub board: Board,
+}
+
 /// A board. All positions are in board coordinates, including those of parts of footprints.
 ///
 /// Every item knows its node in [`Board::doc`], which still holds the whole file, so what this
@@ -69,6 +83,7 @@ pub struct Board {
     pub warnings: Vec<Warning>,
     pub(crate) names: Names,
     pub(crate) history: History,
+    pub(crate) swaps: Swaps,
     pub(crate) pictures: Pictures,
 }
 
@@ -179,7 +194,7 @@ impl Footprint {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PadKind {
     ThroughHole,
     Smd,
@@ -307,7 +322,7 @@ impl Track {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ViaKind {
     Through,
     Blind,

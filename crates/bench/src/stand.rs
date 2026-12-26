@@ -8,7 +8,7 @@ use ecad_board::NetId;
 use ecad_roles::value::{farads, number};
 use ecad_roles::{Kind, NetKind, PadRef};
 
-fn has(text: &str, words: &[&str]) -> bool {
+pub(crate) fn has(text: &str, words: &[&str]) -> bool {
     words.iter().any(|w| text.contains(w))
 }
 
@@ -128,7 +128,7 @@ fn has_warmth(text: &str) -> bool {
 }
 
 /// The voltage at 10 mA of a light of this colour, and whether the colour is known.
-fn light(text: &str) -> (f64, bool) {
+pub(crate) fn light(text: &str) -> (f64, bool) {
     let by = |words: &[&str]| {
         text.split(|c: char| !c.is_ascii_alphabetic()).any(|w| words.contains(&w))
             || words.iter().any(|w| w.len() > 3 && text.contains(w))
@@ -193,10 +193,34 @@ fn usual_pins(about: &str, count: usize) -> &'static [(&'static str, &'static st
 pub(crate) const RESISTORS: [&str; 4] =
     ["R_ARRAY", "R_NETWORK", "RESISTOR NETWORK", "RESISTOR ARRAY"];
 
-const PUSHED: [&str; 14] = [
+const PUSHED: [&str; 19] = [
     "PUSH", "TACT", "KEY", "BUTTON", "BTN", "RESET", "RST", "BOOT", "KMR", "SKRK", "EVQ", "PTS",
-    "B3F", "B3U",
+    "B3F", "B3U", "434", "430", "FSM", "TS-1", "SKQ",
 ];
+/// Those that stay where they are put.
+const STAYS: [&str; 9] = [
+    "SLID", "TOGGLE", "ROCKER", "SPDT", "DPDT", "DIP", "LATCH", "SWITCH_INV", "ONOFF",
+];
+
+/// Whether a switch is only closed while a finger is on it. If its name says nothing, one that a chip
+/// or a pull-up looks at is, and one that power goes through is not.
+pub(crate) fn is_pushed(v: &View, part: u32) -> bool {
+    let about = v.about(part);
+    if v.part_kind(part) == Kind::Jumper || has(&about, &STAYS) {
+        return false;
+    }
+    let nets = v.by_net(part, |_| true);
+    let is_read = |r: PadRef| {
+        let all = v.on(v.net(r)).iter().filter(|p| p.part != part);
+        let mut others = all.map(|p| (v.part_kind(p.part), is_supply_pin(&v.pin(*p)))).peekable();
+        v.kind(r) == NetKind::Signal
+            && others.peek().is_some()
+            && others.all(|(kind, is_supply)| {
+                matches!(kind, Kind::Chip | Kind::Resistor | Kind::Capacitor) && !is_supply
+            })
+    };
+    has(&about, &PUSHED) || nets.len() == 2 && nets.iter().any(|n| is_read(n[0]))
+}
 
 /// Builds the elements of the parts.
 pub(crate) struct Builder<'a> {
@@ -270,8 +294,8 @@ impl Builder<'_> {
             }
             Kind::NetTie => self.through(part, &pads, 0.001),
             Kind::Jumper => self.jumper(part, &about, &pads),
-            Kind::Switch => self.switch(part, &about, &pads),
-            Kind::Connector if is_switch => self.switch(part, &about, &pads),
+            Kind::Switch => self.switch(part, &pads),
+            Kind::Connector if is_switch => self.switch(part, &pads),
             Kind::Diode => self.diode(part, &about, &pads),
             Kind::Led => self.led(part, &about, &pads),
             Kind::Protection => {
@@ -354,9 +378,9 @@ impl Builder<'_> {
         }
     }
 
-    fn switch(&mut self, part: u32, about: &str, pads: &[PadRef]) {
+    fn switch(&mut self, part: u32, pads: &[PadRef]) {
         let v = self.view;
-        if has(about, &PUSHED) {
+        if is_pushed(&v, part) {
             return self.say(part, Grade::Guess, "taken as not pressed");
         }
         // A switch that stays where it is put, in a supply, turns the board on.

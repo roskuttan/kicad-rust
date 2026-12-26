@@ -18,6 +18,7 @@ use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
 use crate::kept::Kept;
 use crate::lay::Layouts;
+use crate::live::{DUSK, Live};
 use crate::looking::Looking;
 use crate::make::Making;
 use crate::make_part::NewPart;
@@ -46,6 +47,7 @@ use crate::theme;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
 use crate::variants::Variants;
+use crate::whole::Whole;
 use ecad_board::{Board, Layer, NetId};
 use ecad_compute::{Choice, Compute};
 use ecad_formats::Imported;
@@ -58,7 +60,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
 
 /// How far from a shape a click still counts, in points.
-const REACH: f64 = 4.0;
+pub(crate) const REACH: f64 = 4.0;
 /// How far the pointer may move during a click, in points.
 pub(crate) const STEADY: f64 = 4.0;
 pub(crate) const DOUBLE_CLICK: f64 = 0.35;
@@ -91,6 +93,8 @@ pub enum Request {
     Window,
     /// Wants a script to open, as `Event::File`. Starts in this folder.
     ChooseScript(Option<PathBuf>),
+    /// Wants the program of a processor, as `Event::File`. Starts in this folder.
+    ChooseProgram(Option<PathBuf>),
     /// Wants files with parts, each as `Event::File`.
     ChooseParts,
     /// Wants a folder with designs of another program, as `Event::File`.
@@ -196,6 +200,7 @@ commands! {
     Number "Number the parts" "Shift N",
     Check "Look for mistakes" "F7",
     Simulate "Power the board up, and see how warm it gets" "F10",
+    Live "Switch the board on and try it out" "F11",
     Usual "Choose the usual footprints for all parts" "Shift U",
     Tidy "Tidy up the page" "Shift T",
     Around "Draw what a chip needs, or join two" "Shift A",
@@ -243,7 +248,7 @@ impl Command {
                 self,
                 Track | Pair | Lengths | Route | Arrange | NextLoose | Loose | Make | Fill
             )
-            || self == Simulate
+            || matches!(self, Simulate | Live)
     }
 
     pub(crate) fn is_for_schematic(self) -> bool {
@@ -277,7 +282,8 @@ impl Command {
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
             || matches!(self, What | AddParts | Bring | MakePart | Guide | Script | Check)
-            || matches!(self, Route | Arrange | Look | Signal | Print | Simulate);
+            || matches!(self, Route | Arrange | Look | Signal | Print | Simulate)
+            || self == Live;
         !looks
     }
 
@@ -287,7 +293,8 @@ impl Command {
         let views = matches!(self, Fit | Flip | Front | Back | Copper | Default | Space | Switch)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack | Panels)
             || matches!(self, OpenSheet | SheetAbove | NextSheet | PreviousSheet | SelectNet)
-            || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer | Simulate);
+            || matches!(self, Loose | NextLoose | Check | Guide | Units | Pointer | Simulate)
+            || self == Live;
         views
             || matches!(self, New | Open | Window | Start | Search | Save | Copy | Reload)
             || matches!(
@@ -417,6 +424,7 @@ pub struct App {
     pub(crate) saving: Option<Option<Next>>,
     pub checks: Checks,
     pub power: Power,
+    pub live: Live,
     pub(crate) numbering: Option<Numbering>,
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
@@ -427,8 +435,8 @@ pub struct App {
     pub(crate) shelves: Shelves,
     /// The schematic was changed since the board was updated from it.
     pub(crate) behind: bool,
-    /// Once the board is updated, its new parts are to be placed and joined as well.
-    pub(crate) whole: bool,
+    /// The whole board is being made in one go.
+    pub(crate) whole: Whole,
     pub(crate) moving: Option<Moving>,
     /// About the tracks that are laid.
     pub(crate) advice: Advice,
@@ -525,6 +533,7 @@ impl App {
             saving: None,
             checks: Checks::default(),
             power: Power::default(),
+            live: Live::default(),
             numbering: None,
             made: None,
             chooser: None,
@@ -533,7 +542,7 @@ impl App {
             followed: None,
             shelves: Shelves::default(),
             behind: false,
-            whole: false,
+            whole: Whole::default(),
             moving: None,
             advice: Advice::default(),
             drawing: None,
@@ -680,8 +689,10 @@ impl App {
         self.doc = Some(doc);
         self.forget_checks();
         self.forget_power();
+        self.forget_live();
         self.saving = None;
         self.auto = Auto::default();
+        self.whole = Whole::default();
         self.layouts = Layouts::default();
         if !again {
             self.camera.jump(view, self.insets());
@@ -861,6 +872,9 @@ impl App {
         if !command.only_looks() && self.refuses() {
             return;
         }
+        if !command.only_looks() && !self.on_schematic() && self.whole_is_in_the_way() {
+            return;
+        }
         if command != Command::What {
             self.stop_asking();
         }
@@ -972,7 +986,7 @@ impl App {
             Command::Look => self.look_or_not(),
             Command::Switch => self.switch(),
             Command::Update => {
-                self.whole = false;
+                self.whole.wanted = false;
                 self.review_update();
             }
             Command::Whole => self.make_whole(),
@@ -989,8 +1003,12 @@ impl App {
                 if self.checks.open && self.power.open {
                     self.power_up_or_not();
                 }
+                if self.checks.open && self.live.open {
+                    self.plug_in_or_not();
+                }
             }
             Command::Simulate => self.power_up_or_not(),
+            Command::Live => self.plug_in_or_not(),
             Command::Fill => self.fill_copper(),
             Command::Route => self.route_all(),
             Command::Arrange => self.place_all(),
@@ -1100,10 +1118,12 @@ impl App {
         self.save_at_last();
         self.look_at_layouts();
         self.look_at_auto();
+        self.look_at_whole();
         self.finish_tidying();
         self.look_around();
         self.look_at_checks();
         self.look_at_power();
+        self.look_at_live();
         self.look_at_new_parts();
         self.look_at_bringing();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
@@ -1126,7 +1146,8 @@ impl App {
             Event::Press(b) => self.ui.input.pressed = Some(b),
             Event::Release(b) => self.ui.input.released = Some(b),
             Event::Wheel(notches) => {
-                if self.over_ui() {
+                if !self.over_ui() && self.turn_knob(notches) {
+                } else if self.over_ui() {
                     self.ui.input.scroll += notches as f32 * 60.0;
                 } else if let Some(p) = self.pointer {
                     if self.in_space() {
@@ -1137,7 +1158,8 @@ impl App {
                 }
             }
             Event::Scroll(by) => {
-                if self.over_ui() {
+                if !self.over_ui() && self.turn_knob(by[1] / 40.0) {
+                } else if self.over_ui() {
                     self.ui.input.scroll += by[1] as f32 / k;
                 } else if let Some(p) = self.pointer.filter(|_| self.ui.input.mods.command) {
                     if self.in_space() {
@@ -1194,6 +1216,9 @@ impl App {
             Event::FileOver(over) => self.file_over = over,
             Event::File(path) => {
                 self.file_over = false;
+                if ecad_bench::is_program(&path) {
+                    return self.take_program(path);
+                }
                 if path.extension().is_some_and(|e| e == "kern") {
                     return self.open_script(&path);
                 }
@@ -1255,6 +1280,7 @@ impl App {
             || self.asks_for_words()
             || self.scripts.has_focus()
             || self.power.is_typing()
+            || self.live.is_typing()
             || self.types_length()
             || self.new_part.open
     }
@@ -1307,6 +1333,8 @@ impl App {
             Key::Tab if is_alone || has_focus => self.ui.focus_next(mods.shift),
             Key::Up if has_focus => self.ui.focus_towards([0.0, -1.0]),
             Key::Down if has_focus => self.ui.focus_towards([0.0, 1.0]),
+            Key::Left if has_focus && self.ui.nudge(-0.05) => {}
+            Key::Right if has_focus && self.ui.nudge(0.05) => {}
             Key::Left if has_focus => self.ui.focus_towards([-1.0, 0.0]),
             Key::Right if has_focus => self.ui.focus_towards([1.0, 0.0]),
             Key::Down | Key::Right if self.is_at_start() && !asks => self.ui.focus_next(false),
@@ -1338,7 +1366,7 @@ impl App {
             return;
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
-        let types = self.power.is_typing() || self.types_length();
+        let types = self.power.is_typing() || self.live.is_typing() || self.types_length();
         if types && self.palette.is_none() && (!mods.command || clipboard) {
             return self.ui.input.keys.push(key);
         }
@@ -1476,6 +1504,7 @@ impl App {
             (_, Key::F8) => Command::Update,
             (_, Key::F9) => Command::Script,
             (_, Key::F(10)) => Command::Simulate,
+            (_, Key::F(11)) => Command::Live,
             (_, Key::Tab) => Command::Switch,
             (_, Key::Letter('h')) => Command::Panels,
             (_, Key::Letter('j')) => Command::NextLoose,
@@ -1542,6 +1571,7 @@ impl App {
         self.loose_lines();
         self.measured_way();
         self.mark_warmest();
+        self.draw_live(window);
         self.clash_marks();
         self.cross_out();
         self.draw_mark();
@@ -1587,7 +1617,7 @@ impl App {
                 self.drag = Some(Drag::Pan { last: p });
             }
             Some(Drag::Press { start }) if (p[0] - start[0]).hypot(p[1] - start[1]) > steady => {
-                if self.looks_only() {
+                if self.looks_only() || self.shows_live() {
                     // There is nothing to move, so the page itself does.
                     self.drag = Some(Drag::Pan { last: p });
                 } else if self.pull_wire(start) {
@@ -1662,6 +1692,9 @@ impl App {
     }
 
     fn click(&mut self, p: Point) {
+        if self.shows_live() {
+            return self.click_live(p);
+        }
         let steady = STEADY * self.ui.scale as f64;
         let before = self.last_click.take();
         let before = before.filter(|(_, q)| (p[0] - q[0]).hypot(p[1] - q[1]) <= steady);
@@ -1865,7 +1898,8 @@ impl App {
             }
             let moves = self.moving.is_some() || self.ghost().is_some_and(|g| g.is_on);
             let hovered = if moves { lit(0.4, 0.9) } else { lit(0.7, 0.55) };
-            let board = if focused { DIMMED } else { 1.0 };
+            let is_live = self.shows_live();
+            let board = if focused { DIMMED } else if is_live { DUSK } else { 1.0 };
             parts = [
                 (App::map_paints(), if has_map { 1.0 } else { 0.0 }),
                 (paints, board),
@@ -1917,6 +1951,7 @@ impl App {
         let own = self.time_to_look().into_iter().chain(self.time_to_refine());
         let own = own.chain(self.time_to_keep_scripts()).chain(self.time_to_count());
         let own = own.chain(self.time_to_keep_work()).chain(self.time_to_lay());
+        let own = own.chain(self.time_to_make());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }

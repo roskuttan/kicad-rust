@@ -6,7 +6,7 @@ use crate::item::Item;
 use crate::kind::Kind;
 use crate::known::Known;
 use crate::local::Facts;
-use crate::pattern::{matches, starts_ignoring_case};
+use crate::pattern::{is_pattern, matches, starts_ignoring_case};
 use crate::shapes::{Part, Shapes};
 use crate::value::Value;
 use ecad_board::{Board, Footprint, Layer, LayerSet, NetId, ViaKind};
@@ -17,7 +17,7 @@ use std::ops::Range;
 #[derive(Clone, Copy)]
 pub(crate) struct Context<'c, 'a> {
     pub board: &'a Board,
-    /// Its zones that have a name. The others may be many: teardrops have none.
+    /// Its zones that have a name, sorted by it. The others may be many: teardrops have none.
     pub named: &'c [Item<'a>],
     pub known: &'a Known,
     pub shapes: &'a dyn Shapes,
@@ -45,6 +45,36 @@ impl<'a> Context<'_, 'a> {
             Expr::Not(x) => f64::from(u8::from(self.number(x) == 0.0)),
             Expr::Binary(op, sides) => self.binary(*op, &sides.0, &sides.1),
             _ => self.value(e).number(),
+        }
+    }
+
+    /// The number if it is the same for all items of these sorts, see [`crate::sort::Sort`].
+    pub fn sure_number(&self, e: &'a Expr) -> Option<f64> {
+        let truth = |b: bool| f64::from(u8::from(b));
+        match e {
+            Expr::Not(x) => self.sure_number(x).map(|v| truth(v == 0.0)),
+            Expr::Binary(op @ (Op::And | Op::Or), sides) => {
+                let is = |e| self.sure_number(e).map(|v| v != 0.0);
+                let decides = *op == Op::Or;
+                match (is(&sides.0), is(&sides.1)) {
+                    (Some(l), _) if l == decides => Some(truth(decides)),
+                    (_, Some(r)) if r == decides => Some(truth(decides)),
+                    (Some(_), Some(_)) => Some(truth(!decides)),
+                    _ => None,
+                }
+            }
+            _ => e.is_about_sorts().then(|| self.number(e)),
+        }
+    }
+
+    /// Whether a condition holds for all items of these sorts, or for none.
+    pub fn surely_holds(&self, condition: &'a Expr) -> Option<bool> {
+        let is = |cx: &Context<'_, 'a>| cx.sure_number(condition).map(|v| v != 0.0);
+        let Some(b) = self.b else { return is(self) };
+        match (is(self), is(&Context { a: b, b: Some(self.a), ..*self })) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
         }
     }
 
@@ -292,8 +322,11 @@ impl<'a> Context<'_, 'a> {
         }
         let by_id = is_id(selector);
         if !by_id && !matches(selector, "") {
-            let fits = |z: &Item<'a>| matches!(z, Item::Zone(_, zone) if matches(selector, &zone.name));
-            return self.named.iter().any(|z| fits(z) && test(*z));
+            if !is_pattern(selector) {
+                let from = self.named.partition_point(|z| zone_name(z) < selector);
+                return self.named[from..].iter().take_while(|z| zone_name(z) == selector).any(|z| test(*z));
+            }
+            return self.named.iter().any(|z| matches(selector, zone_name(z)) && test(*z));
         }
         let fits = |zone: &ecad_board::Zone| {
             if by_id {
@@ -338,6 +371,13 @@ impl<'a> Context<'_, 'a> {
             tested = tested & layers;
         }
         !common.is_empty() && self.shapes.in_area(item, self.part, area, tested, poured)
+    }
+}
+
+pub(crate) fn zone_name<'a>(item: &Item<'a>) -> &'a str {
+    match item {
+        Item::Zone(_, z) => &z.name,
+        _ => "",
     }
 }
 

@@ -54,6 +54,16 @@ const ROUNDS: u64 = 4;
 /// parts, so that one layout is about as good as the best of several.
 const MANY: usize = 400;
 
+/// Boards of up to so many parts are made smaller while everything still gets connected.
+const SHRINKS: usize = 200;
+/// Each time by this, as long as tracks, vias and the like do not grow more than its sides shrink.
+const SMALLER: f64 = 0.86;
+
+/// The area of a new board, and nothing for one that is given.
+fn area(p: &Proposal) -> f64 {
+    p.outline.map_or(0.0, |r| r.size().0 as f64 * r.size().1 as f64)
+}
+
 /// Places and routes a board: searches layouts as [`arrange`] does, routes them, and searches others
 /// as long as none of them gets all connections. Gives the best ones with their tracks. If `watch` is
 /// stopped, this gives what is good so far, which is nothing while the first layouts are searched.
@@ -70,12 +80,11 @@ pub type Prepare<'a> = &'a (dyn Fn(&mut Board) -> Result<(), EditError> + Sync);
 pub fn place_and_route_with(
     board: &Board, roles: &Roles, options: &Options, compute: &Compute, watch: &Watch, prepare: Prepare,
 ) -> Result<Vec<Trial>, EditError> {
+    let count = board.footprints.len();
     let mut all: Vec<Trial> = Vec::new();
-    let is_large = board.footprints.len() > MANY;
-    for round in 0..if is_large { 1 } else { ROUNDS } {
-        let count = if is_large { 1 } else { options.count };
-        // If a small board is too tight, the next one is larger.
-        let room = options.room + 0.3 * round as f64;
+    let mut room = options.room;
+    for round in 0..if count > MANY { 1 } else { ROUNDS } {
+        let count = if count > MANY { 1 } else { options.count };
         let options = Options { seed: options.seed.wrapping_add(round), count, room, ..options.clone() };
         watch.begin("placing the parts");
         let search = || arrange(board, roles.clone(), &options, &|_| !watch.is_stopped());
@@ -83,10 +92,36 @@ pub fn place_and_route_with(
         if layouts.is_empty() {
             break;
         }
-        all.extend(try_with(board, layouts, compute, watch, prepare)?);
-        best_first(&mut all);
-        if all[0].left() == 0 || watch.is_stopped() {
+        let is_new = layouts.iter().all(|l| l.outline.is_some());
+        let is_complete = |all: &[Trial]| all.first().is_some_and(|t| t.left() == 0);
+        if is_complete(&all) {
+            // This is a try with a smaller board. Routing it takes the most time, so the estimate has
+            // to be good first.
+            let expected = |p: &Proposal| (p.report.wires + p.report.pulls) * area(p).sqrt();
+            let least = |all: &mut dyn Iterator<Item = f64>| all.fold(f64::INFINITY, f64::min);
+            let (old, new) = (least(&mut all.iter().map(|t| expected(&t.proposal))), least(&mut layouts.iter().map(expected)));
+            // Something else than the parts may decide how large it is.
+            if area(&layouts[0]) > 0.97 * area(&all[0].proposal) || new > old {
+                break;
+            }
+            let mut found = try_out_with(board, layouts, compute, watch, prepare)?;
+            let worth = |t: &Trial| t.cost() * area(&t.proposal).sqrt();
+            if !is_complete(&found) || worth(&found[0]) > worth(&all[0]) {
+                break;
+            }
+            found.retain(|t| t.left() == 0);
+            all = found;
+        } else {
+            all.extend(try_out_with(board, layouts, compute, watch, prepare)?);
+            best_first(&mut all);
+        }
+        if watch.is_stopped() {
             break;
+        }
+        match is_complete(&all) {
+            true if is_new && board.footprints.len() <= SHRINKS && room <= options.room => room *= SMALLER,
+            true => break,
+            false => room += 0.3,
         }
     }
     all.truncate(options.count.max(1));
@@ -96,10 +131,11 @@ pub fn place_and_route_with(
 /// Routes some layouts for a board at once and gives them back with their tracks, the best one first.
 /// If `watch` is stopped, they are compared by what is routed so far.
 pub fn try_out(board: &Board, layouts: Vec<Proposal>, compute: &Compute, watch: &Watch) -> Result<Vec<Trial>, EditError> {
-    try_with(board, layouts, compute, watch, &|_| Ok(()))
+    try_out_with(board, layouts, compute, watch, &|_| Ok(()))
 }
 
-fn try_with(
+/// The same, but each board is changed with `prepare` once its parts are placed.
+pub fn try_out_with(
     board: &Board, layouts: Vec<Proposal>, compute: &Compute, watch: &Watch, prepare: Prepare,
 ) -> Result<Vec<Trial>, EditError> {
     watch.begin("laying tracks");

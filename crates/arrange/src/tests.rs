@@ -169,7 +169,7 @@ fn undo_goes_back_exactly() {
 
 fn undo_goes_back_on(board: &Board) {
     let problem = Problem::new(board, Roles::of(board), &Options { both_sides: true, ..Options::default() });
-    let moves = Moves::new(&problem, true);
+    let moves = Moves::new(&problem);
     let mut random = Random::new(3);
     let mut now = State::new(&problem, anneal::scatter(&problem, &mut random));
     let mut change = Vec::new();
@@ -403,6 +403,42 @@ fn channels_look_alike() {
     assert!([apart[0], apart[1], last].iter().filter(|p| in_line(p)).count() >= 2, "{apart:?}");
 }
 
+#[test]
+fn circuits_on_one_page_repeat_too() {
+    // The same board, but each symbol is drawn on its own.
+    let mut text = channels().doc.write(Default::default());
+    for c in 1..=3 {
+        for kind in ["u", "c", "r", "v", "w"] {
+            text = text.replace(&format!("(path \"/sheet-{c}/{kind}\")"), &format!("(path \"/{kind}{c}\")"));
+        }
+    }
+    assert!(!text.contains("sheet-1"));
+    let mut board = Board::parse(text).unwrap();
+    let roles = Roles::of(&board);
+    let problem = Problem::new(&board, roles.clone(), &Options { move_connectors: true, ..Options::default() });
+    let teams = &problem.alike.teams;
+    assert_eq!(teams.len(), 1, "{teams:?}");
+    assert_eq!(teams[0].channels.len(), 3, "{teams:?}");
+    let mut names: Vec<&str> = teams[0].channels[1].iter().map(|&i| problem.parts[i as usize].reference.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["C2", "R2", "RV4", "RV5", "U2"]);
+
+    let best = arrange(&board, roles, &Options { count: 1, move_connectors: true, ..Options::default() }, &|_| true).remove(0);
+    assert!(best.no_room.is_empty());
+    board.edit("Place", |e| best.apply(e)).unwrap();
+    // Seen from its chip, each part is at the same place, however the channel is turned.
+    let seen = |chip: &str, part: &str| {
+        let at = |name: &str| board.footprint(name).unwrap().transform;
+        (at(chip).invert(at(part).translate), (at(part).rotate - at(chip).rotate).normalized())
+    };
+    for c in 2..=3 {
+        for (kind, one, other) in [("C", 1, c), ("R", 1, c), ("RV", 2, 2 * c), ("RV", 3, 2 * c + 1)] {
+            let (a, b) = (seen("U1", &format!("{kind}{one}")), seen(&format!("U{c}"), &format!("{kind}{other}")));
+            assert_eq!(a, b, "{kind}{other}");
+        }
+    }
+}
+
 /// A connector with two rows of pins along x at `rows`, drawn with `lines` and a courtyard around the pins.
 fn socket(lib: &str, name: &str, at: &str, rows: [f64; 2], pins: usize, lines: &[[f64; 4]]) -> String {
     let half = (pins / 2 - 1) as f64 * 0.4;
@@ -471,4 +507,80 @@ fn a_connector_goes_into_its_cage() {
     assert_eq!(cage.0, inner.0);
     // Pin 1 looks up in the connector's own drawing.
     assert_eq!((inner.1 + 90.0 - cage.1).rem_euclid(360.0), 0.0, "{cage:?} {inner:?}");
+}
+
+/// A chip with 10 by 10 balls whose supply comes in at its middle, and six capacitors for it.
+fn ball_grid(layers: &str) -> Board {
+    let pad = |number: String, x: f64, y: f64, size: f64, net: &str| {
+        format!(r#"(pad "{number}" smd rect (at {x} {y}) (size {size} {size}) (layers "F.Cu") (net "{net}"))"#)
+    };
+    let part = |lib: &str, name: &str, value: &str, at: &str, half: f64, pads: &str| format!(
+        r#"(footprint "{lib}" (layer "F.Cu") (at {at}) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS")) (property "Value" "{value}" (at 0 0) (layer "F.Fab"))
+        (fp_rect (start -{half} -{half}) (end {half} {half}) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd")) {pads})"#
+    );
+    let balls: String = (0..100).map(|i| {
+        let (x, y) = (i % 10, i / 10);
+        let net = match ((3..7).contains(&x) && (3..7).contains(&y), (x + y) % 2) {
+            (true, 0) => "+1V0".into(),
+            (true, _) => "GND".into(),
+            _ => format!("S{}", i / 2),
+        };
+        pad(format!("{}{}", (b'A' + y as u8) as char, x + 1), f64::from(x) * 0.8 - 3.6, f64::from(y) * 0.8 - 3.6, 0.4, &net)
+    }).collect();
+    let two = [pad("1".into(), -0.5, 0.0, 0.5, "+1V0"), pad("2".into(), 0.5, 0.0, 0.5, "GND")].concat();
+    let capacitors: String = (1..7).map(|i| part("Capacitor_SMD:C_0402", &format!("C{i}"), "100n", &format!("{i} 2"), 0.9, &two)).collect();
+    let chip = part("Package_BGA:BGA-100", "U1", "FPGA", "20 15", 4.5, &balls);
+    Board::parse(format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) {layers} (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+        (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts")) {chip}{capacitors})"#
+    )).unwrap()
+}
+
+#[test]
+fn capacitors_go_under_a_field_of_pins() {
+    let count_under = |layers: &str| {
+        let mut board = ball_grid(layers);
+        let found = arrange(&board, Roles::of(&board), &Options { count: 1, effort: 0.5, ..Options::default() }, &|_| true);
+        assert!(found[0].no_room.is_empty());
+        board.edit("Place", |e| found[0].apply(e)).unwrap();
+        let chip = board.footprints.iter().find(|f| f.reference() == "U1").unwrap();
+        assert_eq!(chip.side, ecad_board::Layer::F_CU);
+        board.footprints.iter().filter(|f| {
+            let d = f.transform.translate - chip.transform.translate;
+            f.side != chip.side && d.x.abs() < 4 * MM && d.y.abs() < 4 * MM
+        }).count()
+    };
+    assert_eq!(count_under(r#"(4 "In1.Cu" signal) (6 "In2.Cu" signal)"#), 6);
+    // With two layers the tracks from the pins need the room on the back.
+    assert_eq!(count_under(""), 0);
+}
+
+#[test]
+fn a_sensor_keeps_away_from_what_gets_hot() {
+    let part = |lib: &str, name: &str, value: &str, at: &str, more: &str, pins: [(&str, &str); 2]| {
+        let pads: String = pins.iter().enumerate().map(|(i, (net, function))| format!(
+            r#"(pad "{}" smd rect (at {} 0) (size 1 1.5) (layers "F.Cu") (net "{net}") (pinfunction "{function}"))"#, i + 1, i as f64 * 3.0 - 1.5,
+        )).collect();
+        format!(
+            r#"(footprint "{lib}" {more} (layer "F.Cu") (at {at}) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS")) (property "Value" "{value}" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -2.5 -1.5) (end 2.5 1.5) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd")) {pads})"#
+        )
+    };
+    let away = |value: &str, seed: u64| {
+        let mut board = Board::parse(format!(
+            r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+            (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts")) {} {} {})"#,
+            part("Connector_JST:Conn", "J1", "5V", "30 20", "(locked yes)", [("+5V", "+5V"), ("GND", "GND")]),
+            part("Resistor_SMD:R_2512", "R1", value, "5 5", "", [("+5V", ""), ("GND", "")]),
+            part("Package_TO_SOT_SMD:SOT-23", "U1", "TMP102", "6 6", "", [("+5V", "VCC"), ("GND", "GND")]),
+        )).unwrap();
+        let found = arrange(&board, Roles::of(&board), &Options { count: 1, seed, ..Options::default() }, &|_| true);
+        let why = &found[0].moves.iter().find(|m| m.reference == "U1").unwrap().reason;
+        assert_eq!(why.contains("away from R1"), value == "22", "{why}");
+        board.edit("Place", |e| found[0].apply(e)).unwrap();
+        place(&board, "R1").0.distance(place(&board, "U1").0) / f64::from(MM)
+    };
+    // 1.1 W, and nothing worth mentioning.
+    let (hot, cold) = (away("22", 1), away("100k", 1));
+    assert!(hot > 15.0 && hot > 2.0 * cold, "{hot} {cold}");
 }

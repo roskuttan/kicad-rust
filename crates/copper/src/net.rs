@@ -62,7 +62,7 @@ pub struct Hole {
     pub from: Layer,
     pub to: Layer,
     ohms: f64,
-    nodes: (u32, u32),
+    pub(crate) nodes: (u32, u32),
 }
 
 /// The copper of a net, ready for any currents.
@@ -85,15 +85,42 @@ pub struct Flow {
     pub apart: Vec<PadRef>,
 }
 
+/// The copper of a net on one layer, before it is said what it does to currents.
+pub(crate) struct Layered {
+    pub layer: Layer,
+    pub mesh: Mesh,
+    pub links: Vec<(u32, u32, f64)>,
+    /// The node of each square, and after those of each contact.
+    pub nodes: Vec<u32>,
+}
+
+/// The copper of a net, before it is said what it does to currents.
+pub(crate) struct Joints {
+    pub count: u32,
+    pub layers: Vec<Layered>,
+    /// Without their resistance.
+    pub holes: Vec<Hole>,
+    pub pads: HashMap<PadRef, u32>,
+}
+
+/// How fine the squares are.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Fine {
+    /// As fine as tracks need it.
+    Tracks,
+    /// The smallest ones have this side.
+    Side(Nm),
+}
+
 /// Groups that grow together.
 struct Groups(Vec<u32>);
 
 impl Groups {
-    fn new(count: usize) -> Groups {
+    pub fn new(count: usize) -> Groups {
         Groups((0..count as u32).collect())
     }
 
-    fn of(&mut self, i: u32) -> u32 {
+    pub fn of(&mut self, i: u32) -> u32 {
         let mut root = i;
         while self.0[root as usize] != root {
             root = self.0[root as usize];
@@ -105,7 +132,7 @@ impl Groups {
         root
     }
 
-    fn join(&mut self, a: u32, b: u32) {
+    pub fn join(&mut self, a: u32, b: u32) {
         let (a, b) = (self.of(a), self.of(b));
         self.0[a.max(b) as usize] = a.min(b);
     }
@@ -153,7 +180,7 @@ impl<'a> Picture<'a> {
     }
 
     /// The copper of a net on a layer, and how wide its narrowest track is.
-    fn copper(&self, items: &[Item<'a>], layer: Layer) -> (PolySet, Nm) {
+    pub(crate) fn copper(&self, items: &[Item<'a>], layer: Layer) -> (PolySet, Nm) {
         let mut out = PolySet::new();
         let mut narrowest = Nm::MAX;
         for &item in items.iter().filter(|i| i.layers(self.board).contains(layer)) {
@@ -173,6 +200,28 @@ impl<'a> Picture<'a> {
 
     /// The copper of a net at a temperature. `None` if there is none.
     pub fn net(&self, net: NetId, celsius: f64) -> Option<Net> {
+        let Joints { count, layers, mut holes, pads } = self.joints(net, Fine::Tracks)?;
+        let mut links: Vec<(u32, u32, f64)> = Vec::new();
+        let mut sheets = Vec::new();
+        for Layered { layer, mesh, links: own, mut nodes } in layers {
+            let bar = Bar { width: 1.0, thickness: self.stack.thickness(layer), is_inner: false };
+            let ohms = bar.ohms_per_mm(celsius);
+            let node = |n: u32| nodes[n as usize];
+            links.extend(own.iter().map(|&(a, b, value)| (node(a), node(b), value / ohms)));
+            nodes.truncate(mesh.squares.len());
+            sheets.push(Sheet { layer, mesh, ohms, nodes });
+        }
+        for h in &mut holes {
+            h.ohms = h.barrel.ohms(celsius);
+            links.push((h.nodes.0, h.nodes.1, 1.0 / h.ohms));
+        }
+        let (part, ground) = held(count, &links);
+        let solver = Solver::new(Web::new(count as usize, &links, ground));
+        Some(Net { net, sheets, holes, pads, part, solver })
+    }
+
+    /// The copper of a net with everything that hangs together in it. `None` if there is none.
+    pub(crate) fn joints(&self, net: NetId, fine: Fine) -> Option<Joints> {
         let board = self.board;
         let items: Vec<Item<'a>> = Item::all(board).filter(|i| i.net() == Some(net)).collect();
         let layers: Vec<Layer> = self.stack.copper.iter().map(|c| c.layer).collect();
@@ -219,7 +268,7 @@ impl<'a> Picture<'a> {
                         barrel,
                         from: above,
                         to: l,
-                        ohms: barrel.ohms(celsius),
+                        ohms: 0.0,
                         nodes: (joints - 1, joints),
                     });
                 }
@@ -239,9 +288,13 @@ impl<'a> Picture<'a> {
                 let box_size = |a: Nm, b: Nm| (f64::from(b) - f64::from(a)).max(0.0);
                 let area =
                     box_size(bounds.min.x, bounds.max.x) * box_size(bounds.min.y, bounds.max.y);
-                (f64::from(*narrowest) / ACROSS)
-                    .clamp(f64::from(FINEST), f64::from(STEP))
-                    .max((area / MOST_IN_BOX).sqrt())
+                let side = match fine {
+                    Fine::Side(side) => f64::from(side),
+                    Fine::Tracks => {
+                        (f64::from(*narrowest) / ACROSS).clamp(f64::from(FINEST), f64::from(STEP))
+                    }
+                };
+                side.max((area / MOST_IN_BOX).sqrt())
             })
             .collect();
         let mut edges: Vec<f64> = copper.iter().map(|c| outline(&c.0)).collect();
@@ -306,12 +359,9 @@ impl<'a> Picture<'a> {
             .collect();
 
         let mut count = joints;
-        let mut links: Vec<(u32, u32, f64)> = Vec::new();
-        let mut sheets = Vec::new();
+        let mut out = Vec::new();
         for (layer, mesh, numbers, joined) in meshes {
-            let bar = Bar { width: 1.0, thickness: self.stack.thickness(layer), is_inner: false };
-            let ohms = bar.ohms_per_mm(celsius);
-            let nodes: Vec<u32> = joined
+            let mut nodes: Vec<u32> = joined
                 .under
                 .iter()
                 .map(|&contact| {
@@ -322,39 +372,36 @@ impl<'a> Picture<'a> {
                     count - 1
                 })
                 .collect();
-            let node = |n: u32| {
-                let is_square = (n as usize) < nodes.len();
-                if is_square { nodes[n as usize] } else { numbers[n as usize - nodes.len()] }
-            };
-            links
-                .extend(joined.links.iter().map(|&(a, b, value)| (node(a), node(b), value / ohms)));
-            sheets.push(Sheet { layer, mesh, ohms, nodes });
+            nodes.extend(numbers);
+            out.push(Layered { layer, mesh, links: joined.links, nodes });
         }
         for h in &mut holes {
             h.nodes = (groups.of(h.nodes.0), groups.of(h.nodes.1));
-            links.push((h.nodes.0, h.nodes.1, 1.0 / h.ohms));
         }
-
-        // Each piece of copper is held at one place, through which nothing flows in the end.
-        let mut pieces = Groups::new(count as usize);
-        let mut all = vec![0.0; count as usize];
-        for &(a, b, value) in links.iter().filter(|l| l.0 != l.1) {
-            pieces.join(a, b);
-            all[a as usize] += value;
-            all[b as usize] += value;
-        }
-        let part: Vec<u32> = (0..count).map(|i| pieces.of(i)).collect();
-        let ground = (0..count as usize)
-            .map(|i| match (part[i] as usize == i, all[i] > 0.0) {
-                (true, true) => all[i],
-                (true, false) => 1.0,
-                _ => 0.0,
-            })
-            .collect();
         let pads = pads.into_iter().map(|(pad, joint)| (pad, groups.of(joint))).collect();
-        let solver = Solver::new(Web::new(count as usize, &links, ground));
-        Some(Net { net, sheets, holes, pads, part, solver })
+        Some(Joints { count, layers: out, holes, pads })
     }
+}
+
+/// Which nodes hang together, and the way to ground of each node: each piece of copper is held at
+/// one place, through which nothing flows in the end.
+fn held(count: u32, links: &[(u32, u32, f64)]) -> (Vec<u32>, Vec<f64>) {
+    let mut pieces = Groups::new(count as usize);
+    let mut all = vec![0.0; count as usize];
+    for &(a, b, value) in links.iter().filter(|l| l.0 != l.1) {
+        pieces.join(a, b);
+        all[a as usize] += value;
+        all[b as usize] += value;
+    }
+    let part: Vec<u32> = (0..count).map(|i| pieces.of(i)).collect();
+    let ground = (0..count as usize)
+        .map(|i| match (part[i] as usize == i, all[i] > 0.0) {
+            (true, true) => all[i],
+            (true, false) => 1.0,
+            _ => 0.0,
+        })
+        .collect();
+    (part, ground)
 }
 
 impl Net {

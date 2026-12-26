@@ -23,9 +23,11 @@
 
 pub mod alike;
 pub mod anneal;
+mod circuits;
 pub mod cover;
 pub mod edge;
 pub mod frame;
+pub mod heat;
 pub mod labels;
 pub mod measure;
 pub mod moves;
@@ -41,7 +43,7 @@ pub mod unit;
 
 pub use measure::Report;
 pub use proposal::{PartMove, Proposal, old_tracks};
-pub use trial::{Prepare, Trial, place_and_route, place_and_route_with, try_out};
+pub use trial::{Prepare, Trial, place_and_route, place_and_route_with, try_out, try_out_with};
 
 use anneal::{Found, Plan, Start, search};
 use ecad_board::Board;
@@ -64,7 +66,8 @@ pub struct Options {
     pub stay: HashSet<NodeId>,
     /// Also move connectors, switches and batteries that are on the board already.
     pub move_connectors: bool,
-    /// Parts may go to the other side of the board.
+    /// All parts may go to the other side of the board. Otherwise only capacitors do, to be right under
+    /// a chip with a field of pins.
     pub both_sides: bool,
     /// How much larger than its parts a board gets that nobody drew an edge for. Boards of people lie
     /// around 1.8.
@@ -134,12 +137,12 @@ pub fn place_near(board: &Board, roles: Roles, part: NodeId, pad: usize, target:
     let i = problem.parts.iter().position(|p| p.node == part && !p.is_fixed)?;
     let pin = problem.parts[i].pads.iter().position(|&p| p as usize == pad)?;
     let mut state = State::new(&problem, problem.parts.iter().map(|p| p.home).collect());
-    let place = spot::spot_near(&mut state, i, pin, target, false)?;
+    let place = spot::spot_near(&mut state, i, pin, target)?;
     Some((place.at, problem.parts[i].angle_at(place)))
 }
 
 fn find(problem: &Problem, options: &Options, start: Start, goes_on: Progress) -> Vec<Proposal> {
-    let moves = Moves::new(problem, options.both_sides);
+    let moves = Moves::new(problem);
     let parts = moves.movable.len() as f64;
     if moves.movable.is_empty() {
         return Vec::new();

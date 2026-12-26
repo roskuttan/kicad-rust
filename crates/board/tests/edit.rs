@@ -250,3 +250,38 @@ fn what_follows_from_a_change_is_undone_with_it() {
     b.edit_along("Three", |e| e.translate(&t, pt(9, 0))).unwrap();
     assert_eq!((b.next_undo(), b.next_redo()), (Some("Three"), None));
 }
+
+#[test]
+fn a_board_that_takes_the_place_of_another_goes_with_one_undo() {
+    let part = r#"(gr_text "HI" (at 1 1) (layer "F.SilkS") (effects (font (size 1 1))))"#;
+    let texts = |b: &Board| b.texts.len();
+    let mut old = Board::blank();
+    old.edit("One", |e| e.add(part)).unwrap();
+    old.edit("Two", |e| e.add(part)).unwrap();
+    old.undo();
+
+    let mut new = Board::blank();
+    for _ in 0..3 {
+        new.edit("Step", |e| e.add(part)).unwrap();
+    }
+    let mut b = new.in_place_of(old, "All at once");
+    assert_eq!((texts(&b), b.next_undo()), (3, Some("All at once")));
+    // What follows from it belongs to it.
+    b.edit_along("Follows", |e| e.add(part)).unwrap();
+    assert_eq!(b.next_undo(), Some("All at once"));
+    b.edit("Later", |e| e.add(part)).unwrap();
+    assert_eq!(b.undo().as_deref(), Some("Later"));
+    assert_eq!(b.undo().as_deref(), Some("All at once"));
+    // What was undone before that is gone, and the way on leads to the new board.
+    assert_eq!((texts(&b), b.next_undo(), b.next_redo()), (1, Some("One"), Some("All at once")));
+    b.undo();
+    assert_eq!((texts(&b), b.redo().as_deref()), (0, Some("One")));
+    assert_eq!(b.redo().as_deref(), Some("All at once"));
+    assert_eq!((texts(&b), b.next_redo()), (4, Some("Later")));
+    b.redo();
+    assert_eq!(texts(&b), 5);
+    b.undo();
+    b.undo();
+    b.edit("Another way", |e| e.add(part)).unwrap();
+    assert_eq!(b.next_redo(), None);
+}

@@ -32,6 +32,8 @@ mod guard;
 mod heat;
 mod input;
 mod known;
+mod live;
+mod noise;
 mod note;
 mod pins;
 mod report;
@@ -46,6 +48,11 @@ pub use copper::{Copper, Losses, Mostly, Reached, Way};
 pub use drive::Switched;
 pub use element::{Curve, Does, Element, End};
 pub use input::Input;
+pub use ecad_mcu::{Firmware, read as read_firmware};
+pub use live::{
+    Doing, Drive, Hand, Light, Live, Loose, Processor, Told, Touch, Trace, is_program, programs_near,
+};
+pub use noise::{ABOVE, Hum, Noise, Quiet, Ripple};
 pub use note::{During, Note};
 pub use pins::pins;
 pub use report::{Fed, Hot, Rail, Report, Runs, all_pins, filled};

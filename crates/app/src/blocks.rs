@@ -26,7 +26,7 @@ const NAMES: f32 = 120.0;
 
 /// Something to do, one row of the list.
 #[derive(Clone, Debug)]
-enum Deed {
+pub(crate) enum Deed {
     /// Turns what is selected into a block with the name that was typed.
     Make,
     /// The sheet of the selected box.
@@ -68,8 +68,6 @@ impl Blocks {
     }
 
     fn deeds(&self, pages: &Pages) -> Vec<Deed> {
-        let typed = self.query.text().trim().to_lowercase();
-        let fits = |name: &str| name.to_lowercase().contains(&typed);
         let mut out = Vec::new();
         if self.parts > 0 {
             out.push(Deed::Make);
@@ -81,32 +79,41 @@ impl Blocks {
         if self.parts > 0 {
             return out;
         }
-        let mut again: Vec<(usize, String, usize)> = Vec::new();
-        for (i, s) in pages.design.sheets.iter().enumerate().skip(1) {
-            match again.iter_mut().find(|a| a.0 == s.page) {
-                Some(a) => a.2 += 1,
-                None => again.push((s.page, pages.sheet_name(i).to_owned(), 1)),
-            }
-        }
-        // The page that is shown cannot be in itself.
-        again.retain(|a| a.0 != pages.design.sheets[pages.sheet].page && fits(&a.1));
-        out.extend(again.into_iter().map(|(page, name, uses)| Deed::Again { page, name, uses }));
-        let mine = self.mine.iter().filter(|k| fits(&k.name) || fits(&k.description));
-        out.extend(mine.cloned().map(Deed::Mine));
-        for data in [false, true] {
-            let ready = ready::usb_c(UsbC { data });
-            if fits(&ready.title) || fits(&ready.summary) {
-                out.push(Deed::Ready(Box::new(ready)));
-            }
-        }
-        match supply(&typed) {
-            Some(Ok(ready)) => out.push(Deed::Ready(Box::new(ready))),
-            Some(Err(why)) => out.push(Deed::Unready(why)),
-            None if SUPPLY.contains(&*typed) => out.push(Deed::Unready(HINT.to_owned())),
-            None => {}
-        }
+        out.extend(to_use(pages, &self.mine, self.query.text()));
         out
     }
+}
+
+/// The blocks that can be put on the page and go with what is typed.
+pub(crate) fn to_use(pages: &Pages, mine: &[Kept], typed: &str) -> Vec<Deed> {
+    let typed = typed.trim().to_lowercase();
+    let fits = |name: &str| name.to_lowercase().contains(&typed);
+    let mut out = Vec::new();
+    let mut again: Vec<(usize, String, usize)> = Vec::new();
+    for (i, s) in pages.design.sheets.iter().enumerate().skip(1) {
+        match again.iter_mut().find(|a| a.0 == s.page) {
+            Some(a) => a.2 += 1,
+            None => again.push((s.page, pages.sheet_name(i).to_owned(), 1)),
+        }
+    }
+    // The page that is shown cannot be in itself.
+    again.retain(|a| a.0 != pages.design.sheets[pages.sheet].page && fits(&a.1));
+    out.extend(again.into_iter().map(|(page, name, uses)| Deed::Again { page, name, uses }));
+    let mine = mine.iter().filter(|k| fits(&k.name) || fits(&k.description));
+    out.extend(mine.cloned().map(Deed::Mine));
+    for data in [false, true] {
+        let ready = ready::usb_c(UsbC { data });
+        if fits(&ready.title) || fits(&ready.summary) {
+            out.push(Deed::Ready(Box::new(ready)));
+        }
+    }
+    match supply(&typed) {
+        Some(Ok(ready)) => out.push(Deed::Ready(Box::new(ready))),
+        Some(Err(why)) => out.push(Deed::Unready(why)),
+        None if SUPPLY.contains(&*typed) => out.push(Deed::Unready(HINT.to_owned())),
+        None => {}
+    }
+    out
 }
 
 /// What a search for a supply can say.
@@ -149,6 +156,23 @@ fn count(n: usize, one: &str) -> String {
 }
 
 impl App {
+    /// Puts a block on the page that was found among the parts. If that does not work, the list of
+    /// blocks says why.
+    pub(crate) fn use_block(&mut self, deed: &Deed, typed: &str, near: Option<Pt>) {
+        if self.refuses() {
+            return;
+        }
+        self.select(Vec::new());
+        self.open_blocks();
+        let Some(mut b) = self.blocks.take() else { return };
+        b.query.insert(typed);
+        b.near = near;
+        if let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) {
+            b.found = b.deeds(pages);
+        }
+        self.do_with_block(b, deed);
+    }
+
     /// Opens the list of blocks for what is selected.
     pub(crate) fn open_blocks(&mut self) {
         if self.refuses() {
@@ -329,7 +353,7 @@ impl App {
     }
 
     /// The parts of a ready block and why they are there, in lines with a name each.
-    fn details(&mut self, deed: Option<&Deed>, w: f32) -> Vec<(String, String)> {
+    pub(crate) fn block_details(&mut self, deed: Option<&Deed>, w: f32) -> Vec<(String, String)> {
         let Some(Deed::Ready(ready)) = deed else { return Vec::new() };
         let mut out = Vec::new();
         let style = text(theme::SMALL, theme::TEXT);
@@ -375,7 +399,7 @@ impl App {
         let w = 560.0f32.min(window.w - 24.0);
         let rows = deeds.len().clamp(1, MOST) as f32 * ROW;
         let foot = if b.trouble.is_some() { 38.0 } else { 0.0 };
-        let details = self.details(deeds.get(b.chosen), w - 36.0);
+        let details = self.block_details(deeds.get(b.chosen), w - 36.0);
         let more = if details.is_empty() { 0.0 } else { details.len() as f32 * LINE + 24.0 };
         let h = FIELD + 12.0 + rows + foot + more;
         let area = Area::new((window.w - w) / 2.0, (window.h * 0.2).max(12.0), w, h);
@@ -459,6 +483,44 @@ fn placed(name: &str, put: Put) -> (Vec<usize>, Option<NodeId>, String) {
     (put.changed, Some(put.symbol), format!("Placed {name} with {parts}. Ctrl Z takes it back"))
 }
 
+impl Deed {
+    /// Whether it is surely what someone who typed this looks for, rather than a part.
+    pub fn is_meant(&self, typed: &str) -> bool {
+        let typed = typed.trim().to_lowercase();
+        let begins = |name: &str| typed.len() > 1 && name.to_lowercase().starts_with(&typed);
+        match self {
+            Deed::Again { name, .. } => begins(name),
+            Deed::Mine(kept) => begins(&kept.name),
+            // Such as 12V to 3.3V 1A.
+            Deed::Ready(_) => typed.starts_with(|c: char| c.is_ascii_digit()),
+            Deed::Make | Deed::Keep(_) | Deed::Unready(_) => false,
+        }
+    }
+
+    /// What a row says about a block that can be used, and more about it below.
+    pub fn words(&self) -> (String, String) {
+        match self {
+            Deed::Make | Deed::Keep(_) => Default::default(),
+            Deed::Again { name, uses, .. } => {
+                let note = match uses {
+                    1 => "In this design. A change to one changes all".to_owned(),
+                    n => format!("{n} times in this design. A change to one changes all"),
+                };
+                (name.clone(), note)
+            }
+            Deed::Mine(k) => {
+                let more = if k.description.is_empty() { "" } else { ". " };
+                (k.name.clone(), format!("Yours{more}{}", k.description))
+            }
+            Deed::Ready(r) => {
+                let own = r.summary.strip_prefix(&format!("{}: ", r.title));
+                (r.title.clone(), own.unwrap_or(&r.summary).to_owned())
+            }
+            Deed::Unready(why) => ("Supply".to_owned(), why.clone()),
+        }
+    }
+}
+
 impl Blocks {
     /// What a row says, and more about it below.
     fn words(&self, deed: &Deed) -> (String, String) {
@@ -481,22 +543,7 @@ impl Blocks {
                     "Then it is in this list in all your projects".to_owned(),
                 )
             }
-            Deed::Again { name, uses, .. } => {
-                let note = match uses {
-                    1 => "In this design. A change to one changes all".to_owned(),
-                    n => format!("{n} times in this design. A change to one changes all"),
-                };
-                (name.clone(), note)
-            }
-            Deed::Mine(k) => {
-                let more = if k.description.is_empty() { "" } else { ". " };
-                (k.name.clone(), format!("Yours{more}{}", k.description))
-            }
-            Deed::Ready(r) => {
-                let own = r.summary.strip_prefix(&format!("{}: ", r.title));
-                (r.title.clone(), own.unwrap_or(&r.summary).to_owned())
-            }
-            Deed::Unready(why) => ("Supply".to_owned(), why.clone()),
+            _ => deed.words(),
         }
     }
 }

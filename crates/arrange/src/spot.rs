@@ -1,6 +1,7 @@
 //! The best free place for one part, found by looking at all of them.
 
-use crate::problem::{Place, Problem, shifted};
+use crate::alike::along;
+use crate::problem::{Place, Problem, Shape, shifted};
 use crate::state::{SLACK, State};
 use ecad_geom::{Nm, Pt, Rect, pt};
 
@@ -22,7 +23,7 @@ struct Taken {
 
 impl Taken {
     /// Without some parts.
-    fn new(state: &State, except: &[(usize, Pt)], from: Pt, cell: Nm, columns: usize, rows: usize) -> Taken {
+    fn new(state: &State, except: &[(usize, u8)], from: Pt, cell: Nm, columns: usize, rows: usize) -> Taken {
         let mut taken = Taken { from, cell, columns, rows, sums: Default::default() };
         let problem = state.problem;
         for side in 0..2 {
@@ -70,32 +71,36 @@ impl Taken {
 }
 
 /// Finds places where a part is in nobody's way, the best ones for its short connections. `rate`
-/// says what a place costs. `mates` move along, each as far from the part as now.
-fn free_places(state: &mut State, i: usize, mates: &[u32], poses: &[u8], rate: impl Fn(&State, Place) -> f64) -> Vec<(f64, Place)> {
+/// says what a place costs. `mates` move along, each one in its
+/// own channel, which may be turned.
+fn free_places(state: &mut State, i: usize, mates: &[(u32, u8)], poses: &[u8], rate: impl Fn(&State, Place) -> f64) -> Vec<(f64, Place)> {
     let problem = state.problem;
     let bounds = problem.region.bounds;
     let (w, h) = bounds.size();
     let step = ((w.max(h) as Nm / MOST) / STEP + 1) * STEP;
     let mut best: Vec<(f64, Place)> = Vec::new();
     let own = state.places[i].at;
-    let all: Vec<(usize, Pt)> = std::iter::once((i, pt(0, 0)))
-        .chain(mates.iter().map(|&j| (j as usize, state.places[j as usize].at - own))).collect();
+    let all: Vec<(usize, u8)> = std::iter::once((i, 0)).chain(mates.iter().map(|&(j, q)| (j as usize, q))).collect();
+    let start: Vec<Place> = all.iter().map(|a| state.places[a.0]).collect();
     let round = |v: Nm| v.div_euclid(step) * step;
     let from = pt(round(bounds.min.x), round(bounds.min.y));
     let taken = Taken::new(state, &all, from, step, (w as Nm / step) as usize + 2, (h as Nm / step) as usize + 2);
     for &pose in poses {
-        let shape = &problem.parts[i].shapes[pose as usize];
+        // Copies have the same drawing.
+        let shapes: Vec<&Shape> = all.iter().map(|&(_, q)| &problem.parts[i].shapes[usize::from((pose & 4) | ((pose + q) & 3))]).collect();
         for y in (from.y..=bounds.max.y).step_by(step as usize) {
             for x in (from.x..=bounds.max.x).step_by(step as usize) {
                 let place = Place { at: pt(x, y), pose };
-                let is_inside = |by: Pt| {
-                    shape.inside.iter().all(|(side, r)| problem.region.outside(*side as usize, &shifted(r, place.at + by)) == 0)
+                let is_inside = |shape: &Shape, at: Pt| {
+                    shape.inside.iter().all(|(side, r)| problem.region.outside(*side as usize, &shifted(r, at)) == 0)
                 };
-                let is_taken = |by: Pt| {
-                    (0..2).any(|side| shape.boxes[side].iter().any(|r| taken.hits(side, &shifted(r, place.at + by))))
+                let is_taken = |shape: &Shape, at: Pt| {
+                    (0..2).any(|side| shape.boxes[side].iter().any(|r| taken.hits(side, &shifted(r, at))))
                 };
-                let is_good = all.iter().all(|a| is_inside(a.1) && !is_taken(a.1));
-                if !is_good || !all.iter().all(|&(j, by)| state.is_free(j, Place { at: place.at + by, pose })) {
+                let by = place.at - own;
+                let there = |k: usize| along(start[k], by, pose, all[k].1);
+                let is_good = (0..all.len()).all(|k| is_inside(shapes[k], there(k).at) && !is_taken(shapes[k], there(k).at));
+                if !is_good || !(0..all.len()).all(|k| state.is_free(all[k].0, there(k))) {
                     continue;
                 }
                 let cost = rate(state, place);
@@ -129,16 +134,17 @@ fn wires(state: &State, i: usize, place: Place) -> f64 {
 
 /// The best free place of a part among all others, or `None` if there is no room for it. `mates` move
 /// along. Gives the whole change.
-pub fn best_spot(state: &mut State, i: usize, mates: &[u32], both_sides: bool) -> Option<Vec<(u32, Place)>> {
+pub fn best_spot(state: &mut State, i: usize, mates: &[(u32, u8)]) -> Option<Vec<(u32, Place)>> {
     let own = state.places[i].pose & 4;
-    let poses: Vec<u8> = (0..8).filter(|p| both_sides || p & 4 == own).collect();
+    let may_flip = state.problem.parts[i].flip.is_some();
+    let poses: Vec<u8> = (0..8).filter(|p| may_flip || p & 4 == own).collect();
     let rate = |s: &State, place: Place| s.pulls_at(i, place) + wires(s, i, place);
     let near = free_places(state, i, mates, &poses, rate);
     let (old, overlap) = (state.places[i].at, state.cost.overlap);
     let mut best: Option<(f64, Vec<(u32, Place)>)> = None;
     for (_, place) in near {
-        let along = |&j: &u32| (j, Place { at: state.places[j as usize].at + (place.at - old), pose: place.pose });
-        let change: Vec<(u32, Place)> = std::iter::once((i as u32, place)).chain(mates.iter().map(along)).collect();
+        let follow = |&(j, q): &(u32, u8)| (j, along(state.places[j as usize], place.at - old, place.pose, q));
+        let change: Vec<(u32, Place)> = std::iter::once((i as u32, place)).chain(mates.iter().map(follow)).collect();
         let cost = state.try_places(&change);
         // Copies of the part may be in each other's way.
         let is_free = mates.is_empty() || cost.overlap <= overlap;
@@ -152,9 +158,9 @@ pub fn best_spot(state: &mut State, i: usize, mates: &[u32], both_sides: bool) -
 }
 
 /// The free place where a pin of a part is nearest to a point.
-pub fn spot_near(state: &mut State, i: usize, pin: usize, target: Pt, both_sides: bool) -> Option<Place> {
+pub fn spot_near(state: &mut State, i: usize, pin: usize, target: Pt) -> Option<Place> {
     let own = state.places[i].pose & 4;
-    let poses: Vec<u8> = (0..8).filter(|p| both_sides || p & 4 == own).collect();
+    let poses: Vec<u8> = (0..8).filter(|p| p & 4 == own).collect();
     let shapes = &state.problem.parts[i].shapes;
     let rate = |s: &State, place: Place| {
         let at = shapes[place.pose as usize].pins[pin].at + place.at;
@@ -166,7 +172,7 @@ pub fn spot_near(state: &mut State, i: usize, pin: usize, target: Pt, both_sides
 
 /// Finds free places for the parts that are in the way or not on the board, the large ones first.
 /// Those that find none stay. Ends early when `goes_on` says so.
-pub fn make_legal(problem: &Problem, state: &mut State, both_sides: bool, goes_on: &dyn Fn() -> bool) {
+pub fn make_legal(problem: &Problem, state: &mut State, goes_on: &dyn Fn() -> bool) {
     for _ in 0..3 {
         if state.cost.is_legal() {
             return;
@@ -182,11 +188,11 @@ pub fn make_legal(problem: &Problem, state: &mut State, both_sides: bool, goes_o
             if !is_bad(state, i) {
                 continue;
             }
-            let mates: Vec<u32> = problem.alike.mates(i).collect();
-            let mut change = best_spot(state, i, &mates, both_sides);
+            let mates: Vec<(u32, u8)> = problem.alike.mates(i, &state.places).collect();
+            let mut change = best_spot(state, i, &mates);
             if change.is_none() && !mates.is_empty() {
                 // Rather not alike than in the way.
-                change = best_spot(state, i, &[], both_sides);
+                change = best_spot(state, i, &[]);
             }
             if let Some(change) = change {
                 state.try_places(&change);

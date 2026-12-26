@@ -5,14 +5,21 @@
 //! With `TELL=1` in the environment it also says what each tip is about.
 
 use ecad_advice::Advisor;
+use ecad_bench::{Bench, Settings, Work};
 use ecad_board::{Board, Layer};
 use ecad_drc::{Kind, Severity};
 use ecad_guide::Level;
-use ecad_rules::Rules;
+use ecad_heat::Body;
+use ecad_intent::Intent;
+use ecad_rules::{NoShapes, Rules};
 use ecad_shape::Places;
 use ecad_shape::closed::board_area;
 use std::collections::BTreeMap;
 use std::error::Error;
+use ecad_arrange::{Options, heat::minds, measure::measure, problem::Problem, state::State};
+use ecad_roles::{BondKind, Drawn, Roles};
+use ecad_schematic::Design;
+use std::path::Path;
 
 /// What was counted, by name.
 type Counts = Vec<(String, f64)>;
@@ -36,6 +43,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// How much warmer than the air parts get if all chips take their most: those that mind it, at their
+/// place on the board, and the warmest one inside.
+fn warmth(board: &Board, roles: &Roles, add: &mut dyn FnMut(&str, f64)) {
+    let intent = Intent::of(board, roles, &Rules::load(board, &NoShapes));
+    let settings = Settings::default();
+    let bench = Bench::new(board, roles, &intent, &settings);
+    let (Ok(mut state), Some(body)) = (bench.run(Work::Most), Body::new(board)) else { return };
+    let warmth = bench.warm(&body, &mut state, None);
+    let mind = board.footprints.iter().zip(&roles.parts).filter(|(f, r)| minds(f, r.kind).is_some());
+    let above: Vec<f64> = mind.filter_map(|(f, _)| {
+        Some(warmth.at(&body, f.transform.translate, f.side)? - settings.around)
+    }).collect();
+    add("parts that mind warmth", above.len() as f64);
+    add("tenths of a degree above the air there", 10.0 * above.iter().sum::<f64>() / above.len().max(1) as f64);
+    let hot = (0..roles.parts.len() as u32).map(|p| bench.celsius(&state, p)).fold(settings.around, f64::max);
+    add("tenths of a degree above the air in the warmest part", 10.0 * (hot - settings.around));
+}
+
 fn look(path: &str) -> Result<Counts, Box<dyn Error>> {
     let mut board = Board::open(path.as_ref())?;
     let poured = ecad_fill::refill(board.clone());
@@ -54,6 +79,14 @@ fn look(path: &str) -> Result<Counts, Box<dyn Error>> {
     let is_area = |net| board.zones.iter().any(|z| z.net == net);
     let of_signals = board.vias.iter().filter(|v| !is_area(v.net)).count();
     add("vias of nets without an area", of_signals as f64);
+
+    let hints = Design::load(&Path::new(path).with_extension("kicad_sch")).map(|d| Drawn::of(&d)).unwrap_or_default();
+    let problem = Problem::new(&board, Roles::with_hints(&board, &hints), &Options { keep_angles: true, move_connectors: true, ..Options::default() });
+    let mut state = State::new(&problem, problem.parts.iter().map(|p| p.start).collect());
+    let near = measure(&problem, &mut state).reach(&[BondKind::Decoupling]);
+    add("micrometres from capacitors to their pins", 1000.0 * near.unwrap_or(0.0));
+
+    warmth(&board, &problem.roles, &mut add);
 
     let mut pads = vec![0usize; board.nets.len()];
     parts().flat_map(|f| &f.pads).for_each(|p| pads[p.net.0 as usize] += 1);

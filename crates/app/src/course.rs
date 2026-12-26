@@ -1,17 +1,10 @@
 //! Voltages over time, drawn as on the screen of an oscilloscope.
 
+use crate::plot::{self, GAP, LINE, Plot, seconds, volts};
 use crate::theme::{self, Color};
-use crate::ui::{Area, Side, Ui, text};
-use ecad_bench::{Course, During, Story, amps, three};
+use crate::ui::{Area, Ui, text};
+use ecad_bench::{Course, During, Story};
 
-/// The height of the screen, and of the lines above and below it.
-const SCREEN: f32 = 84.0;
-const LINE: f32 = 18.0;
-/// The room for voltages beside it, and between two of them.
-const BESIDE: f32 = 44.0;
-const APART: f32 = 14.0;
-/// Below a chart.
-const GAP: f32 = 7.0;
 /// Around what is shown, as a part of it.
 const SPARE: f64 = 0.12;
 
@@ -82,68 +75,14 @@ fn at_start(story: &Story, course: &Course) -> View {
 fn in_burst(story: &Story, course: &Course) -> View {
     let [from, to] = [story.burst[0] - AROUND[0], story.burst[1] + AROUND[1]];
     // What a cable loses is gone already.
-    let usual = at(&story.times, &course.volts, from);
+    let before = story.times.partition_point(|t| *t < from).min(story.times.len() - 1);
+    let usual = course.volts[before];
     let (mut low, mut high) = (usual, usual);
     for (_, &v) in story.times.iter().zip(&course.volts).filter(|(t, _)| (from..to).contains(*t)) {
         (low, high) = (low.min(v), high.max(v));
     }
     let spare = SPARE * (high - low).max(STEADY * course.rest.abs());
     View { from, to, zero: story.burst[0], low: low - spare, high: high + spare, usual }
-}
-
-/// A step between numbers on a scale that is easy to count in, with no more than `most` of them.
-fn step(span: f64, most: f64) -> f64 {
-    let least = (span / most).max(1e-15);
-    let ten = 10f64.powf(least.log10().floor());
-    [1.0, 2.0, 5.0, 10.0].map(|k| k * ten).into_iter().find(|s| *s >= 0.999 * least).unwrap_or(ten)
-}
-
-fn volts(volts: f64) -> String {
-    amps(volts).replace('A', "V")
-}
-
-fn seconds(seconds: f64) -> String {
-    amps(seconds).replace("0 mA", "0 s").replace('A', "s")
-}
-
-/// The voltage at a time, between the two times that are known.
-fn at(times: &[f64], volts: &[f64], time: f64) -> f64 {
-    let i = times.partition_point(|t| *t < time).clamp(1, times.len().max(2) - 1);
-    let (Some(&[a, b]), Some(&[va, vb])) = (
-        times.get(i - 1..=i).and_then(|t| t.first_chunk()),
-        volts.get(i - 1..=i).and_then(|v| v.first_chunk()),
-    ) else {
-        return 0.0;
-    };
-    let part = if b > a { ((time - a) / (b - a)).clamp(0.0, 1.0) } else { 0.0 };
-    va + (vb - va) * part
-}
-
-/// A line through many points, with no more of them than can be seen.
-fn thinned(points: impl Iterator<Item = [f32; 2]>) -> Vec<[f32; 2]> {
-    let mut out: Vec<[f32; 2]> = Vec::new();
-    // Of all that fall together: the first, the highest, the lowest and the last.
-    let mut group: Vec<[f32; 2]> = Vec::new();
-    let mut close = |group: &mut Vec<[f32; 2]>| {
-        let by = |i: &usize, j: &usize| group[*i][1].total_cmp(&group[*j][1]);
-        let all = 0..group.len();
-        let (Some(high), Some(low)) = (all.clone().min_by(by), all.max_by(by)) else { return };
-        for i in [0, high.min(low), high.max(low), group.len() - 1] {
-            let p = group[i];
-            if out.last().is_none_or(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > 0.3) {
-                out.push(p);
-            }
-        }
-        group.clear();
-    };
-    for p in points {
-        if group.first().is_some_and(|f| p[0] - f[0] > 0.7) {
-            close(&mut group);
-        }
-        group.push(p);
-    }
-    close(&mut group);
-    out
 }
 
 /// A course over time, with what is around it. `limit`: a voltage that something is made for.
@@ -159,39 +98,7 @@ struct Chart<'a> {
 
 impl Chart<'_> {
     fn show(&self, ui: &mut Ui, area: Area, y: &mut f32) {
-        let mut rest = Area { y: *y, h: SCREEN + 2.0 * LINE, ..area };
-        *y += rest.h + GAP;
-        let (small, faint) = (text(theme::SMALL, theme::QUIET), text(theme::SMALL, theme::FAINT));
-        let mut top = rest.cut_top(LINE);
-        let mut screen = rest.cut_top(SCREEN);
-        let beside = screen.cut_left(BESIDE);
         let View { from, to, zero, low, high, usual } = self.view;
-        let across = |t: f64| screen.x + screen.w * ((t - from) / (to - from)) as f32;
-        let down = |v: f64| screen.bottom() - screen.h * ((v - low) / (high - low)) as f32;
-        ui.fill(screen, theme::SMALL_RADIUS, theme::GROUND);
-
-        let unit = if to - zero >= 0.9995e-3 { ("ms", 1e3) } else { ("µs", 1e6) };
-        let each = step(to - from, 4.5);
-        let first = ((from - zero) / each).ceil() as i64;
-        let ticks: Vec<f64> =
-            (first..).map(|i| i as f64 * each).take_while(|t| zero + t < to).collect();
-        for (i, &t) in ticks.iter().enumerate() {
-            let x = across(zero + t);
-            ui.fill(Area::new(x - 0.5, screen.y, 1.0, screen.h), 0.0, theme::PANEL_EDGE.fade(0.6));
-            let mut words = three(t * unit.1);
-            if i + 1 == ticks.len() {
-                words = format!("{words} {}", unit.0);
-            }
-            let w = ui.width(&words, faint) + 1.0;
-            let x = (x - w / 2.0).min(area.right() - w);
-            ui.text(
-                Area::new(x, screen.bottom() + 2.0, w, LINE - 2.0),
-                Side::Center,
-                &words,
-                faint,
-            );
-        }
-
         // The voltages that count, the most important first.
         let mut levels = vec![(usual, theme::PANEL_EDGE)];
         if let Some((place, false)) = self.dot {
@@ -200,57 +107,21 @@ impl Chart<'_> {
         if low < 0.0 && high > 0.0 {
             levels.push((0.0, theme::PANEL_EDGE));
         }
-        let mut taken: Vec<f32> = Vec::new();
-        for (v, color) in levels {
-            let y = down(v);
-            ui.fill(Area::new(screen.x, y - 0.5, screen.w, 1.0), 0.0, color);
-            if taken.iter().all(|t| (t - y).abs() >= APART) {
-                let words = if v == 0.0 { "0 V".to_owned() } else { volts(v) };
-                let place = Area::new(beside.x, y - APART / 2.0, BESIDE - 6.0, APART);
-                ui.text(place, Side::Right, &words, small);
-                taken.push(y);
-            }
-        }
-
         let (times, course) = (&self.story.times, &self.course.volts);
         let start = times.partition_point(|t| *t < from).saturating_sub(1);
         let end = (times.partition_point(|t| *t <= to) + 1).min(times.len());
         let points = times[start..end].iter().zip(&course[start..end]);
-        let line = thinned(points.map(|(&t, &v)| [across(t), down(v)]));
-        ui.clipped(screen, |ui| {
-            if let Some((words, limit, color)) = &self.limit {
-                let y = down(*limit);
-                ui.fill(Area::new(screen.x, y - 0.5, screen.w, 1.0), 0.0, *color);
-                let place = Area::new(screen.x, y, screen.w - 6.0, LINE);
-                ui.text(place, Side::Right, words, small);
-            }
-            for ends in line.windows(2) {
-                ui.line(ends[0], ends[1], 1.75, theme::TEXT);
-            }
-        });
-        let dot = |ui: &mut Ui, [x, y]: [f32; 2]| {
-            for (r, color) in [(5.5, theme::GROUND), (3.5, theme::TEXT)] {
-                ui.fill(Area::new(x - r, y - r, 2.0 * r, 2.0 * r), r, color);
-            }
+        let plot = Plot {
+            words: self.words,
+            trace: points.map(|(&t, &v)| [t, v]).collect(),
+            along: [from, to],
+            up: [low, high],
+            ticks: plot::times([from, to], zero),
+            levels: levels.into_iter().map(|(v, color)| (v, volts(v), color)).collect(),
+            limit: self.limit.clone(),
+            dot: self.dot.map(|((t, v), is_named)| ([t, v], is_named.then(|| volts(v)))),
         };
-        let here = ui.input.pointer.filter(|_| ui.hovers(screen));
-        if let Some([x, _]) = here {
-            let time = from + (to - from) * f64::from((x - screen.x) / screen.w);
-            let v = at(times, course, time);
-            ui.fill(Area::new(x - 0.5, screen.y, 1.0, screen.h), 0.0, theme::CONTROL);
-            dot(ui, [x, down(v)]);
-            let words = format!("{} at {}", volts(v), seconds(time - zero));
-            let used = ui.text(top, Side::Right, &words, text(theme::SMALL, theme::TEXT));
-            top.cut_right(used + 6.0);
-        } else if let Some(((t, v), is_named)) = self.dot {
-            let place = [across(t), down(v)];
-            dot(ui, place);
-            if is_named {
-                let area = Area::new(place[0] + 9.0, place[1] - 6.0, 60.0, LINE);
-                ui.text(area, Side::Left, &volts(v), text(theme::SMALL, theme::TEXT));
-            }
-        }
-        ui.text(top, Side::Left, self.words, small);
+        plot.show(ui, area, y, |t, v| format!("{} at {}", volts(v), seconds(t - zero)));
     }
 }
 
@@ -293,34 +164,5 @@ pub(crate) fn show(
         let words = "All chips take their most";
         Chart { words, story, course, view, limit: None, dot: Some((dip, false)) }
             .show(ui, area, y);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn steps_are_easy_to_count_in() {
-        for (span, wanted) in [(1e-4, 5e-5), (4.4e-5, 1e-5), (1.5e-3, 5e-4), (9.0, 2.0)] {
-            assert!((step(span, 4.5) / wanted - 1.0).abs() < 1e-9, "{span}: {}", step(span, 4.5));
-        }
-    }
-
-    #[test]
-    fn peaks_survive_thinning() {
-        let peak = |i: i32| if i == 5_000 { 90.0 } else { (i % 7) as f32 };
-        let line = thinned((0..10_000).map(|i| [i as f32 * 0.02, peak(i)]));
-        assert!(line.len() < 1_500, "{}", line.len());
-        assert!(line.iter().any(|p| p[1] == 90.0));
-        assert!(line.windows(2).all(|p| p[0][0] <= p[1][0]));
-    }
-
-    #[test]
-    fn reads_between_two_times() {
-        let (times, volts) = ([0.0, 1.0, 3.0], [0.0, 2.0, 4.0]);
-        for (time, wanted) in [(-1.0, 0.0), (0.5, 1.0), (2.0, 3.0), (9.0, 4.0)] {
-            assert_eq!(at(&times, &volts, time), wanted);
-        }
     }
 }

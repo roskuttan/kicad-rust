@@ -56,6 +56,11 @@ impl History {
         self.undo.is_empty()
     }
 
+    /// Nothing that was undone can be made again.
+    pub fn forget_undone(&mut self) {
+        self.redo.clear();
+    }
+
     pub fn next_undo(&self) -> Option<&str> {
         self.undo.last().map(|c| c.label.as_str())
     }

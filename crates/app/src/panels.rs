@@ -72,6 +72,7 @@ impl App {
             self.ui.light = self.light();
             self.measure_prompt(window);
             let rooms = self.rooms(window);
+            self.show_whole(rooms.design);
             self.bar(rooms.bar);
             if self.panels {
                 self.side(rooms.side);
@@ -82,6 +83,7 @@ impl App {
             self.show_script(window);
             self.show_checks(rooms.checks);
             self.show_power(rooms.checks);
+            self.show_live(rooms.checks);
         }
         if !self.is_at_start() {
             let rooms = self.rooms(window);
@@ -119,7 +121,7 @@ impl App {
             let area = window.inset(6.0, 6.0);
             self.ui.frame(area, theme::RADIUS, theme::GROUND.fade(0.6), theme::TEXT);
             let style = text(theme::LARGE, theme::TEXT).semibold();
-            let label = "Drop a design to open it, parts to add them, or a whole folder";
+            let label = "Drop a design to open it, parts to add them, a program to run it, or a whole folder";
             self.ui.text(area, Side::Center, label, style);
         }
     }
@@ -546,6 +548,7 @@ impl App {
         rest.cut_left(6.0);
         if self.panels && self.guide.path().is_some() {
             self.way(&mut rest);
+            self.next_button(&mut rest);
         } else {
             self.loose_count(&mut rest);
         }

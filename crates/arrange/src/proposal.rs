@@ -202,7 +202,9 @@ fn reason(problem: &Problem, state: &State, i: usize) -> String {
         let name = &part.reference;
         let number = &part.numbers[pin];
         let at = if number.is_empty() { name.clone() } else { format!("pin {number} of {name}") };
+        let is_under = (state.places[i].pose ^ state.places[p.parts[1] as usize].pose) & 4 != 0;
         return match p.kind {
+            BondKind::Decoupling | BondKind::Bulk if is_under => format!("under {at} on the other side, because it steadies its supply"),
             BondKind::Decoupling => format!("next to {at}, because it steadies its supply"),
             BondKind::Bulk => format!("near {at}, because it stores energy for its supply"),
             BondKind::HotLoop => format!("right at {at}, because a small loop of switched current radiates less"),
@@ -214,6 +216,13 @@ fn reason(problem: &Problem, state: &State, i: usize) -> String {
             BondKind::Filter => format!("next to {at}, because it filters the signal there"),
             BondKind::Protection => format!("close to {at}, because it must catch surges right where they come in"),
         };
+    }
+    // Only if it matters more than a short track.
+    const MUCH: f64 = 5.0;
+    let warm = problem.warmings_of[i].iter().map(|&k| &problem.warmings[k as usize]);
+    let warm = warm.filter(|w| w.is_minded && w.parts[1] as usize == i && w.cost(0.0) > MUCH);
+    if let Some(w) = warm.max_by(|a, b| a.cost(0.0).total_cmp(&b.cost(0.0))) {
+        return format!("away from {}, because that gets hot and this part minds warmth", problem.parts[w.parts[0] as usize].reference);
     }
     // The parts it is connected to, by how many nets, and the fastest of those.
     let mut shared: Vec<(usize, usize, Bus)> = Vec::new();

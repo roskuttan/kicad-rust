@@ -73,6 +73,9 @@ impl<'a> View<'a> {
         if kind == Kind::Chip && count == 2 && has_any(&names, &DIODES) {
             return Kind::Diode;
         }
+        if kind == Kind::Inductor && known::bead(&names).is_some() {
+            return Kind::Ferrite;
+        }
         let is_unsure =
             matches!(kind, Kind::Chip | Kind::Resistor | Kind::Transistor | Kind::Connector);
         let is_regulator = || known::regulator(&names).is_some();

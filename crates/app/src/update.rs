@@ -75,6 +75,11 @@ impl Review {
         self.rows.iter().all(|r| r.weight == Weight::Change)
     }
 
+    /// Whether nothing stands in the way.
+    fn is_harmless(&self) -> bool {
+        self.rows.iter().all(|r| r.weight != Weight::Problem)
+    }
+
     fn look(&mut self, board: &mut Document) -> Result<(), EditError> {
         self.report = ecad_update::preview(
             Arc::make_mut(&mut board.board),
@@ -234,35 +239,10 @@ impl App {
         }
     }
 
-    /// Brings the board up to date, then places what is new and lays all tracks.
-    pub(crate) fn make_whole(&mut self) {
-        if self.refuses() {
-            return;
-        }
-        self.whole = true;
-        self.review_update();
-        self.whole &= self.review.is_some() || self.loading_other.is_some();
-    }
-
-    /// Goes on with the parts that are selected now, which are new, or with the tracks alone.
-    fn finish_board(&mut self, has_new: bool) {
-        if !std::mem::take(&mut self.whole) {
-            return;
-        }
-        if self.on_schematic() {
-            self.switch();
-        }
-        match has_new {
-            true => self.place_and_route(),
-            false => self.route_all(),
-        }
-    }
-
     /// Shows what an update of the board from the schematic would do.
     pub(crate) fn review_update(&mut self) {
         if let Some(loading) = &mut self.loading_other {
-            let whole = std::mem::take(&mut self.whole);
-            loading.then = Some(if whole { Command::Whole } else { Command::Update });
+            loading.then = Some(Command::Update);
             return;
         }
         let Some(doc) = &self.doc else { return };
@@ -276,7 +256,6 @@ impl App {
         let Some((board, schematic)) = self.board_and_schematic() else { return };
         let folder: PathBuf = board.path.parent().map(Path::to_owned).unwrap_or_default();
         let is_new = board.board.footprints.is_empty();
-        let has_parts = !is_new;
         let mut review = Review {
             report: Report::default(),
             options: Options::default(),
@@ -287,12 +266,17 @@ impl App {
         };
         match review.look(board) {
             Err(e) => self.tell(format!("The board cannot be updated: {e}"), true),
+            // Only what is wrong with a part is worth asking about.
+            Ok(())
+                if self.whole.wanted
+                    && review.is_harmless()
+                    && (is_new || review.report.is_empty()) =>
+            {
+                self.begin_whole(review.options, review.libraries);
+            }
             Ok(()) if review.report.is_empty() && review.rows.is_empty() => {
                 self.behind = false;
-                match self.whole && has_parts {
-                    true => self.finish_board(false),
-                    false => self.tell("The board matches the schematic".to_owned(), false),
-                }
+                self.tell("The board matches the schematic".to_owned(), false);
             }
             // On an empty board there is nothing to lose, so there is nothing to ask.
             Ok(()) if is_new && review.is_plain() => {
@@ -306,6 +290,9 @@ impl App {
     /// Makes the changes that were shown, and goes to the board.
     pub(crate) fn update_board(&mut self) {
         let Some(review) = self.review.take() else { return };
+        if self.whole.wanted {
+            return self.begin_whole(review.options, review.libraries);
+        }
         let Some((board, _)) = self.board_and_schematic() else { return };
         let Review { components, variants, libraries, options, .. } = &review;
         let done = board.update(components, variants, libraries, options);
@@ -327,9 +314,6 @@ impl App {
         self.behind = false;
         if self.has_selection() {
             self.zoom_to_selection();
-        }
-        if self.whole {
-            return self.finish_board(!report.added.is_empty());
         }
         let words = match report.added.len() {
             0 => "The board is up to date".to_owned(),
@@ -416,14 +400,14 @@ impl App {
             }
         }
         let label = "Then place the new parts and lay all tracks";
-        if self.ui.check(label, rest.cut_top(28.0), label, self.whole) {
-            self.whole = !self.whole;
+        if self.ui.check(label, rest.cut_top(28.0), label, self.whole.wanted) {
+            self.whole.wanted = !self.whole.wanted;
         }
         rest.cut_top(18.0);
         let mut row = rest.cut_top(34.0);
         let mut tracks = false;
         if review.report.is_empty() {
-            if self.whole {
+            if self.whole.wanted {
                 tracks = self.ui.main_button("Lay the tracks", row.cut_right(150.0)) || go;
                 go = false;
                 row.cut_right(8.0);
@@ -433,7 +417,7 @@ impl App {
             close |= self.ui.button("Close", place, "Close", false) || go;
             go = false;
         } else {
-            let label = if self.whole { "Make the board" } else { "Update the board" };
+            let label = if self.whole.wanted { "Make the board" } else { "Update the board" };
             go |= self.ui.main_button(label, row.cut_right(150.0));
             row.cut_right(8.0);
             let place = row.cut_right(90.0);
@@ -441,10 +425,10 @@ impl App {
             close |= self.ui.button("Cancel", place, "Cancel", false);
         }
         if tracks {
-            return self.finish_board(false);
+            return self.begin_whole(review.options, review.libraries);
         }
         if close {
-            self.whole = false;
+            self.whole.wanted = false;
             // A board that was only made for this goes again.
             if self.other.as_ref().is_some_and(|o| o.doc.is_blank()) {
                 self.other = None;

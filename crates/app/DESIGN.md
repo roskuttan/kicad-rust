@@ -37,10 +37,17 @@ The window is the faceplate of an instrument, and the design is on its screen. T
 - Never by colour alone: an active row is also bold, a hidden layer has a crossed-out eye.
 
 ## Plots
-A plot is the screen of an oscilloscope (`course.rs`): `GROUND` with thin lines of `PANEL_EDGE`, and
-one trace in `TEXT`. The voltages that count stand beside it, the unit only at the last number below.
+A plot is the screen of an oscilloscope (`plot.rs`): `GROUND` with thin lines of `PANEL_EDGE`, and
+one trace in `TEXT`. The values that count stand beside it, the unit only at the last number below.
 What a part is made for is a line of `CONTROL`, or of `ERROR` if the trace goes over it, with words.
 Two things of different size are two plots, never two scales in one. The pointer reads values.
+
+## A running board
+The board is dimmed, and what it does is lit. Lights glow in the colour of the part, which is the only
+new colour. What can be pressed, switched, turned or pulled out has a round or oval sign of its own
+in the middle of the part: light if it is on or pressed, dark if not. Probes are a ring with the name
+and voltage of the net. Pad names are left out, as the pointer tells the net.
+What a processor writes stands in a `FIELD`, in the plain letters, with a line below to type to it.
 
 ## Letters
 
@@ -66,6 +73,7 @@ Lists are dense, and scroll. No cards in cards, no boxes around what a line or a
 | Plain button | `button` | tabs, choices in a row |
 | Icon | `icon_button` | known actions, always with a tip that has the name and the key |
 | Tick | `check` | on or off |
+| Slider | `slider` | a value between two ends, also with the arrow keys |
 | Docked panel | `App::dock` | at the edges, from `App::rooms` |
 | Window | `Ui::panel` | asks for something, or belongs to a place on the design |
 

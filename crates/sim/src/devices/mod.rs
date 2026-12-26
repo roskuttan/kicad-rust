@@ -21,7 +21,7 @@ use crate::matrix::{Complex, Entries, Entry};
 use crate::state::{Options, Sim, SmallSignal, State};
 use ecad_spice::{Circuit, Element, Error, Kind, Settings};
 
-pub(crate) trait Device {
+pub(crate) trait Device: Send {
     /// Adds to the equations at the voltages of the last iteration.
     fn load(&mut self, sim: &mut Sim);
 
@@ -73,6 +73,8 @@ pub(crate) struct Setup<'a> {
     pub states: usize,
     /// Charges whose errors limit the step in time.
     pub charges: Vec<State>,
+    /// For each device, where its charges begin among them.
+    pub charges_from: Vec<usize>,
     pub warnings: Vec<Error>,
 }
 
@@ -167,6 +169,7 @@ impl<'a> Setup<'a> {
             currents: Vec::new(),
             states: 0,
             charges: Vec::new(),
+            charges_from: Vec::new(),
             warnings: Vec::new(),
         };
         for element in &circuit.elements {
@@ -185,6 +188,7 @@ impl<'a> Setup<'a> {
         let circuit = self.circuit;
         let mut devices: Vec<Box<dyn Device>> = Vec::new();
         for (at, element) in circuit.elements.iter().enumerate() {
+            self.charges_from.push(self.charges.len());
             let device = self.device(at, element).map_err(|message| Error {
                 place: element.place.clone(),
                 message: format!("{}: {message}", element.name),

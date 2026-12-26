@@ -1,4 +1,4 @@
-use ecad_bench::{Bench, Grade, Mostly, Reached, Runs, Settings, State, Switched, Way, Work, amps, three};
+use ecad_bench::{Bench, Grade, Hum, Mostly, Quiet, Reached, Runs, Settings, State, Switched, Way, Work, amps, three};
 use ecad_board::{Board, Layer, NetId};
 use ecad_heat::Body;
 use ecad_intent::Intent;
@@ -104,7 +104,7 @@ impl<'a> Options<'a> {
 }
 
 /// Lines of a table, with every column as wide as it has to be.
-fn table(rows: &[Vec<String>]) {
+pub fn table(rows: &[Vec<String>]) {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let width = |c: usize| rows.iter().filter_map(|r| r.get(c)).map(|t| t.chars().count()).max().unwrap_or(0);
     let widths: Vec<usize> = (0..columns).map(width).collect();
@@ -118,12 +118,31 @@ fn watts(watts: f64) -> String {
     amps(watts).replace('A', "W")
 }
 
-fn seconds(seconds: f64) -> String {
+pub fn seconds(seconds: f64) -> String {
     amps(seconds).replace('A', "s")
 }
 
-fn volts(volts: f64) -> String {
+pub fn volts(volts: f64) -> String {
     amps(volts).replace('A', "V")
+}
+
+pub fn hertz(hertz: f64) -> String {
+    match hertz {
+        h if h >= 0.9995e6 => format!("{} MHz", three(h / 1e6)),
+        h => format!("{} kHz", three(h / 1e3)),
+    }
+}
+
+/// What the parts and nets of a board are for.
+pub fn known(file: &str, board: &Board) -> (Roles, Intent) {
+    // Files that other programs write often have no names of pins.
+    let schematic = Path::new(file).with_extension("kicad_sch");
+    let is_missing = board.footprints.iter().any(|f| Pins::are_missing(board, f));
+    let design = (is_missing && schematic.exists()).then(|| Design::load(&schematic).ok()).flatten();
+    let pins = ecad_bench::all_pins(board, design.as_ref());
+    let roles = Roles::with_pins(board, &Drawn::default(), &pins);
+    let intent = Intent::of(board, &roles, &Rules::load(board, &NoShapes));
+    (roles, intent)
 }
 
 /// Powers a board up and tells what happens.
@@ -134,14 +153,7 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     if !options.only_netlist {
         board = ecad_bench::filled(board)?;
     }
-    // Files that other programs write often have no names of pins.
-    let schematic = Path::new(file).with_extension("kicad_sch");
-    let is_missing = board.footprints.iter().any(|f| Pins::are_missing(&board, f));
-    let design = (is_missing && schematic.exists()).then(|| Design::load(&schematic).ok()).flatten();
-    let pins = ecad_bench::all_pins(&board, design.as_ref());
-    let roles = Roles::with_pins(&board, &Drawn::default(), &pins);
-    let rules = Rules::load(&board, &NoShapes);
-    let intent = Intent::of(&board, &roles, &rules);
+    let (roles, intent) = known(file, &board);
     let bench = Bench::new(&board, &roles, &intent, &options.settings(&board, &roles)?);
     if options.only_netlist {
         let text = match options.over_time {
@@ -228,6 +240,37 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
             }
         }
         Err(why) => println!("\nOver time: {why}"),
+    }
+
+    let noise = &runs.noise;
+    let share = |v: f64, s: &Hum| v / s.volts.abs();
+    let loudest = |s: &Hum| {
+        let most = s.chips.first().map_or(0.0, Quiet::volts);
+        s.ripples.iter().map(|r| r.volts).fold(most, f64::max)
+    };
+    let (loud, quiet): (Vec<&Hum>, Vec<&Hum>) =
+        noise.supplies.iter().partition(|s| options.all || share(loudest(s), s) >= 0.005);
+    let rows: Vec<Vec<String>> = loud.iter().map(|s| {
+        let of = |v: f64| format!("{} ({} %)", volts(v), three(100.0 * share(v, s)));
+        let chip = s.chips.first().map_or(String::new(), |c| {
+            let on = if c.net == s.net { String::new() } else { format!(" on {}", net(c.net)) };
+            format!("{} by steps of {} at {}{on}, {} Ω at {}", of(c.volts()), amps(c.step),
+                roles.parts[c.part as usize].reference, three(c.worst.1), hertz(c.worst.0))
+        });
+        let ripple = s.ripples.iter().max_by(|a, b| a.volts.total_cmp(&b.volts)).map_or(String::new(), |r| {
+            let guess = if r.is_guess { "about " } else { "" };
+            format!("{} from {} at {guess}{}", of(r.volts), roles.parts[r.part as usize].reference, hertz(r.hertz))
+        });
+        vec![net(s.net).to_owned(), chip, ripple]
+    }).collect();
+    if !noise.supplies.is_empty() {
+        let guess = if noise.has_plane { "" } else { ", without a plane of ground only roughly" };
+        println!("\nNoise on the supplies, by the steps of chips and by regulators that switch{guess}");
+        table(&rows);
+        if !quiet.is_empty() {
+            let names: Vec<&str> = quiet.iter().map(|s| net(s.net)).collect();
+            println!("  Below 0.5 %: {}", names.join(", "));
+        }
     }
 
     let is_shown = |w: &&Way| options.all || w.to.first().is_some_and(|r| r.volts.abs() >= 1e-3);

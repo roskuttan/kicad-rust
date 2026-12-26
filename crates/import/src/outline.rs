@@ -1,12 +1,15 @@
 //! Where copper and drawings lie, as areas.
 
 use crate::board::*;
-use ecad_geom::{Angle, Chain, Fill, Geometry, Nm, Pt, pt};
+use ecad_geom::{Angle, Arc, Chain, Fill, Geometry, Nm, Pt, pt};
 use ecad_poly as shapes;
 use ecad_poly::{CornerSet, Fit, PolySet, Polygon};
 
 /// How far the sides of an area may be from the curve they stand for.
 pub const ERROR: Nm = 2_000;
+
+/// How far straight lines may be from the curves they stand for in areas that get holes.
+const FINE: f64 = 5_000.0;
 
 /// A line of some width along a drawing.
 pub fn stroke(geometry: &Geometry, width: Nm) -> PolySet {
@@ -214,6 +217,51 @@ pub fn solid(p: &Polygon, layer: Layer) -> Vec<Drawing> {
     }
     let one = |p: Polygon| Drawing::filled(Geometry::Polygon(Chain::from_points(p.outline)), layer);
     set.polygons.into_iter().map(one).collect()
+}
+
+/// An area without its holes. It is nowhere larger than with its curves, so that it stays as far
+/// away from everything as it was.
+pub fn area(chains: &[Chain]) -> PolySet {
+    let mut all = PolySet::new();
+    let Some((outer, holes_in)) = chains.split_first() else { return all };
+    all.push(flat(outer, false));
+    all.simplify();
+    let mut holes = PolySet::new();
+    holes_in.iter().for_each(|r| holes.push(flat(r, true)));
+    if !holes.is_empty() {
+        holes.simplify();
+        all.subtract(&holes);
+    }
+    all
+}
+
+/// The ring with straight lines instead of curves, which is nowhere smaller or nowhere larger.
+fn flat(ring: &Chain, larger: bool) -> Vec<Pt> {
+    let points = ring.points();
+    let turn = ecad_poly::ring_area(&ring.flat(FINE));
+    let mut out = Vec::with_capacity(points.len());
+    let mut arcs = ring.arcs().iter().peekable();
+    for (i, p) in points.iter().enumerate() {
+        out.push(*p);
+        let Some((_, mid)) = arcs.next_if(|a| a.0 as usize == i) else { continue };
+        let arc = Arc { start: *p, mid: *mid, end: points[(i + 1) % points.len()] };
+        let own = arc.points(FINE);
+        let Some(c) = arc.circle() else { continue };
+        let is_bulge = (c.sweep > 0.0) == (turn > 0.0);
+        if is_bulge != larger {
+            out.extend(&own[1..own.len() - 1]);
+            continue;
+        }
+        // The corners of the lines that touch the arc.
+        let steps = own.len() as f64;
+        let step = c.sweep / steps;
+        let far = c.radius / (step / 2.0).cos();
+        out.extend((0..own.len()).map(|i| {
+            let (sin, cos) = (c.start_angle + step * (i as f64 + 0.5)).sin_cos();
+            pt((c.center.x + far * cos).round() as Nm, (c.center.y + far * sin).round() as Nm)
+        }));
+    }
+    out
 }
 
 #[cfg(test)]

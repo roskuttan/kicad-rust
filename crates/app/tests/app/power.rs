@@ -148,3 +148,64 @@ fn supplies_are_shown_over_time() {
         assert_eq!(watched(&p), wanted);
     }
 }
+
+/// A chip beside its capacitor, far from where the power comes in.
+fn quiet_board() -> Board {
+    let pads = |nets: [&str; 2], kind: &str| {
+        let pad = |n: usize, y: f64| {
+            format!(
+                r#"(pad "{n}" smd rect (at 0 {y}) (size 1 1) (layers "F.Cu" "F.Mask") (net "{}") (pinfunction "{}") (pintype "{kind}"))"#,
+                nets[n - 1],
+                ["VDD", "GND"][n - 1]
+            )
+        };
+        pad(1, -1.5) + &pad(2, 1.5)
+    };
+    let part = |lib: &str, name: &str, value: &str, x: f64, kind: &str| {
+        format!(
+            r#"(footprint "{lib}" (layer "F.Cu") (at {x} 10) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS"))
+            (property "Value" "{value}" (at 0 0) (layer "F.Fab")) {})"#,
+            pads(["+5V", "GND"], kind)
+        )
+    };
+    let track = |y: f64, net: &str| {
+        format!(r#"(segment (start 5 {y}) (end 35 {y}) (width 0.3) (layer "F.Cu") (net "{net}"))"#)
+    };
+    let corners = "(xy 1 1) (xy 39 1) (xy 39 19) (xy 1 19)";
+    let ground = format!(
+        r#"(zone (net "GND") (layer "B.Cu") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.2)
+        (fill yes (thermal_gap 0.2) (thermal_bridge_width 0.3))
+        (polygon (pts {corners})) (filled_polygon (layer "B.Cu") (pts {corners})))"#
+    );
+    let text = format!(
+        r#"(kicad_pcb (version 20260206) (generator "test") (general (thickness 1.6))
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user))
+        (gr_rect (start 0 0) (end 40 20) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))
+        {}{}{}{}{}{ground})"#,
+        part("Connector_JST:JST_XH_1x02", "J1", "Power", 5.0, "passive"),
+        part("Capacitor_SMD:C_0603", "C1", "1uF", 33.0, "passive"),
+        part("Package_SO:SOIC-8", "U1", "STM32F405RGT6", 35.0, "power_in"),
+        track(8.5, "+5V"),
+        track(11.5, "GND"),
+    );
+    Board::parse(text).unwrap()
+}
+
+#[test]
+fn a_supply_shows_how_quiet_it_is() {
+    let mut p = Person::at(Document::new("a.kicad_pcb".into(), quiet_board()));
+    p.presses(Key::F(10));
+    p.waits_for_power();
+    p.wait(1.0);
+    let report = p.app.power.report().expect("it has a supply");
+    let own = &report.noise.supplies[0];
+    assert_eq!(p.doc().board.footprints[own.chips[0].part as usize].reference(), "U1");
+    assert_eq!(p.app.power.watched(p.doc()).as_deref(), Some("+5V"));
+    // Long tracks and one small capacitor: it is never quieter than some milliohms.
+    let worst = own.chips[0].worst;
+    assert!((0.05..50.0).contains(&worst.1), "{worst:?}");
+    // It is drawn for the part that is selected, too.
+    p.clicks(35.0, 8.5);
+    p.wait(0.5);
+    assert_eq!(p.app.power.watched(p.doc()).as_deref(), Some("+5V"));
+}

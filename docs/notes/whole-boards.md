@@ -37,6 +37,60 @@ KiCad 11 counts the same on both Thor boards (3 courtyards; ours 1 courtyard of 
 - Weak points of the originals: courtyards that overlap (CM5, Thor), copper too near the edge (CM5), 34 lengths out of their own range (vme-wren).
 - After these runs parts also keep off copper marks such as fiducials: 6 faults less on vme-wren, not in the table.
 
-## Next
-Capacitors under large chips on the back, then vme-wren again once the router is faster.
+## Numbers (2026-12-26): boards made from the schematic alone
 
+Original / before / now, all without open connections. Times with three boards at once.
+
+| Board | Size mm² | Track mm | Vias | Rule faults | Time |
+| --- | --- | --- | --- | --- | --- |
+| ecc83-pp | 2414 / 2520 / 1872 | 211 / 142 / 136 | 0 / 1 / 0 | 0 / 1 / 1 silkscreen | 17 s |
+| complex_hierarchy | 8057 / 5040 / 5040 | 1266 / 609 / 638 | 0 / 1 / 0 | 0 / 4 / 0 | 39 s |
+| pic_programmer | 15852 / 10912 / 9512 | 1746 / 845 / 955 | 6 / 0 / 4 | 0 / 0 / 0 | 70 s |
+| StickHub | 605 / 1408 / 1064 | 741 / 542 / 554 | 87 / 59 / 63 | 0 / 1 / 1 thermal | 129 s |
+| multichannel_mixer | 12210 / 12408 / 12408 | 1959 / 1404 / 1136 | 29 / 59 / 37 | 24 / 0 / 0 | 55 s |
+| CM5 carrier | 3055 / 4368 / 4368 | 2777 / 1609 / 1537 | 444 / 180 / 149 | 2 / 0 / 0 | 162 s |
+
+- New boards of up to 200 parts are tried again 14 % smaller, as long as everything gets connected and tracks, vias and pulls grow less than the sides shrink (`place_and_route_with` in `trial.rs`). The estimate decides first, as routing takes most of the time: on the CM5 carrier it says 6892 after 3537, and routing that one took 3 minutes for nothing.
+- StickHub and CM5 stay larger than the originals, which have parts on both sides and, for CM5, 6 layers.
+- Which chip a capacitor belongs to: example `owners` compares the guess with finished boards. With the schematic 82 % are right (79 % before), without it 63 %. So `compare` and other checks have to give the schematic to `Roles::with_hints`; an earlier remark here about 11 wrong ones on vme-wren came from not doing so.
+
+## Capacitors under chips with a field of pins (2026-12-26)
+- They may go to the back if the chip has at least 100 pins (40 if the board has small parts on both sides anyway) and there are more than two copper layers: `under_chips` in `problem.rs`, `Part::flip`.
+- vme-wren, 417 capacitors: 2.1 mm from their chip on average instead of 3.4, 6 instead of 27 are more than 10 mm away. In the original: 6.6 mm and 51, by the same guess of who belongs to whom.
+- It does not help the router there. With only the nets of the FPGA (1,200 connections) and no pairs, 708 wires are in conflict after 12 rounds with them and 645 without, in one try each. The original placement is no easier (772 after 5 rounds, ours 810 and 785). What holds this board up is the router, not the placement.
+- vme-wren with `--seconds 1500` gives no tracks at all: the router is stopped while it plans the pairs, and keeps nothing of that.
+
+## Warmth and the last rule faults (2026-12-26, later)
+All from the schematic alone. °C above the air, by the heat simulation of the board with all chips at their most: at the parts that mind it, and inside of the warmest part.
+
+| Board | Parts that mind: original / before / now | Warmest: original / before / now | Rule faults now |
+| --- | --- | --- | --- |
+| CM5 carrier | 67 / 50 / 37 | 222 / 220 / 221 | 2 of the router |
+| StickHub | 42 / 34 / 32 | 83 / 72 / 71 | 0 |
+| One-Air-Max | 12 / 4 / 4 | 39 / 48 / 49 | 24, inside of the given footprints |
+| pic_programmer | 1 / 1 / 1 | 2 / 2 / 2 | 0 |
+
+- multichannel_mixer, complex_hierarchy and ecc83-pp make next to no heat, and have no rule faults. ecc83-pp is now 1728 mm².
+- The warmest part of the CM5 carrier is the computer module, which the simulation gives 15 W and no heat sink.
+- Pads that hang on too few spokes are mended after filling (`spokes.rs` in `ecad-finish`): such a pad is left out of a piece of copper that leads nowhere, or its spokes are turned.
+- Printed lines beside the courtyard take room for parts with up to 10 pads. For all parts, the CM5 carrier became 40 % larger.
+- The two faults of the CM5 carrier: a track 0.15 mm beside a via of a pair that needs 0.2 mm. Passed on to the autorouter.
+
+## Equal circuits alike, without repeated sheets (2026-12-26)
+All from the schematic alone, before / now:
+
+| Board | Found | mm² | Tracks mm | Vias |
+| --- | --- | --- | --- | --- |
+| complex_hierarchy | 2 × 29 parts (repeated sheet) | 5040 / 4368 | 699 / 676 | 2 / 0 |
+| multichannel_mixer | 4 × 26 (repeated sheet) | 12408 / 10736 | 1136 / 1359 | 37 / 27 |
+| StickHub | 6 × 5 and 7 × 2 | 1064 / 1064 | 534 / 553 | 64 / 52 |
+| pic_programmer | 3 × 4 and 2 × 3 | 10912 / 10912 | 870 / 908 | 6 / 3 |
+| One-Air-Max | 6 × 3 and two of 2 × 3 | 13328 / 13328 | 2676 / 2649 | 206 / 177 |
+| CM5 carrier | none large enough | 4368 / 4368 | 1686 / 1681 | 162 / 164 |
+
+- Everything is connected on all of them. The repeated sheets gain because a channel may now be turned on its own.
+- Rule faults as before, but for one more on One-Air-Max: a pin with a hole hangs on two spokes of a piece of ground that leads nowhere else. `spokes.rs` cannot leave such a pad out on one side only.
+- One run each. Other layouts of the same board differ by several percent.
+
+## Next
+- vme-wren again when the router is faster, and fast signals on the Thor board when ground vias and gaps are on main.
