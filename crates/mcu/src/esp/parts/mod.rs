@@ -2,6 +2,7 @@
 //! is written, from the values on that they have after a reset.
 
 pub mod air;
+pub mod beat;
 mod bridge;
 mod bus;
 mod carrier;
@@ -97,6 +98,7 @@ mod base {
 /// The numbers of the sources of interrupts.
 mod source {
     pub const AIR: u8 = 0;
+    pub const BEAT: u8 = 2;
     pub const LOW_TIMER: u8 = 15;
     pub const LOW_GUARD: u8 = 18;
     pub const PROCESSOR: u8 = 22;
@@ -137,7 +139,8 @@ mod due {
     pub const VOLTS: usize = 16;
     pub const BRIDGE: usize = 17;
     pub const AIR: usize = 18;
-    pub const COUNT: usize = 19;
+    pub const BEAT: usize = 19;
+    pub const COUNT: usize = 20;
 }
 
 /// Why it begins again, as the program can read it.
@@ -181,6 +184,7 @@ pub struct Parts {
     counts: Counts,
     bridge: Bridge,
     air: air::Air,
+    beats: [beat::Clock; 4],
     /// Degrees of the chip.
     pub warmth: f64,
     /// Registers of the parts that aren't digital, by block and number.
@@ -209,6 +213,8 @@ pub struct Parts {
     asked_analog: radio::Asked,
     /// What it has turned on that isn't simulated, bit by bit.
     missing: u32,
+    /// Which one of several chips it is.
+    number: u32,
     is_strapped: bool,
 }
 
@@ -242,6 +248,7 @@ impl Parts {
             counts: Counts::default(),
             bridge: Bridge::default(),
             air: Default::default(),
+            beats: Default::default(),
             warmth: 25.0,
             analog: Vec::new(),
             step: QUARTZ as u32,
@@ -260,6 +267,7 @@ impl Parts {
             asked: Default::default(),
             asked_analog: Default::default(),
             missing: 0,
+            number: 0,
             is_strapped: false,
         };
         parts.burn_fuses();
@@ -334,6 +342,7 @@ impl Parts {
                 due::BUS => self.bus_moves(now, space),
                 due::VOLTS => self.volts_move(now),
                 due::AIR => self.air_moves(now, space),
+                due::BEAT => self.beat(now),
                 _ => self.bridge_moves(now),
             }
         }
@@ -405,6 +414,7 @@ impl Parts {
                 0x08 => self.lines.pending(),
                 _ => self.get(at),
             },
+            0x600A_D000 if at > 0x600A_D000 => self.read_beat(at),
             0x600A_0000..=0x600A_E000 => self.read_radio(at, now),
             base::CACHE => self.read_cache(k),
             _ => self.get(at),
@@ -473,6 +483,7 @@ impl Parts {
                 self.is_urgent = true;
             }
             0x600A_4000..=0x600A_5000 => self.write_air(at, value, now, space),
+            0x600A_D000 => self.write_beat(at, value, now),
             0x600A_0000..=0x600A_E000 => self.write_radio(at, value),
             _ => self.set(at, value),
         }
@@ -587,6 +598,7 @@ impl Parts {
         self.counts = Counts::default();
         self.bridge = Bridge::default();
         self.air = Default::default();
+        self.beats = Default::default();
         self.measured = [(0, 0); 2];
         self.start_pins(now);
         self.is_strapped = false;

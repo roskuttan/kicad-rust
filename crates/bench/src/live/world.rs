@@ -225,7 +225,9 @@ impl World {
         world.watch_webs();
         world.stirred = (0..world.webs.len()).collect();
         let is_alone = world.brains.len() < 2;
-        world.brains.iter_mut().for_each(|b| b.is_alone = is_alone);
+        for (b, number) in world.brains.iter_mut().zip(0..) {
+            (b.is_alone, b.number) = (is_alone, number);
+        }
         world
     }
 

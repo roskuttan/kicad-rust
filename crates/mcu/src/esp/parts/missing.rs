@@ -15,7 +15,7 @@ const NAMES: [&str; 13] = [
     "filters for glitches",
     "signatures with a hidden key",
     "I2C and the serial port of the small processor",
-    "Wi-Fi and Bluetooth",
+    "Bluetooth",
 ];
 
 impl Parts {
@@ -36,7 +36,7 @@ impl Parts {
             0x6009_1F30..=0x6009_1F4C if has(0) => 9,
             0x6008_C000..=0x6008_DFFF if value != 0 => 10,
             0x600B_1804 if has(5) => 11,
-            0x600A_4000..=0x600A_5FFF if value != 0 => 12,
+            0x600A_1000..=0x600A_27FF if value != 0 => 12,
             _ => return,
         };
         self.missing |= 1 << what;

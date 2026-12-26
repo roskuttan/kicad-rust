@@ -17,12 +17,14 @@ use std::time;
 
 /// The router, as everything in its network sees it.
 pub const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 1);
-const ROUTER_MAC: Mac = [0x02, 0xEC, 0xAD, 0, 1, 0];
+pub const ROUTER_MAC: Mac = [0x02, 0xEC, 0xAD, 0, 1, 0];
 /// The computer on which a person opens the page of a board.
 const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 2);
 /// The last number of the first address that it gives.
 const FIRST: u8 = 100;
 const HEAD: usize = 14;
+/// So far the simulation may be ahead of the world outside, in seconds. A window runs it a picture at a time.
+const LEAD: f64 = 0.025;
 
 const ARP: [u8; 2] = [8, 6];
 const IP: [u8; 2] = [8, 0];
@@ -73,12 +75,59 @@ impl Device for Wire {
     }
 }
 
+/// What a browser calls a board, and what the board calls itself. Some programs send everybody away who
+/// calls them by another name.
+struct Names {
+    outside: String,
+    board: String,
+}
+
+/// Puts a text in the place of another one.
+fn instead(bytes: Vec<u8>, old: &str, new: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut rest = &bytes[..];
+    while let Some(at) =
+        rest.windows(old.len()).position(|w| w.eq_ignore_ascii_case(old.as_bytes()))
+    {
+        out.extend(&rest[..at]);
+        out.extend(new.as_bytes());
+        rest = &rest[at + old.len()..];
+    }
+    if out.is_empty() {
+        return bytes;
+    }
+    out.extend(rest);
+    out
+}
+
+impl Names {
+    /// Changes what a browser asks for.
+    fn inwards(&self, bytes: Vec<u8>) -> Vec<u8> {
+        ["\r\nHost: ", "\r\nOrigin: http://", "\r\nReferer: http://"].iter().fold(
+            bytes,
+            |b, head| {
+                instead(b, &format!("{head}{}", self.outside), &format!("{head}{}", self.board))
+            },
+        )
+    }
+
+    /// Changes where the board sends it.
+    fn outwards(&self, bytes: Vec<u8>) -> Vec<u8> {
+        let head = "\r\nLocation: http://";
+        instead(bytes, &format!("{head}{}", self.board), &format!("{head}{}", self.outside))
+    }
+}
+
 /// A connection between a board and something on this computer or in the internet.
 struct Line {
     socket: SocketHandle,
     outside: TcpStream,
     /// A browser asked for the page of a board.
     is_page: bool,
+    names: Option<Names>,
+    /// What is on its way to the board, and from it.
+    up: Vec<u8>,
+    down: Vec<u8>,
     has_begun: bool,
     is_ending: bool,
 }
@@ -110,6 +159,8 @@ struct Talk {
 pub struct Home {
     pub mac: Mac,
     pub address: Ipv4Addr,
+    /// The address of this computer beside it, in a network that the board opened.
+    pub beside: Option<Ipv4Addr>,
     /// Where a browser on this computer finds its page.
     pub page: Option<u16>,
     door: Option<TcpListener>,
@@ -215,6 +266,53 @@ fn reply(b: &[u8], end: usize, is_known: bool, address: Option<Ipv4Addr>) -> Vec
         out.extend(a.octets());
     }
     out
+}
+
+/// A question for an address (DHCP), or the wish to have one that was offered.
+pub(crate) fn ask_address(from: Mac, wanted: Option<Ipv4Addr>) -> Vec<u8> {
+    let mut out = vec![0; 240];
+    out[..4].copy_from_slice(&[1, 1, 6, 0]);
+    out[4..8].copy_from_slice(&from[2..]);
+    // The answer may go to all.
+    out[10] = 0x80;
+    out[28..34].copy_from_slice(&from);
+    out[236..].copy_from_slice(&[99, 130, 83, 99]);
+    out.extend([53, 1, if wanted.is_some() { 3 } else { 1 }]);
+    if let Some(wanted) = wanted {
+        out.extend([50, 4]);
+        out.extend(wanted.octets());
+    }
+    out.extend([55, 3, 1, 3, 6, 255]);
+    let a = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 68);
+    let b = SocketAddrV4::new(Ipv4Addr::BROADCAST, 67);
+    let mut out = datagram(ALL, a, b, &out);
+    out[6..12].copy_from_slice(&from);
+    out
+}
+
+/// The answer to it, with the address and that of who gives it: 2 offers it, 5 gives it, 6 refuses it.
+pub(crate) fn given_address(ethernet: &[u8]) -> Option<(u8, Ipv4Addr, Ipv4Addr)> {
+    let body = ethernet.get(HEAD..)?;
+    if ethernet[12..14] != IP || *body.get(9)? != 17 {
+        return None;
+    }
+    let rest = body.get(usize::from(body[0] & 15) * 4..)?;
+    if rest.len() < 8 + 243 || word(rest, 2) != 68 {
+        return None;
+    }
+    let b = &rest[8..];
+    let kind = crate::frames::find(b.get(240..)?, 53)?;
+    Some((*kind.first()?, address(&b[16..]), address(&body[12..])))
+}
+
+/// Changes who an Ethernet frame is from or for, also within a question for an address of a card (ARP).
+pub(crate) fn swap(ethernet: &mut [u8], from: Mac, to: Mac) {
+    let places: &[usize] = if ethernet[12..14] == ARP { &[0, 6, 22, 32] } else { &[0, 6] };
+    for &at in places {
+        if ethernet.get(at..at + 6) == Some(&from[..]) {
+            ethernet[at..at + 6].copy_from_slice(&to);
+        }
+    }
 }
 
 /// Names of clocks. The router answers those itself, so that every board knows the time.
@@ -323,6 +421,20 @@ impl Net {
         }
     }
 
+    /// This computer is in the network of a board, with an address of its own.
+    pub fn visit(&mut self, board: Mac, at: Ipv4Addr, own: Ipv4Addr) {
+        if !self.homes.iter().any(|h| h.mac == board && h.beside == Some(own)) {
+            self.lives(board, at);
+        }
+        let home = self.homes.iter_mut().find(|h| h.mac == board);
+        home.into_iter().for_each(|h| h.beside = Some(own));
+    }
+
+    /// A board is gone.
+    pub fn leave(&mut self, board: Mac) {
+        self.homes.retain(|h| h.mac != board);
+    }
+
     fn lives(&mut self, mac: Mac, address: Ipv4Addr) {
         if address.is_unspecified() {
             return;
@@ -337,7 +449,7 @@ impl Net {
             Some(door)
         });
         let page = door.as_ref().and_then(|d| d.local_addr().ok()).map(|a| a.port());
-        self.homes.push(Home { mac, address, page, door });
+        self.homes.push(Home { mac, address, beside: None, page, door });
     }
 
     fn hear_arp(&mut self, from: Mac, frame: &[u8]) {
@@ -533,8 +645,8 @@ impl Net {
         }
         let (real, simulated) = *self.pace.get_or_insert((time::Instant::now(), now));
         let ahead = now - simulated - real.elapsed().as_secs_f64();
-        if ahead > 1e-3 {
-            std::thread::sleep(time::Duration::from_secs_f64(ahead));
+        if ahead > LEAD {
+            std::thread::sleep(time::Duration::from_secs_f64(ahead - LEAD));
         } else if ahead < 0.0 {
             self.pace = Some((time::Instant::now(), now));
         }
@@ -596,6 +708,9 @@ impl Net {
                         socket,
                         outside,
                         is_page: false,
+                        names: None,
+                        up: Vec::new(),
+                        down: Vec::new(),
                         has_begun: false,
                         is_ending: false,
                     });
@@ -616,13 +731,22 @@ impl Net {
                 let mut socket = Net::socket();
                 self.port = (self.port + 1) % 16_000;
                 let to = IpEndpoint::new(IpAddress::Ipv4(home.address), 80);
-                let from = IpEndpoint::new(IpAddress::Ipv4(COMPUTER), 49_152 + self.port);
+                let from = IpEndpoint::new(
+                    IpAddress::Ipv4(home.beside.unwrap_or(COMPUTER)),
+                    49_152 + self.port,
+                );
                 if socket.connect(self.face.context(), to, from).is_ok() {
                     let socket = self.sockets.add(socket);
                     self.lines.push(Line {
                         socket,
                         outside,
                         is_page: true,
+                        names: Some(Names {
+                            outside: format!("127.0.0.1:{}", home.page.unwrap_or(0)),
+                            board: home.address.to_string(),
+                        }),
+                        up: Vec::new(),
+                        down: Vec::new(),
                         has_begun: false,
                         is_ending: false,
                     });
@@ -637,39 +761,46 @@ impl Net {
             let socket = sockets.get_mut::<tcp::Socket>(line.socket);
             line.has_begun |= socket.may_send();
             let mut is_broken = false;
-            while socket.can_recv() {
-                let taken = socket.recv(|bytes| match line.outside.write(bytes) {
-                    Ok(some) => (some, Some(some)),
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => (0, Some(0)),
-                    Err(_) => (0, None),
-                });
-                match taken {
-                    Ok(Some(0)) | Err(_) => break,
-                    Ok(None) => {
-                        is_broken = true;
-                        break;
-                    }
-                    _ => {}
+            while !is_broken && (socket.can_recv() || !line.down.is_empty()) {
+                if line.down.is_empty() {
+                    let taken = socket.recv(|bytes| (bytes.len(), bytes.to_vec())).unwrap_or_default();
+                    line.down = match &line.names {
+                        Some(names) => names.outwards(taken),
+                        None => taken,
+                    };
+                }
+                match line.outside.write(&line.down) {
+                    Ok(some) => drop(line.down.drain(..some)),
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(_) => is_broken = true,
                 }
             }
-            if line.has_begun && !line.is_ending && !socket.may_recv() {
+            if line.has_begun && !line.is_ending && !socket.may_recv() && line.down.is_empty() {
                 let _ = line.outside.shutdown(std::net::Shutdown::Write);
                 line.is_ending = true;
             }
             while !is_broken && socket.can_send() {
-                let given = socket.send(|bytes| match line.outside.read(bytes) {
-                    Ok(some) => (some, Some(some)),
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => (0, None),
-                    Err(_) => (0, Some(0)),
-                });
-                match given {
-                    Ok(Some(0)) => {
-                        socket.close();
-                        break;
+                if line.up.is_empty() {
+                    let mut taken = vec![0; 16 << 10];
+                    match line.outside.read(&mut taken) {
+                        Ok(0) => {
+                            socket.close();
+                            break;
+                        }
+                        Ok(some) => taken.truncate(some),
+                        Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                        Err(_) => {
+                            is_broken = true;
+                            break;
+                        }
                     }
-                    Ok(None) | Err(_) => break,
-                    _ => {}
+                    line.up = match &line.names {
+                        Some(names) => names.inwards(taken),
+                        None => taken,
+                    };
                 }
+                let some = socket.send_slice(&line.up).unwrap_or(line.up.len());
+                line.up.drain(..some);
             }
             if is_broken {
                 socket.abort();
