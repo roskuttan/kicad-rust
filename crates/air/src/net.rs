@@ -103,12 +103,30 @@ fn instead(bytes: Vec<u8>, old: &str, new: &str) -> Vec<u8> {
 impl Names {
     /// Changes what a browser asks for.
     fn inwards(&self, bytes: Vec<u8>) -> Vec<u8> {
-        ["\r\nHost: ", "\r\nOrigin: http://", "\r\nReferer: http://"].iter().fold(
-            bytes,
-            |b, head| {
-                instead(b, &format!("{head}{}", self.outside), &format!("{head}{}", self.board))
-            },
-        )
+        let ends = bytes.windows(4).position(|w| w == b"\r\n\r\n");
+        let is_question = bytes.first().is_some_and(u8::is_ascii_uppercase);
+        let Some(ends) = ends.filter(|_| is_question) else { return bytes };
+        let mut out = Vec::with_capacity(bytes.len());
+        for line in bytes[..ends].split_inclusive(|b| *b == b'\n') {
+            // A browser says more to its own computer than to a board in the house, and small boards refuse
+            // long questions.
+            let is_extra = |head: &str| {
+                line.get(..head.len()).is_some_and(|l| l.eq_ignore_ascii_case(head.as_bytes()))
+            };
+            if !["sec-ch-", "sec-fetch-"].iter().any(|h| is_extra(h)) {
+                out.extend(line);
+            }
+        }
+        if out.ends_with(b"\r\n") {
+            out.truncate(out.len() - 2);
+        }
+        let changed = ["\r\nHost: ", "\r\nOrigin: http://", "\r\nReferer: http://"];
+        let mut out = changed.iter().fold(out, |b, head| {
+            instead(b, &format!("{head}{}", self.outside), &format!("{head}{}", self.board))
+        });
+        out = instead(out, "gzip, deflate, br, zstd\r\n", "gzip, deflate\r\n");
+        out.extend(&bytes[ends..]);
+        out
     }
 
     /// Changes where the board sends it.
