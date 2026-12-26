@@ -9,7 +9,6 @@ use crate::rooms::{Rooms, SIDE};
 use crate::search::{self, Action, Entry, Names};
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
-use ecad_render::look;
 use ecad_scene::{Ink, Surface};
 use ecad_schematic::{natural_order, unescape};
 

@@ -699,7 +699,7 @@ mod tests {
         let all = [shine(3, red, 0.01), shine(3, green, 0.01), shine(5, red, 1e-7)];
         let glows = glows(&all);
         assert_eq!(glows.len(), 1);
-        assert_eq!((glows[0].0, glows[0].1.0, glows[0].2), (3, [1.0, 1.0, 0.0, 1.0], 1.0));
+        assert_eq!((glows[0].0, glows[0].1.rgba(), glows[0].2), (3, [1.0, 1.0, 0.0, 1.0], 1.0));
         // A tenth of the current looks more than a third as bright.
         assert!((brightness(1e-3) - 0.398).abs() < 0.01);
     }

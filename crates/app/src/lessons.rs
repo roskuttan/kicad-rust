@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::icons::Icon;
 use crate::search::Names;
-use crate::theme::{self, Color};
+use crate::theme::{self, Color, Over};
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_guide::{Block, Drawn, Figure, Pencil, lesson};
 
@@ -88,7 +88,7 @@ fn draw_block(ui: &mut Ui, at: Area, block: &Block, seen: Area, time: f64, names
         Block::Figure(f) => {
             let area = Area { h: f.size[1] + 16.0, ..at };
             if area.bottom() > seen.y && area.y < seen.bottom() {
-                ui.fill(area, theme::SMALL_RADIUS, theme::FIELD);
+                ui.fill(area, theme::SMALL_RADIUS, theme::LESSON);
                 let x = area.x + (area.w - f.size[0]) / 2.0;
                 draw_figure(ui, [x, area.y + 8.0], 1.0, f, time, true);
             }
@@ -138,6 +138,7 @@ pub(crate) fn draw_figure(
     time: f64,
     alive: bool,
 ) {
+    theme::over(Some(Over::Lesson));
     let on = |p: &[f32; 2]| [o[0] + k * p[0], o[1] + k * p[1]];
     for mark in &figure.marks {
         match mark {
@@ -191,6 +192,7 @@ pub(crate) fn draw_figure(
             }
         }
     }
+    theme::over(None);
     if alive && figure.is_alive() {
         ui.moving = true;
     }

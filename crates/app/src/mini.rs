@@ -1,8 +1,7 @@
 //! Small drawings of boards and schematics, to know them again on the start screen.
 
 use crate::app::App;
-use crate::pages::ink;
-use crate::theme::Color;
+use crate::theme::{self, Color};
 use crate::ui::{Area, Ui};
 use ecad_board::{Board, Layer};
 use ecad_geom::{Pt, Rect, pt};
@@ -31,6 +30,8 @@ struct Stroke {
 /// The longer side is 1, the middle is at 0, 0.
 pub(crate) struct Mini {
     pub size: [f32; 2],
+    /// A schematic, whose ink has to stand out from the ground.
+    is_page: bool,
     strokes: Vec<Stroke>,
 }
 
@@ -144,7 +145,7 @@ impl Mini {
                 i <= body || size(s) > least
             });
         }
-        Some(Mini { size: [w as f32 / long, h as f32 / long], strokes })
+        Some(Mini { size: [w as f32 / long, h as f32 / long], is_page: edge.is_none(), strokes })
     }
 
     /// Draws it as large as it fits into `area`.
@@ -155,7 +156,9 @@ impl Mini {
         ui.clipped(area, |ui| {
             for s in &self.strokes {
                 let at = [x + s.center[0] * k, y + s.center[1] * k];
-                ui.bar(at, s.along.map(|v| v * k), s.across * k, s.color);
+                // Pages take their colours from the theme, which may be for paper of another kind.
+                let color = if self.is_page { s.color.on(theme::FIELD) } else { s.color };
+                ui.bar(at, s.along.map(|v| v * k), s.across * k, color);
             }
         });
     }

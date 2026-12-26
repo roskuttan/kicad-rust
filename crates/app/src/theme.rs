@@ -138,6 +138,9 @@ pub const MASK: Color = tone(Tone::Mask);
 /// Behind a board, and behind a page of a schematic.
 pub const BOARD: Color = tone(Tone::Board);
 pub const PAGE: Color = tone(Tone::Page);
+/// Behind the drawings of lessons.
+pub const LESSON: Color = Color::hex(0x1A1A19);
+pub const LESSON_LIT: Color = Color::hex(0x2A2A28);
 
 /// In the order of `Tone`.
 type Tones = [[f32; 4]; Tone::Board as usize];
@@ -230,6 +233,8 @@ struct Theme {
 pub enum Over {
     Board,
     Page,
+    /// The drawing of a lesson. Its boards and tracks are made for a dark ground, so it always has one.
+    Lesson,
 }
 
 thread_local! {
@@ -244,6 +249,7 @@ impl Theme {
         match OVER.get() {
             Some(Over::Board) => self.look.board,
             Some(Over::Page) => self.look.page,
+            Some(Over::Lesson) => DARK[Tone::Field as usize],
             None => self.shade.tones()[Tone::Ground as usize],
         }
     }
@@ -286,11 +292,21 @@ pub fn paint(s: Surface) -> [f32; 4] {
     NOW.with_borrow(|now| now.look.color(s))
 }
 
+/// Behind a board in 3D: the greys of the window, a little lighter in the middle.
+pub fn space() -> [[f32; 3]; 2] {
+    match NOW.with_borrow(|now| now.shade) {
+        Shade::Dark => [[0.172, 0.172, 0.165], [0.071, 0.071, 0.067]],
+        Shade::Light => [[0.953, 0.945, 0.925], [0.760, 0.745, 0.710]],
+        Shade::Strong => [[0.0; 3]; 2],
+    }
+}
+
 /// Whether what lies behind the design is dark, or else light.
 pub fn is_dark(over: Over) -> bool {
     NOW.with_borrow(|now| match over {
         Over::Board => look::is_dark(now.look.board),
         Over::Page => look::is_dark(now.look.page),
+        Over::Lesson => true,
     })
 }
 

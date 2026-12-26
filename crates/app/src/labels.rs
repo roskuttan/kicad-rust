@@ -3,7 +3,7 @@
 use crate::app::{App, DIMMED};
 use crate::document::Target;
 use crate::names;
-use crate::theme::Color;
+use crate::theme::{self, Color, Over};
 use crate::ui::Area;
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Pt, Rect, pt, round};

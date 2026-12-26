@@ -2,11 +2,9 @@
 //! one, with a line of words. The pictures are drawn here, in the colours of the design.
 
 use crate::app::{App, Command};
-use crate::pages;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_board::Layer;
-use ecad_render::look;
 use ecad_scene::{Ink, Surface};
 use std::process::{Command as Program, Stdio};
 use std::sync::Arc;

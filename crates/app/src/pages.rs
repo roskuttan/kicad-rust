@@ -2,9 +2,9 @@
 
 use crate::document::{Goal, Target};
 use ecad_board::NetId;
-use ecad_geom::Color;
-use ecad_render::{Paint, look};
-use ecad_scene::{Ink, Scene, Source, Surface};
+use crate::theme;
+use ecad_render::Paint;
+use ecad_scene::{Scene, Source, Surface};
 use ecad_schematic::{
     Classes, Design, DrawingKind, EditAll, EditError, Field, Item, Nets, Page, Part, Power, Symbol,
     unescape,

@@ -3,7 +3,7 @@
 use crate::app::{App, Command};
 use crate::document::LayerRow;
 use crate::icons::Icon;
-use crate::theme::{self, Color};
+use crate::theme;
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_scene::Surface;
 

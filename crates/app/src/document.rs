@@ -9,6 +9,7 @@ use crate::project::new_name;
 use ecad_board::{Board, Layer, NetId, PadKind};
 use ecad_geom::{Pt, Rect};
 use ecad_render::{Paint, look};
+use crate::theme::{self, Color};
 use ecad_scene::{Item, Memory, Scene, Sheet, Source, Surface};
 use ecad_schematic::{Design, Others};
 use ecad_sexpr::markup::unescape;

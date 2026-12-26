@@ -16,7 +16,6 @@ use ecad_antenna::{Band, Coil, Found, Model, NFC, Options, coils, find};
 use ecad_board::{Board, NetId};
 use ecad_channel::SURFACE;
 use ecad_geom::Pt;
-use ecad_render::look;
 use ecad_roles::PadRef;
 use ecad_rules::Rules;
 use ecad_scene::{Ink, Source, Surface};

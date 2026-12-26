@@ -170,9 +170,15 @@ impl Look {
     /// Dark things on paper.
     pub fn light() -> Look {
         let mut out = Look::new("Light", 0xF7F5F0, 0xF7F5F0, 0xCFCBC1, ink);
-        out.layers = [(Layer::F_SILK, 0x3B3A36, 0.95), (Layer::B_SILK, 0x7A5A8C, 0.95)]
-            .map(|(l, rgb, a)| (l, hex(rgb, a)))
-            .into();
+        // What lies further down gets lighter on paper, so copper begins darker.
+        out.layers = [
+            (Layer::F_CU, 0xCC352B, 0.86),
+            (Layer::B_CU, 0x1F5FBF, 0.86),
+            (Layer::F_SILK, 0x3B3A36, 0.95),
+            (Layer::B_SILK, 0x7A5A8C, 0.95),
+        ]
+        .map(|(l, rgb, a)| (l, hex(rgb, a)))
+        .into();
         out.stand_out(3.0)
     }
 

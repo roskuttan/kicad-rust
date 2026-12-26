@@ -80,8 +80,6 @@ impl Default for InSpace {
             motion: Motion::Still,
             show: Show {
                 accent: [r, g, b],
-                // The same greys as around it: the ground, a little lighter behind the board.
-                background: [[0.172, 0.172, 0.165], [0.071, 0.071, 0.067]],
                 ..Show::default()
             },
             folder: None,
@@ -604,7 +602,8 @@ impl App {
         let chosen: Vec<u32> = doc.selection.iter().filter_map(part).collect();
         renderer.choose(&doc.scene, space, &chosen, doc.hover.as_ref().and_then(part));
         let rests = self.now - s.touched >= REST;
-        let show = Show { refine: rests, ..s.show };
+        let background = theme::space();
+        let show = Show { refine: rests, background, ..s.show };
         let [w, h] = self.camera.size().map(|v| v as u32);
         let mut encoder = stage.device().create_command_encoder(&Default::default());
         let more = renderer.draw(&mut encoder, &s.camera, (w, h), &show);

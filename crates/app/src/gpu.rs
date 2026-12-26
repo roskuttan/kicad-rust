@@ -7,7 +7,7 @@ use crate::text::{ATLAS, Patch};
 use crate::ui::Quad;
 use bytemuck::{Pod, Zeroable};
 use ecad_geom::Pt;
-use ecad_render::{Model, Paint, Renderer, View, look};
+use ecad_render::{Model, Paint, Renderer, View};
 use ecad_scene::{Item, Scene, Source};
 use std::mem::size_of;
 use std::sync::Arc;

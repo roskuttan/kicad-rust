@@ -138,6 +138,7 @@ impl App {
         let rows = Origin::ALL.len() as f32 * theme::ROW;
         let mut low = Area { h: area.h - 12.0, ..area };
         let prefs = low.cut_bottom(30.0);
+        let colors = low.cut_bottom(30.0);
         low.cut_bottom(14.0);
         let mut list = low.cut_bottom(rows);
         let head = low.cut_bottom(26.0).inset(theme::PADDING + 2.0, 0.0);
@@ -152,6 +153,9 @@ impl App {
             if self.line(place, origin.name(), "", origin == own) {
                 click = Some(Click::Origin(origin));
             }
+        }
+        if self.line(colors, "Colours", self.prefs.shade.name(), false) {
+            click = Some(Click::Run(Command::Colors));
         }
         if self.line(prefs, "Preferences", "Ctrl ,", false) {
             click = Some(Click::Run(Command::Preferences));
@@ -248,7 +252,7 @@ impl App {
         let whole = Area { h: words.bottom() - picture.y, ..picture };
         let r = self.ui.sense(id(("course", c.id)), whole);
         let lit = self.ui.glide(id(("course lit", c.id)), r.hovered as u8 as f32);
-        self.ui.fill(picture, theme::RADIUS, theme::FIELD.mix(theme::HOVER, lit * 0.6));
+        self.ui.fill(picture, theme::RADIUS, theme::LESSON.mix(theme::LESSON_LIT, lit));
         if let Some(f) = &c.figure {
             let inner = picture.inset(18.0, 14.0);
             let k = (inner.w / f.size[0]).min(inner.h / f.size[1]);

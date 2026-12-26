@@ -12,7 +12,6 @@ use ecad_autoroute::task::VIA_PRICES;
 use ecad_autoroute::wishes::{THROUGH, VARIABLES, Way, Wishes, means};
 use ecad_board::{Board, Layer, NetId};
 use ecad_geom::{Pt, Rect};
-use ecad_render::look;
 use ecad_rules::Rules;
 use ecad_scene::Surface;
 use ecad_shape::Places;

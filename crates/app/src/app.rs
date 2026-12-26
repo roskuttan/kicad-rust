@@ -49,7 +49,9 @@ use crate::settings::Setting;
 use crate::signal::Followed;
 use crate::space::InSpace;
 use crate::text::Letters;
-use crate::theme;
+use crate::colors::Colors;
+use crate::theme::{self, Over};
+use ecad_render::look::Look;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
 use crate::variants::Variants;
@@ -2096,7 +2098,7 @@ impl App {
             back: match (self.is_at_start(), self.over()) {
                 (true, _) => theme::GROUND.rgba(),
                 (_, Over::Page) => theme::PAGE.rgba(),
-                (_, Over::Board) => theme::BOARD.rgba(),
+                _ => theme::BOARD.rgba(),
             },
             grid: self.grid().filter(|_| space.is_none()),
             space: space.map(|s| s.0),
