@@ -1,6 +1,7 @@
 //! Displays in colour on SPI: ILI9341, ST7789, ST7735, GC9A01 and larger ones of their kind.
 
 use crate::{Act, Bus, Change, Drive, Model, PLAIN, Screen, Swaps};
+use crate::glow::Glow;
 use std::sync::Arc;
 
 const PINS: &[&str] = &[
@@ -11,10 +12,11 @@ const PINS: &[&str] = &[
     "RES|RST|RESET|RESX|~{RES}|~{RST}|~{RESET}|~{RESX}",
     "MISO|SDO|SDO/MISO|SDO(MISO)|SO|DO",
     "BL|BLK|LED|LITE|BKL|LEDA|LED+|LED-A|BACKLIGHT",
+    "LEDK|LED-|LED-K",
 ];
 
 const fn plain(names: &'static [&'static str], make: fn(&str) -> Box<dyn Act>) -> Model {
-    Model { names, pins: PINS, listens: &[0, 1, 2, 3, 4, 6], least: 2.4, ohms: 50.0, needs: 3, make, ..PLAIN }
+    Model { names, pins: PINS, listens: &[0, 1, 2, 3, 4, 6, 7], least: 2.4, ohms: 50.0, needs: 3, make, ..PLAIN }
 }
 
 pub const MODELS: &[Model] = &[
@@ -48,6 +50,7 @@ const SELECT: usize = 3;
 const RESET: usize = 4;
 const GIVES: usize = 5;
 const LAMP: usize = 6;
+const LAMP_LOW: usize = 7;
 
 /// How a glass is joined to its chip.
 #[derive(Clone, Copy, Debug)]
@@ -143,7 +146,7 @@ struct Glass {
     /// The level at D/C.
     is_data: bool,
     /// The backlight. None if its pin leads nowhere, as it is lit then on most boards.
-    lamp: Option<bool>,
+    lamp: Option<Glow>,
     dots: Arc<Vec<[u8; 3]>>,
     command: u8,
     /// What came after the command.
@@ -310,10 +313,11 @@ impl Glass {
         self.at.1 = if self.at.1 == self.rows.1 { self.rows.0 } else { self.at.1.wrapping_add(1) };
     }
 
-    fn screen(&self) -> Screen {
+    fn screen(&self, now: f64) -> Screen {
         let ((width, height), (left, first)) = (self.kind.seen, self.kind.from);
         let mut dots = vec![[0; 3]; width * height];
-        if !self.has_power || self.lamp == Some(false) {
+        let glow = self.lamp.map_or(1.0, |l| l.light(now));
+        if !self.has_power || glow == 0.0 {
             return Screen { width, height, dots };
         }
         // Behind glass that isn't driven the lamp shines through a bit, or much of it.
@@ -335,11 +339,12 @@ impl Glass {
                 let column = left + width - 1 - x;
                 let own = self.dots.get(row * self.kind.ram.0 + column).copied().unwrap_or([0; 3]);
                 let is_other = self.is_inverse != self.kind.wants_inverse;
-                dots[y * width + x] = match is_shown {
+                let dot = match is_shown {
                     true if is_other => own.map(|c| 255 - c),
                     true => own,
                     false => bare,
                 };
+                dots[y * width + x] = dot.map(|c| (f64::from(c) * glow).round() as u8);
             }
         }
         Screen { width, height, dots }
@@ -414,13 +419,15 @@ impl Act for Panel {
                 self.own.reset();
                 self.bus.restart();
             }
-            LAMP => self.own.lamp = Some(is_high),
+            LAMP | LAMP_LOW => {
+                self.own.lamp.get_or_insert_default().edge(now, pin - LAMP, is_high);
+            }
             _ => {}
         }
     }
 
-    fn screen(&self, _now: f64) -> Option<Screen> {
-        Some(self.own.screen())
+    fn screen(&self, now: f64) -> Option<Screen> {
+        Some(self.own.screen(now))
     }
 }
 

@@ -20,7 +20,7 @@ pub const MODELS: &[Model] = &[
     Model {
         names: &["INA219", "INA220", "INA226", "INA230", "INA231"],
         pins: &["SDA", "SCL", "A0", "A1", "IN+|VIN+|INP|VINP", "IN-|VIN-|INN|VINN", "ALERT|ALRT", "VBUS|BUS"],
-        numbers: &[(8, &[4, 3, 7, 8, 1, 2, 0, 0]), (10, &[4, 5, 2, 1, 10, 9, 3, 8])],
+        numbers: &[(8, &[6, 5, 7, 8, 1, 2, 0, 0]), (10, &[4, 5, 2, 1, 10, 9, 3, 8])],
         listens: &[1, 2, 3, 4, 5, 6, 7],
         least: 2.7,
         lacks: "its alarm is missing",

@@ -35,7 +35,7 @@ use ecad_sim::{Method, Simulation};
 use ecad_spice::{Dialect, Netlist};
 use ports::{Input, Place, Scale, Sense};
 use web::{Far, Link, Web};
-use world::{Host, Traced, World};
+use world::{Device, Host, Traced, World};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
@@ -49,6 +49,8 @@ const SETTLED: f64 = 1.5e-3;
 /// many times the error of others is good enough there. That makes boards with quick pins five times
 /// as fast.
 const UNSEEN: f64 = 30.0;
+/// What a colour of a lamp with a chip in it takes at most, in amperes.
+const CHIP_LIGHT: f64 = 0.012;
 /// How near a knob gets to its ends.
 const END: f64 = 0.002;
 
@@ -337,11 +339,26 @@ impl Live {
         let told = plan.pins.iter().map(|p| Told::Is(plan.outputs[p.output].now)).collect();
         for device in &mut plan.devices {
             device.pins.iter_mut().flatten().chain(&mut device.power).for_each(place);
+            for node in [&mut device.supply, &mut device.ground].into_iter().flatten() {
+                *node = nodes[*node];
+            }
+            for giver in device.sets.iter_mut().flatten() {
+                (giver.supply, giver.ground) = (nodes[giver.supply], nodes[giver.ground]);
+                (giver.source, giver.resistor) = (elements[giver.source], elements[giver.resistor]);
+            }
+            if let Some(load) = &mut device.load {
+                (load.supply, load.ground) = (nodes[load.supply], nodes[load.ground]);
+                load.element = elements[load.element];
+            }
         }
         let world =
             World::new(own, plan.chips, plan.outputs, plan.brains, plan.devices, webs, spots);
+        let mut lights: Vec<Light> = plan.lamps.iter().map(light).collect();
+        let shining = world.devices.iter().filter(|d| d.act.light().is_some());
+        let dark = |d: &Device| Light { part: d.part, colour: [255; 3], amps: 0.0, peak: 0.0 };
+        lights.extend(shining.map(dark));
         let mut live = Live {
-            lights: plan.lamps.iter().map(light).collect(),
+            lights,
             told,
             host: Host::new(circuit, world),
             handles: plan.handles,
@@ -545,6 +562,12 @@ impl Live {
         several.map(|((_, address), parts)| (parts, address)).collect()
     }
 
+    /// What programs do wrong with chips, as the ends of sentences that begin with their names.
+    pub fn warnings(&self) -> Vec<(u32, &'static str)> {
+        let devices = self.host.world.devices.iter();
+        devices.filter_map(|d| Some((d.part, d.act.warns()?))).collect()
+    }
+
     /// What the displays on the board show, by their parts.
     pub fn screens(&self) -> Vec<(u32, Screen)> {
         let now = self.time();
@@ -648,6 +671,16 @@ impl Live {
         let taken = self.time() - start;
         if taken > 0.0 {
             self.lights.iter_mut().for_each(|l| l.amps /= taken);
+        }
+        let devices = self.host.world.devices.iter().filter_map(|d| d.act.light());
+        for (light, colour) in self.lights.iter_mut().skip(self.lamps.len()).zip(devices) {
+            let most = colour.into_iter().max().unwrap_or(0);
+            light.amps = f64::from(most) / 255.0 * CHIP_LIGHT;
+            light.peak = light.amps;
+            if most > 0 {
+                // Its colour alone, as eyes see it.
+                light.colour = colour.map(|c| (255.0 * (f64::from(c) / f64::from(most)).powf(0.45)) as u8);
+            }
         }
         result
     }

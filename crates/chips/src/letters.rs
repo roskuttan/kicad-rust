@@ -1,6 +1,7 @@
 //! Displays of dark letters on a lit ground, with an HD44780 or one like it: alone, or on a small
 //! board that speaks I²C and moves its pins (a PCF8574).
 
+use crate::glow::Glow;
 use crate::slave::{Slave, on};
 use crate::{Act, Change, Drive, Model, PLAIN, Screen, Talks};
 
@@ -24,12 +25,13 @@ pub const MODELS: &[Model] = &[
     Model {
         names: NAMES,
         pins: &["RS", "E|EN|ENABLE", "RW|R/W|R/~{W}|WR", "D0|DB0", "D1|DB1", "D2|DB2", "D3|DB3", "D4|DB4", "D5|DB5",
-            "D6|DB6", "D7|DB7", "VO|V0|VEE|CONTRAST|CONTR", "LED+|A|BLA|BL|LEDA|ANODE|LED(+)|A/VEE|BKL+"],
+            "D6|DB6", "D7|DB7", "VO|V0|VEE|CONTRAST|CONTR", "LED+|A|BLA|BL|BL+|LEDA|LED-A|ANODE|LED(+)|A/VEE|BKL+",
+            "LED-|K|BLK|BL-|LEDK|LED-K|LED(-)|BKL-"],
         numbers: &[
-            (14, &[4, 6, 5, 7, 8, 9, 10, 11, 12, 13, 14, 3, 0]),
-            (16, &[4, 6, 5, 7, 8, 9, 10, 11, 12, 13, 14, 3, 15]),
+            (14, &[4, 6, 5, 7, 8, 9, 10, 11, 12, 13, 14, 3, 0, 0]),
+            (16, &[4, 6, 5, 7, 8, 9, 10, 11, 12, 13, 14, 3, 15, 16]),
         ],
-        listens: &[0, 1, 2, 11, 12],
+        listens: &[0, 1, 2, 11, 12, 13],
         least: 2.7,
         lacks: "Japanese letters are shown as boxes",
         ohms: 300.0,
@@ -184,7 +186,8 @@ struct Glass {
     has_two: bool,
     /// The upper half of a byte that came first.
     half: Option<u8>,
-    is_lit: bool,
+    /// How bright the lamp behind it is.
+    glow: f64,
     /// What the liquid gets, in volts.
     volts: f64,
     lost: bool,
@@ -220,7 +223,7 @@ impl Glass {
             is_wide: true,
             has_two: false,
             half: None,
-            is_lit: false,
+            glow: 0.0,
             volts: 0.0,
             lost: false,
         }
@@ -228,8 +231,8 @@ impl Glass {
 
     fn power(&mut self, now: f64, is_on: bool) {
         let (columns, rows, is_blue) = (self.columns, self.rows, self.is_blue);
-        let (is_lit, volts) = (self.is_lit, self.volts);
-        *self = Glass { columns, rows, is_blue, is_lit, volts, ..Glass::new("") };
+        let (glow, volts) = (self.glow, self.volts);
+        *self = Glass { columns, rows, is_blue, glow, volts, ..Glass::new("") };
         self.has_power = is_on;
         // It clears itself, which takes 10 ms at first.
         self.ready = now + 0.01;
@@ -357,12 +360,14 @@ impl Glass {
             true => [dark(share * self.volts), dark(self.volts)],
             false => [0.0; 2],
         };
-        let (back, ink) = match (self.is_blue, self.is_lit) {
-            (false, true) => ([168.0, 206.0, 48.0], [28.0, 40.0, 16.0]),
-            (false, false) => ([92.0, 104.0, 62.0], [24.0, 32.0, 18.0]),
-            (true, true) => ([24.0, 50.0, 220.0], [225.0, 238.0, 255.0]),
-            (true, false) => ([14.0, 20.0, 52.0], [34.0, 42.0, 74.0]),
+        // Without its lamp, and what that adds.
+        let (back, ink) = match self.is_blue {
+            false => ([[92.0, 104.0, 62.0], [168.0, 206.0, 48.0]], [[24.0, 32.0, 18.0], [28.0, 40.0, 16.0]]),
+            true => ([[14.0, 20.0, 52.0], [24.0, 50.0, 220.0]], [[34.0, 42.0, 74.0], [225.0, 238.0, 255.0]]),
         };
+        let [back, ink] = [back, ink].map(|[dark, lit]: [[f64; 3]; 2]| {
+            std::array::from_fn::<f64, 3, _>(|k| dark[k] + (lit[k] - dark[k]) * self.glow)
+        });
         let shade = |part: f64| -> [u8; 3] {
             std::array::from_fn(|k| (back[k] + (ink[k] - back[k]) * part) as u8)
         };
@@ -403,6 +408,7 @@ impl Glass {
 const DATA: usize = 3;
 const GLASS: usize = 11;
 const LAMP: usize = 12;
+const LAMP_LOW: usize = 13;
 
 #[derive(Clone, Debug)]
 struct Bare {
@@ -411,7 +417,7 @@ struct Bare {
     clock: bool,
     reads: bool,
     pins: u8,
-    has_lamp: bool,
+    lamp: Glow,
     due: f64,
 }
 
@@ -424,7 +430,7 @@ impl Bare {
             reads: false,
             // The pins have weak resistors to the supply.
             pins: 0xFF,
-            has_lamp: false,
+            lamp: Glow::default(),
             due: f64::INFINITY,
         }
     }
@@ -437,10 +443,6 @@ impl Bare {
 impl Act for Bare {
     fn copy(&self) -> Box<dyn Act> {
         Box::new(self.clone())
-    }
-
-    fn wires(&mut self, used: &[bool]) {
-        self.has_lamp = used[LAMP];
     }
 
     fn power(&mut self, now: f64, is_on: bool, out: &mut Vec<Change>) {
@@ -481,7 +483,7 @@ impl Act for Bare {
                 let bit = 1 << (pin - DATA);
                 self.pins = self.pins & !bit | if is_high { bit } else { 0 };
             }
-            LAMP => self.glass.is_lit = is_high,
+            LAMP | LAMP_LOW => self.lamp.edge(now, pin - LAMP, is_high),
             _ => {}
         }
     }
@@ -503,7 +505,8 @@ impl Act for Bare {
     }
 
     fn screen(&self, now: f64) -> Option<Screen> {
-        Some(self.glass.screen(now))
+        let glass = Glass { glow: self.lamp.light(now), ..self.glass.clone() };
+        Some(glass.screen(now))
     }
 
     fn warns(&self) -> Option<&'static str> {
@@ -535,7 +538,7 @@ impl Talks for Pack {
     fn takes(&mut self, now: f64, byte: u8) -> bool {
         // RS, R/W, E, the lamp, and the four upper pins for data.
         let was = std::mem::replace(&mut self.port, byte);
-        self.own.is_lit = byte & 8 != 0;
+        self.own.glow = f64::from(byte >> 3 & 1);
         if was & 4 != 0 && byte & 4 == 0 && was & 2 == 0 {
             self.own.latch(now, was & 1 != 0, was & 0xF0 | 0x0F);
         }
@@ -551,7 +554,7 @@ impl Slave for Pack {
     fn power(&mut self, now: f64, is_on: bool) {
         self.own.power(now, is_on);
         // Its small knob is set well.
-        (self.port, self.own.is_lit) = (0xFF, is_on);
+        (self.port, self.own.glow) = (0xFF, f64::from(u8::from(is_on)));
         self.own.volts = 4.4;
     }
 
@@ -595,8 +598,8 @@ mod tests {
         chip.power(0.0, true, &mut out);
         chip.edge(0.0, LAMP, true, &mut out);
         let mut now = 0.05;
-        let mut volts = [0.0; 14];
-        (volts[GLASS], volts[13]) = (0.6, 5.0);
+        let mut volts = [0.0; 15];
+        (volts[GLASS], volts[14]) = (0.6, 5.0);
         chip.hears(now, &volts);
         let mut send = |chip: &mut Bare, is_text: bool, byte: u8| {
             now += 2e-3;
@@ -615,7 +618,7 @@ mod tests {
         assert_eq!(shown[0].trim_end(), "Hello, board 42");
         assert_eq!((shown[1].trim_end(), shown[3].trim_end()), ("", "fourth"));
         // At 3.3 V there is too little for the liquid, and all looks empty.
-        volts[13] = 3.3;
+        volts[14] = 3.3;
         chip.hears(1.0, &volts);
         assert_eq!(read(&chip.screen(1.0).unwrap())[0].trim_end(), "");
         assert_eq!(line.write(0x27, &[8]), 2);
