@@ -27,6 +27,15 @@ pub fn count(count: usize, what: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
+/// Such as `C1, C2 and 5 more`.
+pub fn list(all: &[&str]) -> String {
+    const MOST: usize = 8;
+    match all.len() {
+        n if n > MOST => format!("{} and {} more", all[..MOST - 1].join(", "), n + 1 - MOST),
+        _ => all.join(", "),
+    }
+}
+
 /// The name of a net without the sheets it is on. A net that is named after a pin, such as
 /// `Net-(U6-SW-Pad2)`, becomes `U6 SW`.
 pub fn net(name: &str) -> String {

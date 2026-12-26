@@ -1,6 +1,7 @@
 use crate::Outcome;
 use ecad_library::search::{Query, Searchable};
 use ecad_library::{Libraries, Library, SymbolInfo};
+use ecad_datasheet::make::Ready;
 use ecad_package::{Density, Form, PinTable, Symbol, match_pads};
 use ecad_parts::{Added, Found, Same, Store};
 use rayon::prelude::*;
@@ -17,8 +18,9 @@ pub fn run(what: &str, words: &[&str]) -> Outcome {
         "find" => find(words),
         "add" => add(words),
         "make" => make(words),
+        "read" => read_sheets(words),
         "packages" => packages(),
-        _ => Err(format!("ecad parts can find, add, make and packages, not {what}").into()),
+        _ => Err(format!("ecad parts can find, add, make, read and packages, not {what}").into()),
     }
 }
 
@@ -184,7 +186,7 @@ fn make(words: &[&str]) -> Outcome {
                 return Err(format!("{name} has no {key}, but {}", all.join(", ")).into());
             }
             let get = |key: &str| answers.get(key).copied().unwrap_or_default();
-            Some(form.footprint(name, density, get)?)
+            Some(ecad_casing::footprint(form, name, density, get)?)
         }
         None if !answers.is_empty() => return Err("dimensions need a --package".into()),
         None => None,
@@ -213,6 +215,57 @@ fn make(words: &[&str]) -> Outcome {
         found.add(&format!("{}.kicad_mod", made.name), made.text.as_bytes());
     }
     goal.store(&found)
+}
+
+/// Parts out of the data sheets themselves. Each thing that was not found twice is told.
+fn read_sheets(words: &[&str]) -> Outcome {
+    let mut goal = Goal { folder: None, same: Same::KeepBoth };
+    let (mut files, mut only_look, mut density) = (Vec::new(), false, Density::default());
+    let mut words = words.iter();
+    while let Some(&word) = words.next() {
+        match word {
+            "--look" => only_look = true,
+            "--small-pads" => density = Density::Least,
+            "--large-pads" => density = Density::Most,
+            "--replace" => goal.same = Same::Replace,
+            "--to" => goal.folder = Some(words.next().ok_or("--to needs a folder")?),
+            w if w.starts_with("--") => return Err(format!("unknown option {w}").into()),
+            w => files.push(w),
+        }
+    }
+    if files.is_empty() {
+        return Err("which data sheet? Name one PDF or more".into());
+    }
+    let mut found = Found::default();
+    for file in files {
+        let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+        let pages = ecad_datasheet::read(bytes).map_err(|e| format!("{file}: {e}"))?;
+        let all = ecad_datasheet::make::parts(&pages, density);
+        if all.is_empty() {
+            eprintln!("{file}: no table or drawing of pins was found");
+        }
+        for part in &all {
+            println!("{}", about(part));
+            for (name, text) in part.files() {
+                found.add(&name, text.as_bytes());
+            }
+        }
+    }
+    if only_look { Ok(ExitCode::SUCCESS) } else { goal.store(&found) }
+}
+
+fn about(part: &Ready) -> String {
+    let pages: Vec<String> = part.pages.iter().map(usize::to_string).collect();
+    let package = if part.package.is_empty() { "package unknown" } else { &part.package };
+    let pins = part.pins.len();
+    let mut text = format!("{} {package}, {pins} pins, pages {}", part.name, pages.join(" and "));
+    if part.open.is_empty() {
+        text += ": checked twice";
+    }
+    for open in &part.open {
+        text += &format!("\n    look at this: {open}");
+    }
+    text
 }
 
 fn read_pins(file: &str, column: usize) -> Result<Vec<ecad_package::Pin>, Box<dyn Error>> {

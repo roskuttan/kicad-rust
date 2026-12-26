@@ -21,6 +21,10 @@ Goal: very accurate, no LLM, one click without setup. Report numbers honestly, a
 - Warmth (`heat.rs`): `ecad-bench` says how much heat each part makes at most, in 2 to 70 ms and without tracks. How much that warms another part comes from a thin sheet that loses heat to the air (K0), so it costs next to nothing in the search. Parts that mind it (`minds`): temperature, humidity and pressure sensors, voltage references, batteries, crystals, capacitors with a liquid. Hot parts also keep a little apart from each other. Parts with a bond stay together, however warm that is.
 - Circuits that repeat without a repeated sheet (`circuits.rs`): starts at equal parts and follows signal nets of up to 6 pads and the bonds in all copies at the same time, as far as they are the same. What hangs on two copies belongs to none. It needs 3 parts, or 2 if there are 4 copies. Example `circuits` lists them for finished boards, and whether people laid them out alike: often they did not (vme-wren 4 × 120 parts: 12 of 357), so this is for looks, repair and equal behaviour, and costs next to no track.
 - Each channel may be turned on its own, such as sockets at two edges. How far is read from the first part of the channel (`mates`, `along` in `alike.rs`).
+- Metal shields (`shield.rs`), both sides if the outline given is too small (`FULL`, `LIGHT` in `problem.rs`), and footprints that draw the outline of the board: [whole-boards](whole-boards.md). Boards of other kinds are the best test: KiCad's demos showed none of these.
+- Names are placed so that nobody takes them for those of other parts with the same letters (`MISTAKEN` in `labels.rs`): [printed-names](printed-names.md).
+- Round boards, the smallest board, and whether the parts fit on a drawn one: [layouts](layouts.md).
+- Places and heights that a person decides: [fixed-places](fixed-places.md).
 - Ideas, not started: names placed alike in channels, room in a drawn outline for a connector's notch, more parallel work in the last steps on large boards, the holes that hold an M.2 card.
 
 ## Design

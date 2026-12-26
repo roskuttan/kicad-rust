@@ -226,7 +226,7 @@ fn new_board() -> Board {
 fn a_new_board_gets_an_outline_with_connectors_at_its_edge() {
     let mut board = new_board();
     let best = arrange(&board, Roles::of(&board), &Options::default(), &|_| true).remove(0);
-    let edge = best.outline.unwrap();
+    let edge = best.outline.unwrap().bounds;
     assert!(best.no_room.is_empty());
     board.edit("Place", |e| best.apply(e)).unwrap();
     let closed = ecad_shape::closed::board_area(&board, 10_000);
@@ -583,4 +583,240 @@ fn a_sensor_keeps_away_from_what_gets_hot() {
     // 1.1 W, and nothing worth mentioning.
     let (hot, cold) = (away("22", 1), away("100k", 1));
     assert!(hot > 15.0 && hot > 2.0 * cold, "{hot} {cold}");
+}
+
+/// A board with parts of two pads in one heap, and whatever else is given.
+fn heap(size: (f64, f64), outline: bool, parts: usize, more: &str) -> Board {
+    let own: String = (1..=parts).map(|i| {
+        let nets = [i, i + 1].map(|n| if n % 5 == 0 { "GND".into() } else { format!("S{n}") });
+        let pad = |k: usize| format!(r#"(pad "{}" smd rect (at {} 0) (size 0.8 0.9) (layers "F.Cu") (net "{}"))"#, k + 1, k as f64 * 1.6 - 0.8, nets[k]);
+        format!(
+            r#"(footprint "Resistor_SMD:R_0603" (layer "F.Cu") (at -20 5) (property "Reference" "R{i}" (at 0 0) (layer "F.Fab")) (property "Value" "1k" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -1.5 -0.75) (end 1.5 0.75) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd")) {}{})"#, pad(0), pad(1),
+        )
+    }).collect();
+    let edge = format!(r#"(gr_rect (start 0 0) (end {} {}) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))"#, size.0, size.1);
+    Board::parse(format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user)) {} {own}{more})"#,
+        if outline { &edge } else { "" }
+    )).unwrap()
+}
+
+fn placed(mut board: Board) -> (Board, Proposal) {
+    let found = arrange(&board, Roles::of(&board), &Options { count: 1, effort: 0.5, ..Options::default() }, &|_| true).remove(0);
+    board.edit("Place", |e| found.apply(e)).unwrap();
+    (board, found)
+}
+
+#[test]
+fn parts_go_to_both_sides_if_one_is_too_small() {
+    let on_back = |size| {
+        let (board, found) = placed(heap(size, true, 24, ""));
+        assert!(found.no_room.is_empty(), "{size:?}: {} without room", found.no_room.len());
+        board.footprints.iter().filter(|f| f.side == ecad_board::Layer::B_CU).count()
+    };
+    // They take 108 mm².
+    assert!(on_back((11.0, 10.0)) > 4);
+    assert_eq!(on_back((20.0, 15.0)), 0);
+}
+
+#[test]
+fn a_footprint_may_draw_the_whole_board() {
+    // Its connector is on the back.
+    let module = r#"(footprint "Modules:Card" (locked yes) (layer "F.Cu") (at 15 10) (property "Reference" "U9" (at 0 0) (layer "F.Fab")) (property "Value" "Card" (at 0 0) (layer "F.Fab"))
+        (fp_rect (start -15 -10) (end 15 10) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+        (fp_rect (start -12 5) (end 12 9) (stroke (width 0.05) (type solid)) (fill no) (layer "B.CrtYd"))
+        (pad "1" smd rect (at -10 7) (size 1 2) (layers "B.Cu") (net "S1")) (pad "2" smd rect (at 10 7) (size 1 2) (layers "B.Cu") (net "S2")))"#;
+    let (board, found) = placed(heap((0.0, 0.0), false, 12, module));
+    assert!(found.no_room.is_empty(), "{} without room", found.no_room.len());
+    assert!(board.footprints.iter().all(|f| f.side == ecad_board::Layer::F_CU));
+}
+
+#[test]
+fn radio_parts_go_under_their_shield() {
+    let pad = |x: f64, y: f64| format!(r#"(pad "1" smd rect (at {x} {y}) (size 1 1) (layers "F.Cu") (net "GND"))"#);
+    let along = [-9.0, -4.5, 0.0, 4.5, 9.0];
+    let pads: String = along.iter().flat_map(|&v| [pad(v, -9.0), pad(v, 9.0)]).chain(along[1..4].iter().flat_map(|&v| [pad(-9.0, v), pad(9.0, v)])).collect();
+    let yard = |half: f64| format!(r#"(fp_rect (start -{half} -{half}) (end {half} {half}) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd"))"#);
+    let shield = format!(
+        r#"(footprint "Own:BMI-20" (layer "F.Cu") (at -20 5) (property "Reference" "J5" (at 0 0) (layer "F.Fab")) (property "Value" "can" (at 0 0) (layer "F.Fab")) {}{}{pads})
+        (footprint "Connector_JST:Conn" (layer "F.Cu") (at -20 5) (property "Reference" "J1" (at 0 0) (layer "F.Fab")) (property "Value" "x" (at 0 0) (layer "F.Fab")) {}
+        (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu") (net "S1")) (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (net "GND")))"#,
+        yard(9.75), yard(8.25), yard(2.0),
+    );
+    let (board, found) = placed(heap((40.0, 30.0), true, 12, &shield));
+    assert!(found.no_room.is_empty());
+    let middle = place(&board, "J5").0;
+    let is_under = |name: &str| {
+        let d = place(&board, name).0 - middle;
+        d.x.abs().max(d.y.abs()) < 8 * MM
+    };
+    assert!((1..=12).all(|i| is_under(&format!("R{i}"))));
+    assert!(!is_under("J1"));
+}
+
+#[test]
+fn a_round_board_has_its_sockets_at_the_edge() {
+    let mut board = new_board();
+    let best = arrange(&board, Roles::of(&board), &Options { form: Form::Round, ..Options::default() }, &|_| true).remove(0);
+    let outline = best.outline.unwrap();
+    assert!(best.no_room.is_empty() && outline.form == Form::Round);
+    board.edit("Place", |e| best.apply(e)).unwrap();
+    let closed = ecad_shape::closed::board_area(&board, 10_000);
+    assert!(closed.is_good && (closed.area.area().abs() / 1e12 / outline.area() - 1.0).abs() < 0.01);
+    let (middle, radius) = (state::middle(&outline.bounds), outline.size().0 as f64 / 2e6);
+    let f = board.footprints.iter().find(|f| f.reference() == "J1").unwrap();
+    // The ends of its front are at the edge or a little inside, and the middle of it is no deeper.
+    let from_middle = |x: i32| f.transform.apply(pt(x * MM, 3 * MM)).distance(middle) / 1e6;
+    let ends = from_middle(-4).max(from_middle(4));
+    assert!(ends <= radius + 0.1 && ends > radius - 1.0, "{ends} of {radius}");
+}
+
+#[test]
+fn the_smallest_board_is_smaller_and_still_connected() {
+    let board = heap((0.0, 0.0), false, 24, "");
+    let (roles, compute) = (Roles::of(&board), ecad_compute::Compute::new(Default::default()));
+    let options = Options { room: 1.5, ..Options::default() };
+    let try_it = |options: &Options, below| {
+        smallest(&board, &roles, options, below, &compute, &Default::default(), &|_| Ok(())).unwrap()
+    };
+    let one_side = try_it(&options, None).unwrap();
+    assert_eq!(one_side.left(), 0);
+    // The parts take 108 mm².
+    let area = one_side.proposal.outline.unwrap().area();
+    assert!((108.0..150.0).contains(&area), "{area}");
+    let both = try_it(&Options { both_sides: true, ..options.clone() }, Some(area)).unwrap();
+    let both = both.proposal.outline.unwrap().area();
+    assert!(both < 0.8 * area, "{both}");
+    assert!(try_it(&options, Some(100.0)).is_none());
+}
+
+#[test]
+fn says_how_much_larger_a_board_has_to_be() {
+    let fit = |w: f64, h: f64| {
+        let board = heap((w, h), true, 24, "");
+        fit(&board, &Roles::of(&board), &Options::default(), &|_| true).unwrap()
+    };
+    assert!(fit(20.0, 15.0).is_good());
+    let small = fit(8.0, 6.0);
+    // 108 mm² on both sides of 48.
+    assert!(!small.is_good() && !small.both_sides);
+    assert!(small.larger.is_some_and(|l| (1.05..1.8).contains(&l)), "{small:?}");
+    assert!(small.text().contains("longer and wider"), "{}", small.text());
+}
+
+#[test]
+fn names_without_room_get_small_or_go() {
+    // Two rows of pads close to each other with long names, and nothing free around them.
+    let part = |i: i32, name: &str| format!(
+        r#"(footprint "Resistor_SMD:R_0402" (layer "F.Cu") (at {} {}) (property "Reference" "{name}" (at 0 0 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15)))) (property "Value" "1k" (at 0 0) (layer "F.Fab"))
+        (pad "1" smd rect (at -0.5 0) (size 0.9 0.9) (layers "F.Cu") (net "A")) (pad "2" smd rect (at 0.5 0) (size 0.9 0.9) (layers "F.Cu") (net "B")))"#,
+        1.0 + 2.0 * f64::from(i % 5), 0.6 + 1.1 * f64::from(i / 5),
+    );
+    let of = |parts: i32, size: (f64, f64)| {
+        let parts: String = (0..parts).map(|i| part(i, &format!("R{}", 100 + i))).collect();
+        let mut board = Board::parse(format!(
+            r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+            (gr_rect (start 0 0) (end {} {}) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts")) {parts})"#, size.0, size.1
+        )).unwrap();
+        let all = board.footprints.iter().map(|f| f.node).collect();
+        let found = labels::labels(&board, &all);
+        board.edit("Names", |e| labels::apply(&found, e)).unwrap();
+        let names = board.footprints.iter().map(|f| f.texts.iter().find(|t| t.field.as_deref() == Some("Reference")).unwrap());
+        names.map(|t| (t.visible, t.size.y)).collect::<Vec<_>>()
+    };
+    assert_eq!(of(1, (20.0, 20.0)), [(true, MM)]);
+    let crowded = of(25, (10.0, 5.6));
+    assert!(crowded.iter().filter(|n| !n.0).count() > 15, "{crowded:?}");
+}
+
+/// The same board with a field for some of its parts.
+fn with_fields(board: &Board, fields: &[(&str, &str, &str)]) -> Board {
+    let mut text = board.doc.write(Default::default());
+    for (part, name, value) in fields {
+        let at = text.find(&format!(r#"(property "Reference" "{part}""#)).unwrap();
+        text.insert_str(at, &format!(r#"(property "{name}" "{value}" (at 0 0) (layer "F.Fab") (hide yes)) "#));
+    }
+    Board::parse(text).unwrap()
+}
+
+#[test]
+fn parts_go_where_a_person_wants_them() {
+    let board = with_fields(&new_board(), &[
+        ("J1", wish::FIELD, "bottom edge 14"),
+        ("J2", wish::FIELD, "left edge"),
+        ("U1", wish::FIELD, "right"),
+        ("R1", wish::FIELD, "at 12 8 turned 90, back"),
+        ("H0", wish::FIELD, "middle"),
+    ]);
+    for form in [Form::Rectangle, Form::Round] {
+        let (mut board, options) = (board.clone(), Options { form, count: 1, room: 3.0, ..Options::default() });
+        let best = arrange(&board, Roles::of(&board), &options, &|_| true).remove(0);
+        assert!(best.no_room.is_empty(), "{form:?}");
+        let why = &best.moves.iter().find(|m| m.reference == "R1").unwrap().reason;
+        assert_eq!(why, "where it is wanted: at 12 8 back turned 90");
+        board.edit("Place", |e| best.apply(e)).unwrap();
+        assert_eq!(broken(&board), [], "{form:?}");
+        let edge = best.outline.unwrap().bounds;
+        assert_eq!(place(&board, "R1"), (edge.min + pt(12 * MM, 8 * MM), 90.0));
+        let r = board.footprints.iter().find(|f| f.reference() == "R1").unwrap();
+        assert_eq!(r.side, ecad_board::Layer::B_CU);
+        // Its opening looks down and to the left.
+        assert_eq!(place(&board, "J1").1, 0.0);
+        assert_eq!(place(&board, "J2").1, 270.0);
+        if form == Form::Rectangle {
+            assert_eq!(place(&board, "J1").0.x, edge.min.x + 14 * MM);
+        }
+    }
+}
+
+#[test]
+fn says_what_is_not_as_wanted() {
+    let mut board = with_fields(&board(), &[
+        ("J1", wish::FIELD, "left"), ("U1", wish::FIELD, "somewhere"), ("C1", wish::FIELD, "back"), ("C2", wish::FIELD, "at 90 5"),
+    ]);
+    let texts = |b: &Board| broken(b).into_iter().map(|b| b.text).collect::<Vec<_>>();
+    let before = texts(&board);
+    assert_eq!(before.len(), 4, "{before:?}");
+    let found = arrange(&board, Roles::of(&board), &Options { count: 1, ..Options::default() }, &|_| true);
+    board.edit("Place", |e| found[0].apply(e)).unwrap();
+    let after = texts(&board);
+    let [a, b] = &after[..] else { panic!("{after:?}") };
+    assert!(after.iter().any(|t| t.starts_with("The field Placement of U1 says \"somewhere\"")), "{a}");
+    assert!(after.iter().any(|t| t.starts_with("C2 is off the board")), "{b}");
+}
+
+#[test]
+fn tall_parts_keep_out_of_low_places() {
+    let area = r#"(zone (net 0) (net_name "") (layer "F.Cu") (name "max 3 mm") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
+        (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))
+        (polygon (pts (xy 0 0) (xy 14 0) (xy 14 20) (xy 0 20))))"#;
+    let tall: Vec<String> = (1..=6).map(|i| format!("R{i}")).collect();
+    let fields: Vec<(&str, &str, &str)> = tall.iter().map(|r| (r.as_str(), "Height", "8")).collect();
+    let board = with_fields(&heap((24.0, 20.0), true, 24, area), &fields);
+    let (mut board, found) = placed(board);
+    assert!(found.no_room.is_empty());
+    let is_low = |b: &Board, name: &str| place(b, name).0.x < 15 * MM;
+    assert!(tall.iter().all(|r| !is_low(&board, r)));
+    assert!((7..=24).any(|i| is_low(&board, &format!("R{i}"))));
+    assert_eq!(broken(&board), []);
+    let (node, at) = (node(&board, "R1"), place(&board, "R1").0);
+    board.edit("Move", |e| e.translate(&[node], pt(5 * MM - at.x, 0))).unwrap();
+    assert_eq!(broken(&board)[0].text, "R1 is 8.0 mm tall, but only 3 mm are free on the front in that area");
+}
+
+#[test]
+fn what_is_too_tall_for_a_side_goes_to_the_other() {
+    let folder = std::env::temp_dir().join(format!("ecad-tall-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("b.kicad_pro"), r#"{"text_variables": {"MAX_HEIGHT_FRONT": "2 mm"}}"#).unwrap();
+    let text = with_fields(&heap((24.0, 20.0), true, 12, ""), &[("R3", "Height", "5 mm")]).doc.write(Default::default());
+    std::fs::write(folder.join("b.kicad_pcb"), text).unwrap();
+    let (board, found) = placed(Board::open(&folder.join("b.kicad_pcb")).unwrap());
+    let on_back = board.footprints.iter().filter(|f| f.side == ecad_board::Layer::B_CU);
+    assert_eq!(on_back.map(|f| f.reference()).collect::<Vec<_>>(), ["R3"]);
+    assert_eq!(broken(&board), []);
+    let why = &found.moves.iter().find(|m| m.reference == "R3").unwrap().reason;
+    assert!(why.starts_with("on the back as the front has room for only 2 mm, near R"), "{why}");
+    std::fs::remove_dir_all(&folder).unwrap();
 }

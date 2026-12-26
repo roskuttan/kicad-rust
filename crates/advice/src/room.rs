@@ -28,7 +28,19 @@ struct Thing {
     clearance: Nm,
     /// Where vias do not go, even on the same net.
     is_pad: bool,
+    /// By its place on the board.
+    part: Option<u32>,
     hole: Option<(Pt, Nm)>,
+}
+
+/// Something that is in the way of a track.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Block {
+    /// By its place on the board.
+    Part(u32),
+    Net(NetId),
+    Edge,
+    KeepOut,
 }
 
 /// An area without tracks or vias.
@@ -83,6 +95,7 @@ impl Room {
                 net: t.net,
                 clearance: clearance(t.net),
                 is_pad: false,
+                part: None,
                 hole: None,
             });
         }
@@ -96,10 +109,12 @@ impl Room {
                 net: v.net,
                 clearance: clearance(v.net),
                 is_pad: false,
+                part: None,
                 hole,
             });
         }
-        for p in board.footprints.iter().flat_map(|f| &f.pads) {
+        let pads = board.footprints.iter().enumerate();
+        for (part, p) in pads.flat_map(|(i, f)| f.pads.iter().map(move |p| (i, p))) {
             let layers = p.layers & LayerSet::ALL_COPPER;
             let hole = p.drill.map(|d| (p.position, d.size.x.max(d.size.y)));
             let Some(first) = board
@@ -114,7 +129,15 @@ impl Room {
             let layers = if hole.is_some() { LayerSet::ALL_COPPER } else { layers };
             let shape = Shape::Group(pad_copper(p, p.stack.on(first), ERROR));
             let clearance = p.clearance.unwrap_or(0).max(clearance(p.net));
-            things.push(Thing { shape, layers, net: p.net, clearance, is_pad: true, hole });
+            things.push(Thing {
+                shape,
+                layers,
+                net: p.net,
+                clearance,
+                is_pad: true,
+                part: Some(part as u32),
+                hole,
+            });
         }
         let brim = inside.rings().flat_map(|r| edges(r)).map(|Segment { a, b }| Thing {
             shape: Shape::track(a, b, 0),
@@ -122,6 +145,7 @@ impl Room {
             net: NetId::NONE,
             clearance: setup.edge_clearance.max(0),
             is_pad: true,
+            part: None,
             hole: None,
         });
         things.extend(brim);
@@ -154,16 +178,19 @@ impl Room {
         self.inside.contains(p)
     }
 
-    /// Whether a track or via of a net is joined to a pad there.
-    pub fn has_track(&self, p: Pt, net: NetId) -> bool {
-        let mut found = false;
-        self.tree.visit(&Rect::of([p]), |i| {
-            let t = &self.things[i];
-            let here = Shape::Circle { center: p, radius: MM / 20 };
-            found = net != NetId::NONE && t.net == net && !t.is_pad && t.shape.touches(&here, 0);
-            !found
-        });
-        found
+    /// Whether a track or via is joined to a pad of a part.
+    pub fn is_tied(&self, part: u32) -> bool {
+        let own = self.things.iter().filter(|t| t.part == Some(part) && t.net != NetId::NONE);
+        own.into_iter().any(|pad| {
+            let mut found = false;
+            self.tree.visit(&pad.shape.bounds(), |i| {
+                let t = &self.things[i];
+                let is_there = !t.is_pad && t.net == pad.net && !(t.layers & pad.layers).is_empty();
+                found = is_there && t.shape.touches(&pad.shape, 0);
+                !found
+            });
+            found
+        })
     }
 
     /// Whether new copper stays clear of all that is there and not of one of `nets`.
@@ -203,6 +230,44 @@ impl Room {
     /// Whether a piece of a track could be this wide. Copper of `nets` is not in its way.
     pub fn takes_width(&self, piece: &Piece, layer: Layer, width: Nm, nets: &[NetId]) -> bool {
         self.is_free(&Shape::track(piece.a, piece.b, width), LayerSet::of(&[layer]), nets, None)
+    }
+
+    /// What a track along a path would run into, each once, from its start on.
+    pub fn blocks(&self, path: &[Pt], layer: Layer, width: Nm, nets: &[NetId]) -> Vec<Block> {
+        let layers = LayerSet::of(&[layer]);
+        let own = nets.iter().map(|&n| self.sizes(n).clearance).max().unwrap_or(0);
+        let mut out = Vec::new();
+        for w in path.windows(2) {
+            let shape = Shape::track(w[0], w[1], width);
+            let mut found: Vec<(f64, Block)> = Vec::new();
+            self.tree.visit(&shape.bounds().grown(own.max(self.largest_clearance)), |i| {
+                let t = &self.things[i];
+                let is_own = t.net != NetId::NONE && nets.contains(&t.net);
+                let is_there = !is_own && !(t.layers & layers).is_empty();
+                if is_there && t.shape.touches(&shape, t.clearance.max(own)) {
+                    let block = match (t.part, t.is_pad) {
+                        (Some(part), _) => Block::Part(part),
+                        (None, true) => Block::Edge,
+                        (None, false) => Block::Net(t.net),
+                    };
+                    let b = t.shape.bounds();
+                    let middle = crate::sheet::between(b.min, b.max, 0.5);
+                    found.push((middle.distance(w[0]), block));
+                }
+                true
+            });
+            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let banned = |b: &&Ban| {
+                b.tracks && !(b.layers & layers).is_empty() && b.area.touches(&shape, 0)
+            };
+            let bans = self.bans.iter().filter(banned).map(|_| Block::KeepOut);
+            for block in found.into_iter().map(|f| f.1).chain(bans) {
+                if !out.contains(&block) {
+                    out.push(block);
+                }
+            }
+        }
+        out
     }
 
     /// The nearest place for a through via of a net, up to `limit` millimetres from a point, where

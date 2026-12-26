@@ -6,11 +6,12 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-rust-version = "1.90"
+rust-version = "1.92"
 
 [workspace.dependencies]
 ecad-sexpr = { path = "crates/sexpr" }
 ecad-geom = { path = "crates/geom" }
+ecad-outline = { path = "crates/outline" }
 ecad-edit = { path = "crates/edit" }
 ecad-project = { path = "crates/project" }
 ecad-barcode = { path = "crates/barcode" }
@@ -29,11 +30,13 @@ ecad-poly = { path = "crates/poly" }
 ecad-fill = { path = "crates/fill" }
 ecad-finish = { path = "crates/finish" }
 ecad-shape = { path = "crates/shape" }
+ecad-casing = { path = "crates/casing" }
 ecad-solid = { path = "crates/solid" }
 ecad-models = { path = "crates/models" }
 ecad-space = { path = "crates/space" }
 ecad-render3d = { path = "crates/render3d" }
 ecad-compute = { path = "crates/compute" }
+ecad-chips = { path = "crates/chips" }
 ecad-mcu = { path = "crates/mcu" }
 ecad-copper = { path = "crates/copper" }
 ecad-heat = { path = "crates/heat" }
@@ -41,7 +44,10 @@ ecad-connect = { path = "crates/connect" }
 ecad-congest = { path = "crates/congest" }
 ecad-autoroute = { path = "crates/autoroute" }
 ecad-spice = { path = "crates/spice" }
+ecad-stackup = { path = "crates/stackup" }
+ecad-classes = { path = "crates/classes" }
 ecad-finding = { path = "crates/finding" }
+ecad-datasheet = { path = "crates/datasheet" }
 ecad-drc = { path = "crates/drc" }
 ecad-legacy = { path = "crates/legacy" }
 ecad-erc = { path = "crates/erc" }
@@ -88,3 +94,9 @@ debug = "line-tables-only"
 
 [profile.dev]
 opt-level = 1
+
+# What people download: small, without anything for debugging.
+[profile.download]
+inherits = "release"
+debug = false
+strip = true

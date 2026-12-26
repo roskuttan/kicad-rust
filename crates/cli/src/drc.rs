@@ -69,11 +69,15 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
     found.retain(|f| (all || f.excluded.is_none()) && (!errors_only || f.severity == Severity::Error));
     let of_schematic = ecad_drc::PARITY.iter().copied().filter(|_| !has_schematic);
     let missing: Vec<Kind> = ecad_drc::unchecked().chain(of_schematic).collect();
+    let printed = crate::names::find(&board);
+    let unwanted = ecad_arrange::broken(&board);
     if as_json {
         let report = json!({
             "findings": found.iter().map(to_json).collect::<Vec<_>>(),
             "left_out": checked.left_out,
             "accepted": accepted,
+            "printed": printed.iter().map(|t| json!({ "kind": t.key, "message": t.title, "details": t.says })).collect::<Vec<_>>(),
+            "misplaced": unwanted.iter().map(|b| json!({ "message": b.text })).collect::<Vec<_>>(),
             "hidden": checked.hidden.iter().map(|k| k.key()).collect::<Vec<_>>(),
             "rule_error": checked.rule_error.as_ref().map(ToString::to_string),
             "schematic": has_schematic.then(|| schematic.display().to_string()),
@@ -82,6 +86,9 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         found.iter().for_each(print);
+        let is_wanted = |t: &&ecad_guide::Tip| !errors_only || t.level == ecad_guide::Level::Problem;
+        crate::names::tell(&printed.iter().filter(is_wanted).cloned().collect::<Vec<_>>());
+        unwanted.iter().for_each(|b| println!("error: {}", b.text));
     }
     if let Some(e) = &checked.rule_error {
         eprintln!("The rule file has a mistake, so none of its rules were used: {e}");
@@ -104,10 +111,17 @@ pub fn run(board: &str, options: &[&str]) -> crate::Outcome {
     let is_open = |f: &&Finding<Kind>| f.excluded.is_none();
     let errors = found.iter().filter(is_open).filter(|f| f.severity == Severity::Error).count();
     let others = found.iter().filter(is_open).count() - errors;
+    let misprints = printed.iter().filter(|t| t.level == ecad_guide::Level::Problem).count();
+    if misprints > 0 {
+        eprintln!("{misprints} names or marks are printed wrong");
+    }
+    if !unwanted.is_empty() {
+        eprintln!("{} parts are not where or as low as they are wanted", unwanted.len());
+    }
     let done = Kind::ALL.len() - missing.len();
     let kinds = Kind::ALL.len();
     eprintln!("{errors} errors, {others} others, {accepted} accepted, in {done} of {kinds} kinds of checks");
-    let is_good = errors == 0 && checked.left_out == 0 && checked.rule_error.is_none();
+    let is_good = errors + misprints + unwanted.len() == 0 && checked.left_out == 0 && checked.rule_error.is_none();
     Ok(if is_good { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 

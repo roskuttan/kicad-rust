@@ -322,6 +322,7 @@ impl App {
         }
         let Some((board, _)) = self.board_and_schematic() else { return };
         let Review { components, variants, libraries, options, .. } = &review;
+        let is_new = crate::layers::is_open(&board.board);
         let done = board.update(components, variants, libraries, options);
         let report = match done {
             Ok(report) => report,
@@ -339,6 +340,9 @@ impl App {
         }
         self.after_change();
         self.behind = false;
+        if is_new {
+            self.choose_layers_for_new();
+        }
         if self.has_selection() {
             self.zoom_to_selection();
         }

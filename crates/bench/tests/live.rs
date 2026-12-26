@@ -3,7 +3,7 @@
 mod common;
 
 use common::{board, part, two};
-use ecad_bench::{Bench, Doing, Drive, Live, Settings, Told, Touch, Work, read_firmware};
+use ecad_bench::{Bench, Doing, Drive, Likeness, Live, Settings, Told, Touch, Work, read_firmware};
 use ecad_board::{Board, NetId};
 use ecad_intent::Intent;
 use ecad_roles::Roles;
@@ -368,6 +368,7 @@ fn arduino(more: &[String]) -> Table {
     (nets[6], nets[7], nets[19], nets[21]) = ("+5V", "GND", "+5V", "GND");
     (nets[8], nets[9], nets[11]) = ("/X1", "/X2", "/DIM");
     (nets[14], nets[18], nets[22]) = ("/WAVE", "/LAMP", "/TURN");
+    (nets[26], nets[27]) = ("/SDA", "/SCL");
     let names = [
         "PC6/~{RESET}", "PD0", "PD1", "PD2", "PD3", "PD4", "VCC", "GND", "PB6/XTAL1", "PB7/XTAL2",
         "PD5", "PD6", "PD7", "PB0", "PB1", "PB2", "PB3", "PB4", "PB5", "AVCC", "AREF", "GND", "PC0",
@@ -409,14 +410,14 @@ impl Table {
     fn load(&mut self) -> u32 {
         let processors = self.live.processors();
         let [p] = &processors[..] else { panic!("{processors:?}") };
-        assert_eq!((p.name, p.hertz, p.does), ("ATmega328P", 16e6, Doing::Nothing));
+        assert_eq!((p.name, p.hertz, p.does.clone()), ("ATmega328P", 16e6, Doing::Nothing));
         let part = p.part;
         self.live.load(part, &read_firmware(PROGRAM.as_bytes()).unwrap()).unwrap();
         part
     }
 
     fn does(&self) -> Doing {
-        self.live.processors()[0].does
+        self.live.processors()[0].does.clone()
     }
 }
 
@@ -500,4 +501,221 @@ fn a_program_for_something_else_is_refused() {
     assert!(load(other).contains("another kind"));
     let too_long = [[0x0C, 0x94].repeat(20_000)].concat();
     assert_eq!(load(&too_long), "The program has 40000 bytes, and ATmega328P only holds 32768.");
+}
+
+/// A program for an STM32F103: what it does is told in `crates/mcu/tests/stm32.rs`.
+const OTHER_PROGRAM: &str = include_str!("../../mcu/tests/stm32.hex");
+
+/// An STM32F103C8 in an LQFP-48, with its pins only known by their numbers.
+fn pill(boot: &str, quartz: &str) -> Table {
+    let mut nets = [""; 48];
+    for (n, net) in [
+        (1, "+3.3V"), (2, "/TICK"), (5, "/X1"), (6, "/X2"), (7, "/RESET"), (8, "GND"), (9, "+3.3V"),
+        (10, "/DIM"), (14, "/TURN"), (18, "/LAMP"), (23, "GND"), (24, "+3.3V"), (35, "GND"),
+        (36, "+3.3V"), (41, "/BUTTON"), (44, "/BOOT"), (47, "GND"), (48, "+3.3V"),
+    ] {
+        nets[n - 1] = net;
+    }
+    let numbers: Vec<String> = (1..=48).map(|n| n.to_string()).collect();
+    let pads: Vec<_> = (0..48)
+        .map(|i| match nets[i] {
+            "GND" => (&*numbers[i], "GND", "VSS", "power_in"),
+            "+3.3V" => (&*numbers[i], "+3.3V", "VDD", "power_in"),
+            net => (&*numbers[i], net, "", "passive"),
+        })
+        .collect();
+    let (left, right) = if quartz.is_empty() { ("", "") } else { ("/X1", "/X2") };
+    Table::new(&[
+        plug("3.3V"),
+        part("Package_QFP:LQFP-48_7x7mm_P0.5mm", "U1", "STM32F103C8T6", &pads),
+        two("Crystal:Crystal_HC49-4H_Vertical", "Y1", quartz, left, right),
+        capacitor("C1", "100nF", "+3.3V"),
+        resistor("R1", "10k", "/BOOT", boot),
+        two("Button_Switch_THT:SW_PUSH_6mm", "SW2", "Button", "/BUTTON", "GND"),
+        resistor("R2", "220", "/LAMP", "/A"),
+        two("LED_SMD:LED_0805", "D1", "red", "GND", "/A"),
+        resistor("R3", "10k", "/TICK", "GND"),
+        resistor("R4", "10k", "/DIM", "GND"),
+        part(
+            "Potentiometer_THT:Potentiometer_Bourns_3386P_Vertical",
+            "RV1",
+            "10k",
+            &[
+                ("1", "GND", "1", "passive"),
+                ("2", "/TURN", "2", "passive"),
+                ("3", "+3.3V", "3", "passive"),
+            ],
+        ),
+    ])
+}
+
+fn load_other(t: &mut Table) -> u32 {
+    let part = t.live.processors()[0].part;
+    t.live.load(part, &read_firmware(OTHER_PROGRAM.as_bytes()).unwrap()).unwrap();
+    part
+}
+
+#[test]
+fn an_stm32_runs_its_program() {
+    let mut t = pill("GND", "8MHz");
+    let part = load_other(&mut t);
+    t.run(0.02);
+    assert_eq!(t.does(), Doing::Sleeps, "between two interrupts");
+    assert_eq!(t.live.processors()[0].hertz, 72e6);
+    let [up, down] = t.edges("/DIM", 1.6, 0.02);
+    close(period(&up), 1e-3, 1e-6);
+    close(down.iter().find(|d| **d > up[0]).unwrap() - up[0], 250e-6, 1e-4);
+    let [up, _] = t.edges("/TICK", 1.6, 0.02);
+    close(period(&up), 2e-3, 1e-6);
+
+    let knob = t.hand(Touch::Knob);
+    for turned in [0.2, 0.8] {
+        t.live.set(knob, turned);
+        t.run(0.001);
+        t.live.say(part, b"?");
+        t.run(0.003);
+        let part_of = t.volts("/TURN") / t.volts("+3.3V");
+        assert_eq!(t.live.said(part), vec![(part_of * 256.0) as u8]);
+    }
+    assert!(t.live.lights()[0].amps < 1e-6);
+    let button = t.hand(Touch::Button);
+    t.live.set(button, 1.0);
+    t.run(0.02);
+    t.run(0.01);
+    // 3.3 V less 1.8 V of a red light over 220 Ω and what the pin resists.
+    close(t.live.lights()[0].amps, 1.5 / 245.0, 0.1);
+
+    // A write to nowhere ends it.
+    t.live.say(part, b"x");
+    t.run(0.003);
+    let Doing::Lost(why) = t.does() else { panic!("{:?}", t.does()) };
+    assert!(why.contains("0x60000000"), "{why}");
+}
+
+#[test]
+fn an_stm32_without_a_quartz_or_with_a_wrong_jumper() {
+    let mut t = pill("GND", "");
+    load_other(&mut t);
+    t.run(0.03);
+    assert_eq!(t.live.processors()[0].hertz, 8e6);
+    let mut t = pill("+3.3V", "8MHz");
+    load_other(&mut t);
+    t.run(0.03);
+    assert_eq!(t.does(), Doing::Other);
+    let like = |t: &Table| t.live.marks()[0].like;
+    assert_eq!(like(&t), Likeness::Not);
+    let mut t = pill("GND", "8MHz");
+    assert_eq!(like(&t), Likeness::Not, "no program yet");
+    load_other(&mut t);
+    assert_eq!(like(&t), Likeness::Program);
+}
+
+/// It reads the temperature of an LM75, says it over its serial port, and fills a display with it.
+const READER: &str = include_str!("data/devices.hex");
+
+/// A chip on the bus of the ATmega328P.
+fn on_the_bus(lib: &str, name: &str, value: &str, pads: &[(&str, &str, &str)]) -> String {
+    let pads: Vec<_> = pads.iter().map(|(n, net, pin)| (*n, *net, *pin, "bidirectional")).collect();
+    part(lib, name, value, &pads)
+}
+
+/// A sensor that is warmed by hand, and a display that shows it, both spoken to by a program.
+#[test]
+fn a_program_speaks_to_a_sensor_and_a_display() {
+    let mut t = arduino(&[
+        resistor("R5", "4.7k", "+5V", "/SDA"),
+        resistor("R6", "4.7k", "+5V", "/SCL"),
+        on_the_bus("Package_SO:SOIC-8", "U2", "LM75", &[
+            ("1", "/SDA", "SDA"), ("2", "/SCL", "SCL"), ("3", "/ALARM", "OS"), ("4", "GND", "GND"),
+            ("5", "GND", "A2"), ("6", "GND", "A1"), ("7", "GND", "A0"), ("8", "+5V", "+VS"),
+        ]),
+        on_the_bus("Connector_PinSocket_2.54mm:PinSocket_1x04", "J2", "SSD1306 OLED", &[
+            ("1", "GND", "Pin_1"), ("2", "+5V", "Pin_2"), ("3", "/SCL", "Pin_3"), ("4", "/SDA", "Pin_4"),
+        ]),
+    ]);
+    let processor = t.live.processors()[0].part;
+    t.live.load(processor, &read_firmware(READER.as_bytes()).unwrap()).unwrap();
+    let feels = t.live.feels();
+    let [(_, feel)] = &feels[..] else { panic!("{feels:?}") };
+    assert_eq!((feel.name, feel.unit), ("Temperature", "°C"));
+    assert!(t.live.clashes().is_empty());
+    for warm in [25u8, 37] {
+        t.live.feel(0, f64::from(warm) + 0.25);
+        t.run(0.4);
+        assert_eq!(t.live.said(processor).last(), Some(&warm));
+        let screens = t.live.screens();
+        let [(_, screen)] = &screens[..] else { panic!("one display, not {}", screens.len()) };
+        assert_eq!((screen.width, screen.height), (128, 64));
+        for (i, dot) in screen.dots.iter().enumerate() {
+            let is_lit = warm >> (i / 128 % 8) & 1 == 1;
+            assert_eq!(*dot != [0; 3], is_lit, "dot {} in row {}", i % 128, i / 128);
+        }
+    }
+}
+
+/// It measures the voltage of the knob with an ADS1115, gives the same one with an MCP4725, and tells
+/// two lamps on a wire: the first is red, the second as green as the knob is high.
+const MEASURER: &str = include_str!("data/chips.hex");
+
+/// Voltages of the circuit go through chips and a program and come out in the circuit again.
+#[test]
+fn chips_measure_and_set_voltages() {
+    let lamp = |name: &str, from: &str, to: &str| {
+        let pads = [("1", "+5V", "VDD"), ("2", to, "DOUT"), ("3", "GND", "VSS"), ("4", from, "DIN")];
+        on_the_bus("LED_SMD:LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm", name, "WS2812B", &pads)
+    };
+    let mut t = arduino(&[
+        resistor("R5", "4.7k", "+5V", "/SDA"),
+        resistor("R6", "4.7k", "+5V", "/SCL"),
+        on_the_bus("Package_SO:MSOP-10", "U2", "ADS1115", &[
+            ("1", "GND", "ADDR"), ("2", "", "ALERT/RDY"), ("3", "GND", "GND"), ("4", "/TURN", "AIN0"), ("5", "GND", "AIN1"),
+            ("6", "GND", "AIN2"), ("7", "GND", "AIN3"), ("8", "+5V", "VDD"), ("9", "/SDA", "SDA"), ("10", "/SCL", "SCL"),
+        ]),
+        on_the_bus("Package_TO_SOT_SMD:SOT-23-6", "U3", "MCP4725", &[
+            ("1", "/OUT", "VOUT"), ("2", "GND", "VSS"), ("3", "+5V", "VDD"), ("4", "/SDA", "SDA"), ("5", "/SCL", "SCL"), ("6", "GND", "A0"),
+        ]),
+        resistor("R7", "10k", "/OUT", "GND"),
+        lamp("D2", "/WAVE", "/NEXT"),
+        lamp("D3", "/NEXT", ""),
+    ]);
+    let processor = t.live.processors()[0].part;
+    t.live.load(processor, &read_firmware(MEASURER.as_bytes()).unwrap()).unwrap();
+    let knob = t.hand(Touch::Knob);
+    for turn in [0.2, 0.8] {
+        t.live.set(knob, turn);
+        t.run(0.12);
+        let volts = t.volts("/TURN");
+        assert!((volts - 5.0 * turn).abs() < 0.1, "{volts} V at {turn}");
+        // A step of the MCP4725 is 1.2 mV.
+        assert!((t.volts("/OUT") - volts).abs() < 0.01, "{} from {volts} V", t.volts("/OUT"));
+        let high = (volts / 187.5e-6) as u32 >> 8;
+        assert!(t.live.said(processor).last().unwrap().abs_diff(high as u8) <= 1);
+        // Both lamps heard their own bits.
+        let lights: Vec<_> = t.live.lights().iter().filter(|l| l.part > 12).collect();
+        let [red, green] = lights[..] else { panic!("{lights:?}") };
+        assert!(red.colour[0] > 0 && red.colour[1] == 0 && green.colour[0] == 0 && green.colour[1] > 0, "{lights:?}");
+    }
+    assert!(t.live.warnings().is_empty(), "{:?}", t.live.warnings());
+}
+
+/// Every chip tells how near to the real one it is.
+#[test]
+fn chips_say_how_real_they_are() {
+    let mut t = Table::new(&[
+        plug("5V"),
+        part("Package_SO:SOIC-14", "U1", "74HC14", &[
+            ("1", "+5V", "1", "passive"), ("2", "Y", "2", "passive"), ("3", "GND", "3", "passive"), ("5", "GND", "5", "passive"),
+            ("4", "", "4", "passive"), ("6", "", "6", "passive"), ("8", "", "8", "passive"), ("9", "GND", "9", "passive"), ("10", "", "10", "passive"),
+            ("11", "GND", "11", "passive"), ("12", "", "12", "passive"), ("13", "GND", "13", "passive"), ("7", "GND", "GND", "power_in"),
+            ("14", "+5V", "VCC", "power_in"),
+        ]),
+        part("Package_SO:SOIC-8", "U2", "ACME123", &[
+            ("1", "GND", "GND", "power_in"), ("8", "+5V", "VCC", "power_in"),
+            ("2", "Y", "IO", "bidirectional"),
+        ]),
+        resistor("R1", "10k", "Y", "GND"),
+    ]);
+    t.run(0.01);
+    let marks: Vec<_> = t.live.marks().iter().map(|m| (m.part, m.like)).collect();
+    assert_eq!(marks, [(1, Likeness::Sheet), (2, Likeness::Not)]);
 }

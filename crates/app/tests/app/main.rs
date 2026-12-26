@@ -35,9 +35,12 @@ mod quick;
 mod rescue;
 mod schematic;
 mod scripts;
+mod shapes;
 mod signal;
 mod sketch;
 mod space;
+#[cfg(target_os = "linux")]
+mod start;
 mod tracks;
 mod typing;
 mod update;

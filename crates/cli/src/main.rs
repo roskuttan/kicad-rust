@@ -10,12 +10,16 @@ mod erc;
 mod fab;
 mod files;
 mod fill;
+mod fix;
 mod import;
 mod info;
 mod intent;
 mod make;
+mod names;
 mod print;
 mod join;
+mod layers;
+mod layouts;
 mod mistakes;
 mod netlist;
 mod number;
@@ -28,6 +32,7 @@ mod script;
 mod serve;
 mod bench;
 mod live;
+mod signals;
 mod simulate;
 mod tidy;
 mod trace;
@@ -35,6 +40,8 @@ mod track;
 mod tune;
 mod update;
 mod variants;
+mod shape;
+mod why;
 mod widths;
 
 use std::process::ExitCode;
@@ -129,6 +136,9 @@ ecad: tools for KiCad boards and schematics
                                 Eagle and EasyEDA
       --replace                 instead of parts with the same name
       --to FOLDER               and not to the library of your own
+  ecad parts read SHEET.pdf...  make parts from data sheets alone: symbol, footprint, 3D body
+      --look                    only show what was read, and what to look at
+      --small-pads  --large-pads  --replace  --to FOLDER
   ecad parts make NAME          make a part from its datasheet
       --pins TABLE.txt          the pin table, as copied; \"-\" reads it from the input
       --column NUMBER           which of the columns with pin numbers, if there are several
@@ -140,8 +150,37 @@ ecad: tools for KiCad boards and schematics
   ecad make SCHEMATIC           the whole way: a board with all parts placed and connected, checked,
                                 and the files for the factory
       -o BOARD  --to FOLDER     other places for them
+      --layers NUMBER           so many copper layers, whatever would be best
+      --shape SHAPE|DRAWING     of this shape, with the options of `ecad shape`
       --seconds NUMBER          stop placing and connecting then
       --anyway                  write the files even if something is not finished
+  ecad layouts SCHEMATIC        finished boards to choose from: the usual one, the smallest, the cheapest
+                                to make and the coolest, each in a folder of its own
+      --to FOLDER  --seconds NUMBER
+      --round                   circles instead of rectangles
+      --keep WHAT               what not to give up for a small board: packages, one-side, tracks,
+                                layers, or all
+  ecad shape BOARD [SHAPE]      the shape of the board and its sizes, or another one for it:
+                                40x30, 40x30 r3, circle 50, ring 60/20, L 60x40/30x20 bottom left
+                                or from a drawing of its case, a DXF file
+      -o FILE                   into another file
+      --line NUMBER             which closed line of the drawing is the board
+      --gap MM                  how much smaller the board is than that line
+      --unit NAME               what the drawing is in, if it says it wrongly: mm, cm, m, in, mil
+  ecad shape DRAWING            the closed lines of a drawing, and which are the board and its holes
+  ecad fix FILE [PART WHERE...]  where you want a part, on every board made from this schematic, or on a BOARD:
+                                left, right, top or bottom edge, with the millimetres from its end if
+                                you like; middle; at X Y; front, back; turned ANGLE; or free
+  ecad heights FILE [front MM] [back MM]
+                                how tall parts may be on a side, and how tall they are. A rule area
+                                named \"max 5 mm\" says it for a place
+  ecad layers SCHEMATIC [NUMBER]
+                                which copper layers the board should have, why, how a maker builds
+                                them, and what gets worse with fewer; also of a BOARD
+  ecad signals BOARD            how wide the tracks of fast signals have to be on each layer and why,
+                                and which lines have to be equally long
+      --set                     write it as net classes, tuning profiles and rules
+      --all                     also signals that somebody chose a net class for
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board, or make it if there is none
       --delete-extra  --by-reference  --keep-footprints  --locked-too
@@ -167,6 +206,13 @@ ecad: tools for KiCad boards and schematics
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
   ecad advice BOARD             tips about signals, power and noise
+  ecad names BOARD              printed names that are wrong, missing, twice or beside another part,
+                                and marks for pin 1 and polarity at the wrong pin
+      --fix  -o FILE            correct what has one right answer; into another file
+  ecad why BOARD                what could be better on parts, tracks and vias, and why, and how many
+                                are fine
+  ecad why BOARD PLACE...       why the things there are as they are: what they join or serve, why
+                                they go that way, and why this wide; as in R5, 120.5,80 or a net
   ecad arrange BOARD [-o FILE]  find the best places for the parts
       --route                   also route the best few, and take the one that comes out best
       --seconds NUMBER          stop routing then
@@ -182,6 +228,8 @@ ecad: tools for KiCad boards and schematics
                                 goes to the layer that follows, as in 120.5,80 via In2.Cu
       --pair  --single          both lines of a differential pair, or only one; if left out, both
                                 where they start next to each other
+      --together                also all tracks beside it that go to the same part, side by side
+      --with U1.4,U1.5          also tracks from these pads, side by side
       --width MM  --gap MM      other sizes than the signal or current needs
       --one-width               don't get narrower at pads that are smaller than the track
       --layer NAME              where to start if the first pad goes through the board
@@ -239,12 +287,20 @@ fn main() -> ExitCode {
         ["variants", schematic, words @ ..] => variants::run(schematic, words),
         ["print", file, out, options @ ..] => print::run(file, out, options),
         ["make", schematic, options @ ..] => make::run(schematic, options),
+        ["fix", file, options @ ..] => fix::run(file, options),
+        ["heights", file, options @ ..] => fix::heights(file, options),
+        ["layouts", schematic, options @ ..] => layouts::run(schematic, options),
+        ["layers", path, options @ ..] => layers::run(path, options),
+        ["signals", board, options @ ..] => signals::run(board, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
         ["drc", board, options @ ..] => drc::run(board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
         ["advice", board] => advice::run(board),
+        ["shape", board, options @ ..] => shape::run(board, options),
+        ["names", board, options @ ..] => names::run(board, options),
+        ["why", board, places @ ..] => why::run(board, places),
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),

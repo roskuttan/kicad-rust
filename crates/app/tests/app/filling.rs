@@ -125,3 +125,27 @@ fn how_long_copper_takes_on_real_boards() {
         println!("{:?}, at most {worst:?} at once, {said}: {path}", start.elapsed());
     }
 }
+
+#[test]
+fn an_answer_stays_when_copper_follows() {
+    let mut p = person();
+    p.presses(Key::Letter('p'));
+    p.presses(Key::Enter);
+    p.presses(Key::Escape);
+    p.waits_for_copper("[[]]");
+    let first = copper(&p);
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('m'));
+    p.clicks(25.0, 10.0);
+    // It asks before the copper has followed.
+    p.presses(Key::Letter('?'));
+    assert!(p.app.asked().is_some());
+    p.waits_for_copper(&first);
+    p.wait(0.1);
+    assert!(p.app.asked().is_some());
+    while p.app.is_reasoning() {
+        std::thread::sleep(Duration::from_millis(1));
+        p.wait(0.01);
+    }
+    assert!(!p.app.why().is_empty());
+}

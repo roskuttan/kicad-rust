@@ -39,7 +39,7 @@ pub fn is_one_of(turn: Turn, set: u8) -> bool {
 }
 
 /// One of eight directions, clockwise from north, or none.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Dir(Option<u8>);
 
 impl Dir {

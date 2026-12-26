@@ -2,7 +2,7 @@
 
 use crate::Advisor;
 use ecad_arrange::place_near;
-use ecad_board::{Board, Edit, EditError};
+use ecad_board::{Board, Edit, EditError, Footprint};
 use ecad_geom::{Angle, Pt};
 use ecad_roles::PadRef;
 use ecad_sexpr::NodeId;
@@ -24,6 +24,13 @@ impl Shift {
         e.translate(&[self.node], self.to - self.from)
     }
 
+    /// Turns a part half around a point.
+    pub fn half_turn(part: &Footprint, about: Pt) -> Shift {
+        let from = part.transform.translate;
+        let to = about + about - from;
+        Shift { node: part.node, from, to, turn: Angle(180.0) }
+    }
+
     /// Where a point of the part comes to lie.
     pub fn moved(&self, p: Pt) -> Pt {
         (p - self.from).rotated(self.turn) + self.to
@@ -33,8 +40,7 @@ impl Shift {
 impl Advisor {
     /// Whether a part can go elsewhere without tearing tracks off.
     pub(crate) fn is_free(&self, board: &Board, part: u32) -> bool {
-        let part = &board.footprints[part as usize];
-        !part.locked && !part.pads.iter().any(|p| self.room.has_track(p.position, p.net))
+        !board.footprints[part as usize].locked && !self.room.is_tied(part)
     }
 
     /// Brings a pad as near to a point as there is room.

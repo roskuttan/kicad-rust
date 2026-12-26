@@ -493,6 +493,42 @@ impl Edit<'_> {
         Ok(())
     }
 
+    /// How high and wide the letters of a text are, and how thick their lines.
+    pub fn set_text_size(&mut self, node: NodeId, size: Pt, thickness: Nm) -> Result<(), EditError> {
+        self.touch(node)?;
+        let doc = &mut self.board.doc;
+        if !matches!(doc.head(node), Some("property" | "fp_text" | "gr_text")) {
+            return Err(EditError::Unsupported(node, "this item has no letters"));
+        }
+        // A text in the usual size may say nothing about it.
+        let effects = child(doc, node, "effects");
+        let font = child(doc, effects, "font");
+        // The file has the height first.
+        set_value(doc, font, "size", &format!("{} {}", format_mm(size.y), format_mm(size.x)))?;
+        set_value(doc, font, "thickness", &format_mm(thickness))?;
+        doc.remove_where(node, |doc, n| doc.head(n) == Some("render_cache"));
+        Ok(())
+    }
+
+    /// Hides a text of a footprint, so that it is not printed.
+    pub fn hide_text(&mut self, node: NodeId) -> Result<(), EditError> {
+        self.touch(node)?;
+        let is_old = self.board.version < crate::convert::PLAIN_FLAGS;
+        let doc = &mut self.board.doc;
+        if !matches!(doc.head(node), Some("property" | "fp_text")) {
+            return Err(EditError::Unsupported(node, "this item cannot be hidden"));
+        }
+        let layer = doc.find(node, "layer").filter(|_| is_old);
+        match layer {
+            Some(layer) => {
+                let hide = doc.new_atom("hide");
+                doc.insert_after(layer, hide);
+                Ok(())
+            }
+            None => set_value(doc, node, "hide", "yes"),
+        }
+    }
+
     /// Connects a track, via, zone, pad or drawing to a net. An empty name connects it to none.
     pub fn set_net(&mut self, node: NodeId, net: &str) -> Result<(), EditError> {
         self.touch(node)?;

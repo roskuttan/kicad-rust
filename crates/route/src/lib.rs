@@ -2,6 +2,7 @@
 //! Single tracks go as KiCad's push-and-shove router leads them. The two lines of a pair are led as
 //! one wide line, which finds ways that KiCad does not see.
 
+mod alike;
 mod bent;
 mod bundle;
 mod chain;
@@ -11,6 +12,7 @@ mod cluster;
 mod dir;
 mod drag;
 mod edit;
+mod fan;
 mod gates;
 mod hash;
 mod hull;
@@ -28,6 +30,7 @@ mod pair;
 mod pair_tidy;
 mod pick;
 mod place;
+mod place_bus;
 mod place_pair;
 mod places;
 #[cfg(test)]
@@ -41,6 +44,7 @@ mod shove;
 mod slide;
 #[cfg(test)]
 mod tests;
+mod together;
 mod trail;
 mod triangle;
 mod tune;

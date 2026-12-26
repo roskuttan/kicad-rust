@@ -1,0 +1,371 @@
+//! Pages that are written here, laid out as data sheets lay them out.
+
+use crate::make::{names, parts as ready};
+use crate::part::{Sure, read};
+use crate::{Page, Rule, Word, outline};
+use ecad_package::{Density, Form, Kind};
+
+fn write(page: &mut Page, x: f64, y: f64, size: f64, text: &str) {
+    let mut from = x;
+    for t in text.split(' ') {
+        let wide = 0.5 * size * t.chars().count() as f64;
+        let word = Word {
+            text: t.to_owned(),
+            from,
+            to: from + wide,
+            base: y,
+            size,
+            turns: 0,
+            has_bar: false,
+        };
+        page.words.push(word);
+        from += wide + 0.28 * size;
+    }
+}
+
+fn page() -> Page {
+    Page { size: (612.0, 792.0), ..Page::default() }
+}
+
+/// Cells with lines around them.
+fn table(page: &mut Page, x: f64, y: f64, wide: &[f64], rows: &[&[&str]]) {
+    let (step, all) = (14.0, wide.iter().sum::<f64>());
+    for r in 0..=rows.len() {
+        page.across.push(Rule { at: y + step * r as f64, from: x, to: x + all });
+    }
+    let mut at = x;
+    for c in 0..=wide.len() {
+        page.down.push(Rule { at, from: y, to: y + step * rows.len() as f64 });
+        for (r, row) in rows.iter().enumerate() {
+            if let Some(text) = row.get(c).filter(|t| !t.is_empty()) {
+                write(page, at + 3.0, y + step * r as f64 + 10.0, 8.0, text);
+            }
+        }
+        at += wide.get(c).unwrap_or(&0.0);
+    }
+}
+
+/// A part from above, with pins at the left and the right.
+fn drawing(page: &mut Page, title: &str, names: &[&str]) {
+    let half = names.len() / 2;
+    write(page, 250.0, 100.0, 8.0, title);
+    for (i, name) in names.iter().enumerate() {
+        let is_left = i < half;
+        let row = if is_left { i } else { names.len() - 1 - i };
+        let y = 130.0 + 14.0 * row as f64;
+        let number = (i + 1).to_string();
+        write(page, if is_left { 252.0 } else { 312.0 }, y, 7.0, &number);
+        let wide = 3.5 * name.len() as f64;
+        write(page, if is_left { 240.0 - wide } else { 330.0 }, y, 7.0, name);
+    }
+}
+
+const NAMES: [&str; 8] = ["VDD", "IN+", "IN-", "EN", "GND", "OUT", "NC", "SW"];
+
+fn first_page(rows: &[&[&str]]) -> Page {
+    let mut p = page();
+    write(&mut p, 60.0, 40.0, 14.0, "XYZ1234");
+    drawing(&mut p, "XYZ1234 (8 LD SOIC) TOP VIEW", &NAMES);
+    table(&mut p, 60.0, 400.0, &[60.0, 80.0, 60.0, 250.0], rows);
+    p
+}
+
+const ROWS: [&[&str]; 9] = [
+    &["PIN", "NAME", "TYPE", "DESCRIPTION"],
+    &["1", "VDD", "P", "Supply"],
+    &["2", "IN+", "I", "Input"],
+    &["3", "IN-", "I", "Input"],
+    &["4", "EN", "I", "Switches the part on"],
+    &["5", "GND", "G", "Ground"],
+    &["6", "OUT", "O", "Output"],
+    &["7", "NC", "-", "Not connected"],
+    &["8", "SW", "I/O", "Switch"],
+];
+
+#[test]
+fn table_and_drawing_agree() {
+    let all = read(&[first_page(&ROWS)]);
+    assert_eq!(all.len(), 1);
+    assert!(all[0].is_sure(), "{:?}", all[0].pins);
+    assert_eq!(all[0].sides, Some([4, 0, 4, 0]));
+    let kinds: Vec<Kind> = all[0].pins.iter().map(|(p, _)| p.kind).collect();
+    let (i, p) = (Kind::Input, Kind::PowerIn);
+    assert_eq!(kinds, [p, i, i, i, p, Kind::Output, Kind::NoConnect, Kind::Both]);
+}
+
+#[test]
+fn a_swapped_pair_is_seen() {
+    let mut rows = ROWS;
+    rows[2] = &["2", "IN-", "I", "Input"];
+    rows[3] = &["3", "IN+", "I", "Input"];
+    let all = read(&[first_page(&rows)]);
+    let differ: Vec<&str> = all[0]
+        .pins
+        .iter()
+        .filter(|(_, s)| matches!(s, Sure::Differ(_)))
+        .map(|(p, _)| p.number.as_str())
+        .collect();
+    assert_eq!(differ, ["2", "3"]);
+}
+
+#[test]
+fn names_without_numbers_are_a_check_too() {
+    let mut p = page();
+    drawing(&mut p, "(8 LD SOIC) TOP VIEW", &NAMES);
+    let rows: [&[&str]; 7] = [
+        &["SYMBOL", "DESCRIPTION"],
+        &["VDD", "Supply"],
+        &["IN+, IN-", "Inputs"],
+        &["EN", "Input that switches the part on"],
+        &["GND", "Ground"],
+        &["OUT", "Output"],
+        &["SWITCH", "Something else"],
+    ];
+    table(&mut p, 60.0, 400.0, &[60.0, 250.0], &rows);
+    let all = read(&[p]);
+    let sure = |n: usize| all[0].pins[n].1.clone();
+    assert_eq!(sure(2), Sure::Named);
+    assert_eq!(all[0].pins[2].0.name, "IN-");
+    assert_eq!(all[0].pins[3].0.kind, Kind::Input);
+    // `SWITCH` is not `SW`.
+    assert_eq!(sure(7), Sure::OnlyDrawing);
+    assert_eq!(all[0].pins.iter().filter(|(_, s)| *s == Sure::Named).count(), 7);
+}
+
+const SIZES: [&[&str]; 11] = [
+    &["SYMBOL", "MILLIMETERS", "MILLIMETERS", "MILLIMETERS"],
+    &["SYMBOL", "MIN", "NOM", "MAX"],
+    &["A", "1.35", "1.55", "1.75"],
+    &["A1", "0.10", "-", "0.25"],
+    &["b", "0.31", "0.41", "0.51"],
+    &["c", "0.17", "-", "0.25"],
+    &["D", "4.80", "4.90", "5.00"],
+    &["E", "5.80", "6.00", "6.20"],
+    &["E1", "3.80", "3.90", "4.00"],
+    &["e", "-", "1.27 BSC", "-"],
+    &["L", "0.40", "-", "1.27"],
+];
+
+fn sizes_page(rows: &[&[&str]]) -> Page {
+    let mut p = page();
+    write(&mut p, 60.0, 60.0, 10.0, "8 LEAD SMALL OUTLINE PLASTIC PACKAGE (SOIC)");
+    table(&mut p, 300.0, 100.0, &[60.0, 60.0, 60.0, 60.0], rows);
+    p
+}
+
+#[test]
+fn sizes_by_their_letters() {
+    let all = outline::read(&[sizes_page(&SIZES)]);
+    assert_eq!(all.len(), 1);
+    let o = &all[0];
+    assert_eq!((o.family.as_str(), o.pins, o.form), ("SOIC", 8, Form::TwoSides));
+    assert_eq!(o.doubts, Vec::<String>::new());
+    let nominal = |key: &str| o.sizes[key].iter().map(|s| s.nominal).collect::<Vec<_>>();
+    assert_eq!(nominal("body"), [3.9, 4.9]);
+    assert_eq!(nominal("span"), [6.0]);
+    assert_eq!(nominal("pitch"), [1.27]);
+}
+
+#[test]
+fn sizes_that_do_not_fit_are_told() {
+    let mut rows = SIZES;
+    rows[6] = &["D", "2.80", "2.90", "3.00"];
+    let all = outline::read(&[sizes_page(&rows)]);
+    assert!(all[0].doubts.iter().any(|d| d.contains("don't fit")), "{:?}", all[0].doubts);
+}
+
+#[test]
+fn from_the_sheet_to_a_part() {
+    let pages = [first_page(&ROWS), sizes_page(&SIZES)];
+    assert_eq!(names(&pages), ["XYZ1234"]);
+    let all = ready(&pages, Density::default());
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].open, Vec::<String>::new());
+    let footprint = all[0].footprint.as_ref().expect("its sizes are there");
+    assert_eq!(footprint.name, "SOIC-8_3.9x4.9mm_P1.27mm");
+    assert!(footprint.text.contains("\"Body\""), "it has a body for the 3D view");
+    assert!(footprint.text.contains("F.CrtYd"), "it has a courtyard");
+    assert!(all[0].symbol.text.contains("SOIC-8_3.9x4.9mm_P1.27mm"));
+}
+
+/// The number and the text of an arrow.
+fn arrow(page: &mut Page, x: f64, y: f64, text: &str) {
+    write(page, x, y, 7.0, text);
+}
+
+#[test]
+fn sizes_at_arrows() {
+    let mut p = page();
+    write(&mut p, 60.0, 60.0, 10.0, "12 LEAD DUAL FLAT NO-LEAD PLASTIC PACKAGE");
+    arrow(&mut p, 150.0, 130.0, "4.00");
+    arrow(&mut p, 230.0, 200.0, "3.00");
+    write(&mut p, 150.0, 260.0, 7.0, "TOP VIEW");
+    arrow(&mut p, 400.0, 110.0, "3.30 +0.10/-0.15");
+    arrow(&mut p, 400.0, 125.0, "2X 2.50");
+    arrow(&mut p, 400.0, 140.0, "10X 0.50");
+    arrow(&mut p, 500.0, 160.0, "12 X 0.40 ±0.10");
+    arrow(&mut p, 500.0, 200.0, "1.70 +0.10/-0.15");
+    arrow(&mut p, 500.0, 240.0, "12 X 0.23 +0.07/-0.05");
+    write(&mut p, 420.0, 260.0, 7.0, "BOTTOM VIEW");
+    arrow(&mut p, 380.0, 350.0, "1.00 MAX");
+    write(&mut p, 420.0, 390.0, 7.0, "SIDE VIEW");
+    let all = outline::read(&[p]);
+    let o = &all[0];
+    assert_eq!(o.doubts, Vec::<String>::new());
+    let nominal = |key: &str| o.sizes[key].iter().map(|s| s.nominal).collect::<Vec<_>>();
+    assert_eq!(nominal("body"), [3.0, 4.0]);
+    assert_eq!(nominal("pad"), [1.7, 3.3]);
+    assert_eq!(nominal("width"), [0.23]);
+    assert_eq!(nominal("lead"), [0.4]);
+    assert_eq!(nominal("height"), [1.0]);
+}
+
+/// The form of Japanese makers: a code above, and letters with sizes at the right.
+fn coded(code: &str, along: &str) -> Page {
+    let mut p = page();
+    write(&mut p, 60.0, 60.0, 5.0, "JEITA Package Code");
+    write(&mut p, 60.0, 67.0, 5.0, code);
+    write(&mut p, 450.0, 200.0, 5.0, "Reference");
+    write(&mut p, 455.0, 205.0, 5.0, "Symbol");
+    for (x, text) in [(480.0, "Min"), (500.0, "Nom"), (520.0, "Max")] {
+        write(&mut p, x, 207.0, 5.0, text);
+    }
+    let rows = [
+        ("D", "", ["", along, "9.05"]),
+        ("E", "", ["", "3.95", ""]),
+        ("A", "1", ["0.10", "0.14", "0.25"]),
+        ("A", "", ["", "", "1.75"]),
+        ("b", "p", ["0.34", "0.40", "0.46"]),
+        ("c", "", ["0.15", "0.20", "0.25"]),
+        ("H", "E", ["5.80", "6.10", "6.20"]),
+        ("e", "", ["", "1.27", ""]),
+        ("L", "", ["0.40", "0.60", "1.27"]),
+    ];
+    for (i, (big, small, sizes)) in rows.iter().enumerate() {
+        let y = 217.0 + 9.0 * i as f64;
+        write(&mut p, 458.0, y, 5.0, big);
+        if !small.is_empty() {
+            write(&mut p, 461.0, y + 1.5, 3.0, small);
+        }
+        for (x, text) in [480.0, 500.0, 520.0].iter().zip(sizes) {
+            if !text.is_empty() {
+                write(&mut p, *x, y, 5.0, text);
+            }
+        }
+    }
+    p
+}
+
+#[test]
+fn a_code_checks_the_sizes_beside_it() {
+    let all = outline::read(&[coded("P-SOP14-3.95x8.65-1.27", "8.65")]);
+    assert_eq!((all.len(), all[0].pins, all[0].form), (1, 14, Form::TwoSides));
+    assert_eq!(all[0].doubts, Vec::<String>::new());
+    assert_eq!(all[0].sizes["span"][0].nominal, 6.1);
+    assert_eq!(all[0].sizes["width"][0].max, 0.46);
+    let wrong = outline::read(&[coded("P-SOP14-3.95x9.9-1.27", "8.65")]);
+    assert_eq!(wrong[0].doubts.len(), 1, "{:?}", wrong[0].doubts);
+}
+
+#[test]
+fn a_standard_gives_the_sizes_of_a_named_package() {
+    let find = crate::standard::find;
+    let one = find("TSSOP", 14).unwrap();
+    assert_eq!(one.sizes["body"][1].nominal, 5.0);
+    assert!(one.doubts[0].contains("MO-153"));
+    // Narrow or wide: the name does not say.
+    assert_eq!(find("SOIC", 16), None);
+}
+
+/// Controllers have a column for each package, and one for each kind of use.
+#[test]
+fn a_table_for_two_packages() {
+    let mut p = page();
+    table(
+        &mut p,
+        40.0,
+        60.0,
+        &[50.0, 50.0, 80.0, 60.0, 120.0],
+        &[
+            &["LQFP32", "QFN4", "Power, Clock", "I/O ports", "Timers"],
+            &["1", "1", "-", "P400", "GTIOC1A/AGTIO1"],
+            &["2", "-", "XTAL", "P37", "TS3"],
+            &["3", "2", "VCC", "-", "-"],
+            &["4", "3", "VSS", "-", "-"],
+            &["5", "4", "-", "P15", "-"],
+        ],
+    );
+    let (lists, _) = crate::pins::read(&[p]);
+    let names = |i: usize| -> Vec<String> {
+        lists[i].pins.iter().map(|p| format!("{} {}", p.number, p.name)).collect()
+    };
+    assert_eq!(lists.len(), 2);
+    assert_eq!(names(0), ["1 P400", "2 P37", "3 VCC", "4 VSS", "5 P15"]);
+    assert_eq!(names(1), ["1 P400", "2 VCC", "3 VSS", "4 P15"]);
+    assert_eq!(lists[0].pins[0].others, ["GTIOC1A", "AGTIO1"]);
+    assert_eq!(lists[0].pins[1].others, ["XTAL", "TS3"]);
+}
+
+/// A part with balls: letters at the left, numbers below, and what it is in the empty middle.
+#[test]
+fn a_grid_of_balls() {
+    let mut p = page();
+    write(&mut p, 60.0, 40.0, 14.0, "XYZ1234");
+    let names = |row: usize, column: usize| match (row, column) {
+        (0, 0) => Some("VDD".to_owned()),
+        (1, 1) | (1, 2) | (2, 1) | (2, 2) => None,
+        // One name that goes over two lines.
+        (3, 3) => Some("VDD_ USB".to_owned()),
+        _ => Some(format!("P{row}0{column}")),
+    };
+    for i in 0..4 {
+        let (x, y) = (200.0 + 50.0 * i as f64, 200.0 + 30.0 * i as f64);
+        write(&mut p, 160.0, y, 8.0, ["A", "B", "C", "D"][i]);
+        write(&mut p, x + 5.0, 320.0, 8.0, &(i + 1).to_string());
+        for row in 0..4 {
+            let Some(name) = names(row, i) else { continue };
+            for (n, part) in name.split(' ').enumerate() {
+                write(&mut p, x, 200.0 + 30.0 * row as f64 + 7.0 * n as f64, 6.0, part);
+            }
+        }
+    }
+    write(&mut p, 245.0, 245.0, 8.0, "XYZ1234 (12-Pin LFBGA)");
+    let found = crate::pinout::all(&p, 1);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].pins.len(), 12, "{:?}", found[0].pins);
+    assert_eq!(found[0].pins[11], ("D4".to_owned(), "VDD_USB".to_owned()));
+    assert!(found[0].title.contains("12-Pin LFBGA"));
+}
+
+/// The form `ITEM DIMENSIONS`, with limits behind the sizes.
+#[test]
+fn sizes_with_their_limits_behind() {
+    let mut p = page();
+    write(&mut p, 100.0, 100.0, 8.0, "P-LFQFP100-14X20-0.65 PLQP0100JC-A");
+    write(&mut p, 400.0, 300.0, 7.0, "ITEM DIMENSIONS");
+    let rows = [
+        ("D", "20.00±0.20"),
+        ("E", "14.00±0.20"),
+        ("HD", "22.00 ±0.20"),
+        ("HE", "16.00±0.20"),
+        ("A", "1.60 MAX."),
+        ("A1", "0.10±0.05"),
+        ("b", "0.32+0.08 -0.07"),
+        ("c", "0.145"),
+        ("Lp", "0.60±0.15"),
+        ("e", "0.65"),
+    ];
+    for (i, (name, size)) in rows.iter().enumerate() {
+        let y = 311.0 + 11.0 * i as f64;
+        write(&mut p, 403.0, y, 7.0, name);
+        write(&mut p, 420.0, y, 7.0, size);
+    }
+    let all = outline::read(&[p]);
+    assert_eq!(all.len(), 1);
+    let o = &all[0];
+    assert_eq!((o.code.as_str(), o.doubts.len()), ("PLQP0100JC-A", 0), "{:?}", o.doubts);
+    assert_eq!(o.answer("width"), "0.2500..0.3200..0.4000");
+    assert_eq!(o.answer("height"), "1.6000");
+    // Pin 1 is on a longer side.
+    assert_eq!(o.answer("pins"), "30 x 20");
+}

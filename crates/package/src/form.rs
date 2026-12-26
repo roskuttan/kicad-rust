@@ -60,6 +60,8 @@ const fn free(key: &'static str, label: &'static str, example: &'static str) -> 
 }
 
 const HEIGHT: Field = free("height", "Height of the part", "1.75");
+const GAP: Field = free("gap", "Gap between board and body", "0.1..0.25");
+const THICK: Field = free("thick", "Thickness of the leads", "0.17..0.25");
 const WITHOUT: Field = free("without", "Places without a pin, counted like pins", "");
 const SKIP: Field = free("skip", "Pin numbers skip these places too", "");
 
@@ -97,7 +99,7 @@ impl Form {
             Form::FourSides => "Leads at four sides: QFP, LQFP, TQFP",
             Form::NoLeadTwo => "Contacts under two edges: DFN, SON",
             Form::NoLeadFour => "Contacts under four edges: QFN",
-            Form::Balls => "Balls in a grid: BGA, CSP",
+            Form::Balls => "Balls in a grid: BGA, LGA, CSP",
             Form::Chip => "Two contacts at the ends: resistors, capacitors",
             Form::Through => "Leads through the board in two rows: DIP",
             Form::Header => "Pins through the board in one or two rows: headers",
@@ -115,7 +117,7 @@ impl Form {
             _ if ends(&["QFP"]) => Form::FourSides,
             _ if ends(&["QFN", "MLF", "LCC"]) => Form::NoLeadFour,
             _ if ends(&["DFN", "SON"]) => Form::NoLeadTwo,
-            _ if ends(&["BGA", "CSP"]) => Form::Balls,
+            _ if ends(&["BGA", "LGA", "CSP"]) => Form::Balls,
             _ if ends(&["SOIC", "SOP", "SO", "SOT", "SOJ"]) => Form::TwoSides,
             _ if small.iter().any(|s| plain.starts_with(s)) => Form::TwoSides,
             _ if ends(&["CHIP"]) => Form::Chip,
@@ -140,6 +142,8 @@ impl Form {
                         WITHOUT,
                         SKIP,
                         HEIGHT,
+                        GAP,
+                        THICK,
                     ]
                 }
             }
@@ -156,6 +160,8 @@ impl Form {
                         WITHOUT,
                         SKIP,
                         free("height", "Height of the part", "1.6"),
+                        free("gap", "Gap between board and body", "0.05..0.15"),
+                        free("thick", "Thickness of the leads", "0.09..0.2"),
                     ]
                 }
             }

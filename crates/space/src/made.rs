@@ -7,6 +7,7 @@
 use crate::flat;
 use crate::parts::{reach, room};
 use ecad_board::{Footprint, Geometry, Layer, PadKind, PadShape};
+use ecad_casing::Casing;
 use ecad_geom::Pt;
 use ecad_solid::{Material, Piece, Solid};
 use std::collections::{HashMap, HashSet};
@@ -27,6 +28,8 @@ pub(crate) struct Plan {
     first: Option<P2>,
     height: Option<f32>,
     thickness: f32,
+    /// The true dimensions, if the footprint has them, and what is printed on the part.
+    casing: Option<(Casing, String)>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -184,6 +187,12 @@ fn circle(at: P2, radius: f32, steps: usize) -> Vec<P2> {
     (0..steps).map(on).collect()
 }
 
+/// What is printed on the part: what the footprint says, or its value.
+fn marking(f: &Footprint) -> String {
+    let own = f.field("Marking").or_else(|| f.field("Value")).unwrap_or("");
+    own.replace("\\n", "\n").lines().take(4).map(str::trim).collect::<Vec<_>>().join("\n")
+}
+
 impl Plan {
     /// `None` for footprints that stand for no part.
     pub fn new(f: &Footprint, thickness: f32) -> Option<Plan> {
@@ -262,7 +271,13 @@ impl Plan {
             leads,
             height: f.field("Height").and_then(millimetres).or_else(|| height_in(name)),
             thickness,
+            casing: f.field(ecad_casing::FIELD).and_then(|t| t.parse().ok()).map(|c| (c, marking(f))),
         })
+    }
+
+    /// Nothing says how high the body is, so its width has to tell.
+    pub fn is_guess(&self) -> bool {
+        self.casing.is_none() && self.height.is_none() && kin(&self.library, &self.name).is_none()
     }
 
     /// The same for footprints that would get the same body, however they are turned.
@@ -271,18 +286,28 @@ impl Plan {
         let leads = self.leads.iter().map(|l| (r(l.at), l.hole.map(|h| (h * 50.0) as i32)));
         let half = self.leads.iter().map(|l| l.half.map(|h| r([length(h), 0.0])[0]));
         format!(
-            "{}:{} {:?} {:?} {:?} {:?} {}",
+            "{}:{} {:?} {:?} {:?} {:?} {} {:?}",
             self.library,
             self.name,
             self.outline.iter().map(|p| r(*p)).collect::<Vec<_>>(),
             leads.collect::<Vec<_>>(),
             half.collect::<Vec<_>>(),
             self.height,
-            self.thickness
+            self.thickness,
+            self.casing
         )
     }
 
     pub fn solid(&self) -> Solid {
+        if let Some((casing, marking)) = &self.casing {
+            // Pads are turned by quarters, or the part does not fit them anyway.
+            let pads = self.leads.iter().filter(|l| l.hole.is_none()).map(|l| {
+                let [a, b] = l.half;
+                [l.at, [a[0].abs() + b[0].abs(), a[1].abs() + b[1].abs()]]
+            });
+            let marking: Vec<&str> = marking.lines().collect();
+            return casing.soldered(&marking, &pads.collect::<Vec<_>>());
+        }
         let kin = kin(&self.library, &self.name);
         let [low, high] = bounds(&self.outline);
         let side = (high[0] - low[0]).min(high[1] - low[1]);
@@ -428,7 +453,7 @@ fn height_in(name: &str) -> Option<f32> {
     name.split('_').filter_map(|w| millimetres(w.strip_prefix('H')?)).next()
 }
 
-fn millimetres(text: &str) -> Option<f32> {
+pub(crate) fn millimetres(text: &str) -> Option<f32> {
     let number = text.trim().strip_suffix("mm")?.trim().parse::<f32>().ok()?;
     (number > 0.05 && number < 200.0).then_some(number)
 }

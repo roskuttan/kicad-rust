@@ -2,18 +2,32 @@
 
 use crate::app::{App, Command};
 use crate::document::Target;
-use crate::explain::Explained;
+use crate::explain::{CLOSE, Explained};
+use crate::guide::points;
 use crate::rooms::Rooms;
 use crate::theme;
-use crate::ui::{Area, Side, text};
-use ecad_geom::{Pt, pt};
+use crate::ui::{Area, Side, Ui, text};
+use crate::why::{About, Why};
+use ecad_advice::{Because, Flaw, Judgement};
+use ecad_geom::{Pt, Rect, pt};
 use ecad_guide::lesson;
+use ecad_sexpr::NodeId;
 
 const WIDTH: f32 = 320.0;
+/// Of the judgement of a whole board.
+const WIDE: f32 = 460.0;
+/// Flaws that are listed at once.
+const FEW: usize = 6;
+const ROW: f32 = 26.0;
+/// What is shown around a track or via that is gone to, in nanometres.
+const AROUND: i32 = 6_000_000;
 /// Around the text.
 const PAD: f32 = 14.0;
 /// Between lines of text.
 const STEP: f32 = 19.0;
+/// The place of the sign before a reason.
+const SIGN: f32 = 20.0;
+const BUTTON: f32 = 28.0;
 /// From the pointer.
 const GAP: f32 = 18.0;
 
@@ -21,6 +35,8 @@ const GAP: f32 = 18.0;
 pub(crate) struct Asked {
     what: Explained,
     at: Place,
+    /// Why it is as it is, for copper and parts.
+    pub why: Option<Why>,
 }
 
 #[derive(Clone, Copy)]
@@ -45,29 +61,89 @@ impl App {
                 says: lesson.map(|l| l.short.clone()).into_iter().collect(),
                 lesson: lesson.map(|l| l.id),
             };
-            self.asked = lesson.map(|_| Asked { what, at: Place::Window(area) });
+            self.asked = lesson.map(|_| Asked { what, at: Place::Window(area), why: None });
             return;
         }
-        let Some(doc) = &self.doc else { return };
         let under = self.pointer.filter(|p| self.is_on_design(*p));
         let found = under.map(|p| self.pick(p)).unwrap_or_default();
-        let explain = |t: &Target| doc.explain(*t, self.unit);
-        if let Some(what) = found.iter().find_map(explain) {
-            self.asked = Some(Asked { what, at: Place::Design(self.first_place()) });
+        if let Some((what, why)) = found.iter().find_map(|t| self.explain(*t)) {
+            self.asked = Some(Asked { what, at: Place::Design(self.first_place()), why });
             return;
         }
-        let Some(what) = doc.selection.iter().find_map(explain) else {
-            return self.tell("Point at a part, a pin or a track, then ask again.".into(), false);
+        if self.ask_about_selection(Rect::EMPTY) {
+            return;
+        }
+        if self.doc.is_none() {
+            return;
+        }
+        if self.on_schematic() {
+            let say = "Point at a part, a pin or a wire, then ask again.";
+            return self.tell(say.into(), false);
+        }
+        let what = Explained { title: "This board".into(), says: Vec::new(), lesson: None };
+        let (at, why) = (Place::Design(self.first_place()), self.begin_why(About::Board));
+        self.asked = Some(Asked { what, at, why });
+    }
+
+    /// What something is, and the way to its reasons.
+    fn explain(&self, target: Target) -> Option<(Explained, Option<Why>)> {
+        let doc = self.doc.as_ref()?;
+        let mut what = doc.explain(target, self.unit)?;
+        let why = match target {
+            Target::Item(i) => self.begin_why(About::Copper(doc.item(i).source)),
+            Target::Part(i) => self.begin_why(About::Part(i)),
+            _ => None,
         };
-        let area = doc.bounds_of(&doc.selection);
+        if why.as_ref().is_some_and(|w| w.is_part) {
+            // The reasons say better what it is close to, and whether that is close enough.
+            what.says.retain(|s| !s.ends_with(CLOSE));
+        }
+        Some((what, why))
+    }
+
+    /// Says what is selected, beside it and `around`. Gives `false` if nothing is.
+    fn ask_about_selection(&mut self, around: Rect) -> bool {
+        let Some(doc) = &self.doc else { return false };
+        let Some((what, why)) = doc.selection.iter().find_map(|t| self.explain(*t)) else {
+            return false;
+        };
+        let area = doc.bounds_of(&doc.selection).union(around);
         let side = if self.camera.flipped() { area.min.x } else { area.max.x };
         let at = Place::Design(pt(side, (area.min.y / 2) + (area.max.y / 2)));
-        self.asked = Some(Asked { what, at });
+        self.asked = Some(Asked { what, at, why });
+        true
+    }
+
+    /// Goes to a track or a via, and says why it is as it is.
+    pub fn ask_about(&mut self, node: NodeId) {
+        let Some(doc) = &self.doc else { return };
+        let targets = doc.targets_of(&[node]);
+        // With what is wrong there.
+        let flaws = self.judgement().into_iter().flat_map(|j| &j.flaws).filter(|f| f.node == node);
+        let marks = flaws.flat_map(|f| &f.because.marks).flat_map(|m| points(&m.shape));
+        let area = doc.bounds_of(&targets).union(Rect::of(marks));
+        self.leave_space();
+        self.select(targets);
+        if !area.is_empty() {
+            let closest = 24.0 * self.ui.scale as f64 / 1e6;
+            self.camera.fly(area.grown(AROUND), self.insets(), closest);
+        }
+        self.ask_about_selection(area);
     }
 
     /// The answer that is shown.
     pub fn asked(&self) -> Option<&Explained> {
         self.asked.as_ref().map(|a| &a.what)
+    }
+
+    /// The reasons that are shown with it, as far as they are known.
+    pub fn why(&self) -> &[Because] {
+        self.asked.as_ref().and_then(|a| a.why.as_ref()).map_or(&[], |w| &w.all)
+    }
+
+    /// What is thought of the whole board, if that was asked for.
+    pub fn judgement(&self) -> Option<&Judgement> {
+        self.asked.as_ref()?.why.as_ref()?.judged.as_ref()
     }
 
     /// Closes the answer. Gives `false` if there was none.
@@ -76,17 +152,43 @@ impl App {
     }
 
     pub(crate) fn show_asked(&mut self, rooms: Rooms, window: Area) {
-        let Some(Asked { what, at }) = self.asked.take() else { return };
+        let Some(Asked { what, at, why }) = self.asked.take() else { return };
         let title = text(theme::TITLE, theme::TEXT).semibold();
         let body = text(theme::BODY, theme::TEXT);
-        let w = WIDTH - 2.0 * PAD;
+        let is_board = why.as_ref().is_some_and(|w| w.judged.is_some());
+        let is_part = why.as_ref().is_some_and(|w| w.is_part);
+        let width = if is_board { WIDE } else { WIDTH };
+        let w = width - 2.0 * PAD;
         let title_step = 22.0;
         let heads = self.ui.wrapped(&what.title, w, 3, title).len() as f32;
+        let reasons = why.as_ref().map_or(&[][..], |w| &w.all);
+        // The reasons say in detail what follows the first sentence.
+        let first = what.says.first().map(|s| s.split_once(". ").map_or(&**s, |s| s.0));
+        let judged = why.as_ref().and_then(|w| w.judged.as_ref());
+        let says: Vec<String> = match (first, reasons.is_empty()) {
+            _ if judged.is_some() => judged.map(crate::why::summary).into_iter().collect(),
+            (Some(first), false) if !is_part => {
+                vec![format!("{}.", first.trim_end_matches('.'))]
+            }
+            _ => what.says.clone(),
+        };
         let lines: Vec<f32> =
-            what.says.iter().map(|s| self.ui.wrapped(s, w, 12, body).len() as f32).collect();
+            says.iter().map(|s| self.ui.wrapped(s, w, 12, body).len() as f32).collect();
+        let of_reason =
+            |ui: &mut Ui, b: &Because| ui.wrapped(&b.says, w - SIGN, 12, body).len() as f32;
+        let counts: Vec<f32> = reasons.iter().map(|b| of_reason(&mut self.ui, b)).collect();
+        let is_working = why.as_ref().is_some_and(|w| w.is_working() && w.is_empty());
+        let judged = why.as_ref().and_then(|w| w.judged.as_ref());
+        let shown = judged.map_or(&[][..], |j| &j.flaws[why.as_ref().map_or(0, |w| w.from)..]);
+        let shown = &shown[..shown.len().min(FEW)];
+        let is_more = judged.is_some_and(|j| j.flaws.len() > FEW);
         let more = what.lesson.and_then(lesson);
         let mut h = 2.0 * PAD + heads * title_step + 4.0;
         h += lines.iter().map(|n| n * STEP + 6.0).sum::<f32>();
+        h += counts.iter().map(|n| n * STEP + 6.0).sum::<f32>();
+        h += reasons.iter().filter(|b| b.fix.is_some()).count() as f32 * (BUTTON + 8.0);
+        h += shown.len() as f32 * ROW + if is_more { ROW + 6.0 } else { 0.0 };
+        h += if is_working { STEP + 6.0 } else { 0.0 };
         h += if more.is_some() { 34.0 } else { 0.0 };
 
         // Beside the thing, on the side with more room, and never over it.
@@ -101,11 +203,11 @@ impl App {
                 (window, Area { x: a.x - 8.0, w: a.w + 16.0, ..a }, a.bottom() + 8.0)
             }
         };
-        let fits_right = near.right() + WIDTH <= room.right() - 8.0;
-        let x = if fits_right { near.right() } else { near.x - WIDTH };
-        let x = x.min(room.right() - WIDTH - 8.0).max(room.x + 8.0);
+        let fits_right = near.right() + width <= room.right() - 8.0;
+        let x = if fits_right { near.right() } else { near.x - width };
+        let x = x.min(room.right() - width - 8.0).max(room.x + 8.0);
         let y = y.min(room.bottom() - h - 8.0).max(room.y + 8.0);
-        let area = Area::new(x, y, WIDTH, h);
+        let area = Area::new(x, y, width, h);
         let on_design = self.pointer.is_some_and(|p| self.is_on_design(p));
         let pressed = self.ui.input.pressed.is_some() && on_design && !self.ui.hovers(area);
         self.ui.panel(area);
@@ -113,9 +215,62 @@ impl App {
         let mut rest = area.inset(PAD, PAD);
         self.ui.paragraph(rest.cut_top(heads * title_step), &what.title, title_step, title);
         rest.cut_top(4.0);
-        for (says, n) in what.says.iter().zip(lines) {
+        for (says, n) in says.iter().zip(lines) {
             self.ui.paragraph(rest.cut_top(n * STEP + 1.0), says, STEP, body);
             rest.cut_top(5.0);
+        }
+        let mut settled = None;
+        for (i, (because, n)) in reasons.iter().zip(counts).enumerate() {
+            let mut row = rest.cut_top(n * STEP + 1.0);
+            let sign = Area { h: STEP, ..row.cut_left(SIGN) };
+            crate::why::sign(&mut self.ui, Area { w: SIGN - 6.0, ..sign }, because.verdict);
+            self.ui.paragraph(row, &because.says, STEP, body);
+            rest.cut_top(5.0);
+            if let Some(fix) = &because.fix {
+                let mut row = rest.cut_top(BUTTON);
+                row.cut_left(SIGN);
+                let wide = self.ui.width(&fix.label, body) + 28.0;
+                let name = format!("why {i}");
+                if self.ui.side_button(&name, row.cut_left(wide), &fix.label) {
+                    settled = Some(i);
+                }
+                rest.cut_top(8.0);
+            }
+        }
+        let quiet = text(theme::BODY, theme::QUIET);
+        if is_working {
+            self.ui.text(rest.cut_top(STEP), Side::Left, "Working out why…", quiet);
+            rest.cut_top(6.0);
+        }
+        let (mut goal, mut turns) = (None, false);
+        for Flaw { node, part, net, because, .. } in shown {
+            let row = rest.cut_top(ROW);
+            let row = Area { x: area.x + 4.0, w: area.w - 8.0, ..row };
+            if self.ui.button(&format!("flaw {node:?} {}", because.says), row, "", false) {
+                goal = Some(*node);
+            }
+            let mut row = row.inset(PAD - 4.0, 0.0);
+            let sign = Area { w: SIGN - 6.0, ..row.cut_left(SIGN) };
+            crate::why::sign(&mut self.ui, sign, because.verdict);
+            let net = self.doc.as_ref().map_or(String::new(), |d| match part {
+                Some(i) => d.board.footprints[*i as usize].reference().to_owned(),
+                None => d.net_name(*net).to_owned(),
+            });
+            let wide = self.ui.width(&net, quiet).min(row.w * 0.4);
+            self.ui.text(row.cut_right(wide), Side::Right, &net, quiet);
+            row.cut_right(10.0);
+            self.ui.text(row, Side::Left, &because.says, body);
+        }
+        if let Some(j) = judged.filter(|_| is_more) {
+            rest.cut_top(6.0);
+            let row = rest.cut_top(ROW);
+            let row = Area { x: area.x + 4.0, w: area.w - 8.0, ..row };
+            turns = self.ui.button("more flaws", row, "", false);
+            let from = why.as_ref().map_or(0, |w| w.from);
+            let count = format!("{} to {} of {}", from + 1, from + shown.len(), j.flaws.len());
+            let mut words = row.inset(PAD - 4.0, 0.0);
+            self.ui.text(words.cut_right(110.0), Side::Right, &count, quiet);
+            self.ui.text(words, Side::Left, "Show the next ones", body.medium());
         }
         if let Some(more) = more {
             rest.cut_top(6.0);
@@ -131,9 +286,20 @@ impl App {
                 return self.read(more.id);
             }
         }
+        if let Some(node) = goal {
+            self.asked = Some(Asked { what, at, why });
+            return self.ask_about(node);
+        }
+        let mut why = why;
+        if let Some(why) = why.as_mut().filter(|_| turns) {
+            why.turn(FEW);
+        }
         // A click elsewhere goes on with the work.
         if !pressed {
-            self.asked = Some(Asked { what, at });
+            self.asked = Some(Asked { what, at, why });
+        }
+        if let Some(i) = settled {
+            self.settle_why(i);
         }
     }
 }

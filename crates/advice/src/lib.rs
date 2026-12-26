@@ -13,7 +13,9 @@ mod copper;
 mod crystal;
 mod flow;
 mod impedance;
+mod names;
 mod noise;
+mod part;
 mod picture;
 mod power;
 mod room;
@@ -25,16 +27,21 @@ mod shift;
 mod signal;
 mod supply;
 mod text;
+mod why;
 
-pub use impedance::{Reason, Sizing};
+pub use impedance::{Fit, Reason, Sizing};
+pub use names::names;
+pub use part::Parts;
+pub use why::{About, Because, Currents, Flaw, Judgement, Laid, Verdict};
 
 use ecad_board::{Board, Layer, NetId, Track, Via};
 use ecad_geom::{MM, Nm, Pt};
-use ecad_guide::{Basis, Level, Tip};
+use ecad_guide::{Basis, Fix, Level, Tip};
 use ecad_intent::Intent;
 use ecad_roles::Roles;
 use ecad_rules::Rules;
 use ecad_signal::{Known, Lines, Stack};
+use ecad_stackup::Purpose;
 use picture::{Hole, Picture, Piece};
 use room::Room;
 use ruled::Ruled;
@@ -61,6 +68,8 @@ pub struct Advisor {
     profiles: HashMap<(NetId, Layer), (Nm, Nm)>,
     ruled: HashMap<(NetId, Layer), Ruled>,
     least_width: Nm,
+    /// What the copper layers are meant for, for a board on which nothing is poured yet.
+    planned: Vec<Purpose>,
     loud: OnceLock<noise::Loud>,
 }
 
@@ -89,6 +98,7 @@ impl Advisor {
             ruled: ruled::of(board, rules, &intent),
             names: board.nets.clone(),
             least_width: rules.settings.setup.track_width.max(75_000),
+            planned: ecad_stackup::planned(board).into_iter().map(|p| p.1).collect(),
             loud: OnceLock::new(),
             intent,
             roles,
@@ -100,7 +110,7 @@ impl Advisor {
     /// it is called in.
     pub fn tracks(&self, board: &Board) -> Vec<Tip> {
         let mut tips = self.supplies(board);
-        tips.extend(self.stack());
+        tips.extend(self.stack(board));
         let bare = self.bare(board);
         self.signals(&mut tips);
         // Ground changes all impedances, so it comes first.
@@ -167,7 +177,7 @@ impl Advisor {
         self.lines.stack.known != Known::Described && self.picture.layers.len() > 2
     }
 
-    fn stack(&self) -> Option<Tip> {
+    fn stack(&self, board: &Board) -> Option<Tip> {
         let nets = self.intent.nets.iter().enumerate();
         let with_ohms =
             nets.filter(|(i, n)| n.ohms.is_some() && !self.picture.tracks[*i].is_empty());
@@ -175,12 +185,25 @@ impl Advisor {
         if count == 0 || !self.guesses_stack() {
             return None;
         }
+        let usual = ecad_stackup::usual(board);
+        let from = match &usual {
+            Some(choice) => choice.why.clone(),
+            None => "Enter in the board setup what your board maker gives".to_owned(),
+        };
         let says = format!(
-            "The right width of {} depends on how far the layers are apart. Enter in the board setup what your board maker gives.",
+            "The right width of {} depends on how far the layers are apart. {from}.",
             text::count(count, "fast track"),
         );
         let tip = Tip::new("layer-stack", Level::Advice, "The layer stack is not filled in");
-        Some(tip.says(says).basis(Basis::Fact).lesson("impedance"))
+        let tip = tip.says(says).basis(Basis::Fact).lesson("impedance");
+        Some(match usual {
+            Some(choice) => {
+                let (stackup, thickness) = ecad_stackup::stackup(&board.doc, &choice);
+                let label = format!("Take that of {}", choice.build.maker);
+                tip.fix(Fix::board(&label, move |e| e.set_stackup(&stackup, thickness)))
+            }
+            None => tip,
+        })
     }
 
     /// The name of a net as people know it, without the sheets it is on.

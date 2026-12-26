@@ -1,7 +1,7 @@
 //! How a current spreads over a web of resistors.
 
 /// Resistors between numbered nodes. Nodes that are joined without any resistance become one.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Web {
     /// Each node with the one that it was joined to.
     joined: Vec<u32>,
@@ -33,6 +33,25 @@ impl Web {
     pub fn bar(&mut self, a: u32, b: u32, ohms: f64) -> usize {
         self.bars.push((a, b, ohms.max(NOTHING)));
         self.bars.len() - 1
+    }
+
+    /// Which nodes something else is joined to.
+    pub fn is_joined(&self) -> Vec<bool> {
+        let roots: Vec<u32> = (0..self.joined.len() as u32).map(|n| self.root(n)).collect();
+        let mut count = vec![0; roots.len()];
+        roots.iter().for_each(|&r| count[r as usize] += 1);
+        roots.iter().map(|&r| count[r as usize] > 1).collect()
+    }
+
+    /// What hangs together if some of the resistors are gone: all others count as no resistance.
+    pub fn joined_without(&self, gone: &[usize]) -> Web {
+        let mut left = Web { joined: self.joined.clone(), bars: Vec::new() };
+        let mut is_gone = vec![false; self.bars.len()];
+        gone.iter().for_each(|&i| is_gone[i] = true);
+        for (bar, _) in self.bars.iter().zip(is_gone).filter(|b| !b.1) {
+            left.join(bar.0, bar.1);
+        }
+        left
     }
 
     /// The part of the web that hangs together with a node, ready for calculations.
@@ -80,21 +99,34 @@ impl Solver {
         self.places[node as usize]
     }
 
+    pub fn count(&self) -> usize {
+        self.links.len()
+    }
+
     /// The voltage at each node over that at `to`, with one ampere from the first node to there.
     pub fn volts(&self, to: u32) -> Vec<f64> {
+        let mut amps = vec![0.0; self.links.len()];
+        amps[0] = 1.0;
+        self.volts_with(amps, to)
+    }
+
+    /// The voltage at each node over that at `to`, with so much current put into each. What is put
+    /// in altogether leaves at `to`.
+    pub fn volts_with(&self, amps: Vec<f64>, to: u32) -> Vec<f64> {
         let (count, to) = (self.links.len(), to as usize);
         let sum: Vec<f64> = self.links.iter().map(|l| l.iter().map(|l| l.1).sum()).collect();
         let mut volts = vec![0.0; count];
-        if to == 0 {
+        let mut rest = amps;
+        rest[to] = 0.0;
+        if rest.iter().all(|a| *a == 0.0) {
             return volts;
         }
         // Conjugate gradients, each node scaled by what it lets through.
-        let mut rest = vec![0.0; count];
-        rest[0] = 1.0;
         let scaled =
             |rest: &[f64]| -> Vec<f64> { rest.iter().zip(&sum).map(|(r, s)| r / s).collect() };
         let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
         let mut way = scaled(&rest);
+        way[to] = 0.0;
         let mut size = dot(&rest, &way);
         let enough = size * 1e-18;
         for _ in 0..4 * count + 50 {

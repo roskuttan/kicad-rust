@@ -7,10 +7,12 @@ use ecad_sexpr::NodeId;
 
 /// Usual thicknesses, in millimetres.
 const COPPER: f64 = 0.035;
-const MASK: Coat = Coat { permittivity: 3.5, height: 0.02 };
+const MASK: Coat = Coat { permittivity: 3.5, loss: 0.025, height: 0.02 };
 /// The outer insulation of boards with many layers, as most makers build them.
 const OUTER: f64 = 0.2;
 const PERMITTIVITY: f64 = 4.4;
+const LOSS: f64 = 0.02;
+const AIR: Sheet = Sheet { permittivity: 1.0, loss: 0.0, height: 0.0 };
 /// Stands for no plane at all. The field does not reach that far.
 const FAR: f64 = 10.0;
 
@@ -57,9 +59,9 @@ impl Insulation {
     }
 
     /// The material nearest to the copper before it, or after it.
-    fn touching(&self, after: bool) -> f64 {
+    fn touching(&self, after: bool) -> Sheet {
         let sheet = if after { self.sheets.last() } else { self.sheets.first() };
-        sheet.map_or(PERMITTIVITY, |s| s.permittivity)
+        sheet.copied().unwrap_or(Sheet { permittivity: PERMITTIVITY, loss: LOSS, height: 0.0 })
     }
 }
 
@@ -103,7 +105,7 @@ impl Stack {
             let is_outer = i == 0 || i + 1 == count;
             let height = if is_outer { outer } else { inner };
             Insulation {
-                sheets: vec![Sheet { permittivity: PERMITTIVITY, height }],
+                sheets: vec![Sheet { permittivity: PERMITTIVITY, loss: LOSS, height }],
                 flows: count >= 3 && i % 2 == 0,
             }
         });
@@ -149,7 +151,7 @@ impl Stack {
                     let first = sheets.first().copied().filter(|s| s.permittivity > 1.0);
                     let coat = first
                         .filter(|_| height > 0.0)
-                        .map_or(MASK, |s| Coat { height, permittivity: s.permittivity });
+                        .map_or(MASK, |s| Coat { height, permittivity: s.permittivity, loss: s.loss });
                     stack.masks[usize::from(layer == Some(Layer::B_MASK))] = Some(coat);
                 }
                 None if !stack.copper.is_empty() => {
@@ -221,28 +223,25 @@ impl Stack {
             if Some(next) == to {
                 return out;
             }
-            out.push(Sheet {
-                permittivity: self.beside_copper(next),
-                height: self.copper[next].thickness,
-            });
+            out.push(Sheet { height: self.copper[next].thickness, ..self.beside_copper(next) });
         }
         // Up to the surface, and the mask on it.
         out.extend(
             self.masks[usize::from(!backwards)]
-                .map(|m| Sheet { permittivity: m.permittivity, height: m.height }),
+                .map(|m| Sheet { permittivity: m.permittivity, loss: m.loss, height: m.height }),
         );
         out
     }
 
     /// What fills the room between tracks of an inner layer.
-    fn beside_copper(&self, i: usize) -> f64 {
+    fn beside_copper(&self, i: usize) -> Sheet {
         let before = i.checked_sub(1).map(|i| &self.between[i]);
         let after = self.between.get(i);
         match (before, after) {
             (Some(b), Some(a)) if a.flows && !b.flows => a.touching(false),
             (Some(b), _) => b.touching(true),
             (None, Some(a)) => a.touching(false),
-            (None, None) => 1.0,
+            (None, None) => AIR,
         }
     }
 
@@ -258,13 +257,13 @@ impl Stack {
         let (near, far) = if turned { (front, None) } else { (back, front) };
         let mut below = self.way(i, near, turned);
         if near.is_none() {
-            below.push(Sheet { permittivity: 1.0, height: FAR });
+            below.push(Sheet { height: FAR, ..AIR });
         }
         below.reverse();
         let mut above = Vec::new();
         let is_outside = if turned { i + 1 == self.copper.len() } else { i == 0 };
         if !is_outside {
-            above.push(Sheet { permittivity: self.beside_copper(i), height: copper });
+            above.push(Sheet { height: copper, ..self.beside_copper(i) });
             above.extend(self.way(i, far, !turned));
         }
         let coat = if is_outside { self.masks[usize::from(turned)] } else { None };
@@ -294,18 +293,18 @@ impl Stack {
 /// The materials of one entry, which can have several on top of each other.
 fn sheets(board: &Board, n: NodeId) -> Vec<Sheet> {
     let doc = &board.doc;
-    let new = Sheet { permittivity: 0.0, height: 0.0 };
+    let new = Sheet { permittivity: 0.0, loss: LOSS, height: 0.0 };
     let mut out = vec![new];
     for a in doc.args(n).skip(1) {
         let last = out.last_mut().expect("starts with one");
         match doc.head(a) {
             None if doc.raw(a) == "addsublayer" => out.push(new),
-            Some(head @ ("thickness" | "epsilon_r")) => {
+            Some(head @ ("thickness" | "epsilon_r" | "loss_tangent")) => {
                 let Some(value) = doc.arg(a, 0).map(|v| doc.text(v)) else { continue };
-                if head == "thickness" {
-                    last.height = parse_mm(&value).unwrap_or(0) as f64 * 1e-6;
-                } else {
-                    last.permittivity = value.parse().unwrap_or(0.0);
+                match head {
+                    "thickness" => last.height = parse_mm(&value).unwrap_or(0) as f64 * 1e-6,
+                    "epsilon_r" => last.permittivity = value.parse().unwrap_or(0.0),
+                    _ => last.loss = value.parse().unwrap_or(LOSS),
                 }
             }
             _ => {}

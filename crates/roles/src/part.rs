@@ -31,6 +31,8 @@ pub enum Kind {
     NetTie,
     /// Any part with only one pin, also a stitching via.
     TestPoint,
+    /// The frame or can of a metal shield, with other parts under it.
+    Shield,
     MountingHole,
     Fiducial,
     /// Has no pads: a logo or a text.
@@ -57,6 +59,30 @@ impl Kind {
 
 fn contains(text: &str, words: &[&str]) -> bool {
     words.iter().any(|w| text.contains(w))
+}
+
+/// Whether a name says how many rows and pins there are and how far apart, as those of connectors do.
+fn has_rows(name: &str) -> bool {
+    let is_number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let words: Vec<&str> = name.split('_').collect();
+    words.windows(2).any(|w| {
+        let rows = w[0].split_once('X').is_some_and(|(a, b)| is_number(a) && is_number(b));
+        rows && w[1].strip_prefix('P').is_some_and(|p| p.starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
+/// Whether the pads go around a large room that has none, as those of a metal shield do.
+fn is_frame(f: &Footprint) -> bool {
+    const LEAST: f64 = 6.0 * ecad_geom::MM as f64;
+    let at: Vec<_> = f.pads.iter().map(|p| f.transform.invert(p.position)).collect();
+    let all = ecad_geom::Rect::of(at.iter().copied());
+    let (w, h) = (all.size().0 as f64, all.size().1 as f64);
+    // From -1 at one side to 1 at the other.
+    let from_middle = |p: &ecad_geom::Pt| {
+        let part = |v: i32, min: i32, size: f64| (f64::from(v) - f64::from(min)) / size * 2.0 - 1.0;
+        (part(p.x, all.min.x, w), part(p.y, all.min.y, h))
+    };
+    at.len() >= 8 && w > LEAST && h > LEAST && at.iter().map(from_middle).all(|(x, y)| x.abs().max(y.abs()) > 0.8)
 }
 
 /// The letters a reference starts with.
@@ -95,6 +121,9 @@ pub(crate) fn kind_of(f: &Footprint, has_names: bool) -> Kind {
     let hole = contains(name, &["MOUNTINGHOLE", "MOUNTING_HOLE", "MOUNTHOLE", "STANDOFF", "HOLE_"]);
     if (hole && pins <= 2) || pins == 0 || (pins == 1 && matches!(letters, "H" | "MH" | "MT" | "MP" | "HOLE")) {
         return Kind::MountingHole;
+    }
+    if pins == 1 && is_frame(f) {
+        return Kind::Shield;
     }
     if contains(name, &["TESTPOINT", "TEST_POINT"]) || (letters == "TP" && pins == 1) {
         return Kind::TestPoint;
@@ -155,6 +184,8 @@ pub(crate) fn kind_of(f: &Footprint, has_names: bool) -> Kind {
         _ if contains(name, &["CONN", "HEADER", "JST", "USB_", "USB-", "RJ45", "MOLEX", "HIROSE", "COMPUTE-MODULE", "SODIMM"]) => {
             Kind::Connector
         }
+        // Such as "8290-22_1x02_P2.54mm_Horizontal": rows of pins with one distance.
+        _ if has_rows(name) => Kind::Connector,
         _ if contains(name, &["LED"]) => Kind::Led,
         // Copies in libraries of one's own keep the names that KiCad gives.
         _ if name.starts_with("R_") && pins == 2 => Kind::Resistor,

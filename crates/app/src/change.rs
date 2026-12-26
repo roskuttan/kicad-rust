@@ -235,6 +235,10 @@ impl Document {
         // A link stays a link: what it leads to is written.
         let path = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
         write(&path, self.board.doc.write(Style::Normal).as_bytes())?;
+        // The net classes of fast signals that came with a board made here go to its project.
+        if self.board.beside.settings.is_some() {
+            ecad_classes::keep(Arc::make_mut(&mut self.board), &path)?;
+        }
         self.versions.stamp = Stamp::of(&path);
         self.versions.saved = Saved::At(self.versions.now);
         Ok(())

@@ -93,6 +93,8 @@ pub enum Request {
     Window,
     /// Wants a script to open, as `Event::File`. Starts in this folder.
     ChooseScript(Option<PathBuf>),
+    /// Wants a drawing of a case, as `Event::File`. Starts in this folder.
+    ChooseDrawing(Option<PathBuf>),
     /// Wants the program of a processor, as `Event::File`. Starts in this folder.
     ChooseProgram(Option<PathBuf>),
     /// Wants files with parts, each as `Event::File`.
@@ -310,7 +312,7 @@ impl Command {
             || matches!(self, Move | Duplicate | Paste | SelectNet | NextLoose | Loose | Pair)
     }
 
-    fn tool(self) -> Option<Tool> {
+    pub(crate) fn tool(self) -> Option<Tool> {
         Some(match self {
             Command::Part => Tool::Part,
             Command::Power => Tool::Power,
@@ -414,6 +416,7 @@ pub struct App {
     pub(crate) usual: bool,
     pub auto: Auto,
     pub(crate) layouts: Layouts,
+    pub(crate) layers: crate::layers::Layers,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
     pub(crate) bringing: Option<Bringing>,
@@ -476,6 +479,8 @@ pub struct App {
     /// The same in the frame before.
     pub(crate) tipped: Option<(Area, Command)>,
     pub(crate) asked: Option<Asked>,
+    /// What the reasons of the last answer were worked out from.
+    pub(crate) explained: crate::why::Before,
     pub(crate) space: bool,
     pub(crate) last_click: Option<(f64, Point)>,
     pub(crate) changed: Changed,
@@ -526,6 +531,7 @@ impl App {
             usual: false,
             auto: Auto::default(),
             layouts: Layouts::default(),
+            layers: Default::default(),
             arrival: None,
             adding: Adding::default(),
             bringing: None,
@@ -571,6 +577,7 @@ impl App {
             tip: None,
             tipped: None,
             asked: None,
+            explained: Default::default(),
             space: false,
             last_click: None,
             changed: Changed::default(),
@@ -1116,11 +1123,13 @@ impl App {
         self.hear_router();
         self.hear_matcher();
         self.look_for_advice();
+        self.hear_why();
         self.look_at_copper();
         self.save_at_last();
         self.look_at_layouts();
         self.look_at_auto();
         self.look_at_whole();
+        self.look_at_layers();
         self.finish_tidying();
         self.look_around();
         self.look_at_checks();
@@ -1221,6 +1230,9 @@ impl App {
                 if ecad_bench::is_program(&path) {
                     return self.take_program(path);
                 }
+                if crate::plans::is_drawing(&path) {
+                    return self.open_drawing(&path);
+                }
                 if path.extension().is_some_and(|e| e == "kern") {
                     return self.open_script(&path);
                 }
@@ -1285,6 +1297,7 @@ impl App {
             || self.power.is_typing()
             || self.live.is_typing()
             || self.types_length()
+            || self.types_size()
             || self.new_part.open
             || self.naming.is_some()
     }
@@ -1371,8 +1384,10 @@ impl App {
             return;
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
-        let types = self.power.is_typing() || self.live.is_typing() || self.types_length();
-        if types && self.palette.is_none() && (!mods.command || clipboard) {
+        let types = self.power.is_typing() || self.live.is_typing();
+        let types = types || self.types_length() || self.types_size();
+        let is_for_words = clipboard || !matches!(key, Key::Letter(l) if l != 'a');
+        if types && self.palette.is_none() && (!mods.command || is_for_words) {
             return self.ui.input.keys.push(key);
         }
         if self.takes_text() && mods.command && clipboard {
@@ -1583,10 +1598,12 @@ impl App {
         self.mark_warmest();
         self.draw_live(window);
         self.clash_marks();
+        self.plan_lines();
         self.cross_out();
         self.draw_mark();
         self.draw_hand();
         self.guide_marks();
+        self.why_marks();
         self.selection_box();
         self.interface(window);
         self.canvas();

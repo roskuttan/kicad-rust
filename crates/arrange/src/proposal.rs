@@ -1,5 +1,6 @@
 //! A finished layout, as others need it: where each part goes and why, and how good it is.
 
+use crate::frame::Outline;
 use crate::labels;
 use crate::measure::{Report, measure};
 use crate::problem::{Part, Place, Problem};
@@ -32,8 +33,8 @@ pub struct PartMove {
 pub struct Proposal {
     /// All parts that were free to move, and holes that went to the corners.
     pub moves: Vec<PartMove>,
-    /// The rectangle to draw as the board's edge, if nobody drew one.
-    pub outline: Option<Rect>,
+    /// What to draw as the board's edge, if nobody drew one.
+    pub outline: Option<Outline>,
     /// Where parts open that edge and draw it themselves.
     notches: Vec<[Pt; 2]>,
     pub report: Report,
@@ -85,7 +86,8 @@ impl Proposal {
         let outline = problem.new_outline();
         let is_on_edge = |[a, b]: &[Pt; 2]| {
             let on = |a: Nm, b: Nm, edge: Nm| (a - edge).abs() < NOTCH_GAP && (b - edge).abs() < NOTCH_GAP;
-            outline.is_some_and(|r| {
+            outline.is_some_and(|o| {
+                let r = o.bounds;
                 on(a.x, b.x, r.min.x) || on(a.x, b.x, r.max.x) || on(a.y, b.y, r.min.y) || on(a.y, b.y, r.max.y)
             })
         };
@@ -100,7 +102,9 @@ impl Proposal {
     /// Moves the parts of the board that this was made from, puts their names where they can be read,
     /// and draws its edge if there is none.
     pub fn apply(&self, e: &mut Edit) -> Result<(), EditError> {
-        if let Some(r) = &self.outline {
+        if let Some(circle) = self.outline.as_ref().and_then(Outline::circle) {
+            e.add(&circle)?;
+        } else if let Some(Outline { bounds: r, .. }) = &self.outline {
             let (kind, lines) = match self.notches.is_empty() {
                 true => ("gr_rect", vec![(r.min, r.max)]),
                 false => ("gr_line", self.lines_around(r)),
@@ -173,8 +177,26 @@ pub fn old_tracks(board: &Board, proposal: &Proposal) -> Vec<NodeId> {
     tracks.chain(vias).collect()
 }
 
-/// The strongest bond that brought a part to its place, in words.
+/// Why a part is at its place, in words.
 fn reason(problem: &Problem, state: &State, i: usize) -> String {
+    let own = &problem.parts[i];
+    let sides = ["front", "back"];
+    let side = own.side ^ usize::from(state.places[i].pose >> 2);
+    if let Some(wish) = own.wish {
+        match wish.spot {
+            Some(_) => return format!("where it is wanted: {wish}"),
+            None => return format!("on the {} as it is wanted, {}", sides[side], usual_reason(problem, state, i)),
+        }
+    }
+    if let Some(mm) = own.too_tall {
+        let usual = usual_reason(problem, state, i);
+        return format!("on the {} as the {} has room for only {mm} mm, {usual}", sides[side], sides[1 - side]);
+    }
+    usual_reason(problem, state, i)
+}
+
+/// The strongest bond that brought a part to its place, in words.
+fn usual_reason(problem: &Problem, state: &State, i: usize) -> String {
     let own = &problem.parts[i];
     if let Some(ride) = own.ride {
         return format!("together with {}, as both hold the same thing", problem.parts[ride.on as usize].reference);
@@ -191,6 +213,9 @@ fn reason(problem: &Problem, state: &State, i: usize) -> String {
             (true, Kind::Chip | Kind::Regulator) => "to the edge, with its antenna away from the copper",
             _ => "to the edge, where it can be reached",
         }.into();
+    }
+    if own.kind == Kind::Shield {
+        return "over the parts that it shields from noise".into();
     }
     // Bonds lead from the part that belongs to another one.
     let pulls = problem.pulls_of[i].iter().map(|&k| &problem.pulls[k as usize]);

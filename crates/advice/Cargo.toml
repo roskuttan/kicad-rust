@@ -20,6 +20,7 @@ ecad-rules.workspace = true
 ecad-schematic.workspace = true
 ecad-shape.workspace = true
 ecad-signal.workspace = true
+ecad-stackup.workspace = true
 ecad-sexpr.workspace = true
 
 [dev-dependencies]

@@ -9,6 +9,7 @@ use crate::prefs::{self, Card};
 use crate::question::Next;
 use crate::recent;
 use crate::rescue::Rescue;
+use crate::start;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -76,6 +77,8 @@ struct Open {
     clipboard: Option<arboard::Clipboard>,
     /// The app is done, and nothing would be lost.
     closing: bool,
+    /// There was a picture.
+    shown: bool,
 }
 
 impl Shell {
@@ -84,6 +87,13 @@ impl Shell {
             .with_title("ecad")
             .with_inner_size(LogicalSize::new(1440.0, 900.0))
             .with_min_inner_size(LogicalSize::new(720.0, 480.0));
+        // The desktop finds the entry of the menu by this name, and with it the icon.
+        #[cfg(target_os = "linux")]
+        let look = {
+            use winit::platform::{wayland, x11};
+            let look = wayland::WindowAttributesExtWayland::with_name(look, "ecad-app", "");
+            x11::WindowAttributesExtX11::with_name(look, "ecad-app", "ecad-app")
+        };
         let window = Arc::new(on.create_window(look)?);
         let size = window.inner_size();
         let instance =
@@ -92,10 +102,15 @@ impl Shell {
             ));
         let surface = instance.create_surface(window.clone())?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference: match start::wants_small_card() {
+                true => wgpu::PowerPreference::LowPower,
+                false => wgpu::PowerPreference::HighPerformance,
+            },
             compatible_surface: Some(&surface),
             ..Default::default()
         }))?;
+        let info = adapter.get_info();
+        start::note(&format!("{} with {:?}, driver {}", info.name, info.backend, info.driver_info));
         let (device, queue) = pollster::block_on(ecad_render::open(&adapter))?;
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
@@ -146,6 +161,7 @@ impl Shell {
             choosing: false,
             clipboard: None,
             closing: false,
+            shown: false,
         })
     }
 }
@@ -166,7 +182,7 @@ fn card_of(adapter: &wgpu::Adapter, draws: bool) -> Card {
 
 /// Opens a file, or a folder in the file manager of the system.
 fn open_another() -> std::io::Result<()> {
-    let mut child = std::process::Command::new(std::env::current_exe()?).spawn()?;
+    let mut child = start::another()?.spawn()?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }
@@ -219,6 +235,16 @@ impl Open {
                     };
                     self.ask(proxy, dialog, false);
                 }
+                Request::ChooseDrawing(folder) => {
+                    let dialog = rfd::AsyncFileDialog::new()
+                        .set_title("A drawing of the case or the board")
+                        .add_filter("DXF drawings", &["dxf", "DXF"]);
+                    let dialog = match folder {
+                        Some(folder) => dialog.set_directory(folder),
+                        None => dialog,
+                    };
+                    self.ask(proxy, dialog, false);
+                }
                 Request::ChooseScript(folder) => {
                     let dialog = rfd::AsyncFileDialog::new().set_title("Open a script");
                     self.ask(proxy, script_dialog(dialog, folder), false);
@@ -265,6 +291,9 @@ impl Open {
             self.app.draw(&mut self.stage, &texture.texture.create_view(&Default::default()));
         self.window.pre_present_notify();
         self.stage.queue().present(texture);
+        if !std::mem::replace(&mut self.shown, true) {
+            start::shown();
+        }
         self.window.set_cursor(match self.app.ui.cursor {
             input::Cursor::Arrow => CursorIcon::Default,
             input::Cursor::Hand => CursorIcon::Pointer,
