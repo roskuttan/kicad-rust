@@ -105,6 +105,14 @@ impl App {
         let mut click = None;
         let mut rest = area.inset(theme::PADDING, 16.0);
         let small = text(theme::SMALL, theme::INK.fade(0.75));
+        let mut about = Area::default();
+        if !is_low {
+            let mut name = rest.cut_top(26.0).inset(2.0, 0.0);
+            about = name.cut_right(56.0);
+            let style = text(theme::LARGE, theme::TEXT).semibold();
+            self.ui.text(name, Side::Left, crate::NAME, style);
+            rest.cut_top(16.0);
+        }
         let place = rest.cut_top(36.0);
         if self.ui.main_button_wide("New board", place, 0.0) {
             click = Some(Click::Run(Command::New));
@@ -134,6 +142,10 @@ impl App {
         }
         if is_low {
             return click;
+        }
+        // Here, so that the Tab key comes to it after what one starts with.
+        if self.ui.button("about", about, "About", false) {
+            click = Some(Click::Run(Command::About));
         }
         let rows = Origin::ALL.len() as f32 * theme::ROW;
         let mut low = Area { h: area.h - 12.0, ..area };

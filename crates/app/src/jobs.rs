@@ -191,6 +191,7 @@ const MORE: [(&str, &[Command]); 4] = [
             Command::Units,
             Command::Colors,
             Command::Preferences,
+            Command::About,
             Command::Guide,
             Command::Search,
         ],
@@ -351,7 +352,9 @@ impl App {
         // A project without a file for it has nothing to do there.
         there.peek()?;
         let mut all = there.collect::<Vec<_>>();
+        // What is open comes first, then what has a tip.
         let first = all.iter().position(|s| s.state == State::Open);
+        let first = first.or_else(|| all.iter().position(|s| !s.tips.is_empty()));
         let step = all.swap_remove(first.unwrap_or(all.len() - 1));
         if let Some(making) = self.whole_stage() {
             // The board on the way is further than the one that is shown.

@@ -504,3 +504,94 @@ fn a_transistor_gets_its_package() {
     assert_eq!(part.open.len(), 1, "{:?}", part.open);
     assert!(part.open[0].contains("the length of the leads"));
 }
+
+/// A sheet of a maker that names the package at the end of each order number.
+fn small_sheet(names: [&str; 5]) -> Vec<Page> {
+    let mut first = page();
+    write(&mut first, 60.0, 60.0, 16.0, "TPV6823");
+    write(&mut first, 60.0, 780.0, 8.0, "www.3peak.com");
+    let mut pins = page();
+    write(&mut pins, 278.0, 161.0, 9.0, "TPV6823");
+    write(&mut pins, 260.0, 174.0, 9.0, "SOT23-5 Package");
+    write(&mut pins, 279.0, 188.0, 9.0, "Top View");
+    let at = [(222.0, 1), (255.0, 2), (288.0, 3), (288.0, 4), (222.0, 5)];
+    for ((y, n), name) in at.into_iter().zip(names) {
+        let is_left = n < 4;
+        write(&mut pins, if is_left { 277.0 } else { 318.0 }, y, 8.5, &n.to_string());
+        write(&mut pins, if is_left { 220.0 } else { 358.0 }, y, 8.5, name);
+    }
+    // Text for the name of the part that nobody filled in.
+    write(&mut pins, 283.0, 240.0, 6.0, "Part Number");
+    let rows: [&[&str]; 6] = [
+        &["PIN", "NAME", "I/O", "DESCRIPTION"],
+        &["1", "OUT", "O", "Output"],
+        &["2", "GND", "-", "Ground"],
+        &["3", "IN", "I", "Input"],
+        &["4", "EN", "O", "Enable input"],
+        &["5", "VCC", "O", "Supply"],
+    ];
+    table(&mut pins, 60.0, 400.0, &[60.0, 80.0, 60.0, 250.0], &rows);
+    let mut orders = page();
+    let rows: [&[&str]; 3] = [
+        &["Order Number", "Package", "Transport"],
+        &["TPV6823-S5TR", "SOT23-5", "Tape and Reel, 3000"],
+        &["TPV6823-S5TR-S", "SOT23-5", "Tape and Reel, 3000"],
+    ];
+    table(&mut orders, 60.0, 200.0, &[120.0, 80.0, 200.0], &rows);
+    vec![first, pins, orders]
+}
+
+#[test]
+fn the_end_of_an_order_number_gives_the_package() {
+    let sheet = small_sheet(["OUT", "GND", "IN", "EN", "VCC"]);
+    let orders = crate::ends::orders(&sheet);
+    let all: Vec<_> =
+        orders.iter().map(|o| (o.order.as_str(), o.product.as_str(), o.code)).collect();
+    assert_eq!(
+        all,
+        [("TPV6823-S5TR", "TPV6823", Some("S5T")), ("TPV6823-S5TR-S", "TPV6823", Some("S5T"))]
+    );
+    let all = ready(&sheet, Density::default());
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(all[0].open.is_empty(), "{:?}", all[0].open);
+    assert_eq!(all[0].orders, ["TPV6823-S5TR", "TPV6823-S5TR-S"]);
+    assert!(all[0].footprint.as_ref().is_some_and(|f| f.name.starts_with("SOT-23-5")));
+    // The sheet has `O` for the supply and for an input.
+    let kind = |n: &str| all[0].pins.iter().find(|p| p.name == n).map(|p| p.kind);
+    assert_eq!(kind("VCC"), Some(Kind::PowerIn));
+    assert_eq!(kind("EN"), Some(Kind::Input));
+}
+
+#[test]
+fn names_can_be_written_in_two_ways() {
+    let open = |names| ready(&small_sheet(names), Density::default())[0].open.clone();
+    assert!(open(["VOUT", "GND", "IN", "EN/NC", "VCC"]).is_empty());
+    assert!(!open(["OUT", "GND", "EN", "IN", "VCC"]).is_empty());
+}
+
+#[test]
+fn other_makers_have_no_such_order_numbers() {
+    let mut sheet = small_sheet(["OUT", "GND", "IN", "EN", "VCC"]);
+    sheet[0].words.retain(|w| !w.text.contains("3peak"));
+    assert!(crate::ends::orders(&sheet).is_empty());
+}
+
+#[test]
+fn three_pins_are_read_only_in_a_drawing_of_a_package() {
+    let draw = |title: &str| {
+        let mut p = page();
+        write(&mut p, 270.0, 150.0, 9.0, title);
+        for (y, n, name) in [(200.0, "1", "GND"), (240.0, "2", "RESET")] {
+            write(&mut p, 270.0, y, 8.0, n);
+            write(&mut p, 235.0, y, 8.0, name);
+        }
+        write(&mut p, 320.0, 220.0, 8.0, "3");
+        write(&mut p, 340.0, 220.0, 8.0, "VDD");
+        crate::pinout::read(&p, 1)
+    };
+    let all = draw("SOT23-3 Top View");
+    assert_eq!(all.len(), 1);
+    let names: Vec<&str> = all[0].pins.iter().map(|p| p.1.as_str()).collect();
+    assert_eq!(names, ["GND", "RESET", "VDD"]);
+    assert!(draw("Table 3").is_empty());
+}

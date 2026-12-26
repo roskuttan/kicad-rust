@@ -70,6 +70,7 @@ impl App {
             || self.palette.is_some()
             || self.chooser.is_some()
             || self.prefs_open
+            || self.about_open
             || self.colors.is_some()
             || self.packs.is_some()
             || self.making.is_some()
@@ -134,6 +135,7 @@ impl App {
         self.show_review(window);
         self.show_chooser(window);
         self.show_prefs(window);
+        self.show_about(window);
         self.show_colors(window);
         self.show_packs(window);
         self.show_making(window);

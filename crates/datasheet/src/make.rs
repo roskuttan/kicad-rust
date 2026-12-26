@@ -1,6 +1,7 @@
 //! From a data sheet to parts that can be placed: symbol, footprint and body.
 
 use crate::book;
+use crate::ends::{self, Order};
 use crate::facts;
 use crate::outline::{self, Outline};
 use crate::page::Page;
@@ -48,25 +49,63 @@ fn is_name(word: &str) -> bool {
         && is_plain
         && !["-BIT", "-PIN", "-PORT", "-CHANNEL", "MHZ", "KHZ"].iter().any(|s| word.ends_with(s))
         && outline::family(word).is_none()
-        && !["JESD", "FN", "REV", "MIL-", "RS-", "IEC", "ISO", "MO-", "TB3", "R01", "R10", "REJ"]
-            .iter()
-            .any(|s| word.starts_with(s))
+        && !["VRMS", "VPK"].iter().any(|s| word.ends_with(s))
+        && ![
+            "AEC", "JESD", "FN", "REV", "MIL-", "RS-", "IEC", "ISO", "MO-", "TB3", "R01", "R10",
+            "REJ",
+        ]
+        .iter()
+        .any(|s| word.starts_with(s))
 }
 
-fn names_in(text: &str) -> Vec<String> {
+pub(crate) fn names_in(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for w in text.split(|c: char| c.is_whitespace() || ",;()[]™®".contains(c)) {
         let w = w.trim_matches(['-', '/', '.', ':']);
-        if is_name(w) && !out.iter().any(|o| o == w) {
-            out.push(w.to_owned());
+        // `TP5551/TP5552/TP5554` are three.
+        let all: Vec<&str> = w.split('/').collect();
+        let is_many =
+            all.len() > 1 && all.iter().all(|a| a.len() > 5 && a.get(..2) == all[0].get(..2));
+        let all = if is_many && all.iter().all(|a| is_name(a)) { all } else { vec![w] };
+        for w in all {
+            if is_name(w) && !out.iter().any(|o| o == w) {
+                out.push(w.to_owned());
+            }
         }
     }
     out
 }
 
+/// `TPT9L484L1-TSR` in a title is an order number of the TPT9L484L1.
+fn product_of(orders: &[Order], name: &str) -> String {
+    let is_order = |o: &&Order| o.order.starts_with(name) && name.len() > o.product.len();
+    orders.iter().find(is_order).map_or_else(|| name.to_owned(), |o| o.product.clone())
+}
+
 /// The parts that the data sheet is about: from the top of its first page, or else what stands at
 /// the top of most pages.
 pub fn names(pages: &[Page]) -> Vec<String> {
+    let mut all = named(pages);
+    // `TPT773x` in the title is a TPT7730 or a TPT7731 in the table of order numbers.
+    let mut orders = ends::orders(pages);
+    // `TPV8368XXX` stands for all versions.
+    orders.retain(|o| !o.product.ends_with("XXX"));
+    for n in &mut all {
+        *n = product_of(&orders, n);
+    }
+    if orders.is_empty() || all.iter().any(|n| orders.iter().any(|o| o.product.starts_with(n))) {
+        return all;
+    }
+    let mut out: Vec<String> = Vec::new();
+    for o in orders {
+        if !out.contains(&o.product) {
+            out.push(o.product);
+        }
+    }
+    out
+}
+
+fn named(pages: &[Page]) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     for name in names_of_title(pages) {
         // `HD74AC107/HD74ACT107` are two, `RL78/G13` is one.
@@ -120,7 +159,9 @@ fn names_of_title(pages: &[Page]) -> Vec<String> {
 
 /// Whether two names of packages can mean the same.
 fn is_family(one: &str, other: &str) -> bool {
-    const SAME: [&[&str]; 8] = [
+    const SAME: [&[&str]; 10] = [
+        &["SOT-23", "SOT23", "TSOT-23"],
+        &["SC-70", "SC70"],
         &["TO-220", "TO-220F"],
         &["SOIC", "SOP", "HSOP"],
         &["QSOP", "SSOP"],
@@ -145,6 +186,10 @@ fn families(package: &str) -> Vec<(&'static str, Form)> {
         {
             out.push(f);
         }
+    }
+    // `SOT22 3-3` stood in two lines.
+    if out.is_empty() && package.contains(' ') {
+        out.extend(outline::family(&package.replace(' ', "")));
     }
     out
 }
@@ -384,6 +429,21 @@ fn named_nearby(pages: &[Page], part: &Part, rest: &[Page]) -> String {
     near.chain(rest).map(kinds).find(|k| !k.is_empty()).unwrap_or_default().join(" ")
 }
 
+/// Whether the pins can be those of this package.
+fn fits(part: &Part, o: &Outline) -> bool {
+    let count = part.pins.iter().filter(|(p, _)| p.number != "EP").count();
+    let pins = o.pins as usize;
+    let families = families(&part.package);
+    (pins == count || pins + usize::from(is_metal_last(part) && has_tab(o)) == count)
+        && (families.is_empty() || families.iter().any(|f| is_family(f.0, &o.family)))
+        && part.sides.is_none_or(|s| {
+            let four = matches!(o.form, Form::FourSides | Form::NoLeadFour);
+            let rows = o.answer("pins");
+            let first = rows.split_once(" x ").and_then(|r| r.0.parse().ok());
+            four == (s[1] > 0) && first.is_none_or(|n: usize| n == s[0])
+        })
+}
+
 /// All parts in a data sheet, in each of their packages.
 pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
     parts_sold(pages, density, &[])
@@ -422,8 +482,25 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
     sizes.retain(|o| !more.iter().any(|m| m.code == o.code));
     sizes.extend(more);
     let mut out: Vec<Ready> = Vec::new();
+    // Some makers name the package at the end of the order number.
+    let orders = ends::orders(pages);
+    let mut known: Vec<Outline> = Vec::new();
+    for code in orders.iter().filter_map(|o| o.code) {
+        if !known.iter().any(|o| o.code == code) {
+            known.extend(ends::find(code));
+        }
+    }
+    let has_ends = !known.is_empty();
+    sizes.extend(known);
     let figures = facts::lines(pages, &names);
     let read = part::read(pages);
+    let titles: Vec<String> = read.iter().flat_map(|p| names_in(&p.title)).collect();
+    // `TPA5581U-S5TR` is the TPA5581U and not the TPA5581.
+    let is_of = |o: &Order, name: &str| {
+        let is_start = |n: &&String| o.product.starts_with(n.as_str());
+        let longest = names.iter().chain(&titles).filter(is_start).map(String::len).max();
+        o.product.starts_with(name) && longest == Some(name.len())
+    };
     // Drawings of one number of pins, each for another package, none with a name of a part above.
     let is_alike = read.iter().filter(|p| p.sides.is_some()).all(|p| {
         let count = |p: &Part| p.pins.iter().filter(|(p, _)| p.number != "EP").count();
@@ -435,11 +512,29 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
             && others().all(|q| count(q) == count(p) && q.package != p.package)
     });
     let has_one = is_alike || read.len() == 1 && has_one_pinout(pages);
+    // Packages that only one drawing fits. All products in this package have these pins.
+    let drawings = |o: &Outline| read.iter().filter(|p| p.sides.is_some() && fits(p, o)).count();
+    let lone: Vec<String> =
+        sizes.iter().filter(|o| has_ends && drawings(o) == 1).map(|o| o.code.clone()).collect();
     for mut part in read {
         let is_for_all = has_one && part.sides.is_some();
         let mut mine: Vec<String> = names_in(&part.title);
         // `ISL6622ACBZ` in a title is one of the parts in the heading, `VDD33` is none.
         mine.retain(|m| names.iter().any(|n| m.starts_with(&n[..n.len().min(4)])));
+        // `TPP36208` stands above the pins of the TPP362080, the TPP362081 and so on.
+        let of_family = |m: &String| -> Vec<String> {
+            let stem = m.trim_end_matches('x');
+            let all: Vec<String> = names.iter().filter(|n| n.starts_with(stem)).cloned().collect();
+            if names.contains(m) || all.is_empty() { vec![m.clone()] } else { all }
+        };
+        if !orders.is_empty() {
+            let words = part.title.split(|c: char| c.is_whitespace() || ",()".contains(c));
+            let stems = words.filter_map(|w| w.strip_suffix('x')).filter(|w| is_name(w));
+            mine.extend(stems.map(str::to_owned));
+            mine = mine.iter().map(|m| product_of(&orders, m)).collect();
+            mine = mine.iter().flat_map(of_family).collect();
+            mine.dedup();
+        }
         let is_named = !mine.is_empty();
         if mine.is_empty() {
             mine.clone_from(&names);
@@ -460,17 +555,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
         let part = &part;
         let beside = families(&beside);
         let families = families(&part.package);
-        let fits = |o: &&Outline| {
-            is_count(o)
-                && (families.is_empty() || families.iter().any(|f| is_family(f.0, &o.family)))
-                && part.sides.is_none_or(|s| {
-                    let four = matches!(o.form, Form::FourSides | Form::NoLeadFour);
-                    let rows = o.answer("pins");
-                    let first = rows.split_once(" x ").and_then(|r| r.0.parse().ok());
-                    four == (s[1] > 0) && first.is_none_or(|n: usize| n == s[0])
-                })
-        };
-        let mut fitting: Vec<&Outline> = sizes.iter().filter(fits).collect();
+        let mut fitting: Vec<&Outline> = sizes.iter().filter(|o| fits(part, o)).collect();
         let usual: Vec<Outline> = families
             .iter()
             .chain(&beside)
@@ -496,9 +581,9 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 })
                 .collect();
             // Another product of this sheet has this number of pins, if the list is whole.
-            let orders = list.iter().filter(|s| s.is_of(name)).count();
-            let is_whole = orders < sold::SAMPLE;
-            let is_other = is_whole && orders > 0 && sold.is_empty();
+            let count_all = list.iter().filter(|s| s.is_of(name)).count();
+            let is_whole = count_all < sold::SAMPLE;
+            let is_other = is_whole && count_all > 0 && sold.is_empty();
             if is_other && !is_named {
                 continue;
             }
@@ -508,6 +593,32 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 .filter_map(|s| standard::sized(s))
                 .collect();
             let mut fitting = fitting.clone();
+            // `ISL89163FR` is how the order numbers of one package begin, not a product.
+            let begins: Vec<&Sold> = list
+                .iter()
+                .filter(|s| !s.is_of(name) && s.order.starts_with(name.as_str()))
+                .collect();
+            let is_mine = |o: &Outline| {
+                begins
+                    .iter()
+                    .any(|s| outline::family(&s.kind).is_some_and(|k| is_family(k.0, &o.family)))
+            };
+            if sold.is_empty() && fitting.iter().any(|o| is_mine(o)) {
+                fitting.retain(|o| is_mine(o));
+            }
+            let mine: Vec<&Order> = orders.iter().filter(|o| is_of(o, name)).collect();
+            // `TP1281L1` is what one can order, `TP1281` only stands in the title.
+            let is_other = |o: &Order| o.product.starts_with(name.as_str());
+            if !is_named && mine.is_empty() && orders.iter().any(is_other) {
+                continue;
+            }
+            if has_ends && mine.iter().all(|o| o.code.is_some()) && !mine.is_empty() {
+                fitting.retain(|o| mine.iter().any(|m| m.code == Some(o.code.as_str())));
+                // Another product of this sheet has these pins.
+                if fitting.is_empty() && !is_named {
+                    continue;
+                }
+            }
             for o in &listed {
                 if !fitting
                     .iter()
@@ -529,7 +640,14 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 }
                 let own = figures.get(name).map_or("", String::as_str);
                 let Some(mut r) = ready(name, &symbol, part, o, density, own) else { return };
-                if !is_named && names.len() > 1 && sold.is_empty() && !is_for_all {
+                // No other product of the sheet comes in this package.
+                let comes = |n: &&String| {
+                    let code = o.map(|o| o.code.as_str());
+                    orders.iter().any(|m| m.code.is_some() && m.code == code && is_of(m, n))
+                };
+                let is_only = has_ends && names.iter().filter(comes).eq([name])
+                    || part.sides.is_some() && o.is_some_and(|o| lone.contains(&o.code));
+                if !is_named && names.len() > 1 && sold.is_empty() && !is_for_all && !is_only {
                     r.open.push(format!(
                         "the drawing does not say which of {} it is",
                         names.join(", ")
@@ -537,6 +655,11 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 }
                 if let Some(o) = o {
                     look_up(&mut r, o, &sold, is_whole);
+                    let own = mine.iter().filter(|m| m.code == Some(o.code.as_str()));
+                    for m in own {
+                        r.orders.push(m.order.clone());
+                        r.is_sold |= m.is_sold;
+                    }
                 }
                 let is_known = |q: &Ready| {
                     let foot = |r: &Ready| r.footprint.as_ref().map(|f| f.name.clone());
@@ -552,6 +675,16 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
             }
             fitting.iter().for_each(|o| add(Some(o)));
         }
+    }
+    if has_ends {
+        // A drawing without a title, or the one in the circuit, shows such a part once more.
+        let foot = |r: &Ready| r.footprint.as_ref().map(|f| f.name.clone());
+        let sure: Vec<_> = out
+            .iter()
+            .filter(|r| r.open.is_empty() && r.footprint.is_some())
+            .map(|r| (r.name.clone(), foot(r)))
+            .collect();
+        out.retain(|r| r.open.is_empty() || !sure.contains(&(r.name.clone(), foot(r))));
     }
     out
 }

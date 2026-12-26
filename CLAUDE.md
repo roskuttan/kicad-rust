@@ -1,6 +1,7 @@
-# KiCad in Rust: start here
+# Falkonda: start here
 
-A native port of KiCad to Rust, with features KiCad and Altium don't have. `README.md` lists all crates
+The app is called Falkonda where people see it (`ecad_app::NAME`); the command `ecad`, the crates, folders
+and files keep their names. A native port of KiCad to Rust, with features KiCad and Altium don't have. `README.md` lists all crates
 and commands. The notes in `docs/notes/` hold what the code doesn't say: state, decisions, traps, and how
 each part is checked. Read the note of an area before you touch it.
 
@@ -70,6 +71,6 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Simulation | Large programs by others on the ESP32-C6 (in work), its Bluetooth, then the other ESP32; seven-segment digits, more speed where motors are switched quickly, more analog switches, converters and LED drivers, models from chip makers; STM32F4, RP2040, nRF52 (ATmega328P, STM32F103 and ESP32-C6 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |
 | Importers | The rest of PADS (its own files, schematics, libraries), then others by use; STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
-| Window | A tip when a value can't fit its part, where the current of a fast signal flows |
+| Window | Where the current of a fast signal flows |
 | Not started | Factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
 | Never tried | Windows, macOS |

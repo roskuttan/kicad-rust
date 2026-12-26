@@ -835,6 +835,18 @@ pub fn sheet(pages: &[Page]) -> String {
                 || w.starts_with("REJ") && digits > 6)
     };
     out.extend(all().map(|w| w.text.as_str()).find(|w| is_number(w)).map(str::to_owned));
+    // `AA20241223A5` at the foot of each page of 3PEAK, with the day it was written.
+    let is_peak = |w: &&str| {
+        w.len() == 12
+            && w[..2].bytes().all(|b| b.is_ascii_uppercase())
+            && w.get(2..10).is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let is_foot = |w: &Word| w.text.to_lowercase().contains("3peak");
+    if pages.iter().flat_map(|p| &p.words).any(is_foot) {
+        out.push("3PEAK".to_owned());
+        out.extend(all().map(|w| w.text.as_str()).find(is_peak).map(str::to_owned));
+        return out.join(" ");
+    }
     const MONTHS: [&str; 12] =
         ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let words: Vec<&str> = all().map(|w| w.text.as_str()).collect();
@@ -980,6 +992,18 @@ pub fn facts(figures: &[Figure], way: &'static str, part: &str, others: &[String
         let f = out.all.get(k)?.first()?;
         f.typical.or(f.max).or(f.min)
     };
+    // The heading stands beside its columns: usual values look like the least ones, and the most of
+    // a low input too.
+    let is_least = |k: &str| {
+        let all = out.all.get(k).map_or(&[][..], Vec::as_slice);
+        !all.is_empty()
+            && all.iter().all(|f| f.min.is_some() && f.typical.is_none() && f.max.is_none())
+    };
+    if is_least("vil") || ["gbw", "slew", "ib"].iter().filter(|k| is_least(k)).count() > 1 {
+        out.all.clear();
+        out.open.push("the values are beside their columns".to_owned());
+        return out;
+    }
     // What can't be together shows that a row was taken for another.
     let mut wrong: Vec<&'static str> = Vec::new();
     for (low, high) in

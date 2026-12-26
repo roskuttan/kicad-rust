@@ -192,3 +192,70 @@ SLG5NT1533V sheet=Renesas way=switch en_up=0.85~-~-#4 iout=-~-~2.5#3 iq=-~-~1e-5
 UPC177GR-9LG|UPC339GR-9LG sheet=Renesas_R03DS0140EJ0200 way=comparator ib=-~2e-8~2.5e-7#3 vin=2~-~32#3 vos=-0.005~-~0.005#3
 UPC813 sheet=Renesas_R03DS0149EJ0200 way=opamp ib=-~5e-11~7e-9#3 iout=-0.01~-~0.01#2 slew=-~2.5e7~-#3 vos=-0.005~-~0.005#3
 UPC842A sheet=Renesas_R03DS0133EJ0200 way=opamp gbw=-~3.5e6~-#4 iout=-0.01~-~0.01#4 vin=3~-~32#4 vos=-0.005~-~0.005#4
+TP07A sheet=3PEAK_AA20241221A1 way=opamp gbw=-~1e6~-#7 ilim=-~0.06~-#7 iq_each=-~-~0.0018;-~9e-4~0.0016@v=30#6 psrr=95~120~-#6 slew=1e5~7e5~-#7 vin=4.5~-~36#6
+TP1241L1 sheet=3PEAK_AA20241224A4 way=opamp gbw=-~1e6~-#8 ilim=-~0.07~-#8 iq_each=-~2.5e-4~7e-4#7 psrr=95~120~-#7 slew=1e5~7e5~-#8 vin=4.5~-~36#7
+TP1242L1 sheet=3PEAK_AA20241224A4 way=opamp gbw=-~1e6~-#8 ilim=-~0.07~-#8 iq_each=-~1.5e-4~5e-4#7 psrr=95~120~-#7 slew=1e5~7e5~-#8 vin=4.5~-~36#7
+TP1281 sheet=3PEAK_AA20241225A3 way=opamp gbw=-~7e6~-#10 iq_each=-~0.0015~0.003#9 psrr=100~130~-#9 slew=1e7~2e7~-#10 tsd=-~170~-#11 vin=4.5~-~36#9
+TP1282 sheet=3PEAK_AA20241225A3 way=opamp gbw=-~7e6~-#10 iq_each=-~0.001~0.0025#9 psrr=100~130~-#9 slew=1e7~2e7~-#10 tsd=-~170~-#11 vin=4.5~-~36#9
+TP1284 sheet=3PEAK_AA20241225A3 way=opamp gbw=-~7e6~-#10 iq_each=-~0.001~0.0025#9 psrr=100~130~-#9 slew=1e7~2e7~-#10 tsd=-~170~-#11 vin=4.5~-~36#9
+TP1561A|TP1561NA|TP1562A|TP1564A sheet=3PEAK way=opamp gbw=-~6e6~-#3 ib=-~1e-12~1e-11@t=27;-~2.5e-11~-@t=85#3 ilim=-~0.1~-#3 ioff=-~2e-7~-#3 iout=-~0.05~-#3 iq_each=-~5e-4~8e-4#3 psrr=80~95~-#3 slew=3.6e6~4.5e6~-#3 vih=1~-~-#3 vil=-~-~0.5#3 vin=2.1~-~6#3 vos=-4e-4~-~4e-4#3
+TP17 sheet=3PEAK_AA20241208A1 way=opamp gbw=-~6e6~-#7 iq_each=-~0.0015~0.003#6 psrr=100~130~-#6 slew=1e7~2e7~-#7 vin=4.5~-~36#6
+TP2121|TP2122|TP2124 sheet=3PEAK_AA20241205A3 way=opamp gbw=-~18000~-#8 ib=-~1e-12~-@t=27;-~2e-11~-@t=85;-~1e-10~-@t=125#8 ilim=-~0.02~-#8 iq_each=-~6e-7~9.5e-7#8 psrr=70~92~-#8 slew=-~10000~-#8 vin=1.8~-~6#8 vos=-0.0015~-~0.0015#8
+TP2261 sheet=3PEAK_AA20241207A4 way=opamp gbw=-~3.5e6~-#11 ilim=0.015~0.032~-#11 iq_each=-~8.5e-4~0.0015@v=5;-~0.001~0.0017@v=30#10 psrr=90~120~-#10 slew=6e6~1.5e7~-#11 vin=3~-~36#10
+TP2262 sheet=3PEAK_AA20241207A4 way=opamp gbw=-~3.5e6~-#11 ilim=0.015~0.032~-#11 iq_each=-~6e-4~0.001@v=5;-~7e-4~0.0012@v=30#10 psrr=90~120~-#10 slew=6e6~1.5e7~-#11 vin=3~-~36#10
+TP2264 sheet=3PEAK_AA20241207A4 way=opamp gbw=-~3.5e6~-#11 ilim=0.015~0.032~-#11 psrr=90~120~-#10 slew=6e6~1.5e7~-#11 vin=3~-~36#10
+TP2271 sheet=3PEAK_AA20230504D2 way=opamp gbw=-~7e6~-#9 iq_each=-~0.0015~0.003#8 psrr=90~130~-#8 slew=1e7~2e7~-#9 vin=3.1~-~36#8 vos=-0.001~-~0.001@v=5;-0.001~-~0.001@v=30#8
+TP2272|TP2274 sheet=3PEAK_AA20230504D2 way=opamp gbw=-~7e6~-#9 iq_each=-~0.001~0.0025#8 psrr=90~130~-#8 slew=1e7~2e7~-#9 vin=3.1~-~36#8 vos=-0.001~-~0.001@v=5;-0.001~-~0.001@v=30#8
+TP2581 sheet=3PEAK way=opamp iq_each=-~0.0035~0.0052@v=5;-~0.0042~0.0059@v=30#6 psrr=90~120~-#6 vin=3~-~36#6
+TP2582|TP2584 sheet=3PEAK way=opamp iq_each=-~0.0025~0.004@v=5;-~0.003~0.0045@v=30#6 psrr=90~120~-#6 vin=3~-~36#6
+TP27 sheet=3PEAK_AA20241201A3 way=opamp gbw=-~6e6~-#7 ib=-~1e-10~-#6 iq_each=-~0.0012~0.0017@v=5;-~0.0014~0.0018@v=30#6 psrr=120~140~-#6 slew=2.2e6~5e6~-#7 vin=4.5~-~36#6 vos=-7e-5~-~7e-5@v=5;-7e-5~-~7e-5@v=30#6
+TP5531 sheet=3PEAK_AA20241209B3 way=opamp gbw=-~3.5e5~-#10 iq_each=-~4.5e-5~6.5e-5#10 psrr=100~120~-#10 slew=-~1.6e5~-#10 vin=1.8~-~5.5#10
+TP5532|TP5534 sheet=3PEAK_AA20241209B3 way=opamp gbw=-~3.5e5~-#10 iq_each=-~4.2e-5~6e-5#10 psrr=100~120~-#10 slew=-~1.6e5~-#10 vin=1.8~-~5.5#10
+TP5591 sheet=3PEAK_AA20241210A4 way=opamp gbw=-~3.3e6~-#8 ib=-2e-10~-~2e-10#8 iq_each=-~0.0012~0.0014#8 psrr=95~130~-#8 slew=-~2.5e6~-#8 vin=1.8~-~5.5#8 vos=-2e-5~-~2e-5;-2e-5~-~2e-5@v=1.8#8
+TP5592|TP5594 sheet=3PEAK_AA20241210A4 way=opamp gbw=-~3.3e6~-#8 ib=-2e-10~-~2e-10#8 iq_each=-~5.5e-4~9.5e-4#8 psrr=95~130~-#8 slew=-~2.5e6~-#8 vin=1.8~-~5.5#8 vos=-2e-5~-~2e-5;-2e-5~-~2e-5@v=1.8#8
+TP6001|TP6002|TP6004 sheet=3PEAK_AA20241211A2 way=opamp gbw=-~1e6~-#9 ib=-~1e-12~-@t=25;-~2.5e-11~-@t=85#9 ilim=-~0.1~-#9 iq_each=-~8e-5~1.3e-4#9 psrr=80~100~-#9 slew=-~7e5~-#9 vin=2.1~-~6#9 vos=-0.003~5e-4~0.003#9
+TP8485E sheet=3PEAK_CA20241219E3 way=rs485 iq=-~6.95e-4~9e-4#8 vih=2~-~-#7 vil=-~-~0.4#7 vin=3~-~5.5#6
+TPA1861|TPA1862|TPA1864 sheet=3PEAK_AA20230101A8 way=opamp gbw=-~6e6~-#10 ib=-~1e-10~-#9 iq_each=-~0.0012~0.0017@v=5;-~0.0014~0.0018@v=30;-~0.0016~0.002@v=40#9 psrr=120~140~-#9 slew=2.2e6~5e6~-#10 vos=-5e-5~-~5e-5@v=5;-5e-5~-~5e-5@v=30;-3e-5~-~3e-5@v=40#9
+TPA1881|TPA1882 sheet=3PEAK_AA20241212A8 way=opamp gbw=-~1.2e7~-#9 iq_each=-~0.0019~0.0026@v=5;-~0.002~0.0027@v=30;-~0.0024~0.003@v=40#8 psrr=130~155~-#8 slew=7e6~1.2e7~-#9 vin=4.5~-~40#6 vos=-2.5e-5~-~2.5e-5@v=5;-2.5e-5~-~2.5e-5@v=30;-1.5e-5~-~1.5e-5@v=40#8
+TPA2641|TPA2642|TPA2644 sheet=3PEAK_AA20241213A3 way=opamp gbw=-~1.5e6~-#11 iq_each=-~3.5e-4~6.5e-4#10 psrr=95~120~-#10 slew=-~5e5~-#11 vin=3~-~36#10
+TPA2681|TPA2682 sheet=3PEAK_AA20241215A4 way=opamp gbw=-~2e7~-#8 ib=-8e-7~1e-7~8e-7#7 iq_each=-~0.006~0.009#7 psrr=80~100~-#7 vin=8~-~36#7
+TPA5511|TPA5512 sheet=3PEAK_AA20221205A6 way=opamp gbw=-~9000~-#10 ilim=0.01~0.015~-#9 iq_each=-~6e-7~1.1e-6#9 psrr=100~122~-#9 slew=-~3000~-#10 vin=1.7~-~3.6#8 vos=-3e-5~1.5e-6~3e-5#9
+TPA5561|TPA5562 sheet=3PEAK_AA20230103A1 way=opamp gbw=-~3.5e6~-#9 ilim=0.03~0.06~-#9 iq_each=-~5e-4~0.0012#8 psrr=110~124~-#8 slew=-~4.7e6~-#9 vin=2.7~-~5.5#6 vos=-2e-5~-~2e-5@v=5;-2e-5~-~2e-5@v=3.3#8
+TPA5581|TPA5582 sheet=3PEAK_AA20221203A6 way=opamp gbw=-~1.5e7~-#11 ilim=0.1~0.16~-#11 ioff=-~7.5e-6~2.1e-5#10 iq_each=-~0.001~0.0018#10 psrr=110~124~-#10 slew=-~4.9e6~-#11 vin=2.7~-~5.5#9
+TPA6531 sheet=3PEAK_AA20221202A4 way=opamp gbw=-~3e5~-#12 ioff=-~5e-7~-#11 iq_each=-~2e-5~3.5e-5#11 psrr=85~110~-#11 slew=-~1.5e5~-#12 vin=1.75~-~5.5#9
+TPA6532|TPA6534 sheet=3PEAK_AA20221202A4 way=opamp gbw=-~3e5~-#12 iq_each=-~1.2e-5~3e-5#11 psrr=85~110~-#11 slew=-~1.5e5~-#12 vin=1.75~-~5.5#9
+TPA6551 sheet=3PEAK_AA20230301A2 way=opamp gbw=-~1e7~-#11 ioff=-~5e-7~2e-6#10 iq_each=-~9e-4~0.0015#10 psrr=83~110~-#10 slew=-~3e6~-#11 vin=2.5~-~5.5#10
+TPA6552|TPA6554 sheet=3PEAK_AA20230301A2 way=opamp gbw=-~1e7~-#11 iq_each=-~8e-4~0.0012#10 psrr=83~110~-#10 slew=-~3e6~-#11 vin=2.5~-~5.5#10
+TPA6581|TPA6582|TPA6584 sheet=3PEAK way=opamp gbw=-~1e7~-#13 iq_each=-~0.0012~0.0018#11 psrr=85~120~-#11 slew=6e6~8e6~-#13 vin=2.7~-~5.5#9 vos=-0.004~-~0.004#11
+TPB4056A sheet=3PEAK_FA20241003A5 way=charger en_down=-~-~0.4#8 en_up=1.6~-~-#8 ioff=-~8e-5~1.1e-4#7 iq=-~1.8e-4~2.5e-4#7 uvlo_up=3.5~3.7~3.9#7
+TPB4056B sheet=3PEAK_FA20230401A4 way=charger en_up=1.6~-~-#7 ioff=-~5.5e-5~1.1e-4#6 iq=-~1.8e-4~2.5e-4#6 uvlo_up=3.5~3.7~3.9#6 vil=-~-~0.4#7 vin=4.55~-~9.8#6
+TPH2501 sheet=3PEAK_AA20241204B7 way=opamp gbw=-~1.2e8~-#9 ib=-~3e-12~-@t=27;-~1.5e-10~-@t=85;-~3e-10~-@t=125#9 iq_each=-~0.008~0.015#10 psrr=65~120~-#9 vih=1.6~-~-#10 vil=-~-~0.6#10 vin=2.5~-~5.5#10 vos=-0.005~-~0.005#9
+TPH2502|TPH2504 sheet=3PEAK_AA20241204B7 way=opamp gbw=-~1.2e8~-#9 ib=-~3e-12~-@t=27;-~1.5e-10~-@t=85;-~3e-10~-@t=125#9 iq_each=-~0.0065~0.012#10 psrr=65~120~-#9 vih=1.6~-~-#10 vil=-~-~0.6#10 vin=2.5~-~5.5#10 vos=-0.005~-~0.005#9
+TPH2503 sheet=3PEAK_AA20241204B7 way=opamp gbw=-~1.2e8~-#9 ib=-~3e-12~-@t=27;-~1.5e-10~-@t=85;-~3e-10~-@t=125#9 ioff=-~3e-5~-#10 psrr=65~120~-#9 vih=1.6~-~-#10 vil=-~-~0.6#10 vin=2.5~-~5.5#10 vos=-0.005~-~0.005#9
+TPL6305 sheet=3PEAK_DA20221101A1 way=linear drop=-~0.145~0.3@3@v=5.4;-~0.145~0.3@3@v=5.6;-~0.04~0.1@1@v=1.4;-~0.08~0.2@2@v=1.4;-~0.14~0.3@3@v=1.4#6 ilim=3.7~4.7~-#6 ioff=-~-~6.8e-5#6 psrr=-~63~-@f=1000;-~35~-@f=1e5#6 start=-~0.001~-#6 tsd=-~160~-#7 uvlo_up=-~-~1.39#6 vfb=-~0.5~-#6
+TPL710 sheet=3PEAK_DA20241105A7 way=linear drop=-~0.04~-;-~0.08~-@0.1#7 en_down=-~-~0.4#7 ilim=-~0.56~0.8#8 ioff=-~1e-7~5e-6#7 iout=-~-~0.2#8 iq=-~1.4e-6~3e-5@0;-~5e-4~-@0.2@v=5#7 psrr=-~55~-@f=100;-~54~-@f=1000;-~50~-@f=10000;-~53~-@f=1e6#8 start=-~6.8e-4~-#8 tsd=-~165~-#8 uvlo_down=-~1.8~-#7
+TPL720 sheet=3PEAK_DA20241201A5 way=linear drop=-~0.08~-@0.1;-~0.17~-@0.2;-~0.35~-@0.4#7 en_down=-~-~0.4#7 ilim=-~0.56~0.8#7 ioff=-~1e-7~-#7 iout=-~-~0.4#7 iq=-~1.4e-6~-@0;-~2.8e-6~-@0.001#7 psrr=-~55~-@f=100;-~54~-@f=1000#7 start=-~6.8e-4~-#8 tsd=-~165~-#8 uvlo_up=-~1.8~-#7
+TPL730 sheet=3PEAK_DA20241001A6 way=linear drop=-~0.075~-@0.1;-~0.2~0.25@0.3#8 en_up=1.2~-~-#8 ilim=0.35~1~1.4#8 ioff=-~2e-8~-#8 iq=-~4.9e-5~-@0;-~2e-4~-@0.1#8 tsd=-~170~-#9 uvlo_up=-~1.9~-#8 vfb=0.784~0.8~0.816#8 vin=2.4~-~5.5#8
+TPL740 sheet=3PEAK_DA20241009A6 way=linear drop=-~0.075~0.1@0.1;-~0.2~0.25@0.3;-~0.3~0.4@0.5#8 en_up=1.2~-~-#8 ilim=0.55~1~1.4#8 iq=-~4.9e-5~2e-4@0;-~2e-4~0.002@0.1#8 tsd=-~170~-#9 uvlo_up=1.5~1.9~2.4#8 vfb=0.784~0.8~0.816#8 vin=2.4~-~5.5#8
+TPL8032 sheet=3PEAK_DA20221005A2 way=linear en_up=1.6~-~-#6 ilim=0.31~0.45~-#6 ioff=-~6e-7~5e-6#6 iq=-~9.8e-5~1.6e-4@0;-~1.27e-4~-@0.001#6 psrr=-~79~-@f=120;-~79~-@f=1000;-~56~-@f=1e5;-~41~-@f=1e6#6 start=-~6e-4~-#7 tsd=-~165~-#7 uvlo_up=-~2.25~2.4#6 vfb=-~1.22~-#6
+TPL8033 sheet=3PEAK_DA20230101A1 way=linear drop=-~-~0.35@0.001@t=25;-~-~0.35@0.05;-~-~0.38@0.15;-~-~0.4@0.2#8 ioff=-~4e-6~4e-5#7 iq=-~0.0023~0.003@1e-5@t=25;-~0.0023~0.0035@0.001;-~0.0036~0.005@0.05;-~0.0051~0.007@0.1#7 uvlo_up=-~1.9~2.4#7
+TPL8151 sheet=3PEAK_DA20221004A1 way=linear drop=-~1.3~1.5@1.5#6 psrr=-~77~-@f=120;-~72~-@f=1000;-~35~-@f=1e5#6 tsd=-~180~-#6 vfb=1.225~1.25~1.275;1.238~1.25~1.263@0.01@t=25#6
+TPL9032 sheet=3PEAK_DA20240101A5 way=linear drop=-~0.028~-@0.1;-~0.08~0.18@0.3#7 en_up=1.2~-~-#7 ilim=0.5~0.8~-#7 ioff=-~2e-8~2e-6#7 iq=-~1.2e-4~-@0#7 psrr=-~82.1~-@f=100;-~81.9~-@f=1000;-~87.9~-@f=10000;-~61.4~-@f=1e5;-~44.7~-@f=1e6#7 start=-~7.5e-4~-#7 tsd=-~165~-#7 vin=1.75~-~5.5#7
+TPL9052 sheet=3PEAK_DA20241106A2 way=linear drop=-~0.03~-@0.1;-~0.09~0.18@0.3;-~0.15~0.3@0.5#7 en_up=1.2~-~-#7 ilim=0.55~0.8~-#7 ioff=-~2e-8~2e-6#7 iq=-~1.2e-4~-@0#7 psrr=-~82~-@f=100;-~82~-@f=1000;-~88~-@f=10000;-~61~-@f=1e5;-~45~-@f=1e6#7 start=-~7.5e-4~-#7 tsd=-~165~-#8 vin=1.75~-~5.5#7
+TPL9053 sheet=3PEAK_DA20241107A2 way=linear drop=-~0.03~0.06@0.1;-~0.15~0.28@0.5;-~0.3~-@0.5@v=1.7#6 en_up=1.2~-~-#6 ilim=0.55~0.72~-#6 ioff=-~5e-8~2e-6#6 iq=-~1.3e-4~1.8e-4@0#6 psrr=-~82~-@f=100;-~89~-@f=1000;-~63~-@f=1e5;-~55~-@f=1e6#6 start=-~8e-4~0.003#6 tsd=-~165~-#7 vfb=0.591~0.6~0.609#6 vin=1.7~-~5.5#6
+TPL910 sheet=3PEAK way=linear drop=-~-~0.25@0.5;-~-~0.35@0.75;-~-~0.5@1#7 ilim=-~1.4~-#7 ioff=-~1e-5~2.5e-5#7 psrr=-~65~-@f=1000;-~50~-@f=1e5;-~30~-@f=1e6#8 start=-~0.013~-#7 tsd=-~160~-#8 uvlo_up=-~1.3~2.1#7 vin=2.2~-~6.5#7
+TPL910A sheet=3PEAK_DA20241108A2 way=linear drop=-~0.075~0.25@0.5;-~0.105~0.35@0.75;-~0.15~0.5@1#6 ilim=-~1.6~-#6 ioff=-~2.2e-6~1e-5#6 psrr=-~80~-@f=1000;-~65~-@f=10000;-~54~-@f=1e5;-~45~-@f=1e6#7 start=-~0.08~-#7 tsd=-~165~-#7 uvlo_up=-~-~2.1#6 vfb=-~0.8~-#6 vin=2.2~-~6.5#6
+TPM27224 sheet=3PEAK_EA20220902A1 way=gate en_down=1~1.15~-#6 en_up=-~1.7~2.1#6 vin=4.5~-~23#5
+TPM27524Q sheet=3PEAK_EA20221202A2 way=gate en_down=1~1.2~-#6 en_up=-~1.9~2.3#6 vin=4.5~-~23#5
+TPP05608 sheet=3PEAK_EA20221101A0 way=buck en_down=1.11~1.17~1.23#6 en_up=1.21~1.27~1.32#6 fsw=4.5e5~5e5~5.5e5#7 ilim=-~11~-#7 ioff=-~1e-6~-#6 iq=-~8e-4~0.0013#6 ron=-~5.5~10#8 ron_low=-~0.008~-@v=5;-~0.01~-@v=2.95#6 tsd=-~175~-#7 uvlo_down=2.4~2.48~2.68#6 uvlo_up=2.54~2.61~2.68#6 vfb=0.594~0.6~0.606#6
+TPP60308 sheet=3PEAK_EA20230203A1 way=buck ilim=4.5~5.5~6.8;4.5~5.5~6.25@v=12;5.2~5.5~5.85@t=25@v=12#7 ron=-~0.08~0.185#7 tsd=-~161~-#7 uvlo_up=4.1~4.3~4.48#7 vin=4.5~-~60#5
+TPP60508 sheet=3PEAK_EA20230801A4 way=buck ilim=6.3~7.9~10;6.6~7.9~8.9@v=12;6.7~7.9~8.7@t=25@v=12#7 tsd=-~165~-#7 uvlo_up=4.1~4.3~4.48#7 vfb=0.788~0.8~0.812#7 vin=4.5~-~60#7
+TPQ05100|TPQ051007|TPQ051006|TPQ051005|TPQ051004|TPQ051003|TPQ051002 sheet=3PEAK_EA20220702A2 way=boost en_down=0.4~-~-#8 en_up=-~-~1.2#8 ioff=-~-~3e-7#7 ron=-~0.24~-#7 ron_low=-~0.13~-#7 vin=0.9~-~5.5#7
+TPQ80302 sheet=3PEAK_EA20231002A2 way=switch en_down=0.4~-~-#8 en_up=-~-~1.1#8 ilim=4.5~5~5.5#7 ioff=-~-~2e-6#7 iq=-~4e-4~6e-4#7 tsd=-~175~-#8 uvlo_up=2.8~2.95~3.1#7 vin=3.1~-~80#7
+TPT3232E sheet=3PEAK_CA20241225C3 way=rs232 ilim=-0.06~-~0.06#7 iq=-~0.0012~0.015#7 tphl=-~1.8e-7~3e-7#8 tplh=-~2.1e-7~4e-7#8
+TPT481 sheet=3PEAK_CA20241222E4 way=rs485 en_up=2~-~-#6 iq=-~0.0018~0.0027#9 vih=2~-~-#8 vin=3~-~5.5#6
+TPT487 sheet=3PEAK_CA20241221A5 way=rs485 en_up=2~-~-#6 vih=2~-~-#8 vil=-~-~0.8#8 vin=3~-~5.5#6
+TPT7481|TPT7482 sheet=3PEAK_CA20231115A1 way=rs485 en_up=2~-~-#6 vih=2~-~-#10 vil=-~-~0.8#10 vin=3~-~5.5#6
+TPT7487|TPT7488 sheet=3PEAK way=rs485 en_up=2~-~-#6 vih=2~-~-#10 vil=-~-~0.8#10 vin=3~-~5.5#6
+TPT75176A|TPT75176B sheet=3PEAK_CA20240905A0 way=rs485 iq=-~0.0022~0.005#7 vih=2~-~-#6 vil=-~-~0.8#6 vin=3~-~5.5#5
+TPT75176H sheet=3PEAK_CA20241223C1 way=rs485 iq=-~0.0019~0.0022#7 vih=2~-~-#6 vil=-~-~0.8#6 vin=3~-~5.5#5

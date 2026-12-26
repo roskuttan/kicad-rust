@@ -81,12 +81,15 @@ struct Open {
     closing: bool,
     /// There was a picture.
     shown: bool,
+    /// Work in the background has sent something. The app reads that after it has laid out what is
+    /// shown, so only the picture after the next one has it.
+    heard: bool,
 }
 
 impl Shell {
     fn create(&self, on: &ActiveEventLoop) -> Result<Open, Error> {
         let look = Window::default_attributes()
-            .with_title("ecad")
+            .with_title(crate::NAME)
             .with_inner_size(LogicalSize::new(1440.0, 900.0))
             .with_min_inner_size(LogicalSize::new(720.0, 480.0));
         // The desktop finds the entry of the menu by this name, and with it the icon.
@@ -166,6 +169,7 @@ impl Shell {
             clipboard: None,
             closing: false,
             shown: false,
+            heard: false,
         })
     }
 }
@@ -218,7 +222,7 @@ impl Open {
         self.app.update(self.events.drain(..), now);
         for r in std::mem::take(&mut self.app.requests) {
             match r {
-                Request::Title(name) => self.window.set_title(&name),
+                Request::Title(name) => self.window.set_title(&format!("{name} - {}", crate::NAME)),
                 Request::Recent => recent::save(&self.app.recent),
                 Request::Prefs => prefs::save(&self.app.prefs),
                 Request::FindCards => self.find_cards(proxy),
@@ -338,7 +342,7 @@ impl Open {
             input::Cursor::Cross => CursorIcon::Crosshair,
             input::Cursor::Text => CursorIcon::Text,
         });
-        if more {
+        if more | std::mem::take(&mut self.heard) {
             self.window.request_redraw();
         }
         self.app.next_change()
@@ -526,7 +530,7 @@ impl ApplicationHandler<Call> for Shell {
     fn user_event(&mut self, _: &ActiveEventLoop, call: Call) {
         let Some(open) = &mut self.open else { return };
         match call {
-            Call::Redraw => {}
+            Call::Redraw => open.heard = true,
             Call::Open(path) => {
                 open.choosing = false;
                 if !path.as_os_str().is_empty() {
