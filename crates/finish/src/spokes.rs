@@ -2,9 +2,13 @@
 
 use crate::doubts::CURVES;
 use ecad_board::{Board, EditError, Layer, Pad};
-use ecad_connect::missing;
-use ecad_drc::{Kind, Severity};
+use ecad_connect::{Contacts, Joins, Piece, missing};
+use ecad_drc::{Finding, Kind, Severity};
+use ecad_geom::{Nm, format_mm};
+use ecad_poly::Corners;
 use ecad_sexpr::NodeId;
+use ecad_shape::Shape;
+use ecad_shape::item::Outlines;
 
 /// Something else to try for the pads that have too few.
 #[derive(Clone, Copy)]
@@ -43,7 +47,61 @@ pub(crate) fn mend(board: &mut Board) -> Result<(), EditError> {
             (*board, starved) = (tried, left);
         }
     }
+    if starved.is_empty() {
+        return Ok(());
+    }
+    drop_dead_ends(board)
+}
+
+/// How far an area without copper goes beyond the piece it is for, which has a gap around it.
+const BEYOND: Nm = 50_000;
+
+/// A piece is at most this far from where the check found that it leads nowhere.
+const NEAR: Nm = 500_000;
+
+/// Takes copper away that hangs on one pad only and leads nowhere, by an area that no zone fills.
+fn drop_dead_ends(board: &mut Board) -> Result<(), EditError> {
+    let checked = ecad_drc::check(board.clone(), false);
+    let pieces = ecad_connect::pieces(board);
+    let outlines = Outlines::without_rules(board, CURVES);
+    let (contacts, joins) = (Contacts::new(&outlines), Joins::of(board));
+    let mut areas: Vec<String> = Vec::new();
+    for f in checked.findings.iter().filter(|f| is_starved(f)) {
+        let nodes: Vec<NodeId> = f.items.iter().map(|i| i.node).collect();
+        let own = pieces.iter().filter(|p| nodes.contains(&board.zones[p.zone].node) && Some(p.layer.name()) == f.layer);
+        let is_dead_end = |p: &&Piece| {
+            p.copper.touches(&Shape::Circle { center: f.at, radius: 0 }, NEAR) && contacts.touched_by(p, &joins).len() == 1
+        };
+        for piece in own.filter(is_dead_end) {
+            let mut around = piece.copper.polygons().clone();
+            around.inflate_joined(BEYOND, Corners::ChamferAll, 5_000);
+            let Some(ring) = around.polygons.first().map(|p| ecad_poly::simplify_ring(&p.outline, 2_000)) else { continue };
+            let points: String = ring.iter().map(|p| format!(" (xy {} {})", format_mm(p.x), format_mm(p.y))).collect();
+            areas.push(format!(
+                "(zone (layer \"{}\") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
+                (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+                (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts{points})))",
+                piece.layer.name(),
+            ));
+        }
+    }
+    let mut before = (checked.findings.iter().filter(|f| is_starved(f)).count(), open(board));
+    for area in areas {
+        let mut tried = board.clone();
+        tried.edit("Leave out copper", |e| e.add(&area).map(|_| ()))?;
+        let poured = ecad_fill::refill(tried.clone());
+        tried.edit("Fill zones", |e| poured.store(e))?;
+        let left = ecad_drc::check(tried.clone(), false).findings.iter().filter(|f| is_starved(f)).count();
+        let after = (left, open(&tried));
+        if after.0 < before.0 && after.1 <= before.1 {
+            (*board, before) = (tried, after);
+        }
+    }
     Ok(())
+}
+
+fn is_starved(f: &Finding<Kind>) -> bool {
+    f.kind == Kind::StarvedThermal && f.severity == Severity::Error && f.excluded.is_none()
 }
 
 fn suits(p: &Pad, way: Way) -> bool {
@@ -56,7 +114,7 @@ fn suits(p: &Pad, way: Way) -> bool {
 
 fn starved(board: &Board) -> Vec<NodeId> {
     let checked = ecad_drc::check(board.clone(), false);
-    let own = checked.findings.iter().filter(|f| f.kind == Kind::StarvedThermal && f.severity == Severity::Error && f.excluded.is_none());
+    let own = checked.findings.iter().filter(|f| is_starved(f));
     own.flat_map(|f| f.items.iter().map(|i| i.node)).collect()
 }
 
@@ -69,9 +127,9 @@ fn open(board: &Board) -> usize {
 mod tests {
     use super::*;
 
-    /// A small pad in a corner of ground that a track of another net cuts off.
-    #[test]
-    fn a_pad_does_not_hang_on_a_piece_that_leads_nowhere() {
+    /// A pad in a corner of ground that a track of another net cuts off.
+    fn cut_off(at: &str, pad: &str, [x, y]: [f64; 2]) -> Board {
+        let first = format!(r#"(footprint "X:Y" (layer "F.Cu") (at {at}) (pad "1" {pad} (net "GND")))"#);
         let pad = |number: &str, at: &str, net: &str| format!(
             r#"(footprint "X:Y" (layer "F.Cu") (at {at}) (pad "{number}" smd rect (at 0 0) (size 1 0.5) (layers "F.Cu") (net "{net}")))"#
         );
@@ -80,9 +138,10 @@ mod tests {
         );
         let text = [
             r#"(gr_rect (start 0 0) (end 30 20) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))"#.to_owned(),
-            pad("1", "2 0.9", "GND"), pad("2", "20 10", "GND"), pad("3", "3.6 0.8", "A"), pad("4", "0.8 3", "A"),
-            // Around the first pad, so close that only one spoke reaches the piece in the corner.
-            line("3 0.8", "3 1.75", "F.Cu", "A"), line("3 1.75", "0.8 1.75", "F.Cu", "A"), line("0.8 1.75", "0.8 3", "F.Cu", "A"),
+            first, pad("2", "20 10", "GND"), pad("3", &format!("{} 0.8", x + 0.6), "A"), pad("4", &format!("0.8 {}", y + 1.25), "A"),
+            // Around the first pad.
+            line(&format!("{x} 0.8"), &format!("{x} {y}"), "F.Cu", "A"), line(&format!("{x} {y}"), &format!("0.8 {y}"), "F.Cu", "A"),
+            line(&format!("0.8 {y}"), &format!("0.8 {}", y + 1.25), "F.Cu", "A"),
             r#"(zone (net "GND") (layer "F.Cu") (hatch edge 0.5) (connect_pads (clearance 0.25)) (min_thickness 0.25)
                (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy 0 0) (xy 30 0) (xy 30 20) (xy 0 20))))"#.to_owned(),
         ];
@@ -92,10 +151,32 @@ mod tests {
         )).unwrap();
         let poured = ecad_fill::refill(board.clone());
         board.edit("Fill zones", |e| poured.store(e)).unwrap();
+        board
+    }
+
+    #[test]
+    fn a_pad_does_not_hang_on_a_piece_that_leads_nowhere() {
+        // The track is so close that only one spoke reaches the piece in the corner.
+        let mut board = cut_off("2 0.9", r#"smd rect (at 0 0) (size 1 0.5) (layers "F.Cu")"#, [3.0, 1.75]);
         let (before, was_open) = (starved(&board).len(), open(&board));
         assert!(before > 0);
         mend(&mut board).unwrap();
         assert!(starved(&board).len() < before);
         assert!(open(&board) <= was_open);
+    }
+
+    #[test]
+    fn copper_that_leads_nowhere_goes_if_only_a_hole_hangs_on_it() {
+        let mut board = cut_off("2 2", r#"thru_hole circle (at 0 0) (size 0.8 0.8) (drill 0.4) (layers "*.Cu")"#, [4.0, 4.0]);
+        // A track on the other side that ends over the piece counts as one more way into it.
+        let track = r#"(segment (start 2 2) (end 1 1) (width 0.2) (layer "B.Cu") (net "GND"))"#;
+        board.edit("Track", |e| e.add(track).map(|_| ())).unwrap();
+        let (zones, was_open) = (board.zones.len(), open(&board));
+        assert!(!starved(&board).is_empty());
+        mend(&mut board).unwrap();
+        assert!(starved(&board).is_empty());
+        assert!(open(&board) <= was_open);
+        assert_eq!(board.zones.len(), zones + 1);
+        assert!(board.zones[zones].keepout.is_some_and(|k| k.copper && !k.tracks));
     }
 }
