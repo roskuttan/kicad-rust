@@ -1,6 +1,6 @@
 //! Lays all the tracks that a board still needs, in the background.
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
 use ecad_autoroute::wishes::{Sum, Wishes};
@@ -8,8 +8,11 @@ use ecad_autoroute::{Open, Why, loose_copper, route_as_wished, strip};
 use ecad_board::{Board, EditError};
 use ecad_compute::Compute;
 use ecad_compute::Watch;
+use ecad_finish::{marked, ready};
 use ecad_geom::Rect;
+use ecad_roles::Drawn;
 use ecad_rules::Rules;
+use ecad_schematic::Design;
 use ecad_shape::Places;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
@@ -18,6 +21,8 @@ use std::time::{Duration, Instant};
 /// Room around a connection that is shown, in nanometres.
 const AROUND: i32 = 3_000_000;
 const STEP: f32 = 19.0;
+/// What the change is called.
+const LABEL: &str = "Route all";
 
 struct Found {
     board: Board,
@@ -29,6 +34,8 @@ struct Found {
     open: Vec<Open>,
     wanted: usize,
     notes: Vec<String>,
+    /// Copper areas came with the tracks.
+    has_ground: bool,
     /// Vias in small pads, which the factory has to fill.
     in_pads: usize,
     took: Duration,
@@ -63,6 +70,7 @@ pub struct Outcome {
     took: Duration,
     stopped: bool,
     in_pads: usize,
+    has_ground: bool,
     /// What is wrong with a wish.
     pub notes: Vec<String>,
     cost: Cost,
@@ -95,6 +103,8 @@ impl Drop for Running {
 }
 
 struct Job {
+    /// The schematic, which tells more about the nets.
+    design: Option<Design>,
     /// Takes the old tracks off first.
     again: bool,
     wishes: Wishes,
@@ -117,12 +127,22 @@ impl Auto {
 /// Routes a copy of the board. With `again` from the start, without the tracks that it has.
 fn work(
     own: Arc<Board>,
-    Job { again, wishes }: Job,
+    Job { again, wishes, design }: Job,
     compute: &Compute,
     watch: &Watch,
 ) -> Result<Found, EditError> {
     let start = Instant::now();
     let mut board = Arc::unwrap_or_clone(own);
+    // Nobody began with the copper, so it begins with ground, as that is what tracks go by. No
+    // part moves.
+    let areas = |b: &Board| b.zones.iter().filter(|z| z.keepout.is_none()).count();
+    let is_bare = board.tracks.is_empty() && board.vias.is_empty() && areas(&board) == 0;
+    let was = is_bare.then(|| board.clone());
+    if is_bare {
+        let drawn = design.as_ref().map_or_else(Drawn::default, Drawn::of);
+        board = ready(marked(board), &drawn, false, None)?.board;
+    }
+    let has_ground = is_bare && areas(&board) > 0;
     let old = if again { loose_copper(&board) } else { Vec::new() };
     let mut bare = board.clone();
     if again {
@@ -130,10 +150,14 @@ fn work(
     }
     let rules = Rules::load(&bare, &Places::new(&bare));
     let found = route_as_wished(&bare, &rules, &wishes, compute, watch);
-    board.edit("Route all", |e| {
+    board.edit(LABEL, |e| {
         e.delete(&old)?;
         found.copper.store(e, &bare.nets)
     })?;
+    // All of it is one step to undo.
+    if let Some(was) = was {
+        board = board.in_place_of(was, LABEL);
+    }
     Ok(Found {
         board,
         before: bare,
@@ -142,6 +166,7 @@ fn work(
         sum: Sum::of(&found),
         in_pads: found.copper.vias.iter().filter(|v| v.in_pad.is_some()).count(),
         notes: found.notes,
+        has_ground,
         open: found.open,
         wanted: found.wanted as usize,
         took: start.elapsed(),
@@ -184,7 +209,8 @@ impl App {
     /// With wishes for this time, or with those that the project holds.
     pub(crate) fn begin_routing(&mut self, again: bool, wishes: Option<Wishes>) {
         let wishes = wishes.unwrap_or_else(|| self.wishes().clone());
-        self.auto = Auto { due: Some(Job { again, wishes }), ..Auto::default() };
+        let design = self.halves().find_map(|d| d.pages.as_ref()).map(|p| p.design.clone());
+        self.auto = Auto { due: Some(Job { again, wishes, design }), ..Auto::default() };
         self.select(Vec::new());
         self.panels = true;
         self.look_at_auto();
@@ -236,8 +262,9 @@ impl App {
         };
         if !std::ptr::eq(running.board.as_ptr(), Arc::as_ptr(&doc.board)) {
             self.auto.running = None;
-            let text = "Routing has stopped, as the board was changed. Shift W begins again";
-            return self.tell(text.to_owned(), false);
+            let keys = self.keys_for(Command::Route);
+            let text = format!("Routing has stopped, as the board was changed. {keys} begins again");
+            return self.tell(text, false);
         }
         // What is being drawn would be lost.
         if self.has_hands_full() {
@@ -272,6 +299,7 @@ impl App {
             took: found.took,
             stopped,
             in_pads: found.in_pads,
+            has_ground: found.has_ground,
             notes: found.notes,
             cost,
             shown: None,
@@ -330,6 +358,10 @@ impl App {
         self.ui.text(rest.cut_top(22.0), Side::Left, &facts, quiet);
         let mut more: Vec<(String, Color)> =
             o.notes.iter().map(|n| (format!("{n}."), theme::WARNING)).collect();
+        if o.has_ground {
+            let words = "Ground copper fills the free room, as short ways back make a quiet board.";
+            more.push((words.to_owned(), theme::QUIET));
+        }
         match o.in_pads {
             0 => {}
             1 => more.push(("One via is in a pad: the factory has to fill it.".into(), theme::TEXT)),
@@ -351,6 +383,9 @@ impl App {
         let mut row = rest.cut_top(theme::BUTTON);
         let done = self.ui.main_button("Done", row.cut_left(80.0));
         row.cut_left(8.0);
+        let wish = self.ui.side_button("route wishes", row, "What I want");
+        rest.cut_top(8.0);
+        let row = rest.cut_top(theme::BUTTON);
         let again = self.ui.side_button("route again", row, "Start over, all new");
         rest.cut_top(12.0);
 
@@ -393,6 +428,8 @@ impl App {
         }
         if again {
             self.begin_routing(true, None);
+        } else if wish {
+            self.run(Command::Wanted);
         } else if done {
             self.auto.outcome = None;
         } else if let Some(i) = go {

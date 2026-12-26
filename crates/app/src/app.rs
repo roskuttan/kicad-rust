@@ -3,6 +3,7 @@
 use crate::add_parts::{self, Adding};
 use crate::advice::Advice;
 use crate::analyzer::Analyzer;
+use crate::jobs::Jobs;
 use crate::wanted::Wanted;
 use crate::around::Around;
 use crate::arrival::{self, Arrival};
@@ -224,7 +225,7 @@ commands! {
     Blocks "Make or place a block" "Shift B",
     Variants "Choose or make a variant" "Shift V",
     Update "Update the board from the schematic" "F8",
-    Whole "Make the whole board from the schematic" "Shift F8",
+    Whole "Place and route in one go" "Shift F8",
     Compare "Compare with smaller, cheaper and cooler boards" "Alt F8",
     Arrange "Place all parts, or the selected ones" "Shift M",
     Route "Route all connections" "Shift W",
@@ -265,9 +266,9 @@ impl Command {
             || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
             || matches!(
                 self,
-                Track | Pair | Lengths | Route | Arrange | NextLoose | Loose | Make | Fill
+                Track | Pair | Lengths | Route | NextLoose | Loose | Make | Fill
             )
-            || matches!(self, Simulate | Live | Analyzer)
+            || matches!(self, Simulate | Live | Analyzer | Wanted)
     }
 
     pub(crate) fn is_for_schematic(self) -> bool {
@@ -314,7 +315,7 @@ impl Command {
     }
 
     /// Whether it leaves the design as it is, so that it can be used where one only looks.
-    fn only_looks(self) -> bool {
+    pub(crate) fn only_looks(self) -> bool {
         use Command::*;
         let views = matches!(self, Fit | Flip | Front | Back | Copper | Default | Space | Switch)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack | Panels)
@@ -460,6 +461,7 @@ pub struct App {
     pub power: Power,
     pub(crate) analyzer: Analyzer,
     pub(crate) wanted: Wanted,
+    pub(crate) jobs: Jobs,
     pub live: Live,
     pub(crate) numbering: Option<Numbering>,
     pub(crate) naming: Option<crate::naming::Naming>,
@@ -583,6 +585,7 @@ impl App {
             power: Power::default(),
             analyzer: Analyzer::default(),
             wanted: Wanted::default(),
+            jobs: Jobs::default(),
             live: Live::default(),
             numbering: None,
             naming: None,
@@ -1048,7 +1051,7 @@ impl App {
             Command::Look => self.look_or_not(),
             Command::Switch => self.switch(),
             Command::Update => {
-                self.whole.wanted = false;
+                (self.whole.wanted, self.whole.only_places) = (false, false);
                 self.review_update();
             }
             Command::Whole => self.make_whole(),
@@ -1080,7 +1083,7 @@ impl App {
             Command::Wanted => self.wanted_or_not(),
             Command::Fill => self.fill_copper(),
             Command::Route => self.route_all(),
-            Command::Arrange => self.place_all(),
+            Command::Arrange => self.place_from_anywhere(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
@@ -1334,6 +1337,7 @@ impl App {
         self.palette.is_some()
             || self.question.is_some()
             || self.menu.is_some()
+            || self.jobs.open.is_some()
             || self.review.is_some()
             || self.making.is_some()
             || self.printing.is_some()
@@ -1503,6 +1507,13 @@ impl App {
                 self.ui.input.keys.push(key);
             }
             return;
+        }
+        if self.jobs.open.is_some() {
+            use Key::{Down, Enter, Escape, Left, Right, Up};
+            if matches!(key, Up | Down | Left | Right | Enter | Escape) {
+                return self.ui.input.keys.push(key);
+            }
+            self.open_job(None);
         }
         if key == Key::Escape && self.stop_asking() {
             return;

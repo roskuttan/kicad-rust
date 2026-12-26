@@ -1,6 +1,7 @@
 //! Finds places for all parts in the background, and lets one choose between the best layouts. The
-//! router tries them meanwhile, so that each one comes with its tracks. A board that somebody has
-//! laid tracks on stays as it is until one of them is picked.
+//! router tries them meanwhile to find out which is the best one, but no tracks go onto the board
+//! until one asks for them. A board that somebody has laid tracks on stays as it is until one of the
+//! layouts is picked.
 
 use crate::app::{App, Command};
 use crate::document::{Goal, Target, track_length};
@@ -138,7 +139,7 @@ struct Choice {
     chosen: usize,
     /// Somebody chose it, so it stays the chosen one.
     is_picked: bool,
-    /// Whether the board gets the tracks as well, as soon as they are known.
+    /// Whether the board has the tracks as well. That is what routing is for, not placing.
     with_tracks: bool,
     trial: Option<Trial>,
     checks: Option<Checks>,
@@ -165,8 +166,8 @@ pub(crate) struct Layouts {
     /// It begins once the copper areas are as they will be. These parts move, or all.
     due: Option<Option<HashSet<NodeId>>>,
     running: Option<Running>,
-    /// Whether the tracks come with it, as they do if all parts move.
-    gets_tracks: bool,
+    /// Whether all parts move.
+    is_all: bool,
     choice: Option<Choice>,
 }
 
@@ -175,15 +176,32 @@ impl Layouts {
         self.due.is_some() || self.running.is_some()
     }
 
+    /// Whether it works, or waits for a choice, so that nothing else is to be done now.
+    pub(crate) fn has_the_word(&self) -> bool {
+        self.is_placing() || self.choice.as_ref().is_some_and(|c| !c.with_tracks)
+    }
+
     /// Whether the board of this version has its parts where we put all of them.
     pub(crate) fn made(&self, version: usize) -> bool {
-        self.gets_tracks
+        self.is_all
             && self.choice.as_ref().is_some_and(|c| c.version == version && !c.is_own())
     }
 }
 
-/// The board with its parts in their places, with ground, and with these tracks.
-fn made(own: &Ready, proposal: &Proposal, routed: Option<&Outcome>) -> Result<Made, EditError> {
+/// The board to begin with.
+struct Start {
+    ready: Ready,
+    /// It has copper areas of its own.
+    has_areas: bool,
+}
+
+fn areas(board: &Board) -> impl Iterator<Item = NodeId> {
+    board.zones.iter().filter(|z| z.keepout.is_none()).map(|z| z.node)
+}
+
+/// The board with its parts in their places, and with these tracks. Ground comes with the tracks.
+fn made(start: &Start, proposal: &Proposal, routed: Option<&Outcome>) -> Result<Made, EditError> {
+    let own = &start.ready;
     let mut board = own.board.clone();
     let old = old_tracks(&board, proposal);
     let nets = board.nets.clone();
@@ -191,29 +209,36 @@ fn made(own: &Ready, proposal: &Proposal, routed: Option<&Outcome>) -> Result<Ma
         e.delete(&old)?;
         proposal.apply(e)
     })?;
-    own.add_ground(&mut board)?;
     if let Some(r) = routed {
+        own.add_ground(&mut board)?;
         board.edit("Lay tracks", |e| r.copper.store(e, &nets))?;
+    } else if !start.has_areas {
+        let ground: Vec<NodeId> = areas(&board).collect();
+        if !ground.is_empty() {
+            board.edit("Leave ground out", |e| e.delete(&ground))?;
+        }
     }
     let mini = Mini::of_board(&board);
     Ok(Made { board, mini })
 }
 
-fn work(own: &Ready, options: &Options, watch: &Watch) -> Result<Vec<Layout>, EditError> {
+fn work(own: &Start, options: &Options, watch: &Watch) -> Result<Vec<Layout>, EditError> {
     let goes_on = |part: f64| {
         watch.done.fetch_max((part * 1000.0) as u32, Ordering::Relaxed);
         !watch.stopped.load(Ordering::Relaxed)
     };
-    let all = arrange(&own.board, own.roles.clone(), options, &goes_on);
+    let ready = &own.ready;
+    let all = arrange(&ready.board, ready.roles.clone(), options, &goes_on);
     all.into_iter().map(|proposal| layout(own, proposal, None)).collect()
 }
 
-fn layout(own: &Ready, proposal: Proposal, routed: Option<Routed>) -> Result<Layout, EditError> {
+fn layout(own: &Start, proposal: Proposal, routed: Option<Routed>) -> Result<Layout, EditError> {
     let placed = made(own, &proposal, None)?;
+    let was = &own.ready.board;
     let left: HashSet<NodeId> = placed.board.tracks.iter().map(|t| t.node).collect();
-    let gone = own.board.tracks.iter().filter(|t| !left.contains(&t.node));
+    let gone = was.tracks.iter().filter(|t| !left.contains(&t.node));
     let left_vias: HashSet<NodeId> = placed.board.vias.iter().map(|v| v.node).collect();
-    let vias = own.board.vias.iter().filter(|v| !left_vias.contains(&v.node)).count();
+    let vias = was.vias.iter().filter(|v| !left_vias.contains(&v.node)).count();
     let lost = (gone.map(track_length).sum::<f64>() / 1e6, vias);
     Ok(Layout { size: size_of(&placed.board), placed, proposal, routed, doubts: None, lost })
 }
@@ -234,13 +259,13 @@ fn faults(mut board: Board) -> Vec<Doubt> {
 
 /// Lets the router find out which layout is the best one.
 fn try_all(
-    own: &Ready,
+    own: &Start,
     all: Vec<Proposal>,
     compute: &Compute,
     watch: &ecad_compute::Watch,
 ) -> Result<Vec<Layout>, EditError> {
-    let with_ground = |b: &mut Board| own.add_ground(b);
-    let tried = try_out_with(&own.board, all, compute, watch, &with_ground)?;
+    let with_ground = |b: &mut Board| own.ready.add_ground(b);
+    let tried = try_out_with(&own.ready.board, all, compute, watch, &with_ground)?;
     let one = |t: ecad_arrange::Trial| {
         let r = &t.routed;
         let routed = Routed {
@@ -310,7 +335,7 @@ impl App {
         let is_all = some.is_empty() || some.len() == doc.board.footprints.len();
         self.cancel_move();
         let due = Some((!is_all).then_some(some));
-        self.layouts = Layouts { due, gets_tracks: is_all, ..Layouts::default() };
+        self.layouts = Layouts { due, is_all, ..Layouts::default() };
         self.select(Vec::new());
         self.panels = true;
         self.leave_space();
@@ -353,9 +378,10 @@ impl App {
                 drop(board);
                 let was = is_missed.then(|| own.clone());
                 let wish = chosen(&own);
+                let has_areas = areas(&own).next().is_some();
                 let own = if is_new { marked(own) } else { own };
                 let own = match ready(own, &drawn, is_new, wish) {
-                    Ok(own) => own,
+                    Ok(ready) => Start { ready, has_areas },
                     Err(e) => {
                         let _ = send.send(Err(e));
                         return wake();
@@ -365,7 +391,7 @@ impl App {
                 let made = compute.pool.install(|| work(&own, &options, &watch));
                 let all = made.iter().flatten().map(|l| l.proposal.clone());
                 let all: Vec<Proposal> = all.collect();
-                let found = |all| Found { all, layers: own.layers.clone() };
+                let found = |all| Found { all, layers: own.ready.layers.clone() };
                 if send.send(made.map(found)).is_err() {
                     return;
                 }
@@ -427,7 +453,7 @@ impl App {
                 self.tell("There is nothing that may move".to_owned(), false);
             }
             Ok(Found { all, layers }) => {
-                let own = Own::of(&doc.board).filter(|_| self.layouts.gets_tracks);
+                let own = Own::of(&doc.board).filter(|_| self.layouts.is_all);
                 let choice = Choice {
                     version: doc.versions.now(),
                     own,
@@ -437,7 +463,7 @@ impl App {
                     on_others: Vec::new(),
                     chosen: 0,
                     is_picked: false,
-                    with_tracks: self.layouts.gets_tracks,
+                    with_tracks: false,
                     trial,
                     checks: None,
                 };
@@ -606,15 +632,15 @@ impl App {
             return;
         };
         let mut row = rest.cut_top(theme::BUTTON);
-        let done = self.ui.main_button("Done", row.cut_right(72.0));
+        let done = self.ui.side_button("layout done", row.cut_right(72.0), "Done");
         let head = match (choice.all.len(), choice.proposal().moves.len()) {
             (2.., _) => "Choose a layout".to_owned(),
-            (_, 1) if !self.layouts.gets_tracks => "1 part is placed".to_owned(),
-            (_, n) if !self.layouts.gets_tracks => format!("{n} parts are placed"),
+            (_, 1) if !self.layouts.is_all => "1 part is placed".to_owned(),
+            (_, n) if !self.layouts.is_all => format!("{n} parts are placed"),
             _ => "All parts are placed".to_owned(),
         };
         self.ui.text(row, Side::Left, &head, title);
-        let (keys, is_all) = (self.keys_for(Command::Arrange), self.layouts.gets_tracks);
+        let (keys, is_all) = (self.keys_for(Command::Arrange), self.layouts.is_all);
         let mut said = Vec::new();
         for (names, what) in
             [(&choice.unmet, "No room"), (&choice.on_others, "Something is in the way")]
@@ -655,14 +681,19 @@ impl App {
                 self.ui.text(rest.cut_top(STEP), Side::Left, &line, warning);
             }
         }
-        let words = choice.layers.as_deref().filter(|_| !is_own);
+        // The layers above say it already, if they are there.
+        let words = choice.layers.as_deref().filter(|_| !is_own && self.layers.offer.is_none());
         for words in plain.as_deref().into_iter().chain(words) {
             for line in self.ui.wrapped(words, rest.w, 3, quiet) {
                 self.ui.text(rest.cut_top(STEP), Side::Left, &line, quiet);
             }
         }
         rest.cut_top(8.0);
-        let mut switch = false;
+        let (mut switch, mut route) = (false, false);
+        if !is_own && !choice.with_tracks {
+            route = self.ui.main_button("Route: lay the tracks", rest.cut_top(theme::BUTTON));
+            rest.cut_top(10.0);
+        }
         if let Some(trial) = &choice.trial {
             let (done, total) = trial.watch.progress();
             let mut row = rest.cut_top(20.0);
@@ -670,13 +701,14 @@ impl App {
                 let part = format!("{} %", 100 * done.min(total) / total);
                 self.ui.text(row.cut_right(40.0), Side::Right, &part, quiet);
             }
-            self.ui.text(row, Side::Left, "Finding the tracks", quiet);
+            let words = "Trying which one routes best";
+            self.ui.text(row, Side::Left, words, quiet);
             let line = rest.cut_top(4.0);
             self.ui.fill(line, 2.0, theme::PRESSED);
             let part = done as f32 / total.max(1) as f32;
             self.ui.fill(Area { w: line.w * part.min(1.0), ..line }, 2.0, self.ui.light);
             rest.cut_top(8.0);
-        } else if !is_own && l.routed.is_some() {
+        } else if !is_own && l.routed.is_some() && choice.with_tracks {
             let row = rest.cut_top(24.0);
             switch = self.ui.check("with tracks", row, "With its tracks", choice.with_tracks);
             rest.cut_top(8.0);
@@ -715,7 +747,11 @@ impl App {
                 ui.text(inner.cut_top(20.0), Side::Left, &size, name);
                 if let Some(r) = &l.routed {
                     let (words, style) = match r.open {
+                        0 if !choice.with_tracks => ("Can be routed fully".to_owned(), quiet),
                         0 => (format!("All {} connected", r.wanted), quiet),
+                        n if !choice.with_tracks => {
+                            (format!("{n} of {} would stay open", r.wanted), warning)
+                        }
                         n => (format!("{n} of {} open", r.wanted), warning),
                     };
                     ui.text(inner.cut_top(STEP), Side::Left, &words, style);
@@ -769,6 +805,8 @@ impl App {
             self.layouts.choice = None;
         } else if keep {
             self.keep_own_layout();
+        } else if route {
+            self.run(Command::Route);
         } else if switch {
             if let Some(mut choice) = self.layouts.choice.take() {
                 choice.with_tracks = !choice.with_tracks;

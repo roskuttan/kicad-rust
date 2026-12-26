@@ -6,6 +6,8 @@ use crate::theme;
 use crate::ui::Area;
 
 pub(crate) const BAR: f32 = 40.0;
+/// The jobs in their order.
+pub(crate) const JOBS: f32 = 36.0;
 pub(crate) const FOOT: f32 = 30.0;
 pub(crate) const SIDE: f32 = 272.0;
 const CHECKS: f32 = 300.0;
@@ -20,6 +22,8 @@ pub(crate) const SEAM: f32 = 1.0;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Rooms {
     pub bar: Area,
+    /// The jobs from the schematic to the files, below it.
+    pub jobs: Area,
     pub tools: Area,
     /// The list of mistakes, or what the board does under power, or while it runs.
     pub checks: Area,
@@ -36,6 +40,11 @@ impl App {
         let mut rest = window;
         let bar = rest.cut_top(BAR);
         rest.cut_top(SEAM);
+        let mut jobs = Area::default();
+        if self.panels {
+            jobs = rest.cut_top(JOBS);
+            rest.cut_top(SEAM);
+        }
         let foot = rest.cut_bottom(FOOT);
         rest.cut_bottom(SEAM);
         let (mut tools, mut side, mut prompt) = <(Area, Area, Area)>::default();
@@ -59,7 +68,7 @@ impl App {
             checks = rest.cut_left(CHECKS.min(rest.w * 0.6));
             rest.cut_left(SEAM);
         }
-        Rooms { bar, tools, checks, side, prompt, foot, design: rest }
+        Rooms { bar, jobs, tools, checks, side, prompt, foot, design: rest }
     }
 
     /// A panel at an edge, with the seams around it.

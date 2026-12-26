@@ -40,6 +40,7 @@ pub mod icons;
 pub mod index;
 pub mod input;
 pub mod install;
+pub mod jobs;
 mod joins;
 mod keep;
 pub mod kept;
