@@ -36,6 +36,13 @@ fn between(f: &Footprint, b: &Barrier) -> PolySet {
         }
         all.hull()
     });
+    // As at relays whose contact is between the ends of the coil: the way from one end to the other has to
+    // go somewhere in there, and the rules keep it far enough from the contacts.
+    let mut both = sides[0].clone();
+    both.intersect(&sides[1]);
+    if !both.is_empty() {
+        return PolySet::new();
+    }
     // Pads stay open to the outside, so only what is between them counts and not all of the part.
     let mut room = sides[0].clone();
     room.append(sides[1].clone());
@@ -84,18 +91,21 @@ fn around(board: &Board, circuits: &Circuits, edge: &PolySet) -> Vec<Area> {
 }
 
 /// Makes these areas anew: under the parts that isolate, and around isolated circuits on all layers. To be
-/// called once the parts have their places, and again once there are tracks.
-pub fn free_areas(board: &mut Board) -> Result<(), EditError> {
+/// called once the parts have their places, and again once there are tracks. Says whether there are any.
+pub fn free_areas(board: &mut Board) -> Result<bool, EditError> {
     let circuits = circuits(board, &Roles::of(board));
     let old: Vec<NodeId> = board.zones.iter().filter(|z| z.keepout.is_some() && z.name.starts_with(OWN)).map(|z| z.node).collect();
     let mut areas: Vec<Area> = Vec::new();
     for b in circuits.barriers.iter().filter(|b| circuits.need(b.nets[0], b.nets[1]).is_some()) {
         let room = between(&board.footprints[b.part as usize], b);
+        if room.is_empty() {
+            continue;
+        }
         areas.push(Area { name: format!("{OWN}of {}", b.reference), has_tracks: false, room });
     }
     areas.extend(around(board, &circuits, &board_area(board, CURVES).area));
     if areas.is_empty() && old.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let layers: String = board.layers.iter().filter(|l| l.layer.is_copper()).map(|l| format!(" \"{}\"", l.layer.name())).collect();
     let text = |a: &Area, ring: &[ecad_geom::Pt]| {
@@ -114,8 +124,9 @@ pub fn free_areas(board: &mut Board) -> Result<(), EditError> {
         let rings = a.room.polygons.iter().map(|p| simplify_ring(&p.outline, CURVES / 2)).filter(|r| r.len() > 2);
         texts.extend(rings.map(|r| text(a, &r)));
     }
-    board.edit("Isolation", |e| {
+    board.edit("Isolation", |e| -> Result<(), EditError> {
         e.delete(&old)?;
         texts.iter().try_for_each(|t| e.add(t).map(|_| ()))
-    })
+    })?;
+    Ok(!texts.is_empty())
 }

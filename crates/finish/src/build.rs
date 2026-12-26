@@ -161,12 +161,23 @@ pub fn build_with(
     }
     if board.footprints.iter().any(|f| !f.pads.is_empty()) {
         watch.begin("laying what is still open");
-        let rules = Rules::load(&board, &Places::new(&board));
-        route(&board, &rules, compute, watch).copper.add_to(&mut board)?;
-    }
-    // Tracks of the mains now also need room on the other layers.
-    if board.zones.iter().any(|z| z.keepout.is_none()) {
-        ecad_isolation::free_areas(&mut board)?;
+        let has_areas = board.zones.iter().any(|z| z.keepout.is_none());
+        // Tracks of the mains need room on the other layers, too. That takes copper of areas away that other
+        // pads hang on, which get tracks then.
+        const ROUNDS: usize = 3;
+        for _ in 0..ROUNDS {
+            let is_isolated = has_areas && ecad_isolation::free_areas(&mut board)?;
+            let rules = Rules::load(&board, &Places::new(&board));
+            let copper = route(&board, &rules, compute, watch).copper;
+            let is_done = copper.tracks.is_empty() && copper.vias.is_empty();
+            copper.add_to(&mut board)?;
+            if is_done || !is_isolated {
+                break;
+            }
+        }
+        if has_areas {
+            ecad_isolation::free_areas(&mut board)?;
+        }
     }
     watch.begin("filling the copper areas");
     let poured = ecad_fill::refill(board.clone());
