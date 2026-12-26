@@ -159,6 +159,35 @@ fn is_same(row: &RawPin, drawn: &str) -> bool {
         })
 }
 
+/// Whether the row and the drawing of one number mean the same pin, written in another way. Here
+/// the number says already which pin it is.
+fn is_like(row: &str, drawn: &str) -> bool {
+    let bus = |n: &str| -> Option<(String, u32)> {
+        let n = plain(n);
+        let stem = n.trim_end_matches(|c: char| c.is_ascii_digit());
+        Some((stem.to_owned(), n[stem.len()..].parse().ok()?))
+    };
+    // `DB6-DB1` for each of them.
+    let is_within = || {
+        let (from, to) = row.split_once('-')?;
+        let (from, to, one) = (bus(from)?, bus(to)?, bus(drawn)?);
+        let range = from.1.min(to.1)..=from.1.max(to.1);
+        Some(from.0 == to.0 && one.0 == from.0 && range.contains(&one.1))
+    };
+    // `NC/FB` where only some have the second one, but not `R/W`.
+    let has = |long: &str, short: &str| {
+        let pieces: Vec<String> = long.split('/').map(plain).collect();
+        pieces.len() == 2 && pieces.contains(&plain(short))
+    };
+    let same = |n: &str| match plain(n).replace('0', "O").as_str() {
+        "STDBY" => "STBY".to_owned(),
+        "VOUT" => "OUT".to_owned(),
+        n => n.strip_prefix("DB").map_or_else(|| n.to_owned(), |rest| format!("D{rest}")),
+    };
+    let is_one = !plain(drawn).is_empty() && same(row) == same(drawn);
+    is_one || is_within().unwrap_or(false) || has(row, drawn) || has(drawn, row)
+}
+
 /// Whether a row stands for several pins that only the drawing numbers.
 fn is_one_of(row: &RawPin, drawn: &str, rows: &[RawPin]) -> bool {
     let name = clean(&row.name);
@@ -245,6 +274,18 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
                     }
                     (pin, Sure::Both)
                 }
+                Some(row) if is_like(&row.name, drawn) => {
+                    let mut pin = from_row(number, row);
+                    if row.name.contains('-') || plain(drawn).len() > plain(&row.name).len() {
+                        pin.name = clean(drawn);
+                    }
+                    // Only some of the versions leave it open, or it goes both ways.
+                    let is_one = !matches!(pin.kind, Kind::PowerIn | Kind::PowerOut);
+                    if is_one && pin.name == clean(drawn) && drawn.contains('/') {
+                        pin.kind = Kind::Passive;
+                    }
+                    (pin, Sure::Both)
+                }
                 // One row `Y` for all of Y0 to Y9.
                 Some(row) if is_one_of(row, drawn, rows) => {
                     let mut pin = from_row(number, row);
@@ -287,8 +328,21 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
         let part =
             Part { package, title, pins, sides, pages: vec![d.page], metal: None, inside: None };
         // The same part is often drawn again.
-        if !out.iter().any(|p| p.sides == part.sides && names_of(p) == names_of(&part)) {
-            out.push(part);
+        let products = |p: &Part| crate::make::names_in(&p.title);
+        let is_again = |p: &&mut Part| {
+            p.sides == part.sides
+                && names_of(p) == names_of(&part)
+                && products(p) == products(&part)
+        };
+        match out.iter_mut().find(is_again) {
+            // For another package with the same pins.
+            Some(p) if p.package != part.package => {
+                if !p.package.is_empty() && !part.package.is_empty() {
+                    p.package = format!("{}/{}", p.package, part.package);
+                }
+            }
+            Some(_) => {}
+            None => out.push(part),
         }
     }
     for l in lists
@@ -439,7 +493,51 @@ fn kinds(part: &mut Part) {
     // `NC` beside `COM` is the contact of a switch that is closed at rest, not an unused pin.
     let is_switch = count("COM", false) > 0 && (count("NO", false) > 0 || count("NC", false) > 0);
     let is_single = count("COM", true) == 1 && count("NO", true) == 1 && count("NC", true) == 1;
+    let is_amplifier = names.iter().any(|n| n.starts_with("INP") || n.starts_with("PIN"));
+    let is_transceiver = ["DE", "RE", "A", "B"].iter().all(|n| names.iter().any(|m| m == n));
     for ((pin, _), name) in part.pins.iter_mut().zip(&names) {
+        // The line goes over the first of two names.
+        if let Some((one, other)) = pin.name.strip_prefix("~{").and_then(|n| n.split_once("/}")) {
+            pin.name = format!("~{{{one}}}/{other}");
+        }
+        if !pin.is_kind_given && pin.kind == Kind::Passive {
+            let is_supply = ["PVS", "NVS", "VSP", "VSN"].contains(&name.as_str());
+            let is_input = ["PIN", "NIN", "INP", "INN"].iter().any(|s| is_numbered(name, s));
+            let kind = match name.as_str() {
+                _ if is_amplifier && is_supply => Some(Kind::PowerIn),
+                _ if is_amplifier && is_input => Some(Kind::Input),
+                _ if is_amplifier && is_numbered(name, "OUT") => Some(Kind::Output),
+                "D" if is_transceiver => Some(Kind::Input),
+                "R" if is_transceiver => Some(Kind::Output),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                let made = Pin::with_kind(&pin.number, &pin.name, Some(kind));
+                *pin = Pin { description: pin.description.clone(), ..made };
+            }
+        }
+        // Some sheets say `O` for each pin that is no input of a signal.
+        if pin.is_kind_given && pin.kind == Kind::Output {
+            let about = pin.description.to_lowercase();
+            let is_usual = Pin::new(&pin.number, &pin.name).kind == Kind::PowerIn;
+            let is_input = ["EN", "FB", "VFB", "INP", "INN"].contains(&name.as_str());
+            let right = if is_usual && !about.contains("output") {
+                Some(Kind::PowerIn)
+            } else if is_input && ["enable", "feedback", "input"].iter().any(|w| about.contains(w))
+            {
+                Some(Kind::Input)
+            } else if ["SET", "CT", "SS", "NR", "CATHODE", "ANODE"].contains(&name.as_str())
+                || about.contains("must connect")
+            {
+                Some(Kind::Passive)
+            } else {
+                None
+            };
+            if let Some(kind) = right {
+                let made = Pin::with_kind(&pin.number, &pin.name, Some(kind));
+                *pin = Pin { description: pin.description.clone(), ..made };
+            }
+        }
         let is_contact = is_switch
             && !pin.name.contains('.')
             && ["COM", "NO", "NC"]
@@ -449,7 +547,7 @@ fn kinds(part: &mut Part) {
         let is_coil = ["PHASE", "LX", "SW"].iter().any(|s| is_numbered(name, s))
             && matches!(pin.kind, Kind::Input | Kind::Output | Kind::PowerIn);
         // The capacitor above a coil is fed by the part itself.
-        let is_boot = ["BST", "BOOT", "CBOOT"].iter().any(|s| is_numbered(name, s));
+        let is_boot = ["BST", "VBST", "BOOT", "CBOOT"].iter().any(|s| is_numbered(name, s));
         // `800mV` is tied to ground or left open to choose a voltage.
         let is_step = name.strip_suffix('V').is_some_and(|n| {
             let n = n.strip_suffix(['m', 'M']).unwrap_or(n);

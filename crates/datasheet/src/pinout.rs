@@ -54,6 +54,9 @@ impl Run<'_> {
     }
 
     fn step(&self) -> f64 {
+        if let [(_, one)] = self.words[..] {
+            return 3.0 * one.size;
+        }
         (self.end() - self.start()).hypot() / (self.words.len().max(2) - 1) as f64
     }
 
@@ -74,7 +77,30 @@ fn number(w: &Word) -> Option<u32> {
 fn apart(page: &Page) -> Page {
     let mut out = page.clone();
     out.words.clear();
+    // `Part Number` in the middle of a drawing stands for the name of the part, not for a pin.
+    let is_beside = |a: &Word, b: &Word| {
+        (a.base - b.base).abs() < 1.0 && (0.0..a.size).contains(&(b.from - a.to))
+    };
+    let is_part = |w: &Word| {
+        let is_next = |v: &&Word| v.text == "Number" && is_beside(w, v);
+        w.text.ends_with("Part") && page.words.iter().any(|v| is_next(&v))
+    };
+    let is_number = |w: &Word| {
+        w.text == "Number" && page.words.iter().any(|v| v.text.ends_with("Part") && is_beside(v, w))
+    };
     for w in &page.words {
+        if is_number(w) {
+            continue;
+        }
+        if is_part(w) {
+            // The number of a pin can touch it: `2Part`.
+            let number = w.text.trim_end_matches("Part");
+            if !number.is_empty() {
+                let to = w.from + (w.to - w.from) * number.len() as f64 / w.text.len() as f64;
+                out.words.push(Word { text: number.to_owned(), to, ..w.clone() });
+            }
+            continue;
+        }
         let t = w.text.as_str();
         let is_two = t.len() == 4 && t.bytes().all(|b| b.is_ascii_digit());
         let halves = is_two.then(|| (t[..2].parse::<i32>(), t[2..].parse::<i32>()));
@@ -124,7 +150,8 @@ fn runs(page: &Page, is_strict: bool) -> Vec<Run<'_>> {
                 let is_next = v.turns == w.turns
                     && (!is_strict || in_line(w, v, way))
                     && along > 0.6 * w.size
-                    && along < 9.0 * w.size
+                    // Five pins leave a wide gap at the right.
+                    && along < if is_strict { 9.0 } else { 14.0 } * w.size
                     && beside.abs() < 0.75 * w.size
                     && (v.size - w.size).abs() < 0.2 * w.size
                     && step.is_none_or(|s| (along - s).abs() < 0.3 * s);
@@ -304,7 +331,10 @@ fn names(run: &Run, all: &[Word], across: f64) -> Vec<String> {
                 (false, true) => me.y0 - a.y1,
                 (false, false) => a.y0 - me.y1,
             };
-            (-0.3 * w.size..(11.0 * w.size).min(across)).contains(&gap).then_some(gap)
+            // Outside there is no other side that names could belong to.
+            let is_outside = (side < 0.0) == matches!(run.way, Way::Down | Way::Left);
+            let far = if is_outside { 2.0 * across } else { across };
+            (-0.3 * w.size..(11.0 * w.size).min(far)).contains(&gap).then_some(gap)
         };
         let mut far = 0.0;
         let mut found = Vec::new();
@@ -432,9 +462,81 @@ fn around_corner<'a>(runs: &'a [Run<'a>], before: &Run) -> Option<&'a Run<'a>> {
 /// All drawings of parts with numbered pins at two or four sides.
 pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
     let page = &apart(page);
-    let strict = read_rows(page, number, true);
-    // Some drawings are made by a less careful hand.
-    if strict.is_empty() { read_rows(page, number, false) } else { strict }
+    let mut out = read_rows(page, number, true);
+    // Some drawings are made by a less careful hand, also beside good ones.
+    for d in read_rows(page, number, false).into_iter().chain(read_small(page, number)) {
+        let is_near = |o: &Pinout| (o.at - d.at).hypot() < 12.0;
+        let is_whole = d.pins.iter().all(|p| !p.1.is_empty());
+        if out.is_empty() || is_whole && !out.iter().any(is_near) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// Drawings of small parts: two pins at the left and one at the right, as in SOT-23, or three and
+/// a tab, as in SOT-223 and SOT-89. A tab without a number has the name of the middle pin.
+fn read_small(page: &Page, count: usize) -> Vec<Pinout> {
+    let mut out = Vec::new();
+    for left in runs(page, false) {
+        let last = left.last();
+        if left.way != Way::Down || left.first() != 1 || !(2..4).contains(&last) {
+            continue;
+        }
+        let middle = left.start().midpoint(left.end());
+        let is_beside = |w: &Word| {
+            let d = w.middle() - middle;
+            w.turns == 0 && (1.0..14.0 * w.size).contains(&d.x) && d.y.abs() < 0.3 * left.step()
+        };
+        let right = page.words.iter().find(|w| {
+            let is_like = (w.size - left.words[0].1.size).abs() < 0.2 * w.size;
+            number(w) == Some(last + 1) && is_like && is_beside(w)
+        });
+        if last == 2 && right.is_none() {
+            continue;
+        }
+        let taken: Vec<&Word> = left.words.iter().map(|w| w.1).chain(right).collect();
+        let phrases = phrases(page, &taken);
+        let named = candidates(&phrases, &taken);
+        let mut pins: Vec<(String, String)> = Vec::new();
+        let right_run = right.map(|w| Run { way: Way::Up, words: vec![(last + 1, w)] });
+        for r in std::iter::once(&left).chain(&right_run) {
+            let names = names(r, &named, 100.0);
+            pins.extend(r.words.iter().map(|(n, _)| n.to_string()).zip(names));
+        }
+        let edge = match right {
+            Some(w) => w.middle().x,
+            None => {
+                // The name at the tab.
+                let tab =
+                    named.iter().filter(|p| is_beside(p) && plain(&p.text) == plain(&pins[1].1));
+                let Some(x) = tab.map(|p| p.from).min_by(f64::total_cmp) else { continue };
+                x
+            }
+        };
+        // In a table the names are at the right of the numbers.
+        let is_left = |(n, name): (&(u32, &Word), &(String, String))| {
+            let at = n.1.middle();
+            named.iter().any(|p| {
+                p.text == name.1
+                    && p.to < n.1.from
+                    && (p.middle().y - at.y).abs() < 0.5 * left.step()
+            })
+        };
+        let is_drawn = left.words.iter().zip(&pins).all(is_left);
+        if !is_drawn || !pins.iter().all(|p| p.1.contains(char::is_alphabetic)) {
+            continue;
+        }
+        let area = (left.start().x, edge, left.start().y, left.end().y);
+        let title = title(area, &phrases, &pins);
+        // Three numbers with names beside them stand in many tables and circuits.
+        if !["View", "VIEW", "SOT", "SC70", "SC-70", "TO-"].iter().any(|t| title.contains(t)) {
+            continue;
+        }
+        let sides = [last as usize, 0, usize::from(right.is_some()), 0];
+        out.push(Pinout { page: count, pins, sides, at: left.start(), title });
+    }
+    out
 }
 
 fn read_rows(page: &Page, number: usize, is_strict: bool) -> Vec<Pinout> {
@@ -463,7 +565,17 @@ fn read_rows(page: &Page, number: usize, is_strict: bool) -> Vec<Pinout> {
             let same = right.words.len() == first.words.len()
                 || first.words.len() == 3 && right.words.len() == 2;
             let level = (right.end().y - first.start().y).abs() < 0.6 * first.step();
-            (first.way == Way::Down && same && level).then(|| vec![first, right])
+            // Of two drawings side by side, the right one has its own first pin.
+            let is_other = |r: &Run| {
+                let x = r.start().x;
+                let is_between = x > first.start().x + 9.0 && x < right.start().x;
+                r.way == Way::Down
+                    && r.first() == 1
+                    && is_between
+                    && (r.end().y - right.start().y).abs() < 0.6 * first.step()
+            };
+            let is_own = !runs.iter().any(is_other);
+            (first.way == Way::Down && same && level && is_own).then(|| vec![first, right])
         };
         let Some(sides) = four().or_else(two) else { continue };
         let mut pins = Vec::new();

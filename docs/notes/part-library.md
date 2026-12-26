@@ -45,7 +45,7 @@
 - Next: a first pack at a public address (ask before), several computers with one pack.
 - Known limits: the index of all packs is in memory and is read at the start. To `read_symbols` of a library outside loads all of it; the electrical checks read single symbols. A part that is on a board 50 times has its model 50 times in the file, as the model is in the footprint.
 - Aim: the library may grow without end while the program stays small. Common parts are in the program, all others are in packs outside. The search shows both, and a part that one picks is fetched by itself, without a question or any setup.
-- Measured: symbols, footprints and 3D bodies in the program take 22 MB together (KiCad's parts 6.7, its 3D models 14.7, our 1,962 parts 0.5). Our parts need about 250 bytes each, of which 17 are for the search. So a million parts would be about 250 MB, and what the search needs of them 17 MB.
+- Measured: symbols, footprints and 3D bodies in the program take 22 MB together (KiCad's parts 6.7, its 3D models 14.7, our 2,544 parts 0.5). Our parts need about 250 bytes each, of which 17 are for the search. So a million parts would be about 250 MB, and what the search needs of them 17 MB.
 - The form of `pack.rs` fits already: the index comes first, and each piece (about 80 KB) is compressed by itself. A program can ask a server for only the index, later for one piece.
 - Where: files of a GitHub release (at most 2 GiB each and 1,000 in a release, no limit for traffic by its documentation); one answered a request for a part of a file in 0.4 s. GitHub Pages is smaller: 1 GB, 100 GB a month.
 - Whole packs can be loaded for work without a network, and people can make packs of their own. Parts in use are kept with the project, so a board opens anywhere.
