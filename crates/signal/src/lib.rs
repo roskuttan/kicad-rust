@@ -17,6 +17,7 @@
 
 pub mod current;
 pub mod field;
+pub mod loss;
 mod lines;
 mod stack;
 

@@ -9,9 +9,11 @@ mod amps;
 mod bus;
 mod feeds;
 mod find;
+mod memory;
 mod words;
 
 pub use bus::{Bus, Needs, Ohms};
+pub use memory::{Duty, Lane, Memory, MemoryKind, MemoryPin};
 pub use feeds::{fuse_amps, is_load_switch, regulator_amps};
 pub use words::volts;
 
@@ -88,6 +90,8 @@ pub struct Intent {
     pub nets: Vec<Net>,
     /// Nets that carry one signal, joined by resistors, capacitors and the like.
     pub lines: Vec<Vec<NetId>>,
+    /// Memory chips and the sockets of modules, and what each of their pins does.
+    pub memories: Vec<Memory>,
 }
 
 /// Larger resistors than this end a signal rather than pass it on, in ohms.
@@ -139,7 +143,8 @@ impl Finder<'_> {
     fn find(&self) -> Intent {
         let count = self.board.nets.len();
         let ids = || (0..count as u32).map(NetId);
-        let mut partner = self.partners();
+        let memories = self.memories();
+        let mut partner = self.partners(&memories);
         let switching = self.switching();
         let (line, lines) = self.lines(&partner, &switching);
         self.pass_partners_on(&mut partner, &line, &lines);
@@ -159,6 +164,20 @@ impl Finder<'_> {
             bus[i.0 as usize] = Some(crystal);
         }
         switching.iter().for_each(|n| bus[n.0 as usize] = Some(Bus::Switching));
+        for memory in &memories {
+            for pin in &memory.pins {
+                bus[pin.net.0 as usize] = Some(match (pin.duty, memory.kind) {
+                    (Duty::Slow, _) => Bus::Slow,
+                    (_, MemoryKind::Octal) => Bus::Qspi,
+                    (_, kind) => Bus::Memory(kind),
+                });
+            }
+        }
+        // Nets with a name that only says DDR go to the memory that is there.
+        if let Some(first) = memories.first().filter(|f| memories.iter().all(|m| m.kind == f.kind)) {
+            let unknown = bus.iter_mut().filter(|b| **b == Some(Bus::Memory(MemoryKind::Unknown)));
+            unknown.for_each(|b| *b = Some(Bus::Memory(first.kind)));
+        }
         self.share(&mut bus, &partner, &lines);
 
         let feeds = self.feeds();
@@ -185,15 +204,32 @@ impl Finder<'_> {
                 feeds: feeds[i].iter().map(|f| f.0.clone()).collect(),
             }
         });
-        Intent { nets: nets.collect(), lines }
+        Intent { nets: nets.collect(), lines, memories }
+    }
+
+    /// Memories that have a net of their own at enough of their pins.
+    fn memories(&self) -> Vec<Memory> {
+        let parts = self.roles.parts.iter().enumerate();
+        let parts = parts.filter(|(_, p)| matches!(p.kind, Kind::Chip | Kind::Connector));
+        let found = parts.filter_map(|(i, part)| {
+            let pins: Vec<(u32, &str, NetId)> = part.pads.iter().zip(0..).map(|(p, pad)| {
+                let net = if self.is_signal(p.net) { p.net } else { NetId::NONE };
+                (pad, p.function.as_str(), net)
+            }).collect();
+            memory::find(i as u32, &pins)
+        });
+        found.collect()
     }
 
     /// The other net of each pair, and whether the net itself is the positive one.
-    fn partners(&self) -> Vec<Option<(NetId, bool)>> {
+    fn partners(&self, memories: &[Memory]) -> Vec<Option<(NetId, bool)>> {
         let names = &self.board.nets;
         let by_name: HashMap<&str, u32> =
             names.iter().enumerate().map(|(i, n)| (n.as_str(), i as u32)).collect();
         let mut out = vec![None; names.len()];
+        let at_memories: HashMap<NetId, (NetId, bool)> = memories.iter().flat_map(|m| {
+            m.pins.iter().filter_map(|p| Some((p.net, (m.partner(p)?.net, p.is_positive?))))
+        }).collect();
         for (i, name) in names.iter().enumerate() {
             let net = NetId(i as u32);
             if !self.is_signal(net) {
@@ -204,6 +240,7 @@ impl Finder<'_> {
                 let (_, other, positive) = words::pair_name(name)?;
                 Some((NetId(*by_name.get(other.as_str())?), positive))
             });
+            let found = at_memories.get(&net).copied().or(found);
             out[i] = found.filter(|(other, _)| self.is_signal(*other));
         }
         // Nets that KiCad named after a pin have the partner that the pin has.
@@ -444,7 +481,12 @@ impl Finder<'_> {
             }
         }
         let needs = bus.needs();
-        let ohms = if is_pair { needs.pair } else { needs.single };
+        let mut ohms = if is_pair { needs.pair } else { needs.single };
+        // Lines of a pair that each have 50 ohms make up to 100 together.
+        let alone = class.parts.iter().filter_map(|part| ohms_in(part)).find(|&o| is_pair && o < 70.0);
+        if let (Some(ohms), Some(alone)) = (&mut ohms, alone) {
+            ohms.to = ohms.to.max(2.2 * alone);
+        }
         ohms.map(|ohms| Wanted { ohms, source: Source::Bus(bus) })
     }
 

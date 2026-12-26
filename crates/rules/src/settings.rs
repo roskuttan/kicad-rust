@@ -187,6 +187,9 @@ impl Settings {
     /// Reads the project beside a board's file. Without one, or if it is broken, defaults apply.
     /// What the board itself says is taken into account as well.
     pub fn of(board: &Board) -> Settings {
+        if let Some(text) = &board.beside.settings {
+            return Settings::new(board, &serde_json::from_str(text).unwrap_or(Value::Null));
+        }
         if board.path.as_os_str().is_empty() {
             return Settings::new(board, &Value::Null);
         }

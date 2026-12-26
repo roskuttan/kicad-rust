@@ -58,6 +58,8 @@ pub struct Board {
     pub title_block: Vec<(String, String)>,
     /// Where the board was read from. Empty if it was not read from a file.
     pub path: PathBuf,
+    /// Settings and rules to go by instead of those in the files next to the board.
+    pub beside: Beside,
     pub project: Project,
     /// Names usable as `${NAME}` in texts, as the project had them when the board was saved.
     pub properties: Vec<(String, String)>,
@@ -85,6 +87,15 @@ pub struct Board {
     pub(crate) history: History,
     pub(crate) swaps: Swaps,
     pub(crate) pictures: Pictures,
+}
+
+/// What the files next to a board will hold, while it is not decided yet whether they shall.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Beside {
+    /// The text of the `.kicad_pro` file. `None` if the file itself counts.
+    pub settings: Option<std::sync::Arc<str>>,
+    /// The same for the `.kicad_dru` file.
+    pub rules: Option<std::sync::Arc<str>>,
 }
 
 /// How much larger than the copper the openings are. `None` asks the next level up: pad, then

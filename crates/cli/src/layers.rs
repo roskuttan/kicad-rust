@@ -26,6 +26,9 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
     let show = wish.map(|n| offer.with(n));
     let show = show.as_ref().unwrap_or(offer.best());
     println!("Best: {} copper layers, because {}\n", offer.best().layers(), offer.best().why);
+    if !offer.missing.is_empty() {
+        println!("Not counted, as they have no footprint yet: {}\n", offer.missing.join(", "));
+    }
     list(show);
     println!();
     for c in offer.choices.iter().chain(show_if_new(&offer.choices, show)) {

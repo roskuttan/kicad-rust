@@ -3,6 +3,7 @@
 use crate::ground::add_ground;
 use crate::layers::{told, with_planes};
 use ecad_board::{Board, EditError, Footprint, Layer};
+use ecad_classes::{Plan, Scope, plan};
 use ecad_geom::{MM, Pt, Rect};
 use ecad_roles::{Drawn, Roles};
 use ecad_sexpr::NodeId;
@@ -16,6 +17,8 @@ pub struct Ready {
     pub roles: Roles,
     /// How many copper layers it got and why, if that was open.
     pub layers: Option<String>,
+    /// What its fast signals get. The board goes by it, but no file is written yet.
+    pub signals: Plan,
     /// Nobody drew tracks on it.
     is_bare: bool,
 }
@@ -43,7 +46,11 @@ pub fn ready(
         }
     }
     let is_bare = board.tracks.is_empty() && board.vias.is_empty();
-    let mut ready = Ready { board, roles, layers, is_bare };
+    let signals = if is_bare { plan(&board, Scope::Open) } else { Plan::default() };
+    if !signals.is_empty() {
+        signals.try_on(&mut board);
+    }
+    let mut ready = Ready { board, roles, layers, signals, is_bare };
     // If there is an outline already, the parts are placed for the planes that there will be.
     let mut board = ready.board.clone();
     ready.add_ground(&mut board)?;
