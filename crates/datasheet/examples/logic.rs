@@ -1,7 +1,7 @@
 //! Compares logic parts with those in KiCad's libraries that do the same: which pins are inputs,
 //! outputs and supply. `logic FILE.pdf...`
 
-use ecad_library::pack::built_in;
+use ecad_library::pack::of_kicad;
 use ecad_package::{Density, Kind};
 use std::collections::HashMap;
 
@@ -36,7 +36,7 @@ fn kinds_of(text: &str) -> HashMap<String, &'static str> {
 }
 
 fn main() {
-    let pack = built_in();
+    let pack = of_kicad();
     let mut known: HashMap<String, Vec<(String, HashMap<String, &str>)>> = HashMap::new();
     for part in pack.symbols.iter().filter(|l| l.name.starts_with("74xx")).flat_map(|l| &l.parts) {
         if let (Some(f), Ok(text)) = (function(&part.name), pack.text(part)) {

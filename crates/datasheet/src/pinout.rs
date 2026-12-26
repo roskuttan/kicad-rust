@@ -197,9 +197,16 @@ pub(crate) fn phrases(page: &Page, taken: &[&Word]) -> Vec<Word> {
 /// What can be the name of a pin: everything but the numbers. Words such as `Strobe 1G` can have
 /// more room between them there, and `AV` and `CC` of one name can be written apart.
 fn candidates(phrases: &[Word], taken: &[&Word]) -> Vec<Word> {
+    // `(1)` points to a remark below.
+    let is_note = |t: &str| {
+        let inside = t.strip_prefix('(').and_then(|t| t.strip_suffix(')'));
+        inside.is_some_and(|t| t.bytes().all(|b| b.is_ascii_digit()))
+    };
     // Counters and memories have names such as `3`.
     let is_name = |p: &&Word| {
-        !taken.iter().any(|t| t.middle() == p.middle()) && p.text.chars().any(char::is_alphanumeric)
+        !taken.iter().any(|t| t.middle() == p.middle())
+            && p.text.chars().any(char::is_alphanumeric)
+            && !is_note(&p.text)
     };
     let mut all: Vec<Word> = phrases.iter().filter(is_name).cloned().collect();
     all.sort_by(|a, b| (a.turns, a.from).partial_cmp(&(b.turns, b.from)).unwrap_or(Equal));

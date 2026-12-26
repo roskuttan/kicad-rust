@@ -28,14 +28,15 @@ const PIECE: usize = 1 << 22;
 /// A damaged file must not fill the memory.
 const LONGEST: u64 = 1 << 28;
 
-/// The libraries that are part of the program.
-static BUILT_IN: &[u8] = include_bytes!("../data/parts.pack");
+/// KiCad's libraries.
+static KICAD: &[u8] = include_bytes!("../data/parts.pack");
+/// Parts made from the data sheets of their makers, see `docs/notes/datasheets.md`.
+static SHEETS: &[u8] = include_bytes!("../data/sheets.pack");
 
 /// A file of libraries.
 pub struct Pack {
-    bytes: &'static [u8],
-    /// Where each piece is.
-    pieces: Vec<(usize, usize)>,
+    /// Each still compressed.
+    pieces: Vec<&'static [u8]>,
     pub symbols: Vec<PackedLibrary>,
     pub footprints: Vec<PackedLibrary>,
 }
@@ -70,10 +71,19 @@ impl PackedLibrary {
     }
 }
 
-/// The libraries that are part of the program.
+/// The libraries that are part of the program: KiCad's, then those made from data sheets.
 pub fn built_in() -> &'static Pack {
     static PACK: OnceLock<Pack> = OnceLock::new();
-    PACK.get_or_init(|| Pack::open(BUILT_IN).expect("the program's own libraries are whole"))
+    PACK.get_or_init(|| {
+        let open = |bytes| Pack::open(bytes).expect("the program's own libraries are whole");
+        open(KICAD).and(open(SHEETS))
+    })
+}
+
+/// Only KiCad's libraries, to compare other parts with.
+pub fn of_kicad() -> &'static Pack {
+    static PACK: OnceLock<Pack> = OnceLock::new();
+    PACK.get_or_init(|| Pack::open(KICAD).expect("the program's own libraries are whole"))
 }
 
 fn broken() -> Error {
@@ -102,20 +112,33 @@ impl Pack {
         let mut next = |length: usize| {
             let from = at;
             at = from.checked_add(length).filter(|to| *to <= bytes.len()).ok_or_else(broken)?;
-            Ok((from, at))
+            Ok::<_, Error>((from, at))
         };
         let index = next(number(0)?)?;
-        let pieces = (0..count).map(|i| next(number(i + 2)?)).collect::<Result<Vec<_>>>()?;
+        let piece = |(from, to): (usize, usize)| &bytes[from..to];
+        let pieces = (0..count).map(|i| Ok(piece(next(number(i + 2)?)?)));
+        let pieces = pieces.collect::<Result<Vec<_>>>()?;
         let index = unpack(&bytes[index.0..index.1])?;
         let mut tables = index.split(TABLE);
         let mut table = || read_table(tables.next().unwrap_or(""), count);
-        Ok(Pack { bytes, pieces, symbols: table()?, footprints: table()? })
+        Ok(Pack { pieces, symbols: table()?, footprints: table()? })
     }
 
     /// The text of a piece, which has many parts.
     fn piece(&self, i: usize) -> Result<String> {
-        let (from, to) = self.pieces[i];
-        unpack(&self.bytes[from..to])
+        unpack(self.pieces[i])
+    }
+
+    /// Both as one, with the libraries of the other one last.
+    fn and(mut self, mut other: Pack) -> Pack {
+        let before = self.pieces.len();
+        for library in other.symbols.iter_mut().chain(&mut other.footprints) {
+            library.parts.iter_mut().for_each(|p| p.piece += before);
+        }
+        self.pieces.extend(other.pieces);
+        self.symbols.extend(other.symbols);
+        self.footprints.extend(other.footprints);
+        self
     }
 
     /// The file of a part.

@@ -476,6 +476,22 @@ pub struct Told {
 pub(crate) fn all_names(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for part in text.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+        // `CS# (~{CS})` says it twice.
+        let twice = part.split_once(' ').filter(|(a, b)| {
+            let bare = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+            b.contains('(') && bare(a) == bare(b)
+        });
+        let part = twice.map_or(part, |t| t.0);
+        // `DQ0 to DQn`, as the parts of a family have more or fewer.
+        let open = part.split_once(" to ").and_then(|(a, b)| {
+            let stem = b.trim().strip_suffix('n')?;
+            let is_same = a.trim().trim_end_matches(|c: char| c.is_ascii_digit()) == stem;
+            (is_same && !stem.is_empty()).then(|| format!("{stem}x"))
+        });
+        if let Some(all) = open {
+            out.push(all);
+            continue;
+        }
         // A range tells itself how many it has.
         let range = (2..=128).find_map(|n| names(part, n).filter(|_| !part.contains(',')));
         match range {

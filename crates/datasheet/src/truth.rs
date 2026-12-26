@@ -128,16 +128,28 @@ fn table(all: &[Word], title: &Word, page: usize, out: &mut Vec<Told>) {
             && left.is_some_and(|l| (l - inputs[0]).abs() < 12.0)
     });
     // Headings can stand too far at the left. Then an enable is among the outputs.
-    let first = first.filter(|&f| {
-        let is = |all: &[&str]| pins[f..].iter().any(|p| all.contains(&core(&p.text).as_str()));
-        !(is(&["Y", "Q", "O", "~{Y}", "~{Q}", "~{O}"])
-            && is(&[
-                "A", "B", "C", "D", "J", "K", "S", "G", "~{G}", "OE", "~{OE}", "CK", "CP", "LE",
-            ]))
+    let has = |from: usize, all: &[&str]| {
+        pins[from..].iter().any(|p| all.contains(&core(&p.text).as_str()))
+    };
+    let first = first.filter(|&f| !(has(f, &OUTPUTS) && has(f, &INPUTS)));
+    let is_port = over.iter().chain(&pins).any(|p| {
+        let t = p.text.to_lowercase();
+        t.contains("port") || t.contains("bus")
     });
+    // Without good headings, the usual names tell. Comparators have inputs P and Q.
+    let usual = |p: &Word| {
+        let name = core(&p.text);
+        match () {
+            () if first.is_some() || is_port || has(0, &["P"]) || !has(0, &OUTPUTS) => None,
+            () if OUTPUTS.contains(&name.as_str()) => Some("Output"),
+            () if INPUTS.contains(&name.as_str()) => Some("Input"),
+            () => None,
+        }
+    };
     for (k, p) in pins.iter().enumerate() {
         // `Input A`
-        let kind = side(p).or(first.map(|f| if k < f { "Input" } else { "Output" }));
+        let kind =
+            side(p).or(first.map(|f| if k < f { "Input" } else { "Output" })).or_else(|| usual(p));
         let kind = match kind {
             Some("Output") if has_off => "3-state output",
             k => k.unwrap_or_default(),
@@ -166,6 +178,12 @@ fn index(name: &str) -> Option<u32> {
     let t = t.trim_end_matches('}');
     t[t.trim_end_matches(|c: char| c.is_ascii_digit()).len()..].parse().ok()
 }
+
+const OUTPUTS: [&str; 6] = ["Y", "Q", "O", "~{Y}", "~{Q}", "~{O}"];
+const INPUTS: [&str; 24] = [
+    "A", "B", "C", "D", "J", "K", "S", "G", "~{G}", "E", "~{E}", "OE", "~{OE}", "CK", "~{CK}",
+    "CP", "CLK", "~{CLK}", "LE", "~{LE}", "CLR", "~{CLR}", "PR", "~{PR}",
+];
 
 /// Short names, and the words that tables write for them.
 const WORDS: [(&[&str], &str); 7] = [
@@ -204,6 +222,17 @@ pub fn find<'a>(told: &'a [Told], drawn: &str) -> Option<&'a Told> {
         })
 }
 
+/// `3-State Output Enable Inputs` are inputs, `Side A Inputs or 3-State Outputs` go both ways.
+fn kind_of(about: &str) -> &'static str {
+    let t = about.to_lowercase();
+    let has = |all: &[&str]| all.iter().any(|w| t.contains(w));
+    match () {
+        () if has(&["enable", "select", "clock", "reset", "clear"]) => "Input",
+        () if has(&["input"]) && has(&["output"]) => "I/O",
+        () => "",
+    }
+}
+
 /// Lists below `Pin Names`, without lines around them: `D0 - D7   Data Inputs`.
 fn listed(pages: &[Page]) -> Vec<Told> {
     let mut out = Vec::new();
@@ -225,16 +254,18 @@ fn listed(pages: &[Page]) -> Vec<Told> {
                 let mut line = line.to_vec();
                 line.sort_by(|a, b| a.from.total_cmp(&b.from));
                 let is_near = line[0].base - last < 2.2 * line[0].size;
-                let [name, about, ..] = line[..] else { break };
+                let [name, first, ..] = line[..] else { break };
+                let about: Vec<&str> = line[1..].iter().map(|w| w.text.as_str()).collect();
+                let about = about.join(" ");
                 let is_name = name.text.starts_with(|c: char| c.is_ascii_uppercase() || c == '~');
-                if !is_near || !is_name || name.text.len() > 24 || about.from - name.to < 5.0 {
+                if !is_near || !is_name || name.text.len() > 24 || first.from - name.to < 5.0 {
                     break;
                 }
                 last = line[0].base;
                 found.push(Told {
-                    names: names(&name.text.replace(' ', "")),
-                    kind: String::new(),
-                    about: about.text.clone(),
+                    names: names(&name.text),
+                    kind: kind_of(&about).to_owned(),
+                    about,
                     page: i + 1,
                 });
             }

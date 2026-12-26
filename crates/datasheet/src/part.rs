@@ -84,12 +84,15 @@ fn told(about: &str) -> Option<Kind> {
     let (into, out) = (first.find("INPUT"), first.find("OUTPUT"));
     Some(match (into, out) {
         _ if has(&["NO CONNECT", "NOT CONNECTED"]) => Kind::NoConnect,
+        // `3-State Output: Enable Input`
+        _ if has(&["ENABLE INPUT", "OUTPUT ENABLE", "OUTPUT: ENABLE"]) => Kind::Input,
         _ if has(&["INPUT/OUTPUT", "BIDIRECTIONAL", "BI-DIRECTIONAL", "I/O"]) => Kind::Both,
         _ if has(&["OPEN DRAIN", "OPEN-DRAIN", "OPEN COLLECTOR"]) => Kind::OpenCollector,
         _ if has(&["GROUND"]) && is_short => Kind::PowerIn,
         _ if has(&["SUPPLY"]) && is_short && out.is_none() => Kind::PowerIn,
         (Some(i), Some(o)) if i < o => Kind::Input,
         (Some(_), None) => Kind::Input,
+        (_, Some(_)) if has(&["3-STATE", "TRI-STATE", "THREE-STATE"]) => Kind::TriState,
         (_, Some(_)) => Kind::Output,
         _ => return None,
     })
@@ -114,12 +117,18 @@ fn split(name: &str) -> (String, Vec<String>) {
     (name, Vec::new())
 }
 
+/// `~{CS}`, `/CS` and `CS#` without what says that they are active when low.
+fn bare(name: &str) -> &str {
+    let inside = name.strip_prefix("~{").and_then(|t| t.strip_suffix('}'));
+    inside.unwrap_or(name).trim_start_matches('/').trim_end_matches('#')
+}
+
 /// Whether two names are the same pin. Tables and drawings both leave out some of many uses.
 fn is_same(row: &RawPin, drawn: &str) -> bool {
     let (name, whole) = (drawn, plain(drawn));
     // One row for `VDDVx`, or for `GPx`.
-    let any = row.name.strip_suffix('x').filter(|s| s.len() > 1 && !s.contains('/'));
-    if let Some(rest) = any.and_then(|s| drawn.strip_prefix(s))
+    let any = bare(&row.name).strip_suffix('x').filter(|s| !s.is_empty() && !s.contains('/'));
+    if let Some(rest) = any.and_then(|s| bare(drawn).strip_prefix(s))
         && (1..=3).contains(&rest.len())
         && rest.bytes().all(|b| b.is_ascii_digit())
     {
@@ -188,8 +197,9 @@ fn by_name(told: &[Told], number: &str, drawn: &str) -> (Pin, Sure) {
     let mine = plain(drawn);
     let all = || told.iter().flat_map(|t| t.names.iter().map(move |n| (t, n)));
     let found = all().find(|(_, n)| plain(n) == mine && !mine.is_empty());
-    let found =
-        found.or_else(|| all().find(|(t, n)| plain(n).len() > 1 && is_same(&row(t, n), drawn)));
+    let found = found.or_else(|| {
+        all().find(|(t, n)| (plain(n).len() > 1 || n.ends_with('x')) && is_same(&row(t, n), drawn))
+    });
     match found {
         // The drawing tells `INA+` from `INA-`, which look alike without their signs.
         Some((t, _)) => (from_row(number, &row(t, &clean(drawn))), Sure::Named),
@@ -287,11 +297,66 @@ pub fn read(pages: &[crate::Page]) -> Vec<Part> {
     let mut out = parts(&lists, &told, &drawings);
     let truth = crate::truth::read(pages);
     out.iter_mut().for_each(|p| confirm(p, &truth, pages));
+    out.iter_mut().for_each(ports);
+    for (pin, _) in out.iter_mut().flat_map(|p| &mut p.pins) {
+        if let Some(name) = without_words(&pin.name) {
+            pin.name = name.to_owned();
+        }
+    }
     let text = metal_text(pages);
     for part in &mut out {
         connect_metal(part, &text);
     }
     out
+}
+
+/// `Strobe 1G` and `Select Input A` are the pins 1G and A.
+fn without_words(name: &str) -> Option<&str> {
+    let (words, last) = name.rsplit_once(' ')?;
+    let is_word = |w: &str| w.len() > 3 && w.chars().all(|c| c.is_ascii_alphabetic());
+    let is_name = last.len() < 7
+        && last.chars().any(|c| c.is_ascii_uppercase())
+        && !last.chars().any(|c| c.is_ascii_lowercase());
+    (words.split(' ').all(is_word) && is_name).then_some(last)
+}
+
+/// The ports of controllers, `P05` and `PA3`, go both ways where the sheet says nothing else.
+fn ports(part: &mut Part) {
+    let is_port = |name: &str| {
+        let Some(rest) = name.split('/').next().and_then(|n| n.strip_prefix('P')) else {
+            return false;
+        };
+        let digits = rest.trim_start_matches(|c: char| c.is_ascii_uppercase());
+        (2..5).contains(&rest.len())
+            && rest.len() - digits.len() < 2
+            && !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+    };
+    if part.pins.iter().filter(|p| is_port(&p.0.name)).count() < 10 {
+        return;
+    }
+    // `D10 / P1_2` has the port last.
+    for (pin, _) in &mut part.pins {
+        let mut all: Vec<String> = pin.name.split('/').map(|n| n.trim().to_owned()).collect();
+        if let Some(at) = all.iter().position(|n| is_port(n)).filter(|_| all.len() > 1) {
+            pin.name = all.remove(at);
+            all.retain(|n| !n.is_empty());
+            pin.alternates.splice(0..0, all);
+        }
+        // One line can go over several names.
+        let one = |n: &String| match n.strip_prefix("~{").and_then(|t| t.strip_suffix('}')) {
+            Some(t) if t.contains([' ', '/']) => {
+                t.split([' ', '/']).filter(|t| !t.is_empty()).map(|t| format!("~{{{t}}}")).collect()
+            }
+            _ => vec![n.clone()],
+        };
+        pin.alternates = pin.alternates.iter().flat_map(one).collect();
+    }
+    for (pin, _) in part.pins.iter_mut().filter(|p| p.0.kind == Kind::Passive) {
+        if is_port(&pin.name) {
+            pin.kind = Kind::Both;
+        }
+    }
 }
 
 /// Logic parts often have no list of pins. The table of functions names them once more, and the

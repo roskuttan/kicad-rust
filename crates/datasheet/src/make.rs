@@ -63,7 +63,19 @@ fn names_in(text: &str) -> Vec<String> {
 /// The parts that the data sheet is about: from the top of its first page, or else what stands at
 /// the top of most pages.
 pub fn names(pages: &[Page]) -> Vec<String> {
-    let all = names_of_title(pages);
+    let mut all: Vec<String> = Vec::new();
+    for name in names_of_title(pages) {
+        // `HD74AC107/HD74ACT107` are two, `RL78/G13` is one.
+        let two: Vec<&str> = name.split('/').collect();
+        let is_two =
+            two.len() > 1 && two.iter().all(|t| t.len() > 5 && t.get(..3) == two[0].get(..3));
+        let more = if is_two { two } else { vec![name.as_str()] };
+        for one in more {
+            if !all.iter().any(|a| a == one) {
+                all.push(one.to_owned());
+            }
+        }
+    }
     if !all.is_empty() {
         return all;
     }
@@ -182,11 +194,13 @@ fn doubts(part: &Part) -> Vec<String> {
     let signals: Vec<&Pin> = drawn
         .map(|(p, _)| p)
         .filter(|p| !p.name.is_empty() && !matches!(p.kind, Kind::PowerIn | Kind::NoConnect))
+        .filter(|p| !p.name.to_uppercase().contains("REF"))
         .collect();
     let twice = signals.iter().enumerate().find_map(|(i, a)| {
-        let mut same = signals[i + 1..].iter().filter(|b| a.name == b.name);
+        let same = |b: &&&Pin| a.name == b.name;
         // Some drawings give all inputs one name.
-        same.next().filter(|_| same.count() < 2).map(|b| (a, b))
+        let is_pair = signals.iter().filter(same).count() == 2;
+        signals[i + 1..].iter().find(same).filter(|_| is_pair).map(|b| (a, b))
     });
     if let Some((a, b)) = twice {
         out.push(format!("pins {} and {} have the same name {}", a.number, b.number, a.name));

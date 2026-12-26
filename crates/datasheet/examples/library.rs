@@ -6,9 +6,9 @@
 use ecad_datasheet::make::{Ready, parts_sold};
 use ecad_datasheet::pinout::plain;
 use ecad_datasheet::sold::{self, Sold};
-use ecad_library::pack::built_in;
+use ecad_library::pack::of_kicad;
 use ecad_package::{Density, Symbol};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -23,7 +23,8 @@ struct Found {
 
 /// A name to compare. Without its line, `~{Q}` would be the same as `Q`.
 fn with_line(name: &str) -> String {
-    let line = if name.contains("~{") { "!" } else { "" };
+    let is_low = name.contains("~{") || name.starts_with('/') || name.ends_with('#');
+    let line = if is_low { "!" } else { "" };
     format!("{line}{}", plain(name))
 }
 
@@ -57,7 +58,7 @@ fn pins_of(text: &str) -> HashMap<String, String> {
 /// Whether KiCad has a symbol for this part with the same pins.
 fn is_in_kicad(part: &Ready, by_name: &HashMap<String, Vec<(usize, usize)>>) -> bool {
     let name = part.name.to_uppercase();
-    let pack = built_in();
+    let pack = of_kicad();
     let mine = pins(part);
     by_name.get(&name).into_iter().flatten().any(|&(l, p)| {
         let Ok(text) = pack.text(&pack.symbols[l].parts[p]) else { return false };
@@ -103,12 +104,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Two sheets that have the same pins were both read right. A newer edition of one sheet is no
     // second sheet, so it has to be about another part.
-    let mut sheets: HashMap<Pins, BTreeSet<&str>> = HashMap::new();
+    let mut sheets: HashMap<Pins, Vec<(&str, &str)>> = HashMap::new();
     for f in &all {
-        sheets.entry(pins(&f.part)).or_default().insert(&f.part.name);
+        sheets.entry(pins(&f.part)).or_default().push((&f.part.name, &f.sheet));
     }
+    let is_elsewhere = |f: &Found| {
+        sheets[&pins(&f.part)].iter().any(|(name, sheet)| *name != f.part.name && *sheet != f.sheet)
+    };
     let mut by_name: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
-    for (l, library) in built_in().symbols.iter().enumerate() {
+    for (l, library) in of_kicad().symbols.iter().enumerate() {
         for (p, part) in library.parts.iter().enumerate() {
             by_name.entry(part.name.to_uppercase()).or_default().push((l, p));
         }
@@ -120,12 +124,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = Path::new(&folder);
     let packages = root.join("footprints/Sheet_Packages.pretty");
     std::fs::create_dir_all(&packages)?;
+    // Two packages can differ only in what their names don't say, such as the leads.
+    let mut written: HashMap<String, Vec<String>> = HashMap::new();
     for f in &all {
         let p = &f.part;
         let is_good = if p.open.is_empty() {
             twice += 1;
             true
-        } else if is_read_once(p) && p.pins.len() > 3 && sheets[&pins(p)].len() > 1 {
+        } else if is_read_once(p) && p.pins.len() > 3 && is_elsewhere(f) {
             others += 1;
             true
         } else if is_read_once(p) && is_in_kicad(p, &by_name) {
@@ -148,13 +154,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         sold_now += usize::from(p.is_sold);
+        let same = written.entry(footprint.name.clone()).or_default();
+        let at = same.iter().position(|t| *t == footprint.text).unwrap_or_else(|| {
+            same.push(footprint.text.clone());
+            same.len() - 1
+        });
+        let (mut package, mut text) = (footprint.name.clone(), footprint.text.clone());
+        if at > 0 {
+            package = format!("{package}_{}", at + 1);
+            text = text.replace(&format!("\"{}\"", footprint.name), &format!("\"{package}\""));
+        }
+        let old = if p.is_listed && !p.is_sold { " (no longer made)" } else { "" };
         let made = Symbol {
             name: name.clone(),
             pins: p.pins.clone(),
             reference: String::new(),
-            description: f.title.clone(),
+            description: format!("{}{old}", f.title).trim().to_owned(),
             keywords: [f.group.replace(" / ", " "), p.orders.join(" ")].join(" "),
-            footprint: format!("Sheet_Packages:{}", footprint.name),
+            footprint: format!("Sheet_Packages:{package}"),
             datasheet: format!("https://www.renesas.com/document/dst/{}", f.sheet),
         }
         .make()
@@ -162,7 +179,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let to = root.join(format!("symbols/{library}.kicad_symdir"));
         std::fs::create_dir_all(&to)?;
         std::fs::write(to.join(format!("{name}.kicad_sym")), &made.text)?;
-        std::fs::write(packages.join(format!("{}.kicad_mod", footprint.name)), &footprint.text)?;
+        std::fs::write(packages.join(format!("{package}.kicad_mod")), &text)?;
         *libraries.entry(library).or_default() += 1;
     }
     let table = |kind: &str, of: &str, names: &mut dyn Iterator<Item = (String, String)>| {
