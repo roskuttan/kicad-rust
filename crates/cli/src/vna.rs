@@ -1,6 +1,7 @@
 use ecad_advice::Advisor;
 use ecad_antenna::{Antenna, Band, Case, Found, Model, Options, Seen, coils, find};
 use ecad_board::{Board, NetId};
+use ecad_noise::limits;
 use ecad_roles::PadRef;
 use ecad_rules::Rules;
 use ecad_shape::Places;
@@ -26,6 +27,7 @@ struct Wanted<'a> {
     case: Option<f64>,
     step: Option<f64>,
     tolerances: bool,
+    harmonics: bool,
     /// Inside the chip of a coil, in farads.
     chip: Option<f64>,
 }
@@ -55,6 +57,7 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
             "--step" => wanted.step = Some(number(next("a length in mm")?)?),
             "--chip" => wanted.chip = Some(number(next("the capacitor inside the chip in pF")?)? * 1e-12),
             "--tolerances" => wanted.tolerances = true,
+            "--harmonics" => wanted.harmonics = true,
             _ if o.starts_with("--") => return Err(format!("unknown option {o}").into()),
             _ => wanted.places.push(o),
         }
@@ -324,10 +327,17 @@ fn antenna(
         to = to.max(m.hertz[m.hertz.len() - 1].min(2.2 * middle));
     }
     let case = wanted.case.map(|away| Case::plastic(away, 1.5));
-    let options = Options { from, to, step: wanted.step, case: [case, None], surface: ecad_channel::SURFACE };
+    let options = Options {
+        from,
+        to,
+        step: wanted.step,
+        case: [case, None],
+        surface: ecad_channel::SURFACE,
+        listen: vec![middle],
+    };
     let what = board.nets[a.net.0 as usize].trim_start_matches('/');
     println!("{name} on {what}, for {:.0} to {:.1} MHz{}", band[0] / 1e6, band[1] / 1e6, if is_guess { " (a guess; --band changes it)" } else { "" });
-    let model = Model::new(advisor, board, a, options)?;
+    let model = Model::new(advisor, board, a, options.clone())?;
     model.remarks.iter().for_each(|r| println!("  {r}."));
     let seen = model.solve(&mut |_| true);
     let (at, least) = dip(&seen.hertz, &seen.back);
@@ -346,8 +356,20 @@ fn antenna(
         println!("  It is too {is} for this band: make it about {:.0} % {make}, or match it:", far.abs() * 100.0);
     }
     advise(board, &on);
+    // Of what gets in, not of what is offered.
+    let entered = |hertz: f64| 1.0 - measured.at(hertz).map_or(0.0, |s| s.at(0, 0).magnitude().powi(2)).min(0.99);
+    if let Some(f) = seen.far.first() {
+        println!(
+            "  Of what gets in, {:.0} % go out into the air and the rest warms the board; {:+.1} dBi in the strongest direction",
+            (f.out / entered(f.hertz) * 100.0).min(100.0),
+            10.0 * (f.gain / entered(f.hertz)).log10(),
+        );
+    }
+    if wanted.harmonics {
+        harmonics(advisor, board, a, &options, band)?;
+    }
     if wanted.tolerances {
-        tolerances(advisor, board, a, options, at)?;
+        tolerances(advisor, board, a, &options, at)?;
     }
     println!("  How sure: against published antennas that were measured, the frequency was off by {OFF}.");
     println!("  How deep the match is can't be promised on a small board: a cable or a hand on it is part of the");
@@ -402,10 +424,11 @@ fn advise(board: &Board, on: &Radio) {
 }
 
 /// The same with the insulation as far off as boards are.
-fn tolerances(advisor: &Advisor, board: &Board, a: &Antenna, options: Options, at: f64) -> Result<()> {
+fn tolerances(advisor: &Advisor, board: &Board, a: &Antenna, options: &Options, at: f64) -> Result<()> {
+    let options = Options { listen: Vec::new(), ..options.clone() };
     let mut found = Vec::new();
     for by in [0.95, 1.05] {
-        let mut model = Model::new(advisor, board, a, options)?;
+        let mut model = Model::new(advisor, board, a, options.clone())?;
         model.flat.layers.iter_mut().filter(|l| l.permittivity > 3.0).for_each(|l| l.permittivity *= by);
         let seen: Seen = model.solve(&mut |_| true);
         found.push(dip(&seen.hertz, &seen.back).0);
@@ -415,5 +438,39 @@ fn tolerances(advisor: &Advisor, board: &Board, a: &Antenna, options: Options, a
         (found[0] - at) / 1e6,
         (found[1] - at) / 1e6,
     );
+    Ok(())
+}
+
+/// How well the antenna sends the overtones of its chip, and so how weak those have to be.
+fn harmonics(advisor: &Advisor, board: &Board, a: &Antenna, options: &Options, band: [f64; 2]) -> Result<()> {
+    let middle = (band[0] * band[1]).sqrt();
+    let listen = vec![2.0 * middle, 3.0 * middle];
+    let options = Options { from: 1.9 * middle, to: 3.1 * middle, listen, ..options.clone() };
+    let seen = Model::new(advisor, board, a, options)?.solve(&mut |_| true);
+    println!("  Overtones: a chip makes its frequency two and three times over, too, and the antenna sends them");
+    // 47 CFR 15.247 and EN 300 328 are for these bands only.
+    let is_fcc = band[0] >= 902e6 && band[1] <= 928e6 || band[0] >= 2400e6 && band[1] <= 2483.5e6;
+    let is_eu = band[0] >= 2400e6 && band[1] <= 2483.5e6;
+    for (f, times) in seen.far.iter().zip([2.0, 3.0]) {
+        let gain = 10.0 * f.gain.max(1e-9).log10();
+        println!("    {:.2} GHz: {gain:+.1} dBi as it is, without the parts that match it", f.hertz / 1e9);
+        if is_fcc {
+            let ends = band.map(|b| b * times);
+            match limits::is_kept_free(ends[0], ends[1]).then(|| limits::Rule::Fcc.at(f.hertz)).flatten() {
+                Some(most) => {
+                    let most = limits::power(most);
+                    println!("      FCC 15.205 keeps this band free: {most:.1} dBm may go out on average, so the chip may give {:.0} dBm", most - gain);
+                }
+                None => println!("      FCC 15.247: at least 20 dB below the signal itself"),
+            }
+        }
+        if is_eu {
+            println!("      EN 300 328: -30 dBm may go out, so the chip may give {:.0} dBm", -30.0 - gain);
+        }
+    }
+    if !is_fcc && !is_eu {
+        println!("    What is allowed there depends on the band and the country; no limit is built in for this one yet");
+    }
+    println!("    What your chip gives is in its data sheet. If that is more, a low-pass between chip and antenna helps.");
     Ok(())
 }

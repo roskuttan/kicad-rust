@@ -880,6 +880,7 @@ dependencies = [
  "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
+ "ecad-noise",
  "ecad-outline",
  "ecad-package",
  "ecad-paper",
@@ -1332,6 +1333,26 @@ dependencies = [
  "ecad-scene",
  "ecad-schematic",
  "ecad-sexpr",
+ "rayon",
+]
+
+[[package]]
+name = "ecad-noise"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-board",
+ "ecad-channel",
+ "ecad-fields",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-sim",
+ "ecad-wave",
  "rayon",
 ]
 

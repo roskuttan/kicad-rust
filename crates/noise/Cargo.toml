@@ -1,0 +1,28 @@
+[package]
+name = "ecad-noise"
+description = "What a board sends out by accident: which signal, by which way, and how that stands to the limits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-advice.workspace = true
+ecad-board.workspace = true
+ecad-channel.workspace = true
+ecad-geom.workspace = true
+ecad-intent.workspace = true
+ecad-poly.workspace = true
+ecad-roles.workspace = true
+ecad-shape.workspace = true
+ecad-signal.workspace = true
+ecad-sim.workspace = true
+ecad-wave.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+ecad-fields.workspace = true
+ecad-rules.workspace = true
+
+[lints]
+workspace = true
