@@ -177,7 +177,7 @@ impl App {
         let of_reason =
             |ui: &mut Ui, b: &Because| ui.wrapped(&b.says, w - SIGN, 12, body).len() as f32;
         let counts: Vec<f32> = reasons.iter().map(|b| of_reason(&mut self.ui, b)).collect();
-        let is_working = why.as_ref().is_some_and(Why::is_working);
+        let is_working = why.as_ref().is_some_and(|w| w.is_working() && w.is_empty());
         let judged = why.as_ref().and_then(|w| w.judged.as_ref());
         let shown = judged.map_or(&[][..], |j| &j.flaws[why.as_ref().map_or(0, |w| w.from)..]);
         let shown = &shown[..shown.len().min(FEW)];

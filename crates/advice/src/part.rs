@@ -242,11 +242,9 @@ impl Parts<'_> {
             ))
         } else if nano <= FAR {
             good(format!(
-                "{} from {to}, it helps to steady {supply} there: {} nH in the way, and up to {} \
-                 are fine.",
+                "{} from {to}, it helps to steady {supply} there: {}.",
                 capital(&long(away)),
-                number(nano, 1),
-                number(FAR, 0)
+                in_the_way(nano, FAR)
             ))
         } else {
             unknown(format!(
@@ -266,11 +264,10 @@ impl Parts<'_> {
             false => "The quick bursts of current come from it, so it has to be close",
         };
         let says = format!(
-            "{} from {} on {supply}. {what}: {} nH in the way, and up to {} are fine.",
+            "{} from {} on {supply}. {what}: {}.",
             capital(&long(near.away)),
             self.advisor.pin(rail.pin),
-            number(near.inductance, 1),
-            number(limit, 0)
+            in_the_way(near.inductance, limit)
         );
         Because { marks: self.line(rail.pin, near.pad), ..good(says) }
     }
@@ -468,11 +465,7 @@ impl Parts<'_> {
         if let Some((rail, near)) = worst {
             let limit = if rail.is_switching { FAR_FOR_SWITCHING } else { FAR };
             let (name, supply) = (self.name(near.pad.part), self.advisor.name(rail.net));
-            let way = format!(
-                "{} nH in the way, and up to {} are fine",
-                number(near.inductance, 1),
-                number(limit, 0)
-            );
+            let way = in_the_way(near.inductance, limit);
             let away = long(near.away);
             let says = match fine {
                 1 => format!("{name} steadies {supply} for it from {away} away: {way}."),
@@ -641,4 +634,13 @@ impl Parts<'_> {
         (!names.is_empty()).then(|| fact(format!("{} {verb} close by to serve it.", list(&names))))
     }
 
+}
+
+/// How much inductance is between a capacitor and its chip. A little more than the limit can be the
+/// error of the estimate.
+fn in_the_way(nano: f64, limit: f64) -> String {
+    if nano > limit {
+        return format!("about {} nH in the way, the most that is fine", number(limit, 0));
+    }
+    format!("{} nH in the way, and up to {} are fine", number(nano, 1), number(limit, 0))
 }
