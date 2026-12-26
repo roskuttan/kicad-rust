@@ -91,7 +91,7 @@ All from the schematic alone, before / now:
 - Everything is connected on all of them. The repeated sheets gain because a channel may now be turned on its own.
 - Copper that hangs on one pin only and leads nowhere is taken away by an area that no zone fills (`drop_dead_ends` in `spokes.rs`), if the pin has too few spokes otherwise. One pin of One-Air-Max needed it. A via was tried first, but there was no ground on the other side to lead to.
 - **Checked with KiCad 11** (`pcb drc --severity-error`): no error and nothing open on CM5 carrier, StickHub, multichannel_mixer, pic_programmer, complex_hierarchy and ecc83-pp. One-Air-Max has 24, the same as we find, each one between two things of the same given footprint (F2, Q1, Q2, U6).
-- The CM5 carrier had two faults of the router in earlier runs and none in this one. Its layout differs a little from run to run of the code, so they may come back.
+- The CM5 carrier had two faults of the router in earlier runs and none in this one. The two versions of the code gave slightly different tracks, so they may come back.
 - One run each. Other layouts of the same board differ by several percent.
 
 ## Next
