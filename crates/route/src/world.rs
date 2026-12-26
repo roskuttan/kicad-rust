@@ -291,6 +291,24 @@ impl<'a> World<'a> {
         self.slot(id).is_some()
     }
 
+    /// Whether a branch shows something.
+    pub fn shows(&self, node: NodeId, id: ItemId) -> bool {
+        match self.owner(id) {
+            None => false,
+            Some(ROOT) => !self.is_hidden(node, id),
+            Some(_) => {
+                let item = self.item(id);
+                let near = item.shape_on(item.layers.start).bounds();
+                let mut is_there = false;
+                self.node(node).index.visit(&near, item.layers, |found| {
+                    is_there |= found == id;
+                    !is_there
+                });
+                is_there
+            }
+        }
+    }
+
     /// The item, also if the number stands for its hole.
     pub fn item(&self, id: ItemId) -> &Item {
         match self.slot(id) {

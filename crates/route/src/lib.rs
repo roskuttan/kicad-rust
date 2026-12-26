@@ -48,6 +48,7 @@ mod slide;
 #[cfg(test)]
 mod tests;
 mod together;
+mod tips;
 mod trail;
 mod triangle;
 mod tune;

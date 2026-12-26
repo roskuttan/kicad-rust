@@ -3,9 +3,10 @@
 use crate::item::{Item, Kinds, Net};
 use crate::world::{ItemId, NodeId, ROOT, World};
 use ecad_geom::{Nm, Pt};
+use ecad_poly::Segment;
 use ecad_shape::Shape;
 use std::cell::RefCell;
-use crate::seg::distance;
+use crate::seg::{between, distance, dot, seg};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -208,6 +209,34 @@ pub fn place_of(item: &Item) -> Pt {
 /// Whether a track can be joined to something.
 pub fn is_joining(item: &Item) -> bool {
     (item.kind != Kinds::SOLID || item.routable) && !item.traits.is_virtual
+}
+
+/// Cuts a track in two. The point has to be on it, give or take what rounding does.
+pub fn split(world: &mut World, node: NodeId, id: ItemId, p: Pt) -> Option<Vec<ItemId>> {
+    let old = world.item(id).clone();
+    let Segment { a, b } = old.ends();
+    if old.kind != Kinds::SEGMENT || a == p || b == p {
+        return None;
+    }
+    let (ab, ap) = (between(a, b), between(a, p));
+    let along = dot(ab, ap);
+    if along <= 0 || along >= dot(ab, ab) || seg(a, b).distance_to(p) > 2 {
+        return None;
+    }
+    let half = |a: Pt, b: Pt| {
+        let mut new = Item::segment(seg(a, b), old.width(), old.net, old.layers.start);
+        new.source = old.source.or(old.parent);
+        new.marker = old.marker;
+        new
+    };
+    world.remove(node, id);
+    let new = [half(a, p), half(p, b)].into_iter();
+    Some(new.filter_map(|new| world.add_track(node, new)).collect())
+}
+
+/// Cuts a track in two where another one is joined to it.
+pub fn split_at(world: &mut World, node: NodeId, p: Pt, layer: i16, net: Net) {
+    here(world, node, p, layer, net).into_iter().any(|id| split(world, node, id, p).is_some());
 }
 
 /// The things of a net that have copper at a point.

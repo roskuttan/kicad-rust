@@ -12,7 +12,8 @@ use crate::carry::taps;
 use crate::chain::Chain;
 use crate::dir::{CornerMode, Dir};
 use crate::item::{Item, Kinds, Layers, Net, Thing};
-use crate::joints::{Cluster, Island, Joints, here, is_fixed, place_of};
+use crate::joints::{Cluster, Island, Joints, here, is_fixed, place_of, split_at};
+use crate::tips::trim;
 use crate::line::Line;
 use crate::optimize::{Effort, Optimizer};
 use crate::seg::{between, box_of, distance, dot, seg};
@@ -574,53 +575,10 @@ impl Mend {
 
     /// Takes away tracks that lead nowhere now.
     fn cut_tips(&mut self, world: &mut World, node: NodeId) {
-        let mut tips = std::mem::take(&mut self.tips);
-        while let Some((p, layer, net)) = tips.pop() {
-            let all = here(world, node, p, layer, net);
-            // A via with something on one layer only joins nothing.
-            if let Some(&via) = all.iter().find(|&&id| world.item(id).is_via()) {
-                let (layers, p) = (world.item(via).layers, world.item(via).pos);
-                let mut joined: Vec<(i16, ItemId)> = Vec::new();
-                for layer in layers.iter().filter(|&l| l < self.layers) {
-                    let others = here(world, node, p, layer, net).into_iter().filter(|&o| o != via);
-                    joined.extend(others.map(|o| (layer, o)));
-                }
-                let is_on_plane = !self.joints.islands_at(world, world.item(via)).is_empty();
-                let is_useless = joined.iter().all(|j| j.0 == joined[0].0);
-                if is_useless && !is_on_plane && !world.item(via).is_locked() {
-                    if std::env::var_os("MEND").is_some() { println!("        CUT VIA {p:?} {joined:?}"); }
-                    world.remove(node, via);
-                    tips.extend(joined.first().map(|j| (p, j.0, net)));
-                }
-                continue;
-            }
-            let [id] = *all else { continue };
-            let item = world.item(id);
-            if item.is_locked() || !self.joints.at_point(world, p, layer, net).is_empty() {
-                continue;
-            }
-            let Segment { a, b } = item.ends();
-            if !item.is_track() || (a != p && b != p) {
-                continue;
-            }
-            // Only as far as the first thing that is joined to it.
-            let line = world.item_line(id);
-            let taps = taps(world, node, &line, &|other| other != id);
-            let first = taps.into_iter().min_by_key(|&t| distance(t, p));
-            let end = if a == p { b } else { a };
-            if let Some(tap) = first.filter(|&t| t != end) {
-                split_at(world, node, tap, layer, net);
-                let all = here(world, node, p, layer, net);
-                let [part] = *all else { continue };
-                if part != id {
-                    world.remove(node, part);
-                }
-                continue;
-            }
-            if std::env::var_os("MEND").is_some() { println!("        CUT {:?} {:?}", net, world.item(id).ends()); }
-            world.remove(node, id);
-            tips.push((end, layer, net));
-        }
+        let tips = std::mem::take(&mut self.tips);
+        let all = tips.into_iter().flat_map(|(p, layer, net)| here(world, node, p, layer, net));
+        let all: Vec<ItemId> = all.collect();
+        trim(&self.joints, world, node, all);
     }
 
     fn via_size(&self, world: &World, net: Net) -> Option<(Nm, Nm)> {
@@ -657,35 +615,6 @@ fn close_to(world: &World, node: NodeId, line: &Line) -> Vec<u64> {
 fn part_way(a: Pt, b: Pt, part: i32, parts: i32) -> Pt {
     let along = |a: Nm, b: Nm| a + ((b - a) as i64 * part as i64 / parts as i64) as Nm;
     pt(along(a.x, b.x), along(a.y, b.y))
-}
-
-/// Cuts a track in two where another one is joined to it.
-fn split_at(world: &mut World, node: NodeId, p: Pt, layer: i16, net: Net) {
-    let all = here(world, node, p, layer, net);
-    // It is on the middle of the track, give or take what rounding does.
-    let hits = all.into_iter().find(|&id| {
-        let item = world.item(id);
-        let Segment { a, b } = item.ends();
-        if item.kind != Kinds::SEGMENT || a == p || b == p {
-            return false;
-        }
-        let (ab, ap) = (between(a, b), between(a, p));
-        let long = dot(ab, ab);
-        let along = dot(ab, ap);
-        along > 0 && along < long && seg(a, b).distance_to(p) <= 2
-    });
-    let Some(id) = hits else { return };
-    let old = world.item(id).clone();
-    let Segment { a, b } = old.ends();
-    let half = |a: Pt, b: Pt| {
-        let mut new = Item::segment(seg(a, b), old.width(), old.net, layer);
-        new.source = old.source.or(old.parent);
-        new.marker = old.marker;
-        new
-    };
-    world.remove(node, id);
-    world.add_track(node, half(a, p));
-    world.add_track(node, half(p, b));
 }
 
 /// The short way between two places next to each other. It is the same in both directions.

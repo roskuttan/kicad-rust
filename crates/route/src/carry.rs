@@ -13,6 +13,7 @@ use crate::dir::CornerMode;
 use crate::drag::Moved;
 use crate::item::{Item, Kinds, LOCKED, Layers, Net, Origin, Thing};
 use crate::joints::{Joints, is_fixed, place_of};
+use crate::tips::trim;
 use crate::line::Line;
 use crate::mend::{Anchor, Mend};
 use crate::places::Place;
@@ -498,13 +499,15 @@ impl Carry {
         let node = world.branch(self.base);
         let mut new: Vec<Newcomer> = Vec::new();
         let mut rigid: Vec<ItemId> = Vec::new();
+        let mut along: Vec<(Moved, Vec<ItemId>)> = Vec::new();
         for old in &self.rigid {
             let mut item = pose.item(old, self.layers);
             item.marker |= LOCKED;
-            if !old.parent.is_some_and(|p| self.given.contains(&p)) && old.is_via() && !old.traits.is_virtual {
-                self.moved.push(Moved::Via(Box::new(Item { marker: old.marker, ..item.clone() })));
-            }
+            let shown = Item { marker: old.marker, ..item.clone() };
             let id = world.add(node, item);
+            if !self.is_given(old.parent) && old.is_via() && !old.traits.is_virtual {
+                along.push((Moved::Via(Box::new(shown)), vec![id]));
+            }
             rigid.push(id);
             let item = world.item(id);
             if item.kind == Kinds::SOLID {
@@ -523,8 +526,9 @@ impl Carry {
                 links: Vec::new(),
                 ..piece.clone()
             };
-            self.moved.push(Moved::Line(line.clone()));
+            let shown = Moved::Line(line.clone());
             world.add_line(node, &mut line, false);
+            along.push((shown, line.links.clone()));
             for &id in &line.links {
                 world.item_mut(id).marker |= LOCKED;
             }
@@ -572,12 +576,22 @@ impl Carry {
                 self.clear_all(world, &shove, &mut mend, newcomer);
             }
         }
+        along.retain(|(_, ids)| {
+            let has_room = ids.iter().all(|&id| has_room(world, shove.current(), id, &rigid));
+            if !has_room {
+                // There is another way to join what it joined.
+                ids.iter().for_each(|&id| world.remove(shove.current(), id));
+            }
+            has_room
+        });
+        self.moved.extend(along.into_iter().map(|(shown, _)| shown));
         self.audit(world, shove.current(), &mend, "strands");
         self.open = self.join_lost(world, &mut shove, &mut mend, &unlaid);
         self.audit(world, shove.current(), &mend, "join");
         if pushes {
             shove.tidy(world, &settings);
         }
+        self.trim(world, shove.current(), &mend);
         self.audit(world, shove.current(), &mend, "all");
         let node = shove.current();
         // They were only held for the others.
@@ -679,6 +693,13 @@ impl Carry {
             self.clear_rests(world, shove.current(), mend, net);
         }
         open
+    }
+
+    /// Cuts off all ends that lead nowhere because of what was changed.
+    fn trim(&self, world: &mut World, node: NodeId, mend: &Mend) {
+        let (gone, mut all) = world.changes(node);
+        all.extend(gone.iter().flat_map(|&id| world.touching(node, world.item(id))));
+        trim(&mend.joints, world, node, all.into_iter().filter(|id| !id.is_hole()).collect());
     }
 
     /// Takes away pieces of tracks that lead to no pad now, but did so at the start.
@@ -938,6 +959,17 @@ impl Carry {
     pub fn clashes(&self) -> &[ItemId] {
         &self.clashes
     }
+}
+
+/// Whether something that goes along with a part is not on what stays.
+fn has_room(world: &World, node: NodeId, id: ItemId, along: &[ItemId]) -> bool {
+    let stays = |other: ItemId, _: &Thing| {
+        world.kind(other.whole()) == Kinds::SOLID && !along.contains(&other.whole())
+    };
+    let gap = |a: &Thing, b: &Thing| world.old_gap(a, b, |_| true);
+    let search = Search { filter: Some(&stays), clearance: Some(&gap), ..Search::any(Kinds::ANY) };
+    let own = [Some(world.thing(id)), Thing::hole_of(world.item(id))];
+    own.iter().flatten().all(|thing| world.hits(node, thing, &search).is_empty())
 }
 
 /// Puts a line on the board that is in nobody's way.
