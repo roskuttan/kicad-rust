@@ -56,9 +56,13 @@ const MANY: usize = 400;
 
 /// Boards of up to so many parts are made smaller while everything still gets connected.
 const SHRINKS: usize = 200;
-/// Each time by this, as long as tracks and the like do not cost so much more.
+/// Each time by this, as long as tracks, vias and the like do not grow more than its sides shrink.
 const SMALLER: f64 = 0.86;
-const WORSE: f64 = 1.05;
+
+/// The area of a new board, and nothing for one that is given.
+fn area(p: &Proposal) -> f64 {
+    p.outline.map_or(0.0, |r| r.size().0 as f64 * r.size().1 as f64)
+}
 
 /// Places and routes a board: searches layouts as [`arrange`] does, routes them, and searches others
 /// as long as none of them gets all connections. Gives the best ones with their tracks. If `watch` is
@@ -89,22 +93,26 @@ pub fn place_and_route_with(
             break;
         }
         let is_new = layouts.iter().all(|l| l.outline.is_some());
-        let size = |l: &Proposal| l.outline.map_or(0.0, |r| r.size().0 as f64 * r.size().1 as f64);
-        if all.first().is_some_and(|t| t.left() == 0 && size(&layouts[0]) > 0.97 * size(&t.proposal)) {
-            // Something else than the parts decides how large it is.
-            break;
-        }
-        let mut found = try_with(board, layouts, compute, watch, prepare)?;
         let is_complete = |all: &[Trial]| all.first().is_some_and(|t| t.left() == 0);
         if is_complete(&all) {
-            // This was the try with a smaller board.
-            if !is_complete(&found) || found[0].cost() > WORSE * all[0].cost() {
+            // This is a try with a smaller board. Routing it takes the most time, so the estimate has
+            // to be good first.
+            let expected = |p: &Proposal| (p.report.wires + p.report.pulls) * area(p).sqrt();
+            let least = |all: &mut dyn Iterator<Item = f64>| all.fold(f64::INFINITY, f64::min);
+            let (old, new) = (least(&mut all.iter().map(|t| expected(&t.proposal))), least(&mut layouts.iter().map(expected)));
+            // Something else than the parts may decide how large it is.
+            if area(&layouts[0]) > 0.97 * area(&all[0].proposal) || new > old {
+                break;
+            }
+            let mut found = try_with(board, layouts, compute, watch, prepare)?;
+            let worth = |t: &Trial| t.cost() * area(&t.proposal).sqrt();
+            if !is_complete(&found) || worth(&found[0]) > worth(&all[0]) {
                 break;
             }
             found.retain(|t| t.left() == 0);
             all = found;
         } else {
-            all.extend(found);
+            all.extend(try_with(board, layouts, compute, watch, prepare)?);
             best_first(&mut all);
         }
         if watch.is_stopped() {

@@ -14,7 +14,9 @@ use ecad_shape::closed::board_area;
 use std::collections::BTreeMap;
 use std::error::Error;
 use ecad_arrange::{Options, measure::measure, problem::Problem, state::State};
-use ecad_roles::{BondKind, Roles};
+use ecad_roles::{BondKind, Drawn, Roles};
+use ecad_schematic::Design;
+use std::path::Path;
 
 /// What was counted, by name.
 type Counts = Vec<(String, f64)>;
@@ -57,7 +59,8 @@ fn look(path: &str) -> Result<Counts, Box<dyn Error>> {
     let of_signals = board.vias.iter().filter(|v| !is_area(v.net)).count();
     add("vias of nets without an area", of_signals as f64);
 
-    let problem = Problem::new(&board, Roles::of(&board), &Options { keep_angles: true, move_connectors: true, ..Options::default() });
+    let hints = Design::load(&Path::new(path).with_extension("kicad_sch")).map(|d| Drawn::of(&d)).unwrap_or_default();
+    let problem = Problem::new(&board, Roles::with_hints(&board, &hints), &Options { keep_angles: true, move_connectors: true, ..Options::default() });
     let mut state = State::new(&problem, problem.parts.iter().map(|p| p.start).collect());
     let near = measure(&problem, &mut state).reach(&[BondKind::Decoupling]);
     add("micrometres from capacitors to their pins", 1000.0 * near.unwrap_or(0.0));
