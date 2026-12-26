@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 const QUICK: Duration = Duration::from_millis(80);
 /// The same once it rests, or when the part is put down.
 const THOROUGH: Duration = Duration::from_millis(1500);
+/// If that was not enough for a part that was put down. One can go on without waiting for it.
+const STUBBORN: Duration = Duration::from_secs(10);
 /// The pointer rests when it has not moved for so long.
 const REST: Duration = Duration::from_millis(120);
 /// How long a frame waits for an answer, so that the tracks are where the part is.
@@ -94,11 +96,13 @@ fn work(
     router.start_carry(&load.parts, &load.others);
     let mut blank = blank_like(board);
     let mut look = |stand: Stand, patience: Duration| {
+        let start = Instant::now();
         router.carry_to(&stand.pose(load.about), patience);
+        // More time only helps if it ran out.
+        let is_final = router.is_ok() || start.elapsed() < patience;
         let changes = router.changes();
         let shown = draw(&mut blank, changes.shown().cloned().collect());
-        let (open, is_ok) = (router.open_ends(), router.is_ok());
-        Answer { stand, changes, shown, open, is_final: is_ok || patience == THOROUGH }
+        Answer { stand, changes, shown, open: router.open_ends(), is_final }
     };
     let mut count = 0;
     // Where it could look once more.
@@ -108,13 +112,17 @@ fn work(
             Some(_) => asked.recv_timeout(REST),
             None => asked.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
+        let mut is_put = false;
         let (stand, patience) = match first {
             Ok(first) => {
                 let all = std::iter::once(first).chain(asked.try_iter());
                 let last = all.inspect(|_| count += 1).last();
                 match last {
                     Some(Ask::To(stand)) => (stand, QUICK),
-                    Some(Ask::Put(stand)) => (stand, THOROUGH),
+                    Some(Ask::Put(stand)) => {
+                        is_put = true;
+                        (stand, THOROUGH)
+                    }
                     None => return,
                 }
             }
@@ -125,9 +133,21 @@ fn work(
             Err(RecvTimeoutError::Disconnected) => return,
         };
         let answer = look(stand, patience);
-        again = (!answer.is_final).then(|| answer.stand.clone());
+        let (stand, open) = (answer.stand.clone(), answer.open.len());
+        let could_be_better = !answer.is_final;
+        again = (could_be_better && patience == QUICK).then(|| stand.clone());
         if !tell(answer, count) {
             return;
+        }
+        if is_put && could_be_better {
+            let mut answer = look(stand, STUBBORN);
+            if answer.open.len() > open {
+                answer = look(answer.stand, THOROUGH);
+            }
+            answer.is_final = true;
+            if !tell(answer, count) {
+                return;
+            }
         }
     }
 }
@@ -246,13 +266,13 @@ impl App {
     pub(crate) fn settle_move(&mut self) {
         let until = Instant::now() + 2 * THOROUGH;
         while let Some(mut m) = self.moving.take_if(|m| m.lands) {
-            let is_late = Instant::now() >= until;
-            if is_late {
+            let has_answer = |m: &Moving| m.aside.as_ref().is_none_or(|a| a.at(&m.stand()).is_some());
+            if !has_answer(&m) && Instant::now() >= until {
                 m.aside = None;
-            } else {
+            } else if !has_answer(&m) {
                 self.hear_aside(&mut m, until);
             }
-            let lands = m.aside.as_ref().is_none_or(|a| has_landed(a, &m.stand()));
+            let lands = has_answer(&m);
             self.moving = Some(m);
             if lands {
                 self.land();
