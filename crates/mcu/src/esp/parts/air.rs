@@ -245,6 +245,14 @@ impl Parts {
         self.plan_air(now);
     }
 
+    /// Whether somebody is the router of the network that the chip belongs to.
+    fn is_network(&self, who: u32, mac: &[u8]) -> bool {
+        let more = self.get(MAC + 4 + who * 8);
+        more >> 31 != 0
+            && mac[..4] == self.get(MAC + who * 8).to_le_bytes()
+            && mac[4..6] == more.to_le_bytes()[..2]
+    }
+
     /// Whether a frame is for this chip, as one that is joined and as one that others join.
     fn is_for(&self, bytes: &[u8], who: u32) -> bool {
         let word = |at: u32| self.get(at + who * 8);
@@ -276,6 +284,16 @@ impl Parts {
             &frame.bytes
         };
         let whos = (0..2).fold(0, |all, who| all | u8::from(self.is_for(b, who)) << who);
+        // The clocks go by the notices and answers of their network.
+        if (b[0] == 0x80 || b[0] == 0x50) && b.len() > 32 {
+            let left = (b.len() - 24 + 4) as f64 * 8.0 / frame.rate;
+            let count = b[24..32].iter().rev().fold(0, |all, b| all << 8 | u64::from(*b));
+            for (who, k) in (0..2).flat_map(|who| (0..4).map(move |k| (who, k))) {
+                if self.is_network(who, &b[16..22]) && self.follows(k, who) {
+                    self.set_clock(k, count.wrapping_add(left as u64), now);
+                }
+            }
+        }
         let rate = RATES.iter().position(|r| *r == frame.rate).unwrap_or(11) as u8;
         let mut out = vec![0; HEAD];
         out[0] = frame.dbm as u8;
