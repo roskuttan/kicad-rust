@@ -112,7 +112,7 @@ impl Around {
 
     /// Looks at the fields after so many steps, if it is time to.
     pub fn look(&mut self, slabs: &[Slab], done: usize, step: f64) {
-        if done % self.every != 0 {
+        if !done.is_multiple_of(self.every) {
             return;
         }
         // The signal of the feed counts from the middle of its first step.

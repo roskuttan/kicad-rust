@@ -118,6 +118,9 @@ pub struct Noise {
     pub unknown: Vec<NetId>,
 }
 
+/// With which cables, whether they have a ferrite, and what each of the sources makes far away.
+type Heard = (Setup, bool, Vec<f64>);
+
 /// Why there is no answer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fault {
@@ -370,7 +373,7 @@ impl Noise {
         let done = AtomicUsize::new(0);
         let directions = all_around(12);
         // What each signal makes at one frequency: the setup, whether there is a ferrite, and the fields.
-        let at_one = |f: usize, ready: &[&[Driver]]| -> Option<Vec<(Setup, bool, Vec<f64>)>> {
+        let at_one = |f: usize, ready: &[&[Driver]]| -> Option<Vec<Heard>> {
             let sheet = if f < low { &coarse } else { fine.as_ref()? };
             let ground = Ground::new(sheet, hertz[f], &directions);
             let pushes: Vec<Push> = ready.iter().map(|r| ground.push(r)).collect();
@@ -392,7 +395,7 @@ impl Noise {
         };
         // The largest ones first, so that no processor waits for them at the end.
         let order: Vec<usize> = (0..hertz.len()).rev().collect();
-        let found: Vec<(usize, Vec<(Setup, bool, Vec<f64>)>)> = order
+        let found: Vec<(usize, Vec<Heard>)> = order
             .par_iter()
             .with_max_len(1)
             .filter_map(|&f| {

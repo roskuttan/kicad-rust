@@ -85,6 +85,7 @@ cargo run --release -p ecad-cli -- simulate board.kicad_pcb --table supplies.csv
 cargo run --release -p ecad-cli -- live board.kicad_pcb press SW1 wait 0.1   # what it does on the table
 cargo run --release -p ecad-cli -- layers project.kicad_sch   # which layers its board needs, and why
 cargo run --release -p ecad-cli -- signals board.kicad_pcb   # widths and lengths of fast signals, and why
+cargo run --release -p ecad-cli -- edge board.kicad_pcb  # how clocks and other logic arrive, and which resistor calms them
 cargo run --release -p ecad-cli -- eye board.kicad_pcb   # what receivers see of fast signals, and what would help
 cargo run --release -p ecad-cli -- vna board.kicad_pcb   # what a network analyzer would see of the antennas, and what matches them
 cargo run --release -p ecad-cli -- noise board.kicad_pcb # which signals a test house would hear, and what makes them quieter

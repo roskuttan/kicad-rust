@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
+/// A pin of a small processor at its strongest setting: ohms and seconds.
+const STRONG: (f64, f64) = (20.0, 1e-9);
+
 /// `ecad edge BOARD [NET...] [--rise NS] [--ohms OHMS]`
 pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
     let (mut nets, mut rise, mut ohms) = (Vec::new(), None, None);
@@ -39,23 +42,30 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
         lines.entry(advisor.intent.net(n).line).or_insert(n);
     }
     let part = |p: u32| board.footprints[p as usize].reference();
-    let mut found = Vec::new();
-    for &net in lines.values() {
-        let usual = Drive::usual(&advisor, net);
-        let drive = Drive { ohms: ohms.unwrap_or(usual.ohms), edge: rise.unwrap_or(usual.edge), ..usual };
-        let mut by_sender: BTreeMap<u32, Vec<Step>> = BTreeMap::new();
-        for s in steps(&advisor, &board, net, Some(drive)) {
-            by_sender.entry(s.from).or_default().push(s);
+    let look = |ohms: Option<f64>, rise: Option<f64>| {
+        let mut found = Vec::new();
+        for &net in lines.values() {
+            let usual = Drive::usual(&advisor, net);
+            let drive = Drive { ohms: ohms.unwrap_or(usual.ohms), edge: rise.unwrap_or(usual.edge), ..usual };
+            let mut by_sender: BTreeMap<u32, Vec<Step>> = BTreeMap::new();
+            for s in steps(&advisor, &board, net, Some(drive)) {
+                by_sender.entry(s.from).or_default().push(s);
+            }
+            found.extend(by_sender.into_iter().map(|(from, all)| (net, drive, from, all)));
         }
-        found.extend(by_sender.into_iter().map(|(from, all)| (net, drive, from, all)));
-    }
+        found
+    };
+    let mut found = look(ohms, rise);
     if found.is_empty() {
         println!("No line of plain logic {}", if nets.is_empty() { "is known on this board" } else { "with that name" });
         return Ok(ExitCode::SUCCESS);
     }
     let worst = |all: &[Step]| all.iter().map(|s| s.shape().over).fold(0.0, f64::max);
     found.sort_by(|a, b| worst(&b.3).total_cmp(&worst(&a.3)));
-    let wild = found.iter().filter(|f| f.3.iter().any(|s| s.shape().is_wild())).count();
+    let count = |found: &[(NetId, Drive, u32, Vec<Step>)]| {
+        found.iter().filter(|f| f.3.iter().any(|s| s.shape().is_wild())).count()
+    };
+    let wild = count(&found);
     println!("{} of {} edges arrive calm", found.len() - wild, found.len());
     for (net, drive, from, all) in &found {
         let is_wild = all.iter().any(|s| s.shape().is_wild());
@@ -82,6 +92,17 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
             }
         }
     }
-    println!("How strong and how steep the chips are is only what is usual; --ohms and --rise tell it.");
+    if ohms.is_none() && rise.is_none() {
+        println!("How strong and how steep the chips are is only what is usual; --ohms and --rise tell it.");
+        let strong = count(&look(Some(STRONG.0), Some(STRONG.1)));
+        if strong > wild {
+            println!(
+                "Pins at their strongest and quickest setting (about {} ohms and {} ns) would make {strong} of {} ring: leave them at a lower one.",
+                STRONG.0,
+                STRONG.1 * 1e9,
+                found.len()
+            );
+        }
+    }
     Ok(if wild == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
