@@ -13,15 +13,23 @@ fn board(tracks: &[(&str, [f64; 4])]) -> Person {
         (5 "F.SilkS" user) (25 "Edge.Cuts" user) (35 "F.Fab" user))"#;
     let edge = r#"(gr_rect (start 0 0) (end 20 10) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))"#;
     let pad = |i: usize, x: f64, net: &str| {
-        format!(r#"(pad "{i}" thru_hole circle (at {x} 5) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask") (net "{net}") (uuid "pad-{i}"))"#)
+        format!(
+            r#"(pad "{i}" thru_hole circle (at {x} 5) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask") (net "{net}") (uuid "pad-{i}"))"#
+        )
     };
     let pads = pad(1, 3.0, "A") + &pad(2, 17.0, "A") + &pad(3, 10.0, "B");
-    let part = format!(r#"(footprint "x:J" (layer "F.Cu") (at 0 0) (uuid "J1") (property "Reference" "J1" (at 5 -5) (layer "F.Fab")) {pads})"#);
+    let part = format!(
+        r#"(footprint "x:J" (layer "F.Cu") (at 0 0) (uuid "J1") (property "Reference" "J1" (at 5 -5) (layer "F.Fab")) {pads})"#
+    );
     let one = |(net, [a, b, c, d]): &(&str, [f64; 4])| {
-        format!(r#"(segment (start {a} {b}) (end {c} {d}) (width 0.2) (layer "F.Cu") (net "{net}") (uuid "{net} {a} {b}"))"#)
+        format!(
+            r#"(segment (start {a} {b}) (end {c} {d}) (width 0.2) (layer "F.Cu") (net "{net}") (uuid "{net} {a} {b}"))"#
+        )
     };
     let tracks: String = tracks.iter().map(one).collect();
-    let text = format!("(kicad_pcb (version 20260206) (generator \"test\") {layers} {edge} {part} {tracks})");
+    let text = format!(
+        "(kicad_pcb (version 20260206) (generator \"test\") {layers} {edge} {part} {tracks})"
+    );
     let path = PathBuf::from("/none/repair.kicad_pcb");
     let mut p = Person::at(Document::new(path, Board::parse(text).unwrap()));
     p.presses(Key::F(7));
@@ -51,9 +59,8 @@ impl Person {
 fn a_repair_is_shown_first_and_taken_with_one_click() {
     let mut p = board(&BAD);
     let old = p.file();
-    let close = |p: &mut Person| {
-        p.hears_of_mistakes().iter().filter(|m| m.contains("Clearance")).count()
-    };
+    let close =
+        |p: &mut Person| p.hears_of_mistakes().iter().filter(|m| m.contains("Clearance")).count();
     let before = close(&mut p);
     p.looks_at("Clearance");
     p.sees_a_repair();

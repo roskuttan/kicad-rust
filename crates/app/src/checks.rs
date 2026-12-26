@@ -1019,7 +1019,8 @@ impl App {
 /// The command that settles all findings of a kind.
 fn settles(kind: Kind) -> Option<(&'static str, Decision)> {
     use OnBoard::*;
-    let behind = [MissingFootprint, NetConflict, FootprintSymbolMismatch, FootprintSymbolFieldMismatch];
+    let behind =
+        [MissingFootprint, NetConflict, FootprintSymbolMismatch, FootprintSymbolFieldMismatch];
     match kind {
         Kind::Board(k) if behind.contains(&k) => {
             Some(("Update the board", Decision::Run(Command::Update)))

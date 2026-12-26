@@ -69,7 +69,17 @@ fn copper(board: &Board) -> BTreeMap<NodeId, Copper> {
     });
     let vias = board.vias.iter().map(|v| {
         let (ends, layers) = ([v.position; 2], [v.top, v.bottom]);
-        (v.node, Copper { ends, width: v.largest_size(), drill: v.drill, layers, net: v.net, is_via: true })
+        (
+            v.node,
+            Copper {
+                ends,
+                width: v.largest_size(),
+                drill: v.drill,
+                layers,
+                net: v.net,
+                is_via: true,
+            },
+        )
     });
     tracks.chain(vias).collect()
 }

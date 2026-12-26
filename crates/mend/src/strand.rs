@@ -33,7 +33,12 @@ pub(crate) fn strand(board: &Board, from: NodeId) -> Vec<NodeId> {
             .collect();
         let ways: Vec<Vec<usize>> = match own.item {
             Item::Track(t) => [t.start, t.end]
-                .map(|p| near.iter().copied().filter(|&j| meets(&outlines, t, p, contacts.items[j].item)).collect())
+                .map(|p| {
+                    near.iter()
+                        .copied()
+                        .filter(|&j| meets(&outlines, t, p, contacts.items[j].item))
+                        .collect()
+                })
                 .into(),
             // A via has two sides, and copper around it is a third one.
             Item::Via(_) if in_zones.contains(&(i as u32)) || near.len() > 2 => Vec::new(),
@@ -43,7 +48,9 @@ pub(crate) fn strand(board: &Board, from: NodeId) -> Vec<NodeId> {
         for way in ways {
             let [j] = way[..] else { continue };
             let goes_on = match contacts.items[j].item {
-                Item::Track(t) => !t.locked && [t.start, t.end].iter().any(|&p| meets(&outlines, t, p, own.item)),
+                Item::Track(t) => {
+                    !t.locked && [t.start, t.end].iter().any(|&p| meets(&outlines, t, p, own.item))
+                }
                 Item::Via(v) => !v.locked,
                 _ => false,
             };

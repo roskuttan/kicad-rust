@@ -65,10 +65,13 @@ pub(crate) fn lay(
     };
     let size = place.size();
     let window = place.grown(NEAR.max((size.0.max(size.1) / 2) as Nm));
-    let mut out = route(within(&whole, window));
+    // The router knows no places beside the board, where parts may still wait.
+    let on_board = |window| Some(within(&whole, window)).filter(|t| !t.bounds.is_empty());
+    let Some(near) = on_board(window) else { return Laid { copper: Copper::default(), pair } };
+    let mut out = route(near);
     if !out.open.is_empty() && !watch.is_stopped() {
-        let wider = route(whole);
-        if wider.open.len() < out.open.len() {
+        let wider = on_board(whole.bounds).map(route);
+        if let Some(wider) = wider.filter(|w| w.open.len() < out.open.len()) {
             out = wider;
         }
     }
@@ -80,6 +83,7 @@ pub(crate) fn lay_pair(settled: &Board, nets: [NetId; 2], watch: &Watch) -> Copp
     let places = Places::new(settled);
     let rules = Rules::load(settled, &places);
     let task = Task::new(settled, &rules, &places);
+    let task = within(&task, task.bounds);
     let mut out = route_task(task, settled, &rules, &watch.quiet_part(), false);
     only(&mut out, &BTreeSet::from(nets));
     out.copper

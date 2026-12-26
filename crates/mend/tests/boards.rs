@@ -33,7 +33,8 @@ fn broken_boards_are_whole_again() {
             let t = &board.tracks[next(&mut seed) as usize % board.tracks.len()];
             let (node, across) = (t.node, t.end - t.start);
             let is_flat = across.x.abs() > across.y.abs();
-            let by = [200_000, 350_000][i as usize % 2] * if next(&mut seed) % 2 == 0 { 1 } else { -1 };
+            let by =
+                [200_000, 350_000][i as usize % 2] * if next(&mut seed) % 2 == 0 { 1 } else { -1 };
             board
                 .edit("Break", |e| match i % 3 {
                     0 => e.delete(&[node]),

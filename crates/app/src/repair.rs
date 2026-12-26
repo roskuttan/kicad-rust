@@ -75,7 +75,9 @@ impl Repairs {
             Some(Ok(preview)) => State::Ready(preview.words.clone()),
             Some(Err(why)) => State::No(why.words()),
             None if own.work.is_some() => State::Working,
-            None => State::No("This repair could not be worked out, as this program has a fault there."),
+            None => {
+                State::No("This repair could not be worked out, as this program has a fault there.")
+            }
         })
     }
 
@@ -121,7 +123,9 @@ impl App {
         let is_open = self.checks.open && !self.auto.is_busy() && self.repairs.all.is_none();
         let shown = shown.filter(|_| is_open);
         let now = shown.as_ref().map(|s| s.0);
-        let same = |t: &Try| Some(t.finding) == now && std::ptr::eq(t.board.as_ptr(), Arc::as_ptr(&doc.board));
+        let same = |t: &Try| {
+            Some(t.finding) == now && std::ptr::eq(t.board.as_ptr(), Arc::as_ptr(&doc.board))
+        };
         if self.repairs.try_out.as_ref().is_some_and(same) {
             return;
         }
@@ -136,7 +140,8 @@ impl App {
         let known = known.map(|m| m.1.clone());
         let (send, work) = channel();
         let (board, path) = (doc.board.clone(), doc.path.clone());
-        let (compute, wake, watch) = (self.compute.clone(), self.wake.clone(), Arc::new(Watch::default()));
+        let (compute, wake, watch) =
+            (self.compute.clone(), self.wake.clone(), Arc::new(Watch::default()));
         let stops = watch.clone();
         let weak = Arc::downgrade(&board);
         std::thread::spawn(move || {
@@ -222,7 +227,8 @@ impl App {
         if self.refuses() {
             return;
         }
-        let is_ready = self.repairs.try_out.as_ref().is_some_and(|t| matches!(t.found, Some(Ok(_))));
+        let is_ready =
+            self.repairs.try_out.as_ref().is_some_and(|t| matches!(t.found, Some(Ok(_))));
         if !is_ready {
             return;
         }
@@ -249,7 +255,8 @@ impl App {
         self.repairs.try_out = None;
         self.changed.all();
         let (send, work) = channel();
-        let (compute, wake, watch) = (self.compute.clone(), self.wake.clone(), Arc::new(Watch::default()));
+        let (compute, wake, watch) =
+            (self.compute.clone(), self.wake.clone(), Arc::new(Watch::default()));
         let (weak, own) = (Arc::downgrade(&board), watch.clone());
         std::thread::spawn(move || {
             let mender = Mender::new(Board::clone(&board));
