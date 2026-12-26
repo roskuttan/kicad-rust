@@ -403,6 +403,42 @@ fn channels_look_alike() {
     assert!([apart[0], apart[1], last].iter().filter(|p| in_line(p)).count() >= 2, "{apart:?}");
 }
 
+#[test]
+fn circuits_on_one_page_repeat_too() {
+    // The same board, but each symbol is drawn on its own.
+    let mut text = channels().doc.write(Default::default());
+    for c in 1..=3 {
+        for kind in ["u", "c", "r", "v", "w"] {
+            text = text.replace(&format!("(path \"/sheet-{c}/{kind}\")"), &format!("(path \"/{kind}{c}\")"));
+        }
+    }
+    assert!(!text.contains("sheet-1"));
+    let mut board = Board::parse(text).unwrap();
+    let roles = Roles::of(&board);
+    let problem = Problem::new(&board, roles.clone(), &Options { move_connectors: true, ..Options::default() });
+    let teams = &problem.alike.teams;
+    assert_eq!(teams.len(), 1, "{teams:?}");
+    assert_eq!(teams[0].channels.len(), 3, "{teams:?}");
+    let mut names: Vec<&str> = teams[0].channels[1].iter().map(|&i| problem.parts[i as usize].reference.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["C2", "R2", "RV4", "RV5", "U2"]);
+
+    let best = arrange(&board, roles, &Options { count: 1, move_connectors: true, ..Options::default() }, &|_| true).remove(0);
+    assert!(best.no_room.is_empty());
+    board.edit("Place", |e| best.apply(e)).unwrap();
+    // Seen from its chip, each part is at the same place, however the channel is turned.
+    let seen = |chip: &str, part: &str| {
+        let at = |name: &str| board.footprint(name).unwrap().transform;
+        (at(chip).invert(at(part).translate), (at(part).rotate - at(chip).rotate).normalized())
+    };
+    for c in 2..=3 {
+        for (kind, one, other) in [("C", 1, c), ("R", 1, c), ("RV", 2, 2 * c), ("RV", 3, 2 * c + 1)] {
+            let (a, b) = (seen("U1", &format!("{kind}{one}")), seen(&format!("U{c}"), &format!("{kind}{other}")));
+            assert_eq!(a, b, "{kind}{other}");
+        }
+    }
+}
+
 /// A connector with two rows of pins along x at `rows`, drawn with `lines` and a courtyard around the pins.
 fn socket(lib: &str, name: &str, at: &str, rows: [f64; 2], pins: usize, lines: &[[f64; 4]]) -> String {
     let half = (pins / 2 - 1) as f64 * 0.4;

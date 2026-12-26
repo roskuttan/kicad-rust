@@ -1,13 +1,21 @@
 //! Circuits that repeat, such as the channels of a mixer, are laid out alike, and knobs, switches
 //! and connectors of one kind stand in rows. The wires alone would scatter them.
 
+use crate::circuits::repeated;
 use crate::moves::{on_grid, turned};
 use crate::problem::{Part, Place};
 use crate::random::Random;
 use ecad_board::Board;
-use ecad_geom::{Nm, Pt, Rect, pt};
-use ecad_roles::Kind;
+use ecad_geom::{Angle, Nm, Pt, Rect, pt};
+use ecad_roles::{Kind, Roles};
 use std::collections::BTreeMap;
+
+/// Where a part goes when the same part of another channel moves by `by` to a pose. Its own channel is
+/// turned against that one by some quarters.
+pub fn along(old: Place, by: Pt, pose: u8, quarters: u8) -> Place {
+    let by = by.rotated(Angle(90.0 * f64::from(quarters)));
+    Place { at: old.at + by, pose: (pose & 4) | ((pose + quarters) & 3) }
+}
 
 /// The same circuit several times, from a sheet that the schematic uses more than once.
 #[derive(Clone, Debug)]
@@ -95,8 +103,11 @@ fn teams(board: &Board, parts: &[Part]) -> Vec<Team> {
 }
 
 impl Alike {
-    pub fn new(board: &Board, parts: &[Part]) -> Alike {
-        let teams = teams(board, parts);
+    pub fn new(board: &Board, roles: &Roles, parts: &[Part]) -> Alike {
+        let mut teams = teams(board, parts);
+        let mut is_taken = vec![false; parts.len()];
+        teams.iter().flat_map(|t| t.channels.iter().flatten()).for_each(|&p| is_taken[p as usize] = true);
+        teams.extend(repeated(board, roles, parts, is_taken));
         let mut mates = vec![None; parts.len()];
         for (t, team) in teams.iter().enumerate() {
             for (c, channel) in team.channels.iter().enumerate() {
@@ -182,12 +193,16 @@ impl Alike {
         self.mates[part].is_none_or(|m| m.channel == 0)
     }
 
-    /// The same part in the other channels.
-    pub fn mates(&self, part: usize) -> impl Iterator<Item = u32> + '_ {
+    /// The same part in the other channels, and how many quarters each of those is turned against
+    /// the channel of this one.
+    pub fn mates<'a>(&'a self, part: usize, places: &'a [Place]) -> impl Iterator<Item = (u32, u8)> + 'a {
         let all = self.mates[part].map(|m| (m, &self.teams[m.team as usize].channels));
-        all.into_iter().flat_map(|(m, channels)| {
+        all.into_iter().flat_map(move |(m, channels)| {
+            // A channel looks the way its first part does.
+            let pose = |c: usize| places[channels[c][0] as usize].pose & 3;
+            let own = pose(m.channel as usize);
             let others = channels.iter().enumerate().filter(move |(c, _)| *c != m.channel as usize);
-            others.map(move |(_, parts)| parts[m.slot as usize])
+            others.map(move |(c, parts)| (parts[m.slot as usize], (pose(c) + 4 - own) & 3))
         })
     }
 
@@ -210,7 +225,7 @@ impl Alike {
             done.push((m.team, m.slot));
             change.push((i, new));
             let by = new.at - places[i as usize].at;
-            change.extend(self.mates(i as usize).map(|j| (j, Place { at: places[j as usize].at + by, pose: new.pose })));
+            change.extend(self.mates(i as usize, places).map(|(j, q)| (j, along(places[j as usize], by, new.pose, q))));
         }
         if !done.is_empty() && !change.iter().all(|c| bounds.contains(c.1.at)) {
             change.clear();
@@ -233,17 +248,22 @@ impl Alike {
             }));
         };
         let apart = at(other) - at(own);
-        match random.below(10) {
-            0..=2 => {
+        match random.below(11) {
+            0 => {
+                // To the other side of the board, turned around.
+                let about = on_grid(pt(bounds.min.x / 2 + bounds.max.x / 2, bounds.min.y / 2 + bounds.max.y / 2));
+                out.extend(team.channels[own].iter().map(|&i| (i, turned(places[i as usize], about, 2))));
+            }
+            1..=3 => {
                 let by = pt(random.around(window) as Nm, random.around(window) as Nm);
                 shift(own, on_grid([by, pt(by.x, 0), pt(0, by.y)][random.below(3)]));
             }
-            3 | 4 => {
+            4 | 5 => {
                 shift(own, apart);
                 shift(other, pt(-apart.x, -apart.y));
             }
-            5 | 6 => shift(own, if apart.x.abs() < apart.y.abs() { pt(apart.x, 0) } else { pt(0, apart.y) }),
-            7 | 8 if count > 2 => {
+            6 | 7 => shift(own, if apart.x.abs() < apart.y.abs() { pt(apart.x, 0) } else { pt(0, apart.y) }),
+            8 | 9 if count > 2 => {
                 // As far beyond one as that one is from the next, or in the middle between them.
                 let third = (0..count).filter(|&c| c != own && c != other).nth(random.below(count - 2)).unwrap_or(other);
                 let (a, b) = (at(other), at(third));
@@ -253,7 +273,9 @@ impl Alike {
             }
             _ => {
                 let quarters = 1 + random.below(3) as u8;
-                for channel in &team.channels {
+                // All of them, or one alone, such as the sockets at the other edge of a board.
+                let all = if random.below(2) == 0 { 0..count } else { own..own + 1 };
+                for channel in &team.channels[all] {
                     // Around the middle of its parts.
                     let sum = channel.iter().fold((0i64, 0i64), |s, &i| {
                         let p = places[i as usize].at;
