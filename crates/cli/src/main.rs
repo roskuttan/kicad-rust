@@ -35,6 +35,7 @@ mod track;
 mod tune;
 mod update;
 mod variants;
+mod why;
 mod widths;
 
 use std::process::ExitCode;
@@ -167,6 +168,10 @@ ecad: tools for KiCad boards and schematics
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
   ecad advice BOARD             tips about signals, power and noise
+  ecad why BOARD                what could be better on each track and via, and why, and how many
+                                are fine
+  ecad why BOARD PLACE...       why the tracks and vias there are as they are: what they join, why
+                                they go that way, and why this wide; as in 120.5,80 or a net
   ecad arrange BOARD [-o FILE]  find the best places for the parts
       --route                   also route the best few, and take the one that comes out best
       --seconds NUMBER          stop routing then
@@ -245,6 +250,7 @@ fn main() -> ExitCode {
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
         ["advice", board] => advice::run(board),
+        ["why", board, places @ ..] => why::run(board, places),
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),

@@ -32,6 +32,8 @@ pub struct Stretch {
 pub struct Copper {
     pub web: Web,
     pub pads: HashMap<PadRef, u32>,
+    /// The pieces of poured copper.
+    pub areas: Vec<u32>,
     pub stretches: Vec<Stretch>,
     /// The vias with their resistors, one from each layer to the next.
     pub vias: Vec<(Pt, Barrel, usize)>,
@@ -93,7 +95,8 @@ impl Advisor {
                 tree.visit(&Rect::of([p]).grown(t.width / 2), |j| {
                     if j != i && tracks[j].layer == t.layer {
                         let (away, along) = nearest(&paths[j].0, p);
-                        if away * f64::from(MM) <= f64::from(t.width.max(tracks[j].width) / 2) {
+                        // Their edges touch.
+                        if away * f64::from(MM) < f64::from((t.width + tracks[j].width) / 2) {
                             touches[j].push((along, node));
                         }
                     }
@@ -139,6 +142,8 @@ impl Advisor {
         }
 
         let mut vias = Vec::new();
+        // What a via has on each layer, to find the pads that it is in.
+        let mut rings: Vec<(Layer, Shape, u32)> = Vec::new();
         for v in board.vias.iter().filter(|v| v.net == net) {
             let Some(hole) = self.picture.via(v) else { continue };
             let mut last: Option<(Layer, u32)> = None;
@@ -148,7 +153,9 @@ impl Advisor {
                 let shape = Shape::Circle { center: v.position, radius };
                 tree.visit(&shape.bounds(), |i| {
                     let (away, along) = nearest(&paths[i].0, v.position);
-                    if tracks[i].layer == layer && away * f64::from(MM) <= f64::from(radius) {
+                    // Their edges touch.
+                    let reach = f64::from(radius + tracks[i].width / 2);
+                    if tracks[i].layer == layer && away * f64::from(MM) < reach {
                         touches[i].push((along, node));
                     }
                     true
@@ -158,6 +165,7 @@ impl Advisor {
                         web.join(node, *other);
                     }
                 }
+                rings.push((layer, shape, node));
                 if let Some((above, other)) = last {
                     let barrel = Barrel {
                         hole: f64::from(v.drill) / f64::from(MM) - 2.0 * PLATING,
@@ -171,6 +179,8 @@ impl Advisor {
             }
         }
 
+        let ring_boxes: Vec<Rect> = rings.iter().map(|r| r.1.bounds()).collect();
+        let ring_tree = Tree::new(&ring_boxes);
         let mut pads = HashMap::new();
         for &r in &self.roles.nets[net.0 as usize].pads {
             let p = &board.footprints[r.part as usize].pads[r.pad as usize];
@@ -185,6 +195,13 @@ impl Advisor {
                     shape = Shape::Group(pad_copper(p, copper, ERROR));
                     last = Some(std::ptr::from_ref(copper));
                 }
+                ring_tree.visit(&shape.bounds(), |i| {
+                    let (on, ring, other) = &rings[i];
+                    if *on == layer && shape.touches(ring, 0) {
+                        web.join(node, *other);
+                    }
+                    true
+                });
                 tree.visit(&shape.bounds(), |i| {
                     let path = &paths[i];
                     if tracks[i].layer != layer {
@@ -201,7 +218,7 @@ impl Advisor {
                     if !starts && !ends {
                         let along = nearest(&path.0, p.position).1;
                         let at = crate::around::at_place(&path.0, along).map_or(start, |a| a.0);
-                        let here = Shape::Circle { center: at, radius: tracks[i].width / 4 };
+                        let here = Shape::Circle { center: at, radius: tracks[i].width / 2 };
                         if shape.touches(&here, 0) {
                             touches[i].push((along, node));
                         }
@@ -241,6 +258,7 @@ impl Advisor {
                 });
             }
         }
-        Some(Copper { web, pads, stretches, vias })
+        let areas = zones.iter().map(|z| z.1).collect();
+        Some(Copper { web, pads, areas, stretches, vias })
     }
 }
