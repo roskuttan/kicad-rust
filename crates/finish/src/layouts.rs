@@ -192,7 +192,7 @@ pub fn layouts(
         Some(board) => {
             let (board, update) = (board.clone(), Default::default());
             let doubts = doubts(&board, false);
-            let first = maker.judged("usual", Built { board, update, doubts, layers: None, signals: Default::default(), swaps: Vec::new() });
+            let first = maker.judged("usual", Built { board, update, doubts, layers: None, signals: Default::default(), rooms: Vec::new(), swaps: Vec::new() });
             usual.layers = Some(first.facts.layers);
             first
         }

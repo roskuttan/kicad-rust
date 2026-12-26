@@ -19,6 +19,8 @@ pub struct Ready {
     pub layers: Option<String>,
     /// What its fast signals get. The board goes by it, but no file is written yet.
     pub signals: Plan,
+    /// What was done to pins of a part that are too close for the mains or an isolation.
+    pub rooms: Vec<String>,
     /// Nobody drew tracks on it.
     is_bare: bool,
 }
@@ -51,11 +53,16 @@ pub fn ready(
         signals.try_on(&mut board);
     }
     let circuits = ecad_isolation::circuits(&board, &Roles::of(&board));
+    let rooms = if is_bare { ecad_isolation::make_room(&mut board, &circuits)? } else { Vec::new() };
+    if !rooms.is_empty() {
+        roles = Roles::with_hints(&board, drawn);
+    }
+    let rooms = rooms.into_iter().map(|r| r.text).collect();
     let gaps = ecad_isolation::gaps(&board, &circuits);
     if !gaps.is_empty() {
         gaps.try_on(&mut board);
     }
-    let mut ready = Ready { board, roles, layers, signals, is_bare };
+    let mut ready = Ready { board, roles, layers, signals, rooms, is_bare };
     // If there is an outline already, the parts are placed for the planes that there will be.
     let mut board = ready.board.clone();
     ready.add_ground(&mut board)?;

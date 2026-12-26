@@ -83,6 +83,13 @@ pub fn gaps(board: &Board, circuits: &Circuits) -> Gaps {
     let own = &out;
     let closer = board.footprints.iter().flat_map(|f| own.closer(f, circuits)).collect();
     out.closer = closer;
+    let far: Vec<bool> = out.closer.iter().map(|c| {
+        let f = board.footprints.iter().find(|f| f.reference() == c.reference);
+        f.is_some_and(|f| crate::pins::is_far_around(board, f, &out))
+    }).collect();
+    for (i, _) in far.iter().enumerate().filter(|f| *f.1) {
+        out.closer[i].around = out.gaps[out.closer[i].gap].need.creepage;
+    }
     out.free = board.footprints.iter().filter_map(|f| free_pins(f, circuits)).collect();
     out
 }
@@ -116,6 +123,8 @@ struct Closer {
     /// In the list of gaps.
     gap: usize,
     own: Nm,
+    /// The same along the surface, around the slots that it has.
+    around: Nm,
 }
 
 fn mm(nm: Nm) -> f64 {
@@ -149,10 +158,10 @@ impl Gaps {
             // Of two wires, the rule of the later one names the other; of two circuits, that of the first.
             if kind == Kind::Lines { self.gaps.iter().rposition(is_it) } else { self.gaps.iter().position(is_it) }
         };
-        let all = least.into_iter().filter_map(|(kind, (own, a, b))| Some(Closer { reference: f.reference().to_owned(), gap: gap(kind, a, b)?, own }));
+        let all = least.into_iter().filter_map(|(kind, (own, a, b))| Some(Closer { reference: f.reference().to_owned(), gap: gap(kind, a, b)?, own, around: own }));
         let own = all.collect::<Vec<Closer>>();
         // Rounded down, as it is written in micrometres.
-        own.into_iter().map(|c| Closer { own: c.own / 1_000 * 1_000, ..c }).filter(|c| !c.reference.contains(['\'', '"'])).collect()
+        own.into_iter().map(|c| Closer { own: c.own / 1_000 * 1_000, around: c.own / 1_000 * 1_000, ..c }).filter(|c| !c.reference.contains(['\'', '"'])).collect()
     }
 
     /// The rules. For a check, the way through the air may be shorter than that along the surface, as a slot
@@ -186,10 +195,11 @@ impl Gaps {
             let (g, r) = (&self.gaps[c.gap], &c.reference);
             let _ = write!(
                 out,
-                "# The pads of {r} itself are no further apart\n(rule \"{} at {r}\"\n  (condition \"({}) && A.memberOfFootprint('{r}') && B.memberOfFootprint('{r}')\")\n  (constraint clearance (min {own}mm))\n  (constraint creepage (min {own}mm)))\n",
+                "# The pads of {r} itself are no further apart\n(rule \"{} at {r}\"\n  (condition \"({}) && A.memberOfFootprint('{r}') && B.memberOfFootprint('{r}')\")\n  (constraint clearance (min {own}mm))\n  (constraint creepage (min {around}mm)))\n",
                 g.name,
                 g.condition,
                 own = mm(c.own),
+                around = mm(c.around),
             );
         }
         out
@@ -220,14 +230,16 @@ impl Gaps {
     }
 
     /// Lets a board go by these gaps alone, to see where they are missing.
-    pub(crate) fn alone(&self, board: &mut Board) {
-        let mut settings = settings(board);
-        self.change(board, &mut settings);
+    /// The names of the nets come from `of`.
+    pub(crate) fn alone(&self, of: &Board, mut board: Board) -> Board {
+        let mut settings = settings(of);
+        self.change(of, &mut settings);
         // What someone decided to ignore elsewhere counts here.
         settings["board"]["design_settings"]["rule_severities"] = json!({});
         settings["board"]["design_settings"]["drc_exclusions"] = json!([]);
         let rules = ecad_classes::set_block(None, MARKS, &self.rules(true));
         board.beside = Beside { settings: Some(settings.to_string().into()), rules: rules.map(Into::into) };
+        board
     }
 }
 

@@ -72,8 +72,7 @@ fn found(board: &Board, circuits: &Circuits) -> Vec<Lack> {
     if gaps.is_empty() {
         return out;
     }
-    let mut tried = board.clone();
-    gaps.alone(&mut tried);
+    let tried = gaps.alone(board, board.clone());
     let found = ecad_drc::check(tried, true);
 
     let pads = (0..).zip(&board.footprints).flat_map(|(i, f)| f.pads.iter().map(move |p| (p.node, (p.net, Some(i)))));
