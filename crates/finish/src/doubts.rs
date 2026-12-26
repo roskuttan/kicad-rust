@@ -31,6 +31,8 @@ pub enum About {
     Connections,
     /// Filling the copper areas puts it right.
     Copper,
+    /// A part is not where a person wants it, or taller than it may be there.
+    Wishes,
 }
 
 pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
@@ -145,6 +147,9 @@ pub fn doubts(board: &Board, old: bool) -> Vec<Doubt> {
     if let Some(first) = loose.first() {
         let n = count(loose.len(), "connection is", "connections are");
         add(About::Connections, format!("{n} missing"), first.map(|e| e.node).to_vec());
+    }
+    for b in ecad_arrange::broken(board) {
+        add(About::Wishes, b.text, vec![b.node]);
     }
     if old && empty.is_empty() && touching.is_empty() {
         let text = "The copper areas may be older than the last changes";

@@ -79,6 +79,8 @@ cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb --route -o routed.kicad_pcb
 cargo run --release -p ecad-cli -- layouts project.kicad_sch   # finished boards to choose from: smallest, cheapest, coolest
+cargo run --release -p ecad-cli -- fix project.kicad_sch J1 left edge 12   # where you want a part; the rest goes around it
+cargo run --release -p ecad-cli -- heights project.kicad_pcb front 5     # how tall parts may be, and how tall they are
 cargo run --release -p ecad-cli -- route board.kicad_pcb -o routed.kicad_pcb
 cargo run --release -p ecad-cli -- tune board.kicad_pcb -o tuned.kicad_pcb
 cargo run --release -p ecad-cli -- fill board.kicad_pcb

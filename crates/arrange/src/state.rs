@@ -281,7 +281,7 @@ impl<'a> State<'a> {
         let place = self.places[i];
         let mut cells = 0;
         for (side, r) in &self.problem.shape(i, place).inside {
-            cells += self.problem.region.outside(*side as usize, &shifted(r, place.at));
+            cells += self.problem.outside(i, place, *side as usize, &shifted(r, place.at));
         }
         if cells == 0 { 0.0 } else { cells as f64 * self.problem.region.cell_area * 2.0 + 0.1 }
     }

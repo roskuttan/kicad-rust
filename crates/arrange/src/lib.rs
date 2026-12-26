@@ -39,13 +39,17 @@ pub mod region;
 pub mod shield;
 pub mod spot;
 pub mod state;
+pub mod tall;
 pub mod tidy;
 pub mod trial;
 pub mod unit;
+pub mod wish;
 
 pub use fit::{Fit, fit};
 pub use frame::{Form, Outline};
 pub use measure::Report;
+pub use tall::broken;
+pub use wish::{Broken, FIELD, Wish};
 pub use proposal::{PartMove, Proposal, old_tracks};
 pub use trial::{Prepare, Trial, place_and_route, place_and_route_with, smallest, try_out, try_out_with};
 

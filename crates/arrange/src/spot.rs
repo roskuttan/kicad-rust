@@ -91,15 +91,15 @@ fn free_places(state: &mut State, i: usize, mates: &[(u32, u8)], poses: &[u8], r
         for y in (from.y..=bounds.max.y).step_by(step as usize) {
             for x in (from.x..=bounds.max.x).step_by(step as usize) {
                 let place = Place { at: pt(x, y), pose };
-                let is_inside = |shape: &Shape, at: Pt| {
-                    shape.inside.iter().all(|(side, r)| problem.region.outside(*side as usize, &shifted(r, at)) == 0)
+                let is_inside = |k: usize, at: Pt| {
+                    shapes[k].inside.iter().all(|(side, r)| problem.outside(all[k].0, place, *side as usize, &shifted(r, at)) == 0)
                 };
                 let is_taken = |shape: &Shape, at: Pt| {
                     (0..2).any(|side| shape.boxes[side].iter().any(|r| taken.hits(side, &shifted(r, at))))
                 };
                 let by = place.at - own;
                 let there = |k: usize| along(start[k], by, pose, all[k].1);
-                let is_good = (0..all.len()).all(|k| is_inside(shapes[k], there(k).at) && !is_taken(shapes[k], there(k).at));
+                let is_good = (0..all.len()).all(|k| is_inside(k, there(k).at) && !is_taken(shapes[k], there(k).at));
                 if !is_good || !(0..all.len()).all(|k| state.is_free(all[k].0, there(k))) {
                     continue;
                 }

@@ -177,8 +177,26 @@ pub fn old_tracks(board: &Board, proposal: &Proposal) -> Vec<NodeId> {
     tracks.chain(vias).collect()
 }
 
-/// The strongest bond that brought a part to its place, in words.
+/// Why a part is at its place, in words.
 fn reason(problem: &Problem, state: &State, i: usize) -> String {
+    let own = &problem.parts[i];
+    let sides = ["front", "back"];
+    let side = own.side ^ usize::from(state.places[i].pose >> 2);
+    if let Some(wish) = own.wish {
+        match wish.spot {
+            Some(_) => return format!("where it is wanted: {wish}"),
+            None => return format!("on the {} as it is wanted, {}", sides[side], usual_reason(problem, state, i)),
+        }
+    }
+    if let Some(mm) = own.too_tall {
+        let usual = usual_reason(problem, state, i);
+        return format!("on the {} as the {} has room for only {mm} mm, {usual}", sides[side], sides[1 - side]);
+    }
+    usual_reason(problem, state, i)
+}
+
+/// The strongest bond that brought a part to its place, in words.
+fn usual_reason(problem: &Problem, state: &State, i: usize) -> String {
     let own = &problem.parts[i];
     if let Some(ride) = own.ride {
         return format!("together with {}, as both hold the same thing", problem.parts[ride.on as usize].reference);

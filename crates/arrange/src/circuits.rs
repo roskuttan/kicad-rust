@@ -34,9 +34,9 @@ impl<'a> Finder<'a> {
     fn new(board: &'a Board, roles: &'a Roles, parts: &[Part], is_taken: &[bool]) -> Finder<'a> {
         let is_carrier: BTreeSet<u32> = parts.iter().filter_map(|p| p.ride.map(|r| r.on)).collect();
         let look: Vec<_> = parts.iter().enumerate().map(|(i, p)| {
-            let is_free = !p.is_fixed && !is_taken[i] && p.ride.is_none() && !is_carrier.contains(&(i as u32));
+            let is_free = !p.is_fixed && p.is_free() && !is_taken[i] && p.ride.is_none() && !is_carrier.contains(&(i as u32));
             let is_circuit = p.kind != Kind::MountingHole && !p.pads.is_empty();
-            (is_free && is_circuit).then(|| (board.footprints[i].lib_id.as_str(), p.side, p.pads.len()))
+            (is_free && is_circuit).then(|| (board.footprints[i].lib_id.as_str(), p.stands_on(), p.pads.len()))
         }).collect();
         let order = roles.parts.iter().map(|p| {
             (p.value.map_or(String::new(), |v| format!("{v:e}")), number(&p.reference))

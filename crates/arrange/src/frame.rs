@@ -81,8 +81,8 @@ pub(crate) fn needed(parts: &[Part]) -> f64 {
         if p.flip.is_some() && !p.is_fixed && on(p, 1 - p.side) == 0.0 {
             free += p.area;
         } else {
-            sides[p.side] += p.area;
-            sides[1 - p.side] += on(p, 1 - p.side);
+            sides[p.stands_on()] += p.area;
+            sides[1 - p.stands_on()] += on(p, 1 - p.side);
         }
     }
     sides[0].max(sides[1]).max((sides[0] + sides[1] + free) / 2.0)
@@ -100,7 +100,7 @@ pub fn frame(board: &Board, parts: &[Part], options: &Options) -> (Outline, bool
     let mm = f64::from(MM);
     let boxes = |p: &Part| shifted(&p.shapes[usize::from(p.home.pose)].extent, p.home.at);
     // Usual boards are not made smaller for what may go to the back.
-    let on = |side: usize| parts.iter().filter(|p| p.side == side).map(|p| p.area).sum::<f64>();
+    let on = |side: usize| parts.iter().filter(|p| p.stands_on() == side).map(|p| p.area).sum::<f64>();
     let own = if options.tight { needed(parts) } else { on(0).max(on(1)) };
     let area = options.area.unwrap_or(options.room * own);
     let (aspect, is_round) = (options.aspect.max(0.1), options.form == Form::Round);
@@ -119,13 +119,20 @@ pub fn frame(board: &Board, parts: &[Part], options: &Options) -> (Outline, bool
     let most = parts.iter().filter(|p| !p.is_fixed).map(must).fold((0.0, 0.0), |a: (f64, f64), b| (a.0.max(b.0), a.1.max(b.1)));
     height = height.max(most.1 + 2.0);
     let width = (height * aspect).max(most.0 + 2.0);
+    // And what a person wants at a place far from the corner.
+    let least = parts.iter().filter_map(|p| {
+        let (w, h) = p.shapes[0].extent.size();
+        Some(p.wish?.least((w as f64 / mm, h as f64 / mm)))
+    });
+    let least = least.fold((0.0, 0.0), |a: (f64, f64), b| (a.0.max(b.0), a.1.max(b.1)));
+    let (width, height) = (width.max(least.0), height.max(least.1));
     // Whole millimetres, and half ones for boards that have to be small.
     let step = if options.tight { 4.0 } else { 1.0 };
     let half = |size: f64| ((size / 2.0 * step).ceil() / step * mm) as Nm;
     let half = if is_round {
         let round = if options.area.is_some() { 1.0 } else { ROUND };
         let across = 2.0 * (area * round / std::f64::consts::PI).sqrt();
-        let across = across.max(around / std::f64::consts::PI).max(most.0.hypot(most.1) + 1.0);
+        let across = across.max(around / std::f64::consts::PI).max(most.0.hypot(most.1) + 1.0).max(least.0).max(least.1);
         pt(half(across), half(across))
     } else {
         pt(half(width), half(height))
@@ -160,7 +167,7 @@ pub fn frame(board: &Board, parts: &[Part], options: &Options) -> (Outline, bool
 /// Puts the holes that are not on the board yet into its corners, where they stay. If there are more
 /// than corners, two go to the middle of the long sides. Others are placed like parts.
 pub fn holes_to_corners(parts: &mut [Part], region: &Region) {
-    let holes: Vec<usize> = (0..parts.len()).filter(|&i| parts[i].kind == Kind::MountingHole && !parts[i].is_fixed).collect();
+    let holes: Vec<usize> = (0..parts.len()).filter(|&i| parts[i].kind == Kind::MountingHole && !parts[i].is_fixed && parts[i].wish.is_none()).collect();
     let b = region.bounds;
     let middle = crate::state::middle(&b);
     let is_wide = b.size().0 >= b.size().1;

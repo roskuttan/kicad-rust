@@ -674,10 +674,12 @@ dependencies = [
  "ecad-geom",
  "ecad-intent",
  "ecad-poly",
+ "ecad-project",
  "ecad-roles",
  "ecad-rules",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-space",
  "rayon",
 ]
 
@@ -833,6 +835,7 @@ dependencies = [
  "ecad-signal",
  "ecad-sim",
  "ecad-simulate",
+ "ecad-space",
  "ecad-stackup",
  "ecad-trace",
  "ecad-tune",
