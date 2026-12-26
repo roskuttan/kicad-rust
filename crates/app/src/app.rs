@@ -3,6 +3,7 @@
 use crate::add_parts::{self, Adding};
 use crate::advice::Advice;
 use crate::analyzer::Analyzer;
+use crate::wanted::Wanted;
 use crate::around::Around;
 use crate::arrival::{self, Arrival};
 use crate::asked::Asked;
@@ -227,6 +228,7 @@ commands! {
     Compare "Compare with smaller, cheaper and cooler boards" "Alt F8",
     Arrange "Place all parts, or the selected ones" "Shift M",
     Route "Route all connections" "Shift W",
+    Wanted "Say what I want of the tracks" "I",
     Fill "Fill all copper areas again" "B",
     Make "Make the files for the board house" "Ctrl M",
     NextLoose "Go to the next open connection" "J",
@@ -457,6 +459,7 @@ pub struct App {
     pub(crate) repairs: Repairs,
     pub power: Power,
     pub(crate) analyzer: Analyzer,
+    pub(crate) wanted: Wanted,
     pub live: Live,
     pub(crate) numbering: Option<Numbering>,
     pub(crate) naming: Option<crate::naming::Naming>,
@@ -579,6 +582,7 @@ impl App {
             repairs: Repairs::default(),
             power: Power::default(),
             analyzer: Analyzer::default(),
+            wanted: Wanted::default(),
             live: Live::default(),
             numbering: None,
             naming: None,
@@ -740,6 +744,7 @@ impl App {
         self.forget_checks();
         self.forget_power();
         self.forget_analyzer();
+        self.forget_wanted();
         self.forget_live();
         self.saving = None;
         self.auto = Auto::default();
@@ -1067,10 +1072,12 @@ impl App {
                 if self.checks.open && self.analyzer.open {
                     self.analyzer_or_not();
                 }
+                self.wanted.open &= !self.checks.open;
             }
             Command::Simulate => self.power_up_or_not(),
             Command::Live => self.plug_in_or_not(),
             Command::Analyzer => self.analyzer_or_not(),
+            Command::Wanted => self.wanted_or_not(),
             Command::Fill => self.fill_copper(),
             Command::Route => self.route_all(),
             Command::Arrange => self.place_all(),
@@ -1355,6 +1362,7 @@ impl App {
             || self.scripts.has_focus()
             || self.power.is_typing()
             || self.analyzer.is_typing()
+            || self.wanted.is_typing()
             || self.live.is_typing()
             || self.types_length()
             || self.types_size()
@@ -1445,7 +1453,7 @@ impl App {
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
         let types = self.power.is_typing() || self.live.is_typing();
-        let types = types || self.types_length() || self.types_size() || self.analyzer.is_typing();
+        let types = types || self.types_length() || self.types_size() || self.analyzer.is_typing() || self.wanted.is_typing();
         let is_for_words = clipboard || !matches!(key, Key::Letter(l) if l != 'a');
         if types && self.palette.is_none() && (!mods.command || is_for_words) {
             return self.ui.input.keys.push(key);
@@ -1550,6 +1558,7 @@ impl App {
             (_, Key::Letter('d')) if mods.shift => Command::Arc,
             (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) if !self.on_schematic() => Command::Zone,
+            (_, Key::Letter('i')) if !self.on_schematic() => Command::Wanted,
             (_, Key::Letter('o')) if self.on_schematic() => Command::Fields,
             (_, Key::Letter('o')) => Command::Outline,
             (_, Key::Letter('d')) => Command::Line,

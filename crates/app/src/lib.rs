@@ -102,6 +102,7 @@ pub mod ui;
 pub mod update;
 mod usual;
 mod variants;
+mod wanted;
 mod welcome;
 mod whole;
 mod why;

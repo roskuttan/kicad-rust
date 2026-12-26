@@ -1,10 +1,12 @@
 //! Lays all the tracks that a board still needs, in the background.
 
 use crate::app::App;
-use crate::theme;
+use crate::theme::{self, Color};
 use crate::ui::{Area, Side, id, text};
-use ecad_autoroute::{Open, Why, loose_copper, route, strip};
+use ecad_autoroute::wishes::{Sum, Wishes};
+use ecad_autoroute::{Open, Why, loose_copper, route_as_wished, strip};
 use ecad_board::{Board, EditError};
+use ecad_compute::Compute;
 use ecad_compute::Watch;
 use ecad_geom::Rect;
 use ecad_rules::Rules;
@@ -19,12 +21,36 @@ const STEP: f32 = 19.0;
 
 struct Found {
     board: Board,
+    /// The board as it was before, with its rules.
+    before: Board,
+    rules: Rules,
+    wishes: Wishes,
+    sum: Sum,
     open: Vec<Open>,
     wanted: usize,
-    /// Millimetres of track.
-    length: f64,
-    vias: usize,
+    notes: Vec<String>,
+    /// Vias in small pads, which the factory has to fill.
+    in_pads: usize,
     took: Duration,
+}
+
+/// Lays the tracks once more, without what a person wants of them, to know what that costs.
+struct Comparing {
+    watch: Arc<Watch>,
+    result: Receiver<Sum>,
+}
+
+impl Drop for Comparing {
+    fn drop(&mut self) {
+        self.watch.stop();
+    }
+}
+
+enum Cost {
+    /// Nothing was wished that changes the tracks.
+    None,
+    Asked(Comparing),
+    Known(String),
 }
 
 /// What came out of it.
@@ -33,10 +59,13 @@ pub struct Outcome {
     version: usize,
     pub open: Vec<Open>,
     pub wanted: usize,
-    length: f64,
-    vias: usize,
+    sum: Sum,
     took: Duration,
     stopped: bool,
+    in_pads: usize,
+    /// What is wrong with a wish.
+    pub notes: Vec<String>,
+    cost: Cost,
     /// The one that was gone to last.
     shown: Option<usize>,
 }
@@ -49,16 +78,32 @@ struct Running {
     result: Receiver<Result<Found, EditError>>,
 }
 
+impl Outcome {
+    /// What the wishes cost, once that is known.
+    pub fn cost(&self) -> Option<&str> {
+        match &self.cost {
+            Cost::Known(words) => Some(words),
+            _ => None,
+        }
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         self.watch.stop();
     }
 }
 
+struct Job {
+    /// Takes the old tracks off first.
+    again: bool,
+    wishes: Wishes,
+}
+
 #[derive(Default)]
 pub struct Auto {
-    /// It begins once the copper areas are as they will be. `true` takes the old tracks off.
-    due: Option<bool>,
+    /// It begins once the copper areas are as they will be.
+    due: Option<Job>,
     running: Option<Running>,
     pub outcome: Option<Outcome>,
 }
@@ -72,8 +117,8 @@ impl Auto {
 /// Routes a copy of the board. With `again` from the start, without the tracks that it has.
 fn work(
     own: Arc<Board>,
-    again: bool,
-    compute: &ecad_compute::Compute,
+    Job { again, wishes }: Job,
+    compute: &Compute,
     watch: &Watch,
 ) -> Result<Found, EditError> {
     let start = Instant::now();
@@ -84,19 +129,41 @@ fn work(
         strip(&mut bare)?;
     }
     let rules = Rules::load(&bare, &Places::new(&bare));
-    let found = route(&bare, &rules, compute, watch);
+    let found = route_as_wished(&bare, &rules, &wishes, compute, watch);
     board.edit("Route all", |e| {
         e.delete(&old)?;
         found.copper.store(e, &bare.nets)
     })?;
     Ok(Found {
         board,
-        length: found.copper.length(),
-        vias: found.copper.vias.len(),
+        before: bare,
+        rules,
+        wishes,
+        sum: Sum::of(&found),
+        in_pads: found.copper.vias.iter().filter(|v| v.in_pad.is_some()).count(),
+        notes: found.notes,
         open: found.open,
         wanted: found.wanted as usize,
         took: start.elapsed(),
     })
+}
+
+/// Finds out what the wishes cost, in the background.
+fn compare(
+    (before, rules, wishes): (Board, Rules, Wishes),
+    compute: Compute,
+    wake: Arc<dyn Fn() + Send + Sync>,
+) -> Comparing {
+    let watch = Arc::new(Watch::default());
+    let (send, result) = channel();
+    let own = watch.clone();
+    std::thread::spawn(move || {
+        let plain = route_as_wished(&before, &rules, &wishes.without_shapes(), &compute, &own);
+        if !own.is_stopped() && send.send(Sum::of(&plain)).is_ok() {
+            wake();
+        }
+    });
+    Comparing { watch, result }
 }
 
 fn time(d: Duration) -> String {
@@ -109,13 +176,15 @@ impl App {
     pub(crate) fn route_all(&mut self) {
         if let Some(running) = &self.auto.running {
             running.watch.stop();
-        } else if !self.take_known_tracks() {
-            self.begin_routing(false);
+        } else if self.wanted.is_changed || !self.take_known_tracks() {
+            self.begin_routing(false, None);
         }
     }
 
-    fn begin_routing(&mut self, again: bool) {
-        self.auto = Auto { due: Some(again), ..Auto::default() };
+    /// With wishes for this time, or with those that the project holds.
+    pub(crate) fn begin_routing(&mut self, again: bool, wishes: Option<Wishes>) {
+        let wishes = wishes.unwrap_or_else(|| self.wishes().clone());
+        self.auto = Auto { due: Some(Job { again, wishes }), ..Auto::default() };
         self.select(Vec::new());
         self.panels = true;
         self.look_at_auto();
@@ -128,8 +197,9 @@ impl App {
 
     pub(crate) fn look_at_auto(&mut self) {
         let Some(doc) = self.doc.as_ref().filter(|d| !d.is_schematic()) else { return };
-        if self.auto.due.is_some() && !doc.filling.is_busy() {
-            let again = self.auto.due.take().unwrap_or_default();
+        if !doc.filling.is_busy()
+            && let Some(job) = self.auto.due.take()
+        {
             let (send, result) = channel();
             let (board, watch) = (doc.board.clone(), Arc::new(Watch::default()));
             let running = Running {
@@ -141,7 +211,7 @@ impl App {
             let (compute, wake) = (self.compute.clone(), self.wake.clone());
             // Its own thread, as the work itself spreads over the pool.
             std::thread::spawn(move || {
-                if send.send(work(board, again, &compute, &watch)).is_ok() {
+                if send.send(work(board, job, &compute, &watch)).is_ok() {
                     wake();
                 }
             });
@@ -152,6 +222,15 @@ impl App {
             let version = doc.versions.now();
             if self.auto.outcome.as_ref().is_some_and(|o| o.version != version) {
                 self.auto.outcome = None;
+            }
+            if let Some(o) = &mut self.auto.outcome
+                && let Cost::Asked(asked) = &o.cost
+            {
+                match asked.result.try_recv() {
+                    Ok(plain) => o.cost = Cost::Known(o.sum.costs(&plain)),
+                    Err(TryRecvError::Disconnected) => o.cost = Cost::None,
+                    Err(TryRecvError::Empty) => {}
+                }
             }
             return;
         };
@@ -179,14 +258,22 @@ impl App {
         self.drop_tool();
         let Some(doc) = &mut self.doc else { return };
         doc.take_board(found.board);
+        let cost = if found.wishes.shape_tracks() && !stopped && found.wanted > 0 {
+            let with = (found.before, found.rules, found.wishes);
+            Cost::Asked(compare(with, self.compute.clone(), self.wake.clone()))
+        } else {
+            Cost::None
+        };
         self.auto.outcome = Some(Outcome {
             version: doc.versions.now(),
             open: found.open,
             wanted: found.wanted,
-            length: found.length,
-            vias: found.vias,
+            sum: found.sum,
             took: found.took,
             stopped,
+            in_pads: found.in_pads,
+            notes: found.notes,
+            cost,
             shown: None,
         });
         self.after_change();
@@ -235,9 +322,31 @@ impl App {
         self.ui.text(rest.cut_top(26.0), Side::Left, &words, title);
         let facts = match o.wanted {
             0 => "Every pad has its connection already.".to_owned(),
-            _ => format!("{:.0} mm of track, {} vias, {}", o.length.abs(), o.vias, time(o.took)),
+            _ => {
+                let (length, vias) = (o.sum.length.abs(), o.sum.vias);
+                format!("{length:.0} mm of track, {vias} vias, {}", time(o.took))
+            },
         };
         self.ui.text(rest.cut_top(22.0), Side::Left, &facts, quiet);
+        let mut more: Vec<(String, Color)> =
+            o.notes.iter().map(|n| (format!("{n}."), theme::WARNING)).collect();
+        match o.in_pads {
+            0 => {}
+            1 => more.push(("One via is in a pad: the factory has to fill it.".into(), theme::TEXT)),
+            n => more.push((format!("{n} vias are in pads: the factory has to fill them."), theme::TEXT)),
+        }
+        match &o.cost {
+            Cost::None => {}
+            Cost::Asked(_) => {
+                let words = "Finding out what your wishes cost…";
+                more.push((words.to_owned(), theme::QUIET));
+            }
+            Cost::Known(words) => more.push((format!("{words}."), theme::TEXT)),
+        }
+        for (words, color) in more {
+            let used = self.ui.paragraph(rest, &words, 18.0, text(theme::SMALL, color));
+            rest.cut_top(used + 4.0);
+        }
         rest.cut_top(10.0);
         let mut row = rest.cut_top(theme::BUTTON);
         let done = self.ui.main_button("Done", row.cut_left(80.0));
@@ -273,7 +382,7 @@ impl App {
                     let why = match open.why {
                         Why::NoRoom => "No room between parts and edges",
                         Why::Apart(_) => "The wide gap that the rules ask for leaves no way",
-                        Why::Forbidden => "A rule forbids tracks or vias there",
+                        Why::Forbidden => "A rule or a wish forbids tracks or vias there",
                         Why::Crowded if o.stopped => "Not reached before the stop",
                         Why::Crowded => "No way found past the other tracks",
                     };
@@ -283,7 +392,7 @@ impl App {
             });
         }
         if again {
-            self.begin_routing(true);
+            self.begin_routing(true, None);
         } else if done {
             self.auto.outcome = None;
         } else if let Some(i) = go {

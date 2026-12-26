@@ -608,6 +608,7 @@ impl App {
         self.analyzer.open = !self.analyzer.open;
         if self.analyzer.open {
             self.checks.open = false;
+            self.wanted.open = false;
             if self.power.open {
                 self.power_up_or_not();
             }
