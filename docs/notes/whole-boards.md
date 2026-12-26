@@ -37,6 +37,9 @@ KiCad 11 counts the same on both Thor boards (3 courtyards; ours 1 courtyard of 
 - Weak points of the originals: courtyards that overlap (CM5, Thor), copper too near the edge (CM5), 34 lengths out of their own range (vme-wren).
 - After these runs parts also keep off copper marks such as fiducials: 6 faults less on vme-wren, not in the table.
 
-## Next
-Capacitors under large chips on the back, then vme-wren again once the router is faster.
-
+## In work (2026-12-26, on the branch, not merged)
+- Capacitors go under chips with a field of pins, on the back (`under_chips` in `problem.rs`, `Part::flip`). On vme-wren the 57 capacitors of the FPGA are 8 mm from their pins on average instead of 22. Not routed to the end yet, so whether more gets connected is open.
+- New boards of up to 200 parts are tried again smaller while everything still gets connected (`place_and_route_with` in `trial.rs`, factor 0.86). Written, neither compiled nor measured yet. Aim: the CM5 carrier, 4368 mm² against 3055.
+- To do: tests of `ecad-arrange`, the table above again, a unit test for `under_chips`.
+- Then fast signals on the Thor board. Ground vias and gaps in planes are in work in the autorouter, so measure again once that is on main.
+- Some capacitors are given to the wrong chip on large boards: on the original vme-wren 11 of the FPGA's 57 lie more than 30 mm away (`share_out` in `roles/src/bond.rs`).

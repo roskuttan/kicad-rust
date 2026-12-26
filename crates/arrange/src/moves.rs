@@ -41,13 +41,12 @@ pub struct Moves {
     pulled: Vec<u32>,
     /// Movable parts that should be at the edge.
     edged: Vec<u32>,
-    pub both_sides: bool,
     /// How often each kind of change is tried.
     shares: [f64; 11],
 }
 
 impl Moves {
-    pub fn new(problem: &Problem, both_sides: bool) -> Moves {
+    pub fn new(problem: &Problem) -> Moves {
         let count = problem.parts.len();
         let movable: Vec<u32> = (0..count as u32).filter(|&i| {
             !problem.parts[i as usize].is_fixed && problem.alike.leads(i as usize)
@@ -91,7 +90,7 @@ impl Moves {
         if pulled.is_empty() {
             shares[4] = 0.0;
         }
-        Moves { movable, groups, heads, pulled, edged, both_sides, shares }
+        Moves { movable, groups, heads, pulled, edged, shares }
     }
 
     /// Picks one change. `window` is how far a part may go, in nanometres.
@@ -128,7 +127,7 @@ impl Moves {
                 return problem.alike.move_channels(&state.places, &problem.region.bounds, random, window, out);
             }
         }
-        if self.both_sides && random.below(20) == 0 {
+        if state.problem.parts[i as usize].flip.is_some() && random.below(20) == 0 {
             out.clear();
             let y = state.middle(i as usize).y;
             out.push((i, turned_over(old, y)));
@@ -180,7 +179,8 @@ impl Moves {
                 continue;
             }
             let (a, b) = (state.places[i as usize], state.places[j as usize]);
-            if (a.pose ^ b.pose) & 4 != 0 && !self.both_sides {
+            let may_flip = |k: u32| state.problem.parts[k as usize].flip.is_some();
+            if (a.pose ^ b.pose) & 4 != 0 && !(may_flip(i) && may_flip(j)) {
                 continue;
             }
             out.push((i, Place { at: on_grid(a.at + by), ..a }));
@@ -199,12 +199,16 @@ impl Moves {
         let own = usize::from(pull.parts[1] == i);
         let target = state.pin(pull.parts[1 - own] as usize, pull.pins[1 - own] as usize);
         let old = state.places[i as usize];
-        let pose = (old.pose & 4) | random.below(4) as u8;
-        let shape = &problem.parts[i as usize].shapes[pose as usize];
+        let part = &problem.parts[i as usize];
+        let side = if part.flip.is_some() { 4 * random.below(2) as u8 } else { old.pose & 4 };
+        let pose = side | random.below(4) as u8;
+        let shape = &part.shapes[pose as usize];
         let pin = shape.pins[pull.pins[own] as usize].at;
         let (w, h) = shape.extent.size();
         let around = (w.max(h) as f64 * 0.6 + 600_000.0).min(6e6);
-        let by = pt(random.around(around) as Nm, random.around(around) as Nm);
+        // Right under it, if they are on different sides.
+        let is_under = (pose ^ state.places[pull.parts[1 - own] as usize].pose) & 4 != 0 && random.below(2) == 0;
+        let by = if is_under { pt(0, 0) } else { pt(random.around(around) as Nm, random.around(around) as Nm) };
         out.push((i, Place { at: on_grid(target - pin + by), pose }));
     }
 

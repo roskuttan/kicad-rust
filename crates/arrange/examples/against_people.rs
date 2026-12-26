@@ -52,7 +52,7 @@ fn main() {
         let problem = Problem::new(&board, Roles::of(&board), &options);
         let mut state = State::new(&problem, problem.parts.iter().map(|p| p.start).collect());
         let people = measure(&problem, &mut state);
-        let moves = Moves::new(&problem, false);
+        let moves = Moves::new(&problem);
         println!("{path}: {} parts, {} move", people.parts, people.movable);
         show("people", &people);
         let start = std::time::Instant::now();
