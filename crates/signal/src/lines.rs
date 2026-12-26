@@ -1,6 +1,7 @@
 //! Tracks as electric lines: impedance, delay and what neighbours do to each other.
 
-use crate::field::{LIGHT, PerMetre};
+use crate::field::{LIGHT, PerMetre, Section};
+use crate::loss::Losses;
 use crate::stack::{Place, Stack};
 use ecad_geom::Nm;
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ pub struct Lines {
     known: RwLock<HashMap<Key, Option<Arc<PerMetre>>>>,
     /// The same by the cut itself, as most boards look the same from the front and from the back.
     cuts: RwLock<HashMap<Vec<i64>, Option<Arc<PerMetre>>>>,
+    losses: RwLock<HashMap<Vec<i64>, Option<Arc<Losses>>>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -71,7 +73,7 @@ const PER_MILLIMETRE: f64 = 1e9;
 
 impl Lines {
     pub fn new(stack: Stack) -> Lines {
-        Lines { stack, known: RwLock::default(), cuts: RwLock::default() }
+        Lines { stack, known: RwLock::default(), cuts: RwLock::default(), losses: RwLock::default() }
     }
 
     /// Capacitance and inductance of tracks beside each other. `sizes` has the widths of the
@@ -81,17 +83,7 @@ impl Lines {
         if let Some(known) = self.known.read().unwrap_or_else(PoisonError::into_inner).get(&key) {
             return known.clone();
         }
-        let mut tracks = Vec::new();
-        let mut x = 0.0;
-        for (i, &size) in sizes.iter().enumerate() {
-            let next = x + size as f64 * 1e-6;
-            if i % 2 == 0 {
-                tracks.push((x, next));
-            }
-            x = next;
-        }
-        let good = sizes.iter().all(|&s| s > 0);
-        let section = if good { self.stack.section(place, &tracks) } else { None };
+        let section = self.section(place, sizes);
         let new = section.and_then(|s| {
             let cut = s.key();
             if let Some(known) = self.cuts.read().unwrap_or_else(PoisonError::into_inner).get(&cut) {
@@ -103,6 +95,31 @@ impl Lines {
         });
         let mut known = self.known.write().unwrap_or_else(PoisonError::into_inner);
         known.entry(key).or_insert(new).clone()
+    }
+
+    /// What the loss of the same tracks follows from. Lengths are in millimetres.
+    pub fn losses(&self, place: &Place, sizes: &[Nm]) -> Option<Arc<Losses>> {
+        let section = self.section(place, sizes)?;
+        let cut = section.key();
+        if let Some(known) = self.losses.read().unwrap_or_else(PoisonError::into_inner).get(&cut) {
+            return known.clone();
+        }
+        let new = section.losses().map(Arc::new);
+        self.losses.write().unwrap_or_else(PoisonError::into_inner).insert(cut, new.clone());
+        new
+    }
+
+    fn section(&self, place: &Place, sizes: &[Nm]) -> Option<Section> {
+        let mut tracks = Vec::new();
+        let mut x = 0.0;
+        for (i, &size) in sizes.iter().enumerate() {
+            let next = x + size as f64 * 1e-6;
+            if i % 2 == 0 {
+                tracks.push((x, next));
+            }
+            x = next;
+        }
+        sizes.iter().all(|&s| s > 0).then(|| self.stack.section(place, &tracks)).flatten()
     }
 
     pub fn single(&self, place: &Place, width: Nm) -> Option<Single> {

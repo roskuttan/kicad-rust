@@ -39,5 +39,10 @@ Impedances lie between those that AMD (UG863), TI (SPRAD06C), NXP (AN5097) and I
 - Widths against 14 sizes that antmicro publishes for the DDR5 and DDR4 boards, "calculated as X Ohm": lines within 3 %, pairs within 7.5 % (`agrees_with_the_sizes_of_finished_boards` in `ecad-signal`).
 - KiCad 11 reads what we write on four memory boards, and counts the same lengths out of range as we do: 64, 15, 0 (vme-wren hides them).
 
+- StickHub made from its schematic with and without this: all 140 connections laid and no rule broken both times. With it the four USB pairs have the width for 90 Ω as a rule that KiCad checks too. CM5_MINIMA_3 and RoyalBlue54L come with classes for their pairs that people chose, so nothing changes there.
+
+## Loss (`loss.rs` in `ecad-signal`)
+- Copper: Wheeler's rule, two more solutions with all surfaces moved by a hundredth of the thickness. It agrees within 1 % with the square of the current added up over tracks and plane (at 4 times finer pieces), and within 1.3 % with Pozar's example 3.5. Insulation: each material changed by 2 % in turn; 0.3 % off that example.
+
 ## Good to know
 - The router takes one width for all layers yet, the widest. On boards of four layers with planes inside that is right; with tracks inside, lines there have about 10 Ω too little.

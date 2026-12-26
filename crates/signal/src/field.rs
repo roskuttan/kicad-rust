@@ -17,6 +17,8 @@ pub const LIGHT: f64 = 299_792_458.0;
 pub struct Sheet {
     /// How much more charge it takes than empty space, such as 4.4.
     pub permittivity: f64,
+    /// The loss tangent, such as 0.02: the part of the energy that turns to heat.
+    pub loss: f64,
     pub height: f64,
 }
 
@@ -24,6 +26,7 @@ pub struct Sheet {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Coat {
     pub permittivity: f64,
+    pub loss: f64,
     pub height: f64,
 }
 
@@ -56,9 +59,9 @@ impl Section {
     /// The same numbers for the same cut, to a picometre.
     pub(crate) fn key(&self) -> Vec<i64> {
         let whole = |v: f64| (v * 1e9).round() as i64;
-        let sheets = |s: &[Sheet]| s.iter().flat_map(|s| [whole(s.permittivity), whole(s.height)]).collect::<Vec<_>>();
+        let sheets = |s: &[Sheet]| s.iter().flat_map(|s| [whole(s.permittivity), whole(s.loss), whole(s.height)]).collect::<Vec<_>>();
         let mut out = vec![self.below.len() as i64, i64::from(self.is_covered), whole(self.copper)];
-        out.extend(self.coat.iter().flat_map(|c| [whole(c.permittivity), whole(c.height)]));
+        out.extend(self.coat.iter().flat_map(|c| [whole(c.permittivity), whole(c.loss), whole(c.height)]));
         // Tells the coat, the sheets and the strips apart.
         for part in [sheets(&self.below), sheets(&self.above)] {
             out.push(-1);
@@ -436,23 +439,25 @@ impl Section {
         if !self.strips.iter().all(is_good) || !apart || !room {
             return None;
         }
-        let pieces = self.pieces();
-        let capacitance = self.charges(&pieces)?;
-        let empty: Vec<Piece> = pieces
-            .into_iter()
-            .filter_map(|p| match p.on {
-                On::Copper { strip, .. } => {
-                    Some(Piece { on: On::Copper { strip, around: 1.0 }, ..p })
-                }
-                On::Face { .. } => None,
-            })
-            .collect();
-        // Magnetic fields do not notice the materials, and in empty space waves go at the speed of
-        // light, so L C0 = 1 / c^2.
-        let in_empty_space = self.charges(&empty)?;
-        let mut inductance = inverse(in_empty_space)?;
+        let capacitance = self.charges(&self.pieces())?;
+        Some(PerMetre { capacitance, inductance: self.bare_inductance()? })
+    }
+
+    /// Magnetic fields do not notice the materials, and in empty space waves go at the speed of
+    /// light, so L C0 = 1 / c^2.
+    pub(crate) fn bare_inductance(&self) -> Option<Vec<Vec<f64>>> {
+        let mut inductance = inverse(self.charges(&self.bare_pieces())?)?;
         inductance.iter_mut().flatten().for_each(|v| *v /= LIGHT * LIGHT);
-        Some(PerMetre { capacitance, inductance })
+        Some(inductance)
+    }
+
+    /// The surface of the copper alone, in empty space.
+    fn bare_pieces(&self) -> Vec<Piece> {
+        let copper = self.pieces().into_iter().filter_map(|p| match p.on {
+            On::Copper { strip, .. } => Some(Piece { on: On::Copper { strip, around: 1.0 }, ..p }),
+            On::Face { .. } => None,
+        });
+        copper.collect()
     }
 
     /// The charge on each track for one volt on each in turn.
