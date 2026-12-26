@@ -184,7 +184,7 @@ fn make(words: &[&str]) -> Outcome {
                 return Err(format!("{name} has no {key}, but {}", all.join(", ")).into());
             }
             let get = |key: &str| answers.get(key).copied().unwrap_or_default();
-            Some(form.footprint(name, density, get)?)
+            Some(ecad_casing::footprint(form, name, density, get)?)
         }
         None if !answers.is_empty() => return Err("dimensions need a --package".into()),
         None => None,

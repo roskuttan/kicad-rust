@@ -16,6 +16,7 @@ mod intent;
 mod make;
 mod print;
 mod join;
+mod layers;
 mod mistakes;
 mod netlist;
 mod number;
@@ -141,8 +142,12 @@ ecad: tools for KiCad boards and schematics
   ecad make SCHEMATIC           the whole way: a board with all parts placed and connected, checked,
                                 and the files for the factory
       -o BOARD  --to FOLDER     other places for them
+      --layers NUMBER           so many copper layers, whatever would be best
       --seconds NUMBER          stop placing and connecting then
       --anyway                  write the files even if something is not finished
+  ecad layers SCHEMATIC [NUMBER]
+                                which copper layers the board should have, why, how a maker builds
+                                them, and what gets worse with fewer; also of a BOARD
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board, or make it if there is none
       --delete-extra  --by-reference  --keep-footprints  --locked-too
@@ -244,6 +249,7 @@ fn main() -> ExitCode {
         ["variants", schematic, words @ ..] => variants::run(schematic, words),
         ["print", file, out, options @ ..] => print::run(file, out, options),
         ["make", schematic, options @ ..] => make::run(schematic, options),
+        ["layers", path, options @ ..] => layers::run(path, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
         ["drc", board, options @ ..] => drc::run(board, options),

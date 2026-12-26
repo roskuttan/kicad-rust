@@ -40,6 +40,38 @@ fn vertex(
     return out;
 }
 
+// Noise between 0 and 1 that is the same at the same place, one number for each direction.
+fn chance(p: vec3<f32>) -> vec3<f32> {
+    var q = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yxx) * q.zyx);
+}
+
+fn cloud(p: vec3<f32>) -> vec3<f32> {
+    let cell = floor(p);
+    let t = smoothstep(vec3(0.0), vec3(1.0), p - cell);
+    let near = mix(
+        mix(chance(cell), chance(cell + vec3(1.0, 0.0, 0.0)), t.x),
+        mix(chance(cell + vec3(0.0, 1.0, 0.0)), chance(cell + vec3(1.0, 1.0, 0.0)), t.x), t.y);
+    let far = mix(
+        mix(chance(cell + vec3(0.0, 0.0, 1.0)), chance(cell + vec3(1.0, 0.0, 1.0)), t.x),
+        mix(chance(cell + vec3(0.0, 1.0, 1.0)), chance(cell + vec3(1.0, 1.0, 1.0)), t.x), t.y);
+    return mix(near, far, t.z);
+}
+
+// How rough things are up close: moulded plastic has grains, tin on metal has fine crystals. Grains
+// that are smaller than a pixel are left out, or they would flicker.
+fn grains(at: vec3<f32>, rough: f32, metal: f32) -> vec3<f32> {
+    let pixel = max(length(fwidth(at)), 1e-6);
+    var sum = vec3(0.0);
+    for (var i = 0u; i < 3u; i++) {
+        let size = 0.09 / f32(1u << i);
+        let seen = clamp(1.6 - 2.4 * pixel / size, 0.0, 1.0);
+        sum += (cloud(at / size + 300.0) - 0.5) * seen * (0.6 + 0.2 * f32(i));
+    }
+    return sum * mix(smoothstep(0.55, 0.85, rough), 0.20 * smoothstep(0.33, 0.45, rough), metal);
+}
+
 @fragment
 fn fragment(in: Solid) -> @location(0) vec4<f32> {
     let v = normalize(frame.eye - in.at);
@@ -48,7 +80,9 @@ fn fragment(in: Solid) -> @location(0) vec4<f32> {
     var n = normalize(in.normal);
     // Files do not always say right which side is outside.
     n *= sign(dot(n, flat_normal) + 1e-9);
-    let s = Surface(in.color.rgb, in.finish.y, in.finish.x);
+    let grain = grains(in.at, in.finish.x, in.finish.y);
+    n = normalize(n + grain * 0.42);
+    let s = Surface(in.color.rgb * (1.0 + 0.22 * grain.x), in.finish.y, in.finish.x);
     var light = shade(in.at, flat_normal, n, s);
     let rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.0);
     light = mix(light, frame.accent.rgb, in.glow * (0.32 + 0.6 * rim));
