@@ -114,6 +114,8 @@ pub(crate) enum Acts {
     Compare,
     /// The coil of a relay. Its contacts are joined to the upper side while it is off.
     Relay,
+    /// A relay that stays: what brings it over, and what back.
+    Latch(bool),
 }
 
 /// A chip, or a part of one that works by itself.
@@ -169,7 +171,7 @@ impl Chip {
             match &mut self.acts {
                 Acts::Logic(_, memory) | Acts::Wired(_, memory, _) => *memory = Memory::default(),
                 Acts::Timer(is_set) => *is_set = false,
-                Acts::Relay | Acts::Compare => {}
+                Acts::Relay | Acts::Latch(_) | Acts::Compare => {}
             }
             return vec![Drive::Off; self.outputs.len()];
         }
@@ -203,6 +205,10 @@ impl Chip {
             }
             Acts::Compare => vec![if now[0] { Drive::Low } else { Drive::High }],
             Acts::Relay => vec![Drive::of(!now[0]); self.outputs.len()],
+            Acts::Latch(is_over) => {
+                *is_over = now[0] || *is_over && !now[1];
+                vec![Drive::of(!*is_over); self.outputs.len()]
+            }
         }
     }
 }

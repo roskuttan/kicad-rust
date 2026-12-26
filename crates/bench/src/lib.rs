@@ -36,6 +36,7 @@ mod live;
 mod noise;
 mod note;
 mod pins;
+mod relay;
 mod report;
 mod stand;
 mod state;

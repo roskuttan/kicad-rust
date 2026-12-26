@@ -2,6 +2,7 @@
 
 use crate::element::{Curve, Does, Element, End};
 use crate::known::{self, ChipKind};
+use crate::relay;
 use crate::triangle;
 use crate::view::{LAMP_MINUS, LAMP_PLUS, SUPPLY_PINS, View, is_called, is_supply_pin};
 use crate::{Grade, Stand};
@@ -309,7 +310,7 @@ impl Builder<'_> {
                     self.chip(part);
                 }
             }
-            Kind::Relay => self.relay(part, &value, &pads),
+            Kind::Relay => self.relay(part),
             Kind::Transformer => {
                 self.say(part, Grade::Out, "a transformer only passes on what changes");
             }
@@ -575,22 +576,23 @@ impl Builder<'_> {
         }
     }
 
-    fn relay(&mut self, part: u32, value: &str, _pads: &[PadRef]) {
-        let v = self.view;
-        let coil =
-            |name: &str| v.pads(part).find(|&r| v.pin(r) == name || v.roles.pad(r).number == name);
-        let (Some(a), Some(b)) = (coil("A1"), coil("A2")) else {
+    fn relay(&mut self, part: u32) {
+        let Some(own) = relay::of(&self.view, part) else {
             return self.say(part, Grade::Out, "which pins are its coil isn't known");
         };
-        let volts = zener_volts(&value.to_uppercase()).unwrap_or(5.0);
-        // Small relays need about 0.36 W.
-        let ohms = volts * volts / 0.36;
-        self.join(part, a, b, ohms);
-        self.say(
-            part,
-            Grade::Guess,
-            format!("its coil taken as {ohms:.0} Ω, its contacts as open"),
-        );
+        let ohms = own.ohms();
+        for [a, b] in &own.coils {
+            self.join(part, *a, *b, ohms);
+        }
+        let volts = own.volts;
+        let usual = if own.is_known { "as usual for its kind" } else { "as usual for small ones" };
+        let says = match own.is_told {
+            true => format!("its coil of {volts} V taken as {ohms:.0} Ω, {usual}, its contacts as open"),
+            false => format!(
+                "its coil taken as {ohms:.0} Ω, made for {volts} V, which is a guess, its contacts as open"
+            ),
+        };
+        self.say(part, Grade::Guess, says);
     }
 
     /// What a chip takes from its supplies, and its amplifiers.
@@ -598,6 +600,13 @@ impl Builder<'_> {
         let v = self.view;
         if let Some(own) = known::shunt(&v.names(part)) {
             return self.shunt(part, own);
+        }
+        // Current sensors carry the current that they measure.
+        if let Some(fit) = crate::live::fit(&v, part) {
+            let pads = v.by_number(part);
+            for ([a, b], ohms) in &fit.meters {
+                self.join(part, pads[*a], pads[*b], *ohms);
+            }
         }
         let known = v.known(part);
         let supplies = self.supplies(part);

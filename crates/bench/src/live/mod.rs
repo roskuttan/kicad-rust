@@ -30,12 +30,13 @@ use crate::element::End;
 use crate::known::{self, ChipKind};
 use crate::time::{Made, Waits};
 use crate::triangle;
+use crate::view::View;
 use crate::{Bench, State, Story};
 use brain::Brain;
 use build::{Free, Handle, Lamp, Moves, Plan};
 use ecad_board::NetId;
 use ecad_mcu::Firmware;
-use ecad_roles::{NetKind, PadRef};
+use ecad_roles::{Kind, NetKind, PadRef};
 use ecad_schematic::PinKind;
 use ecad_sim::{Method, Simulation};
 use ecad_spice::{Dialect, Netlist};
@@ -706,6 +707,31 @@ impl Live {
         }
         result
     }
+}
+
+/// What a chip on a board does by the names of its pins, if it is of a kind that is known so. Its
+/// pins are counted as by `View::by_number`.
+pub(crate) fn fit(view: &View, part: u32) -> Option<wired::Fit> {
+    let names = view.names(part);
+    let is_other = view.part_kind(part) != Kind::Chip
+        || ecad_chips::find(&names).is_some()
+        || logic::chip(&names).is_some()
+        || ecad_mcu::Chip::of(&names).is_some();
+    if is_other {
+        return None;
+    }
+    let pads = view.by_number(part);
+    let leg = |r: &PadRef| {
+        let pad = view.roles.pad(*r);
+        let net = view.net(*r);
+        let mut own = wired::Leg::new(&pad.function, &pad.number, pads.len());
+        own.is_used = net != NetId::NONE && view.on(net).iter().any(|o| o.part != part);
+        own.is_input = pad.pin == Some(PinKind::Input);
+        own.is_output = matches!(pad.pin, Some(PinKind::Output | PinKind::TriState));
+        own
+    };
+    let legs: Vec<_> = pads.iter().map(leg).collect();
+    wired::find(&names, &legs)
 }
 
 /// How a chip of a library would do its work on a running board, by its names and the numbers and

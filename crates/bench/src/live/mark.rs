@@ -5,6 +5,7 @@ use super::build::Plan;
 use super::{Doing, analog};
 use crate::Grade;
 use crate::known::{self, ChipKind, Way};
+use crate::relay;
 use crate::stand::RESISTORS;
 use crate::triangle;
 use ecad_roles::Kind;
@@ -52,7 +53,14 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
                 (like, all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "))
             }
             _ if plan.works.contains(&part) => match kind {
-                Kind::Relay => (Likeness::Near, "switches at a usual voltage and speed".to_owned()),
+                Kind::Relay => {
+                    let own = relay::of(view, part);
+                    let guess = own.filter(|r| !r.is_told).map(|r| {
+                        format!(", its name doesn't tell its coil, one for {} V is a guess", r.volts)
+                    });
+                    let says = "switches at a usual share of its voltage, after 5 ms";
+                    (Likeness::Near, format!("{says}{}", guess.unwrap_or_default()))
+                }
                 _ if let Some(fit) = plan.wired.get(&part) => {
                     let like = if fit.lacks.is_empty() { Likeness::Sheet } else { Likeness::Near };
                     let takes = if has_current && chip.is_none() { "its own current is guessed" } else { "" };

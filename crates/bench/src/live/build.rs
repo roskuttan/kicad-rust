@@ -1,6 +1,6 @@
 //! Writes the circuit of a board that runs, and finds out what its chips, buttons and lights do.
 
-use super::Feel;
+use super::{Feel, fit};
 use super::formula::Bit;
 use super::brain::{Brain, Joint};
 use super::hands::{Touch, contacts, joins};
@@ -8,11 +8,12 @@ use super::logic::{self, Family, Memory, Out, Pin as Place};
 use super::mark::{Mark, marks};
 use super::ports::{self, Acts, Chip, Drive, Input, OFF, Output, Scale, Sense, Turns};
 use super::web;
-use super::wired::{self, Fit, Leg as Named};
+use super::wired::{self, Fit};
 use super::world::{Device, Giver, Load};
 use crate::Bench;
 use crate::element::{Curve, Does, End};
 use crate::known::{self, ChipKind};
+use crate::relay::{self, Rest};
 use crate::stand::RESISTORS;
 use crate::triangle;
 use crate::view::{LAMP_MINUS, LAMP_PLUS, View, is_called, is_supply_pin};
@@ -21,7 +22,6 @@ use ecad_chips::Model;
 use ecad_geom::Pt;
 use ecad_mcu::{Chip as Processor, Leg};
 use ecad_roles::{Kind, NetKind, PadRef};
-use ecad_schematic::PinKind;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
@@ -177,7 +177,7 @@ impl<'a> Plan<'a> {
         };
         let present = |part: &u32| !plan.view.is_absent(*part);
         let parts: Vec<u32> = (0..bench.parts.len() as u32).filter(present).collect();
-        plan.wired = parts.iter().filter_map(|&p| Some((p, plan.fit(p)?))).collect();
+        plan.wired = parts.iter().filter_map(|&p| Some((p, fit(&plan.view, p)?))).collect();
         plan.find_quiet(&parts, wakers);
         for &part in &parts {
             let kind = plan.view.part_kind(part);
@@ -444,10 +444,6 @@ impl<'a> Plan<'a> {
             let _ = writeln!(self.text, "Iw{part}f 0 f{part} 1\nRw{part}f f{part} 0 {}", feel.value - feel.least + 1.0);
             self.feels.push((part, feel, self.elements.at(&format!("rw{part}f"))));
         }
-        for (k, ([a, b], ohms)) in fit.meters.iter().enumerate() {
-            let (a, b) = (&nodes[*a], &nodes[*b]);
-            let _ = writeln!(self.text, "Vw{part}m{k} {a} w{part}m{k} 0\nRw{part}m{k} w{part}m{k} {b} {ohms:e}");
-        }
         let write = |all: &[Bit], span: wired::Span| -> String {
             let low = span.low.map_or(ground, |k| &nodes[k]);
             let one = |b: &Bit| match b {
@@ -455,7 +451,11 @@ impl<'a> Plan<'a> {
                 Bit::Pin(p) => format!("v({},{low})", nodes[*p]),
                 Bit::High => span.high.map_or("0".to_owned(), |k| format!("v({},{low})", nodes[k])),
                 Bit::Amps(p) => format!("i(Vw{part}g{p})"),
-                Bit::Meter(k) => format!("i(Vw{part}m{k})"),
+                // The resistor itself is there, as it carries power.
+                Bit::Meter(k) => {
+                    let ([a, b], ohms) = fit.meters[*k];
+                    format!("(v({},{})/{ohms:e})", nodes[a], nodes[b])
+                }
                 Bit::Feel => format!("(v(f{part})+{})", fit.feel.map_or(0.0, |f| f.least - 1.0)),
             };
             all.iter().map(one).collect()
@@ -575,31 +575,6 @@ impl<'a> Plan<'a> {
             self.chips.push(Chip { power, inputs, outputs, acts, delay, wait: None });
         }
         true
-    }
-
-    /// What a chip does by the names of its pins, if it is of a kind that is known so.
-    fn fit(&self, part: u32) -> Option<Fit> {
-        let v = self.view;
-        let names = v.names(part);
-        let is_other = v.part_kind(part) != Kind::Chip
-            || ecad_chips::find(&names).is_some()
-            || logic::chip(&names).is_some()
-            || Processor::of(&names).is_some();
-        if is_other {
-            return None;
-        }
-        let pads = v.by_number(part);
-        let leg = |r: &PadRef| {
-            let pad = v.roles.pad(*r);
-            let is_used = v.net(*r) != NetId::NONE && v.on(v.net(*r)).iter().any(|o| o.part != part);
-            let mut own = Named::new(&pad.function, &pad.number, pads.len());
-            own.is_used = is_used;
-            own.is_input = pad.pin == Some(PinKind::Input);
-            own.is_output = matches!(pad.pin, Some(PinKind::Output | PinKind::TriState));
-            own
-        };
-        let legs: Vec<Named> = pads.iter().map(leg).collect();
-        wired::find(&names, &legs)
     }
 
     /// A chip whose pins say what they are for.
@@ -1028,19 +1003,10 @@ impl<'a> Plan<'a> {
     }
 
     fn relay(&mut self, part: u32) {
-        let v = self.view;
-        let pad =
-            |name: &str| v.pads(part).find(|&r| v.pin(r) == name || v.roles.pad(r).number == name);
-        let (Some(a), Some(b)) = (pad("A1"), pad("A2")) else { return };
-        let coil = self.bench.elements.iter().find(|e| e.part == part);
-        let Some(Does::Resistor { ohms }) = coil.map(|e| e.does) else { return };
-        // Its value was made from its voltage and 0.36 W.
-        let volts = (0.36 * ohms).sqrt();
+        let Some(own) = relay::of(&self.view, part) else { return };
         let mut outputs = Vec::new();
-        for n in 1..=4 {
-            let [middle, closed, open] = [1, 2, 4].map(|k| pad(&format!("{n}{k}")));
-            let open = open.or_else(|| pad(&format!("{n}3")));
-            let sides = [middle, closed, open].map(|p| p.map(|p| self.at(p)));
+        for contact in &own.contacts {
+            let sides = contact.map(|p| p.map(|p| self.at(p)));
             let [Some(middle), closed, open] = &sides else { continue };
             let [closed, open] = [closed, open].map(|s| s.as_deref().map(|s| (s, CONTACT, 0)));
             outputs.push(Some(self.output(middle, closed, open, Drive::High)));
@@ -1049,14 +1015,33 @@ impl<'a> Plan<'a> {
             return;
         }
         let k = self.chips.len();
-        let (a, b) = (self.at(a), self.at(b));
-        // Which way around does not matter.
-        let _ = writeln!(self.text, "Bc{k} c{k} 0 V=abs(v({a},{b}))");
-        let (node, ground) = (self.nodes.at(&format!("c{k}")), self.nodes.at("0"));
-        let (up, down) = (PULLS * volts, LETS_GO * volts);
-        let sense = Sense { node, ground, scale: Scale::Volts, up, down, is_high: false };
-        let inputs = vec![Input::Senses(sense)];
-        self.chips.push(Chip { power: None, inputs, outputs, acts: Acts::Relay, delay: RELAY, wait: None });
+        let (up, down) = (PULLS * own.volts, LETS_GO * own.volts);
+        let mut formulas = Vec::new();
+        let mut across = |[a, b]: [PadRef; 2]| (self.at(a), self.at(b));
+        let coils: Vec<_> = own.coils.iter().map(|c| across(*c)).collect();
+        for (a, b) in &coils {
+            formulas.push(match own.rest {
+                Rest::Turns => format!("v({a},{b})"),
+                // Which way around does not matter.
+                _ => format!("abs(v({a},{b}))"),
+            });
+        }
+        if own.rest == Rest::Turns {
+            let (a, b) = &coils[0];
+            formulas.push(format!("v({b},{a})"));
+        }
+        let mut inputs = Vec::new();
+        for (i, formula) in formulas.iter().enumerate() {
+            let _ = writeln!(self.text, "Bc{k}n{i} c{k}n{i} 0 V={formula}");
+            let (node, ground) = (self.nodes.at(&format!("c{k}n{i}")), self.nodes.at("0"));
+            let scale = Scale::Volts;
+            inputs.push(Input::Senses(Sense { node, ground, scale, up, down, is_high: false }));
+        }
+        let acts = match own.rest {
+            Rest::Falls => Acts::Relay,
+            _ => Acts::Latch(false),
+        };
+        self.chips.push(Chip { power: None, inputs, outputs, acts, delay: RELAY, wait: None });
         self.works.push(part);
     }
 

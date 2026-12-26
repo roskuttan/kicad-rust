@@ -770,7 +770,8 @@ fn told(names: &str, entry: &Entry, by: &By) -> Option<f64> {
 
 /// Whether a chip is one of these, by its names in capitals.
 pub fn is_known(names: &str) -> bool {
-    !entries(names).is_empty()
+    let fits = |e: &&Entry| e.by.iter().all(|own| !own.is_must || told(names, e, own).is_some());
+    entries(names).iter().any(fits)
 }
 
 /// What a chip does, by its names and pins. The names are in capitals.
