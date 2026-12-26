@@ -220,7 +220,8 @@ fn plays(id: &str, places: &[(f64, f64)], nets: &[&str]) {
     p.app.run(Command::Arrange);
     p.waits_until("it is placed and routed", |p| title(p).is_some_and(|t| t == "Get your files"));
     assert_eq!(p.asks_for_files(), [""; 0]);
-    std::fs::remove_dir_all(&home).unwrap();
+    // The window may still be saving there, which is no matter here.
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]

@@ -1,9 +1,9 @@
 //! What the displays of a running board show, on the board and larger in the list, and what its
 //! sensors feel, to be set by hand.
 
+use super::Live;
 use super::list::{GAP, List, STEP, head};
 use super::run::Order;
-use super::Live;
 use crate::app::App;
 use crate::document::{Document, Target};
 use crate::theme::{self, Color};
