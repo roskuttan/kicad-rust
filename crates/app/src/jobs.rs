@@ -328,6 +328,12 @@ impl App {
     /// Opens the list of a job, or closes it.
     pub fn open_job(&mut self, job: Option<Job>) {
         (self.jobs.open, self.jobs.chosen) = (job, 0);
+        self.watch(None);
+    }
+
+    /// Whether the list of a job is open.
+    pub(crate) fn has_list(&self) -> bool {
+        self.jobs.open.is_some()
     }
 
     fn how_it_stands(&self, job: Job) -> Option<Shown> {
@@ -555,6 +561,8 @@ impl App {
         let count = if is_long { commands.len() } else { lines.len() };
         let last = count.saturating_sub(1);
         let (mut take, mut done, mut step) = (false, false, 0);
+        let mut pointed = None;
+        let before = self.jobs.chosen;
         for key in std::mem::take(&mut self.ui.input.keys) {
             match key {
                 Key::Escape => done = true,
@@ -592,6 +600,9 @@ impl App {
         self.ui.scrolled(job.name(), place, |ui, at| {
             let mut row = |ui: &mut Ui, i: usize, row: Area| {
                 let r = ui.sense(id(("job row", job as u8, i)), row);
+                if r.hovered {
+                    pointed = Some(i);
+                }
                 if r.hovered || i == chosen {
                     let back = if r.hovered { theme::PRESSED } else { theme::HOVER };
                     ui.fill(row, theme::SMALL_RADIUS, back);
@@ -647,7 +658,15 @@ impl App {
             }
             tall
         });
+        // The picture goes with the pointer, and else with the keys.
+        let by_keys = (chosen != before || self.watched().is_none()).then_some(chosen);
+        if let Some(i) = pointed.or(by_keys)
+            && !is_long
+        {
+            self.watch(lines.get(i).copied().flatten().map(|i| own[i].does));
+        }
         self.jobs.chosen = chosen;
+        self.film_at_list(area, window);
         if step > 0 {
             let all: Vec<Job> = self.jobs.places.iter().map(|p| p.0).collect();
             let i = all.iter().position(|j| *j == job).unwrap_or(0);
