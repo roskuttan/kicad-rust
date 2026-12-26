@@ -38,6 +38,7 @@ mod track;
 mod tune;
 mod update;
 mod variants;
+mod shape;
 mod why;
 mod widths;
 
@@ -148,6 +149,7 @@ ecad: tools for KiCad boards and schematics
                                 and the files for the factory
       -o BOARD  --to FOLDER     other places for them
       --layers NUMBER           so many copper layers, whatever would be best
+      --shape SHAPE             of this shape, written as for `ecad shape`
       --seconds NUMBER          stop placing and connecting then
       --anyway                  write the files even if something is not finished
   ecad layouts SCHEMATIC        finished boards to choose from: the usual one, the smallest, the cheapest
@@ -156,6 +158,9 @@ ecad: tools for KiCad boards and schematics
       --round                   circles instead of rectangles
       --keep WHAT               what not to give up for a small board: packages, one-side, tracks,
                                 layers, or all
+  ecad shape BOARD [SHAPE]      the shape of the board and its sizes, or another one for it:
+                                40x30, 40x30 r3, circle 50, ring 60/20, L 60x40/30x20 bottom left
+      -o FILE                   into another file
   ecad layers SCHEMATIC [NUMBER]
                                 which copper layers the board should have, why, how a maker builds
                                 them, and what gets worse with fewer; also of a BOARD
@@ -273,6 +278,7 @@ fn main() -> ExitCode {
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
         ["advice", board] => advice::run(board),
+        ["shape", board, options @ ..] => shape::run(board, options),
         ["names", board, options @ ..] => names::run(board, options),
         ["why", board, places @ ..] => why::run(board, places),
         ["arrange", board, options @ ..] => arrange::run(board, options),

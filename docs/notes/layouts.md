@@ -38,4 +38,4 @@ KiCad 11 finds no errors and nothing open on any of these boards but the usual b
 - It takes 1 to 9 minutes on 4 cores, nearly all of it in the router.
 
 ## Next
-- Fixed places given in numbers, height limits, sockets at any angle on round boards, vias in pads, blind and buried vias, smaller packages of chips.
+- Fixed places given in numbers, height limits, the smallest ring or L (`ecad-outline` has those shapes; `ecad make --shape` places in them), sockets at any angle on round boards, vias in pads, blind and buried vias, smaller packages of chips.

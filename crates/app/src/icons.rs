@@ -14,6 +14,9 @@ pub enum Icon {
     Outline,
     Polygon,
     Rectangle,
+    Rounded,
+    Ring,
+    Ell,
     Zone,
     Check,
     Update,
@@ -75,6 +78,16 @@ impl Icon {
             }
             Icon::Polygon => "M12 4 L20 10 L17 20 L7 20 L4 10 Z",
             Icon::Rectangle => "M4 6 L20 6 L20 18 L4 18 Z",
+            Icon::Rounded => {
+                "M8 6 L16 6 C18.2 6 20 7.8 20 10 L20 14 C20 16.2 18.2 18 16 18 L8 18 \
+                 C5.8 18 4 16.2 4 14 L4 10 C4 7.8 5.8 6 8 6 Z"
+            }
+            Icon::Ring => {
+                "M20 12 C20 16.4 16.4 20 12 20 C7.6 20 4 16.4 4 12 C4 7.6 7.6 4 12 4 \
+                 C16.4 4 20 7.6 20 12 Z M15.2 12 C15.2 13.8 13.8 15.2 12 15.2 \
+                 C10.2 15.2 8.8 13.8 8.8 12 C8.8 10.2 10.2 8.8 12 8.8 C13.8 8.8 15.2 10.2 15.2 12 Z"
+            }
+            Icon::Ell => "M4 5 L12 5 L12 12 L20 12 L20 19 L4 19 Z",
             Icon::Zone => {
                 "M4 4 L20 4 L20 20 L4 20 Z M4 10 L10 4 M4 16 L16 4 M5 20 L20 5 M11 20 L20 11 \
                  M17 20 L20 17"

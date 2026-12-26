@@ -192,6 +192,7 @@ impl App {
             if !doc.fill(new, !asked) {
                 return self.tell("The copper areas could not be filled".to_owned(), true);
             }
+            self.why_again();
             self.changed.all();
             self.unsettle();
             self.retitle();

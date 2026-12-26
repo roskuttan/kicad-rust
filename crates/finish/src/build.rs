@@ -100,7 +100,8 @@ pub fn build_with(
     watch: &Watch,
 ) -> Result<Built, EditError> {
     board = marked(board);
-    let mut there: HashSet<NodeId> = board.footprints.iter().map(|f| f.node).collect();
+    // Parts that wait beside the board get their place too.
+    let mut there = crate::ready::placed(&board);
     if wish.anew {
         there.clear();
     }

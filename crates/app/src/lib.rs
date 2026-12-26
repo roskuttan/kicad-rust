@@ -80,6 +80,7 @@ mod routing;
 pub mod scripts;
 pub mod search;
 pub mod settings;
+mod shapes;
 mod shelf;
 mod signal;
 mod sketch;
