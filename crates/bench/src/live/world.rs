@@ -7,6 +7,7 @@ use super::brain::Brain;
 use super::ports::{Chip, Drive, Input, OFF, Output, Place, Scale, Sense};
 use super::web::{Far, Link, Web};
 use ecad_chips::{Act, Change, Drive as Does};
+use ecad_mcu::Kept;
 use ecad_sim::{Failure, Live as Circuit};
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -226,6 +227,25 @@ impl World {
         let is_alone = world.brains.len() < 2;
         world.brains.iter_mut().for_each(|b| b.is_alone = is_alone);
         world
+    }
+
+    /// How all is now. Processors have large memories, so they only remember what changes from here on.
+    fn keep(&mut self) -> (World, Vec<Option<Kept>>) {
+        let cores: Vec<_> = self.brains.iter_mut().map(|b| b.core.take()).collect();
+        let copy = self.clone();
+        self.brains.iter_mut().zip(cores).for_each(|(b, core)| b.core = core);
+        (copy, self.brains.iter_mut().map(Brain::keep).collect())
+    }
+
+    fn go_back(&mut self, (copy, kept): &(World, Vec<Option<Kept>>)) {
+        let cores: Vec<_> = self.brains.iter_mut().map(|b| b.core.take()).collect();
+        self.clone_from(copy);
+        for ((b, core), kept) in self.brains.iter_mut().zip(cores).zip(kept) {
+            b.core = core;
+            if let (Some(core), Some(kept)) = (&mut b.core, kept) {
+                core.go_back(kept);
+            }
+        }
     }
 
     /// Notes who looks at which web.
@@ -699,20 +719,20 @@ impl Host {
         self.settle();
         while until - self.circuit.time() > near {
             self.world.since = self.world.time;
-            let kept = self.world.clone();
+            let kept = self.world.keep();
             let limit = until.min(self.circuit.time() + AHEAD);
             self.world.run(limit);
             let to = self.world.time;
             while to - self.circuit.time() > near {
                 let world = &self.world;
-                let has_crossed = self.circuit.step(to, |a, b| kept.crosses(a, b))?;
+                let has_crossed = self.circuit.step(to, |a, b| kept.0.crosses(a, b))?;
                 each(&self.circuit);
                 let volts = self.circuit.all_volts();
                 if to - self.circuit.time() <= near || !(has_crossed || world.has_moved(volts)) {
                     continue;
                 }
                 // What it did after this moment never was.
-                self.world = kept.clone();
+                self.world.go_back(&kept);
                 self.world.run(self.circuit.time());
                 break;
             }

@@ -532,6 +532,68 @@ fn an_stm32_without_a_quartz_or_with_a_wrong_jumper() {
     assert_eq!(like(&t), Likeness::Program);
 }
 
+#[path = "../../mcu/tests/flash/mod.rs"]
+mod flash;
+
+/// An ESP32-C6 module with its pins only known by their numbers, a lamp at GPIO8 and a button at GPIO9.
+fn module() -> Table {
+    let numbers: Vec<String> = (1..=29).map(|n| n.to_string()).collect();
+    let pads: Vec<_> = (1..=29)
+        .zip(&numbers)
+        .map(|(n, name)| match n {
+            1 | 28 | 29 => (&**name, "GND", "GND", "power_in"),
+            2 => (&**name, "+3.3V", "3V3", "power_in"),
+            3 => (&**name, "/RESET", "", "passive"),
+            10 => (&**name, "/LAMP", "", "passive"),
+            15 => (&**name, "/BUTTON", "", "passive"),
+            _ => (&**name, "", "", "passive"),
+        })
+        .collect();
+    Table::new(&[
+        plug("3.3V"),
+        part("RF_Module:ESP32-C6-WROOM-1", "U1", "ESP32-C6-WROOM-1-N8", &pads),
+        capacitor("C1", "10uF", "+3.3V"),
+        resistor("R1", "10k", "/RESET", "+3.3V"),
+        capacitor("C2", "1uF", "/RESET"),
+        two("Button_Switch_THT:SW_PUSH_6mm", "SW2", "Button", "/BUTTON", "GND"),
+        resistor("R2", "220", "/LAMP", "/A"),
+        two("LED_SMD:LED_0805", "D1", "red", "GND", "/A"),
+    ])
+}
+
+#[test]
+fn an_esp32_runs_its_program() {
+    let mut t = module();
+    let part = t.live.processors()[0].part;
+    t.live.load(part, &read_firmware(&flash::flash()).unwrap()).unwrap();
+    // Its reset rises to 0.75 of the supply with 10 kΩ and 1 µF, and then what it says takes its time.
+    t.run(0.08);
+    assert_eq!((t.does(), t.live.processors()[0].hertz), (Doing::Runs, 40e6));
+    let said = String::from_utf8(t.live.said(part)).unwrap();
+    assert!(said.contains("SPI_FAST_FLASH_BOOT") && said.contains("runs"), "{said}");
+    let [up, down] = t.edges("/LAMP", 1.6, 0.005);
+    close(down.iter().find(|d| **d > up[0]).unwrap() - up[0], 100e-6, 0.02);
+    t.live.said(part);
+    let button = t.hand(Touch::Button);
+    t.live.set(button, 1.0);
+    t.run(0.01);
+    let said = String::from_utf8(t.live.said(part)).unwrap();
+    assert!(said.ends_with("0 ") && said.contains("0 0 0 0"), "{said}");
+    assert_eq!(t.live.marks()[0].like, Likeness::Program);
+}
+
+#[test]
+fn an_esp32_with_its_button_held_waits() {
+    let mut t = module();
+    let button = t.hand(Touch::Button);
+    t.live.set(button, 1.0);
+    let part = t.live.processors()[0].part;
+    t.live.load(part, &read_firmware(&flash::flash()).unwrap()).unwrap();
+    t.run(0.06);
+    assert_eq!(t.does(), Doing::Waits);
+    assert_eq!(t.live.marks()[0].like, Likeness::Not);
+}
+
 /// It reads the temperature of an LM75, says it over its serial port, and fills a display with it.
 const READER: &str = include_str!("data/devices.hex");
 
