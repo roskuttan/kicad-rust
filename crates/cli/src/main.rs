@@ -293,6 +293,10 @@ ecad: tools for KiCad boards and schematics
       --via-price MM            how much further tracks go to save a via, 3 if left out
       --vias-in-pads yes        vias may stand in small pads where that saves room; the factory has
                                 to fill and cap them
+      --widths \"NETS: MM\"       how wide these tracks are where there is room, as in
+                                \"+24V: 1 mm; LED*: 0.8 mm\"; with --again, those that were wider
+                                than usual stay so without this
+      --ground-vias no          none that only join the ground areas of all layers
       --gaps-through MM         gaps from so many millimetres on hold through all layers, 4 if left
                                 out; \"no\" is on the same layer only
       --save                    keep all this in the project, for the next time and the window
@@ -402,7 +406,7 @@ fn main() -> ExitCode {
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["mask", board, color, options @ ..] => mask::run(board, color, options),
         ["repair", board, options @ ..] => repair::run(board, options),
-        ["route", board, options @ ..] => route::run(board, options),
+        ["route", words @ ..] if !words.is_empty() => route::run(words),
         ["track", board, words @ ..] => track::run(board, words),
         ["drag", board, words @ ..] => drag::run(board, words),
         ["move", board, words @ ..] => shift::run(board, words),

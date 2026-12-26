@@ -48,8 +48,10 @@ pub fn follow<T>(most: Option<Duration>, work: impl FnOnce(&Watch) -> T) -> (T, 
 }
 
 /// Options for what a person wants. Those from the fourth on are in the order of [`VARIABLES`].
-const WISHES: [&str; 11] =
-    ["--only", "--parts", "--area", "--first", "--skip", "--layers", "--no-vias", "--ways", "--via-price", "--vias-in-pads", "--gaps-through"];
+const WISHES: [&str; 13] = [
+    "--only", "--parts", "--area", "--first", "--skip", "--layers", "--no-vias", "--ways", "--via-price", "--vias-in-pads", "--gaps-through", "--widths",
+    "--ground-vias",
+];
 
 /// Names after an option, with commas between them.
 fn names(text: &str) -> Vec<String> {
@@ -82,7 +84,12 @@ fn save(board: &Path, wishes: &Wishes) -> std::io::Result<()> {
 
 /// `ecad route BOARD [-o FILE] [--again] [--cores N] [--seconds N]`, and what a person wants: see the
 /// help. It adds to what the project holds, or takes its place.
-pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
+pub fn run(words: &[&str]) -> crate::Outcome {
+    // The board may stand anywhere among the options.
+    let takes_text = |o: &str| WISHES.contains(&o) || ["--cores", "--seconds", "-o"].contains(&o);
+    let is_board = |i: &usize| !words[*i].starts_with('-') && (*i == 0 || !takes_text(words[*i - 1]));
+    let at = (0..words.len()).find(is_board).ok_or("which board?")?;
+    let (file, options) = (words[at], [&words[..at], &words[at + 1..]].concat());
     let (mut out, mut again, mut cores, mut seconds) = (file, false, None, None);
     let mut board = Board::open(Path::new(file)).map_err(|e| format!("{file}: {e}"))?;
     let (mut wishes, mut notes) = Wishes::of(&board);
@@ -110,7 +117,9 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
                         7 => wishes.ways = new.ways,
                         8 => wishes.via_price = new.via_price,
                         9 => wishes.vias_in_pads = new.vias_in_pads,
-                        _ => wishes.gaps_through = new.gaps_through,
+                        10 => wishes.gaps_through = new.gaps_through,
+                        11 => wishes.widths = new.widths,
+                        _ => wishes.no_ground_vias = new.no_ground_vias,
                     }
                 }
             }
@@ -131,7 +140,7 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
         save(Path::new(file), &wishes)?;
     }
     if again {
-        strip(&mut board)?;
+        wishes.before = strip(&mut board)?;
     }
     let start = Instant::now();
     let rules = Rules::load(&board, &Places::new(&board));
@@ -145,11 +154,12 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     notes.iter().chain(&found.notes).for_each(|n| println!("note: {n}"));
     let open = found.open.len();
     println!(
-        "{} of {} connections made, {:.0} mm of track and {} vias, in {:.1} s",
+        "{} of {} connections made, {:.0} mm of track and {} vias{}, in {:.1} s",
         found.wanted as usize - open,
         found.wanted,
         found.copper.length().abs(),
         found.copper.vias.len(),
+        if found.ground_vias > 0 { format!(", {} of them between areas of copper", found.ground_vias) } else { String::new() },
         start.elapsed().as_secs_f32(),
     );
     let at = |p: Pt| format!("{:.2}, {:.2}", p.x as f64 / 1e6, p.y as f64 / 1e6);
