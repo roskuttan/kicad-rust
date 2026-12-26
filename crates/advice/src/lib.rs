@@ -30,7 +30,7 @@ mod text;
 mod why;
 pub mod wiring;
 
-pub use impedance::{Fit, Reason, Sizing};
+pub use impedance::{Fit, Reason, Sizing, snap};
 pub use names::names;
 pub use part::Parts;
 pub use why::{About, Because, Currents, Flaw, Judgement, Laid, Verdict};

@@ -35,6 +35,9 @@ pub struct Channel {
     pub nets: Vec<NetId>,
     /// Pads of chips, connectors and all else that is no small part in its way.
     pub ends: Vec<End>,
+    /// For each of them the way inside of its case, in millimetres, if the footprint tells. It is
+    /// part of the circuit then.
+    pub inside: Vec<f64>,
     pub wiring: Wiring,
     /// The number in the circuit for each stretch of the wiring, if its line could be worked out.
     pub stretches: Vec<Option<usize>>,
@@ -111,7 +114,7 @@ impl Channel {
                 at = network.point();
                 network.ideal(INSIDE.0, j.inside * INSIDE.1 * 1e-12, node, at);
             }
-            ends.push(End { pad: j.pad, net: j.net, node: at });
+            ends.push((End { pad: j.pad, net: j.net, node: at }, j.inside));
         }
         for (part, joints) in small {
             if board.footprints[part as usize].has_attribute("dnp") {
@@ -132,8 +135,9 @@ impl Channel {
                 _ => {}
             }
         }
-        ends.sort_by_key(|e| (e.pad.part, e.pad.pad));
-        Channel { network, nets: nets.to_vec(), ends, wiring, stretches, nodes, unknown }
+        ends.sort_by_key(|e| (e.0.pad.part, e.0.pad.pad));
+        let (ends, inside) = ends.into_iter().unzip();
+        Channel { network, nets: nets.to_vec(), ends, inside, wiring, stretches, nodes, unknown }
     }
 }
 

@@ -12,12 +12,13 @@ ecad-board.workspace = true
 ecad-geom.workspace = true
 ecad-intent.workspace = true
 ecad-roles.workspace = true
+ecad-shape.workspace = true
 ecad-signal.workspace = true
 ecad-wave.workspace = true
+rayon.workspace = true
 
 [dev-dependencies]
 ecad-rules.workspace = true
-ecad-shape.workspace = true
 
 [lints]
 workspace = true

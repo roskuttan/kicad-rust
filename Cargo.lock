@@ -800,6 +800,7 @@ dependencies = [
  "ecad-shape",
  "ecad-signal",
  "ecad-wave",
+ "rayon",
 ]
 
 [[package]]

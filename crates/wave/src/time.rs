@@ -159,6 +159,13 @@ impl Eye {
         self.open[STEPS / 2]
     }
 
+    /// How high it is for a part of a bit, wherever that is best.
+    pub fn height_for(&self, part: f64) -> f64 {
+        let count = ((part * STEPS as f64).ceil() as usize).clamp(1, STEPS);
+        let least = |w: &[f64]| w.iter().copied().fold(f64::INFINITY, f64::min);
+        self.open.windows(count).map(least).fold(f64::MIN, f64::max)
+    }
+
     /// For which part of a bit the eye is higher than `height`.
     pub fn width(&self, height: f64) -> f64 {
         let is_open = |i: &usize| self.open[*i] >= height;

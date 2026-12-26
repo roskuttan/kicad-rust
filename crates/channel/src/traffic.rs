@@ -4,7 +4,7 @@
 //! Limits are only here where a standard or a maker says them. Where none could be read, the eye is
 //! shown without a verdict.
 
-use ecad_intent::{Bus, MemoryKind};
+use ecad_intent::{Bus, Duty, MemoryKind};
 
 /// The least that a receiver has to see: a height in volts, for a part of the time of a bit.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -38,11 +38,10 @@ pub struct Traffic {
 const MEGA: f64 = 1e6;
 const PICO: f64 = 1e-12;
 
-
 impl Traffic {
     /// `None` for signals that are no plain ones and zeros, such as Ethernet and antennas, and for those
-    /// that nothing is known of. `is_command` is for the commands and addresses of a memory.
-    pub fn of(bus: Bus, is_command: bool) -> Option<Traffic> {
+    /// that nothing is known of. `duty` is what the line does at a memory.
+    pub fn of(bus: Bus, duty: Option<Duty>) -> Option<Traffic> {
         let edge = bus.needs().edge * PICO;
         let general = Traffic {
             speed: 0.0,
@@ -62,7 +61,7 @@ impl Traffic {
         };
         let pair = |speed: f64, volts: f64, limit| Some(Traffic { speed, volts, end: Some(50.0), limit, ..general });
         match bus {
-            Bus::Memory(kind) => memory(kind, is_command, general),
+            Bus::Memory(kind) => memory(kind, duty, general),
             // Section 7.1.2: 45 ohms at both ends, 400 mV at the receiver.
             Bus::Usb2 => {
                 let limit = limit(0.3, 0.3, "the USB-IF: a receiver has to take 150 mV each way");
@@ -97,14 +96,17 @@ impl Traffic {
     }
 }
 
-fn memory(kind: MemoryKind, is_command: bool, general: Traffic) -> Option<Traffic> {
+fn memory(kind: MemoryKind, duty: Option<Duty>, general: Traffic) -> Option<Traffic> {
     let limit = |volts, part, from| Some(Limit { volts, part, from });
     let ram = |speed: f64, volts, ohms, end, farads: f64, limit| {
         let pin = (farads * PICO, 30.0 * PICO);
-        // Commands come once for each clock, and end where the board ends them.
-        let (speed, end, volts, limit) = match is_command {
-            true => (speed / 2.0, None, volts, None),
-            false => (speed, end, volts, limit),
+        // Commands come once for each clock, and end where the board ends them, as clocks do. Those and
+        // strobes are pairs, which no limit is known for.
+        let (speed, end, volts, limit) = match duty {
+            Some(Duty::Command) => (speed / 2.0, None, volts, None),
+            Some(Duty::Clock) => (speed, None, 2.0 * volts, None),
+            Some(Duty::Strobe) => (speed, end, 2.0 * volts, None),
+            _ => (speed, end, volts, limit),
         };
         Some(Traffic { speed: speed * MEGA, volts, ohms, end, pin, limit, is_together: true, ..general })
     };
@@ -120,7 +122,7 @@ fn memory(kind: MemoryKind, is_command: bool, general: Traffic) -> Option<Traffi
         MemoryKind::Ddr4 => {
             let from = "DDR4-2666: the mask of the receiver, 120 mV for 0.22 of a bit";
             let mut t = ram(2666.0, 1.2, 34.0, Some(48.0), 1.15, limit(0.12, 0.22, from))?;
-            if is_command {
+            if duty == Some(Duty::Command) {
                 // 55 ps before the clock at 90 mV and 80 ps after it at 65 mV, of 750 ps.
                 let from = "DDR4-2666: 90 mV for 55 ps before the clock, 65 mV for 80 ps after it";
                 t.limit = limit(0.18, 0.18, from);
