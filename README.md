@@ -1,7 +1,10 @@
-# KiCad in Rust
+# Falkonda
 
-A native port of KiCad to Rust. It reads KiCad's own files, and every part is checked against the
-real KiCad. The name is not decided yet, so the crates are called `ecad-*` for now.
+Circuit boards from the schematic to the factory, in Rust. It began as a native port of KiCad, reads
+and writes KiCad's own files, and every part is checked against the real KiCad. The command is called
+`ecad`, and the crates `ecad-*`.
+
+Falkonda is a project of its own. It is not connected with the KiCad project, nor endorsed by it.
 
 | Crate | What it does |
 | --- | --- |
@@ -21,7 +24,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `fill` | Pours the copper of zones, with the same points as KiCad |
 | `teardrop` | Copper that widens the ends of tracks towards pads, vias and wider tracks, in the same places and shapes as KiCad |
 | `drc` | Finds what breaks the design rules of a board, with KiCad's words and numbers |
-| `isolation` | Finds what carries the mains and which parts isolate, how far apart that has to be by IEC 60664-1, and where a board has less |
+| `isolation` | Finds what carries the mains and which parts isolate, how far apart that has to be by IEC 60664-1, keeps new boards to it, and says where a board has less |
 | `route` | Lays and drags tracks, vias and differential pairs that go around others or push them aside, like KiCad's router; moved parts take their tracks along, and all pads of a chip are led out at once |
 | `tune` | Makes tracks of a whole board as long as its rules and its fast pairs need, with calm shapes where there is room |
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |

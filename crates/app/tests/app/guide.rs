@@ -70,6 +70,50 @@ fn the_path_follows_what_is_drawn() {
     assert_eq!(p.app.next_step().unwrap().stage, Stage::Schematic);
 }
 
+/// `R1` takes one watt. `R3` is there already, in a size that is much too small for that.
+#[test]
+fn a_part_gets_a_size_that_exists_for_its_value() {
+    let (_, dir) = Person::with_schematic("size");
+    let file = dir.join("power.kicad_sch");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let small =
+        r#"(property "Footprint" "Resistor_SMD:R_0805_2012Metric" (at 0 0 0)) (property "MPN""#;
+    std::fs::write(&file, text.replace("\"10k\"", "\"1R 1W\"").replace("(property \"MPN\"", small))
+        .unwrap();
+    let file = dir.join("test.kicad_sch");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replacen("\"10k\"", "\"1R 1W\"", 1)).unwrap();
+    let mut p = Person::at(Document::open(&file).unwrap());
+    p.waits_for_the_path();
+    let tips = |p: &Person| p.open_in(Stage::Parts);
+    let is_told =
+        |p: &Person, name: &str| tips(p).contains(&format!("{name} is too small for 1 W"));
+    assert!(is_told(&p, "R3") && !is_told(&p, "R1"), "{:?}", tips(&p));
+
+    // Of those that have none yet, the one for a watt gets a large one at once.
+    p.app.run(Command::Usual);
+    let has = |p: &Person, name: &str| {
+        let design = &p.doc().pages.as_ref().unwrap().design;
+        let part = design.parts.iter().find(|s| s.reference == name).unwrap();
+        design.symbol(part).field("Footprint").unwrap_or_default().to_owned()
+    };
+    p.waits_until("there are footprints", |p| !has(p, "R1").is_empty());
+    assert_eq!(has(&p, "R1"), "Resistor_SMD:R_2512_6332Metric");
+    assert_eq!(has(&p, "R2"), "Resistor_SMD:R_0805_2012Metric");
+
+    // The other one is put right with one click.
+    p.waits_for_the_path();
+    let i = tips(&p).iter().position(|t| t.starts_with("R3 is too small")).unwrap();
+    p.app.look_at_stage(Stage::Parts);
+    p.app.show_tip(i);
+    p.wait(1.0);
+    p.app.fix_tip(i);
+    p.waits_for_the_path();
+    assert_eq!(has(&p, "R3"), "Resistor_SMD:R_2512_6332Metric");
+    assert!(!is_told(&p, "R3"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn f1_opens_the_card_and_escape_closes_a_lesson() {
     let (mut p, _) = Person::with_schematic("lesson");
@@ -355,8 +399,8 @@ fn everything_on_the_start_screen_can_be_reached_with_keys() {
         }
         stops += 1;
     }
-    // New, open, a folder, back, tools one may know, colours, preferences, and the courses.
-    assert_eq!(stops, 4 + Origin::ALL.len() + 2 + ecad_guide::courses().len());
+    // New, open, a folder, back, about, tools one may know, colours, preferences, and the courses.
+    assert_eq!(stops, 5 + Origin::ALL.len() + 2 + ecad_guide::courses().len());
 
     // From "Open" to the right is the first course.
     p.presses(Key::Down);

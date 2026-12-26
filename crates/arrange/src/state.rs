@@ -1,6 +1,7 @@
 //! Where all parts are during the search, and what that costs. Moves are tried, then kept or taken
 //! back.
 
+use crate::apart::Apart;
 use crate::heat::Warming;
 use crate::shield::Cover;
 use crate::problem::{Place, Problem, Pull, shifted};
@@ -89,12 +90,15 @@ pub struct State<'a> {
     row_costs: Vec<f64>,
     warm_costs: Vec<f64>,
     cover_costs: Vec<f64>,
+    /// That sides which have to be far apart are mixed.
+    mixed_cost: f64,
     // What it takes to go back.
     old_places: Vec<(u32, Place)>,
     old_pulls: Vec<(u32, f64)>,
     old_rows: Vec<(u32, f64)>,
     old_warm: Vec<(u32, f64)>,
     old_covers: Vec<(u32, f64)>,
+    old_mixed: f64,
     old_cost: Cost,
     // Kept to not ask for memory again and again.
     found: Vec<u32>,
@@ -113,7 +117,7 @@ fn touch(a: &Rect, b: &Rect) -> bool {
     (a.min.x < b.max.x) & (a.max.x > b.min.x) & (a.min.y < b.max.y) & (a.max.y > b.min.y)
 }
 
-fn common(a: &Rect, b: &Rect) -> f64 {
+pub fn common(a: &Rect, b: &Rect) -> f64 {
     let x = i64::from(a.max.x.min(b.max.x)) - i64::from(a.min.x.max(b.min.x)) - i64::from(SLACK);
     let y = i64::from(a.max.y.min(b.max.y)) - i64::from(a.min.y.max(b.min.y)) - i64::from(SLACK);
     if x <= 0 || y <= 0 {
@@ -148,11 +152,13 @@ impl<'a> State<'a> {
             row_costs: Vec::new(),
             warm_costs: Vec::new(),
             cover_costs: Vec::new(),
+            mixed_cost: 0.0,
             old_places: Vec::new(),
             old_pulls: Vec::new(),
             old_rows: Vec::new(),
             old_warm: Vec::new(),
             old_covers: Vec::new(),
+            old_mixed: 0.0,
             old_cost: Cost::default(),
             found: Vec::new(),
             moves: Vec::new(),
@@ -174,6 +180,9 @@ impl<'a> State<'a> {
         s.cost.pulls += s.warm_costs.iter().sum::<f64>();
         s.cover_costs = problem.covers.iter().map(|c| s.cover_cost(c)).collect();
         s.cost.pulls += s.cover_costs.iter().sum::<f64>();
+        s.mixed_cost = problem.apart.as_ref().map_or(0.0, |a| a.mixed(&s.places));
+        s.old_mixed = s.mixed_cost;
+        s.cost.pulls += s.mixed_cost;
         s.cost.wires = s.estimate.score().total;
         s.old_cost = s.cost;
         s
@@ -215,7 +224,15 @@ impl<'a> State<'a> {
                 }
             }
         }
-        sum
+        sum + self.too_close(i)
+    }
+
+    /// How much its pins are in the wide gaps that others need, and the other way round.
+    fn too_close(&self, i: usize) -> f64 {
+        let Some(apart) = &self.problem.apart else { return 0.0 };
+        let is_fixed = |i: usize| self.problem.parts[i].is_fixed;
+        let others = apart.others(i).filter(|&j| !(is_fixed(i) && is_fixed(j)));
+        others.map(|j| apart.between(i, self.places[i], j, self.places[j])).sum()
     }
 
     fn overlap_between(&self, i: usize, j: usize, side: usize) -> f64 {
@@ -248,6 +265,9 @@ impl<'a> State<'a> {
             let hit = |&j: &usize| j != i && self.overlap_between(i, j, side) > 0.0;
             out.extend(self.found.iter().map(|&j| j as usize).filter(hit));
         }
+        if let Some(apart) = &self.problem.apart {
+            out.extend(apart.others(i).filter(|&j| apart.between(i, place, j, self.places[j]) > 0.0));
+        }
         out.sort_unstable();
         out.dedup();
         out
@@ -271,7 +291,8 @@ impl<'a> State<'a> {
                 }
             }
         }
-        true
+        let is_near = |a: &Apart| a.others(i).any(|j| a.between(i, place, j, self.places[j]) > 0.0);
+        !self.problem.apart.as_ref().is_some_and(is_near)
     }
 
     pub fn outside_of(&self, i: usize) -> f64 {
@@ -438,6 +459,11 @@ impl<'a> State<'a> {
                 self.cost.pulls += cost - old;
             }
         }
+        if let Some(apart) = &self.problem.apart {
+            let mixed = apart.mixed(&self.places);
+            self.cost.pulls += mixed - self.mixed_cost;
+            self.mixed_cost = mixed;
+        }
         self.cost
     }
 
@@ -466,6 +492,7 @@ impl<'a> State<'a> {
         self.old_rows.clear();
         self.old_warm.clear();
         self.old_covers.clear();
+        self.old_mixed = self.mixed_cost;
         self.old_cost = self.cost;
     }
 
@@ -487,6 +514,7 @@ impl<'a> State<'a> {
         while let Some((r, old)) = self.old_rows.pop() {
             self.row_costs[r as usize] = old;
         }
+        self.mixed_cost = self.old_mixed;
         self.cost = self.old_cost;
     }
 

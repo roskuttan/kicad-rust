@@ -68,3 +68,17 @@ fn sizes_and_cores_take_effect_at_once() {
     p.presses(Key::Letter('u'));
     assert_eq!(p.app.prefs.unit, Unit::Mil);
 }
+
+#[test]
+fn the_name_of_the_app_and_whose_work_it_is_can_be_found() {
+    let mut p = person();
+    p.app.run(Command::Start);
+    p.clicks_button("about");
+    p.wait(0.1);
+    p.presses(Key::Letter('r'));
+    assert!(p.app.place_of_button("choose colours").is_none());
+    assert!(p.app.is_about_open());
+    p.presses(Key::Escape);
+    p.wait(0.1);
+    assert!(!p.app.is_about_open());
+}

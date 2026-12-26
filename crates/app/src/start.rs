@@ -102,12 +102,12 @@ fn watched(folder: &Path, file: Option<&Path>, looks_only: bool) -> Result<(), w
         let said = last_lines(&String::from_utf8_lossy(&said));
         let _ = write!(tried, "\n{}: {}\n{said}\n", way.name, ending(end));
         if seen.exists() {
-            result = Err("ecad had to close because of a mistake in it or in the graphics \
+            result = Err("Falkonda had to close because of a mistake in it or in the graphics \
                 driver. Work that was not saved is offered at the next start."
                 .into());
             break;
         }
-        result = Err("ecad cannot open its window on this computer.".into());
+        result = Err("Falkonda cannot open its window on this computer.".into());
     }
     let _ = std::fs::remove_file(&log);
     let _ = std::fs::remove_file(&seen);
@@ -150,8 +150,8 @@ pub fn report(problem: &str) {
         Some(f) => format!("{text}\nThis text is also in {}", f.display()),
         None => text,
     };
-    let zenity = ["--error", "--no-markup", "--width=640", "--title=ecad", "--text"];
-    let kdialog = ["--title", "ecad", "--error"];
+    let zenity = ["--error", "--no-markup", "--width=640", "--title=Falkonda", "--text"];
+    let kdialog = ["--title", crate::NAME, "--error"];
     let mut dialogs = [("zenity", &zenity[..]), ("kdialog", &kdialog[..])];
     if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("KDE")) {
         dialogs.reverse();
@@ -172,7 +172,7 @@ fn computer() -> String {
     let var = |name| std::env::var(name).unwrap_or_else(|_| "unknown".to_owned());
     let mut out = format!(
         "Version: {}\nSystem: {}\nDesktop: {}, {}\n",
-        option_env!("ECAD_BUILD").unwrap_or(env!("CARGO_PKG_VERSION")),
+        crate::VERSION,
         system.trim_matches('"'),
         var("XDG_CURRENT_DESKTOP"),
         var("XDG_SESSION_TYPE"),

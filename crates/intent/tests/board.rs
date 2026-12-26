@@ -136,3 +136,30 @@ fn knows_the_rest() {
         AmpsFrom::Regulator(_)
     ));
 }
+
+#[test]
+fn what_a_fuse_lets_through_comes_back_by_the_other_wire() {
+    let parts = [
+        two("TerminalBlock:TerminalBlock_1x02", "J1", "230 V", "/L", "/N"),
+        two("TerminalBlock:TerminalBlock_1x02", "J2", "Lamp", "/LAMP", "/N"),
+        two("Fuse:Fuse_Littelfuse", "F1", "5A", "/L", "/FUSED"),
+        part(
+            "Relay_THT:Relay_SPDT",
+            "K1",
+            "SRD-05VDC",
+            &[("1", "/FUSED", "", "passive"), ("2", "/COIL", "", "passive"), ("3", "/LAMP", "", "passive"), ("5", "+5V", "", "passive")],
+        ),
+        two("Diode_SMD:D_SOD-123", "D1", "1N4148", "/COIL", "+5V"),
+        part("Package_TO_SOT_SMD:SOT-23", "Q1", "AO3400", &[("1", "/GATE", "G", "input"), ("2", "GND", "S", "passive"), ("3", "/COIL", "D", "passive")]),
+    ];
+    let text = parts.concat();
+    let board = Board::parse(format!("(kicad_pcb (version 20260206) (generator \"x\") {text})")).unwrap();
+    let intent = read(&board);
+    let amps = |name: &str| intent.net(id(&board, name)).amps.as_ref().map(|a| a.amps);
+    for wire in ["/L", "/FUSED", "/LAMP", "/N"] {
+        assert_eq!(amps(wire), Some(5.0), "{wire}");
+    }
+    for quiet in ["/COIL", "+5V", "/GATE"] {
+        assert_eq!(amps(quiet), None, "{quiet}");
+    }
+}

@@ -16,6 +16,7 @@ use std::sync::{Arc, Weak};
 
 /// What has to be known of a board before anything on it can be explained.
 struct Known {
+    isolation: ecad_isolation::Reasons,
     advisor: Arc<Advisor>,
     /// With all parts at work. `None` if that can't be told.
     currents: Option<Currents>,
@@ -111,7 +112,14 @@ fn reasons(board: &Board, known: &Known, about: Source) -> Vec<Because> {
         }
         _ => None,
     };
-    all.unwrap_or_default()
+    let mut all = all.unwrap_or_default();
+    let laid = match about {
+        Source::Track(i) => board.tracks.get(i as usize).map(|t| (t.net, t.node)),
+        Source::Via(i) => board.vias.get(i as usize).map(|v| (v.net, v.node)),
+        _ => None,
+    };
+    all.extend(laid.into_iter().flat_map(|(net, node)| known.isolation.of_copper(board, net, node)));
+    all
 }
 
 impl App {
@@ -142,13 +150,16 @@ impl App {
                 let bench = Bench::new(&board, &advisor.roles, &advisor.intent, &settings);
                 let state = bench.run(Work::Most).ok();
                 let currents = state.as_ref().map(|s| bench.at_pads(s));
-                Arc::new(Known { advisor, currents, watts: state.map(|s| s.watts) })
+                let isolation = ecad_isolation::Reasons::new(&board, &advisor.roles);
+                Arc::new(Known { advisor, isolation, currents, watts: state.map(|s| s.watts) })
             });
             let found = match about {
                 About::Copper(source) => Found::Reasons(reasons(&board, &known, source)),
                 About::Part(i) => {
                     let parts = known.advisor.parts(&board, known.watts.as_deref());
-                    Found::Reasons(parts.why(i))
+                    let mut all = parts.why(i);
+                    all.extend(known.isolation.of_part(&board, i));
+                    Found::Reasons(all)
                 }
                 About::Board => {
                     let name = |l: Layer| layer_name(&board, l);

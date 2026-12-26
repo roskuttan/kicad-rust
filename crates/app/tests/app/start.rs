@@ -25,7 +25,7 @@ fn a_window_that_cannot_open_says_why() {
     assert_eq!(out.status.code(), Some(1));
     let state = home.join(".local/state/ecad");
     let text = std::fs::read_to_string(state.join("problem.txt")).unwrap();
-    assert!(text.starts_with("ecad cannot open its window on this computer."), "{text}");
+    assert!(text.starts_with("Falkonda cannot open its window on this computer."), "{text}");
     for part in ["The usual way", "OpenGL instead of Vulkan", "DISPLAY", "Version: "] {
         assert!(text.contains(part), "{part}: {text}");
     }
@@ -36,7 +36,7 @@ fn a_window_that_cannot_open_says_why() {
 #[test]
 fn a_double_click_on_the_download_installs_it() {
     let home = home("menu");
-    let download = home.join("Install ecad");
+    let download = home.join("Install Falkonda");
     std::fs::copy(PROGRAM, &download).unwrap();
     assert!(run(&download, &home, &[]).status.success());
 

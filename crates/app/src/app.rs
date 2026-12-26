@@ -254,6 +254,7 @@ commands! {
     Look "Only look, or allow changes" "Ctrl L",
     Colors "Colours of the window and the design" "",
     Preferences "Preferences" "Ctrl ,",
+    About "About Falkonda" "",
 }
 
 impl Command {
@@ -261,7 +262,7 @@ impl Command {
     pub fn fits(self, doc: Option<&Document>) -> bool {
         use Command::*;
         match self {
-            New | Open | Window | Start | Search | Units | Colors | Preferences => true,
+            New | Open | Window | Start | Search | Units | Colors | Preferences | About => true,
             AddParts | Bring | MakePart => true,
             OpenSheet | SheetAbove | NextSheet | PreviousSheet => {
                 let pages = doc.and_then(|d| d.pages.as_ref());
@@ -310,7 +311,7 @@ impl Command {
             matches!(
                 self,
                 New | Open | Window | Copy | Search | Fit | Flip | Front | Back | Copper | Default
-            ) || matches!(self, Units | Colors | Preferences | Panels | Loose | Follow | Start)
+            ) || matches!(self, Units | Colors | Preferences | About | Panels | Loose | Follow | Start)
                 || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
                 || matches!(self, What | AddParts | Bring | MakePart | Guide | Script | Check)
                 || matches!(self, Route | Compare | Arrange | Look | Signal | Print | Simulate)
@@ -323,7 +324,7 @@ impl Command {
         use Command::*;
         matches!(
             self,
-            Compare | Undo | Redo | Units | Search | Save | Colors | Preferences | Window | What
+            Compare | Undo | Redo | Units | Search | Save | Colors | Preferences | About | Window | What
         ) || matches!(self, New | Open | Start | Look | Guide)
     }
 
@@ -342,6 +343,7 @@ impl Command {
                 Look | What
                     | Colors
                     | Preferences
+                    | About
                     | AddParts
                     | Bring
                     | MakePart
@@ -447,6 +449,7 @@ pub struct App {
     pub prefs: Prefs,
     /// The page to change them is open.
     pub(crate) prefs_open: bool,
+    pub(crate) about_open: bool,
     /// The colours of designs, which the preferences name.
     pub(crate) look: Arc<Look>,
     pub(crate) colors: Option<Colors>,
@@ -586,6 +589,7 @@ impl App {
             question: None,
             prefs: Prefs::default(),
             prefs_open: false,
+            about_open: false,
             look: Arc::new(Look::dark()),
             colors: None,
             packs: None,
@@ -1086,6 +1090,7 @@ impl App {
             }
             Command::Colors => self.open_colors(),
             Command::Preferences => self.open_prefs(),
+            Command::About => self.open_about(),
             Command::Look => self.look_or_not(),
             Command::Switch => self.switch(),
             Command::Update => {
@@ -1392,6 +1397,7 @@ impl App {
             || self.numbering.is_some()
             || self.naming.is_some()
             || self.prefs_open
+            || self.about_open
             || self.colors.is_some()
             || self.packs.is_some()
             || self.followed.is_some()
@@ -1462,6 +1468,7 @@ impl App {
             || self.making.is_some()
             || self.printing.is_some();
         let is_window = self.prefs_open
+            || self.about_open
             || self.colors.is_some()
             || self.packs.is_some()
             || self.adding.is_open()
@@ -1508,6 +1515,7 @@ impl App {
             || self.followed.is_some()
             || self.numbering.is_some()
             || self.prefs_open
+            || self.about_open
             || self.colors.is_some()
             || self.packs.is_some()
         {

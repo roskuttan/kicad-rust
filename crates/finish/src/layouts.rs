@@ -138,7 +138,7 @@ impl Maker<'_> {
             return Ok(None);
         }
         std::fs::write(&file, built.board.doc.write(Default::default()))?;
-        ecad_classes::keep(&mut built.board, &file)?;
+        crate::keep(&mut built.board, &file)?;
         let mut layout = self.judged(&plan.name, built);
         layout.uses.fine = plan.fine;
         Ok(Some(layout))
@@ -192,7 +192,7 @@ pub fn layouts(
         Some(board) => {
             let (board, update) = (board.clone(), Default::default());
             let doubts = doubts(&board, false);
-            let first = maker.judged("usual", Built { board, update, doubts, layers: None, signals: Default::default(), swaps: Vec::new() });
+            let first = maker.judged("usual", Built { board, update, doubts, layers: None, signals: Default::default(), notes: Vec::new(), swaps: Vec::new() });
             usual.layers = Some(first.facts.layers);
             first
         }
