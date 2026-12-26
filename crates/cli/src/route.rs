@@ -163,6 +163,11 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
         };
         println!("  open: {} from {} to {}: {why}", board.nets[net.0 as usize], at(from), at(to));
     }
+    let pads = board.footprints.iter().flat_map(|f| f.pads.iter().map(move |p| (p.node, format!("{}.{}", f.reference(), p.number))));
+    let pads: Vec<String> = pads.filter(|p| found.copper.vias.iter().any(|v| v.in_pad == Some(p.0))).map(|p| p.1).collect();
+    if !pads.is_empty() {
+        println!("vias in pads, which the factory has to fill and cap: {}", pads.join(", "));
+    }
     println!("wrote {out}");
     if wishes.shape_tracks() && !is_stopped {
         let mut before = Board::open(Path::new(file))?;

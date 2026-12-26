@@ -4,6 +4,7 @@ use ecad_autoroute::wishes::Wishes;
 use ecad_autoroute::{Outcome, Why, route_as_wished};
 use ecad_board::{Board, NetId};
 use ecad_compute::{Compute, Watch};
+use ecad_geom::Pt;
 use ecad_rules::{Item, Rules, Settings};
 use ecad_shape::Places;
 use ecad_shape::item::Outlines;
@@ -33,7 +34,7 @@ const PADS: [(f64, f64, &str); 18] = [
     (4.0, 12.0, "L"), (4.0, 28.0, "N"), (12.0, 6.0, "L"), (18.0, 6.0, "L_FUSED"),
     (20.0, 14.0, "L_FUSED"), (20.0, 26.0, "N"), (40.0, 14.0, "+5V"), (40.0, 26.0, "GND"),
     (22.0, 34.0, "N"), (32.0, 34.0, "ZERO"), (32.0, 36.5, "GND"),
-    (55.0, 4.0, "+5V"), (55.0, 8.0, "GND"), (55.0, 34.0, "ZERO"), (30.0, 3.0, "SIG"), (31.0, 37.5, "SIG"),
+    (55.0, 4.0, "+5V"), (55.0, 8.0, "GND"), (55.0, 34.0, "ZERO"), (30.0, 3.0, "SIG"), (36.0, 37.5, "SIG"),
     (55.0, 20.0, "SIG"), (45.0, 36.0, "+5V"),
 ];
 
@@ -142,4 +143,29 @@ fn whoever_wants_it_may_cross_on_another_layer() {
     assert_eq!(found.open, []);
     let b = laid(&b, &found);
     assert!(gap(&b, false) >= GAP - 0.001 && gap(&b, true) < GAP);
+}
+
+#[test]
+fn rules_for_an_area_are_kept() {
+    // Low voltage must not enter the mains side at all, wherever that is.
+    let area = r#"(zone (name "mains side") (layers "*.Cu") (uuid "k") (hatch edge 0.5)
+        (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+        (polygon (pts (xy 0 10) (xy 35 10) (xy 35 33) (xy 0 33))))"#;
+    let rules = r#"(version 1) (rule "side" (condition "!A.hasNetclass('Mains') && A.insideArea('mains side')") (constraint disallow track via))"#;
+    let mut pads = PADS.to_vec();
+    pads.extend([(26.0, 3.0, "AUX"), (26.0, 37.0, "AUX")]);
+    let b = board(&pads, area);
+    let is_in = |p: Pt| p.x < 35_000_000 && (10_000_000..33_000_000).contains(&p.y);
+    let count = |rules: &str| {
+        let found = routed(&b, rules, &Wishes::default());
+        assert_eq!(found.open, []);
+        let low = |n: NetId| !MAINS.contains(&b.nets[n.0 as usize].as_str());
+        // Each track that is inside somewhere has an end or its middle there.
+        let middle = |a: Pt, b: Pt| Pt { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        let tracks = found.copper.tracks.iter().filter(|t| [t.a, t.b, middle(t.a, t.b)].into_iter().any(is_in));
+        tracks.map(|t| t.net).chain(found.copper.vias.iter().filter(|v| is_in(v.at)).map(|v| v.net)).partition::<Vec<_>, _>(|n| low(*n))
+    };
+    let (low, mains) = count(rules);
+    assert!(low.is_empty() && !mains.is_empty(), "{low:?} {mains:?}");
+    assert!(!count("(version 1)").0.is_empty());
 }

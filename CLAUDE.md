@@ -63,7 +63,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Area | Next |
 | --- | --- |
 | Design checks | Teardrops switched on and off by a command and in the window (in work); then refill of only some zones |
-| Autorouter | A track width for each layer and wishes of a person (in work), no fast tracks over gaps in the ground, fewer rounds on full boards, 12-layer boards, graphics card, blind vias, numbers against other routers |
+| Autorouter | Pairs in the best way (in work), no fast tracks over gaps in the ground, fewer rounds on full boards, 12-layer boards, graphics card, blind vias, numbers against other routers |
 | Placement | Vias in pads and buried vias for very small boards, names placed alike in equal circuits, vme-wren again once the router is faster |
 | Fast signals | A virtual network analyzer (in work): S-parameters between any two points, antennas and their matching, noise next to the limits; eyes in the window |
 | Router | Parts that push tracks aside, BGA fanout |

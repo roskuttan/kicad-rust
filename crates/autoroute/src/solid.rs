@@ -111,6 +111,15 @@ impl Outline {
         out
     }
 
+    /// A point inside, in the widest place at half the height.
+    pub fn any_inside(&self) -> Option<Pt> {
+        let heights = self.sides.iter().map(|s| s.0.y);
+        let (low, high) = heights.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), y| (l.min(y), h.max(y)));
+        let y = (low + high) / 2.0;
+        let widest = self.crossings(y).chunks_exact(2).map(|c| (c[1] - c[0], c[0])).max_by(|a, b| a.0.total_cmp(&b.0));
+        widest.map(|(wide, x)| Vec2::new(x + wide / 2.0, y).round())
+    }
+
     /// How far a point is from the closest side. Distances above `reach` may come out larger.
     pub fn distance_to_sides(&self, p: Vec2, reach: f64) -> f64 {
         self.nearest(Rect::of([p.round()]), reach, |a, b| point_to_side(p, a, b))

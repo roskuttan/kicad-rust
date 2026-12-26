@@ -295,7 +295,7 @@ impl Maps {
         let plane_maps = planes.collect();
         let mut vias: Vec<ViaMap> = Vec::new();
         let mut via_map_of = |class: usize, size: ViaSize| {
-            let known = vias.iter().position(|v| v.size == size && task.between[v.class] == task.between[class]);
+            let known = vias.iter().position(|v| v.size == size && task.is_alike(v.class, class));
             known.unwrap_or_else(|| {
                 vias.push(ViaMap { class, size, cells: Vec::new(), rough: Vec::new(), shift: Vec::new() });
                 vias.len() - 1
@@ -460,7 +460,8 @@ impl Maps {
             let reach = |t: &Thing| {
                 let reach = |m: &TrackMap| match m.floor {
                     Some(_) if t.is_area => 0.0,
-                    floor => task.gap(t, m.class).track.max(floor.unwrap_or(0.0)) + m.half[layer] - SLACK,
+                    Some(floor) => task.gap(t, m.class).track.max(floor) + m.half[layer] - SLACK,
+                    None => task.gap(t, m.class).track + m.half[layer] - SLACK,
                 };
                 self.tracks.iter().filter(|m| m.has(layer)).map(reach).collect()
             };
@@ -762,7 +763,7 @@ fn lanes(task: &Task, grid: &Grid, layer: usize) -> Wishes {
 /// Vias have to be in the middle of pads that are hardly wider than their holes.
 fn middles_of_pads(task: &Task, grid: &Grid, via: &ViaMap) -> Wishes {
     let mut out: HashMap<usize, (f64, u32, Vec2)> = HashMap::new();
-    for pin in task.pins.iter().filter(|p| p.takes_vias && task.between[task.nets[p.net as usize].class] == task.between[via.class]) {
+    for pin in task.pins.iter().filter(|p| p.takes_vias && task.is_alike(task.nets[p.net as usize].class, via.class)) {
         let Some(middle) = pin.middle else { continue };
         let limit = VIA_SHIFT * grid.step;
         for (_, solid) in &pin.copper {
