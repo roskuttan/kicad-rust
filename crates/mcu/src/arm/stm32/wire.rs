@@ -25,7 +25,8 @@ enum Does {
     Begins(u8),
     /// The clock is low, and the program has to say how it goes on.
     Waits,
-    /// A bit of a byte, the ninth being the answer: low, going up, or high.
+    /// A bit of a byte, the ninth being the answer: just fallen, low, going up, or high.
+    Falls(u8),
     Low(u8),
     Rises(u8),
     High(u8),
@@ -52,8 +53,9 @@ pub(super) struct Wire {
     hears: bool,
     /// A byte that came while the last one wasn't read yet.
     second_byte: Option<u8>,
-    /// What it answers to this byte, if the program chose that one byte ahead.
+    /// What it answers to this byte, and what it was told to answer as the byte began.
     answers: bool,
+    ahead: bool,
     does: Does,
     due: u64,
     /// What it does to the lines: false pulls them low.
@@ -82,6 +84,7 @@ impl Default for Wire {
             hears: false,
             second_byte: None,
             answers: false,
+            ahead: false,
             does: Does::Rests,
             due: u64::MAX,
             clock: true,
@@ -105,6 +108,12 @@ impl Wire {
             2 => (2 * step, step),
             _ => (16 * step, 9 * step),
         }
+    }
+
+    /// Cycles by which its data comes after the clock has fallen. If both fell at once, others could
+    /// take it for the start or the end of a talk.
+    fn hold(&self) -> u64 {
+        (4 * self.slow).min(self.times().0 / 4)
     }
 
     pub fn next(&self) -> u64 {
@@ -159,6 +168,7 @@ impl Wire {
     fn byte(&mut self, value: u8, now: u64) {
         self.status &= !FINISHED;
         self.shift = value;
+        self.ahead = self.controls[0] & ANSWER != 0;
         self.put(0);
         self.go(Does::Low(0), now + self.times().0);
     }
@@ -195,6 +205,10 @@ impl Wire {
                 self.second = LEADS | BUSY;
                 (self.is_address, self.hears, self.second_byte) = (true, false, None);
                 self.wait(now);
+            }
+            Does::Falls(bit) => {
+                self.put(bit);
+                self.go(Does::Low(bit), now + low - self.hold());
             }
             Does::Low(bit) => {
                 self.clock = true;
@@ -234,7 +248,6 @@ impl Wire {
 
     /// The clock was high for long enough.
     fn after(&mut self, bit: u8, now: u64) {
-        let (low, _) = self.times();
         let level = self.around[1];
         if bit < 8 {
             self.shift = self.shift << 1 | u8::from(level);
@@ -247,10 +260,12 @@ impl Wire {
                 return;
             }
             if bit == 7 && self.hears {
-                self.answers = self.controls[0] & ANSWER != 0;
+                // It can be told a byte ahead.
+                let is_ahead = self.controls[0] & NEXT != 0;
+                self.answers = if is_ahead { self.ahead } else { self.controls[0] & ANSWER != 0 };
             }
-            self.put(bit + 1);
-            self.go(Does::Low(bit + 1), now + low);
+            self.clock = false;
+            self.go(Does::Falls(bit + 1), now + self.hold());
             return;
         }
         self.clock = false;
@@ -313,7 +328,9 @@ impl Wire {
                 self.data.into()
             }
             0x14 => {
-                self.was_read = true;
+                // Only a look that shows the answer to the address counts. ST's own library reads the
+                // second register first, so that nothing is cleared too early.
+                self.was_read = self.status & ADDRESSED != 0;
                 self.status
             }
             0x18 => {
