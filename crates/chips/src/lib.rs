@@ -11,6 +11,11 @@
 //! ```
 
 mod air;
+mod colour;
+mod convert;
+mod lamp;
+mod letters;
+mod one;
 mod bus;
 mod clock;
 mod memory;
@@ -19,6 +24,7 @@ mod noise;
 mod port;
 mod screen;
 mod slave;
+mod waves;
 mod wire;
 
 pub use bus::{Bus, Swaps};
@@ -33,6 +39,8 @@ pub enum Drive {
     Low,
     /// Pulled up by a resistor in the chip.
     Weak,
+    /// A voltage: this part of the supply, in 65535ths.
+    Share(u16),
     #[default]
     Off,
 }
@@ -113,6 +121,32 @@ pub trait Act: Debug + Send + Sync {
     fn misses(&self) -> Option<&'static str> {
         None
     }
+
+    /// What the program does wrong with it, as the end of a sentence that begins with its name.
+    fn warns(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Which of all parts it is, so that no two have the same number or the same noise.
+    fn seat(&mut self, _place: u32) {}
+
+    /// Whether it has to know the voltages at its pins before it can go on at [`Act::due`].
+    fn asks(&self) -> bool {
+        false
+    }
+
+    /// Gets those voltages, by the pins of the model and then that of its supply, above its ground.
+    fn hears(&mut self, _now: f64, _volts: &[f64]) {}
+
+    /// What it takes from its supply now, for a chip whose [`Model::loads`] is set.
+    fn amps(&self, _now: f64) -> f64 {
+        0.0
+    }
+
+    /// The light that it gives, with 255 for the most of each colour.
+    fn light(&self) -> Option<[u8; 3]> {
+        None
+    }
 }
 
 impl Clone for Box<dyn Act> {
@@ -145,6 +179,12 @@ pub struct Model {
     pub pull: f64,
     /// What is simulated of it and what isn't. Empty if it is all that a program can see.
     pub lacks: &'static str,
+    /// How many of its first pins it can't do without.
+    pub needs: usize,
+    /// Those at which it gives a voltage.
+    pub sets: &'static [usize],
+    /// Whether its current is worth following, as [`Act::amps`] tells it.
+    pub loads: bool,
     pub make: fn(&str) -> Box<dyn Act>,
 }
 
@@ -161,6 +201,9 @@ const PLAIN: Model = Model {
     ohms: 60.0,
     pull: 100_000.0,
     lacks: "",
+    needs: 2,
+    sets: &[],
+    loads: false,
     make: |_| unreachable!("every model makes its own"),
 };
 
@@ -182,8 +225,20 @@ impl Model {
     }
 }
 
-static MODELS: [&[Model]; 6] =
-    [air::MODELS, clock::MODELS, memory::MODELS, motion::MODELS, port::MODELS, screen::MODELS];
+static MODELS: [&[Model]; 12] = [
+    air::MODELS,
+    clock::MODELS,
+    colour::MODELS,
+    convert::MODELS,
+    lamp::MODELS,
+    letters::MODELS,
+    memory::MODELS,
+    motion::MODELS,
+    one::MODELS,
+    port::MODELS,
+    screen::MODELS,
+    waves::MODELS,
+];
 
 /// How much of the start of a word fits a name, with `#` for a digit.
 fn fits(word: &str, name: &str) -> bool {
@@ -193,17 +248,27 @@ fn fits(word: &str, name: &str) -> bool {
 
 /// The chip that a value or type stands for. The longest name counts. All in capitals.
 pub fn find(names: &str) -> Option<&'static Model> {
+    all_of(names).into_iter().next()
+}
+
+/// All that go by such a name. There are several where the same thing is sold with other pins, as
+/// letter displays are, with and without a small board. The one with the fewest pins comes first.
+pub fn all_of(names: &str) -> Vec<&'static Model> {
     let names = names.to_uppercase();
     let is_edge = |c: char| c.is_whitespace() || matches!(c, '_' | '/' | '(' | ')' | ',');
     for word in names.split(is_edge) {
         let bare = word.strip_prefix("SN").unwrap_or(word);
-        let own = MODELS.iter().copied().flatten().flat_map(|m| m.names.iter().map(move |n| (m, *n)));
-        let best = own.filter(|(_, n)| fits(word, n) || fits(bare, n)).max_by_key(|(_, n)| n.len());
-        if let Some((model, _)) = best {
-            return Some(model);
+        let long = |m: &Model| {
+            let own = m.names.iter().filter(|n| fits(word, n) || fits(bare, n));
+            own.map(|n| n.len()).max().unwrap_or(0)
+        };
+        let all: Vec<_> = MODELS.iter().copied().flatten().map(|m| (long(m), m)).collect();
+        let best = all.iter().map(|a| a.0).max().unwrap_or(0);
+        if best > 0 {
+            return all.into_iter().filter(|a| a.0 == best).map(|a| a.1).collect();
         }
     }
-    None
+    Vec::new()
 }
 
 /// The names of all chips that are known here, as the starts of what people write.
