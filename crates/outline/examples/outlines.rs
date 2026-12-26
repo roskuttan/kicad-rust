@@ -1,5 +1,5 @@
 //! Compares the edge of boards with what is read from drawings that KiCad made of it with
-//! `kicad-cli pcb export dxf --layers Edge.Cuts`: `compare FOLDER`, where `x.dxf` is of
+//! `kicad-cli pcb export dxf --layers Edge.Cuts`: `outlines FOLDER`, where `x.dxf` is of
 //! `x.kicad_pcb`.
 
 use ecad_board::Board;
@@ -8,7 +8,7 @@ use ecad_poly::PolySet;
 use ecad_shape::closed::board_area;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = std::env::args().nth(1).ok_or("compare FOLDER")?;
+    let folder = std::env::args().nth(1).ok_or("outlines FOLDER")?;
     let mut files: Vec<_> = std::fs::read_dir(folder)?.map(|e| e.map(|e| e.path())).collect::<Result<_, _>>()?;
     files.retain(|f| f.extension().is_some_and(|e| e == "dxf"));
     files.sort();
