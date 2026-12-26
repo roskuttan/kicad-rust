@@ -60,6 +60,8 @@ enum Part {
     /// The first half of the points is the near end of its tracks.
     Line { line: usize, metres: f64 },
     Branch(Branch),
+    /// A line without loss, for holes and connectors: ohms and seconds.
+    Ideal(f64, f64),
     /// A part that was measured or that its maker describes. The last point is its ground.
     Measured(Arc<Touchstone>),
 }
@@ -119,15 +121,23 @@ impl Network {
     }
 
     /// Adds some metres of a line. `near` and `far` have a point for each of its tracks.
-    pub fn stretch(&mut self, line: usize, metres: f64, near: &[Node], far: &[Node]) {
+    ///
+    /// Gives its number, for [`Solved::along`].
+    pub fn stretch(&mut self, line: usize, metres: f64, near: &[Node], far: &[Node]) -> usize {
         let tracks = self.lines[line].tracks();
         assert!(near.len() == tracks && far.len() == tracks, "a point for each end of each track");
         let points = near.iter().chain(far).copied().collect();
         self.parts.push((Part::Line { line, metres }, points));
+        self.parts.len() - 1
     }
 
     pub fn branch(&mut self, branch: Branch, a: Node, b: Node) {
         self.parts.push((Part::Branch(branch), vec![a, b]));
+    }
+
+    /// Adds a line without loss that takes so many seconds, for holes, connectors and packages.
+    pub fn ideal(&mut self, ohms: f64, seconds: f64, a: Node, b: Node) {
+        self.parts.push((Part::Ideal(ohms, seconds), vec![a, b]));
     }
 
     /// Adds a part by its measured values, with a point for each port.
@@ -172,8 +182,8 @@ pub struct Loaded<'a> {
 pub struct Solved<'a> {
     loaded: &'a Loaded<'a>,
     pub hertz: f64,
-    /// Of each kind of line.
-    pub lines: Vec<AtFrequency>,
+    /// How currents into each part follow from the voltages at its points.
+    admittances: Vec<Square>,
     factors: Factors<Complex>,
 }
 
@@ -208,13 +218,21 @@ impl Loaded<'_> {
         let mut add = |places: &[Entry], what: &Square| {
             places.iter().zip(&what.values).for_each(|(&p, &v)| values[p] += v);
         };
+        let mut admittances = Vec::with_capacity(self.parts.len());
         for ((part, _), places) in self.network.parts.iter().zip(&self.parts) {
             let admittance = match part {
                 Part::Line { line, metres } => lines[*line].admittance(*metres).ok_or(fault)?,
                 Part::Branch(branch) => between(ONE / branch.impedance(at)),
+                Part::Ideal(ohms, seconds) => {
+                    let (sin, cos) = (TAU * at * seconds).sin_cos();
+                    let by = Complex::new(0.0, -1.0 / (ohms * if sin.abs() < 1e-9 { 1e-9 } else { sin }));
+                    let (own, across) = (by * Complex::from(cos), -by);
+                    Square { size: 2, values: vec![own, across, across, own] }
+                }
                 Part::Measured(part) => part.admittance(at).ok_or(fault)?,
             };
             add(places, &admittance);
+            admittances.push(admittance);
         }
         for (port, places) in self.ports.iter().zip(&self.loads) {
             add(places, &between(Complex::new(1.0 / port.ohms, 0.0)));
@@ -230,7 +248,7 @@ impl Loaded<'_> {
             Some(f) => f,
             None => Factors::new(&self.pattern, &values).map_err(|_| fault)?,
         };
-        Ok(Solved { loaded: self, hertz: at, lines, factors })
+        Ok(Solved { loaded: self, hertz: at, admittances, factors })
     }
 }
 
@@ -254,6 +272,20 @@ impl Solved<'_> {
         volts[GROUND] = ZERO;
         self.factors.solve(&mut volts);
         volts
+    }
+
+    /// The voltage of each track of a stretch and the current that goes from its near to its far end, both
+    /// as the mean of the two ends. `volts` is what [`Solved::driven`] or [`Solved::fed`] gave.
+    pub fn along(&self, stretch: usize, volts: &[Complex]) -> Vec<[Complex; 2]> {
+        let (points, admittance) = (&self.loaded.network.parts[stretch].1, &self.admittances[stretch]);
+        let n = points.len() / 2;
+        let into = |i: usize| {
+            let each = points.iter().enumerate().map(|(j, &p)| admittance.at(i, j) * volts[p]);
+            each.fold(ZERO, |a, b| a + b)
+        };
+        let half = Complex::from(0.5);
+        let mean = |i: usize| [(volts[points[i]] + volts[points[i + n]]) * half, (into(i) - into(i + n)) * half];
+        (0..n).map(mean).collect()
     }
 
     pub fn scattering(&mut self) -> Square {

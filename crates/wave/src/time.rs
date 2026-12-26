@@ -116,25 +116,25 @@ pub struct Eye {
 
 impl Eye {
     /// `own` is the pulse of the signal, `others` are what its neighbours do with one bit of theirs, all
-    /// as [`Clocking::pulse`] gives them. The others may come at any time if `is_free`, and else with the
-    /// same clock.
+    /// as [`Clocking::pulse`] gives them. They all go by the same clock. `more` is what comes from
+    /// elsewhere at any time.
     ///
     /// All bits that came before and after are taken as the worst ones, which is the bound that
     /// Casper and others gave in 2002. No pattern of bits is worse.
-    pub fn of(clocking: &Clocking, own: &[f64], others: &[Vec<f64>], is_free: bool) -> Eye {
+    pub fn of(clocking: &Clocking, own: &[f64], others: &[Vec<f64>], more: f64) -> Eye {
         let bits = clocking.bits;
         let sum = |pulse: &[f64], at: usize| -> f64 { (0..bits).map(|k| pulse[k * STEPS + at].abs()).sum() };
+        let more = more.max(0.0);
         // The bit itself is the largest value, where the pulse is as wide as a bit: the place where the
         // energy of a bit is the largest.
         let window = |start: usize| -> f64 { (0..STEPS).map(|i| own[(start + i) % own.len()]).sum() };
         let start = (0..own.len()).max_by(|&a, &b| window(a).total_cmp(&window(b))).unwrap_or(0);
-        let noise: Vec<f64> = (0..STEPS).map(|at| others.iter().map(|o| sum(o, at)).sum()).collect();
-        let worst_noise = noise.iter().copied().fold(0.0, f64::max);
+        let noise: Vec<f64> = (0..STEPS).map(|at| more + others.iter().map(|o| sum(o, at)).sum::<f64>()).collect();
         let each = (0..STEPS).map(|i| {
             let here = (start + i) % own.len();
             let main = own[here];
             let echoes = sum(own, here % STEPS) - main.abs();
-            (main, echoes, if is_free { worst_noise } else { noise[here % STEPS] })
+            (main, echoes, noise[here % STEPS])
         });
         let each: Vec<(f64, f64, f64)> = each.collect();
         let open: Vec<f64> = each.iter().map(|(m, e, n)| m - e - n).collect();
@@ -166,6 +166,12 @@ impl Eye {
         let after = (STEPS / 2..STEPS).take_while(is_open).count();
         (before + after) as f64 / STEPS as f64
     }
+}
+
+/// The most that a neighbour can do with any bits, at the worst time.
+pub fn worst(pulse: &[f64]) -> f64 {
+    let at = |at: usize| pulse.iter().skip(at).step_by(STEPS).map(|v| v.abs()).sum::<f64>();
+    (0..STEPS).map(at).fold(0.0, f64::max)
 }
 
 /// What a receiver sees of a row of bits, in [`STEPS`] steps for each. Starts once echoes of earlier

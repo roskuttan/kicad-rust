@@ -125,11 +125,12 @@ fn read_part(board: &Board, i: usize, sheet: u32, pins: &Pins) -> Part {
         ),
         at: f.transform.invert(p.position),
     });
+    let kind = part::kind_of(f, has_names);
     Part {
         node: f.node,
-        kind: part::kind_of(f, has_names),
+        kind,
         reference: f.reference().to_owned(),
-        value: value::number(f.value()),
+        value: value::of(kind, f.value()),
         sheet,
         pads: pads.collect(),
     }

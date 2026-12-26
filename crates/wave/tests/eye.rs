@@ -30,7 +30,7 @@ fn a_capacitor_charges_as_it_should() {
 fn no_row_of_bits_is_worse_than_the_eye() {
     let clocking = Clocking::new(0.4e-9, 20e-12, 10e-9);
     let pulse = clocking.pulse(&slow(0.25e-9, &clocking));
-    let eye = Eye::of(&clocking, &pulse, &[], false);
+    let eye = Eye::of(&clocking, &pulse, &[], 0.0);
     // A bit alone comes to 1 - e^-1.6 at its end, and what is missing is what others still have.
     let missing = (-0.4f64 / 0.25).exp();
     let best = eye.open.iter().copied().fold(f64::MIN, f64::max);

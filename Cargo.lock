@@ -788,6 +788,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-channel"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-board",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-wave",
+]
+
+[[package]]
 name = "ecad-chips"
 version = "0.1.0"
 

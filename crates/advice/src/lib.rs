@@ -28,6 +28,7 @@ mod signal;
 mod supply;
 mod text;
 mod why;
+pub mod wiring;
 
 pub use impedance::{Fit, Reason, Sizing};
 pub use names::names;
