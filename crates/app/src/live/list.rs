@@ -13,8 +13,8 @@ use ecad_bench::{Drive, Hand, Told, Touch, amps, three};
 use ecad_board::NetId;
 
 /// Between lines of a note, and around it.
-const STEP: f32 = 19.0;
-const GAP: f32 = 7.0;
+pub(super) const STEP: f32 = 19.0;
+pub(super) const GAP: f32 = 7.0;
 /// Rows of each list, as long as nobody asks for more.
 const FEW: usize = 6;
 /// What stands at the right of a row.
@@ -53,14 +53,14 @@ fn per_cent(part: f64) -> String {
 }
 
 /// The head of a part of the list.
-fn head(ui: &mut Ui, at: Area, y: &mut f32, words: &str) {
+pub(super) fn head(ui: &mut Ui, at: Area, y: &mut f32, words: &str) {
     *y += GAP;
     let row = Area::new(at.x, *y, at.w, theme::ROW).inset(14.0, 0.0);
     *y += theme::ROW;
     ui.text(row, Side::Left, words, text(theme::SMALL, theme::QUIET).medium());
 }
 
-fn note(ui: &mut Ui, at: Area, y: &mut f32, words: &str) {
+pub(super) fn note(ui: &mut Ui, at: Area, y: &mut f32, words: &str) {
     let place = Area::new(at.x + 14.0, *y, at.w - 28.0, 1e4);
     *y += ui.paragraph(place, words, STEP, text(theme::SMALL, theme::QUIET)) + GAP;
 }
@@ -95,6 +95,7 @@ impl App {
                 live.show(&mut self.ui, doc, area);
             }
             self.live = live;
+            self.ask_for_program();
         }
         if let Some(doc) = &self.doc {
             self.live.press(doc);
@@ -126,13 +127,14 @@ impl Live {
         }
     }
 
-    fn mark(&mut self, ui: &Ui, name: String, area: Area) {
+    pub(super) fn mark(&mut self, ui: &Ui, name: String, area: Area) {
         let middle = [area.x + area.w / 2.0, area.y + area.h / 2.0];
         self.places.push((name, middle.map(|v| f64::from(v * ui.scale))));
     }
 
     fn show(&mut self, ui: &mut Ui, doc: &Document, area: Area) {
         self.places.clear();
+        self.hear(ui);
         let mut rest = area;
         let mut top = rest.cut_top(40.0).inset(14.0, 5.0);
         if ui.icon_button("close live", top.cut_right(30.0), Icon::Close, false) {
@@ -160,6 +162,7 @@ impl Live {
             }
             self.pace(ui, at, &mut y);
             self.hands(ui, doc, at, &mut y);
+            self.workers(ui, doc, at, &mut y);
             self.scopes(ui, doc, at, &mut y);
             self.pins(ui, doc, at, &mut y);
             self.lights(ui, doc, at, &mut y);
@@ -286,6 +289,10 @@ impl Live {
             *y += STEP;
             let words = format!("{part} drives it from pin {number}");
             ui.text(label, Side::Left, &words, text(theme::SMALL, theme::QUIET));
+            if pin.is_run {
+                *y += GAP;
+                continue;
+            }
             let row = Area { y: *y, h: theme::BUTTON, ..at };
             *y += theme::BUTTON + GAP;
             let words = ["Free", "Low", "High", "Blink"];
@@ -328,7 +335,8 @@ impl Live {
     }
 
     fn pins(&mut self, ui: &mut Ui, doc: &Document, at: Area, y: &mut f32) {
-        let pins = self.shown.pins.clone();
+        let mut pins = self.shown.pins.clone();
+        pins.retain(|p| !p.is_run);
         if pins.is_empty() {
             return;
         }

@@ -100,6 +100,12 @@ impl Live {
         self.has_changed = true;
     }
 
+    /// Lets the charge of a capacitor or the flux of a coil have so many times the error of others.
+    /// What only steadies something needs no more.
+    pub fn bear(&mut self, element: usize, error: f64) {
+        self.engine.bear(element, error);
+    }
+
     /// Goes on until a moment in time.
     ///
     /// After each step `crosses` gets the voltages before and after it. It tells after which part of

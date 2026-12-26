@@ -3,17 +3,21 @@
 
 use super::scope::{SPAN, Seen, Track};
 use crate::app::Wake;
-use ecad_bench::{Bench, Hand, Live, Loose, Settings, Told, Touch, Work, all_pins, filled};
+use ecad_bench::{
+    Bench, Hand, Live, Loose, Processor, Settings, Told, Touch, Work, all_pins, filled,
+    programs_near, read_firmware,
+};
 use ecad_board::{Board, NetId};
 use ecad_compute::Compute;
 use ecad_intent::Intent;
 use ecad_roles::{Drawn, Roles};
 use ecad_rules::{NoShapes, Rules};
 use ecad_schematic::Design;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// One picture, in seconds.
 const FRAME: f64 = 1.0 / 60.0;
@@ -27,6 +31,10 @@ const TAP: f64 = 0.08;
 const CLOCK: f64 = 0.25;
 /// Over how long the speed is measured, in seconds.
 const PACED: f64 = 0.5;
+/// How often the files of programs are looked at, in seconds.
+const LOOKS: f64 = 1.0;
+/// So many bytes of what a processor said are kept.
+const SAID: usize = 4000;
 
 /// What the window wants.
 pub(crate) enum Order {
@@ -34,6 +42,12 @@ pub(crate) enum Order {
     Tell(usize, Told),
     /// Puts probes on these nets, and on no others.
     Watch(Vec<NetId>),
+    /// Gives a processor a program. Without a part, the first one gets it.
+    Load(Option<String>, PathBuf),
+    /// Begins its program again.
+    Restart(u32),
+    /// Types something to its serial port.
+    Say(u32, String),
     /// Seconds on the board for each second at the wall. 0 stops it.
     Pace(f64),
 }
@@ -50,6 +64,9 @@ pub(crate) struct Start {
     pub hands: Vec<Kept>,
     /// Pins by part and number.
     pub pins: Vec<(String, String, Told)>,
+    /// Where programs are looked for, and those that were chosen by hand.
+    pub folder: Option<PathBuf>,
+    pub programs: Vec<(Option<String>, PathBuf)>,
 }
 
 /// Something that was set, by its name.
@@ -71,6 +88,18 @@ pub struct Shine {
     pub amps: f64,
 }
 
+/// A processor with its program.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Worker {
+    pub is: Processor,
+    /// The name of the file that its program is from.
+    pub file: Option<String>,
+    /// Why the last file was no good.
+    pub trouble: Option<String>,
+    /// The end of what it said over its serial port.
+    pub said: String,
+}
+
 /// The board at one moment.
 #[derive(Clone, PartialEq, Default, Debug)]
 pub struct Shown {
@@ -80,6 +109,7 @@ pub struct Shown {
     pub speed: f64,
     pub hands: Vec<Hand>,
     pub pins: Vec<Loose>,
+    pub workers: Vec<Worker>,
     pub lights: Vec<Shine>,
     /// Of each net. Not a number where nothing is known.
     pub volts: Vec<f32>,
@@ -103,6 +133,7 @@ impl Shown {
             && other.probes.is_empty()
             && self.hands == other.hands
             && self.pins == other.pins
+            && self.workers == other.workers
             && self.trouble == other.trouble
             && self.lights.iter().zip(&other.lights).all(|(a, b)| near(a.amps, b.amps))
             && self.volts.iter().zip(&other.volts).all(is_steady)
@@ -147,6 +178,19 @@ impl Table {
     }
 }
 
+/// Text as it is, and `<80>` for a byte that is no letter.
+fn readable(raw: &[u8]) -> String {
+    let mut out = String::new();
+    for chunk in raw.utf8_chunks() {
+        let plain = |c: &char| *c == '\n' || *c == '\t' || !c.is_control();
+        for c in chunk.valid().chars().filter(|c| *c != '\r') {
+            if plain(&c) { out.push(c) } else { out += &format!("<{:02x}>", c as u32) }
+        }
+        chunk.invalid().iter().for_each(|b| out += &format!("<{b:02x}>"));
+    }
+    out
+}
+
 struct Out {
     last: Arc<Mutex<Option<Shown>>>,
     wake: Wake,
@@ -159,8 +203,25 @@ impl Out {
     }
 }
 
+/// Where the program of a processor is from.
+struct Program {
+    part: u32,
+    path: PathBuf,
+    /// When the file was written that was tried last.
+    written: Option<SystemTime>,
+}
+
 struct Runner {
     live: Live,
+    /// The references of its parts.
+    names: Vec<String>,
+    folder: Option<PathBuf>,
+    programs: Vec<Program>,
+    /// In the order of [`Live::processors`].
+    workers: Vec<Worker>,
+    /// What each said last, as it came.
+    raw: Vec<Vec<u8>>,
+    looked: Instant,
     nets: usize,
     probes: Vec<(NetId, Track)>,
     lights: Vec<Shine>,
@@ -207,8 +268,15 @@ impl Runner {
         }
         let idle = live.idle.clone();
         let shine = |l: &ecad_bench::Light| Shine { part: l.part, colour: l.colour, amps: 0.0 };
+        let worker = |is| Worker { is, file: None, trouble: None, said: String::new() };
         let mut runner = Runner {
             lights: live.lights().iter().map(shine).collect(),
+            names: board.footprints.iter().map(|f| f.reference().to_owned()).collect(),
+            folder: start.folder,
+            programs: Vec::new(),
+            workers: live.processors().into_iter().map(worker).collect(),
+            raw: vec![Vec::new(); live.processors().len()],
+            looked: Instant::now(),
             live,
             nets: board.nets.len(),
             probes: Vec::new(),
@@ -217,6 +285,10 @@ impl Runner {
             piece: FRAME / 16.0,
         };
         runner.watch(start.probes);
+        for (part, path) in start.programs {
+            runner.load(part.as_deref(), &path);
+        }
+        runner.look_for_programs();
         Ok(runner)
     }
 
@@ -251,6 +323,9 @@ impl Runner {
                 }
             }
             self.let_go();
+            if self.looked.elapsed().as_secs_f64() > LOOKS && !self.workers.is_empty() {
+                self.look_for_programs();
+            }
             let now = Instant::now();
             // After a pause the board doesn't make up for what it missed.
             let passed = (now - before).as_secs_f64().min(3.0 * FRAME);
@@ -298,7 +373,86 @@ impl Runner {
             }
             Order::Tell(pin, told) => self.live.tell(pin, told),
             Order::Watch(nets) => self.watch(nets),
+            Order::Load(part, path) => self.load(part.as_deref(), &path),
+            Order::Restart(part) => {
+                if let Some(i) = self.programs.iter().position(|p| p.part == part) {
+                    self.programs[i].written = None;
+                    self.renew(i);
+                }
+            }
+            Order::Say(part, text) => self.live.say(part, text.as_bytes()),
             Order::Pace(_) => {}
+        }
+    }
+
+    /// Puts a program into the processor of that name, or into the first one.
+    fn load(&mut self, part: Option<&str>, path: &Path) {
+        let is_it = |w: &&Worker| part.is_none_or(|n| self.names[w.is.part as usize] == n);
+        let Some(part) = self.workers.iter().find(is_it).map(|w| w.is.part) else { return };
+        self.programs.retain(|p| p.part != part);
+        self.programs.push(Program { part, path: path.to_owned(), written: None });
+        self.renew(self.programs.len() - 1);
+    }
+
+    /// Reads the file of a program if it is another one than before. True if the program was good.
+    fn renew(&mut self, i: usize) -> bool {
+        let Program { part, path, written } = &mut self.programs[i];
+        let now = std::fs::metadata(&*path).and_then(|m| m.modified()).ok();
+        if now.is_some() && now == *written {
+            return true;
+        }
+        *written = now;
+        let bytes = std::fs::read(&*path).map_err(|_| "This file can't be read.".to_owned());
+        let firmware = bytes.and_then(|b| read_firmware(&b).map_err(|e| e.to_string()));
+        let result = firmware.and_then(|f| self.live.load(*part, &f));
+        let is_good = result.is_ok();
+        let place = self.workers.iter().position(|w| w.is.part == *part);
+        if let Some(at) = place {
+            let w = &mut self.workers[at];
+            w.trouble = result.err();
+            if is_good {
+                w.file = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                w.said.clear();
+                self.raw[at].clear();
+            }
+        }
+        is_good
+    }
+
+    /// Takes programs that were made again since, and the newest one if there is none yet.
+    fn look_for_programs(&mut self) {
+        self.looked = Instant::now();
+        for i in 0..self.programs.len() {
+            self.renew(i);
+        }
+        if let ([w], Some(folder)) = (&self.workers[..], &self.folder)
+            && w.file.is_none()
+            && w.trouble.is_none()
+        {
+            let part = w.is.part;
+            for path in programs_near(folder) {
+                self.programs = vec![Program { part, path, written: None }];
+                if self.renew(0) {
+                    return;
+                }
+            }
+            // That there is only something else is no reason to complain.
+            self.programs.clear();
+            self.workers[0].trouble = None;
+        }
+    }
+
+    fn listen(&mut self) {
+        let all = self.workers.iter_mut().zip(&mut self.raw);
+        for ((w, raw), is) in all.zip(self.live.processors()) {
+            let said = self.live.said(is.part);
+            w.is = is;
+            if said.is_empty() {
+                continue;
+            }
+            raw.extend(said);
+            raw.drain(..raw.len().saturating_sub(SAID));
+            w.said = readable(raw);
         }
     }
 
@@ -344,6 +498,7 @@ impl Runner {
     }
 
     fn shown(&mut self, pace: f64) -> Shown {
+        self.listen();
         let live = &self.live;
         let time = live.time();
         // While it stands, all that is kept can be seen.
@@ -354,6 +509,7 @@ impl Runner {
             speed: 1.0,
             hands: live.hands(),
             pins: live.pins(),
+            workers: self.workers.clone(),
             lights: self.lights.clone(),
             volts: (0..self.nets).map(volts).collect(),
             probes: self

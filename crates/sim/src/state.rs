@@ -309,8 +309,8 @@ impl Sim {
         }
     }
 
-    /// The longest step for which the error in a charge stays small enough.
-    pub fn step_for(&self, state: State) -> f64 {
+    /// The longest step for which the error in a charge stays small enough, or so many times that.
+    pub fn step_for(&self, state: State, bears: f64) -> f64 {
         const GEAR: [f64; 6] =
             [0.5, 0.2222222222, 0.1363636364, 0.096, 0.07299270073, 0.05830903790];
         const TRAPEZOIDAL: [f64; 2] = [0.5, 0.08333333333];
@@ -338,7 +338,7 @@ impl Sim {
             Method::Gear => GEAR[order - 1],
             Method::Trapezoidal => TRAPEZOIDAL[order - 1],
         };
-        let step = options.trtol * allowed / options.abstol.max(factor * differences[0].abs());
+        let step = bears * options.trtol * allowed / options.abstol.max(factor * differences[0].abs());
         match order {
             1 => step,
             2 => step.sqrt(),

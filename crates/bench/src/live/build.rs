@@ -1,5 +1,6 @@
 //! Writes the circuit of a board that runs, and finds out what its chips, buttons and lights do.
 
+use super::brain::{Brain, Joint};
 use super::hands::{Touch, contacts, joins};
 use super::logic::{self, Family, Memory, Out, Pin as Place};
 use super::ports::{Acts, Chip, Drive, Input, OFF, Output, Scale, Sense};
@@ -8,6 +9,7 @@ use crate::element::{Curve, Does, End};
 use crate::known::{self, ChipKind};
 use crate::view::{View, is_called, is_supply_pin};
 use ecad_board::NetId;
+use ecad_mcu::{Model, Place as Leg};
 use ecad_roles::{Kind, NetKind, PadRef};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -19,6 +21,15 @@ const LEAK: f64 = 1e9;
 const HOLDS_LOW: f64 = 1e8;
 /// What a pin of a processor resists, in ohms.
 const PIN: f64 = 40.0;
+/// The same for an AVR at 5 V (its data sheet: 0.45 to 0.5 V at 20 mA), and its weak resistor to the
+/// supply: 138 µA at 5 V.
+const AVR_PIN: f64 = 24.0;
+const PULL_UP: f64 = 36e3;
+/// Where an AVR sees high and low, as parts of its supply, and below which voltage it is switched off.
+const AVR_SEES: (f64, f64) = (0.52, 0.43);
+const AVR_LEAST: (f64, f64) = (2.7, 2.65);
+/// Its clock without a quartz.
+const AVR_CLOCK: f64 = 8e6;
 /// A relay pulls at this part of the voltage of its coil, and lets go at that one.
 const PULLS: f64 = 0.7;
 const LETS_GO: f64 = 0.2;
@@ -101,6 +112,7 @@ pub(crate) struct Plan<'a> {
     pub handles: Vec<Handle>,
     pub lamps: Vec<Lamp>,
     pub pins: Vec<Free>,
+    pub brains: Vec<Brain>,
     /// The nets of pins that turn regulators on.
     pub moved: HashSet<NetId>,
     /// The parts whose work is simulated here.
@@ -133,6 +145,7 @@ impl<'a> Plan<'a> {
             handles: Vec::new(),
             lamps: Vec::new(),
             pins: Vec::new(),
+            brains: Vec::new(),
             moved: HashSet::new(),
             works: Vec::new(),
             idle: Vec::new(),
@@ -156,7 +169,10 @@ impl<'a> Plan<'a> {
         plan.plugs();
         for &part in &parts {
             if plan.view.part_kind(part) == Kind::Chip && !plan.works.contains(&part) {
-                plan.free_pins(part, wakers);
+                match Model::of(&plan.view.names(part)) {
+                    Some(model) => plan.brain(part, model, wakers),
+                    None => plan.free_pins(part, wakers),
+                }
             }
         }
         plan.idle = parts.into_iter().filter(|p| plan.is_idle(*p)).collect();
@@ -179,6 +195,7 @@ impl<'a> Plan<'a> {
         v.part_kind(part) == Kind::Chip
             && !self.works.contains(&part)
             && !self.pins.iter().any(|p| p.pad.part == part)
+            && !self.brains.iter().any(|b| b.part == part)
             && !matches!(known, Some(ChipKind::Amplifiers(_) | ChipKind::Protector))
             && self.power(part).is_some()
     }
@@ -548,19 +565,6 @@ impl<'a> Plan<'a> {
             return;
         }
         let Some(power) = self.power(part) else { return };
-        let is_moved = |net: NetId| {
-            let at = |e: &crate::Element| e.ends.iter().any(|end| end.net(&v) == Some(net));
-            let counts = |e: &crate::Element| {
-                e.part != part && !matches!(e.does, Does::Capacitor { .. } | Does::Load { .. })
-            };
-            let is_working = |r: &PadRef| {
-                let kind = v.part_kind(r.part);
-                r.part != part
-                    && (self.works.contains(&r.part) || matches!(kind, Kind::Switch | Kind::Jumper))
-            };
-            self.bench.elements.iter().any(|e| counts(e) && at(e))
-                || v.on(net).iter().any(is_working)
-        };
         let is_free = |r: &PadRef| {
             use ecad_schematic::PinKind::{Input, NoConnect, PowerIn, PowerOut};
             let pin = v.roles.pad(*r).pin;
@@ -570,38 +574,152 @@ impl<'a> Plan<'a> {
                 && !matches!(pin, Some(PowerIn | PowerOut | NoConnect))
                 && !(pin == Some(Input) && known != Some(ChipKind::Program))
                 && !is_fixed
-                && (is_moved(v.net(*r)) || wakers.contains(r))
+                && (self.is_moved(part, v.net(*r)) || wakers.contains(r))
         };
         let pads: Vec<PadRef> = v.by_number(part).into_iter().filter(is_free).collect();
         for pad in pads {
-            // Those that were taken as turning a supply on do so.
-            let own = self.bench.elements.iter().enumerate();
-            let mut own = own.filter(|(_, e)| {
-                e.part == part
-                    && matches!(e.does, Does::Resistor { .. })
-                    && e.ends[0] == End::Pad(pad)
-            });
-            let held = own.next().map(|(i, e)| {
-                self.without.insert(i);
-                match self.node(e.ends[1]) == power.low {
-                    true => Drive::Low,
-                    false => Drive::High,
-                }
-            });
-            // So do those that turn a regulator on.
-            let is_waker = wakers.contains(&pad);
-            if is_waker {
-                self.moved.insert(v.net(pad));
-            }
-            let start = held.or(is_waker.then_some(Drive::High)).unwrap_or_default();
-            let node = self.at(pad);
-            let k = self.outputs.len();
-            let _ = writeln!(self.text, "Ro{k}f {node} {} {HOLDS_LOW:e}", power.low);
-            let (high, low) = ((&*power.high, PIN, 0), (&*power.low, PIN, 0));
-            let output = self.output(&node, Some(high), Some(low), start);
-            self.pins.push(Free { pad, output });
+            self.free_pin(pad, &power, wakers, PIN);
         }
     }
+
+    /// Whether something is simulated at a net besides this part.
+    fn is_moved(&self, part: u32, net: NetId) -> bool {
+        let v = self.view;
+        let at = |e: &crate::Element| e.ends.iter().any(|end| end.net(&v) == Some(net));
+        let counts = |e: &crate::Element| {
+            e.part != part && !matches!(e.does, Does::Capacitor { .. } | Does::Load { .. })
+        };
+        let is_working = |r: &PadRef| {
+            let kind = v.part_kind(r.part);
+            r.part != part
+                && (self.works.contains(&r.part) || matches!(kind, Kind::Switch | Kind::Jumper))
+        };
+        self.bench.elements.iter().any(|e| counts(e) && at(e)) || v.on(net).iter().any(is_working)
+    }
+
+    /// Makes an output of a pin that a program moves.
+    fn free_pin(&mut self, pad: PadRef, power: &Power, wakers: &[PadRef], ohms: f64) -> usize {
+        // Those that were taken as turning a supply on do so.
+        let own = self.bench.elements.iter().enumerate();
+        let mut own = own.filter(|(_, e)| {
+            e.part == pad.part
+                && matches!(e.does, Does::Resistor { .. })
+                && e.ends[0] == End::Pad(pad)
+        });
+        let held = own.next().map(|(i, e)| {
+            self.without.insert(i);
+            match self.node(e.ends[1]) == power.low {
+                true => Drive::Low,
+                false => Drive::High,
+            }
+        });
+        // So do those that turn a regulator on.
+        let is_waker = wakers.contains(&pad);
+        if is_waker {
+            self.moved.insert(self.view.net(pad));
+        }
+        let start = held.or(is_waker.then_some(Drive::High)).unwrap_or_default();
+        let node = self.at(pad);
+        let k = self.outputs.len();
+        let _ = writeln!(self.text, "Ro{k}f {node} {} {HOLDS_LOW:e}", power.low);
+        let (high, low) = ((&*power.high, ohms, 0), (&*power.low, ohms, 0));
+        let output = self.output(&node, Some(high), Some(low), start);
+        self.pins.push(Free { pad, output });
+        output
+    }
+
+    /// A processor whose program can be run here.
+    fn brain(&mut self, part: u32, model: Model, wakers: &[PadRef]) {
+        let v = self.view;
+        let Some(power) = self.power(part) else { return };
+        let pads = v.by_number(part);
+        let has_names = pads.iter().any(|r| matches!(Leg::of(&v.pin(*r)), Some(Leg::Pin(_))));
+        let leg = |r: PadRef| match has_names {
+            true => Leg::of(&v.pin(r)),
+            false => Leg::numbered(v.roles.pad(r).number.parse().ok()?, pads.len()),
+        };
+        // A quartz at its pins gives the clock.
+        let quartz = |r: &PadRef| {
+            let others = v.on(v.net(*r)).iter().map(|o| o.part);
+            others.into_iter().find(|p| v.part_kind(*p) == Kind::Crystal)
+        };
+        let clocks = |r: &PadRef| matches!(leg(*r), Some(Leg::Pin(6 | 7))) && quartz(r).is_some();
+        let hz = pads.iter().filter(|r| clocks(r)).find_map(quartz).map(|p| {
+            let rate = ecad_roles::value::number(v.footprint(p).value());
+            // Written as 16 it means MHz, and so does 16mhz.
+            let rate = rate.map(|r| match r {
+                ..1.0 => r * 1e9,
+                1.0..100.0 => r * 1e6,
+                _ => r,
+            });
+            rate.filter(|r| (3e4..=2.1e7).contains(r)).unwrap_or(16e6)
+        });
+        let supply = self.nodes.at(&power.high);
+        let ground = self.nodes.at(&power.low);
+        let (up, down) = AVR_SEES;
+        let sense =
+            |node| Sense { node, ground, scale: Scale::Of(supply), up, down, is_high: false };
+        let mut brain = Brain {
+            part,
+            model,
+            hz: hz.unwrap_or(AVR_CLOCK),
+            power: Sense {
+                node: supply,
+                scale: Scale::Volts,
+                up: AVR_LEAST.0,
+                down: AVR_LEAST.1,
+                ..sense(supply)
+            },
+            reset: None,
+            joints: Vec::new(),
+            analog: [None; 8],
+            reference: None,
+            supply,
+            run: None,
+        };
+        for &pad in &pads {
+            let Some(leg) = leg(pad) else { continue };
+            let is_used = self.is_moved(part, v.net(pad)) || wakers.contains(&pad);
+            if !is_used || clocks(&pad) {
+                continue;
+            }
+            let node = self.at(pad);
+            match leg {
+                Leg::Pin(14) => {
+                    let k = self.outputs.len() + self.brains.len();
+                    let _ = writeln!(self.text, "Rr{part}x{k} {} {node} 40k", power.high);
+                    brain.reset = Some(sense(self.nodes.at(&node)));
+                }
+                Leg::Pin(pin) if v.kind(pad) == NetKind::Signal => {
+                    let output = self.free_pin(pad, &power, wakers, AVR_PIN);
+                    let up = (&*power.high, PULL_UP, 0);
+                    let pull = self.output(&node, Some(up), None, Drive::Off);
+                    let node = self.nodes.at(&node);
+                    let pin = usize::from(pin);
+                    brain.joints.push(Joint { pin, sense: sense(node), output, pull });
+                    if let k @ 8..=13 = pin {
+                        brain.analog[k - 8] = Some(node);
+                    }
+                }
+                // Its other pins sit on a supply or on ground.
+                Leg::Pin(pin) => {
+                    if let k @ 8..=13 = usize::from(pin) {
+                        brain.analog[k - 8] = Some(self.nodes.at(&node));
+                    }
+                }
+                Leg::Analog(k) => {
+                    let _ = writeln!(self.text, "Ra{part}x{k} {node} {} {HOLDS_LOW:e}", power.low);
+                    brain.analog[usize::from(k)] = Some(self.nodes.at(&node));
+                }
+                Leg::Reference => {
+                    let _ = writeln!(self.text, "Ra{part}r {node} {} 32k", power.low);
+                    brain.reference = Some(self.nodes.at(&node));
+                }
+            }
+        }
+        self.brains.push(brain);
+    }
+
 }
 
 /// The colour of a light from what is written about it. Most are red.

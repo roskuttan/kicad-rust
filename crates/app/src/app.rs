@@ -93,6 +93,8 @@ pub enum Request {
     Window,
     /// Wants a script to open, as `Event::File`. Starts in this folder.
     ChooseScript(Option<PathBuf>),
+    /// Wants the program of a processor, as `Event::File`. Starts in this folder.
+    ChooseProgram(Option<PathBuf>),
     /// Wants files with parts, each as `Event::File`.
     ChooseParts,
     /// Wants a folder with designs of another program, as `Event::File`.
@@ -1214,6 +1216,9 @@ impl App {
             Event::FileOver(over) => self.file_over = over,
             Event::File(path) => {
                 self.file_over = false;
+                if ecad_bench::is_program(&path) {
+                    return self.take_program(path);
+                }
                 if path.extension().is_some_and(|e| e == "kern") {
                     return self.open_script(&path);
                 }
@@ -1275,6 +1280,7 @@ impl App {
             || self.asks_for_words()
             || self.scripts.has_focus()
             || self.power.is_typing()
+            || self.live.is_typing()
             || self.types_length()
             || self.new_part.open
     }
@@ -1360,7 +1366,7 @@ impl App {
             return;
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
-        let types = self.power.is_typing() || self.types_length();
+        let types = self.power.is_typing() || self.live.is_typing() || self.types_length();
         if types && self.palette.is_none() && (!mods.command || clipboard) {
             return self.ui.input.keys.push(key);
         }
