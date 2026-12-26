@@ -813,7 +813,7 @@ impl App {
             foot = foot.inset(12.0, 0.0);
             foot.cut_top(6.0);
             let more = foot.cut_right(150.0);
-            if self.ui.side_button("make part", more, "Make from datasheet") {
+            if self.ui.side_button("make part", more, "Make by hand") {
                 make = true;
             }
             foot.cut_right(8.0);
