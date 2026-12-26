@@ -1,8 +1,8 @@
 //! Leads the pads of chips out, on made up boards and on real ones.
 
-use ecad_board::Board;
+use ecad_board::{Board, Layer};
 use ecad_drc::Kind;
-use ecad_route::{Escape, Escaped, Fate, Place, Router, Settings};
+use ecad_route::{Escape, Escaped, Fate, Place, Router, Settings, What, Why, ideas};
 use ecad_rules::Rules;
 use ecad_shape::Places;
 use std::collections::BTreeMap;
@@ -197,14 +197,80 @@ fn made_up(count: usize, pitch: f64, ball: f64, layers: usize, turn: f64) -> Boa
     Board::open(&file).unwrap()
 }
 
+fn pads_of(board: &Board) -> Vec<Place> {
+    let f = board.footprints.iter().position(|f| f.reference() == "U1").unwrap();
+    (0..board.footprints[f].pads.len() as u32).map(|i| Place::Pad(f as u32, i)).collect()
+}
+
+/// What was led out before stays, and some pads can be led out alone.
+#[test]
+fn it_goes_on_with_what_is_there() {
+    let mut board = made_up(8, 0.8, 0.4, 4, 0.0);
+    let all = pads_of(&board);
+    let some: Vec<Place> = all.iter().copied().step_by(3).collect();
+    let lead = |board: &mut Board, pads: &[Place], wish: &Escape| {
+        let rules = Rules::load(board, &Places::new(board));
+        let out = {
+            let places = Places::with_rules(board, &rules);
+            let mut router = Router::new(rules.on(board, &places), Settings::default());
+            router.escape(pads, wish, Duration::from_secs(20))
+        };
+        board.edit("Fan out", |e| out.changes.apply(e)).unwrap();
+        out
+    };
+    let first = lead(&mut board, &some, &Escape::default());
+    assert_eq!(first.count(), [some.len(), some.len()]);
+    let tracks: Vec<_> = board.tracks.iter().map(|t| (t.start, t.end)).collect();
+    let second = lead(&mut board, &all, &Escape::default());
+    let before = second.pads.iter().filter(|(_, f)| *f == Fate::Before).count();
+    assert_eq!(before, some.len());
+    assert!(tracks.iter().all(|&(a, b)| board.tracks.iter().any(|t| (t.start, t.end) == (a, b))));
+    assert_eq!(second.open().count(), 0, "{}", tell(&second));
+    assert!(faults(&board).is_empty());
+    // And nothing is left to do.
+    let third = lead(&mut board, &all, &Escape::default());
+    assert!(third.changes.is_empty() && third.count() == [0, 0]);
+}
+
+/// What the user wants counts, and it is said what would lead out more.
+#[test]
+fn wishes_count_and_ideas_help() {
+    let board = made_up(10, 0.8, 0.4, 4, 0.0);
+    let pads = pads_of(&board);
+    let rules = Rules::load(&board, &Places::new(&board));
+    let places = Places::with_rules(&board, &rules);
+    let new = || Router::new(rules.on(&board, &places), Settings::default());
+    let time = Duration::from_secs(20);
+    let front = Escape { layers: Some(vec![Layer::F_CU]), ..Escape::default() };
+    let out = new().escape(&pads, &front, time);
+    assert!(out.by_layer().iter().all(|(l, _)| *l == Layer::F_CU));
+    let left = out.open().count();
+    assert!(left > 0);
+    let tried = ideas(new, &pads, &front, left, time);
+    assert_eq!((tried[0].what, tried[0].open), (What::AllLayers, 0));
+    let named: usize = out.troubles(&board).iter().map(|t| t.pads.len()).sum();
+    assert_eq!(named, left);
+
+    let sizes = Escape { width: Some(120_000), via: Some((450_000, 200_000)), ..Escape::default() };
+    let out = new().escape(&pads, &sizes, time);
+    assert_eq!((out.widths, out.via), ([120_000; 2], (450_000, 200_000)));
+    assert_eq!(out.open().count(), 0);
+}
+
 #[test]
 fn made_up_chips_get_out() {
     let cases = [(6, 0.8, 0.4, 4, 0.0), (10, 0.8, 0.4, 4, 0.0), (10, 1.0, 0.5, 4, 90.0), (16, 0.8, 0.4, 6, 0.0), (10, 0.8, 0.4, 4, 45.0), (10, 0.8, 0.4, 4, 30.0), (20, 1.0, 0.45, 8, 0.0), (12, 0.65, 0.3, 6, 0.0), (10, 0.5, 0.25, 4, 0.0)];
     for (count, pitch, ball, layers, turn) in cases {
         let mut board = made_up(count, pitch, ball, layers, turn);
         if pitch == 0.5 {
-            let out = escape(&mut board.clone(), "U1", &Escape { vias_in_pads: true, ..Escape::default() });
+            // Vias have no room between these balls, but in them.
+            let mut board = board.clone();
+            let out = escape(&mut board, "U1", &Escape { vias_in_pads: true, ..Escape::default() });
             println!("in pads: {}", tell(&out));
+            assert!(out.open().count() <= 16);
+            assert!(faults(&board).is_empty());
+            let filled = out.changes.added.iter().filter(|a| a.is_filled).count();
+            assert_eq!(filled, out.vias);
         }
         let before = faults(&board);
         let start = Instant::now();
@@ -212,7 +278,15 @@ fn made_up_chips_get_out() {
         println!("{count}x{count} at {pitch}, {layers} layers, {turn}° in {:?}: {}", start.elapsed(), tell(&out));
         println!("  {}", neatness(&board, &out));
         let new: Vec<String> = faults(&board).into_iter().filter(|f| !before.contains(f)).collect();
-        new.iter().take(5).for_each(|f| println!("  {f}"));
+        assert!(new.is_empty(), "{:?}", &new[..new.len().min(5)]);
+        if pitch == 0.5 {
+            assert!(out.open().all(|(_, why)| why == Why::NoVia));
+            assert_eq!(out.count(), [36, 100]);
+        } else {
+            assert_eq!(out.open().count(), 0, "{}", tell(&out));
+            // The supply goes down to its layer, and no signal shares that one.
+            assert!(out.layers.iter().all(|l| l.name() != "In1.Cu"));
+        }
         if let Ok(dir) = std::env::var("ROUTE_SAVE") {
             let name = format!("{count}-{pitch}-{turn}.kicad_pcb");
             std::fs::write(std::path::Path::new(&dir).join(name), board.doc.write(Default::default())).unwrap();

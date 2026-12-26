@@ -35,6 +35,9 @@ pub struct Chip {
     pub widths: [Nm; 2],
     pub via: (Nm, Nm),
     pub pitch: Nm,
+    pub gap: Nm,
+    /// How far tracks go beyond the outermost pads.
+    pub reach: Nm,
     pub has_via_room: bool,
     vias_in_pads: bool,
     /// The width and the via that most of these nets have elsewhere.
@@ -95,6 +98,7 @@ impl Chip {
         router.wish.as_connected = false;
         router.wish.width = wish.width;
         router.wish.via = wish.via;
+
         let mut has_via_room = true;
         let mut kinds: Vec<Kind> = Vec::new();
         let mut names: Vec<String> = Vec::new();
@@ -117,6 +121,10 @@ impl Chip {
             nets[i].push(ball.net);
             kind_of.insert(code(ball.net), i);
         }
+        let least_of: Vec<Nm> = nets.iter().map(|n| {
+            let ball = balls.iter().find(|b| b.net == n[0]).unwrap_or(&balls[0]);
+            router.world.rules.least_width(ball.net, ball.at, layer)
+        }).collect();
         router.wish = Default::default();
         router.wish.as_connected = false;
         let of_class: Vec<_> = balls.iter().map(|b| {
@@ -135,6 +143,22 @@ impl Chip {
         };
         let two = |all: &Vec<Net>| [all[0], all.get(1).copied().unwrap_or(all[0])];
         let gaps = router.gaps(&kinds, &nets.iter().map(two).collect::<Vec<_>>(), at[0], layer);
+        if !is_grid && wish.width.is_none() {
+            // Tracks of pads side by side lead out straight, so both have to fit.
+            let kind = |b: &Ball| kind_of[&code(b.net)];
+            for (n, a) in balls.iter().enumerate() {
+                for b in &balls[n + 1..] {
+                    if a.net != b.net && a.at.distance(b.at) < f64::from(pitch) * 1.1 {
+                        let (i, j) = (kind(a), kind(b));
+                        let both = 2 * (a.at.distance(b.at) as Nm - gaps[i][j].copper);
+                        let width = |k: usize| kinds[k].widths[layer as usize];
+                        let (x, y) = side_by_side((width(i), least_of[i]), (width(j), least_of[j]), both);
+                        kinds[i].widths[layer as usize] = x;
+                        kinds[j].widths[layer as usize] = y.min(kinds[j].widths[layer as usize]);
+                    }
+                }
+            }
+        }
         let (kinds, gaps, nets) = joined(kinds, gaps, nets, &mut kind_of);
 
         let count_of = |i: usize| balls.iter().filter(|b| kind_of[&code(b.net)] == i).count();
@@ -182,6 +206,8 @@ impl Chip {
             widths,
             via,
             pitch,
+            gap,
+            reach: beyond,
             has_via_room,
             vias_in_pads: wish.vias_in_pads,
             usual: usual_sizes,
@@ -287,6 +313,19 @@ fn room_beside(room: &Room, gap: Nm) -> Nm {
     }
     let across = f64::from(room.pitch) / std::f64::consts::SQRT_2;
     ((across as Nm - room.pad / 2 - gap) * 2).max(0)
+}
+
+/// Makes two tracks narrower until they take no more than `both` together, first the wider one,
+/// and none below its least. Each comes with that.
+fn side_by_side((a, least_a): (Nm, Nm), (b, least_b): (Nm, Nm), both: Nm) -> (Nm, Nm) {
+    if a + b <= both {
+        return (a, b);
+    }
+    // The other one takes what is left.
+    let half = both / 2;
+    let new_a = a.min(half.max(both - b)).max(least_a.min(a));
+    let new_b = b.min(both - new_a).max(least_b.min(b));
+    (a.min(both - new_b).max(least_a.min(a)), new_b)
 }
 
 type Merged = (Vec<Kind>, Vec<Vec<Gaps>>, Vec<Vec<Net>>);

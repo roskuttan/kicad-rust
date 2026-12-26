@@ -81,23 +81,28 @@ impl Escaped {
                 let total = down.iter().map(|d| d.1).sum();
                 out.push(format!("{} net fills{}", several(total, "pad goes to copper that its", "pads go to copper that their"), each(&down)));
             }
-            let mut widths = self.widths.to_vec();
-            widths.dedup();
-            let mm: Vec<String> = widths.iter().map(|&w| format_mm(w)).collect();
-            let sizes = format!("tracks {} mm wide", mm.join(" and "));
-            out.push(match widths.iter().all(|&w| w == self.usual.0) {
-                true => format!("{sizes}, as these nets have elsewhere"),
-                false if widths.iter().all(|&w| w <= self.usual.0) => {
-                    format!("{sizes}, as {} mm has no room between the pads", format_mm(self.usual.0))
-                }
-                false => sizes,
+            if self.went_farther {
+                out.push(format!("it ends {:.1} mm past the last pads, as vias find room there for more pads", f64::from(self.reach) / 1e6));
+            }
+            let [near, inner] = self.widths;
+            let usual = self.usual.0;
+            let sizes = match near == inner {
+                true => format!("tracks {} mm wide", format_mm(near)),
+                false => format!("tracks {} mm wide at the pads and {} mm on the layers inside", format_mm(near), format_mm(inner)),
+            };
+            out.push(if near == usual && inner == usual {
+                format!("{sizes}, as the project asks for these nets")
+            } else if near.max(inner) <= usual {
+                format!("{sizes}, as {} mm has no room between the pads", format_mm(usual))
+            } else {
+                sizes
             });
         }
         if self.vias > 0 {
             let size = |(d, h)| format!("{} mm with a hole of {} mm", format_mm(d), format_mm(h));
             let sizes = format!("vias of {}", size(self.via));
             out.push(if self.via == self.usual.1 {
-                format!("{sizes}, as these nets have elsewhere")
+                format!("{sizes}, as the project asks for these nets")
             } else if self.via.0 < self.usual.1.0 {
                 format!("{sizes}, as {} mm leaves no room between the pads for them and for tracks", format_mm(self.usual.1.0))
             } else {

@@ -37,6 +37,9 @@ const LEAST_PADS: usize = 8;
 /// So many of their pads have to be open for the panel to offer it.
 const LEAST_OPEN: usize = 4;
 
+/// A chip that takes less than this part of the view is shown larger.
+const NEAR: f64 = 0.4;
+
 /// The tool in use.
 #[derive(Default)]
 pub(crate) struct Fanout {
@@ -122,6 +125,11 @@ impl Fanout {
         waits || self.found.as_ref().is_some_and(|f| f.ideas.is_none())
     }
 
+    /// Whether what is found counts more now than the rest of the board.
+    pub fn is_focused(&self) -> bool {
+        self.found.as_ref().is_some_and(|f| !f.out.changes.is_empty())
+    }
+
     fn is_looking(&self) -> bool {
         self.lane.as_ref().is_some_and(|l| !l.waiting().is_empty())
     }
@@ -199,9 +207,22 @@ impl App {
             (false, 1) => format!("1 pad of {}", names.join(", ")),
             (false, n) => format!("{n} pads of {}", names.join(", ")),
         };
+        let at = pads.iter().filter_map(|p| match p.on(&doc.board) {
+            Item::Pad(_, pad) => Some(pad.position),
+            _ => None,
+        });
+        let area = Rect::of(at);
         let new = Fanout::begin(doc.board.clone(), pads, name, self.wake.clone());
         if let Some(f) = self.fanout_mut() {
             *f = new;
+        }
+        // Closer, if one could not tell its tracks apart.
+        let [left, top, right, bottom] = self.insets();
+        let [w, h] = self.camera.size();
+        let room = (w - left - right).min(h - top - bottom);
+        let (wide, high) = area.size();
+        if wide.max(high) as f64 * self.camera.scale() < room * NEAR {
+            self.zoom_to(area);
         }
         self.changed.all();
     }
@@ -391,10 +412,9 @@ impl App {
         self.ui.scrolled("ways out", rest, |ui, at| {
             let mut view = View { ui, doc, f, rest: Area { h: f32::MAX, ..at }, pressed: None };
             view.outcome(looks_only);
+            view.ideas();
+            view.choices(|v| unit.length(f64::from(v)));
             view.open(area);
-            if !f.pads.is_empty() {
-                view.choices(|v| unit.length(f64::from(v)));
-            }
             view.rest.cut_top(8.0);
             let bottom = view.rest.y - at.y;
             pressed = view.pressed.or(pressed.take());
@@ -500,8 +520,8 @@ impl View<'_> {
         }
     }
 
-    /// The pads without a way out, why, and what would help.
-    fn open(&mut self, seen: Area) {
+    /// What would help the pads without a way out.
+    fn ideas(&mut self) {
         let Some(found) = self.f.found.as_ref().filter(|f| !f.open.is_empty()) else { return };
         match &found.ideas {
             None => self.words("Trying what would help…", theme::SMALL, theme::QUIET),
@@ -525,7 +545,13 @@ impl View<'_> {
                 }
             }
         }
-        for open in &found.open {
+    }
+
+    /// The pads without a way out, and why.
+    fn open(&mut self, seen: Area) {
+        let open = self.f.found.iter().flat_map(|f| &f.open);
+        for open in open {
+            self.rest.cut_top(10.0);
             let n = open.pads.len();
             let count = if n == 1 { "1 pad stays".to_owned() } else { format!("{n} pads stay") };
             self.words(&format!("{count} open, as {}. A click goes there.", open.why), theme::SMALL, theme::QUIET);

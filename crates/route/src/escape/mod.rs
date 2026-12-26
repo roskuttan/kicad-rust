@@ -102,6 +102,12 @@ pub struct Escaped {
     pub pitch: Nm,
     /// How many vias it took.
     pub vias: usize,
+    /// How far tracks go beyond the outermost pads, and whether that is more than usual because
+    /// some pads would have stayed open.
+    pub reach: Nm,
+    pub went_farther: bool,
+    /// The distance that most of these nets keep.
+    gap: Nm,
     /// How the board differs from what it was when the router was made.
     pub changes: Changes,
 }
@@ -162,6 +168,33 @@ impl Router<'_> {
     pub fn escape(&mut self, pads: &[Place], wish: &Escape, patience: Duration) -> Escaped {
         self.cancel();
         let until = Instant::now() + patience;
+        let mut wish = wish.clone();
+        let (mut best, mut node) = self.escape_once(pads, &wish, until);
+        // Vias that find no room between the pads may find it farther out. One step is the room
+        // that a row of them takes.
+        let step = best.via.0 + best.gap;
+        let is_free = wish.beyond.is_none();
+        while is_free && best.open().next().is_some() && Instant::now() < until {
+            wish.beyond = Some(best.reach + step);
+            let (more, other) = self.escape_once(pads, &wish, until);
+            let is_better = more.open().count() < best.open().count();
+            let lost = if is_better { std::mem::replace(&mut node, other) } else { other };
+            if let Some(lost) = lost {
+                self.world.kill(lost);
+            }
+            if !is_better {
+                break;
+            }
+            best = Escaped { went_farther: true, ..more };
+        }
+        if let Some(node) = node.filter(|_| !best.changes.is_empty()) {
+            self.commit(node);
+        }
+        self.cancel();
+        best
+    }
+
+    fn escape_once(&mut self, pads: &[Place], wish: &Escape, until: Instant) -> (Escaped, Option<NodeId>) {
         let mut out = Escaped::default();
         let mut balls = Vec::new();
         for &place in pads {
@@ -171,12 +204,13 @@ impl Router<'_> {
             }
         }
         if balls.is_empty() {
-            return out;
+            return (out, None);
         }
         let chip = Chip::new(self, balls, wish);
         out.layers = chip.layers.iter().filter_map(|&l| self.layers.layer(l)).collect();
         (out.widths, out.via, out.pitch) = (chip.widths, chip.via, chip.pitch);
         (out.usual, out.room, out.least) = (chip.usual, chip.room, chip.least);
+        (out.reach, out.gap) = (chip.reach, chip.gap);
         let mut solver = Solver::new(chip.field(self), &chip.jobs);
         solver.run(until);
         let node = self.lay(&chip, &mut solver);
@@ -213,12 +247,8 @@ impl Router<'_> {
                 a.is_filled = chip.is_in_small_pad(self, v.position, v.size_on(v.top), v.drill);
             }
         }
-        if !out.changes.is_empty() {
-            self.commit(node);
-        }
-        self.cancel();
         out.pads.sort_by_key(|(p, _)| pads.iter().position(|o| o == p));
-        out
+        (out, Some(node))
     }
 
     /// A pad that needs a way out, or why it does not.
