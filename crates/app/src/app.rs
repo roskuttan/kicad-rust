@@ -93,6 +93,8 @@ pub enum Request {
     Window,
     /// Wants a script to open, as `Event::File`. Starts in this folder.
     ChooseScript(Option<PathBuf>),
+    /// Wants a drawing of a case, as `Event::File`. Starts in this folder.
+    ChooseDrawing(Option<PathBuf>),
     /// Wants the program of a processor, as `Event::File`. Starts in this folder.
     ChooseProgram(Option<PathBuf>),
     /// Wants files with parts, each as `Event::File`.
@@ -1228,6 +1230,9 @@ impl App {
                 if ecad_bench::is_program(&path) {
                     return self.take_program(path);
                 }
+                if crate::plans::is_drawing(&path) {
+                    return self.open_drawing(&path);
+                }
                 if path.extension().is_some_and(|e| e == "kern") {
                     return self.open_script(&path);
                 }
@@ -1593,6 +1598,7 @@ impl App {
         self.mark_warmest();
         self.draw_live(window);
         self.clash_marks();
+        self.plan_lines();
         self.cross_out();
         self.draw_mark();
         self.draw_hand();

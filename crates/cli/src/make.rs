@@ -12,11 +12,12 @@ use std::time::Duration;
 /// The folder for the files, next to the board.
 const FOLDER: &str = "fabrication";
 
-/// `ecad make SCHEMATIC [-o BOARD] [--to FOLDER] [--layers N] [--shape SHAPE] [--seconds N] [--anyway]`
+/// `ecad make SCHEMATIC [-o BOARD] [--to FOLDER] [--layers N] [--shape SHAPE|DRAWING] [--seconds N] [--anyway]`
 pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
     let schematic = Path::new(schematic);
     let (mut path, mut folder, mut seconds) = (schematic.with_extension("kicad_pcb"), None, None);
     let (mut anyway, mut layers, mut shape) = (false, None, None);
+    let mut taken = crate::shape::Taken::default();
     let mut options = options.iter();
     while let Some(o) = options.next() {
         let mut next = || options.next().ok_or(format!("expected something after {o}"));
@@ -25,11 +26,13 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
             "--to" => folder = Some(PathBuf::from(next()?)),
             "--seconds" => seconds = Some(Duration::from_secs(next()?.parse()?)),
             "--layers" => layers = Some(crate::layers::number(next()?)?),
-            "--shape" => shape = Some(next()?.parse::<ecad_outline::Form>()?),
+            "--shape" => shape = Some(next()?),
             "--anyway" => anyway = true,
+            name @ ("--line" | "--gap" | "--unit") => drop(taken.option(name, next()?)?),
             _ => return Err(format!("unknown option {o}").into()),
         }
     }
+    let shape = shape.map(|words| crate::shape::Shape::of(words, &taken)).transpose()?;
     let folder = folder.unwrap_or_else(|| path.with_file_name(FOLDER));
 
     let design = Design::load(schematic)?;

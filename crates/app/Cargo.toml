@@ -38,6 +38,7 @@ ecad-helper.workspace = true
 ecad-intent.workspace = true
 ecad-neat.workspace = true
 ecad-outline.workspace = true
+ecad-poly.workspace = true
 ecad-project.workspace = true
 ecad-package.workspace = true
 ecad-paper.workspace = true

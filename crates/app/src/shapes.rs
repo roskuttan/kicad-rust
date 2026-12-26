@@ -9,12 +9,13 @@ use crate::input::Key;
 use crate::layers::Made;
 use crate::line::Line;
 use crate::measure;
+use crate::plans::Planned;
 use crate::sketch::Sketch;
 use crate::theme;
 use crate::ui::{Area, Side, TextStyle, id, text};
 use ecad_board::{Board, Edit, EditError, Layer};
 use ecad_geom::{MM, Nm, Pt, Rect, pt};
-use ecad_outline::{Form, Found, Kind, Path, find, put, room};
+use ecad_outline::{Form, Found, Kind, Path, Plan, find, put, room};
 use ecad_scene::Source;
 use ecad_sexpr::NodeId;
 use ecad_shape::closed::board_area;
@@ -46,11 +47,15 @@ pub(crate) struct Shaping {
     needs: f64,
     /// The size that is typed.
     typing: Option<(usize, Line)>,
+    /// The drawing that the shape is taken from.
+    plan: Option<Box<Planned>>,
 }
 
 /// What was pressed in the panel.
 enum Pressed {
     Kind(Kind),
+    Drawing,
+    Unit,
     Type(usize),
     Corner,
     Fit,
@@ -118,6 +123,7 @@ impl Shaping {
             has,
             needs,
             typing: None,
+            plan: None,
         };
         if center.is_none() {
             new.center_on(doc);
@@ -145,14 +151,64 @@ impl Shaping {
         }
     }
 
-    fn center_of(&self, form: &Form) -> Pt {
-        let y = self.bottom.map_or(self.center.y, |b| b - form.extent().1 / 2);
+    /// Where the middle of a shape goes that is this high.
+    fn center_for(&self, height: Nm) -> Pt {
+        let y = self.bottom.map_or(self.center.y, |b| b - height / 2);
         pt(self.center.x, y)
+    }
+
+    pub fn plan(&self) -> Option<&Planned> {
+        self.plan.as_deref()
+    }
+
+    pub fn plan_mut(&mut self) -> Option<&mut Planned> {
+        self.plan.as_deref_mut()
+    }
+
+    pub fn take_plan(&mut self, mut new: Planned) {
+        let height = new.plan.drawing.loops[new.plan.board].path.bounds().size().1;
+        new.renew(self.center_for(height as Nm));
+        (self.plan, self.typing) = (Some(Box::new(new)), None);
+    }
+
+    pub fn change_plan(&mut self, f: impl FnOnce(&mut Plan)) {
+        if let Some(mut planned) = self.plan.take() {
+            f(&mut planned.plan);
+            self.take_plan(*planned);
+        }
+    }
+
+    /// The sizes that can be typed.
+    fn sizes(&self) -> Vec<Nm> {
+        match (&self.plan, &self.form) {
+            (Some(p), _) => vec![p.plan.gap],
+            (None, Some(form)) => form.sizes().iter().map(|s| s.1).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn rows(&self) -> &'static [(&'static str, &'static [usize])] {
+        match (&self.plan, &self.form) {
+            (Some(_), _) => &[("Gap to the line", &[0])],
+            (None, Some(form)) => rows(form.kind()),
+            _ => &[],
+        }
+    }
+
+    /// Changes one of the sizes, or says why that cannot be.
+    fn set(&mut self, size: usize, to: Nm) -> Result<(), String> {
+        if self.plan.is_some() {
+            self.change_plan(|p| p.gap = to.max(0));
+        } else if let Some(form) = self.form {
+            self.form = Some(form.with(size, to)?);
+        }
+        self.typing = None;
+        Ok(())
     }
 
     /// Whether the board has this shape already.
     fn is_same(&self) -> bool {
-        self.found.as_ref().is_some_and(|f| f.form == self.form)
+        self.plan.is_none() && self.found.as_ref().is_some_and(|f| f.form == self.form)
     }
 
     /// The shape between two corners that were clicked on, and its middle.
@@ -170,6 +226,7 @@ impl Shaping {
         let old = self.found.as_ref().and_then(|f| f.form).filter(|f| f.kind() == kind);
         let area = self.form.map_or(self.has.max(self.needs), |f| f.area());
         self.form = Some(old.unwrap_or_else(|| Form::with_room(kind, area)));
+        (self.plan, self.typing) = (None, None);
     }
 }
 
@@ -178,21 +235,31 @@ impl Sketch {
     fn next_shape(&self) -> Option<(Form, Pt)> {
         let shape = self.shape.as_ref()?;
         match self.all()[..] {
-            [] => shape.form.map(|f| (f, shape.center_of(&f))),
+            [] => shape.form.map(|f| (f, shape.center_for(f.extent().1))),
             [a, b, ..] => shape.pulled(a, b),
             [_] => None,
         }
     }
 
+    /// What is to be cut, or why that cannot be. Nothing if the board has that shape already.
+    fn next_paths(&self) -> Result<Vec<Path>, String> {
+        if let Some(planned) = self.shape.as_ref().and_then(Shaping::plan) {
+            return planned.paths.clone();
+        }
+        let is_new = self.is_busy() || self.shape.as_ref().is_some_and(|s| !s.is_same());
+        let next = self.next_shape().filter(|_| is_new);
+        Ok(next.map_or(Vec::new(), |(form, center)| form.paths(center)))
+    }
+
     pub(crate) fn shape_items(&self) -> Vec<String> {
-        let is_shown = self.is_busy() || self.shape.as_ref().is_some_and(|s| !s.is_same());
-        let next = self.next_shape().filter(|_| is_shown);
-        let paths = next.map_or(Vec::new(), |(form, center)| form.paths(center));
-        paths.iter().flat_map(Path::items).collect()
+        self.next_paths().iter().flatten().flat_map(Path::items).collect()
     }
 
     /// How large it is while it is pulled open.
     pub(crate) fn shape_size(&self, unit: Unit) -> Option<String> {
+        if self.shape.as_ref().is_some_and(|s| s.plan.is_some()) {
+            return None;
+        }
         let (form, _) = self.next_shape()?;
         let (w, h) = form.extent();
         Some(match form {
@@ -204,11 +271,17 @@ impl Sketch {
     }
 }
 
+/// A new edge, and whether it has all the holes that the board should have.
+struct New {
+    paths: Vec<Path>,
+    is_all: bool,
+}
+
 /// Draws this edge in place of the one there is. Gives the new drawings and how many holes in the
 /// board are lost.
-fn draw(e: &mut Edit, form: &Form, center: Pt) -> Result<(Vec<NodeId>, usize), EditError> {
+fn draw(e: &mut Edit, new: &New) -> Result<(Vec<NodeId>, usize), EditError> {
     let old = find(e.board());
-    put(e, old.as_ref(), &form.paths(center))
+    put(e, old.as_ref(), &new.paths, new.is_all)
 }
 
 /// How many parts have a pad that is not on the board.
@@ -224,7 +297,7 @@ impl App {
         self.drawing.as_ref()?.sketch.as_ref()?.shape.as_ref()
     }
 
-    fn shaping_mut(&mut self) -> Option<&mut Shaping> {
+    pub(crate) fn shaping_mut(&mut self) -> Option<&mut Shaping> {
         self.drawing.as_mut()?.sketch.as_mut()?.shape.as_mut()
     }
 
@@ -242,19 +315,16 @@ impl App {
     pub fn choose_shape(&mut self, kind: Kind) {
         if let Some(s) = self.shaping_mut() {
             s.choose(kind);
-            s.typing = None;
         }
         self.try_shape();
     }
 
     /// Shows the shape, all of it.
-    fn try_shape(&mut self) {
+    pub(crate) fn try_shape(&mut self) {
         self.try_sketch();
-        let next = self.drawing.as_ref().and_then(|d| d.sketch.as_ref()?.next_shape());
-        let (Some((form, c)), Some(doc)) = (next, &self.doc) else { return };
-        let (w, h) = form.extent();
-        let half = pt(w / 2, h / 2);
-        let edge = Rect { min: c - half, max: c + half };
+        let next = self.drawing.as_ref().and_then(|d| d.sketch.as_ref()?.next_paths().ok());
+        let edge = next.and_then(|n| Some(n.first()?.bounds()));
+        let (Some(edge), Some(doc)) = (edge, &self.doc) else { return };
         let [left, top, right, bottom] = self.insets();
         let [w, h] = self.camera.size();
         let is_seen = |p: Pt| {
@@ -284,10 +354,7 @@ impl App {
     pub(crate) fn type_size(&mut self, size: usize) {
         let unit = self.unit;
         let Some(s) = self.shaping_mut() else { return };
-        let Some(&(_, now)) = s.form.map(|f| f.sizes()).as_ref().and_then(|all| all.get(size))
-        else {
-            return;
-        };
+        let Some(now) = s.sizes().get(size).copied() else { return };
         s.typing = Some((size, Line::new(unit.length(f64::from(now)))));
     }
 
@@ -312,8 +379,8 @@ impl App {
                 Key::Enter => drop(self.settle_size()),
                 Key::Tab => {
                     if self.settle_size() {
-                        let kind = self.board_shape().map_or(Kind::Circle, |f| f.kind());
-                        let count: usize = rows(kind).iter().map(|r| r.1.len()).sum();
+                        let rows = self.shaping().map_or(&[][..], Shaping::rows);
+                        let count = rows.iter().map(|r| r.1.len()).sum::<usize>().max(1);
                         let next = if mods.shift { size + count - 1 } else { size + 1 };
                         self.type_size(next % count);
                     }
@@ -332,14 +399,13 @@ impl App {
         let unit = self.unit;
         let Some(s) = self.shaping_mut() else { return true };
         let Some((size, line)) = &s.typing else { return true };
-        let (words, Some(form)) = (line.text().trim(), s.form) else { return true };
+        let (words, size) = (line.text().trim(), *size);
         let new = match measure::length(words, unit) {
-            Some(to) => form.with(*size, to),
+            Some(to) => s.set(size, to),
             None => Err(format!("\u{201c}{words}\u{201d} is not a length, such as 25.4 mm")),
         };
         match new {
-            Ok(form) => {
-                (s.form, s.typing) = (Some(form), None);
+            Ok(()) => {
                 self.try_shape();
                 true
             }
@@ -357,33 +423,38 @@ impl App {
         }
         let Some(s) = self.drawing.as_ref().and_then(|d| d.sketch.as_ref()) else { return };
         let is_new = s.shape.as_ref().is_some_and(|s| s.found.is_none());
-        let is_same = !s.is_busy() && s.shape.as_ref().is_some_and(Shaping::is_same);
-        let next = s.next_shape();
+        let paths = match s.next_paths() {
+            Ok(paths) => paths,
+            Err(why) => return self.tell(why, true),
+        };
+        let new = New { paths, is_all: s.shape.as_ref().is_some_and(|s| s.plan.is_some()) };
         let (made, layers) = (self.made(), self.own_layers());
         self.drop_tool();
-        let Some((form, center)) = next.filter(|_| !is_same) else { return };
+        if new.paths.is_empty() {
+            return;
+        }
         let label = if is_new { DRAW } else { CHANGE };
         match made {
             Some(Made::Whole(again)) => {
-                let edge = |b: &mut Board| b.edit(label, |e| draw(e, &form, center)).map(drop);
+                let edge = |b: &mut Board| b.edit(label, |e| draw(e, &new)).map(drop);
                 if let Err(e) = self.make_in_shape(again, edge, layers) {
                     self.tell(format!("{label} did not work: {e}"), true);
                 }
             }
             Some(Made::Placed) => {
                 self.run(Command::Undo);
-                self.draw_shape(label, &form, center);
+                self.draw_shape(label, &new);
                 self.run(Command::Arrange);
             }
-            _ => self.draw_shape(label, &form, center),
+            _ => self.draw_shape(label, &new),
         }
     }
 
-    fn draw_shape(&mut self, label: &str, form: &Form, center: Pt) {
+    fn draw_shape(&mut self, label: &str, new: &New) {
         let mut lost = 0;
         let had = self.doc.as_ref().map_or(0, |d| outside(&d.board));
         self.change(label, |e| {
-            let (new, gone) = draw(e, form, center)?;
+            let (new, gone) = draw(e, new)?;
             lost = gone;
             Ok(Some(new))
         });
@@ -393,10 +464,8 @@ impl App {
         let keys = self.keys_for(Command::Arrange);
         match (out, lost) {
             (0, 0) => {}
-            (0, 1) => self.tell("A hole in the board was outside of it and is gone".into(), false),
-            (0, n) => {
-                self.tell(format!("{n} drawings were outside of the board and are gone"), false)
-            }
+            (0, 1) => self.tell("A hole that is not in the new shape is gone".into(), false),
+            (0, n) => self.tell(format!("{n} holes that are not in the new shape are gone"), false),
             (1, _) => self.tell(format!("1 part is outside now. {keys} places all anew"), true),
             (n, _) => self.tell(format!("{n} parts are outside now. {keys} places all anew"), true),
         }
@@ -408,6 +477,7 @@ impl App {
         self.keep_shape_new();
         let made = self.made();
         let unit = self.unit;
+        let plan_size = self.plan_size();
         let Some(s) = self.drawing.as_mut().and_then(|d| d.sketch.as_mut()?.shape.as_mut()) else {
             return;
         };
@@ -424,8 +494,11 @@ impl App {
 
         // The first picture stands in line with the words.
         let mut row = rest.cut_top(38.0).inset(theme::PADDING - 11.0, 2.0);
-        let now = s.form.map(|f| f.kind());
-        let mut name = now.map_or("A shape of its own", Kind::name);
+        let now = s.form.map(|f| f.kind()).filter(|_| s.plan.is_none());
+        let mut name = match &s.plan {
+            Some(planned) => &planned.name,
+            None => now.map_or("A shape of its own", Kind::name),
+        };
         for kind in Kind::ALL {
             let place = row.cut_left(40.0).inset(1.0, 0.0);
             if ui.icon_button(kind.name(), place, icon(kind), now == Some(kind)) {
@@ -435,15 +508,32 @@ impl App {
                 name = kind.name();
             }
         }
+        let place = row.cut_left(40.0).inset(1.0, 0.0);
+        if ui.icon_button("from a drawing", place, Icon::File, s.plan.is_some()) {
+            pressed = Some(Pressed::Drawing);
+        }
+        if ui.hovers(place) {
+            name = "From a drawing (DXF)";
+        }
         // The name of the one under the pointer stands above them.
         let title = Area { y: head.y + 29.0, h: 22.0, w: head.w - 28.0, ..head };
         ui.text(title, Side::Left, name, text(theme::TITLE, theme::TEXT).semibold());
         rest.cut_top(6.0);
 
-        let sizes = s.form.map_or(Vec::new(), |f| f.sizes());
-        let shown = s.form.map_or(&[][..], |f| rows(f.kind()));
+        if let Some(planned) = &s.plan {
+            let row = rest.cut_top(theme::BUTTON).inset(theme::PADDING, 1.0);
+            ui.text(row, Side::Left, "Size", QUIET);
+            ui.text(row, Side::Right, &plan_size.unwrap_or_default(), BODY);
+            let mut row = rest.cut_top(theme::BUTTON + 2.0).inset(theme::PADDING, 1.0);
+            let place = row.cut_right(FIELD);
+            ui.text(row, Side::Left, "Drawn in", QUIET);
+            if ui.side_button("unit of the drawing", place, &planned.unit()) {
+                pressed = Some(Pressed::Unit);
+            }
+        }
+        let sizes = s.sizes();
         let mut fields = Vec::new();
-        for (label, in_row) in shown {
+        for (label, in_row) in s.rows() {
             let mut row = rest.cut_top(theme::BUTTON + 2.0).inset(theme::PADDING, 1.0);
             let first = fields.len();
             for (n, i) in in_row.iter().enumerate().rev() {
@@ -453,7 +543,9 @@ impl App {
                 }
             }
             ui.text(row, Side::Left, label, QUIET);
-            if let ("Cut out", Some(Form::Ell { corner, .. })) = (*label, s.form) {
+            if s.plan.is_none()
+                && let ("Cut out", Some(Form::Ell { corner, .. })) = (*label, s.form)
+            {
                 let mut row = rest.cut_top(theme::BUTTON + 2.0).inset(theme::PADDING, 1.0);
                 let place = row.cut_right(2.0 * FIELD + 18.0);
                 ui.text(row, Side::Left, "At the", QUIET);
@@ -463,7 +555,7 @@ impl App {
             }
         }
         for (i, field) in fields {
-            let size = sizes[i].1;
+            let size = sizes[i];
             let r = ui.sense(id(("board size", i)), field);
             let types = s.typing.as_mut().filter(|t| t.0 == i);
             let edge = if types.is_some() { ui.light } else { theme::CONTROL };
@@ -481,7 +573,11 @@ impl App {
         }
         rest.cut_top(6.0);
 
-        let has = s.form.map_or(s.has, |f| f.area());
+        let has = match (&s.plan, &s.form) {
+            (Some(planned), _) => planned.area(),
+            (_, Some(form)) => form.area(),
+            _ => s.has,
+        };
         let (own, need) = (area_of(has, unit), area_of(s.needs, unit));
         let is_tight = s.needs > has * 1.02;
         let words = match (s.needs > 0.0, is_tight) {
@@ -490,11 +586,21 @@ impl App {
             (_, true) => format!("{own}, but the parts need about {need}."),
         };
         let color = if is_tight { theme::WARNING } else { theme::QUIET };
-        let style = text(theme::SMALL, color);
-        for line in ui.wrapped(&words, area.w - 2.0 * theme::PADDING, 3, style) {
-            ui.text(rest.cut_top(18.0).inset(theme::PADDING, 0.0), Side::Left, &line, style);
+        let mut say = |words: &str, color| {
+            let style = text(theme::SMALL, color);
+            for line in ui.wrapped(words, area.w - 2.0 * theme::PADDING, 3, style) {
+                ui.text(rest.cut_top(18.0).inset(theme::PADDING, 0.0), Side::Left, &line, style);
+            }
+        };
+        match s.plan.as_ref().map(|p| (&p.paths, p.notes())) {
+            Some((Err(why), _)) => say(why, theme::ERROR),
+            Some((_, notes)) => {
+                say(&words, color);
+                say(&notes.unwrap_or_default(), theme::QUIET);
+            }
+            None => say(&words, color),
         }
-        if is_tight && s.form.is_some() {
+        if is_tight && s.form.is_some() && s.plan.is_none() {
             rest.cut_top(4.0);
             let row = rest.cut_top(theme::BUTTON).inset(theme::PADDING, 0.0);
             if ui.side_button("fit the parts", row, "Make room for the parts") {
@@ -502,7 +608,7 @@ impl App {
             }
         }
         rest.cut_top(8.0);
-        if s.form.is_some() && !s.is_same() {
+        if (s.form.is_some() || s.plan.is_some()) && !s.is_same() {
             let label = match (&made, s.found.is_some()) {
                 (Some(Made::Whole(_) | Made::Placed), _) => "Make the board again",
                 (_, true) => "Take this shape",
@@ -524,6 +630,8 @@ impl App {
             }
             Some(Pressed::Close) => drop(self.drop_tool()),
             Some(Pressed::Kind(kind)) => self.choose_shape(kind),
+            Some(Pressed::Drawing) => self.choose_drawing(),
+            Some(Pressed::Unit) => self.next_unit(),
             Some(Pressed::Type(i)) => {
                 if self.settle_size() {
                     self.type_size(i);
@@ -553,8 +661,11 @@ impl App {
         if s.board.ptr_eq(&Arc::downgrade(&doc.board)) {
             return;
         }
-        let new = Shaping::of(doc);
+        let mut new = Shaping::of(doc);
         if let Some(s) = self.shaping_mut() {
+            if let Some(planned) = s.plan.take() {
+                new.take_plan(*planned);
+            }
             *s = new;
         }
         self.try_sketch();

@@ -3,10 +3,15 @@
 //! draw them, so that KiCad and everything here treats them like any other outline. A shape is
 //! found again on a board by its edge, whoever drew it.
 
+mod dxf;
+mod fit;
 mod form;
 mod found;
+mod inset;
 mod path;
+mod plan;
 
 pub use form::{Corner, Form, Kind};
 pub use found::{Found, find, put, room};
 pub use path::{Path, Piece};
+pub use plan::{Drawing, Loop, Plan, UNITS};
