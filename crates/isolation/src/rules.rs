@@ -2,7 +2,7 @@
 
 use crate::circuits::apart;
 use crate::{Carries, Circuits, Kind, Need};
-use ecad_board::{Beside, Board, Footprint, NetId};
+use ecad_board::{Beside, Board, Footprint, LayerSet, NetId};
 use ecad_geom::{MM, Nm};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,8 +14,8 @@ use std::path::Path;
 pub(crate) const OWN: &str = "isolation ";
 /// The lines around our part of the rules file.
 const MARKS: [&str; 2] = ["# Mains and isolation, by IEC 60664-1: written by ecad, made anew each time. Rules after it win.", "# End of mains and isolation."];
+const ROUNDED: Nm = MM / 100;
 const MAINS: &str = "isolation mains";
-const LINES: &str = "isolation mains wires";
 const EARTH: &str = "isolation earth";
 
 /// A gap that has to be kept.
@@ -33,6 +33,8 @@ pub struct Gaps {
     pub gaps: Vec<Gap>,
     classes: Vec<(String, BTreeSet<NetId>)>,
     closer: Vec<Closer>,
+    /// Parts on the mains with pins that nothing hangs on, and how near those are to it.
+    free: Vec<(String, Nm)>,
 }
 
 fn is_in(item: char, class: &str) -> String {
@@ -48,6 +50,7 @@ pub fn gaps(board: &Board, circuits: &Circuits) -> Gaps {
         out.gaps.push(Gap { name, need: Need::new(kind, volts), condition });
     };
     let kind = if circuits.is_told { Kind::Told } else { Kind::Unknown };
+    let wire = |i: usize| format!("{MAINS} wire {}", i + 1);
     let class = |i: usize| format!("{OWN}circuit {}", i + 1);
     let apart: Vec<usize> = circuits.apart().into_iter().collect();
     // Later rules win, so the widest gaps come last.
@@ -59,8 +62,10 @@ pub fn gaps(board: &Board, circuits: &Circuits) -> Gaps {
         }
     }
     if mains.is_some() {
-        let condition = format!("{} && {} && A.NetName != B.NetName", is_in('A', LINES), is_in('B', LINES));
-        add(LINES.to_owned(), Kind::Lines, volts, condition);
+        for (i, _) in circuits.wires.iter().enumerate().skip(1) {
+            let others: Vec<String> = (0..i).map(|j| is_in('B', &wire(j))).collect();
+            add(format!("{} to others", wire(i)), Kind::Lines, volts, format!("{} && ({})", is_in('A', &wire(i)), others.join(" || ")));
+        }
         add(format!("{MAINS} to earth"), Kind::Basic, volts, format!("{} && {}", is_in('A', MAINS), is_in('B', EARTH)));
         let condition = format!("{} && !{} && !{}", is_in('A', MAINS), is_in('B', MAINS), is_in('B', EARTH));
         add(format!("{MAINS} to others"), Kind::Reinforced, volts, condition);
@@ -71,14 +76,36 @@ pub fn gaps(board: &Board, circuits: &Circuits) -> Gaps {
     out.classes.extend(apart.iter().map(|&i| (class(i), circuits.all[i].nets.clone())));
     if mains.is_some() {
         out.classes.push((MAINS.to_owned(), of(&|c| matches!(c, Carries::Mains { .. }))));
-        out.classes.push((LINES.to_owned(), circuits.lines.clone()));
+        out.classes.extend(circuits.wires.iter().enumerate().map(|(i, nets)| (wire(i), nets.clone())));
         out.classes.push((EARTH.to_owned(), of(&|c| *c == Carries::Earth)));
     }
     out.classes.retain(|c| !c.1.is_empty());
     let own = &out;
     let closer = board.footprints.iter().flat_map(|f| own.closer(f, circuits)).collect();
     out.closer = closer;
+    out.free = board.footprints.iter().filter_map(|f| free_pins(f, circuits)).collect();
     out
+}
+
+/// The free pins of a part on the mains, if they are nearer to it than others may be. As they lead nowhere,
+/// they may be, unless they are among those of the isolated side.
+fn free_pins(f: &Footprint, circuits: &Circuits) -> Option<(String, Nm)> {
+    let need = Need::new(Kind::Reinforced, circuits.mains()?).creepage;
+    let side = |i: &u32| circuits.barriers.iter().find(|b| b.reference == f.reference()).and_then(|b| b.sides.iter().position(|s| s.contains(i)));
+    let is_copper = |i: &u32| !(f.pads[*i as usize].layers & LayerSet::ALL_COPPER).is_empty();
+    let pads = |of: &dyn Fn(NetId) -> bool| (0..f.pads.len() as u32).filter(|i| of(f.pads[*i as usize].net) && is_copper(i)).collect::<Vec<u32>>();
+    let mains = pads(&|n| circuits.is_mains(n));
+    let free = pads(&|n| n == NetId::NONE);
+    if mains.is_empty() || free.is_empty() || f.pads.len() < 3 {
+        return None;
+    }
+    let is_across = |i: &u32| side(i).is_some_and(|s| mains.iter().any(|m| side(m).is_some_and(|m| m != s)));
+    let (across, beside): (Vec<u32>, Vec<u32>) = free.into_iter().partition(is_across);
+    if !across.is_empty() && apart(f, &[mains.clone(), across]) < need || beside.is_empty() {
+        return None;
+    }
+    let own = apart(f, &[mains, beside]) / 1_000 * 1_000;
+    (own < need && !f.reference().contains(['\'', '"'])).then(|| (f.reference().to_owned(), own))
 }
 
 /// A part whose own pads are closer than the gap between them. Nothing can change that on the board, so near
@@ -118,12 +145,14 @@ impl Gaps {
             }
         }
         let gap = |kind: Kind, a: NetId, b: NetId| {
-            let is_it = |g: &Gap| g.need.kind == kind && (kind > Kind::Told || [a, b].iter().any(|n| classes(*n).iter().any(|c| g.name == format!("{c} to others"))));
-            self.gaps.iter().position(is_it)
+            let is_it = |g: &Gap| g.need.kind == kind && (kind > Kind::Lines || [a, b].iter().any(|n| classes(*n).iter().any(|c| g.name == format!("{c} to others"))));
+            // Of two wires, the rule of the later one names the other; of two circuits, that of the first.
+            if kind == Kind::Lines { self.gaps.iter().rposition(is_it) } else { self.gaps.iter().position(is_it) }
         };
         let all = least.into_iter().filter_map(|(kind, (own, a, b))| Some(Closer { reference: f.reference().to_owned(), gap: gap(kind, a, b)?, own }));
+        let own = all.collect::<Vec<Closer>>();
         // Rounded down, as it is written in micrometres.
-        all.map(|c| Closer { own: c.own / 1_000 * 1_000, ..c }).filter(|c| !c.reference.contains(['\'', '"'])).collect()
+        own.into_iter().map(|c| Closer { own: c.own / 1_000 * 1_000, ..c }).filter(|c| !c.reference.contains(['\'', '"'])).collect()
     }
 
     /// The rules. For a check, the way through the air may be shorter than that along the surface, as a slot
@@ -131,7 +160,8 @@ impl Gaps {
     fn rules(&self, is_check: bool) -> String {
         let mut out = String::new();
         for g in &self.gaps {
-            let air = if is_check { g.need.clearance } else { g.need.creepage };
+            // Coordinates are rounded, so that a gap of exactly this size can end up a little smaller.
+            let air = if is_check { g.need.clearance } else { g.need.creepage + ROUNDED };
             let _ = write!(
                 out,
                 "# {}\n(rule \"{}\"\n  (condition \"{}\")\n  (constraint clearance (min {}mm))\n  (constraint creepage (min {}mm)))\n",
@@ -142,11 +172,21 @@ impl Gaps {
                 mm(g.need.creepage),
             );
         }
+        let others = self.gaps.iter().find(|g| g.need.kind == Kind::Reinforced);
+        for ((r, own), g) in self.free.iter().filter_map(|f| Some((f, others?))) {
+            let _ = write!(
+                out,
+                "# Pins of {r} that lead nowhere\n(rule \"{} at free pins of {r}\"\n  (condition \"{} && B.NetName == '' && B.memberOfFootprint('{r}')\")\n  (constraint clearance (min {own}mm))\n  (constraint creepage (min {own}mm)))\n",
+                g.name,
+                g.condition,
+                own = mm(*own),
+            );
+        }
         for c in self.closer.iter().filter(|_| !is_check) {
             let (g, r) = (&self.gaps[c.gap], &c.reference);
             let _ = write!(
                 out,
-                "# The pads of {r} itself are no further apart\n(rule \"{} at {r}\"\n  (condition \"({}) && A.intersectsCourtyard('{r}') && B.intersectsCourtyard('{r}')\")\n  (constraint clearance (min {own}mm))\n  (constraint creepage (min {own}mm)))\n",
+                "# The pads of {r} itself are no further apart\n(rule \"{} at {r}\"\n  (condition \"({}) && A.memberOfFootprint('{r}') && B.memberOfFootprint('{r}')\")\n  (constraint clearance (min {own}mm))\n  (constraint creepage (min {own}mm)))\n",
                 g.name,
                 g.condition,
                 own = mm(c.own),

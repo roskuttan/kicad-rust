@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for l in ecad_isolation::lacks(&board, &roles) {
             println!("  ! {}", l.text);
         }
-        println!("  lines: {:?}", c.lines.iter().map(|n| board.nets[n.0 as usize].as_str()).collect::<Vec<_>>());
+        println!("  wires: {:?}", c.wires.iter().map(|w| w.iter().map(|n| board.nets[n.0 as usize].as_str()).collect::<Vec<_>>()).collect::<Vec<_>>());
     }
     Ok(())
 }

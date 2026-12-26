@@ -63,8 +63,9 @@ pub struct Circuits {
     pub barriers: Vec<Barrier>,
     /// Those that do not keep anything apart, as both sides are joined elsewhere.
     pub bridged: Vec<Barrier>,
-    /// The wires of the mains, from where they come in to the first part that changes them.
-    pub lines: BTreeSet<NetId>,
+    /// The wires of the mains, from where they come in to the first part that changes them: all nets of one
+    /// wire together, as a fuse or a switch only opens it.
+    pub wires: Vec<BTreeSet<NetId>>,
     /// The voltage between isolated circuits that are not on the mains. `None` if it is harmless.
     pub between: Option<f64>,
     /// Whether the project says it.
@@ -96,11 +97,11 @@ impl Circuits {
             return None;
         }
         let volts = self.mains().unwrap_or(USUAL);
-        let is_line = |n: NetId| self.lines.contains(&n);
+        let wire = |n: NetId| self.wires.iter().position(|w| w.contains(&n));
         let is_earth = |n: NetId| self.of(n).is_some_and(|c| c.carries == Carries::Earth);
         let need = |kind: Kind, volts: f64| Some(Need::new(kind, volts));
         match (self.is_mains(a), self.is_mains(b)) {
-            (true, true) if is_line(a) && is_line(b) => need(Kind::Lines, volts),
+            (true, true) if wire(a).is_some() && wire(b).is_some() && wire(a) != wire(b) => need(Kind::Lines, volts),
             (true, false) | (false, true) if is_earth(a) || is_earth(b) => need(Kind::Basic, volts),
             (true, false) | (false, true) => need(Kind::Reinforced, volts),
             _ => {
@@ -426,7 +427,7 @@ pub fn circuits(board: &Board, roles: &Roles) -> Circuits {
     let between = told(ISOLATION_VOLTS);
     out.is_told = between.is_some();
     out.between = Some(between.unwrap_or(USUAL)).filter(|v| *v > HARMLESS);
-    out.lines = lines(board, roles, &out);
+    out.wires = wires(board, roles, &out);
     out
 }
 
@@ -523,7 +524,7 @@ fn beside_mains(board: &Board, roles: &Roles, all: &mut [Circuit], volts: f64) {
 
 /// The wires of the mains themselves: from plugs on through fuses, chokes, switches and contacts, up to
 /// what turns them into something else.
-fn lines(board: &Board, roles: &Roles, circuits: &Circuits) -> BTreeSet<NetId> {
+fn wires(board: &Board, roles: &Roles, circuits: &Circuits) -> Vec<BTreeSet<NetId>> {
     use PartKind::{Connector, Ferrite, Fuse, Inductor, Jumper, NetTie, Relay, Switch, Transformer};
     let mut out: BTreeSet<NetId> = BTreeSet::new();
     let nets = |i: usize| board.footprints[i].pads.iter().map(|p| p.net).filter(|n| circuits.is_mains(*n));
@@ -533,20 +534,37 @@ fn lines(board: &Board, roles: &Roles, circuits: &Circuits) -> BTreeSet<NetId> {
             out.extend(nets(i));
         }
     }
+    let hands_on = |i: usize| {
+        let p = &roles.parts[i];
+        matches!(p.kind, Ferrite | Fuse | Inductor | Jumper | NetTie | Relay | Switch)
+                || p.kind == Transformer && !circuits.barriers.iter().any(|b| b.part as usize == i)
+                || p.kind == PartKind::Resistor && p.value.is_some_and(|v| v < 100.0)
+    };
     loop {
         let before = out.len();
-        for (i, p) in roles.parts.iter().enumerate() {
-            let hands_on = matches!(p.kind, Ferrite | Fuse | Inductor | Jumper | NetTie | Relay | Switch)
-                || p.kind == Transformer && !circuits.barriers.iter().any(|b| b.part as usize == i)
-                || p.kind == PartKind::Resistor && p.value.is_some_and(|v| v < 100.0);
-            if hands_on && nets(i).any(|n| out.contains(&n)) {
+        for i in 0..roles.parts.len() {
+            if hands_on(i) && nets(i).any(|n| out.contains(&n)) {
                 out.extend(nets(i));
             }
         }
         if out.len() == before {
-            return out;
+            break;
         }
     }
+    // What only opens a wire has the same one on both ends. The two halves of a choke are two wires.
+    let mut joined = Joined((0..board.nets.len().max(1) as u32).collect());
+    for (i, p) in roles.parts.iter().enumerate() {
+        let is_triac = has(&names(&board.footprints[i]), &["TRIAC", "THYRISTOR"]);
+        let is_one = matches!(p.kind, Fuse | Jumper | NetTie | Relay | Switch) || is_triac || p.kind != Connector && nets(i).collect::<BTreeSet<_>>().len() == 2 && hands_on(i);
+        if is_one {
+            joined.join(nets(i).filter(|n| out.contains(n)));
+        }
+    }
+    let mut wires: BTreeMap<u32, BTreeSet<NetId>> = BTreeMap::new();
+    for n in out {
+        wires.entry(joined.root(n.0)).or_default().insert(n);
+    }
+    wires.into_values().collect()
 }
 
 #[cfg(test)]
