@@ -30,6 +30,7 @@ pub mod edge;
 pub mod fit;
 pub mod frame;
 pub mod heat;
+pub mod here;
 pub mod labels;
 pub mod measure;
 pub mod moves;
@@ -50,6 +51,7 @@ pub use art::{is_art, place_art};
 pub use fit::{Fit, fit};
 pub use frame::{Form, Outline};
 pub use measure::Report;
+pub use here::Here;
 pub use tall::broken;
 pub use wish::{Broken, FIELD, Wish};
 pub use proposal::{PartMove, Proposal, old_tracks};
@@ -172,7 +174,10 @@ fn find(problem: &Problem, options: &Options, start: Start, goes_on: Progress) -
     let moves = Moves::new(problem);
     let parts = moves.movable.len() as f64;
     if moves.movable.is_empty() {
-        return Vec::new();
+        // Parts with a place of their own go there, though there is nothing to search.
+        let places: Vec<Place> = problem.parts.iter().map(|p| p.home).collect();
+        let found = Proposal::new(problem, &places);
+        return if found.moves.iter().any(PartMove::is_change) { vec![found] } else { Vec::new() };
     }
     let islands = options.count.max(1);
     let each = (TRIES_IN_ALL / parts).clamp(TRIES, MOST_TRIES);

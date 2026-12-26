@@ -67,7 +67,10 @@ fn an_edge_is_changed_and_holes_outside_of_it_go() {
     p.presses(Key::Tab);
     assert_eq!(p.app.board_shape().unwrap().to_string(), "50x40", "it stays in the field");
     retypes(&mut p, "36");
-    p.presses(Key::Tab);
+    // Past the two heights.
+    for _ in 0..3 {
+        p.presses(Key::Tab);
+    }
     retypes(&mut p, "48");
     p.presses(Key::Enter);
     p.presses(Key::Enter);

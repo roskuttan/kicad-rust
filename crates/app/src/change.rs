@@ -128,6 +128,20 @@ impl Document {
         Ok(())
     }
 
+    /// The same for what follows from the last change, which is then taken back with it.
+    pub(crate) fn change_along(
+        &mut self,
+        label: &str,
+        f: impl FnOnce(&mut Edit) -> Result<Option<Vec<NodeId>>, EditError>,
+    ) -> Result<(), EditError> {
+        let kept = self.kept();
+        Arc::make_mut(&mut self.board).edit_along(label, f)?;
+        self.versions.became_another();
+        self.redraw();
+        self.selection = self.found(&kept);
+        Ok(())
+    }
+
     /// Brings a board up to date with these components, and selects the new parts.
     pub(crate) fn update(
         &mut self,

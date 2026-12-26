@@ -2,8 +2,10 @@
 
 use crate::document::{Document, Goal, Target};
 use crate::facts::{Facts, Link, Unit, connected, degrees};
+use crate::keep;
 use crate::pages::{Owner, Pages, What};
 use crate::settings::shape_name;
+use ecad_arrange::FIELD;
 use ecad_board::NetId;
 use ecad_scene::Source;
 use ecad_schematic::{DrawingKind, Field, Item, LabelKind, Mirror, Part, PinKind, Power, unescape};
@@ -94,18 +96,24 @@ impl Document {
             }
             .to_owned()
         };
+        let place = match power || !s.on_board {
+            true => String::new(),
+            false => keep::words(s.field(FIELD).unwrap_or_default(), unit),
+        };
         let mut rows = vec![
             ("Value", unescape(&part.value)),
             ("Symbol", unescape(&s.lib_id)),
             ("X", unit.length(s.at.x as f64)),
             ("Y", unit.length(s.at.y as f64)),
             ("Rotation", turn),
+            ("Place", place),
             ("Fitted", yes(!s.dnp)),
             ("In the parts list", yes(s.in_bom)),
             ("On the board", yes(s.on_board)),
         ];
         rows.retain(|r| !r.1.is_empty());
-        let own = |f: &&Field| f.name != "Reference" && f.name != "Value";
+        let has_row = ["Reference", "Value", FIELD];
+        let own = |f: &&Field| !has_row.contains(&&*f.name);
         let more: Vec<Field> = s.fields.iter().filter(own).cloned().collect();
         let mut links: Vec<Link> = pages
             .design

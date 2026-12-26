@@ -222,7 +222,7 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (Command::Text, &[Altium], &["Text String"]),
     (Command::BoardText, &[Altium], &["String"]),
     (Command::BoardText, &[], &["Silkscreen text"]),
-    (Command::Outline, &[], &["Board size", "Board edge"]),
+    (Command::Outline, &[], &["Board size", "Board edge", "Height limit"]),
     (Command::Outline, &[KiCad], &["Edge.Cuts"]),
     (Command::Outline, &[Altium], &["Board Shape", "Keepout outline"]),
     (Command::Outline, &[Eagle], &["Dimension"]),
