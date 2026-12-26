@@ -566,7 +566,10 @@ impl Edge {
             return;
         }
         let mut words = if self.shape.over >= self.shape.back {
-            format!("The voltage shoots {:.0} % past where it should stop.", 100.0 * self.shape.over)
+            format!(
+                "The voltage shoots {:.0} % past where it should stop.",
+                100.0 * self.shape.over
+            )
         } else {
             format!("The voltage falls {:.0} % back after it arrived.", 100.0 * self.shape.back)
         };

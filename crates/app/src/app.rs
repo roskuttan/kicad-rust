@@ -1,7 +1,6 @@
 //! The app itself, without a window: takes events, gives frames.
 
 use crate::add_parts::{self, Adding};
-use crate::carry::Carry;
 use crate::advice::Advice;
 use crate::analyzer::Analyzer;
 use crate::around::Around;
@@ -11,6 +10,7 @@ use crate::auto::Auto;
 use crate::blocks::Blocks;
 use crate::bring::Bringing;
 use crate::camera::{Camera, Insets, Point, Pose};
+use crate::carry::Carry;
 use crate::checks::Checks;
 use crate::colors::Colors;
 use crate::compare::{Along, Compared};
