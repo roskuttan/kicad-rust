@@ -19,6 +19,7 @@ Goal: any normal board gives a useful result without setup, and later with every
 - `bench.run_warm(&mut copper, &Body::new(&board)?, work)` gives the same and the `Warmth`. `bench.warm(&body, &mut state, None)` only warms a state. After both, `.celsius(&state, part)` comes from the whole board and no longer from a rule of thumb. `Warmth::at`, `.cells`, `.warmest`, `.maps` (each side by itself, for the window) and `.picture` (both sides with a scale) are for drawing.
 
 ## Principles
+- A chip never counts as checked by itself: see `checked.txt` in [chips-by-pins](chips-by-pins.md).
 - Each part has a model of one grade, always shown: by its value, common for its family, guessed, or left out with the reason.
 - On the running board each chip has a `Mark` (`live/mark.rs`): it runs its real program, works by its data sheet, is approximated, or isn't simulated, always with the reason. The command and the window show all of them. A chip that is made known has to get the right mark. A processor whose program turns on something that is missing (USB, CAN) falls to approximated by itself (`Arm::misses`).
 - A processor is only a load, but for the running board where its program can be run. That is said, not hidden.

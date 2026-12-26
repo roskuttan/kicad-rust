@@ -17,9 +17,11 @@ Goal: any chip does its work on the running board, not only those with a program
 - Drivers lose voltage as in their data sheets: a bipolar L298 2.1 V at 0.8 A, a DRV8833 0.35 V.
 - What KiCad's symbols or data sheets don't say isn't made up silently: `lacks` tells it.
 
+- All figures here are typical ones from memory until somebody compares them. `crates/bench/src/checked.txt` lists the chips that were compared, with whose sheet. Only those are `Likeness::Sheet`; the rest are `Typical`, which the window, `ecad live` and `ecad simulate` call values that nobody has checked. Add a line only after comparing each figure that the model uses.
+
 ## How it is checked
 - `crates/bench/tests/wired.rs`, `gains.rs`, `relays.rs`: small boards against figures of the data sheets, such as the gain of an INA180 by its name, 1 % for an LT6106, 10 mV for an AD8221, 5 mV for an ACS712, the 200 ms of a MAX809, 2.0 V between the lines of CAN.
-- The figures of the tables were written from memory of the data sheets and from KiCad's descriptions, and not each was looked up. The pins of the relays were compared with the drawing of each symbol. Unsure: an L9110 with both inputs high.
+- Compared with a sheet so far: only the ULN2003A. The pins of the relays were compared with the drawing of each symbol. Unsure: an L9110 with both inputs high.
 - A whole board, made with `ecad make` from a schematic and run with a program: L298N with a load, ACS712, LM35 behind an MCP6001, LM4040 as reference, MAX811 at the reset, PC817, ULN2003A with a relay, MAX485, A1101. The program reads 25.0 °C for 25 and 59.8 for 60, and 0.41 A through 22 Ω at 90 % of 12 V less the loss of the L298. It runs 1.25 times faster than real time.
 
 ## Known gaps
@@ -28,4 +30,6 @@ Goal: any chip does its work on the running board, not only those with a program
 - 3.3 V at an input that asks for more is only told by not working.
 
 ## Next
+The part library reads electrical figures from data sheets (`ecad_library::facts`, being made). One model for each kind of chip takes them from there, power chips first, instead of tables by hand. Only sheets that programs may read, or that a person drops in.
+
 Motors, servos and step motors that turn, with the drivers for them; seven-segment digits; the libraries above, the largest first.
