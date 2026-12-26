@@ -33,9 +33,14 @@ impl Python {
     }
 
     /// The file on this computer, whether it is there or not.
-    fn file(&self) -> Option<PathBuf> {
-        let name = self.address.rsplit('/').next()?;
+    pub fn file(&self) -> Option<PathBuf> {
+        let name = format!("MicroPython-{}-{}.bin", self.version, self.chip);
         Some(own_folder()?.parent()?.join("python").join(name))
+    }
+
+    /// Whether it was loaded before. Quick, without a look into the file.
+    pub fn kept_here(&self) -> bool {
+        self.file().is_some_and(|f| f.metadata().is_ok_and(|m| m.len() == self.size as u64))
     }
 
     fn is_right(&self, bytes: &[u8]) -> bool {

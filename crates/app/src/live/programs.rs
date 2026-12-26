@@ -62,9 +62,15 @@ impl Live {
         for key in std::mem::take(&mut ui.input.keys) {
             match key {
                 Key::Escape => return self.typing = None,
+                Key::Letter(k @ ('c' | 'd')) if ui.input.mods.command && self.shown.takes_python(what) => {
+                    // What a terminal sends for them: stop, and begin anew.
+                    let (Typed::Say(part), Some(table)) = (what, &self.table) else { return };
+                    table.send(Order::Say(part, if k == 'c' { "\x03" } else { "\x04" }.into()));
+                }
                 Key::Enter => {
                     let Typed::Say(part) = what else { return self.settle_wifi() };
-                    let words = format!("{}\n", line.text());
+                    let end = if self.shown.takes_python(what) { "\r" } else { "\n" };
+                    let words = format!("{}{end}", line.text());
                     *line = Line::new(String::new());
                     if let Some(table) = &self.table {
                         table.send(Order::Say(part, words));
@@ -122,9 +128,28 @@ impl Live {
                          a cable. Let go of the button BOOT, then press reset.";
             note(ui, at, y, words);
         } else if w.file.is_none() {
-            let words = "Drop its program on the window, as .hex, .elf or .bin. One in the folder of \
-                         the project is taken by itself, and again whenever you build it anew.";
+            let words = if w.python.is_some() {
+                "Drop its program on the window, as .py, .elf or .bin. One in the folder of the \
+                 project is taken by itself, and again whenever you save or build it anew."
+            } else {
+                "Drop its program on the window, as .hex, .elf or .bin. One in the folder of the \
+                 project is taken by itself, and again whenever you build it anew."
+            };
             note(ui, at, y, words);
+        }
+        if let Some(python) = w.python {
+            let row = Area::new(at.x, *y, at.w, theme::BUTTON).inset(14.0, 0.0);
+            *y += theme::BUTTON + GAP;
+            self.mark(ui, format!("python for {name}"), row);
+            let megabytes = python.size as f64 / 1e6;
+            let words = match (w.is_loading, python.kept_here()) {
+                (true, _) => "Loading MicroPython ...".to_owned(),
+                (_, true) => "Start MicroPython".to_owned(),
+                _ => format!("Load MicroPython {}, {megabytes:.0} MB", python.version),
+            };
+            if ui.side_button(&format!("python {name}"), row, &words) && !w.is_loading {
+                self.send(Order::Python(w.is.part));
+            }
         }
         let mut row = Area::new(at.x, *y, at.w, theme::BUTTON).inset(14.0, 0.0);
         *y += theme::BUTTON + GAP;
@@ -174,7 +199,11 @@ impl Live {
             }
             return;
         }
-        let words = format!("Type to the serial port of {name}");
+        let words = if w.is_python {
+            format!("Type Python to {name}. Ctrl+C stops its program")
+        } else {
+            format!("Type to the serial port of {name}")
+        };
         ui.text(inner, Side::Left, &words, text(theme::SMALL, theme::QUIET));
         if r.clicked {
             self.typing = Some((Typed::Say(w.is.part), Line::new(String::new())));

@@ -29,7 +29,7 @@ pub use mark::{Likeness, Mark};
 pub use motor::{Sort, Turning};
 pub use ecad_chips::{Edge, Feel, Screen};
 pub use ports::Drive;
-pub use python::{Lack, Program, Script, is_python};
+pub use python::{Lack, Program, Python, Script, changed as program_changed, is_python};
 
 pub(crate) use analog::amplifier;
 

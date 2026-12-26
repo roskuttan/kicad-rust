@@ -3,10 +3,11 @@
 
 use super::Live;
 use super::find::programs_near;
-use ecad_library::Python;
+pub use ecad_library::Python;
 use ecad_mcu::{Firmware, open, read};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// A file on the processor, with its name there.
 pub type Script = (String, Vec<u8>);
@@ -17,6 +18,8 @@ pub struct Program {
     pub firmware: Firmware,
     /// The files in Python and what they read, if it is MicroPython.
     pub scripts: Vec<Script>,
+    /// It is MicroPython, so that one can type Python to it.
+    pub is_python: bool,
 }
 
 /// Why there is no program.
@@ -46,8 +49,9 @@ impl Program {
         if !is_python(path) {
             let firmware = open(path).map_err(other)?;
             let main = path.with_file_name("main.py");
-            let is_with = main.is_file() && speaks_python(&firmware);
-            return Ok(Program { firmware, scripts: if is_with { scripts(&main) } else { Vec::new() } });
+            let is_python = speaks_python(&firmware);
+            let scripts = if is_python && main.is_file() { scripts(&main) } else { Vec::new() };
+            return Ok(Program { firmware, scripts, is_python });
         }
         if !path.is_file() {
             return Err(Lack::Other("This file can't be read.".into()));
@@ -63,8 +67,19 @@ impl Program {
                 read(&python.kept().ok_or(Lack::Python(python))?).map_err(other)?
             }
         };
-        Ok(Program { firmware, scripts: scripts(path) })
+        Ok(Program { firmware, scripts: scripts(path), is_python: true })
     }
+}
+
+/// When a program was changed last. One in Python also changes with the files beside it.
+pub fn changed(path: &Path) -> Option<SystemTime> {
+    let of = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if !is_python(path) {
+        return of(path);
+    }
+    let own = of(path)?;
+    let beside = files(path.parent().unwrap_or(Path::new("")));
+    beside.values().filter(|p| is_python(p)).filter_map(|p| of(p)).chain([own]).max()
 }
 
 /// Files that a program may read, by the end of their names.
