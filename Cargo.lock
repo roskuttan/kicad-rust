@@ -1582,6 +1582,7 @@ dependencies = [
  "ecad-project",
  "ecad-scene",
  "pollster 0.4.0",
+ "serde_json",
  "wgpu",
 ]
 

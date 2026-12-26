@@ -108,6 +108,37 @@ pub enum Ink {
 }
 
 impl Ink {
+    pub const ALL: [Ink; 28] = [
+        Ink::Frame,
+        Ink::Picture,
+        Ink::SheetFill,
+        Ink::BodyFill,
+        Ink::NoteFill,
+        Ink::RuleArea,
+        Ink::Note,
+        Ink::Sheet,
+        Ink::SheetName,
+        Ink::SheetFile,
+        Ink::SheetField,
+        Ink::SheetPin,
+        Ink::Bus,
+        Ink::Wire,
+        Ink::Body,
+        Ink::Pin,
+        Ink::PinName,
+        Ink::PinNumber,
+        Ink::Reference,
+        Ink::Value,
+        Ink::Field,
+        Ink::LocalLabel,
+        Ink::GlobalLabel,
+        Ink::SheetLabel,
+        Ink::Flag,
+        Ink::NoConnect,
+        Ink::NotFitted,
+        Ink::Junction,
+    ];
+
     /// Areas that lie below the lines and are left out in black and white.
     pub fn is_fill(self) -> bool {
         matches!(self, Ink::SheetFill | Ink::BodyFill | Ink::NoteFill)
