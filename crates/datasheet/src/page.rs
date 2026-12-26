@@ -273,6 +273,14 @@ fn words(letters: Vec<Letter>) -> Vec<Open> {
             let same = w.turns == l.turns && (l.base - w.base).abs() < 0.45 * size;
             // A small number above the line points to a note.
             let is_note = l.size < 0.8 * w.size && l.base < w.base - 0.15 * w.size;
+            // Some drawings hide a second number beside each number, in smaller letters.
+            if same && is_hidden(w, &l.text, (l.from, l.to), l.base, l.size) {
+                if l.size > w.size {
+                    (w.from, w.to, w.base, w.size) = (l.from, l.to, l.base, l.size);
+                    *all = vec![l];
+                }
+                continue;
+            }
             if same && !is_note && (-0.35 * size..0.16 * size).contains(&gap) {
                 w.text += &l.text;
                 w.to = w.to.max(l.to);
@@ -282,6 +290,7 @@ fn words(letters: Vec<Letter>) -> Vec<Open> {
                 all.push(l);
                 continue;
             }
+
             // Text that is drawn twice to look bold.
             if same && gap < -0.35 * size && w.text.ends_with(&l.text) && (w.to - l.to).abs() < 1.0
             {
@@ -313,7 +322,8 @@ fn words(letters: Vec<Letter>) -> Vec<Open> {
             if same && (last.text == w.text) && (last.from - w.from).abs() < 0.3 * size {
                 continue;
             }
-            if same && (-0.3 * size..0.08 * size).contains(&(w.from - last.to)) {
+            let is_twin = is_hidden(last, &w.text, (w.from, w.to), w.base, w.size);
+            if same && !is_twin && (-0.3 * size..0.08 * size).contains(&(w.from - last.to)) {
                 last.text += &w.text;
                 last.to = last.to.max(w.to);
                 before.extend(letters);
@@ -322,7 +332,31 @@ fn words(letters: Vec<Letter>) -> Vec<Open> {
         }
         all.push((w, letters));
     }
+    let is_twin = |i: usize| {
+        let w = &all[i].0;
+        let near = all[..i].iter().rev().take(12).chain(all[i + 1..].iter().take(12));
+        w.text.len() == 1
+            && near
+                .filter(|o| o.0.turns == w.turns && o.0.size > w.size)
+                .any(|o| is_hidden(&o.0, &w.text, (w.from, w.to), w.base, w.size))
+    };
+    let twins: Vec<bool> = (0..all.len()).map(is_twin).collect();
+    let mut twins = twins.into_iter();
+    all.retain(|_| !twins.next().unwrap_or_default());
     all
+}
+
+/// Whether a digit is the same number as this word once more, beside it in another size.
+fn is_hidden(w: &Word, text: &str, (from, to): (f64, f64), base: f64, size: f64) -> bool {
+    let large = w.size.max(size);
+    w.text == text
+        && text.len() == 1
+        && text.as_bytes()[0].is_ascii_digit()
+        && (w.size - size).abs() > 0.05 * large
+        && w.size.min(size) > 0.8 * large
+        && (w.base - base).abs() < 0.25 * large
+        && from < w.to + 0.1 * large
+        && to > w.from - 0.1 * large
 }
 
 /// Some fonts have letters with a line above them, but the file says only which letter it is.

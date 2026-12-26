@@ -287,8 +287,19 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
         let part =
             Part { package, title, pins, sides, pages: vec![d.page], metal: None, inside: None };
         // The same part is often drawn again.
-        if !out.iter().any(|p| p.sides == part.sides && names_of(p) == names_of(&part)) {
-            out.push(part);
+        let products = |p: &Part| crate::make::names_in(&p.title);
+        let is_again = |p: &&mut Part| {
+            p.sides == part.sides && names_of(p) == names_of(&part) && products(p) == products(&part)
+        };
+        match out.iter_mut().find(is_again) {
+            // For another package with the same pins.
+            Some(p) if p.package != part.package => {
+                if !p.package.is_empty() && !part.package.is_empty() {
+                    p.package = format!("{}/{}", p.package, part.package);
+                }
+            }
+            Some(_) => {}
+            None => out.push(part),
         }
     }
     for l in lists

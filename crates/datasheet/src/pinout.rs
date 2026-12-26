@@ -432,9 +432,16 @@ fn around_corner<'a>(runs: &'a [Run<'a>], before: &Run) -> Option<&'a Run<'a>> {
 /// All drawings of parts with numbered pins at two or four sides.
 pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
     let page = &apart(page);
-    let strict = read_rows(page, number, true);
-    // Some drawings are made by a less careful hand.
-    if strict.is_empty() { read_rows(page, number, false) } else { strict }
+    let mut out = read_rows(page, number, true);
+    // Some drawings are made by a less careful hand, also beside good ones.
+    for d in read_rows(page, number, false) {
+        let is_near = |o: &Pinout| (o.at - d.at).hypot() < 12.0;
+        let is_whole = d.pins.iter().all(|p| !p.1.is_empty());
+        if out.is_empty() || is_whole && !out.iter().any(is_near) {
+            out.push(d);
+        }
+    }
+    out
 }
 
 fn read_rows(page: &Page, number: usize, is_strict: bool) -> Vec<Pinout> {

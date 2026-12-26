@@ -255,7 +255,9 @@ const FAMILIES: [(&str, Form); 55] = [
     ("CERDIP", Form::Through),
     ("DIP", Form::Through),
 ];
-const LONG: [(&str, &str, Form); 10] = [
+const LONG: [(&str, &str, Form); 12] = [
+    ("SOT353", "SC-70", Form::TwoSides),
+    ("SOT363", "SC-70", Form::TwoSides),
     ("SMALL OUTLINE TRANSISTOR", "SOT-23", Form::TwoSides),
     ("QUAD FLAT NO", "QFN", Form::NoLeadFour),
     ("DUAL FLAT NO", "DFN", Form::NoLeadTwo),
