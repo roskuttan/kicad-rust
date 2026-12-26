@@ -315,6 +315,8 @@ fn antenna(
         tolerances(advisor, board, a, options, at)?;
     }
     println!("  How sure: against published antennas that were measured, the frequency was off by {OFF}.");
+    println!("  How deep the match is can't be promised on a small board: a cable or a hand on it is part of the");
+    println!("  antenna. So take the values as a start, and leave the places on the board.");
     println!("  Measure the first board, and lay the file of the analyzer over this with --over.");
     if let Some(m) = over {
         compare(&measured, m);

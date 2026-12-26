@@ -21,7 +21,7 @@
 - The meandered antenna of Cypress (AN91445), measured on three sizes of ground: 2.9 % and 0.4 % too low, 2.3 % too high. As a KiCad board through the whole way of `ecad vna`: 2.7 % too low.
 - The inverted F of the same note, where the size of the ground is not given: 2 to 5 % too high.
 - **Bad:** lengths that the note gives for thinner boards. 1.6 mm comes out right (0.6 %), 1.2 and 0.8 mm 2 to 3 % too low, 0.4 mm 12 % too low. Finer grids do not change that. Not explained yet.
-- How deep the match is cannot be compared on small boards: with the analyzer's cable in the calculation, it went from -3 to -28 dB. The cable becomes part of the antenna.
+- How deep the match is cannot be compared on small boards: with the analyzer's cable in the calculation, it went from -3 to -28 dB. The cable becomes part of the antenna. The command says so and calls the values a start.
 - Parts that match: against the formulas for an L of two parts.
 
 ## Not in it
