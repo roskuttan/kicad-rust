@@ -91,8 +91,15 @@ fn queue(q: u32) -> u32 {
 }
 
 impl Parts {
+    /// The middle of its channel. With twice the width it listens around the middle of both halves, and
+    /// this is that of the first one.
     pub(super) fn megahertz(&self) -> u16 {
-        2400 + (self.get(0x600A_00C0) >> 7 & 127) as u16
+        let middle = 2400 + (self.get(0x600A_00C0) >> 7 & 127) as u16;
+        match self.get(MAC + 0x400) & 3 {
+            1 => middle + 10,
+            2 => middle.saturating_sub(10),
+            _ => middle,
+        }
     }
 
     fn plan_air(&mut self, now: u64) {
@@ -206,9 +213,11 @@ impl Parts {
     fn protected(&self, bytes: &[u8]) -> Option<Vec<u8>> {
         let head = ccmp::head_of(bytes);
         let slot = bytes.get(head + 3)? >> 6;
-        let whose =
-            if bytes[4] & 1 != 0 && bytes[1] & 1 == 0 { &bytes[10..16] } else { &bytes[4..10] };
-        let key = self.key_for(whose, slot.into())?;
+        let is_to_all = bytes[4] & 1 != 0 && bytes[1] & 1 == 0;
+        let whose = if is_to_all { &bytes[10..16] } else { &bytes[4..10] };
+        // That of a network that it opens itself stands under the address of all.
+        let of_all = || self.key_for(&[0xFF; 6], slot.into()).filter(|_| is_to_all);
+        let key = self.key_for(whose, slot.into()).or_else(of_all)?;
         let body = bytes.get(head + 8..bytes.len() - 8)?;
         let plain = [&bytes[..head], body].concat();
         Some(ccmp::protect(&key, &plain, ccmp::number_of(bytes)?, slot))
@@ -245,6 +254,14 @@ impl Parts {
         self.plan_air(now);
     }
 
+    /// Whether somebody is the router of the network that the chip belongs to.
+    fn is_network(&self, who: u32, mac: &[u8]) -> bool {
+        let more = self.get(MAC + 4 + who * 8);
+        more >> 31 != 0
+            && mac[..4] == self.get(MAC + who * 8).to_le_bytes()
+            && mac[4..6] == more.to_le_bytes()[..2]
+    }
+
     /// Whether a frame is for this chip, as one that is joined and as one that others join.
     fn is_for(&self, bytes: &[u8], who: u32) -> bool {
         let word = |at: u32| self.get(at + who * 8);
@@ -256,7 +273,7 @@ impl Parts {
         let is_group = bytes[4] & 1 != 0;
         let has_group = word(MAC + 4) >> 31 != 0;
         let from = if bytes[1] & 3 == 2 { &bytes[10..16] } else { &bytes[16..22] };
-        own || is_group && (!has_group || is(word(MAC), word(MAC + 4), from))
+        own || is_group && (!has_group || from == [0xFF; 6] || is(word(MAC), word(MAC + 4), from))
     }
 
     /// Puts a frame that came in the next buffer.
@@ -276,6 +293,16 @@ impl Parts {
             &frame.bytes
         };
         let whos = (0..2).fold(0, |all, who| all | u8::from(self.is_for(b, who)) << who);
+        // The clocks go by the notices and answers of their network.
+        if (b[0] == 0x80 || b[0] == 0x50) && b.len() > 32 {
+            let left = (b.len() - 24 + 4) as f64 * 8.0 / frame.rate;
+            let count = b[24..32].iter().rev().fold(0, |all, b| all << 8 | u64::from(*b));
+            for (who, k) in (0..2).flat_map(|who| (0..4).map(move |k| (who, k))) {
+                if self.is_network(who, &b[16..22]) && self.follows(k, who) {
+                    self.set_clock(k, count.wrapping_add(left as u64), now);
+                }
+            }
+        }
         let rate = RATES.iter().position(|r| *r == frame.rate).unwrap_or(11) as u8;
         let mut out = vec![0; HEAD];
         out[0] = frame.dbm as u8;

@@ -169,6 +169,7 @@ impl Live {
             self.clashes(ui, doc, at, &mut y);
             self.screens(ui, doc, at, &mut y);
             self.hands(ui, doc, at, &mut y);
+            self.wifi(ui, doc, at, &mut y);
             self.motors(ui, doc, at, &mut y);
             self.feels(ui, doc, at, &mut y);
             self.workers(ui, doc, at, &mut y);
