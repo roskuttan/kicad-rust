@@ -466,7 +466,9 @@ fn between(a: Pt, b: Pt, t: f64) -> Pt {
 /// The current through the ground of elements that only show those at their other ends.
 pub(crate) fn ground_of(does: &Does, amps: &mut [f64]) {
     let is_one = matches!(does, Does::Linear { .. } | Does::Switching { .. });
-    if let ([input, output, ground, ..], true) = (amps, is_one) {
-        *ground = -(*input + *output);
+    match (amps, is_one) {
+        ([input, output, ground, _, back], true) => (*ground, *back) = (-*output, -*input),
+        ([input, output, ground, ..], true) => *ground = -(*input + *output),
+        _ => {}
     }
 }

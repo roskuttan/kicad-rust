@@ -38,7 +38,7 @@ fn main() {
             pins.dedup();
             let pins: Vec<_> = pins.iter().map(|(a, b, k)| (&**a, &**b, *k)).collect();
             count += 1;
-            match work_of(&part.name, &pins) {
+            match work_of(&part.name, &part.info.description, &pins) {
                 Some(work) => {
                     done += 1;
                     *by_work.entry(work).or_default() += 1;

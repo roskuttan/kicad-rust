@@ -3,7 +3,7 @@
 Goal: any chip does its work on the running board, not only those with a program. Chips that only move levels or make a voltage in proportion are lines in tables, read by their pin names. See [board-simulation](board-simulation.md) and, for chips that speak by I²C and SPI, [devices](devices.md).
 
 ## State
-- `cargo run --release -p ecad-bench --example known [LIBRARY]` counts how many of KiCad's 17,100 chips do their work: 4,431. With a library it lists those that don't. Regulators 1,384, by tables 1,782, amplifiers 427, logic 332, chips on buses 221, with programs 127.
+- `cargo run --release -p ecad-bench --example known [LIBRARY]` counts how many of all chips do their work: with those of our own library 6,432 of 18,988. With a library it lists those that don't. Regulators 1,386, power modules 1,413, by tables 1,835, logic 852, amplifiers 432, chips on buses 229, with programs 127.
 - `crates/bench/src/live/wired.txt`: what moves levels. Drivers of motors and coils, RS-232, RS-485, CAN, LVDS, isolators, optocouplers, level converters, analog switches. `gains.txt`: what gives a voltage or current by a formula. Current meters and sensors, instrumentation amplifiers, thermometers, magnetometers, pressure sensors, reset chips. The heads of both files explain their words. `wired.rs` reads both, `formula.rs` the formulas, `build.rs` puts them into the circuit (`wire`, `formulas`).
 - `crates/bench/src/triangle.rs`: operational amplifiers and comparators by the names of their pins, so also those that no table knows. `live/amps.txt` has the speed and limits of about 170 types; others get usual ones, and that is said.
 - `references.txt`: references of two and three pins, also the TL431.
@@ -28,6 +28,13 @@ Goal: any chip does its work on the running board, not only those with a program
 - Few of these yet: analog switches (20 of 174), ADCs (12 of 189) and DACs (1 of 156), LED drivers (26 of 131), battery chips (67 of 159), character displays (4 of 125), audio amplifiers (18 of 107), light sensors, step motor drivers with step and direction, USB to serial.
 - Motors are only a load and don't turn. Relays have no kick of the coil and contacts that don't bounce. The filter pin of an ACS712 does nothing.
 - 3.3 V at an input that asks for more is only told by not working.
+
+## Ready power modules
+- `module.rs`: isolated DC/DC modules and those for the mains, 1,407 of the 1,416 in KiCad. Voltages, current and power come from the description that KiCad writes into the board, or else from the name (`B0505S-1W`, `HLK-PM03`), which is then marked as a guess. Traco counts its voltages (`-2411` is 5 V), so its names alone tell nothing.
+- Usual for their size, not from sheets: efficiency 74 to 90 %, a quarter of the loss without a load, coming up in 2 to 30 ms, a limit of 1.5 times the current. Those without regulation make a tenth more without a load and follow their input.
+- What is isolated has its own ground, mostly without a name. `View::is_low` knows it, and it is joined to ground for the calculation, where no current flows. Pins that turn a module on or trim it are not followed.
+- The mains are 230 V that stay, as an average: power is right, but the real current is higher (its peaks aren't shown). `--supply` or the field in the window makes it 120 V.
+- `mains_note` warns when other copper is nearer than 5 mm to nets at the mains (IEC 62368-1, 250 V). `ecad_bench::sides` gives the pads on both sides of the isolation of a module or relay.
 
 ## Next
 One model for each kind of chip, filled from its data sheet: amplifiers, resets, drivers, switches, converters and logic still use the tables here.
