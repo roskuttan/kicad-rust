@@ -12,13 +12,13 @@
 - Tips of other crates (`ecad-advice`, `ecad-erc`, `ecad-drc`) come in as `Tip` in a step.
 
 ## State 2026-12-25 20:05
-- New look on all main screens and both walks are done (PRs 83, 90, 94, 97). From a schematic to factory files: Shift F8, Ctrl M. Step by step: F8, Enter, Shift M, Shift W, Ctrl M, Enter.
+- New look on all main screens and both walks are done (PRs 83, 90, 94, 97). From a schematic to factory files: Shift F8, Ctrl M. Step by step: F8, Shift M, Shift W, Ctrl M.
 - Shift F8 (`whole.rs`) makes the whole board with `ecad_finish::build_with`, the engine of `ecad make`: numbers, footprints, places, ground, layers, tracks, check. It asks only for footprints that nobody can guess (one choice serves all of a kind) and, with the review of F8, for real problems. The board is drawn as it grows. Once the schematic is done and the board untouched, the line above the foot offers it.
 - Shift M (`lay.rs`) and `build_with` prepare the board with the same `ecad_finish::ready`: marked planes, number of layers, ground. Each layout is a whole board of its own that takes the place of the old one, so it is one step to undo.
 - With the line above the foot closed, its main button stands at the right of the foot.
 - Checked on 2026-12-26 with KiCad 11.0.0, boards made with Shift F8 and saved: ecc83 (11 s), complex_hierarchy (28 s), StickHub (66 s) and the four-layer CM5 carrier (120 s) no errors, pic_programmer (25 s) one: the pads of its solder jumper are closer than its own net class asks for. None has open connections.
 - "Your board is ready to make" also needs a schematic that has no quarrel with the board, such as pins without a pad.
-- Shift M also routes: every layout is tried by the router (`ecad_arrange::try_out`), best first, with its tracks. So F8, Enter, Shift M gives a routed board; Shift W is only for what is left.
+- Shift M also routes: every layout is tried by the router (`ecad_arrange::try_out`), best first, with its tracks. So F8, Shift M gives a routed board; Shift W is only for what is left.
 - `lay.rs` (Shift M: place all parts, up to 3 layouts), `usual.rs` (Shift U: usual footprints; list of usual parts in the side panel), `mini.rs` (small drawings of boards), `hand.rs` (arrow keys move a cross or the selection, Ctrl to the next pin, Enter clicks).
 - Same key for the same idea in both halves: W wire and track, Shift W route all, T text, Shift L lock, Shift D arc.
 - The checks of `ecad-drc` are the stage "Check" on the way (PR 99).
