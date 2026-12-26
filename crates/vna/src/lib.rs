@@ -12,4 +12,4 @@ pub use chart::{Curve, picture, ringing};
 pub use coil::{Need, Tuning};
 pub use fit::{Fit, Fitted, Part, Spot, fit};
 pub use setup::{Fault, Load, Radio, Way, as_measured, radio, way};
-pub use words::{Advice, Fix, OFF};
+pub use words::{Advice, Fix, OFF, overtones, radiates};

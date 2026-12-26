@@ -25,7 +25,7 @@ fn main() {
         };
         let f = &a.feed;
         println!("antenna on {}, fed at {:?} on layer {}, {:.2} mm before it, band {:?}", board.nets[a.net.0 as usize], f.at, f.layer, f.before, a.band);
-        let options = Options { from: 1.5e9, to: 3.5e9, step, case: [None, None], surface: Default::default() };
+        let options = Options { from: 1.5e9, to: 3.5e9, step, case: [None, None], surface: Default::default(), listen: vec![2.33e9, 2.44e9] };
         let model = match Model::new(&advisor, &board, &a, options) {
             Ok(m) => m,
             Err(e) => {
@@ -42,6 +42,11 @@ fn main() {
             if decibels[i] <= decibels[i - 1] && decibels[i] < decibels[i + 1] {
                 println!("  dip at {:.3} GHz, {:.1} dB", seen.hertz[i] / 1e9, decibels[i]);
             }
+        }
+        for f in &seen.far {
+            let i = seen.hertz.partition_point(|h| *h < f.hertz);
+            let into = 1.0 - seen.back[i].magnitude().powi(2);
+            println!("  {:.2} GHz: {:.1} % get in, {:.1} % of them go out, at most {:.2} dBi to {:.0?}", f.hertz / 1e9, 100.0 * into, 100.0 * f.out / into, 10.0 * (f.gain / into).log10(), f.towards);
         }
         for i in (0..seen.hertz.len()).step_by(40) {
             println!("    {:.2} GHz {:6.1} dB", seen.hertz[i] / 1e9, decibels[i]);

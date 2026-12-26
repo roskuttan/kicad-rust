@@ -15,7 +15,7 @@ mod words;
 pub use bus::{Bus, Needs, Ohms};
 pub use memory::{Duty, Lane, Memory, MemoryKind, MemoryPin};
 pub use feeds::{fuse_amps, is_load_switch, regulator_amps};
-pub use words::volts;
+pub use words::{is_clock, volts};
 
 use ecad_board::{Board, NetId};
 use ecad_roles::{BondKind, Kind, NetKind, PadRef, Roles};

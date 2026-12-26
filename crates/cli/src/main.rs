@@ -8,7 +8,9 @@ mod drag;
 mod draw;
 mod drc;
 mod erc;
+mod edge;
 mod eye;
+mod noise;
 mod vna;
 mod fab;
 mod files;
@@ -203,10 +205,16 @@ ecad: tools for KiCad boards and schematics
                                 and which lines have to be equally long
       --set                     write it as net classes, tuning profiles and rules
       --all                     also signals that somebody chose a net class for
+  ecad edge BOARD [NET...]      how clocks and other plain logic arrive: how late, how much they ring, and which
+                                resistor calms them
+      --rise NS --ohms OHMS     how steep and how strong the chip that sends is, if known
   ecad eye BOARD [NET...]       what each receiver sees of the fast signals, whether that is enough,
                                 and what would make it better
       --speed GBIT              other than the usual speed of each kind, in Gbit/s
       --all                     each way, not only those that are too bad
+  ecad noise BOARD [NET=MHZ...] which signals and regulators a test house would hear, with which cable, against
+                                FCC and CE limits, and what makes them quieter. An estimate, never a pass
+      --all                     each of them, not only the ten loudest
   ecad vna BOARD                what a network analyzer would see of the antennas made of copper, and which
                                 small parts match them to 50 ohms; about 20 seconds for each.
                                 Of coils for NFC: henries, losses, and the capacitor that tunes them
@@ -219,6 +227,7 @@ ecad: tools for KiCad boards and schematics
       --chip PF                 the capacitor inside the chip of a coil
       --case MM                 a plastic lid so far above the board
       --tolerances              also with insulation that is 5 % off
+      --harmonics               how well it sends the overtones of the chip, against FCC and CE limits
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board, or make it if there is none
       --delete-extra  --by-reference  --keep-footprints  --locked-too
@@ -376,7 +385,9 @@ fn main() -> ExitCode {
         ["layouts", schematic, options @ ..] => layouts::run(schematic, options),
         ["layers", path, options @ ..] => layers::run(path, options),
         ["signals", board, options @ ..] => signals::run(board, options),
+        ["edge", board, options @ ..] => edge::run(board, options),
         ["eye", board, options @ ..] => eye::run(board, options),
+        ["noise", board, options @ ..] => noise::run(board, options),
         ["vna", board, options @ ..] => vna::run(board, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),

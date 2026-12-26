@@ -5,9 +5,7 @@ use ecad_roles::PadRef;
 use ecad_rules::Rules;
 use ecad_shape::Places;
 use ecad_sim::Complex;
-use ecad_vna::{
-    Advice, Curve, Load, OFF, Part, Radio, as_measured, picture, radio, ringing, way,
-};
+use ecad_vna::{Advice, Curve, Load, OFF, Part, Radio, as_measured, overtones, picture, radiates, radio, ringing, way};
 use ecad_wave::dense::Square;
 use ecad_wave::touchstone::ports_by_name;
 use ecad_wave::Touchstone;
@@ -28,6 +26,7 @@ struct Wanted<'a> {
     case: Option<f64>,
     step: Option<f64>,
     tolerances: bool,
+    harmonics: bool,
     /// Inside the chip of a coil, in farads.
     chip: Option<f64>,
 }
@@ -54,6 +53,7 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
             "--step" => wanted.step = Some(number(next("a length in mm")?)?),
             "--chip" => wanted.chip = Some(number(next("the capacitor inside the chip in pF")?)? * 1e-12),
             "--tolerances" => wanted.tolerances = true,
+            "--harmonics" => wanted.harmonics = true,
             _ if o.starts_with("--") => return Err(format!("unknown option {o}").into()),
             _ => wanted.places.push(o),
         }
@@ -318,10 +318,17 @@ fn antenna(
         to = to.max(m.hertz[m.hertz.len() - 1].min(2.2 * middle));
     }
     let case = wanted.case.map(|away| Case::plastic(away, 1.5));
-    let options = Options { from, to, step: wanted.step, case: [case, None], surface: ecad_channel::SURFACE };
+    let options = Options {
+        from,
+        to,
+        step: wanted.step,
+        case: [case, None],
+        surface: ecad_channel::SURFACE,
+        listen: vec![middle],
+    };
     let what = board.nets[a.net.0 as usize].trim_start_matches('/');
     println!("{name} on {what}, for {:.0} to {:.1} MHz{}", band[0] / 1e6, band[1] / 1e6, if is_guess { " (a guess; --band changes it)" } else { "" });
-    let model = Model::new(advisor, board, a, options)?;
+    let model = Model::new(advisor, board, a, options.clone())?;
     model.remarks.iter().for_each(|r| println!("  {r}."));
     let seen = model.solve(&mut |_| true);
     let (at, least) = dip(&seen.hertz, &seen.back);
@@ -340,8 +347,14 @@ fn antenna(
         println!("  It is too {is} for this band: make it about {:.0} % {make}, or match it:", far.abs() * 100.0);
     }
     advise(board, &on);
+    if let Some(f) = seen.far.first() {
+        println!("  {}.", radiates(f, &measured));
+    }
+    if wanted.harmonics {
+        harmonics(advisor, board, a, &options, band)?;
+    }
     if wanted.tolerances {
-        tolerances(advisor, board, a, options, at)?;
+        tolerances(advisor, board, a, &options, at)?;
     }
     println!("  How sure: against published antennas that were measured, the frequency was off by {OFF}.");
     println!("  How deep the match is can't be promised on a small board: a cable or a hand on it is part of the");
@@ -376,10 +389,11 @@ fn advise(board: &Board, on: &Radio) {
 }
 
 /// The same with the insulation as far off as boards are.
-fn tolerances(advisor: &Advisor, board: &Board, a: &Antenna, options: Options, at: f64) -> Result<()> {
+fn tolerances(advisor: &Advisor, board: &Board, a: &Antenna, options: &Options, at: f64) -> Result<()> {
+    let options = Options { listen: Vec::new(), ..options.clone() };
     let mut found = Vec::new();
     for by in [0.95, 1.05] {
-        let mut model = Model::new(advisor, board, a, options)?;
+        let mut model = Model::new(advisor, board, a, options.clone())?;
         model.flat.layers.iter_mut().filter(|l| l.permittivity > 3.0).for_each(|l| l.permittivity *= by);
         let seen: Seen = model.solve(&mut |_| true);
         found.push(dip(&seen.hertz, &seen.back).0);
@@ -389,5 +403,16 @@ fn tolerances(advisor: &Advisor, board: &Board, a: &Antenna, options: Options, a
         (found[0] - at) / 1e6,
         (found[1] - at) / 1e6,
     );
+    Ok(())
+}
+
+/// How well the antenna sends the overtones of its chip, and so how weak those have to be.
+fn harmonics(advisor: &Advisor, board: &Board, a: &Antenna, options: &Options, band: [f64; 2]) -> Result<()> {
+    let middle = (band[0] * band[1]).sqrt();
+    let listen = vec![2.0 * middle, 3.0 * middle];
+    let options = Options { from: 1.9 * middle, to: 3.1 * middle, listen, ..options.clone() };
+    let seen = Model::new(advisor, board, a, options)?.solve(&mut |_| true);
+    println!("  Overtones: a chip makes its frequency two and three times over, too, and the antenna sends them");
+    overtones(&seen.far, band).iter().for_each(|l| println!("    {l}"));
     Ok(())
 }

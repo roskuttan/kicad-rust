@@ -3,7 +3,7 @@
 use crate::find::Antenna;
 use ecad_advice::Advisor;
 use ecad_board::{Board, Layer, NetId};
-use ecad_fields::{Area, Copper, Flat, Post, Run};
+use ecad_fields::{Area, Copper, Far, Flat, Post, Run};
 use ecad_geom::{MM, Nm, Pt, Rect, pt};
 use ecad_poly::{Corners, Fit, PolySet, Polygon, simplify_ring};
 use ecad_rules::Item;
@@ -33,7 +33,7 @@ impl Case {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Options {
     /// The frequencies of interest, in hertz.
     pub from: f64,
@@ -43,6 +43,8 @@ pub struct Options {
     /// Beside the front and the back of the board.
     pub case: [Option<Case>; 2],
     pub surface: Surface,
+    /// Where to tell what goes out into the air, in hertz. That takes some more time.
+    pub listen: Vec<f64>,
 }
 
 /// An antenna with the board around it, ready to be calculated.
@@ -65,6 +67,8 @@ pub struct Seen {
     pub steps: usize,
     /// How much of the signal was not followed to its end, in decibels.
     pub left: f64,
+    /// What goes out into the air, for the frequencies of [`Options::listen`].
+    pub far: Vec<Far>,
 }
 
 const OHMS: f64 = 50.0;
@@ -273,14 +277,17 @@ impl Model {
     /// Follows the fields until nothing is left of them. `goes_on` is asked now and then, with the time in the
     /// fields in seconds.
     pub fn solve(&self, goes_on: &mut dyn FnMut(f64) -> bool) -> Seen {
-        let Options { from, to, .. } = self.options;
+        let (from, to) = (self.options.from, self.options.to);
         let mut run = Run::new(&self.flat.scene(), 0, from, to);
-        run.settle(40.0, goes_on);
+        if !self.options.listen.is_empty() {
+            run.listen(&self.options.listen);
+        }
+        run.settle(if self.options.listen.is_empty() { 40.0 } else { 30.0 }, goes_on);
         const COUNT: usize = 401;
         let hertz: Vec<f64> = (0..COUNT).map(|i| from + (to - from) * i as f64 / (COUNT - 1) as f64).collect();
         let answer = run.answer(&hertz);
         let back = hertz.iter().zip(&answer.out[0]).map(|(&f, &r)| self.at_antenna(f, r)).collect();
-        Seen { hertz, back, cells: run.cells(), steps: answer.steps, left: answer.left }
+        Seen { hertz, back, cells: run.cells(), steps: answer.steps, left: answer.left, far: run.far() }
     }
 
     /// Takes the piece of line off again that lies between the feed and the antenna.

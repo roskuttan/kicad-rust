@@ -7,6 +7,7 @@
 
 mod area;
 mod coil;
+mod far;
 mod flat;
 pub mod grid;
 mod run;
@@ -15,6 +16,7 @@ mod slab;
 
 pub use area::Area;
 pub use coil::{Bar, Coil, Near};
+pub use far::Far;
 pub use flat::{Copper, Flat, Layer};
 pub use grid::{Axis, Fine};
 pub use run::{Answer, Run};
