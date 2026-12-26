@@ -2,7 +2,8 @@
 
 use crate::arm::{name_of, pin_of};
 use crate::esp::{Pad, numbered, pad_of};
-use crate::{Arm, Avr, Esp, EspKind, EspKept, Firmware, Model, Pin, Place, Stm32, Stop};
+use crate::{Arm, Avr, Esp, EspKind, EspKept, Firmware, Frame, Model, Pin, Place, Stm32, Stop};
+use std::sync::Arc;
 
 /// A processor that can run its program here.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -408,6 +409,45 @@ impl Core {
 
     pub fn hear(&mut self, bytes: &[u8]) {
         each!(self, a => a.hear(bytes));
+    }
+
+    /// The frames that it sent over the air since the last time.
+    pub fn sent(&mut self) -> Vec<Frame> {
+        match self {
+            Core::Esp(a) => a.sent(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A frame is on its way to it.
+    pub fn catch(&mut self, frame: Frame) {
+        if let Core::Esp(a) = self {
+            a.catch(frame);
+        }
+    }
+
+    /// Says who is near on the air.
+    pub fn meet(&mut self, near: Arc<[[u8; 6]]>) {
+        if let Core::Esp(a) = self {
+            a.meet(near);
+        }
+    }
+
+    pub fn has_radio(&self) -> bool {
+        matches!(self, Core::Esp(_))
+    }
+
+    /// Whether its program uses Wi-Fi.
+    pub fn is_on_air(&self) -> bool {
+        matches!(self, Core::Esp(a) if a.is_on_air())
+    }
+
+    /// Words in its memory that may be the password of a network with this name.
+    pub fn passwords(&self, name: &[u8]) -> Vec<String> {
+        match self {
+            Core::Esp(a) => a.passwords(name),
+            _ => Vec::new(),
+        }
     }
 
     pub fn sleeps(&self) -> bool {

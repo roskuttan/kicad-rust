@@ -114,6 +114,17 @@ impl Router {
         })
     }
 
+    /// Takes other settings. With another name or password the networks begin anew.
+    pub fn set(&mut self, settings: Settings) {
+        let is_same = settings.name == self.settings.name && settings.password == self.settings.password;
+        self.settings.has_internet = settings.has_internet;
+        if !is_same {
+            let Router { beats, next, free, chance, .. } = *self;
+            *self = Router { beats, next, free, ..Router::new(settings) };
+            self.chance ^= chance << 1;
+        }
+    }
+
     /// The addresses at which it hears.
     pub fn macs(&self) -> impl Iterator<Item = Mac> {
         self.networks.iter().map(|n| n.mac)
@@ -135,6 +146,12 @@ impl Router {
 
     /// Sends what is due up to a moment, and gives everything that is on its way.
     pub fn go_on(&mut self, now: f64) -> Vec<Frame> {
+        // Those from before it was there are left out.
+        let first = (now / BEAT) as u64;
+        if self.beats < first {
+            self.beats = first;
+            self.next = first as f64 * BEAT;
+        }
         while self.next <= now {
             for n in 0..self.networks.len() {
                 self.tell(n, self.next.max(now - BEAT));

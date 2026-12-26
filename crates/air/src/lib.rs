@@ -8,7 +8,8 @@ pub mod router;
 use ecad_mcu::Frame;
 use frames::Mac;
 use net::Net;
-use router::{Router, Settings};
+use router::Router;
+pub use router::Settings;
 
 /// Everything around a board that a Wi-Fi chip can reach.
 pub struct World {
@@ -21,6 +22,12 @@ impl World {
     pub fn new(settings: Settings, begun: f64) -> World {
         let net = Net::new(settings.has_internet, begun);
         World { router: Router::new(settings), net }
+    }
+
+    /// Changes the router. With another name or password it is another one, which all have to join again.
+    pub fn set(&mut self, settings: Settings) {
+        self.net.is_open = settings.has_internet;
+        self.router.set(settings);
     }
 
     /// Hears a frame of a board. `passwords` gives what its program may have as the password for a name.

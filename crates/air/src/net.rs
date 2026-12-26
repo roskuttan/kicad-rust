@@ -23,6 +23,8 @@ const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 2);
 /// The last number of the first address that it gives.
 const FIRST: u8 = 100;
 const HEAD: usize = 14;
+/// So far the simulation may be ahead of the world outside, in seconds. A window runs it a picture at a time.
+const LEAD: f64 = 0.025;
 
 const ARP: [u8; 2] = [8, 6];
 const IP: [u8; 2] = [8, 0];
@@ -533,8 +535,8 @@ impl Net {
         }
         let (real, simulated) = *self.pace.get_or_insert((time::Instant::now(), now));
         let ahead = now - simulated - real.elapsed().as_secs_f64();
-        if ahead > 1e-3 {
-            std::thread::sleep(time::Duration::from_secs_f64(ahead));
+        if ahead > LEAD {
+            std::thread::sleep(time::Duration::from_secs_f64(ahead - LEAD));
         } else if ahead < 0.0 {
             self.pace = Some((time::Instant::now(), now));
         }

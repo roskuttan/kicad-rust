@@ -4,6 +4,7 @@
 //! What happens is worked out step by step and can be changed at any time. Processors run their
 //! real program if they get one that can be run here. Until then, their pins do what a person says.
 
+mod air;
 mod analog;
 mod brain;
 mod build;
@@ -18,6 +19,8 @@ mod web;
 mod wired;
 mod world;
 
+pub use air::{Joins, Wireless};
+pub use ecad_air::Settings as Wifi;
 pub use find::{is_program, programs_near};
 pub use hands::Touch;
 pub(crate) use wired::is_known as is_wired;
@@ -244,6 +247,7 @@ pub struct Live {
     /// What parts feel that aren't devices with a program of their own, and the resistor for it.
     feels: Vec<(u32, Feel, usize)>,
     spins: Vec<Spin>,
+    air: air::Air,
 }
 
 impl Bench<'_> {
@@ -410,6 +414,7 @@ impl Live {
             trace: Trace::default(),
             marks: plan.marks,
             spins,
+            air: air::Air::default(),
         };
         live.watch(&[]);
         for k in 0..live.handles.len() {
@@ -726,8 +731,37 @@ impl Live {
         for light in &mut self.lights {
             (light.amps, light.peak) = (0.0, 0.0);
         }
+        self.spins.iter_mut().for_each(|s| s.begin(start));
+        let end = start + seconds;
+        let mut result = Ok(());
+        while result.is_ok() {
+            let until = self.until_air(end);
+            result = self.stretch(until, &mut last);
+            self.carry();
+            if until >= end {
+                break;
+            }
+        }
+        let taken = self.time() - start;
+        if taken > 0.0 {
+            self.lights.iter_mut().for_each(|l| l.amps /= taken);
+        }
+        let devices = self.host.world.devices.iter().filter_map(|d| d.act.light());
+        for (light, colour) in self.lights.iter_mut().skip(self.lamps.len()).zip(devices) {
+            let most = colour.into_iter().max().unwrap_or(0);
+            light.amps = f64::from(most) / 255.0 * CHIP_LIGHT;
+            light.peak = light.amps;
+            if most > 0 {
+                // Its colour alone, as eyes see it.
+                light.colour = colour.map(|c| (255.0 * (f64::from(c) / f64::from(most)).powf(0.45)) as u8);
+            }
+        }
+        result
+    }
+
+    /// Goes on until a moment. `last` is the one up to which the lights are counted.
+    fn stretch(&mut self, until: f64, last: &mut f64) -> Result<(), String> {
         let Live { host, lamps, lights, watched, trace, spins, .. } = self;
-        spins.iter_mut().for_each(|s| s.begin(start));
         let trace = RefCell::new(trace);
         let begun = Cell::new(trace.borrow().times.len());
         let own: Vec<bool> =
@@ -736,10 +770,10 @@ impl Live {
             let now = circuit.time();
             for (lamp, light) in lamps.iter().zip(lights.iter_mut()) {
                 let amps = circuit.amps(lamp.element, 0).max(0.0);
-                light.amps += amps * (now - last);
+                light.amps += amps * (now - *last);
                 light.peak = light.peak.max(amps);
             }
-            last = now;
+            *last = now;
             spins.iter_mut().for_each(|s| s.follow(circuit));
             if !watched.is_empty() {
                 let trace = &mut **trace.borrow_mut();
@@ -758,22 +792,7 @@ impl Live {
             trace.join(begun.get(), &own, &curves);
             begun.set(trace.times.len());
         };
-        let result = host.run(start + seconds, each, curves).map_err(|e| e.to_string());
-        let taken = self.time() - start;
-        if taken > 0.0 {
-            self.lights.iter_mut().for_each(|l| l.amps /= taken);
-        }
-        let devices = self.host.world.devices.iter().filter_map(|d| d.act.light());
-        for (light, colour) in self.lights.iter_mut().skip(self.lamps.len()).zip(devices) {
-            let most = colour.into_iter().max().unwrap_or(0);
-            light.amps = f64::from(most) / 255.0 * CHIP_LIGHT;
-            light.peak = light.amps;
-            if most > 0 {
-                // Its colour alone, as eyes see it.
-                light.colour = colour.map(|c| (255.0 * (f64::from(c) / f64::from(most)).powf(0.45)) as u8);
-            }
-        }
-        result
+        host.run(until, each, curves).map_err(|e| e.to_string())
     }
 }
 
