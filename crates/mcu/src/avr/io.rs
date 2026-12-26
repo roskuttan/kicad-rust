@@ -262,7 +262,7 @@ impl Avr {
         for (k, pin) in self.pins.iter().enumerate() {
             let is_high = match pin {
                 Pin::High => true,
-                Pin::Low => false,
+                Pin::Low | Pin::Down => false,
                 _ if self.is_watched(k) => has(self.around[k / 8], (k % 8) as u8),
                 Pin::Up => true,
                 Pin::Free => false,

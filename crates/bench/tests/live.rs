@@ -409,14 +409,14 @@ impl Table {
     fn load(&mut self) -> u32 {
         let processors = self.live.processors();
         let [p] = &processors[..] else { panic!("{processors:?}") };
-        assert_eq!((p.name, p.hertz, p.does), ("ATmega328P", 16e6, Doing::Nothing));
+        assert_eq!((p.name, p.hertz, p.does.clone()), ("ATmega328P", 16e6, Doing::Nothing));
         let part = p.part;
         self.live.load(part, &read_firmware(PROGRAM.as_bytes()).unwrap()).unwrap();
         part
     }
 
     fn does(&self) -> Doing {
-        self.live.processors()[0].does
+        self.live.processors()[0].does.clone()
     }
 }
 
@@ -500,4 +500,105 @@ fn a_program_for_something_else_is_refused() {
     assert!(load(other).contains("another kind"));
     let too_long = [[0x0C, 0x94].repeat(20_000)].concat();
     assert_eq!(load(&too_long), "The program has 40000 bytes, and ATmega328P only holds 32768.");
+}
+
+/// A program for an STM32F103: what it does is told in `crates/mcu/tests/stm32.rs`.
+const OTHER_PROGRAM: &str = include_str!("../../mcu/tests/stm32.hex");
+
+/// An STM32F103C8 in an LQFP-48, with its pins only known by their numbers.
+fn pill(boot: &str, quartz: &str) -> Table {
+    let mut nets = [""; 48];
+    for (n, net) in [
+        (1, "+3.3V"), (2, "/TICK"), (5, "/X1"), (6, "/X2"), (7, "/RESET"), (8, "GND"), (9, "+3.3V"),
+        (10, "/DIM"), (14, "/TURN"), (18, "/LAMP"), (23, "GND"), (24, "+3.3V"), (35, "GND"),
+        (36, "+3.3V"), (41, "/BUTTON"), (44, "/BOOT"), (47, "GND"), (48, "+3.3V"),
+    ] {
+        nets[n - 1] = net;
+    }
+    let numbers: Vec<String> = (1..=48).map(|n| n.to_string()).collect();
+    let pads: Vec<_> = (0..48)
+        .map(|i| match nets[i] {
+            "GND" => (&*numbers[i], "GND", "VSS", "power_in"),
+            "+3.3V" => (&*numbers[i], "+3.3V", "VDD", "power_in"),
+            net => (&*numbers[i], net, "", "passive"),
+        })
+        .collect();
+    let (left, right) = if quartz.is_empty() { ("", "") } else { ("/X1", "/X2") };
+    Table::new(&[
+        plug("3.3V"),
+        part("Package_QFP:LQFP-48_7x7mm_P0.5mm", "U1", "STM32F103C8T6", &pads),
+        two("Crystal:Crystal_HC49-4H_Vertical", "Y1", quartz, left, right),
+        capacitor("C1", "100nF", "+3.3V"),
+        resistor("R1", "10k", "/BOOT", boot),
+        two("Button_Switch_THT:SW_PUSH_6mm", "SW2", "Button", "/BUTTON", "GND"),
+        resistor("R2", "220", "/LAMP", "/A"),
+        two("LED_SMD:LED_0805", "D1", "red", "GND", "/A"),
+        resistor("R3", "10k", "/TICK", "GND"),
+        resistor("R4", "10k", "/DIM", "GND"),
+        part(
+            "Potentiometer_THT:Potentiometer_Bourns_3386P_Vertical",
+            "RV1",
+            "10k",
+            &[
+                ("1", "GND", "1", "passive"),
+                ("2", "/TURN", "2", "passive"),
+                ("3", "+3.3V", "3", "passive"),
+            ],
+        ),
+    ])
+}
+
+fn load_other(t: &mut Table) -> u32 {
+    let part = t.live.processors()[0].part;
+    t.live.load(part, &read_firmware(OTHER_PROGRAM.as_bytes()).unwrap()).unwrap();
+    part
+}
+
+#[test]
+fn an_stm32_runs_its_program() {
+    let mut t = pill("GND", "8MHz");
+    let part = load_other(&mut t);
+    t.run(0.02);
+    assert_eq!(t.does(), Doing::Sleeps, "between two interrupts");
+    assert_eq!(t.live.processors()[0].hertz, 72e6);
+    let [up, down] = t.edges("/DIM", 1.6, 0.02);
+    close(period(&up), 1e-3, 1e-6);
+    close(down.iter().find(|d| **d > up[0]).unwrap() - up[0], 250e-6, 1e-4);
+    let [up, _] = t.edges("/TICK", 1.6, 0.02);
+    close(period(&up), 2e-3, 1e-6);
+
+    let knob = t.hand(Touch::Knob);
+    for turned in [0.2, 0.8] {
+        t.live.set(knob, turned);
+        t.run(0.001);
+        t.live.say(part, b"?");
+        t.run(0.003);
+        let part_of = t.volts("/TURN") / t.volts("+3.3V");
+        assert_eq!(t.live.said(part), vec![(part_of * 256.0) as u8]);
+    }
+    assert!(t.live.lights()[0].amps < 1e-6);
+    let button = t.hand(Touch::Button);
+    t.live.set(button, 1.0);
+    t.run(0.02);
+    t.run(0.01);
+    // 3.3 V less 1.8 V of a red light over 220 Ω and what the pin resists.
+    close(t.live.lights()[0].amps, 1.5 / 245.0, 0.1);
+
+    // A write to nowhere ends it.
+    t.live.say(part, b"x");
+    t.run(0.003);
+    let Doing::Lost(why) = t.does() else { panic!("{:?}", t.does()) };
+    assert!(why.contains("0x60000000"), "{why}");
+}
+
+#[test]
+fn an_stm32_without_a_quartz_or_with_a_wrong_jumper() {
+    let mut t = pill("GND", "");
+    load_other(&mut t);
+    t.run(0.03);
+    assert_eq!(t.live.processors()[0].hertz, 8e6);
+    let mut t = pill("+3.3V", "8MHz");
+    load_other(&mut t);
+    t.run(0.03);
+    assert_eq!(t.does(), Doing::Other);
 }
