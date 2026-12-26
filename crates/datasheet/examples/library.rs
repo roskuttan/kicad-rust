@@ -122,6 +122,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut libraries: BTreeMap<String, usize> = BTreeMap::new();
     let mut taken: HashSet<String> = HashSet::new();
     let root = Path::new(&folder);
+    if root.join("symbols").exists() {
+        return Err(format!("{folder} has libraries already: give a new folder").into());
+    }
     let packages = root.join("footprints/Sheet_Packages.pretty");
     std::fs::create_dir_all(&packages)?;
     // Two packages can differ only in what their names don't say, such as the leads.
@@ -145,9 +148,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &format!("{}\t{}\t{}\t{}\n", f.sheet, p.symbol.name, p.package, p.open.join("; "));
             continue;
         };
-        let first = f.group.split(" / ").next().unwrap_or_default();
+        let first = f.group.split(" /").next().unwrap_or_default();
         let group: String =
-            first.replace('&', " ").split_whitespace().collect::<Vec<_>>().join("_");
+            first.replace(['&', ','], " ").split_whitespace().collect::<Vec<_>>().join("_");
         let library = format!("Renesas_{}", if group.is_empty() { "Other" } else { &group });
         let name = p.symbol.name.replace('/', "-");
         if !taken.insert(name.clone()) {

@@ -437,3 +437,42 @@ fn old_codes_of_packages() {
     assert_eq!(crate::book::find("FP-16DAV").map(|o| o.sizes), new);
     assert_eq!(crate::book::find("FP-16DA").map(|o| o.sizes), new);
 }
+
+/// A table of sizes in sheets of memory chips: letter and first value in one cell, three values in
+/// one wide cell, and a value with its old one still there.
+#[test]
+fn sizes_in_joined_cells() {
+    let table = |rows: &[&str]| {
+        let line = |t: &str| vec![crate::table::Line { text: t.trim().to_owned(), base: 0.0 }];
+        crate::table::Table {
+            page: 1,
+            area: kurbo::Rect::ZERO,
+            rows: rows.iter().map(|r| r.split('|').map(line).collect()).collect(),
+            columns: vec![0.0; rows[0].split('|').count() + 1],
+        }
+    };
+    let read = |rows: &[&str]| {
+        let all = crate::outline::letters(&table(rows)).unwrap();
+        all.into_iter().map(|(n, s)| (n, [s.min, s.nominal, s.max])).collect::<Vec<_>>()
+    };
+    let sizes = read(&[
+        "SYMBOL MIN | NOM | MAX | NOTE",
+        "A 0.45 | 0.55 | 0.60 |",
+        "b 0.35 | 0.40 | 0.48 | 4",
+        "D 4.90 | 5.00 | 5.10 |",
+        "E 7.70 | | 8.108.26 |",
+        "e 1.27 BSC | e 1.27 BSC | e 1.27 BSC |",
+    ]);
+    let of = |n: &str| sizes.iter().find(|s| s.0 == n).map(|s| s.1);
+    assert_eq!(of("A"), Some([0.45, 0.55, 0.6]));
+    assert_eq!(of("e"), Some([1.27; 3]));
+    assert_eq!(of("E"), None);
+    let sizes = read(&[
+        "SYMBOL | MIN | NOM | MAX",
+        "A | 0.80 | - | 1.00",
+        "b | 0.35 | 0.40 | 0.48",
+        "D | 5.90 6.00 6.10 | 5.90 6.00 6.10 | 5.90 6.00 6.10",
+        "E | 7.90 | 8.00 | 8.10",
+    ]);
+    assert_eq!(sizes[1], ("D".to_owned(), [5.9, 6.0, 6.1]));
+}

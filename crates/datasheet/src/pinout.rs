@@ -15,6 +15,8 @@ pub struct Pinout {
     /// How many are at each side, from that with pin 1 on. A part with two sides has none at the
     /// second and the fourth, and one with balls has none at all.
     pub sides: [usize; 4],
+    /// Where it is on the page: its first pin.
+    pub at: Point,
     /// What is written near it: often the name of the package.
     pub title: String,
 }
@@ -448,7 +450,7 @@ fn read_rows(page: &Page, number: usize, is_strict: bool) -> Vec<Pinout> {
         // At least most of them need a name.
         let named = pins.iter().filter(|p| !p.1.is_empty()).count();
         if named * 3 >= pins.len() * 2 {
-            out.push(Pinout { page: number, pins, sides: counts, title });
+            out.push(Pinout { page: number, pins, sides: counts, at: first.start(), title });
         }
     }
     out

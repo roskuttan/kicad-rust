@@ -333,7 +333,17 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
     sizes.extend(more);
     let mut out: Vec<Ready> = Vec::new();
     let read = part::read(pages);
-    let has_one = read.len() == 1 && has_one_pinout(pages);
+    // Drawings of one number of pins, each for another package, none with a name of a part above.
+    let is_alike = read.iter().filter(|p| p.sides.is_some()).all(|p| {
+        let count = |p: &Part| p.pins.iter().filter(|(p, _)| p.number != "EP").count();
+        let others = || read.iter().filter(|q| q.sides.is_some() && !std::ptr::eq(*q, p));
+        !p.package.is_empty()
+            && !names_in(&p.title)
+                .iter()
+                .any(|m| names.iter().any(|n| m.starts_with(&n[..n.len().min(4)])))
+            && others().all(|q| count(q) == count(p) && q.package != p.package)
+    });
+    let has_one = is_alike || read.len() == 1 && has_one_pinout(pages);
     for part in read {
         let is_for_all = has_one && part.sides.is_some();
         let mut mine: Vec<String> = names_in(&part.title);

@@ -12,7 +12,8 @@ pub enum Sure {
     Both,
     OnlyTable,
     OnlyDrawing,
-    /// The drawing has its number, and a table without numbers has its name.
+    /// The drawing has its number, and a table without numbers has its name. Or another drawing shows
+    /// the same.
     Named,
     /// They differ. The drawing was taken; this is what the table says.
     Differ(String),
@@ -292,11 +293,18 @@ fn names_of(p: &Part) -> Vec<String> {
 pub fn read(pages: &[crate::Page]) -> Vec<Part> {
     let (lists, mut told) = crate::pins::read(pages);
     told.extend(crate::pins::identified(pages));
-    let drawings: Vec<Pinout> =
+    let mut drawings: Vec<Pinout> =
         pages.iter().enumerate().flat_map(|(i, p)| crate::pinout::all(p, i + 1)).collect();
+    for (_, name) in drawings.iter_mut().flat_map(|d| &mut d.pins) {
+        // Small letters leave room: `1 A 1`.
+        let pieces: Vec<&str> = name.split(' ').collect();
+        if pieces.len() > 1 && name.len() < 8 && pieces.iter().all(|p| p.len() < 3) {
+            *name = pieces.concat();
+        }
+    }
     let mut out = parts(&lists, &told, &drawings);
     let truth = crate::truth::read(pages);
-    out.iter_mut().for_each(|p| confirm(p, &truth, pages));
+    out.iter_mut().for_each(|p| confirm(p, &truth, pages, &drawings));
     out.iter_mut().for_each(ports);
     for (pin, _) in out.iter_mut().flat_map(|p| &mut p.pins) {
         if let Some(name) = without_words(&pin.name) {
@@ -361,13 +369,35 @@ fn ports(part: &mut Part) {
 
 /// Logic parts often have no list of pins. The table of functions names them once more, and the
 /// supply has to be on another page too.
-fn confirm(part: &mut Part, truth: &[Told], pages: &[crate::Page]) {
+fn confirm(part: &mut Part, truth: &[Told], pages: &[crate::Page], drawings: &[Pinout]) {
     let is_elsewhere = |name: &str| {
         let others = pages.iter().enumerate().filter(|(i, _)| !part.pages.contains(&(i + 1)));
         others.flat_map(|(_, p)| &p.words).any(|w| w.text.eq_ignore_ascii_case(name))
     };
+    // Another drawing of the part, for another package, a part with the same pins, or in a circuit.
+    let mine: Vec<(String, String)> =
+        part.pins.iter().map(|(p, _)| (p.number.clone(), plain(&p.name))).collect();
+    let same = |d: &&Pinout| -> usize {
+        let is_mine = |(n, name): &&(String, String)| {
+            !name.is_empty() && mine.iter().any(|(m, own)| m == n && *own == plain(name))
+        };
+        d.pins.iter().filter(is_mine).count()
+    };
+    let count = mine.iter().filter(|p| p.0 != "EP").count();
+    let alike: Vec<&Pinout> =
+        drawings.iter().filter(|d| d.pins.len() == count && same(d) * 2 > count).collect();
+    let is_again = |number: &str, name: &str| {
+        let mut at: Vec<(usize, kurbo::Point)> = Vec::new();
+        for d in &alike {
+            let has = d.pins.iter().any(|(n, m)| n == number && plain(m) == plain(name));
+            let is_new = !at.iter().any(|(p, a)| *p == d.page && (*a - d.at).hypot() < 20.0);
+            if has && is_new {
+                at.push((d.page, d.at));
+            }
+        }
+        !name.is_empty() && at.len() > 1
+    };
     // Logic parts have their supply at the last pin and the ground at the last of the first side.
-    let count = part.pins.len();
     let is_two = part.sides.is_some_and(|s| s[1] == 0);
     let is_usual = |number: &str, name: &str| {
         let name = name.to_uppercase();
@@ -392,6 +422,8 @@ fn confirm(part: &mut Part, truth: &[Told], pages: &[crate::Page]) {
             && (is_elsewhere(&pin.name) || is_usual(&pin.number, &pin.name))
         {
             *sure = Sure::Named;
+        } else if is_again(&pin.number, &pin.name) {
+            *sure = Sure::Named;
         }
     }
 }
@@ -403,7 +435,8 @@ fn metal_text(pages: &[crate::Page]) -> Vec<String> {
         let lines = crate::outline::lines(page);
         for (i, (_, line)) in lines.iter().enumerate() {
             let low = line.to_lowercase();
-            let is_metal = ["exposed", "thermal pad", "die pad", "epad", "heat sink"].iter();
+            let is_metal =
+                ["exposed", "thermal pad", "metal pad", "die pad", "epad", "heat sink"].iter();
             if is_metal.clone().any(|w| low.contains(w)) {
                 // A sentence goes on in the next lines.
                 let more = lines[i..].iter().take(3).map(|l| l.1.as_str());
@@ -426,9 +459,31 @@ fn connect_metal(part: &mut Part, text: &[String]) {
         let to = at + words[at..].iter().take(12).position(|w| *w == "to")?;
         let near =
             words[to + 1..].iter().take(6).map(|w| w.trim_matches(['.', ',', '(', ')', ';']));
-        let mut near = near.map(|w| if w.eq_ignore_ascii_case("ground") { "GND" } else { w });
+        // `Ground` is the only pin that is one, where none has the name `GND`.
+        let mut ground = names.iter().filter(|n| {
+            let n = n.to_uppercase();
+            n.ends_with("GND") || n.ends_with("VSS") || n == "V-"
+        });
+        let only = ground.next().filter(|a| ground.all(|b| b == *a));
+        let ground = only.map_or("GND", |n| n.as_str());
+        let mut near = near.map(|w| if w.eq_ignore_ascii_case("ground") { ground } else { w });
         near.find_map(|w| names.iter().find(|n| !w.is_empty() && plain(n) == plain(w)).cloned())
     };
+    let is_loose = |t: &String| {
+        let low = t.to_lowercase();
+        let from = ["pad", "slug", "paddle"].iter().filter_map(|w| low.find(w)).min();
+        from.is_some_and(|at| {
+            let near: String = low[at..].chars().take(100).collect();
+            ["not electrically connected", "not internally connected"]
+                .iter()
+                .any(|w| near.contains(w))
+        })
+    };
+    if text.iter().any(is_loose) {
+        // Nothing inside: it only has to be soldered.
+        part.metal = Some("EP".to_owned());
+        return;
+    }
     let Some(name) = text.iter().find_map(find) else { return };
     let same = part.pins.iter().find(|p| p.0.name == name && p.0.number != "EP");
     let kind = same.map(|p| p.0.kind);

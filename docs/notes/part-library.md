@@ -3,6 +3,7 @@
 - Goal: a very large library inside the app, no service of another company, fast search or an easy way to add everything missing. Only ship data whose licence allows it.
 - On main 2026-12-25 (kicad-rust pull request 65): `crates/library/data/parts.pack`, 22,946 symbols and 15,476 footprints of KiCad's libraries (CC-BY-SA 4.0 with exception; licence and credits beside it). KiCad need not be installed. Not in the pack: 3D models, `Simulation_SPICE.sp`, ids inside footprints.
 - Code: `ecad_library::pack::built_in()`; `Libraries::for_project` includes it (`Places.built_in`); search in `search.rs` (`Searchable`, `Query`). A wrong digit is never accepted as a typing error.
+- Our own parts, made from data sheets: `crates/library/data/sheets.pack`, see [datasheets](datasheets.md). `pack::built_in()` has both, `pack::of_kicad()` only KiCad's, which is what to compare with.
 - Rebuild the pack: `cargo run --release -p xtask --features pack -- pack SYMBOLS FOOTPRINTS` with clones of gitlab.com/kicad/libraries. It compares every part with its source.
 - Crate `ecad-package`: datasheet dimensions to a footprint (PR 68). Check: `ECAD_PACKAGE_DATA=<kicad-footprint-generator>/data/package`, ignored test `against_kicad`; 522 of 533 have the same pads as KiCad's.
 - Same crate, PR 74: pasted pin table to a symbol (`PinTable::read`, `Symbol{..}.make()`). Pin kinds come from names learned from KiCad's own parts (`examples/learn.rs`): with half the libraries held back, 58 % of pins had a known name and 92 % of those were right. Unknown ones must be shown to the user.
