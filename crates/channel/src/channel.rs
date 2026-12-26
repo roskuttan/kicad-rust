@@ -3,7 +3,7 @@
 use ecad_advice::Advisor;
 use ecad_advice::wiring::{Barrel, Joint, Wiring};
 use ecad_board::{Board, NetId};
-use ecad_geom::Nm;
+use ecad_geom::{Nm, Pt};
 use ecad_roles::{Kind, NetKind, PadRef};
 use ecad_signal::Place;
 use ecad_signal::current::PLATING;
@@ -38,6 +38,9 @@ pub struct Without {
     pub parts: Vec<u32>,
     /// What holes have beyond the tracks at them, as if it were drilled out.
     pub stubs: bool,
+    /// Stretches from one of these points to the other, as if they were not there. For copper that is no
+    /// line, such as an antenna.
+    pub tracks: Vec<[Pt; 2]>,
 }
 
 /// The circuit of a signal: of one net, of a pair, or of several nets with small parts between them.
@@ -88,6 +91,11 @@ impl Channel {
         let mut stretches = Vec::with_capacity(wiring.stretches.len());
         let mut kinds: HashMap<(Place, Vec<Nm>), Option<usize>> = HashMap::new();
         for s in &wiring.stretches {
+            let [a, b] = s.points[0];
+            if without.tracks.iter().any(|t| *t == [a, b] || *t == [b, a]) {
+                stretches.push(None);
+                continue;
+            }
             let key = (s.place, s.sizes.clone());
             let kind = *kinds.entry(key).or_insert_with(|| {
                 let line = Line::of(&advisor.lines, &s.place, &s.sizes, surface)?;
@@ -159,13 +167,14 @@ impl Channel {
     }
 }
 
-fn is_small(kind: Kind) -> bool {
+/// Parts that a signal goes through or past.
+pub fn is_small(kind: Kind) -> bool {
     use Kind::*;
     matches!(kind, Resistor | Capacitor | Inductor | Ferrite | Fuse | Jumper | NetTie | Protection | Diode)
 }
 
 /// A small part with what every real one has besides its value.
-fn branch(kind: Kind, value: Option<f64>) -> Option<Branch> {
+pub fn branch(kind: Kind, value: Option<f64>) -> Option<Branch> {
     let value = value.filter(|v| *v >= 0.0);
     // Those that nobody gave a value are what is usual in the way of a fast signal.
     let value = match kind {
