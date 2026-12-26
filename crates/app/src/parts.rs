@@ -555,6 +555,11 @@ impl App {
         self.hover(None);
     }
 
+    /// Whether a part or a footprint is being chosen.
+    pub fn is_choosing_part(&self) -> bool {
+        self.chooser.is_some()
+    }
+
     /// Whether the libraries are still being read.
     pub fn is_reading_libraries(&self) -> bool {
         self.shelves.symbols.coming.is_some() || self.shelves.footprints.coming.is_some()

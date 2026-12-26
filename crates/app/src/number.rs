@@ -54,6 +54,14 @@ impl App {
         all.map(|r| (r.from.as_str(), r.to.as_str())).collect()
     }
 
+    /// Numbers the parts that have none, without a question.
+    pub(crate) fn number_new_parts(&mut self) {
+        self.number_parts();
+        if let Some(page) = self.numbering.take().filter(|n| n.which == Renumber::New) {
+            self.give_numbers(&page);
+        }
+    }
+
     fn give_numbers(&mut self, page: &Numbering) {
         let mut touched = Vec::new();
         self.change_design("Number the parts", |all, _| {

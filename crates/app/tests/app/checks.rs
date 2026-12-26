@@ -99,7 +99,9 @@ fn what_is_fine_on_a_board_stays_fine() {
     let holes = |p: &mut Person| {
         p.hears_of_mistakes();
         let found = p.app.checks.found().unwrap().iter().enumerate();
-        let near = |f: &ecad_app::checks::Finding| f.kind.title() == "Drilled hole too close to other hole";
+        let near = |f: &ecad_app::checks::Finding| {
+            f.kind.title() == "Drilled hole too close to other hole"
+        };
         found.filter(|(_, f)| near(f)).map(|(i, f)| (i, f.at)).collect::<Vec<_>>()
     };
     let all = holes(&mut p);

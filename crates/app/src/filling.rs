@@ -208,6 +208,9 @@ impl App {
 
     /// What is going on in the background and is worth waiting for.
     pub(crate) fn work_note(&self) -> Option<String> {
+        if let Some(now) = self.whole_progress().filter(|_| !self.guide.shown || !self.panels) {
+            return Some(format!("{}, {}", now.title, now.time));
+        }
         if self.tidying.is_some() {
             return Some("Tidying up the page…".to_owned());
         }

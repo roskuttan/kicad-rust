@@ -197,13 +197,6 @@ impl App {
         self.look_at_layouts();
     }
 
-    /// The same, and with the tracks of the best layout even if only some parts are placed.
-    pub(crate) fn place_and_route(&mut self) {
-        self.layouts = Layouts::default();
-        self.place_all();
-        self.layouts.gets_tracks = true;
-    }
-
     pub(crate) fn shows_layouts(&self) -> bool {
         self.layouts.due.is_some()
             || self.layouts.running.is_some()
