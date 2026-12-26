@@ -164,11 +164,16 @@ impl Board {
         true
     }
 
-    /// Reads again what an edit of variants changes besides the footprints.
+    /// Reads again what an edit can change besides the items.
     pub(crate) fn read_head(&mut self) {
         let root = self.doc.root();
         if let Some(v) = self.doc.find(root, "version").and_then(|n| self.doc.arg(n, 0)) {
             self.version = self.doc.raw(v).parse().unwrap_or(self.version);
+        }
+        let general = self.doc.find(root, "general");
+        let thickness = general.and_then(|n| self.doc.find(n, "thickness"));
+        if let Some(t) = thickness.and_then(|n| self.doc.arg(n, 0)) {
+            self.thickness = ecad_geom::parse_mm(self.doc.raw(t)).unwrap_or(self.thickness);
         }
         let list = self.doc.find(root, "variants");
         self.listed_variants = list.map_or(Vec::new(), |n| listed(&self.doc, n));

@@ -13,8 +13,8 @@ use ecad_shape::closed::{board_area, courtyard};
 /// it is a whole board's thickness away.
 const FAST_PAIR: f64 = 300.0;
 /// The same for lines on their own that have to have an impedance. On two layers they would be
-/// 3 mm wide.
-const FAST_LINE: f64 = 800.0;
+/// 3 mm wide. The impedance of slower ones is hardly seen on a track that fits on a board.
+pub(crate) const FAST_LINE: f64 = 800.0;
 /// A chip with a field of so many pins has more supply pins than tracks can feed.
 const MANY: usize = 100;
 /// How much larger than its parts a new board becomes.
@@ -106,6 +106,13 @@ impl Needs {
     /// The fewest layers that are enough for everything.
     pub fn layers(&self) -> usize {
         self.all.iter().map(|n| n.layers).max().unwrap_or(2)
+    }
+
+    /// Whether there are signals fast enough for the impedance of their tracks to count.
+    pub fn has_ohms(&self) -> bool {
+        let needs = self.buses.iter().map(|b| b.needs());
+        let mut fast = needs.filter(|n| n.edge <= FAST_LINE);
+        fast.any(|n| n.pair.is_some() || n.single.is_some()) || self.buses.contains(&Bus::Ddr)
     }
 
     /// How many of `layers` get tracks.

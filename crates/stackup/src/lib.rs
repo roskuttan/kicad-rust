@@ -14,6 +14,6 @@ mod write;
 pub use builds::{Build, Ply};
 pub use fields::{Field, fields};
 pub use needs::{Need, Needs};
-pub use offer::{Choice, Offer, offer, offer_for};
+pub use offer::{Choice, MOST, Offer, offer, offer_for, usual};
 pub use order::{Goal, Purpose, best, cost, planned, purposes};
-pub use write::with_layers;
+pub use write::{stackup, with_layers};

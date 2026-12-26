@@ -43,6 +43,7 @@ ecad-parts.workspace = true
 ecad-render.workspace = true
 ecad-intent.workspace = true
 ecad-shape.workspace = true
+ecad-stackup.workspace = true
 ecad-signal.workspace = true
 ecad-sim.workspace = true
 ecad-simulate.workspace = true

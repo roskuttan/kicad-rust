@@ -2,6 +2,7 @@ use crate::route::follow;
 use ecad_board::{BLANK, Board};
 use ecad_compute::{Choice, Compute};
 use ecad_erc::{Settings, Severity};
+use ecad_finish::Wish;
 use ecad_library::Libraries;
 use ecad_schematic::Design;
 use std::path::{Path, PathBuf};
@@ -11,11 +12,11 @@ use std::time::Duration;
 /// The folder for the files, next to the board.
 const FOLDER: &str = "fabrication";
 
-/// `ecad make SCHEMATIC [-o BOARD] [--to FOLDER] [--seconds N] [--anyway]`
+/// `ecad make SCHEMATIC [-o BOARD] [--to FOLDER] [--layers N] [--seconds N] [--anyway]`
 pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
     let schematic = Path::new(schematic);
     let (mut path, mut folder, mut seconds) = (schematic.with_extension("kicad_pcb"), None, None);
-    let mut anyway = false;
+    let (mut anyway, mut layers) = (false, None);
     let mut options = options.iter();
     while let Some(o) = options.next() {
         let mut next = || options.next().ok_or(format!("expected something after {o}"));
@@ -23,6 +24,7 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
             "-o" => path = PathBuf::from(next()?),
             "--to" => folder = Some(PathBuf::from(next()?)),
             "--seconds" => seconds = Some(Duration::from_secs(next()?.parse()?)),
+            "--layers" => layers = Some(crate::layers::number(next()?)?),
             "--anyway" => anyway = true,
             _ => return Err(format!("unknown option {o}").into()),
         }
@@ -41,8 +43,11 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
     let is_new = !path.exists();
     let board = if is_new { Board::open_as(&path, BLANK)? } else { Board::open(&path)? };
     let compute = Compute::new(Choice::default());
-    let (built, is_stopped) =
-        follow(seconds, |watch| ecad_finish::build(&design, board, &libraries, &compute, watch));
+    let update = ecad_update::Options::default();
+    let wish = Wish { update: &update, anew: false, layers, show: &|_| {} };
+    let (built, is_stopped) = follow(seconds, |watch| {
+        ecad_finish::build_with(&design, board, &libraries, wish, &compute, watch)
+    });
     let built = built?;
     let board = &built.board;
     std::fs::write(&path, board.doc.write(Default::default()))?;

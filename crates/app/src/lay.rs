@@ -59,7 +59,7 @@ type Answer = Receiver<Result<Found, EditError>>;
 /// The layouts, the best one first.
 struct Found {
     all: Vec<Layout>,
-    /// How many copper layers the board got and why, if it got more than usual.
+    /// How many copper layers the board got and why, if that was open.
     layers: Option<String>,
 }
 
@@ -238,7 +238,7 @@ impl App {
                 let own = Board::clone(&board);
                 drop(board);
                 let own = if is_new { marked(own) } else { own };
-                let own = match ready(own, &drawn, is_new) {
+                let own = match ready(own, &drawn, is_new, None) {
                     Ok(own) => own,
                     Err(e) => {
                         let _ = send.send(Err(e));

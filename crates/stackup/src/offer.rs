@@ -1,13 +1,14 @@
 //! The layer stacks that a board could have, and what speaks for and against each.
 
 use crate::builds::Build;
-use crate::needs::Needs;
-use crate::order::{Goal, Purpose, best};
+use crate::needs::{FAST_LINE, Needs};
+use crate::order::{Goal, Purpose, best, planned};
 use ecad_board::{Board, Layer};
 use ecad_geom::{MM, Nm};
 use ecad_intent::Bus;
 use ecad_roles::Roles;
 use ecad_signal::{Lines, Place};
+use std::cmp::Ordering;
 use std::ops::RangeInclusive;
 
 /// Most boards, and those of all makers' cheapest offers.
@@ -21,8 +22,6 @@ const SUPPLIES: [usize; 2] = [1, 2];
 const BESIDE: Nm = 200_000;
 /// Between the tracks of a pair.
 const PAIR_GAP: Nm = 150_000;
-/// The impedance of slower signals is hardly seen on tracks as long as a board, in picoseconds.
-const FAST: f64 = 800.0;
 const WIDTHS: RangeInclusive<Nm> = 60_000..=5_000_000;
 
 /// One way to build the board.
@@ -35,24 +34,35 @@ pub struct Choice {
     pub why: String,
     /// What gets worse than with the best one. Empty if nothing does.
     pub loses: Vec<String>,
+    /// Tracks have an impedance to meet, so the maker has to keep to the heights.
+    pub is_controlled: bool,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, Debug)]
 pub struct Offer {
     /// From few to many layers.
     pub choices: Vec<Choice>,
     /// The place of the one to take.
     pub best: usize,
+    pub needs: Needs,
+    thickness: f64,
 }
+
+/// The most layers that there are builds for.
+pub const MOST: usize = 18;
 
 impl Offer {
     pub fn best(&self) -> &Choice {
         &self.choices[self.best]
     }
 
-    /// The one with so many copper layers.
-    pub fn with(&self, layers: usize) -> Option<&Choice> {
-        self.choices.iter().find(|c| c.order.len() == layers)
+    /// The one with so many copper layers, also if there are more than anybody would propose.
+    /// Copper layers come in pairs, up to [`MOST`].
+    pub fn with(&self, layers: usize) -> Choice {
+        let layers = layers.next_multiple_of(2).clamp(2, MOST);
+        let known = self.choices.iter().find(|c| c.layers() == layers).cloned();
+        let more = || Some(judged(&self.needs, choose(&self.needs, layers, self.thickness)?, self.best()));
+        known.or_else(more).unwrap_or_else(|| self.best().clone())
     }
 }
 
@@ -85,6 +95,11 @@ impl Choice {
         }
     }
 
+    /// Whether tracks lie on tracks, with no plane between.
+    fn is_crowded(&self) -> bool {
+        self.layers() > 2 && self.order.windows(2).any(|w| w == [Purpose::Tracks; 2])
+    }
+
     /// From a track on the front to the plane below it, in millimetres.
     fn height(&self) -> f64 {
         let below = (1..self.order.len()).find(|&i| self.order.len() < 4 || self.order[i] != Purpose::Tracks);
@@ -94,29 +109,47 @@ impl Choice {
 
 /// What a board could be made of. All parts have to be on it already; their places don't matter.
 pub fn offer(board: &Board, roles: &Roles) -> Offer {
-    offer_for(&Needs::of(board, roles), f64::from(board.thickness) / f64::from(MM))
+    offer_for(Needs::of(board, roles), f64::from(board.thickness) / f64::from(MM))
 }
 
-/// The same for needs that are known, and boards of a thickness in millimetres.
-pub fn offer_for(needs: &Needs, thickness: f64) -> Offer {
+/// What a maker builds a board of when nobody asks for anything else. The layers stay what they are.
+/// `None` if there is no such build.
+pub fn usual(board: &Board) -> Option<Choice> {
+    let order: Vec<Purpose> = planned(board).into_iter().map(|p| p.1).collect();
+    let builds = Build::with(order.len(), f64::from(board.thickness) / f64::from(MM));
+    let build = builds.into_iter().find(|b| b.is_usual)?;
+    let why = format!("{} builds {} layers as {} if nobody asks", build.maker, order.len(), build.name);
+    Some(Choice { order, build, why, loses: Vec::new(), is_controlled: true })
+}
+
+/// Like [`offer`], for needs that are known, and boards of a thickness in millimetres.
+pub fn offer_for(needs: Needs, thickness: f64) -> Offer {
     let thickness = if thickness > 0.1 { thickness } else { THICKNESS };
-    let wanted = needs.layers();
-    let most = (wanted + 2).max(6);
-    let mut choices: Vec<Choice> =
-        (2..=most).step_by(2).filter_map(|n| choose(needs, n, thickness)).collect();
+    let wanted = needs.layers().min(MOST);
+    let numbers = (2..=(wanted + 2).clamp(6, MOST)).step_by(2);
+    let choices: Vec<Choice> = numbers.filter_map(|n| choose(&needs, n, thickness)).collect();
     let best = choices.iter().position(|c| c.layers() >= wanted).unwrap_or(choices.len() - 1);
-    let (ideal, lines) = (choices[best].clone(), choices[best].lines());
-    for (i, c) in choices.iter_mut().enumerate() {
-        c.why = match i.cmp(&best) {
-            std::cmp::Ordering::Equal => reason(needs, c.layers()),
-            std::cmp::Ordering::Greater => "Costs more, and nothing on this board needs it".to_owned(),
-            std::cmp::Ordering::Less => "Cheaper, but some things get worse".to_owned(),
-        };
-        if i < best {
-            c.loses = loses(needs, c, &ideal, &lines);
+    let ideal = choices[best].clone();
+    let choices = choices.into_iter().map(|c| judged(&needs, c, &ideal)).collect();
+    Offer { choices, best, needs, thickness }
+}
+
+/// Says what speaks for and against a choice.
+fn judged(needs: &Needs, mut choice: Choice, ideal: &Choice) -> Choice {
+    choice.why = match choice.layers().cmp(&ideal.layers()) {
+        Ordering::Equal => reason(needs, choice.layers()),
+        Ordering::Greater if needs.is_fast && ideal.height() > 2.0 * choice.height() => {
+            let times = ideal.height() / choice.height();
+            format!("costs more; radiates about {times:.0} times less, but nothing here needs that")
         }
-    }
-    Offer { choices, best }
+        Ordering::Greater => "costs more, and nothing on this board needs it".to_owned(),
+        Ordering::Less => {
+            choice.loses = loses(needs, &choice, ideal);
+            let end = if choice.loses.is_empty() { "and about as good" } else { "but some things get worse" };
+            format!("cheaper, {end}")
+        }
+    };
+    choice
 }
 
 /// The best order and build with so many layers.
@@ -132,7 +165,8 @@ fn choose(needs: &Needs, layers: usize, thickness: f64) -> Option<Choice> {
         let Some((order, cost)) = best(&build, &goal) else { continue };
         let cost = cost + if build.is_usual { 0.0 } else { UNUSUAL };
         if found.as_ref().is_none_or(|f| cost < f.1) {
-            found = Some((Choice { order, build, why: String::new(), loses: Vec::new() }, cost));
+            let (why, loses, is_controlled) = (String::new(), Vec::new(), needs.has_ohms());
+            found = Some((Choice { order, build, why, loses, is_controlled }, cost));
         }
     }
     found.map(|f| f.0)
@@ -146,7 +180,7 @@ fn reason(needs: &Needs, layers: usize) -> String {
 }
 
 /// What gets worse with fewer layers than the best has.
-fn loses(needs: &Needs, choice: &Choice, ideal: &Choice, ideal_lines: &Lines) -> Vec<String> {
+fn loses(needs: &Needs, choice: &Choice, ideal: &Choice) -> Vec<String> {
     let mut out = Vec::new();
     let (height, near) = (choice.height(), ideal.height());
     if needs.is_fast && height > 2.0 * near {
@@ -155,7 +189,7 @@ fn loses(needs: &Needs, choice: &Choice, ideal: &Choice, ideal_lines: &Lines) ->
             height / near
         ));
     }
-    let lines = choice.lines();
+    let (lines, ideal_lines) = (choice.lines(), ideal.lines());
     let width = |c: &Choice, lines: &Lines, bus: Bus| {
         let needs = bus.needs();
         let place = c.place(0);
@@ -166,9 +200,9 @@ fn loses(needs: &Needs, choice: &Choice, ideal: &Choice, ideal_lines: &Lines) ->
         }
     };
     // One example is enough: they all suffer alike.
-    let fast = needs.buses.iter().filter(|b| b.needs().edge <= FAST);
+    let fast = needs.buses.iter().filter(|b| b.needs().edge <= FAST_LINE);
     let example = fast.copied().find_map(|bus| {
-        let (here, there) = (width(choice, &lines, bus)?, width(ideal, ideal_lines, bus)??);
+        let (here, there) = (width(choice, &lines, bus)?, width(ideal, &ideal_lines, bus)??);
         let name = bus.needs().name;
         let there = there as f64 * 1e-6;
         match here.map(|h| h as f64 * 1e-6) {
@@ -182,6 +216,9 @@ fn loses(needs: &Needs, choice: &Choice, ideal: &Choice, ideal_lines: &Lines) ->
     let is_open = needs.all.iter().filter(|n| n.tracks > tracks);
     if let Some(need) = is_open.max_by_key(|n| n.tracks) {
         out.push(format!("Some connections may stay open: {tracks} layers have tracks, but it takes {}", need.tracks));
+    }
+    if needs.is_fast && choice.is_crowded() && !ideal.is_crowded() {
+        out.push("Two layers with tracks lie on each other with no plane between, so signals disturb each other".to_owned());
     }
     let has_supply = |c: &Choice| c.order.contains(&Purpose::Supply);
     if needs.is_hungry && !has_supply(choice) {

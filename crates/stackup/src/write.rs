@@ -3,17 +3,20 @@
 use crate::builds::{MASK, Ply, is_soft};
 use crate::offer::Choice;
 use crate::order::Purpose;
-use ecad_board::{Board, Layer};
+use ecad_board::{Board, Layer, set_stackup};
+use ecad_geom::{MM, Nm};
 use ecad_sexpr::{Doc, NodeId};
 
-/// Copper takes the mask on it to this loss, as KiCad's list of masks has it.
+/// As KiCad's list of masks has it.
 const MASK_LOSS: f64 = 0.02;
 
 /// The same board with the layers of a choice. Its inner layers are replaced, so there must not be
-/// anything on them yet. `is_controlled` tells the maker that tracks have an impedance to meet.
-pub fn with_layers(board: &Board, choice: &Choice, is_controlled: bool) -> Board {
+/// anything on them yet.
+pub fn with_layers(board: &Board, choice: &Choice) -> Board {
     let mut doc = board.doc.clone();
-    if set_layers(&mut doc, choice).is_none() || set_stack(&mut doc, choice, is_controlled).is_none() {
+    let layers = set_layers(&mut doc, choice);
+    let (stackup, thickness) = stackup(&doc, choice);
+    if layers.is_none() || set_stackup(&mut doc, &stackup, thickness).is_err() {
         return board.clone();
     }
     Board::open_as(&board.path, doc.write(Default::default())).unwrap_or_else(|_| board.clone())
@@ -42,42 +45,17 @@ fn set_layers(doc: &mut Doc, choice: &Choice) -> Option<()> {
     Some(())
 }
 
-fn set_stack(doc: &mut Doc, choice: &Choice, is_controlled: bool) -> Option<()> {
-    let root = doc.root();
-    let node = doc.new_from_text(&text(doc, choice, is_controlled)).ok()?;
-    let setup = match doc.find(root, "setup") {
-        Some(setup) => setup,
-        None => {
-            let setup = doc.new_from_text("(setup)").ok()?;
-            let layers = doc.find(root, "layers")?;
-            doc.insert_after(layers, setup);
-            setup
-        }
-    };
-    doc.remove_where(setup, |doc, n| doc.head(n) == Some("stackup"));
-    match doc.args(setup).next() {
-        // It comes first there.
-        Some(_) => {
-            let head = doc.children(setup).next()?;
-            doc.insert_after(head, node);
-        }
-        None => doc.append(setup, node),
-    }
-    let thickness = number(thickness(choice));
-    if let Some(n) = doc.find(root, "general").and_then(|n| doc.find(n, "thickness")).and_then(|n| doc.arg(n, 0)) {
-        doc.set_atom(n, &thickness);
-    }
-    Some(())
-}
-
-/// With the masks, as KiCad counts it.
-fn thickness(choice: &Choice) -> f64 {
+/// The list of materials for a board, and how thick that is with the masks, as KiCad counts it.
+/// For [`ecad_board::Edit::set_stackup`].
+pub fn stackup(doc: &Doc, choice: &Choice) -> (String, Nm) {
     let build = &choice.build;
     let copper: f64 = (0..build.layers()).map(|i| build.copper_of(i)).sum();
-    copper + build.between.iter().flatten().map(|p| p.height).sum::<f64>() + 2.0 * MASK.height
+    let between: f64 = build.between.iter().flatten().map(|p| p.height).sum();
+    let thickness = copper + between + 2.0 * MASK.height;
+    (text(doc, choice), (thickness * f64::from(MM)).round() as Nm)
 }
 
-fn text(doc: &Doc, choice: &Choice, is_controlled: bool) -> String {
+fn text(doc: &Doc, choice: &Choice) -> String {
     let mut out = String::from("(stackup");
     let has = |l: Layer| {
         let mut all = doc.find(doc.root(), "layers").into_iter().flat_map(|n| doc.args(n));
@@ -109,7 +87,7 @@ fn text(doc: &Doc, choice: &Choice, is_controlled: bool) -> String {
     outside(&mut out, Layer::B_MASK, "Bottom Solder Mask", &mask);
     outside(&mut out, Layer::B_PASTE, "Bottom Solder Paste", "");
     outside(&mut out, Layer::B_SILK, "Bottom Silk Screen", "");
-    let controlled = if is_controlled { "yes" } else { "no" };
+    let controlled = if choice.is_controlled { "yes" } else { "no" };
     out + &format!(" (copper_finish \"None\") (dielectric_constraints {controlled}))")
 }
 

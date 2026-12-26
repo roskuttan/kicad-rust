@@ -1,0 +1,136 @@
+//! Boards made here, and which layers they get.
+
+use ecad_board::{BLANK, Board, Layer};
+use ecad_roles::Roles;
+use ecad_signal::{Known, Lines, Stack};
+use ecad_stackup::{Offer, Purpose, offer, planned, with_layers};
+
+/// A part with pads at places in millimetres, each on a net.
+fn part(name: &str, value: &str, pads: impl Iterator<Item = (f64, f64, String)>) -> String {
+    let pad = |(i, (x, y, net)): (usize, (f64, f64, String))| {
+        let number = i + 1;
+        let kind = if ["GND", "VDD"].contains(&net.as_str()) { "power_in" } else { "bidirectional" };
+        format!(
+            "(pad \"{number}\" smd circle (at {x} {y}) (size 0.4 0.4) (layers \"F.Cu\") (net \"{net}\") \
+             (pinfunction \"{net}\") (pintype \"{kind}\"))"
+        )
+    };
+    let pads: String = pads.enumerate().map(pad).collect();
+    format!(
+        "(footprint \"T:{name}\" (layer \"F.Cu\") (at 0 0) (property \"Reference\" \"{name}\" (at 0 0) (layer \"F.SilkS\")) \
+         (property \"Value\" \"{value}\" (at 0 0) (layer \"F.Fab\")) {pads})"
+    )
+}
+
+fn board(parts: &[String]) -> Board {
+    let end = BLANK.rfind(')').unwrap();
+    // Files of KiCad 10 name the nets at the pads.
+    let text = BLANK[..end].replacen("20240108", "20260206", 1);
+    Board::open_as("new.kicad_pcb".as_ref(), format!("{text}{})", parts.concat())).unwrap()
+}
+
+/// Two parts, joined by these nets.
+fn joined(nets: &[&str]) -> Board {
+    let row = |y: f64| nets.iter().enumerate().map(move |(i, n)| (i as f64, y, n.to_string()));
+    board(&[part("U1", "MCU", row(0.0)), part("J1", "Plug", row(1.0))])
+}
+
+/// A chip with a field of `side` × `side` pins, all signals but for the middle.
+fn field(side: usize, pitch: f64) -> Board {
+    let pads = || {
+        (0..side * side).map(move |i| {
+            let (x, y) = (i % side, i / side);
+            let is_middle = |v: usize| v >= side / 3 && v < side - side / 3;
+            let net = if is_middle(x) && is_middle(y) {
+                ["GND", "VDD"][i % 2].to_owned()
+            } else {
+                format!("S{i}")
+            };
+            (x as f64 * pitch, y as f64 * pitch, net)
+        })
+    };
+    board(&[part("U1", "FPGA", pads()), part("U2", "FPGA", pads())])
+}
+
+fn of(board: &Board) -> Offer {
+    offer(board, &Roles::of(board))
+}
+
+fn best(board: &Board) -> usize {
+    of(board).best().layers()
+}
+
+#[test]
+fn slow_boards_get_two_layers() {
+    let slow = joined(&["GND", "+3V3", "SDA", "SCL", "LED"]);
+    let offer = of(&slow);
+    assert_eq!(offer.best().layers(), 2);
+    assert_eq!(offer.best().why, "nothing on this board needs more");
+    assert!(!offer.best().is_controlled);
+    // Whoever wants more can have it.
+    assert_eq!(offer.with(4).layers(), 4);
+    assert_eq!(offer.with(12).layers(), 12);
+    assert_eq!(offer.with(99).layers(), 18);
+}
+
+#[test]
+fn fast_signals_get_ground_beside_them() {
+    let usb = joined(&["GND", "+3V3", "USB_SSTX+", "USB_SSTX-", "USB_SSRX+", "USB_SSRX-"]);
+    let offer = of(&usb);
+    let best = offer.best();
+    assert_eq!((best.layers(), best.is_controlled), (4, true));
+    assert_eq!(best.why, "USB 3 needs ground right beside its tracks");
+    assert_eq!(best.order[1], Purpose::Ground);
+    let two = offer.with(2);
+    assert!(two.why.starts_with("cheaper, but"), "{}", two.why);
+    assert!(two.loses[0].contains("radiate about"), "{:?}", two.loses);
+    assert!(two.loses[1].starts_with("Tracks of USB 3 have to be"), "{:?}", two.loses);
+
+    assert_eq!(self::best(&joined(&["GND", "+3V3", "RF_ANT", "RGMII_TXD0"])), 4);
+}
+
+#[test]
+fn memory_gets_a_layer_between_planes() {
+    let nets = ["GND", "+1V2", "DDR_DQ0", "DDR_DQ1", "DDR_DQS0_P", "DDR_DQS0_N", "DDR_A0", "DDR_CK_P", "DDR_CK_N"];
+    let offer = of(&joined(&nets));
+    let best = offer.best();
+    assert_eq!(best.layers(), 6);
+    let order = &best.order;
+    let is_plane = |p: Purpose| p != Purpose::Tracks;
+    let between = (1..5).any(|i| order[i] == Purpose::Tracks && is_plane(order[i - 1]) && is_plane(order[i + 1]));
+    assert!(between, "{order:?}");
+}
+
+#[test]
+fn a_field_of_pins_asks_for_layers_by_its_size() {
+    let needed = |side, pitch| of(&field(side, pitch)).needs.fields[0].layers;
+    // Three rows leave on the front and one more.
+    assert!(needed(9, 0.8) <= 2, "{}", needed(9, 0.8));
+    let large = needed(26, 0.8);
+    assert!((4..=8).contains(&large), "{large}");
+    assert!(needed(26, 1.0) < large, "two tracks fit between the vias");
+    let offer = of(&field(26, 0.8));
+    assert!(offer.best().layers() >= 2 * large);
+    assert!(offer.best().order.contains(&Purpose::Supply));
+}
+
+#[test]
+fn a_choice_is_written_the_way_kicad_keeps_it() {
+    let board = joined(&["GND", "+3V3", "USB_SSTX+", "USB_SSTX-"]);
+    let offer = of(&board);
+    for layers in [2, 4, 6, 8, 10] {
+        let choice = offer.with(layers);
+        let new = with_layers(&board, &choice);
+        let copper: Vec<Layer> = planned(&new).into_iter().map(|p| p.0).collect();
+        assert_eq!(copper, choice.copper());
+        let order: Vec<Purpose> = planned(&new).into_iter().map(|p| p.1).collect();
+        assert_eq!(order, choice.order, "{layers}");
+        let stack = Stack::of(&new);
+        assert_eq!(stack.known, Known::Described);
+        assert!((stack.height() + 0.04 - f64::from(new.thickness) / 1e6).abs() < 1e-3);
+        // Lines on the board are what they were when it was chosen.
+        let ohms = |lines: Lines| lines.single(&choice.place(0), 200_000).unwrap().ohms;
+        assert!((ohms(Lines::new(stack)) - ohms(choice.lines())).abs() < 0.1);
+        assert_eq!(new.footprints.len(), 2);
+    }
+}

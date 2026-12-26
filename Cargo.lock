@@ -543,6 +543,7 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-signal",
+ "ecad-stackup",
  "rayon",
 ]
 
@@ -771,6 +772,7 @@ dependencies = [
  "ecad-signal",
  "ecad-sim",
  "ecad-simulate",
+ "ecad-stackup",
  "ecad-trace",
  "ecad-tune",
  "ecad-update",
@@ -987,6 +989,7 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-stackup",
  "ecad-update",
  "rayon",
 ]
