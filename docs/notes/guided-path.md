@@ -16,7 +16,7 @@
 - Shift F8 (`whole.rs`) makes the whole board with `ecad_finish::build_with`, the engine of `ecad make`: numbers, footprints, places, ground, layers, tracks, check. It asks only for footprints that nobody can guess (one choice serves all of a kind) and, with the review of F8, for real problems. The board is drawn as it grows. Once the schematic is done and the board untouched, the line above the foot offers it.
 - Shift M (`lay.rs`) still lays out without ground and without a choice of layers. It should get the same preparation.
 - With the line above the foot closed, its main button stands at the right of the foot.
-- Checked on 2026-12-26 with KiCad 11.0.0, boards made with Shift F8 and saved: complex_hierarchy no errors (27 s), ecc83 one silkscreen overlap (10 s), pic_programmer one clearance fault (37 s), none with open connections. StickHub leaves one thermal relief with a single spoke (our own check).
+- Checked on 2026-12-26 with KiCad 11.0.0, boards made with Shift F8 and saved: complex_hierarchy no errors (27 s), ecc83 one silkscreen overlap (10 s), pic_programmer one clearance fault (37 s), StickHub one starved thermal relief (81 s), none with open connections.
 - Shift M also routes: every layout is tried by the router (`ecad_arrange::try_out`), best first, with its tracks. So F8, Enter, Shift M gives a routed board; Shift W is only for what is left.
 - `lay.rs` (Shift M: place all parts, up to 3 layouts), `usual.rs` (Shift U: usual footprints; list of usual parts in the side panel), `mini.rs` (small drawings of boards), `hand.rs` (arrow keys move a cross or the selection, Ctrl to the next pin, Enter clicks).
 - Same key for the same idea in both halves: W wire and track, Shift W route all, T text, Shift L lock, Shift D arc.
