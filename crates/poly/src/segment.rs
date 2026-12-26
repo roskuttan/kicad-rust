@@ -7,7 +7,8 @@ pub struct Segment {
     pub b: Pt,
 }
 
-/// A vector whose products still fit in 64 bits.
+/// A vector whose products still fit in 64 bits, unless it reaches across nearly all places there
+/// are, as arcs with a far centre can. Then they stop at the largest number.
 type Long = (i64, i64);
 
 fn between(from: Pt, to: Pt) -> Long {
@@ -15,11 +16,11 @@ fn between(from: Pt, to: Pt) -> Long {
 }
 
 fn dot(a: Long, b: Long) -> i64 {
-    a.0 * b.0 + a.1 * b.1
+    a.0.saturating_mul(b.0).saturating_add(a.1.saturating_mul(b.1))
 }
 
 fn cross(a: Long, b: Long) -> i64 {
-    a.0 * b.1 - a.1 * b.0
+    a.0.saturating_mul(b.1).saturating_sub(a.1.saturating_mul(b.0))
 }
 
 /// `a * b / c`, rounded to the nearest.

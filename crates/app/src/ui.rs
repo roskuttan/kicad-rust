@@ -560,7 +560,7 @@ impl Ui {
                 let k = ui.scale;
                 let on = |at: usize| run.offset(at.clamp(start, end) - start) / k;
                 if (start..=end).contains(&caret) {
-                    shift = shift.clamp((on(caret) - area.w).max(0.0), on(caret));
+                    shift = shift.min(on(caret)).max((on(caret) - area.w).max(0.0));
                 }
                 let x = area.x - if rows == 1 { shift } else { 0.0 };
                 let (tall, middle) = (style.size * 1.4, y + height / 2.0);

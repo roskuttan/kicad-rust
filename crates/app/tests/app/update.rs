@@ -416,6 +416,10 @@ fn a_smaller_board_takes_its_rules_and_packages_along() {
     let all = p.app.boards_compared();
     let area = |s: &[f64; 2]| s[0] * s[1];
     assert!(all.len() > 1 && all.is_sorted_by(|a, b| area(a) >= area(b)), "{all:?}");
+    // They fit any window.
+    let mut wrong = Vec::new();
+    crate::tiny::squeeze(&mut p, "boards side by side", &mut wrong);
+    assert!(wrong.is_empty() && p.app.is_comparing(), "{wrong:?}");
     // The smallest one is picked already.
     p.presses(Key::Enter);
     assert!(!p.app.is_comparing());

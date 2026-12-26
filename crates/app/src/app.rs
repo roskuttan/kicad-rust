@@ -68,6 +68,9 @@ pub(crate) const DOUBLE_CLICK: f64 = 0.35;
 /// Zoom of one notch of a mouse wheel.
 pub(crate) const NOTCH: f64 = 1.25;
 const PAGE_GRID: f64 = 1.27e6;
+/// How far from the middle things can be put, in nanometres: a metre to each side. Twice as far no
+/// longer fits into the numbers of the files.
+const FURTHEST: f64 = 1e9;
 /// What is left of the board's brightness while a net is shown.
 pub(crate) const DIMMED: f32 = 0.28;
 
@@ -1284,7 +1287,7 @@ impl App {
     }
 
     /// Whether something lies over the design and wants an answer first.
-    pub(crate) fn in_window(&self) -> bool {
+    pub fn in_window(&self) -> bool {
         self.palette.is_some()
             || self.question.is_some()
             || self.menu.is_some()
@@ -1635,7 +1638,8 @@ impl App {
     }
 
     pub(crate) fn board_point(&self, p: Point) -> Pt {
-        let [x, y] = self.camera.to_board(p);
+        // From far away the window shows more than there are numbers for places.
+        let [x, y] = self.camera.to_board(p).map(|v| v.clamp(-FURTHEST, FURTHEST));
         pt(round(x), round(y))
     }
 
