@@ -25,7 +25,7 @@ fn track(left: f64, width: f64) -> Strip {
 
 /// In the middle between two planes that are 1 apart.
 fn between_planes(permittivity: f64, copper: f64, strips: Vec<Strip>) -> Section {
-    let sheet = Sheet { permittivity, height: (1.0 - copper) / 2.0 };
+    let sheet = Sheet { permittivity, loss: 0.0, height: (1.0 - copper) / 2.0 };
     Section {
         below: vec![sheet],
         above: vec![Sheet { height: 1.0 - sheet.height, ..sheet }],
@@ -38,7 +38,7 @@ fn between_planes(permittivity: f64, copper: f64, strips: Vec<Strip>) -> Section
 
 fn over_plane(height: f64, permittivity: f64, copper: f64, strips: Vec<Strip>) -> Section {
     Section {
-        below: vec![Sheet { permittivity, height }],
+        below: vec![Sheet { permittivity, loss: 0.0, height }],
         above: Vec::new(),
         is_covered: false,
         coat: None,
@@ -124,7 +124,7 @@ fn thick_pairs() {
             strips.push(Strip { left: right, right: right + 2.0, is_ground: true });
         }
         let mut section = over_plane(0.1, 4.2, copper, strips);
-        section.coat = mask.map(|height| Coat { permittivity: 3.5, height });
+        section.coat = mask.map(|height| Coat { permittivity: 3.5, loss: 0.0, height });
         let on_grid = |cell: f64| {
             let n = |v: f64| (v / cell).round() as usize;
             let pair = grid::Pair {

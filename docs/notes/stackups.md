@@ -19,7 +19,24 @@ Crate `ecad-stackup`. It chooses the copper layers of a new board from its parts
 - 4: pairs with edges of 300 ps or less, or lines on their own with an impedance and edges of 800 ps or less (antenna, RGMII), or a chip with a field of 100 pins or more.
 - 6: DDR memory.
 - Two for each layer with tracks that a chip with a field of pins needs (`fields.rs`): signals inside of each ring of pins, against the ways out between the vias of that ring. Tracks and gaps of 0.1 mm, vias of 0.4 mm; 0.09 and 0.35 where that leaves no way.
-- Two for each layer that the signals fill: 0.2 × side of the board × signal connections is their length, and a layer holds 0.6 mm on each mm². Both numbers come from 14 finished boards (length 0.14 to 0.31, filled 0.06 to 0.61).
+- As many as it takes for the tracks to fit (`room.rs`). Their length is 0.2 × side of the board × connections (0.14 to 0.31 on 14 finished boards); with the width, gap and vias of the usual net class that is an area. It is compared with the free room of the layers for tracks: the board, less the pads on both sides. With two layers, supplies need tracks too. Fast signals keep away from others, so they count twice. Allowed is 0.17 on two layers, 0.23 on four and 0.15 on more.
+- A board without an outline may become 1.25 times as large before it gets four layers, 1.6 times before six, and twice before eight.
+
+### Where these limits come from
+Example `other_layers` of `ecad-finish` keeps the outline and the places of all parts, takes the copper off, and lays it again with another number of layers. How full the layers are says example `full` of `ecad-stackup`.
+
+| Board | Layers | Full | Open connections | Time |
+| --- | --- | --- | --- | --- |
+| CM5 carrier (6 by its maker) | 2 / 4 / 6 | 0.17 / 0.12 / 0.08 | 0 / 0 / 0 | 94 / 22 / 15 s |
+| coldfire (4) | 2 | 0.14 | 0 | 36 s |
+| One-Air-Max (4) | 2 / 4 | 0.17 / 0.12 | 0 / 0 | 14 / 10 s |
+| tinytapeout (4) | 2 / 4 | 0.20 / 0.14 | **64** / 0 | 96 (stopped) / 61 s |
+| StickHub (2) | 2 | 0.30 | 0 | 12 s |
+| RoyalBlue54L-Feather (8) | 2 / 4 / 6 / 8 | 0.33 / 0.23 / 0.13 / 0.09 | **35** / 0 / 0 / 0 | 60 (stopped) / 23 / 23 / 7 s |
+| the same, tracks of 0.15 mm on two layers | 2 | 0.24 | **19** | 90 s (stopped) |
+| video (4, tracks on all) | 2 / 4 with two planes | 0.35 / 0.29 | **146** / **28** | 125 / 158 s (both stopped) |
+
+StickHub is the exception: people placed its parts for two layers. We give it four.
 
 ## Which order (`order.rs`)
 - All orders are tried, up to 12 layers; above that only those that mirror. A cost adds up: height of the tracks over the nearest plane, how much of the current comes back in a supply layer, tracks on tracks, supplies far from ground, supplies without a layer, tracks that would be thinner than 0.12 mm at 50 ohms.
@@ -31,15 +48,19 @@ Crate `ecad-stackup`. It chooses the copper layers of a new board from its parts
 | Board | Theirs | Ours | Why |
 | --- | --- | --- | --- |
 | vme-wren | 12 | 10 | 784 pins below one chip need 5 layers with tracks |
-| Thor baseboard | 10 | 8 | 1296 signals on 179 cm² fill 4 layers |
+| Thor baseboard | 10 | 8 | 2099 connections on 179 cm² |
+| ddr5-tester (antmicro) | 12 | 6 | DDR5 |
+| video | 4, no planes | 8 | 1209 connections on 280 cm² |
 | CM5 carrier | 6 | 4 | PCI Express |
-| RoyalBlue54L-Feather | 8 | 2 | |
-| One-Air-Max, tinytapeout, coldfire, video | 4 | 2 | |
-| StickHub, pic_programmer, mixer | 2 | 2 | |
+| RoyalBlue54L-Feather | 8 | 4 | 183 connections on 13 cm² |
+| One-Air-Max, tinytapeout | 4 | 4 | too many connections for 2 |
+| coldfire | 4 | 2 | |
+| StickHub | 2 | 4 | 140 connections on 6 cm² |
+| pic_programmer, mixer, interf_u | 2 | 2 | |
 
-RoyalBlue54L and tinytapeout were made from their schematics with 2 and with 4 layers: everything is connected each time, with as many rule faults (12 and 5).
+The antenna of RoyalBlue54L is on its radio module, and that of its second radio chip is not connected, so no line on that board needs 50 ohms.
 
-People take more layers than the least. Ours is the fewest that should be enough, not the most comfortable.
+Of the 784 pins of vme-wren, the signals need 4.1 layers with tracks to get out, and get 5.
 
 ## Builds (`builds.txt`)
 - JLCPCB for 4 and 6 layers (jlcpcb.com/impedance), PCBWay for 4 to 18. Read in December 2026; heights are those after pressing.

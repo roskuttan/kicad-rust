@@ -110,7 +110,7 @@ impl Maker<'_> {
         let update = ecad_update::Options::default();
         let wish = Wish { update: &update, anew: false, layers: plan.layers, how: plan.how, show: &|_| {} };
         let board = Board::open_as(&file, BLANK)?;
-        let built = build_with(self.design, board, self.libraries, wish, self.compute, self.watch)?;
+        let mut built = build_with(self.design, board, self.libraries, wish, self.compute, self.watch)?;
         let is_open = built.doubts.iter().any(|d| matches!(d.about, About::Connections | About::Outline));
         if self.watch.is_stopped() && is_open || plan.how.small && is_open {
             remove(&file)?;
@@ -118,6 +118,7 @@ impl Maker<'_> {
         }
         let facts = Facts::of(&built.board, &Roles::with_hints(&built.board, &Drawn::of(self.design)));
         std::fs::write(&file, built.board.doc.write(Default::default()))?;
+        ecad_classes::keep(&mut built.board, &file)?;
         let extras = extras(&facts);
         Ok(Some(Layout { name: plan.name.clone(), aims: Vec::new(), built, facts, why: Vec::new(), extras }))
     }

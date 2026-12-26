@@ -38,7 +38,8 @@ fn faults(board: &Board) -> [Vec<String>; 4] {
     ]
 }
 
-/// `TUNE_BOARDS` is a list of files. Takes all shapes off and lays new ones by the rules. With
+/// `TUNE_BOARDS` is a list of files. Takes all shapes off and lays new ones by the rules, or with
+/// `TUNE_SOME` only where a length is wrong. With
 /// `TUNE_CHECK` the design checks look at the boards before and after. `TUNE_SHOW` lists all connections, `TUNE_OUT` is a folder for the results.
 #[test]
 #[ignore = "needs boards"]
@@ -48,7 +49,7 @@ fn tunes_whole_boards() {
     for file in files.lines().filter(|l| !l.is_empty()) {
         let original = Board::open(Path::new(file)).unwrap();
         let mut board = original.clone();
-        let options = Options { again: true, ..Options::default() };
+        let options = Options { again: !has("TUNE_SOME"), ..Options::default() };
         let clock = Instant::now();
         let done = tune(&mut board, &Ask::Rules, &options).unwrap();
         let time = clock.elapsed();

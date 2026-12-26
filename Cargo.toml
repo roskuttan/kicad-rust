@@ -45,6 +45,7 @@ ecad-congest = { path = "crates/congest" }
 ecad-autoroute = { path = "crates/autoroute" }
 ecad-spice = { path = "crates/spice" }
 ecad-stackup = { path = "crates/stackup" }
+ecad-classes = { path = "crates/classes" }
 ecad-finding = { path = "crates/finding" }
 ecad-datasheet = { path = "crates/datasheet" }
 ecad-drc = { path = "crates/drc" }

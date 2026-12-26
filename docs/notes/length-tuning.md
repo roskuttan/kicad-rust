@@ -3,8 +3,9 @@
 Makes tracks longer for signals that have to arrive together. The shapes are laid by `Tuner` in `crates/route/src/tune`, whole boards are planned in `crates/tune` (`ecad-tune`). In the window: the tool Lengths (L). As a command: `ecad tune BOARD`, or `ecad tune BOARD "DQ?" --to 34` (`crates/cli/src/tune.rs`).
 
 ## State
-- Done: accordion, trombone and sawtooth for single tracks and pairs, rounded or chamfered; KiCad's shapes are read, taken off and laid anew; whole boards by their rules (length, skew, skew in pairs, as length or time) and for pairs of fast buses that have no rule; nets that are named; the command; the tool in the window.
-- Not done: pushing others aside while a whole board is planned (nets that have a wanted length must be held then; a single `Tuner` can push); rules about net chains; groups such as the bytes of a memory that have no rule; making shorter what is too long even when straight.
+- Done: accordion, trombone and sawtooth for single tracks and pairs, rounded or chamfered; KiCad's shapes are read, taken off and laid anew; whole boards by their rules (length, skew, skew in pairs, as length or time) and for pairs of fast buses that have no rule; nets that are named; a shorter way for what is too long even when straight; the command; the tool in the window.
+- Not done: pushing others aside while a whole board is planned (nets that have a wanted length must be held then; a single `Tuner` can push); rules about net chains; a shorter way for one connection where a person points ("Match all" does it); shorter ways that change layers or move others.
+- Memories that have no rule get their groups from `ecad-classes`, see [fast-signals](fast-signals.md).
 
 ## In the window
 - The tool shows the missing shape where the pointer is, and a click puts it down. Dragging along a track limits it to that stretch. A click on a shape takes it up. Digits type a length, Shift click copies the length of another track. S shape, W space, `,` `.` height, P push others, J next one that is off. "Match all" does the whole board in the background.
@@ -30,17 +31,18 @@ Makes tracks longer for signals that have to arrive together. The shapes are lai
 ## Whole boards
 - `wants` asks `ecad_drc::measure` for everything that the length rules look at. So the checks and the tuning never disagree.
 - Connections with the least room for what they need come first. Four orders are tried at once, up to six rounds, and what stayed too short comes earlier in the next one (`plan.rs`).
-- Shapes are only taken off connections that are not right, or off all with `--again`.
+- Shapes are only taken off connections that are not right, or off all with `--again`. The legs of a neighbour can reach to where the straight track was, between the legs of the old shape. Then the neighbour's shape goes too, or both stay if nothing says how long the neighbour should be (`apart` in `lib.rs`).
+- What is still too long gets a shorter way first (`shorter.rs`): the router lays a stretch between two corners on one layer anew, the shortest stretch first, until the length fits. Nothing else moves, and the width stays. Too short after that is what shapes are for.
 
 ## Checked
 `TUNE_BOARDS=… TUNE_CHECK=1 cargo test --release -p ecad-tune --test boards -- --ignored --nocapture` takes all shapes off, lays new ones, and runs the design checks before and after. On KiCad's demo boards:
 
 | Board | Connections | Right before | Right after | Time |
 | --- | --- | --- | --- | --- |
-| vme-wren (DDR4) | 126 | 89 | 124 | 7 s |
+| vme-wren (DDR4) | 126 | 89 | 126 | 8 s |
 | jetson-agx-thor-baseboard | 194 | 191 | 194 | 8 s |
 | CM5_MINIMA_3 | 28 | 26 | 28 | 0.14 s |
 
-- Nothing new is too close, open or loose. The two that are left are 0.14 and 0.22 mm too long even when straight. "Before" is as the boards come with KiCad.
+- Nothing new is too close, open or loose. Two on vme-wren were 0.14 and 0.22 mm too long even when straight and got a shorter way. "Before" is as the boards come with KiCad.
 - Of the shapes on these boards, 1 of 273 can't be taken off (net 661 of the Jetson board).
-- KiCad 11 opens the boards and keeps the shapes when it saves. Its own design check, before and after `ecad tune --again`: nothing new on the Jetson and CM5 boards. On vme-wren the wrong lengths went from 34 to 2, all else is the same but for pairs that run apart for too long: 11 instead of 6, four of the new ones by less than 0.7 mm.
+- KiCad 11 opens the boards and keeps the shapes when it saves. Its own design check, before and after `ecad tune --again`: nothing new on the Jetson and CM5 boards. On vme-wren the wrong lengths went from 34 to 0, all else is the same but for pairs that run apart for too long: 10 instead of 6, the new ones by 0.06, 0.4, 0.7 and 1.5 mm. Their lines differ by up to 2.5 mm as they were drawn, and to make up for that takes a stretch alone. Laying all again with less room for it changed nothing, so that was left out.
