@@ -20,7 +20,19 @@
 ## Numbers
 KiCad 11 finds no errors and nothing open on any of these boards but the usual bmps.
 
-NUMBERS
+| Board | Usual | Smallest | Saved | How |
+| --- | --- | --- | --- | --- |
+| ecc83 | 48 × 36 mm | 55.5 × 25.5 mm | 18 % | closer |
+| ecc83, round | 50 mm | 46 mm | 15 % | closer |
+| high-current-power | 36 × 26 mm | 24.5 × 17.5 mm | 54 % | closer, both sides, fine tracks |
+| high-current-power, round | 38 mm | 26.5 mm | 51 % | closer, both sides, 4 layers instead of 2 |
+| complex_hierarchy | 78 × 56 mm | 60 × 60 mm | 18 % | closer |
+| StickHub (stopped after 9 minutes) | 38 × 28 mm | 30.5 × 30.5 mm | 13 % | closer |
+| bmps | 44 × 32 mm | 29.5 × 21 mm | 56 % | fine tracks |
+| sidloc-rffe, 4 layers | 36 × 26 mm | 35.5 × 16 mm | 39 % | both sides, fine tracks |
+
+- sidloc-rffe also comes with 2 layers on 40 × 28 mm, cheapest to make, but with 7 more tips about signals and supplies, and as a cool one of 42 × 30 mm (36 instead of 41 °C above the air at the warmest part).
+
 
 - The usual board of bmps has 2 connections open, a tighter one of the same parts has none: the router's luck still decides there.
 - It takes 1 to 9 minutes on 4 cores, nearly all of it in the router.

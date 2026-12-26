@@ -10,9 +10,9 @@ pub struct Pinout {
     /// Counted from 1.
     pub page: usize,
     /// Number and name. A name is empty where none was found.
-    pub pins: Vec<(u32, String)>,
-    /// How many are at the left, the bottom, the right and the top. A part with two sides has none
-    /// at the bottom and the top.
+    pub pins: Vec<(String, String)>,
+    /// How many are at each side, from that with pin 1 on. A part with two sides has none at the
+    /// second and the fourth, and one with balls has none at all.
     pub sides: [usize; 4],
     /// What is written near it: often the name of the package.
     pub title: String,
@@ -84,7 +84,8 @@ fn runs(page: &Page) -> Vec<Run<'_>> {
         let next = |n: u32, w: &Word, step: Option<f64>| {
             let near = all.iter().filter(|(m, _)| *m == n + 1).filter_map(|(m, v)| {
                 let (along, beside) = from_to(w, v);
-                let is_next = along > 0.6 * w.size
+                let is_next = v.turns == w.turns
+                    && along > 0.6 * w.size
                     && along < 9.0 * w.size
                     && beside.abs() < 0.75 * w.size
                     && (v.size - w.size).abs() < 0.2 * w.size
@@ -204,7 +205,11 @@ fn names(run: &Run, phrases: &[Word], across: f64, taken: &[&Word]) -> Vec<Strin
 
 /// What stands above the drawing, line by line, or else below it. The area goes from left to right
 /// and from the top to the bottom.
-fn title(area: (f64, f64, f64, f64), phrases: &[Word], pins: &[(u32, String)]) -> String {
+pub(crate) fn title(
+    area: (f64, f64, f64, f64),
+    phrases: &[Word],
+    pins: &[(String, String)],
+) -> String {
     let (x0, x1, y0, y1) = area;
     let mine = |p: &&Word| {
         let x = p.middle().x;
@@ -237,73 +242,104 @@ fn title(area: (f64, f64, f64, f64), phrases: &[Word], pins: &[(u32, String)]) -
     text(&below)
 }
 
+/// The way that numbers go on after a corner. They always count against the clock.
+fn after(way: Way) -> Way {
+    match way {
+        Way::Down => Way::Right,
+        Way::Right => Way::Up,
+        Way::Up => Way::Left,
+        Way::Left => Way::Down,
+    }
+}
+
+/// The row that goes on around the corner behind this one.
+fn around_corner<'a>(runs: &'a [Run<'a>], before: &Run) -> Option<&'a Run<'a>> {
+    let way = after(before.way);
+    let near = runs.iter().filter(|r| r.way == way && r.first() == before.last() + 1);
+    let near = near.filter_map(|r| {
+        let d = r.start() - before.end();
+        // Numbers inside the outline can be a little before the corner.
+        let room = 0.8 * r.step();
+        let is_beyond = match way {
+            Way::Right => d.x > 0.0 && d.y > -room,
+            Way::Up => d.x > -room && d.y < 0.0,
+            Way::Left => d.x < 0.0 && d.y < room,
+            Way::Down => d.x < room && d.y > 0.0,
+        };
+        // Farther away, it is another drawing.
+        let is_near = d.hypot() < 6.5 * before.step().max(r.step());
+        (is_beyond && is_near).then_some((d.hypot(), r))
+    });
+    near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, r)| r)
+}
+
 /// All drawings of parts with numbered pins at two or four sides.
 pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
     let runs = runs(page);
     let mut out: Vec<Pinout> = Vec::new();
-    for left in runs.iter().filter(|r| r.way == Way::Down && r.first() == 1) {
-        let follows = |before: &Run, way: Way| {
-            let end = before.end();
-            let near = runs.iter().filter(|r| r.way == way && r.first() == before.last() + 1);
+    for first in runs.iter().filter(|r| r.first() == 1) {
+        // The first pin can be at any corner.
+        let four = || {
+            let second = around_corner(&runs, first)?;
+            let third = around_corner(&runs, second)?;
+            let fourth = around_corner(&runs, third)?;
+            let fits =
+                first.words.len() == third.words.len() && second.words.len() == fourth.words.len();
+            fits.then(|| vec![first, second, third, fourth])
+        };
+        let two = || {
+            let end = first.end();
+            let near = runs.iter().filter(|r| r.way == Way::Up && r.first() == first.last() + 1);
             let near = near.filter_map(|r| {
                 let d = r.start() - end;
-                let is_beyond = match way {
-                    Way::Right => d.x > 0.0 && d.y > 0.0,
-                    Way::Up if before.way == Way::Down => {
-                        d.x > 0.0 && d.y.abs() < 2.5 * left.step()
-                    }
-                    Way::Up => d.x > 0.0 && d.y < 0.0,
-                    _ => d.x < 0.0 && d.y < 0.0,
-                };
-                (is_beyond
-                    && d.hypot()
-                        < if way == Way::Up && before.way == Way::Down {
-                            400.0
-                        } else {
-                            6.5 * before.step().max(r.step())
-                        })
-                .then_some((d.hypot(), r))
+                let is_beside = d.x > 0.0 && d.y.abs() < 2.5 * first.step() && d.x < 400.0;
+                is_beside.then_some((d.x, r))
             });
-            near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, r)| r)
-        };
-        let four = follows(left, Way::Right).and_then(|bottom| {
-            let right = follows(bottom, Way::Up)?;
-            let top = follows(right, Way::Left)?;
-            let fits =
-                left.words.len() == right.words.len() && bottom.words.len() == top.words.len();
-            fits.then(|| vec![left, bottom, right, top])
-        });
-        let two = || {
-            let right = follows(left, Way::Up)?;
+            let right = near.min_by(|a, b| a.0.total_cmp(&b.0))?.1;
             // Small parts have fewer pins at the right.
-            let same = right.words.len() == left.words.len()
-                || left.words.len() == 3 && right.words.len() == 2;
-            let level = (right.end().y - left.start().y).abs() < 0.6 * left.step();
-            (same && level).then(|| vec![left, right])
+            let same = right.words.len() == first.words.len()
+                || first.words.len() == 3 && right.words.len() == 2;
+            let level = (right.end().y - first.start().y).abs() < 0.6 * first.step();
+            (first.way == Way::Down && same && level).then(|| vec![first, right])
         };
-        let Some(sides) = four.or_else(two) else { continue };
+        let Some(sides) = four().or_else(two) else { continue };
         let mut pins = Vec::new();
         let taken: Vec<&Word> = sides.iter().flat_map(|r| r.words.iter().map(|w| w.1)).collect();
         let phrases = phrases(page, &taken);
+        let side = |way: Way| sides.iter().find(|r| r.way == way);
+        let (Some(left), Some(right)) = (side(Way::Down), side(Way::Up)) else { continue };
         // Not beyond the numbers at the other side.
-        let far = sides[sides.len() / 2].start().x - left.start().x;
-        let high = if sides.len() == 4 { sides[1].start().y - sides[3].start().y } else { far };
+        let far = right.start().x - left.start().x;
+        let high = match (side(Way::Right), side(Way::Left)) {
+            (Some(bottom), Some(top)) => bottom.start().y - top.start().y,
+            _ => far,
+        };
         for r in &sides {
             let across = if r.is_upright() { far } else { high } - 0.5 * left.words[0].1.size;
             let named = names(r, &phrases, across, &taken);
-            pins.extend(r.words.iter().map(|(n, _)| *n).zip(named));
+            pins.extend(r.words.iter().map(|(n, _)| n.to_string()).zip(named));
         }
-        let count = |i: usize| sides.get(i).map_or(0, |r| r.words.len());
-        let counts = if sides.len() == 4 {
-            [count(0), count(1), count(2), count(3)]
-        } else {
-            [count(0), 0, count(1), 0]
+        let count = |way: Way| side(way).map_or(0, |r| r.words.len());
+        // In the order of the numbers.
+        let counts = match sides.as_slice() {
+            [a, b, c, d] => [a, b, c, d].map(|r| r.words.len()),
+            _ => [count(Way::Down), 0, count(Way::Up), 0],
         };
-        let around =
-            (left.start().x, sides[sides.len() / 2].start().x, left.start().y, left.end().y);
-        let top = if sides.len() == 4 { sides[3].start().y.min(around.2) } else { around.2 };
-        let title =
-            title((around.0, around.1, top, around.3.max(sides[1].start().y)), &phrases, &pins);
+        let top = side(Way::Left).map_or(left.start().y, |t| t.start().y.min(left.start().y));
+        let bottom = side(Way::Right).map_or(left.end().y, |b| b.start().y.max(left.end().y));
+        let area = (left.start().x, right.start().x, top, bottom);
+        // What stands in the middle, then what is around it.
+        let inside = phrases.iter().filter(|p| {
+            let m = p.middle();
+            sides.len() == 4
+                && p.turns == 0
+                && (area.0..area.1).contains(&m.x)
+                && (top..bottom).contains(&m.y)
+                && crate::balls::is_told(&p.text)
+        });
+        let mut told: Vec<String> = inside.map(|p| p.text.clone()).collect();
+        told.push(title(area, &phrases, &pins));
+        let title = told.join(" ");
         // At least most of them need a name.
         let named = pins.iter().filter(|p| !p.1.is_empty()).count();
         if named * 3 >= pins.len() * 2 {
@@ -335,7 +371,7 @@ pub fn plain(name: &str) -> String {
 pub fn agree(list: &crate::pins::PinList, drawn: &Pinout) -> (usize, usize) {
     let (mut same, mut both) = (0, 0);
     for (n, name) in drawn.pins.iter().filter(|p| !p.1.is_empty()) {
-        let Some(pin) = list.pins.iter().find(|p| p.number == n.to_string()) else { continue };
+        let Some(pin) = list.pins.iter().find(|p| p.number == *n) else { continue };
         both += 1;
         let drawn = plain(name);
         let all = std::iter::once(&pin.name).chain(&pin.others).map(|n| plain(n));
@@ -350,4 +386,11 @@ pub fn agree(list: &crate::pins::PinList, drawn: &Pinout) -> (usize, usize) {
         }
     }
     (same, both)
+}
+
+/// All drawings of a page, with pins at the sides or with balls.
+pub fn all(page: &Page, number: usize) -> Vec<Pinout> {
+    let mut out = read(page, number);
+    out.extend(crate::balls::read(page, number));
+    out
 }

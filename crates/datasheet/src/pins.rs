@@ -26,6 +26,15 @@ pub struct PinList {
 }
 
 impl PinList {
+    /// Whether the numbers are those of balls in a grid, from A1 on.
+    pub fn is_grid(&self) -> bool {
+        let is_ball = |p: &RawPin| p.number.starts_with(|c: char| c.is_ascii_uppercase());
+        let count = self.pins.iter().filter(|p| p.number != "EP" && is_ball(p)).count();
+        count == self.pins.len()
+            && count >= 9
+            && self.pins.iter().any(|p| ["A1", "A2", "B1"].contains(&p.number.as_str()))
+    }
+
     /// Whether there is each number from 1 on, without a hole.
     pub fn is_whole(&self) -> bool {
         let mut numbers: Vec<u32> =

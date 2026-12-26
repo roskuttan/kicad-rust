@@ -62,8 +62,10 @@ impl Facts {
         let rules = Rules::load(board, &Places::new(board));
         let advisor = Advisor::new(board, &rules);
         let tips = advisor.places(board).into_iter().chain(advisor.tracks(board));
+        // A circle is made of short lines, so its size is a little off.
+        let round = |v: i64| (v as f64 / mm * 100.0).round() / 100.0;
         Facts {
-            size: [w as f64 / mm, h as f64 / mm],
+            size: [round(w.into()), round(h.into())],
             area: area.area().abs() / mm.powi(2),
             layers: board.layers.iter().filter(|l| l.layer.is_copper()).count(),
             on_back: board.footprints.iter().filter(is_soldered).count(),

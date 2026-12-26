@@ -90,11 +90,11 @@ pub const MODELS: &[Model] = &[
 /// The bare chip, and small boards with a row of pins: supply, ground, clock, data, select, SDO.
 const WEATHER: &[(usize, &[u32])] = &[(8, &[3, 4, 5, 2]), (6, &[4, 3, 6, 5]), (4, &[4, 3, 0, 0])];
 
-const fn warmth(value: f64, least: f64, most: f64) -> Feel {
+pub const fn warmth(value: f64, least: f64, most: f64) -> Feel {
     Feel { name: "Temperature", unit: "°C", least, most, value }
 }
 
-const fn damp(value: f64) -> Feel {
+pub const fn damp(value: f64) -> Feel {
     Feel { name: "Humidity", unit: "%", least: 0.0, most: 100.0, value }
 }
 

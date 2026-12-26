@@ -64,8 +64,8 @@ pub fn minds(f: &Footprint, kind: Kind) -> Option<f64> {
     }
 }
 
-const SENSORS: [&str; 20] = [
-    "LM75", "LM35", "TMP1", "TMP2", "TMP3", "TMP4", "DS18", "SHT", "HDC", "SI70", "BME", "BMP", "AHT", "MCP980",
+const SENSORS: [&str; 23] = [
+    "LM75", "LM35", "TMP1", "TMP2", "TMP3", "TMP4", "DS18B", "DS18S", "DS1820", "DS1822", "SHT", "HDC", "SI70", "BME", "BMP", "AHT", "MCP980",
     "STTS", "HTU", "DHT", "ADT74", "MAX3187", "LPS2",
 ];
 const REFERENCES: [&str; 9] = ["REF30", "REF31", "REF50", "LM4040", "LM4041", "LT1009", "ADR", "LT6656", "MAX60"];
@@ -77,6 +77,28 @@ fn watts(board: &Board, roles: &Roles, intent: &Intent) -> Vec<f64> {
     state.map_or_else(|_| vec![0.0; roles.parts.len()], |s| s.watts)
 }
 
+/// How the copper of a board passes heat on.
+#[derive(Clone, Copy, Debug)]
+pub struct Spread {
+    /// Of heat along the board, in W/K.
+    passes: f64,
+    /// How far heat gets, in millimetres.
+    reach: f64,
+}
+
+impl Spread {
+    pub fn of(board: &Board) -> Spread {
+        let copper = board.layers.iter().filter(|l| l.layer.is_copper()).count();
+        let passes = PLAIN + OUTER * copper.min(2) as f64 + INNER * copper.saturating_sub(2) as f64;
+        Spread { passes, reach: (passes / AIR).sqrt() * 1000.0 }
+    }
+
+    /// How many degrees so much heat warms a place so many millimetres away.
+    pub fn degrees(&self, watts: f64, away: f64) -> f64 {
+        watts / (std::f64::consts::TAU * self.passes) * falloff(away.max(1.0) / self.reach)
+    }
+}
+
 /// All pairs that matter. Those in `bonds` belong together, however warm that is. `matters` is 1 for
 /// usual boards.
 pub fn warmings(board: &Board, roles: &Roles, intent: &Intent, parts: &[Part], bonds: &HashSet<[u32; 2]>, matters: f64) -> Vec<Warming> {
@@ -86,9 +108,7 @@ pub fn warmings(board: &Board, roles: &Roles, intent: &Intent, parts: &[Part], b
     let mind: Vec<f64> = board.footprints.iter().zip(&roles.parts).zip(&watts).map(|((f, r), &w)| {
         minds(f, r.kind).unwrap_or(0.0).max(if w >= LEAST_WATTS { HOT } else { 0.0 })
     }).collect();
-    let copper = board.layers.iter().filter(|l| l.layer.is_copper()).count();
-    let passes = PLAIN + OUTER * copper.min(2) as f64 + INNER * copper.saturating_sub(2) as f64;
-    let reach = (passes / AIR).sqrt() * 1000.0;
+    let Spread { passes, reach } = Spread::of(board);
     let half = |i: usize| {
         let (w, h) = parts[i].shapes[0].extent.size();
         (w + h) as f64 / 4e6

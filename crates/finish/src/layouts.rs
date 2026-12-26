@@ -220,21 +220,22 @@ pub fn layouts(
 fn name_aims(all: &mut [Layout]) {
     all[0].aims.push(Aim::Usual);
     let least = |all: &[Layout], of: &dyn Fn(&Facts) -> f64| {
-        // Of equal ones the usual one, and only those that are as complete.
-        let open = all[0].facts.open;
+        // Of equal ones the usual one, and only the most complete ones.
+        let open = all.iter().map(|l| l.facts.open).min().unwrap_or(0);
         let fit = (0..all.len()).filter(|&i| all[i].facts.open <= open);
         fit.min_by(|&a, &b| of(&all[a].facts).total_cmp(&of(&all[b].facts))).unwrap_or(0)
     };
     let small = least(all, &|f| f.area);
     all[small].aims.push(Aim::Smallest);
     let cheap = least(all, &dearness);
-    let is_cheaper = dearness(&all[cheap].facts) < dearness(&all[0].facts) - CHEAPER;
+    let is_whole = all[0].facts.open <= all[cheap].facts.open;
+    let is_cheaper = !is_whole || dearness(&all[cheap].facts) < dearness(&all[0].facts) - CHEAPER;
     let cheap = if is_cheaper { cheap } else { 0 };
     all[cheap].aims.push(Aim::Cheapest);
     let warm = |f: &Facts| f.warmth.as_ref().map_or(f64::INFINITY, |w| w.part.max(w.board));
     let cool = least(all, &warm);
     if warm(&all[0].facts) > WARM && warm(&all[0].facts).is_finite() {
-        let is_cooler = warm(&all[cool].facts) < warm(&all[0].facts) - COOLER;
+        let is_cooler = !is_whole || warm(&all[cool].facts) < warm(&all[0].facts) - COOLER;
         all[if is_cooler { cool } else { 0 }].aims.push(Aim::Coolest);
     }
 }

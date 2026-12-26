@@ -53,6 +53,12 @@ pub fn is_supply_pin(name: &str) -> bool {
     STARTS.iter().any(|s| name.starts_with(s)) && !is_called(name, &ABOUT)
 }
 
+/// What the two pins of the lamp behind a display are called. They are no supply, though some symbols
+/// say so.
+pub const LAMP_PLUS: [&str; 10] =
+    ["A", "LED+", "BLA", "BL+", "LEDA", "LED-A", "ANODE", "LED(+)", "A/VEE", "BKL+"];
+pub const LAMP_MINUS: [&str; 8] = ["K", "LED-", "BLK", "BL-", "LEDK", "LED-K", "LED(-)", "BKL-"];
+
 /// Other names that bring power, if nothing speaks against it.
 pub const SUPPLY_PINS: [&str; 8] = ["VIN", "VBAT", "VS", "VM", "3V", "5V", "VREG", "VSUP"];
 

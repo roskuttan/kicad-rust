@@ -187,10 +187,10 @@ ecad: tools for KiCad boards and schematics
   ecad names BOARD              printed names that are wrong, missing, twice or beside another part,
                                 and marks for pin 1 and polarity at the wrong pin
       --fix  -o FILE            correct what has one right answer; into another file
-  ecad why BOARD                what could be better on each track and via, and why, and how many
+  ecad why BOARD                what could be better on parts, tracks and vias, and why, and how many
                                 are fine
-  ecad why BOARD PLACE...       why the tracks and vias there are as they are: what they join, why
-                                they go that way, and why this wide; as in 120.5,80 or a net
+  ecad why BOARD PLACE...       why the things there are as they are: what they join or serve, why
+                                they go that way, and why this wide; as in R5, 120.5,80 or a net
   ecad arrange BOARD [-o FILE]  find the best places for the parts
       --route                   also route the best few, and take the one that comes out best
       --seconds NUMBER          stop routing then
