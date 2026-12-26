@@ -426,6 +426,7 @@ pub struct App {
     pub power: Power,
     pub live: Live,
     pub(crate) numbering: Option<Numbering>,
+    pub(crate) naming: Option<crate::naming::Naming>,
     /// The board whose files were written last.
     pub(crate) made: Option<Weak<Board>>,
     pub(crate) chooser: Option<Chooser>,
@@ -535,6 +536,7 @@ impl App {
             power: Power::default(),
             live: Live::default(),
             numbering: None,
+            naming: None,
             made: None,
             chooser: None,
             blocks: None,
@@ -911,7 +913,7 @@ impl App {
             return self.take_tool(tool);
         }
         match command {
-            Command::New => self.requests.push(Request::NameProject),
+            Command::New => self.name_board(),
             Command::Open => self.requests.push(Request::ChooseFile),
             Command::Window => self.requests.push(Request::Window),
             Command::Start => {
@@ -1262,6 +1264,7 @@ impl App {
             || self.adding.is_open()
             || self.new_part.open
             || self.numbering.is_some()
+            || self.naming.is_some()
             || self.prefs_open
             || self.followed.is_some()
             || self.blocks.is_some()
@@ -1283,6 +1286,7 @@ impl App {
             || self.live.is_typing()
             || self.types_length()
             || self.new_part.open
+            || self.naming.is_some()
     }
 
     /// Copies what is picked in the open field, takes it out, or puts something in.
@@ -1297,6 +1301,7 @@ impl App {
         let query = query.or(self.blocks.as_mut().map(|b| b.query_mut()));
         let query = query.or(self.variants.as_mut().map(|v| v.query_mut()));
         let query = query.or(self.new_part.line());
+        let query = query.or(self.naming.as_mut().map(|n| n.line()));
         let script = self.scripts.line();
         let Some(line) = query.or(typing).or(words).or(script) else {
             return;
@@ -1377,6 +1382,7 @@ impl App {
             || self.blocks.is_some()
             || self.variants.is_some()
             || self.new_part.open
+            || self.naming.is_some()
         {
             return self.ui.input.keys.push(key);
         }
@@ -1515,7 +1521,11 @@ impl App {
             }
             (_, Key::Escape) => {
                 self.drop_hand();
-                if !self.cancel_move() && self.drag.take().is_none() && !self.stop_reading() {
+                if !self.cancel_move()
+                    && self.drag.take().is_none()
+                    && !self.stop_reading()
+                    && !self.close_results()
+                {
                     self.select(Vec::new());
                 }
                 return;
@@ -1899,7 +1909,13 @@ impl App {
             let moves = self.moving.is_some() || self.ghost().is_some_and(|g| g.is_on);
             let hovered = if moves { lit(0.4, 0.9) } else { lit(0.7, 0.55) };
             let is_live = self.shows_live();
-            let board = if focused { DIMMED } else if is_live { DUSK } else { 1.0 };
+            let board = if focused {
+                DIMMED
+            } else if is_live {
+                DUSK
+            } else {
+                1.0
+            };
             parts = [
                 (App::map_paints(), if has_map { 1.0 } else { 0.0 }),
                 (paints, board),

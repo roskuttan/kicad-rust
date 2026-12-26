@@ -1,6 +1,6 @@
 //! Gives the parts of a schematic their numbers, and shows first which ones change.
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::document::Document;
 use crate::input::Key;
 use crate::theme::{self, Color};
@@ -34,9 +34,24 @@ impl Numbering {
 }
 
 impl App {
+    /// Numbers the parts that have none at once. If all have one, a page asks how to number anew.
     pub(crate) fn number_parts(&mut self) {
-        let Some(doc) = &self.doc else { return };
-        let Some(pages) = &doc.pages else { return };
+        if let Some(page) = self.numbers().filter(|n| n.which == Renumber::New) {
+            let keys = self.keys_for(Command::Number);
+            if self.give_numbers(&page)
+                && let Some(notice) = &mut self.notice
+            {
+                notice.text += &format!(". {keys} again numbers all anew");
+            }
+            return;
+        }
+        self.palette = None;
+        self.numbering = self.numbers();
+    }
+
+    fn numbers(&self) -> Option<Numbering> {
+        let doc = self.doc.as_ref()?;
+        let pages = doc.pages.as_ref()?;
         let rules = pages.design.project.numbers.clone();
         let mut page = Numbering { which: Renumber::New, rules, renamed: Vec::new() };
         page.look(doc);
@@ -44,8 +59,7 @@ impl App {
             page.which = Renumber::All;
             page.look(doc);
         }
-        self.palette = None;
-        self.numbering = Some(page);
+        Some(page)
     }
 
     /// The old and new names of the parts that would change.
@@ -56,13 +70,13 @@ impl App {
 
     /// Numbers the parts that have none, without a question.
     pub(crate) fn number_new_parts(&mut self) {
-        self.number_parts();
-        if let Some(page) = self.numbering.take().filter(|n| n.which == Renumber::New) {
+        if let Some(page) = self.numbers().filter(|n| n.which == Renumber::New) {
             self.give_numbers(&page);
         }
     }
 
-    fn give_numbers(&mut self, page: &Numbering) {
+    /// Says whether there was something to do.
+    fn give_numbers(&mut self, page: &Numbering) -> bool {
         let mut touched = Vec::new();
         self.change_design("Number the parts", |all, _| {
             let parts = all.refresh().real_parts();
@@ -73,7 +87,7 @@ impl App {
             Ok(None)
         });
         if touched.is_empty() {
-            return;
+            return false;
         }
         if let Some(doc) = &mut self.doc {
             doc.touched.extend(touched);
@@ -88,6 +102,7 @@ impl App {
         };
         let board = if self.has_other_half() { ". F8 brings them to the board" } else { "" };
         self.tell(format!("{words}{board}"), false);
+        true
     }
 
     pub(crate) fn show_numbering(&mut self, window: Area) {

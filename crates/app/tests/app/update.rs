@@ -74,11 +74,15 @@ fn a_board_is_made_from_a_schematic_and_follows_it() {
     p.presses(Key::Letter('v'));
     p.types("47k");
     p.presses(Key::Enter);
+    // R3 still has no footprint, so there is something to look at.
     p.app.run(Command::Update);
     assert_eq!(p.app.review.as_ref().unwrap().report.changes.len(), 1);
     p.presses(Key::Enter);
-    let r1 = p.doc().board.footprints.iter().find(|f| f.reference() == "R1").unwrap();
-    assert_eq!(r1.value(), "47k");
+    let value = |p: &Person| {
+        let all = &p.doc().board.footprints;
+        all.iter().find(|f| f.reference() == "R1").unwrap().value().to_owned()
+    };
+    assert_eq!(value(&p), "47k");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -177,5 +181,59 @@ fn a_footprint_is_changed_on_the_board_and_the_schematic_follows() {
     assert_eq!(noted(&mut p), 1);
     p.command('z');
     assert_eq!(id(&p).0, "Parts:Small");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Gives all parts of the test's schematic a footprint.
+fn gives_footprints(p: &mut Person) {
+    for (sheet, x, y) in [("Root", 50.8, 50.8), ("Root", 76.2, 50.8), ("Power", 50.8, 101.6)] {
+        if p.sheet() != sheet {
+            p.app.run(Command::NextSheet);
+            p.wait(1.0);
+        }
+        p.clicks(x, y);
+        let doc = p.app.doc.as_mut().unwrap();
+        let (all, footprint) = (doc.selection.clone(), Setting::Field("Footprint".into()));
+        doc.set(&all, &footprint, "Parts:Small", Unit::default()).unwrap();
+    }
+    p.app.run(Command::PreviousSheet);
+    p.wait(1.0);
+}
+
+#[test]
+fn an_update_asks_only_if_something_would_get_lost() {
+    let (mut p, dir) = Person::with_schematic("no-question");
+    library(&dir);
+    gives_footprints(&mut p);
+    p.presses(Key::F8);
+    assert!(p.app.review.is_none() && p.sees_board());
+    assert_eq!(p.doc().board.footprints.len(), 3);
+
+    // A new value comes over at once, and one undo takes it back.
+    p.presses(Key::Tab);
+    p.presses(Key::Escape);
+    p.clicks(50.8, 50.8);
+    p.presses(Key::Letter('v'));
+    p.types("47k");
+    p.presses(Key::Enter);
+    p.presses(Key::F8);
+    let has = |p: &Person| p.doc().board.footprints.iter().any(|f| f.value() == "47k");
+    assert!(p.app.review.is_none() && p.sees_board() && has(&p));
+    let words = &p.app.notice.as_ref().unwrap().text;
+    assert!(words.contains("R1") && words.contains("Ctrl Z"), "{words}");
+    p.command('z');
+    assert!(!has(&p));
+    p.command('y');
+
+    // Another footprint takes the place of one that is there.
+    p.presses(Key::Tab);
+    let from = dir.join("Parts.pretty");
+    std::fs::write(from.join("Other.kicad_mod"), SMALL.replace("Small", "Other")).unwrap();
+    p.clicks(50.8, 50.8);
+    let doc = p.app.doc.as_mut().unwrap();
+    let (all, footprint) = (doc.selection.clone(), Setting::Field("Footprint".into()));
+    doc.set(&all, &footprint, "Parts:Other", Unit::default()).unwrap();
+    p.presses(Key::F8);
+    assert!(p.app.review.is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }

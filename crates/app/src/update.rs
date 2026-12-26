@@ -4,6 +4,7 @@ use crate::app::{App, Command};
 use crate::change::Versions;
 use crate::document::Document;
 use crate::input::Key;
+use crate::pages::Pages;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, text};
 pub use ecad_board::BLANK;
@@ -73,6 +74,14 @@ impl Review {
     /// Whether all that can be done is done, with nothing to look at.
     fn is_plain(&self) -> bool {
         self.rows.iter().all(|r| r.weight == Weight::Change)
+    }
+
+    /// Whether nothing on the board is taken away or exchanged.
+    fn keeps_all(&self) -> bool {
+        let is_lost = |c: &Change| {
+            matches!(c.what, What::Removed | What::RemovedVariant { .. } | What::Replaced { .. })
+        };
+        !self.report.changes.iter().any(is_lost)
     }
 
     /// Whether nothing stands in the way.
@@ -253,6 +262,7 @@ impl App {
             }
             self.meet(Document::blank_board(&doc.path));
         }
+        self.number_for_board();
         let Some((board, schematic)) = self.board_and_schematic() else { return };
         let folder: PathBuf = board.path.parent().map(Path::to_owned).unwrap_or_default();
         let is_new = board.board.footprints.is_empty();
@@ -278,13 +288,30 @@ impl App {
                 self.behind = false;
                 self.tell("The board matches the schematic".to_owned(), false);
             }
-            // On an empty board there is nothing to lose, so there is nothing to ask.
-            Ok(()) if is_new && review.is_plain() => {
+            // Where nothing gets lost there is nothing to ask. One undo takes it back.
+            Ok(()) if !self.whole.wanted && review.is_plain() && review.keeps_all() => {
                 self.review = Some(review);
                 self.update_board();
             }
             Ok(()) => self.review = Some(review),
         }
+    }
+
+    /// Parts without a number cannot be told apart on the board, so they get one first.
+    fn number_for_board(&mut self) {
+        let pages = self.halves().find_map(|d| d.pages.as_ref());
+        let lacks = |p: &Pages| {
+            let all = p.design.components(&p.nets, Audience::Board);
+            all.iter().any(|c| c.reference.ends_with('?'))
+        };
+        if !pages.is_some_and(lacks) {
+            return;
+        }
+        if !self.on_schematic() {
+            self.select(Vec::new());
+            self.switch();
+        }
+        self.number_new_parts();
     }
 
     /// Makes the changes that were shown, and goes to the board.
@@ -315,8 +342,13 @@ impl App {
         if self.has_selection() {
             self.zoom_to_selection();
         }
+        let undo = self.keys_for(Command::Undo);
         let words = match report.added.len() {
-            0 => "The board is up to date".to_owned(),
+            0 => match &rows(&report)[..] {
+                [] => "The board is up to date".to_owned(),
+                [one] => format!("{}. {undo} takes it back", one.text),
+                all => format!("{} changes came over. {undo} takes them back", all.len()),
+            },
             1 => "The new part is selected. M picks it up".to_owned(),
             n => {
                 let keys = self.keys_for(Command::Arrange);
