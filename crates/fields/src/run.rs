@@ -125,6 +125,11 @@ impl Run {
         self.common.size.iter().product()
     }
 
+    /// How much time has passed in the fields, in seconds.
+    pub fn time(&self) -> f64 {
+        self.steps as f64 * self.step
+    }
+
     /// One edge of the grid: which slab has it, and where.
     fn place(&self, edge: usize) -> (usize, usize) {
         let flat = self.common.size[0] * self.common.size[1];
@@ -207,8 +212,7 @@ impl Run {
                 let left = largest(&s.volts[s.volts.len() - look..]);
                 left < far * most || self.around.is_none() && self.rest(s).is_some_and(|(_, wrong)| wrong < 0.5 * far * most)
             };
-            let time = self.steps as f64 * self.step;
-            if self.sources.iter().all(is_known) || !goes_on(time) {
+            if self.sources.iter().all(is_known) || !goes_on(self.time()) {
                 return;
             }
         }

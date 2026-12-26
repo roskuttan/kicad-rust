@@ -16,10 +16,10 @@
 - **Rules of thumb:** the speed and the edges of each kind of bus, 3.3 V, a pair that sends 5 % on both lines alike, twice as much by the floor of the test site, twice as much for a quasi-peak detector of what comes by chance, 4 ns for the edges of regulators, 200 ohms for a ferrite.
 
 ## Checked
-- A board without cables against our 3D solver, which has nothing in common with this: 0.3 dB at most from 300 MHz to 1.5 GHz (example `judge`).
+- Against our 3D solver, which has nothing in common with this (example `judge`; a board of 100 by 40 mm, a track of 50 mm in its middle). In air without cables 0.3 dB at most from 300 MHz to 1.5 GHz, with one cable 0.5 dB and with two 0.8 dB from 220 MHz to 1.1 GHz. On FR4 1.4 dB without cables and 0.5 dB with two. **A track 5 mm from the edge** and 3 mm high comes out 2 to 3 dB too loud, as the ground is a coarse sheet there.
 - A very small board against the formula of a dipole.
 - The board of Shim and Hubing (IEEE Trans. EMC 47, 2005, figure 3), measured in a test chamber with one and two cables of 50 cm: 1.6 dB too high as a mean, 4.4 dB up and down around that, 9.3 dB at the worst of 16 lines. How strong and steep their oscillator is they don't say, 4 V and 3 ns were taken, so the mean says little.
-- **Bad:** their own simulation of a smaller board (figure 5) is 9 to 15 dB lower than ours, with the peaks at the same places. Our 3D solver has to decide.
+- Their own simulation of a smaller board (figure 5) is 9 to 15 dB lower than ours, with the peaks at the same places. Our 3D solver agrees with ours, so theirs is not used as a reference.
 
 ## Not in it
 - Supply planes that ring, regulators that ring at each edge, cables that carry signals themselves, chips and heat sinks that radiate, losses of cables, cases of metal.

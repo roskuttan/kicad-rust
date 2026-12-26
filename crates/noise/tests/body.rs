@@ -1,4 +1,4 @@
-//! Against boards that others measured.
+//! Against boards that others measured, and against our solver for fields in space.
 
 use ecad_noise::body::{Cable, Direction, Driver, Ground, LIGHT, Sheet, all_around};
 use ecad_sim::Complex;
@@ -49,6 +49,31 @@ fn a_small_board_is_a_dipole() {
     let own = ground.most(&sent[0]);
     let known = 1e-7 * (TAU * hertz).powi(2) * charge * height;
     assert!((own / known - 1.0).abs() < 0.05, "{own:e} {known:e}");
+}
+
+/// What the example `judge` got from the fields around a board of 100 by 40 mm with a track of 50 mm, 3 mm wide and
+/// 3 mm over it in air, and a cable of 200 mm at each end: megahertz and dBuV/m, 3 m away, for 2 V behind 50 ohms.
+#[test]
+fn a_board_with_two_cables_as_its_fields_say() {
+    const FIELDS: [(f64, f64); 6] = [(220.0, 65.7), (305.8, 82.7), (433.4, 78.4), (512.6, 86.0), (660.0, 79.5), (1100.0, 89.4)];
+    let sheet = Sheet::plain([-0.05, -0.02], [0.1, 0.04], [20, 8]);
+    let directions = all_around(24);
+    for (mega, known) in FIELDS {
+        let f = mega * 1e6;
+        // What gets to the start of the line from behind 50 ohms.
+        let (one, ohms) = (Complex::from(1.0), Complex::from(126.0));
+        let turn = -2.0 * TAU * f / LIGHT * 0.05;
+        let echo = Complex::from((50.0 - 126.0) / (50.0 + 126.0)) * Complex::new(turn.cos(), turn.sin());
+        let seen = ohms * (one + echo) / (one - echo);
+        let volts = 2.0 * (seen / (seen + Complex::from(50.0))).magnitude();
+        let ground = Ground::new(&sheet, f, &directions);
+        let push = [ground.push(&track(f, volts, 0.05, 3e-3, 1.0, (126.0, LIGHT)))];
+        let cable = |side: f64| Cable { from: [side * 0.05, 0.0], to: [side * 0.25, 0.0, 0.0], radius: 5e-4 };
+        let wires: Vec<_> = [1.0, -1.0].iter().filter_map(|s| ground.wire(&cable(*s))).collect();
+        let sent = ground.wired(&ground.harness(wires), &[0, 1], 0.0, &push, &ground.alone(&push));
+        let own = 20.0 * (ground.most(&sent[0]) / 3.0 * 1e6).log10();
+        assert!((own - known).abs() < 1.2, "{mega} MHz: {own} instead of {known}");
+    }
 }
 
 /// Megahertz, and what was read from the figure in dBuV/m with two cables and with one.
