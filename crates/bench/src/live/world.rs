@@ -88,6 +88,8 @@ pub(super) struct Giver {
     pub ohms: f64,
     /// The part of the supply that it gives. None if it lets go.
     pub share: Option<f64>,
+    /// Whether it changes a bit all the time, as the current of a stepper does.
+    pub is_smooth: bool,
     /// What the circuit was told last.
     pub told: (bool, f64),
 }
@@ -666,7 +668,10 @@ impl Host {
                 }
                 // It follows its supply to a tenth of a millivolt.
                 if new.0 != giver.told.0 || (new.1 - giver.told.1).abs() > 1e-4 {
-                    self.circuit.set(giver.source, new.1);
+                    match giver.is_smooth {
+                        true => self.circuit.nudge(giver.source, new.1),
+                        false => self.circuit.set(giver.source, new.1),
+                    }
                     giver.told = new;
                 }
             }

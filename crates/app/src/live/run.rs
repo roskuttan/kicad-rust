@@ -126,7 +126,7 @@ pub struct Shown {
     /// Chips that answer to the same address on a bus.
     pub clashes: Vec<(Vec<u32>, u8)>,
     /// What programs do wrong with chips, by their parts, as the ends of sentences.
-    pub warnings: Vec<(u32, &'static str)>,
+    pub warnings: Vec<(u32, String)>,
     /// Why it stopped.
     pub trouble: Option<String>,
 }

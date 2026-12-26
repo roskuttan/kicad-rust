@@ -100,6 +100,19 @@ impl Live {
         self.has_changed = true;
     }
 
+    /// The same for a small change, which needs no small steps behind it unless the errors say so.
+    pub fn nudge(&mut self, element: usize, value: f64) {
+        self.engine.devices[element].set_value(value);
+    }
+
+    /// Changes a capacitance or an inductance from now on. The voltage or the current stays.
+    pub fn resize(&mut self, element: usize, value: f64) {
+        if let Some((at, times)) = self.engine.devices[element].resize(value) {
+            self.engine.sim.states.iter_mut().for_each(|s| s[at] *= times);
+        }
+        self.has_changed = true;
+    }
+
     /// Lets the charge of a capacitor or the flux of a coil have so many times the error of others.
     /// What only steadies something needs no more.
     pub fn bear(&mut self, element: usize, error: f64) {
