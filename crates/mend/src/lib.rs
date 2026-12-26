@@ -14,7 +14,8 @@ use ecad_board::{Board, Edit, EditError, NetId};
 use ecad_compute::{Compute, Watch};
 use ecad_connect::settle_nets;
 use ecad_drc::{Decisions, Finding, Kind, check_settled};
-use ecad_geom::{Nm, Pt, Rect};
+use ecad_edit::values::set_value;
+use ecad_geom::{Nm, Pt, Rect, format_mm};
 use ecad_sexpr::NodeId;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
@@ -24,6 +25,8 @@ use tally::{Tally, key, matters};
 pub const LABEL: &str = "Repair";
 /// How much longer one line of a pair may get if it is mended alone, in millimetres and as a factor.
 const PAIR: (f64, f64) = (1.0, 1.1);
+/// The copper that stays around a hole that is made larger, in nanometres.
+const LEAST_RING: Nm = 100_000;
 /// So many mistakes that a repair makes itself may be repaired after it.
 const FOLLOWERS: usize = 2;
 
@@ -78,6 +81,8 @@ enum Way {
     /// These go, and nothing comes instead.
     Without(NodeId),
     Width(NodeId, Nm),
+    /// The size of a via, and of its hole.
+    Via(NodeId, Nm, Nm),
     /// Both lines of a pair go, and come again side by side.
     Pair([NetId; 2]),
 }
@@ -261,6 +266,7 @@ impl Mender {
                 let wide = f.wanted.into_iter().map(|w| Way::Width(free[0].node, w));
                 ways.push(wide.collect());
             }
+            ViaDiameter | AnnularWidth | DrillOutOfRange => ways.push(self.sizes(f, free[0].node)),
             _ => {}
         }
         let strands: Vec<Vec<NodeId>> =
@@ -275,6 +281,19 @@ impl Mender {
             ways.push(vec![Way::Anew(nets.iter().flat_map(|&n| self.free_copper(n)).collect())]);
         }
         Ok(ways)
+    }
+
+    /// The size that a via needs, no larger than that.
+    fn sizes(&self, f: &Finding<Kind>, node: NodeId) -> Vec<Way> {
+        let via = self.settled.vias.iter().find(|v| v.node == node);
+        let (Some(v), Some(wanted)) = (via, f.wanted) else { return Vec::new() };
+        let (size, drill) = (v.largest_size(), v.drill);
+        let (size, drill) = match f.kind {
+            Kind::ViaDiameter => (wanted, drill),
+            Kind::AnnularWidth => (drill + 2 * wanted, drill),
+            _ => (size.max(wanted + 2 * LEAST_RING), wanted),
+        };
+        vec![Way::Via(node, size, drill)]
     }
 
     /// The tracks and vias of a net that are not locked.
@@ -352,7 +371,7 @@ impl Mender {
             Way::Anew(all) => all.clone(),
             Way::Without(node) => vec![*node],
             Way::Pair(nets) => nets.iter().flat_map(|&n| self.free_copper(n)).collect(),
-            Way::Join(_) | Way::Width(..) => Vec::new(),
+            Way::Join(_) | Way::Width(..) | Way::Via(..) => Vec::new(),
         };
         if !gone.is_empty() {
             edit(&mut board, &|e| e.delete(&gone))?;
@@ -360,10 +379,18 @@ impl Mender {
         if let Way::Width(node, width) = *way {
             edit(&mut board, &|e| e.set_width(node, width))?;
         }
+        if let Way::Via(node, size, drill) = *way {
+            edit(&mut board, &|e| {
+                e.change(node, |doc| {
+                    set_value(doc, node, "size", &format_mm(size))?;
+                    set_value(doc, node, "drill", &format_mm(drill))
+                })?
+            })?;
+        }
         let nets: BTreeSet<NetId> = match way {
             Way::Anew(_) => gone.iter().filter_map(|&n| self.copper(n)).map(|c| c.net).collect(),
             Way::Join(net) => BTreeSet::from([*net]),
-            Way::Pair(_) | Way::Without(_) | Way::Width(..) => BTreeSet::new(),
+            Way::Pair(_) | Way::Without(_) | Way::Width(..) | Way::Via(..) => BTreeSet::new(),
         };
         let mut settled = board.clone();
         settle_nets(&mut settled);

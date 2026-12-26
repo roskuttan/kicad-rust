@@ -2,7 +2,7 @@
 
 use ecad_autoroute::task::Task;
 use ecad_autoroute::{Copper, Outcome, route_task};
-use ecad_board::{Board, NetId};
+use ecad_board::{Board, LayerSet, NetId};
 use ecad_compute::Watch;
 use ecad_connect::Network;
 use ecad_geom::{Nm, Rect, pt};
@@ -51,8 +51,15 @@ pub(crate) fn lay(
             net.pins.clear();
         }
     }
+    // Only planes of these nets have to be filled to see what they join. Each stays at its place in
+    // the list.
+    let mut slim = settled.clone();
+    for z in slim.zones.iter_mut().filter(|z| z.keepout.is_none() && !nets.contains(&z.net)) {
+        z.layers = LayerSet::default();
+        z.fills.clear();
+    }
     let route = |task: Task| {
-        let mut out = route_task(task, settled, &rules, &watch.part(), false);
+        let mut out = route_task(task, &slim, &rules, &watch.part(), false);
         only(&mut out, nets);
         out
     };

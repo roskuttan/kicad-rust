@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-/// `ecad mend BOARD [-o FILE] [--try] [--seconds N]`
+/// `ecad repair BOARD [-o FILE] [--try] [--seconds N]`
 pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     let (mut out, mut is_try, mut seconds) = (file, false, None);
     let mut options = options.iter();

@@ -17,6 +17,8 @@ const TINY: f64 = 100_000.0;
 struct Copper {
     ends: [Pt; 2],
     width: Nm,
+    /// Of vias.
+    drill: Nm,
     layers: [Layer; 2],
     net: NetId,
     is_via: bool,
@@ -56,18 +58,18 @@ pub(crate) struct Change {
     pub new: Vec<NodeId>,
     sizes: [Size; 2],
     nets: BTreeSet<String>,
-    /// Only one track has another width now.
-    width: Option<Nm>,
+    /// The new size, if only one track or via changed it.
+    sized: Option<Copper>,
 }
 
 fn copper(board: &Board) -> BTreeMap<NodeId, Copper> {
     let tracks = board.tracks.iter().map(|t| {
         let (ends, layers) = ([t.start, t.end], [t.layer; 2]);
-        (t.node, Copper { ends, width: t.width, layers, net: t.net, is_via: false })
+        (t.node, Copper { ends, width: t.width, drill: 0, layers, net: t.net, is_via: false })
     });
     let vias = board.vias.iter().map(|v| {
         let (ends, layers) = ([v.position; 2], [v.top, v.bottom]);
-        (v.node, Copper { ends, width: v.largest_size(), layers, net: v.net, is_via: true })
+        (v.node, Copper { ends, width: v.largest_size(), drill: v.drill, layers, net: v.net, is_via: true })
     });
     tracks.chain(vias).collect()
 }
@@ -92,9 +94,9 @@ impl Change {
         };
         let of_old = gone.values().map(|c| name(old_board, c));
         let nets = of_old.chain(come.values().map(|c| name(new_board, c))).collect();
-        let width = match (gone.iter().next(), come.iter().next()) {
+        let sized = match (gone.iter().next(), come.iter().next()) {
             (Some((a, _)), Some((b, c))) if a == b && gone.len() == 1 && come.len() == 1 => {
-                Some(c.width)
+                Some(**c)
             }
             _ => None,
         };
@@ -103,7 +105,7 @@ impl Change {
             gone: gone.into_keys().copied().collect(),
             new: come.into_keys().copied().collect(),
             nets,
-            width,
+            sized,
         }
     }
 
@@ -125,8 +127,14 @@ impl Change {
             [many @ .., last] if !many.is_empty() => format!("{} and {last}", many.join(", ")),
             _ => nets.concat(),
         };
-        if let Some(w) = self.width {
-            return format!("Makes the track {} mm wide.", f64::from(w) / 1e6);
+        let mm = |v: Nm| f64::from(v) / 1e6;
+        match self.sized {
+            Some(c) if c.is_via => {
+                let (size, hole) = (mm(c.width), mm(c.drill));
+                return format!("Makes the via {size} mm wide, with a hole of {hole} mm.");
+            }
+            Some(c) => return format!("Makes the track {} mm wide.", mm(c.width)),
+            None => {}
         }
         match (old.is_none(), new.is_none()) {
             (_, true) if old.vias == 0 && old.length < TINY => {
