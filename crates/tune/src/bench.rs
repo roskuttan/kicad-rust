@@ -3,7 +3,8 @@
 use crate::plan::{Aim, Planner, router};
 use crate::{Ask, Found, Known, Want, wants};
 use ecad_board::{Board, NetId};
-use ecad_geom::Nm;
+use ecad_geom::{Nm, Pt};
+use ecad_poly::Segment;
 use ecad_route::{Mode, Place, Pointer, Router, SavedShape, Tuning};
 use ecad_sexpr::NodeId;
 use ecad_shape::Places;
@@ -107,6 +108,25 @@ impl<'a> Bench<'a> {
     pub fn at(&self, pointer: &Pointer) -> Option<Place> {
         let place = self.router.place(self.router.spot(pointer).item?)?;
         matches!(place, Place::Track(_) | Place::Via(_) | Place::Pad(..)).then_some(place)
+    }
+
+    /// The track of the same net that is nearest to the pointer, however far away it is. Those on
+    /// layers that can be seen come first.
+    pub fn nearest(&self, net: NetId, pointer: &Pointer) -> Option<Place> {
+        let own = (0..).zip(&self.board.tracks).filter(|(_, t)| t.net == net);
+        let far = own.map(|(i, t)| {
+            let side = Segment { a: t.start, b: t.end };
+            (!pointer.shown.contains(t.layer), side.distance_to(pointer.at), i)
+        });
+        far.min_by_key(|f| (f.0, f.1, f.2)).map(|f| Place::Track(f.2))
+    }
+
+    /// The part of a track between two places beside it.
+    pub fn stretch(&self, place: Place, between: [Pt; 2]) -> Option<[Pt; 2]> {
+        let Place::Track(i) = place else { return None };
+        let t = &self.board.tracks[i as usize];
+        let side = Segment { a: t.start, b: t.end };
+        Some(between.map(|p| side.nearest(p)))
     }
 
     /// The shape that a track belongs to.

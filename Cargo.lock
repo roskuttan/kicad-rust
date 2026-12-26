@@ -607,6 +607,7 @@ dependencies = [
  "ecad-signal",
  "ecad-space",
  "ecad-trace",
+ "ecad-tune",
  "ecad-update",
  "png",
  "pollster 0.4.0",

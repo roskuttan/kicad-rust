@@ -35,6 +35,7 @@ impl App {
     /// Leaves the project, but asks first if changes would be lost.
     pub fn leave(&mut self, next: Next) {
         self.cancel_move();
+        self.put_back();
         self.palette = None;
         if let Next::Open(path) = &next
             && self.other.as_ref().is_some_and(|o| o.doc.path == *path)

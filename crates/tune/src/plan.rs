@@ -298,13 +298,7 @@ impl<'a> Planner<'a> {
             let there = router.items_of(&[track]);
             tracks.sort_by_key(|t| !there.contains(t));
         }
-        Task {
-            tracks,
-            partner: partner.map(on).unwrap_or_default(),
-            add,
-            within: None,
-            keep,
-        }
+        Task { tracks, partner: partner.map(on).unwrap_or_default(), add, within: None, keep }
     }
 
     /// Lays the shapes in an order.

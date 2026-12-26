@@ -38,7 +38,16 @@ impl Tool {
         use Tool::*;
         matches!(
             self,
-            Track | Line | Arc | Rectangle | Circle | Polygon | Outline | Zone | BoardText
+            Track
+                | Lengths
+                | Line
+                | Arc
+                | Rectangle
+                | Circle
+                | Polygon
+                | Outline
+                | Zone
+                | BoardText
         )
     }
 

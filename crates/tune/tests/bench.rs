@@ -123,9 +123,7 @@ fn points_at_all_that_is_short() {
         let mut board = Board::open(Path::new(file)).unwrap();
         let shapes = ecad_route::SavedShape::all(&board);
         board
-            .edit("Take shapes off", |e| {
-                shapes.iter().try_for_each(|s| s.take_off(e).map(|_| ()))
-            })
+            .edit("Take shapes off", |e| shapes.iter().try_for_each(|s| s.take_off(e).map(|_| ())))
             .unwrap();
         ecad_connect::settle_nets(&mut board);
         let clock = Instant::now();
@@ -141,10 +139,7 @@ fn points_at_all_that_is_short() {
             let own = board.tracks.iter().enumerate().filter(|(_, t)| want.items.contains(&t.node));
             let far = |t: &ecad_board::Track| t.start.distance_sq(t.end);
             let Some((i, t)) = own.max_by_key(|(_, t)| far(t)) else { continue };
-            let at = pt(
-                i32::midpoint(t.start.x, t.end.x),
-                i32::midpoint(t.start.y, t.end.y),
-            );
+            let at = pt(i32::midpoint(t.start.x, t.end.x), i32::midpoint(t.start.y, t.end.y));
             let clock = Instant::now();
             let track = Place::Track(i as u32);
             let seen = bench.look(track, &Aim { at, track: Some(track), within: None }).unwrap();

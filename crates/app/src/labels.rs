@@ -180,7 +180,7 @@ impl App {
             let moves = self.moving.as_ref().filter(|m| !m.copy);
             let is_moved = |items: &[u32]| items.binary_search(&item).is_ok();
             if moves.is_some_and(|m| is_moved(&m.items))
-                || self.laying().is_some_and(|t| is_moved(&t.hidden))
+                || self.ghost().is_some_and(|g| is_moved(g.hidden))
             {
                 continue;
             }

@@ -18,6 +18,7 @@ pub enum Icon {
     Check,
     Update,
     Label,
+    Lengths,
     Pointer,
     Text,
     Track,
@@ -80,6 +81,10 @@ impl Icon {
                  C19.6 20 20 19.6 20 19 L20 14"
             }
             Icon::Label => "M3.5 7 L15 7 L20.5 12 L15 17 L3.5 17 Z M8 12 L13 12",
+            Icon::Lengths => {
+                "M2.5 17 L5 17 L5 8 C5 5.4 8.5 5.4 8.5 8 L8.5 14.5 C8.5 17.1 12 17.1 12 14.5 L12 8 \
+                 C12 5.4 15.5 5.4 15.5 8 L15.5 14.5 C15.5 17.1 19 17.1 19 14.5 L19 8 L21.5 8"
+            }
             Icon::Pointer => "M6 4 L18.5 12.5 L12.6 13.6 L9.5 19 Z",
             Icon::Text => "M5 7.5 L5 5 L19 5 L19 7.5 M12 5 L12 19 M9.5 19 L14.5 19",
             Icon::Track => {
@@ -178,8 +183,8 @@ mod tests {
         use Icon::*;
         for icon in [
             After, Before, Close, Copy, Delete, Eye, EyeOff, Fit, Flip, Folder, Lock, Move, Panels,
-            Part, Power, Redo, Save, Search, Turn, Undo, Check, Update, Bus, Label, Pointer, Text,
-            Track, Unused, Wire,
+            Part, Power, Redo, Save, Search, Turn, Undo, Check, Update, Bus, Label, Lengths,
+            Pointer, Text, Track, Unused, Wire,
         ] {
             assert!(zeno::validate_svg(icon.path()).is_ok(), "{icon:?}");
             let p = icon.pixels(24);
