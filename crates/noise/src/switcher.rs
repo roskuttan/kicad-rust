@@ -35,7 +35,7 @@ pub struct Switcher {
     pub around: f64,
     /// For one step from off to on.
     pub drivers: Vec<Driver>,
-    /// Over the next plane, in millimetres.
+    /// How high the loop is over the next plane where that is the farthest, in millimetres.
     pub height: f64,
 }
 
@@ -130,8 +130,7 @@ pub fn find(advisor: &Advisor, board: &Board, told: &(impl Fn(NetId) -> Option<f
         // The current goes through the capacitor and the chip, and back in the ground of the same layer, or else
         // in the plane, where all currents come back.
         let is_front = !f.side.is_back();
-        let (height, _) = over(advisor, is_front, at(bond.to));
-        let mut around = 0.0;
+        let (mut around, mut highest) = (0.0, 0.0f64);
         if let Some(h) = hot {
             let mut way = vec![at(h.from), at(h.to)];
             if let Some((own, chip)) = h.back {
@@ -139,19 +138,22 @@ pub fn find(advisor: &Advisor, board: &Board, told: &(impl Fn(NetId) -> Option<f
                 way.push(at(chip));
             }
             let current = Complex::from(amps.unwrap_or(USUAL.2));
-            let mut flow = |a: Pt, b: Pt, height: f64| {
+            let mut flow = |a: Pt, b: Pt, more: f64| {
                 let (ends, charge) = ([metres(a), metres(b)], Complex::from(0.0));
+                let (height, _) = over(advisor, is_front, middle(Rect::of([a, b])));
+                highest = highest.max(height);
+                let height = height + more;
                 drivers.push(Driver { ends, height, permittivity: 1.0, is_front, current, charge });
             };
             for w in way.windows(2) {
                 around += w[0].distance(w[1]) / f64::from(MM);
-                flow(w[0], w[1], height + INSIDE);
+                flow(w[0], w[1], INSIDE);
             }
             let (first, last) = (way[0], way[way.len() - 1]);
             around += first.distance(last) / f64::from(MM);
             let layer = if is_front { 0 } else { layers.len() - 1 };
             if h.back.is_some() && advisor.is_filled(layer, middle(Rect::of([first, last]))) {
-                flow(last, first, height);
+                flow(last, first, 0.0);
             }
         }
         out.push(Switcher {
@@ -163,7 +165,7 @@ pub fn find(advisor: &Advisor, board: &Board, told: &(impl Fn(NetId) -> Option<f
             with: hot.map(|h| h.from.part),
             around,
             drivers,
-            height: height * 1e3,
+            height: highest * 1e3,
         });
     }
     out

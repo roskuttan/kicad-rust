@@ -108,6 +108,9 @@ opt-level = 1
 [profile.dev.package.ecad-fields]
 opt-level = 3
 
+[profile.dev.package.ecad-noise]
+opt-level = 3
+
 [profile.download]
 inherits = "release"
 debug = false
