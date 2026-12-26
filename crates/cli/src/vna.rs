@@ -140,7 +140,7 @@ fn compare(seen: &Touchstone, measured: &Touchstone) {
         println!("  The measured file has none of these frequencies");
         return;
     }
-    for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))).filter(|(i, j)| i == j || i > j) {
+    for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))).filter(|(i, j)| i >= j) {
         let mut sum = 0.0;
         for &f in &at {
             if let (Some(a), Some(b)) = (seen.at(f), measured.at(f)) {
@@ -161,7 +161,6 @@ fn compare(seen: &Touchstone, measured: &Touchstone) {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "all that a file or picture can hold")]
 fn save(
     title: &str,
     seen: &Touchstone,
