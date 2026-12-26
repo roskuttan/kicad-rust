@@ -417,8 +417,8 @@ impl Ui {
             clip: [clip.x * k, clip.y * k, clip.right() * k, clip.bottom() * k],
             form,
             turn,
-            fill: fill.0,
-            border: border.0,
+            fill: fill.rgba(),
+            border: border.rgba(),
         });
     }
 
@@ -638,7 +638,7 @@ impl Ui {
                 clip,
                 form: [0.0; 4],
                 turn: [along[0], along[1], 0.0, 0.0],
-                fill: color.0,
+                fill: color.rgba(),
                 border: [0.0; 4],
             });
         }
@@ -658,7 +658,7 @@ impl Ui {
             clip: [clip.x * k, clip.y * k, clip.right() * k, clip.bottom() * k],
             form: [w.min(h) / 2.0, 0.0, 0.0, 0.0],
             turn: [turn[0], turn[1], 0.0, 0.0],
-            fill: color.fade(thin.max(0.35)).0,
+            fill: color.fade(thin.max(0.35)).rgba(),
             border: [0.0; 4],
         });
     }
@@ -677,7 +677,7 @@ impl Ui {
             clip: [clip.x * k, clip.y * k, clip.right() * k, clip.bottom() * k],
             form: [h / 2.0, 0.0, 0.0, 0.0],
             turn: [along[0], along[1], 0.0, 0.0],
-            fill: color.0,
+            fill: color.rgba(),
             border: [0.0; 4],
         });
     }
@@ -819,7 +819,7 @@ fn letter(at: [f32; 2], cell: Cell, clip: [f32; 4], color: Color) -> Quad {
         clip,
         form: [0.0, 0.0, 0.0, 1.0],
         turn: [1.0, 0.0, cell.at[0] as f32, cell.at[1] as f32],
-        fill: color.0,
+        fill: color.rgba(),
         border: [0.0; 4],
     }
 }

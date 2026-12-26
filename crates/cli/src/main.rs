@@ -72,6 +72,7 @@ ecad: tools for KiCad boards and schematics
       --replace                 even if there are such files already
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
       --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
+      --colors NAME             dark, light, contrast or kicad, or a colour file of KiCad (.json)
   ecad print FILE OUT.pdf       all pages of a schematic, or all layers of a board in true size
       or OUT.svg                a file for each page or layer
       --page N                  only this page of a schematic
@@ -162,6 +163,14 @@ ecad: tools for KiCad boards and schematics
       --footprint LIBRARY:NAME  instead of a package
       --small-pads  --large-pads  --description TEXT  --keywords WORDS  --datasheet LINK
       --reference LETTER  --replace  --to FOLDER
+  ecad parts packs              packs of parts outside of the program. The search finds their parts,
+                                and only what you take of them is loaded
+      add ADDRESS...            https://... or a file; again for a newer one
+      load NAME...              all of a pack, to work without a network
+      remove NAME...
+  ecad parts share FILE.pack --licence CC0-1.0
+                                make a pack of your own parts for others, 3D files included
+      --name TEXT  --credits TEXT  --library NAME ...  --from FOLDER
   ecad make SCHEMATIC           the whole way: a board with all parts placed and connected, checked,
                                 and the files for the factory
       -o BOARD  --to FOLDER     other places for them
@@ -284,6 +293,10 @@ ecad: tools for KiCad boards and schematics
       --via-price MM            how much further tracks go to save a via, 3 if left out
       --vias-in-pads yes        vias may stand in small pads where that saves room; the factory has
                                 to fill and cap them
+      --widths \"NETS: MM\"       how wide these tracks are where there is room, as in
+                                \"+24V: 1 mm; LED*: 0.8 mm\"; with --again, those that were wider
+                                than usual stay so without this
+      --ground-vias no          none that only join the ground areas of all layers
       --gaps-through MM         gaps from so many millimetres on hold through all layers, 4 if left
                                 out; \"no\" is on the same layer only
       --save                    keep all this in the project, for the next time and the window
@@ -393,7 +406,7 @@ fn main() -> ExitCode {
         ["arrange", board, options @ ..] => arrange::run(board, options),
         ["mask", board, color, options @ ..] => mask::run(board, color, options),
         ["repair", board, options @ ..] => repair::run(board, options),
-        ["route", board, options @ ..] => route::run(board, options),
+        ["route", words @ ..] if !words.is_empty() => route::run(words),
         ["track", board, words @ ..] => track::run(board, words),
         ["drag", board, words @ ..] => drag::run(board, words),
         ["move", board, words @ ..] => shift::run(board, words),

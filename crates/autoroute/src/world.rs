@@ -131,7 +131,7 @@ impl<'a> World<'a> {
         let near = p.bounds();
         self.things.visit(&near.grown((p.half + self.widest_wall) as Nm + 1), |i| {
             let t = &task.things[i];
-            if (t.net != p.net || t.net == 0) && t.layers & p.layers != 0 && t.stops_tracks {
+            if (t.net != p.net || t.net == 0) && t.layers & p.layers != 0 && t.stops(p.half) {
                 let gap = task.gap(t, class);
                 let need = p.half + gap.track.min(self.partly(p.net, t));
                 let far = t.solid.distance_to_line(p.a, p.b, need);
@@ -202,7 +202,7 @@ impl<'a> World<'a> {
             if t.net == p.net && t.net != 0 || t.layers & p.layers == 0 {
                 return true;
             }
-            if !(if is_via { t.stops_vias } else { t.stops_tracks }) {
+            if !(if is_via { t.stops_vias } else { t.stops(p.half) }) {
                 return true;
             }
             let gap = task.gap(t, class);

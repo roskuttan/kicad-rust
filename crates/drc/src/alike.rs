@@ -2,7 +2,7 @@
 
 use ecad_board::{
     Barcode, Board, Drill, Fill, Footprint, Geometry, Layer, LayerSet, Pad, PadCopper, PadKind, PadShape, PadStack,
-    Shape, Zone,
+    Shape, Zone, net_tie_groups,
 };
 use ecad_geom::{Angle, Arc, Chain, Nm, Pt, Rect, parse_mm, pt};
 use ecad_rules::Item;
@@ -42,7 +42,7 @@ pub(crate) fn differences(a: &Side, b: &Side, name: &dyn Fn(Item) -> String) -> 
         "'Allow bridged solder mask apertures between pads' settings differ.",
     );
     note(a.words("stackup") != b.words("stackup"), "Footprint stackup differs.");
-    note(a.words("net_tie_pad_groups") != b.words("net_tie_pad_groups"), "Net tie pad groups differ.");
+    note(a.net_ties() != b.net_ties(), "Net tie pad groups differ.");
     out.extend(shapes(a, b, name));
     out.extend(barcodes(a, b, name));
     out.extend(pads(a, b));
@@ -354,6 +354,12 @@ impl Side<'_> {
 
     fn words(&self, name: &str) -> Option<Vec<String>> {
         self.words_of(self.footprint.node, name)
+    }
+
+    /// The groups of pads that it joins on purpose, without spaces.
+    fn net_ties(&self) -> Vec<String> {
+        let all = net_tie_groups(self.doc, self.footprint.node, self.version);
+        all.iter().map(|g| g.replace(' ', "")).collect()
     }
 
     /// All words in a list and in the lists inside, without spaces.

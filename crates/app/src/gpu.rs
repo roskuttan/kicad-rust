@@ -7,7 +7,7 @@ use crate::text::{ATLAS, Patch};
 use crate::ui::Quad;
 use bytemuck::{Pod, Zeroable};
 use ecad_geom::Pt;
-use ecad_render::{Model, Paint, Renderer, View, look};
+use ecad_render::{Model, Paint, Renderer, View};
 use ecad_scene::{Item, Scene, Source};
 use std::mem::size_of;
 use std::sync::Arc;
@@ -58,6 +58,8 @@ pub struct Sample {
 /// Everything that is on screen at one moment.
 pub struct Frame<'a> {
     pub view: View,
+    /// What is behind all of it.
+    pub back: [f32; 4],
     pub grid: Option<Grid>,
     /// The board in 3D, in the size of the window. It takes the place of the grid and the parts.
     pub space: Option<wgpu::TextureView>,
@@ -365,7 +367,7 @@ impl Stage {
 
         let mut encoder = self.device().create_command_encoder(&Default::default());
         {
-            let [r, g, b, a] = look::BACKGROUND.map(f64::from);
+            let [r, g, b, a] = frame.back.map(f64::from);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("window"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

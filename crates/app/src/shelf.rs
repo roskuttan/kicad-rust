@@ -7,7 +7,9 @@ use ecad_board::Board;
 use ecad_geom::{Pt, Rect, pt};
 use ecad_library::passive::Passive;
 use ecad_library::search::{Query, Searchable};
-use ecad_library::{Libraries, Library, OWN_LIBRARY, Scope, Symbol, SymbolInfo, SymbolLibrary};
+use ecad_library::{
+    Libraries, Library, OWN_LIBRARY, Places, Scope, Symbol, SymbolInfo, SymbolLibrary,
+};
 use ecad_render::Paint;
 use ecad_scene::{Scene, Source};
 use ecad_schematic::{BLANK, Design, Page, Pairing, Power, unescape};
@@ -172,10 +174,19 @@ fn is_plain(kind: &str, name: &str) -> bool {
     rest.is_some_and(|r| ["", "_US", "_Small", "_Small_US", "_45deg"].contains(&r))
 }
 
+/// The libraries of a project in this folder. The user's own parts and packs may be elsewhere than
+/// usual.
+pub fn libraries(folder: &Path, own: Option<&Path>) -> Libraries {
+    let mut places = Places::of_user(folder);
+    if let Some(own) = own {
+        places.own = own.to_owned();
+    }
+    Libraries::with(&places)
+}
+
 impl Shelf {
-    /// Reads all libraries that a project in this folder can use.
-    pub fn read(folder: &Path) -> Shelf {
-        let mut all = Libraries::for_project(folder);
+    /// Reads all that these libraries have.
+    pub fn read(mut all: Libraries) -> Shelf {
         let libraries: Vec<Library> = std::mem::take(&mut all.symbols)
             .into_iter()
             .filter(|l| !l.disabled && !l.hidden)
@@ -199,9 +210,8 @@ impl Shelf {
         shelf
     }
 
-    /// Reads what there is to know about all footprints that a project in this folder can use.
-    pub fn read_footprints(folder: &Path) -> Shelf {
-        let all = Libraries::for_project(folder);
+    /// Reads what there is to know about all footprints of these libraries.
+    pub fn read_footprints(all: Libraries) -> Shelf {
         let shown = |l: &&Library| !l.disabled && !l.hidden;
         let libraries: Vec<&Library> = all.footprints.iter().filter(shown).collect();
         let read = |l: &&Library| -> Result<Vec<Known>, String> {
@@ -249,6 +259,21 @@ impl Shelf {
         Some(Pairing::new(&symbol.doc, &footprint.doc))
     }
 
+    /// Whether it is in a pack outside, so that it may have to be loaded first.
+    pub fn is_elsewhere(&self, known: &Known) -> bool {
+        match known.origin {
+            Origin::Library(i, _) => {
+                self.libraries.get(i).is_some_and(|l| l.scope == Scope::Outside)
+            }
+            Origin::Footprint => {
+                let library = known.id.split_once(':').map_or("", |(l, _)| l);
+                let is_it = |l: &&Library| l.name == library;
+                self.tables.footprints.iter().find(is_it).is_some_and(|l| l.scope == Scope::Outside)
+            }
+            _ => false,
+        }
+    }
+
     /// Whose library it is from, in words.
     pub fn source(&self, known: &Known) -> Option<&'static str> {
         let library = known.id.split_once(':')?.0;
@@ -263,6 +288,7 @@ impl Shelf {
             Scope::User => "Your libraries",
             Scope::BuiltIn if !is_kicads(&from.name) => "Made from its datasheet, built in",
             Scope::BuiltIn => "KiCad's library, built in",
+            Scope::Outside => "From a pack that you added",
         })
     }
 
@@ -272,7 +298,7 @@ impl Shelf {
             Origin::Library(i, name) => {
                 let from = &self.libraries[*i];
                 // Of these, a single symbol is quickly read.
-                if from.scope == Scope::BuiltIn || from.path.as_ref().is_some_and(|p| p.is_dir()) {
+                if from.pack.is_some() || from.path.as_ref().is_some_and(|p| p.is_dir()) {
                     return from.symbol(name).map_err(|e| e.to_string());
                 }
                 let open = self.open.lock().ok().and_then(|o| o.clone());

@@ -4,7 +4,7 @@ use crate::doubts::{About, Doubt, count, doubts};
 use crate::ready::{marked, ready};
 use crate::smaller::{Heat, Swap, shrink};
 use ecad_arrange::{Form, Options, Trial, fit, place_and_route_with, place_art, smallest};
-use ecad_autoroute::route;
+use ecad_autoroute::{ground_vias, route};
 use ecad_board::{Board, EditError};
 use ecad_classes::Plan;
 use ecad_compute::{Compute, Watch};
@@ -160,6 +160,7 @@ pub fn build_with(
         watch.begin("laying what is still open");
         let rules = Rules::load(&board, &Places::new(&board));
         route(&board, &rules, compute, watch).copper.add_to(&mut board)?;
+        ground_vias(&board, &rules, compute, watch).add_to(&mut board)?;
     }
     watch.begin("filling the copper areas");
     let poured = ecad_fill::refill(board.clone());

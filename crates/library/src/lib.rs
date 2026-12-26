@@ -10,6 +10,7 @@
 
 pub mod facts;
 mod footprints;
+pub mod outside;
 pub mod pack;
 pub mod passive;
 mod places;
@@ -54,8 +55,16 @@ impl Libraries {
         table::add_own(places, &mut symbols, "kicad_symdir");
         if places.built_in {
             let pack = pack::built_in();
-            table::add_built_in(places, &mut footprints, &pack.footprints);
-            table::add_built_in(places, &mut symbols, &pack.symbols);
+            table::add_built_in(places, &mut footprints, pack, &pack.footprints);
+            table::add_built_in(places, &mut symbols, pack, &pack.symbols);
+        }
+        if !places.own.as_os_str().is_empty() {
+            let (packs, wrong) = outside::Outside::in_own(&places.own).all();
+            warnings.extend(wrong);
+            for added in &packs {
+                table::add_outside(&mut footprints, &added.pack, &added.pack.footprints);
+                table::add_outside(&mut symbols, &added.pack, &added.pack.symbols);
+            }
         }
         Libraries { footprints, symbols, warnings }
     }

@@ -8,7 +8,7 @@ Goal: a board with an ESP32 runs the program that would be flashed, unchanged, f
 - Parts (`parts/`): pins with their matrix, PWM (LEDC), both serial ports and USB serial, converter, I²C, SPI, RMT, pulse counters, motor outputs (MCPWM), DMA, timers, watchdogs, clocks, fuses, temperature, AES, SHA, RSA, elliptic curves.
 - Programs: one whole `.bin`, the `.bin` of the program alone, or `.elf` (`image.rs`). What lies beside it is used: `flasher_args.json`, `bootloader.bin`, `partitions.bin`, file systems. What is missing is filled in with a usual bootloader and table.
 - What a program turns on that isn't simulated is named (`missing.rs`), so nobody takes its silence for the real thing.
-- Wi-Fi programs of Espressif start: their calibration ends without a mistake (`radio.rs`), a scan finds nothing, an access point opens. Nothing goes over the air yet.
+- Wi-Fi programs of Espressif start: their calibration ends without a mistake (`radio.rs`), an access point opens. The radio (`parts/air.rs`) sends and hears frames with their WPA2 protection. The router for it is the crate `ecad-air`: without a board (example `join`) Espressif's station program joins with its password and gets an address. On a board there is no router yet, so a scan finds nothing.
 
 ## How it works
 - The processor runs ahead of the circuit and goes back if an input changed before. Memory is too big for copies, so `memory.rs` keeps a list of what was overwritten since a moment. Moments nest. `keep`, `go_back`, `forget`.

@@ -21,6 +21,7 @@ mod stackup;
 mod variants;
 
 pub use clip::Pasted;
+pub use convert::net_tie_groups;
 pub use ecad_edit::EditError;
 pub use edit::Edit;
 pub use layer::{Layer, LayerSet};
