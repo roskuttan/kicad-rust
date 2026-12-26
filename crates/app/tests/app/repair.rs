@@ -94,6 +94,8 @@ fn a_change_of_the_board_ends_the_work_on_it() {
     let mut p = board(&BAD);
     p.looks_at("Clearance");
     p.sees_a_repair();
+    // The view has to arrive first.
+    p.wait(1.0);
     p.clicks(10.0, 7.5);
     p.presses(Key::Delete);
     p.wait(0.01);
