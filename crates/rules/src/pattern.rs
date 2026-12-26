@@ -16,6 +16,9 @@ pub fn is_pattern(s: &str) -> bool {
 }
 
 pub fn same_ignoring_case(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
     a.chars().map(lower).eq(b.chars().map(lower))
 }
 

@@ -2,7 +2,7 @@
 //! wishes of single pads and footprints come first, and those of zones last.
 
 use std::borrow::Cow;
-use crate::context::Context;
+use crate::context::{Context, zone_name};
 use crate::dru::{self, RuleError};
 use crate::expr::{Expr, Units};
 use crate::implicit;
@@ -16,12 +16,14 @@ use crate::property::Property;
 use crate::settings::{Settings, TuningProfile};
 use crate::rule::{Constraint, Disallow, Limit, Rule, Source};
 use crate::shapes::{Part, Shapes};
+use crate::sort::{MANY, Sieve, Sort, Sorts};
 use crate::value::PropertyValue;
 use ecad_board::{Board, Footprint, Layer, LayerSet, NetId, Pad, PadKind, ViaKind, Zone};
 use ecad_geom::{Nm, round};
 use ecad_project::{expand, has_variable};
 use ecad_sexpr::NodeId;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 /// All rules of a board, ready to be asked.
 #[derive(Debug)]
@@ -49,6 +51,14 @@ struct Entry {
     class: Option<u32>,
 }
 
+/// An entry that may apply to two items of some sort.
+#[derive(Clone, Copy, Debug)]
+struct Left {
+    entry: Entry,
+    /// Whether its condition holds anyway.
+    is_sure: bool,
+}
+
 /// KiCad caps clearances here so that sums of them fit.
 const LARGEST_CLEARANCE: Nm = 500_000_000;
 
@@ -72,6 +82,9 @@ impl Rules {
             Some(Ok(mut custom)) => all.append(&mut custom),
             Some(Err(e)) => error = Some(e),
             None => {}
+        }
+        for condition in all.iter_mut().filter_map(|r| r.condition.as_mut()) {
+            condition.cheap_first();
         }
 
         let kinds = Kind::ALL.iter().map(|k| *k as usize).max().unwrap_or(0) + 1;
@@ -251,16 +264,17 @@ impl Rules {
         let parts = board.footprints.iter();
         let parts = parts.flat_map(|f| f.zones.iter().map(move |z| (z.node, Item::Zone(Some(f), z))));
         let keepouts = own.chain(parts).filter(|(_, z)| is_keepout(*z)).collect();
-        Checker { rules: self, board, shapes, keepouts, named: named_zones(board) }
+        Checker { rules: self, board, shapes, keepouts, named: named_zones(board), sieve: Arc::default() }
     }
 }
 
 fn named_zones(board: &Board) -> Vec<Item<'_>> {
     let own = board.zones.iter().map(|z| Item::Zone(None, z));
     let parts = board.footprints.iter().flat_map(|f| f.zones.iter().map(move |z| Item::Zone(Some(f), z)));
-    own.chain(parts).filter(|z| matches!(z, Item::Zone(_, z) if !z.name.is_empty())).collect()
+    let mut named: Vec<Item<'_>> = own.chain(parts).filter(|z| !zone_name(z).is_empty()).collect();
+    named.sort_by_key(zone_name);
+    named
 }
-
 
 /// Tells what applies to items of one board.
 #[derive(Clone)]
@@ -270,6 +284,7 @@ pub struct Checker<'a> {
     pub shapes: &'a dyn Shapes,
     keepouts: HashMap<NodeId, Item<'a>>,
     named: Vec<Item<'a>>,
+    sieve: Arc<Sieve<Left>>,
 }
 
 impl<'a> Checker<'a> {
@@ -584,21 +599,65 @@ impl<'c, 'a> Question<'c, 'a> {
 
     fn take_rules(&mut self) {
         let rules = self.checker.rules;
-        for e in &rules.by_kind[self.cx.kind as usize] {
-            if let Some(class) = e.class
-                && !self.classes.contains(&Some(class))
-            {
-                continue;
+        let all = &rules.by_kind[self.cx.kind as usize];
+        if let Some(left) = self.sorts().filter(|_| all.len() >= MANY).and_then(|sorts| self.sift(sorts, all)) {
+            for l in left.iter() {
+                self.take_rule(l.entry, l.is_sure);
             }
-            let rule = &rules.all[e.rule];
-            let constraint = &rule.constraints[e.constraint];
-            if self.applies(rule, constraint) {
-                self.apply(rule, constraint);
-            }
+            return;
+        }
+        for &e in all {
+            self.take_rule(e, false);
         }
     }
 
-    fn applies(&self, rule: &'a Rule, constraint: &Constraint) -> bool {
+    fn take_rule(&mut self, e: Entry, is_sure: bool) {
+        if e.class.is_some_and(|c| !self.classes.contains(&Some(c))) {
+            return;
+        }
+        let rule = &self.checker.rules.all[e.rule];
+        let constraint = &rule.constraints[e.constraint];
+        if self.applies(rule, constraint, is_sure) {
+            self.apply(rule, constraint);
+        }
+    }
+
+    fn sorts(&self) -> Option<Sorts> {
+        let Context { kind, part, layer, a, b, known, board, .. } = self.cx;
+        let sort = |item| Sort::of(item, kind, known, board);
+        let b = match b {
+            Some(b) => Some(sort(b)?),
+            None => None,
+        };
+        Some(Sorts { kind, part, layer, a: sort(a)?, b })
+    }
+
+    /// The rules that may apply to items of these sorts, wherever they are.
+    fn sift(&self, sorts: Sorts, all: &'a [Entry]) -> Option<Arc<[Left]>> {
+        let checker = self.checker;
+        let left = |&entry: &Entry| {
+            let rule = &checker.rules.all[entry.rule];
+            let is_there = |of: LayerSet| !(of & sorts.a.layers()).is_empty();
+            let is_out = entry.class.is_some_and(|c| !self.classes.contains(&Some(c)))
+                || rule.layers.is_some_and(|l| sorts.layer.is_some_and(|on| !l.contains(on)));
+            if is_out {
+                return None;
+            }
+            if let Source::Keepout(node) = &rule.source {
+                let zone = checker.keepouts.get(node)?;
+                let is_met = sorts.kind != Kind::Disallow
+                    || rule.constraints[entry.constraint].disallow.meets(self.what_a_is())
+                        && is_there(zone.layers(checker.board));
+                return is_met.then_some(Left { entry, is_sure: false });
+            }
+            let holds = rule.condition.as_ref().map_or(Some(true), |c| self.cx.surely_holds(c));
+            (holds != Some(false)).then_some(Left { entry, is_sure: holds == Some(true) })
+        };
+        checker.sieve.get(sorts, || all.iter().filter_map(left).collect())
+    }
+
+    /// `is_sure` if the condition is known to hold.
+    fn applies(&self, rule: &'a Rule, constraint: &Constraint, is_sure: bool) -> bool {
         let cx = &self.cx;
         let keepout = match &rule.source {
             // It may be on a part of the board that is not looked at.
@@ -629,7 +688,7 @@ impl<'c, 'a> Question<'c, 'a> {
         }
         match keepout {
             Some(zone) => cx.in_area(cx.a, *zone, true),
-            None => rule.condition.as_ref().is_none_or(|c| cx.holds(c)),
+            None => is_sure || rule.condition.as_ref().is_none_or(|c| cx.holds(c)),
         }
     }
 

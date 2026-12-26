@@ -121,3 +121,47 @@ fn pair_gap_keeps_clearance() {
         assert_eq!(gap.min_rule.map(|r| r.title()), Some("rule 'c'".to_owned()));
     });
 }
+
+#[test]
+fn a_thousand_rules_say_the_same_as_the_few_that_can_hold() {
+    let few = [
+        ("A.Type == 'Track' && B.Type == 'Track'", "clearance (min 0.31mm)"),
+        ("A.Type == 'Via' && B.NetClass == 'High'", "clearance (min 0.32mm)"),
+        ("A.Name == 'Pour' && B.hasNetclass('H*')", "clearance (min 0.33mm)"),
+        ("A.Type == 'Via' && A.Net != B.Net && L == 'F.Cu'", "clearance (min 0.34mm)"),
+        ("!(A.Type == 'Pad') && L == 'B.Cu'", "clearance (min 0.35mm)"),
+        ("A.isMicroVia() || A.NetClass == 'High' && A.Type == 'Track'", "disallow track via"),
+        ("A.Pad_Type == 'Through-hole'", "disallow pad"),
+    ];
+    let write = |rules: &[(&str, &str)]| {
+        let rules = rules.iter().map(|(c, what)| format!("(rule \"{what}\" (constraint {what}) (condition \"{c}\"))"));
+        rules.fold("(version 1)".to_owned(), |all, r| all + &r)
+    };
+    let mut many = vec![("A.Type == 'Track' && B.Type == 'Barcode' && A.Width > 0mm", "clearance (min 9mm)"); 500];
+    many.extend(few);
+    many.extend([("A.isMicroVia() && (A.Width > 0mm || A.Type == 'Pad')", "disallow pad via"); 500]);
+    let answers = |rules: &[(&str, &str)]| {
+        with(Some(&write(rules)), |check| {
+            let b = check.board;
+            let f = &b.footprints[0];
+            let mut items: Vec<Item<'_>> = f.pads.iter().map(|p| Item::Pad(f, p)).collect();
+            items.extend(b.tracks.iter().map(Item::Track));
+            items.extend([Item::Via(&b.vias[0]), Item::Zone(None, &b.zones[0]), Item::Footprint(f)]);
+            let mut said = Vec::new();
+            for &one in &items {
+                said.push(check.eval(Kind::Disallow, one, None, None).map(|l| (l.disallow, l.title())).map(|d| format!("{d:?}")));
+                for &other in &items {
+                    for layer in [None, TOP, Some(Layer::B_CU)] {
+                        said.push(short(check.eval(Kind::Clearance, one, Some(other), layer)).map(|s| format!("{s:?}")));
+                    }
+                }
+            }
+            said
+        })
+    };
+    let said = answers(&few);
+    assert_eq!(said, answers(&many));
+    for (_, what) in few {
+        assert!(said.iter().flatten().any(|s| s.contains(what)), "{what}");
+    }
+}
