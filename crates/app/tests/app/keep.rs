@@ -67,13 +67,14 @@ fn a_part_is_kept_where_it_is_in_both_halves() {
     p.command('y');
     assert_eq!((said(&p, "R1"), noted(&mut p, "R1")), (Some(kept.clone()), Some(kept.clone())));
 
-    // All parts are placed anew around it.
+    // All parts are placed anew around it, once another layout is picked for the finished board.
     p.app.select(Vec::new());
     let steps = p.doc().board.doc.write(Default::default());
     p.app.run(Command::Arrange);
-    p.waits_until("the parts are placed", |p| {
-        p.doc().board.doc.write(Default::default()) != steps && !p.app.is_routing()
-    });
+    p.waits_until("the layouts are known", |p| p.app.layouts_wait() == Some((true, true)));
+    assert_eq!(p.doc().board.doc.write(Default::default()), steps);
+    p.app.choose_layout(0);
+    assert_ne!(p.doc().board.doc.write(Default::default()), steps);
     assert_eq!(place(&p, "R1"), before);
     p.command('z');
 

@@ -472,6 +472,17 @@ impl Checks {
     }
 }
 
+/// Harmless ones that one command settles all together.
+fn is_quiet(f: &Finding) -> bool {
+    matches!(f.kind, Kind::Board(_)) && f.severity != Severity::Error && settles(f.kind).is_some()
+}
+
+/// How many things there are to look at. What one command settles is one thing.
+fn to_look_at<'a>(all: impl Iterator<Item = &'a Finding>) -> usize {
+    let (quiet, rest): (Vec<_>, Vec<_>) = all.partition(|f| is_quiet(f));
+    rest.len() + usize::from(!quiet.is_empty())
+}
+
 fn count(all: &[Finding], severity: Severity) -> usize {
     all.iter().filter(|f| f.severity == severity).count()
 }
@@ -563,7 +574,7 @@ impl App {
             Some(tip)
         });
         let errors = found.iter().filter(|f| f.severity == Severity::Error).count();
-        let places = if errors == 0 { found.len() } else { errors };
+        let places = if errors == 0 { to_look_at(found.iter().copied()) } else { errors };
         Some((tips.collect(), places))
     }
 
@@ -716,7 +727,10 @@ impl App {
         let (words, color) = match (errors - open_errors, found.len() - open) {
             (_, 0) if self.on_schematic() => ("No other mistakes".to_owned(), theme::QUIET),
             (_, 0) => ("No mistakes".to_owned(), theme::QUIET),
-            (0, n) => (format!("{n} to look at"), theme::WARNING),
+            (0, _) => {
+                let n = to_look_at(found.iter().filter(|f| !is_open(f)));
+                (format!("{n} to look at"), theme::WARNING)
+            }
             (1, _) => ("1 mistake".to_owned(), theme::ERROR),
             (n, _) => (format!("{n} mistakes"), theme::ERROR),
         };
@@ -805,8 +819,10 @@ impl App {
                 let mut inner = Area::new(at.x, y, at.w, h).inset(14.0, GAP);
                 y += h;
                 let dot = inner.cut_left(16.0);
+                let is_quiet = is_quiet(&group[0]);
                 let color = match group[0].severity {
                     Severity::Error => theme::ERROR,
+                    _ if is_quiet => theme::QUIET,
                     _ => theme::WARNING,
                 };
                 ui.fill(Area::new(dot.x, dot.y + 6.0, 7.0, 7.0), 3.5, color);
@@ -815,8 +831,20 @@ impl App {
                 for line in &lines {
                     ui.text(inner.cut_top(STEP), Side::Left, line, body.medium());
                 }
-                let is_whole = group.len() <= FEW + 1 || list.whole.contains(&kind);
-                let few = if is_whole { group.len() } else { FEW };
+                if let Some((label, way)) = settles(kind).filter(|_| is_quiet) {
+                    let words = "The board differs from the schematic. The update shows each change first.";
+                    let row = Area::new(at.x + 30.0, y, at.w - 44.0, 1e4);
+                    y += ui.paragraph(row, words, STEP, small) + GAP;
+                    let place = Area { h: theme::BUTTON, w: ui.width(label, body) + 20.0, y, ..row };
+                    y += theme::BUTTON + GAP;
+                    if ui.side_button(&format!("settle {from}"), place, label) {
+                        decision = Some(way);
+                    }
+                }
+                let most = if is_quiet { 0 } else { FEW };
+                let is_short = !is_quiet && group.len() <= FEW + 1;
+                let is_whole = is_short || list.whole.contains(&kind);
+                let few = if is_whole { group.len() } else { most };
                 for (i, f) in (from..).zip(&group[..few]) {
                     let is_shown = shown == Some(i);
                     let names: Vec<&str> = f.items.iter().map(|n| n.name.as_str()).collect();
@@ -934,7 +962,12 @@ impl App {
                     }
                     let mut inner = row.inset(14.0, 0.0);
                     inner.cut_left(16.0);
-                    ui.text(inner, Side::Left, &format!("{} more", group.len() - FEW), small);
+                    let words = match (is_quiet, group.len() - most) {
+                        (true, 1) => "Show it".to_owned(),
+                        (true, n) => format!("Show all {n}"),
+                        (false, n) => format!("{n} more"),
+                    };
+                    ui.text(inner, Side::Left, &words, small);
                 }
             }
 
