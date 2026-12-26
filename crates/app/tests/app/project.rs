@@ -54,7 +54,7 @@ impl Person {
         (p, path)
     }
 
-    fn sees_board(&self) -> bool {
+    pub fn sees_board(&self) -> bool {
         !self.doc().is_schematic()
     }
 }
@@ -187,6 +187,7 @@ fn a_new_project_gets_a_folder_with_a_page_and_a_board() {
     p.does(Event::Mods(Mods { command: true, ..Mods::default() }));
     p.presses(Key::Letter('n'));
     p.does(Event::Mods(Mods::default()));
+    // Without a folder for boards the system asks where it goes.
     assert_eq!(p.app.requests, [ecad_app::app::Request::NameProject]);
 
     p.does(Event::Create(dir.join("Lamp v1.2")));
@@ -205,5 +206,50 @@ fn a_new_project_gets_a_folder_with_a_page_and_a_board() {
     p.does(Event::Create(dir.join("Lamp v1.2.kicad_pro")));
     assert!(p.app.notice.as_ref().unwrap().error);
     assert_eq!(std::fs::read(&file).unwrap(), before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn enter_is_enough_for_a_new_board() {
+    let dir = std::env::temp_dir().join(format!("ecad-app-name-{}", std::process::id()));
+    let mut p = Person::at(Document::new("other.kicad_pcb".into(), {
+        ecad_board::Board::parse(board()).unwrap()
+    }));
+    p.app.home = Some(dir.clone());
+    let arrives = |p: &mut Person| {
+        while p.app.is_loading() || p.app.is_loading_other() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            p.wait(0.01);
+        }
+    };
+    p.command('n');
+    p.presses(Key::Enter);
+    arrives(&mut p);
+    assert_eq!(p.doc().path, dir.join("Board 1").join("Board 1.kicad_sch"));
+
+    // The next one goes beside it. A name that is taken is not accepted.
+    p.command('n');
+    p.types("Board 1");
+    p.presses(Key::Enter);
+    assert!(!p.app.is_loading());
+    p.presses(Key::Letter('a'));
+    p.command('a');
+    p.types("Lamp/2");
+    p.presses(Key::Enter);
+    assert!(!p.app.is_loading());
+    p.command('a');
+    p.types("Lamp");
+    p.presses(Key::Enter);
+    arrives(&mut p);
+    assert_eq!(p.doc().path, dir.join("Lamp").join("Lamp.kicad_sch"));
+
+    // The number that is free is offered, and Escape makes nothing.
+    p.command('n');
+    p.presses(Key::Escape);
+    p.command('n');
+    p.presses(Key::Enter);
+    arrives(&mut p);
+    assert_eq!(p.doc().path.file_stem().unwrap(), "Board 2");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
     std::fs::remove_dir_all(&dir).unwrap();
 }

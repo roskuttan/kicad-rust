@@ -61,6 +61,7 @@ impl App {
             || self.adding.is_open()
             || self.new_part.open
             || self.numbering.is_some()
+            || self.naming.is_some()
             || self.followed.is_some()
             || self.blocks.is_some()
             || self.variants.is_some()
@@ -112,6 +113,7 @@ impl App {
         self.show_new_parts(window);
         self.show_new_part(window);
         self.show_numbering(window);
+        self.show_naming(window);
         self.show_followed(window);
         self.show_blocks(window);
         self.show_variants(window);

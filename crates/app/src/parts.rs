@@ -64,6 +64,8 @@ pub(crate) struct Chooser {
     pointer: Option<[f32; 2]>,
     /// This one is taken without asking, once it is there.
     wanted: Option<String>,
+    /// Enter was pressed before the libraries were read. Then it means what is found first.
+    is_hasty: bool,
 }
 
 /// What the libraries have, once it was asked for.
@@ -579,6 +581,7 @@ impl App {
             frame: Area::default(),
             pointer: None,
             wanted: None,
+            is_hasty: false,
         };
         chooser.search(&self.shelves.shelf(&chooser.kind), self.doc.as_ref());
         self.chooser = Some(chooser);
@@ -714,6 +717,7 @@ impl App {
         let typed = std::mem::take(&mut self.ui.input.text);
         let before = c.query.text().to_owned();
         c.query.insert(&typed);
+        c.is_hasty &= typed.is_empty();
         let mods = self.ui.input.mods;
         let w = 880.0f32.min(window.w - 24.0);
         let h = 560.0f32.min(window.h - 24.0);
@@ -727,12 +731,18 @@ impl App {
                 Key::Enter => {
                     go = c.hit().cloned();
                     block = c.blocks.get(c.chosen).cloned();
+                    if go.is_none() && self.is_reading_libraries() {
+                        // A block that only looks alike is not what was meant.
+                        block = block.filter(|b| b.is_meant(c.query.text()));
+                        c.is_hasty = block.is_none();
+                    }
                 }
                 Key::Down | Key::Tab => c.chosen = (c.chosen + 1).min(last),
                 Key::Up => c.chosen = c.chosen.saturating_sub(1),
                 Key::PageDown => c.chosen = (c.chosen + 8).min(last),
                 Key::PageUp => c.chosen = c.chosen.saturating_sub(8),
                 key => {
+                    c.is_hasty = false;
                     c.query.key(key, mods);
                 }
             }
@@ -747,6 +757,11 @@ impl App {
             if go.is_some() || block.is_some() {
                 (go, block) = (c.hit().cloned(), c.blocks.get(c.chosen).cloned());
             }
+        }
+
+        if c.is_hasty && !self.is_reading_libraries() {
+            c.is_hasty = false;
+            (go, block) = (c.hit().cloned(), c.blocks.get(c.chosen).cloned());
         }
 
         self.ui.panel(area);

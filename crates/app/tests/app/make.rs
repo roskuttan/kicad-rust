@@ -149,3 +149,35 @@ fn areas_can_be_filled_from_the_page() {
     assert_eq!(p.asks_for_files(), ["Copper areas touch another net in 1 place"]);
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn files_are_made_anew_without_a_question_unless_someone_changed_them() {
+    let folder = std::env::temp_dir().join(format!("ecad-make-again-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut p = at(folder.join("a.kicad_pcb"), board(EDGE, TRACK, &fill(28.0)));
+    let made = folder.join("fabrication");
+    let list = made.join("a-parts.csv");
+    let place = made.join("a-all-pos.csv");
+    for _ in 0..2 {
+        assert_eq!(p.asks_for_files(), [""; 0]);
+        while p.app.is_writing_files() || !place.exists() {
+            std::thread::sleep(Duration::from_millis(1));
+            p.wait(0.01);
+        }
+        p.presses(Key::Enter);
+        std::fs::remove_file(&place).unwrap();
+    }
+    // Someone has added to the list of parts since.
+    let later = std::time::SystemTime::now() + Duration::from_secs(60);
+    let file = std::fs::OpenOptions::new().append(true).open(&list).unwrap();
+    file.set_modified(later).unwrap();
+    p.asks_for_files();
+    p.wait(0.3);
+    assert!(!place.exists());
+    p.presses(Key::Enter);
+    while !place.exists() {
+        std::thread::sleep(Duration::from_millis(1));
+        p.wait(0.01);
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}

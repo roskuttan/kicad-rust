@@ -370,6 +370,16 @@ impl App {
         self.notice = None;
     }
 
+    /// Puts away what is said about finished work at the side. Says whether there was something.
+    pub(crate) fn close_results(&mut self) -> bool {
+        if self.has_selection() || self.on_schematic() {
+            return false;
+        }
+        // Tracks that are still being looked for would be lost.
+        let layout = self.layouts.choice.take_if(|c| c.trial.is_none());
+        layout.is_some() | self.auto.outcome.take().is_some()
+    }
+
     /// Takes another of the layouts, if there are so many.
     pub fn choose_layout(&mut self, i: usize) {
         if let Some(mut choice) = self.layouts.choice.take_if(|c| i < c.all.len()) {
