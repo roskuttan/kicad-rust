@@ -58,7 +58,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `wave` | Lines, holes and parts as a network at each frequency: scattering (Touchstone files too), loss, crosstalk between lines, and the eye at the end |
 | `fields` | Electromagnetic fields in space, followed through time, for antennas |
 | `antenna` | Antennas made of the copper of a board, and what a network analyzer would see of them |
-| `vna` | A network analyzer for boards that are not built yet, and the small parts that match an antenna |
+| `vna` | A network analyzer for boards that are not built yet, and the small parts that match an antenna or tune an NFC coil |
 | `channel` | Fast signals of a finished board as such networks: what each receiver sees, whether that is enough, why, and what would make it better |
 | `import` | What designs of other programs become: one model, one writer and a report of what differs, for all formats |
 | `altium` | Reads designs of Altium Designer: boards, schematics and whole projects |

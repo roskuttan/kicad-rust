@@ -3,6 +3,7 @@ mod around;
 mod block;
 mod arrange;
 mod convert;
+mod coil;
 mod drag;
 mod draw;
 mod drc;
@@ -195,13 +196,15 @@ ecad: tools for KiCad boards and schematics
       --speed GBIT              other than the usual speed of each kind, in Gbit/s
       --all                     each way, not only those that are too bad
   ecad vna BOARD                what a network analyzer would see of the antennas made of copper, and which
-                                small parts match them to 50 ohms; about 20 seconds for each
+                                small parts match them to 50 ohms; about 20 seconds for each.
+                                Of coils for NFC: henries, losses, and the capacitor that tunes them
   ecad vna BOARD U1.21 [J3.1]   what comes back from a line and what gets through to the other end
       --band 2400-2483.5        in MHz; else by the names of the parts
       --over MEASURED.s1p       lays the file of a real analyzer over it
       --picture FILE.svg        what comes back, and the Smith chart
       --to FILE.s1p             as a file that other programs read
       --antenna MAKER.s1p       what the maker of a bought antenna measured
+      --chip PF                 the capacitor inside the chip of a coil
       --case MM                 a plastic lid so far above the board
       --tolerances              also with insulation that is 5 % off
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
