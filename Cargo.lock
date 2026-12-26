@@ -682,6 +682,7 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-space",
+ "ecad-tune",
  "rayon",
 ]
 

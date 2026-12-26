@@ -9,6 +9,7 @@ use ecad_congest::Weights;
 use ecad_roles::Roles;
 use ecad_rules::Rules;
 use ecad_shape::Places;
+use ecad_tune::{Ask, tune};
 use rayon::prelude::*;
 
 /// A layout and the tracks that the router found for it.
@@ -18,12 +19,19 @@ pub struct Trial {
     pub routed: Outcome,
     /// The board with the parts in their places, without the tracks.
     placed: Board,
+    /// How many connections are not as long as the rules want them, also after shapes were laid for them.
+    uneven: usize,
 }
 
 impl Trial {
     /// What is left to people: open connections and parts without room.
     pub fn left(&self) -> usize {
         self.proposal.no_room.len() + self.routed.open.len()
+    }
+
+    /// Whether all is connected and has the lengths that the rules ask for.
+    pub fn is_good(&self) -> bool {
+        self.left() == 0 && self.uneven == 0
     }
 
     /// Everything else that tells good layouts from bad ones, in millimetres of track: tracks, vias,
@@ -42,10 +50,20 @@ impl Trial {
     /// The board with the parts in their places and the tracks between them. Areas of copper are to
     /// be filled again after this.
     pub fn finished(&self) -> Result<Board, EditError> {
-        let mut board = self.placed.clone();
-        self.routed.copper.add_to(&mut board)?;
-        Ok(board)
+        Ok(with_lengths(&self.placed, &self.routed)?.0)
     }
+}
+
+/// A board with its tracks, and how many of them are not as long as they should be. If the router laid all
+/// of them, those get the lengths that the rules ask for.
+fn with_lengths(placed: &Board, routed: &Outcome) -> Result<(Board, usize), EditError> {
+    let mut board = placed.clone();
+    routed.copper.add_to(&mut board)?;
+    if !placed.tracks.is_empty() || !routed.open.is_empty() {
+        return Ok((board, 0));
+    }
+    let done = tune(&mut board, &Ask::Rules, &ecad_tune::Options::default())?;
+    Ok((board, done.all.iter().filter(|t| !t.is_good()).count()))
 }
 
 /// So often new layouts are searched while the best one leaves something open.
@@ -93,7 +111,7 @@ pub fn place_and_route_with(
             break;
         }
         let is_new = layouts.iter().all(|l| l.outline.is_some());
-        let is_complete = |all: &[Trial]| all.first().is_some_and(|t| t.left() == 0);
+        let is_complete = |all: &[Trial]| all.first().is_some_and(Trial::is_good);
         if is_complete(&all) {
             // This is a try with a smaller board. Routing it takes the most time, so the estimate has
             // to be good first.
@@ -109,7 +127,7 @@ pub fn place_and_route_with(
             if !is_complete(&found) || worth(&found[0]) > worth(&all[0]) {
                 break;
             }
-            found.retain(|t| t.left() == 0);
+            found.retain(Trial::is_good);
             all = found;
         } else {
             all.extend(try_out_with(board, layouts, compute, watch, prepare)?);
@@ -122,6 +140,8 @@ pub fn place_and_route_with(
             // A board that is to stay cool keeps its room.
             true if is_new && options.warmth <= 1.0 && board.footprints.len() <= SHRINKS && room <= options.room => room *= SMALLER,
             true => break,
+            // Another layout may do for lengths, before a larger board.
+            false if all.first().is_some_and(|t| t.left() == 0) && round == 0 => {}
             false => room += 0.3,
         }
     }
@@ -180,7 +200,7 @@ pub fn smallest(
             true => Vec::new(),
             false => try_out_with(board, layouts, compute, watch, prepare)?,
         };
-        found.retain(|t| t.left() == 0);
+        found.retain(Trial::is_good);
         found.sort_by(|a, b| area(&a.proposal).total_cmp(&area(&b.proposal)));
         match found.into_iter().next() {
             Some(t) => best = Some(t),
@@ -218,7 +238,8 @@ pub fn try_out_with(
         prepare(&mut placed)?;
         let rules = Rules::load(&placed, &Places::new(&placed));
         let routed = route(&placed, &rules, compute, &watch.part());
-        Ok(Trial { proposal, routed, placed })
+        let uneven = with_lengths(&placed, &routed)?.1;
+        Ok(Trial { proposal, routed, placed, uneven })
     };
     let all: Result<Vec<Trial>, EditError> = compute.pool.install(|| layouts.into_par_iter().map(one).collect());
     let mut all = all?;
@@ -227,5 +248,5 @@ pub fn try_out_with(
 }
 
 fn best_first(all: &mut [Trial]) {
-    all.sort_by(|a, b| a.left().cmp(&b.left()).then(a.cost().total_cmp(&b.cost())));
+    all.sort_by(|a, b| a.left().cmp(&b.left()).then(a.uneven.cmp(&b.uneven)).then(a.cost().total_cmp(&b.cost())));
 }
