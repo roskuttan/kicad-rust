@@ -10,6 +10,10 @@ Code: crate `ecad-script` (`crates/script`). Commands: `ecad script FILE SCRIPT 
 - PartScript PR 1 (https://github.com/roskuttan/PartScript/pull/1) lets a host add words. It is not merged. Nothing waits for it; `kern-script` is pinned to its commit 313e160.
 - Not done: buses, new sheets, drawings other than texts on schematics.
 
+- 2026-12-26: a skill for language models, `.claude/skills/ecad/SKILL.md`: a board from an empty project to factory files with commands alone, placing and routing apart. `crates/cli/tests/skill.rs` runs its example and looks for each of its commands in `ecad help`, so a renamed command fails there: change the skill too. New for it: `ecad new`, layers and ground from `ecad arrange` on a new board, and `.name` of a pin gives its name (before: `U1.3`). Tried by its own author on two boards (555 with an LED; USB-C, 3.3 V supply, sensor and button): KiCad 11 finds no errors and nothing open.
+- The same day a model that knew only the skill made a round night light for a coin cell: KiCad 11 finds no errors and nothing open, two warnings for a switch that sticks out. It stumbled at 13 places; the skill now answers those. Left for the program: light and heat dependent resistors are not simulated (`Left out`), one via between the grounds of front and back raises no tip, `ecad fab` says nothing about parts without an order number, `fix SW1 bottom edge` (slide switch PCM12) ended about 5 mm inside a round board, cause not looked for.
+- The warning about the mains in the skill goes once those gaps are kept, see [isolation](isolation.md).
+
 ## Design
 - PartScript stays free of board things. A host adds words with `Words::new`, implements `World`, and runs `Runner::run_in`.
 - The whole script runs in one `Board::edit` or `Design::edit_all`, so it is one undo step, named after the first-line comment. A mistake changes nothing.

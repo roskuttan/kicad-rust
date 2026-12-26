@@ -35,7 +35,7 @@ impl About {
 
 #[derive(Default)]
 pub(crate) struct Layers {
-    offer: Option<Arc<Offer>>,
+    pub offer: Option<Arc<Offer>>,
     about: Option<About>,
     work: Option<Receiver<Offer>>,
     /// The new board that gets the best number as soon as it is known.

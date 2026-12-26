@@ -81,16 +81,16 @@ lesson: footprint
 Each part needs its form for the board. The usual ones can be soldered by hand, and you can choose others.
 
 ## Outline the board, place parts
-goal: stage Placement
+goal: stage Place
 do: next
 lesson: placement
-Let the app find good places, choose the layout you like, then move with M what you want elsewhere.
+Let the app find good places, and choose the layout you like. Then move with M what you want elsewhere.
 
 ## Connect everything with copper
-goal: stage Tracks
+goal: stage Route
 do: next
 lesson: tracks
-Press {Track} and follow the thin lines from pad to pad, or let the app lay all tracks at once.
+Thin lines show what belongs together. Let the app lay all tracks at once, or press {Track} and lead them from pad to pad.
 
 ## Check it
 goal: stage Check

@@ -282,7 +282,8 @@ impl App {
                     && review.is_harmless()
                     && (is_new || review.report.is_empty()) =>
             {
-                self.begin_whole(review.options, review.libraries);
+                self.review = Some(review);
+                self.update_board();
             }
             Ok(()) if review.report.is_empty() && review.rows.is_empty() => {
                 self.behind = false;
@@ -317,9 +318,11 @@ impl App {
     /// Makes the changes that were shown, and goes to the board.
     pub(crate) fn update_board(&mut self) {
         let Some(review) = self.review.take() else { return };
-        if self.whole.wanted {
+        let places = self.whole.wanted && self.whole.only_places;
+        if self.whole.wanted && !places {
             return self.begin_whole(review.options, review.libraries);
         }
+        self.whole.wanted = false;
         let Some((board, _)) = self.board_and_schematic() else { return };
         let Review { components, variants, libraries, options, .. } = &review;
         let is_new = crate::layers::is_open(&board.board);
@@ -340,6 +343,11 @@ impl App {
         }
         self.after_change();
         self.behind = false;
+        if places {
+            // That chooses the layers as well.
+            self.select(Vec::new());
+            return self.place_all();
+        }
         if is_new {
             self.choose_layers_for_new();
         }
@@ -435,7 +443,11 @@ impl App {
                 again = true;
             }
         }
-        let label = "Then place the new parts and lay all tracks";
+        let places = self.whole.only_places;
+        let label = match places {
+            true => "Then place the parts",
+            false => "Then place the new parts and lay all tracks",
+        };
         if self.ui.check(label, rest.cut_top(28.0), label, self.whole.wanted) {
             self.whole.wanted = !self.whole.wanted;
         }
@@ -444,7 +456,8 @@ impl App {
         let mut tracks = false;
         if review.report.is_empty() {
             if self.whole.wanted {
-                tracks = self.ui.main_button("Lay the tracks", row.cut_right(150.0)) || go;
+                let label = if places { "Place the parts" } else { "Lay the tracks" };
+                tracks = self.ui.main_button(label, row.cut_right(150.0)) || go;
                 go = false;
                 row.cut_right(8.0);
             }
@@ -453,7 +466,11 @@ impl App {
             close |= self.ui.button("Close", place, "Close", false) || go;
             go = false;
         } else {
-            let label = if self.whole.wanted { "Make the board" } else { "Update the board" };
+            let label = match (self.whole.wanted, places) {
+                (true, true) => "Place the parts",
+                (true, false) => "Place and route",
+                _ => "Update the board",
+            };
             go |= self.ui.main_button(label, row.cut_right(150.0));
             row.cut_right(8.0);
             let place = row.cut_right(90.0);
@@ -461,7 +478,8 @@ impl App {
             close |= self.ui.button("Cancel", place, "Cancel", false);
         }
         if tracks {
-            return self.begin_whole(review.options, review.libraries);
+            self.review = Some(review);
+            return self.update_board();
         }
         if close {
             self.whole.wanted = false;

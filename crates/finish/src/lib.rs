@@ -2,6 +2,7 @@
 //! says what is not finished yet, and [`files`] gives what a factory needs.
 
 mod build;
+mod create;
 mod doubts;
 mod facts;
 mod files;
@@ -15,6 +16,7 @@ mod smaller;
 mod spokes;
 
 pub use build::{Built, How, Wish, build, build_with};
+pub use create::create;
 pub use doubts::{About, Doubt, doubts};
 pub use facts::{Facts, Warmth};
 pub use files::{Output, files};
