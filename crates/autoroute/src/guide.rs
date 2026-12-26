@@ -5,16 +5,10 @@ use crate::grid::{SQUARE, STEPS};
 use crate::price::Steps;
 use crate::search::{Query, Queue, Window};
 
-/// How many steps the distances may be too long, as they are from the middle of squares.
-const ROUGH: f32 = 4.0;
-fn env(n: &str, d: f32) -> f32 { std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
-static SA: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| env("SA", 1.0));
-static SB: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| env("SB", 1.0));
-pub static WG: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| env("WG", 1.0));
-static SMOOTH: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| std::env::var("SM").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0));
-static RO: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| std::env::var("RO").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0));
-/// How much more than the first way it looks at, as a factor and in steps.
-const MORE: (f32, f32) = (1.15, 40.0);
+/// How many steps a point of a square may be away from its middle, more or less.
+const OFF: f32 = 3.0;
+/// How much further than the first way it looks at once.
+const MORE: f32 = 1.0;
 
 #[derive(Clone, Copy, Default)]
 struct Square {
@@ -44,6 +38,7 @@ pub struct Guide {
     goal: Goal,
     /// Squares of the whole grid with starts on planes.
     pub on_planes: Vec<u32>,
+    /// How many squares were looked at so far.
     pub visited: u64,
 }
 
@@ -98,7 +93,10 @@ impl Guide {
             if s.round == self.round + 1 { s.left } else { self.front - self.goal.far(column, row) }
         };
         let own = of(column, row);
-        if *SMOOTH == 0.0 { return (own - *RO).max(0.0); }
+        if own == f32::INFINITY {
+            return own;
+        }
+        let of = |column: usize, row: usize| Some(of(column, row)).filter(|&l| l < f32::INFINITY).unwrap_or(own);
         // Between the middle of this square and those next to it.
         let next = |i: usize, square: usize, count: usize| {
             let off = (i % SQUARE) as f32 / SQUARE as f32 - 0.375;
@@ -110,7 +108,7 @@ impl Guide {
         let far = of(column, r);
         let far = far + (of(c, r) - far) * fx;
         let left = near + (far - near) * fy;
-        ((left.clamp(own - *SMOOTH, own + *SMOOTH) - *RO) * *WG).max(0.0)
+        left.clamp(own - OFF, own + OFF).max(0.0)
     }
 
     /// The least that it costs to the end from any layer at a point of the window.
@@ -119,7 +117,7 @@ impl Guide {
         let (x, y) = (x / SQUARE, y / SQUARE);
         let hub = self.hubs[y * self.columns + x];
         let least = if hub.0 == self.round { hub.1 } else { self.front - self.goal.far(x, y) };
-        (least - *SMOOTH).max(0.0)
+        (least - OFF).max(0.0)
     }
 
     /// Whether a start is so far away that it need not be looked at.
@@ -232,16 +230,14 @@ impl Guide {
             self.visited += 1;
             let cost = self.squares[i].left;
             if is_first && let Ok(s) = self.starts.binary_search_by_key(&(i as u32), |s| s.0) {
-                enough = enough.min((cost + self.starts[s].1) * *SA + *SB);
+                enough = enough.min(cost + self.starts[s].1 + MORE);
             }
             let (layer, x, y) = (i / sheet, i % columns, i / columns % rows);
             let all = look.whole(i);
-            if let Some(planes) = &q.planes {
-                if planes.islands.is_in_square(grid, all, planes.starts) {
-                    self.on_planes.push(all as u32);
-                    if is_first {
-                        enough = enough.min(cost * *SA + *SB);
-                    }
+            if q.planes.is_some_and(|p| p.islands.is_in_square(grid, all, p.starts)) {
+                self.on_planes.push(all as u32);
+                if is_first {
+                    enough = enough.min(cost + MORE);
                 }
             }
             let own = look.steps(all);

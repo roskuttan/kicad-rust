@@ -64,8 +64,9 @@ const TURN: [f32; 5] = [0.0, 0.2, 1.5, 8.0, f32::INFINITY];
 /// The same for pairs that turn at their vias.
 const TURN_AT_VIAS: [f32; 5] = [0.0, 0.5, 3.0, 12.0, 20.0];
 
-static EA: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| std::env::var("EA").ok().and_then(|v| v.parse().ok()).unwrap_or(1.02));
-static EB: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| std::env::var("EB").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0));
+/// How much further the rough look goes each time that a search gets to where it ended, as a factor
+/// and in steps.
+const MORE: (f32, f32) = (1.02, 2.0);
 /// How much worse a small via is than the usual one.
 pub const SMALL_VIA: f32 = 1.3;
 
@@ -80,11 +81,8 @@ pub struct Scratch {
     heap: Queue,
     pub guide: Guide,
     round: u32,
+    /// How many points were looked at so far.
     pub visited: u64,
-    pub searches: u64,
-    pub path: u64,
-    pub t_guide: u64,
-    pub t_search: u64,
 }
 
 /// Gives the least first, or nearly: things are sorted into buckets by cost. What is added while it
@@ -284,53 +282,12 @@ impl Query<'_> {
     }
 
     pub fn run(&self, s: &mut Scratch) -> Option<Way> {
-        let mut guide = std::mem::take(&mut s.guide);
-        let t0 = std::time::Instant::now();
-        let is_possible = guide.find(self);
-        s.t_guide += t0.elapsed().as_micros() as u64;
-        let t0 = std::time::Instant::now();
         // Where nets must not cross, a way that is still not found after a long time is not worth it.
         const LONG: u64 = 400_000;
         let most = if self.costs.conflict.is_finite() { u64::MAX } else { LONG };
-        let before = s.visited;
-        let way = if is_possible { self.search(s, Some(&mut guide), most) } else { None };
+        let mut guide = std::mem::take(&mut s.guide);
+        let way = if guide.find(self) { self.search(s, Some(&mut guide), most) } else { None };
         s.guide = guide;
-        s.t_search += t0.elapsed().as_micros() as u64;
-        s.searches += 1;
-        if std::env::var("BIG").is_ok() {
-            let best = self.starts.iter().map(|p| { let (l, i) = (p.node as usize / self.maps.grid.sheet, p.node as usize % self.maps.grid.sheet); let (x, y) = (i % self.maps.grid.columns, i / self.maps.grid.columns); if x < self.window.x0 || y < self.window.y0 || x >= self.window.x1 || y >= self.window.y1 { f32::INFINITY } else { p.cost + s.guide.left(l, x - self.window.x0, y - self.window.y0) } }).fold(f32::INFINITY, f32::min);
-            if let Some(w) = &way {
-                let grid = &self.maps.grid;
-                let (views, vias) = (self.views(), self.via_views());
-                let (mut base, mut conf, mut hist, mut via, mut turns) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
-                let mut last = None;
-                let mut guide_sum = 0.0f32;
-                for p in w.nodes.windows(2) {
-                    let (a, b) = (p[0] as usize, p[1] as usize);
-                    let (la, lb) = (a / grid.sheet, b / grid.sheet);
-                    let xy = |i: usize| ((i % grid.sheet % grid.columns) as i32, (i % grid.sheet / grid.columns) as i32);
-                    let ((ax, ay), (bx, by)) = (xy(a), xy(b));
-                    if la != lb {
-                        let (f, _) = self.via_factor(&vias, a % grid.sheet);
-                        let h = self.maps.history[self.maps.history_at(grid.layers, ax as usize, ay as usize)];
-                        via += (self.costs.via + (f - 1.0) * self.costs.via.max(4.0)) * (1.0 + h);
-                        last = None;
-                        continue;
-                    }
-                    let d = STEPS.iter().position(|&s| s == (bx - ax, by - ay)).unwrap();
-                    if let Some(l) = last { let t = (d as i32 - l as i32).unsigned_abs() as usize; turns += TURN[t.min(8 - t)]; }
-                    last = Some(d);
-                    let (f, _) = step_factor(views, self.maps.narrow[self.net as usize], a, b, d);
-                    let h = self.maps.history[self.maps.history_at(la, bx as usize, by as usize)];
-                    let axis = [0, 2, 1, 2][d & 3];
-                    let long = if axis == 2 { std::f32::consts::SQRT_2 } else { 1.0 } * self.costs.layers[la][axis];
-                    base += long; conf += long * (f - 1.0); hist += long * f * h;
-                    let _ = &mut guide_sum;
-                }
-                println!("BIG net {} visited {} squares {} path {} cost {:.0} guessed {best:.0} base {base:.0} conf {conf:.0} hist {hist:.0} via {via:.0} turns {turns:.0} conflict {}", self.net, s.visited - before, s.guide.visited, w.nodes.len(), w.cost, self.costs.conflict);
-            }
-        }
-        s.path += way.as_ref().map_or(0, |w| w.nodes.len() as u64);
         way
     }
 
@@ -439,11 +396,11 @@ impl Query<'_> {
         loop {
             let next = s.heap.pop();
             let total = next.map_or(f32::INFINITY, |n| n.0);
-            if let Some(g) = guide.as_mut().filter(|g| g.front < f32::INFINITY && total.min(best.0) > g.front * *crate::guide::WG) {
+            if let Some(g) = guide.as_mut().filter(|g| g.front < f32::INFINITY && total.min(best.0) > g.front) {
                 // What is known about the rest of the way ends here.
                 s.heap.extend(next);
-                let to = if total < f32::INFINITY { total / *crate::guide::WG } else { g.front };
-                g.extend(self, to * *EA + *EB);
+                let to = if total < f32::INFINITY { total } else { g.front };
+                g.extend(self, to * MORE.0 + MORE.1);
                 is_extended = true;
                 waiting.retain(|p| !start(s, &guide, p.node, p.cost, p.side));
                 start_on_planes(s, &guide, &mut squares);

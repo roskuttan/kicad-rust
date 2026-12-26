@@ -93,7 +93,6 @@ pub struct Router<'a> {
     first_ones: u32,
     /// How many points were looked at for each net the last time.
     work: Vec<u64>,
-    busy: [f64; 2],
     round: usize,
     /// Whether the last few rounds were in vain.
     is_stuck: bool,
@@ -131,7 +130,6 @@ struct Job {
 }
 
 const MM: f64 = 1e6;
-static HIST: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| std::env::var("HIST").ok().and_then(|v| v.parse().ok()).unwrap_or(0.4));
 
 impl<'a> Router<'a> {
     pub fn new(task: &'a Task, step: f64, watch: &'a Watch) -> Router<'a> {
@@ -183,7 +181,6 @@ impl<'a> Router<'a> {
             wanted: 0,
             first_ones: 0,
             work: vec![0; task.nets.len()],
-            busy: [0.0; 2],
             round: 0,
             is_stuck: false,
             did_not_fit: HashMap::new(),
@@ -546,13 +543,6 @@ impl<'a> Router<'a> {
                 }
             }
             self.say(|| format!("round {round}: {} nets, {fights} wires in conflict, {} missing, {:.0} mm", again.len(), self.missing(), self.length()));
-            self.say(|| {
-                let sum = |f: &dyn Fn(&Scratch) -> u64| self.workers.iter().map(|w| f(&w.lock().unwrap().scratch)).sum::<u64>();
-                format!("DBG batches {:.1} wall {:.1} busy, visited {} squares {} searches {} path {} ms guide {} search {}", self.busy[0], self.busy[1], sum(&|s| s.visited), sum(&|s| s.guide.visited), sum(&|s| s.searches), sum(&|s| s.path), sum(&|s| s.t_guide / 1000), sum(&|s| s.t_search / 1000))
-            });
-            if std::env::var("ROUNDS").ok().and_then(|v| v.parse().ok()) == Some(round) {
-                std::process::exit(0);
-            }
             self.watch.set(self.wanted.saturating_sub(self.missing() + fights as u32), self.wanted);
             if self.watch.is_stopped() {
                 break;
@@ -573,7 +563,7 @@ impl<'a> Router<'a> {
                 }
                 continue;
             }
-            self.costs.conflict = (self.costs.conflict * std::env::var("GROW").ok().and_then(|v| v.parse().ok()).unwrap_or(1.35)).min(1e4);
+            self.costs.conflict = (self.costs.conflict * 1.35).min(1e4);
             self.margin += 5;
             self.route_all(&again, true);
         }
@@ -732,10 +722,8 @@ impl<'a> Router<'a> {
         const TOGETHER: usize = 16;
         const APART: usize = 64;
         let mut queue: Vec<Job> = nets.iter().map(|(net, kept)| self.job(*net, kept.clone())).collect();
-        if true {
-            // Those that take about as long go together, so that no core has to wait.
-            queue.sort_by_key(|j| std::cmp::Reverse(self.work[j.net as usize]));
-        }
+        // Those that take about as long go together, so that no core has to wait.
+        queue.sort_by_key(|j| Reverse(self.work[j.net as usize]));
         while !queue.is_empty() {
             let mut batch: Vec<Job> = Vec::new();
             let mut rest = Vec::new();
@@ -754,30 +742,20 @@ impl<'a> Router<'a> {
             batch.extend(rest);
             self.look_at_prices();
             let this = &*self;
-            let t0 = std::time::Instant::now();
-            let done: Vec<(Job, NetRoute, u32, u64, f64)> = batch.into_par_iter().with_max_len(1).map(|job| this.work(job.net, |scratch, own| {
-                let t0 = std::time::Instant::now();
+            let done: Vec<(Job, NetRoute, u32, u64)> = batch.into_par_iter().with_max_len(1).map(|job| this.work(job.net, |scratch, own| {
                 let before = scratch.visited + scratch.guide.visited;
                 let islands = this.islands(job.net, Some(own));
                 let route = this.connect(job.net, job.route.clone(), &mut Vec::new(), islands.as_ref(), scratch, own);
                 let crossed = this.crossed(job.net, &route.wires, |cell, bit| own.others(cell, bit), own);
                 let route = NetRoute { spans: this.cover(job.net, &route.wires), ..route };
-                (job, route, crossed, scratch.visited + scratch.guide.visited - before, t0.elapsed().as_secs_f64())
+                (job, route, crossed, scratch.visited + scratch.guide.visited - before)
             })).collect();
-            let wall = t0.elapsed().as_secs_f64();
-            let sum = done.iter().map(|d| d.4).sum::<f64>();
-            self.busy[0] += wall;
-            self.busy[1] += sum;
-            if wall > 1.0 && self.log {
-                let most = done.iter().max_by(|a, b| a.4.total_cmp(&b.4)).unwrap();
-                eprintln!("BATCH of {} wall {wall:.2} sum {sum:.2} longest {:.2} net {} pins {} kept {}", done.len(), most.4, most.0.net, self.task.nets[most.0.net as usize].pins.len(), most.0.route.wires.len());
-            }
             if self.round == 0 {
                 self.first_ones += done.iter().map(|d| self.connections(d.0.net)).sum::<u32>();
                 self.watch.set(self.first_ones, self.wanted);
             }
             let mut again = Vec::new();
-            for (i, (job, route, crossed, work, _)) in done.into_iter().enumerate() {
+            for (i, (job, route, crossed, work)) in done.into_iter().enumerate() {
                 let net = job.net;
                 self.work[net as usize] = work;
                 self.maps.count(&self.routes[net as usize].spans, false);
@@ -791,7 +769,7 @@ impl<'a> Router<'a> {
                     again.push(job);
                     continue;
                 }
-                self.remember_fights(net, if self.is_stuck { 2.0 } else { *HIST });
+                self.remember_fights(net, if self.is_stuck { 2.0 } else { 0.4 });
             }
             again.append(&mut queue);
             queue = again;

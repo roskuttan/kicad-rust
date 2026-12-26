@@ -185,7 +185,10 @@ fn tight_places_get_small_vias() {
     };
     let mut b = board(&[(10.0, 10.0, "A"), (3.0, 10.0, "A")], &(0..4).map(wall).collect::<String>());
     let found = routed(&mut b, 1);
-    let sizes: Vec<i32> = found.copper.vias.iter().map(|v| v.width).collect();
+    // The one closest to the walls comes last.
+    let mut vias: Vec<_> = found.copper.vias.iter().map(|v| (v.at.x, v.width)).collect();
+    vias.sort_unstable();
+    let sizes: Vec<i32> = vias.iter().map(|v| v.1).collect();
     assert_eq!((found.open.len(), sizes), (0, vec![600_000, 500_000]));
     assert_eq!(too_close(&b), 0);
 }
