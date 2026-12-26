@@ -65,6 +65,8 @@ pub struct Live {
     table: Option<Table>,
     /// The state of the board that was plugged in last.
     seen: Weak<Board>,
+    /// Its parts with the number of their pads: what `shown` says is by their places in the list.
+    parts: Vec<(String, usize)>,
     shown: Shown,
     /// Seconds on the board for each second at the wall.
     pace: f64,
@@ -109,6 +111,7 @@ impl Default for Live {
             open: false,
             table: None,
             seen: Weak::new(),
+            parts: Vec::new(),
             shown: Shown::default(),
             pace: 1.0,
             before: 1.0,
@@ -358,7 +361,24 @@ fn tag(ui: &mut Ui, at: [f32; 2], name: &str, value: &str) {
     ui.text(Area { w: inner.w + 1.0, ..inner }, Side::Left, value, strong);
 }
 
+fn parts_of(board: &Board) -> impl Iterator<Item = (&str, usize)> {
+    board.footprints.iter().map(|f| (f.reference(), f.pads.len()))
+}
+
 impl App {
+    /// A changed board is plugged in again only when that is possible. Until then nothing is said
+    /// of it if it has other parts than the one that ran.
+    fn drop_old_live(&mut self) {
+        let Some(doc) = &self.doc else { return };
+        let live = &mut self.live;
+        let is_same = std::ptr::eq(live.seen.as_ptr(), Arc::as_ptr(&doc.board));
+        if !is_same && !parts_of(&doc.board).eq(live.parts.iter().map(|(n, p)| (n.as_str(), *p))) {
+            live.shown = Shown::default();
+            (live.grab, live.pressed, live.knob) = (None, None, None);
+            live.shone.clear();
+        }
+    }
+
     pub(crate) fn plug_in_or_not(&mut self) {
         let was_whole = self.sees_all();
         self.live.open = !self.live.open;
@@ -420,6 +440,7 @@ impl App {
                 self.live.shown.trouble = Some(words.to_owned());
             }
         }
+        self.drop_old_live();
         let Some(doc) = &self.doc else { return };
         let is_same = std::ptr::eq(self.live.seen.as_ptr(), Arc::as_ptr(&doc.board));
         if is_same || self.moving.is_some() || self.copper_is_coming() || self.auto.is_busy() {
@@ -429,6 +450,7 @@ impl App {
             self.halves().find_map(|d| Some(d.pages.as_ref()?.design.clone()));
         let live = &mut self.live;
         live.seen = Arc::downgrade(&doc.board);
+        live.parts = parts_of(&doc.board).map(|(name, pads)| (name.to_owned(), pads)).collect();
         live.shown = Shown::default();
         (live.grab, live.pressed) = (None, None);
         live.shone.clear();
@@ -500,6 +522,7 @@ impl App {
         if !self.shows_live() || self.in_space() {
             return;
         }
+        self.drop_old_live();
         let mut live = std::mem::take(&mut self.live);
         let design = self.rooms(window).design;
         let is_free = !self.in_window();
@@ -591,6 +614,7 @@ impl App {
 
     /// Turns the knob under the pointer. Tells whether there is one.
     pub(crate) fn turn_knob(&mut self, notches: f64) -> bool {
+        self.drop_old_live();
         let (Some(hand), Some(doc)) = (self.live.knob, &self.doc) else { return false };
         if !self.shows_live() || self.in_space() {
             return false;

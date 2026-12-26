@@ -1,7 +1,7 @@
 use crate::route::follow;
 use ecad_arrange::Form;
 use ecad_compute::{Choice, Compute};
-use ecad_finish::{Aim, Allowed, Layout, layouts};
+use ecad_finish::{Aim, Allowed, Ask, Layout, layouts};
 use ecad_library::Libraries;
 use ecad_schematic::Design;
 use std::path::{Path, PathBuf};
@@ -41,7 +41,8 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
     let compute = Compute::new(Choice::default());
     let (all, is_stopped) = follow(seconds, |watch| {
         let mut made = |l: &Layout| println!("{:12} {}", l.name, line(l));
-        layouts(&design, schematic, &folder, &libraries, form, allowed, &compute, watch, &mut made)
+        let ask = Ask { form, allowed, ..Ask::default() };
+        layouts(&design, schematic, &folder, &libraries, ask, &compute, watch, &mut made)
     });
     let all = all.map_err(|e| e.to_string())?;
     if all.is_empty() {

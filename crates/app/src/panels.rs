@@ -74,7 +74,10 @@ impl App {
             self.measure_prompt(window);
             let rooms = self.rooms(window);
             self.show_whole(rooms.design);
+            self.show_compared(rooms.design);
             self.bar(rooms.bar);
+            // Its buttons show and hide panels, which then need their room at once.
+            let rooms = self.rooms(window);
             if self.panels {
                 self.side(rooms.side);
                 self.toolbox(rooms.tools);
@@ -82,6 +85,7 @@ impl App {
             }
             self.foot(rooms);
             self.show_script(window);
+            let rooms = self.rooms(window);
             self.show_checks(rooms.checks);
             self.show_power(rooms.checks);
             self.show_live(rooms.checks);
@@ -314,6 +318,9 @@ impl App {
 
     fn side(&mut self, area: Area) {
         self.dock(area);
+        if self.is_comparing() {
+            return self.compared_panel(area);
+        }
         let mut rest = area;
         let Some(doc) = &self.doc else { return };
         let sheets = doc.pages.as_ref().map(|p| p.design.sheets.len());

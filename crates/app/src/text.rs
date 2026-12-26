@@ -146,6 +146,8 @@ impl Letters {
     }
 
     pub fn run(&mut self, text: &str, font: Font) -> Arc<Run> {
+        // In a tiny window a drawing can shrink to nothing, but letters need a size.
+        let font = Font { size: font.size.max(1.0), ..font };
         let key = (text.to_owned(), font.size.to_bits(), font.boldness);
         if let Some(run) = self.runs.get(&key) {
             return run.clone();

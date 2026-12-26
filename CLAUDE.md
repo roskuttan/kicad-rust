@@ -70,6 +70,6 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Simulation | Motors, servos and step motors that turn, seven-segment digits (next), then more analog switches, converters and LED drivers, models from chip makers; more processors (ATmega328P and STM32F103 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |
 | Importers | The rest of PADS (its own files, schematics, libraries), then others by use; STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
-| Window | Finished layouts side by side (in work), then moving pictures of tools |
+| Window | Moving pictures of tools (next) |
 | Not started | Factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
-| Never tried | A real graphics card (a download for a first try exists), Windows, macOS |
+| Never tried | Windows, macOS |
