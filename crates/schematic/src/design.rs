@@ -6,7 +6,7 @@ use crate::read::ReadError;
 use ecad_geom::Pt;
 use ecad_project::{Frame, has_variable};
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -542,6 +542,27 @@ fn page_order(a: &str, b: &str) -> Ordering {
 }
 
 impl Design {
+    /// The symbols and the footprints that the design has from libraries, named `Library:Name`,
+    /// with those of its variants.
+    pub fn from_libraries(&self) -> [BTreeSet<String>; 2] {
+        let (mut symbols, mut footprints) = (BTreeSet::new(), BTreeSet::new());
+        for part in &self.parts {
+            let symbol = self.symbol(part);
+            let others: Vec<_> = symbol.instances.iter().flat_map(|i| &i.variants).collect();
+            symbols.insert(symbol.lib_id.clone());
+            symbols.extend(others.iter().filter_map(|d| d.symbol.clone()));
+            let fields = others.iter().flat_map(|d| &d.fields);
+            let named = fields.filter(|(name, _)| name == "Footprint").map(|(_, value)| &**value);
+            for footprint in symbol.field("Footprint").into_iter().chain(named) {
+                footprints.insert(self.symbol_value(symbol, footprint, part.sheet).trim().into());
+            }
+        }
+        [symbols, footprints].map(|mut all| {
+            all.retain(|id: &String| id.contains(':'));
+            all
+        })
+    }
+
     /// Whether neither this sheet nor one above it is left out of the board.
     pub fn is_on_board(&self, sheet: usize) -> bool {
         let mut at = sheet;

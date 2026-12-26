@@ -433,7 +433,11 @@ impl Chooser {
         let here = here.then(|| shelf.symbol(&known, design_of(doc)));
         let (send, answer) = channel();
         let (shelf, wake) = (shelf.clone(), wake.clone());
+        let is_elsewhere = shelf.is_elsewhere(&known);
         compute.pool.spawn(move || {
+            if is_elsewhere {
+                ecad_library::outside::try_again();
+            }
             let mut sample = match here {
                 Some(symbol) => symbol.and_then(|s| Sample::symbol(s, known.info)),
                 None => shelf.sample(&known),

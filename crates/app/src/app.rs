@@ -1,6 +1,7 @@
 //! The app itself, without a window: takes events, gives frames.
 
 use crate::add_parts::{self, Adding};
+use crate::carry::Carry;
 use crate::advice::Advice;
 use crate::analyzer::Analyzer;
 use crate::around::Around;
@@ -465,6 +466,7 @@ pub struct App {
     pub(crate) layers: crate::layers::Layers,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
+    pub(crate) carry: Carry,
     pub(crate) bringing: Option<Bringing>,
     pub(crate) new_part: NewPart,
     /// Where the user's own parts are, if not in the usual folder.
@@ -595,6 +597,7 @@ impl App {
             layers: Default::default(),
             arrival: None,
             adding: Adding::default(),
+            carry: Carry::default(),
             bringing: None,
             new_part: NewPart::default(),
             own_parts: None,
@@ -1226,6 +1229,7 @@ impl App {
         self.look_at_analyzer();
         self.look_at_live();
         self.look_at_new_parts();
+        self.look_at_carried();
         self.look_at_bringing();
         if self.notice.as_ref().is_some_and(|n| n.until <= now) {
             self.notice = None;

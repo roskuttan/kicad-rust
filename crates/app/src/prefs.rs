@@ -31,6 +31,8 @@ pub struct Prefs {
     /// The colours of the window, and of the design in it.
     pub shade: Shade,
     pub paints: Paints,
+    /// The parts that a project uses are copied into its folder when it is saved.
+    pub keep_parts: bool,
 }
 
 impl Default for Prefs {
@@ -43,6 +45,7 @@ impl Default for Prefs {
             films: None,
             shade: Shade::default(),
             paints: Paints::default(),
+            keep_parts: true,
         }
     }
 }
@@ -76,6 +79,7 @@ impl Prefs {
                     p.shade = shade.unwrap_or_default();
                 }
                 "design" => p.paints = Paints::read(value),
+                "parts" => p.keep_parts = value != "elsewhere",
                 _ => {}
             }
         }
@@ -88,7 +92,8 @@ impl Prefs {
         let films = self.films.map_or(String::new(), |f| format!("pictures {}\n", f.name()));
         let colors = format!("colors {}\n{}", self.shade.code(), self.paints.write());
         let (unit, size) = (self.unit.name(), self.size);
-        format!("{keys}unit {unit}\nsize {size}\ncores {cores}\n{films}{colors}")
+        let parts = if self.keep_parts { "" } else { "parts elsewhere\n" };
+        format!("{keys}unit {unit}\nsize {size}\ncores {cores}\n{films}{parts}{colors}")
     }
 }
 
@@ -131,7 +136,7 @@ impl App {
         let mut new = self.prefs.clone();
         let cards = self.cards.clone();
         let rows = cards.as_ref().map_or(1, |c| c.len().max(1)) as f32;
-        let (w, h) = (520.0f32.min(window.w - 24.0), 504.0 + rows * 24.0);
+        let (w, h) = (520.0f32.min(window.w - 24.0), 576.0 + rows * 24.0);
         let area = Area::new((window.w - w) / 2.0, ((window.h - h) * 0.4).max(8.0), w, h);
         // A click next to the page closes it too.
         let around = self.ui.sense(id("around the preferences"), window);
@@ -179,6 +184,14 @@ impl App {
         let now = new.origin.unwrap_or(Origin::Here);
         if let Some(origin) = self.one_of("keys as in", rest.cut_top(32.0), &names, now) {
             new.origin = Some(origin);
+        }
+
+        rest.cut_top(16.0);
+        self.ui.text(rest.cut_top(20.0), Side::Left, "Projects", head);
+        rest.cut_top(4.0);
+        let label = "Keep the parts in the project, so that it opens on any computer";
+        if self.ui.check("keep parts", rest.cut_top(28.0), label, new.keep_parts) {
+            new.keep_parts = !new.keep_parts;
         }
 
         rest.cut_top(20.0);
@@ -290,8 +303,14 @@ mod tests {
                 films: Some(Films::Still),
                 shade: Shade::Light,
                 paints: Paints::File("/a b/c d.json".into()),
+                keep_parts: true,
             },
-            Prefs { shade: Shade::Strong, paints: Paints::KiCad, ..Prefs::default() },
+            Prefs {
+                shade: Shade::Strong,
+                paints: Paints::KiCad,
+                keep_parts: false,
+                ..Prefs::default()
+            },
         ] {
             assert_eq!(Prefs::read(&p.write()), p);
         }

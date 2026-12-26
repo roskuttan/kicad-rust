@@ -1,5 +1,5 @@
 use crate::pack::PackedLibrary;
-use crate::{Libraries, Library, LibraryError, SymbolInfo, skim};
+use crate::{Library, LibraryError, SymbolInfo, skim};
 use ecad_sexpr::Doc;
 use std::path::{Path, PathBuf};
 
@@ -45,8 +45,7 @@ impl Library {
         })
     }
 
-    /// The names of the footprints in this library, in order.
-    pub fn footprint_names(&self) -> Result<Vec<String>, LibraryError> {
+    pub(crate) fn own_footprint_names(&self) -> Result<Vec<String>, LibraryError> {
         if let Some(pack) = &self.pack {
             let library = packed(&pack.footprints, self)?;
             return Ok(library.parts.iter().map(|p| p.name.clone()).collect());
@@ -63,9 +62,7 @@ impl Library {
         Ok(names)
     }
 
-    /// The footprints in this library by the names that files write, with what a chooser shows of
-    /// them. Files that cannot be read are there with their names only.
-    pub fn footprint_infos(&self) -> Result<Vec<(String, SymbolInfo)>, LibraryError> {
+    pub(crate) fn own_footprint_infos(&self) -> Result<Vec<(String, SymbolInfo)>, LibraryError> {
         if let Some(pack) = &self.pack {
             let library = packed(&pack.footprints, self)?;
             return Ok(library.parts.iter().map(|p| (p.name.clone(), p.info.clone())).collect());
@@ -76,26 +73,23 @@ impl Library {
             let info = text.map(|t| skim(&t)).unwrap_or_default();
             (name.clone(), SymbolInfo { name, ..info })
         };
-        Ok(self.footprint_names()?.into_iter().map(info).collect())
+        Ok(self.own_footprint_names()?.into_iter().map(info).collect())
     }
-}
 
-impl Libraries {
-    /// Reads a footprint, named `Library:Name`.
-    pub fn footprint(&self, id: &str) -> Result<Footprint, LibraryError> {
-        let (library, name) = Libraries::find(&self.footprints, id)?;
-        if let Some(pack) = &library.pack {
+    pub(crate) fn own_footprint(&self, name: &str) -> Result<Footprint, LibraryError> {
+        let id = format!("{}:{name}", self.name);
+        if let Some(pack) = &self.pack {
             let missing =
-                || LibraryError::NotFound { library: library.name.clone(), name: name.to_owned() };
-            let part = packed(&pack.footprints, library)?.find(name).ok_or_else(missing)?;
-            let path = PathBuf::from(format!("{}.pretty/{name}.kicad_mod", library.name));
+                || LibraryError::NotFound { library: self.name.clone(), name: name.to_owned() };
+            let part = packed(&pack.footprints, self)?.find(name).ok_or_else(missing)?;
+            let path = PathBuf::from(format!("{}.pretty/{name}.kicad_mod", self.name));
             let text = pack.text(part).map_err(|e| LibraryError::File(path.clone(), e))?;
             let doc = Doc::parse(text).map_err(|e| LibraryError::Syntax(path.clone(), e))?;
-            return Ok(Footprint { id: id.to_owned(), path, doc });
+            return Ok(Footprint { id, path, doc });
         }
-        let folder = library.place()?;
+        let folder = self.place()?;
         let missing =
-            || LibraryError::NotFound { library: library.name.clone(), name: name.to_owned() };
+            || LibraryError::NotFound { library: self.name.clone(), name: name.to_owned() };
         // A name must not lead out of the library.
         if name.is_empty() || name.contains(['/', '\\']) {
             return Err(missing());
@@ -115,6 +109,6 @@ impl Libraries {
         if !matches!(doc.head(doc.root()), Some("footprint" | "module")) {
             return Err(LibraryError::WrongFile(path));
         }
-        Ok(Footprint { id: id.to_owned(), path, doc })
+        Ok(Footprint { id, path, doc })
     }
 }
