@@ -12,6 +12,7 @@ pub(crate) fn soic8() -> Casing {
         lead_thickness: 0.21,
         pins: Pins { rows: 4, columns: 0, pitch: 1.27, gaps: vec![] },
         middle: None,
+        first: None,
     })
 }
 
@@ -38,6 +39,7 @@ fn all() -> Vec<Casing> {
         pins: Pins { rows: 8, columns: 8, pitch: 0.5, gaps: vec![] },
         middle: Some([3.45, 3.45]),
         is_joined: false,
+        is_turned: false,
     };
     let bga = Balls {
         body: [8.0, 8.0],
@@ -138,6 +140,7 @@ fn power() -> Vec<Casing> {
         pins: Pins { rows: 4, columns: 0, pitch: 1.27, gaps: vec![] },
         middle: Some([3.6, 3.9]),
         is_joined: true,
+        is_turned: false,
     };
     vec![
         Casing::Tab(dpak()),
@@ -271,5 +274,20 @@ fn footprints_have_a_body() {
         let without = |key: &str| if key == "height" { "" } else { get(key) };
         let made = footprint(form, family, Density::default(), without).unwrap();
         assert!(!made.text.contains("\"Body\""));
+    }
+}
+
+/// The wide lead of SOT-143 stands nearer to the middle, and the words say both.
+#[test]
+fn first_lead_and_turned_metal_stay_in_the_words() {
+    let sot = "gull body=1.3x2.9 span=2.4x2.4 height=1.15 standoff=0.05 lead=0.4x0.4x0.12 \
+               pitch=1.9 pins=2x0 first=0.825x0.2";
+    let dfn =
+        "flat body=1x1 height=0.4 lead=0.25x0.25x0.1 pitch=0.65 pins=2x0 middle=0.48x0.48 turned=1";
+    for words in [sot, dfn] {
+        let casing: Casing = words.parse().unwrap();
+        assert_eq!(casing.to_string().parse::<Casing>().unwrap(), casing);
+        let lines = casing.to_string();
+        assert!(lines.contains("first=0.825x0.2") || lines.contains("turned=1"), "{lines}");
     }
 }

@@ -55,7 +55,15 @@ impl Casing {
         Some(match package {
             Package::GullWing { is_flat: true, .. } => return None,
             Package::GullWing {
-                body, span, lead_length, lead_width, pitch, pins, middle, ..
+                body,
+                span,
+                lead_length,
+                lead_width,
+                pitch,
+                pins,
+                middle,
+                first,
+                ..
             } => {
                 // Usual ones of JEDEC: MS-012 for wide pitches, MO-153 and MS-026 for fine ones.
                 let usual = if *pitch > 1.0 { (0.17, 0.21) } else { (0.10, 0.15) };
@@ -69,10 +77,19 @@ impl Casing {
                     lead_thickness: more.thick.unwrap_or(usual.1).min(0.25 * height),
                     pins: all(pins, *pitch),
                     middle: middle.as_ref().map(two),
+                    first: first.map(|(wide, shift)| [one(&wide), shift as f32]),
                 })
             }
             Package::NoLead {
-                body, lead_length, lead_width, pitch, pins, middle, inset, ..
+                body,
+                lead_length,
+                lead_width,
+                pitch,
+                pins,
+                middle,
+                inset,
+                is_turned,
+                ..
             } => {
                 if inset.nominal > 0.0 {
                     return None;
@@ -87,6 +104,7 @@ impl Casing {
                     pins: all(pins, *pitch),
                     middle: middle.as_ref().map(two),
                     is_joined: false,
+                    is_turned: *is_turned,
                 })
             }
             Package::Joined { body, lead_length, lead_width, pitch, rows, metal, .. } => {
@@ -99,6 +117,7 @@ impl Casing {
                     pins: Pins { rows: *rows, columns: 0, pitch: *pitch as f32, gaps: vec![] },
                     middle: Some(two(metal)),
                     is_joined: true,
+                    is_turned: false,
                 })
             }
             Package::Balls { name, body, ball, pitch, columns, rows, without } => {

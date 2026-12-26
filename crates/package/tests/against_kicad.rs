@@ -131,7 +131,18 @@ fn leads(spec: &Mapping, is_no_lead: bool) -> Option<Package> {
             None => size(side).or(size("lead_len")),
         };
         let lead_length = [of_side("lead_len_H")?, of_side("lead_len_V")?];
-        Package::NoLead { name, body, lead_length, lead_width, inset, pitch, pins, middle }
+        let is_turned = false;
+        Package::NoLead {
+            name,
+            body,
+            lead_length,
+            lead_width,
+            inset,
+            pitch,
+            pins,
+            middle,
+            is_turned,
+        }
     } else {
         let across = size("overall_size_x").or(size("overall_size_y"))?;
         let down = size("overall_size_y").or(size("overall_size_x"))?;
@@ -148,6 +159,7 @@ fn leads(spec: &Mapping, is_no_lead: bool) -> Option<Package> {
             pins,
             middle,
             is_flat,
+            first: None,
         }
     })
 }

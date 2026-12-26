@@ -13,9 +13,9 @@ const BOOK: &str = include_str!("book.txt");
 /// JEDEC MS-026 has the same sizes. The others wait for the maker's list to confirm them.
 const SEEN: &str = include_str!("seen.txt");
 
-const KEYS: [&str; 16] = [
+const KEYS: [&str; 18] = [
     "body", "span", "between", "pitch", "width", "lead", "thick", "gap", "height", "pad", "ball",
-    "out", "tab", "behind", "without", "joined",
+    "out", "tab", "behind", "without", "joined", "first", "turned",
 ];
 
 /// A line: the code, how many sheets say the same, the pins, and the sizes.

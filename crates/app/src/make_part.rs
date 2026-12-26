@@ -541,11 +541,11 @@ impl App {
             self.ui.text(row, Side::Left, f.label, name);
             let is_wrong = new.result.wrong.as_ref().is_some_and(|w| w.0 == Some(f.key));
             let example = match (f.is_needed, f.example) {
-                _ if matches!(f.key, "skip" | "polar") => "No".to_owned(),
+                _ if matches!(f.key, "skip" | "polar" | "turned") => "No".to_owned(),
                 (false, "") => "None".to_owned(),
                 (_, example) => format!("Such as {example}"),
             };
-            let is_count = matches!(f.key, "pins" | "without" | "skip" | "polar");
+            let is_count = matches!(f.key, "pins" | "without" | "skip" | "polar" | "turned");
             self.part_field(new, Spot::Size(f.key), place, &example, is_wrong);
             if !is_count {
                 let faint = text(theme::SMALL, theme::FAINT);
