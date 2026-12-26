@@ -253,7 +253,8 @@ fn likeness(live: &Live, names: &Names) {
     let marks = live.marks();
     for (like, words) in [
         (Likeness::Program, "Run their real program"),
-        (Likeness::Sheet, "Work by their data sheet"),
+        (Likeness::Sheet, "Work by their data sheet, compared with it"),
+        (Likeness::Typical, "Work by their data sheet, with typical values that nobody has checked"),
         (Likeness::Near, "Approximated"),
         (Likeness::Not, "Not simulated"),
     ] {
@@ -318,8 +319,10 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     act(&mut live, &names, &steps)?;
     // What a table holds starts with the first step.
     let mut seen = live.seen();
-    let all: Vec<NetId> =
-        (0..board.nets.len() as u32).map(NetId).filter(|&n| live.volts(n).is_some()).collect();
+    // What only one pad has leads nowhere.
+    let leads = |n: NetId| roles.nets[n.0 as usize].pads.len() > 1;
+    let all = (0..board.nets.len() as u32).map(NetId);
+    let all: Vec<NetId> = all.filter(|&n| leads(n) && live.volts(n).is_some()).collect();
     let shown = if nets.is_empty() { &all } else { &nets };
     live.watch(shown);
     live.run(LOOKS)?;

@@ -18,4 +18,3 @@ is overridden: what can't be kept is an error in the check, with the reason.
 ## Next
 - The window: keep a part here, limits for heights, the findings.
 - Heights of the case itself, from its 3D model.
-- Logos and other drawings without copper stay where they are, also off a new board.

@@ -794,6 +794,7 @@ impl Power {
         };
         let lists = [
             ("Take a guessed current", &report.guessed),
+            ("Have typical values that nobody has checked against their data sheet", &report.typical),
             ("Left out", &report.left_out),
             ("Run a program, which is not simulated", &report.programs),
         ];

@@ -19,6 +19,7 @@ Goal: any normal board gives a useful result without setup, and later with every
 - `bench.run_warm(&mut copper, &Body::new(&board)?, work)` gives the same and the `Warmth`. `bench.warm(&body, &mut state, None)` only warms a state. After both, `.celsius(&state, part)` comes from the whole board and no longer from a rule of thumb. `Warmth::at`, `.cells`, `.warmest`, `.maps` (each side by itself, for the window) and `.picture` (both sides with a scale) are for drawing.
 
 ## Principles
+- A chip never counts as checked by itself: see `checked.txt` in [chips-by-pins](chips-by-pins.md).
 - Each part has a model of one grade, always shown: by its value, common for its family, guessed, or left out with the reason.
 - On the running board each chip has a `Mark` (`live/mark.rs`): it runs its real program, works by its data sheet, is approximated, or isn't simulated, always with the reason. The command and the window show all of them. A chip that is made known has to get the right mark. A processor whose program turns on something that is missing (USB, CAN) falls to approximated by itself (`Arm::misses`).
 - A processor is only a load, but for the running board where its program can be run. That is said, not hidden.
@@ -95,7 +96,7 @@ Known gaps over time: the soft start of most chips is a guess of 1 ms, as only `
 
 In the window of the running board: lights in 3D, probes on the pages of the schematic, copper coloured by its voltage, displays of seven segments.
 
-Known gaps of the running board: chips that are neither logic, timer nor amplifier only take current; vacuum tubes and rotary encoders are left out; inputs have no diodes to their supply; coils of relays make no kick; a pin that blinks faster than some kHz can make it slower than real time.
+Known gaps of the running board: chips that no table knows ([chips-by-pins](chips-by-pins.md)) only take current; vacuum tubes and rotary encoders are left out; inputs have no diodes to their supply; coils of relays make no kick; a pin that blinks faster than some kHz can make it slower than real time.
 
 Known gaps of noise: how fast and how much chips really switch; ground beside a track counts only if it is below or above; without a plane of ground the way back is a guess; switching speeds not in `switching.txt` are taken as 500 kHz; a quiet supply behind a load switch.
 

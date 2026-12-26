@@ -86,7 +86,15 @@ a word where there is room.
 ## Motion
 
 Only as an answer to what one does, and short: a tab slides, a list scrolls. Nothing moves by
-itself but what flows in the drawings of lessons.
+itself but what flows in the drawings of lessons, and the pictures at the tools.
+
+## Pictures at the tools
+While the pointer or the keyboard rests on a tool, a picture under the tools shows how it is used
+(`film.rs`): `GROUND` with the colours of the design, a pointer that clicks where one clicks, and keys as
+caps when they are pressed. It lasts 3 to 5 seconds, plays three times and ends with what was made. Below it
+stand one or two short sentences. It lies beside the tool only where the tools have no names or there is no
+room under them. It never lies on the design otherwise, and never keeps a click from it. A new tool gets a
+picture, and it shows what really happens: try the tool first.
 
 ## Words
 

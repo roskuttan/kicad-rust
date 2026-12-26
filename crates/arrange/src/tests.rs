@@ -2,6 +2,7 @@ use crate::problem::Problem;
 use crate::random::Random;
 use crate::state::State;
 use crate::*;
+use ecad_board::Layer;
 use ecad_geom::{MM, Rect, pt};
 
 /// A chip with its capacitors, crystal and LED in a heap on one corner of the board, lying at odd
@@ -819,4 +820,70 @@ fn what_is_too_tall_for_a_side_goes_to_the_other() {
     let why = &found.moves.iter().find(|m| m.reference == "R3").unwrap().reason;
     assert!(why.starts_with("on the back as the front has room for only 2 mm, near R"), "{why}");
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// The parts of a small new board, with some more things on it.
+fn few(more: &str) -> Board {
+    let part = |name: &str, at: &str, nets: [&str; 2]| format!(
+        r#"(footprint "Resistor_SMD:R_0603" (layer "F.Cu") (at {at}) (property "Reference" "{name}" (at 0 -1.5) (layer "F.SilkS"))
+        (fp_rect (start -1.5 -0.7) (end 1.5 0.7) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd"))
+        (pad "1" smd rect (at -0.8 0) (size 0.8 0.9) (layers "F.Cu") (net "{}"))
+        (pad "2" smd rect (at 0.8 0) (size 0.8 0.9) (layers "F.Cu") (net "{}")))"#, nets[0], nets[1],
+    );
+    let text = [part("R1", "10 10", ["A", "B"]), part("R2", "20 10", ["B", "C"]), part("R3", "30 10", ["C", "A"]), more.to_owned()];
+    Board::parse(format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user)) {})"#,
+        text.concat()
+    )).unwrap()
+}
+
+#[test]
+fn a_new_board_ends_near_its_parts() {
+    let hole = r#"(footprint "MountingHole:MountingHole_2.2mm_M2" (layer "F.Cu") (at 0 0) (property "Reference" "H1" (at 0 0) (layer "F.Fab"))
+        (pad "" np_thru_hole circle (at 0 0) (size 2.2 2.2) (drill 2.2) (layers "*.Cu" "*.Mask")))"#;
+    for (more, form, most) in [("", Form::Rectangle, 50.0), ("", Form::Round, 65.0), (hole, Form::Rectangle, 110.0)] {
+        let board = few(more);
+        let options = Options { form, effort: 0.2, count: 1, ..Options::default() };
+        let found = arrange(&board, Roles::of(&board), &options, &|_| true);
+        let outline = found[0].outline.unwrap();
+        assert!(outline.area() <= most, "{form:?} {} mm²", outline.area());
+        let mut done = board.clone();
+        done.edit("Place parts", |e| found[0].apply(e)).unwrap();
+        // Nothing reaches the edge, and a hole went along with its corner. Around it, room is short.
+        let gap = if more.is_empty() { MM / 2 } else { MM / 4 };
+        let area = outline.polygon();
+        for p in done.footprints.iter().flat_map(|f| &f.pads) {
+            let half = i32::max(p.stack.on(Layer::F_CU).size.x, p.stack.on(Layer::F_CU).size.y) / 2 + gap;
+            for corner in [pt(-half, -half), pt(half, -half), pt(half, half), pt(-half, half)] {
+                let corner = if form == Form::Round { pt(corner.x * 7 / 10, corner.y * 7 / 10) } else { corner };
+                assert!(area.contains(p.position + corner), "{form:?} {:?} in {:?}", p.position, outline.bounds);
+            }
+        }
+    }
+}
+
+#[test]
+fn logos_get_a_free_place() {
+    let logo = |name: &str, more: &str| format!(
+        r#"(footprint "Symbol:LOGO" (layer "F.Cu") (at 100 100) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS") (hide yes)) {more}
+        (fp_circle (center 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (fill no) (layer "F.SilkS")))"#
+    );
+    let edge = r#"(gr_rect (start 5 5) (end 35 15) (stroke (width 0.05) (type solid)) (fill no) (layer "Edge.Cuts"))"#;
+    let wanted = r#"(property "Placement" "at 26 7" (at 0 0) (layer "F.Fab") (hide yes))"#;
+    let huge = r#"(footprint "Symbol:LOGO" (layer "F.Cu") (at 100 100) (property "Reference" "LOGO9" (at 0 0) (layer "F.SilkS") (hide yes))
+        (fp_circle (center 0 0) (end 9 0) (stroke (width 0.1) (type solid)) (fill no) (layer "F.SilkS")))"#;
+    let mut board = few(&[edge, &logo("LOGO1", ""), &logo("LOGO2", ""), &logo("LOGO3", wanted), huge].concat());
+    let all = board.footprints.iter().map(|f| f.node).collect();
+    let left = place_art(&mut board, &all).unwrap();
+    assert_eq!(left, [node(&board, "LOGO9")]);
+    assert_eq!(place(&board, "LOGO3").0, pt(31 * MM, 12 * MM));
+    assert_eq!(place(&board, "LOGO9").0, pt(100 * MM, 100 * MM));
+    assert_eq!(place(&board, "R1").0, pt(10 * MM, 10 * MM));
+    let [a, b] = ["LOGO1", "LOGO2"].map(|n| place(&board, n).0);
+    // Side by side, on the board and beside the parts.
+    assert!((2 * MM..4 * MM).contains(&(a.distance(b) as i32)), "{a:?} {b:?}");
+    for at in [a, b] {
+        assert!((6 * MM..34 * MM).contains(&at.x) && (6 * MM..14 * MM).contains(&at.y), "{at:?}");
+        assert!(["R1", "R2", "R3", "LOGO3"].iter().all(|n| place(&board, n).0.distance(at) > 1.9 * f64::from(MM)), "{at:?}");
+    }
 }

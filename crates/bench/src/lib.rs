@@ -24,6 +24,7 @@
 
 mod capacitor;
 mod cell;
+mod checked;
 mod copper;
 mod drive;
 mod element;
@@ -36,10 +37,12 @@ mod live;
 mod noise;
 mod note;
 mod pins;
+mod relay;
 mod report;
 mod stand;
 mod state;
 mod time;
+mod triangle;
 mod view;
 mod warm;
 
@@ -50,7 +53,7 @@ pub use element::{Curve, Does, Element, End};
 pub use input::Input;
 pub use ecad_mcu::{Firmware, read as read_firmware};
 pub use live::{
-    Doing, Drive, Edge, Feel, Hand, Light, Likeness, Live, Loose, Mark, Processor, Screen, Told, Touch, Trace,
+    Doing, Drive, Edge, Feel, Hand, Light, Likeness, Live, Loose, Mark, Processor, Screen, Told, Touch, Trace, work_of,
     is_program, programs_near,
 };
 pub use noise::{ABOVE, Hum, Noise, Quiet, Ripple};
@@ -256,6 +259,18 @@ impl<'a> Bench<'a> {
             let known = known::chip(&view.names(*part));
             self.elements.iter().any(|e| e.part == *part)
                 && known.is_some_and(|k| k.kind == known::ChipKind::Program)
+        };
+        (0..self.parts.len() as u32).filter(is_one).collect()
+    }
+
+    /// Chips with figures that are usual for their family, which nobody has compared with their data
+    /// sheets.
+    pub fn typical(&self) -> Vec<u32> {
+        let view = self.view();
+        let is_one = |part: &u32| {
+            self.parts[*part as usize].grade == Grade::Known
+                && matches!(view.part_kind(*part), Kind::Chip | Kind::Regulator)
+                && checked::checked(&view.names(*part)).is_none()
         };
         (0..self.parts.len() as u32).filter(is_one).collect()
     }

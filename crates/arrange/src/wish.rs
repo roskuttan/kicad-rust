@@ -229,6 +229,7 @@ fn is_at(f: &Footprint, spot: Option<Spot>, region: &Region) -> bool {
             let pads = Rect::of(f.pads.iter().map(|p| p.position));
             let yard = courtyard(f, side).area.bounds();
             let own = if yard.is_empty() { pads } else { yard };
+            let own = if own.is_empty() { crate::art::printed(f) } else { own };
             let own = if own.is_empty() { Rect::of([at]) } else { own };
             let middle = crate::state::middle(&own);
             let d = direction(quarter);

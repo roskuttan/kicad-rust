@@ -127,6 +127,60 @@ static LIMITS: Table<Limits> = LazyLock::new(|| {
     entries(include_str!("limits.txt")).filter_map(read).collect()
 });
 
+/// How a reference of voltage works.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Holds {
+    /// From an input to an output.
+    Series,
+    /// Between K and A, as a diode.
+    Shunt,
+    /// The same, with what holds between REF and A.
+    Adjust,
+    /// The same, with what holds between K and FB.
+    Upper,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Reference {
+    pub way: Holds,
+    /// The least that it needs over itself, or between K and A.
+    pub drop: f64,
+    pub volts: f64,
+}
+
+/// What is known of a reference of voltage, by its name. None also if that doesn't tell which of its
+/// family it is.
+pub fn reference(name: &str) -> Option<Reference> {
+    let name = name.to_uppercase();
+    let is_edge = |c: char| c.is_whitespace() || matches!(c, '_' | '/' | '(' | ')' | ',');
+    let of = |word: &str| {
+        let fits = entries(include_str!("references.txt")).filter_map(|line| {
+            let [way, drop, start, ends @ ..] = &line[..] else { return None };
+            let rest = word.strip_prefix(start)?;
+            let place = |own: &&str| match own.split_once('=') {
+                None => Some((0, 0, own.parse().ok()?)),
+                Some((end, volts)) => Some((rest.find(end)?, end.len(), volts.parse().ok()?)),
+            };
+            // What comes first counts, and of several there the longest.
+            let volts = ends.iter().filter_map(place).min_by_key(|p| (p.0, 99 - p.1))?.2;
+            let way = match *way {
+                "series" => Holds::Series,
+                "shunt" => Holds::Shunt,
+                "adjust" => Holds::Adjust,
+                _ => Holds::Upper,
+            };
+            Some((start.len(), Reference { way, drop: drop.parse().ok()?, volts }))
+        });
+        fits.max_by_key(|f| f.0).map(|f| f.1)
+    };
+    name.split(is_edge).filter(|w| w.len() > 4).find_map(of)
+}
+
+/// One between two wires, as a diode.
+pub fn shunt(name: &str) -> Option<Reference> {
+    reference(name).filter(|r| r.way != Holds::Series)
+}
+
 static SWITCHING: Table<f64> = LazyLock::new(|| {
     let read =
         |words: Vec<&'static str>| Some((words[0], words.get(1)?.parse::<f64>().ok()? * 1e3));
@@ -186,7 +240,11 @@ pub fn chip(name: &str) -> Option<Chip> {
 }
 
 pub fn regulator(name: &str) -> Option<Regulator> {
-    find(&REGULATORS, name)
+    let series = || {
+        let own = reference(name).filter(|r| r.way == Holds::Series)?;
+        Some(Regulator { way: Way::Linear, feedback: None, drop: Some(own.drop), ohms: None })
+    };
+    find(&REGULATORS, name).or_else(series)
 }
 
 pub fn limits(name: &str) -> Limits {
@@ -197,6 +255,9 @@ pub fn limits(name: &str) -> Limits {
 /// `XC6206P332`.
 pub fn fixed_volts(name: &str) -> Option<f64> {
     let name = name.to_uppercase();
+    if let Some(own) = reference(&name) {
+        return Some(own.volts);
+    }
     let digits = |c: char| c.is_ascii_digit();
     let word = name.split(|c: char| c.is_whitespace() || c == '_').find(|w| w.contains(digits))?;
     // `7805`, `LM78L05ACZ`, `L7912CV`.
@@ -229,16 +290,6 @@ pub fn fixed_volts(name: &str) -> Option<f64> {
     // `XC6206P332` counts like the marking of a resistor.
     if let Some(code) = word.strip_prefix("XC6206P").and_then(|rest| rest.get(..2)) {
         return code.parse::<f64>().ok().map(|v| v / 10.0);
-    }
-    // Precise ones: `REF5030AID`, `ADR4540`.
-    let precise = ["REF30", "REF31", "REF33", "REF50", "ADR45"].iter();
-    if let Some(code) = precise.filter_map(|p| word.strip_prefix(p)?.get(..2)).next() {
-        return match code {
-            "12" => Some(1.25),
-            "20" => Some(2.048),
-            "40" => Some(4.096),
-            _ => code.parse::<f64>().ok().map(|v| v / 10.0),
-        };
     }
     // `LV33`, `C33`, `-33GB`: the last two digits that stand alone behind the number of the type.
     // Only voltages that are usual, as other digits mean anything.
@@ -318,6 +369,13 @@ mod tests {
             ("REF5030AID", 3.0),
             ("REF3020AIDBZ", 2.048),
             ("ADR4540ARZ", 4.096),
+            ("LT1461ACS8-5", 5.0),
+            ("LT1790BIS6-4.096", 4.096),
+            ("MCP1501T-33E/CHY", 3.3),
+            ("MAX6070AAUT21+T", 2.048),
+            ("LM4040DBZ-2.5", 2.5),
+            ("LM4040DIM3-10", 10.0),
+            ("TL431", 2.495),
         ] {
             assert_eq!(fixed_volts(name), Some(volts), "{name}");
         }
