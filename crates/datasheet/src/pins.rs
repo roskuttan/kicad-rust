@@ -1,0 +1,367 @@
+//! Finds the tables of pins among all tables, and reads them.
+
+use crate::table::{Cell, Table, text_of};
+
+/// A pin as the data sheet tells it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct RawPin {
+    pub number: String,
+    /// `~{RESET}` has a line over it.
+    pub name: String,
+    /// What else the same pin can be.
+    pub others: Vec<String>,
+    /// As it is written: `I/O`, `Power`.
+    pub kind: String,
+    pub about: String,
+}
+
+/// The pins of one package.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct PinList {
+    /// What stands over the numbers, such as the name of the package.
+    pub heading: String,
+    pub pins: Vec<RawPin>,
+    /// Counted from 1.
+    pub pages: Vec<usize>,
+}
+
+impl PinList {
+    /// Whether there is each number from 1 on, without a hole.
+    pub fn is_whole(&self) -> bool {
+        let mut numbers: Vec<u32> =
+            self.pins.iter().filter_map(|p| p.number.parse().ok()).collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        numbers.len() > 1 && numbers.iter().zip(1..).all(|(a, b)| *a == b)
+    }
+}
+
+/// Words for the metal area below a part.
+const METAL: [&str; 9] =
+    ["EP", "PAD", "EPAD", "TAB", "DAP", "THERMAL PAD", "EXPOSED PAD", "PADDLE", "E-PAD"];
+
+fn is_number(t: &str) -> bool {
+    let digits = t.trim_start_matches(|c: char| c.is_ascii_uppercase());
+    let letters = t.len() - digits.len();
+    letters <= 2
+        && (1..=4).contains(&digits.len())
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && !digits.starts_with('0')
+}
+
+/// `A` and `7` of `A7`.
+fn parts(t: &str) -> Option<(&str, u32)> {
+    let at = t.find(|c: char| c.is_ascii_digit())?;
+    Some((&t[..at], t[at..].parse().ok()?))
+}
+
+/// The numbers in a cell such as `1, 4-6`. `None` if anything else is in it.
+fn numbers(text: &str) -> Option<Vec<String>> {
+    let text = text.trim().trim_end_matches('.');
+    if METAL.contains(&text.to_uppercase().as_str()) {
+        return Some(vec!["EP".to_owned()]);
+    }
+    let spaced = text.replace(" to ", "-").replace("~", "-").replace(" and ", ",");
+    let spaced = spaced.replace(" - ", "-").replace("- ", "-").replace(" -", "-");
+    let mut out = Vec::new();
+    for word in spaced.split([',', ';', '&', ' ', '/']).filter(|w| !w.is_empty()) {
+        if METAL.contains(&word.to_uppercase().as_str()) {
+            out.push("EP".to_owned());
+        } else if is_number(word) {
+            out.push(word.to_owned());
+        } else {
+            let (a, b) = word.split_once('-')?;
+            if !is_number(a) || !is_number(b) {
+                return None;
+            }
+            let ((row, from), (same, to)) = (parts(a)?, parts(b)?);
+            if row != same || from.abs_diff(to) > 300 {
+                return None;
+            }
+            out.extend(steps(from, to).map(|n| format!("{row}{n}")));
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn steps(from: u32, to: u32) -> Box<dyn Iterator<Item = u32>> {
+    if from <= to { Box::new(from..=to) } else { Box::new((to..=from).rev()) }
+}
+
+fn is_blank(text: &str) -> bool {
+    text.chars().all(|c| "-. *".contains(c))
+        || ["N/A", "NA", "NONE"].contains(&text.to_uppercase().as_str())
+}
+
+/// As many names as there are pins: `D0-D7`, `D[7:0]`, `A, B, C`.
+fn names(text: &str, count: usize) -> Option<Vec<String>> {
+    if count < 2 {
+        return None;
+    }
+    let list: Vec<String> =
+        text.split([',', ';']).map(str::trim).filter(|n| !n.is_empty()).map(String::from).collect();
+    if list.len() == count {
+        return Some(list);
+    }
+    // "D13 (MSB) Through D0 (LSB)"
+    let mut plain = text.to_owned();
+    for word in [
+        " through ",
+        " Through ",
+        " THROUGH ",
+        " thru ",
+        " Thru ",
+        " THRU ",
+        " to ",
+        "...",
+        "\u{2026}",
+        "~",
+        "\u{2013}",
+    ] {
+        plain = plain.replace(word, "-");
+    }
+    for note in ["(MSB)", "(LSB)", "(msb)", "(lsb)", " "] {
+        plain = plain.replace(note, "");
+    }
+    // `D[7:0]`
+    if let Some((stem, rest)) = plain.split_once(['[', '<'])
+        && let Some((inner, end)) = rest.split_once([']', '>'])
+        && let Some((a, b)) = inner.split_once([':', '-'])
+        && let (Ok(a), Ok(b)) = (a.parse::<u32>(), b.parse::<u32>())
+        && a.abs_diff(b) as usize + 1 == count
+    {
+        return Some(steps(a, b).map(|n| format!("{stem}{n}{end}")).collect());
+    }
+    // `D0-D7`
+    let (a, b) = plain.split_once('-')?;
+    // `S1B-S8B` counts in the middle.
+    let split = |t: &str| -> Option<(String, u32, String)> {
+        let to = t.rfind(|c: char| c.is_ascii_digit())? + 1;
+        let stem = t[..to].trim_end_matches(|c: char| c.is_ascii_digit());
+        Some((stem.to_owned(), t[stem.len()..to].parse().ok()?, t[to..].to_owned()))
+    };
+    let ((stem, from, end), (same, to, last)) = (split(a)?, split(b)?);
+    let is_same = (stem == same || same.is_empty()) && end == last;
+    (is_same && from.abs_diff(to) as usize + 1 == count)
+        .then(|| steps(from, to).map(|n| format!("{stem}{n}{end}")).collect())
+}
+
+/// What a column of a table of pins is for.
+struct Columns {
+    /// With what stands over them.
+    numbers: Vec<(usize, String)>,
+    name: usize,
+    kind: Option<usize>,
+    about: Option<usize>,
+    /// Rows of the heading.
+    head: usize,
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric() && !"/#".contains(c))
+        .filter(|w| !w.is_empty())
+        .map(str::to_uppercase)
+        .collect()
+}
+
+fn has(text: &str, all: &[&str]) -> bool {
+    words(text).iter().any(|w| all.contains(&w.as_str()))
+}
+
+const PIN: [&str; 14] = [
+    "PIN",
+    "PINS",
+    "BALL",
+    "BALLS",
+    "TERMINAL",
+    "TERMINALS",
+    "LEAD",
+    "LEADS",
+    "PAD",
+    "PADS",
+    "PIN#",
+    "PINNO",
+    "BUMP",
+    "BUMPS",
+];
+const NAME: [&str; 7] = ["NAME", "NAMES", "SYMBOL", "SIGNAL", "MNEMONIC", "SYMBOLS", "SIGNALS"];
+const KIND: [&str; 5] = ["TYPE", "I/O", "DIRECTION", "DIR", "I/O/P"];
+const ABOUT: [&str; 7] =
+    ["DESCRIPTION", "DESCRIPTIONS", "FUNCTION", "FUNCTIONS", "DEFINITION", "COMMENT", "COMMENTS"];
+
+fn columns(t: &Table) -> Option<Columns> {
+    let wide = t.columns.len() - 1;
+    let text = |r: usize, c: usize| text_of(&t.rows[r][c]);
+    let is_number_cell = |r: usize, c: usize| numbers(&text(r, c)).is_some();
+    let head = (0..t.rows.len()).find(|&r| {
+        let number = (0..wide).any(|c| is_number_cell(r, c) && !text(r, c).is_empty());
+        let name = (0..wide).any(|c| {
+            let t = text(r, c);
+            t.chars().any(char::is_alphabetic) && numbers(&t).is_none()
+        });
+        number && name
+    })?;
+    if head > 6 {
+        return None;
+    }
+    let mut heads: Vec<String> = Vec::new();
+    for c in 0..wide {
+        let mut all: Vec<String> = Vec::new();
+        for r in 0..head {
+            let t = text(r, c);
+            if !t.is_empty() && all.last() != Some(&t) {
+                all.push(t);
+            }
+        }
+        heads.push(all.join(" "));
+    }
+    let body = head..t.rows.len();
+    // Most of what is filled in has to be numbers of pins.
+    let share = |c: usize| {
+        let filled: Vec<usize> = body
+            .clone()
+            .filter(|&r| {
+                let t = text(r, c);
+                !t.is_empty() && !is_blank(&t)
+            })
+            .collect();
+        let good = filled.iter().filter(|&&r| is_number_cell(r, c)).count();
+        (good, filled.len())
+    };
+    if head > 0 && !heads.iter().any(|h| has(h, &PIN)) {
+        return None;
+    }
+    let numeric: Vec<usize> = (0..wide)
+        .filter(|&c| {
+            let (good, all) = share(c);
+            good >= 2 && good * 10 >= all * 8 && !has(&heads[c], &NAME) && !has(&heads[c], &ABOUT)
+        })
+        .collect();
+    let others = |c: &usize| !numeric.contains(c);
+    let find = |all: &[&str]| (0..wide).filter(others).find(|&c| has(&heads[c], all));
+    let kind = find(&KIND);
+    let about = find(&ABOUT);
+    let name = find(&NAME).or_else(|| {
+        (0..wide).filter(others).filter(|c| Some(*c) != kind && Some(*c) != about).find(|&c| {
+            let all: Vec<usize> = body.clone().map(|r| text(r, c).len()).collect();
+            let filled = all.iter().filter(|l| **l > 0).count();
+            let long: usize = all.iter().sum();
+            filled * 2 > all.len() && long < 16 * filled
+        })
+    })?;
+    if numeric.is_empty() || Some(name) == about {
+        return None;
+    }
+    let is_filler = |w: &String| {
+        PIN.contains(&w.as_str())
+            || ["NO", "NUMBER", "#", "NUMBERS", "NOS", "LOCATION"].contains(&w.as_str())
+    };
+    let label = |c: usize| {
+        let all: Vec<String> = words(&heads[c]).into_iter().filter(|w| !is_filler(w)).collect();
+        all.join(" ")
+    };
+    let numbers = numeric.iter().map(|&c| (c, label(c))).collect();
+    Some(Columns { numbers, name, kind, about, head })
+}
+
+/// Pairs of numbers and names in one row of a table.
+fn pairs(number: &Cell, name: &Cell) -> Vec<(String, String)> {
+    let whole = text_of(name);
+    // Each line of one cell belongs to the line beside it.
+    let beside = number.len() > 1
+        && number.len() == name.len()
+        && number.iter().zip(name).all(|(a, b)| (a.base - b.base).abs() < 2.5);
+    if beside {
+        let all = number.iter().zip(name).filter_map(|(a, b)| {
+            let all = numbers(&a.text)?;
+            let named = names(&b.text, all.len());
+            let name = |i: usize| named.as_ref().map_or(b.text.clone(), |n| n[i].clone());
+            Some(all.iter().enumerate().map(|(i, n)| (n.clone(), name(i))).collect::<Vec<_>>())
+        });
+        return all.flatten().collect();
+    }
+    let Some(all) = numbers(&text_of(number)) else { return Vec::new() };
+    let named = names(&whole, all.len());
+    let name = |i: usize| named.as_ref().map_or(whole.clone(), |n| n[i].clone());
+    all.iter().enumerate().map(|(i, n)| (n.clone(), name(i))).collect()
+}
+
+/// The lists of pins in these tables, which have to be in the order of the pages.
+pub fn lists(tables: &[Table]) -> Vec<PinList> {
+    let mut out: Vec<PinList> = Vec::new();
+    // The last table, and which lists came from it.
+    let mut last: Option<(&Table, usize)> = None;
+    for t in tables {
+        let Some(c) = columns(t) else { continue };
+        let many = c.numbers.len();
+        let goes_on = last.is_some_and(|(before, count)| {
+            count == many
+                && t.page <= before.page + 1
+                && before.columns.len() == t.columns.len()
+                && before.columns.iter().zip(&t.columns).all(|(a, b)| (a - b).abs() < 12.0)
+                && !overlaps(before, t)
+        });
+        if c.head == 0 && !goes_on {
+            continue;
+        }
+        if !goes_on {
+            out.extend(
+                c.numbers
+                    .iter()
+                    .map(|(_, heading)| PinList { heading: heading.clone(), ..PinList::default() }),
+            );
+        }
+        let from = out.len() - many;
+        for row in &t.rows[c.head..] {
+            for (list, (column, _)) in out[from..].iter_mut().zip(&c.numbers) {
+                let more = |c: Option<usize>| c.map_or(String::new(), |c| text_of(&row[c]));
+                for (number, name) in pairs(&row[*column], &row[c.name]) {
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let (kind, about) = (more(c.kind), more(c.about));
+                    match list.pins.iter_mut().find(|p| p.number == number) {
+                        Some(p) if p.name == name || p.others.contains(&name) => {
+                            if !p.about.contains(&about) {
+                                p.about = format!("{} {about}", p.about).trim().to_owned();
+                            }
+                        }
+                        Some(p) => p.others.push(name),
+                        None => {
+                            list.pins.push(RawPin { number, name, others: Vec::new(), kind, about })
+                        }
+                    }
+                }
+            }
+        }
+        for list in &mut out[from..] {
+            if !list.pages.contains(&t.page) {
+                list.pages.push(t.page);
+            }
+        }
+        last = Some((t, many));
+    }
+    out.retain(|l| l.pins.len() > 1);
+    out
+}
+
+fn overlaps(a: &Table, b: &Table) -> bool {
+    a.page == b.page && a.area.y0 < b.area.y1 && b.area.y0 < a.area.y1
+}
+
+/// The lists of pins on all pages. Tables with lines around their cells tell more, so others are
+/// only taken where there are none.
+pub fn read(pages: &[crate::Page]) -> Vec<PinList> {
+    let mut tables: Vec<Table> = Vec::new();
+    for (i, page) in pages.iter().enumerate() {
+        let ruled = crate::table::ruled(page, i + 1);
+        let good: Vec<Table> = ruled.into_iter().filter(|t| columns(t).is_some()).collect();
+        let loose = crate::table::loose(page, i + 1);
+        let mut all: Vec<Table> =
+            loose.into_iter().filter(|l| !good.iter().any(|g| overlaps(g, l))).collect();
+        all.extend(good);
+        all.sort_by(|a, b| a.area.y0.total_cmp(&b.area.y0));
+        tables.extend(all);
+    }
+    lists(&tables)
+}

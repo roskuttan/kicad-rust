@@ -6,7 +6,7 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-rust-version = "1.90"
+rust-version = "1.92"
 
 [workspace.dependencies]
 ecad-sexpr = { path = "crates/sexpr" }
@@ -43,6 +43,7 @@ ecad-congest = { path = "crates/congest" }
 ecad-autoroute = { path = "crates/autoroute" }
 ecad-spice = { path = "crates/spice" }
 ecad-finding = { path = "crates/finding" }
+ecad-datasheet = { path = "crates/datasheet" }
 ecad-drc = { path = "crates/drc" }
 ecad-legacy = { path = "crates/legacy" }
 ecad-erc = { path = "crates/erc" }

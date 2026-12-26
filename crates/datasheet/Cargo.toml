@@ -1,0 +1,20 @@
+[package]
+name = "ecad-datasheet"
+description = "Reads pins and package sizes out of the data sheet of a part"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-package.workspace = true
+hayro-interpret = "0.10"
+hayro-syntax = "0.10"
+hayro-cmap = "0.1.2"
+kurbo = "0.13"
+
+[dev-dependencies]
+ecad-library.workspace = true
+
+[lints]
+workspace = true
