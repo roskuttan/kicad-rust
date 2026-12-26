@@ -1,0 +1,95 @@
+//! Packages by the maker's code. The same code always means the same package, so what many data
+//! sheets say about one can be compared, and used where a sheet has only a picture of it.
+
+use crate::jeita::own_code;
+use crate::outline::Outline;
+use ecad_package::Size;
+use std::collections::BTreeMap;
+
+/// Written by the example `book`.
+const BOOK: &str = include_str!("book.txt");
+
+/// Read by eye, because the letters in these drawings are only lines. Where it says 2, the standard
+/// JEDEC MS-026 has the same sizes.
+const SEEN: &str = include_str!("seen.txt");
+
+const KEYS: [&str; 11] =
+    ["body", "span", "between", "pitch", "width", "lead", "thick", "gap", "height", "pad", "ball"];
+
+/// A line: the code, how many sheets say the same, the pins, and the sizes.
+pub fn write(o: &Outline, sheets: usize) -> String {
+    let mut out = format!("{} {sheets}", o.code);
+    for (key, all) in &o.sizes {
+        let one = |s: &Size| {
+            if s.min == s.max {
+                format!("{}", s.nominal)
+            } else {
+                format!("{}~{}~{}", round(s.min), round(s.nominal), round(s.max))
+            }
+        };
+        out += &format!(" {key}={}", all.iter().map(one).collect::<Vec<_>>().join("x"));
+    }
+    out
+}
+
+fn round(v: f64) -> f64 {
+    (v * 1e4).round() / 1e4
+}
+
+fn size(text: &str) -> Option<Size> {
+    let all: Vec<f64> = text.split('~').map(str::parse).collect::<Result<_, _>>().ok()?;
+    match all[..] {
+        [v] => Some(Size::exact(v)),
+        [min, nominal, max] => Some(Size::new(min, nominal, max)),
+        _ => None,
+    }
+}
+
+fn read(line: &str) -> Option<Outline> {
+    let mut words = line.split_whitespace();
+    let code = words.next()?;
+    let sheets: usize = words.next()?.parse().ok()?;
+    let kind = own_code(code)?;
+    let mut sizes = BTreeMap::new();
+    for w in words {
+        let (key, all) = w.split_once('=')?;
+        let key = KEYS.iter().find(|k| **k == key)?;
+        sizes.insert(*key, all.split('x').map(size).collect::<Option<Vec<_>>>()?);
+    }
+    let doubts = if sheets > 1 {
+        Vec::new()
+    } else {
+        vec![format!("the sizes of {code} are from one other data sheet")]
+    };
+    Some(Outline {
+        family: kind.family.to_owned(),
+        title: code.to_owned(),
+        code: code.to_owned(),
+        pins: kind.pins,
+        form: kind.form,
+        letters: BTreeMap::new(),
+        sizes,
+        doubts,
+        page: 0,
+    })
+}
+
+/// The package with this code, if a data sheet told its sizes before.
+pub fn find(code: &str) -> Option<Outline> {
+    BOOK.lines().chain(SEEN.lines()).find(|l| l.split(' ').next() == Some(code)).and_then(read)
+}
+
+/// Compares a package with what other sheets say about the same code.
+pub fn check(o: &mut Outline) {
+    let Some(known) = find(&o.code) else { return };
+    let near = |a: &Size, b: &Size| {
+        [a.min - b.min, a.nominal - b.nominal, a.max - b.max].iter().all(|d| d.abs() < 0.02)
+    };
+    for (key, all) in &known.sizes {
+        let Some(mine) = o.sizes.get(key) else { continue };
+        if !mine.iter().zip(all).all(|(a, b)| near(a, b)) {
+            let (a, b) = (o.answer(key), known.answer(key));
+            o.doubts.push(format!("{key} is {a}, but {b} in other data sheets of {}", o.code));
+        }
+    }
+}
