@@ -186,3 +186,27 @@ LM339 36 - -
 LM2903 36 - -
 LM2901 36 - -
 NE555 16 - -
+
+# Processors and modules with one of them. What they are made for; they bear about a tenth more. Modules
+# with a regulator of their own have their own lines.
+ATMEGA 5.5 - -
+ATTINY 5.5 - -
+ATXMEGA 3.6 - -
+ATSAMD 3.6 - -
+ATSAMC 5.5 - -
+SAMD21 3.6 - -
+STM32 3.6 - -
+STM8S 5.5 - -
+ESP32 3.6 - -
+ESP32-DEV 6 - -
+ESP8266 3.6 - -
+ESP8285 3.6 - -
+ESP-12 3.6 - -
+ESP-WROOM 3.6 - -
+RP2040 3.6 - -
+RP2350 3.6 - -
+PICO 5.5 - -
+NRF51 3.6 - -
+NRF52 3.6 - -
+NRF54 3.6 - -
+MSP430 3.6 - -

@@ -163,9 +163,9 @@ ecad live X.kicad_pcb --watch OUT --table out.csv wait 3
 `live` shows the lights at the **last** moment only, so for something that blinks look at the table. An
 ATmega328P or STM32F103 runs its real program: `--program FILE.hex` (or `.elf`).
 
-Compare `jumps to` in `simulate` (the moment of plugging in) with the highest voltage that each chip on that net
-bears; no check does it for you. A resistor of about 2 ohms between plug and supply, or a larger capacitor with
-some resistance of its own, calms it. Then simulate again.
+`simulate` warns if a supply jumps higher at plugging in than a chip on it is made for, and names chips of which it
+doesn't know that: look those up. The ready USB block takes the jump away. Elsewhere about 0.5 to 2 ohms between
+plug and supply, or a larger capacitor with some resistance of its own, calm it. Then simulate again.
 
 Read what `simulate` left out or guessed. Buzzers and pins that reach only such parts are not simulated. A light or heat dependent resistor has no value to read, so its
 circuit looks wrong: give it one on a copy, for light and for dark, and compare.

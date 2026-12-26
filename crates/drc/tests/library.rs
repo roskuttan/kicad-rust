@@ -140,3 +140,26 @@ fn libraries_of_the_program_count_too() {
     assert_eq!(found[0].kind, Kind::LibFootprintMismatch);
     assert!(found[0].details.iter().any(|d| d.starts_with("Graphic item count differs: 3 on the board")));
 }
+
+#[test]
+fn a_keyword_made_net_ties_in_old_files() {
+    let pads = r#"(pad "1" smd rect (at -1.5 0) (size 1 0.8) (layers "F.Cu"))
+        (pad "2" smd rect (at 1.5 0) (size 1 0.8) (layers "F.Cu"))"#;
+    let tie = format!(r#"(tags "net tie") (attr smd) {pads}"#);
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("library-ties/own.pretty");
+    fs::create_dir_all(&folder).unwrap();
+    for (name, version) in [("Old", 20211014), ("New", 20241229)] {
+        let file = format!(r#"(footprint "{name}" (version {version}) (generator "test") (layer "F.Cu") {tie})"#);
+        fs::write(folder.join(name).with_extension("kicad_mod"), file).unwrap();
+    }
+    let on_board = |groups: &str| {
+        let found = check("ties", &["Own:Old", "Own:New"].map(|id| part(id, FRONT, &(groups.to_owned() + &tie))).concat());
+        found.iter().map(|f| (f.message.clone(), f.details.clone())).collect::<Vec<_>>()
+    };
+    let differs = |name: &str| {
+        let message = format!("Footprint '{name}' does not match copy in library 'Own'");
+        (message, vec!["Net tie pad groups differ.".to_owned()])
+    };
+    assert_eq!(on_board(r#"(net_tie_pad_groups "1, 2")"#), [differs("New")]);
+    assert_eq!(on_board(""), [differs("Old")]);
+}

@@ -1033,7 +1033,9 @@ impl App {
         if let Some(deed) = c.blocks.get(c.chosen).cloned() {
             return self.show_block(&deed, area.inset(12.0, 6.0));
         }
-        self.ui.frame(picture, theme::SMALL_RADIUS, theme::FIELD, theme::PANEL_EDGE);
+        let is_symbol = c.sample().is_none_or(|s| s.symbol.is_some());
+        let back = if is_symbol { theme::PAGE } else { theme::BOARD };
+        self.ui.frame(picture, theme::SMALL_RADIUS, back, theme::PANEL_EDGE);
         let Some(hit) = c.hit().cloned() else { return };
         let known = shelf.known(&c.used, hit.at);
         match &c.pictured {

@@ -269,7 +269,7 @@ fn footprint(board: &Board, f: &Footprint) -> FootprintLocal {
     let doc = &board.doc;
     let old = |name: &str| facts.property(name).filter(|_| board.version < 20230620);
     let sheet = facts.text("sheetname").or_else(|| old("Sheetname")).or_else(|| old("Sheet name"));
-    let ties = facts.part("net_tie_pad_groups").into_iter().flat_map(|t| doc.args(t.node));
+    let ties = ecad_board::net_tie_groups(doc, f.node, board.version);
     let classes = facts.part("component_classes").into_iter();
     let classes = classes.flat_map(|c| doc.find_all(c.node, "class")).filter_map(|c| doc.arg(c, 0));
     FootprintLocal {
@@ -278,7 +278,7 @@ fn footprint(board: &Board, f: &Footprint) -> FootprintLocal {
             .filter(|&c| c != 0 || board.version > LAST_ZERO_IS_UNSET),
         connection: facts.connection(),
         sheet: sheet.unwrap_or_default().into_owned(),
-        net_ties: ties.map(|t| pad_group(&doc.text(t))).collect(),
+        net_ties: ties.iter().map(|t| pad_group(t)).collect(),
         classes: classes.map(|c| doc.text(c).into_owned()).collect(),
     }
 }
