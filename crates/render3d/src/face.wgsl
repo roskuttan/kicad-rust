@@ -49,10 +49,11 @@ fn fragment(in: Face) -> @location(0) vec4<f32> {
 
     // Bare board or bare copper, or what the mask lets through of them.
     let bare = mix(frame.body.rgb, frame.finish.rgb, c.r);
-    let tint = frame.mask.rgb / max(max(frame.mask.r, max(frame.mask.g, frame.mask.b)), 1e-4);
+    // A dark mask swallows light. Only a bright one lets its own colour through in full.
+    let tint = frame.mask.rgb / max(max(frame.mask.r, max(frame.mask.g, frame.mask.b)), 0.25);
     let below = mix(frame.body.rgb * 0.8, frame.copper.rgb * 1.6 + 0.12, c.r) * tint;
     let tent = h.r * cover;
-    let coated = (frame.mask.rgb * mix(0.9, 1.5, c.r) * frame.mask.a + below * (1.0 - frame.mask.a))
+    let coated = (frame.mask.rgb * mix(0.75, 1.15, c.r) * frame.mask.a + below * (1.0 - frame.mask.a))
         * (1.0 - 0.35 * tent);
     var s: Surface;
     s.color = mix(bare, coated, cover);

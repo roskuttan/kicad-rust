@@ -2,8 +2,8 @@
 
 use crate::bench::{hertz, known, seconds, table, volts};
 use ecad_bench::{
-    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Screen, Settings, Told, Touch, Trace,
-    Work, amps, programs_near, read_firmware, three,
+    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Screen, Settings, Sort, Told, Touch, Trace,
+    Turning, Work, amps, programs_near, read_firmware, three,
 };
 use ecad_board::{Board, NetId};
 use ecad_roles::Roles;
@@ -248,6 +248,29 @@ fn load(live: &mut Live, names: &Names, file: &str, named: &[&str]) -> Result<()
     Ok(())
 }
 
+/// A row for a motor.
+fn turning(names: &Names, m: &Turning) -> Vec<String> {
+    let sort = match m.sort {
+        Sort::Plain => "motor",
+        Sort::Fan => "fan",
+        Sort::Stepper => "stepper",
+        Sort::Phases => "three phases",
+        Sort::Servo => "servo",
+    };
+    let does = match m.sort {
+        Sort::Servo => format!("at {:.0}°", 360.0 * m.turns),
+        _ if m.is_stuck => "stands still, its load is too much".to_owned(),
+        _ if m.speed == 0.0 || m.speed.abs() < 0.05 => "stands still".to_owned(),
+        _ => {
+            let way = if m.speed < 0.0 { " backwards" } else { "" };
+            format!("{} turns a minute{way}", three(m.speed.abs()))
+        }
+    };
+    let gone = if m.sort == Sort::Servo { String::new() } else { format!("{:.2} turns so far", m.turns) };
+    let lost = if m.lost > 0 { format!("{} steps lost", m.lost) } else { String::new() };
+    vec![names.part(m.part), sort.to_owned(), does, amps(m.amps), gone, lost]
+}
+
 /// Says how near to the real ones the chips are, the least real last.
 fn likeness(live: &Live, names: &Names) {
     let marks = live.marks();
@@ -354,6 +377,11 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
         let rows = live.lights().iter().map(|l| vec![names.part(l.part), amps(l.amps)]);
         table(&rows.collect::<Vec<_>>());
     }
+    if !live.motors().is_empty() {
+        println!("\nMotors");
+        let rows = live.motors().into_iter().map(|m| turning(&names, &m));
+        table(&rows.collect::<Vec<_>>());
+    }
     println!("\nTo press, switch, turn or plug in");
     let rows = live.hands().into_iter().map(|h| {
         let name = match (h.part, h.net) {
@@ -377,10 +405,10 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     });
     table(&rows.collect::<Vec<_>>());
     if !live.feels().is_empty() {
-        println!("\nWhat sensors feel, to change with set PART.NAME=VALUE");
+        println!("\nWhat sensors feel and motors are made for, to change with set PART.NAME=VALUE");
         let rows = live.feels().into_iter().map(|(part, f)| {
             let range = format!("from {} to {}", f.least, f.most);
-            vec![names.part(part), f.name.to_owned(), format!("{} {}", f.value, f.unit), range]
+            vec![names.part(part), f.name.to_owned(), format!("{} {}", three(f.value), f.unit), range]
         });
         table(&rows.collect::<Vec<_>>());
     }

@@ -425,6 +425,9 @@ pub fn meaning(
             if let Some(c) = get(&["c", "C"]) {
                 out.insert("thick", vec![c]);
             }
+            if let Some((d, e)) = middle.filter(|_| all.contains_key("D2")) {
+                out.insert("pad", vec![e, d]);
+            }
         }
         Form::NoLeadTwo | Form::NoLeadFour => {
             let mut across = get(&["E"])?;
@@ -491,8 +494,12 @@ pub fn meaning(
 
 /// The packages on these pages.
 pub fn read(pages: &[Page]) -> Vec<Outline> {
-    let mut out: Vec<Outline> = Vec::new();
+    let mut out: Vec<Outline> = crate::ecad::read(pages);
+    let made_for_us: Vec<(u32, usize)> = out.iter().map(|o| (o.pins, o.page)).collect();
     for (i, page) in pages.iter().enumerate() {
+        if made_for_us.iter().any(|m| m.1 == i + 1) {
+            continue;
+        }
         let coded = crate::jeita::read(page, i + 1);
         if !coded.is_empty() {
             out.extend(coded);

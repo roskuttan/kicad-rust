@@ -389,3 +389,23 @@ fn variants_come_to_the_board() {
     update(&mut board, &design);
     assert!(board.variants().is_empty() && board.footprints.iter().all(|f| f.variants.is_empty()));
 }
+
+#[test]
+fn holes_and_test_points_stay_out_of_the_position_files() {
+    let p = Project::new("position");
+    let hole = symbol("H1", 1, 50, "Hole", "Parts:Small").replace("(in_bom yes)", "(in_bom no)");
+    let parts = [hole, symbol("R2", 2, 100, "22k", "Parts:Small")];
+    let components = p.components(&parts, "MID");
+    let options = Options::default();
+    let mut board = Board::parse(EMPTY).unwrap();
+    apply(&mut board, &components, &[], &p.libraries(), &options).unwrap();
+    // As the library or a person has it, while the symbol says nothing.
+    let hole = part(&board, "H1").node;
+    let words = "(attr smd exclude_from_pos_files exclude_from_bom)";
+    let with = text(&board).replace("(attr smd exclude_from_bom)", words);
+    assert_ne!(with, text(&board), "{hole:?}");
+    let mut board = Board::parse(&with).unwrap();
+    let report = apply(&mut board, &components, &[], &p.libraries(), &options).unwrap();
+    assert!(report.is_empty(), "{:?}", texts(&report));
+    assert!(text(&board).contains(words));
+}

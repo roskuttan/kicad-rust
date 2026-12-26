@@ -15,7 +15,15 @@ struct Follower {
     slopes: Vec<f64>,
     offsets: Vec<f64>,
     value: f64,
+    /// Whether the value depends on more than its inputs.
+    is_moving: bool,
+    /// Whether what was calculated last is for normal rounds.
+    is_known: bool,
 }
+
+/// Inputs that moved less than that, in volts and as a part, leave a formula as it was. It goes on in
+/// a straight line from there, so the error is only that of the curve over this way.
+const STILL: f64 = 1e-8;
 
 impl Follower {
     fn new(setup: &mut Setup, formula: &Formula) -> Follower {
@@ -32,11 +40,22 @@ impl Follower {
             formula: formula.clone(),
             inputs,
             value: 0.0,
+            is_moving: formula.uses_time() || formula.rates > 0,
+            is_known: false,
         }
     }
 
     /// Calculates the value and the slopes at the voltages of the last iteration.
     fn follow(&mut self, sim: &mut Sim) {
+        let is_still = |(old, input): (&f64, &usize)| {
+            let new = sim.x[*input];
+            (new - old).abs() <= STILL * (1.0 + new.abs())
+        };
+        let is_normal = !self.is_moving && !sim.is_dc();
+        if is_normal && self.is_known && self.values.iter().zip(&self.inputs).all(is_still) {
+            return;
+        }
+        self.is_known = is_normal;
         for (value, input) in self.values.iter_mut().zip(&self.inputs) {
             *value = sim.x[*input];
         }

@@ -534,8 +534,13 @@ impl Run<'_, '_> {
 
     fn attributes(&mut self, f: NodeId, c: &Component) -> Result<(), EditError> {
         let r = c.reference.as_str();
+        // Holes and test points are left out of position files by their footprints. Their symbols
+        // know nothing of that, and a machine must not look for them.
+        let has = |word| parts::has_attribute(&self.e.board().doc, f, word);
+        let is_nothing = !c.in_bom && has("exclude_from_pos_files");
+        let is_out = !c.in_position_files || is_nothing;
         for ((word, name), on) in
-            ATTRIBUTES.into_iter().zip([!c.in_bom, !c.in_simulation, c.dnp, !c.in_position_files])
+            ATTRIBUTES.into_iter().zip([!c.in_bom, !c.in_simulation, c.dnp, is_out])
         {
             if self.e.can_hold(word) && parts::has_attribute(&self.e.board().doc, f, word) != on {
                 parts::set_attribute(self.e, f, word, on)?;

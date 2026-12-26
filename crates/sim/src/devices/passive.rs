@@ -125,6 +125,11 @@ impl Device for Capacitor {
         self.pair.small(small, 0.0, self.capacitance);
     }
 
+    fn resize(&mut self, value: f64) -> Option<(State, f64)> {
+        let times = value / std::mem::replace(&mut self.capacitance, value);
+        Some((self.charge, times))
+    }
+
     fn current(&self, sim: &Sim, terminal: usize) -> f64 {
         if sim.is_dc() {
             return 0.0;
@@ -230,6 +235,11 @@ impl Device for Inductor {
         for &(entry, _, mutual, _) in &self.others {
             small.add(entry, 0.0, -mutual);
         }
+    }
+
+    fn resize(&mut self, value: f64) -> Option<(State, f64)> {
+        let times = value / std::mem::replace(&mut self.inductance, value);
+        Some((self.flux, times))
     }
 
     fn current(&self, sim: &Sim, terminal: usize) -> f64 {

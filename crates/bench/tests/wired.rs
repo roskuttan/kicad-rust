@@ -66,7 +66,7 @@ fn bridges_turn_a_motor_both_ways() {
             "1 SENSE_A=GND,2 OUT1=/A,3 OUT2=/B,4 Vs=+12V,5 IN1=/X,6 EnA=+5V,7 IN2=/Y,8 GND=GND,9 Vss=+5V,15 SENSE_B=GND")),
         (0.5, chip("U1", "TB6612FNG",
             "1 AO1=/A,3 PGND1=GND,5 AO2=/B,13 VM2=+12V,18 GND=GND,19 STBY=+5V,20 VCC=+5V,21 AIN1=/X,22 AIN2=/Y,23 PWMA=+5V,24 VM1=+12V")),
-        (2.6, chip("U1", "L293D",
+        (2.8, chip("U1", "L293D",
             "1 EN1,2=+5V,2 1A=/X,3 1Y=/A,4 GND=GND,6 2Y=/B,7 2A=/Y,8 VCC2=+12V,16 VCC1=+5V".replace("EN1,2", "EN1").as_str())),
     ];
     for (k, (lost, bridge)) in boards.into_iter().enumerate() {

@@ -8,7 +8,7 @@ use ecad_spice::Circuit;
 /// The shortest step as a part of the longest.
 const SHORTEST: f64 = 1e-12;
 /// After a change, the first step has so many seconds. That is far less than anything on a board takes.
-const BLIND: f64 = 1e-11;
+const BLIND: f64 = 1e-10;
 /// How much longer a step may be than the one before it. The first ones after a change are very short.
 const GROWTH: f64 = 10.0;
 /// How often the moment is looked for in which something crosses.
@@ -74,6 +74,11 @@ impl Live {
         self.circuit.elements.iter().position(|e| e.name == name)
     }
 
+    /// The nodes that an element is between.
+    pub fn ends(&self, element: usize) -> &[usize] {
+        &self.circuit.elements[element].nodes
+    }
+
     /// The voltage at a node now.
     pub fn volts(&self, node: usize) -> f64 {
         self.engine.sim.x[node]
@@ -97,6 +102,19 @@ impl Live {
     /// Changes a resistance, or the voltage or current of a source, from now on.
     pub fn set(&mut self, element: usize, value: f64) {
         self.engine.devices[element].set_value(value);
+        self.has_changed = true;
+    }
+
+    /// The same for a small change, which needs no small steps behind it unless the errors say so.
+    pub fn nudge(&mut self, element: usize, value: f64) {
+        self.engine.devices[element].set_value(value);
+    }
+
+    /// Changes a capacitance or an inductance from now on. The voltage or the current stays.
+    pub fn resize(&mut self, element: usize, value: f64) {
+        if let Some((at, times)) = self.engine.devices[element].resize(value) {
+            self.engine.sim.states.iter_mut().for_each(|s| s[at] *= times);
+        }
         self.has_changed = true;
     }
 
@@ -146,9 +164,7 @@ impl Live {
             sim.order = 1;
             sim.delta = BLIND;
         }
-        if std::mem::take(&mut self.has_changed) {
-            engine.forget();
-        }
+        self.has_changed = false;
         let sim = &mut engine.sim;
         while sim.breaks.times.len() > 1 && sim.breaks.times[0] <= before + sim.breaks.near {
             sim.breaks.next();

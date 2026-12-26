@@ -8,6 +8,7 @@ mod draw;
 mod drc;
 mod erc;
 mod eye;
+mod vna;
 mod fab;
 mod files;
 mod fill;
@@ -16,6 +17,8 @@ mod import;
 mod info;
 mod intent;
 mod make;
+mod mask;
+mod repair;
 mod names;
 mod print;
 mod join;
@@ -140,6 +143,11 @@ ecad: tools for KiCad boards and schematics
   ecad parts read SHEET.pdf...  make parts from data sheets alone: symbol, footprint, 3D body
       --look                    only show what was read, and what to look at
       --small-pads  --large-pads  --replace  --to FOLDER
+  ecad parts get NUMBER         open the page with the data sheet of an order number, and make the
+                                part as soon as you have saved the PDF
+      --from FOLDER             where the browser saves, if not in the usual folder
+      --link                    only show the address
+      --replace  --to FOLDER
   ecad parts make NAME          make a part from its datasheet
       --pins TABLE.txt          the pin table, as copied; \"-\" reads it from the input
       --column NUMBER           which of the columns with pin numbers, if there are several
@@ -186,6 +194,16 @@ ecad: tools for KiCad boards and schematics
                                 and what would make it better
       --speed GBIT              other than the usual speed of each kind, in Gbit/s
       --all                     each way, not only those that are too bad
+  ecad vna BOARD                what a network analyzer would see of the antennas made of copper, and which
+                                small parts match them to 50 ohms; about 20 seconds for each
+  ecad vna BOARD U1.21 [J3.1]   what comes back from a line and what gets through to the other end
+      --band 2400-2483.5        in MHz; else by the names of the parts
+      --over MEASURED.s1p       lays the file of a real analyzer over it
+      --picture FILE.svg        what comes back, and the Smith chart
+      --to FILE.s1p             as a file that other programs read
+      --antenna MAKER.s1p       what the maker of a bought antenna measured
+      --case MM                 a plastic lid so far above the board
+      --tolerances              also with insulation that is 5 % off
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board, or make it if there is none
       --delete-extra  --by-reference  --keep-footprints  --locked-too
@@ -224,6 +242,13 @@ ecad: tools for KiCad boards and schematics
       --why                     say for each part why it goes there
       --all                     also move connectors and holes that are on the board
       --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
+  ecad mask BOARD COLOR [-o FILE]
+                                the colour of the solder mask: green, red, yellow, blue, white,
+                                black, purple, or your own as #RRGGBB
+  ecad repair BOARD [-o FILE]   repair what breaks the design rules, where tracks and vias can do
+                                that, and tell what stays and why. No repair causes a new mistake
+      --try                     only tell what it would do
+      --seconds NUMBER          stop then, with what is good so far
   ecad route BOARD [-o FILE]    make all connections that are missing, and pour the zones
       --again                   take the old tracks off first, but for locked ones
       --seconds NUMBER          stop then, with what is good so far
@@ -298,6 +323,7 @@ fn main() -> ExitCode {
         ["layers", path, options @ ..] => layers::run(path, options),
         ["signals", board, options @ ..] => signals::run(board, options),
         ["eye", board, options @ ..] => eye::run(board, options),
+        ["vna", board, options @ ..] => vna::run(board, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
         ["drc", board, options @ ..] => drc::run(board, options),
@@ -308,6 +334,8 @@ fn main() -> ExitCode {
         ["names", board, options @ ..] => names::run(board, options),
         ["why", board, places @ ..] => why::run(board, places),
         ["arrange", board, options @ ..] => arrange::run(board, options),
+        ["mask", board, color, options @ ..] => mask::run(board, color, options),
+        ["repair", board, options @ ..] => repair::run(board, options),
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),
         ["drag", board, words @ ..] => drag::run(board, words),

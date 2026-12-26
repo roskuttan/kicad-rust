@@ -40,6 +40,7 @@ use crate::print::{Printing, Wishes};
 use crate::project::{Half, LoadingHalf, file_of};
 use crate::properties::{Menu, Typing};
 use crate::question::{Next, Question};
+use crate::repair::Repairs;
 use crate::rescue::{LostDoc, Rescue};
 use crate::scripts::Scripts;
 use crate::settings::Setting;
@@ -160,6 +161,7 @@ commands! {
     Delete "Delete" "Del",
     Lock "Lock or unlock" "Shift L",
     Keep "Keep it here, or let it go" "Shift K",
+    Repair "Repair mistakes" "",
     Pointer "Select and move" "Esc",
     Part "Place a part" "A",
     AddParts "Add downloaded parts…" "",
@@ -443,9 +445,12 @@ pub struct App {
     pub(crate) new_part: NewPart,
     /// Where the user's own parts are, if not in the usual folder.
     pub own_parts: Option<PathBuf>,
+    /// Where data sheets are awaited, if not where the browser of the user saves.
+    pub downloads: Option<PathBuf>,
     /// Saving that waits, and what comes after it.
     pub(crate) saving: Option<Option<Next>>,
     pub checks: Checks,
+    pub(crate) repairs: Repairs,
     pub power: Power,
     pub live: Live,
     pub(crate) numbering: Option<Numbering>,
@@ -563,8 +568,10 @@ impl App {
             bringing: None,
             new_part: NewPart::default(),
             own_parts: None,
+            downloads: None,
             saving: None,
             checks: Checks::default(),
+            repairs: Repairs::default(),
             power: Power::default(),
             live: Live::default(),
             numbering: None,
@@ -979,6 +986,7 @@ impl App {
             Command::Delete => self.delete(),
             Command::Lock => self.lock_or_unlock(),
             Command::Keep => self.keep_or_free(),
+            Command::Repair => self.repair_all(),
             Command::Edit => self.begin_with(&[]),
             Command::Value => self.begin_with(&[Setting::Value, Setting::Width, Setting::Words]),
             Command::Pointer => {
@@ -1168,6 +1176,7 @@ impl App {
         self.finish_tidying();
         self.look_around();
         self.look_at_checks();
+        self.look_at_repairs();
         self.look_at_power();
         self.look_at_live();
         self.look_at_new_parts();
@@ -1635,6 +1644,7 @@ impl App {
         self.labels();
         self.loose_lines();
         self.measured_way();
+        self.old_ways();
         self.mark_warmest();
         self.draw_live(window);
         self.clash_marks();
@@ -1896,9 +1906,9 @@ impl App {
             stage.set(Part::Map, Some(scene));
         }
         if let Some(doc) = &self.doc {
-            let trial = self.trial();
+            let trial = self.trial().map(|t| &t.scene).or(self.repaired().map(|r| r.0));
             if changed.board {
-                stage.set(Part::Board, Some(trial.map_or(&doc.scene, |t| &t.scene)));
+                stage.set(Part::Board, Some(trial.unwrap_or(&doc.scene)));
             }
             if (changed.board || changed.hidden) && trial.is_none() {
                 let moving = self.moving.as_ref().filter(|m| !m.copy).map(|m| &m.items);
@@ -1917,6 +1927,10 @@ impl App {
                 && let Some(ghost) = self.ghost()
             {
                 stage.set(Part::Selection, ghost.head);
+            } else if changed.selection
+                && let Some((_, new)) = self.repaired()
+            {
+                stage.set(Part::Selection, Some(new));
             } else if changed.selection {
                 match (self.trial(), &self.moving) {
                     (Some(t), _) => stage.set(Part::Selection, Some(&t.lit)),

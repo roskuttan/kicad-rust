@@ -2,6 +2,10 @@
 //! a third look at a part that shares nothing with the drawings and tables of the data sheet, and
 //! it tells which of several products in a sheet comes in which package.
 
+/// Makers give no more than so many order numbers for a product at once. RL78/G13 has 2,931, of
+/// which five are in the list: a package that is missing there can still be sold.
+pub const SAMPLE: usize = 5;
+
 /// One line of the list.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Sold {

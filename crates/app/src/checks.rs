@@ -7,6 +7,7 @@ use crate::document::{Document, Goal, Target};
 use crate::guide::Checked;
 use crate::icons::Icon;
 use crate::keep;
+use crate::repair::{self, State};
 use crate::theme;
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_arrange::tall::too_tall;
@@ -174,6 +175,10 @@ pub enum Decision {
     Keep(usize),
     /// Shows how tall parts may be.
     Heights,
+    /// Takes the repair that is shown.
+    Repair,
+    /// Another command settles it.
+    Run(Command),
 }
 
 #[derive(Default)]
@@ -423,6 +428,30 @@ fn remedy_on_board(kind: OnBoard) -> Option<&'static str> {
 }
 
 impl Checks {
+    /// The finding that is shown, if it is about this very state.
+    pub(crate) fn shown_on(
+        &self,
+        doc: &Document,
+        other: Option<&Document>,
+    ) -> Option<(usize, &Finding)> {
+        let list = self.list();
+        let i = list.shown.filter(|_| list.running.is_none() && list.seen.is(doc, other))?;
+        Some((i, list.found.as_ref()?.get(i)?))
+    }
+
+    /// Takes findings off the list at once that a repair has settled. The next look finds the rest.
+    pub(crate) fn settle(&mut self, mut is_settled: impl FnMut(usize, &Finding) -> bool) {
+        let list = self.list_mut();
+        list.shown = None;
+        let mut at = 0;
+        list.found.iter_mut().for_each(|all| {
+            all.retain(|f| {
+                at += 1;
+                !is_settled(at - 1, f)
+            })
+        });
+    }
+
     fn list(&self) -> &List {
         if self.is_page { &self.page } else { &self.board }
     }
@@ -441,6 +470,17 @@ impl Checks {
     pub fn left_out(&self) -> [usize; 2] {
         [self.list().fine.len(), self.list().hidden.len()]
     }
+}
+
+/// Harmless ones that one command settles all together.
+fn is_quiet(f: &Finding) -> bool {
+    matches!(f.kind, Kind::Board(_)) && f.severity != Severity::Error && settles(f.kind).is_some()
+}
+
+/// How many things there are to look at. What one command settles is one thing.
+fn to_look_at<'a>(all: impl Iterator<Item = &'a Finding>) -> usize {
+    let (quiet, rest): (Vec<_>, Vec<_>) = all.partition(|f| is_quiet(f));
+    rest.len() + usize::from(!quiet.is_empty())
 }
 
 fn count(all: &[Finding], severity: Severity) -> usize {
@@ -534,7 +574,7 @@ impl App {
             Some(tip)
         });
         let errors = found.iter().filter(|f| f.severity == Severity::Error).count();
-        let places = if errors == 0 { found.len() } else { errors };
+        let places = if errors == 0 { to_look_at(found.iter().copied()) } else { errors };
         Some((tips.collect(), places))
     }
 
@@ -687,7 +727,10 @@ impl App {
         let (words, color) = match (errors - open_errors, found.len() - open) {
             (_, 0) if self.on_schematic() => ("No other mistakes".to_owned(), theme::QUIET),
             (_, 0) => ("No mistakes".to_owned(), theme::QUIET),
-            (0, n) => (format!("{n} to look at"), theme::WARNING),
+            (0, _) => {
+                let n = to_look_at(found.iter().filter(|f| !is_open(f)));
+                (format!("{n} to look at"), theme::WARNING)
+            }
             (1, _) => ("1 mistake".to_owned(), theme::ERROR),
             (n, _) => (format!("{n} mistakes"), theme::ERROR),
         };
@@ -719,6 +762,7 @@ impl App {
         let title = text(theme::BODY, theme::TEXT).semibold();
         self.ui.text(head, Side::Left, "Mistakes", title);
         let (body, small) = (text(theme::BODY, theme::TEXT), text(theme::SMALL, theme::QUIET));
+        let light = text(theme::SMALL, theme::TEXT);
         let pages = self.doc.as_ref().and_then(|d| d.pages.as_ref());
         let has_schematic = pages.is_some() || self.has_other_half();
         let list = self.checks.list();
@@ -726,6 +770,9 @@ impl App {
         let found = list.found.as_ref().unwrap_or(&empty);
         let shown = list.shown;
         let (mut go, mut decision, mut more) = (None, None, None);
+        let state = shown.and_then(|i| self.repairs.state(i));
+        let progress = self.repairs.progress();
+        let may_help = found.iter().filter(|f| repair::may_help(f)).count();
         let mut shows_fine = self.checks.shows_fine;
         let mut shows_missing = self.checks.shows_missing;
         self.ui.scrolled("checks", rest, |ui, at| {
@@ -746,6 +793,22 @@ impl App {
                 }
                 _ => {}
             }
+            // What the program can do by itself comes first.
+            if let Some((done, total)) = progress {
+                let words = format!("Repairing, {done} of {total} looked at");
+                says(ui, &mut y, &words, theme::QUIET);
+                let row = Area::new(at.x, y, at.w, theme::BUTTON).inset(14.0, 0.0);
+                y += theme::BUTTON + GAP;
+                if ui.side_button("stop repairs", row, "Stop and keep these") {
+                    decision = Some(Decision::Run(Command::Repair));
+                }
+            } else if may_help > 1 {
+                let row = Area::new(at.x, y, at.w, theme::BUTTON).inset(14.0, 0.0);
+                y += theme::BUTTON + GAP;
+                if ui.side_button("repair all", row, "Repair all that can be") {
+                    decision = Some(Decision::Run(Command::Repair));
+                }
+            }
             let mut start = 0;
             for group in found.chunk_by(|a, b| a.kind == b.kind) {
                 let (kind, from) = (group[0].kind, start);
@@ -756,8 +819,10 @@ impl App {
                 let mut inner = Area::new(at.x, y, at.w, h).inset(14.0, GAP);
                 y += h;
                 let dot = inner.cut_left(16.0);
+                let is_quiet = is_quiet(&group[0]);
                 let color = match group[0].severity {
                     Severity::Error => theme::ERROR,
+                    _ if is_quiet => theme::QUIET,
                     _ => theme::WARNING,
                 };
                 ui.fill(Area::new(dot.x, dot.y + 6.0, 7.0, 7.0), 3.5, color);
@@ -766,8 +831,22 @@ impl App {
                 for line in &lines {
                     ui.text(inner.cut_top(STEP), Side::Left, line, body.medium());
                 }
-                let is_whole = group.len() <= FEW + 1 || list.whole.contains(&kind);
-                let few = if is_whole { group.len() } else { FEW };
+                if let Some((label, way)) = settles(kind).filter(|_| is_quiet) {
+                    let words =
+                        "The board differs from the schematic. The update shows each change first.";
+                    let row = Area::new(at.x + 30.0, y, at.w - 44.0, 1e4);
+                    y += ui.paragraph(row, words, STEP, small) + GAP;
+                    let place =
+                        Area { h: theme::BUTTON, w: ui.width(label, body) + 20.0, y, ..row };
+                    y += theme::BUTTON + GAP;
+                    if ui.side_button(&format!("settle {from}"), place, label) {
+                        decision = Some(way);
+                    }
+                }
+                let most = if is_quiet { 0 } else { FEW };
+                let is_short = !is_quiet && group.len() <= FEW + 1;
+                let is_whole = is_short || list.whole.contains(&kind);
+                let few = if is_whole { group.len() } else { most };
                 for (i, f) in (from..).zip(&group[..few]) {
                     let is_shown = shown == Some(i);
                     let names: Vec<&str> = f.items.iter().map(|n| n.name.as_str()).collect();
@@ -792,7 +871,17 @@ impl App {
                             help.push(format!("And {} more.", f.details.len() - MOST_DETAILS));
                         }
                     }
-                    let tall = (lines.len() + help.len()) as f32 * STEP;
+                    let own = state.as_ref().filter(|_| is_shown);
+                    let repair = match own {
+                        Some(State::Ready(words)) => ui.wrapped(words, wide, 4, light),
+                        Some(State::Working) => vec!["Looking for a repair…".to_owned()],
+                        Some(State::No(why)) => ui.wrapped(why, wide, 4, small),
+                        None => Vec::new(),
+                    };
+                    let is_ready = matches!(own, Some(State::Ready(_)));
+                    let mut tall = (lines.len() + help.len() + repair.len()) as f32 * STEP;
+                    tall += if repair.is_empty() { 0.0 } else { GAP };
+                    tall += if is_ready { theme::BUTTON + 2.0 * GAP } else { 0.0 };
                     let h = if is_shown { tall + theme::BUTTON + 3.0 * GAP } else { theme::ROW };
                     let area = Area::new(at.x, y, at.w, h);
                     y += h;
@@ -829,16 +918,31 @@ impl App {
                         ui.text(inner.cut_top(STEP), Side::Left, line, small);
                     }
                     inner.cut_top(GAP);
+                    for line in &repair {
+                        let style = if is_ready { light } else { small };
+                        ui.text(inner.cut_top(STEP), Side::Left, line, style);
+                    }
+                    if is_ready {
+                        inner.cut_top(GAP);
+                        if ui.main_button("Repair", inner.cut_top(theme::BUTTON)) {
+                            decision = Some(Decision::Repair);
+                        }
+                        inner.cut_top(GAP);
+                    }
+                    inner.cut_top(if repair.is_empty() { 0.0 } else { GAP });
                     let choices: &[(&str, Decision)] = match kind {
                         Kind::Wish(Unmet::Place) => &[
                             ("Put it there", Decision::Put(i)),
                             ("Keep it here", Decision::Keep(i)),
                         ],
                         Kind::Wish(Unmet::Height) => &[("Free height", Decision::Heights)],
-                        _ => &[
-                            ("This is fine", Decision::Leave(i)),
-                            ("Hide this kind", Decision::Hide(i)),
-                        ],
+                        _ => match settles(kind) {
+                            Some(way) => &[way, ("This is fine", Decision::Leave(i))],
+                            None => &[
+                                ("This is fine", Decision::Leave(i)),
+                                ("Hide this kind", Decision::Hide(i)),
+                            ],
+                        },
                     };
                     for &(label, choice) in choices {
                         let w = ui.width(label, body) + 20.0;
@@ -860,7 +964,12 @@ impl App {
                     }
                     let mut inner = row.inset(14.0, 0.0);
                     inner.cut_left(16.0);
-                    ui.text(inner, Side::Left, &format!("{} more", group.len() - FEW), small);
+                    let words = match (is_quiet, group.len() - most) {
+                        (true, 1) => "Show it".to_owned(),
+                        (true, n) => format!("Show all {n}"),
+                        (false, n) => format!("{n} more"),
+                    };
+                    ui.text(inner, Side::Left, &words, small);
                 }
             }
 
@@ -930,11 +1039,31 @@ impl App {
             decision
         {
             self.settle_wish(decision);
+        } else if decision == Some(Decision::Repair) {
+            self.repair();
+        } else if let Some(Decision::Run(command)) = decision {
+            self.run(command);
         } else if let Some(decision) = decision {
             self.decide(decision);
         } else if let Some(i) = go {
             self.show_finding(i);
         }
+    }
+}
+
+/// The command that settles all findings of a kind.
+fn settles(kind: Kind) -> Option<(&'static str, Decision)> {
+    use OnBoard::*;
+    let behind =
+        [MissingFootprint, NetConflict, FootprintSymbolMismatch, FootprintSymbolFieldMismatch];
+    match kind {
+        Kind::Board(k) if behind.contains(&k) => {
+            Some(("Update the board", Decision::Run(Command::Update)))
+        }
+        Kind::Page(OnPage::Unannotated | OnPage::DuplicateReference) => {
+            Some(("Number the parts", Decision::Run(Command::Number)))
+        }
+        _ => None,
     }
 }
 

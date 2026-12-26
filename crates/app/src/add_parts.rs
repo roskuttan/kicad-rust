@@ -1,16 +1,18 @@
 //! Parts from part sites and from libraries of other programs. Their files are dropped on the
 //! window or chosen, go into the user's own library, and a single part hangs on the pointer then.
 
-use crate::app::{App, Wake};
+use crate::app::{App, Request, Wake};
 use crate::input::Key;
 use crate::shelf::Sample;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, text};
 use ecad_compute::Compute;
 use ecad_library::{Libraries, Places, SymbolLibrary};
+use ecad_parts::sheet::{self, Awaited};
 use ecad_parts::{Added, Found, Same, Store};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 
 /// Endings of files that hold parts, or something of a part.
 pub(crate) const ENDINGS: [&str; 22] = [
@@ -40,6 +42,8 @@ pub(crate) const ENDINGS: [&str; 22] = [
 
 const ROW: f32 = 44.0;
 const LINE: f32 = 18.0;
+/// How often to look for a data sheet that is on its way.
+const LOOK: Duration = Duration::from_millis(500);
 
 /// Files on their way into the library, and what came of them.
 #[derive(Default)]
@@ -51,6 +55,16 @@ pub(crate) struct Adding {
     coming: Option<Receiver<Result<Outcome, String>>>,
     /// What the window about it lists, while it is open.
     list: Option<Outcome>,
+    /// A data sheet that a person is about to save.
+    awaited: Option<Coming>,
+}
+
+/// The order number whose data sheet is on its way, and PDFs that were saved since.
+struct Coming {
+    order: String,
+    files: Receiver<PathBuf>,
+    /// One of them is being read.
+    is_reading: bool,
 }
 
 /// What became of some files.
@@ -108,12 +122,21 @@ fn add(store: &Store, found: &Found) -> Result<Outcome, String> {
     Ok(Outcome { parts, notes, sample })
 }
 
-/// Makes the parts that a data sheet is about. Gives what a person has to look at.
-fn read_sheet(file: &Path, found: &mut Found) -> Result<Vec<String>, String> {
+/// Makes the parts that a data sheet is about, or only those that an order number means. Gives
+/// what a person has to look at.
+fn read_sheet(file: &Path, order: Option<&str>, found: &mut Found) -> Result<Vec<String>, String> {
     let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let bytes = std::fs::read(file).map_err(|e| format!("{name}: {e}"))?;
     let pages = ecad_datasheet::read(bytes).map_err(|e| format!("{name}: {e}"))?;
-    let parts = ecad_datasheet::make::parts(&pages, ecad_package::Density::default());
+    let mut parts = ecad_datasheet::make::parts(&pages, ecad_package::Density::default());
+    if let Some(order) = order.filter(|_| !parts.is_empty()) {
+        parts = ecad_datasheet::make::ordered(&pages, order, parts);
+        if parts.is_empty() {
+            return Err(format!(
+                "{name} isn't about {order}. Save its datasheet, or drop {name} here to use it anyway"
+            ));
+        }
+    }
     if parts.is_empty() {
         return Err(format!("No pins were found in {name}. Make the part from its sizes instead"));
     }
@@ -137,6 +160,39 @@ impl Adding {
         self.coming.is_some() || !self.files.is_empty() || self.made.is_some()
     }
 
+    /// The order number whose data sheet a person is about to save.
+    pub fn awaited(&self) -> Option<&str> {
+        self.awaited.as_ref().map(|a| &*a.order)
+    }
+
+    /// Looks in a folder until the data sheet is there, or another one is wanted.
+    fn wait_for(&mut self, order: &str, folder: PathBuf, wake: &Wake) {
+        let (send, files) = channel();
+        let (wake, mut wait) = (wake.clone(), Awaited::new(order, folder));
+        self.awaited = Some(Coming { order: wait.order.clone(), files, is_reading: false });
+        std::thread::spawn(move || {
+            // An empty path only asks whether somebody still waits.
+            while send.send(PathBuf::new()).is_ok() {
+                for file in wait.look() {
+                    if send.send(file).is_ok() {
+                        wake();
+                    }
+                }
+                std::thread::sleep(LOOK);
+            }
+        });
+    }
+
+    /// Takes the next PDF that was saved, if none is being read.
+    fn take_saved(&mut self) {
+        let is_idle = !self.is_busy();
+        let Some(a) = self.awaited.as_mut().filter(|_| is_idle) else { return };
+        if let Some(file) = a.files.try_iter().find(|f| !f.as_os_str().is_empty()) {
+            a.is_reading = true;
+            self.files.push(file);
+        }
+    }
+
     pub fn push(&mut self, file: PathBuf) {
         self.files.push(file);
     }
@@ -148,12 +204,13 @@ impl Adding {
     fn begin(&mut self, store: Store, compute: &Compute, wake: &Wake) {
         let files = std::mem::take(&mut self.files);
         let made = self.made.take();
+        let order = self.awaited.as_ref().filter(|a| a.is_reading).map(|a| a.order.clone());
         self.start(compute, wake, move || {
             let mut found = made.unwrap_or_default();
             let mut said = Vec::new();
             for f in &files {
                 match f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-                    true => match read_sheet(f, &mut found) {
+                    true => match read_sheet(f, order.as_deref(), &mut found) {
                         Ok(notes) => said.extend(notes),
                         // One bad sheet does not hold up the others.
                         Err(why) if files.len() > 1 => said.push(why),
@@ -191,6 +248,22 @@ impl App {
         !self.looks_only() && self.doc.as_ref().is_some_and(|d| d.is_schematic())
     }
 
+    /// Opens the page with the data sheet of a part. As soon as the person has saved it, the part
+    /// is made from it.
+    pub(crate) fn get_sheet(&mut self, order: &str) {
+        self.chooser = None;
+        self.requests.push(Request::Show(sheet::page(order).into()));
+        let Some(folder) = self.downloads.clone().or_else(sheet::downloads) else {
+            return self.tell(format!("Save the datasheet of {order} and drop it here"), false);
+        };
+        let place = folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned();
+        self.adding.wait_for(order, folder, &self.wake);
+        self.tell(
+            format!("Save the datasheet of {order} in {place}, and the part comes by itself"),
+            false,
+        );
+    }
+
     pub(crate) fn own_parts(&self) -> Option<Store> {
         self.own_parts.clone().map(Store::at).or_else(Store::of_user)
     }
@@ -208,6 +281,7 @@ impl App {
 
     /// Takes in what was dropped, and what has become of the last files.
     pub(crate) fn look_at_new_parts(&mut self) {
+        self.adding.take_saved();
         if self.adding.coming.is_none() && self.adding.is_busy() {
             match self.own_parts() {
                 Some(store) => self.adding.begin(store, &self.compute, &self.wake),
@@ -220,6 +294,12 @@ impl App {
         }
         let Some(Ok(outcome)) = self.adding.coming.as_ref().map(Receiver::try_recv) else { return };
         self.adding.coming = None;
+        if let Some(a) = self.adding.awaited.as_mut().filter(|a| a.is_reading) {
+            a.is_reading = false;
+            if outcome.is_ok() {
+                self.adding.awaited = None;
+            }
+        }
         // Read with the new parts next time.
         self.shelves.forget();
         self.chooser = None;

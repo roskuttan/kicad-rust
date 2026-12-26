@@ -34,6 +34,7 @@ ecad-migrate.workspace = true
 ecad-geom.workspace = true
 ecad-guide.workspace = true
 ecad-library.workspace = true
+ecad-mend.workspace = true
 ecad-heat.workspace = true
 ecad-helper.workspace = true
 ecad-intent.workspace = true

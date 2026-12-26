@@ -139,8 +139,8 @@ impl Advisor {
     /// The supplies of all chips on the board, as far as their capacitors are there as well.
     pub(crate) fn rails(&self, board: &Board, at: &impl Fn(PadRef) -> Pt) -> Vec<Rail> {
         let mut out = Vec::new();
-        // The capacitors on each supply, if all of them are on the board.
-        let mut of_nets: HashMap<NetId, Option<Vec<PadRef>>> = HashMap::new();
+        // The capacitors on each net, and where their other ends are.
+        let mut of_nets: HashMap<NetId, Vec<(PadRef, PadRef)>> = HashMap::new();
         let is_there = |r: PadRef| self.room.is_inside(at(r));
         for (i, part) in self.roles.parts.iter().enumerate() {
             // Whole boards such as an Arduino bring their own.
@@ -162,16 +162,27 @@ impl Advisor {
                 pins = pads().filter(|p| is_supply(p.1)).map(|(r, pad)| (pad.net, r)).collect();
             }
             pins.sort_unstable();
+            let is_ground = |pad: &&Pad| NetKind::of_name(&pad.function) == Some(NetKind::Ground);
+            let grounds = part.pads.iter().filter(is_ground).map(|p| p.net);
+            let grounds: Vec<NetId> = grounds.filter(|&n| n != NetId::NONE).collect();
             for of_net in pins.chunk_by(|a, b| a.0 == b.0) {
                 let net = of_net[0].0;
                 let capacitors = of_nets.entry(net).or_insert_with(|| {
-                    let all = self.roles.nets[net.0 as usize].pads.iter().copied();
-                    let all: Vec<_> = all.filter(|r| self.ground_pad(r.part).is_some()).collect();
-                    all.iter().all(|&r| is_there(r)).then_some(all)
+                    let all = self.roles.nets[net.0 as usize].pads.iter();
+                    all.filter_map(|&r| Some((r, self.other_pad(r)?))).collect()
                 });
-                let Some(capacitors) = capacitors.as_ref().filter(|_| is_there(of_net[0].1)) else {
-                    continue;
+                // What counts is the ground of this chip. That of a battery's guard is the battery,
+                // which it can cut off from the ground of the board.
+                let is_back = |r: PadRef| {
+                    let n = self.net_of(r);
+                    self.roles.kind(n) == NetKind::Ground || (n != net && grounds.contains(&n))
                 };
+                let capacitors = capacitors.iter().filter(|c| is_back(c.1)).map(|c| c.0);
+                let capacitors: Vec<PadRef> = capacitors.collect();
+                // While some still wait beside the board, nothing is said.
+                if !is_there(of_net[0].1) || !capacitors.iter().all(|&r| is_there(r)) {
+                    continue;
+                }
                 let input = self.roles.bonds.iter().find(|b| {
                     b.kind == BondKind::HotLoop && b.to.part == i as u32 && self.net_of(b.to) == net
                 });
@@ -184,7 +195,7 @@ impl Advisor {
                 let pairs = pins.iter().flat_map(|&pin| capacitors.iter().map(move |&c| (pin, c)));
                 let nearest = pairs.min_by(|a, b| away(a).total_cmp(&away(b)).then(a.cmp(b)));
                 let nearest_to = |(pin, pad): (PadRef, PadRef)| {
-                    let across = self.ground_pad(pad.part).map_or(0.0, |g| mm(at(g), at(pad)));
+                    let across = self.other_pad(pad).map_or(0.0, |g| mm(at(g), at(pad)));
                     let inductance = self.loop_through(net, [at(pin), at(pad)], across);
                     Nearest { pad, away: away(&(pin, pad)), inductance }
                 };
@@ -203,7 +214,14 @@ impl Advisor {
         self.roles.pad(r).net
     }
 
-    /// The other pad of a capacitor, if that is on ground.
+    /// The other end of a capacitor.
+    fn other_pad(&self, end: PadRef) -> Option<PadRef> {
+        let p = &self.roles.parts[end.part as usize];
+        let is_one = p.kind == Kind::Capacitor && p.pads.len() == 2;
+        is_one.then(|| PadRef { pad: 1 - end.pad, ..end })
+    }
+
+    /// The pad of a capacitor that is on ground.
     pub(crate) fn ground_pad(&self, part: u32) -> Option<PadRef> {
         let p = &self.roles.parts[part as usize];
         if p.kind != Kind::Capacitor || p.pads.len() != 2 {
