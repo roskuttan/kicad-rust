@@ -2,6 +2,7 @@
 //! hangs on the pointer.
 
 use crate::app::{App, Command, Wake};
+use crate::blocks::{Deed, to_use};
 use crate::document::{Document, Target};
 use crate::drawing::{Drawing, Tool, only_named};
 use crate::exchange;
@@ -45,6 +46,13 @@ pub(crate) struct Chooser {
     query: Line,
     used: Vec<Known>,
     found: Vec<Hit>,
+    /// Blocks that go with what is typed. They stand above the parts.
+    blocks: Vec<Deed>,
+    /// Those that are kept for all projects.
+    kept: Vec<ecad_blocks::Kept>,
+    /// Where a block goes.
+    near: Option<Pt>,
+    /// Counts the blocks first, then the parts.
     chosen: usize,
     /// The last one that was asked for, and what came of it.
     pictured: Option<(Place, Result<Arc<Sample>, String>)>,
@@ -336,18 +344,34 @@ impl Chooser {
 
     /// How the pins of the chosen one go with its footprint, once that is known.
     fn fit(&self) -> Option<&Pairing> {
-        let at = self.found.get(self.chosen)?.at;
+        let at = self.hit()?.at;
         let (_, sample) = self.pictured.as_ref().filter(|p| p.0 == at)?;
         sample.as_ref().ok()?.fit.as_ref().filter(|f| f.joined + f.pins.len() > 0)
     }
 
-    fn search(&mut self, shelf: &Shelf) {
+    /// The chosen part, if it is not a block.
+    fn hit(&self) -> Option<&Hit> {
+        self.found.get(self.chosen.checked_sub(self.blocks.len())?)
+    }
+
+    fn search(&mut self, shelf: &Shelf, doc: Option<&Document>) {
         let query = self.query.text();
         self.found = match &self.kind {
             Kind::Footprint(fit) => shelf.find_footprints(&self.used, query, fit),
             kind => shelf.find(&self.used, query, matches!(kind, Kind::Power)),
         };
-        self.chosen = 0;
+        let pages = doc.and_then(|d| d.pages.as_ref()).filter(|_| matches!(self.kind, Kind::Part));
+        self.blocks = match pages {
+            Some(pages) if query.trim().len() > 1 => to_use(pages, &self.kept, query),
+            _ => Vec::new(),
+        };
+        // Enter takes the first part, unless a block is what was meant.
+        let is_meant = |b: &Deed| b.is_meant(query);
+        self.chosen = match self.blocks.iter().position(is_meant) {
+            Some(i) => i,
+            None if self.found.is_empty() => 0,
+            None => self.blocks.len(),
+        };
     }
 
     /// Has the chosen one pictured in the background.
@@ -365,14 +389,13 @@ impl Chooser {
             self.asked = None;
             self.fresh = true;
         }
-        let Some(at) = self.found.get(self.chosen).map(|h| h.at) else { return };
+        let Some(at) = self.hit().map(|h| h.at) else { return };
         // One at a time: while one is made, the choice may go on.
         if self.asked.is_some() || self.pictured.as_ref().is_some_and(|p| p.0 == at) {
             return;
         }
         let known = shelf.known(&self.used, at).clone();
-        let footprint =
-            self.found.get(self.chosen).and_then(|h| h.passive.as_ref()?.footprint.clone());
+        let footprint = self.hit().and_then(|h| h.passive.as_ref()?.footprint.clone());
         let footprint = footprint.unwrap_or_else(|| known.info.footprint.clone());
         // What is on a page is quickly taken from there.
         let is_symbol = !matches!(self.kind, Kind::Footprint(_));
@@ -479,7 +502,7 @@ impl App {
                 let name = id.split_once(':').map_or(&*id, |(_, name)| name);
                 c.wanted = None;
                 c.query.insert(name);
-                c.search(&shelf);
+                c.search(&shelf, self.doc.as_ref());
                 self.chooser = Some(c);
             }
         }
@@ -490,7 +513,7 @@ impl App {
         self.choose_part(power);
         let Some(c) = &mut self.chooser else { return };
         c.query.insert(name);
-        c.search(&self.shelves.shelf(&c.kind));
+        c.search(&self.shelves.shelf(&c.kind), self.doc.as_ref());
     }
 
     /// Opens the window to choose a footprint for the selected parts.
@@ -537,11 +560,18 @@ impl App {
     }
 
     fn choose(&mut self, kind: Kind, used: Vec<Known>) {
+        let is_part = matches!(kind, Kind::Part);
+        let kept =
+            is_part.then(ecad_blocks::Shelf::usual).flatten().map_or(Vec::new(), |s| s.list());
+        let near = self.pointer.filter(|_| !self.over_ui()).map(|p| self.board_point(p));
         let mut chooser = Chooser {
             kind,
             query: Line::default(),
             used,
             found: Vec::new(),
+            blocks: Vec::new(),
+            kept,
+            near,
             chosen: 0,
             pictured: None,
             asked: None,
@@ -550,7 +580,7 @@ impl App {
             pointer: None,
             wanted: None,
         };
-        chooser.search(&self.shelves.shelf(&chooser.kind));
+        chooser.search(&self.shelves.shelf(&chooser.kind), self.doc.as_ref());
         self.chooser = Some(chooser);
         self.hover(None);
     }
@@ -565,7 +595,7 @@ impl App {
         self.shelves.symbols.coming.is_some() || self.shelves.footprints.coming.is_some()
     }
 
-    /// The names of what the window to choose a part offers, with their values.
+    /// The names of what the window to choose a part offers, blocks first, with their values.
     pub fn offered_parts(&self) -> Vec<String> {
         let Some(c) = &self.chooser else { return Vec::new() };
         let shelf = self.shelves.shelf(&c.kind);
@@ -573,7 +603,8 @@ impl App {
             let id = &shelf.known(&c.used, h.at).id;
             h.value.as_ref().map_or(id.clone(), |v| format!("{id} {v}"))
         };
-        c.found.iter().map(name).collect()
+        let blocks = c.blocks.iter().map(|b| b.words().0);
+        blocks.chain(c.found.iter().map(name)).collect()
     }
 
     /// The pins of the chosen part that have no pad in its footprint. `None` while that is not
@@ -653,7 +684,7 @@ impl App {
     pub(crate) fn show_chooser(&mut self, window: Area) {
         let Some(mut c) = self.chooser.take() else { return };
         if self.shelves.arrive() {
-            let chosen = c.found.get(c.chosen).map(|h| h.at);
+            let chosen = c.hit().map(|h| h.at);
             let shelf = self.shelves.shelf(&c.kind);
             if let (Kind::Footprint(_), Some(doc)) = (&c.kind, &self.doc) {
                 let counts = match &doc.pages {
@@ -662,12 +693,13 @@ impl App {
                 };
                 c.used = shelf.named(&counts);
             }
-            c.search(&shelf);
+            c.search(&shelf, self.doc.as_ref());
             // It may have been missing only until now.
             (c.pictured, c.asked, c.fresh) = (None, None, true);
             // What the design has keeps its place.
             if let Some(Place::Used(_)) = chosen {
-                c.chosen = c.found.iter().position(|h| Some(h.at) == chosen).unwrap_or(0);
+                let same = c.found.iter().position(|h| Some(h.at) == chosen);
+                c.chosen = same.map_or(c.chosen, |i| c.blocks.len() + i);
             }
         }
         if c.wanted.is_some() {
@@ -678,6 +710,7 @@ impl App {
         self.ui.covered = true;
         self.ui.fill(window, 0.0, Color::hex(0).fade(0.35));
         let (mut go, mut close, mut make) = (None, false, false);
+        let mut block = None;
         let typed = std::mem::take(&mut self.ui.input.text);
         let before = c.query.text().to_owned();
         c.query.insert(&typed);
@@ -688,10 +721,13 @@ impl App {
         let foot = if matches!(c.kind, Kind::Part) { 34.0 } else { 0.0 };
         let view = h - 52.0 - 12.0 - foot;
         for key in std::mem::take(&mut self.ui.input.keys) {
-            let last = c.found.len().saturating_sub(1);
+            let last = (c.blocks.len() + c.found.len()).saturating_sub(1);
             match key {
                 Key::Escape => close = true,
-                Key::Enter => go = c.found.get(c.chosen).cloned(),
+                Key::Enter => {
+                    go = c.hit().cloned();
+                    block = c.blocks.get(c.chosen).cloned();
+                }
                 Key::Down | Key::Tab => c.chosen = (c.chosen + 1).min(last),
                 Key::Up => c.chosen = c.chosen.saturating_sub(1),
                 Key::PageDown => c.chosen = (c.chosen + 8).min(last),
@@ -704,10 +740,13 @@ impl App {
             self.ui.reveal("parts", view, top, top + ROW);
         }
         if c.query.text() != before {
-            c.search(&shelf);
-            self.ui.reveal("parts", view, 0.0, ROW);
+            c.search(&shelf, self.doc.as_ref());
+            let top = c.chosen as f32 * ROW;
+            self.ui.reveal("parts", view, top, top + ROW);
             // Enter in the same moment means what is found now.
-            go = go.and_then(|_| c.found.first().cloned());
+            if go.is_some() || block.is_some() {
+                (go, block) = (c.hit().cloned(), c.blocks.get(c.chosen).cloned());
+            }
         }
 
         self.ui.panel(area);
@@ -715,7 +754,7 @@ impl App {
         let mut field = rest.cut_top(52.0);
         let (icon, hint) = match c.kind {
             Kind::Part => {
-                (Icon::Part, "Find a part by name, use or value, such as LM358, op amp or 10k 0603")
+                (Icon::Part, "Find a part or a block, such as LM358, 10k 0603 or 12V to 3.3V 1A")
             }
             Kind::Power => (Icon::Power, "Find a power symbol, such as GND or +3V3"),
             Kind::Footprint(_) => (Icon::Part, "Find a footprint, such as 0603 or SOIC-8"),
@@ -750,7 +789,7 @@ impl App {
             self.ui.text(foot, Side::Left, words, quiet);
         }
         let list = rest;
-        if c.found.is_empty() {
+        if c.found.is_empty() && c.blocks.is_empty() {
             let place = Area { h: ROW, ..list };
             let what = match self.is_reading_libraries() {
                 true => "Reading the libraries",
@@ -763,8 +802,30 @@ impl App {
         let moved = self.ui.input.pointer != c.pointer && c.pointer.is_some();
         c.pointer = self.ui.input.pointer;
         self.ui.scrolled("parts", list, |ui, at| {
-            for (i, hit) in c.found.iter().enumerate() {
-                let row = Area::new(at.x + 6.0, at.y + i as f32 * ROW, at.w - 12.0, ROW);
+            let row_of = |i: usize| Area::new(at.x + 6.0, at.y + i as f32 * ROW, at.w - 12.0, ROW);
+            for (i, deed) in c.blocks.iter().enumerate() {
+                let row = row_of(i);
+                let r = ui.sense(id(("block found", i)), row);
+                if r.hovered && moved {
+                    chosen = i;
+                }
+                if r.clicked {
+                    block = Some(deed.clone());
+                }
+                if i == c.chosen {
+                    ui.fill(row, theme::SMALL_RADIUS, theme::PRESSED);
+                }
+                let (title, note) = deed.words();
+                let mut inner = row.inset(12.0, 4.0);
+                let mut first = inner.cut_top(18.0);
+                let faint = text(theme::SMALL, theme::FAINT);
+                ui.text(first.cut_right(40.0), Side::Right, "Block", faint);
+                ui.text(first, Side::Left, &title, text(theme::BODY, theme::TEXT).medium());
+                let quiet = text(theme::SMALL, theme::QUIET);
+                ui.text(inner.cut_top(16.0), Side::Left, &note, quiet);
+            }
+            for (i, hit) in (c.blocks.len()..).zip(&c.found) {
+                let row = row_of(i);
                 if row.bottom() < list.y || row.y > list.bottom() {
                     continue;
                 }
@@ -802,7 +863,7 @@ impl App {
                 let quiet = text(theme::SMALL, theme::QUIET);
                 ui.text(inner.cut_top(16.0), Side::Left, &known.info.description, quiet);
             }
-            c.found.len() as f32 * ROW
+            (c.blocks.len() + c.found.len()) as f32 * ROW
         });
         c.chosen = chosen;
         c.picture(&shelf, self.doc.as_ref(), &self.compute, &self.wake);
@@ -814,6 +875,8 @@ impl App {
         if make {
             let query = c.query.text().trim().to_owned();
             self.make_part_named(&query);
+        } else if let Some(deed) = block {
+            self.use_block(&deed, c.query.text(), c.near);
         } else if let Some(hit) = go {
             if let Kind::Footprint(_) = c.kind {
                 let id = shelf.known(&c.used, hit.at).id.clone();
@@ -838,8 +901,11 @@ impl App {
         let mut rest = area.inset(12.0, 6.0);
         rest.cut_left(-6.0);
         let picture = rest.cut_top(rest.h * 0.56);
+        if let Some(deed) = c.blocks.get(c.chosen).cloned() {
+            return self.show_block(&deed, area.inset(12.0, 6.0));
+        }
         self.ui.frame(picture, theme::SMALL_RADIUS, theme::FIELD, theme::PANEL_EDGE);
-        let Some(hit) = c.found.get(c.chosen) else { return };
+        let Some(hit) = c.hit().cloned() else { return };
         let known = shelf.known(&c.used, hit.at);
         match &c.pictured {
             // Never the picture of another part under this name.
@@ -907,6 +973,28 @@ impl App {
                          ones that this design has are listed.";
             rest.cut_top(8.0);
             self.ui.paragraph(rest, words, 16.0, text(theme::SMALL, theme::WARNING));
+        }
+    }
+
+    /// What there is to know about a block.
+    fn show_block(&mut self, deed: &Deed, area: Area) {
+        let mut rest = area;
+        let (title, note) = deed.words();
+        self.ui.text(
+            rest.cut_top(22.0),
+            Side::Left,
+            &title,
+            text(theme::TITLE, theme::TEXT).semibold(),
+        );
+        let used = self.ui.paragraph(rest, &note, 18.0, text(theme::BODY, theme::QUIET));
+        rest.cut_top(used + 12.0);
+        for (name, line) in self.block_details(Some(deed), rest.w) {
+            if rest.h < 18.0 {
+                break;
+            }
+            let mut row = rest.cut_top(18.0);
+            self.ui.text(row.cut_left(120.0), Side::Left, &name, text(theme::SMALL, theme::QUIET));
+            self.ui.text(row, Side::Left, &line, text(theme::SMALL, theme::TEXT));
         }
     }
 

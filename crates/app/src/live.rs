@@ -3,15 +3,17 @@
 //! has the same for the keyboard, and shows each probe over time. The board runs in `live/run.rs`.
 
 mod list;
+mod programs;
 mod run;
 mod scope;
 
-pub use run::{Shine, Shown};
+pub use run::{Shine, Shown, Worker};
 pub use scope::Seen;
 
 use crate::app::{App, Command};
 use crate::document::{Document, Target};
 use crate::icons::Icon;
+use crate::line::Line;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_bench::{Hand, Loose, Told, Touch};
@@ -71,6 +73,13 @@ pub struct Live {
     hands: Vec<Kept>,
     /// Pins by part and number.
     pins: Vec<(String, String, Told)>,
+    /// Programs that were chosen, by the processors that get them.
+    programs: Vec<(Option<String>, PathBuf)>,
+    /// The processor for which a file is being chosen.
+    asks: Option<String>,
+    wants_file: bool,
+    /// What is typed to a processor.
+    typing: Option<(u32, Line)>,
     grab: Option<Grab>,
     /// The button that is held down, and what is held in this pass.
     pressed: Option<usize>,
@@ -80,9 +89,9 @@ pub struct Live {
     /// The project that all this belongs to.
     project: PathBuf,
     whole: Vec<list::List>,
-    /// Where things are in the list, in pixels, by their names.
     /// Lights that have shone, which come first in the list.
     shone: Vec<usize>,
+    /// Where things are in the list, in pixels, by their names.
     places: Vec<(String, [f64; 2])>,
 }
 
@@ -98,6 +107,10 @@ impl Default for Live {
             probes: Vec::new(),
             hands: Vec::new(),
             pins: Vec::new(),
+            programs: Vec::new(),
+            asks: None,
+            wants_file: false,
+            typing: None,
             grab: None,
             pressed: None,
             holds: None,
@@ -372,8 +385,8 @@ impl App {
         let old = std::mem::take(&mut self.live);
         let new = Live { open: old.open, project: path, ..Live::default() };
         self.live = if old.project == new.project {
-            let Live { pace, before, probes, hands, pins, .. } = old;
-            Live { pace, before, probes, hands, pins, ..new }
+            let Live { pace, before, probes, hands, pins, programs, .. } = old;
+            Live { pace, before, probes, hands, pins, programs, ..new }
         } else {
             new
         };
@@ -422,6 +435,8 @@ impl App {
             probes: live.probes.iter().map(|p| p.net).collect(),
             hands: live.hands.clone(),
             pins: live.pins.clone(),
+            folder: doc.path.parent().map(|p| p.to_owned()),
+            programs: live.programs.clone(),
         };
         live.table = Some(Table::new(start, &self.compute, self.wake.clone()));
     }

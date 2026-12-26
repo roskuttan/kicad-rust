@@ -1,0 +1,12 @@
+[package]
+name = "ecad-mcu"
+description = "Processors that run their program, cycle by cycle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

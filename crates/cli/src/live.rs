@@ -1,7 +1,10 @@
 //! Runs a board as if it lay on the table, and does by the command line what hands would do.
 
 use crate::bench::{hertz, known, seconds, table, volts};
-use ecad_bench::{Bench, Drive, Live, Loose, Settings, Told, Touch, Trace, Work, amps, three};
+use ecad_bench::{
+    Bench, Doing, Drive, Live, Loose, Processor, Settings, Told, Touch, Trace, Work, amps,
+    programs_near, read_firmware, three,
+};
 use ecad_board::{Board, NetId};
 use ecad_roles::Roles;
 use std::path::Path;
@@ -130,6 +133,15 @@ fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
                 live.set(names.hand(live, name)?, 0.0);
                 rest
             }
+            ["say", text, rest @ ..] => {
+                let text = text.replace("\\n", "\n").replace("\\r", "\r");
+                let all = live.processors();
+                let [p] = &all[..] else {
+                    return Err("only a board with one processor can be told something".into());
+                };
+                live.say(p.part, text.as_bytes());
+                rest
+            }
             ["wait", time, rest @ ..] => {
                 let time = ecad_roles::value::number(time).ok_or("wait for how many seconds?")?;
                 live.run(time)?;
@@ -155,15 +167,55 @@ fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
     }
 }
 
+/// Gives the processors their programs: those that were named, or the newest one near the board.
+fn load(live: &mut Live, names: &Names, file: &str, named: &[&str]) -> Result<(), String> {
+    let all = live.processors();
+    let from = |p: &Processor, path: &Path, live: &mut Live| {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let firmware = read_firmware(&bytes).map_err(|e| e.to_string());
+        let result = firmware.and_then(|f| live.load(p.part, &f));
+        result.map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("{} runs {}", names.part(p.part), path.display());
+        Ok::<(), String>(())
+    };
+    for name in named {
+        let (part, path) = match name.split_once('=') {
+            Some((part, path)) => (Some(part), path),
+            None => (None, *name),
+        };
+        let is_it = |p: &&Processor| {
+            let own = &names.roles.parts[p.part as usize].reference;
+            part.is_none_or(|n| own.eq_ignore_ascii_case(n))
+        };
+        let p = all.iter().find(is_it);
+        let none = "there is no processor on the board whose program can be run here";
+        from(p.ok_or(none)?, Path::new(path), live)?;
+    }
+    if let ([], [p]) = (named, &all[..]) {
+        let folder = Path::new(file).parent().filter(|f| !f.as_os_str().is_empty());
+        for path in programs_near(folder.unwrap_or(Path::new("."))) {
+            if from(p, &path, live).is_ok() {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     let (variant, words) = crate::variants::taken(words)?;
     let mut steps: Vec<&str> = Vec::new();
     let (mut watched, mut out, mut only_netlist) = (Vec::new(), None, false);
+    let mut programs = Vec::new();
     let mut words = &words[..];
     loop {
         words = match words {
             ["--watch", nets, rest @ ..] => {
                 watched.extend(nets.split(','));
+                rest
+            }
+            ["--program", file, rest @ ..] => {
+                programs.push(*file);
                 rest
             }
             ["--table", file, rest @ ..] => {
@@ -192,6 +244,7 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     }
     let names = Names { board: &board, roles: &roles };
     let mut live = bench.live(&rest, &most, story.as_ref())?;
+    load(&mut live, &names, file, &programs)?;
     let start = Instant::now();
     live.run(SETTLES)?;
     let nets = watched.iter().map(|n| names.net(n)).collect::<Result<Vec<_>, _>>()?;
@@ -256,6 +309,23 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
         vec![name, state, place]
     });
     table(&rows.collect::<Vec<_>>());
+    for p in live.processors() {
+        let does = match p.does {
+            Doing::Nothing => "has no program. Name one with --program FILE.hex".to_owned(),
+            Doing::Held => "is held in reset, or has too little supply".to_owned(),
+            Doing::Runs => format!("runs its program at {}", hertz(p.hertz)),
+            Doing::Sleeps => "sleeps until something wakes it".to_owned(),
+            Doing::Lost(at) => format!("is lost: there is no instruction at {at:#x}"),
+        };
+        println!("\n{} {does}", names.part(p.part));
+        let said = live.said(p.part);
+        if !said.is_empty() {
+            println!("It said:");
+            for line in String::from_utf8_lossy(&said).lines() {
+                println!("  {line}");
+            }
+        }
+    }
     if !live.pins().is_empty() {
         println!("\nPins that a program would move");
         let rows = live.pins().into_iter().map(|p| {

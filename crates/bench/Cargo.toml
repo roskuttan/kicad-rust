@@ -17,6 +17,7 @@ ecad-geom.workspace = true
 ecad-heat.workspace = true
 ecad-intent.workspace = true
 ecad-library.workspace = true
+ecad-mcu.workspace = true
 ecad-roles.workspace = true
 ecad-rules.workspace = true
 ecad-schematic.workspace = true

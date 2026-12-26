@@ -209,6 +209,16 @@ impl Open {
                 }
                 Request::Keep => self.app.kept.save(),
                 Request::ChooseFile => self.choose(proxy),
+                Request::ChooseProgram(folder) => {
+                    let dialog = rfd::AsyncFileDialog::new()
+                        .set_title("The program of the processor")
+                        .add_filter("Programs", &["hex", "elf", "ihex", "HEX", "ELF"]);
+                    let dialog = match folder {
+                        Some(folder) => dialog.set_directory(folder),
+                        None => dialog,
+                    };
+                    self.ask(proxy, dialog, false);
+                }
                 Request::ChooseScript(folder) => {
                     let dialog = rfd::AsyncFileDialog::new().set_title("Open a script");
                     self.ask(proxy, script_dialog(dialog, folder), false);

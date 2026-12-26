@@ -1,15 +1,18 @@
 //! The board as it lies on a table: plugged in, with lights that shine, buttons to press, knobs to
 //! turn, and every net open to a probe. Logic chips, timers, relays and amplifiers do their work.
 //!
-//! What happens is worked out step by step and can be changed at any time. The pins of a processor do
-//! what a person says, as long as its program isn't there.
+//! What happens is worked out step by step and can be changed at any time. Processors run their
+//! real program if they get one that can be run here. Until then, their pins do what a person says.
 
 mod analog;
+mod brain;
 mod build;
+mod find;
 mod hands;
 mod logic;
 mod ports;
 
+pub use find::{is_program, programs_near};
 pub use hands::Touch;
 pub use ports::Drive;
 
@@ -18,9 +21,11 @@ pub(crate) use analog::amplifier;
 use crate::element::End;
 use crate::time::{Made, Waits};
 use crate::{Bench, State, Story};
+use brain::Brain;
 use build::{Free, Handle, Lamp, Moves, Plan};
 use ecad_board::NetId;
-use ecad_roles::PadRef;
+use ecad_mcu::Firmware;
+use ecad_roles::{NetKind, PadRef};
 use ecad_sim::{Method, Simulation};
 use ecad_spice::{Dialect, Netlist};
 use ports::{Host, Input, Scale, Sense};
@@ -32,6 +37,10 @@ const LONGEST: f64 = 1.0 / 60.0;
 /// take one to two milliseconds (Ganssle, A Guide to Debouncing).
 const BOUNCES: [f64; 6] = [1.1e-4, 2.9e-4, 3.8e-4, 7.2e-4, 8.0e-4, 1.4e-3];
 const SETTLED: f64 = 1.5e-3;
+/// Cables ring with the capacitors behind them at every edge. As long as nobody looks at a supply, so
+/// many times the error of others is good enough there. That makes boards with quick pins five times
+/// as fast.
+const UNSEEN: f64 = 30.0;
 /// How near a knob gets to its ends.
 const END: f64 = 0.002;
 
@@ -70,11 +79,35 @@ pub enum Told {
     },
 }
 
-/// A pin of a chip whose program isn't there.
+/// A pin that only a program moves.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Loose {
     pub pad: PadRef,
     pub told: Told,
+    /// Its program runs, so nobody else can tell it anything.
+    pub is_run: bool,
+}
+
+/// A processor whose program can be run.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Processor {
+    pub part: u32,
+    pub name: &'static str,
+    /// Its clock, from its quartz.
+    pub hertz: f64,
+    pub does: Doing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Doing {
+    /// It has no program yet.
+    Nothing,
+    /// It has too little supply, is held in reset, or just came out of it.
+    Held,
+    Runs,
+    Sleeps,
+    /// It came to something that is no instruction, at a place in its program.
+    Lost(u32),
 }
 
 /// What a probe saw since the last time.
@@ -96,6 +129,9 @@ pub struct Live {
     /// The place of the voltage of each net.
     nets: Vec<Option<usize>>,
     watched: Vec<Option<usize>>,
+    /// Whether a net is a supply, and the coils of the cables.
+    supplies: Vec<bool>,
+    coils: Vec<usize>,
     trace: Trace,
     /// The parts whose work is simulated.
     pub works: Vec<u32>,
@@ -180,21 +216,35 @@ impl Live {
             let name = end.node(&view, &HashMap::new());
             if name == "0" { Some(0) } else { circuit.node(&name) }
         };
+        for brain in &mut plan.brains {
+            let senses = brain.joints.iter_mut().map(|j| &mut j.sense);
+            senses.chain([&mut brain.power]).chain(&mut brain.reset).for_each(place);
+            brain.supply = nodes[brain.supply];
+            for node in brain.analog.iter_mut().chain([&mut brain.reference]).flatten() {
+                *node = nodes[*node];
+            }
+        }
         let nets = (0..bench.board.nets.len()).map(node).collect();
         let light = |l: &Lamp| Light { part: l.part, colour: l.colour, amps: 0.0, peak: 0.0 };
-        Ok(Live {
+        let inputs = bench.inputs.iter();
+        let coils = inputs.filter_map(|i| circuit.element(&format!("l{}", i.element))).collect();
+        let mut live = Live {
             lights: plan.lamps.iter().map(light).collect(),
             told: plan.pins.iter().map(|p| Told::Is(plan.outputs[p.output].now)).collect(),
-            host: Host::new(circuit, plan.chips, plan.outputs),
+            host: Host::new(circuit, plan.chips, plan.outputs, plan.brains),
             handles: plan.handles,
             lamps: plan.lamps,
             free: plan.pins,
             nets,
             watched: Vec::new(),
+            supplies: bench.roles.nets.iter().map(|n| n.kind == NetKind::Supply).collect(),
+            coils,
             trace: Trace::default(),
             works: plan.works,
             idle: plan.idle,
-        })
+        };
+        live.watch(&[]);
+        Ok(live)
     }
 
     /// Seconds since it was put on the table.
@@ -273,13 +323,20 @@ impl Live {
 
     /// The pins that a program would move, and what they are told.
     pub fn pins(&self) -> Vec<Loose> {
-        let of = |(f, &told): (&Free, &Told)| Loose { pad: f.pad, told };
+        let of = |(f, &told): (&Free, &Told)| {
+            let is_run = self.is_run(f.pad.part);
+            let told = if is_run { Told::Is(self.host.outputs[f.output].now) } else { told };
+            Loose { pad: f.pad, told, is_run }
+        };
         self.free.iter().zip(&self.told).map(of).collect()
     }
 
     /// Tells a pin what to do, by its place in [`Live::pins`].
     pub fn tell(&mut self, pin: usize, told: Told) {
-        let output = self.free[pin].output;
+        let Free { pad, output } = self.free[pin];
+        if self.is_run(pad.part) {
+            return;
+        }
         self.told[pin] = told;
         self.host.forget(output);
         let now = self.time();
@@ -297,6 +354,59 @@ impl Live {
         }
     }
 
+    fn is_run(&self, part: u32) -> bool {
+        self.host.brains.iter().any(|b| b.part == part && b.run.is_some())
+    }
+
+    /// The processors whose program can be run here.
+    pub fn processors(&self) -> Vec<Processor> {
+        let of = |b: &Brain| Processor {
+            part: b.part,
+            name: b.model.name,
+            hertz: b.hz,
+            does: match b.trouble() {
+                _ if b.run.is_none() => Doing::Nothing,
+                Some(at) => Doing::Lost(at),
+                None if b.is_held() => Doing::Held,
+                None if b.sleeps() => Doing::Sleeps,
+                None => Doing::Runs,
+            },
+        };
+        self.host.brains.iter().map(of).collect()
+    }
+
+    /// Gives a processor its program, and starts it.
+    pub fn load(&mut self, part: u32, firmware: &Firmware) -> Result<(), String> {
+        let now = self.time();
+        let brain = self.host.brains.iter_mut().find(|b| b.part == part);
+        let brain = brain.ok_or("The program of this part can't be run here.")?;
+        brain.load(firmware, now)?;
+        for (free, told) in self.free.iter().zip(&mut self.told) {
+            if free.pad.part == part {
+                *told = Told::Is(Drive::Off);
+                self.host.outputs[free.output].clock = None;
+                self.host.forget(free.output);
+                self.host.drive(free.output, Drive::Off);
+            }
+        }
+        Ok(())
+    }
+
+    /// What a processor said over its serial port since the last time.
+    pub fn said(&mut self, part: u32) -> Vec<u8> {
+        let now = self.time();
+        let brain = self.host.brains.iter_mut().find(|b| b.part == part);
+        brain.map_or(Vec::new(), |b| b.said(now))
+    }
+
+    /// Types something to the serial port of a processor.
+    pub fn say(&mut self, part: u32, bytes: &[u8]) {
+        let now = self.time();
+        if let Some(brain) = self.host.brains.iter_mut().find(|b| b.part == part) {
+            brain.hear(now, bytes);
+        }
+    }
+
     pub fn lights(&self) -> &[Light] {
         &self.lights
     }
@@ -305,6 +415,10 @@ impl Live {
     pub fn watch(&mut self, nets: &[NetId]) {
         self.watched = nets.iter().map(|n| self.nets[n.0 as usize]).collect();
         self.trace = Trace { times: Vec::new(), volts: vec![Vec::new(); nets.len()] };
+        let is_seen = nets.iter().any(|n| self.supplies.get(n.0 as usize) == Some(&true));
+        for &coil in &self.coils {
+            self.host.circuit.bear(coil, if is_seen { 1.0 } else { UNSEEN });
+        }
     }
 
     /// Gives what was seen since the last time.

@@ -18,7 +18,9 @@ pub(crate) struct Engine {
     /// The entry of each node in its own equation.
     diagonals: Vec<Entry>,
     held: Vec<Held>,
-    charges: Vec<State>,
+    /// With how much more of an error each may have than others.
+    charges: Vec<(State, f64)>,
+    charges_from: Vec<usize>,
     /// How often the equations were solved so far.
     pub rounds: usize,
     /// How much longer a step may be than the one before it.
@@ -69,7 +71,8 @@ impl Engine {
         let pattern = setup.entries.pattern(size - 1);
         let (values, states) = (setup.entries.count(), setup.states);
         let (unknowns, warnings) = (setup.unknowns, setup.warnings);
-        let charges = setup.charges;
+        let charges = setup.charges.into_iter().map(|c| (c, 1.0)).collect();
+        let charges_from = setup.charges_from;
         let mut sim = Sim::new(options);
         sim.x = vec![0.0; size];
         sim.right = vec![0.0; size];
@@ -85,6 +88,7 @@ impl Engine {
             diagonals,
             held,
             charges,
+            charges_from,
             rounds: 0,
             growth: 2.0,
         })
@@ -396,11 +400,18 @@ impl Engine {
         Ok(())
     }
 
+    /// Lets the charges of an element have so many times the error of others.
+    pub fn bear(&mut self, element: usize, error: f64) {
+        let from = self.charges_from[element];
+        let to = self.charges_from.get(element + 1).copied().unwrap_or(self.charges.len());
+        self.charges[from..to].iter_mut().for_each(|c| c.1 = error);
+    }
+
     /// The longest next step that keeps the errors small.
     fn longest_step(&self, step: f64) -> f64 {
         let mut longest = f64::INFINITY;
-        for &charge in &self.charges {
-            longest = longest.min(self.sim.step_for(charge));
+        for &(charge, bears) in &self.charges {
+            longest = longest.min(self.sim.step_for(charge, bears));
         }
         for device in &self.devices {
             device.limit_step(&self.sim, &mut longest);

@@ -3,7 +3,7 @@
 mod common;
 
 use common::{board, part, two};
-use ecad_bench::{Bench, Drive, Live, Settings, Told, Touch, Work};
+use ecad_bench::{Bench, Doing, Drive, Live, Settings, Told, Touch, Work, read_firmware};
 use ecad_board::{Board, NetId};
 use ecad_intent::Intent;
 use ecad_roles::Roles;
@@ -351,4 +351,153 @@ fn a_switch_that_a_chip_looks_at_is_a_button() {
     assert_eq!(switch("+5V", "/IN"), (Touch::Button, 0.0));
     // Power goes through this one.
     assert_eq!(switch("+5V", "/OUT"), (Touch::Switch, 1.0));
+}
+
+/// A program for an ATmega328P, as an assembler writes it. A lamp at PB5 shines while PD2 is low. PB1
+/// changes every 1 ms, and PD6 is high for 100 of 256 ticks of a 64th of the clock. For each byte at
+/// its serial port it answers with the upper eight bits of the voltage at PC0.
+const PROGRAM: &str = include_str!("data/avr.hex");
+
+/// An ATmega328P in a DIP, as many people solder it.
+fn arduino(more: &[String]) -> Table {
+    let mut nets = vec![""; 28];
+    nets[0] = "/RESET";
+    nets[1] = "/RX";
+    nets[2] = "/TX";
+    nets[3] = "/BUTTON";
+    (nets[6], nets[7], nets[19], nets[21]) = ("+5V", "GND", "+5V", "GND");
+    (nets[8], nets[9], nets[11]) = ("/X1", "/X2", "/DIM");
+    (nets[14], nets[18], nets[22]) = ("/WAVE", "/LAMP", "/TURN");
+    let names = [
+        "PC6/~{RESET}", "PD0", "PD1", "PD2", "PD3", "PD4", "VCC", "GND", "PB6/XTAL1", "PB7/XTAL2",
+        "PD5", "PD6", "PD7", "PB0", "PB1", "PB2", "PB3", "PB4", "PB5", "AVCC", "AREF", "GND", "PC0",
+        "PC1", "PC2", "PC3", "PC4", "PC5",
+    ];
+    let numbers: Vec<String> = (1..=28).map(|n| n.to_string()).collect();
+    let kind = |net: &str| if matches!(net, "+5V" | "GND") { "power_in" } else { "bidirectional" };
+    let pads: Vec<_> = (0..28).map(|i| (&*numbers[i], nets[i], names[i], kind(nets[i]))).collect();
+    let dip = "Package_DIP:DIP-28_W7.62mm";
+    let mut parts = vec![
+        plug("5V"),
+        part(dip, "U1", "ATmega328P-PU", &pads),
+        two("Crystal:Crystal_HC49-4H_Vertical", "Y1", "16MHz", "/X1", "/X2"),
+        capacitor("C1", "100nF", "+5V"),
+        resistor("R1", "10k", "+5V", "/RESET"),
+        two("Button_Switch_THT:SW_PUSH_6mm", "SW1", "Reset", "/RESET", "GND"),
+        two("Button_Switch_THT:SW_PUSH_6mm", "SW2", "Button", "/BUTTON", "GND"),
+        resistor("R2", "220", "/LAMP", "/A"),
+        two("LED_SMD:LED_0805", "D1", "red", "GND", "/A"),
+        resistor("R3", "10k", "/WAVE", "GND"),
+        resistor("R4", "10k", "/DIM", "GND"),
+        part(
+            "Potentiometer_THT:Potentiometer_Bourns_3386P_Vertical",
+            "RV1",
+            "10k",
+            &[
+                ("1", "GND", "1", "passive"),
+                ("2", "/TURN", "2", "passive"),
+                ("3", "+5V", "3", "passive"),
+            ],
+        ),
+    ];
+    parts.extend(more.iter().cloned());
+    Table::new(&parts)
+}
+
+impl Table {
+    /// Gives the only processor its program, and waits until it has begun.
+    fn load(&mut self) -> u32 {
+        let processors = self.live.processors();
+        let [p] = &processors[..] else { panic!("{processors:?}") };
+        assert_eq!((p.name, p.hertz, p.does), ("ATmega328P", 16e6, Doing::Nothing));
+        let part = p.part;
+        self.live.load(part, &read_firmware(PROGRAM.as_bytes()).unwrap()).unwrap();
+        part
+    }
+
+    fn does(&self) -> Doing {
+        self.live.processors()[0].does
+    }
+}
+
+#[test]
+fn a_processor_runs_its_program() {
+    let mut t = arduino(&[]);
+    t.load();
+    // It waits 65 ms and until its quartz is steady.
+    t.run(0.06);
+    assert_eq!(t.does(), Doing::Held);
+    t.run(0.04);
+    assert_eq!(t.does(), Doing::Runs);
+    let [up, _] = t.edges("/WAVE", 2.5, 0.05);
+    close(period(&up), 2e-3, 1e-6);
+    let [up, down] = t.edges("/DIM", 2.5, 0.02);
+    close(period(&up), 256.0 * 64.0 / 16e6, 1e-6);
+    let high = down.iter().find(|d| **d > up[0]).unwrap() - up[0];
+    close(high, 100.0 * 64.0 / 16e6, 1e-5);
+}
+
+#[test]
+fn a_processor_sees_buttons_and_lights_lamps() {
+    let mut t = arduino(&[]);
+    t.load();
+    t.run(0.1);
+    // Its own weak resistor pulls the button up.
+    assert!(t.volts("/BUTTON") > 4.9, "{}", t.volts("/BUTTON"));
+    assert!(t.live.lights()[0].amps < 1e-6);
+    let hands = t.live.hands();
+    let buttons: Vec<usize> =
+        (0..hands.len()).filter(|&i| hands[i].touch == Touch::Button).collect();
+    t.live.set(buttons[1], 1.0);
+    t.run(0.01);
+    t.run(0.01);
+    // 5 V less 1.9 V of a red light over 220 Ω and what the pin resists.
+    close(t.live.lights()[0].amps, 3.1 / 244.0, 0.05);
+    t.live.set(buttons[1], 0.0);
+    t.run(0.01);
+    t.run(0.01);
+    assert!(t.live.lights()[0].amps < 1e-6);
+    // Held in reset, its pins are free.
+    t.live.set(buttons[0], 1.0);
+    t.run(0.01);
+    assert_eq!(t.does(), Doing::Held);
+    t.run(0.1);
+    assert!(t.volts("/BUTTON") < 1.0, "{}", t.volts("/BUTTON"));
+    t.live.set(buttons[0], 0.0);
+    t.run(0.1);
+    assert_eq!(t.does(), Doing::Runs);
+    // Without a supply nothing runs.
+    let plug = t.hand(Touch::Plug);
+    t.live.set(plug, 0.0);
+    t.run(0.5);
+    assert_eq!(t.does(), Doing::Held);
+}
+
+#[test]
+fn a_processor_measures_and_talks() {
+    let mut t = arduino(&[]);
+    let part = t.load();
+    t.run(0.1);
+    let knob = t.hand(Touch::Knob);
+    for turned in [0.1, 0.5, 0.9] {
+        t.live.set(knob, turned);
+        t.run(0.001);
+        t.live.say(part, b"?");
+        t.run(0.002);
+        let part_of = t.volts("/TURN") / t.volts("+5V");
+        assert_eq!(t.live.said(part), vec![(part_of * 256.0) as u8]);
+    }
+}
+
+#[test]
+fn a_program_for_something_else_is_refused() {
+    let mut t = arduino(&[]);
+    let part = t.live.processors()[0].part;
+    let mut load = |bytes: &[u8]| t.live.load(part, &read_firmware(bytes).unwrap()).unwrap_err();
+    assert_eq!(load(b"Hello, this is a letter."), "This file is no program.");
+    // An STM32 has its program at 0x0800_0000.
+    let other = b":020000040800F2\n:0400000001020304F2\n:00000001FF\n";
+    assert!(load(other).contains("another kind"));
+    let too_long = [[0x0C, 0x94].repeat(20_000)].concat();
+    assert_eq!(load(&too_long), "The program has 40000 bytes, and ATmega328P only holds 32768.");
 }

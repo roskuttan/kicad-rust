@@ -680,6 +680,7 @@ dependencies = [
  "ecad-heat",
  "ecad-intent",
  "ecad-library",
+ "ecad-mcu",
  "ecad-roles",
  "ecad-rules",
  "ecad-schematic",
@@ -1105,6 +1106,10 @@ dependencies = [
  "ruzstd",
  "serde_json",
 ]
+
+[[package]]
+name = "ecad-mcu"
+version = "0.1.0"
 
 [[package]]
 name = "ecad-migrate"

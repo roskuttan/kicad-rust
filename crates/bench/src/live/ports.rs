@@ -1,6 +1,7 @@
 //! Between voltages and what chips make of them. Inputs are seen as high or low with thresholds of
 //! their own, and outputs are resistors to the supply and to ground that are switched.
 
+use super::brain::Brain;
 use super::logic::{Memory, Unit};
 use ecad_sim::{Failure, Live as Circuit};
 use std::cmp::Ordering;
@@ -54,6 +55,13 @@ impl Sense {
         };
         let v = volts[self.node] - ground;
         if self.is_high { self.down * unit - v } else { v - self.up * unit }
+    }
+
+    /// Sees how it is now. True if that has changed.
+    pub fn look(&mut self, volts: &[f64]) -> bool {
+        let has_changed = self.behind(volts) > 0.0;
+        self.is_high ^= has_changed;
+        has_changed
     }
 
     fn crosses(&self, before: &[f64], now: &[f64]) -> Option<f64> {
@@ -170,14 +178,20 @@ pub(crate) struct Host {
     pub circuit: Circuit,
     pub chips: Vec<Chip>,
     pub outputs: Vec<Output>,
+    pub brains: Vec<Brain>,
     /// The next one is the last.
     events: Vec<Event>,
     volts: Vec<f64>,
 }
 
 impl Host {
-    pub fn new(circuit: Circuit, chips: Vec<Chip>, outputs: Vec<Output>) -> Host {
-        Host { circuit, chips, outputs, events: Vec::new(), volts: Vec::new() }
+    pub fn new(
+        circuit: Circuit,
+        chips: Vec<Chip>,
+        outputs: Vec<Output>,
+        brains: Vec<Brain>,
+    ) -> Host {
+        Host { circuit, chips, outputs, brains, events: Vec::new(), volts: Vec::new() }
     }
 
     /// Switches an output, now.
@@ -211,17 +225,21 @@ impl Host {
         // Moments that are this near are the same.
         let near = 1e-15_f64.max(until.abs() * 4.0 * f64::EPSILON);
         while until - self.circuit.time() > near {
+            let now = self.circuit.time();
             let next = self.events.last().map_or(until, |e| e.at.min(until));
-            if next - self.circuit.time() > near {
-                let chips = &self.chips;
+            let next = self.brains.iter_mut().map(|b| b.next(now)).fold(next, f64::min);
+            if next - now > near {
+                let (chips, brains) = (&self.chips, &self.brains);
                 let crosses = |before: &[f64], now: &[f64]| {
                     let senses = chips.iter().flat_map(Chip::senses);
+                    let senses = senses.chain(brains.iter().flat_map(Brain::senses));
                     senses.filter_map(|s| s.crosses(before, now)).min_by(f64::total_cmp)
                 };
                 self.circuit.step(next, crosses)?;
                 each(&self.circuit);
                 self.look();
             }
+            self.meet(near);
             while let Some(e) = self.events.pop_if(|e| e.at <= self.circuit.time() + near) {
                 self.drive(e.output, e.drive);
                 if let Some([high, low]) = self.outputs[e.output].clock {
@@ -249,10 +267,7 @@ impl Host {
                 Input::Always(_) => None,
             });
             for s in inputs.chain(&mut chip.power) {
-                if s.behind(&self.volts) > 0.0 {
-                    s.is_high = !s.is_high;
-                    has_changed = true;
-                }
+                has_changed |= s.look(&self.volts);
             }
             if !has_changed {
                 continue;
@@ -266,6 +281,21 @@ impl Host {
             self.forget(output);
             if self.outputs[output].now != drive {
                 self.plan(at, output, drive);
+            }
+        }
+        for i in 0..self.brains.len() {
+            for (output, drive) in self.brains[i].look(now, &self.volts) {
+                self.drive(output, drive);
+            }
+        }
+    }
+
+    /// Brings processors and the circuit together where they have to meet.
+    fn meet(&mut self, near: f64) {
+        let now = self.circuit.time();
+        for i in 0..self.brains.len() {
+            for (output, drive) in self.brains[i].meet(now, near, self.circuit.all_volts()) {
+                self.drive(output, drive);
             }
         }
     }
