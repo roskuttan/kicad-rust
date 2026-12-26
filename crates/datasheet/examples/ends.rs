@@ -8,7 +8,7 @@ fn main() {
         println!("{}", f.rsplit('/').next().unwrap_or(&f));
         for o in ecad_datasheet::ends::orders(&pages) {
             let note = if o.is_sold { "" } else { "not yet sold" };
-            println!("  {} {} {} {note}", o.order, o.product, o.code.unwrap_or("?"));
+            println!("  {} {} {} {note}", o.order, o.product, o.code.as_deref().unwrap_or("?"));
         }
     }
 }

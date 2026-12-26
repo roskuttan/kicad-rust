@@ -94,7 +94,7 @@ pub fn limit(text: &str) -> Option<Limit> {
     let t: String = text.to_uppercase().chars().filter(|c| c.is_alphabetic()).collect();
     Some(match t.as_str() {
         "MIN" | "MINIMUM" => Limit::Min,
-        "NOM" | "NOMINAL" | "TYP" | "TYPICAL" => Limit::Nominal,
+        "NOM" | "NOMINAL" | "MOD" | "TYP" | "TYPICAL" => Limit::Nominal,
         "MAX" | "MAXIMUM" => Limit::Max,
         _ => return None,
     })
@@ -523,6 +523,10 @@ pub fn read(pages: &[Page]) -> Vec<Outline> {
     let made_for_us: Vec<(u32, usize)> = out.iter().map(|o| (o.pins, o.page)).collect();
     for (i, page) in pages.iter().enumerate() {
         if made_for_us.iter().any(|m| m.1 == i + 1) {
+            continue;
+        }
+        if crate::sgmicro::is_mine(page) {
+            out.extend(crate::sgmicro::read(page, i + 1));
             continue;
         }
         let coded = crate::jeita::read(page, i + 1);

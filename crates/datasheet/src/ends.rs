@@ -36,8 +36,15 @@ pub struct Order {
     /// The part of it that names the product, `TPA5581`.
     pub product: String,
     /// The code of its package, where it is known.
-    pub code: Option<&'static str>,
+    pub code: Option<String>,
     pub is_sold: bool,
+}
+
+impl Order {
+    /// Whether it comes in this package.
+    pub fn is_in(&self, package: &Outline) -> bool {
+        self.code.as_ref() == Some(&package.code)
+    }
 }
 
 /// The part of an order number behind the last `-`, without the reel: `S5T` of `S5TR` and `S5TR-S`.
@@ -135,6 +142,9 @@ fn code_of(product: &str, end: &str, row: &[&Word], there: &[String]) -> Option<
 pub fn orders(pages: &[Page]) -> Vec<Order> {
     let is_peak = |w: &Word| w.text.to_lowercase().contains("3peak");
     let words = || pages.iter().flat_map(|p| &p.words);
+    if pages.iter().any(crate::sgmicro::is_mine) {
+        return crate::sgmicro::orders(pages);
+    }
     if !words().any(is_peak) {
         return Vec::new();
     }
@@ -179,9 +189,9 @@ pub fn orders(pages: &[Page]) -> Vec<Order> {
             }
             // `(1) For future products`.
             let is_sold = row.get(1).is_none_or(|w| w.text != "(1)");
-            let code = code_of(product, end, &row, &there);
+            let code = code_of(product, end, &row, &there).map(str::to_owned);
             match out.iter_mut().find(|o| o.order == order) {
-                Some(o) => o.code = o.code.or(code),
+                Some(o) => o.code = o.code.take().or(code),
                 None => {
                     let (order, product) = (order.clone(), product.to_owned());
                     out.push(Order { order, product, code, is_sold });

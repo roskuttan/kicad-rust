@@ -419,12 +419,22 @@ pub(crate) fn title(
     lines.reverse();
     let text = |l: &[&Word]| l.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
     let found = text(&lines);
-    if found.chars().filter(|c| c.is_alphabetic()).count() > 5 {
+    let is_enough = found.chars().filter(|c| c.is_alphabetic()).count() > 5;
+    // `(TOP VIEW)` above and `SOT-23-5/SC70-5` below.
+    let is_view = is_enough
+        && !lines.is_empty()
+        && found.to_uppercase().contains("TOP VIEW")
+        && crate::outline::family(&found).is_none();
+    if is_enough && !is_view {
         return found;
     }
     let mut below: Vec<&Word> =
         phrases.iter().filter(mine).filter(|p| (y1 + 8.0..y1 + 60.0).contains(&p.base)).collect();
     below.sort_by(|a, b| a.base.total_cmp(&b.base));
+    if is_view {
+        let name = below.iter().find(|p| crate::outline::family(&p.text).is_some());
+        return name.map_or(found.clone(), |n| format!("{found} {}", n.text));
+    }
     text(&below)
 }
 
@@ -464,7 +474,8 @@ pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
     let page = &apart(page);
     let mut out = read_rows(page, number, true);
     // Some drawings are made by a less careful hand, also beside good ones.
-    for d in read_rows(page, number, false).into_iter().chain(read_small(page, number)) {
+    let small = read_small(page, number).into_iter().chain(read_corners(page, number));
+    for d in read_rows(page, number, false).into_iter().chain(small) {
         let is_near = |o: &Pinout| (o.at - d.at).hypot() < 12.0;
         let is_whole = d.pins.iter().all(|p| !p.1.is_empty());
         if out.is_empty() || is_whole && !out.iter().any(is_near) {
@@ -535,6 +546,80 @@ fn read_small(page: &Page, count: usize) -> Vec<Pinout> {
         }
         let sides = [last as usize, 0, usize::from(right.is_some()), 0];
         out.push(Pinout { page: count, pins, sides, at: left.start(), title });
+    }
+    out
+}
+
+/// Parts of 1 × 1 mm: a number in each corner, and the names above and below the body.
+fn read_corners(page: &Page, count: usize) -> Vec<Pinout> {
+    let words = || page.words.iter().filter(|w| w.turns == 0);
+    let mut out = Vec::new();
+    for first in words().filter(|w| number(w) == Some(1)) {
+        // The next number against the clock is this far away.
+        for way in [Way::Right, Way::Down] {
+            let find = |n: u32, near: &dyn Fn(Point) -> bool| {
+                let is_it = |w: &&Word| {
+                    number(w) == Some(n)
+                        && (w.size - first.size).abs() < 0.2 * w.size
+                        && near((w.middle() - first.middle()).to_point())
+                };
+                words().filter(is_it).min_by(|a, b| {
+                    let far = |w: &Word| (w.middle() - first.middle()).hypot();
+                    far(a).total_cmp(&far(b))
+                })
+            };
+            let side = 2.0 * first.size..14.0 * first.size;
+            let level = 0.5 * first.size;
+            let right = |p: Point| side.contains(&p.x) && p.y.abs() < level;
+            let up = |p: Point| side.contains(&-p.y) && p.x.abs() < level;
+            let down = |p: Point| side.contains(&p.y) && p.x.abs() < level;
+            let found = match way {
+                Way::Right => (find(2, &right), find(4, &up)),
+                _ => (find(4, &right), find(2, &down)),
+            };
+            let (Some(two), Some(four)) = found else { continue };
+            let corner = (two.middle() + (four.middle() - first.middle())) - first.middle();
+            let Some(three) = find(3, &|p| (p.to_vec2() - corner).hypot() < 2.0 * level) else {
+                continue;
+            };
+            let taken = [first, two, three, four];
+            let phrases = phrases(page, &taken);
+            let named = candidates(&phrases, &taken);
+            let low = taken.iter().map(|w| w.middle().y).fold(f64::MIN, f64::max);
+            let name = |w: &&Word| {
+                let at = w.middle();
+                let is_low = (at.y - low).abs() < 2.0 * level;
+                let is_beyond = |p: &&Word| {
+                    let d = p.middle() - at;
+                    let out = if is_low { d.y } else { -d.y };
+                    d.x.abs() < 1.5 * w.size
+                        && (1.0..5.0 * w.size).contains(&out)
+                        && p.text.contains(char::is_alphabetic)
+                };
+                named.iter().filter(is_beyond).min_by(|a, b| {
+                    let far = |p: &Word| (p.middle().y - at.y).abs();
+                    far(a).total_cmp(&far(b))
+                })
+            };
+            let Some(names) = taken.iter().map(name).collect::<Option<Vec<&Word>>>() else {
+                continue;
+            };
+            let pins: Vec<(String, String)> =
+                (1..).map(|n: u32| n.to_string()).zip(names.iter().map(|w| w.text.clone())).collect();
+            let edge = |low: bool| {
+                let all = names.iter().map(|w| if low { w.base } else { w.base - w.size });
+                if low { all.fold(f64::MIN, f64::max) } else { all.fold(f64::MAX, f64::min) }
+            };
+            let xs = || taken.iter().map(|w| w.middle().x);
+            let area = (
+                xs().fold(f64::MAX, f64::min),
+                xs().fold(f64::MIN, f64::max),
+                edge(false) + 4.0,
+                edge(true) - 4.0,
+            );
+            let title = title(area, &phrases, &pins);
+            out.push(Pinout { page: count, pins, sides: [2, 0, 2, 0], at: first.middle(), title });
+        }
     }
     out
 }

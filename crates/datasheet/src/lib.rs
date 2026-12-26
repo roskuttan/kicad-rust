@@ -15,6 +15,7 @@ mod page;
 pub mod part;
 pub mod pinout;
 pub mod pins;
+pub mod sgmicro;
 pub mod sold;
 mod power;
 pub mod standard;

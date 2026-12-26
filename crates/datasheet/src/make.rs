@@ -486,12 +486,12 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
     // Some makers name the package at the end of the order number.
     let orders = ends::orders(pages);
     let mut known: Vec<Outline> = Vec::new();
-    for code in orders.iter().filter_map(|o| o.code) {
+    for code in orders.iter().filter_map(|o| o.code.as_deref()) {
         if !known.iter().any(|o| o.code == code) {
             known.extend(ends::find(code));
         }
     }
-    let has_ends = !known.is_empty();
+    let has_ends = orders.iter().any(|m| sizes.iter().chain(&known).any(|o| m.is_in(o)));
     sizes.extend(known);
     let figures = facts::lines(pages, &names);
     let read = part::read(pages);
@@ -614,7 +614,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 continue;
             }
             if has_ends && mine.iter().all(|o| o.code.is_some()) && !mine.is_empty() {
-                fitting.retain(|o| mine.iter().any(|m| m.code == Some(o.code.as_str())));
+                fitting.retain(|o| mine.iter().any(|m| m.is_in(o)));
                 // Another product of this sheet has these pins.
                 if fitting.is_empty() && !is_named {
                     continue;
@@ -643,8 +643,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 let Some(mut r) = ready(name, &symbol, part, o, density, own) else { return };
                 // No other product of the sheet comes in this package.
                 let comes = |n: &&String| {
-                    let code = o.map(|o| o.code.as_str());
-                    orders.iter().any(|m| m.code.is_some() && m.code == code && is_of(m, n))
+                    orders.iter().any(|m| o.is_some_and(|o| m.is_in(o)) && is_of(m, n))
                 };
                 let is_only = has_ends && names.iter().filter(comes).eq([name])
                     || part.sides.is_some() && o.is_some_and(|o| lone.contains(&o.code));
@@ -656,7 +655,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 }
                 if let Some(o) = o {
                     look_up(&mut r, o, &sold, is_whole);
-                    let own = mine.iter().filter(|m| m.code == Some(o.code.as_str()));
+                    let own = mine.iter().filter(|m| m.is_in(o));
                     for m in own {
                         r.orders.push(m.order.clone());
                         r.is_sold |= m.is_sold;
