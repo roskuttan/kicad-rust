@@ -202,6 +202,20 @@ fn doubts(part: &Part) -> Vec<String> {
         let is_pair = signals.iter().filter(same).count() == 2;
         signals[i + 1..].iter().find(same).filter(|_| is_pair).map(|b| (a, b))
     });
+    // Text that was cut off, a number, a remark, letters without a known shape.
+    let is_odd = |p: &&Pin| {
+        let n = p.name.trim();
+        !n.is_empty()
+            && (n.contains(['\u{fffd}', '[', ']'])
+                || n.ends_with(" to")
+                || n.contains(" to ")
+                || n.starts_with('(') && n.ends_with(')')
+                || !n.contains(char::is_alphanumeric)
+                || n.contains(' ') && !n.contains(char::is_alphabetic))
+    };
+    if let Some(p) = part.pins.iter().map(|(p, _)| p).find(is_odd) {
+        out.push(format!("{} is an odd name for pin {}", p.name, p.number));
+    }
     if let Some((a, b)) = twice {
         out.push(format!("pins {} and {} have the same name {}", a.number, b.number, a.name));
     }

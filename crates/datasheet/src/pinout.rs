@@ -204,11 +204,15 @@ fn candidates(phrases: &[Word], taken: &[&Word]) -> Vec<Word> {
         let inside = t.strip_prefix('(').and_then(|t| t.strip_suffix(')'));
         inside.is_some_and(|t| t.bytes().all(|b| b.is_ascii_digit()))
     };
+    // `[98]` is the number of the same pin of another package.
+    let is_second =
+        |t: &str| t.contains('[') && t.chars().all(|c| c.is_ascii_digit() || "[] ".contains(c));
     // Counters and memories have names such as `3`.
     let is_name = |p: &&Word| {
         !taken.iter().any(|t| t.middle() == p.middle())
             && p.text.chars().any(char::is_alphanumeric)
             && !is_note(&p.text)
+            && !is_second(&p.text)
     };
     let mut all: Vec<Word> = phrases.iter().filter(is_name).cloned().collect();
     all.sort_by(|a, b| (a.turns, a.from).partial_cmp(&(b.turns, b.from)).unwrap_or(Equal));
@@ -238,6 +242,54 @@ fn candidates(phrases: &[Word], taken: &[&Word]) -> Vec<Word> {
     all
 }
 
+/// A name can go over several lines: `Ripple`, `carry` and `output` beside one pin. Lines that are
+/// the name of another pin do not belong to it.
+fn in_lines(name: &Word, chosen: &[&Word], all: &[Word], run: &Run) -> String {
+    let is_upright = run.is_upright();
+    if is_upright != (name.turns == 0) || name.turns == 2 {
+        return name.text.clone();
+    }
+    let along = |w: &Word| if is_upright { w.middle().y } else { w.middle().x };
+    let ends = |w: &Word| {
+        let a = w.area();
+        if is_upright { (a.x0, a.x1) } else { (a.y0, a.y1) }
+    };
+    let is_free = |w: &&Word| !chosen.iter().any(|c| std::ptr::eq(*c, *w));
+    let mut lines = vec![name];
+    loop {
+        let next = all.iter().filter(is_free).find(|w| {
+            let is_new = !lines.iter().any(|l| std::ptr::eq(*l, *w));
+            // The same edge at one side, or the same middle.
+            let ((a, b), (c, d)) = (ends(name), ends(w));
+            let room = 0.25 * name.size;
+            let is_level = (a - c).abs() < room
+                || (b - d).abs() < room
+                || ((a + b) - (c + d)).abs() < 2.0 * room;
+            let is_near = lines.iter().any(|l| {
+                let step = (along(l) - along(w)).abs() / name.size;
+                (0.7..1.35).contains(&step)
+            });
+            // Nearer to this name than to that of any other pin.
+            let far = |p: &Word| (along(p) - along(w)).abs();
+            let is_mine = chosen.iter().all(|c| std::ptr::eq(*c, name) || far(c) > 1.1 * far(name));
+            let is_text = w.text.chars().any(char::is_alphabetic);
+            let is_same = w.turns == name.turns && (w.size - name.size).abs() < 0.1;
+            is_new && is_text && is_same && is_level && is_near && is_mine
+        });
+        let Some(w) = next else { break };
+        lines.push(w);
+        if lines.len() > 3 {
+            return name.text.clone();
+        }
+    }
+    // Text that reads upwards has its first line at the left.
+    lines.sort_by(|a, b| along(a).total_cmp(&along(b)));
+    if name.turns == 3 {
+        lines.reverse();
+    }
+    lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ")
+}
+
 /// The names beside these numbers, all on the same side of them.
 fn names(run: &Run, all: &[Word], across: f64) -> Vec<String> {
     let mut best: (f64, Vec<String>) = (f64::INFINITY, vec![String::new(); run.words.len()]);
@@ -256,17 +308,22 @@ fn names(run: &Run, all: &[Word], across: f64) -> Vec<String> {
         };
         let mut far = 0.0;
         let mut found = Vec::new();
+        let mut chosen: Vec<&Word> = Vec::new();
         for (_, w) in &run.words {
             let room = 0.45 * run.step().min(1.6 * w.size);
             let near = all.iter().filter(|p| (along(p) - along(w)).abs() < room);
-            let near = near.filter_map(|p| Some((gap(w, p)?, p.text.clone())));
+            let near = near.filter_map(|p| Some((gap(w, p)?, p)));
             match near.min_by(|a, b| a.0.total_cmp(&b.0)) {
-                Some((gap, text)) => {
+                Some((gap, p)) => {
                     far += gap.max(0.0);
-                    found.push(text);
+                    chosen.push(p);
+                    found.push(p.text.clone());
                 }
                 None => found.push(String::new()),
             }
+        }
+        if chosen.len() == run.words.len() {
+            found = chosen.iter().map(|p| in_lines(p, &chosen, all, run)).collect();
         }
         // Letters can be larger than the steps between the pins, so that the names spread out.
         // They still come in the order of the pins.

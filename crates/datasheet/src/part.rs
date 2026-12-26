@@ -307,10 +307,15 @@ pub fn read(pages: &[crate::Page]) -> Vec<Part> {
     out.iter_mut().for_each(|p| confirm(p, &truth, pages, &drawings));
     out.iter_mut().for_each(ports);
     for (pin, _) in out.iter_mut().flat_map(|p| &mut p.pins) {
+        pin.name = tidy(&pin.name);
+        for name in &mut pin.alternates {
+            *name = tidy(name);
+        }
         if let Some(name) = without_words(&pin.name) {
             pin.name = name.to_owned();
         }
     }
+    out.iter_mut().for_each(kinds);
     let text = metal_text(pages);
     for part in &mut out {
         connect_metal(part, &text);
@@ -326,6 +331,98 @@ fn without_words(name: &str) -> Option<&str> {
         && last.chars().any(|c| c.is_ascii_uppercase())
         && !last.chars().any(|c| c.is_ascii_lowercase());
     (words.split(' ').all(is_word) && is_name).then_some(last)
+}
+
+/// The name as it is written elsewhere: cells of tables break names anywhere, and a line over a
+/// name has many forms.
+fn tidy(name: &str) -> String {
+    let mut name = name.trim().to_owned();
+    // A line drawn with letters.
+    if let Some((line, rest)) = name.split_once(' ')
+        && line.len() > 2
+        && line.bytes().all(|b| b == b'_')
+    {
+        name = format!("~{{{rest}}}");
+    }
+    name = name.replace("~{/", "/~{").replace(" /", "/").replace("/ ", "/");
+    // `VCC_DCD C`
+    let is_code = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || "_/".contains(c);
+    if name.contains('_') && name.chars().all(|c| c == ' ' || is_code(c)) {
+        name.retain(|c| c != ' ');
+    }
+    // `COM7/S EG3`, but not `E/A OUT`.
+    if let Some((first, rest)) = name.split_once('/')
+        && first.len() > 2
+        && rest.chars().nth(1) == Some(' ')
+    {
+        name = format!("{first}/{}", rest.replacen(' ', "", 1));
+    }
+    // `/CS` and `R-/W`
+    if name.matches('/').count() == 1
+        && let Some((first, rest)) = name.split_once('/')
+        && (first.is_empty() || first.ends_with('-'))
+        && rest.starts_with(|c: char| c.is_alphabetic())
+        && rest.chars().all(char::is_alphanumeric)
+    {
+        name = format!("{first}~{{{rest}}}");
+    }
+    // The line ends a little early: `~{RESE}T`.
+    if let Some(at) = name.find('}')
+        && let Some(from) = name.find("~{")
+        && at > from + 4
+        && name[at + 1..].starts_with(|c: char| c.is_ascii_uppercase())
+        && !name[at + 2..].starts_with(|c: char| c.is_alphanumeric())
+    {
+        name.remove(at);
+        name.insert(at + 1, '}');
+    }
+    name
+}
+
+/// What the name or the words about a pin say wrongly for a schematic.
+fn kinds(part: &mut Part) {
+    let names: Vec<String> = part.pins.iter().map(|p| plain(&p.0.name)).collect();
+    let count = |start: &str, is_whole: bool| {
+        names.iter().filter(|n| if is_whole { *n == start } else { n.starts_with(start) }).count()
+    };
+    let is_numbered = |n: &str, start: &str| {
+        n.strip_prefix(start)
+            .is_some_and(|r| r.len() < 3 && r.bytes().all(|b| b.is_ascii_alphanumeric()))
+    };
+    // `NC` beside `COM` is the contact of a switch that is closed at rest, not an unused pin.
+    let is_switch = count("COM", false) > 0 && (count("NO", false) > 0 || count("NC", false) > 0);
+    let is_single = count("COM", true) == 1 && count("NO", true) == 1 && count("NC", true) == 1;
+    for ((pin, _), name) in part.pins.iter_mut().zip(&names) {
+        let is_contact = is_switch
+            && !pin.name.contains('.')
+            && ["COM", "NO", "NC"]
+                .iter()
+                .any(|s| is_numbered(name, s) && (name != "NC" || is_single));
+        // The end of a coil is driven by the part, or by transistors beside it.
+        let is_coil = ["PHASE", "LX", "SW"].iter().any(|s| is_numbered(name, s))
+            && matches!(pin.kind, Kind::Input | Kind::Output);
+        let first = pin.description.trim_start().to_lowercase();
+        let is_channel = ["source", "drain"].iter().any(|w| first.starts_with(w))
+            && !matches!(pin.kind, Kind::PowerIn | Kind::PowerOut);
+        let is_supply = ["VO", "OUT", "LDO"].iter().any(|s| name.starts_with(s))
+            && ["regulat", "output voltage", "power output", "ldo output"]
+                .iter()
+                .any(|w| first.contains(w));
+        if is_supply && pin.kind == Kind::Output {
+            pin.kind = Kind::PowerOut;
+        }
+        // `C4` of a guess can be anything.
+        let letters = name.chars().filter(|c| c.is_alphabetic()).count();
+        let is_guess = !pin.is_kind_given
+            && letters < 2
+            && name
+                .starts_with(|c: char| c.is_alphabetic() && !"qy".contains(c.to_ascii_lowercase()))
+            && matches!(pin.kind, Kind::Input | Kind::Output | Kind::TriState);
+        if is_contact || is_coil || is_channel || is_guess {
+            pin.kind = Kind::Passive;
+            pin.side = None;
+        }
+    }
 }
 
 /// The ports of controllers, `P05` and `PA3`, go both ways where the sheet says nothing else.
@@ -360,9 +457,13 @@ fn ports(part: &mut Part) {
         };
         pin.alternates = pin.alternates.iter().flat_map(one).collect();
     }
-    for (pin, _) in part.pins.iter_mut().filter(|p| p.0.kind == Kind::Passive) {
+    // What was read can be the kind of one of its uses: `Timer output`. The usual kind of `P40` in
+    // other libraries is that of other parts.
+    let is_open = |p: &Pin| p.kind == Kind::Passive || !p.is_kind_given || !p.alternates.is_empty();
+    for (pin, _) in part.pins.iter_mut().filter(|p| is_open(&p.0)) {
         if is_port(&pin.name) {
             pin.kind = Kind::Both;
+            pin.side = None;
         }
     }
 }
@@ -449,6 +550,11 @@ fn metal_text(pages: &[crate::Page]) -> Vec<String> {
 
 /// Gives the metal area the name of the pin that it has to be connected to.
 fn connect_metal(part: &mut Part, text: &[String]) {
+    for (pin, _) in part.pins.iter_mut().filter(|p| p.0.number == "EP") {
+        if !pin.name.contains(char::is_alphanumeric) {
+            pin.name = "EP".to_owned();
+        }
+    }
     let names: Vec<String> = part.pins.iter().map(|p| p.0.name.clone()).collect();
     let find = |t: &String| {
         let words: Vec<&str> = t.split_whitespace().collect();
@@ -467,7 +573,12 @@ fn connect_metal(part: &mut Part, text: &[String]) {
         let only = ground.next().filter(|a| ground.all(|b| b == *a));
         let ground = only.map_or("GND", |n| n.as_str());
         let mut near = near.map(|w| if w.eq_ignore_ascii_case("ground") { ground } else { w });
-        near.find_map(|w| names.iter().find(|n| !w.is_empty() && plain(n) == plain(w)).cloned())
+        near.find_map(|w| {
+            // `SGND` can be one of the names in `PGND/SGND`.
+            let is_it = |n: &&String| !w.is_empty() && plain(n) == plain(w);
+            let has_it = |n: &&String| w.len() > 2 && n.split('/').any(|n| plain(n) == plain(w));
+            names.iter().find(is_it).or_else(|| names.iter().find(has_it)).cloned()
+        })
     };
     let is_loose = |t: &String| {
         let low = t.to_lowercase();
