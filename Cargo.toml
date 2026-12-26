@@ -34,6 +34,7 @@ ecad-models = { path = "crates/models" }
 ecad-space = { path = "crates/space" }
 ecad-render3d = { path = "crates/render3d" }
 ecad-compute = { path = "crates/compute" }
+ecad-chips = { path = "crates/chips" }
 ecad-mcu = { path = "crates/mcu" }
 ecad-copper = { path = "crates/copper" }
 ecad-heat = { path = "crates/heat" }

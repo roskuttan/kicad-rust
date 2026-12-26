@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 ecad-board.workspace = true
+ecad-chips.workspace = true
 ecad-copper.workspace = true
 ecad-fill.workspace = true
 ecad-geom.workspace = true

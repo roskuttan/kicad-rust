@@ -1,25 +1,8 @@
 //! Between voltages and what chips make of them. Inputs are seen as high or low with thresholds of
 //! their own, and outputs are resistors to the supply and to ground that are switched.
 
-use super::brain::Brain;
 use super::logic::{Memory, Unit};
-use ecad_sim::{Failure, Live as Circuit};
-use std::cmp::Ordering;
-
-/// What an output does.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Drive {
-    High,
-    Low,
-    #[default]
-    Off,
-}
-
-impl Drive {
-    pub fn of(is_high: bool) -> Drive {
-        if is_high { Drive::High } else { Drive::Low }
-    }
-}
+pub use ecad_chips::Drive;
 
 /// What an output resists that is off, in ohms.
 pub(crate) const OFF: f64 = 1e9;
@@ -47,39 +30,51 @@ pub(crate) struct Sense {
 
 impl Sense {
     /// How far it is behind the threshold at which it changes. Below zero it stays.
-    fn behind(&self, volts: &[f64]) -> f64 {
-        let ground = volts[self.ground];
+    fn behind(&self, volts: &dyn Fn(usize) -> f64) -> f64 {
+        let ground = volts(self.ground);
         let unit = match self.scale {
             Scale::Volts => 1.0,
-            Scale::Of(node) => volts[node] - ground,
+            Scale::Of(node) => volts(node) - ground,
         };
-        let v = volts[self.node] - ground;
+        let v = volts(self.node) - ground;
         if self.is_high { self.down * unit - v } else { v - self.up * unit }
     }
 
     /// Sees how it is now. True if that has changed.
     pub fn look(&mut self, volts: &[f64]) -> bool {
+        self.look_at(&|n| volts[n])
+    }
+
+    pub fn look_at(&mut self, volts: &dyn Fn(usize) -> f64) -> bool {
         let has_changed = self.behind(volts) > 0.0;
         self.is_high ^= has_changed;
         has_changed
     }
 
-    fn crosses(&self, before: &[f64], now: &[f64]) -> Option<f64> {
-        let end = self.behind(now);
+    pub fn crosses(&self, before: &[f64], now: &[f64]) -> Option<f64> {
+        let end = self.behind(&|n| now[n]);
         if end <= 0.0 {
             return None;
         }
-        let start = self.behind(before);
+        let start = self.behind(&|n| before[n]);
         Some(if start < 0.0 { start / (start - end) } else { 1.0 })
     }
+}
+
+/// Where an output is.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Place {
+    /// In the circuit. The place of each resistor among its elements, and what it resists.
+    Circuit { high: Option<(usize, f64)>, low: Option<(usize, f64)> },
+    /// At a net between digital pins. The nodes that it is joined to, what it resists, and the volts
+    /// that are lost on the way.
+    Web { spot: usize, high: Option<(usize, f64, f64)>, low: Option<(usize, f64, f64)> },
 }
 
 /// An output, by its resistors to the supply and to ground, or one that opens and closes a way.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Output {
-    /// The place of each among the elements of the circuit, and what it resists.
-    pub high: Option<(usize, f64)>,
-    pub low: Option<(usize, f64)>,
+    pub place: Place,
     pub now: Drive,
     /// How long it stays high and low, if it switches by itself.
     pub clock: Option<[f64; 2]>,
@@ -126,7 +121,7 @@ impl Input {
 }
 
 impl Chip {
-    fn senses(&self) -> impl Iterator<Item = &Sense> {
+    pub fn senses(&self) -> impl Iterator<Item = &Sense> {
         let inputs = self.inputs.iter().filter_map(|i| match i {
             Input::Senses(s) => Some(s),
             Input::Always(_) => None,
@@ -134,7 +129,7 @@ impl Chip {
         inputs.chain(&self.power)
     }
 
-    fn react(&mut self) -> Vec<Drive> {
+    pub fn react(&mut self) -> Vec<Drive> {
         if self.power.is_some_and(|p| !p.is_high) {
             // It forgets everything.
             match &mut self.acts {
@@ -165,138 +160,3 @@ impl Chip {
     }
 }
 
-/// An output that will change.
-#[derive(Clone, Copy, Debug)]
-struct Event {
-    at: f64,
-    output: usize,
-    drive: Drive,
-}
-
-/// The circuit with its chips.
-pub(crate) struct Host {
-    pub circuit: Circuit,
-    pub chips: Vec<Chip>,
-    pub outputs: Vec<Output>,
-    pub brains: Vec<Brain>,
-    /// The next one is the last.
-    events: Vec<Event>,
-    volts: Vec<f64>,
-}
-
-impl Host {
-    pub fn new(
-        circuit: Circuit,
-        chips: Vec<Chip>,
-        outputs: Vec<Output>,
-        brains: Vec<Brain>,
-    ) -> Host {
-        Host { circuit, chips, outputs, brains, events: Vec::new(), volts: Vec::new() }
-    }
-
-    /// Switches an output, now.
-    pub fn drive(&mut self, output: usize, drive: Drive) {
-        let own = &mut self.outputs[output];
-        if own.now == drive {
-            return;
-        }
-        for (side, is_on) in [(own.high, drive == Drive::High), (own.low, drive == Drive::Low)] {
-            if let Some((element, ohms)) = side {
-                self.circuit.set(element, if is_on { ohms } else { OFF });
-            }
-        }
-        own.now = drive;
-    }
-
-    /// Switches an output later on.
-    pub fn plan(&mut self, at: f64, output: usize, drive: Drive) {
-        let event = Event { at, output, drive };
-        let place = self.events.partition_point(|e| e.at.total_cmp(&at) != Ordering::Less);
-        self.events.insert(place, event);
-    }
-
-    /// What was on its way to an output comes no more.
-    pub fn forget(&mut self, output: usize) {
-        self.events.retain(|e| e.output != output);
-    }
-
-    /// Goes on until a moment. `each` is called after each step.
-    pub fn run(&mut self, until: f64, mut each: impl FnMut(&Circuit)) -> Result<(), Failure> {
-        // Moments that are this near are the same.
-        let near = 1e-15_f64.max(until.abs() * 4.0 * f64::EPSILON);
-        while until - self.circuit.time() > near {
-            let now = self.circuit.time();
-            let next = self.events.last().map_or(until, |e| e.at.min(until));
-            let next = self.brains.iter_mut().map(|b| b.next(now)).fold(next, f64::min);
-            if next - now > near {
-                let (chips, brains) = (&self.chips, &self.brains);
-                let crosses = |before: &[f64], now: &[f64]| {
-                    let senses = chips.iter().flat_map(Chip::senses);
-                    let senses = senses.chain(brains.iter().flat_map(Brain::senses));
-                    senses.filter_map(|s| s.crosses(before, now)).min_by(f64::total_cmp)
-                };
-                self.circuit.step(next, crosses)?;
-                each(&self.circuit);
-                self.look();
-            }
-            self.meet(near);
-            while let Some(e) = self.events.pop_if(|e| e.at <= self.circuit.time() + near) {
-                self.drive(e.output, e.drive);
-                if let Some([high, low]) = self.outputs[e.output].clock {
-                    let (after, next) = match e.drive {
-                        Drive::High => (high, Drive::Low),
-                        _ => (low, Drive::High),
-                    };
-                    self.plan(e.at + after, e.output, next);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Lets the chips see how their inputs are, and act on it.
-    fn look(&mut self) {
-        let now = self.circuit.time();
-        self.volts.clear();
-        self.volts.extend_from_slice(self.circuit.all_volts());
-        let mut changed = Vec::new();
-        for chip in &mut self.chips {
-            let mut has_changed = false;
-            let inputs = chip.inputs.iter_mut().filter_map(|i| match i {
-                Input::Senses(s) => Some(s),
-                Input::Always(_) => None,
-            });
-            for s in inputs.chain(&mut chip.power) {
-                has_changed |= s.look(&self.volts);
-            }
-            if !has_changed {
-                continue;
-            }
-            for (output, drive) in chip.outputs.clone().into_iter().zip(chip.react()) {
-                let Some(output) = output else { continue };
-                changed.push((now + chip.delay, output, drive));
-            }
-        }
-        for (at, output, drive) in changed {
-            self.forget(output);
-            if self.outputs[output].now != drive {
-                self.plan(at, output, drive);
-            }
-        }
-        for i in 0..self.brains.len() {
-            for (output, drive) in self.brains[i].look(now, &self.volts) {
-                self.drive(output, drive);
-            }
-        }
-    }
-
-    /// Brings processors and the circuit together where they have to meet.
-    fn meet(&mut self, near: f64) {
-        let now = self.circuit.time();
-        for i in 0..self.brains.len() {
-            for (output, drive) in self.brains[i].meet(now, near, self.circuit.all_volts()) {
-                self.drive(output, drive);
-            }
-        }
-    }
-}
