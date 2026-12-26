@@ -2,7 +2,7 @@
 //! to make and the coolest. All are placed and routed to the end, so what they are called is measured.
 
 use crate::build::{Built, How, Wish, build_with};
-use crate::doubts::About;
+use crate::doubts::{About, doubts};
 use crate::facts::Facts;
 use crate::making::{dearness, extras};
 use crate::smaller::{Heat, can_shrink};
@@ -12,6 +12,7 @@ use ecad_compute::{Compute, Watch};
 use ecad_library::Libraries;
 use ecad_roles::{Drawn, Roles};
 use ecad_schematic::Design;
+use ecad_sexpr::NodeId;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::path::Path;
@@ -46,6 +47,24 @@ impl Allowed {
     pub const NONE: Allowed = Allowed { small_parts: false, both_sides: false, fine: false, layers: false };
 }
 
+/// What boards are asked for.
+#[derive(Clone, Copy)]
+pub struct Ask<'a> {
+    pub form: Form,
+    pub allowed: Allowed,
+    /// A finished board of this schematic, which stands for the usual one. It is not made again, and what
+    /// it says about itself, such as its title block and its layers, is taken over.
+    pub begin: Option<&'a Board>,
+    /// Only smaller boards are wanted, as the others are known.
+    pub only_smaller: bool,
+}
+
+impl Default for Ask<'_> {
+    fn default() -> Self {
+        Ask { form: Form::default(), allowed: Allowed::ALL, begin: None, only_smaller: false }
+    }
+}
+
 pub struct Layout {
     /// A short name for it, also that of its folder.
     pub name: String,
@@ -53,6 +72,8 @@ pub struct Layout {
     pub aims: Vec<Aim>,
     pub built: Built,
     pub facts: Facts,
+    /// What was given up for it.
+    pub uses: Allowed,
     /// What sets it apart from the usual one, one thing each.
     pub why: Vec<String>,
     /// What about it costs extra.
@@ -87,6 +108,8 @@ struct Maker<'a> {
     libraries: &'a Libraries,
     project: &'a Path,
     folder: &'a Path,
+    /// The file that each board begins as.
+    blank: &'a str,
     compute: &'a Compute,
     watch: &'a Watch,
 }
@@ -109,17 +132,24 @@ impl Maker<'_> {
         }
         let update = ecad_update::Options::default();
         let wish = Wish { update: &update, anew: false, layers: plan.layers, how: plan.how, show: &|_| {} };
-        let board = Board::open_as(&file, BLANK)?;
+        let board = Board::open_as(&file, self.blank)?;
         let built = build_with(self.design, board, self.libraries, wish, self.compute, self.watch)?;
         let is_open = built.doubts.iter().any(|d| matches!(d.about, About::Connections | About::Outline));
         if self.watch.is_stopped() && is_open || plan.how.small && is_open {
             remove(&file)?;
             return Ok(None);
         }
-        let facts = Facts::of(&built.board, &Roles::with_hints(&built.board, &Drawn::of(self.design)));
         std::fs::write(&file, built.board.doc.write(Default::default()))?;
+        let mut layout = self.judged(&plan.name, built);
+        layout.uses.fine = plan.fine;
+        Ok(Some(layout))
+    }
+
+    fn judged(&self, name: &str, built: Built) -> Layout {
+        let facts = Facts::of(&built.board, &Roles::with_hints(&built.board, &Drawn::of(self.design)));
+        let uses = Allowed { small_parts: !built.swaps.is_empty(), ..Allowed::NONE };
         let extras = extras(&facts);
-        Ok(Some(Layout { name: plan.name.clone(), aims: Vec::new(), built, facts, why: Vec::new(), extras }))
+        Layout { name: name.into(), aims: Vec::new(), built, facts, uses, why: Vec::new(), extras }
     }
 }
 
@@ -133,31 +163,60 @@ fn remove(file: &Path) -> std::io::Result<()> {
     file.parent().map_or(Ok(()), std::fs::remove_dir)
 }
 
+/// An empty board with the page, the layers and the settings of this one.
+fn emptied(board: &Board) -> Result<String, Failure> {
+    let mut board = board.clone();
+    let doc = &board.doc;
+    let is_drawn = |n: &NodeId| {
+        let head = doc.head(*n).unwrap_or_default();
+        let is_item = ["footprint", "segment", "arc", "via", "zone", "group", "dimension", "image", "target"];
+        is_item.contains(&head) || ["gr_", "generated", "table", "barcode"].iter().any(|h| head.starts_with(h))
+    };
+    let drawn: Vec<NodeId> = doc.children(doc.root()).filter(is_drawn).collect();
+    board.edit("Empty", |e| e.delete(&drawn))?;
+    Ok(board.doc.write(Default::default()))
+}
+
 /// Makes boards of a schematic to choose from, each in a folder of its own below `folder`. `project` is
 /// the file of the schematic, with the rules beside it. `made` gets to see each board as soon as it is
 /// done. If `watch` is stopped, this gives those that are finished.
 pub fn layouts(
-    design: &Design, project: &Path, folder: &Path, libraries: &Libraries, form: Form, allowed: Allowed,
-    compute: &Compute, watch: &Watch, made: &mut dyn FnMut(&Layout),
+    design: &Design, project: &Path, folder: &Path, libraries: &Libraries, ask: Ask, compute: &Compute, watch: &Watch,
+    made: &mut dyn FnMut(&Layout),
 ) -> Result<Vec<Layout>, Failure> {
-    let maker = Maker { design, libraries, project, folder, compute, watch };
+    let Ask { form, allowed, begin, only_smaller } = ask;
+    let blank = begin.map_or(Ok(BLANK.to_owned()), emptied)?;
+    let maker = Maker { design, libraries, project, folder, blank: &blank, compute, watch };
     let how = How { form, ..How::default() };
-    let usual = Plan { name: "usual".into(), how, layers: None, fine: false };
-    let Some(first) = maker.make(&usual)? else { return Ok(Vec::new()) };
+    let mut usual = Plan { name: "usual".into(), how, layers: None, fine: false };
+    let first = match begin {
+        Some(board) => {
+            let (board, update) = (board.clone(), Default::default());
+            let doubts = doubts(&board, false);
+            let first = maker.judged("usual", Built { board, update, doubts, layers: None, swaps: Vec::new() });
+            usual.layers = Some(first.facts.layers);
+            first
+        }
+        None => match maker.make(&usual)? {
+            Some(first) => first,
+            None => return Ok(Vec::new()),
+        },
+    };
     made(&first);
     let heat = Heat::of(&first.built.board, &Roles::with_hints(&first.built.board, &Drawn::of(design)));
     let layers = first.facts.layers;
     let is_warm = first.facts.warmth.as_ref().is_some_and(|w| w.part.max(w.board) > WARM);
     let mut all = vec![first];
 
-    if layers > 2 && !watch.is_stopped() {
+    let goes_on = || !only_smaller && !watch.is_stopped();
+    if layers > 2 && goes_on() {
         if let Some(mut l) = maker.make(&Plan { name: "two-layers".into(), layers: Some(2), ..usual.clone() })? {
             l.why.push("2 copper layers".into());
             made(&l);
             all.push(l);
         }
     }
-    if is_warm && !watch.is_stopped() {
+    if is_warm && goes_on() {
         let how = How { cool: true, ..how };
         if let Some(mut l) = maker.make(&Plan { name: "cool".into(), how, ..usual.clone() })? {
             l.why.push("more room, and hot parts away from each other".into());
@@ -180,7 +239,7 @@ pub fn layouts(
             &|p| p.how.swaps = Some(&heat),
         ),
         (allowed.both_sides, BOTH, &|p| p.how.both_sides = true),
-        (allowed.fine, "tracks of 0.12 mm and vias of 0.45 mm", &|p| p.fine = true),
+        (allowed.fine && can_be_finer(project), "tracks of 0.12 mm and vias of 0.45 mm", &|p| p.fine = true),
         (allowed.layers, "two copper layers more", &|p| p.layers = Some(layers + 2)),
     ];
     let mut count = 1;
@@ -208,40 +267,52 @@ pub fn layouts(
             why.push(what.to_owned());
         }
         plan = next;
+        l.uses.both_sides = l.facts.on_back > all[0].facts.on_back;
+        l.uses.layers = l.facts.layers > layers;
         l.why.clone_from(&why);
         made(&l);
         all.push(l);
     }
-    name_aims(&mut all);
+    let aims = aims(&all.iter().map(|l| &l.facts).collect::<Vec<_>>());
+    all.iter_mut().zip(aims).for_each(|(l, aims)| l.aims = aims);
     Ok(all)
 }
 
-/// Says what each board is the best at.
-fn name_aims(all: &mut [Layout]) {
-    all[0].aims.push(Aim::Usual);
-    let least = |all: &[Layout], of: &dyn Fn(&Facts) -> f64| {
+/// Says what each board is the best at. The first one is the usual one.
+pub fn aims(all: &[&Facts]) -> Vec<Vec<Aim>> {
+    let mut out = vec![Vec::new(); all.len()];
+    let Some(&usual) = all.first() else { return out };
+    out[0].push(Aim::Usual);
+    let least = |of: &dyn Fn(&Facts) -> f64| {
         // Of equal ones the usual one, and only the most complete ones.
-        let open = all.iter().map(|l| l.facts.open).min().unwrap_or(0);
-        let fit = (0..all.len()).filter(|&i| all[i].facts.open <= open);
-        fit.min_by(|&a, &b| of(&all[a].facts).total_cmp(&of(&all[b].facts))).unwrap_or(0)
+        let open = all.iter().map(|f| f.open).min().unwrap_or(0);
+        let fit = (0..all.len()).filter(|&i| all[i].open <= open);
+        fit.min_by(|&a, &b| of(all[a]).total_cmp(&of(all[b]))).unwrap_or(0)
     };
-    let small = least(all, &|f| f.area);
-    all[small].aims.push(Aim::Smallest);
-    let cheap = least(all, &dearness);
-    let is_whole = all[0].facts.open <= all[cheap].facts.open;
-    let is_cheaper = !is_whole || dearness(&all[cheap].facts) < dearness(&all[0].facts) - CHEAPER;
-    let cheap = if is_cheaper { cheap } else { 0 };
-    all[cheap].aims.push(Aim::Cheapest);
+    out[least(&|f| f.area)].push(Aim::Smallest);
+    let cheap = least(&dearness);
+    let is_whole = usual.open <= all[cheap].open;
+    let is_cheaper = !is_whole || dearness(all[cheap]) < dearness(usual) - CHEAPER;
+    out[if is_cheaper { cheap } else { 0 }].push(Aim::Cheapest);
     let warm = |f: &Facts| f.warmth.as_ref().map_or(f64::INFINITY, |w| w.part.max(w.board));
-    let cool = least(all, &warm);
-    if warm(&all[0].facts) > WARM && warm(&all[0].facts).is_finite() {
-        let is_cooler = !is_whole || warm(&all[cool].facts) < warm(&all[0].facts) - COOLER;
-        all[if is_cooler { cool } else { 0 }].aims.push(Aim::Coolest);
+    let cool = least(&warm);
+    if warm(usual) > WARM && warm(usual).is_finite() {
+        let is_cooler = !is_whole || warm(all[cool]) < warm(usual) - COOLER;
+        out[if is_cooler { cool } else { 0 }].push(Aim::Coolest);
     }
+    out
+}
+
+/// Whether [`make_fine`] would change anything for a project.
+fn can_be_finer(project: &Path) -> bool {
+    let now = ecad_project::settings_beside(project).unwrap_or_else(|| json!({}));
+    let mut fine = now.clone();
+    make_fine(&mut fine);
+    fine != now
 }
 
 /// Lets tracks and vias be as small as [`FINE`] says. Classes that somebody made stay as they are.
-fn make_fine(settings: &mut Value) {
+pub fn make_fine(settings: &mut Value) {
     let (track, via, hole) = FINE;
     let set = |to: &mut Value, key: &str, value: f64, is_limit: bool| {
         let now = to[key].as_f64();

@@ -19,6 +19,6 @@ pub use facts::{Facts, Warmth};
 pub use files::{Output, files};
 pub use ground::add_ground;
 pub use layers::stacks;
-pub use layouts::{Aim, Allowed, Layout, layouts};
+pub use layouts::{Aim, Allowed, Ask, Layout, aims, layouts, make_fine};
 pub use ready::{Ready, is_open, marked, ready};
 pub use smaller::Swap;
