@@ -7,12 +7,16 @@ use ecad_library::Libraries;
 use ecad_scene::Source;
 use ecad_schematic::{Component, Variant};
 use ecad_sexpr::{Doc, Kind, NodeId, Style};
+use ecad_tune::Found;
 use ecad_update::{Options, Report};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// What a change is called that makes tracks longer.
+pub(crate) const LONGER: &str = "Match lengths";
 
 /// Which state of the board is on screen, and which one is in the file.
 #[derive(Default)]
@@ -139,6 +143,21 @@ impl Document {
         let new: Vec<Kept> = report.added.iter().map(|n| Kept::Node(*n)).collect();
         self.selection = self.found(&new);
         Ok(report)
+    }
+
+    /// Puts shapes that make tracks longer on the board, as a change of its own or as a part of the
+    /// last one.
+    pub(crate) fn put_shapes(&mut self, found: &Found, along: bool) -> Result<(), EditError> {
+        let kept = self.kept();
+        let done = found.store(Arc::make_mut(&mut self.board), LONGER, along);
+        if along {
+            self.versions.became_another();
+        } else {
+            self.versions.went_on();
+        }
+        self.redraw();
+        self.selection = self.found(&kept);
+        done.map(drop)
     }
 
     /// Goes on with a copy of the board that has one more change.

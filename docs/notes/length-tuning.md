@@ -1,11 +1,16 @@
 # Length tuning
 
-Makes tracks longer for signals that have to arrive together. The shapes are laid by `Tuner` in `crates/route/src/tune`, whole boards are planned in `crates/tune` (`ecad-tune`). As a command: `ecad tune BOARD`, or `ecad tune BOARD "DQ?" --to 34` (`crates/cli/src/tune.rs`).
+Makes tracks longer for signals that have to arrive together. The shapes are laid by `Tuner` in `crates/route/src/tune`, whole boards are planned in `crates/tune` (`ecad-tune`). In the window: the tool Lengths (L). As a command: `ecad tune BOARD`, or `ecad tune BOARD "DQ?" --to 34` (`crates/cli/src/tune.rs`).
 
 ## State
-- Done: accordion, trombone and sawtooth for single tracks and pairs, rounded or chamfered; KiCad's shapes are read, taken off and laid anew; whole boards by their rules (length, skew, skew in pairs, as length or time) and for pairs of fast buses that have no rule; nets that are named; the command.
-- Next: the tool in the window.
-- Not done: pushing others aside while a whole board is planned (nets that have a wanted length must be held then; a single `Tuner` can push); rules about net chains; groups such as the bytes of a memory that have no rule; making shorter what is too long.
+- Done: accordion, trombone and sawtooth for single tracks and pairs, rounded or chamfered; KiCad's shapes are read, taken off and laid anew; whole boards by their rules (length, skew, skew in pairs, as length or time) and for pairs of fast buses that have no rule; nets that are named; the command; the tool in the window.
+- Not done: pushing others aside while a whole board is planned (nets that have a wanted length must be held then; a single `Tuner` can push); rules about net chains; groups such as the bytes of a memory that have no rule; making shorter what is too long even when straight.
+
+## In the window
+- The tool shows the missing shape where the pointer is, and a click puts it down. Dragging along a track limits it to that stretch. A click on a shape takes it up. Digits type a length, Shift click copies the length of another track. S shape, W space, `,` `.` height, P push others, J next one that is off. "Match all" does the whole board in the background.
+- `Bench` (`crates/tune/src/bench.rs`) tunes one connection where a person points. `matcher.rs` of the app runs it on a thread of its own, with the board as it was when it started. So the thread ends with each change and starts anew; what was asked meanwhile is handed on. `beside.rs` is the part of this that the router's thread shares.
+- `matching.rs` is the tool and its panel. What it puts down and takes up again is one step to undo.
+- Ready after a change in 0.4 s on vme-wren and Jetson (release). A look then takes 14 ms (half of them), 48 ms (90%), 84 ms at most. `points_at_all_that_is_short` in `crates/tune/tests/bench.rs` measures this.
 
 ## How shapes are found
 - This is no port of KiCad's meander code. That lays one meander after another from the start and changes its height until the length fits.
@@ -16,6 +21,7 @@ Makes tracks longer for signals that have to arrive together. The shapes are lai
 ## What KiCad does that matters here
 - `fromTo` conditions measure the shortest way through copper that touches. A straight piece shorter than the track is wide, between two arcs, is jumped over there and does not count. So no shape has one (`wave::shortest`).
 - A clearance rule can hold only in an area. Then the distance is known only once the shape is drawn. The tuner learns larger ones from the last look (`learned`) and fits again.
+- Such a rule holds for a whole track that touches the area. The pieces that a shape leaves of it may touch it no longer and need more room. So `too_close` looks at them too, and leaves out only what was too close before.
 - KiCad leaves some tracks out of the members of its `(generated (type tuning_pattern) …)`. `bridge` in `saved.rs` finds what is missing before a shape is taken off.
 - KiCad opens no board where the `uuid` is not the first thing in a `generated` item.
 - We write the same `generated` items, with an extra `(shape "trombone")` or `(shape "sawtooth")`.
@@ -31,7 +37,7 @@ Makes tracks longer for signals that have to arrive together. The shapes are lai
 
 | Board | Connections | Right before | Right after | Time |
 | --- | --- | --- | --- | --- |
-| vme-wren (DDR4) | 126 | 89 | 124 | 12 s |
+| vme-wren (DDR4) | 126 | 89 | 124 | 7 s |
 | jetson-agx-thor-baseboard | 194 | 191 | 194 | 8 s |
 | CM5_MINIMA_3 | 28 | 26 | 28 | 0.14 s |
 

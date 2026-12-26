@@ -7,6 +7,8 @@ use crate::icons::Icon;
 use crate::input::{Cursor, Key};
 use crate::joins::Rewired;
 use crate::line::Line;
+use crate::matcher::How;
+use crate::matching::Matching;
 use crate::moving::{REST, Step};
 use crate::pages::{PAGE_GRID, Pages};
 use crate::parts::Held;
@@ -50,6 +52,8 @@ pub enum Tool {
     BoardText,
     /// Lays tracks and vias, and drags them.
     Track,
+    /// Makes tracks longer.
+    Lengths,
     /// The edge of the board, as a rectangle.
     Outline,
     /// An area of copper.
@@ -64,6 +68,8 @@ pub(crate) struct Drawing {
     pub sketch: Option<Sketch>,
     /// The track that is laid or dragged.
     pub laying: Option<Laying>,
+    /// Tracks that are made longer.
+    pub matching: Option<Matching>,
     /// The corners of a wire so far.
     points: Vec<Spot>,
     /// Where the pointer is, or what it has jumped to.
@@ -101,13 +107,16 @@ pub(crate) struct Habits {
     pub layer: Option<Layer>,
     /// How tracks are laid.
     pub ways: Ways,
+    /// How they are made longer.
+    pub longer: How,
     /// The last name that was given.
     name: String,
 }
 
 impl Default for Habits {
     fn default() -> Habits {
-        Habits { label: LabelKind::Local, layer: None, ways: Ways::default(), name: String::new() }
+        let (ways, longer) = (Ways::default(), How::default());
+        Habits { label: LabelKind::Local, layer: None, ways, longer, name: String::new() }
     }
 }
 
@@ -187,6 +196,7 @@ impl Drawing {
             part: None,
             sketch: None,
             laying: None,
+            matching: None,
             points: Vec::new(),
             at: None,
             wish: Wish { level: true, flip: false, back: pt(0, 0) },
@@ -208,6 +218,10 @@ impl Drawing {
         Drawing { laying: Some(laying), ..Drawing::new(Tool::Track) }
     }
 
+    pub fn matching(matching: Matching) -> Drawing {
+        Drawing { matching: Some(matching), ..Drawing::new(Tool::Lengths) }
+    }
+
     /// A tool that places this part.
     pub fn holding(tool: Tool, part: Held) -> Drawing {
         Drawing { part: Some(part), ..Drawing::new(tool) }
@@ -217,7 +231,7 @@ impl Drawing {
     pub fn is_busy(&self) -> bool {
         let drawn = self.sketch.as_ref().is_some_and(Sketch::is_busy)
             || self.laying.as_ref().is_some_and(|t| t.is_on);
-        let laid = self.laying.as_ref().is_some_and(|t| t.is_on);
+        let laid = self.matching.as_ref().is_some_and(Matching::is_busy);
         drawn || laid || !self.points.is_empty() || self.words.is_some()
     }
 
@@ -430,6 +444,9 @@ impl App {
         if tool == Tool::Track {
             return self.take_track(false);
         }
+        if tool == Tool::Lengths {
+            return self.take_lengths();
+        }
         let same = self.drawing.as_ref().is_some_and(|d| d.tool == tool && !d.once);
         if tool.is_for_boards() && !same {
             return self.take_sketch(tool);
@@ -470,6 +487,9 @@ impl App {
         {
             self.end_laying(laying, once);
         }
+        if let Some(matching) = had.as_ref().and_then(|d| d.matching.as_ref()) {
+            self.end_matching(matching);
+        }
         had.is_some()
     }
 
@@ -484,6 +504,10 @@ impl App {
         }
         if let Some(t) = &mut d.laying {
             t.clear();
+            self.changed.all();
+        }
+        if let Some(m) = &mut d.matching {
+            m.clear();
             self.changed.all();
         }
         if d.trial.take().is_some() {
@@ -542,6 +566,9 @@ impl App {
         }
         if self.laying().is_some() {
             return self.track_to(p);
+        }
+        if self.matching().is_some() {
+            return self.match_to(p);
         }
         let spot = self.spot(p);
         let Some(d) = &mut self.drawing else { return };
@@ -603,6 +630,9 @@ impl App {
         if self.laying().is_some() {
             return self.track_down(p);
         }
+        if self.matching().is_some() {
+            return self.match_down(p);
+        }
         self.draw_to(p);
         let Some(d) = &mut self.drawing else { return };
         let Some(at) = d.at else { return };
@@ -626,6 +656,9 @@ impl App {
         }
         if self.laying().is_some() {
             return self.track_up();
+        }
+        if self.matching().is_some() {
+            return self.match_up();
         }
         let Some(d) = self.drawing.as_mut().filter(|d| d.held) else { return };
         d.held = false;
@@ -743,7 +776,8 @@ impl App {
             }
             return true;
         }
-        let Some(d) = self.drawing.as_mut().filter(|d| d.sketch.is_none()) else { return false };
+        let is_plain = |d: &&mut Drawing| d.sketch.is_none() && d.matching.is_none();
+        let Some(d) = self.drawing.as_mut().filter(is_plain) else { return false };
         let bends = d.is_busy();
         match &mut d.part {
             Some(part) => part.turn(step),
@@ -761,6 +795,9 @@ impl App {
         }
         if self.laying().is_some() {
             return self.track_key(key);
+        }
+        if self.matching().is_some() {
+            return self.match_key(key);
         }
         let shift = self.ui.input.mods.shift;
         let Some(d) = &mut self.drawing else { return false };
@@ -810,6 +847,9 @@ impl App {
         if self.laying().is_some() {
             return self.track_mark();
         }
+        if self.matching().is_some() {
+            return self.match_mark();
+        }
         let spot = match &self.drawing {
             Some(d) if d.part.is_some() => d.at.filter(Spot::joins),
             Some(d) if d.words.is_none() => d.at,
@@ -845,6 +885,9 @@ impl App {
         }
         if d.laying.is_some() {
             return self.track_note();
+        }
+        if d.matching.is_some() {
+            return Some(self.match_note());
         }
         let words = match (d.tool, d.is_busy()) {
             (Tool::Wire, false) => "Wire   Click where it starts   Esc puts the tool away",
@@ -1034,6 +1077,7 @@ impl App {
         ];
         let for_boards = [
             (Icon::Track, Tool::Track, Command::Track, "Track"),
+            (Icon::Lengths, Tool::Lengths, Command::Lengths, "Lengths"),
             (Icon::Outline, Tool::Outline, Command::Outline, "Board edge"),
             (Icon::Zone, Tool::Zone, Command::Zone, "Filled area"),
             (Icon::Line, Tool::Line, Command::Line, "Line"),

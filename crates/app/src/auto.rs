@@ -123,7 +123,7 @@ impl App {
 
     /// Seconds until its progress is to be drawn again.
     pub(crate) fn time_to_count(&self) -> Option<f64> {
-        self.auto.running.is_some().then_some(0.1)
+        (self.auto.running.is_some() || self.is_matching_all()).then_some(0.1)
     }
 
     pub(crate) fn look_at_auto(&mut self) {

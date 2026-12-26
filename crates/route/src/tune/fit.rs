@@ -3,12 +3,14 @@
 
 use super::room::{Room, Side};
 use super::wave::{self, Bump, TOOTH, Turns, accordion, gain, sawtooth, trombone};
-use ecad_geom::Vec2;
+use ecad_geom::{Pt, Vec2};
 
 /// The room is looked at in pieces of this part of the distance between two legs.
 pub const FINE: usize = 8;
 /// Closer than this is as good as wanted, in nm.
 pub const EXACT: f64 = 50.0;
+/// Two places that are not further apart are the same for a pointer.
+const SAME: f64 = 10_000.0;
 
 /// Where the shape should be, if there is a choice.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -17,6 +19,8 @@ pub enum Near {
     #[default]
     Middle,
     End,
+    /// Where the pointer is. That counts for more than how low the shape gets.
+    At(Pt),
 }
 
 /// What a shape has to keep to. All in nm.
@@ -41,12 +45,23 @@ pub struct Fit {
     pub gain: f64,
     /// How far it goes from the line.
     pub height: f64,
+    /// How far it is from the pointer, if there is one.
+    pub away: f64,
 }
 
 impl Fit {
     fn new(way: Vec<Vec2>, turns: &Turns) -> Fit {
         let height = way.iter().map(|p| p.y.abs()).fold(0.0, f64::max);
-        Fit { gain: gain(&way, turns), way, height }
+        Fit { gain: gain(&way, turns), way, height, away: 0.0 }
+    }
+
+    fn placed(self, room: &Room, near: Near) -> Fit {
+        let ends = self.way.first().zip(self.way.last()).map(|(a, b)| (a.x, b.x));
+        let away = match (near, ends) {
+            (Near::At(_), Some((from, to))) => far(room, from, to, near),
+            _ => 0.0,
+        };
+        Fit { away, ..self }
     }
 
     /// How much of the line it takes.
@@ -61,6 +76,7 @@ impl Fit {
     /// Whether it is the better one of two that both are enough, or both are not.
     pub fn beats(&self, other: &Fit, add: f64) -> bool {
         match (self.is_enough(add), other.is_enough(add)) {
+            (true, true) if (self.away - other.away).abs() > SAME => self.away < other.away,
             (true, true) => (self.way.len(), self.height) < (other.way.len(), other.height),
             (true, false) => true,
             (false, true) => false,
@@ -91,6 +107,10 @@ fn far(room: &Room, from: f64, to: f64, near: Near) -> f64 {
         Near::Start => from,
         Near::Middle => ((from + to) / 2.0 - room.base.length / 2.0).abs(),
         Near::End => room.base.length - to,
+        Near::At(p) => {
+            let p = room.base.place(p.vec());
+            ((from + to) / 2.0 - p.x).hypot(p.y)
+        }
     }
 }
 
@@ -132,7 +152,8 @@ pub fn fit_accordion(room: &Room, limits: &Limits, add: f64) -> Option<Fit> {
     }
     let count = windows.iter().map(|w| w.1 - w.0).min()?;
     let mut best: Option<(Fit, f64)> = None;
-    for &(from, to) in windows.iter().filter(|w| w.1 - w.0 == count) {
+    let is_led = matches!(limits.near, Near::At(_));
+    for &(from, to) in windows.iter().filter(|w| is_led || w.1 - w.0 == count) {
         let row = &bumps[from..to];
         let total = |height: f64| gain(&build(row, height), &limits.turns);
         if total(limits.least) > add + EXACT {
@@ -140,9 +161,12 @@ pub fn fit_accordion(room: &Room, limits: &Limits, add: f64) -> Option<Fit> {
         }
         let fit =
             Fit::new(build(row, solve(limits.least, limits.height, add, total)), &limits.turns);
-        let away = far(room, row[0].from, row[count - 1].to, limits.near);
+        let away = far(room, row[0].from, row[row.len() - 1].to, limits.near);
         let is_best = best.as_ref().is_none_or(|(b, other)| {
             let slack = limits.space / 20.0;
+            if is_led && (away - other).abs() > slack {
+                return away < *other;
+            }
             fit.height < b.height - slack || fit.height < b.height + slack && away < *other
         });
         if is_best {
@@ -150,7 +174,7 @@ pub fn fit_accordion(room: &Room, limits: &Limits, add: f64) -> Option<Fit> {
         }
     }
     if let Some((fit, _)) = best {
-        return Some(fit);
+        return Some(fit.placed(room, limits.near));
     }
     // One bump less is too little and one more too much, so take what comes closest from below.
     let row = |w: &(usize, usize)| {
@@ -265,8 +289,11 @@ pub fn fit_trombone(room: &Room, limits: &Limits, add: f64) -> Option<Fit> {
                 let build = |long: f64| {
                     let from = match limits.near {
                         Near::Start => from,
-                        Near::Middle => {
-                            let middle = room.base.length / 2.0;
+                        Near::Middle | Near::At(_) => {
+                            let middle = match limits.near {
+                                Near::At(p) => room.base.place(p.vec()).x,
+                                _ => room.base.length / 2.0,
+                            };
                             (middle - long / 2.0).min(to - long).max(from)
                         }
                         Near::End => to - long,
@@ -282,7 +309,8 @@ pub fn fit_trombone(room: &Room, limits: &Limits, add: f64) -> Option<Fit> {
                 } else {
                     solve(least, to - from, add, total)
                 };
-                best = better(best, Some(Fit::new(build(long), &limits.turns)), add);
+                let fit = Fit::new(build(long), &limits.turns).placed(room, limits.near);
+                best = better(best, Some(fit), add);
             }
         }
         if best.as_ref().is_some_and(|b| b.is_enough(add)) {
@@ -330,7 +358,7 @@ pub fn fit_sawtooth(room: &Room, limits: &Limits, add: f64) -> Option<Fit> {
             best = Some((fit, away));
         }
     }
-    best.map(|b| b.0)
+    best.map(|b| b.0.placed(room, limits.near))
 }
 
 #[cfg(test)]
@@ -416,6 +444,27 @@ mod tests {
         let up = Limits { side: Some(Side::Left), ..limits() };
         let fit = fit_trombone(&room, &up, 20.0 * MM).unwrap();
         assert!(fit.is_enough(20.0 * MM) && fit.way.iter().all(|p| p.y >= 0.0));
+    }
+
+    #[test]
+    fn it_comes_to_the_pointer() {
+        let room = room(40.0);
+        for x in [8.0, 20.0, 31.0] {
+            let at = pt((x * MM) as Nm, (0.5 * MM) as Nm);
+            let led = Limits { near: Near::At(at), ..limits() };
+            let fits = [
+                fit_accordion(&room, &led, 10.0 * MM),
+                fit_trombone(&room, &led, 10.0 * MM),
+                fit_sawtooth(&room, &Limits { height: 0.2 * MM, ..led }, 0.8 * MM),
+            ];
+            for (i, fit) in fits.into_iter().enumerate() {
+                let fit = fit.unwrap();
+                let middle = (fit.way[0].x + fit.way[fit.way.len() - 1].x) / 2.0;
+                // Teeth are 1.6 mm apart here.
+                assert!((middle - x * MM).abs() <= 0.8 * MM, "{i} at {x}: {middle}");
+                assert!(fit.away < MM, "{}", fit.away);
+            }
+        }
     }
 
     #[test]

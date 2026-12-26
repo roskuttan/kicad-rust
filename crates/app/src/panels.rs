@@ -319,7 +319,8 @@ impl App {
             None if self.in_space() => self.space_panel_height(),
             None => self.stack_height(),
         };
-        let lays = self.laying().is_some() && !self.is_dragging_copper();
+        let matches = self.matching().is_some();
+        let lays = matches || self.laying().is_some() && !self.is_dragging_copper();
         let auto = !doc.is_schematic()
             && !lays
             && self.shows_auto()
@@ -338,7 +339,9 @@ impl App {
             if list > 0.0 {
                 self.ui.fill(rest.cut_top(1.0), 0.0, theme::GROUND);
             }
-            if lays {
+            if matches {
+                self.lengths_panel(rest);
+            } else if lays {
                 self.track_panel(rest);
             } else if layouts {
                 self.layouts_panel(rest);

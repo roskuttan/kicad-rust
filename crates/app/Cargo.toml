@@ -52,6 +52,7 @@ ecad-shape.workspace = true
 ecad-signal.workspace = true
 ecad-space.workspace = true
 ecad-trace.workspace = true
+ecad-tune.workspace = true
 ecad-update.workspace = true
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 bytemuck = { version = "1", features = ["derive"] }
