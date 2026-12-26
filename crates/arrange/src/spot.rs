@@ -71,8 +71,8 @@ impl Taken {
 }
 
 /// Finds places where a part is in nobody's way, the best ones for its short connections. `rate`
-/// says what a place costs. `mates` move along, each one in its own
-/// channel, which may be turned.
+/// says what a place costs. `mates` move along, each one in its
+/// own channel, which may be turned.
 fn free_places(state: &mut State, i: usize, mates: &[(u32, u8)], poses: &[u8], rate: impl Fn(&State, Place) -> f64) -> Vec<(f64, Place)> {
     let problem = state.problem;
     let bounds = problem.region.bounds;

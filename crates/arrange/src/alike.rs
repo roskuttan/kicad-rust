@@ -17,7 +17,8 @@ pub fn along(old: Place, by: Pt, pose: u8, quarters: u8) -> Place {
     Place { at: old.at + by, pose: (pose & 4) | ((pose + quarters) & 3) }
 }
 
-/// The same circuit several times, from a sheet that the schematic uses more than once.
+/// The same circuit several times, from a sheet that the schematic uses more than once, or found by
+/// `circuits.rs`.
 #[derive(Clone, Debug)]
 pub struct Team {
     /// For each time, its parts. The same place in each list is the same part of the circuit.
