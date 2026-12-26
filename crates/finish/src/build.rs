@@ -86,6 +86,9 @@ pub fn build(
     watch.begin("filling the copper areas");
     let poured = ecad_fill::refill(board.clone());
     board.edit("Fill zones", |e| poured.store(e))?;
+    if !board.zones.is_empty() {
+        crate::spokes::mend(&mut board)?;
+    }
 
     watch.begin("checking the board");
     let missing = missing_parts(&update);
