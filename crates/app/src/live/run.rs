@@ -54,6 +54,8 @@ pub(crate) enum Order {
     Say(u32, String),
     /// Changes the router around it.
     Wifi(Wifi),
+    /// Lets this computer join the network that a chip opens.
+    Visit(u32),
     /// Seconds on the board for each second at the wall. 0 stops it.
     Pace(f64),
 }
@@ -418,6 +420,7 @@ impl Runner {
             }
             Order::Say(part, text) => self.live.say(part, text.as_bytes()),
             Order::Wifi(settings) => self.live.set_wifi(settings),
+            Order::Visit(part) => drop(self.live.visit(Some(part))),
             Order::Pace(_) => {}
         }
     }

@@ -91,8 +91,15 @@ fn queue(q: u32) -> u32 {
 }
 
 impl Parts {
+    /// The middle of its channel. With twice the width it listens around the middle of both halves, and
+    /// this is that of the first one.
     pub(super) fn megahertz(&self) -> u16 {
-        2400 + (self.get(0x600A_00C0) >> 7 & 127) as u16
+        let middle = 2400 + (self.get(0x600A_00C0) >> 7 & 127) as u16;
+        match self.get(MAC + 0x400) & 3 {
+            1 => middle + 10,
+            2 => middle.saturating_sub(10),
+            _ => middle,
+        }
     }
 
     fn plan_air(&mut self, now: u64) {
@@ -206,9 +213,11 @@ impl Parts {
     fn protected(&self, bytes: &[u8]) -> Option<Vec<u8>> {
         let head = ccmp::head_of(bytes);
         let slot = bytes.get(head + 3)? >> 6;
-        let whose =
-            if bytes[4] & 1 != 0 && bytes[1] & 1 == 0 { &bytes[10..16] } else { &bytes[4..10] };
-        let key = self.key_for(whose, slot.into())?;
+        let is_to_all = bytes[4] & 1 != 0 && bytes[1] & 1 == 0;
+        let whose = if is_to_all { &bytes[10..16] } else { &bytes[4..10] };
+        // That of a network that it opens itself stands under the address of all.
+        let of_all = || self.key_for(&[0xFF; 6], slot.into()).filter(|_| is_to_all);
+        let key = self.key_for(whose, slot.into()).or_else(of_all)?;
         let body = bytes.get(head + 8..bytes.len() - 8)?;
         let plain = [&bytes[..head], body].concat();
         Some(ccmp::protect(&key, &plain, ccmp::number_of(bytes)?, slot))

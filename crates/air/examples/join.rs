@@ -1,5 +1,5 @@
 //! Runs a program on an ESP32-C6 without a board, beside a router, and shows what goes over the air:
-//! `join flash.bin [seconds] [frames] [internet] [real]`.
+//! `join flash.bin [seconds] [frames] [internet] [phone] [real]`.
 
 use ecad_air::{World, net::Net, router::Settings};
 use ecad_mcu::{Esp, Stop};
@@ -32,7 +32,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             esp.catch(frame);
         }
-        esp.meet(world.router.networks.iter().map(|n| n.mac).collect());
+        if has("phone") && world.phone.step().is_none() && let Some(open) = world.phone.open.first() {
+            let (mac, words) = (open.mac, esp.passwords(&open.name));
+            eprintln!("The phone joins {}, passwords {words:?}", String::from_utf8_lossy(&open.name));
+            world.phone.join(Some(mac), words, until);
+        }
+        esp.meet(world.macs().collect());
         let ahead = until - begun.elapsed().as_secs_f64();
         if has("real") && ahead > 0.0 {
             std::thread::sleep(std::time::Duration::from_secs_f64(ahead));

@@ -3,7 +3,7 @@
 use crate::bench::{hertz, known, seconds, table, volts};
 use ecad_bench::{
     Bench, Doing, Drive, Joins, Likeness, Live, Loose, Processor, Screen, Settings, Sort, Told, Touch, Trace,
-    Turning, Wifi, Wireless, Work, amps, programs_near, open_firmware, three,
+    Turning, Visit, Wifi, Wireless, Work, amps, programs_near, open_firmware, three,
 };
 use ecad_board::{Board, NetId};
 use ecad_roles::Roles;
@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 /// How long the board runs at first, and at the end to see what goes on.
 const SETTLES: f64 = 0.1;
 const LOOKS: f64 = 0.1;
+/// How long the network of a board may take to come, in seconds.
+const PATIENCE: f64 = 15.0;
 
 struct Names<'a> {
     board: &'a Board,
@@ -183,7 +185,19 @@ fn wireless(names: &Names, live: &Live, w: &Wireless) -> Vec<String> {
             lines
         }
     };
-    lines.extend(w.own.iter().map(|own| format!("{name} opens a Wi-Fi network of its own, \"{own}\"")));
+    if let Some(own) = &w.own {
+        lines.push(format!("{name} opens a Wi-Fi network of its own, \"{}\"", own.name));
+        lines.extend(match own.visit {
+            Visit::Not => Some("The step join lets this computer join it, and so opens its web page".into()),
+            Visit::Never => Some("It only lets in who can do WPA3, and that isn't simulated yet".into()),
+            Visit::Wrong => Some("This computer can't join it: its password wasn't found in the program".into()),
+            Visit::Comes => None,
+            Visit::In { address, page: Some(page) } => Some(format!(
+                "This computer has joined it. The board is {address} there, its web page is at http://127.0.0.1:{page} while the board runs"
+            )),
+            Visit::In { address, page: None } => Some(format!("This computer has joined it. The board is {address} there")),
+        });
+    }
     lines
 }
 
@@ -245,6 +259,21 @@ fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
             ["wait", time, rest @ ..] => {
                 let time = ecad_roles::value::number(time).ok_or("wait for how many seconds?")?;
                 live.run(time)?;
+                rest
+            }
+            ["join", rest @ ..] => {
+                let from = live.time();
+                let opens = |w: &Wireless| w.own.is_some().then_some(w.part);
+                let part = loop {
+                    if let Some(part) = live.wireless().iter().find_map(opens) {
+                        break part;
+                    }
+                    if live.time() - from > PATIENCE {
+                        return Err("the board opens no Wi-Fi network that one could join".into());
+                    }
+                    live.run(LOOKS)?;
+                };
+                live.visit(Some(part));
                 rest
             }
             ["serve", rest @ ..] => {

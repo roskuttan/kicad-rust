@@ -125,11 +125,6 @@ impl Router {
         }
     }
 
-    /// The addresses at which it hears.
-    pub fn macs(&self) -> impl Iterator<Item = Mac> {
-        self.networks.iter().map(|n| n.mac)
-    }
-
     fn send(&mut self, mut bytes: Vec<u8>, network: usize, at: f64) {
         self.order = self.order.wrapping_add(16);
         bytes[22..24].copy_from_slice(&self.order.to_le_bytes());

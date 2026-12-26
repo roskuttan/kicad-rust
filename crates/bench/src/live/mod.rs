@@ -19,7 +19,7 @@ mod web;
 mod wired;
 mod world;
 
-pub use air::{Joins, Wireless};
+pub use air::{Joins, Own, Visit, Wireless};
 pub use ecad_air::Settings as Wifi;
 pub use find::{is_program, programs_near};
 pub use hands::Touch;

@@ -8,7 +8,7 @@ use crate::document::Document;
 use crate::line::Line;
 use crate::theme;
 use crate::ui::{Area, Side, Ui, id, text};
-use ecad_bench::{Joins, Wifi, Wireless};
+use ecad_bench::{Joins, Own, Visit, Wifi, Wireless};
 
 /// What is on the air around the board.
 #[derive(Clone, PartialEq, Default, Debug)]
@@ -67,7 +67,7 @@ impl Live {
             Joins::Joined { name, address, .. } => (format!("in {name}"), *address),
             Joins::Wrong(_) => ("wrong password".into(), None),
             Joins::Not(Some(wanted)) => (format!("looks for {wanted}"), None),
-            Joins::Not(None) if chip.own.is_some() => ("has a network of its own".into(), None),
+            Joins::Not(None) if chip.own.is_some() => ("looks for no other network".into(), None),
             Joins::Not(None) => ("in no network".into(), None),
         };
         if let Some(address) = address {
@@ -102,7 +102,48 @@ impl Live {
             _ => {}
         }
         if let Some(own) = &chip.own {
-            note(ui, at, y, &format!("The program opens a network of its own, {own}."));
+            self.own_network(ui, at, y, chip.part, &name, own);
+        }
+    }
+
+    /// A network that the program opens, and the way to its web page.
+    fn own_network(&mut self, ui: &mut Ui, at: Area, y: &mut f32, part: u32, name: &str, own: &Own) {
+        let words = match own.visit {
+            Visit::Never => format!(
+                "The program opens a network of its own, {}. It only lets in who can do WPA3, and that \
+                 isn't simulated yet.",
+                own.name
+            ),
+            Visit::Wrong => format!(
+                "The program opens a network of its own, {}. Its password wasn't found in the program.",
+                own.name
+            ),
+            Visit::Comes => format!("This computer joins {}, the network of {name}.", own.name),
+            Visit::In { address, .. } => {
+                format!("This computer has joined {}. {name} is {address} there.", own.name)
+            }
+            Visit::Not => format!("The program opens a network of its own, {}.", own.name),
+        };
+        note(ui, at, y, &words);
+        if self.visits == Some(part)
+            && let Visit::In { page: Some(port), .. } = own.visit
+        {
+            self.visits = None;
+            self.opens = Some(format!("http://127.0.0.1:{port}"));
+        }
+        let label = match own.visit {
+            Visit::Not => "Join it and open its web page",
+            Visit::In { page: Some(_), .. } => "Open its web page",
+            _ => return,
+        };
+        let row = Area::new(at.x, *y, at.w, theme::BUTTON).inset(14.0, 0.0);
+        *y += theme::BUTTON + GAP;
+        self.mark(ui, format!("join {name}"), row);
+        if ui.side_button(&format!("join {name}"), row, label) {
+            self.visits = Some(part);
+            if own.visit == Visit::Not {
+                self.send(Order::Visit(part));
+            }
         }
     }
 

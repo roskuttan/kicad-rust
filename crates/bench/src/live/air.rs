@@ -3,6 +3,7 @@
 use super::Live;
 use ecad_air::frames::{self, Mac};
 use ecad_air::net::Net;
+use ecad_air::phone::{Open, Step};
 use ecad_air::{Settings, World};
 use std::net::Ipv4Addr;
 use std::sync::Arc;
@@ -27,8 +28,6 @@ struct Talker {
     part: u32,
     mac: Mac,
     looks_for: Option<String>,
-    /// The name of a network that it opens itself.
-    own: Option<String>,
 }
 
 /// How a chip gets on with Wi-Fi.
@@ -36,8 +35,27 @@ struct Talker {
 pub struct Wireless {
     pub part: u32,
     pub does: Joins,
-    /// The name of a network that it opens itself.
-    pub own: Option<String>,
+    /// A network that it opens itself.
+    pub own: Option<Own>,
+}
+
+/// A network that a board opens.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Own {
+    pub name: String,
+    pub visit: Visit,
+}
+
+/// How far this computer is with joining it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Visit {
+    Not,
+    /// It only lets in who can do WPA3, which isn't simulated.
+    Never,
+    Comes,
+    /// The password wasn't found in the program.
+    Wrong,
+    In { address: Ipv4Addr, page: Option<u16> },
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -59,7 +77,35 @@ fn shown(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
 }
 
+fn visit(world: &World, open: &Open) -> Visit {
+    let step = world.phone.step().filter(|s| s.0 == open.mac).map(|s| s.1);
+    let home = || world.net.homes.iter().find(|h| h.mac == open.mac);
+    match step {
+        None if open.is_new => Visit::Never,
+        None => Visit::Not,
+        Some(Step::Wrong) => Visit::Wrong,
+        Some(Step::Joined) => home().map_or(Visit::Comes, |h| Visit::In { address: h.address, page: h.page }),
+        Some(_) => Visit::Comes,
+    }
+}
+
 impl Live {
+    /// This computer joins the network that a chip opens, or leaves it. False if there is none.
+    pub fn visit(&mut self, part: Option<u32>) -> bool {
+        let now = self.time();
+        let Some(world) = &mut self.air.world else { return false };
+        let Some(part) = part else {
+            world.visit(None, Vec::new(), now);
+            return true;
+        };
+        let own = |o: &&Open| self.air.talkers.iter().any(|t| t.part == part && t.mac == o.mac);
+        let Some(open) = world.phone.open.iter().find(own).cloned() else { return false };
+        let brain = self.host.world.brains.iter().find(|b| b.part == part);
+        let passwords = brain.map_or(Vec::new(), |b| b.passwords(&open.name));
+        world.visit(Some(open.mac), passwords, now);
+        true
+    }
+
     /// Whether a chip on the board uses Wi-Fi, or did.
     pub fn has_wifi(&self) -> bool {
         self.air.world.is_some()
@@ -106,7 +152,8 @@ impl Live {
             } else {
                 Joins::Not(own().find_map(|t| t.looks_for.clone()))
             };
-            Wireless { part, does, own: own().find_map(|t| t.own.clone()) }
+            let open = world.phone.open.iter().find(|o| own().any(|t| t.mac == o.mac));
+            Wireless { part, does, own: open.map(|o| Own { name: shown(&o.name), visit: visit(world, o) }) }
         };
         brains.map(|b| of(b.part)).collect()
     }
@@ -158,7 +205,7 @@ impl Live {
             world.router.guests.retain(|g| g.mac != t.mac);
         }
         air.talkers.retain(|t| !gone(t));
-        let near = world.router.macs().chain(air.talkers.iter().map(|t| t.mac));
+        let near = world.macs().chain(air.talkers.iter().map(|t| t.mac));
         let near: Arc<[Mac]> = near.collect();
         for brain in brains.iter_mut() {
             brain.near(&near);
@@ -179,17 +226,15 @@ impl Hears for Vec<Talker> {
         let mac = frames::mac(&b[10..]);
         let known = self.iter().position(|t| t.mac == mac);
         let k = known.unwrap_or_else(|| {
-            self.push(Talker { part, mac, looks_for: None, own: None });
+            self.push(Talker { part, mac, looks_for: None });
             self.len() - 1
         });
         let name = |from: usize| {
             let name = frames::find(b.get(from..)?, 0)?;
             (!name.is_empty()).then(|| shown(name))
         };
-        match b[0] {
-            frames::ASK => self[k].looks_for = name(24).or(self[k].looks_for.take()),
-            frames::BEACON => self[k].own = name(36),
-            _ => {}
+        if b[0] == frames::ASK {
+            self[k].looks_for = name(24).or(self[k].looks_for.take());
         }
     }
 }

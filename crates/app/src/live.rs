@@ -102,6 +102,8 @@ pub struct Live {
     typing: Option<(Typed, Line)>,
     /// What the router around the board is told.
     wifi: Wifi,
+    /// The chip whose network is joined, to open its page then.
+    visits: Option<u32>,
     /// An address that the browser is to open.
     opens: Option<String>,
     grab: Option<Grab>,
@@ -146,6 +148,7 @@ impl Default for Live {
             typing: None,
             wifi: Wifi::default(),
             opens: None,
+            visits: None,
             grab: None,
             pressed: None,
             holds: None,

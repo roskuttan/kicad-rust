@@ -105,6 +105,11 @@ ecad: tools for KiCad boards and schematics
       pull J1  plug J1          a cable or battery
       say \"text\\n\"           type something to the serial port of the processor
       wait 0.2                  so many seconds between the steps
+      serve                     let it run at its real pace until Ctrl+C, so that a browser can open
+                                its web page; serve 60 for a minute
+      join                      join the Wi-Fi network that the board opens itself
+      --wifi NAME  --password TEXT  another router than the one that the program looks for
+      --internet                let the program reach the internet
       --program [U1=]FILE.hex   the program of a processor (ATmega328P, STM32F103, ESP32-C6), also
                                 .elf or .bin. Without it, the newest one near the board is taken
       --watch A,B               only these nets; --table FILE.csv: save what they do
