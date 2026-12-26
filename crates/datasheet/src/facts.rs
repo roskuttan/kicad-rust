@@ -367,6 +367,14 @@ const RULES: &[Rule] = &[
         1e7,
     ),
     rule(
+        "duty_max",
+        Unit::Part,
+        &["MAXIMUM DUTY CYCLE", "MAX DUTY CYCLE", "MAXIMUM DUTY", "DUTY CYCLE MAXIMUM", "DMAX"],
+        &["MINIMUM", "GATE"],
+        0.3,
+        1.0,
+    ),
+    rule(
         "ilim",
         Unit::Ampere,
         &[
@@ -779,7 +787,7 @@ fn is_for(way: &str, key: &str) -> bool {
     const LINE: &[&str] = &["ilim", "tplh", "tphl"];
     const POWER: &[&str] = &["iout", "vfb", "uvlo_up", "uvlo_down", "ilim", "start", "ron", "drop"];
     const POWER_CONTROL: &[&str] = &["vfb", "uvlo_up", "uvlo_down", "start"];
-    const COIL: &[&str] = &["fsw", "ron_high", "ron_low"];
+    const COIL: &[&str] = &["fsw", "ron_high", "ron_low", "duty_max"];
     let more: &[&[&str]] = match way {
         "opamp" | "instrument" | "currentsense" => &[AMP],
         "comparator" => &[AMP, LINE],
@@ -914,6 +922,10 @@ pub fn facts(figures: &[Figure], way: &'static str, part: &str, others: &[String
                 "EACH AMPLIFIER",
                 "EACH CHANNEL",
                 "PER DRIVER",
+                "CURRENT AMPLIFIER",
+                "CURRENT AMP",
+                "CURRENT CHANNEL",
+                "CURRENT COMPARATOR",
             ]
             .iter()
             .any(|w| has(&all, w));
@@ -923,6 +935,9 @@ pub fn facts(figures: &[Figure], way: &'static str, part: &str, others: &[String
             let values = [f.min, f.typical, f.max];
             let is_real = values.iter().flatten().all(|v| (r.from..=r.to).contains(&v.abs()));
             let given: Vec<f64> = values.iter().flatten().copied().collect();
+            // Most are never below nothing: `-7.5` is the current out of the lower supply.
+            let is_signed = ["vos", "ib", "iout", "ilim", "vil", "psrr"].contains(&r.key);
+            let is_real = is_real && (is_signed || given.iter().all(|v| *v >= 0.0));
             if !is_real || !given.windows(2).all(|w| w[0] <= w[1]) {
                 continue;
             }

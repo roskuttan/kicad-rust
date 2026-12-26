@@ -414,7 +414,19 @@ fn kinds(part: &mut Part) {
                 .any(|s| is_numbered(name, s) && (name != "NC" || is_single));
         // The end of a coil is driven by the part, or by transistors beside it.
         let is_coil = ["PHASE", "LX", "SW"].iter().any(|s| is_numbered(name, s))
-            && matches!(pin.kind, Kind::Input | Kind::Output);
+            && matches!(pin.kind, Kind::Input | Kind::Output | Kind::PowerIn);
+        // The capacitor above a coil is fed by the part itself.
+        let is_boot = ["BST", "BOOT", "CBOOT"].iter().any(|s| is_numbered(name, s));
+        // `800mV` is tied to ground or left open to choose a voltage.
+        let is_step = name.strip_suffix('V').is_some_and(|n| {
+            let n = n.strip_suffix(['m', 'M']).unwrap_or(n);
+            n.starts_with(|c: char| c.is_ascii_digit()) && n.parse::<f64>().is_ok()
+        });
+        // `SNS` measures the voltage at the load.
+        if ["SNS", "VSNS", "SENSE"].contains(&name.as_str()) && pin.kind == Kind::Output {
+            pin.kind = Kind::Input;
+            pin.side = None;
+        }
         let first = pin.description.trim_start().to_lowercase();
         let is_channel = ["source", "drain"].iter().any(|w| first.starts_with(w))
             && !matches!(pin.kind, Kind::PowerIn | Kind::PowerOut);
@@ -432,7 +444,7 @@ fn kinds(part: &mut Part) {
             && name
                 .starts_with(|c: char| c.is_alphabetic() && !"qy".contains(c.to_ascii_lowercase()))
             && matches!(pin.kind, Kind::Input | Kind::Output | Kind::TriState);
-        if is_contact || is_coil || is_channel || is_guess {
+        if is_contact || is_coil || is_channel || is_guess || is_boot || is_step {
             pin.kind = Kind::Passive;
             pin.side = None;
         }

@@ -5,7 +5,7 @@ use crate::facts;
 use crate::outline::{self, Outline};
 use crate::page::Page;
 use crate::part::{self, Part, Sure};
-use crate::sold::Sold;
+use crate::sold::{self, Sold};
 use crate::standard;
 use ecad_package::{Density, Form, Kind, Made, MadeSymbol, Pin, Symbol, match_pads};
 
@@ -414,8 +414,10 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                         || kind.is_none_or(|k| families.iter().any(|f| is_family(f.0, k.0)))
                 })
                 .collect();
-            // Another product of this sheet has this number of pins.
-            let is_other = list.iter().any(|s| s.is_of(name)) && sold.is_empty();
+            // Another product of this sheet has this number of pins, if the list is whole.
+            let orders = list.iter().filter(|s| s.is_of(name)).count();
+            let is_whole = orders < sold::SAMPLE;
+            let is_other = is_whole && orders > 0 && sold.is_empty();
             if is_other && !is_named {
                 continue;
             }
@@ -453,7 +455,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                     ));
                 }
                 if let Some(o) = o {
-                    look_up(&mut r, o, &sold);
+                    look_up(&mut r, o, &sold, is_whole);
                 }
                 let is_known = |q: &Ready| {
                     let foot = |r: &Ready| r.footprint.as_ref().map(|f| f.name.clone());
@@ -481,7 +483,7 @@ fn is_same_body(o: &Outline, s: &Sold) -> bool {
 }
 
 /// Notes the order numbers of a part, and compares its package with that of the list.
-fn look_up(r: &mut Ready, o: &Outline, sold: &[&Sold]) {
+fn look_up(r: &mut Ready, o: &Outline, sold: &[&Sold], is_whole: bool) {
     let same: Vec<&&Sold> = sold.iter().filter(|s| is_same_body(o, s)).collect();
     r.orders = same.iter().map(|s| s.order.clone()).collect();
     r.is_sold = same.iter().any(|s| s.is_sold);
@@ -494,6 +496,7 @@ fn look_up(r: &mut Ready, o: &Outline, sold: &[&Sold]) {
         });
         r.is_listed = true;
     } else if let Some(s) = sold.first()
+        && is_whole
         && same.is_empty()
     {
         let body = o.sizes["body"].iter().map(|b| b.nominal).collect::<Vec<_>>();
