@@ -285,3 +285,21 @@ fn reasons_name_the_gap_and_never_say_that_all_is_well() {
     assert!(live[0].says.starts_with("It carries the mains, taken as 250 V, so it keeps 5 mm to all that people can touch"), "{live:?}");
     assert!(k1.iter().chain(&live).all(|r| !r.says.contains("safe")));
 }
+
+/// With four layers there are only 0.2 mm between the outer ones and their neighbours.
+#[test]
+fn thin_insulation_between_layers_is_told() {
+    let four = |net: &str, layer: &str| {
+        let mut all = supply(90);
+        all.push(track("/LIVE", (30.0, 0.0), (40.0, 0.0)));
+        all.push(track(net, (35.0, -3.0), (35.0, 3.0)).replace("F.Cu", layer));
+        let text = board(&all).doc.write(Default::default());
+        let text = text.replacen("(2 \"B.Cu\" signal)", "(4 \"In1.Cu\" signal) (6 \"In2.Cu\" signal) (2 \"B.Cu\" signal)", 1);
+        let text = text.replacen("(2 \"B.Cu\" signal)\n", "(4 \"In1.Cu\" signal)\n(6 \"In2.Cu\" signal)\n(2 \"B.Cu\" signal)\n", usize::from(!text.contains("In1.Cu\" signal")));
+        texts(&Board::parse(text).unwrap())
+    };
+    let near = four("+5V", "In1.Cu");
+    assert!(near.iter().any(|t| t.contains("mm of insulation between /LIVE (mains) on F.Cu and +5V on In1.Cu")), "{near:?}");
+    assert_eq!(four("+5V", "B.Cu"), [""; 0]);
+    assert_eq!(four("/LIVE", "In1.Cu"), [""; 0]);
+}

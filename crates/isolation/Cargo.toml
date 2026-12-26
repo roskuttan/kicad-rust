@@ -12,6 +12,7 @@ ecad-board.workspace = true
 ecad-geom.workspace = true
 ecad-bench.workspace = true
 ecad-classes.workspace = true
+ecad-connect.workspace = true
 ecad-drc.workspace = true
 ecad-intent.workspace = true
 ecad-poly.workspace = true
@@ -20,6 +21,7 @@ ecad-roles.workspace = true
 ecad-rules.workspace = true
 ecad-sexpr.workspace = true
 ecad-shape.workspace = true
+ecad-signal.workspace = true
 serde_json = "1"
 
 [dev-dependencies]

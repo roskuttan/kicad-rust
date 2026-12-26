@@ -1253,6 +1253,7 @@ dependencies = [
  "ecad-bench",
  "ecad-board",
  "ecad-classes",
+ "ecad-connect",
  "ecad-copper",
  "ecad-drc",
  "ecad-geom",
@@ -1263,6 +1264,7 @@ dependencies = [
  "ecad-rules",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-signal",
  "serde_json",
 ]
 
