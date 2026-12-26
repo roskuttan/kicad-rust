@@ -4,6 +4,7 @@ use super::brain::Brain;
 use super::build::Plan;
 use super::{Doing, analog};
 use crate::Grade;
+use crate::checked::checked;
 use crate::known::{self, ChipKind, Way};
 use crate::relay;
 use crate::stand::RESISTORS;
@@ -15,8 +16,10 @@ use ecad_roles::Kind;
 pub enum Likeness {
     /// Runs its real program, instruction by instruction.
     Program,
-    /// Does what its data sheet says.
+    /// Does what its data sheet says, and its figures were compared with it.
     Sheet,
+    /// The same, but with typical figures that nobody has compared with the sheet yet.
+    Typical,
     /// Does its work in a simpler way than the real one, or with usual figures.
     Near,
     /// Takes its current at most. What it would do is missing.
@@ -30,6 +33,8 @@ pub struct Mark {
     pub like: Likeness,
     /// What is like the real one, and what isn't.
     pub says: String,
+    /// The data sheet that its figures were compared with, if they were.
+    pub sheet: Option<&'static str>,
 }
 
 /// The marks of all parts that do more than resist and keep, but for processors.
@@ -104,7 +109,10 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
             Kind::Chip => (Likeness::Not, "nothing is known of it".to_owned()),
             _ => return None,
         };
-        Some(Mark { part, like, says })
+        // Until somebody compares them, figures are only typical ones.
+        let sheet = checked(&names).map(|c| c.sheet);
+        let like = if like == Likeness::Sheet && sheet.is_none() { Likeness::Typical } else { like };
+        Some(Mark { part, like, says, sheet })
     };
     present.filter_map(of).collect()
 }
@@ -120,5 +128,5 @@ pub(super) fn mark(brain: &Brain, does: &Doing) -> Mark {
         _ if misses.is_empty() => (Likeness::Program, String::new()),
         _ => (Likeness::Near, format!("its program uses what is missing: {}", misses.join(", "))),
     };
-    Mark { part: brain.part, like, says }
+    Mark { part: brain.part, like, says, sheet: None }
 }

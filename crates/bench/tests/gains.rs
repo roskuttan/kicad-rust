@@ -298,5 +298,5 @@ fn references_hold_their_voltage() {
     ]);
     t.run(5e-3);
     near(t.volts("/OUT"), 4.99, 0.02);
-    assert!(t.says().starts_with("Sheet"), "{}", t.says());
+    assert!(t.says().starts_with("Typical"), "{}", t.says());
 }

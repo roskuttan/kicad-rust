@@ -639,5 +639,5 @@ fn chips_say_how_real_they_are() {
     ]);
     t.run(0.01);
     let marks: Vec<_> = t.live.marks().iter().map(|m| (m.part, m.like)).collect();
-    assert_eq!(marks, [(1, Likeness::Sheet), (2, Likeness::Not)]);
+    assert_eq!(marks, [(1, Likeness::Typical), (2, Likeness::Not)]);
 }

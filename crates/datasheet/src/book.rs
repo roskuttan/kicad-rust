@@ -74,8 +74,17 @@ fn read(line: &str) -> Option<Outline> {
     })
 }
 
-/// The package with this code, if a data sheet told its sizes before.
+/// Codes that the maker used before, and the new ones, as the drawings of packages name both.
+const FORMER: &str = include_str!("former.txt");
+
+/// The package with this code, if a data sheet told its sizes before. `V` at the end of an old code
+/// only means that it has no lead.
 pub fn find(code: &str) -> Option<Outline> {
+    let bare = |c: &'static str| c.trim_end_matches('V');
+    let old = FORMER.lines().filter_map(|l| l.split_once(' '));
+    let new = old.clone().find(|o| o.0 == code);
+    let new = new.or_else(|| old.clone().find(|o| code.contains('-') && bare(o.0) == code));
+    let code = new.map_or(code, |n| n.1);
     BOOK.lines().chain(SEEN.lines()).find(|l| l.split(' ').next() == Some(code)).and_then(read)
 }
 

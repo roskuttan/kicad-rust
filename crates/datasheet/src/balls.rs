@@ -3,6 +3,7 @@
 
 use crate::page::{Page, Word};
 use crate::pinout::Pinout;
+use kurbo::Point;
 
 /// The letters or the numbers along a side of the grid.
 struct Axis<'a> {
@@ -158,7 +159,7 @@ pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
             let area = (x0, x1, y0 - across.step().min(30.0), y1 + down.step());
             inside.push(crate::pinout::title(area, &phrases, &pins));
             let title = inside.join(" ");
-            out.push(Pinout { page: number, pins, sides: [0; 4], title });
+            out.push(Pinout { page: number, pins, sides: [0; 4], at: Point::new(x0, y0), title });
         }
     }
     out
