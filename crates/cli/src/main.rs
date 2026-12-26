@@ -131,6 +131,9 @@ ecad: tools for KiCad boards and schematics
                                 Eagle and EasyEDA
       --replace                 instead of parts with the same name
       --to FOLDER               and not to the library of your own
+  ecad parts read SHEET.pdf...  make parts from data sheets alone: symbol, footprint, 3D body
+      --look                    only show what was read, and what to look at
+      --small-pads  --large-pads  --replace  --to FOLDER
   ecad parts make NAME          make a part from its datasheet
       --pins TABLE.txt          the pin table, as copied; \"-\" reads it from the input
       --column NUMBER           which of the columns with pin numbers, if there are several
