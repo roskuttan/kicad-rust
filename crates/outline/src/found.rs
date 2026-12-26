@@ -108,7 +108,7 @@ fn between(ring: &Ring, r: &Rect, is_x: bool) -> Option<Nm> {
     upright.max().map(|e| e.1)
 }
 
-fn form_of(ring: &Ring, hole: Option<&Ring>) -> Option<Form> {
+pub(crate) fn form_of(ring: &Ring, hole: Option<&Ring>) -> Option<Form> {
     let r = Rect::of(ring.iter().copied());
     let center = middle(&r);
     let (w, h) = (r.max.x - r.min.x, r.max.y - r.min.y);
@@ -234,23 +234,29 @@ fn exact(form: Form, parts: &[&Shape]) -> Form {
 }
 
 /// Draws new edges in place of the ones there are. Of the holes that were cut into the board,
-/// those stay that still lie within it. Gives the new drawings, and how many old ones had to go.
+/// those stay that still lie within it, unless a drawing has them all: `is_all`. Gives the new
+/// drawings, and how many old ones are gone and have nothing in their place.
 pub fn put(
     e: &mut Edit,
     old: Option<&Found>,
     paths: &[Path],
+    is_all: bool,
 ) -> Result<(Vec<NodeId>, usize), EditError> {
     let mut gone = old.map_or(Vec::new(), |o| o.edge.clone());
     let ring = paths.first().map(Path::ring).unwrap_or_default();
     let holes: Vec<Ring> = paths.iter().skip(1).map(Path::ring).collect();
-    let is_within = |s: &&Shape| {
-        points(&s.geometry).iter().all(|p| {
-            ring_contains(&ring, *p) && !holes.iter().any(|h| ring_contains(h, *p))
-        })
-    };
-    let others = on_edge(e.board()).filter(|s| !gone.contains(&s.node));
-    let lost: Vec<NodeId> = others.filter(|s| !is_within(s)).map(|s| s.node).collect();
-    let count = lost.len();
+    let mut count = 0;
+    let mut lost = Vec::new();
+    for s in on_edge(e.board()).filter(|s| !gone.contains(&s.node)) {
+        let at = points(&s.geometry);
+        let is_again = holes.iter().any(|h| at.iter().all(|p| is_on(h, *p)));
+        let is_in_hole = |p: &Pt| holes.iter().any(|h| ring_contains(h, *p));
+        let is_within = at.iter().all(|p| ring_contains(&ring, *p) && !is_in_hole(p));
+        if is_again || is_all || !is_within {
+            lost.push(s.node);
+            count += usize::from(!is_again);
+        }
+    }
     gone.extend(lost);
     e.delete(&gone)?;
     let mut new = Vec::new();

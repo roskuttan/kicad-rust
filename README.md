@@ -27,7 +27,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
 | `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part. New boards get an outline, connectors at its edge and holes in its corners. Circuits that repeat are laid out alike, also without a repeated sheet, radio parts go under their metal shield, and knobs and connectors stand in rows. The names of the parts go where they can be read. Can route the best few to see which one really is the best |
-| `outline` | The shape of a board: rectangle, round corners, circle, ring or L with typed sizes, found again on any board |
+| `outline` | The shape of a board: rectangle, round corners, circle, ring or L with typed sizes, found again on any board, or an outline with holes from a DXF drawing of the case |
 | `guide` | What a design still needs and why: open points as tips, short [lessons](crates/guide/lessons/en), and courses that build a real board |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
@@ -51,6 +51,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, the right widths, and why each part, track and via is as it is |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
 | `stackup` | Which copper layers a board needs, why, what each is for, and how makers build them |
+| `classes` | Finds the fast signals of a board, works out width and gap of their tracks on each layer and which are equally long, and writes net classes, tuning profiles and rules |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
 | `import` | What designs of other programs become: one model, one writer and a report of what differs, for all formats |
 | `altium` | Reads designs of Altium Designer: boards, schematics and whole projects |
@@ -75,9 +76,13 @@ cargo run --release -p ecad-cli -- simulate board.kicad_pcb --picture warm.png
 cargo run --release -p ecad-cli -- simulate board.kicad_pcb --table supplies.csv   # when it is plugged in
 cargo run --release -p ecad-cli -- live board.kicad_pcb press SW1 wait 0.1   # what it does on the table
 cargo run --release -p ecad-cli -- layers project.kicad_sch   # which layers its board needs, and why
+cargo run --release -p ecad-cli -- signals board.kicad_pcb   # widths and lengths of fast signals, and why
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb --route -o routed.kicad_pcb
+cargo run --release -p ecad-cli -- layouts project.kicad_sch   # finished boards to choose from: smallest, cheapest, coolest
+cargo run --release -p ecad-cli -- fix project.kicad_sch J1 left edge 12   # where you want a part; the rest goes around it
+cargo run --release -p ecad-cli -- heights project.kicad_pcb front 5     # how tall parts may be, and how tall they are
 cargo run --release -p ecad-cli -- route board.kicad_pcb -o routed.kicad_pcb
 cargo run --release -p ecad-cli -- tune board.kicad_pcb -o tuned.kicad_pcb
 cargo run --release -p ecad-cli -- fill board.kicad_pcb

@@ -7,10 +7,12 @@ use crate::cover::cover;
 use crate::edge::{EdgeWish, Facing, facing, notch};
 use crate::heat::{Warming, warmings};
 use crate::shield::{Cover, covers};
-use crate::frame::{frame, holes_to_corners, heaped, rectangle};
+use crate::frame::{Outline, frame, holes_to_corners, heaped};
 use crate::labels::names_of;
 use crate::region::Region;
+use crate::tall::{Limit, limits, reach};
 use crate::unit::{self, Ride};
+use crate::wish::{Spot, Wish, wish};
 use ecad_board::{Board, Footprint, Layer, LayerSet, NetId, Pad, PadKind, Zone};
 use ecad_congest::{Layout, Net, Pin};
 use ecad_geom::{Angle, MM, Nm, Pt, Rect, pt};
@@ -85,6 +87,13 @@ pub struct Part {
     /// Where it stays if it is fixed, and otherwise the same as `start`.
     pub home: Place,
     pub is_fixed: bool,
+    /// Where a person wants it.
+    pub wish: Option<Wish>,
+    /// How many of the limits of height it is too tall for, the lowest ones, on its own side and on the
+    /// other. See [`Problem::low`].
+    pub over: [u8; 2],
+    /// It is on the other side than before as it is too tall for that one, which has so many millimetres.
+    pub too_tall: Option<f64>,
     /// The part whose place decides where this one is. Its pads and its room count for that one.
     pub ride: Option<Ride>,
     /// If it may go to the other side of the board: what that costs, in millimetres of track.
@@ -121,6 +130,9 @@ pub struct Pull {
 pub struct Problem {
     pub parts: Vec<Part>,
     pub region: Region,
+    /// The same for parts that are too tall for some places: without the areas of the lowest limit, of
+    /// the two lowest, and so on.
+    pub low: Vec<Region>,
     pub layout: Layout,
     pub pulls: Vec<Pull>,
     /// For each part, its places in `pulls`.
@@ -146,8 +158,8 @@ pub struct Problem {
     pub staying: f64,
     /// The board has no closed outline, so a rectangle stands for it.
     pub has_no_outline: bool,
-    /// Nothing at all of an outline was drawn, so that rectangle can become it.
-    pub is_new_outline: bool,
+    /// Nothing at all of an outline was drawn, so this can become it.
+    pub new_outline: Option<Outline>,
 }
 
 fn weight(kind: BondKind) -> f64 {
@@ -555,6 +567,80 @@ fn planes(board: &Board, roles: &Roles, copper: &[Layer], area: f64) -> (Vec<boo
     (is_plane, (copper.len() - taken).clamp(1, 31) as u32)
 }
 
+/// The limits of height of a board, and how tall its parts are.
+struct Heights {
+    limits: Vec<Limit>,
+    /// All heights that there is a limit for, the lowest first.
+    levels: Vec<f64>,
+    /// For each footprint, how far it reaches up from its own side and from the other.
+    reach: Vec<[f64; 2]>,
+}
+
+impl Heights {
+    fn new(board: &Board) -> Heights {
+        let limits = limits(board);
+        let mut levels: Vec<f64> = limits.iter().map(|l| l.mm).collect();
+        levels.sort_by(f64::total_cmp);
+        levels.dedup();
+        let heights = if limits.is_empty() { Vec::new() } else { ecad_space::heights(board) };
+        let reach = board.footprints.iter().zip(heights).map(|(f, h)| reach(f, h)).collect();
+        Heights { limits, levels, reach }
+    }
+
+    /// What is too tall for all of its side goes to the other one, unless a person wants it here. If it is
+    /// too tall for both, it stays, and the check of the finished board says so.
+    fn choose_sides(&self, parts: &mut [Part]) {
+        let most = |side: usize| {
+            let whole = self.limits.iter().filter(|l| l.side == side && l.area.is_none());
+            whole.map(|l| l.mm).fold(f64::INFINITY, f64::min)
+        };
+        for (p, reach) in parts.iter_mut().zip(&self.reach) {
+            let fits = |own: usize| reach[0] <= most(own) && reach[1] <= most(1 - own);
+            let on = p.stands_on();
+            if !fits(on) && !p.is_fixed && p.may_flip() && fits(1 - on) {
+                p.home.pose ^= 4;
+                p.flip = None;
+                p.too_tall = Some(most(on));
+            } else if fits(on) && !fits(1 - on) {
+                p.flip = None;
+            }
+            let is_lost = !fits(on) && !fits(1 - on) || p.wish.is_some_and(|w| w.side.is_some()) && !fits(on);
+            if !is_lost {
+                p.over = reach.map(|r| self.levels.iter().filter(|&&l| l < r).count() as u8);
+            }
+        }
+    }
+
+    fn regions(&self, area: &PolySet, blocked: &[(PolySet, [bool; 2])]) -> Vec<Region> {
+        let region = |n: usize| {
+            let mut blocked = blocked.to_vec();
+            for l in self.limits.iter().filter(|l| l.mm <= self.levels[n]) {
+                let sides = [l.side == FRONT, l.side == BACK];
+                blocked.push((l.area.clone().unwrap_or_else(|| area.clone()), sides));
+            }
+            Region::new(area, &blocked)
+        };
+        (0..self.levels.len()).map(region).collect()
+    }
+}
+
+impl Part {
+    /// The side it is going to be on, unless it flips.
+    pub fn stands_on(&self) -> usize {
+        self.side ^ usize::from(self.home.pose & 4 != 0)
+    }
+
+    /// No person said where it has to be.
+    pub fn is_free(&self) -> bool {
+        self.wish.is_none()
+    }
+
+    /// Nothing settles which side it is on.
+    fn may_flip(&self) -> bool {
+        self.too_tall.is_none() && self.wish.is_none_or(|w| w.side.is_none())
+    }
+}
+
 impl Problem {
     pub fn new(board: &Board, roles: Roles, options: &Options) -> Problem {
         let rules = Rules::load(board, &NoShapes);
@@ -592,15 +678,22 @@ impl Problem {
                 loose.iter().for_each(|&i| stays[i] = true);
             }
         }
-        let mut parts = parts_of(board, &roles, options, &stays, &Builder { via: Some(via), ..builder }, has_no_outline);
+        let mut parts = parts_of(board, &roles, options, &stays, &Builder { via: (!options.tight).then_some(via), ..builder }, has_no_outline);
+        if options.grown != 1.0 && !has_no_outline {
+            closed.area = grown(&closed.area, options.grown);
+        }
+        let size = size * options.grown.powi(2);
+        let heights = Heights::new(board);
+        heights.choose_sides(&mut parts);
         let covered = |parts: &[Part]| {
-            let on = |side: usize| parts.iter().filter(|p| p.side == side).map(|p| p.area).sum::<f64>();
+            let on = |side: usize| parts.iter().filter(|p| p.stands_on() == side).map(|p| p.area).sum::<f64>();
             on(FRONT).max(on(BACK)) / (size / f64::from(MM).powi(2))
         };
         if covered(&parts) > CROWDED {
             parts = parts_of(board, &roles, options, &stays, &builder, has_no_outline);
+            heights.choose_sides(&mut parts);
             if options.only.is_none() && covered(&parts) > FULL {
-                let may = |p: &&mut Part| !p.is_fixed && p.area < LIGHT && !matches!(p.kind, Kind::Connector | Kind::Switch | Kind::Battery | Kind::TestPoint | Kind::Led);
+                let may = |p: &&mut Part| !p.is_fixed && p.may_flip() && p.area < LIGHT && !matches!(p.kind, Kind::Connector | Kind::Switch | Kind::Battery | Kind::TestPoint | Kind::Led);
                 parts.iter_mut().filter(may).for_each(|p| p.flip = Some(FLIPPED));
             }
         }
@@ -631,7 +724,7 @@ impl Problem {
 
         // Without parts on the back, the room of pins there says nothing that the front does not.
         for side in [FRONT, BACK] {
-            let lives = |p: &Part| p.side == side && p.kind != Kind::MountingHole && !p.shapes[0].boxes[side].is_empty();
+            let lives = |p: &Part| p.stands_on() == side && p.kind != Kind::MountingHole && !p.shapes[0].boxes[side].is_empty();
             if parts.iter().all(|p| p.flip.is_none()) && !parts.iter().any(lives) {
                 for shape in parts.iter_mut().flat_map(|p| &mut p.shapes) {
                     shape.boxes[side].clear();
@@ -640,11 +733,11 @@ impl Problem {
             }
         }
 
-        let mut is_new_outline = false;
+        let mut new_outline = None;
         let area = if has_no_outline {
-            let (bounds, is_new) = frame(board, &parts, options.room);
-            is_new_outline = is_new;
-            rectangle(&bounds)
+            let (outline, is_new) = frame(board, &parts, options);
+            new_outline = is_new.then_some(outline);
+            outline.polygon()
         } else {
             closed.area
         };
@@ -652,6 +745,8 @@ impl Problem {
         let zones = board.zones.iter().chain(fixed.flat_map(|(f, _)| &f.zones));
         let blocked: Vec<_> = zones.filter_map(keep_out).collect();
         let region = Region::new(&area, &blocked);
+        let low = heights.regions(&area, &blocked);
+        crate::wish::settle(&mut parts, &region);
         if options.only.is_none() {
             holes_to_corners(&mut parts, &region);
         }
@@ -690,19 +785,20 @@ impl Problem {
             before: board.footprints.iter().map(|f| f.pads.len() as u32).collect(),
             parts,
             region,
+            low,
             layout,
             pulls: Vec::new(),
             roles,
             buses,
             staying: 0.0,
             has_no_outline,
-            is_new_outline,
+            new_outline,
         };
         problem.add_pulls();
         // One part alone goes where it was asked to.
         if options.only.as_ref().is_none_or(|o| o.len() > 1) {
             let bonds: HashSet<[u32; 2]> = problem.pulls.iter().map(|p| p.parts).collect();
-            problem.warmings = warmings(board, &problem.roles, &intent, &problem.parts, &bonds);
+            problem.warmings = warmings(board, &problem.roles, &intent, &problem.parts, &bonds, options.warmth);
         }
         for (i, w) in problem.warmings.iter().enumerate() {
             w.parts.iter().for_each(|&p| problem.warmings_of[p as usize].push(i as u32));
@@ -740,9 +836,35 @@ impl Problem {
         self.parts[part].ride.map_or(places[part], |r| r.place(places[r.on as usize]))
     }
 
+    /// How many cells of a box that belongs to a part are off the board, or where the part may not be.
+    pub fn outside(&self, part: usize, place: Place, side: usize, r: &Rect) -> i64 {
+        let part = &self.parts[part];
+        let own = part.side ^ usize::from(place.pose & 4 != 0);
+        match part.over[usize::from(side != own)] {
+            0 => self.region.outside(side, r),
+            n => self.low[usize::from(n) - 1].outside(side, r),
+        }
+    }
+
     pub fn shape(&self, part: usize, place: Place) -> &Shape {
         &self.parts[part].shapes[place.pose as usize]
     }
+}
+
+/// An area so many times as long and wide, around its middle.
+fn grown(area: &PolySet, by: f64) -> PolySet {
+    let middle = crate::state::middle(&area.bounds());
+    let far = |p: &Pt| {
+        let d = *p - middle;
+        middle + pt((f64::from(d.x) * by) as Nm, (f64::from(d.y) * by) as Nm)
+    };
+    let ring = |r: &Ring| r.iter().map(far).collect::<Ring>();
+    let mut area = area.clone();
+    for p in &mut area.polygons {
+        p.outline = ring(&p.outline);
+        p.holes = p.holes.iter().map(ring).collect();
+    }
+    area
 }
 
 fn covers_of(covers: &[Cover], parts: usize) -> Vec<Vec<u32>> {
@@ -763,9 +885,18 @@ fn parts_of(board: &Board, roles: &Roles, options: &Options, stays: &[bool], bui
         // A part that lies aslant stays so if it stays, and is put straight if it moves.
         let quarters = (angle / 90.0).round();
         let stays = is_fixed || options.keep_angles;
-        let base = if stays { angle - (angle / 90.0).floor() * 90.0 } else { 0.0 };
+        let wish = wish(f).and_then(Result::ok).filter(|_| !is_fixed);
+        // On the other side the same angle looks mirrored.
+        let is_over = wish.and_then(|w| w.side).is_some_and(|s| s != side);
+        let wanted = wish.and_then(|w| w.turned).map(|a| if is_over { -a } else { a }.rem_euclid(90.0));
+        let base = wanted.unwrap_or(if stays { angle - (angle / 90.0).floor() * 90.0 } else { 0.0 });
         let turns = if stays { (angle / 90.0).floor() } else { quarters };
         let start = Place { at: f.transform.translate, pose: (turns as u8) % 4 };
+        let mut home = Place { pose: start.pose | if is_over { 4 } else { 0 }, ..start };
+        if let Some(a) = wish.and_then(|w| w.turned) {
+            let turns = ((if is_over { a + base } else { a - base }) / 90.0).round();
+            home.pose = home.pose & 4 | turns.rem_euclid(4.0) as u8;
+        }
         let mut front = facing(f, role.kind).filter(|_| !is_fixed && base == 0.0);
         let (mut first, pads) = builder.shape(f, role.kind, Angle(base), side, front.as_mut());
         let card = unit::card(f, Angle(base)).filter(|_| is_new && !is_fixed);
@@ -775,6 +906,14 @@ fn parts_of(board: &Board, roles: &Roles, options: &Options, stays: &[bool], bui
         let edge = match is_fixed || base != 0.0 || card.is_some() {
             true => None,
             false => EdgeWish::new(role.kind, front, &first.extent, crate::state::middle(&first.copper), pads.len()),
+        };
+        let edge = match wish.and_then(|w| w.spot) {
+            Some(Spot::Edge(quarter, _)) => {
+                let front = front.filter(|_| wanted.is_none());
+                let pose = wanted.map(|_| home.pose);
+                Some(EdgeWish::at(quarter, pose, front, &first.extent, crate::state::middle(&first.copper), pads.len()))
+            }
+            _ => edge,
         };
         let area = |r: &Rect| r.size().0 as f64 * r.size().1 as f64 / f64::from(MM).powi(2);
         let area = first.boxes[side].iter().map(area).sum();
@@ -787,12 +926,15 @@ fn parts_of(board: &Board, roles: &Roles, options: &Options, stays: &[bool], bui
             angle: Angle(angle),
             side,
             start,
-            home: start,
+            home,
+            wish,
+            over: [0; 2],
+            too_tall: None,
             edge,
             notch: notch(f).filter(|_| base == 0.0),
             is_fixed: is_fixed || pads.is_empty() && first_is_empty(&shapes[0]),
             ride: None,
-            flip: (options.both_sides && !is_fixed).then_some(FLIPPED),
+            flip: (options.both_sides && !is_fixed && wish.is_none_or(|w| w.side.is_none())).then_some(FLIPPED),
             shapes,
             numbers: pads.iter().map(|&p| f.pads[p as usize].number.clone()).collect(),
             pads,
@@ -817,7 +959,7 @@ const FIELD: [usize; 2] = [100, 40];
 /// way of all tracks that come out.
 fn under_chips(board: &Board, roles: &Roles, parts: &mut [Part]) {
     let is_small = |p: &&Part| p.kind.is_passive() && !p.pads.is_empty();
-    let has_back = [FRONT, BACK].iter().all(|&side| parts.iter().filter(is_small).any(|p| p.side == side));
+    let has_back = [FRONT, BACK].iter().all(|&side| parts.iter().filter(is_small).any(|p| p.stands_on() == side));
     let copper = board.layers.iter().filter(|l| l.layer.is_copper()).count();
     let has_field: Vec<bool> = parts.iter().map(|p| {
         let (pins, r) = (&p.shapes[0].pins, p.shapes[0].copper);
@@ -831,7 +973,7 @@ fn under_chips(board: &Board, roles: &Roles, parts: &mut [Part]) {
     }).collect();
     for b in roles.bonds.iter().filter(|b| matches!(b.kind, BondKind::Decoupling | BondKind::Bulk)) {
         let part = &mut parts[b.from.part as usize];
-        if has_field[b.to.part as usize] && part.kind == Kind::Capacitor && !part.is_fixed && part.flip.is_none() {
+        if has_field[b.to.part as usize] && part.kind == Kind::Capacitor && !part.is_fixed && part.may_flip() && part.flip.is_none() {
             part.flip = Some(UNDER_CHIP);
         }
     }
@@ -907,6 +1049,9 @@ fn what_stays(board: &Board, roles: &Roles, options: &Options, area: Option<&Pol
         if let Some(only) = &options.only {
             return !only.contains(&f.node);
         }
+        if matches!(wish(f), Some(Ok(_))) {
+            return false;
+        }
         if role.kind == Kind::Graphic {
             return true;
         }
@@ -924,8 +1069,11 @@ fn first_is_empty(s: &Shape) -> bool {
 fn keep_out(z: &Zone) -> Option<(PolySet, [bool; 2])> {
     let forbids = z.keepout.is_some_and(|k| k.footprints || k.pads);
     let sides = [z.layers.contains(Layer::F_CU), z.layers.contains(Layer::B_CU)];
-    let outline = z.outline.first().filter(|_| forbids)?;
-    Some((ring_of(outline).into(), sides))
+    Some((keep_out_ring(z).filter(|_| forbids)?, sides))
+}
+
+pub(crate) fn keep_out_ring(z: &Zone) -> Option<PolySet> {
+    Some(ring_of(z.outline.first()?).into())
 }
 
 #[cfg(test)]

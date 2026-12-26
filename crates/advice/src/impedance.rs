@@ -15,6 +15,7 @@ use ecad_sexpr::NodeId;
 use ecad_shape::Tree;
 use ecad_signal::Place;
 use ecad_signal::current::Bar;
+use ecad_stackup::Purpose;
 
 /// How much warmer than the board a supply track may get, in degrees.
 pub(crate) const WARMING: f64 = 10.0;
@@ -30,6 +31,36 @@ pub struct Sizing {
     /// Between the lines of a pair.
     pub gap: Option<Nm>,
     pub reason: Reason,
+}
+
+/// Gaps of a pair to choose from.
+const GAPS: [Nm; 9] = [90_000, 100_000, 125_000, 150_000, 175_000, 200_000, 250_000, 300_000, 350_000];
+/// A gap that every maker gets right.
+const EASY: Nm = 150_000;
+/// How far off the impedance of a line may be, as makers do not promise more either.
+const NEAR: f64 = 0.1;
+
+/// Sizes that give a line the impedance it wants on a layer.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Fit {
+    pub width: Nm,
+    /// Between the lines of a pair.
+    pub gap: Option<Nm>,
+    /// What it really is, between the lines for a pair.
+    pub ohms: f64,
+    /// In picoseconds for each millimetre.
+    pub delay: f64,
+    /// The nearest plane.
+    pub over: Option<Layer>,
+}
+
+impl Fit {
+    /// For people, such as "0.121 mm with 0.125 mm between the lines".
+    pub fn size(&self) -> String {
+        let mm = |nm: Nm| f64::from(nm) / 1e6;
+        let gap = self.gap.map(|g| format!(" with {:.3} mm between the lines", mm(g)));
+        format!("{:.3} mm{}", mm(self.width), gap.unwrap_or_default())
+    }
 }
 
 /// Where sizes come from.
@@ -153,13 +184,59 @@ impl Advisor {
         gap.map_or(plain, |gap| Sizing { width: narrow, gap: Some(gap), reason })
     }
 
+    /// Whether tracks go on a copper layer, as it is no plane.
+    pub fn has_tracks(&self, layer: Layer) -> bool {
+        let Some(i) = self.picture.place(layer) else { return false };
+        let is_outer = i == 0 || i + 1 == self.picture.layers.len();
+        let is_plane = match self.picture.is_plane.contains(&true) {
+            true => self.picture.is_plane[i],
+            false => self.planned[i] != Purpose::Tracks,
+        };
+        is_outer || !is_plane
+    }
+
+    /// The sizes that give a net `ohms` on a layer, whatever its class says now. `None` if the layer
+    /// is a plane, or if no usual track comes within ten per cent there. `least` are the smallest
+    /// width and gap.
+    ///
+    /// The gap of a pair is as wide as its lines or 0.15 mm. With a smaller one, the least error in
+    /// it changes the impedance; a wider one takes room and makes the lines wider.
+    pub fn fit(&self, net: NetId, layer: Layer, ohms: f64, least: [Nm; 2]) -> Option<Fit> {
+        let place = self.usual_place(net, layer).filter(|_| self.has_tracks(layer))?;
+        let over = [place.front, place.back].into_iter().flatten().min_by(|a, b| {
+            let to = |l: &Layer| self.lines.stack.distance(layer, *l).unwrap_or(f64::MAX);
+            to(a).total_cmp(&to(b))
+        });
+        let widths = least[0]..=WIDEST;
+        let is_near = |is: &f64| (is / ohms - 1.0).abs() <= NEAR;
+        if self.intent.net(net).partner.is_none() {
+            let width = self.lines.width_for(&place, ohms, widths).unwrap_or(least[0]);
+            let line = self.lines.single(&place, width)?;
+            let fit = Fit { width, gap: None, ohms: line.ohms, delay: line.delay, over };
+            return Some(fit).filter(|f| is_near(&f.ohms));
+        }
+        let width = |gap: &Nm| self.lines.pair_width_for(&place, ohms, *gap, widths.clone());
+        let gaps = GAPS.into_iter().filter(|&g| g >= least[1]);
+        let mut fits = gaps.filter_map(|gap| Some((width(&gap)?, gap)));
+        let best = fits.find(|&(width, gap)| gap >= width.min(EASY));
+        let (width, gap) = best.unwrap_or((least[0], (2 * least[0]).max(least[1])));
+        let pair = self.lines.pair(&place, width, gap)?;
+        let fit = Fit { width, gap: Some(gap), ohms: pair.differential, delay: pair.delay, over };
+        Some(fit).filter(|f| is_near(&f.ohms))
+    }
+
     /// The planes that a new track on a layer has around it.
     fn usual_place(&self, net: NetId, layer: Layer) -> Option<Place> {
         let layers = &self.picture.layers;
         let i = self.picture.place(layer)?;
         let is_plane = |l: &usize| self.picture.is_plane[*l];
-        let mut front = (0..i).rev().find(is_plane);
-        let mut back = (i + 1..layers.len()).find(is_plane);
+        let around = |is_plane: &dyn Fn(&usize) -> bool| {
+            ((0..i).rev().find(is_plane), (i + 1..layers.len()).find(is_plane))
+        };
+        let (mut front, mut back) = around(&is_plane);
+        if front.is_none() && back.is_none() {
+            (front, back) = around(&|l| self.planned.get(*l).is_some_and(|p| *p != Purpose::Tracks));
+        }
         if front.is_none() && back.is_none() {
             front = i.checked_sub(1);
             back = (i + 1 < layers.len()).then_some(i + 1);

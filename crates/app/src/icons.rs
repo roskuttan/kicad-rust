@@ -33,6 +33,7 @@ pub enum Icon {
     Delete,
     Eye,
     EyeOff,
+    File,
     Fit,
     Flip,
     Folder,
@@ -71,6 +72,7 @@ impl Icon {
                  C9 17 6.5 14.5 6.5 11.5 Z M12 17 L12 20.5"
             }
             Icon::Line => "M4.5 19.5 L19.5 4.5",
+            Icon::File => "M6 3.5 L14 3.5 L18.5 8 L18.5 20.5 L6 20.5 Z M14 3.5 L14 8 L18.5 8",
             Icon::Outline => {
                 "M6 4 L18 4 C19.1 4 20 4.9 20 6 L20 18 C20 19.1 19.1 20 18 20 L6 20 \
                  C4.9 20 4 19.1 4 18 L4 6 C4 4.9 4.9 4 6 4 Z M8 8 L8 8.1 M16 8 L16 8.1 \

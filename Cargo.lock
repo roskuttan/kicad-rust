@@ -610,6 +610,7 @@ dependencies = [
  "ecad-blocks",
  "ecad-board",
  "ecad-casing",
+ "ecad-classes",
  "ecad-compute",
  "ecad-connect",
  "ecad-datasheet",
@@ -633,6 +634,7 @@ dependencies = [
  "ecad-package",
  "ecad-paper",
  "ecad-parts",
+ "ecad-poly",
  "ecad-project",
  "ecad-render",
  "ecad-render3d",
@@ -673,10 +675,12 @@ dependencies = [
  "ecad-geom",
  "ecad-intent",
  "ecad-poly",
+ "ecad-project",
  "ecad-roles",
  "ecad-rules",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-space",
  "rayon",
 ]
 
@@ -788,6 +792,24 @@ name = "ecad-chips"
 version = "0.1.0"
 
 [[package]]
+name = "ecad-classes"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-board",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-project",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-stackup",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
@@ -798,6 +820,7 @@ dependencies = [
  "ecad-blocks",
  "ecad-board",
  "ecad-casing",
+ "ecad-classes",
  "ecad-compute",
  "ecad-connect",
  "ecad-datasheet",
@@ -832,6 +855,7 @@ dependencies = [
  "ecad-signal",
  "ecad-sim",
  "ecad-simulate",
+ "ecad-space",
  "ecad-stackup",
  "ecad-trace",
  "ecad-tune",
@@ -1044,6 +1068,7 @@ dependencies = [
  "ecad-autoroute",
  "ecad-bench",
  "ecad-board",
+ "ecad-classes",
  "ecad-compute",
  "ecad-connect",
  "ecad-drc",
@@ -1057,6 +1082,7 @@ dependencies = [
  "ecad-library",
  "ecad-paper",
  "ecad-poly",
+ "ecad-project",
  "ecad-roles",
  "ecad-rules",
  "ecad-schematic",
@@ -1065,6 +1091,7 @@ dependencies = [
  "ecad-stackup",
  "ecad-update",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]

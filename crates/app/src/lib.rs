@@ -66,6 +66,7 @@ mod page_facts;
 pub mod pages;
 mod panels;
 mod parts;
+mod plans;
 mod plot;
 pub mod power;
 pub mod prefs;

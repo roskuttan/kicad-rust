@@ -159,6 +159,7 @@ impl Board {
             title: String::new(),
             title_block: Vec::new(),
             path: PathBuf::new(),
+            beside: crate::Beside::default(),
             project: Project::empty(""),
             properties: Vec::new(),
             listed_variants: Vec::new(),
