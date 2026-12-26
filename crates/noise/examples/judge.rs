@@ -1,6 +1,7 @@
 //! A track on a small board, with and without cables, by two ways that have nothing in common: the board as an
 //! antenna, and fields that go through a grid step by step. `cargo run --release --example judge -- 0` for a
-//! board alone, 1 or 2 for so many cables; then the permittivity, and how far the track is from the middle.
+//! board alone, 1 or 2 for so many cables; then the permittivity, how far the track is from the middle, and its
+//! height, which is its width, too.
 
 use ecad_fields::{Area, Copper, Feed, Flat, Layer, Run};
 use ecad_noise::body::{Body, Cable, Driver, LIGHT, Sheet, all_around};
@@ -11,7 +12,8 @@ fn main() {
     let arg = |i: usize, or: f64| std::env::args().nth(i).and_then(|a| a.parse().ok()).unwrap_or(or);
     let (cables, permittivity, aside) = (arg(1, 0.0) as usize, arg(2, 1.0), arg(3, 0.0));
     let hertz: Vec<f64> = if cables == 0 { vec![300e6, 600e6, 1000e6, 1500e6] } else { vec![100e6, 139e6, 197e6, 233e6, 300e6, 500e6] };
-    let (h, w) = (1.0, 1.0);
+    let h = arg(4, 1.0);
+    let w = h;
     let mut sheet = vec![Area::rectangle([-50.0, -20.0], [50.0, 20.0])];
     // Flat strips are like wires with a quarter of their width as radius.
     if cables > 0 {
@@ -20,7 +22,7 @@ fn main() {
     if cables > 1 {
         sheet.push(Area::rectangle([-550.0, -1.0], [-49.0, 1.0]));
     }
-    let step = 0.34;
+    let step = 0.34 * w;
     let feed = |x: f64| Feed { from: [x, aside, 0.0], to: [x, aside, h], half: [0.0, w / 2.0 - step / 3.0], ohms: 50.0 };
     let board = Area::rectangle([-50.0, -20.0], [50.0, 20.0]);
     let flat = Flat {
@@ -38,7 +40,20 @@ fn main() {
     };
     let mut run = Run::new(&flat.scene(), 0, hertz[0] * 0.5, hertz[hertz.len() - 1] * 1.3);
     run.listen(&hertz);
-    run.settle(35.0, &mut |_| true);
+    // The feed does not hear how a cable rings on.
+    let still = if cables > 0 { 45e-9 } else { 0.0 };
+    let mut time = 0.0;
+    run.settle(35.0, &mut |t| {
+        time = t;
+        true
+    });
+    while time < still {
+        run.go(500);
+        run.settle(35.0, &mut |t| {
+            time = t;
+            false
+        });
+    }
     let answer = run.answer(&hertz);
     println!("{} cells, {} steps", run.cells(), answer.steps);
 
@@ -47,8 +62,8 @@ fn main() {
         1.0 => (126.0, LIGHT),
         _ => (76.0, LIGHT / 3.08f64.sqrt()),
     };
-    let right = Cable { from: [0.05, 0.0], to: [0.55, 0.0, 0.0], radius: 5e-4 };
-    let left = Cable { from: [-0.05, 0.0], to: [-0.55, 0.0, 0.0], radius: 5e-4 };
+    let right = Cable { from: [0.05, 0.0], to: [0.55, 0.0, 0.0], radius: 5e-4, ohms: 0.0 };
+    let left = Cable { from: [-0.05, 0.0], to: [-0.55, 0.0, 0.0], radius: 5e-4, ohms: 0.0 };
     let body = Body::new(Sheet::plain([-0.05, -0.02], [0.1, 0.04], [20, 8]), [right, left][..cables].to_vec());
     let one = Complex::from(1.0);
     for (i, far) in run.far().iter().enumerate() {

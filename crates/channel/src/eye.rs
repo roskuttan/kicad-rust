@@ -81,21 +81,21 @@ enum Beat {
 }
 
 /// A signal with all that can send and receive it.
-struct Signal {
-    channel: Channel,
-    traffic: Traffic,
+pub(crate) struct Signal {
+    pub channel: Channel,
+    pub traffic: Traffic,
     beat: Option<Beat>,
     is_memory: bool,
-    ways: Vec<Way>,
+    pub ways: Vec<Way>,
 }
 
 /// From one part to another one.
-struct Way {
-    from: u32,
-    to: u32,
+pub(crate) struct Way {
+    pub from: u32,
+    pub to: u32,
     /// At the silicon, the positive line first.
-    ports: Vec<Port>,
-    nets: Vec<NetId>,
+    pub ports: Vec<Port>,
+    pub nets: Vec<NetId>,
     /// Whether a memory listens. `None` for all that has nothing to do with memories.
     is_write: Option<bool>,
 }
@@ -138,17 +138,12 @@ pub struct Eyes<'a> {
 impl<'a> Eyes<'a> {
     /// `speed` gives other bits per second than the usual ones, where the person knows better.
     pub fn new(advisor: &'a Advisor, board: &Board, speed: impl Fn(NetId) -> Option<f64> + Sync) -> Eyes<'a> {
-        let duties = Duties::of(advisor);
-        let mut known: BTreeMap<u32, NetId> = BTreeMap::new();
-        for i in 0..board.nets.len() as u32 {
-            let net = advisor.intent.net(NetId(i));
-            let own = net.line;
-            let other = net.partner.map_or(own, |p| advisor.intent.net(p).line);
-            known.entry(own.min(other)).or_insert(NetId(i));
-        }
-        let firsts: Vec<NetId> = known.into_values().collect();
-        let signal = |&net: &NetId| Signal::of(advisor, board, &duties, net, &speed);
-        let signals: Vec<Signal> = firsts.par_iter().filter_map(signal).collect();
+        let traffic = |net: NetId, duty: Option<Duty>| {
+            let bus = advisor.intent.line(net).iter().map(|&n| advisor.intent.net(n).bus);
+            let traffic = bus.filter_map(|b| Traffic::of(b, duty)).next()?;
+            Some(speed(net).map_or(traffic, |s| traffic.at(s)))
+        };
+        let signals = Signal::all(advisor, board, &traffic);
         let mut lasting: HashMap<(u64, u64), f64> = HashMap::new();
         for s in &signals {
             let length: f64 = s.channel.wiring.stretches.iter().map(|s| s.length).sum();
@@ -335,24 +330,33 @@ impl Duties {
 }
 
 impl Signal {
-    fn of(
+    /// Each signal that `traffic` knows something about.
+    pub(crate) fn all(
         advisor: &Advisor,
         board: &Board,
-        duties: &Duties,
-        net: NetId,
-        speed: &impl Fn(NetId) -> Option<f64>,
-    ) -> Option<Signal> {
-        let duty = duties.0.get(&net).copied();
-        let bus = advisor.intent.line(net).iter().map(|&n| advisor.intent.net(n).bus);
-        let traffic = bus.filter_map(|b| Traffic::of(b, duty.map(|d| d.1))).next()?;
-        let traffic = speed(net).map_or(traffic, |s| traffic.at(s));
-        let channel = Channel::of(advisor, board, net, SURFACE);
-        let beat = duty.and_then(|(memory, duty, lane, channel)| match duty {
-            Duty::Data | Duty::Strobe => Some(Beat::Lane(memory, lane?)),
-            Duty::Command | Duty::Clock => Some(Beat::Commands(memory, channel)),
-            Duty::Slow => None,
-        });
-        Signal::from(advisor, channel, traffic, beat, duty.is_some())
+        traffic: &(impl Fn(NetId, Option<Duty>) -> Option<Traffic> + Sync),
+    ) -> Vec<Signal> {
+        let duties = Duties::of(advisor);
+        let mut known: BTreeMap<u32, NetId> = BTreeMap::new();
+        for i in 0..board.nets.len() as u32 {
+            let net = advisor.intent.net(NetId(i));
+            let own = net.line;
+            let other = net.partner.map_or(own, |p| advisor.intent.net(p).line);
+            known.entry(own.min(other)).or_insert(NetId(i));
+        }
+        let firsts: Vec<NetId> = known.into_values().collect();
+        let signal = |&net: &NetId| {
+            let duty = duties.0.get(&net).copied();
+            let traffic = traffic(net, duty.map(|d| d.1))?;
+            let channel = Channel::of(advisor, board, net, SURFACE);
+            let beat = duty.and_then(|(memory, duty, lane, channel)| match duty {
+                Duty::Data | Duty::Strobe => Some(Beat::Lane(memory, lane?)),
+                Duty::Command | Duty::Clock => Some(Beat::Commands(memory, channel)),
+                Duty::Slow => None,
+            });
+            Signal::from(advisor, channel, traffic, beat, duty.is_some())
+        };
+        firsts.par_iter().filter_map(signal).collect()
     }
 
     fn from(
@@ -504,7 +508,8 @@ fn dies(advisor: &Advisor, channel: &mut Channel, traffic: &Traffic) -> BTreeMap
                 let farads = PROTECTION[usize::from(traffic.speed >= 1e9)];
                 network.branch(Branch::capacitor(farads), end.node, GROUND);
             }
-            Kind::Chip | Kind::Regulator | Kind::Transistor => {
+            // An oscillator sends as chips do.
+            Kind::Chip | Kind::Regulator | Kind::Transistor | Kind::Crystal => {
                 let mut die = end.node;
                 if *inside <= 0.0 {
                     die = network.point();

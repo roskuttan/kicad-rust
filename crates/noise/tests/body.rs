@@ -36,7 +36,7 @@ fn track(hertz: f64, length: f64, y: f64, height: f64, permittivity: f64, line: 
 #[test]
 fn a_sheet_holds_its_charge() {
     // A square plate has 0.367 times 4 pi e0 a (Higgins and Reitan, and many after them).
-    let body = Body::new(Sheet::plain([-0.05, -0.05], [0.1, 0.1], [14, 14]), vec![Cable { from: [0.05, 0.0], to: [30.0, 0.0, 0.0], radius: 1e-4 }]);
+    let body = Body::new(Sheet::plain([-0.05, -0.05], [0.1, 0.1], [14, 14]), vec![Cable { from: [0.05, 0.0], to: [30.0, 0.0, 0.0], radius: 1e-4, ohms: 0.0 }]);
     drop(body);
 }
 
@@ -46,8 +46,8 @@ fn a_sheet_holds_its_charge() {
 #[test]
 fn a_board_with_cables_as_calculated_by_others() {
     let sheet = || Sheet::plain([-0.05, -0.02], [0.1, 0.04], [20, 8]);
-    let right = Cable { from: [0.05, 0.0], to: [0.55, 0.0, 0.0], radius: 5e-4 };
-    let left = Cable { from: [-0.05, 0.0], to: [-0.55, 0.0, 0.0], radius: 5e-4 };
+    let right = Cable { from: [0.05, 0.0], to: [0.55, 0.0, 0.0], radius: 5e-4, ohms: 0.0 };
+    let left = Cable { from: [-0.05, 0.0], to: [-0.55, 0.0, 0.0], radius: 5e-4, ohms: 0.0 };
     // Only the horizontal field up to 45 degrees over the board was looked at.
     let seen: Vec<Direction> =
         all_around(36).into_iter().filter(|d| d.field[2] == 0.0 && d.from[2] > -0.01 && d.from[2] < 0.72).collect();

@@ -3,10 +3,12 @@
 
 mod channel;
 mod eye;
+mod flow;
 mod traffic;
 mod why;
 
 pub use channel::{Channel, End, SURFACE, Without, branch, is_small};
 pub use eye::{Eyes, Sight};
+pub use flow::{Flow, Mode, Talk};
 pub use traffic::{Limit, Traffic};
 pub use why::Change;

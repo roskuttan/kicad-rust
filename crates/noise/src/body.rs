@@ -53,16 +53,19 @@ pub struct Sheet {
     pub count: [usize; 2],
     /// Row by row, along x first.
     pub is_copper: Vec<bool>,
+    /// Whether the copper goes on to the next one along x, and along y.
+    pub goes_on: Vec<[bool; 2]>,
 }
 
 impl Sheet {
     /// A whole rectangle.
     pub fn plain(corner: [f64; 2], size: [f64; 2], count: [usize; 2]) -> Sheet {
         let cell = [size[0] / count[0] as f64, size[1] / count[1] as f64];
-        Sheet { corner, cell, count, is_copper: vec![true; count[0] * count[1]] }
+        let all = count[0] * count[1];
+        Sheet { corner, cell, count, is_copper: vec![true; all], goes_on: vec![[true; 2]; all] }
     }
 
-    fn middle(&self, x: usize, y: usize) -> [f64; 2] {
+    pub fn middle(&self, x: usize, y: usize) -> [f64; 2] {
         let at = |d: usize, i: usize| self.corner[d] + (i as f64 + 0.5) * self.cell[d];
         [at(0, x), at(1, y)]
     }
@@ -75,6 +78,8 @@ pub struct Cable {
     pub from: [f64; 2],
     pub to: Vector,
     pub radius: f64,
+    /// Of a ferrite around it, right at the board.
+    pub ohms: f64,
 }
 
 /// A piece of copper that holds a charge or carries a current.
@@ -94,6 +99,7 @@ struct Way {
     middle: Vector,
     /// As a vector with its length.
     along: Vector,
+    ohms: f64,
 }
 
 /// How things act on each other over a distance, at one frequency.
@@ -358,20 +364,23 @@ impl Body {
                 let Some(a) = cells[y * s.count[0] + x] else { continue };
                 let middle = s.middle(x, y);
                 let (i, j) = (2 * x as i32 + 1, 2 * y as i32 + 1);
-                if let Some(b) = (x + 1 < s.count[0]).then(|| cells[y * s.count[0] + x + 1]).flatten() {
+                let goes_on = s.goes_on[y * s.count[0] + x];
+                if let Some(b) = (goes_on[0] && x + 1 < s.count[0]).then(|| cells[y * s.count[0] + x + 1]).flatten() {
                     ways.push(Way {
                         ends: [a, b],
                         piece: Piece::Flat([i + 1, j]),
                         middle: [middle[0] + s.cell[0] / 2.0, middle[1], 0.0],
                         along: [s.cell[0], 0.0, 0.0],
+                        ohms: 0.0,
                     });
                 }
-                if let Some(b) = (y + 1 < s.count[1]).then(|| cells[(y + 1) * s.count[0] + x]).flatten() {
+                if let Some(b) = (goes_on[1] && y + 1 < s.count[1]).then(|| cells[(y + 1) * s.count[0] + x]).flatten() {
                     ways.push(Way {
                         ends: [a, b],
                         piece: Piece::Flat([i, j + 1]),
                         middle: [middle[0], middle[1] + s.cell[1] / 2.0, 0.0],
                         along: [0.0, s.cell[1], 0.0],
+                        ohms: 0.0,
                     });
                 }
             }
@@ -402,6 +411,7 @@ impl Body {
                     piece: Piece::Round(a, b, c.radius),
                     middle: on((i - 0.5) / count),
                     along: minus(b, a),
+                    ohms: if i == 1.0 { c.ohms } else { 0.0 },
                 });
                 before = nodes.len() - 1;
             }
@@ -438,6 +448,7 @@ impl Body {
                 matrix[i * count + j] = v;
                 matrix[j * count + i] = v;
             }
+            matrix[i * count + i] += Complex::from(a.ohms);
         }
         let n = directions.len();
         let mut right = Vec::with_capacity(count * n);
@@ -485,6 +496,15 @@ impl Lit {
                     out.extend(self.cells[y * s.count[0] + x].map(|c| (c, wx * wy)));
                 }
             }
+        }
+        if out.is_empty() {
+            // Over a gap, the next copper there is.
+            let far = |i: usize| {
+                let m = s.middle(i % s.count[0], i / s.count[0]);
+                (m[0] - at[0]).hypot(m[1] - at[1])
+            };
+            let all = (0..self.cells.len()).filter_map(|i| Some((self.cells[i]?, far(i))));
+            out.extend(all.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(c, _)| (c, 1.0)));
         }
         let sum: f64 = out.iter().map(|o| o.1).sum();
         out.iter_mut().for_each(|o| o.1 /= sum);

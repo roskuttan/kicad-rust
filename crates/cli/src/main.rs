@@ -9,6 +9,7 @@ mod draw;
 mod drc;
 mod erc;
 mod eye;
+mod noise;
 mod vna;
 mod fab;
 mod files;
@@ -345,6 +346,7 @@ fn main() -> ExitCode {
         ["layers", path, options @ ..] => layers::run(path, options),
         ["signals", board, options @ ..] => signals::run(board, options),
         ["eye", board, options @ ..] => eye::run(board, options),
+        ["noise", board, options @ ..] => noise::run(board, options),
         ["vna", board, options @ ..] => vna::run(board, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
