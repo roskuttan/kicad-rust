@@ -90,7 +90,8 @@ fn a_full_board_gets_more_layers() {
     assert!(small.choices[0].loses[0].starts_with("Some connections will stay open, unless"), "{:?}", small.choices[0].loses);
     // The same on twice the size, and where the size is still open.
     assert_eq!(on(40.0).best().layers(), 2);
-    assert_eq!(best(&joined(&nets)), 2);
+    let spread = |step: f64| nets.iter().enumerate().map(move |(i, n)| ((i % 4) as f64 * 5.0, (i / 4) as f64 * step, n.to_string()));
+    assert_eq!(best(&board(&[part("U1", "MCU", spread(1.3)), part("J1", "Plug", spread(1.3))])), 2);
 }
 
 #[test]

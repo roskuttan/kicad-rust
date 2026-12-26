@@ -1,7 +1,7 @@
 //! How much room the tracks of a board need, and how much its layers have.
 
 use ecad_board::{Board, Layer, NetId, PadKind};
-use ecad_geom::{MM, Nm};
+use ecad_geom::{MM, Nm, Pt};
 use ecad_roles::{NetKind, Roles};
 use ecad_rules::{Rules, Size};
 use ecad_shape::closed::{board_area, courtyard};
@@ -19,8 +19,9 @@ const FULL: [f64; 3] = [0.17, 0.22, 0.15];
 /// The last of these for fast signals, which keep away from others. Finished boards of 6 to 12
 /// layers have 0.05 to 0.08.
 const FULL_FAST: f64 = 0.1;
-/// How much larger than usual a board may become before it gets more layers instead.
-const GROWTH: f64 = 1.25;
+/// How much larger than usual a board becomes before it gets more layers instead: more than two,
+/// more than four, and even more, which costs the most.
+const GROWTH: [f64; 3] = [1.25, 1.6, 2.0];
 /// Vias for each connection, where there are two layers with tracks or more.
 const VIAS: f64 = 0.5;
 
@@ -53,7 +54,12 @@ impl Room {
         let drawn = if drawn { square(board_area(board, MM / 10).area.area()) } else { 0.0 };
         let courtyards = board.footprints.iter().map(|f| {
             let side = if f.side == Layer::B_CU { Layer::B_COURTYARD } else { Layer::F_COURTYARD };
-            square(courtyard(f, side).area.area())
+            // Some have no courtyard, but they need at least the room between their pads.
+            let size = |of: fn(&Pt) -> Nm| {
+                let all = || f.pads.iter().map(|p| of(&p.position));
+                mm(all().max().unwrap_or(0) - all().min().unwrap_or(0))
+            };
+            square(courtyard(f, side).area.area()).max(size(|p| p.x) * size(|p| p.y))
         });
         let is_drawn = drawn > 1.0;
         let area = if is_drawn { drawn } else { (courtyards.sum::<f64>() * LARGER).max(100.0) };
@@ -111,18 +117,19 @@ impl Room {
     /// The least size, in square millimetres, on which everything can be connected with so many
     /// copper layers. Not less than what the parts take.
     pub fn least_area(&self, layers: usize) -> f64 {
-        let most = match layers {
-            ..4 => FULL[0],
-            4 => FULL[1],
-            _ if self.is_fast => FULL_FAST,
-            _ => FULL[2],
-        };
+        let most = if layers > 4 && self.is_fast { FULL_FAST } else { FULL[Room::step(layers)] };
         let sizes = std::iter::successors(Some(self.area), |a| Some(a * 1.02));
         sizes.take(300).find(|a| self.filled_on(*a, layers) <= most).unwrap_or(f64::INFINITY)
     }
 
     /// Whether everything can be connected with so many copper layers.
     pub fn is_enough(&self, layers: usize) -> bool {
-        self.least_area(layers) <= self.area * if self.is_drawn { 1.0 } else { GROWTH }
+        let growth = if self.is_drawn { 1.0 } else { GROWTH[Room::step(layers)] };
+        self.least_area(layers) <= self.area * growth
+    }
+
+    /// Boards of two layers, of four, and of more.
+    fn step(layers: usize) -> usize {
+        (layers / 2).clamp(1, 3) - 1
     }
 }
