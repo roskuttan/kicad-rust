@@ -218,7 +218,10 @@ fn plays(id: &str, places: &[(f64, f64)], nets: &[&str]) {
     p.waits_until("the board is shown", |p| p.doc().pages.is_none());
     p.waits_for_the_path();
     p.app.run(Command::Arrange);
-    p.waits_until("it is placed and routed", |p| title(p).is_some_and(|t| t == "Get your files"));
+    p.waits_until("it is placed", |p| p.app.layouts_wait() == Some((false, true)));
+    assert!(p.doc().board.tracks.is_empty());
+    p.app.run(Command::Route);
+    p.waits_until("it is routed", |p| title(p).is_some_and(|t| t == "Get your files"));
     assert_eq!(p.asks_for_files(), [""; 0]);
     // Work in the background can still write there.
     drop(p);

@@ -3,9 +3,11 @@
 mod arm;
 mod avr;
 mod chip;
+mod esp;
 mod load;
 
 pub use arm::{Arm, Fault, Stm32};
 pub use avr::{Avr, Model, Pin, Place, Reference, Source, Stop};
-pub use chip::{Chip, Core, Facts, Leg};
-pub use load::{Firmware, Trouble, read};
+pub use chip::{Chip, Core, Facts, Kept, Leg};
+pub use esp::{Esp, EspKept, EspKind};
+pub use load::{Firmware, Trouble, open, read};

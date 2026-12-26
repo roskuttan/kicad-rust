@@ -285,6 +285,18 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
             "Impedance",
         ],
     ),
+    (
+        Command::Wanted,
+        &[],
+        &[
+            "Autorouter settings",
+            "Routing strategy",
+            "Net order",
+            "Layer directions",
+            "Route some nets",
+            "Via cost",
+        ],
+    ),
     (Command::Around, &[], &["Decoupling", "Pull-up", "Connect chips", "Missing parts"]),
     (
         Command::Blocks,

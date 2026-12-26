@@ -321,7 +321,7 @@ impl SheetWorld<'_, '_> {
             out += &format!(", on {}", shown_sheet(design, p.sheet));
         }
         let pins = self.pins_of(i);
-        if pins.len() > 16 {
+        if pins.len() > 100 {
             return Ok(format!("{out}, {}", many(pins.len(), "pin")));
         }
         let nets: Vec<String> = pins

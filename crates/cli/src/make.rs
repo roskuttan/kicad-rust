@@ -92,5 +92,6 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
         std::fs::write(&file, &f.bytes)?;
         println!("wrote {}: {}", file.display(), f.about);
     }
+    crate::fab::tell_unordered(board);
     Ok(if is_good { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }

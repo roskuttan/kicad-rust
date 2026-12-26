@@ -49,7 +49,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `heat` | How warm each place of a board and each part gets, with all copper layers, vias and the air around it, and a picture of it |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
 | `chips` | What chips around a processor do, from their data sheets: displays (dots, letters and colour), lamps with a chip, sensors, memories, clocks, converters, meters, port expanders |
-| `mcu` | Processors that run their real program cycle by cycle: the ATmega328P and its smaller relatives, and the STM32F103 |
+| `mcu` | Processors that run their real program cycle by cycle: the ATmega328P and its smaller relatives, the STM32F103, and the ESP32-C6 |
 | `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, the right widths, and why each part, track and via is as it is |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
 | `stackup` | Which copper layers a board needs, why, what each is for, and how makers build them |
@@ -59,6 +59,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `fields` | Electromagnetic fields in space, followed through time, for antennas |
 | `antenna` | Antennas made of the copper of a board, and what a network analyzer would see of them |
 | `vna` | A network analyzer for boards that are not built yet, and the small parts that match an antenna or tune an NFC coil. In the app with F12: click an antenna or two pads |
+| `noise` | What a board sends out by accident: which signal or regulator, by which cable, and how that stands to the FCC and CE limits. An estimate, never a pass |
 | `channel` | Fast signals of a finished board as such networks: what each receiver sees, whether that is enough, why, and what would make it better |
 | `import` | What designs of other programs become: one model, one writer and a report of what differs, for all formats |
 | `altium` | Reads designs of Altium Designer: boards, schematics and whole projects |
@@ -84,8 +85,10 @@ cargo run --release -p ecad-cli -- simulate board.kicad_pcb --table supplies.csv
 cargo run --release -p ecad-cli -- live board.kicad_pcb press SW1 wait 0.1   # what it does on the table
 cargo run --release -p ecad-cli -- layers project.kicad_sch   # which layers its board needs, and why
 cargo run --release -p ecad-cli -- signals board.kicad_pcb   # widths and lengths of fast signals, and why
+cargo run --release -p ecad-cli -- edge board.kicad_pcb  # how clocks and other logic arrive, and which resistor calms them
 cargo run --release -p ecad-cli -- eye board.kicad_pcb   # what receivers see of fast signals, and what would help
 cargo run --release -p ecad-cli -- vna board.kicad_pcb   # what a network analyzer would see of the antennas, and what matches them
+cargo run --release -p ecad-cli -- noise board.kicad_pcb # which signals a test house would hear, and what makes them quieter
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb --route -o routed.kicad_pcb
@@ -98,6 +101,7 @@ cargo run --release -p ecad-cli -- tune board.kicad_pcb -o tuned.kicad_pcb
 cargo run --release -p ecad-cli -- fill board.kicad_pcb
 cargo run --release -p ecad-cli -- drc board.kicad_pcb
 cargo run --release -p ecad-cli -- names board.kicad_pcb --fix   # printed names and marks that mislead
+cargo run --release -p ecad-cli -- new work/blink   # an empty project; the skill in .claude/skills/ecad says how to go on
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
 cargo run --release -p ecad-cli -- script main.kicad_sch add-sensor.kern
 cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language model (MCP), also main.kicad_sch

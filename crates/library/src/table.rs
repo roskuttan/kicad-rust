@@ -1,7 +1,8 @@
 use crate::Places;
-use crate::pack::PackedLibrary;
+use crate::pack::{Pack, PackedLibrary};
 use ecad_sexpr::Doc;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Whose table a library is in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -10,6 +11,8 @@ pub enum Scope {
     User,
     /// Part of the program.
     BuiltIn,
+    /// In a pack that the user added, see [`crate::outside`].
+    Outside,
 }
 
 /// A line of a library table.
@@ -27,6 +30,8 @@ pub struct Library {
     pub hidden: bool,
     /// `None` if the path uses a name that is not known here.
     pub path: Option<PathBuf>,
+    /// Where it is instead, for libraries that are not files of their own.
+    pub pack: Option<Arc<Pack>>,
 }
 
 /// Tables can name other tables.
@@ -79,6 +84,7 @@ pub(crate) fn add_own(places: &Places, list: &mut Vec<Library>, ending: &str) {
             disabled: false,
             hidden: false,
             path: Some(path),
+            pack: None,
         }
     };
     list.splice(at..at, own.into_iter().map(library));
@@ -86,18 +92,14 @@ pub(crate) fn add_own(places: &Places, list: &mut Vec<Library>, ending: &str) {
 
 /// Adds the libraries of the program that no table has. They also stand in for those that KiCad
 /// installs, so that everybody has the same and newest ones, and for those that are not there.
-pub(crate) fn add_built_in(places: &Places, list: &mut Vec<Library>, own: &[PackedLibrary]) {
+pub(crate) fn add_built_in(
+    places: &Places,
+    list: &mut Vec<Library>,
+    pack: &Arc<Pack>,
+    own: &[PackedLibrary],
+) {
     for packed in own {
-        let library = Library {
-            name: packed.name.clone(),
-            uri: String::new(),
-            kind: "KiCad".to_owned(),
-            description: packed.description.clone(),
-            scope: Scope::BuiltIn,
-            disabled: false,
-            hidden: false,
-            path: None,
-        };
+        let library = in_pack(Scope::BuiltIn, pack, packed);
         match list.iter_mut().find(|l| l.name == packed.name) {
             None => list.push(library),
             Some(there) if is_from_kicad(places, there) => {
@@ -105,6 +107,29 @@ pub(crate) fn add_built_in(places: &Places, list: &mut Vec<Library>, own: &[Pack
             }
             Some(_) => {}
         }
+    }
+}
+
+/// Adds the libraries of a pack that nothing else has.
+pub(crate) fn add_outside(list: &mut Vec<Library>, pack: &Arc<Pack>, own: &[PackedLibrary]) {
+    for packed in own {
+        if !list.iter().any(|l| l.name == packed.name) {
+            list.push(in_pack(Scope::Outside, pack, packed));
+        }
+    }
+}
+
+fn in_pack(scope: Scope, pack: &Arc<Pack>, packed: &PackedLibrary) -> Library {
+    Library {
+        name: packed.name.clone(),
+        uri: String::new(),
+        kind: "KiCad".to_owned(),
+        description: packed.description.clone(),
+        scope,
+        disabled: false,
+        hidden: false,
+        path: None,
+        pack: Some(pack.clone()),
     }
 }
 
@@ -156,6 +181,7 @@ fn read(
             scope,
             disabled: given("disabled"),
             hidden: given("hidden"),
+            pack: None,
         };
         if library.kind != "Table" {
             if !out.iter().any(|o| o.name == library.name && o.scope == scope) {

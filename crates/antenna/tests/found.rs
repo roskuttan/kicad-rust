@@ -27,7 +27,7 @@ fn copper(found: Vec<Found>) -> Antenna {
 /// The frequency of the best match in gigahertz, and what comes back there as a part of the wave.
 fn rings(board: &Board, advisor: &Advisor, antenna: &Antenna, step: f64, case: Option<Case>) -> (f64, f64) {
     let surface = Default::default();
-    let options = Options { from: 1.6e9, to: 3.2e9, step: Some(step), case: [case, None], surface };
+    let options = Options { from: 1.6e9, to: 3.2e9, step: Some(step), case: [case, None], surface, listen: vec![] };
     let model = Model::new(advisor, board, antenna, options).unwrap();
     let seen = model.solve(&mut |_| true);
     let all = seen.hertz.iter().zip(&seen.back).map(|(f, b)| (f / 1e9, b.magnitude()));

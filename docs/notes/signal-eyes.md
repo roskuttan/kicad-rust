@@ -30,3 +30,9 @@ Jitter and noise of the chips, equalizers in receivers, holes beside holes, and 
 - The time goes into cuts through neighbours. Gaps are rounded to 6 % and turned cuts count as one, so that many are the same.
 - `Clocking` must be long enough for the echoes of the longest signal of that speed, or they come back at the start.
 - The net between the two resistors that end a clock has no partner, and may have the lowest number. Whether something is a pair has to be asked of all its nets.
+
+## One edge, and the running board
+`ecad edge BOARD [NET...]` says how clocks and other plain logic arrive: how late, how far they go past their end and fall back, whether a receiver may count twice, and the smallest resistor at the chip that calms them. An eye needs a speed; an edge does not.
+- `ecad_channel::steps(advisor, board, net, drive)` follows one edge from each chip of a line to all others. `Step::follow` adds up any changes of the chip that sends, so a simulation gets the volts at each receiver from the ones and zeros of a pin, without a window and on any thread. Work it out once for each net and driver; `follow` then costs next to nothing.
+- Checked against sums by hand: a chip with the ohms of its line gives a clean edge, one of 10 ohms goes 67 % too far and falls 44 % back.
+- Too far is more than 20 %, a rule of thumb: most chips allow 0.3 V over their supply, and their inputs clip the rest.

@@ -117,13 +117,13 @@ lesson: footprint
 DIP-8 for the chip and parts with legs (THT) are the easiest to solder.
 
 ## Place the parts
-goal: stage Placement
+goal: stage Place
 do: next
 lesson: placement
 The chip first, in the middle. Then its 100n right next to VCC, the timing parts around it, connector and LED at the edge.
 
 ## Fill the back with ground
-goal: stage Tracks
+goal: stage Route
 do: zone
 lesson: ground-plane
 Draw an area on the back with the net GND over the whole board. Then connect the rest with tracks on the front.

@@ -10,7 +10,7 @@ use ecad_library::search::{Query, Searchable};
 use ecad_library::{Libraries, Library, OWN_LIBRARY, Scope, Symbol, SymbolInfo, SymbolLibrary};
 use ecad_render::Paint;
 use ecad_scene::{Scene, Source};
-use ecad_schematic::{Design, Page, Pairing, Power, unescape};
+use ecad_schematic::{BLANK, Design, Page, Pairing, Power, unescape};
 use ecad_sexpr::{Doc, NodeId};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -52,21 +52,6 @@ const COMMON_POWER: [&str; 9] = [
     "power:+BATT",
     "power:PWR_FLAG",
 ];
-
-/// An empty page.
-pub(crate) const BLANK: &str = r#"(kicad_sch
-	(version 20231120)
-	(generator "ecad")
-	(generator_version "8.0")
-	(uuid "UUID")
-	(paper "A4")
-	(lib_symbols)
-	(sheet_instances
-		(path "/"
-			(page "1")
-		)
-	)
-)"#;
 
 /// All symbols of the libraries, or all footprints. Reading them takes a moment, so this is kept.
 #[derive(Default)]
@@ -278,6 +263,7 @@ impl Shelf {
             Scope::User => "Your libraries",
             Scope::BuiltIn if !is_kicads(&from.name) => "Made from its datasheet, built in",
             Scope::BuiltIn => "KiCad's library, built in",
+            Scope::Outside => "From a pack that you added",
         })
     }
 
@@ -287,7 +273,7 @@ impl Shelf {
             Origin::Library(i, name) => {
                 let from = &self.libraries[*i];
                 // Of these, a single symbol is quickly read.
-                if from.scope == Scope::BuiltIn || from.path.as_ref().is_some_and(|p| p.is_dir()) {
+                if from.pack.is_some() || from.path.as_ref().is_some_and(|p| p.is_dir()) {
                     return from.symbol(name).map_err(|e| e.to_string());
                 }
                 let open = self.open.lock().ok().and_then(|o| o.clone());
