@@ -180,6 +180,7 @@ impl Board {
             warnings: Vec::new(),
             names: Names::default(),
             history: History::default(),
+            swaps: Swaps::default(),
             pictures: Pictures::default(),
             doc,
         };

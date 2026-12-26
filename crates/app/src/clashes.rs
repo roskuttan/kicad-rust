@@ -163,7 +163,9 @@ impl App {
                 c.marks = found.iter().map(|f| (f.at, f.severity == Severity::Error)).collect();
                 c.words = self.clash_words(&found, &c.own);
             }
-            Err(e) => (c.marks, c.words) = (Vec::new(), Some(format!("This cannot be put here: {e}"))),
+            Err(e) => {
+                (c.marks, c.words) = (Vec::new(), Some(format!("This cannot be put here: {e}")))
+            }
         }
         true
     }
@@ -180,7 +182,9 @@ impl App {
             (Kind::CopperOutsideBoard, _) => "Outside of the board".to_owned(),
             (Kind::ItemsNotAllowed, _) => "Not allowed here".to_owned(),
             (Kind::CourtyardsOverlap, None) => format!("Overlaps {other}"),
-            (Kind::PthInsideCourtyard | Kind::NpthInsideCourtyard, _) => format!("A hole is under {other}"),
+            (Kind::PthInsideCourtyard | Kind::NpthInsideCourtyard, _) => {
+                format!("A hole is under {other}")
+            }
             (Kind::TracksCrossing, _) => format!("Crosses {other}"),
             (Kind::HoleToHole | Kind::HolesCoLocated, None) => format!("Same hole as {other}"),
             (_, Some((actual, wanted))) => {
