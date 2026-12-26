@@ -109,7 +109,8 @@ impl Lines {
         new
     }
 
-    fn section(&self, place: &Place, sizes: &[Nm]) -> Option<Section> {
+    /// The cut through these tracks and what is around them.
+    pub fn section(&self, place: &Place, sizes: &[Nm]) -> Option<Section> {
         let mut tracks = Vec::new();
         let mut x = 0.0;
         for (i, &size) in sizes.iter().enumerate() {

@@ -7,7 +7,7 @@
 
 use crate::dense::{Square, exp, sqrt};
 use ecad_geom::Nm;
-use ecad_signal::field::{PerMetre, Section};
+use ecad_signal::field::{LIGHT, PerMetre, Section, Strip};
 use ecad_signal::loss::{Losses, Surface};
 use ecad_signal::{Lines, Place};
 use ecad_sim::Complex;
@@ -26,6 +26,52 @@ pub struct Line {
     ideal: Arc<PerMetre>,
     losses: Arc<Losses>,
     pub surface: Surface,
+    open: Option<Open>,
+}
+
+/// A line with air above it. The higher the frequency, the more of its field is in the board and not
+/// in the air, so waves get a little slower: 4 % at 5 GHz on a board of two layers, and next to
+/// nothing where the plane is 0.1 mm away.
+#[derive(Clone, Copy, Debug)]
+struct Open {
+    /// How far the field goes, in millimetres: to the plane, if there is no ground beside the track.
+    reach: f64,
+    /// Of the track, as a part of the height.
+    width: f64,
+    permittivity: f64,
+    /// What a wave sees at low frequencies.
+    seen: f64,
+}
+
+impl Open {
+    fn of(section: &Section, ideal: &PerMetre) -> Option<Open> {
+        let track = section.strips.iter().find(|s| !s.is_ground)?;
+        let height: f64 = section.below.iter().map(|s| s.height).sum();
+        // Ground beside it holds the field together, as a plane nearer to it would.
+        let gap = |s: &Strip| (s.left - track.right).max(track.left - s.right);
+        let gaps = section.strips.iter().filter(|s| s.is_ground).map(gap);
+        let beside = gaps.fold(f64::INFINITY, f64::min);
+        let reach = 1.0 / (1.0 / height + 1.0 / beside.max(1e-6));
+        // Layers one on the other are capacitors in a row.
+        let row: f64 = section.below.iter().map(|s| s.height / s.permittivity).sum();
+        let seen = ideal.capacitance[0][0] * ideal.inductance[0][0] * LIGHT * LIGHT;
+        let open = Open { reach, width: (track.right - track.left) / height, permittivity: height / row, seen };
+        (!section.is_covered && open.permittivity > seen).then_some(open)
+    }
+
+    /// By how much its capacitance is larger than at low frequencies. After Kirschning and Jansen,
+    /// Electronics Letters 1982, who give 0.6 % for the error up to 60 GHz.
+    fn grows(&self, hertz: f64) -> f64 {
+        let (u, e) = (self.width, self.permittivity);
+        // In gigahertz times centimetres.
+        let f = hertz * 1e-9 * self.reach * 0.1;
+        let p1 = 0.27488 + (0.6315 + 0.525 / (1.0 + 0.157 * f).powi(20)) * u - 0.065683 * (-8.7513 * u).exp();
+        let p2 = 0.33622 * (1.0 - (-0.03442 * e).exp());
+        let p3 = 0.0363 * (-4.6 * u).exp() * (1.0 - (-(f / 3.87).powf(4.97)).exp());
+        let p4 = 1.0 + 2.751 * (1.0 - (-(e / 15.916).powi(8)).exp());
+        let p = p1 * p2 * ((0.1844 + p3 * p4) * 10.0 * f).powf(1.5763);
+        (e - (e - self.seen) / (1.0 + p)) / self.seen
+    }
 }
 
 /// What each metre of a line has at one frequency: ohms along it and siemens across.
@@ -39,13 +85,15 @@ impl Line {
     /// `sizes` has the widths of the tracks with the gaps between them.
     pub fn of(lines: &Lines, place: &Place, sizes: &[Nm], surface: Surface) -> Option<Line> {
         let (ideal, losses) = (lines.per_metre(place, sizes)?, lines.losses(place, sizes)?);
-        Some(Line { ideal, losses, surface })
+        let open = Open::of(&lines.section(place, sizes)?, &ideal);
+        Some(Line { ideal, losses, surface, open })
     }
 
     /// For any cut, given in millimetres.
     pub fn of_section(section: &Section, surface: Surface) -> Option<Line> {
         let (ideal, losses) = (section.solve()?, section.losses()?);
-        Some(Line { ideal: Arc::new(ideal), losses: Arc::new(losses), surface })
+        let open = Open::of(section, &ideal);
+        Some(Line { ideal: Arc::new(ideal), losses: Arc::new(losses), surface, open })
     }
 
     pub fn tracks(&self) -> usize {
@@ -69,12 +117,13 @@ impl Line {
             };
             copper + Complex::new(0.0, omega * self.ideal.inductance[i][j])
         });
+        let grows = Complex::from(self.open.map_or(1.0, |o| o.grows(hertz)));
         let across = Square::from_fn(self.tracks(), |i, j| {
             let mut c = Complex::new(self.ideal.capacitance[i][j], 0.0);
             for share in &self.losses.shares {
                 c += material(share.loss, hertz) * Complex::new(share.capacitance[i][j], 0.0);
             }
-            c * Complex::new(0.0, omega)
+            c * grows * Complex::new(0.0, omega)
         });
         AtFrequency { along, across }
     }
