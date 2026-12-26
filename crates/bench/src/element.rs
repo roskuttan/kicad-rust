@@ -1,6 +1,7 @@
 //! What the circuit consists of, and how it is written for the simulator.
 
 use crate::cell::FULL;
+use crate::figures::Loss;
 use crate::view::View;
 use ecad_board::NetId;
 use ecad_roles::{NetKind, PadRef};
@@ -82,7 +83,7 @@ pub enum Does {
     /// wide open.
     Linear { volts: f64, drop: f64, ohms: f64 },
     /// The same. `is_up`: whether it can make more than its input has.
-    Switching { volts: f64, efficiency: f64, is_up: bool },
+    Switching { volts: f64, loss: Loss, is_up: bool },
     /// Input, battery, ground. Fills the battery with this current, if it is allowed to.
     Charger { amps: f64 },
     /// Plus, minus, output, both supplies.
@@ -213,7 +214,8 @@ impl Element {
                 );
                 vec![at("bi", 0), at("v", 1), Vec::new(), Vec::new()]
             }
-            Does::Switching { volts, efficiency, is_up } => {
+            Does::Switching { volts, loss, is_up } => {
+                let Loss { efficiency, ohms, idle, most } = loss;
                 let [input, output, g, sense] = n else { return Vec::new() };
                 // It looks at the voltage behind its coil, and makes a bit more to get that right.
                 let set = match input == sense || output == sense {
@@ -223,12 +225,12 @@ impl Element {
                 let made = match is_up || volts < 0.0 {
                     // Works from about a volt on.
                     true => format!("{set}*(0.5+0.5*tanh(5*(v({input},{g})-1)))"),
-                    false => format!("min({set},0.98*v({input},{g}))"),
+                    false => format!("min({set},{most}*v({input},{g}))"),
                 };
                 let _ = writeln!(
                     out,
                     "B{i} x{i} {g} V={made}\nR{i} x{i} y{i} {HOLDS}\nV{i} y{i} {output} 0\n\
-                     Bi{i} {input} {g} I=max(0,v({output},{g})*i(V{i}))/({efficiency}*max(0.5,v({input},{g})))"
+                     Bi{i} {input} {g} I=(max(0,v({output},{g})*i(V{i}))/{efficiency}+{ohms:e}*i(V{i})^2)/max(0.5,v({input},{g}))+{idle:e}*tanh(v({input},{g}))"
                 );
                 vec![at("bi", 0), at("v", 1), Vec::new(), Vec::new()]
             }

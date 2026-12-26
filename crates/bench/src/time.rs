@@ -8,9 +8,9 @@
 
 use crate::capacitor::{Make, make};
 use crate::element::{Curve, Does, Element, End};
+use crate::figures::{Edge, Loss};
 use crate::guard::Guard;
 use crate::input::{NOBODY, looks};
-use crate::known;
 use crate::view::is_called;
 use crate::{Bench, State};
 use ecad_board::NetId;
@@ -288,10 +288,13 @@ impl Bench<'_> {
     fn pace(&self, e: &Element, amps: f64) -> Pace {
         let view = self.view();
         let kind = usize::from(matches!(e.does, Does::Linear { .. }));
-        let limits = known::limits(&view.names(e.part));
-        let told = ecad_intent::regulator_amps(view.footprint(e.part));
+        let limits = view.limits(e.part);
+        let works = view.works(e.part);
+        let told = view.rating(e.part);
         // They cut in a bit above what they are made for.
-        let most = told.unwrap_or(MOST[kind]).max(1.2 * amps.abs()) * 1.3;
+        // Its sheet says it, even if that is too little for the board.
+        let usual = told.unwrap_or(MOST[kind]).max(1.2 * amps.abs()) * 1.3;
+        let most = works.through.or(works.most).unwrap_or(usual);
         let made = match e.does {
             Does::Linear { volts, .. } | Does::Switching { volts, .. } => volts,
             _ => 0.0,
@@ -327,7 +330,7 @@ impl Bench<'_> {
     }
 
     /// The nets at the pins that turn a regulator on.
-    fn enables(&self, e: &Element) -> Vec<NetId> {
+    pub(crate) fn enables(&self, e: &Element) -> Vec<NetId> {
         let view = self.view();
         let input = e.ends[0].net(&view);
         let mut nets: Vec<NetId> = Vec::new();
@@ -610,15 +613,31 @@ impl Bench<'_> {
             Does::Linear { .. } => (0.5 * at_input).min(1.5),
             _ => (0.7 * at_input).min(4.0),
         };
-        let mut is_on = format!("(0.5+0.5*tanh(20*({over}-{wakes:.3})))");
-        if let Some((net, from)) = self.turned_on_by(e, rest, waits, moved) {
+        let works = self.view().works(e.part);
+        // Once it runs, it takes less to keep it going.
+        let from = |edge: Edge| {
+            format!("({:.4}-{:.4}*min(1,20*v(s{i})))", edge.up, edge.up - edge.down)
+        };
+        let wakes = works.input.map_or_else(|| format!("{wakes:.3}"), from);
+        let mut is_on = format!("(0.5+0.5*tanh(20*({over}-{wakes})))");
+        if let Some((net, least)) = self.turned_on_by(e, rest, waits, moved) {
+            // Or it is the supply of the chip that turns it on.
+            let is_pin = self.enables(e).contains(&net);
+            let own = works.enable.filter(|_| is_pin);
+            let least = own.map_or_else(|| format!("{least:.3}"), from);
             let net = End::Net(net).node(&self.view(), &HashMap::new());
-            let _ = write!(is_on, "*(0.5+0.5*tanh(20*(v({net})-{from:.3})))");
+            let _ = write!(is_on, "*(0.5+0.5*tanh(20*(v({net})-{least})))");
         }
         let reach = match e.does {
             Does::Linear { drop, ohms, .. } => format!("{over}-{drop}-{ohms:e}*i(V{i})"),
             _ if is_up => format!("{:e}", 2.0 * set),
-            _ => format!("0.98*{over}"),
+            Does::Switching { loss, .. } => format!("{}*{over}", loss.most),
+            _ => return,
+        };
+        // The limit of one that steps up is that of its switch.
+        let limit = match is_up && !is_negative && works.through.is_some() {
+            true => format!("{limit:e}*min(1,max(0,{over})/{set:e})"),
+            false => format!("{limit:e}"),
         };
         // `s` goes from 0 to 1 as it starts, `x` is the voltage that it aims at, `k` the current that
         // it has settled for.
@@ -628,10 +647,10 @@ impl Bench<'_> {
              Bs{i} 0 s{i} I=1e-6*(v(on{i})*min(1,50*(1-v(s{i})))/{start:e}-(1-v(on{i}))*v(s{i})/1e-4)\n\
              Cs{i} s{i} 0 1u\n\
              Bx{i} x{i} 0 V=max(0,min({set:e}*v(s{i}),{reach}))\n\
-             Bk{i} 0 k{i} I=max(-v(k{i}),min({limit:e}-v(k{i}),1e-6*{growth:e}*(v(x{i})-{made})))\n\
+             Bk{i} 0 k{i} I=max(-v(k{i}),min({limit}-v(k{i}),1e-6*{growth:e}*(v(x{i})-{made})))\n\
              Ck{i} k{i} 0 1u"
         );
-        let gives = format!("max(0,min({limit:e},{gain:e}*(v(x{i})-{made})+v(k{i})))");
+        let gives = format!("max(0,min({limit},{gain:e}*(v(x{i})-{made})+v(k{i})))");
         // Through a source without a voltage, which tells the current.
         let _ = match is_negative {
             false => writeln!(out, "Bo{i} {g} m{i} I={gives}\nV{i} m{i} {sense} 0"),
@@ -640,9 +659,9 @@ impl Bench<'_> {
         let _ = match e.does {
             Does::Linear { .. } if is_low => writeln!(out, "Bi{i} {g} {input} I=i(V{i})"),
             Does::Linear { .. } => writeln!(out, "Bi{i} {input} {g} I=i(V{i})"),
-            Does::Switching { efficiency, .. } => writeln!(
+            Does::Switching { loss: Loss { efficiency, ohms, idle, .. }, .. } => writeln!(
                 out,
-                "Bi{i} {input} {g} I=max(0,{made}*i(V{i}))/({efficiency}*max(0.5,v({input},{g})))"
+                "Bi{i} {input} {g} I=(max(0,{made}*i(V{i}))/{efficiency}+{ohms:e}*i(V{i})^2)/max(0.5,v({input},{g}))+{idle:e}*tanh(v({input},{g}))"
             ),
             _ => Ok(()),
         };

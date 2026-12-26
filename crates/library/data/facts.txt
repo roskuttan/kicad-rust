@@ -5,3 +5,5 @@
 # In volts, amperes, ohms, seconds, hertz and degrees. `-` for what the sheet doesn't say, a single
 # number for the usual one. `@` is the current that it holds at, or `@v=5` for something else. Several
 # points of one figure stand behind each other with `;`.
+NCP1597A|NCP1597AMNTWG sheet=onsemi_NCP1597A/D,_August_2019 way=buck vin=4~-~5.5#4 vfb=0.788~0.8~0.812#4 iout=-~-~2#1 ilim=2.7~3.9~4.3#4 iq=-~1.7e-3~2e-3#4 ioff=-~1.8e-6~3e-6#4 en_up=-~-~1.4#4 en_down=0.4~-~-#4 uvlo_up=3.2~3.5~3.8#4 uvlo_down=3.165#4 fsw=8.7e5~1e6~1.13e6#4 ron_high=-~0.14~0.2#4 ron_low=-~0.09~0.125#4 start=1e-3#4 duty_max=0.85#4
+NCP1117 sheet=onsemi_NCP1117/D,_August_2021 way=linear vin=-~-~20#2 vfb=1.238~1.25~1.262#3 drop=-~0.95~1.1@0.1;-~1.01~1.15@0.5;-~1.07~1.2@0.8#3 iout=-~-~1#1 ilim=1~1.5~2.2#3 iq=-~6e-3~1e-2#4

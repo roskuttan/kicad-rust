@@ -649,7 +649,7 @@ impl Bench<'_> {
     ) -> Option<(Ripple, Vec<f64>)> {
         let (_, henries) = self.coil_of(e)?;
         let view = self.view();
-        let told = known::switches(&view.names(e.part));
+        let told = view.switches(e.part);
         let hertz = told.unwrap_or(SWITCHES);
         let [takes, makes] = [0, 3].map(|k| self.volts_of(most, e.ends[k]).abs());
         if takes < 0.5 || makes < 0.3 {

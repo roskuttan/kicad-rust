@@ -66,6 +66,7 @@ fn sentence(mark: &Mark) -> String {
     let first = match mark.like {
         Likeness::Program => "Runs its real program, instruction by instruction",
         Likeness::Sheet => "Works as its data sheet says",
+        Likeness::Typical if mark.sheet.is_some() => "Works by its data sheet as far as that goes",
         Likeness::Typical => {
             "Works as its data sheet says, but with typical values that nobody has checked against it yet"
         }
@@ -76,9 +77,9 @@ fn sentence(mark: &Mark) -> String {
     if !mark.says.is_empty() {
         all = format!("{all}: {}", mark.says);
     }
-    match (mark.like, mark.sheet) {
+    match (mark.like, &mark.sheet) {
         (Likeness::Near, None) => format!("{all}. Its values are typical ones, not checked."),
-        (Likeness::Sheet | Likeness::Near, Some(sheet)) => format!("{all}. Compared with {sheet}."),
+        (_, Some(sheet)) => format!("{all}. Compared with {sheet}."),
         _ => format!("{all}."),
     }
 }

@@ -1,6 +1,7 @@
 //! Finds out what each regulator makes from what.
 
 use crate::element::{Curve, Does, End};
+use crate::figures::{Loss, USUAL};
 use crate::known::{self, Way};
 use crate::stand::{Builder, is_supply};
 use crate::view::{Rails, View, is_called};
@@ -9,8 +10,8 @@ use ecad_board::NetId;
 use ecad_roles::{BondKind, Kind, NetKind, PadRef};
 use ecad_schematic::PinKind;
 
-/// What a switching regulator passes on of the power it takes.
-const EFFICIENCY: f64 = 0.88;
+/// What one loses that turns the sign of its input round with capacitors.
+const MIRROR: Loss = Loss { efficiency: 0.95, ..USUAL };
 /// What a linear regulator needs over itself, where it isn't known.
 const DROP: f64 = 0.25;
 
@@ -61,7 +62,7 @@ fn inputs(v: &View, part: u32, gives: &[NetId]) -> Vec<Vec<PadRef>> {
 
 /// What a regulator, or a chip that also makes a supply, has at its outputs.
 pub(crate) fn outputs(v: &View, rails: &Rails, part: u32) -> Vec<Output> {
-    let known = known::regulator(&v.names(part));
+    let known = v.regulator(part);
     let is_regulator = v.part_kind(part) == Kind::Regulator;
     let gives = v.by_net(part, |r| {
         let name = v.pin(r);
@@ -272,7 +273,7 @@ impl Builder<'_> {
         let v = self.view;
         let part = o.part;
         let about = v.about(part);
-        let known = known::regulator(&v.names(part));
+        let known = v.regulator(part);
         // Whether it does something else as well, for which it takes current.
         let is_chip =
             self.elements.iter().any(|e| e.part == part && matches!(e.does, Does::Load { .. }));
@@ -316,7 +317,7 @@ impl Builder<'_> {
         if known.is_some_and(|k| k.way == Way::Mirror) {
             let Some(taken) = taken.or(guess.then_some(5.0)) else { return false };
             rails.learn(o.sense, -taken);
-            let does = Does::Switching { volts: -taken, efficiency: 0.95, is_up: true };
+            let does = Does::Switching { volts: -taken, loss: MIRROR, is_up: true };
             self.add(part, does, [End::Pad(input), o.out, v.ground(part), End::Net(o.sense)]);
             self.say(part, Grade::Known, format!("makes {:.3} V from its input", -taken));
             return true;
@@ -326,7 +327,9 @@ impl Builder<'_> {
             known::fixed_volts(v.footprint(part).value()).filter(|_| !o.is_one_of_many && !is_chip);
         let divided =
             known.and_then(|k| by_feedback(self, rails, o, k)).filter(|_| !o.is_one_of_many);
-        let made = divided.or(fixed);
+        // Only one that makes a single voltage has it in its sheet.
+        let told = || v.facts(part).filter(|f| f.all("vout").len() == 1)?.usual("vout");
+        let made = divided.or(fixed).or_else(|| told().filter(|_| !o.is_one_of_many && !is_chip));
         let (volts, grade, why) = match (made, named) {
             (Some(made), Some(named)) if (made - named).abs() > 0.08 * named.abs() => {
                 conflicts.push(Conflict {
@@ -382,7 +385,7 @@ impl Builder<'_> {
             Does::Linear { volts, drop, ohms: known.and_then(|k| k.ohms).unwrap_or(0.0) }
         } else {
             let is_up = o.is_up || taken.is_some_and(|t| t < volts);
-            Does::Switching { volts, efficiency: EFFICIENCY, is_up }
+            Does::Switching { volts, loss: v.loss(part, taken.unwrap_or(0.0), volts), is_up }
         };
         if is_off(&v, part) {
             self.say(part, Grade::Value, "off, as its enable pin is at ground");
@@ -390,6 +393,9 @@ impl Builder<'_> {
             return true;
         }
         self.add(part, does, [End::Pad(input), o.out, v.ground(part), End::Net(o.sense)]);
+        if let Some((normal, most)) = v.idle(part).filter(|_| is_linear && !is_chip) {
+            self.add(part, Does::Load { normal, most, volts: 1.0 }, [End::Pad(input), v.ground(part)]);
+        }
         let way = if is_linear { "linear" } else { "switching, on average" };
         if !is_chip {
             self.say(part, grade, format!("{way}, makes {} V, {why}", crate::three(volts)));
@@ -404,7 +410,7 @@ impl Builder<'_> {
         let input = pad(&["VCC", "VIN", "IN", "VDD"]).filter(|&r| v.kind(r) != NetKind::Ground);
         let battery = pad(&["BAT", "VBAT", "BATT"]);
         // A resistor sets the current.
-        let gain = known::regulator(&v.names(part)).and_then(|k| k.feedback);
+        let gain = v.regulator(part).and_then(|k| k.feedback);
         let set = pad(&["PROG", "ISET", "IPROG"]).map(|r| v.net(r)).and_then(|net| {
             self.elements.iter().find_map(|e| match e.does {
                 Does::Resistor { ohms } => {

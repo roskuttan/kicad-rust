@@ -85,7 +85,7 @@ impl<'a> View<'a> {
         }
         let is_unsure =
             matches!(kind, Kind::Chip | Kind::Resistor | Kind::Transistor | Kind::Connector);
-        let is_regulator = || known::regulator(&names).is_some();
+        let is_regulator = || self.regulator(part).is_some();
         let kind = if is_unsure && count >= 3 && is_regulator() { Kind::Regulator } else { kind };
         if is_unsure && known::shunt(&names).is_some() {
             return Kind::Chip;
