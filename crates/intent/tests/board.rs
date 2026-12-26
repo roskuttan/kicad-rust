@@ -1,7 +1,7 @@
 //! A small board on which nothing is set up.
 
 use ecad_board::{Board, NetId};
-use ecad_intent::{AmpsFrom, Bus, Intent, Source};
+use ecad_intent::{AmpsFrom, Bus, Doubt, Duty, Intent, MemoryKind, Source};
 use ecad_roles::Roles;
 use ecad_rules::{NoShapes, Rules};
 
@@ -162,4 +162,50 @@ fn what_a_fuse_lets_through_comes_back_by_the_other_wire() {
     for quiet in ["/COIL", "+5V", "/GATE"] {
         assert_eq!(amps(quiet), None, "{quiet}");
     }
+}
+
+/// A DDR3 chip with the pins of `pin`, and a controller that says nothing about its own.
+fn memory(value: &str, pin: impl Fn(&str) -> String) -> Board {
+    let pins = [
+        "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "DQS", "~{DQS}", "CK", "~{CK}", "A0", "A1", "A2", "BA0",
+        "~{CS}", "~{RAS}", "~{RESET}", "ODT",
+    ];
+    let net = |p: &str| format!("/DDR3_{}", p.replace("~{", "").replace('}', "_N"));
+    let pads: Vec<[String; 3]> = (pins.iter().enumerate())
+        .map(|(i, p)| [(i + 1).to_string(), net(p), pin(&p.replacen('D', "DQ", usize::from(p.len() == 2 && p.starts_with('D'))))])
+        .collect();
+    let chip = |name, value, says: &dyn Fn(usize) -> String| {
+        let functions: Vec<String> = (0..pads.len()).map(says).collect();
+        let pads: Vec<_> = pads.iter().zip(&functions).map(|([n, net, _], f)| (&**n, &**net, &**f, "bidirectional")).collect();
+        part("Package_BGA:BGA-96", name, value, &pads)
+    };
+    let parts = [chip("U1", value, &|i| pads[i][2].clone()), chip("U2", "FPGA", &|i| format!("IO_L{i}P"))];
+    Board::parse(format!(r#"(kicad_pcb (version 20260206) (generator "x") {})"#, parts.concat())).unwrap()
+}
+
+#[test]
+fn knows_a_memory_by_letters_that_are_lowered() {
+    // KiCad's own symbols call their pins so.
+    let lowered = |p: &str| match p.strip_prefix("DQ").filter(|n| n.parse::<u8>().is_ok()) {
+        Some(n) => format!("DQ_{{{n}}}"),
+        None => p.to_owned(),
+    };
+    let board = memory("x", lowered);
+    let intent = read(&board);
+    assert_eq!(intent.memories[0].kind, MemoryKind::Ddr3);
+    assert_eq!(intent.memories[0].pins.iter().filter(|p| p.duty == Duty::Data).count(), 8);
+    assert!(intent.doubts.is_empty());
+    // Seven commands and both lines of the clock; time does not count for the reset.
+    assert_eq!(intent.chains.len(), 9);
+}
+
+#[test]
+fn says_so_where_a_memory_has_pins_without_names() {
+    let silent = |_: &str| "IO".to_owned();
+    let board = memory("MT41K256M16", silent);
+    assert_eq!(read(&board).doubts, [Doubt::Chip(0, MemoryKind::Ddr3)]);
+    // With a name that says nothing either, the nets still do.
+    let board = memory("x", silent);
+    let doubts = read(&board).doubts;
+    assert!(matches!(&doubts[..], [Doubt::Nets(_, 20, parts)] if parts == &[0, 1]), "{doubts:?}");
 }

@@ -83,7 +83,7 @@ impl Advisor {
         let mut way: Vec<&str> = example.pads().map(part).collect();
         way.dedup();
         let says = format!(
-            "{} of {} {} a side way of more than {} mm, so long that echoes from there reach all chips. The longest is that of {} to {}, {} mm. Go {}, with side ways as short as you can. Makers of chips ask for {SIDE_WAY} mm.",
+            "{} of {} {} a side way of more than {} mm, whose echoes reach all chips. The longest: {} to {}, {} mm. Go {} in one line. Makers of chips ask for side ways of up to {SIDE_WAY} mm.",
             found.len(),
             count(chains.len(), "line"),
             if found.len() == 1 { "has" } else { "have" },

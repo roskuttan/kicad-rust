@@ -78,12 +78,15 @@ fn chains(advisor: &Advisor) {
     for c in &advisor.intent.chains {
         groups.entry(c.memories.iter().map(|r| r.part).collect()).or_default().push(c);
     }
+    // With one chip and no resistor there is no order.
+    groups.retain(|memories, chains| memories.len() > 1 || chains.iter().any(|c| c.end.is_some()));
     for (memories, chains) in &groups {
         let from = chains.iter().find_map(|c| c.from).map(|r| name(r.part));
         let way: Vec<&str> = from.into_iter().chain(memories.iter().map(|&p| name(p))).collect();
         let open = chains.iter().filter(|c| c.end.is_none()).count();
-        println!("Commands go {}, then to the resistors that end them ({} nets)", way.join(", "), chains.len());
-        println!("  in one line from chip to chip, with side ways of at most {SIDE_WAY} mm");
+        let then = if open < chains.len() { ", then to the resistors that end them" } else { "" };
+        println!("Commands go {}{then} ({} nets)", way.join(", "), chains.len());
+        println!("  in one line from chip to chip, with side ways as short as you can, best below {SIDE_WAY} mm");
         if open > 0 {
             println!("  {open} of them have no resistor behind the last chip. ecad eye says whether they need one");
         }

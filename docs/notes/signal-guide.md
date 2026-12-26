@@ -19,6 +19,7 @@ Goal: warnings and fixes while drawing, no setup, full ambition.
 - Capacitor: more than 9 nH to the chip is too far (5 nH for switching regulators), about 12 mm on two layers.
 - Supply tracks: the copper of a net is solved as a web of resistors; told from 20 °C warmer on, fixed to 10 °C. Load switches are left out: their rating says nothing about the load.
 - Crystal: from 15 mm on (rule of thumb). Noise: from 50 mV on, only on crystal and feedback nets, only on the same layer.
+- Commands of memories that branch off (`memory-branch`): from half of an edge on, see [fast-signals](fast-signals.md).
 - No ground: rule of thumb, 1 nH more per mm. The button only shows if a layer would reach 80 % of the bare places; the window fills the new area by itself.
 - `Basis` of a tip says calculated, standard or rule of thumb. Never promise that a board passes an EMC test.
 - Titles name the net or part, up to about 60 letters; `says` up to about 200.

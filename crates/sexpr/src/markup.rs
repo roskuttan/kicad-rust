@@ -169,7 +169,7 @@ mod tests {
             ("V_{REFDQ}_H1", "VREFDQ_H1"),
             ("VOSNS3^{+}", "VOSNS3+"),
             ("~{HOLD}/IO_{3}", "~{HOLD}/IO3"),
-            ("~{DQS_{L}}", "~{DQSL}"),
+            ("~{DQS_{L}}", "~{DQS_L}"),
             ("~{CS}_1", "~{CS}_1"),
             ("INTV_{CC3}", "INTVCC3"),
             ("DAC_R_{SET}", "DAC_RSET"),

@@ -15,6 +15,9 @@
 - Parts marked as not fitted are left out. A way that nothing gets through is not listed.
 - PCI Express at 2.5 and 5 GT/s and USB 3 send repeated bits 3.5 dB softer.
 - DDR5, LPDDR5, USB 3, HDMI, SATA and DisplayPort have no limit that we have read in a source. They get numbers without a verdict.
+- Commands of DDR3 and DDR4 have limits of their own. A line that only its name takes for one of a memory gets no verdict, as nothing says whether it is data or a command.
+- Resistors in one case of two, four or eight count like single ones.
+- Among the changes that `changes` tries is a whole plane below the signal.
 
 ## Checked
 - Lines and networks: exact formulas, Pozar's examples. Measured with a real network analyzer (boards of scikit-rf's examples; `cargo run --release -p ecad-wave --example measured`): permittivity and loss taken from one line, another kind of line foretold. Its delay is 1 % off and its loss 1 to 16 % too low. A line with steps in its width: what comes through within 0.4 dB up to 3 GHz and 0.8 dB at 5 GHz, what comes back mostly within 0.7 dB up to 3 GHz.

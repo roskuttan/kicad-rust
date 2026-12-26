@@ -249,6 +249,11 @@ fn read_one(name: &str, is_all_inverted: bool) -> Option<Name> {
             Some('C' | 'N') if what.is_pair() && sign.is_none() => sign = Some(false),
             Some(c @ 'A'..='D') => channel = channel.or(Some(c)),
             Some(c) if c.is_ascii_digit() => number = number.or(word.parse().ok()),
+            // `DQS_L`, `DM_U`: which half of 16 lines.
+            Some(c @ ('L' | 'U')) if matches!(what, What::Strobe | What::Mask) => {
+                let half = if c == 'L' { Half::Lower } else { Half::Upper };
+                what = if what == What::Mask { What::MaskOf(half) } else { What::StrobeOf(half) };
+            }
             // `CA_ODT`, which is no line of the commands.
             _ if word == "ODT" => what = What::Termination,
             _ => {}
@@ -581,6 +586,16 @@ mod tests {
         let last = names(&all, m.of_lane(m.lanes()[19]));
         assert_eq!(last, ["CB4_B", "CB5_B", "CB6_B", "CB7_B", "DQS9_B_C", "DQS9_B_T"]);
         assert_eq!(names(&all, m.commands(Some('A'))).len(), 12);
+    }
+
+    #[test]
+    fn a_half_can_stand_behind_the_name() {
+        let what = |pin| read(pin).map(|n| (n.what, n.sign));
+        for one in ["DQS_L", "DQSL", "LDQS"] {
+            assert_eq!(what(one), Some((What::StrobeOf(Half::Lower), None)), "{one}");
+        }
+        assert_eq!(what("~{DQS_U}"), Some((What::StrobeOf(Half::Upper), Some(false))));
+        assert_eq!(what("DM_U"), Some((What::MaskOf(Half::Upper), None)));
     }
 
     #[test]
