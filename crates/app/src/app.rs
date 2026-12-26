@@ -10,6 +10,7 @@ use crate::blocks::Blocks;
 use crate::bring::Bringing;
 use crate::camera::{Camera, Insets, Point, Pose};
 use crate::checks::Checks;
+use crate::compare::{Along, Compared};
 use crate::document::{Document, Goal, Preset, Target, is_zone};
 use crate::drawing::{Drawing, Habits, Tool};
 use crate::facts::Unit;
@@ -210,6 +211,7 @@ commands! {
     Variants "Choose or make a variant" "Shift V",
     Update "Update the board from the schematic" "F8",
     Whole "Make the whole board from the schematic" "Shift F8",
+    Compare "Compare with smaller, cheaper and cooler boards" "Alt F8",
     Arrange "Place all parts, or the selected ones" "Shift M",
     Route "Route all connections" "Shift W",
     Fill "Fill all copper areas again" "B",
@@ -284,9 +286,16 @@ impl Command {
         ) || matches!(self, Units | Preferences | Panels | Loose | Follow | Start)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack)
             || matches!(self, What | AddParts | Bring | MakePart | Guide | Script | Check)
-            || matches!(self, Route | Arrange | Look | Signal | Print | Simulate)
+            || matches!(self, Route | Compare | Arrange | Look | Signal | Print | Simulate)
             || self == Live;
         !looks
+    }
+
+    /// Whether it can be used beside the finished boards that one compares.
+    fn leaves_boards(self) -> bool {
+        use Command::*;
+        matches!(self, Compare | Undo | Redo | Units | Search | Save | Preferences | Window | What)
+            || matches!(self, New | Open | Start | Look | Guide)
     }
 
     /// Whether it leaves the design as it is, so that it can be used where one only looks.
@@ -416,6 +425,9 @@ pub struct App {
     pub(crate) usual: bool,
     pub auto: Auto,
     pub(crate) layouts: Layouts,
+    /// Finished boards to choose from, and the packages in the schematic that came with one.
+    pub(crate) compared: Option<Compared>,
+    pub(crate) along: Vec<Along>,
     pub(crate) layers: crate::layers::Layers,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
@@ -531,6 +543,8 @@ impl App {
             usual: false,
             auto: Auto::default(),
             layouts: Layouts::default(),
+            compared: None,
+            along: Vec::new(),
             layers: Default::default(),
             arrival: None,
             adding: Adding::default(),
@@ -703,6 +717,7 @@ impl App {
         self.auto = Auto::default();
         self.whole = Whole::default();
         self.layouts = Layouts::default();
+        (self.compared, self.along) = Default::default();
         if !again {
             self.camera.jump(view, self.insets());
         }
@@ -894,6 +909,9 @@ impl App {
         if self.moving.is_some() && command.edits() && !turns {
             self.cancel_move();
         }
+        if !command.leaves_boards() {
+            self.hide_boards();
+        }
         if command == Command::Undo && (self.track_back() || self.put_back()) {
             return;
         }
@@ -999,6 +1017,7 @@ impl App {
                 self.review_update();
             }
             Command::Whole => self.make_whole(),
+            Command::Compare => self.compare(),
             Command::Make => self.make_files(),
             Command::Print => self.print(),
             Command::Number => self.number_parts(),
@@ -1129,6 +1148,7 @@ impl App {
         self.look_at_layouts();
         self.look_at_auto();
         self.look_at_whole();
+        self.look_at_boards();
         self.look_at_layers();
         self.finish_tidying();
         self.look_around();
@@ -1439,6 +1459,9 @@ impl App {
         if key == Key::Escape && self.stop_asking() {
             return;
         }
+        if self.compare_key(key) {
+            return;
+        }
         if self.point_key(key, mods) {
             return;
         }
@@ -1522,6 +1545,7 @@ impl App {
             (_, Key::Letter('?')) => Command::What,
             (_, Key::F(7)) => Command::Check,
             (_, Key::F8) if mods.shift => Command::Whole,
+            (_, Key::F8) if mods.alt => Command::Compare,
             (_, Key::F8) => Command::Update,
             (_, Key::F9) => Command::Script,
             (_, Key::F(10)) => Command::Simulate,
@@ -1984,7 +2008,7 @@ impl App {
         let own = self.time_to_look().into_iter().chain(self.time_to_refine());
         let own = own.chain(self.time_to_keep_scripts()).chain(self.time_to_count());
         let own = own.chain(self.time_to_keep_work()).chain(self.time_to_lay());
-        let own = own.chain(self.time_to_make());
+        let own = own.chain(self.time_to_make()).chain(self.time_to_compare());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }

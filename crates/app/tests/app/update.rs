@@ -364,3 +364,85 @@ fn a_finished_board_is_made_again_with_other_layers() {
     assert!(p.app.layers_offered().is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_smaller_board_takes_its_rules_and_packages_along() {
+    let (mut p, dir) = Person::with_schematic("compare");
+    library(&dir);
+    // The same capacitor in two packages.
+    for (name, k) in [("C_1206_3216Metric", 6.0), ("C_0402_1005Metric", 1.5)] {
+        let of = |v: f64| format!("{}", v * k);
+        let text = SMALL
+            .replace("\"Small\" (version", &format!("\"{name}\" (version"))
+            .replace("at -1 0", &format!("at {} 0", of(-1.0)))
+            .replace("at 1 0", &format!("at {} 0", of(1.0)))
+            .replace("size 1 1) (layers", &format!("size {0} {0}) (layers", of(1.0)));
+        std::fs::write(dir.join(format!("Parts.pretty/{name}.kicad_mod")), text).unwrap();
+    }
+    for x in [50.8, 76.2] {
+        p.clicks(x, 50.8);
+        let doc = p.app.doc.as_mut().unwrap();
+        let all = doc.selection.clone();
+        let footprint = Setting::Field("Footprint".into());
+        doc.set(&all, &footprint, "Parts:C_1206_3216Metric", Unit::default()).unwrap();
+        doc.set(&all, &Setting::Value, "100n", Unit::default()).unwrap();
+    }
+    // There is nothing to compare yet.
+    p.app.run(Command::Compare);
+    assert!(!p.app.is_comparing());
+    p.app.run(Command::Whole);
+    p.waits_until("it is made", |p| !p.doc().is_schematic() && !p.app.is_making_whole());
+    let size = |p: &Person| find(&p.doc().board).unwrap().bounds.size();
+    let packages = |p: &Person| {
+        let pages = p.app.other.as_ref().unwrap().doc.pages.as_ref().unwrap();
+        let all = pages.design.components(&pages.nets, ecad_schematic::Audience::Board);
+        all.iter().filter(|c| c.footprint.contains("0402")).count()
+    };
+    // The edge says how large the board is, and where the smaller ones are.
+    let edge = find(&p.doc().board).unwrap().bounds;
+    let at = |v: i32| f64::from(v) / 1e6;
+    p.wait(1.0);
+    p.points(at(edge.min.x), at(edge.min.y) + 3.0);
+    p.presses(Key::Letter('?'));
+    let says = p.app.asked().unwrap().says.join(" ");
+    assert!(says.contains("28 × 20 mm, 5.6 cm² in all"), "{says}");
+    p.presses(Key::Escape);
+    let first = size(&p);
+    p.does(Event::Mods(Mods { alt: true, ..Mods::default() }));
+    p.presses(Key::F8);
+    p.does(Event::Mods(Mods::default()));
+    assert!(p.app.is_comparing() && p.app.is_making_boards());
+    p.waits_until("the others are made", |p| !p.app.is_making_boards());
+    let all = p.app.boards_compared();
+    let area = |s: &[f64; 2]| s[0] * s[1];
+    assert!(all.len() > 1 && all.is_sorted_by(|a, b| area(a) >= area(b)), "{all:?}");
+    // The smallest one is picked already.
+    p.presses(Key::Enter);
+    assert!(!p.app.is_comparing());
+    let small = size(&p);
+    assert!(small.0 * small.1 < first.0 * first.1);
+    let last = all.last().unwrap();
+    assert!((small.0 as f64 / 1e6 - last[0]).abs() < 0.01);
+    assert_eq!(packages(&p), 2, "the schematic goes along");
+    assert_eq!(p.doc().path, dir.join("test.kicad_pcb"));
+    // One undo takes all of it back, and one more click makes it again.
+    p.command('z');
+    assert_eq!((size(&p), packages(&p)), (first, 0));
+    p.command('y');
+    assert_eq!((size(&p), packages(&p)), (small, 2));
+    // The others are still there. The first one is the largest.
+    p.app.run(Command::Compare);
+    assert_eq!(p.app.boards_compared(), all);
+    (0..all.len()).for_each(|_| p.presses(Key::Left));
+    p.presses(Key::Enter);
+    assert_eq!((size(&p), packages(&p)), (first, 0));
+    // Another change, and they are for something that is no more.
+    p.app.run(Command::Compare);
+    p.presses(Key::Escape);
+    assert!(!p.app.is_comparing());
+    p.app.select(vec![Target::Part(0)]);
+    p.app.run(Command::Turn);
+    p.wait(0.1);
+    assert!(p.app.boards_compared().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}

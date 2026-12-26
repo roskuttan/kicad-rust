@@ -46,7 +46,9 @@ impl App {
                 tools = rest.cut_left(if window.w >= WIDE { TOOLS } else { FEW_TOOLS });
                 rest.cut_left(SEAM);
             }
-            if self.guide.is_open() && !self.looks_only() {
+            // Beside other boards the next step is to pick one. A course goes on.
+            let is_said = !self.is_comparing() || self.guide.run().is_some();
+            if self.guide.is_open() && !self.looks_only() && is_said {
                 prompt = rest.cut_bottom(self.guide.height);
                 rest.cut_bottom(SEAM);
             }
