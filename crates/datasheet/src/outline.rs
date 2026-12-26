@@ -198,7 +198,10 @@ pub(crate) fn letters(t: &Table) -> Option<BTreeMap<String, Size>> {
 }
 
 /// Names of families, longer ones first, and words that mean them.
-const FAMILIES: [(&str, Form); 52] = [
+const FAMILIES: [(&str, Form); 55] = [
+    ("WPAK", Form::Joined),
+    ("TDSON", Form::Joined),
+    ("POWERPAK", Form::Joined),
     ("TO-220F", Form::Upright),
     ("TO-220", Form::Upright),
     ("TO-247", Form::Upright),

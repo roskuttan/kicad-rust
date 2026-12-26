@@ -21,7 +21,7 @@ use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 /// What the change is called.
-pub(crate) const LABEL: &str = "Make the board";
+pub(crate) const LABEL: &str = "Place and route";
 /// How far curves may be off when the board's edge is worked out.
 const CURVES: i32 = 10_000;
 
@@ -65,6 +65,8 @@ pub(crate) struct Outcome {
 pub(crate) struct Whole {
     /// The board is to be finished, once it is clear what the schematic changes on it.
     pub wanted: bool,
+    /// Its parts are to be placed, and nothing else.
+    pub only_places: bool,
     /// So it is as soon as the parts have their footprints.
     waits: bool,
     /// So it is once a footprint was chosen for a part that has no usual one. So many had none.
@@ -114,11 +116,40 @@ impl App {
     /// Makes the board, or goes on with one that has parts already: these stay, and new ones get a
     /// place.
     pub(crate) fn make_whole(&mut self) {
+        self.whole.only_places = false;
+        self.prepare();
+    }
+
+    /// Places all parts of the board, or those that are selected. If there are none on it yet, they
+    /// come from the schematic first.
+    pub(crate) fn place_from_anywhere(&mut self) {
+        if self.on_schematic()
+            && let Some(loading) = &mut self.loading_other
+        {
+            loading.then = Some(Command::Arrange);
+            return;
+        }
+        let board = self.halves().find(|d| !d.is_schematic());
+        let is_empty = board.is_none_or(|d| d.board.footprints.is_empty());
+        if is_empty && self.halves().any(Document::is_schematic) {
+            self.whole.only_places = true;
+            return self.prepare();
+        }
+        if self.on_schematic() {
+            self.select(Vec::new());
+            self.switch();
+        }
+        self.place_all();
+    }
+
+    /// Gives all parts what they need for the board, and goes on with what is wanted of it.
+    fn prepare(&mut self) {
         if self.refuses() || self.whole.running.is_some() {
             return;
         }
         if let Some(loading) = &mut self.loading_other {
-            loading.then = Some(Command::Whole);
+            let places = self.whole.only_places;
+            loading.then = Some(if places { Command::Arrange } else { Command::Whole });
             return;
         }
         let Some(pages) = self.halves().find_map(|d| d.pages.as_ref()) else {
@@ -181,7 +212,7 @@ impl App {
         let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return };
         let parts = pages.design.components(&pages.nets, Audience::Board);
         match parts.iter().filter(|c| lacks_footprint(c)).count() < before {
-            true => self.make_whole(),
+            true => self.prepare(),
             false => self.review_whole(),
         }
     }

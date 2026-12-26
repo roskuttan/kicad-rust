@@ -328,6 +328,7 @@ fn chip(f: &Footing) -> Option<Placed> {
             lead_thickness: 0.2,
             pins,
             middle: below,
+            is_joined: false,
         })
     } else {
         // The pad goes on by about 0.4 mm beyond the tip and behind the heel.

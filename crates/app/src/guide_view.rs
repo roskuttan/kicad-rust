@@ -1,4 +1,4 @@
-//! What the guide shows: the way from schematic to files at the foot of the window, a line above it
+//! What the guide shows: a line above the foot of the window
 //! that says what to do next, and marks where something is open.
 
 use crate::app::{App, Command};
@@ -8,9 +8,9 @@ use crate::lessons::flow;
 use crate::rooms::Rooms;
 use crate::spots::{self, Spot, Wish, way_past};
 use crate::theme::{self, Color};
-use crate::ui::{Area, Side, TextStyle, Ui, id, text};
+use crate::ui::{Area, Side, TextStyle, id, text};
 use ecad_geom::{Pt, pt};
-use ecad_guide::{Do, Gap, Level, Shape, Stage, State, Tip, lesson};
+use ecad_guide::{Act, Do, Gap, Level, Shape, Stage, State, Tip, lesson};
 
 /// Rows of tips that are seen at once.
 const ROWS: f32 = 8.0;
@@ -39,8 +39,6 @@ pub(crate) enum Click {
     /// Goes back to the course.
     Course,
     EndCourse,
-    /// Shows the steps to a board one after the other, instead of all in one go.
-    Steps,
     /// Ends the work on the whole board.
     Stop,
 }
@@ -146,123 +144,54 @@ fn buttons(tip: &Tip, i: usize) -> Vec<(String, Click)> {
 }
 
 impl App {
-    /// The steps, joined by a track as far as they are done, and by a thin line where a track is
-    /// still to come. Takes its room off the left of `rest`.
-    pub(crate) fn way(&mut self, rest: &mut Area) {
-        let Some(path) = self.guide.path() else { return };
-        let making = self.whole_stage();
-        let current = making.or(path.stage());
-        let looked_at = self.guide.at().filter(|_| self.guide.shown && making.is_none());
-        let mut steps: Vec<(Stage, State, String)> = path
-            .steps
-            .iter()
-            .filter(|s| s.state != State::Missing)
-            .map(|s| {
-                let is_done = s.state == State::Done && s.tips.is_empty();
-                (s.stage, s.state, if is_done { String::new() } else { s.note() })
-            })
-            .collect();
-        // The board on the way is further than the one that is shown.
-        for (stage, state, note) in steps.iter_mut().filter(|_| making.is_some()) {
-            note.clear();
-            *state = match making {
-                Some(m) if *stage < m => State::Done,
-                Some(m) if *stage == m => State::Open,
-                _ => State::Ahead,
-            };
-        }
-        let style = text(theme::SMALL, theme::TEXT).medium();
-        let small = text(theme::SMALL, theme::QUIET);
-        // As much as fits: all names and notes, then the note of the current step alone, then
-        // only marks for the others.
-        let words = |tight: u8, s: &(Stage, State, String)| {
-            let is_current = Some(s.0) == current;
-            let name = tight < 2 || is_current || Some(s.0) == looked_at;
-            let note = tight == 0 || is_current;
-            (if name { s.0.name() } else { "" }, if note { s.2.clone() } else { String::new() })
-        };
-        let width = |ui: &mut Ui, (name, note): &(&str, String)| {
-            let gap = |w: f32| if w > 0.0 { w + 6.0 } else { 0.0 };
-            26.0 + gap(ui.width(name, style)) + gap(ui.width(note, small))
-        };
-        let joint = 18.0;
-        let ui = &mut self.ui;
-        let mut total = |tight: u8| -> f32 {
-            steps.iter().map(|s| width(ui, &words(tight, s)) + joint).sum::<f32>()
-        };
-        let tight = (0..2).find(|t| total(*t) <= rest.w).unwrap_or(2);
-        let mut go = None;
-        for (i, s) in steps.iter().enumerate() {
-            let (stage, state, _) = s;
-            let shown = words(tight, s);
-            if i > 0 {
-                let line = rest.cut_left(joint).inset(1.0, 0.0);
-                let is_joined = steps[i - 1].1 == State::Done;
-                let thick = if is_joined { 3.0 } else { 1.0 };
-                let y = line.y + ((line.h - thick) / 2.0).floor();
-                let color = if is_joined { theme::QUIET } else { theme::CONTROL };
-                self.ui.fill(Area { y, h: thick, ..line }, thick / 2.0, color);
-            }
-            let own = rest.cut_left(width(&mut self.ui, &shown));
-            let (name, note) = shown;
-            let r = self.ui.sense(id(("stage", *stage as u8)), own);
-            let lit = self.ui.glide(id(("stage lit", *stage as u8)), r.hovered as u8 as f32);
-            let is_seen = Some(*stage) == looked_at;
-            let back = if is_seen { theme::PRESSED } else { theme::HOVER.fade(lit) };
-            self.ui.fill(own.inset(0.0, 3.0), theme::SMALL_RADIUS, back);
-            let mut inner = own;
-            let sign = inner.cut_left(24.0);
-            let is_current = Some(*stage) == current;
-            let color = match state {
-                _ if is_current => self.ui.light,
-                State::Open => theme::WARNING,
-                State::Done => theme::QUIET,
-                _ => theme::CONTROL,
-            };
-            self.pad(sign, *state == State::Done || is_current, color);
-            let color = match state {
-                _ if is_current || is_seen => theme::TEXT,
-                State::Ahead => theme::FAINT.mix(theme::TEXT, lit),
-                _ => theme::QUIET.mix(theme::TEXT, lit),
-            };
-            let used = self.ui.text(inner, Side::Left, name, TextStyle { color, ..style });
-            if used > 0.0 {
-                inner.cut_left(used + 6.0);
-            }
-            self.ui.text(inner, Side::Left, &note, small);
-            if r.clicked {
-                go = Some(*stage);
-            }
-        }
-        if let Some(stage) = go {
-            self.look_at_stage(stage);
-        }
-    }
-
-    /// What comes next, one click away while the line above the foot is closed.
+    /// What comes next at the right of the jobs, one click away while the line above the foot is closed.
     pub(crate) fn next_button(&mut self, rest: &mut Area) {
         if self.guide.shown || self.is_making_whole() || self.looks_only() {
             return;
         }
-        let next = match self.offers_whole() {
-            true => Some(("Make the board", Command::Whole)),
-            false => self.next_step().and_then(|n| App::command_for(n.act)),
-        };
-        let Some((label, command)) = next else { return };
-        let style = text(theme::SMALL, theme::TEXT).semibold();
-        let w = self.ui.width(label, style) + 24.0;
-        if rest.w < w + 12.0 {
+        // What is at work, or asks for a choice, has its own buttons at the side.
+        if self.layouts.has_the_word() || self.auto.is_busy() {
             return;
         }
-        rest.cut_left(12.0);
-        if self.ui.side_button("next on the way", rest.cut_left(w).inset(0.0, 3.0), label) {
-            self.do_next(command);
+        // What has no command of its own is shown in the line above the foot.
+        let (label, does) = match self.next_step() {
+            _ if self.offers_whole() => ("Place the parts", Ok(Command::Arrange)),
+            None => return,
+            Some(n) => match App::command_for(n.act) {
+                Some((label, command)) => (label, Ok(command)),
+                None if n.stage == Stage::Check => ("Show the mistakes", Ok(Command::Check)),
+                None => ("Show what is open", Err(n.stage)),
+            },
+        };
+        // The same button stands in the panel that is open.
+        let is_there = match does {
+            Ok(Command::Check) => self.checks.open,
+            Ok(Command::Route) => self.shows_wanted(),
+            _ => false,
+        };
+        if is_there {
+            return;
+        }
+        let style = text(theme::SMALL, theme::TEXT).semibold();
+        let w = self.ui.width(label, style) + 24.0;
+        if rest.w < w + 320.0 {
+            return;
+        }
+        if self.ui.main_button(label, rest.cut_right(w).inset(0.0, 4.0)) {
+            match does {
+                Ok(command) => self.do_next(command),
+                Err(stage) => self.look_at_stage(stage),
+            }
         }
     }
 
     /// Runs what the way asks for, on the half of the project that it is for.
-    fn do_next(&mut self, command: Command) {
+    pub(crate) fn do_next(&mut self, command: Command) {
         if !command.fits(self.doc.as_ref()) {
+            if let Some(loading) = &mut self.loading_other {
+                loading.then = Some(command);
+                return;
+            }
             self.run(Command::Switch);
         }
         self.run(command);
@@ -311,21 +240,22 @@ impl App {
                 Piece::Says(says),
                 Piece::Buttons(vec![
                     ("Make the files".to_owned(), Click::Run(Command::Make)),
+                    ("Try it out".to_owned(), Click::Run(Command::Live)),
                     ("See it in 3D".to_owned(), Click::Run(Command::Space)),
                     ("Smaller or cheaper".to_owned(), Click::Run(Command::Compare)),
                 ]),
             ];
         }
         if self.guide.stage.is_none() && self.offers_whole() {
-            let says = "Places all parts, lays the tracks and checks everything. Parts without a \
-                        footprint get the usual one.";
+            let says = "This finds the best place for each part. The tracks are a step of their \
+                        own after that, or do both in one go.";
             return vec![
                 nowhere(),
-                Piece::Title("Make the board of this schematic".to_owned()),
+                Piece::Title("The schematic is done. Now the parts get their places".to_owned()),
                 Piece::Says(says.to_owned()),
                 Piece::Buttons(vec![
-                    ("Make the board".to_owned(), Click::Run(Command::Whole)),
-                    ("Step by step".to_owned(), Click::Steps),
+                    ("Place the parts".to_owned(), Click::Run(Command::Arrange)),
+                    ("Place and route".to_owned(), Click::Run(Command::Whole)),
                 ]),
             ];
         }
@@ -355,6 +285,12 @@ impl App {
             let command = App::command_for(next.act);
             let mut row: Vec<_> =
                 command.map(|(l, c)| (l.to_owned(), Click::Run(c))).into_iter().collect();
+            if next.act == Act::RouteAll {
+                row.push(("What I want".to_owned(), Click::Run(Command::Wanted)));
+            }
+            if next.act == Act::Make {
+                row.push(("Try it out".to_owned(), Click::Run(Command::Live)));
+            }
             row.extend(next.lesson.map(learn));
             all.push(Piece::Buttons(row));
         } else {
@@ -576,7 +512,6 @@ impl App {
             Some(Click::Act) => self.do_task(),
             Some(Click::Course) => self.guide.stage = None,
             Some(Click::EndCourse) => self.end_course(),
-            Some(Click::Steps) => self.guide.stage = self.guide.at(),
             Some(Click::Stop) => self.stop_whole(),
         }
     }

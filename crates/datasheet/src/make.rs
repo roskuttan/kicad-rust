@@ -297,7 +297,12 @@ fn ready(
         };
         match ecad_casing::footprint(o.form, &o.family, density, get) {
             Ok(made) => {
-                if o.sizes.contains_key("pad") && !pins.iter().any(|p| p.number == "EP") {
+                // There the metal is one with the second row, and has its number.
+                let is_joined = o.form == Form::Joined;
+                if o.sizes.contains_key("pad")
+                    && !is_joined
+                    && !pins.iter().any(|p| p.number == "EP")
+                {
                     let same = part.metal.as_ref().and_then(|m| pins.iter().find(|p| p.name == *m));
                     let kind = same.map_or(Kind::Passive, |p| p.kind);
                     let name = part.metal.as_deref().unwrap_or("EP");
@@ -306,7 +311,7 @@ fn ready(
                         open.push("what the metal area below connects to was not found".to_owned());
                     }
                 }
-                if !o.sizes.contains_key("pad") {
+                if !o.sizes.contains_key("pad") || is_joined {
                     pins.retain(|p| p.number != "EP");
                 }
                 if has_tab(o) {

@@ -156,7 +156,7 @@ fn a_coil_is_tuned_to_its_chip() {
     let (head, _) = p.waits_for("Coil at U1 on NFC");
     assert!(head.starts_with("To ring at 13.56 MHz it wants 14"), "{head}");
     // The field for the capacitor of the chip is in the panel, below the title.
-    let at = [380.0, 122.0];
+    let at = [380.0, 159.0];
     for (typed, wanted) in [("50", "With 50 pF in the chip, fit 9"), ("300", "too many turns")] {
         for e in [Event::Pointer(at), Event::Press(Button::Left), Event::Release(Button::Left)] {
             p.does(e);

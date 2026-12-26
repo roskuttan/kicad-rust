@@ -28,6 +28,7 @@ mod layers;
 mod layouts;
 mod mistakes;
 mod netlist;
+mod new;
 mod number;
 mod parts;
 mod place;
@@ -57,6 +58,7 @@ const HELP: &str = "\
 ecad: tools for KiCad boards and schematics
 
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
+  ecad new FOLDER/NAME          a new project: an empty schematic, and an empty board beside it
   ecad info PATH...             what is on a board, or what we cannot read on many
   ecad import FILE [FOLDER]     make a project of a design from another program: Altium, Eagle,
                                 Allegro, OrCAD, PADS (.asc), or EasyEDA (.epro, .epro2, or
@@ -183,6 +185,7 @@ ecad: tools for KiCad boards and schematics
   ecad fix FILE [PART WHERE...]  where you want a part, on every board made from this schematic, or on a BOARD:
                                 left, right, top or bottom edge, with the millimetres from its end if
                                 you like; middle; at X Y; front, back; turned ANGLE; or free
+                                (X Y from the upper left corner, y down, to the origin of the footprint)
   ecad heights FILE [front MM] [back MM]
                                 how tall parts may be on a side, and how tall they are. A rule area
                                 named \"max 5 mm\" says it for a place
@@ -247,6 +250,7 @@ ecad: tools for KiCad boards and schematics
       --why                     say for each part why it goes there
       --all                     also move connectors and holes that are on the board
       --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
+      --layers NUMBER           so many copper layers for a new board, whatever would be best
   ecad mask BOARD COLOR [-o FILE]
                                 the colour of the solder mask: green, red, yellow, blue, white,
                                 black, purple, or your own as #RRGGBB
@@ -334,7 +338,20 @@ ecad: tools for KiCad boards and schematics
 
 type Outcome = Result<ExitCode, Box<dyn std::error::Error>>;
 
+/// Who reads what we print may stop early, such as `head`. That is no fault of ours.
+fn end_with_the_reader() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |what| {
+        let text = what.payload_as_str().unwrap_or_default();
+        if text.starts_with("failed printing to std") && text.contains("Broken pipe") {
+            std::process::exit(0);
+        }
+        usual(what);
+    }));
+}
+
 fn main() -> ExitCode {
+    end_with_the_reader();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let outcome: Outcome = match args.as_slice() {
@@ -343,6 +360,7 @@ fn main() -> ExitCode {
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
         ["import", words @ ..] if !words.is_empty() => import::run(words),
         ["convert", files @ ..] if !files.is_empty() => convert::run(files),
+        ["new", path] => new::run(path),
         ["netlist", schematic] => netlist::run(schematic),
         ["simulate", board, options @ ..] if board.ends_with(".kicad_pcb") => bench::run(board, options),
         ["simulate", schematic, options @ ..] => simulate::run(schematic, options),

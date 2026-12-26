@@ -101,6 +101,23 @@ pub enum Package {
         pins: Pins,
         middle: Option<[Size; 2]>,
     },
+    /// Contacts under two edges, and a metal area that is one with those of the second row:
+    /// PowerPAK, TDSON, WPAK.
+    Joined {
+        name: String,
+        /// Across, and along the contacts.
+        body: [Size; 2],
+        lead_length: Size,
+        lead_width: Size,
+        pitch: f64,
+        /// In each of the two rows.
+        rows: u32,
+        /// From the contacts of the second row inwards, and along them.
+        metal: [Size; 2],
+        /// The number of all that is one with the metal. `None` if the second row counts on, and
+        /// the metal has the first number of it.
+        joined: Option<u32>,
+    },
     /// Balls in a grid: BGA, CSP.
     Balls {
         name: String,
@@ -289,10 +306,14 @@ impl Package {
             Package::Balls { .. } => self.balls(density)?,
             Package::Chip { .. } => self.chip(density),
             Package::Through { .. } => self.through()?,
+            Package::Joined { .. } => self.joined(density)?,
             Package::Tab { .. } => self.tab(density)?,
             Package::Upright { .. } => self.upright()?,
         };
-        plan.check()?;
+        plan.check(match self {
+            Package::Joined { rows, .. } => *rows as usize,
+            _ => usize::MAX,
+        })?;
         let description = format!("{}, made from its dimensions with pads by IPC-7351B", plan.what);
         let drawing = Drawing {
             name: &plan.name,
@@ -315,6 +336,7 @@ impl Package {
             | Package::Balls { name, .. }
             | Package::Chip { name, .. }
             | Package::Through { name, .. }
+            | Package::Joined { name, .. }
             | Package::Tab { name, .. }
             | Package::Upright { name, .. } => name,
         }
@@ -351,6 +373,15 @@ impl Package {
                 let middle = middle.iter().flatten().map(|m| ("pad in the middle", *m));
                 sizes.extend(middle);
                 (check_gaps(pins)?, [*pitch; 2])
+            }
+            Package::Joined { body, lead_length, lead_width, pitch, rows, metal, .. } => {
+                sizes.extend([("body width", body[0]), ("body height", body[1])]);
+                sizes.extend([("contact width", *lead_width), ("contact length", *lead_length)]);
+                sizes.extend(metal.iter().map(|m| ("metal area", *m)));
+                if metal[0].nominal + 2.0 * lead_length.nominal >= body[0].nominal {
+                    return wrong("The metal area reaches the contacts of the first row.");
+                }
+                (*rows as u64 * 2, [*pitch; 2])
             }
             Package::Balls { body, ball, pitch, columns, rows, .. } => {
                 sizes.extend([("body width", body[0]), ("body height", body[1]), ("ball", *ball)]);
@@ -501,6 +532,63 @@ impl Package {
         Ok(Plan {
             what: format!("{name}, {count} pins, {} mm, pitch {} mm", two(*body), short(pitch)),
             name: full,
+            body: Area::centred(body[0].nominal, body[1].nominal),
+            pads,
+            room: solder.courtyard,
+            has_first: true,
+        })
+    }
+
+    fn joined(&self, density: Density) -> Result<Plan, Wrong> {
+        let Package::Joined { name, body, lead_length, lead_width, pitch, rows, metal, joined } =
+            self
+        else {
+            unreachable!("only called for these")
+        };
+        let solder = Solder::of(Lead::None, density);
+        let across = Rows::new(&solder, body[0], body[0] - *lead_length * 2.0, *lead_width);
+        let size = [metal[0].nominal, metal[1].nominal];
+        let right = body[0].nominal / 2.0 - lead_length.nominal;
+        let left = right - size[0];
+        // The first row keeps its distance to the metal, on whichever side of the middle it ends.
+        const APART: f64 = 0.2;
+        let outer = across.at() + across.length() / 2.0;
+        let inner = (across.at() - across.length() / 2.0).max(APART - left);
+        // Those of the second row reach a little into the metal, so that all is one copper.
+        let first = Area { at: (-(outer + inner) / 2.0, 0.0), size: (outer - inner, across.width) };
+        let start = right - 0.1;
+        let second = Area { at: ((outer + start) / 2.0, 0.0), size: (outer - start, across.width) };
+        if first.size.0 < 0.2 || (*rows - 1) as f64 * pitch > body[1].max {
+            return wrong("The contacts do not fit under the body.");
+        }
+        let mut pads = Vec::new();
+        for i in 0..rows * 2 {
+            let along = ((i % rows) as f64 - (rows - 1) as f64 / 2.0) * pitch;
+            let area = match i < *rows {
+                true => Area { at: (first.at.0, along), ..first },
+                false => Area { at: (second.at.0, -along), ..second },
+            };
+            let number = joined.filter(|_| i >= *rows).unwrap_or(i + 1).to_string();
+            pads.push(Pad { number, area, shape: Shape::Rounded, drill: None, paste: None });
+        }
+        let parts = |v: f64| (v / 1.5).ceil().clamp(1.0, 20.0) as u32;
+        pads.push(Pad {
+            number: joined.unwrap_or(rows + 1).to_string(),
+            area: Area { at: ((left + right) / 2.0, 0.0), size: (size[0], size[1]) },
+            shape: Shape::Rect,
+            drill: None,
+            paste: Some((parts(size[0]), parts(size[1]))),
+        });
+        let count = rows * 2;
+        let family = name.strip_suffix(&format!("-{count}")).unwrap_or(name);
+        Ok(Plan {
+            what: format!("{name}, {count} pins, {} mm, pitch {} mm", two(*body), short(*pitch)),
+            name: format!(
+                "{family}-{count}-1EP_{}mm_P{}mm_EP{}mm",
+                two(*body),
+                short(*pitch),
+                two(*metal)
+            ),
             body: Area::centred(body[0].nominal, body[1].nominal),
             pads,
             room: solder.courtyard,
@@ -725,8 +813,9 @@ impl Package {
 }
 
 impl Plan {
-    /// Finds dimensions that cannot belong to one part, which are mostly slips.
-    fn check(&self) -> Result<(), Wrong> {
+    /// Finds dimensions that cannot belong to one part, which are mostly slips. The pads from `one`
+    /// on are one piece of copper.
+    fn check(&self, one: usize) -> Result<(), Wrong> {
         for p in &self.pads {
             if p.area.size.0 <= 0.0 || p.area.size.1 <= 0.0 {
                 return wrong(
@@ -735,12 +824,13 @@ impl Plan {
             }
         }
         // From left to right, only near ones have to be compared.
-        let mut order: Vec<&Pad> = self.pads.iter().collect();
+        let mut order: Vec<(usize, &Pad)> = self.pads.iter().enumerate().collect();
         let left = |p: &Pad| p.area.at.0 - p.area.size.0 / 2.0;
-        order.sort_by(|a, b| left(a).total_cmp(&left(b)));
-        for (i, a) in order.iter().enumerate() {
+        order.sort_by(|a, b| left(a.1).total_cmp(&left(b.1)));
+        for (i, (at, a)) in order.iter().enumerate() {
             let right = a.area.at.0 + a.area.size.0 / 2.0;
-            for b in order[i + 1..].iter().take_while(|b| left(b) < right - 1e-6) {
+            let next = order[i + 1..].iter().take_while(|b| left(b.1) < right - 1e-6);
+            for (_, b) in next.filter(|b| b.0.min(*at) < one) {
                 let apart =
                     (a.area.at.1 - b.area.at.1).abs() - (a.area.size.1 + b.area.size.1) / 2.0;
                 if apart < -1e-6 {

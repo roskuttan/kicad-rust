@@ -659,6 +659,7 @@ impl World for SheetWorld<'_, '_> {
         match (t.kind, c.word()) {
             (SHEET, _) => return self.of_sheet(t, &c),
             (NET, _) => return self.of_net(t, &c),
+            (PIN, "name") => return Ok(text(&part::plain(&self.pin(t)?.name))),
             (_, "name") => return Ok(text(self.show(t, false))),
             (_, "delete") => {
                 let place = self.place_of(t)?;
