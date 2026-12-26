@@ -11,9 +11,9 @@
 use crate::carry::taps;
 use crate::chain::Chain;
 use crate::dir::{CornerMode, Dir};
-use crate::item::{Item, Kinds, Layers, Net, Thing};
+use crate::item::{Item, Kinds, LOCKED, Layers, Net, Thing};
 use crate::joints::{Cluster, Island, Joints, here, is_fixed, place_of, split_at};
-use crate::tips::trim;
+use crate::tips::{trim, was_loose};
 use crate::line::Line;
 use crate::optimize::{Effort, Optimizer};
 use crate::seg::{between, box_of, distance, dot, seg};
@@ -93,6 +93,8 @@ pub struct Mend {
     demands: VecDeque<Demand>,
     /// Ends of tracks that may lead nowhere now.
     tips: Vec<(Pt, i16, Net)>,
+    /// Stand for loose ends of tracks.
+    marks: Vec<ItemId>,
     until: Instant,
 }
 
@@ -122,6 +124,7 @@ impl Mend {
             taken: HashMap::new(),
             demands: VecDeque::new(),
             tips: Vec::new(),
+            marks: Vec::new(),
             until,
         }
     }
@@ -384,6 +387,15 @@ impl Mend {
         self.put_down(world, node, taken)
     }
 
+    /// Takes the marks away again that stood for loose ends of tracks.
+    pub fn drop_marks(&mut self, world: &mut World, node: NodeId) {
+        for mark in std::mem::take(&mut self.marks) {
+            if world.shows(node, mark) {
+                world.remove(node, mark);
+            }
+        }
+    }
+
     /// Takes lines and vias off the board, and keeps in mind what they joined.
     fn lift(&mut self, world: &mut World, node: NodeId, lines: Vec<Line>, vias: &[ItemId]) -> Taken {
         let mut out = Taken::default();
@@ -393,12 +405,20 @@ impl Mend {
         }
         let all = lines.iter().flat_map(|l| &l.links).chain(vias);
         let mut left: Vec<ItemId> = all.copied().collect();
+        let ends = loose_ends(world, &lines);
         while let Some(&id) = left.first() {
             let joined = self.joints.cluster(world, node, &[id], usize::MAX);
             left.retain(|id| !joined.items.contains(id));
             let pads = joined.items.iter().filter(|&&id| is_fixed(world.item(id)));
             let mut anchors: Vec<Anchor> = pads.copied().map(Anchor::Thing).collect();
             anchors.extend(joined.islands.iter().map(|&i| Anchor::Pour(i)));
+            for (track, dot) in &ends {
+                if joined.items.contains(track) {
+                    let mark = world.add(node, dot.clone());
+                    self.marks.push(mark);
+                    anchors.push(Anchor::Thing(mark));
+                }
+            }
             let item = world.item(id);
             *self.taken.entry(item.net).or_default() += 1;
             let least = self.joints.thinnest(world, node, &[id]);
@@ -590,6 +610,28 @@ impl Mend {
         let from_via = || self.via_size(world, net).map(|(diameter, _)| diameter / 2);
         self.joints.usual_width(world, net).or_else(from_via)
     }
+}
+
+/// Marks for the ends of lines that led nowhere from the start. Whoever left them there will go
+/// on from them, so they stay.
+fn loose_ends(world: &World, lines: &[Line]) -> Vec<(ItemId, Item)> {
+    let mut out = Vec::new();
+    for line in lines {
+        for p in [line.chain.first(), line.chain.last()] {
+            let is_there = |id: &&ItemId| {
+                let ends = world.item(**id).ends();
+                ends.a == p || ends.b == p
+            };
+            let Some(&track) = line.links.iter().find(is_there) else { continue };
+            if was_loose(world, world.item(track), p) {
+                let shape = Shape::Circle { center: p, radius: line.width / 4 };
+                let mut dot = Item::solid(p, shape, line.net, Layers::one(line.layer()));
+                dot.marker = LOCKED;
+                out.push((track, dot));
+            }
+        }
+    }
+    out
 }
 
 /// What was too close from the start may stay so, but not come closer.

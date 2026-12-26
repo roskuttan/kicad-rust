@@ -11,8 +11,8 @@ use ecad_poly::Segment;
 use ecad_shape::Shape;
 use std::collections::HashSet;
 
-/// The end of a track where nothing else is, by the rule of the design check.
-fn loose_end(world: &World, node: NodeId, id: ItemId) -> Option<Pt> {
+/// The ends of a track where nothing else is, by the rule of the design check.
+fn loose_ends(world: &World, node: NodeId, id: ItemId) -> Vec<Pt> {
     let item = world.item(id);
     let Segment { a, b } = item.ends();
     let layer = item.layers.start;
@@ -34,21 +34,21 @@ fn loose_end(world: &World, node: NodeId, id: ItemId) -> Option<Pt> {
             continue;
         }
         if !other.is_track() {
-            return None;
+            return Vec::new();
         }
         // Another short track can't hold both ends.
         let ends = other.ends();
         let far = |p: Pt| -> Nm { distance(p, ends.a).min(distance(p, ends.b)) };
         held[usize::from(far(a) >= far(b))] = true;
     }
-    held.iter().position(|h| !h).map(|i| [a, b][i])
+    [a, b].into_iter().zip(held).filter(|(_, held)| !held).map(|(p, _)| p).collect()
 }
 
 /// Whether a via joins things on one layer only.
-fn is_useless(joints: &Joints, world: &World, node: NodeId, id: ItemId) -> bool {
+fn is_useless(world: &World, node: NodeId, id: ItemId) -> bool {
     let item = world.item(id);
     let mut layers: Vec<i16> = Vec::new();
-    for layer in item.layers.iter().filter(|&l| l < joints.layers) {
+    for layer in item.layers.iter() {
         let mut islands = Vec::new();
         world.rules.islands(item.net, item.shape_on(layer), layer, &mut islands);
         if !islands.is_empty() {
@@ -61,12 +61,12 @@ fn is_useless(joints: &Joints, world: &World, node: NodeId, id: ItemId) -> bool 
 }
 
 /// Whether something led nowhere on the board already.
-fn was_loose(joints: &Joints, world: &World, item: &Item, at: Pt) -> bool {
+pub fn was_loose(world: &World, item: &Item, at: Pt) -> bool {
     let mut near = Item::via(at, item.layers, 2, 1, item.net, ecad_board::ViaKind::Through);
     near.hole = None;
     world.touching(ROOT, &near).into_iter().any(|id| match world.item(id) {
-        i if i.is_track() => loose_end(world, ROOT, id) == Some(at),
-        i if i.is_via() => i.pos == at && is_useless(joints, world, ROOT, id),
+        i if i.is_track() => loose_ends(world, ROOT, id).contains(&at),
+        i if i.is_via() => i.pos == at && is_useless(world, ROOT, id),
         _ => false,
     })
 }
@@ -84,10 +84,8 @@ pub fn trim(joints: &Joints, world: &mut World, node: NodeId, from: Vec<ItemId>)
             continue;
         }
         if item.is_track() {
-            let Some(end) = loose_end(world, node, id) else { continue };
-            if was_loose(joints, world, item, end) {
-                continue;
-            }
+            let ends = loose_ends(world, node, id);
+            let Some(end) = ends.into_iter().find(|&p| !was_loose(world, item, p)) else { continue };
             // Only as far as the first thing that is joined to it.
             let Segment { a, b } = item.ends();
             let is_arc = item.kind == Kinds::ARC;
@@ -100,7 +98,7 @@ pub fn trim(joints: &Joints, world: &mut World, node: NodeId, from: Vec<ItemId>)
                 queue.extend(parts);
                 continue;
             }
-        } else if !is_useless(joints, world, node, id) || was_loose(joints, world, item, item.pos) {
+        } else if !is_useless(world, node, id) || was_loose(world, item, item.pos) {
             continue;
         }
         // What it touches has to stay joined.

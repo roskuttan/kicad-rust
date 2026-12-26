@@ -22,15 +22,21 @@ impl Person {
     pub fn does(&mut self, e: Event) {
         self.now += 0.01;
         self.app.update([e], self.now);
-        // The router may need a moment for the tracks of a part that was put down.
-        while self.app.is_landing() {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            self.wait(0.01);
-        }
+        self.waits_until_it_is_down();
     }
 
     pub fn wait(&mut self, seconds: f64) {
         for _ in 0..(seconds * 100.0) as usize {
+            self.now += 0.01;
+            self.app.update([], self.now);
+        }
+        self.waits_until_it_is_down();
+    }
+
+    /// The router may need a moment for the tracks of a part that was put down.
+    fn waits_until_it_is_down(&mut self) {
+        while self.app.is_landing() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
             self.now += 0.01;
             self.app.update([], self.now);
         }

@@ -17,7 +17,7 @@ use crate::tips::trim;
 use crate::line::Line;
 use crate::mend::{Anchor, Mend};
 use crate::places::Place;
-use crate::seg::distance;
+use crate::seg::{distance, seg};
 use crate::settings::{Mode, Settings};
 use crate::shove::{Allowed, Newcomer, Shove};
 use crate::slide::{Part, Style, ways};
@@ -602,6 +602,7 @@ impl Carry {
         if pushes {
             shove.tidy(world, &settings);
         }
+        mend.drop_marks(world, shove.current());
         self.trim(world, shove.current(), &mend);
         self.audit(world, shove.current(), &mend, "all");
         let node = shove.current();
@@ -724,6 +725,7 @@ impl Carry {
                 self.open.push((net, near));
             }
         }
+        mend.drop_marks(world, shove.current());
         self.trim(world, shove.current(), &mend);
         self.last = Some(shove.current());
         self.joints = mend.joints;
@@ -924,6 +926,8 @@ impl Carry {
     /// The ways that keep some of the old one, the best ones first, with what they cost.
     fn old_ways(&self, strand: &Strand, to: Pt) -> Vec<(Line, f64)> {
         const MOST: usize = 32;
+        /// What a part of the track costs that is not where it was, for its length.
+        const NEW: f64 = 0.1;
         let points = strand.bent.points();
         let Some(&from) = points.last() else { return Vec::new() };
         if to == from {
@@ -943,8 +947,17 @@ impl Carry {
         let line = |points: &[Pt]| {
             strand.line.along(strand.bent.along(points).chain(strand.line.width))
         };
+        // Of ways that are about as good, the one that leaves more of the track where it was.
+        let is_old = |p: Pt| points.windows(2).any(|w| seg(w[0], w[1]).distance_to(p) <= 2);
+        let new = |way: &[Pt]| -> f64 {
+            let sides = way.windows(2).filter(|w| !is_old(w[0]) || !is_old(w[1]));
+            sides.map(|w| f64::from(distance(w[0], w[1]))).sum()
+        };
         let good = all.iter().take(MOST).take_while(|w| w.cost < limit);
-        good.map(|w| (line(&w.points), w.cost)).collect()
+        let mut good: Vec<(Line, f64)> =
+            good.map(|w| (line(&w.points), w.cost + NEW * new(&w.points))).collect();
+        good.sort_by(|a, b| a.1.total_cmp(&b.1));
+        good
     }
 
     /// Whether something is in the way of a strand. What was too close to it from the start may
