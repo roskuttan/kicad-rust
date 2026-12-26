@@ -10,14 +10,17 @@ use ecad_board::Board;
 use ecad_finish::{About, Doubt, Output, doubts, files};
 use ecad_guide::{Stage, State};
 use ecad_shape::closed::board_area;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 /// How far curves may be off when the board's edge is worked out.
 const CURVES: i32 = 5_000;
 /// The folder for the files, next to the board.
 const FOLDER: &str = "fabrication";
+/// Files that are written in one go are not further apart.
+const TOGETHER: Duration = Duration::from_secs(5);
 const ROW: f32 = 28.0;
 
 /// Everything there is to know about a board before it is made.
@@ -39,8 +42,6 @@ pub struct Making {
     writing: Option<Receiver<Result<(), String>>>,
     /// They are on the disk.
     written: bool,
-    /// There is nothing to ask, so they are written as soon as it is clear that nothing is missing.
-    at_once: bool,
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -85,16 +86,31 @@ impl Order {
     }
 }
 
+/// Whether nothing in the folder would be missed: only files that are made anew, and nobody has
+/// written to one of them since they were made together.
+fn is_ours(folder: &Path, files: &[Output]) -> bool {
+    let Ok(there) = std::fs::read_dir(folder) else { return !folder.exists() };
+    let mut times = Vec::new();
+    for entry in there {
+        let Ok(entry) = entry else { return false };
+        let is_new = files.iter().any(|f| *f.name == *entry.file_name());
+        match entry.metadata().and_then(|m| m.modified()) {
+            Ok(time) if is_new => times.push(time),
+            _ => return false,
+        }
+    }
+    let (first, last) = (times.iter().min(), times.iter().max());
+    first.zip(last).is_none_or(|(a, b)| b.duration_since(*a).is_ok_and(|d| d < TOGETHER))
+}
+
 impl App {
     /// Opens the page.
     pub(crate) fn make_files(&mut self) {
         let Some(doc) = self.doc.as_ref().filter(|d| !d.is_schematic()) else { return };
         let folder = doc.path.parent().map_or(PathBuf::new(), |p| p.join(FOLDER));
         self.palette = None;
-        // Files that were made before are only replaced by someone who saw what is new.
-        let at_once = !folder.exists();
         let (order, looking, writing) = (None, None, None);
-        self.making = Some(Making { folder, order, looking, writing, written: false, at_once });
+        self.making = Some(Making { folder, order, looking, writing, written: false });
     }
 
     /// Works out in the background what belongs on the page, once the copper is as it will be.
@@ -137,6 +153,11 @@ impl App {
         board.zip(self.made.as_ref()).is_some_and(|(now, made)| Weak::ptr_eq(&now, made))
     }
 
+    /// Whether they are being written.
+    pub fn is_writing_files(&self) -> bool {
+        self.making.as_ref().is_some_and(|m| m.writing.is_some())
+    }
+
     fn write_files(&mut self, making: &mut Making) {
         let Some(order) = &mut making.order else { return };
         let (files, folder) = (std::mem::take(&mut order.files), making.folder.clone());
@@ -167,8 +188,9 @@ impl App {
             Some(Ok(mut order)) => {
                 order.doubts.extend(self.not_on_board());
                 let is_good = order.doubts.is_empty();
+                let is_safe = is_ours(&making.folder, &order.files);
                 (making.order, making.looking) = (Some(order), None);
-                if is_good && making.at_once {
+                if is_good && is_safe {
                     self.write_files(&mut making);
                 }
             }

@@ -663,7 +663,7 @@ impl Problem {
             warmings_of: vec![Vec::new(); parts.len()],
             owner,
             pins_of,
-            alike: Alike::new(board, &parts),
+            alike: Alike::new(board, &roles, &parts),
             before: board.footprints.iter().map(|f| f.pads.len() as u32).collect(),
             parts,
             region,

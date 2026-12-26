@@ -80,6 +80,8 @@ fn a_folder_that_needs_nothing_done_is_opened() {
 #[test]
 fn escape_leaves_the_folder_alone() {
     let (mut p, dir) = start("no");
+    // Two of them, as one alone comes over at once.
+    fs::write(dir.join("Old/Lamp.PcbDoc"), altium(false)).unwrap();
     fs::write(dir.join("Old/Clock.PcbDoc"), altium(true)).unwrap();
     p.does(Event::File(dir.join("Old")));
     waits(&mut p);
@@ -89,5 +91,36 @@ fn escape_leaves_the_folder_alone() {
     waits(&mut p);
     assert!(p.app.brought().is_none() && !dir.join("Old (imported)").exists());
     assert!(!p.app.requests.iter().any(|r| matches!(r, Request::Show(_))));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_folder_with_one_design_is_opened_at_once() {
+    let (mut p, dir) = start("one");
+    fs::write(dir.join("Old/Lamp.PcbDoc"), altium(false)).unwrap();
+    p.does(Event::File(dir.join("Old")));
+    waits(&mut p);
+    let new = dir.join("Old (imported)/Lamp");
+    assert!(p.app.brought().is_none());
+    assert_eq!(p.doc().path, new.join("Lamp.kicad_pcb"));
+    // The old file stays as it was.
+    assert_eq!(fs::read(dir.join("Old/Lamp.PcbDoc")).unwrap(), altium(false));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_folder_with_a_design_and_more_is_shown_and_enter_goes_on() {
+    let (mut p, dir) = start("more");
+    fs::write(dir.join("Old/Lamp.PcbDoc"), altium(false)).unwrap();
+    fs::write(dir.join("Old/Radio.dip"), "something").unwrap();
+    p.does(Event::File(dir.join("Old")));
+    waits(&mut p);
+    assert!(!dir.join("Old (imported)").exists());
+    p.presses(Key::Enter);
+    waits(&mut p);
+    assert!(p.app.brought().is_some());
+    p.presses(Key::Enter);
+    waits(&mut p);
+    assert_eq!(p.doc().path, dir.join("Old (imported)/Lamp/Lamp.kicad_pcb"));
     fs::remove_dir_all(&dir).unwrap();
 }

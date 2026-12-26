@@ -61,3 +61,24 @@ fn a_copy_counts_on_from_its_original() {
     p.clicks(76.2, 81.28);
     assert_eq!(p.references(), ["R2", "R3", "R4"]);
 }
+
+#[test]
+fn parts_without_a_number_get_one_at_once() {
+    let (_, dir) = Person::with_schematic("unnumbered");
+    let file = dir.join("test.kicad_sch");
+    let text = std::fs::read_to_string(&file).unwrap().replace("\"R2\"", "\"R?\"");
+    std::fs::write(&file, text).unwrap();
+    let mut p = Person::at(ecad_app::document::Document::open(&file).unwrap());
+    assert_eq!(p.references(), ["R1", "R3", "R?"]);
+    p.asks_for_numbers();
+    assert_eq!((p.references().contains(&"R?".into()), p.app.new_numbers().len()), (false, 0));
+    let words = p.app.notice.as_ref().unwrap().text.clone();
+    assert!(words.starts_with("1 part has a new number") && words.contains("again"), "{words}");
+    p.command('z');
+    assert!(p.references().contains(&"R?".into()));
+
+    // The board gets no part without a number either.
+    p.app.run(Command::Update);
+    assert!(p.references().iter().all(|r| !r.ends_with('?')));
+    std::fs::remove_dir_all(dir).unwrap();
+}
