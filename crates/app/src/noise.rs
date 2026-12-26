@@ -566,9 +566,9 @@ impl Edge {
             return;
         }
         let mut words = if self.shape.over >= self.shape.back {
-            format!("It goes {:.0} % too far.", 100.0 * self.shape.over)
+            format!("The voltage shoots {:.0} % past where it should stop.", 100.0 * self.shape.over)
         } else {
-            format!("It falls {:.0} % back.", 100.0 * self.shape.back)
+            format!("The voltage falls {:.0} % back after it arrived.", 100.0 * self.shape.back)
         };
         if self.shape.is_twice {
             words += &format!(" {} may count it twice.", self.to);
@@ -578,7 +578,7 @@ impl Edge {
             Some((ohms, left, _)) => {
                 let left = 100.0 * left;
                 let words = format!(
-                    "Put {ohms:.0} ohms into the line right at {}. Then it goes {left:.0} % too far.",
+                    "Put {ohms:.0} ohms into the line right at {}. Then {left:.0} % are left.",
                     self.from
                 );
                 says(ui, at, y, &words, better());
