@@ -147,7 +147,12 @@ impl App {
                 About::Board => {
                     let name = |l: Layer| layer_name(&board, l);
                     let currents = known.currents.as_ref();
-                    Found::Judgement(known.advisor.judge(&board, currents, known.watts.as_deref(), &name))
+                    Found::Judgement(known.advisor.judge(
+                        &board,
+                        currents,
+                        known.watts.as_deref(),
+                        &name,
+                    ))
                 }
             };
             if send.send((known, found)).is_ok() {
