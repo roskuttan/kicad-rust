@@ -190,6 +190,18 @@ impl Parts {
 
     // Clocks.
 
+    /// Parts with a clock that aren't simulated.
+    pub fn misses(&self) -> Vec<&'static str> {
+        let c = self.clocks;
+        let all = [
+            (c.slow >> 11 & 1, "the window watchdog"),
+            (c.slow >> 23 & 1, "USB"),
+            (c.slow >> 25 & 1, "CAN"),
+            (c.backup >> 15 & 1, "the clock with a battery"),
+        ];
+        all.into_iter().filter(|m| m.0 != 0).map(|m| m.1).collect()
+    }
+
     fn speeds(&self) -> [u32; 3] {
         let c = self.clocks.config;
         let whole = [2, 4, 8, 16, 64, 128, 256, 512];

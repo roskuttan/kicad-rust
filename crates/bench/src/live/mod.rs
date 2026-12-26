@@ -10,10 +10,12 @@ mod build;
 mod find;
 mod hands;
 mod logic;
+mod mark;
 mod ports;
 
 pub use find::{is_program, programs_near};
 pub use hands::Touch;
+pub use mark::{Likeness, Mark};
 pub use ports::Drive;
 
 pub(crate) use analog::amplifier;
@@ -135,10 +137,8 @@ pub struct Live {
     supplies: Vec<bool>,
     coils: Vec<usize>,
     trace: Trace,
-    /// The parts whose work is simulated.
-    pub works: Vec<u32>,
-    /// Chips that only take their current, as nothing is known of what they do.
-    pub idle: Vec<u32>,
+    /// How near to the real ones its parts are, without the processors.
+    marks: Vec<Mark>,
 }
 
 impl Bench<'_> {
@@ -242,8 +242,7 @@ impl Live {
             supplies: bench.roles.nets.iter().map(|n| n.kind == NetKind::Supply).collect(),
             coils,
             trace: Trace::default(),
-            works: plan.works,
-            idle: plan.idle,
+            marks: plan.marks,
         };
         live.watch(&[]);
         Ok(live)
@@ -376,6 +375,16 @@ impl Live {
             },
         };
         self.host.brains.iter().map(of).collect()
+    }
+
+    /// How near to the real ones the chips and all that moves are, by their places on the board.
+    /// Those of processors change once they have a program.
+    pub fn marks(&self) -> Vec<Mark> {
+        let own = self.processors();
+        let own = self.host.brains.iter().zip(&own).map(|(b, p)| mark::mark(b, &p.does));
+        let mut all: Vec<Mark> = self.marks.iter().cloned().chain(own).collect();
+        all.sort_by_key(|m| m.part);
+        all
     }
 
     /// Gives a processor its program, and starts it.

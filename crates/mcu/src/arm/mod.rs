@@ -915,6 +915,11 @@ impl Arm {
         self.core.sleeps
     }
 
+    /// What the program has turned on that isn't simulated.
+    pub fn misses(&self) -> Vec<&'static str> {
+        self.parts.misses()
+    }
+
     /// Where it is.
     pub fn place(&self) -> u32 {
         self.core.pc
