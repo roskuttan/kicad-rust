@@ -12,8 +12,7 @@ mod tests;
 
 use board::Converted;
 use document::{Document, File, Kind};
-use ecad_import::schematic::Power;
-use ecad_import::{Board, Import, Level, PageNames, Place, Schematic, Severity, join};
+use ecad_import::{Import, Level, PageNames, Severity, join};
 pub use library::import_library;
 pub use pro::is_archive;
 use sheet::Setting;
@@ -151,7 +150,7 @@ fn add_schematic(out: &mut Import, sheets: &[&Document], board: Option<&mut Conv
     let schematic = out.schematic.as_ref().expect("it was just set");
     match (board, out.circuit()) {
         (Some(c), Ok(circuit)) => {
-            let places = places(schematic, &c.board);
+            let places = schematic.places(c.board.footprints.iter().map(|f| f.reference()));
             let old = c.board.nets.clone();
             let joined = join(&circuit, schematic, &mut c.board, &places, &mut report);
             for name in c.rules.classes.iter_mut().flat_map(|c| &mut c.nets) {
@@ -173,19 +172,6 @@ fn add_schematic(out: &mut Import, sheets: &[&Document], board: Option<&mut Conv
     report.add(Level::Info, text);
     out.schematic_severities.push(("power_pin_not_driven".to_owned(), Severity::Ignore));
     out.report.append(report);
-}
-
-/// The symbol of each part of a board.
-fn places(s: &Schematic, board: &Board) -> Vec<Option<Place>> {
-    let mut known: HashMap<&str, Place> = HashMap::new();
-    for (i, u) in s.uses().iter().enumerate() {
-        for (at, p) in s.pages[u.page].parts.iter().enumerate() {
-            if s.symbols[p.symbol].power == Power::No {
-                known.entry(p.field("Reference")).or_insert((i, at));
-            }
-        }
-    }
-    board.footprints.iter().map(|f| known.get(f.reference()).copied()).collect()
 }
 
 fn add_board(out: &mut Import, mut c: Converted) {

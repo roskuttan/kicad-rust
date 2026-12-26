@@ -1,10 +1,14 @@
 //! Reads designs of Cadence's programs: Allegro and OrCAD.
 
 pub mod allegro;
+pub mod capture;
+mod pair;
 
 use allegro::file::{File, Role};
+use capture::Design;
 use ecad_import::board::Islands;
-use ecad_import::{Import, Level, Library, Report, Severity};
+use ecad_import::{Compound, Import, Level, Library, Report, Severity};
+pub use pair::Names;
 
 pub const PROGRAM: &str = "Allegro";
 
@@ -27,9 +31,12 @@ fn say_state(file: &File, report: &mut Report) {
     }
 }
 
-/// A footprint, which is a file of its own and is called like that file. `None` if the file is
-/// something else.
+/// A library of Capture, or a footprint of Allegro, which is a file of its own and is called like
+/// that file. `None` if the file is something else.
 pub fn import_library(name: &str, data: &[u8]) -> Option<Library> {
+    if let Some(design) = open(data) {
+        return Some(capture::import_library(&design));
+    }
     let mut out = Library { source: PROGRAM.to_owned(), ..Library::default() };
     if allegro::is_too_old(data) {
         out.report.add(Level::Lost, TOO_OLD);
@@ -46,8 +53,44 @@ pub fn import_library(name: &str, data: &[u8]) -> Option<Library> {
     Some(out)
 }
 
-/// A board. `None` if the file is something else.
-pub fn import(name: &str, data: &[u8]) -> Option<Import> {
+/// A board or a schematic. `None` if the file is something else. `files` finds others by the
+/// paths in this one, as a program on Windows writes them.
+pub fn import(name: &str, data: &[u8], files: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Import> {
+    match open(data) {
+        Some(design) => capture::import(name, design, files),
+        None => board(name, data),
+    }
+}
+
+/// Asks for all files that belong to a schematic of Capture. Whether it is one.
+pub fn visit(name: &str, data: &[u8], files: &dyn Fn(&str) -> Option<Vec<u8>>) -> bool {
+    let design = open(data).filter(|d| d.settings.design);
+    design.map(|d| capture::visit(name, d, files)).is_some()
+}
+
+/// A schematic of Capture with its board, whichever of the two is the first.
+pub fn import_pair(
+    name: &str,
+    one: &[u8],
+    other: &[u8],
+    files: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Option<Import> {
+    let (design, data) = match open(one) {
+        Some(design) => (design, other),
+        None => (open(other)?, one),
+    };
+    let mut out = capture::import(name, design, files)?;
+    pair::add(&mut out, board(name, data)?);
+    Some(out)
+}
+
+/// A design or library of Capture.
+fn open(data: &[u8]) -> Option<Design> {
+    let file = Compound::read(data).filter(Design::is_one)?;
+    Design::read(&file)
+}
+
+fn board(name: &str, data: &[u8]) -> Option<Import> {
     let mut out = Import { name: name.to_owned(), source: PROGRAM.to_owned(), ..Import::default() };
     if allegro::is_too_old(data) {
         out.report.add(Level::Lost, TOO_OLD);

@@ -6,8 +6,8 @@ use super::row::Row;
 use super::symbols::{Changes, Drawing, Purpose};
 use crate::board::{content, net_name};
 use crate::record::length;
-use crate::sheet::build::{Builder, Port, connect, shown};
-use crate::sheet::known::{Placed, hidden};
+use crate::sheet::build::{connect, shown};
+use crate::sheet::known::hidden;
 use crate::sheet::look::{Words, step, turn};
 use ecad_geom::{HAlign, Nm, Pt, Rect, VAlign, pt};
 use ecad_import::board::TitleBlock;
@@ -16,7 +16,7 @@ use ecad_import::schematic::{
     Direction, Field, Label, LabelKind, Page, PinKind, Schematic, SymbolThing, TextStyle, Turn,
     Way, Wire,
 };
-use ecad_import::{Level, PageNames, Report, Symbols};
+use ecad_import::{Builder, Level, PageNames, Placed, Port, Report, Symbols};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The link to the footprint of a part, by its designator and the id of the footprint.
@@ -385,7 +385,7 @@ struct Maker<'a> {
 
 impl Maker<'_> {
     fn placed(&self, c: &Component, u: &Used) -> Placed {
-        Placed { symbol: u.symbol, unit: u.unit, at: c.at(), turn: turned(c.row) }
+        Placed { symbol: u.symbol, unit: u.unit, style: 1, at: c.at(), turn: turned(c.row) }
     }
 
     /// A field where the part shows it as `line`, or a hidden one.
@@ -465,7 +465,7 @@ impl Maker<'_> {
         let mut style = c.line("Name").map(|r| style(&r)).unwrap_or_default();
         style.v_align = VAlign::Center;
         let (at, way) = (c.at() + turn.apply(pin.at), pin.way.turned(turn));
-        self.to.port(&Port { name, at, way, direction, style });
+        self.to.port(&Port { kind: LabelKind::Global, name, at, way, direction, style });
     }
 
     /// Two nets that are joined: a wire from one pin to the other, below the drawing.

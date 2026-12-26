@@ -6,10 +6,13 @@
 
 pub mod apart;
 pub mod board;
+mod builder;
+mod compound;
 mod copper;
 mod edge;
 mod finish;
 mod frame;
+mod group;
 mod join;
 pub mod labels;
 pub mod letters;
@@ -29,11 +32,14 @@ mod tidy;
 mod write;
 
 pub use board::Board;
+pub use builder::{Builder, Placed, Port};
+pub use compound::Compound;
 pub use copper::{polygon_pad, touch};
 pub use ecad_sexpr::id_from;
 pub use edge::EdgeRepair;
 pub use finish::NO_COPPER;
 pub use frame::{FrameLook, frame};
+pub use group::Member;
 pub use join::{Circuit, Joined, Place, join};
 pub use library::Library;
 pub use models::Models;

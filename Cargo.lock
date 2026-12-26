@@ -720,6 +720,9 @@ dependencies = [
  "ecad-geom",
  "ecad-import",
  "ecad-poly",
+ "ecad-project",
+ "ecad-schematic",
+ "ecad-text",
  "flate2",
 ]
 
