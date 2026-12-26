@@ -36,6 +36,8 @@ const SLOWEST: f64 = 7.5e-12;
 const PACKAGE: f64 = 50.0;
 /// What a part against static discharge holds: for slow lines, and for those of 1 Gbit/s and more.
 const PROTECTION: [f64; 2] = [2e-12, 0.5e-12];
+/// What comes through as less than this part of what was sent has no way at all.
+const NOTHING: f64 = 1e-3;
 /// More chips on one signal are not tried each with each.
 const WAYS: usize = 12;
 
@@ -204,14 +206,20 @@ impl<'a> Eyes<'a> {
         let s = &self.signals[signal];
         let w = &s.ways[way];
         let clocking = self.clocking(&s.traffic);
-        let mut through = s.through(w, &clocking.hertz())?;
+        let hertz = clocking.hertz();
+        let mut through = s.through(w, &hertz)?;
         // Where capacitors keep direct current back, codes see to it that there is none.
         if through[0].magnitude() < 0.5 * through[1].magnitude() {
             through[0] = Complex::from(through[1].magnitude());
         }
         let at_half = (s.traffic.speed / 2.0 * clocking.bit * clocking.bits as f64).round() as usize;
         let half = through[at_half.min(through.len() - 1)].magnitude();
+        if half.max(through[0].magnitude()) < NOTHING * s.traffic.volts {
+            // A part that is not fitted keeps the two apart.
+            return None;
+        }
         let loss = 20.0 * (half / through[0].magnitude().max(1e-9)).log10();
+        through.iter_mut().zip(&hertz).for_each(|(t, &f)| *t = *t * s.traffic.shape(f));
         let own = clocking.pulse(&through);
 
         let mut by_other: BTreeMap<usize, Vec<&Near>> = BTreeMap::new();
@@ -272,6 +280,7 @@ impl<'a> Eyes<'a> {
                 n.beside.add(&self.between(n, traffic, &hertz), sent, heard, &mut out);
             }
         }
+        out.iter_mut().zip(&hertz).for_each(|(o, &f)| *o = *o * traffic.shape(f));
         out
     }
 
@@ -348,6 +357,8 @@ impl Signal {
                 parts.push((part, nodes));
             }
         }
+        let is_plug = |part: &u32| advisor.roles.parts[*part as usize].kind == Kind::Connector;
+        let has_chip = parts.iter().any(|p| !is_plug(&p.0));
         let mut ways = Vec::new();
         for (from, sends) in &parts {
             for (to, hears) in &parts {
@@ -355,7 +366,9 @@ impl Signal {
                 let is_memory = duty.is_some();
                 // Memories do not talk to each other, and only listen to commands.
                 let is_wrong = is_memory && (sends_memory == hears_memory || (beat_is_command(beat) && sends_memory));
-                if from == to || is_wrong || ways.len() == WAYS {
+                // Two plugs of a line with a chip are there to choose from.
+                let is_past = has_chip && is_plug(from) && is_plug(to);
+                if from == to || is_past || is_wrong || ways.len() == WAYS {
                     continue;
                 }
                 let load = |n: &(NetId, Node), ohms: f64| Port::new(n.1, ohms);

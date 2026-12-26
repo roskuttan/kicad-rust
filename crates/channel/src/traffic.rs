@@ -5,6 +5,7 @@
 //! shown without a verdict.
 
 use ecad_intent::{Bus, Duty, MemoryKind};
+use ecad_wave::Complex;
 
 /// The least that a receiver has to see: a height in volts, for a part of the time of a bit.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -25,18 +26,21 @@ pub struct Traffic {
     pub ohms: f64,
     /// Between a one and a zero without any load. Of a pair, between its lines.
     pub volts: f64,
+    /// How large a bit is that is the same as the one before it, against one that changes. Senders of quick
+    /// serial lines make it smaller, as lossy lines carry it better.
+    pub again: f64,
     /// What a receiver ends each line with.
     pub end: Option<f64>,
     /// What each pin holds at both ends, in farads, and the time that a signal needs through its package,
     /// in seconds.
     pub pin: (f64, f64),
     pub limit: Option<Limit>,
-    /// Whether all lines beside each other change at the same time.
-    pub is_together: bool,
 }
 
 const MEGA: f64 = 1e6;
 const PICO: f64 = 1e-12;
+/// 3.5 dB less, as PCI Express at 2.5 and 5 GT/s and USB 3 at 5 Gbit/s have it.
+const SOFTER: f64 = 0.668;
 
 impl Traffic {
     /// `None` for signals that are no plain ones and zeros, such as Ethernet and antennas, and for those
@@ -48,10 +52,10 @@ impl Traffic {
             edge,
             ohms: 50.0,
             volts: 0.0,
+            again: 1.0,
             end: None,
             pin: (1.0 * PICO, 30.0 * PICO),
             limit: None,
-            is_together: false,
         };
         let limit = |volts, part, from| Some(Limit { volts, part, from });
         // Without an end, inputs of plain logic want 30 % and 70 % of the supply.
@@ -68,9 +72,12 @@ impl Traffic {
                 Some(Traffic { speed: 480.0 * MEGA, volts: 1.6, ohms: 45.0, end: Some(45.0), limit, pin: (3.0 * PICO, 30.0 * PICO), ..general })
             }
             Bus::UsbFull => logic(12.0 * MEGA, 3.3, 45.0, 10.0 * PICO),
-            Bus::Usb3 => pair(5000.0 * MEGA, 2.0, None),
+            Bus::Usb3 => pair(5000.0 * MEGA, 2.0, None).map(|t| Traffic { again: SOFTER, ..t }),
             // Without the help that receivers of 8 GT/s and more give themselves.
-            Bus::Pcie => pair(5000.0 * MEGA, 1.6, limit(0.12, 0.6, "PCI Express 2.1 for 5 GT/s")),
+            Bus::Pcie => {
+                let limit = limit(0.12, 0.6, "PCI Express 2.1: 120 mV for 0.6 of a bit at 5 GT/s");
+                pair(5000.0 * MEGA, 1.6, limit).map(|t| Traffic { again: SOFTER, ..t })
+            }
             Bus::Sata => pair(6000.0 * MEGA, 1.6, None),
             Bus::DisplayPort => pair(5400.0 * MEGA, 1.6, None),
             Bus::Hdmi => pair(3400.0 * MEGA, 2.0, None),
@@ -91,6 +98,12 @@ impl Traffic {
         Traffic { speed, edge: self.edge * self.speed / speed, ..self }
     }
 
+    /// What the sender makes of each frequency with [`Traffic::again`].
+    pub fn shape(&self, hertz: f64) -> Complex {
+        let late = Complex::polar(1.0, -(360.0 * hertz * self.bit()) % 360.0);
+        Complex::from((1.0 + self.again) / 2.0) - late * Complex::from((1.0 - self.again) / 2.0)
+    }
+
     pub fn bit(&self) -> f64 {
         1.0 / self.speed
     }
@@ -108,7 +121,7 @@ fn memory(kind: MemoryKind, duty: Option<Duty>, general: Traffic) -> Option<Traf
             Some(Duty::Strobe) => (speed, end, 2.0 * volts, None),
             _ => (speed, end, volts, limit),
         };
-        Some(Traffic { speed: speed * MEGA, volts, ohms, end, pin, limit, is_together: true, ..general })
+        Some(Traffic { speed: speed * MEGA, volts, ohms, end, pin, limit, ..general })
     };
     match kind {
         MemoryKind::Sdram | MemoryKind::Octal | MemoryKind::Ddr1 | MemoryKind::Unknown => None,

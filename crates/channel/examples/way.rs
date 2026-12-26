@@ -23,6 +23,21 @@ fn main() {
         let length: f64 = channel.wiring.stretches.iter().filter(|s| s.sizes.len() == 1).map(|s| s.length).sum();
         let pair: f64 = channel.wiring.stretches.iter().filter(|s| s.sizes.len() == 3).map(|s| s.length).sum();
         println!("  {length:.2} mm alone, {pair:.2} mm as pair, {:.2} mm unknown", channel.unknown);
+        // Where the loss is: each kind of track with its length.
+        let mut kinds: std::collections::BTreeMap<String, (f64, f64, f64)> = Default::default();
+        for s in &channel.wiring.stretches {
+            let Some(line) = ecad_wave::Line::of(&advisor.lines, &s.place, &s.sizes, SURFACE) else { continue };
+            let is_pair = s.sizes.len() == 3;
+            let each = if is_pair { line.loss_of_pair(2.5e9) } else { line.loss(2.5e9) };
+            let at = line.at(2.5e9);
+            let ohms = if is_pair { at.between().single().0 } else { at.single().0 };
+            let key = format!("{:?} {:?} between {:?} and {:?}", s.place.layer, s.sizes, s.place.front, s.place.back);
+            let one = kinds.entry(key).or_default();
+            *one = (one.0 + s.length, one.1 + each * s.length * 1e-3, ohms.magnitude());
+        }
+        for (key, (length, loss, ohms)) in kinds.iter().filter(|k| k.1.0 > 2.0) {
+            println!("  {length:7.2} mm {loss:6.2} dB at 2.5 GHz, {:.3} dB/mm {ohms:5.1} ohms: {key}", loss / length);
+        }
         let ports: Vec<Port> = channel.ends.iter().map(|e| Port::new(e.node, 50.0)).collect();
         for e in &channel.ends {
             let part = &advisor.roles.parts[e.pad.part as usize];

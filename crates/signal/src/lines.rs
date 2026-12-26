@@ -1,6 +1,7 @@
 //! Tracks as electric lines: impedance, delay and what neighbours do to each other.
 
 use crate::field::{LIGHT, PerMetre, Section};
+use crate::hole::{AtLayer, capacitance};
 use crate::loss::Losses;
 use crate::stack::{Place, Stack};
 use ecad_geom::Nm;
@@ -18,6 +19,7 @@ pub struct Lines {
     /// The same by the cut itself, as most boards look the same from the front and from the back.
     cuts: RwLock<HashMap<Vec<i64>, Option<Arc<PerMetre>>>>,
     losses: RwLock<HashMap<Vec<i64>, Option<Arc<Losses>>>>,
+    holes: RwLock<HashMap<Vec<i64>, Arc<Vec<f64>>>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -73,7 +75,7 @@ const PER_MILLIMETRE: f64 = 1e9;
 
 impl Lines {
     pub fn new(stack: Stack) -> Lines {
-        Lines { stack, known: RwLock::default(), cuts: RwLock::default(), losses: RwLock::default() }
+        Lines { stack, known: RwLock::default(), cuts: RwLock::default(), losses: RwLock::default(), holes: RwLock::default() }
     }
 
     /// Capacitance and inductance of tracks beside each other. `sizes` has the widths of the
@@ -107,6 +109,22 @@ impl Lines {
         let new = section.losses().map(Arc::new);
         self.losses.write().unwrap_or_else(PoisonError::into_inner).insert(cut, new.clone());
         new
+    }
+
+    /// The capacitance of a plated hole, as [`capacitance`] gives it. Sizes that are the same to 0.02 mm
+    /// count as one, as no factory drills more exactly.
+    pub fn hole(&self, wall: f64, first: usize, on: &[AtLayer]) -> Arc<Vec<f64>> {
+        let whole = |v: f64| (v / 0.02).round() as i64;
+        let size = |v: Option<f64>| v.map_or(-1, whole);
+        let mut key = vec![whole(wall), first as i64];
+        key.extend(on.iter().flat_map(|l| [size(l.ring), size(l.opening)]));
+        if let Some(known) = self.holes.read().unwrap_or_else(PoisonError::into_inner).get(&key) {
+            return known.clone();
+        }
+        let even = |v: Option<f64>| v.map(|v| whole(v) as f64 * 0.02);
+        let on: Vec<AtLayer> = on.iter().map(|l| AtLayer { ring: even(l.ring), opening: even(l.opening) }).collect();
+        let new = Arc::new(capacitance(&self.stack, whole(wall) as f64 * 0.02, first, &on));
+        self.holes.write().unwrap_or_else(PoisonError::into_inner).entry(key).or_insert(new).clone()
     }
 
     /// The cut through these tracks and what is around them.

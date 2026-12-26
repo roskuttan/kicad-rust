@@ -6,7 +6,8 @@ use ecad_board::{Board, NetId};
 use ecad_geom::Nm;
 use ecad_roles::{Kind, NetKind, PadRef};
 use ecad_signal::Place;
-use ecad_signal::current::{self, PLATING};
+use ecad_signal::current::PLATING;
+use ecad_signal::hole;
 use ecad_signal::loss::Surface;
 use ecad_wave::{Branch, GROUND, Line, Network, Node};
 use std::collections::HashMap;
@@ -17,6 +18,8 @@ pub const SURFACE: Surface = Surface { resistivity: 1.8e-8, roughness: 1.5 };
 const PART: f64 = 0.5e-9;
 /// How far a gap goes on in the insulation of a pad, for the field at its brim, as parts of its height.
 const BRIM: f64 = 1.0;
+/// How far the current of a hole goes if there is no ground hole near, in millimetres.
+const NO_WAY_BACK: f64 = 10.0;
 /// The impedance and speed of the way inside of a package, in ohms and picoseconds per millimetre.
 const INSIDE: (f64, f64) = (50.0, 7.0);
 
@@ -188,22 +191,26 @@ fn add_barrel(advisor: &Advisor, b: &Barrel, nodes: &[Node], network: &mut Netwo
         }
     }
     stops.sort_unstable();
-    let permittivity = stack.between.iter().flat_map(|i| &i.sheets).map(|s| (s.height, s.height * s.permittivity));
-    let sum = permittivity.fold((0.0, 0.0), |s, h| (s.0 + h.0, s.1 + h.1));
-    let permittivity = if sum.0 > 0.0 { sum.1 / sum.0 } else { 4.4 };
-    // After Johnson and Graham, High-Speed Digital Design, 7.2, in picofarads for each millimetre.
-    let farads = 0.0555 * permittivity * b.ring / (b.opening - b.ring).max(0.1);
-    let one = current::Barrel { hole: b.drill, plating: PLATING, length: 1.0 };
-    let henries = match b.partner {
-        // The currents of a pair turn around into each other.
-        Some(partner) => one.loop_inductance(partner.min(2.0 * b.back)) / 2.0,
-        None => one.loop_inductance(b.back),
+    // Copper on the way that nothing is joined to only counts for the field.
+    let wall = b.drill + 2.0 * PLATING;
+    let first = stack.position(layers[b.layers[0]]).unwrap_or(b.layers[0]);
+    let farads = advisor.lines.hole(wall, first, &b.on);
+    let back: Vec<([f64; 2], f64)> = b.back.iter().map(|&(at, drill)| (at, drill + 2.0 * PLATING)).collect();
+    let henries = match (back.is_empty(), b.partner) {
+        // Nothing near carries the current back but the planes, as if a hole were at the end of the search.
+        (true, None) => hole::inductance(wall, &[([NO_WAY_BACK, 0.0], wall)], None),
+        (_, partner) => hole::inductance(wall, &back, partner),
     };
-    let ohms = (henries * 1e-9 / (farads * 1e-12)).sqrt();
-    // No wave is faster than light in this insulation.
-    let each = (henries * 1e-9 * farads * 1e-12).sqrt().max(permittivity.sqrt() * 3.3356e-12);
     for s in stops.windows(2) {
-        network.ideal(ohms, between(s[0].0, s[1].0) * each, s[0].1, s[1].1);
+        // Each piece has its own capacitance, so there is a point on every layer between.
+        let mut near = s[0].1;
+        for layer in s[0].0..s[1].0 {
+            let length = between(layer, layer + 1);
+            let far = if layer + 1 == s[1].0 { s[1].1 } else { network.point() };
+            let (l, c) = (henries * length * 1e-9, farads[layer - b.layers[0]].max(1e-4) * 1e-12);
+            network.ideal((l / c).sqrt(), (l * c).sqrt(), near, far);
+            near = far;
+        }
     }
 }
 

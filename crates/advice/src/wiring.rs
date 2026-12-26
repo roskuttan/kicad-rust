@@ -7,10 +7,12 @@ use crate::impedance::snap;
 use crate::mm;
 use crate::run::{Run, points, runs};
 use crate::sheet::between;
-use ecad_board::{Board, Layer, NetId, Track};
+use crate::picture::Hole;
+use ecad_board::{Board, Layer, NetId, Track, Unconnected};
 use ecad_geom::{MM, Nm, Pt};
 use ecad_roles::{NetKind, PadRef};
 use ecad_signal::Place;
+use ecad_signal::hole::AtLayer;
 use std::collections::HashMap;
 
 /// Some copper of one net on one layer that is at one place, for all that a signal can tell.
@@ -47,14 +49,15 @@ pub struct Barrel {
     pub layers: [usize; 2],
     /// Its copper on layers with tracks or pads: the layer, and the place in [`Wiring::spots`].
     pub taps: Vec<(usize, usize)>,
-    /// All in millimetres: the drill, the ring around it, and the hole in the planes.
+    /// The finished hole, in millimetres.
     pub drill: f64,
-    pub ring: f64,
-    pub opening: f64,
-    /// To the nearest hole that carries the current back.
-    pub back: f64,
-    /// To the hole of the other line of its pair, if they go together.
-    pub partner: Option<f64>,
+    /// Its pad and the opening in the plane, on each layer it goes through.
+    pub on: Vec<AtLayer>,
+    /// The holes near it that carry the current back: how far to the side in millimetres, and their
+    /// drills.
+    pub back: Vec<([f64; 2], f64)>,
+    /// The hole of the other line of its pair, if they go together.
+    pub partner: Option<[f64; 2]>,
 }
 
 /// A pad that a part is soldered to.
@@ -85,6 +88,10 @@ const MOST: f64 = 1_500_000.0;
 const ASKEW: f64 = 0.052;
 /// How far the hole that carries the current back may be, in millimetres.
 const BACK: f64 = 10.0;
+/// More of them than this change nothing.
+const BACKS: usize = 6;
+/// How far around a hole a plane is looked for, in millimetres.
+const PLANE: f64 = 1.5;
 /// How far the two holes of a pair may be apart, in millimetres.
 const TOGETHER: f64 = 3.0;
 
@@ -253,38 +260,99 @@ impl Advisor {
         let to_mm = |nm: Nm| f64::from(nm) / f64::from(MM);
         let mut all = Vec::new();
         let is_back = |net: NetId| self.roles.kind(net) == NetKind::Ground;
-        let mut add = |net: NetId, at: Pt, layers: [usize; 2], drill: Nm, ring: Nm| {
-            let back = |h: &crate::picture::Hole| is_back(h.net) && h.at != at;
-            let near = self.picture.holes.nearest(at, BACK, |h| h.at, back);
+        let mut add = |net: NetId, at: Pt, layers: [usize; 2], drill: Nm, on: Vec<AtLayer>| {
+            let aside = |p: Pt| [to_mm(p.x - at.x), to_mm(p.y - at.y)];
+            let mut back: Vec<(f64, Pt, Nm)> = Vec::new();
+            let mut reach = BACK;
+            while back.len() < BACKS {
+                let is_new = |h: &Hole| is_back(h.net) && h.at != at && back.iter().all(|b| b.1 != h.at);
+                let Some((far, hole)) = self.picture.holes.nearest(at, reach, |h| h.at, is_new) else { break };
+                back.push((far, hole.at, hole.drill));
+                // Those much farther away than the nearest one carry next to nothing.
+                reach = back[0].0 * 2.5;
+            }
             let partner = self.intent.net(net).partner;
-            let of_partner = |h: &crate::picture::Hole| Some(h.net) == partner;
+            let of_partner = |h: &Hole| Some(h.net) == partner;
             let partner = self.picture.holes.nearest(at, TOGETHER, |h| h.at, of_partner);
-            let clearance = self.room.sizes(net).clearance;
             all.push(Barrel {
                 net,
                 at,
                 layers,
                 taps: Vec::new(),
                 drill: to_mm(drill),
-                ring: to_mm(ring),
-                opening: to_mm(ring + 2 * clearance),
-                back: near.map_or(BACK, |n| n.0),
-                partner: partner.map(|n| n.0),
+                on,
+                back: back.into_iter().map(|b| (aside(b.1), to_mm(b.2))).collect(),
+                partner: partner.map(|n| aside(n.1.at)),
             });
         };
         for v in board.vias.iter().filter(|v| nets.contains(&v.net)) {
             if let Some(hole) = self.picture.via(v) {
-                add(v.net, v.position, [hole.first, hole.last], v.drill, v.size_on(v.top));
+                let ends = [hole.first, hole.last];
+                let on = (hole.first..=hole.last).map(|l| {
+                    let ring = v.size_on(self.picture.layers[l]);
+                    self.at_layer(v.net, v.position, l, v.drill, ring, &v.unconnected, ends.contains(&l))
+                });
+                add(v.net, v.position, ends, v.drill, on.collect());
             }
         }
         let last = self.picture.layers.len().saturating_sub(1);
         for p in board.footprints.iter().flat_map(|f| &f.pads).filter(|p| nets.contains(&p.net)) {
             if let Some(drill) = p.drill.filter(|_| p.layers.contains(Layer::F_CU) && p.layers.contains(Layer::B_CU)) {
-                let size = p.stack.on(Layer::F_CU).size;
-                add(p.net, p.position, [0, last], drill.size.x.min(drill.size.y), size.x.min(size.y));
+                let wide = drill.size.x.min(drill.size.y);
+                let on = (0..=last).map(|l| {
+                    let size = p.stack.on(self.picture.layers[l]).size;
+                    let is_end = l == 0 || l == last;
+                    self.at_layer(p.net, p.position, l, wide, size.x.min(size.y), &p.unconnected, is_end)
+                });
+                add(p.net, p.position, [0, last], wide, on.collect());
             }
         }
         all
+    }
+
+    /// What a hole has around it on one layer.
+    #[expect(clippy::too_many_arguments, reason = "a via and a pad have the same things under other names")]
+    fn at_layer(
+        &self,
+        net: NetId,
+        at: Pt,
+        layer: usize,
+        drill: Nm,
+        ring: Nm,
+        unconnected: &Unconnected,
+        is_end: bool,
+    ) -> AtLayer {
+        let to_mm = |nm: f64| nm / f64::from(MM);
+        let is_joined = || {
+            let mut pieces = self.picture.pieces[net.0 as usize].iter();
+            pieces.any(|p| p.layer == layer && p.distance(at) <= f64::from(ring) / 2.0)
+        };
+        let has_ring = match unconnected {
+            Unconnected::Keep => true,
+            Unconnected::KeepEnds => is_end || is_joined(),
+            Unconnected::Remove => is_joined(),
+            Unconnected::EndsOnly => is_end,
+        };
+        // The brim of the plane in eight directions.
+        let step = 0.025;
+        let steps = (PLANE / step) as usize;
+        let brim = |turn: usize| {
+            let (sin, cos) = (turn as f64 * std::f64::consts::FRAC_PI_4).sin_cos();
+            (0..steps).map(|i| to_mm(f64::from(drill) / 2.0) + i as f64 * step).find(|r| {
+                let r = r * f64::from(MM);
+                self.is_filled(layer, Pt { x: at.x + (r * cos) as Nm, y: at.y + (r * sin) as Nm })
+            })
+        };
+        let mut brims: Vec<f64> = (0..8).filter_map(brim).collect();
+        brims.sort_by(f64::total_cmp);
+        let opening = (brims.len() >= 5).then(|| {
+            let mean = 2.0 * brims.iter().sum::<f64>() / brims.len() as f64;
+            // Areas that are not filled yet have no openings. They get those of the rules.
+            let least = to_mm(f64::from(if has_ring { ring } else { drill }));
+            let clearance = to_mm(f64::from(self.room.sizes(net).clearance));
+            if mean < least + 0.05 { least + 2.0 * clearance } else { mean }
+        });
+        AtLayer { ring: has_ring.then(|| to_mm(f64::from(ring))), opening }
     }
 
     /// Notes where tracks have to be cut, because another track, a via or a pad joins them on the way.
@@ -397,7 +465,8 @@ impl Advisor {
         for mut b in barrels {
             for layer in b.layers[0]..=b.layers[1] {
                 let near = |s: &(usize, &Spot)| {
-                    s.1.net == b.net && s.1.layer == layer && mm(s.1.at, b.at) <= b.ring / 2.0
+                    let ring = b.on[layer - b.layers[0]].ring.unwrap_or(b.drill);
+                    s.1.net == b.net && s.1.layer == layer && mm(s.1.at, b.at) <= ring / 2.0
                 };
                 let here: Vec<usize> = spots.all.iter().enumerate().filter(near).map(|s| s.0).collect();
                 if let Some(&first) = here.first() {
