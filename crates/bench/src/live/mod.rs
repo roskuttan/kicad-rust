@@ -372,6 +372,11 @@ impl Live {
             marks: plan.marks,
         };
         live.watch(&[]);
+        for k in 0..live.handles.len() {
+            if matches!(live.handles[k].moves, Moves::Halves(..)) {
+                live.set(k, live.handles[k].value);
+            }
+        }
         Ok(live)
     }
 

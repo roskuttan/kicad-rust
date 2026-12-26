@@ -38,6 +38,8 @@ const MIDDLE: f64 = 6e-7;
 const LATE: f64 = 1.5e-7;
 /// The most that a colour takes, in amperes.
 const COLOUR: f64 = 0.012;
+/// What its chip takes while all is dark.
+const DARK: f64 = 0.0007;
 
 #[derive(Clone, Debug)]
 struct Pixel {
@@ -117,7 +119,7 @@ impl Act for Pixel {
     }
 
     fn amps(&self, _now: f64) -> f64 {
-        self.shown.iter().map(|c| f64::from(*c)).sum::<f64>() / 255.0 * COLOUR
+        DARK + self.shown.iter().map(|c| f64::from(*c)).sum::<f64>() / 255.0 * COLOUR
     }
 
     fn light(&self) -> Option<[u8; 3]> {
@@ -251,7 +253,8 @@ impl Act for Dots {
         // Each segment gets 40 mA for an eighth of the time.
         let of = |c: &Eight| {
             let lit: u32 = (0..8).map(|k| c.row(k).count_ones()).sum();
-            f64::from(lit) * 0.04 / 8.0 * c.part()
+            let own = if c.is_on || c.is_test { 0.008 } else { 1.5e-4 };
+            own + f64::from(lit) * 0.04 / 8.0 * c.part()
         };
         self.chips.iter().map(of).sum()
     }
@@ -299,7 +302,7 @@ mod tests {
         assert_eq!(line.chip.light(), Some([0; 3]), "only after the pause");
         line.rests(3e-4);
         assert_eq!(line.chip.light(), Some([200, 10, 30]));
-        assert!((line.chip.amps(0.0) - 240.0 / 255.0 * 0.012).abs() < 1e-9);
+        assert!((line.chip.amps(0.0) - DARK - 240.0 / 255.0 * COLOUR).abs() < 1e-9);
     }
 
     #[test]

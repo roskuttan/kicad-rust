@@ -346,10 +346,17 @@ struct Damp {
     noise: Noise,
 }
 
+/// Whether it is a DHT11, by which of the names comes first.
+fn is_plain(name: &str) -> bool {
+    let name = name.to_uppercase();
+    let other = ["DHT2", "AM23", "RHT03"].iter().filter_map(|n| name.find(n)).min();
+    name.find("DHT11").is_some_and(|at| other.is_none_or(|o| at < o))
+}
+
 impl Damp {
     fn new(name: &str) -> Damp {
         Damp {
-            is_plain: name.to_uppercase().contains("DHT11"),
+            is_plain: is_plain(name),
             has_power: false,
             begun: 0.0,
             fell: f64::INFINITY,

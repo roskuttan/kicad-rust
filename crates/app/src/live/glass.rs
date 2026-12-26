@@ -168,17 +168,19 @@ fn together(feels: &[(u32, Feel)]) -> Vec<Vec<usize>> {
 }
 
 impl Live {
-    /// Chips at one address, which a person has to know before anything else.
+    /// Chips at one address and what programs do wrong, which a person has to know before anything else.
     pub(super) fn clashes(&mut self, ui: &mut Ui, doc: &Document, at: Area, y: &mut f32) {
-        for (parts, address) in &self.shown.clashes {
-            let names: Vec<&str> =
-                parts.iter().map(|p| doc.board.footprints[*p as usize].reference()).collect();
-            *y += GAP;
-            let words = format!(
+        let name = |p: &u32| doc.board.footprints[*p as usize].reference();
+        let clashes = self.shown.clashes.iter().map(|(parts, address)| {
+            format!(
                 "{} answer to the same address, 0x{address:02X}, on the same bus. A program hears \
                  them at once, so give each its own.",
-                names.join(" and ")
-            );
+                parts.iter().map(name).collect::<Vec<_>>().join(" and ")
+            )
+        });
+        let others = self.shown.warnings.iter().map(|(part, says)| format!("{} {says}.", name(part)));
+        for words in clashes.chain(others).collect::<Vec<_>>() {
+            *y += GAP;
             let place = Area::new(at.x + 14.0, *y, at.w - 28.0, 1e4);
             *y += ui.paragraph(place, &words, STEP, text(theme::SMALL, theme::WARNING)) + GAP;
         }

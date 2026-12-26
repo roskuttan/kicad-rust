@@ -11,7 +11,7 @@ use crate::Bench;
 use crate::element::{Curve, Does, End};
 use crate::known::{self, ChipKind};
 use crate::stand::RESISTORS;
-use crate::view::{View, is_called, is_supply_pin};
+use crate::view::{LAMP_MINUS, LAMP_PLUS, View, is_called, is_supply_pin};
 use ecad_board::NetId;
 use ecad_chips::Model;
 use ecad_geom::Pt;
@@ -46,10 +46,8 @@ const DROP: f64 = 0.7;
 /// A diode in the output of a bipolar chip, and the lamp behind a display: about 3 V, and the 100 Ω
 /// that most have on their board.
 const DIODES: &str = ".model mout D(Is=1e-14 N=2)\n.model mback D(Is=1e-18 N=3 Rs=100)\n";
-/// What the two pins of such a lamp are called.
-const LAMP_PLUS: [&str; 10] =
-    ["A", "LED+", "BLA", "BL+", "LEDA", "LED-A", "ANODE", "LED(+)", "A/VEE", "BKL+"];
-const LAMP_MINUS: [&str; 8] = ["K", "LED-", "BLK", "BL-", "LEDK", "LED-K", "LED(-)", "BKL-"];
+/// Displays of letters are easy to read with this part of their supply at the pin for the contrast.
+const CONTRAST: f64 = 0.12;
 
 /// Names that get numbers.
 #[derive(Default)]
@@ -349,6 +347,17 @@ impl<'a> Plan<'a> {
             })
     }
 
+    /// Whether a pin is that for the contrast of a display of letters.
+    fn is_contrast(&self, pad: PadRef) -> bool {
+        let v = self.view;
+        let (name, number) = (v.pin(pad), v.roles.pad(pad).number.parse().ok());
+        ecad_chips::all_of(&v.names(pad.part)).iter().any(|m| {
+            let Some(k) = m.pins.iter().position(|p| p.starts_with("VO|")) else { return false };
+            let own = m.number(k, v.by_number(pad.part).len());
+            m.pin(&name) == Some(k) || name.is_empty() && own.is_some() && own == number
+        })
+    }
+
     /// The two pins of the lamp of a display.
     fn lamp_behind(&self, part: u32) -> Option<[PadRef; 2]> {
         let v = self.view;
@@ -588,8 +597,14 @@ impl<'a> Plan<'a> {
         let load = model.loads.then(|| {
             let _ = writeln!(self.text, "Rd{part}l {} {} {OFF:e}", own.high, own.low);
             let element = self.elements.at(&format!("rd{part}l"));
-            Load { supply: self.nodes.at(&own.high), ground, element, amps: 0.0, ohms: OFF }
+            Load { supply: self.nodes.at(&own.high), ground, element, amps: 0.0, ohms: OFF, told: 0.0 }
         });
+        if model.loads {
+            // Instead of the usual current.
+            let own = self.bench.elements.iter().enumerate();
+            let own = own.filter(|(_, e)| e.part == part && matches!(e.does, Does::Load { .. }));
+            self.without.extend(own.map(|e| e.0));
+        }
         if let Some([a, k]) = self.lamp_behind(part).filter(|l| l.iter().all(is_used)) {
             let (a, k) = (self.at(a), self.at(k));
             let _ = writeln!(self.text, "Dd{part}b {a} {k} mback");
@@ -777,13 +792,21 @@ impl<'a> Plan<'a> {
         if first.ends[1] != second.ends[0] {
             return;
         }
+        // That for the contrast of a display is set as people do it first of all.
+        let v = self.view;
+        let is_ground = |end: End| end.net(&v).is_some_and(|n| v.roles.kind(n) == NetKind::Ground);
+        let value = match first.ends[1].net(&v).filter(|n| v.on(*n).iter().any(|r| self.is_contrast(*r))) {
+            Some(_) if is_ground(second.ends[1]) => 1.0 - CONTRAST,
+            Some(_) if is_ground(first.ends[0]) => CONTRAST,
+            _ => 0.5,
+        };
         let halves = [a, b].map(|i| self.elements.at(&format!("r{i}")));
         self.handles.push(Handle {
             part: Some(part),
             touch: Touch::Knob,
             place: None,
             net: None,
-            value: 0.5,
+            value,
             moves: Moves::Halves(halves, x + y),
         });
     }

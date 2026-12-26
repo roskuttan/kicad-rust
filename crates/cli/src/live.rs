@@ -7,6 +7,7 @@ use ecad_bench::{
 };
 use ecad_board::{Board, NetId};
 use ecad_roles::Roles;
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -133,21 +134,29 @@ fn write(file: &str, names: &[&str], trace: &Trace) -> std::io::Result<()> {
 /// Draws a display with the eight dots that a letter for the blind has.
 fn show(screen: &Screen) {
     const DOTS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+    // What differs from most of it is what it says, also dark letters on a lit ground.
+    let mut counts: HashMap<[u8; 3], usize> = HashMap::new();
+    screen.dots.iter().for_each(|d| *counts.entry(*d).or_default() += 1);
+    let ground = counts.into_iter().max_by_key(|(dot, count)| (*count, *dot)).map_or([0; 3], |c| c.0);
+    // Large ones are drawn smaller.
+    let step = screen.width.div_ceil(160).max(1);
     let is_lit = |x: usize, y: usize| {
+        let (x, y) = (x * step, y * step);
         let dot = (x < screen.width).then(|| screen.dots.get(y * screen.width + x)).flatten();
-        dot.is_some_and(|d| d.iter().any(|c| *c > 60))
+        dot.is_some_and(|d| d.iter().zip(ground).any(|(c, g)| c.abs_diff(g) > 60))
     };
+    let (width, height) = (screen.width.div_ceil(step), screen.height.div_ceil(step));
     if !screen.dots.iter().flatten().any(|c| *c > 60) {
         println!("  nothing, it is dark");
         return;
     }
-    for y in (0..screen.height).step_by(4) {
+    for y in (0..height).step_by(4) {
         let letter = |x: usize| {
             let own = (0..4).flat_map(|dy| (0..2).map(move |dx| (dx, dy)));
             let bits = own.filter(|(dx, dy)| is_lit(x + dx, y + dy)).map(|(dx, dy)| DOTS[dy][dx]);
             char::from_u32(0x2800 + bits.sum::<u32>()).unwrap_or(' ')
         };
-        println!("  {}", (0..screen.width).step_by(2).map(letter).collect::<String>());
+        println!("  {}", (0..width).step_by(2).map(letter).collect::<String>());
     }
 }
 
@@ -374,6 +383,9 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     for (parts, address) in live.clashes() {
         let parts: Vec<_> = parts.iter().map(|p| names.part(*p)).collect();
         println!("\nMistake: {} all answer to address {address:#04x} on the same bus", parts.join(", "));
+    }
+    for (part, says) in live.warnings() {
+        println!("\nMistake: {} {says}", names.part(part));
     }
     for (part, screen) in live.screens() {
         println!("\n{} shows", names.part(part));

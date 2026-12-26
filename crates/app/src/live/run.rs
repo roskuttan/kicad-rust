@@ -125,6 +125,8 @@ pub struct Shown {
     pub feels: Vec<(u32, Feel)>,
     /// Chips that answer to the same address on a bus.
     pub clashes: Vec<(Vec<u32>, u8)>,
+    /// What programs do wrong with chips, by their parts, as the ends of sentences.
+    pub warnings: Vec<(u32, &'static str)>,
     /// Why it stopped.
     pub trouble: Option<String>,
 }
@@ -145,9 +147,10 @@ impl Shown {
             && self.marks == other.marks
             && self.screens == other.screens
             && self.feels == other.feels
+            && self.warnings == other.warnings
             && self.workers == other.workers
             && self.trouble == other.trouble
-            && self.lights.iter().zip(&other.lights).all(|(a, b)| near(a.amps, b.amps))
+            && self.lights.iter().zip(&other.lights).all(|(a, b)| a.colour == b.colour && near(a.amps, b.amps))
             && self.volts.iter().zip(&other.volts).all(is_steady)
     }
 }
@@ -511,6 +514,9 @@ impl Runner {
             for (light, sum) in self.lights.iter_mut().zip(sums) {
                 light.amps += (sum / done - light.amps) * new;
             }
+            // Lamps with several colours in them change theirs.
+            let colours = self.live.lights().iter().map(|l| l.colour);
+            self.lights.iter_mut().zip(colours).for_each(|(light, c)| light.colour = c);
         }
         Ok(done)
     }
@@ -542,6 +548,7 @@ impl Runner {
             screens: live.screens(),
             feels: live.feels(),
             clashes: live.clashes(),
+            warnings: live.warnings(),
             trouble: None,
         }
     }

@@ -19,6 +19,7 @@ pub const MODELS: &[Model] = &[
         numbers: &[(4, &[3, 4])],
         least: 2.5,
         lacks: "Japanese letters are shown as boxes",
+        loads: true,
         make: |name| on(Pack { own: Glass::new(name), port: 0xFF, address: address(name) }),
         ..PLAIN
     },
@@ -399,7 +400,16 @@ impl Glass {
     }
 
     fn warns(&self) -> Option<&'static str> {
-        self.lost.then_some("gets letters or commands while it is still busy with the last one, and loses them")
+        if self.lost {
+            return Some("gets letters or commands while it is still busy with the last one, and loses them");
+        }
+        // About as far as the letters can be told from the ground.
+        match self.volts {
+            _ if !self.has_power || !self.is_on => None,
+            ..3.7 => Some("shows nothing, as the voltage at its pin for the contrast is too high"),
+            4.95.. => Some("shows dark boxes, as the voltage at its pin for the contrast is too low"),
+            _ => None,
+        }
     }
 }
 
@@ -556,6 +566,11 @@ impl Slave for Pack {
         // Its small knob is set well.
         (self.port, self.own.glow) = (0xFF, f64::from(u8::from(is_on)));
         self.own.volts = 4.4;
+    }
+
+    fn amps(&self, _now: f64) -> f64 {
+        // The two chips, the knob for the contrast, and the lamp with its resistor.
+        0.0012 + 0.02 * self.own.glow
     }
 
     fn screen(&self, now: f64) -> Option<Screen> {

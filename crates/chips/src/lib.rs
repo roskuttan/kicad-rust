@@ -211,8 +211,10 @@ const PLAIN: Model = Model {
 impl Model {
     /// The pin that a pad is, by what it is called and by its number in a package with so many pins.
     pub fn pin(&self, name: &str) -> Option<usize> {
-        let name = name.to_uppercase();
-        let is = |own: &&str, word: &str| own.split('|').any(|o| o == word);
+        // The line above a name says nothing that isn't known here.
+        let name = name.to_uppercase().replace("~{", "").replace('}', "");
+        let bare = |own: &str| own.strip_prefix("~{").and_then(|o| o.strip_suffix('}')).is_some_and(|o| o == name);
+        let is = |own: &&str, word: &str| own.split('|').any(|o| o == word || bare(o));
         // The whole name comes first, then the parts of one like `DO/IO1`.
         let whole = self.pins.iter().position(|p| is(p, &name));
         let mut words = name.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');

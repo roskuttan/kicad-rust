@@ -2,7 +2,7 @@
 
 use crate::element::{Curve, Does, Element, End};
 use crate::known::{self, ChipKind};
-use crate::view::{SUPPLY_PINS, View, is_called, is_supply_pin};
+use crate::view::{LAMP_MINUS, LAMP_PLUS, SUPPLY_PINS, View, is_called, is_supply_pin};
 use crate::{Grade, Stand};
 use ecad_board::NetId;
 use ecad_roles::value::{farads, number};
@@ -650,6 +650,10 @@ impl Builder<'_> {
             let is_below = is_called(&name, &["V-", "VEE", "VS-", "VSS", "GND"]);
             let gives = is_called(&name, &["OUT", "VOUT", "OUTPUT"]);
             if is_other || is_below || gives || !is_above(r) || v.is_own(v.net(r), part) {
+                return false;
+            }
+            // Neither is the lamp of a display.
+            if LAMP_PLUS.iter().chain(&LAMP_MINUS).any(|l| *l == name) {
                 return false;
             }
             // The voltage for the other end of a memory's lines is no supply.

@@ -15,10 +15,11 @@ use std::sync::Arc;
 const AHEAD: f64 = 1.0 / 60.0;
 /// A supply that moves by this part of itself is told to the nets that hang on it.
 const MOVED: f64 = 0.01;
-/// Currents of chips are followed as nearly as this part of them, and so many seconds late, as many
-/// lamps in a row change one right after the other.
+/// Currents of chips are followed as nearly as this part of them and this many amperes, and so many
+/// seconds late, as many lamps in a row change one right after the other.
 const LOADS: f64 = 0.02;
-const LATE: f64 = 5e-5;
+const LITTLE: f64 = 2e-4;
+const LATE: f64 = 2e-4;
 /// Moments that are this near are the same, in seconds.
 const NEAR: f64 = 1e-15;
 
@@ -100,6 +101,8 @@ pub(super) struct Load {
     /// What it takes, in amperes, and what the resistor is now.
     pub amps: f64,
     pub ohms: f64,
+    /// What it took when the circuit was told last.
+    pub told: f64,
 }
 
 impl Load {
@@ -107,7 +110,7 @@ impl Load {
     fn new_ohms(&self, volts: f64) -> Option<f64> {
         let ohms = if volts < 0.5 || self.amps < 1e-6 { OFF } else { volts / self.amps };
         let (old, new) = (volts / self.ohms, volts / ohms);
-        ((old - new).abs() > (LOADS * old.abs().max(new.abs())).max(1e-4)).then_some(ohms)
+        ((old - new).abs() > (LOADS * old.abs().max(new.abs())).max(LITTLE)).then_some(ohms)
     }
 }
 
@@ -462,8 +465,8 @@ impl World {
         own.due = own.act.due();
         if let Some(load) = &mut own.load {
             let amps = own.act.amps(now);
-            if amps != load.amps {
-                load.amps = amps;
+            load.amps = amps;
+            if (amps - load.told).abs() > (LOADS * amps).max(LITTLE) {
                 self.news = self.news.min(now + LATE);
             }
         }
@@ -658,11 +661,12 @@ impl Host {
                     giver.told = new;
                 }
             }
-            if let Some(load) = &mut device.load
-                && let Some(ohms) = load.new_ohms(around[load.supply] - around[load.ground])
-            {
-                self.circuit.set(load.element, ohms);
-                load.ohms = ohms;
+            if let Some(load) = &mut device.load {
+                load.told = load.amps;
+                if let Some(ohms) = load.new_ohms(around[load.supply] - around[load.ground]) {
+                    self.circuit.set(load.element, ohms);
+                    load.ohms = ohms;
+                }
             }
         }
         self.world.settle();

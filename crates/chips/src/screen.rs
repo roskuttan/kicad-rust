@@ -27,6 +27,7 @@ pub const MODELS: &[Model] = &[
         numbers: ROWS,
         listens: &[1, 2, 3, 4, 5, 6, 7],
         least: 1.65,
+        loads: true,
         make: |name| Box::new(Panel::new(Kind::Plain, name)),
         ..PLAIN
     },
@@ -36,6 +37,7 @@ pub const MODELS: &[Model] = &[
         numbers: ROWS,
         listens: &[1, 2, 3, 4, 5, 6, 7],
         least: 1.65,
+        loads: true,
         make: |name| Box::new(Panel::new(Kind::Wide, name)),
         ..PLAIN
     },
@@ -54,6 +56,12 @@ enum Kind {
     /// SH1106, with 132 columns of which the middle ones are shown, and fewer commands.
     Wide,
 }
+
+/// What it takes with all dots at their brightest, with some and asleep, in amperes. The first is what
+/// a panel of 0.96 inches takes with its own pump at 3.3 V.
+const ALL: f64 = 0.034;
+const AWAKE: f64 = 0.0012;
+const ASLEEP: f64 = 1e-5;
 
 /// The whole panel, with either of its two ways to be spoken to.
 #[derive(Clone, Debug)]
@@ -87,6 +95,8 @@ struct Glow {
     choice: bool,
     /// Eight pages of columns, eight dots each.
     cells: Arc<[[u8; 132]; 8]>,
+    /// How many of their dots are set.
+    set: u32,
     page: u8,
     column: u8,
     /// 0 along the rows, 1 down the columns, 2 within a page.
@@ -127,6 +137,10 @@ fn more(kind: Kind, command: u8) -> usize {
     }
 }
 
+fn count(cells: &[[u8; 132]; 8]) -> u32 {
+    cells.iter().flatten().map(|c| c.count_ones()).sum()
+}
+
 impl Glow {
     fn new(kind: Kind, height: usize) -> Glow {
         // What the cells hold as power comes is chance. A pattern that looks like it.
@@ -144,6 +158,7 @@ impl Glow {
             has_power: false,
             is_reset: false,
             choice: false,
+            set: count(&cells),
             cells: Arc::new(cells),
             page: 0,
             column: 0,
@@ -173,8 +188,8 @@ impl Glow {
     fn reset(&mut self) {
         let (cells, has_power) = (self.cells.clone(), self.has_power);
         let (is_reset, choice) = (self.is_reset, self.choice);
-        let fresh = Glow::new(self.kind, self.height);
-        *self = Glow { cells, has_power, is_reset, choice, ..fresh };
+        let (fresh, set) = (Glow::new(self.kind, self.height), self.set);
+        *self = Glow { set, cells, has_power, is_reset, choice, ..fresh };
     }
 
     fn works(&self) -> bool {
@@ -184,7 +199,9 @@ impl Glow {
     fn draw(&mut self, byte: u8) {
         let (page, column) = (usize::from(self.page & 7), usize::from(self.column));
         if column < 132 {
-            Arc::make_mut(&mut self.cells)[page][column] = byte;
+            let cell = &mut Arc::make_mut(&mut self.cells)[page][column];
+            self.set = self.set + byte.count_ones() - cell.count_ones();
+            *cell = byte;
         }
         let next = |at: u8, (first, last): (u8, u8)| if at == last { (first, true) } else { (at + 1, false) };
         match (self.kind, self.way) {
@@ -286,6 +303,23 @@ impl Glow {
         let row = if self.wiring & 0x10 != 0 { pin % 32 * 2 + pin / 32 } else { pin };
         let most = usize::from(self.most);
         (row <= most).then(|| if self.turns { most - row } else { row })
+    }
+
+    fn amps(&self) -> f64 {
+        if !self.works() {
+            return 0.0;
+        }
+        if !self.is_on || !self.has_pump {
+            return ASLEEP;
+        }
+        let part = f64::from(self.set) / (132.0 * 64.0);
+        let part = match (self.is_full, self.is_inverse) {
+            (true, _) => 1.0,
+            (_, true) => 1.0 - part,
+            _ => part,
+        };
+        let size = self.height as f64 / 64.0;
+        AWAKE + ALL * size * part * (f64::from(self.contrast) + 1.0) / 256.0
     }
 
     fn screen(&self, now: f64) -> Screen {
@@ -407,6 +441,10 @@ impl Act for Panel {
 
     fn addresses(&self) -> Vec<u8> {
         if self.is_bus { Vec::new() } else { all_addresses(&self.own) }
+    }
+
+    fn amps(&self, _now: f64) -> f64 {
+        self.own.amps()
     }
 
     fn screen(&self, now: f64) -> Option<Screen> {
