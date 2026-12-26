@@ -65,6 +65,9 @@ const LARGEST_CLEARANCE: Nm = 500_000_000;
 impl Rules {
     /// Reads the project and the rule file next to a board.
     pub fn load(board: &Board, shapes: &dyn Shapes) -> Rules {
+        if let Some(text) = &board.beside.rules {
+            return Rules::new(board, Settings::of(board), Some(text), shapes);
+        }
         let file = board.path.with_extension("kicad_dru");
         let text = std::fs::read(file).ok().filter(|_| !board.path.as_os_str().is_empty());
         let text = text.map(|t| String::from_utf8_lossy(&t).into_owned());

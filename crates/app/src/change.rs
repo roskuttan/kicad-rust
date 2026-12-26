@@ -235,6 +235,11 @@ impl Document {
         // A link stays a link: what it leads to is written.
         let path = std::fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
         write(&path, self.board.doc.write(Style::Normal).as_bytes())?;
+        // Finer rules that came with a smaller board go to its project.
+        if self.board.beside.settings.is_some() {
+            ecad_finish::keep_sizes(&self.board, &path)?;
+            Arc::make_mut(&mut self.board).beside.settings = None;
+        }
         self.versions.stamp = Stamp::of(&path);
         self.versions.saved = Saved::At(self.versions.now);
         Ok(())

@@ -4,6 +4,7 @@
 use crate::build::{Built, How, Wish, build_with};
 use crate::doubts::{About, doubts};
 use crate::facts::Facts;
+use crate::fine::{can_be_finer, make_fine};
 use crate::making::{dearness, extras};
 use crate::smaller::{Heat, can_shrink};
 use ecad_arrange::Form;
@@ -13,7 +14,7 @@ use ecad_library::Libraries;
 use ecad_roles::{Drawn, Roles};
 use ecad_schematic::Design;
 use ecad_sexpr::NodeId;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::error::Error;
 use std::path::Path;
 
@@ -90,9 +91,6 @@ const WARM: f64 = 20.0;
 const COOLER: f64 = 2.0;
 /// And only cheaper if the difference is more than this, in the numbers of [`dearness`].
 const CHEAPER: f64 = 2.0;
-/// Thin tracks with their gaps, and small vias with their holes, in millimetres. All makers of cheap
-/// boards can do these.
-const FINE: (f64, f64, f64) = (0.12, 0.45, 0.2);
 
 /// One board to be made.
 #[derive(Clone)]
@@ -301,46 +299,4 @@ pub fn aims(all: &[&Facts]) -> Vec<Vec<Aim>> {
         out[if is_cooler { cool } else { 0 }].push(Aim::Coolest);
     }
     out
-}
-
-/// Whether [`make_fine`] would change anything for a project.
-fn can_be_finer(project: &Path) -> bool {
-    let now = ecad_project::settings_beside(project).unwrap_or_else(|| json!({}));
-    let mut fine = now.clone();
-    make_fine(&mut fine);
-    fine != now
-}
-
-/// Lets tracks and vias be as small as [`FINE`] says. Classes that somebody made stay as they are.
-pub fn make_fine(settings: &mut Value) {
-    let (track, via, hole) = FINE;
-    let set = |to: &mut Value, key: &str, value: f64, is_limit: bool| {
-        let now = to[key].as_f64();
-        if now.is_some_and(|n| n > value) || now.is_none() && !is_limit {
-            to[key] = json!(value);
-        }
-    };
-    if !settings["net_settings"]["classes"].is_array() {
-        settings["net_settings"]["classes"] = json!([{ "name": "Default" }]);
-    }
-    for class in settings["net_settings"]["classes"].as_array_mut().into_iter().flatten() {
-        if class["name"] == "Default" {
-            [("track_width", track), ("clearance", track), ("via_diameter", via), ("via_drill", hole)]
-                .into_iter()
-                .for_each(|(key, value)| set(class, key, value, false));
-        }
-    }
-    let rules = &mut settings["board"]["design_settings"]["rules"];
-    let limits = [
-        ("min_clearance", track, 0.0),
-        ("min_track_width", track, 0.2),
-        ("min_via_diameter", via, 0.5),
-        ("min_through_hole_diameter", hole, 0.3),
-        ("min_via_annular_width", (via - hole) / 2.0, 0.1),
-    ];
-    for (key, value, usual) in limits {
-        if rules[key].as_f64().unwrap_or(usual) > value {
-            rules[key] = json!(value);
-        }
-    }
 }

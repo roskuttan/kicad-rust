@@ -312,6 +312,7 @@ impl App {
                 Piece::Buttons(vec![
                     ("Make the files".to_owned(), Click::Run(Command::Make)),
                     ("See it in 3D".to_owned(), Click::Run(Command::Space)),
+                    ("Smaller or cheaper".to_owned(), Click::Run(Command::Compare)),
                 ]),
             ];
         }

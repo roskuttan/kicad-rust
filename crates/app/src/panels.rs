@@ -74,6 +74,7 @@ impl App {
             self.measure_prompt(window);
             let rooms = self.rooms(window);
             self.show_whole(rooms.design);
+            self.show_compared(rooms.design);
             self.bar(rooms.bar);
             if self.panels {
                 self.side(rooms.side);
@@ -314,6 +315,9 @@ impl App {
 
     fn side(&mut self, area: Area) {
         self.dock(area);
+        if self.is_comparing() {
+            return self.compared_panel(area);
+        }
         let mut rest = area;
         let Some(doc) = &self.doc else { return };
         let sheets = doc.pages.as_ref().map(|p| p.design.sheets.len());
