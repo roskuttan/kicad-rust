@@ -670,6 +670,7 @@ dependencies = [
  "ecad-board",
  "ecad-compute",
  "ecad-congest",
+ "ecad-connect",
  "ecad-edit",
  "ecad-geom",
  "ecad-intent",

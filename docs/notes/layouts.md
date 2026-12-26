@@ -35,6 +35,7 @@ KiCad 11 finds no errors and nothing open on any of these boards but the usual b
 
 
 - The usual board of bmps has 2 connections open, a tighter one of the same parts has none: the router's luck still decides there.
+- A smaller step whose sides round up to the old size is tried again smaller (`rounded` in `smallest`).
 - It takes 1 to 9 minutes on 4 cores, nearly all of it in the router.
 
 ## Next

@@ -64,7 +64,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | --- | --- |
 | Design checks | Teardrops switched on and off by a command and in the window (in work); then refill of only some zones |
 | Autorouter | No fast tracks over gaps in the ground (in work), fewer rounds on full boards, 12-layer boards, graphics card, blind vias, numbers against other routers |
-| Placement | Logos get a place on new boards (in work), vias in pads and buried vias for very small boards, names placed alike in equal circuits, vme-wren again once the router is faster |
+| Placement | Vias in pads and buried vias for very small boards, names placed alike in equal circuits, vme-wren again once the router is faster |
 | Fast signals | Impedance and lengths for memory, pairs and radio without setup (in work), then loss, eye diagrams, crosstalk, antenna matching |
 | Router | Parts that push tracks aside, BGA fanout |
 | Simulation | Drivers of motors and lines, level shifters and seven-segment digits from their data sheets (next), models from chip makers; more processors (ATmega328P and STM32F103 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |

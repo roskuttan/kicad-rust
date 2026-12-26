@@ -149,6 +149,8 @@ pub fn smallest(
     let mut best: Option<Trial> = None;
     // The largest area that was not enough, and the one to try next.
     let (mut short, mut next) = (0.0, below.map(|b| 0.96 * b));
+    // What was tried last and came out too large, as sides are rounded up.
+    let mut rounded = f64::INFINITY;
     for round in 0..12 {
         watch.begin("looking for the smallest board");
         let aspects: &[f64] = if options.form == Form::Round { &ASPECTS[..1] } else { &ASPECTS };
@@ -166,6 +168,12 @@ pub fn smallest(
         // Holes and connectors may ask for more board than was wanted.
         let tried = layouts.iter().map(area).fold(f64::INFINITY, f64::min);
         let most = best.as_ref().map(|b| 0.99 * area(&b.proposal)).or(below).unwrap_or(f64::INFINITY);
+        let is_only_large = tried > most && layouts.iter().any(|l| l.no_room.is_empty() && l.outline.is_some());
+        if is_only_large && tried < 0.999 * rounded && let Some(area) = next {
+            (rounded, next) = (tried, Some(area * most / tried * 0.97));
+            continue;
+        }
+        rounded = f64::INFINITY;
         // Without room for the parts, tracks tell nothing.
         layouts.retain(|l| l.no_room.is_empty() && l.outline.is_some() && area(l) <= most);
         let mut found = match layouts.is_empty() {

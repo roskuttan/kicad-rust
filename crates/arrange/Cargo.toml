@@ -12,6 +12,7 @@ ecad-bench.workspace = true
 ecad-board.workspace = true
 ecad-compute.workspace = true
 ecad-congest.workspace = true
+ecad-connect.workspace = true
 ecad-edit.workspace = true
 ecad-geom.workspace = true
 ecad-intent.workspace = true
