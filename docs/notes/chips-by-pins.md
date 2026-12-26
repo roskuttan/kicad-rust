@@ -21,7 +21,7 @@ Goal: any chip does its work on the running board, not only those with a program
 
 ## How it is checked
 - `crates/bench/tests/wired.rs`, `gains.rs`, `relays.rs`: small boards against figures of the data sheets, such as the gain of an INA180 by its name, 1 % for an LT6106, 10 mV for an AD8221, 5 mV for an ACS712, the 200 ms of a MAX809, 2.0 V between the lines of CAN.
-- Compared with a sheet so far: only the ULN2003A. The pins of the relays were compared with the drawing of each symbol. Unsure: an L9110 with both inputs high.
+- Compared with a sheet so far: only the ULN2003A and the efficiency of the NCP1597A. The pins of the relays were compared with the drawing of each symbol. Unsure: an L9110 with both inputs high.
 - A whole board, made with `ecad make` from a schematic and run with a program: L298N with a load, ACS712, LM35 behind an MCP6001, LM4040 as reference, MAX811 at the reset, PC817, ULN2003A with a relay, MAX485, A1101. The program reads 25.0 °C for 25 and 59.8 for 60, and 0.41 A through 22 Ω at 90 % of 12 V less the loss of the L298. It runs 1.25 times faster than real time.
 
 ## Known gaps
@@ -30,6 +30,11 @@ Goal: any chip does its work on the running board, not only those with a program
 - 3.3 V at an input that asks for more is only told by not working.
 
 ## Next
-The part library reads electrical figures from data sheets (`ecad_library::facts`, being made). One model for each kind of chip takes them from there, power chips first, instead of tables by hand. Only sheets that programs may read, or that a person drops in.
+One model for each kind of chip, filled from its data sheet: amplifiers, resets, drivers, switches, converters and logic still use the tables here.
+Then motors, servos and step motors that turn, with the drivers for them; seven-segment digits; the libraries above, the largest first.
 
-Motors, servos and step motors that turn, with the drivers for them; seven-segment digits; the libraries above, the largest first.
+## Figures from data sheets
+- The part library writes the figures, `crates/library/data/facts.txt` (see [part-library](part-library.md)); `crates/bench/src/figures.rs` decides what a kind of chip does with them. No figure goes into the tables here by hand where a sheet gives it. Only sheets that programs may read, or that a person drops in.
+- A part on a board can carry its own figures in a field `Figures`, in the form of such a line. They count before those of the library.
+- Regulators are done: drop by current, limit, start, undervoltage, enable with its hysteresis, own current, losses of the switches. `untold` names what a sheet doesn't say and usual values stand in for; the chip is then marked as typical.
+- How long a switch takes to turn is in no sheet. `TURNS` is fitted to one chip, the NCP1597A: its efficiency at 1 A and 2 A and three voltages comes out within 2.5 points. Other chips can be further off.
