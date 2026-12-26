@@ -701,6 +701,15 @@ impl Ui {
         self.quads.push(letter(at, cell, clip, color));
     }
 
+    /// The logo, `size` high, at the left of `area`, with its stem in `color`. Gives how wide it is
+    /// with the gap after it.
+    pub fn mark(&mut self, area: Area, size: f32, color: Color) -> f32 {
+        let at = Area { w: size, ..area };
+        self.icon(at, Icon::Mark, size, color);
+        self.icon(at, Icon::Stone, size, theme::STONE);
+        size * 1.4
+    }
+
     /// A square button with an icon.
     pub fn icon_button(&mut self, name: &str, area: Area, icon: Icon, on: bool) -> bool {
         let id = id(name);

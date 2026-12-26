@@ -138,6 +138,8 @@ pub const MASK: Color = tone(Tone::Mask);
 /// Behind a board, and behind a page of a schematic.
 pub const BOARD: Color = tone(Tone::Board);
 pub const PAGE: Color = tone(Tone::Page);
+/// The stone in the logo. For nothing else.
+pub const STONE: Color = Color::hex(0xF24A1D);
 /// Behind the drawings of lessons.
 pub const LESSON: Color = Color::hex(0x1A1A19);
 pub const LESSON_LIT: Color = Color::hex(0x2A2A28);
@@ -349,6 +351,7 @@ mod tests {
                 assert!(ink.contrast(PRESSED) >= least, "{shade:?} {ink:?}");
             }
             assert!(CONTROL.contrast(PANEL) >= 3.0, "{shade:?}");
+            assert!(STONE.contrast(PANEL) >= 3.0, "{shade:?}");
             assert!(TEXT.contrast(CORE) >= 4.5 && INK.contrast(TEXT) >= 7.0);
             assert!(TEXT.contrast(GROUND) >= least);
         });

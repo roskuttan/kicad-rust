@@ -49,6 +49,12 @@ These are names, not colours: what each looks like is decided when it is drawn. 
   `theme.rs` check this; add new colours there.
 - Never by colour alone: an active row is also bold, a hidden layer has a crossed-out eye.
 
+## The logo
+An F whose middle arm is a cut stone (`docs/logo`, the icon in `crates/app/linux`). In the window `Ui::mark` draws it,
+beside the name on the start screen and in About, nowhere else. Its orange, `theme::STONE`, is the one colour
+that means nothing but Falkonda, so nothing else has it. The stem has the colour of the text beside it. Keep room
+of one stem around it, don't turn, outline or bend it, and in one colour the stone has that colour too.
+
 ## Plots
 A plot is the screen of an oscilloscope (`plot.rs`): `GROUND` with thin lines of `PANEL_EDGE`, and
 one trace in `TEXT`. The values that count stand beside it, the unit only at the last number below.
