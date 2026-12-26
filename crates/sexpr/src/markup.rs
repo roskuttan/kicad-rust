@@ -1,5 +1,7 @@
 //! The small notations KiCad uses inside names.
 
+use std::borrow::Cow;
+
 /// Hides the slashes of a name, because a slash in a net name separates sheets.
 pub fn escape_net_name(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -48,6 +50,32 @@ pub fn unescape(s: &str) -> String {
         before = '}';
     }
     out
+}
+
+/// Takes away what only raises or lowers letters: `V_{DD}` is called `VDD`, `IO_{3}` is `IO3` and `D^{+}`
+/// is `D+`. Letters below a word stay apart from it, so `AVCC_{L}` is `AVCC_L`. The line above a name, as
+/// in `~{CS}`, says something and stays.
+pub fn level(s: &str) -> Cow<'_, str> {
+    if !s.contains("_{") && !s.contains("^{") {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = ["_{", "^{"].iter().filter_map(|m| rest.find(m)).min() {
+        let inner = &rest[at + 2..];
+        // Not closed, so no notation.
+        let Some(end) = closing_brace(inner) else { break };
+        out.push_str(&rest[..at]);
+        let word = out.rsplit(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
+        let is_word = word.chars().count() > 1 && !word.ends_with(['V', 'v']);
+        if is_word && inner.starts_with(|c: char| c.is_alphabetic()) {
+            out.push('_');
+        }
+        out.push_str(&level(&inner[..end]));
+        rest = &inner[end + 1..];
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
 }
 
 /// Where the brace that was opened just before `s` closes.
@@ -132,6 +160,24 @@ mod tests {
         assert_eq!(unescape("A{slash}B"), "A/B");
         assert_eq!(unescape("~{RD{slash}WR}"), "~{RD/WR}");
         assert_eq!(unescape("BUS{A B}"), "BUS{A B}");
+    }
+
+    #[test]
+    fn letters_go_back_to_the_line() {
+        for (name, plain) in [
+            ("V_{DD}", "VDD"),
+            ("V_{REFDQ}_H1", "VREFDQ_H1"),
+            ("VOSNS3^{+}", "VOSNS3+"),
+            ("~{HOLD}/IO_{3}", "~{HOLD}/IO3"),
+            ("~{DQS_{L}}", "~{DQSL}"),
+            ("~{CS}_1", "~{CS}_1"),
+            ("INTV_{CC3}", "INTVCC3"),
+            ("DAC_R_{SET}", "DAC_RSET"),
+            ("AVCC_{L}", "AVCC_L"),
+            ("A_{", "A_{"),
+        ] {
+            assert_eq!(level(name), plain);
+        }
     }
 
     #[test]

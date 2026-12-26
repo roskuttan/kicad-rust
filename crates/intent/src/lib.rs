@@ -7,12 +7,14 @@
 
 mod amps;
 mod bus;
+mod chain;
 mod feeds;
 mod find;
 mod memory;
 mod words;
 
 pub use bus::{Bus, Needs, Ohms};
+pub use chain::Chain;
 pub use memory::{Duty, Lane, Memory, MemoryKind, MemoryPin};
 pub use feeds::{fuse_amps, is_load_switch, regulator_amps};
 pub use words::{is_clock, volts};
@@ -92,6 +94,20 @@ pub struct Intent {
     pub lines: Vec<Vec<NetId>>,
     /// Memory chips and the sockets of modules, and what each of their pins does.
     pub memories: Vec<Memory>,
+    /// How the commands of memories should go from chip to chip.
+    pub chains: Vec<Chain>,
+    /// What looks like a memory, but could not be taken for one, so that its lines get no lengths and no
+    /// order.
+    pub doubts: Vec<Doubt>,
+}
+
+/// Something that looks like a memory and has no pins that say so.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Doubt {
+    /// A chip with the name of a memory, by its place among the parts.
+    Chip(u32, MemoryKind),
+    /// So many nets are named like those of a memory, one of them this one. They join these parts.
+    Nets(NetId, usize, Vec<u32>),
 }
 
 /// Larger resistors than this end a signal rather than pass it on, in ohms.
@@ -180,6 +196,8 @@ impl Finder<'_> {
         }
         self.share(&mut bus, &partner, &lines);
 
+        let doubts = self.doubts(&memories);
+        let chains = self.chains(&memories, &partner);
         let feeds = self.feeds();
         let nets = ids().map(|net| {
             let i = net.0 as usize;
@@ -204,7 +222,42 @@ impl Finder<'_> {
                 feeds: feeds[i].iter().map(|f| f.0.clone()).collect(),
             }
         });
-        Intent { nets: nets.collect(), lines, memories }
+        Intent { nets: nets.collect(), lines, memories, chains, doubts }
+    }
+
+    /// What looks like a memory without being one of `memories`.
+    fn doubts(&self, memories: &[Memory]) -> Vec<Doubt> {
+        /// Fewer nets than this could be anything.
+        const FEW: usize = 8;
+        let mut out = Vec::new();
+        for (i, part) in self.roles.parts.iter().enumerate().filter(|(_, p)| p.kind == Kind::Chip) {
+            let is_used = part.pads.iter().filter(|p| self.is_signal(p.net)).count() >= FEW;
+            let is_found = memories.iter().any(|m| m.part == i as u32);
+            if let Some(kind) = self.called(i).filter(|_| is_used && !is_found) {
+                out.push(Doubt::Chip(i as u32, kind));
+            }
+        }
+        let is_named = |n: &NetId| self.is_signal(*n) && Words::of_net(&self.board.nets[n.0 as usize]).is_ddr();
+        let named: Vec<NetId> = (0..self.board.nets.len() as u32).map(NetId).filter(is_named).collect();
+        if out.is_empty() && memories.is_empty() && named.len() >= FEW {
+            let mut count: HashMap<u32, usize> = HashMap::new();
+            for &net in &named {
+                let mut parts: Vec<u32> = self.pads(net).iter().map(|r| r.part).collect();
+                parts.sort_unstable();
+                parts.dedup();
+                parts.into_iter().for_each(|p| *count.entry(p).or_default() += 1);
+            }
+            let mut parts: Vec<u32> = count.into_iter().filter(|c| 3 * c.1 > named.len()).map(|c| c.0).collect();
+            parts.sort_unstable();
+            out.push(Doubt::Nets(named[0], named.len(), parts));
+        }
+        out
+    }
+
+    /// The kind of memory that a part is by its own name.
+    fn called(&self, part: usize) -> Option<MemoryKind> {
+        let f = &self.board.footprints[part];
+        find::memory_chip(&Words::of(&format!("{} {}", f.lib_id, f.value())))
     }
 
     /// Memories that have a net of their own at enough of their pins.
@@ -216,7 +269,7 @@ impl Finder<'_> {
                 let net = if self.is_signal(p.net) { p.net } else { NetId::NONE };
                 (pad, p.function.as_str(), net)
             }).collect();
-            memory::find(i as u32, &pins)
+            memory::find(i as u32, &pins, self.called(i).is_some())
         });
         found.collect()
     }
@@ -395,7 +448,9 @@ impl Finder<'_> {
             let part = self.roles.part(r);
             let f = &self.board.footprints[r.part as usize];
             let about = || Words::of(&format!("{} {}", f.lib_id, f.value()));
-            let function = Words::of(&self.roles.pad(r).function);
+            // Pins of FPGAs such as `IO_L3P_T0_DQS_34` tell what they could be used for, not what they are.
+            let function = &self.roles.pad(r).function;
+            let function = Words::of(if function.starts_with("IO_") { "" } else { function });
             match part.kind {
                 Kind::Chip => {
                     out.chips.push(function);

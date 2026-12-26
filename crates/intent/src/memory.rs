@@ -322,8 +322,9 @@ fn is_nothing(pin: &str) -> bool {
 /// How much of a chip's signals have to be those of a memory. Its controller has many others.
 const MOST: f64 = 0.7;
 
-/// Looks at the pins of a part, each with its place among its pads, its name and its net.
-pub(crate) fn find(part: u32, pins: &[(u32, &str, NetId)]) -> Option<Memory> {
+/// Looks at the pins of a part, each with its place among its pads, its name and its net. `is_known` says
+/// that its own name is that of a memory, so that strange pins do not matter.
+pub(crate) fn find(part: u32, pins: &[(u32, &str, NetId)], is_known: bool) -> Option<Memory> {
     let mut names: Vec<(usize, Name)> = Vec::new();
     let mut others = 0;
     for (i, (_, pin, _)) in pins.iter().enumerate() {
@@ -336,7 +337,7 @@ pub(crate) fn find(part: u32, pins: &[(u32, &str, NetId)]) -> Option<Memory> {
     let has = |what: What| names.iter().any(|(_, n)| n.what == what);
     let data = count(&|w| matches!(w, What::Data | What::DataOf(_)));
     let quick = count(&|w| w != What::Slow);
-    if !has(What::Clock) || (quick as f64) < MOST * (quick + others) as f64 {
+    if !has(What::Clock) || !is_known && (quick as f64) < MOST * (quick + others) as f64 {
         return None;
     }
     let has_strobe = count(&|w| matches!(w, What::Strobe | What::StrobeOf(_))) > 0;
@@ -437,7 +438,7 @@ mod tests {
     fn memory(pins: &str) -> Option<Memory> {
         let pins: Vec<(u32, &str, NetId)> =
             pins.split_whitespace().zip(1..).map(|(p, i)| (i, p, NetId(i))).collect();
-        find(0, &pins)
+        find(0, &pins, false)
     }
 
     fn names<'a>(all: &'a str, pins: impl Iterator<Item = &'a MemoryPin>) -> Vec<&'a str> {
@@ -516,6 +517,14 @@ mod tests {
         for pins in [&sram, flash, &fpga, shift, ""] {
             assert_eq!(memory(pins), None, "{pins}");
         }
+    }
+
+    #[test]
+    fn a_known_name_makes_up_for_strange_pins() {
+        let strange = ddr3() + &numbered("X#", 40);
+        let pins: Vec<(u32, &str, NetId)> = strange.split_whitespace().zip(1..).map(|(p, i)| (i, p, NetId(i))).collect();
+        assert_eq!(find(0, &pins, false), None);
+        assert_eq!(find(0, &pins, true).map(|m| m.kind), Some(MemoryKind::Ddr3));
     }
 
     #[test]

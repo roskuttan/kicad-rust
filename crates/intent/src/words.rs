@@ -1,6 +1,6 @@
 //! Takes the names of nets and pins apart.
 
-use ecad_sexpr::markup::unescape;
+use ecad_sexpr::markup::{level, unescape};
 
 /// The words of a name, in capitals. `HDMI1_D0_N` has `HDMI1`, `HDMI`, `D0`, `D` and `N`.
 #[derive(Clone, Default, Debug)]
@@ -22,7 +22,7 @@ impl Words {
     }
 
     pub fn of(name: &str) -> Words {
-        let whole: String = name.replace(['{', '}', '~', '\\', '^'], "").to_uppercase();
+        let whole: String = level(name).replace(['{', '}', '~', '\\', '^'], "").to_uppercase();
         let mut all: Vec<String> = Vec::new();
         let mut add = |w: &str| {
             if !w.is_empty() && !all.iter().any(|a| a == w) {
@@ -102,7 +102,7 @@ pub fn pair_name(name: &str) -> Option<(String, String, bool)> {
 
 /// The voltage that a supply's name tells: `+3V3`, `1.8V`, `P0V85`, `-12V`, `VCC_5V0`.
 pub fn volts(name: &str) -> Option<f64> {
-    let name = unescape(name);
+    let name = unescape(&level(name));
     let name = name.rsplit('/').next()?.to_uppercase();
     let words = name
         .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '+' | '-' | '.' | ',' | '#'));

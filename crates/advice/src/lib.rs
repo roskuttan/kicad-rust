@@ -9,6 +9,7 @@
 
 mod around;
 mod bare;
+mod chain;
 mod copper;
 mod crystal;
 mod flow;
@@ -30,6 +31,7 @@ mod text;
 mod why;
 pub mod wiring;
 
+pub use chain::SIDE_WAY;
 pub use impedance::{Fit, Reason, Sizing, snap};
 pub use names::names;
 pub use part::Parts;
@@ -119,6 +121,7 @@ impl Advisor {
             tips.retain(|t| t.key != "impedance");
         }
         tips.extend(bare);
+        tips.extend(self.branches());
         tips.extend(self.weak_signals());
         tips
     }
