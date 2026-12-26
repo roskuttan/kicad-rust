@@ -54,6 +54,7 @@ impl App {
             || self.chooser.is_some()
             || self.prefs_open
             || self.colors.is_some()
+            || self.packs.is_some()
             || self.making.is_some()
             || self.printing.is_some()
             || self.arrival.is_some()
@@ -117,6 +118,7 @@ impl App {
         self.show_chooser(window);
         self.show_prefs(window);
         self.show_colors(window);
+        self.show_packs(window);
         self.show_making(window);
         self.show_printing(window);
         self.show_arrival(window);

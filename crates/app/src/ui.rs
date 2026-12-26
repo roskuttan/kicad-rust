@@ -302,6 +302,11 @@ impl Ui {
         !self.blocked && self.input.pointer.is_some_and(|p| area.has(p))
     }
 
+    /// Where something that can be pressed was drawn last.
+    pub fn place(&self, id: Id) -> Option<Area> {
+        self.stops.iter().find(|s| s.0 == id).map(|s| s.1)
+    }
+
     pub fn focus(&self) -> Option<Id> {
         self.focus
     }

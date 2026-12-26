@@ -66,6 +66,11 @@ const SCHEMATIC: &[Entry] = &[
     run(Command::Signal, "Follow a signal", "Through all sheets, from its source to its end"),
     run(Command::MakePart, "Make a part from its datasheet", "Reads pins and size from the PDF"),
     run(Command::AddParts, "Add downloaded parts", "Files from a maker or a library site"),
+    run(
+        Command::Packs,
+        "Your parts and packs",
+        "What you added, packs from others, and sharing your own",
+    ),
 ];
 
 const PLACE: &[Entry] = &[

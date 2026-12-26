@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
-fn symbol(name: &str) -> String {
+pub fn symbol(name: &str) -> String {
     let font = "(effects (font (size 1.27 1.27)))";
     format!(
         "(kicad_symbol_lib (version 20231120) (generator \"site\") (symbol \"{name}\" (in_bom yes) (on_board yes)
@@ -27,11 +27,11 @@ fn symbol(name: &str) -> String {
     )
 }
 
-const FOOTPRINT: &str = r#"(footprint "Two" (version 20240108) (generator "site") (layer "F.Cu")
+pub const FOOTPRINT: &str = r#"(footprint "Two" (version 20240108) (generator "site") (layer "F.Cu")
   (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")) (pad "2" smd rect (at 2 0) (size 1 1) (layers "F.Cu")))"#;
 
 /// Drops them in one go, and waits until they are in the library.
-fn drops(p: &mut Person, files: &[PathBuf]) {
+pub fn drops(p: &mut Person, files: &[PathBuf]) {
     p.now += 0.01;
     p.app.update(files.iter().cloned().map(Event::File), p.now);
     while p.app.is_adding_parts() {
@@ -40,12 +40,12 @@ fn drops(p: &mut Person, files: &[PathBuf]) {
     }
 }
 
-fn file(dir: &Path, name: &str, text: &str) -> PathBuf {
+pub fn file(dir: &Path, name: &str, text: &str) -> PathBuf {
     std::fs::write(dir.join(name), text).unwrap();
     dir.join(name)
 }
 
-fn notice(p: &Person) -> &str {
+pub fn notice(p: &Person) -> &str {
     p.app.notice.as_ref().map_or("", |n| &n.text)
 }
 
@@ -209,7 +209,7 @@ fn an_order_number_becomes_a_part_by_its_saved_sheet() {
 }
 
 /// A pack with one part and its footprint.
-fn pack() -> Vec<u8> {
+pub fn pack() -> Vec<u8> {
     let about = About { name: "Gauges".into(), licence: "CC0".into(), credits: String::new() };
     let mut packer = Packer::new(about);
     let part = symbol("Gauge").replace("\"Two\"", "\"Gauges:Two\"");
@@ -249,7 +249,7 @@ fn a_dropped_pack_is_found_and_stays() {
 }
 
 /// Sends a pack in parts, and nothing any more once it is off.
-fn server(bytes: Vec<u8>) -> (String, Arc<AtomicBool>) {
+pub fn server(bytes: Vec<u8>) -> (String, Arc<AtomicBool>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/gauges.pack", listener.local_addr().unwrap());
     let is_off = Arc::new(AtomicBool::new(false));

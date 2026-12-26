@@ -38,6 +38,7 @@ struct Found {
     has_ground: bool,
     /// Vias in small pads, which the factory has to fill.
     in_pads: usize,
+    ground_vias: usize,
     took: Duration,
 }
 
@@ -70,6 +71,7 @@ pub struct Outcome {
     took: Duration,
     stopped: bool,
     in_pads: usize,
+    ground_vias: usize,
     has_ground: bool,
     /// What is wrong with a wish.
     pub notes: Vec<String>,
@@ -164,6 +166,7 @@ fn work(
         rules,
         wishes,
         sum: Sum::of(&found),
+        ground_vias: found.ground_vias,
         in_pads: found.copper.vias.iter().filter(|v| v.in_pad.is_some()).count(),
         notes: found.notes,
         has_ground,
@@ -300,6 +303,7 @@ impl App {
             took: found.took,
             stopped,
             in_pads: found.in_pads,
+            ground_vias: found.ground_vias,
             has_ground: found.has_ground,
             notes: found.notes,
             cost,
@@ -362,6 +366,16 @@ impl App {
         if o.has_ground {
             let words = "Ground copper fills the free room, as short ways back make a quiet board.";
             more.push((words.to_owned(), theme::QUIET));
+        }
+        match o.ground_vias {
+            0 => {}
+            1 => {
+                more.push(("One via joins areas of copper on several layers.".into(), theme::QUIET))
+            }
+            n => more.push((
+                format!("{n} of the vias join areas of copper on several layers, mostly ground."),
+                theme::QUIET,
+            )),
         }
         match o.in_pads {
             0 => {}
