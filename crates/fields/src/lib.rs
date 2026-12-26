@@ -5,13 +5,15 @@
 //! picosecond. That is some ten thousand steps for a million cells, so it is all about speed: copper
 //! and insulation are in the numbers of each edge, and the loops know nothing of them.
 
+mod area;
 mod flat;
 pub mod grid;
 mod run;
 mod scene;
 mod slab;
 
-pub use flat::{Area, Copper, Flat, Layer};
+pub use area::Area;
+pub use flat::{Copper, Flat, Layer};
 pub use grid::{Axis, Fine};
 pub use run::{Answer, Run};
-pub use scene::{Feed, Point, Post, Scene, Shape, Sheet, Solid};
+pub use scene::{Feed, Point, Post, Scene, Sheet, Solid};

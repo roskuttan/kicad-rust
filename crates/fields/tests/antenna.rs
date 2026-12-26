@@ -93,8 +93,9 @@ fn strip(long: f64, width: f64, step: f64) -> (f64, f64) {
     let x = Axis::new(-45.0, 45.0, 6.0, &[fine(-width, width)], &[-w - step, -w, w, w + step]);
     let y = Axis::new(-75.0, 75.0, 6.0, &[fine(-l, l)], &[-l - step, -l, -step / 2.0, step / 2.0, l, l + step]);
     let z = Axis::new(-45.0, 45.0, 6.0, &[fine(-step, step)], &[-step, 0.0, step]);
-    let shape = move |x: f64, y: f64| x.abs() <= w + 1e-6 && y.abs() <= l + 1e-6 && y.abs() >= step / 2.0 - 1e-6;
-    let sheet = Sheet { shape: Box::new(shape), height: 0.0, square: 0.0 };
+    let more = 1e-3;
+    let arm = |from: f64, to: f64| Area::rectangle([-w - more, from - more], [w + more, to + more]);
+    let sheet = Sheet { shape: vec![arm(-l, -step / 2.0), arm(step / 2.0, l)], height: 0.0, square: 0.0 };
     let feed = Feed { from: [0.0, -step / 2.0, 0.0], to: [0.0, step / 2.0, 0.0], half: [0.0, w], ohms: 73.0 };
     let scene = Scene {
         axes: [x, y, z], solids: vec![], sheets: vec![sheet], posts: vec![], feeds: vec![feed], hertz: 2.4e9, is_open: true,

@@ -1,16 +1,15 @@
 //! What stands in space: insulation, copper, and where a signal goes in.
 
+use crate::area::Area;
 use crate::grid::Axis;
 
 /// A place in millimetres.
 pub type Point = [f64; 3];
 
-/// Whether a place in the plane belongs to a shape.
-pub type Shape<'a> = Box<dyn Fn(f64, f64) -> bool + Send + Sync + 'a>;
-
 /// Something of one material between two heights.
-pub struct Solid<'a> {
-    pub shape: Shape<'a>,
+#[derive(Clone, PartialEq, Debug)]
+pub struct Solid {
+    pub shape: Vec<Area>,
     pub from: f64,
     pub to: f64,
     pub permittivity: f64,
@@ -19,8 +18,9 @@ pub struct Solid<'a> {
 }
 
 /// Copper so thin that it has no height in the grid.
-pub struct Sheet<'a> {
-    pub shape: Shape<'a>,
+#[derive(Clone, PartialEq, Debug)]
+pub struct Sheet {
+    pub shape: Vec<Area>,
     pub height: f64,
     /// The resistance of a square, in ohms, at the frequency that is of interest. Zero for copper without
     /// any loss.
@@ -45,11 +45,12 @@ pub struct Feed {
     pub ohms: f64,
 }
 
-pub struct Scene<'a> {
+#[derive(Clone, PartialEq, Debug)]
+pub struct Scene {
     pub axes: [Axis; 3],
     /// Later ones take the place of earlier ones.
-    pub solids: Vec<Solid<'a>>,
-    pub sheets: Vec<Sheet<'a>>,
+    pub solids: Vec<Solid>,
+    pub sheets: Vec<Sheet>,
     pub posts: Vec<Post>,
     pub feeds: Vec<Feed>,
     /// For which frequency the losses are right.

@@ -1,30 +1,8 @@
 //! A board in the air: from the shapes of its copper to a grid that is fine where it has to be.
 
+use crate::area::Area;
 use crate::grid::{Axis, Fine};
 use crate::scene::{Feed, Post, Scene, Sheet, Solid};
-use rayon::prelude::*;
-
-/// A shape with holes, in millimetres.
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct Area {
-    pub outline: Vec<[f64; 2]>,
-    pub holes: Vec<Vec<[f64; 2]>>,
-}
-
-impl Area {
-    pub fn rectangle(from: [f64; 2], to: [f64; 2]) -> Area {
-        Area { outline: vec![from, [to[0], from[1]], to, [from[0], to[1]]], holes: vec![] }
-    }
-
-    pub fn holds(&self, x: f64, y: f64) -> bool {
-        holds(&self.outline, x, y) && !self.holes.iter().any(|h| holds(h, x, y))
-    }
-}
-
-fn holds(ring: &[[f64; 2]], x: f64, y: f64) -> bool {
-    let sides = ring.iter().zip(ring.iter().cycle().skip(1));
-    sides.filter(|(a, b)| (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])).count() % 2 == 1
-}
 
 /// Something between two heights, all over the board or beside it, such as its insulation or a case.
 #[derive(Clone, PartialEq, Debug)]
@@ -93,19 +71,19 @@ impl Flat {
         // Where edges are, how long they are, and on which side the copper is.
         let mut edges: Vec<(f64, f64, f64, bool)> = Vec::new();
         for area in self.copper.iter().flat_map(|c| &c.areas) {
-            for ring in std::iter::once(&area.outline).chain(&area.holes) {
+            for (n, ring) in area.rings().enumerate() {
+                let sides = ring.iter().zip(ring.iter().cycle().skip(1));
+                let turn: f64 = sides.map(|(a, b)| a[0] * b[1] - a[1] * b[0]).sum();
+                // Copper is to the left of an outline that turns to the left, and outside of a hole.
+                let left = if (turn > 0.0) == (n == 0) { 1.0 } else { -1.0 };
                 for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
                     let long = (a[e] - b[e]).abs();
                     if (a[d] - b[d]).abs() > 0.02 * long || long < 0.5 * fine {
                         continue;
                     }
-                    let middle = (a[e] + b[e]) / 2.0;
                     let at = (a[d] + b[d]) / 2.0;
-                    let test = |by: f64| {
-                        let (x, y) = if d == 0 { (at + by, middle) } else { (middle, at + by) };
-                        area.holds(x, y)
-                    };
-                    let side = if test(0.01) { 1.0 } else { -1.0 };
+                    let up = if b[e] > a[e] { 1.0 } else { -1.0 };
+                    let side = left * if d == 0 { -up } else { up };
                     let (low, high) = (a[e].min(b[e]), a[e].max(b[e]));
                     let is_near = at > self.near[0][d] - fine && at < self.near[1][d] + fine
                         && high > self.near[0][e] && low < self.near[1][e];
@@ -159,7 +137,7 @@ impl Flat {
     }
 
     /// Everything on a grid, in enough air that nothing notices its end.
-    pub fn scene(&self) -> Scene<'_> {
+    pub fn scene(&self) -> Scene {
         let [low, high] = self.around();
         let widest = LIGHT / self.hertz[1] / IN_A_WAVE;
         let air = AROUND * LIGHT / self.hertz[0] + 8.0 * widest;
@@ -167,26 +145,10 @@ impl Flat {
             let (lines, fine) = if d == 2 { self.heights() } else { self.lines(d) };
             Axis::new(low[d] - air, high[d] + air, widest, &fine, &lines)
         };
-        let shape = |areas: &'_ [Area]| -> Vec<([f64; 4], usize)> {
-            let bounds = |a: &Area| {
-                a.outline.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, p| {
-                    [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]
-                })
-            };
-            areas.iter().map(bounds).zip(0..).collect()
-        };
-        let inside = |areas: &'_ [Area]| {
-            let boxes = shape(areas);
-            let areas = areas.to_vec();
-            Box::new(move |x: f64, y: f64| {
-                let near = boxes.iter().filter(|(b, _)| x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3]);
-                near.into_iter().any(|&(_, i)| areas[i].holds(x, y))
-            })
-        };
-        let solids = self.layers.par_iter().map(|l| Solid {
-            shape: inside(&l.shape), from: l.from, to: l.to, permittivity: l.permittivity, loss: l.loss,
+        let solids = self.layers.iter().map(|l| Solid {
+            shape: l.shape.clone(), from: l.from, to: l.to, permittivity: l.permittivity, loss: l.loss,
         });
-        let sheets = self.copper.par_iter().map(|c| Sheet { shape: inside(&c.areas), height: c.height, square: self.square });
+        let sheets = self.copper.iter().map(|c| Sheet { shape: c.areas.clone(), height: c.height, square: self.square });
         Scene {
             axes: [axis(0), axis(1), axis(2)],
             solids: solids.collect(),

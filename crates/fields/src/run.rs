@@ -1,5 +1,6 @@
 //! One signal into one feed, and what comes back from it and out of the others.
 
+use crate::area::{inside, is_within};
 use crate::grid::Axis;
 use crate::scene::{Feed, Scene};
 use crate::slab::{Common, SOFT, Slab, Soft, Three};
@@ -364,7 +365,8 @@ fn coefficients(scene: &Scene, steps: &[Vec<f64>; 3], spans: &[Vec<f64>; 3], ste
     for s in &scene.solids {
         let layers: Vec<usize> = (0..nz - 1).filter(|&k| (s.from..s.to).contains(&middle(2, k))).collect();
         let rows: Vec<(usize, Vec<bool>)> = (0..ny - 1).into_par_iter().map(|j| {
-            (j, (0..nx - 1).map(|i| (s.shape)(middle(0, i), middle(1, j))).collect())
+            let parts = inside(&s.shape, 0, middle(1, j));
+            (j, (0..nx - 1).map(|i| is_within(&parts, middle(0, i), middle(0, i))).collect())
         }).collect();
         // The loss tangent stands for a conductance at the frequency of the sheets.
         let value = [s.permittivity as f32, (s.permittivity * s.loss * EPSILON_0 * TAU * scene.hertz) as f32];
@@ -388,18 +390,14 @@ fn coefficients(scene: &Scene, steps: &[Vec<f64>; 3], spans: &[Vec<f64>; 3], ste
                 let layer = &mut sheets[scene.axes[2].nearest(s.height)];
                 layer.resize(flat, 0.0);
                 let conducts = if s.square > 0.0 { 1.0 / s.square } else { f64::INFINITY };
-                layer.par_chunks_mut(nx).enumerate().for_each(|(j, row)| {
-                    for (i, v) in row.iter_mut().enumerate() {
-                        let (x, y) = (scene.axes[0].0[i], scene.axes[1].0[j]);
-                        let next = |d: usize, i: usize| scene.axes[d].0[(i + 1).min(scene.axes[d].len() - 1)];
-                        // From end to end, or a line in a gap would join both sides of it.
-                        let all = match d {
-                            0 => [[x, y], [middle(0, i), y], [next(0, i), y]],
-                            _ => [[x, y], [x, middle(1, j)], [x, next(1, j)]],
-                        };
-                        if all.iter().all(|p| (s.shape)(p[0], p[1])) {
-                            *v = v.max(conducts);
-                        }
+                let along = &scene.axes[d].0;
+                let parts: Vec<_> = scene.axes[1 - d].0.par_iter().map(|&at| inside(&s.shape, d, at)).collect();
+                layer.par_iter_mut().enumerate().for_each(|(n, v)| {
+                    let at = [n % nx, n / nx];
+                    // All the way, or a line in a gap would join both sides of it.
+                    let to = along[(at[d] + 1).min(along.len() - 1)];
+                    if is_within(&parts[at[1 - d]], along[at[d]], to) {
+                        *v = v.max(conducts);
                     }
                 });
             }

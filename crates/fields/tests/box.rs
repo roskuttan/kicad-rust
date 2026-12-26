@@ -1,6 +1,6 @@
 //! Against what is known exactly.
 
-use ecad_fields::{Axis, Feed, Run, Scene, Solid};
+use ecad_fields::{Area, Axis, Feed, Run, Scene, Solid};
 use ecad_sim::Complex;
 
 fn even(to: f64, count: usize) -> Axis {
@@ -19,7 +19,7 @@ fn peak(run: &Run, from: f64, to: f64) -> f64 {
 
 fn ringing(permittivity: f64) -> f64 {
     // 40 by 30 by 10 mm of copper: rings first with one wave half in each of the wide directions.
-    let solids = vec![Solid { shape: Box::new(|_, _| true), from: 0.0, to: 10.0, permittivity, loss: 0.0 }];
+    let solids = vec![Solid { shape: vec![Area::rectangle([-1.0, -1.0], [99.0, 99.0])], from: 0.0, to: 10.0, permittivity, loss: 0.0 }];
     let feed = Feed { from: [15.0, 10.0, 0.0], to: [15.0, 10.0, 10.0], half: [0.0; 2], ohms: 5000.0 };
     let scene = Scene {
         axes: [even(40.0, 40), even(30.0, 30), even(10.0, 10)],
