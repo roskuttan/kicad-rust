@@ -3,6 +3,7 @@ use ecad_library::search::{Query, Searchable};
 use ecad_library::{Libraries, Library, SymbolInfo};
 use ecad_datasheet::make::Ready;
 use ecad_package::{Density, Form, PinTable, Symbol, match_pads};
+use ecad_parts::sheet::{self, Awaited};
 use ecad_parts::{Added, Found, Same, Store};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -19,8 +20,10 @@ pub fn run(what: &str, words: &[&str]) -> Outcome {
         "add" => add(words),
         "make" => make(words),
         "read" => read_sheets(words),
+        "get" => get(words),
         "packages" => packages(),
-        _ => Err(format!("ecad parts can find, add, make, read and packages, not {what}").into()),
+        _ => Err(format!("ecad parts can find, add, make, read, get and packages, not {what}")
+            .into()),
     }
 }
 
@@ -252,6 +255,80 @@ fn read_sheets(words: &[&str]) -> Outcome {
         }
     }
     if only_look { Ok(ExitCode::SUCCESS) } else { goal.store(&found) }
+}
+
+/// How long to wait for a data sheet, in seconds.
+const PATIENCE: u64 = 900;
+
+/// Opens the page with the data sheet of a part, waits until the person has saved it, and makes
+/// the part from it.
+fn get(words: &[&str]) -> Outcome {
+    let mut goal = Goal { folder: None, same: Same::KeepBoth };
+    let (mut order, mut only_link, mut from) = (None, false, sheet::downloads());
+    let mut words = words.iter();
+    while let Some(&word) = words.next() {
+        match word {
+            "--link" => only_link = true,
+            "--from" => from = Some(words.next().ok_or("--from needs a folder")?.into()),
+            "--replace" => goal.same = Same::Replace,
+            "--to" => goal.folder = Some(words.next().ok_or("--to needs a folder")?),
+            w if w.starts_with("--") => return Err(format!("unknown option {w}").into()),
+            w if order.is_none() => order = Some(w),
+            w => return Err(format!("one part at a time, not also {w}").into()),
+        }
+    }
+    let order = order.ok_or("which part? Name its order number, such as TPS54331DR")?;
+    let page = sheet::page(order);
+    if only_link {
+        println!("{page}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let folder = from.ok_or("where does the browser save files? Say it with --from FOLDER")?;
+    let mut wait = Awaited::new(order, folder);
+    if open_page(&page).is_err() {
+        eprintln!("the browser did not open");
+    }
+    eprintln!("{page}\nsave the data sheet of {order} in {}", wait.folder.display());
+    for _ in 0..PATIENCE {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        for file in wait.look() {
+            let name = file.display();
+            let pages = match std::fs::read(&file).map(ecad_datasheet::read) {
+                Ok(Ok(pages)) => pages,
+                Ok(Err(e)) => {
+                    eprintln!("{name}: {e}");
+                    continue;
+                }
+                Err(e) => {
+                    eprintln!("{name}: {e}");
+                    continue;
+                }
+            };
+            let all = ecad_datasheet::make::parts(&pages, Density::default());
+            let mine = ecad_datasheet::make::ordered(&pages, order, all);
+            if mine.is_empty() {
+                eprintln!("{name}: {order} was not found in it, waiting for another");
+                continue;
+            }
+            let mut found = Found::default();
+            for part in &mine {
+                println!("{}", about(part));
+                part.files().iter().for_each(|(name, text)| found.add(name, text.as_bytes()));
+            }
+            return goal.store(&found);
+        }
+    }
+    Err(format!("no data sheet of {order} came to {}", wait.folder.display()).into())
+}
+
+fn open_page(page: &str) -> std::io::Result<()> {
+    let program = match () {
+        () if cfg!(windows) => "explorer",
+        () if cfg!(target_os = "macos") => "open",
+        () => "xdg-open",
+    };
+    std::process::Command::new(program).arg(page).stderr(std::process::Stdio::null()).spawn()?;
+    Ok(())
 }
 
 fn about(part: &Ready) -> String {
