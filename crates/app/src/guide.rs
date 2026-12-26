@@ -475,7 +475,15 @@ impl App {
     /// Selects what a tip is about, and starts a command with it.
     pub(crate) fn settle_tip(&mut self, i: usize, command: Command) {
         self.show_tip(i);
-        self.run(command);
+        self.take_or_keep(command);
+    }
+
+    /// Runs a command, but a tool that is in use already stays, where its key would put it away.
+    fn take_or_keep(&mut self, command: Command) {
+        let used = self.drawing.as_ref().filter(|d| !d.once).map(|d| d.tool);
+        if used.is_none() || command.tool() != used {
+            self.run(command);
+        }
     }
 
     /// Leaves the course for good. What was drawn stays.
@@ -487,7 +495,14 @@ impl App {
     }
 
     /// Starts what a task of a course is about.
-    pub(crate) fn act(&mut self, act: &Do) {
+    /// Presses the button of the task that is next.
+    pub fn do_task(&mut self) {
+        if let Some(act) = self.guide.run().map(|r| r.act().clone()) {
+            self.act(&act);
+        }
+    }
+
+    fn act(&mut self, act: &Do) {
         let on_page = matches!(act, Do::Place(_) | Do::Power(_) | Do::Wire | Do::Value);
         if on_page || matches!(act, Do::Footprint) {
             self.go_to_half(true);
@@ -502,7 +517,7 @@ impl App {
                 self.choose_named(matches!(act, Do::Power(_)), name);
                 self.choose_only_one();
             }
-            Do::Wire => self.run(Command::Wire),
+            Do::Wire => self.take_or_keep(Command::Wire),
             Do::Value => {
                 if let Some(tip) = lacking(self, Stage::Schematic, "no-value") {
                     self.go_to_tip(&tip);
@@ -519,7 +534,7 @@ impl App {
             Do::Outline | Do::Zone => {
                 self.go_to_half(false);
                 let is_edge = *act == Do::Outline;
-                self.run(if is_edge { Command::Outline } else { Command::Zone });
+                self.take_or_keep(if is_edge { Command::Outline } else { Command::Zone });
             }
             Do::Next => {}
         }

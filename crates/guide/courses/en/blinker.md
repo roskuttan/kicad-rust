@@ -67,7 +67,7 @@ lesson: value
 Place a resistor from +5V to pin 7, DISCH. The capacitor fills through it.
 
 ## The second timing resistor
-goal: between Device:R* Timer:*555*.6 Timer:*555*.7
+goal: between Device:R* Timer:*555*.7 Timer:*555*.6
 do: place R
 lesson: value
 Another one from DISCH to pin 6, THRES. The capacitor fills and empties through it, so it sets most of the time.
@@ -102,7 +102,7 @@ goal: valued Device:R*
 goal: valued Device:C*
 do: value
 lesson: value
-10k and 68k for the timing, 10u for its capacitor, 330 for the LED, 100n at the supply. That blinks about once a second.
+R1 gets 10k and R2 68k. With 10u at C1 that blinks about once a second. R3 gets 330 for the LED, and C2 at the supply 100n.
 
 ## Leave no pin open
 goal: stage Schematic

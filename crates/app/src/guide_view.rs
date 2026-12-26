@@ -570,11 +570,7 @@ impl App {
             Some(Click::Fix(i)) => self.fix_tip(i),
             Some(Click::Settle(i, c)) => self.settle_tip(i, c),
             Some(Click::Read(l)) => self.read(l),
-            Some(Click::Act) => {
-                if let Some(act) = self.guide.run().map(|r| r.act().clone()) {
-                    self.act(&act);
-                }
-            }
+            Some(Click::Act) => self.do_task(),
             Some(Click::Course) => self.guide.stage = None,
             Some(Click::EndCourse) => self.end_course(),
             Some(Click::Steps) => self.guide.stage = self.guide.at(),

@@ -17,7 +17,9 @@
 //!
 //! All `goal:` lines of a task must hold, and of the parts of a line between ` or ` one:
 //! `part PATTERN`, `joined END END` where an end is `PATTERN.PIN` or `net:NAME`, `valued PATTERN`,
-//! `between PART END END` (one part leads from one end to the other), `net NAME`, `apart END END` (no net has both, also of one part) and `stage NAME`. Patterns take `*` for anything and `|` between choices.
+//! `between PART END END` (one part leads from one end to the other), `net NAME`,
+//! `apart END END` (no net has both, also of one part) and `stage NAME`. Patterns take `*` for
+//! anything and `|` between choices.
 
 use crate::figure::Figure;
 use crate::on_page::{is_open_pin, short};
@@ -200,6 +202,9 @@ pub struct Gap {
     pub to: Pt,
 }
 
+/// How long a wire to a power symbol may be, in nanometres.
+const FAR: i64 = 15_000_000;
+
 /// What the first open task asks for now.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Ask {
@@ -213,6 +218,7 @@ pub struct Ask {
 /// A pin that may be an end of a wire.
 struct End<'a> {
     part: &'a str,
+    value: &'a str,
     is_power: bool,
     sheet: usize,
     at: Pt,
@@ -223,6 +229,11 @@ struct End<'a> {
     is_whole: bool,
     /// Connectors are wired from their first pin on.
     turn: usize,
+}
+
+/// Whether nothing is joined to the one pin on this net, not even a power symbol or a label.
+fn is_bare(net: &Net) -> bool {
+    is_open_pin(net).is_some() && ["Net-(", "unconnected-("].iter().any(|n| net.name.starts_with(n))
 }
 
 /// Whether a wire or another pin meets the pin of a power symbol.
@@ -245,8 +256,8 @@ fn ends<'a>(design: &'a Design, nets: &Nets, end: &str) -> Vec<End<'a>> {
         let id = design.symbol(part).lib_id.as_str();
         let (own, pin) = end.rsplit_once('.').unwrap_or((end, "*"));
         let is_power = part.reference.starts_with('#');
-        let open = |n: &Net| is_open_pin(n).is_some_and(|o| o.reference == part.reference);
-        let is_whole = !nets.all.iter().any(open);
+        let open = |n: &&Net| n.nodes.iter().any(|o| o.reference == part.reference) && is_bare(n);
+        let is_whole = !nets.all.iter().any(|n| open(&n));
         let is_it = match name {
             Some(name) => is_power && fits(name, &part.value),
             None => !is_power && fits(own, id),
@@ -263,11 +274,12 @@ fn ends<'a>(design: &'a Design, nets: &Nets, end: &str) -> Vec<End<'a>> {
             let net = nets.all.iter().position(on);
             Some(End {
                 part: &part.reference,
+                value: &part.value,
                 is_power,
                 sheet: part.sheet,
                 at: p.at,
                 net,
-                is_used: !is_power && net.is_some_and(|n| nets.all[n].nodes.len() > 1),
+                is_used: !is_power && net.is_some_and(|n| !is_bare(&nets.all[n])),
                 is_whole: if is_power { is_joined(design, part, p.at) } else { is_whole },
                 turn: if id.starts_with("Connector") { i } else { 0 },
             })
@@ -307,18 +319,34 @@ impl Course {
         let far = |a: &End, b: &End| {
             (a.at.x as i64 - b.at.x as i64).abs() + (a.at.y as i64 - b.at.y as i64).abs()
         };
+        let link = |from: &End, to: &End| {
+            // Far from a power symbol, another one is better than a long wire.
+            if to.is_power && to.is_whole && far(from, to) > FAR {
+                let act = Do::Power(to.value.to_owned());
+                return Ask { act, gap: None, pin: Some((from.sheet, from.at)) };
+            }
+            let gap = Gap { sheet: from.sheet, from: from.at, to: to.at };
+            Ask { act: Do::Wire, gap: Some(gap), pin: None }
+        };
         let of_way = |goal: &Goal| {
             if let Goal::Between(part, a, b) = goal {
                 // The part that is wired already on one side comes first.
                 let pins = ends(design, nets, &format!("{part}.*"));
+                let [to_a, to_b] = [a, b].map(|end| ends(design, nets, end));
                 let ways = pins.iter().filter(|p| !p.is_whole && !p.is_used).filter_map(|from| {
                     let is_done = !facts.nets_at(from.part, a).is_empty();
                     let has_other = !facts.nets_at(from.part, b).is_empty();
-                    let all = ends(design, nets, if is_done { b } else { a });
-                    let own = all.iter().filter(|e| e.part != from.part && e.sheet == from.sheet);
-                    let to = own.min_by_key(|e| far(from, e))?;
-                    let gap = Gap { sheet: from.sheet, from: from.at, to: to.at };
-                    Some((!(is_done || has_other), far(from, to), gap))
+                    let is_loose = !is_done && !has_other;
+                    let (near, other) = if is_done { (&to_b, &to_a) } else { (&to_a, &to_b) };
+                    let fits = |e: &&End| e.part != from.part && e.sheet == from.sheet;
+                    let nearest =
+                        |from: &End, all: &[End]| all.iter().filter(fits).map(|e| far(from, e)).min();
+                    let to = near.iter().filter(fits).min_by_key(|e| far(from, e))?;
+                    // So that the wires on both sides are short, and need not cross.
+                    let rest = pins.iter().filter(|p| p.part == from.part && p.at != from.at);
+                    let rest = rest.filter_map(|p| nearest(p, other)).min();
+                    let far = far(from, to) + rest.filter(|_| is_loose).unwrap_or(0);
+                    Some((is_loose, far, link(from, to)))
                 });
                 return ways.min_by_key(|(is_loose, far, _)| (*is_loose, *far)).map(|w| w.2);
             }
@@ -331,18 +359,21 @@ impl Course {
             let (a, b) = new.min_by_key(|(a, b)| {
                 (a.is_used as u8 + b.is_used as u8, a.turn + b.turn, far(a, b))
             })?;
-            Some(Gap { sheet: a.sheet, from: a.at, to: b.at })
+            Some(link(a, b))
         };
-        let gap = ways.iter().find_map(of_way);
+        // While a part is missing, it comes before the other ways to get there.
+        let ways = if matches!(act, Do::Place(_)) { &ways[..1] } else { &ways[..] };
+        if let Some(ask) = ways.iter().find_map(of_way) {
+            return Some(ask);
+        }
         let bare = |goal: &Goal| {
             let Goal::Joined(part, _) = goal else { return None };
             let own = ends(design, nets, part).into_iter().filter(|e| !e.is_power && !e.is_used);
             own.min_by_key(|e| e.turn).map(|e| (e.sheet, e.at))
         };
-        let wants_power = gap.is_none() && matches!(act, Do::Power(_));
+        let wants_power = matches!(act, Do::Power(_));
         let pin = ways.iter().filter(|_| wants_power).find_map(bare);
-        let act = if gap.is_some() { Do::Wire } else { act };
-        Some(Ask { act, gap, pin })
+        Some(Ask { act, gap: None, pin })
     }
 
     /// Which tasks are done.
