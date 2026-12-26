@@ -12,11 +12,20 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 - `ecad-autoroute`: `route(&board, &rules, &compute, &watch) -> Outcome { copper, open, wanted }`, `strip`, `Copper::add_to`. Command: `ecad route BOARD [-o FILE] [--again] [--seconds N] [--cores N]`. `ecad-advice` depends on it through `ecad-arrange`, so it can use `ecad-intent`, `ecad-roles`, `ecad-signal`, but not `ecad-advice`.
 
 ## Design
-- `task` (what must be joined, from board and rules), `grid` (maps per class and per kind of via), `own` (a net's own counted cells, so that many nets are searched at once), `guide` (rough look on 4x4 squares), `search`, `route` (all nets at once, crossings get dearer each round, then settle, `rescue`, `improve`), `plane` (zones as planes with KiCad's gaps and spokes), `joined` (which parts of a net are connected), `world` (exact distances).
+- `task` (what must be joined, from board and rules), `grid` (maps per class and per kind of via), `own` (a net's own counted cells, so that many nets are searched at once), `price` (what 4x4 squares cost, worked out once for all nets), `guide` (rough look on these squares from the end), `search`, `route` (all nets at once, crossings get dearer each round, then settle, `rescue`, `improve`), `plane` (zones as planes with KiCad's gaps and spokes), `joined` (which parts of a net are connected), `world` (exact distances).
 - After the search: `tidy` (pulls tracks tight without cutting planes, `guard` takes away what breaks a rule), `polish` (no tiny pieces or odd angles, ends in the middle of pads), `widen` (supplies as wide as their current needs), `real` (fills the zones for real, finds what is still open, corrects the planes; then it tries again), `bridge` (short tracks for pads with too few spokes).
 - Each class has a usual and a small via (from the project's `via_dimensions`, else the rules' minimum, not below 0.4/0.2 mm).
 - `current`: how much current flows where, from `ecad-intent`; it sets the width of supplies (a width per net) and how many vias stand next to each other.
+- `layers`: which layers are planes, from what fills them. Tracks cost 4 times as much there, so fast ones do not cut the ground. A via costs as much as 3 mm of track.
+- Large openings in the solder mask with one net or none under them keep the tracks of others out.
 - The result must not depend on the number of cores.
+
+## Speed of the search
+- In each round a net only moves if it still is in conflict when it is its turn (`is_needed`), and nets that took long the last time go first and together, so that no core waits.
+- `Maps.changed` notes the squares where something changed; `Prices::update` looks at them again before the next batch. Until then `rough` is out of date.
+- `guide` stops at the first start and goes on (`extend`) only when `search` gets to what it does not know yet. Between the middles of squares it interpolates, which saves a third of the points.
+- Vias are put into the queue as one entry with the least they may cost, and only looked at when that comes up.
+- Tried and not worth it: weighting the guess (1 to 2 % longer tracks, hardly faster), telling the processor what to load next, counting straight lines through squares, conflicts that get dearer faster (more vias).
 
 ## Pairs (USB, Ethernet, HDMI, CAN, sense lines)
 - `pairs`: pads of P and N that lie next to each other are a *station*; places in front of it where both lines can start side by side are its *gates*, with a short *fan* from each pad. The links between stations are nets of their own (`Net.of_pair`), as wide as both lines.
@@ -26,11 +35,11 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 - Trap: the second pass only keeps the planned ways if its grid is the same. So step, shifts of the points and the widths of the classes must not depend on the pairs.
 - Known gaps: a pin in front of the pads that both lines have to go around on different sides (issue6039); three stations where one has room for one link only (issue14559: the short rest runs apart, 9 mm difference); vias at tight gates (issue11814).
 
-## State and next steps (2026-12-25 22:00)
-Merged: pull requests 114 and 141, then wide supplies and pairs. Next, in this order:
-1. No fast tracks over gaps in planes, ground vias at layer changes.
-2. vme-wren (12 layers, 1036 nets): first plan complete after 98 s, then 130 to 270 s per round, 10 GB of memory, 42 s to set up. After that thor, VCU118, issue25955, issue23053. Weigh it together with the GPU.
-3. GPU on wgpu, choice of devices. 4. Blind vias. 5. Lengths of groups (memory). 6. Numbers on all boards, also against Freerouting.
+## State and next steps (2026-12-26)
+Merged: pull requests 114 and 141, wide supplies and pairs, then planes free of tracks and the faster search. Next, in this order:
+1. Ground vias at layer changes, widths for the wanted impedance; pairs no wider than the rules of each layer allow (vme-wren `zdiff_100R_inner`: 0.1 mm).
+2. vme-wren (12 layers, 1036 nets), before the faster search: first plan complete after 98 s, then 130 to 270 s per round, 10 GB of memory, 42 s to set up. After that thor, VCU118, issue25955, issue23053. Weigh it together with the GPU.
+3. GPU on wgpu, choice of devices. 4. Blind vias. 5. Lengths of groups: run `ecad-tune` after routing, before pouring. 6. Numbers on all boards, also against Freerouting.
 
 ## Devices
 - Preferences like Blender's: CPU only with a chosen limit on cores, GPU only, or both together. Default is automatic, and the CPU alone must give the same quality.

@@ -23,6 +23,8 @@ struct Looks {
     sharp: usize,
     tiny: usize,
     odd: usize,
+    /// Millimetres on layers that are planes.
+    on_planes: f64,
     tips: BTreeMap<String, usize>,
     /// Millimetres of pairs, those of them side by side, and the differences in length.
     pairs: (f64, f64, Vec<(f64, String)>),
@@ -44,7 +46,10 @@ fn tree(points: &[Pt]) -> f64 {
 fn look(path: &Path) -> Looks {
     let mut board = Board::open(path).unwrap();
     ecad_fill::refill(board.clone()).show(&mut board);
-    let rules = Rules::load(&board, &Places::new(&board));
+    let places = Places::new(&board);
+    let rules = Rules::load(&board, &places);
+    let task = ecad_autoroute::task::Task::new(&board, &rules, &places);
+    let is_plane = |l| task.layers.iter().position(|&o| o == l).is_some_and(|l| l > 0 && l + 1 < task.layers.len() && task.prices[l] > 1.0);
     let mut out = Looks { vias: board.vias.len(), ..Default::default() };
     let mut pads: HashMap<NetId, Vec<Pt>> = HashMap::new();
     for p in board.footprints.iter().flat_map(|f| &f.pads) {
@@ -55,6 +60,7 @@ fn look(path: &Path) -> Looks {
     for t in &board.tracks {
         let mm = t.start.distance(t.end) / 1e6;
         out.length += mm;
+        out.on_planes += if is_plane(t.layer) { mm } else { 0.0 };
         *length.entry(t.net).or_default() += mm;
         out.tiny += (mm < 0.1) as usize;
         let (dx, dy) = ((t.end.x - t.start.x).abs(), (t.end.y - t.start.y).abs());
@@ -173,6 +179,9 @@ fn main() {
                 "    {} pairs: side by side {}, difference in length {} mm, 90 of 100 {}, worst {} (ours: {})",
                 b.pairs.2.len(), two(&share), two(&|l| skew(l, 0.5)), two(&|l| skew(l, 0.9)), two(&|l| skew(l, 1.0)), b.pairs.2.last().map_or("", |s| &s.1),
             );
+        }
+        if a.on_planes + b.on_planes > 0.0 {
+            println!("    on planes: {} mm", two(&|l| format!("{:.0}", l.on_planes)));
         }
         if let Some(w) = b.detours.last() {
             println!("    our worst: {} with {:.2}", w.1, w.0);
