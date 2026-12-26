@@ -596,6 +596,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-antenna"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-board",
+ "ecad-fields",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-sim",
+ "ecad-wave",
+]
+
+[[package]]
 name = "ecad-app"
 version = "0.1.0"
 dependencies = [

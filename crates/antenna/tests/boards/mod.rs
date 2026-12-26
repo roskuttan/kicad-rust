@@ -1,0 +1,106 @@
+//! Boards of four layers with a radio chip, a line, and an antenna.
+
+const STACK: &str = r#"(stackup
+    (layer "F.Cu" (type "copper") (thickness 0.035))
+    (layer "dielectric 1" (type "prepreg") (thickness 0.2) (epsilon_r 4.3) (loss_tangent 0.02))
+    (layer "In1.Cu" (type "copper") (thickness 0.0175))
+    (layer "dielectric 2" (type "core") (thickness 1.1) (epsilon_r 4.4) (loss_tangent 0.02))
+    (layer "In2.Cu" (type "copper") (thickness 0.0175))
+    (layer "dielectric 3" (type "prepreg") (thickness 0.2) (epsilon_r 4.3) (loss_tangent 0.02))
+    (layer "B.Cu" (type "copper") (thickness 0.035)))"#;
+
+/// The antenna of KiCad's library `RF_Antenna:Texas_SWRA117D_2.4GHz_Left`.
+const INVERTED_F: &str = "-2.45 -2.51 -4.45 -2.51 -4.45 -5.15 -7.15 -5.15 -7.15 -2.51 -9.15 -2.51 -9.15 -5.15 -11.85 -5.15 \
+    -11.85 -0.71 -11.35 -0.71 -11.35 -4.65 -9.65 -4.65 -9.65 -2.01 -6.65 -2.01 -6.65 -4.65 -4.95 -4.65 -4.95 -2.01 \
+    -1.95 -2.01 -1.95 -4.65 -0.25 -4.65 -0.25 0.25 0.25 0.25 0.25 -4.65 1.65 -4.65 1.65 0.25 2.55 0.25 2.55 -5.15 -2.45 -5.15";
+
+fn points(numbers: &str) -> String {
+    let all: Vec<&str> = numbers.split_whitespace().collect();
+    all.chunks(2).map(|p| format!("(xy {} {})", p[0], p[1])).collect()
+}
+
+pub enum Kind {
+    /// Drawn as a footprint.
+    Part,
+    /// A quarter of a wave of track.
+    Tracks,
+    /// Something to buy.
+    Bought,
+}
+
+/// A board of `size` with its ground from `y` = 7 mm on, and more on it.
+pub fn board(size: [f64; 2], kind: Kind, more: &str) -> String {
+    let [w, h] = size;
+    let x = w / 2.0 + 5.0;
+    let whole = format!("0.5 6.8 {} 6.8 {} {} 0.5 {}", w - 0.5, w - 0.5, h - 0.5, h - 0.5);
+    let left = format!("0.5 6.8 {} 6.8 {} 25 0.5 25", x - 0.45, x - 0.45);
+    let right = format!("{} 6.8 {} 6.8 {} 25 {} 25", x + 0.45, w - 0.5, w - 0.5, x + 0.45);
+    let low = format!("0.5 24.9 {} 24.9 {} {} 0.5 {}", w - 0.5, w - 0.5, h - 0.5, h - 0.5);
+    let zone = |layer: &str, fills: &[&str]| {
+        let fills: String = fills
+            .iter()
+            .map(|f| format!(r#"(filled_polygon (layer "{layer}") (pts {}))"#, points(f)))
+            .collect();
+        format!(
+            r#"(zone (net "GND") (layer "{layer}") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.2)
+            (fill yes) (polygon (pts {})) {fills})"#,
+            points(&whole)
+        )
+    };
+    let property = |name: &str, value: &str| {
+        format!(r#"(property "Reference" "{name}" (at 0 0) (layer "F.SilkS")) (property "Value" "{value}" (at 0 0) (layer "F.Fab"))"#)
+    };
+    let track = |x0: f64, y0: f64, x1: f64, y1: f64, width: f64| {
+        format!(r#"(segment (start {x0} {y0}) (end {x1} {y1}) (width {width}) (layer "F.Cu") (net "/ANT"))"#)
+    };
+    let antenna = match kind {
+        Kind::Part => format!(
+            r#"(footprint "RF_Antenna:Texas_SWRA117D_2.4GHz_Left" (layer "F.Cu") (at {x} 7) {}
+            (net_tie_pad_groups "1,2")
+            (fp_poly (pts {}) (stroke (width 0) (type solid)) (fill yes) (layer "F.Cu"))
+            (pad "1" connect rect (at 0 0) (size 0.5 0.5) (layers "F.Cu") (net "/ANT"))
+            (pad "2" thru_hole rect (at 2.1 0) (size 0.9 0.5) (drill 0.3) (layers "*.Cu") (net "GND")))"#,
+            property("AE1", "Antenna"),
+            points(INVERTED_F),
+        ),
+        // Upwards, and then along the upper edge.
+        Kind::Tracks => track(x, 7.0, x, 2.0, 0.5) + &track(x, 2.0, x - 20.0, 2.0, 0.5),
+        Kind::Bought => format!(
+            r#"(footprint "RF_Antenna:Johanson_2450AT18x100" (layer "F.Cu") (at {x} 5) {}
+            (pad "1" smd rect (at 0 0) (size 0.8 1.2) (layers "F.Cu") (net "/ANT"))
+            (pad "2" smd rect (at -3 0) (size 0.8 1.2) (layers "F.Cu") (net "")))"#,
+            property("AE1", "2450AT18A100"),
+        ),
+    };
+    let mut vias = String::new();
+    let mut via = |x: f64, y: f64| {
+        vias += &format!(r#"(via (at {x} {y}) (size 0.5) (drill 0.25) (layers "F.Cu" "B.Cu") (net "GND"))"#);
+    };
+    for i in 0..((w - 2.0) / 2.0) as usize {
+        for j in 0..((h - 9.0) / 2.0) as usize {
+            let at = [1.5 + 2.0 * i as f64, 7.5 + 2.0 * j as f64];
+            if (at[0] - x).abs() > 0.8 {
+                via(at[0], at[1]);
+            }
+        }
+    }
+    format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (general (thickness 1.6))
+        (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user) (25 "Edge.Cuts" user))
+        (setup {STACK})
+        (gr_rect (start 0 0) (end {w} {h}) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+        {antenna}
+        (footprint "Package_DFN:QFN-32" (layer "F.Cu") (at {x} 18) {}
+            (pad "1" smd rect (at 0 0) (size 0.3 0.6) (layers "F.Cu") (net "/ANT") (pinfunction "ANT") (pintype "bidirectional"))
+            (pad "2" smd rect (at 2 2) (size 0.3 0.6) (layers "F.Cu") (net "GND") (pinfunction "GND") (pintype "power_in"))
+            (pad "3" smd rect (at -2 2) (size 0.3 0.6) (layers "F.Cu") (net "+3V3") (pinfunction "VDD") (pintype "power_in")))
+        {}
+        {vias}{}{}{}{}{more})"#,
+        property("U1", "nRF52840"),
+        track(x, 18.0, x, 7.0, 0.35),
+        zone("F.Cu", &[&left, &right, &low]),
+        zone("In1.Cu", &[&whole]),
+        zone("In2.Cu", &[&whole]),
+        zone("B.Cu", &[&whole]),
+    )
+}

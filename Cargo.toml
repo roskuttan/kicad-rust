@@ -38,6 +38,7 @@ ecad-render3d = { path = "crates/render3d" }
 ecad-compute = { path = "crates/compute" }
 ecad-channel = { path = "crates/channel" }
 ecad-fields = { path = "crates/fields" }
+ecad-antenna = { path = "crates/antenna" }
 ecad-chips = { path = "crates/chips" }
 ecad-mcu = { path = "crates/mcu" }
 ecad-copper = { path = "crates/copper" }
