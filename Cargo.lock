@@ -643,6 +643,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-air"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "ecad-mcu",
+ "sha1",
+]
+
+[[package]]
 name = "ecad-altium"
 version = "0.1.0"
 dependencies = [

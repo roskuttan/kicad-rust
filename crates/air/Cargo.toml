@@ -1,0 +1,15 @@
+[package]
+name = "ecad-air"
+description = "What is on the air around a simulated board: a Wi-Fi router with its network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aes = "0.8"
+ecad-mcu.workspace = true
+sha1 = "0.10"

@@ -9,6 +9,7 @@ license = "GPL-3.0-or-later"
 rust-version = "1.92"
 
 [workspace.dependencies]
+ecad-air = { path = "crates/air" }
 ecad-sexpr = { path = "crates/sexpr" }
 ecad-geom = { path = "crates/geom" }
 ecad-outline = { path = "crates/outline" }

@@ -16,6 +16,7 @@ use self::core::{Code, Cpu};
 use crate::{Firmware, Pin, Stop};
 pub use legs::{Pad, numbered, pad_of};
 use memory::Memory;
+pub use parts::air::Frame;
 use parts::{HZ, Parts, QUARTZ, reset};
 use space::{Map, Space};
 use std::sync::{Arc, OnceLock};
@@ -286,6 +287,51 @@ impl Esp {
         self.parts.hear(bytes, self.cpu.now);
     }
 
+    /// The frames that it sent since the last time.
+    pub fn sent(&mut self) -> Vec<Frame> {
+        let mut all = self.parts.take_sent();
+        for frame in &mut all {
+            frame.at *= HZ as f64 / self.speed();
+        }
+        all
+    }
+
+    /// A frame is on its way to it.
+    pub fn catch(&mut self, mut frame: Frame) {
+        frame.at *= self.speed() / HZ as f64;
+        self.parts.catch(frame, self.cpu.now);
+    }
+
+    /// Says who is near, as each one confirms the frames that are for it.
+    pub fn meet(&mut self, near: Arc<[[u8; 6]]>) {
+        self.parts.meet(near);
+    }
+
+    pub fn is_on_air(&self) -> bool {
+        self.parts.is_on_air()
+    }
+
+    /// Words in the memory of the chip that may be the password of a network with this name.
+    pub fn passwords(&self, name: &[u8]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let is_shown = |b: &u8| (0x20..0x7F).contains(b);
+        for memory in [&self.space.ram, &self.space.low] {
+            let all = &memory.bytes;
+            for at in places(all, name) {
+                // Programs hand over 32 bytes with the name, then the password.
+                let Some(rest) = all.get(at + 32..at + 96) else { continue };
+                let len = rest.iter().position(|b| !is_shown(b)).unwrap_or(64);
+                let is_whole = rest.get(len).is_none_or(|b| *b == 0);
+                let is_alone = all[at + name.len()..at + 32].iter().all(|b| *b == 0);
+                let word = String::from_utf8_lossy(&rest[..len]).into_owned();
+                if (8..64).contains(&len) && is_whole && is_alone && !out.contains(&word) {
+                    out.push(word);
+                }
+            }
+        }
+        out
+    }
+
     /// What the program has turned on that isn't simulated.
     pub fn misses(&self) -> Vec<&'static str> {
         self.parts.misses()
@@ -305,4 +351,9 @@ impl Esp {
             x.chunks(8).map(|r| r.join(" ")).collect::<Vec<_>>().join("\n")
         )
     }
+}
+
+fn places<'a>(all: &'a [u8], word: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    let is_it = move |k: &usize| !word.is_empty() && all[*k..].starts_with(word);
+    (0..all.len()).filter(is_it)
 }
