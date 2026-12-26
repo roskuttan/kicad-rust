@@ -18,6 +18,7 @@ mod names;
 mod print;
 mod join;
 mod layers;
+mod layouts;
 mod mistakes;
 mod netlist;
 mod number;
@@ -149,6 +150,12 @@ ecad: tools for KiCad boards and schematics
       --layers NUMBER           so many copper layers, whatever would be best
       --seconds NUMBER          stop placing and connecting then
       --anyway                  write the files even if something is not finished
+  ecad layouts SCHEMATIC        finished boards to choose from: the usual one, the smallest, the cheapest
+                                to make and the coolest, each in a folder of its own
+      --to FOLDER  --seconds NUMBER
+      --round                   circles instead of rectangles
+      --keep WHAT               what not to give up for a small board: packages, one-side, tracks,
+                                layers, or all
   ecad layers SCHEMATIC [NUMBER]
                                 which copper layers the board should have, why, how a maker builds
                                 them, and what gets worse with fewer; also of a BOARD
@@ -258,6 +265,7 @@ fn main() -> ExitCode {
         ["variants", schematic, words @ ..] => variants::run(schematic, words),
         ["print", file, out, options @ ..] => print::run(file, out, options),
         ["make", schematic, options @ ..] => make::run(schematic, options),
+        ["layouts", schematic, options @ ..] => layouts::run(schematic, options),
         ["layers", path, options @ ..] => layers::run(path, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),

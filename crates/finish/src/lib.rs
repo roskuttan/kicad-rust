@@ -3,15 +3,22 @@
 
 mod build;
 mod doubts;
+mod facts;
 mod files;
 mod ground;
 mod layers;
+mod layouts;
+mod making;
 mod ready;
+mod smaller;
 mod spokes;
 
-pub use build::{Built, Wish, build, build_with};
+pub use build::{Built, How, Wish, build, build_with};
 pub use doubts::{About, Doubt, doubts};
+pub use facts::{Facts, Warmth};
 pub use files::{Output, files};
 pub use ground::add_ground;
 pub use layers::stacks;
+pub use layouts::{Aim, Allowed, Layout, layouts};
 pub use ready::{Ready, marked, ready};
+pub use smaller::Swap;

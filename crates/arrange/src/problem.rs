@@ -7,7 +7,7 @@ use crate::cover::cover;
 use crate::edge::{EdgeWish, Facing, facing, notch};
 use crate::heat::{Warming, warmings};
 use crate::shield::{Cover, covers};
-use crate::frame::{frame, holes_to_corners, heaped, rectangle};
+use crate::frame::{Outline, frame, holes_to_corners, heaped};
 use crate::labels::names_of;
 use crate::region::Region;
 use crate::unit::{self, Ride};
@@ -146,8 +146,8 @@ pub struct Problem {
     pub staying: f64,
     /// The board has no closed outline, so a rectangle stands for it.
     pub has_no_outline: bool,
-    /// Nothing at all of an outline was drawn, so that rectangle can become it.
-    pub is_new_outline: bool,
+    /// Nothing at all of an outline was drawn, so this can become it.
+    pub new_outline: Option<Outline>,
 }
 
 fn weight(kind: BondKind) -> f64 {
@@ -592,7 +592,11 @@ impl Problem {
                 loose.iter().for_each(|&i| stays[i] = true);
             }
         }
-        let mut parts = parts_of(board, &roles, options, &stays, &Builder { via: Some(via), ..builder }, has_no_outline);
+        let mut parts = parts_of(board, &roles, options, &stays, &Builder { via: (!options.tight).then_some(via), ..builder }, has_no_outline);
+        if options.grown != 1.0 && !has_no_outline {
+            closed.area = grown(&closed.area, options.grown);
+        }
+        let size = size * options.grown.powi(2);
         let covered = |parts: &[Part]| {
             let on = |side: usize| parts.iter().filter(|p| p.side == side).map(|p| p.area).sum::<f64>();
             on(FRONT).max(on(BACK)) / (size / f64::from(MM).powi(2))
@@ -640,11 +644,11 @@ impl Problem {
             }
         }
 
-        let mut is_new_outline = false;
+        let mut new_outline = None;
         let area = if has_no_outline {
-            let (bounds, is_new) = frame(board, &parts, options.room);
-            is_new_outline = is_new;
-            rectangle(&bounds)
+            let (outline, is_new) = frame(board, &parts, options);
+            new_outline = is_new.then_some(outline);
+            outline.polygon()
         } else {
             closed.area
         };
@@ -696,13 +700,13 @@ impl Problem {
             buses,
             staying: 0.0,
             has_no_outline,
-            is_new_outline,
+            new_outline,
         };
         problem.add_pulls();
         // One part alone goes where it was asked to.
         if options.only.as_ref().is_none_or(|o| o.len() > 1) {
             let bonds: HashSet<[u32; 2]> = problem.pulls.iter().map(|p| p.parts).collect();
-            problem.warmings = warmings(board, &problem.roles, &intent, &problem.parts, &bonds);
+            problem.warmings = warmings(board, &problem.roles, &intent, &problem.parts, &bonds, options.warmth);
         }
         for (i, w) in problem.warmings.iter().enumerate() {
             w.parts.iter().for_each(|&p| problem.warmings_of[p as usize].push(i as u32));
@@ -743,6 +747,22 @@ impl Problem {
     pub fn shape(&self, part: usize, place: Place) -> &Shape {
         &self.parts[part].shapes[place.pose as usize]
     }
+}
+
+/// An area so many times as long and wide, around its middle.
+fn grown(area: &PolySet, by: f64) -> PolySet {
+    let middle = crate::state::middle(&area.bounds());
+    let far = |p: &Pt| {
+        let d = *p - middle;
+        middle + pt((f64::from(d.x) * by) as Nm, (f64::from(d.y) * by) as Nm)
+    };
+    let ring = |r: &Ring| r.iter().map(far).collect::<Ring>();
+    let mut area = area.clone();
+    for p in &mut area.polygons {
+        p.outline = ring(&p.outline);
+        p.holes = p.holes.iter().map(ring).collect();
+    }
+    area
 }
 
 fn covers_of(covers: &[Cover], parts: usize) -> Vec<Vec<u32>> {

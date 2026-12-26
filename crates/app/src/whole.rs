@@ -9,7 +9,7 @@ use crate::mini::Mini;
 use crate::theme;
 use crate::ui::Area;
 use ecad_board::{Board, Layer};
-use ecad_finish::{Built, Doubt, Wish, build_with};
+use ecad_finish::{Built, Doubt, How, Wish, build_with};
 use ecad_guide::{Stage, State};
 use ecad_library::Libraries;
 use ecad_schematic::{Audience, Component};
@@ -261,7 +261,7 @@ impl App {
                     wake();
                 }
             };
-            let wish = Wish { update: &again.options, anew, layers, show: &picture };
+            let wish = Wish { update: &again.options, anew, layers, how: How::default(), show: &picture };
             let built = build_with(&design, own, &again.libraries, wish, &compute, &watch);
             if send.send(built.map_err(|e| e.to_string())).is_ok() {
                 wake();

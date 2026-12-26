@@ -77,8 +77,9 @@ fn watts(board: &Board, roles: &Roles, intent: &Intent) -> Vec<f64> {
     state.map_or_else(|_| vec![0.0; roles.parts.len()], |s| s.watts)
 }
 
-/// All pairs that matter. Those in `bonds` belong together, however warm that is.
-pub fn warmings(board: &Board, roles: &Roles, intent: &Intent, parts: &[Part], bonds: &HashSet<[u32; 2]>) -> Vec<Warming> {
+/// All pairs that matter. Those in `bonds` belong together, however warm that is. `matters` is 1 for
+/// usual boards.
+pub fn warmings(board: &Board, roles: &Roles, intent: &Intent, parts: &[Part], bonds: &HashSet<[u32; 2]>, matters: f64) -> Vec<Warming> {
     let watts = watts(board, roles, intent);
     let is_there = |i: &usize| parts[*i].ride.is_none() && !parts[*i].shapes[0].extent.is_empty();
     let all: Vec<usize> = (0..parts.len()).filter(is_there).collect();
@@ -102,7 +103,7 @@ pub fn warmings(board: &Board, roles: &Roles, intent: &Intent, parts: &[Part], b
                 continue;
             }
             let back = if watts[other] >= LEAST_WATTS { watts[other] * mind[hot] } else { 0.0 };
-            let weight = (watts[hot] * mind[other] + back) / (std::f64::consts::TAU * passes);
+            let weight = matters * (watts[hot] * mind[other] + back) / (std::f64::consts::TAU * passes);
             let is_minded = minds(&board.footprints[other], roles.parts[other].kind).is_some();
             let w = Warming { parts: pair, is_minded, weight, least: half(hot).max(1.0), reach };
             if w.cost(half(hot) + half(other)) >= LEAST_COST {

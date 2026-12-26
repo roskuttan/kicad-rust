@@ -226,7 +226,7 @@ fn new_board() -> Board {
 fn a_new_board_gets_an_outline_with_connectors_at_its_edge() {
     let mut board = new_board();
     let best = arrange(&board, Roles::of(&board), &Options::default(), &|_| true).remove(0);
-    let edge = best.outline.unwrap();
+    let edge = best.outline.unwrap().bounds;
     assert!(best.no_room.is_empty());
     board.edit("Place", |e| best.apply(e)).unwrap();
     let closed = ecad_shape::closed::board_area(&board, 10_000);
@@ -653,4 +653,79 @@ fn radio_parts_go_under_their_shield() {
     };
     assert!((1..=12).all(|i| is_under(&format!("R{i}"))));
     assert!(!is_under("J1"));
+}
+
+#[test]
+fn a_round_board_has_its_sockets_at_the_edge() {
+    let mut board = new_board();
+    let best = arrange(&board, Roles::of(&board), &Options { form: Form::Round, ..Options::default() }, &|_| true).remove(0);
+    let outline = best.outline.unwrap();
+    assert!(best.no_room.is_empty() && outline.form == Form::Round);
+    board.edit("Place", |e| best.apply(e)).unwrap();
+    let closed = ecad_shape::closed::board_area(&board, 10_000);
+    assert!(closed.is_good && (closed.area.area().abs() / 1e12 / outline.area() - 1.0).abs() < 0.01);
+    let (middle, radius) = (state::middle(&outline.bounds), outline.size().0 as f64 / 2e6);
+    let f = board.footprints.iter().find(|f| f.reference() == "J1").unwrap();
+    // The ends of its front are at the edge or a little inside, and the middle of it is no deeper.
+    let from_middle = |x: i32| f.transform.apply(pt(x * MM, 3 * MM)).distance(middle) / 1e6;
+    let ends = from_middle(-4).max(from_middle(4));
+    assert!(ends <= radius + 0.1 && ends > radius - 1.0, "{ends} of {radius}");
+}
+
+#[test]
+fn the_smallest_board_is_smaller_and_still_connected() {
+    let board = heap((0.0, 0.0), false, 24, "");
+    let (roles, compute) = (Roles::of(&board), ecad_compute::Compute::new(Default::default()));
+    let options = Options { room: 1.5, ..Options::default() };
+    let try_it = |options: &Options, below| {
+        smallest(&board, &roles, options, below, &compute, &Default::default(), &|_| Ok(())).unwrap()
+    };
+    let one_side = try_it(&options, None).unwrap();
+    assert_eq!(one_side.left(), 0);
+    // The parts take 108 mm².
+    let area = one_side.proposal.outline.unwrap().area();
+    assert!((108.0..150.0).contains(&area), "{area}");
+    let both = try_it(&Options { both_sides: true, ..options.clone() }, Some(area)).unwrap();
+    let both = both.proposal.outline.unwrap().area();
+    assert!(both < 0.8 * area, "{both}");
+    assert!(try_it(&options, Some(100.0)).is_none());
+}
+
+#[test]
+fn says_how_much_larger_a_board_has_to_be() {
+    let fit = |w: f64, h: f64| {
+        let board = heap((w, h), true, 24, "");
+        fit(&board, &Roles::of(&board), &Options::default(), &|_| true).unwrap()
+    };
+    assert!(fit(20.0, 15.0).is_good());
+    let small = fit(8.0, 6.0);
+    // 108 mm² on both sides of 48.
+    assert!(!small.is_good() && !small.both_sides);
+    assert!(small.larger.is_some_and(|l| (1.05..1.8).contains(&l)), "{small:?}");
+    assert!(small.text().contains("longer and wider"), "{}", small.text());
+}
+
+#[test]
+fn names_without_room_get_small_or_go() {
+    // Two rows of pads close to each other with long names, and nothing free around them.
+    let part = |i: i32, name: &str| format!(
+        r#"(footprint "Resistor_SMD:R_0402" (layer "F.Cu") (at {} {}) (property "Reference" "{name}" (at 0 0 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15)))) (property "Value" "1k" (at 0 0) (layer "F.Fab"))
+        (pad "1" smd rect (at -0.5 0) (size 0.9 0.9) (layers "F.Cu") (net "A")) (pad "2" smd rect (at 0.5 0) (size 0.9 0.9) (layers "F.Cu") (net "B")))"#,
+        1.0 + 2.0 * f64::from(i % 5), 0.6 + 1.1 * f64::from(i / 5),
+    );
+    let of = |parts: i32, size: (f64, f64)| {
+        let parts: String = (0..parts).map(|i| part(i, &format!("R{}", 100 + i))).collect();
+        let mut board = Board::parse(format!(
+            r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+            (gr_rect (start 0 0) (end {} {}) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts")) {parts})"#, size.0, size.1
+        )).unwrap();
+        let all = board.footprints.iter().map(|f| f.node).collect();
+        let found = labels::labels(&board, &all);
+        board.edit("Names", |e| labels::apply(&found, e)).unwrap();
+        let names = board.footprints.iter().map(|f| f.texts.iter().find(|t| t.field.as_deref() == Some("Reference")).unwrap());
+        names.map(|t| (t.visible, t.size.y)).collect::<Vec<_>>()
+    };
+    assert_eq!(of(1, (20.0, 20.0)), [(true, MM)]);
+    let crowded = of(25, (10.0, 5.6));
+    assert!(crowded.iter().filter(|n| !n.0).count() > 15, "{crowded:?}");
 }

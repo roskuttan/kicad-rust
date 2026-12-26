@@ -27,9 +27,30 @@ pub struct Front {
     pub quarter: u8,
     /// The point that should be on the edge, from the part's origin.
     pub at: Pt,
+    /// Half as wide as the part is along the edge. On a round board its corners are the first to reach it.
+    pub half: Nm,
     /// What this way costs more than others, in millimetres.
     pub extra: f64,
 }
+
+impl Front {
+    /// How many millimetres a part may still go towards the edge until it touches it.
+    fn to_edge(&self, region: &Region, place: Place) -> f64 {
+        let at = self.at + place.at;
+        let far = region.to_edge(at, self.quarter);
+        if !region.is_slanted || self.half == 0 {
+            return far;
+        }
+        let along = direction(self.quarter + 1);
+        let ends = [-1, 1].map(|s| at + pt(along.x * s * self.half, along.y * s * self.half));
+        // Beside the board an end says nothing about how far the edge is.
+        let ends = ends.map(|e| region.to_edge(e, self.quarter)).into_iter().filter(|e| *e > BESIDE);
+        ends.fold(far, f64::min)
+    }
+}
+
+/// [`Region::to_edge`] gives less than this for points that are not ahead of the board.
+const BESIDE: f64 = -10.0;
 
 /// That a part should be at the edge.
 #[derive(Clone, Debug)]
@@ -49,7 +70,9 @@ impl EdgeWish {
             Some(f) => {
                 let d = direction(f.quarter);
                 let at = if d.x != 0 { pt(d.x * f.at, middle.y) } else { pt(middle.x, d.y * f.at) };
-                vec![Front { quarter: f.quarter, at, extra: 0.0 }]
+                let (w, h) = bounds.size();
+                let half = (if d.x != 0 { h } else { w } / 2) as Nm;
+                vec![Front { quarter: f.quarter, at, half, extra: 0.0 }]
             }
             None if kind == Kind::Connector && !bounds.is_empty() => {
                 let (w, h) = bounds.size();
@@ -62,6 +85,7 @@ impl EdgeWish {
                     Front {
                         quarter,
                         at: if d.x != 0 { pt(d.x * far, center.y) } else { pt(center.x, d.y * far) },
+                        half: (wide / 2) as Nm,
                         extra: if deep * 2 > wide * 3 { 3.0 } else { 0.0 },
                     }
                 };
@@ -85,14 +109,14 @@ impl EdgeWish {
 
     /// What it costs a part to be at a place.
     pub fn cost(&self, region: &Region, place: Place) -> f64 {
-        let far = |f: &Front| region.to_edge(f.at + place.at, f.quarter).abs() + f.extra;
+        let far = |f: &Front| f.to_edge(region, place).abs() + f.extra;
         self.weight * self.fronts[usize::from(place.pose)].iter().map(far).fold(f64::INFINITY, f64::min)
     }
 
     /// The place on the edge that is ahead of a part.
     pub fn at_edge(&self, region: &Region, place: Place, front: usize) -> Place {
         let f = self.fronts[usize::from(place.pose)][front];
-        let far = (region.to_edge(f.at + place.at, f.quarter) * 1e6) as Nm;
+        let far = (f.to_edge(region, place) * 1e6) as Nm;
         let d = direction(f.quarter);
         Place { at: place.at + pt(d.x * far, d.y * far), ..place }
     }
