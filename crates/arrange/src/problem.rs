@@ -400,6 +400,18 @@ impl Builder {
                 }
             }
         }
+        // The same for small marks beside the courtyard, such as the plus of a capacitor.
+        for s in &f.shapes {
+            let b = drawing(&s.geometry, s.width, false, MAX_ERROR).iter().fold(Rect::EMPTY, |a, s| a.union(s.bounds()));
+            let corners = [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)];
+            let b = Rect::of(corners.map(|p| f.transform.invert(p).rotated(base)));
+            for (on, layer) in [(FRONT, Layer::F_SILK), (BACK, Layer::B_SILK)] {
+                let is_held = || shape.boxes[on].iter().any(|r| r.contains(b.min) && r.contains(b.max));
+                if s.layers.contains(layer) && !b.is_empty() && b.size().0.max(b.size().1) < 2 * i64::from(MM) && !is_held() {
+                    shape.boxes[on].push(b);
+                }
+            }
+        }
         // Such as the room around an antenna. It may hang over the edge.
         for (area, sides) in f.zones.iter().filter_map(keep_out) {
             for on in [FRONT, BACK].into_iter().filter(|&on| sides[on]) {

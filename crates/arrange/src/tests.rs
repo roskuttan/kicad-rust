@@ -472,3 +472,49 @@ fn a_connector_goes_into_its_cage() {
     // Pin 1 looks up in the connector's own drawing.
     assert_eq!((inner.1 + 90.0 - cage.1).rem_euclid(360.0), 0.0, "{cage:?} {inner:?}");
 }
+
+/// A chip with 10 by 10 balls whose supply comes in at its middle, and six capacitors for it.
+fn ball_grid(layers: &str) -> Board {
+    let pad = |number: String, x: f64, y: f64, size: f64, net: &str| {
+        format!(r#"(pad "{number}" smd rect (at {x} {y}) (size {size} {size}) (layers "F.Cu") (net "{net}"))"#)
+    };
+    let part = |lib: &str, name: &str, value: &str, at: &str, half: f64, pads: &str| format!(
+        r#"(footprint "{lib}" (layer "F.Cu") (at {at}) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS")) (property "Value" "{value}" (at 0 0) (layer "F.Fab"))
+        (fp_rect (start -{half} -{half}) (end {half} {half}) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd")) {pads})"#
+    );
+    let balls: String = (0..100).map(|i| {
+        let (x, y) = (i % 10, i / 10);
+        let net = match ((3..7).contains(&x) && (3..7).contains(&y), (x + y) % 2) {
+            (true, 0) => "+1V0".into(),
+            (true, _) => "GND".into(),
+            _ => format!("S{}", i / 2),
+        };
+        pad(format!("{}{}", (b'A' + y as u8) as char, x + 1), f64::from(x) * 0.8 - 3.6, f64::from(y) * 0.8 - 3.6, 0.4, &net)
+    }).collect();
+    let two = [pad("1".into(), -0.5, 0.0, 0.5, "+1V0"), pad("2".into(), 0.5, 0.0, 0.5, "GND")].concat();
+    let capacitors: String = (1..7).map(|i| part("Capacitor_SMD:C_0402", &format!("C{i}"), "100n", &format!("{i} 2"), 0.9, &two)).collect();
+    let chip = part("Package_BGA:BGA-100", "U1", "FPGA", "20 15", 4.5, &balls);
+    Board::parse(format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) {layers} (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+        (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts")) {chip}{capacitors})"#
+    )).unwrap()
+}
+
+#[test]
+fn capacitors_go_under_a_field_of_pins() {
+    let count_under = |layers: &str| {
+        let mut board = ball_grid(layers);
+        let found = arrange(&board, Roles::of(&board), &Options { count: 1, effort: 0.5, ..Options::default() }, &|_| true);
+        assert!(found[0].no_room.is_empty());
+        board.edit("Place", |e| found[0].apply(e)).unwrap();
+        let chip = board.footprints.iter().find(|f| f.reference() == "U1").unwrap();
+        assert_eq!(chip.side, ecad_board::Layer::F_CU);
+        board.footprints.iter().filter(|f| {
+            let d = f.transform.translate - chip.transform.translate;
+            f.side != chip.side && d.x.abs() < 4 * MM && d.y.abs() < 4 * MM
+        }).count()
+    };
+    assert_eq!(count_under(r#"(4 "In1.Cu" signal) (6 "In2.Cu" signal)"#), 6);
+    // With two layers the tracks from the pins need the room on the back.
+    assert_eq!(count_under(""), 0);
+}
