@@ -48,14 +48,23 @@ pub fn usb_c(ask: UsbC) -> Ready {
     resistor(&mut d, 64, to, to);
     resistor(&mut d, 77, to - 2, to);
 
-    d.wire(&[(52, top), (102, top)]);
+    d.wire(&[(52, top), (57, top)]);
+    let why = "takes the jump away that comes when a live cable is plugged in: without it 5 V jumps to more \
+               than 7 V for some microseconds, and most 5 V chips bear 6 V. It loses 0.24 V at 0.5 A";
+    let at = (60, top);
+    let role = "Resistor against the jump";
+    d.part("Device:R", at, "0.47 1%".into(), "Resistor_SMD:R_1206_3216Metric", role, why.into())
+        .lies = true;
+    d.wire(&[(63, top), (102, top)]);
     d.part(
         "Device:C",
         (92, top + 3),
-        "1uF 25V X7R".into(),
-        "Capacitor_SMD:C_0603_1608Metric",
+        "4.7uF 16V X5R".into(),
+        "Capacitor_SMD:C_0805_2012Metric",
         "VBUS capacitor",
-        "small, as USB limits what a device may have on VBUS when it is plugged in".into(),
+        "large enough to take the jump away together with the resistor, and small enough for USB, which \
+         limits what a device may have on VBUS when it is plugged in"
+            .into(),
     );
     d.wire(&[(92, top + 6), (92, top + 8)]);
     d.ground((92, top + 8));
@@ -94,6 +103,9 @@ pub fn usb_c(ask: UsbC) -> Ready {
             .to_owned(),
         "The capacitors of all that hangs on VBUS count together. 10 uF is the limit that is \
          widely used; look it up in the USB-C specification, table VBUS Sink Characteristics."
+            .to_owned(),
+        "The resistor in VBUS gets too warm from 0.7 A on. For more take a switch for hot plugging that \
+         starts slowly instead, and look at the jump in the simulation."
             .to_owned(),
         "The shield is joined with ground. Some designs put a resistor and a capacitor between."
             .to_owned(),
