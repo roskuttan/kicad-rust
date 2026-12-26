@@ -1,9 +1,9 @@
 //! Reads the streams of a board file into records.
 
-use crate::cfb::Compound;
 use crate::props::Props;
 use crate::reader::{Reader, wide};
 use crate::records::*;
+use ecad_import::Compound;
 use std::collections::HashMap;
 
 /// Everything in a board file.

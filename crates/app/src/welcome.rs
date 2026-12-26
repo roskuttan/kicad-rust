@@ -123,7 +123,7 @@ impl App {
             click = Some(Click::Run(Command::Bring));
         }
         rest.cut_top(4.0);
-        let hint = "Or drop files or folders here, from KiCad, Altium, Eagle or EasyEDA";
+        let hint = "Or drop files or folders here, from KiCad, Altium, Eagle, EasyEDA or OrCAD";
         self.ui.paragraph(rest.cut_top(38.0), hint, 17.0, text(theme::SMALL, theme::QUIET));
         if let Some(name) = self.doc.as_ref().map(|d| d.name()) {
             rest.cut_top(8.0);

@@ -8,11 +8,10 @@ mod part;
 
 use crate::document::Document;
 use crate::record::{Group, Record};
-use build::Port;
 use ecad_geom::{Pt, pt};
-use ecad_import::schematic::{Direction, Schematic, Symbol};
-use ecad_import::{Level, PageNames, Report};
-use known::{Library, Placed};
+use ecad_import::schematic::{Direction, LabelKind, Schematic, Symbol};
+use ecad_import::{Level, PageNames, Placed, Port, Report};
+use known::Library;
 use page::Maker;
 use part::{Drawn, Flag};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -63,7 +62,14 @@ impl<'a> Sheet<'a> {
                     Flag::Port { name, .. } if name.is_empty() => {}
                     Flag::Port { name, at, way, style } => {
                         let direction = Direction::Bidirectional;
-                        out.ports.push(Port { name, at, way, direction, style });
+                        out.ports.push(Port {
+                            kind: LabelKind::Global,
+                            name,
+                            at,
+                            way,
+                            direction,
+                            style,
+                        });
                     }
                     Flag::Probe => out.probes += 1,
                 },

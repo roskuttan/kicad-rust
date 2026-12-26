@@ -114,6 +114,11 @@ fn has_ending(path: &Path, ending: &str) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ending))
 }
 
+/// Whether a file only names the others that make up a design.
+fn is_project(path: &Path) -> bool {
+    has_ending(path, "PrjPcb") || has_ending(path, "opj")
+}
+
 /// All files below a folder, in the order of their names.
 fn walk(
     folder: &Path,
@@ -195,7 +200,7 @@ fn of_their_own(
     for i in keep {
         let (found, more) = &mut files[i];
         let found = std::mem::replace(found, Found { file: PathBuf::new(), shown: PathBuf::new() });
-        if has_ending(&found.file, "PrjPcb") && more.with.is_empty() {
+        if is_project(&found.file) && more.with.is_empty() {
             let why = "None of the sheets and boards that this project names is there";
             unreadable.push((found.shown, why.to_owned()));
         } else {
