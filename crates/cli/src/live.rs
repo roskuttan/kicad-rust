@@ -72,6 +72,9 @@ impl Names<'_> {
             let (by_number, function) = self.pin(p);
             let reference = &self.roles.parts[p.pad.part as usize].reference;
             let is_called = |f: &str| format!("{reference}.{f}").eq_ignore_ascii_case(name);
+            // KiCad writes the number behind names that a part has twice, as in `PB0_12`.
+            let own = by_number.rsplit('.').next().map(|n| format!("_{n}")).unwrap_or_default();
+            let function = function.strip_suffix(&own).unwrap_or(&function);
             by_number.eq_ignore_ascii_case(name) || function.split('/').any(is_called)
         };
         let by_net = || {

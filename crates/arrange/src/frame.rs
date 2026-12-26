@@ -224,9 +224,12 @@ pub fn holes_to_corners(parts: &mut [Part], region: &Region) {
     }
 }
 
-/// The parts that lie on others, if most do, as when they were only just brought in. Then the place
-/// of a connector says nothing.
+/// The parts that lie on others, if most do, or all if they still stand in the rows in which they were
+/// brought in, also when the board was drawn around these rows. Then the place of a connector says nothing.
 pub fn heaped(board: &Board) -> Vec<bool> {
+    if board.tracks.is_empty() && board.vias.is_empty() && ecad_update::wait(board) {
+        return vec![true; board.footprints.len()];
+    }
     let pads = |f: &Footprint| (f.side, Rect::of(f.pads.iter().map(|p| p.position)).grown(MM / 4));
     let boxes: Vec<(Layer, Rect)> = board.footprints.iter().map(pads).collect();
     let area = |r: &Rect| r.size().0 as f64 * r.size().1 as f64;

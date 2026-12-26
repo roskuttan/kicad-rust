@@ -52,7 +52,7 @@ pub fn parts_list(job: &Job) -> File {
     let fields = bought().flat_map(|f| &f.texts).filter(|t| !t.text.trim().is_empty());
     let names = fields.filter_map(|t| t.field.as_deref());
     let extra: BTreeSet<&str> = names
-        .filter(|n| !KNOWN.contains(n) && !n.starts_with("Sim.") && !n.starts_with("ki_"))
+        .filter(|n| !KNOWN.contains(n) && !n.starts_with("KLC_") && !n.starts_with("Sim.") && !n.starts_with("ki_"))
         .collect();
 
     let mut lines: Vec<Line> = Vec::new();
