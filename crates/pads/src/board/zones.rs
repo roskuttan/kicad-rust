@@ -211,7 +211,8 @@ impl Converter<'_> {
         let at = place(p.at);
         if let Some(name) = &p.via {
             let kind = self.design.vias.iter().find(|v| v.name == *name)?;
-            let rows = kind.stack.rows.iter().filter(|r| r.size > 0.0);
+            // Rows above are for masks and planes.
+            let rows = kind.stack.rows.iter().filter(|r| r.size > 0.0 && r.layer <= self.design.copper);
             return rows.map(|r| length(r.size)).max();
         }
         self.pads_at.get(&at)?.iter().find(|(l, _)| l.contains(layer)).map(|(_, s)| *s)
@@ -238,10 +239,11 @@ fn poured(all: &[&Pour]) -> PolySet {
             cuts.simplify();
             own.subtract(&cuts);
         }
-        // The pen that draws it goes along its edge.
+        // The pen that draws it goes along its edge. Curves become lines that may come nearer to
+        // other copper by this much, and that is taken off here so that the distances still hold.
         let pen = p.pieces.iter().map(|p| length(p.width)).max().unwrap_or(0);
-        if pen > 1 {
-            own.inflate(pen / 2, ecad_poly::Corners::RoundAll, ERROR as Nm);
+        if pen / 2 > ERROR as Nm {
+            own.inflate(pen / 2 - ERROR as Nm, ecad_poly::Corners::RoundAll, ERROR as Nm);
         }
         copper.append(own);
     }

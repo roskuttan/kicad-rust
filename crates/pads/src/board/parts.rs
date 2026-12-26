@@ -240,8 +240,8 @@ impl<'a> Converter<'a> {
             let net = self.pins.get(&(p.name.as_str(), number.as_str())).copied();
             let fixed = || {
                 let signals = kind.into_iter().flat_map(|k| &k.signals);
-                let own = signals.filter(|s| s.0 == *number).map(|s| self.net(Some(&s.1)));
-                own.last().unwrap_or(0)
+                let mut own = signals.filter(|s| s.0 == *number).map(|s| self.net(Some(&s.1)));
+                own.next_back().unwrap_or(0)
             };
             let net = net.unwrap_or_else(fixed);
             let mut pads = self.pad(stack, number, place(pin.at), net, &d.name);

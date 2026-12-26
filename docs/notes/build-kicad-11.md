@@ -13,3 +13,7 @@ ninja kicad-cli pcbnew_kiface eeschema_kiface
 Run it with `KICAD_RUN_FROM_BUILD_DIR=1`, and give it to `ecad-compare` as `KICAD_CLI`; for boards also
 `KICAD_CLI_ARGS="--mode-single"`. Work on copies: KiCad may write files beside the ones it opens.
 Test designs are in KiCad's source: `demos`, `qa/data/pcbnew`, `qa/data/eeschema`.
+
+Without a build: the image `kicad/kicad:11.0.0-rc1-amd64` of Docker Hub has a ready `kicad-cli` 11.0.0.
+Unpacked into a folder, it runs with `chroot FOLDER /usr/bin/env HOME=/tmp /usr/bin/kicad-cli ...`. It
+lacks the probes, and has `pcb import --format pads|...` to compare imports with.

@@ -157,7 +157,7 @@ pub struct Label {
 /// The shape of a pad on one layer, or on several.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Copper {
-    /// -2 is the side of the part, -1 the other side and 0 all layers between them.
+    /// -2 is the side of the part, -1 all layers inside and 0 the other side.
     pub layer: i32,
     pub size: f64,
     pub form: Form,

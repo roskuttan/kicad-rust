@@ -11,8 +11,8 @@ use ecad_poly::PolySet;
 
 /// The layers of padstacks: the side of the part, the other one, and those between them.
 const FRONT: i32 = -2;
-const BACK: i32 = -1;
-const INNER: i32 = 0;
+const INNER: i32 = -1;
+const BACK: i32 = 0;
 
 /// The thermal relief that a padstack asks for.
 fn thermal(s: &design::Stack) -> Option<Thermal> {
