@@ -21,9 +21,11 @@ pub mod bridge;
 pub mod current;
 pub mod guide;
 pub mod joined;
+pub mod layers;
 pub mod own;
 pub mod pairs;
 pub mod plane;
+pub mod price;
 pub mod polish;
 pub mod real;
 pub mod route;
@@ -84,24 +86,42 @@ pub fn route(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> 
 
 /// Does a task that was made of a board. `log` tells on the way what is going on.
 pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool) -> Outcome {
-    with_pairs(task, board, rules, watch, log).unwrap_or_else(|task| {
-        let mut router = Router::new(&task, task.grid_step(), watch);
-        router.log = log;
-        router.run();
-        outcome(&mut router, board, rules)
-    })
+    let mut best: Option<Outcome> = None;
+    for (i, via_price) in task::VIA_PRICES.into_iter().enumerate() {
+        // On full boards much depends on what goes first. Another price leads to another order.
+        let task = Task { via_price, ..task.clone() };
+        let is_last = i + 1 == task::VIA_PRICES.len();
+        let (out, hopeless) = with_pairs(task, board, rules, watch, log, is_last).unwrap_or_else(|task| {
+            let mut router = Router::new(&task, task.grid_step(), watch);
+            router.log = log;
+            router.run();
+            let out = outcome(&mut router, board, rules);
+            let hopeless = out.open.iter().filter(|o| o.is_impossible).count();
+            (out, hopeless)
+        });
+        let is_done = out.open.len() <= hopeless || watch.is_stopped();
+        if best.as_ref().is_none_or(|b| out.open.len() < b.open.len()) {
+            best = Some(out);
+        }
+        if is_done {
+            break;
+        }
+    }
+    best.unwrap_or_default()
 }
 
 /// Routes pairs side by side along with all others, and then the rest again around their lines.
-/// Gives the task back if there are none.
-fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool) -> Result<Outcome, Box<Task>> {
+/// Also says how many connections cannot be made whatever it does. If `gives_up`, pairs that are in
+/// the way are routed like other nets. Gives the task back if there are none.
+fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool, gives_up: bool) -> Result<(Outcome, usize), Box<Task>> {
     /// Pairs so close to an open connection may be what is in its way.
     const NEAR: f64 = 3_000_000.0;
     if task.pairs.is_empty() {
         return Err(Box::new(task));
     }
     let mut links = task.join_pairs();
-    let again = || Task::new(board, rules, &Places::new(board));
+    let via_price = task.via_price;
+    let again = || Task { via_price, ..Task::new(board, rules, &Places::new(board)) };
     let (mut slim, whole) = (again(), again());
     if links.is_empty() {
         // Thinner lines may fit where these do not.
@@ -133,7 +153,10 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         router = second;
     }
     if router.is_stopped() {
-        return Err(Box::new(again()));
+        // What was planned for the other nets is better than nothing.
+        let mut plain = Router::after(&router, &whole, watch);
+        plain.run_from(&router);
+        return Ok((outcome(&mut plain, board, rules), 0));
     }
     router.improve_plan(&nets(&links));
     // Pairs that only should lie together are not worth a long way around.
@@ -159,8 +182,8 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         let Some(out) = around(&router, &made, board, rules) else { break };
         let open = out.open.clone();
         better(out);
-        if open.len() <= hopeless || watch.is_stopped() {
-            return Ok(best.unwrap());
+        if open.len() <= hopeless || watch.is_stopped() || !gives_up {
+            return Ok((best.unwrap(), hopeless));
         }
         for o in &open {
             router.say(|| format!("open: net {} {} from {:?} to {:?} impossible {}", o.net.0, board.nets[o.net.0 as usize], o.from, o.to, o.is_impossible));
@@ -185,7 +208,7 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
     let mut plain = Router::after(&router, &whole, watch);
     plain.run_from(&router);
     better(outcome(&mut plain, board, rules));
-    Ok(best.unwrap())
+    Ok((best.unwrap(), hopeless))
 }
 
 /// Routes everything but the pairs around them.
@@ -194,7 +217,7 @@ fn around(router: &Router<'_>, made: &[(Link, split::Lines)], board: &Board, rul
     made.iter().flat_map(|m| m.1.iter().flatten()).for_each(|p| lines.add(p, router.task));
     let mut paired = board.clone();
     lines.add_to(&mut paired).ok()?;
-    let task = Task::new(&paired, rules, &Places::new(&paired));
+    let task = Task { via_price: router.task.via_price, ..Task::new(&paired, rules, &Places::new(&paired)) };
     let mut own = Router::after(router, &task, router.watch);
     own.run_from(router);
     let mut out = outcome(&mut own, &paired, rules);

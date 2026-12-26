@@ -1,6 +1,6 @@
 //! Routing small boards from the start.
 
-use ecad_autoroute::{Outcome, real::gaps, route, solid::point_to_side, strip};
+use ecad_autoroute::{Outcome, real::gaps, route, route::Router, solid::point_to_side, strip};
 use ecad_board::{Board, Layer};
 use ecad_compute::{Choice, Compute, Watch};
 use ecad_geom::Vec2;
@@ -185,7 +185,10 @@ fn tight_places_get_small_vias() {
     };
     let mut b = board(&[(10.0, 10.0, "A"), (3.0, 10.0, "A")], &(0..4).map(wall).collect::<String>());
     let found = routed(&mut b, 1);
-    let sizes: Vec<i32> = found.copper.vias.iter().map(|v| v.width).collect();
+    // The one closest to the walls comes last.
+    let mut vias: Vec<_> = found.copper.vias.iter().map(|v| (v.at.x, v.width)).collect();
+    vias.sort_unstable();
+    let sizes: Vec<i32> = vias.iter().map(|v| v.1).collect();
     assert_eq!((found.open.len(), sizes), (0, vec![600_000, 500_000]));
     assert_eq!(too_close(&b), 0);
 }
@@ -280,4 +283,88 @@ fn pairs_that_arrive_turned_around_change_sides_at_vias() {
     assert_eq!((open(&b), too_close(&b)), (0, 0));
     let (long, beside) = pair_of(&found, &b);
     assert!(beside > 0.5 && !found.copper.vias.is_empty(), "{beside} {long:?}");
+}
+
+#[test]
+fn tracks_stay_out_of_openings_in_the_solder_mask() {
+    let part = r#"(footprint "J" (layer "F.Cu") (uuid "j") (at 10 10)
+        (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (net "C") (uuid "j1"))
+        (pad "" smd rect (at 0 0) (size 6 6) (layers "F.Mask") (uuid "j2")))"#;
+    let mut b = board(&[(3.0, 10.0, "A"), (17.0, 10.0, "A"), (10.0, 3.0, "C")], part);
+    let found = routed(&mut b, 1);
+    assert_eq!((found.wanted, found.open.len(), open(&b), too_close(&b)), (2, 0, 0, 0));
+    let of_a = found.copper.tracks.iter().filter(|t| b.nets[t.net.0 as usize] == "A" && t.layer == Layer::F_CU);
+    let is_out = |t: &ecad_autoroute::NewTrack| {
+        (0..=20).map(|i| t.a.vec() + (t.b - t.a).vec().scaled(i as f64 / 20.0)).all(|p| (p.x - 10e6).abs().max((p.y - 10e6).abs()) >= 3e6)
+    };
+    assert!(of_a.into_iter().all(is_out));
+}
+
+#[test]
+fn planes_are_known_by_what_fills_them() {
+    // For each layer, the nets that fill it, and which of them should be kept free of tracks.
+    let cases: [(&[&str], &[usize]); 6] = [
+        (&["", "GND"], &[]),
+        (&["", "GND", "+5V", ""], &[1, 2]),
+        (&["GND", "GND", "GND", "GND"], &[1, 2]),
+        (&["", "GND", "", "", "GND", ""], &[1, 4]),
+        (&["GND"; 6], &[1, 4]),
+        (&["GND"; 8], &[1, 4, 6]),
+    ];
+    for (nets, planes) in cases {
+        let last = nets.len() - 1;
+        let name = |l: usize| if l == 0 { "F.Cu".into() } else if l == last { "B.Cu".into() } else { format!("In{l}.Cu") };
+        let number = |l: usize| if l == 0 { 0 } else if l == last { 2 } else { 2 * l + 2 };
+        let layers: String = (0..=last).map(|l| format!(r#"({} "{}" signal)"#, number(l), name(l))).collect();
+        let zones: String = nets.iter().enumerate().filter(|n| !n.1.is_empty()).map(|(l, net)| {
+            format!(r#"(zone (net "{net}") (layer "{}") (uuid "z{l}") (hatch edge 0.5) (connect_pads (clearance 0.3)) (min_thickness 0.2)
+                (fill (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy 1 1) (xy 19 1) (xy 19 19) (xy 1 19))))"#, name(l))
+        }).collect();
+        let part = |i: usize, net: &str| format!(
+            r#"(footprint "C" (layer "F.Cu") (uuid "c{i}") (at {} 5) (property "Reference" "C{i}")
+            (pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers "*.Cu") (net "{net}") (uuid "c{i}a")))"#, 3 + 2 * i);
+        let parts: String = ["GND", "GND", "GND", "+5V", "+5V", "+5V"].iter().enumerate().map(|(i, n)| part(i, n)).collect();
+        let text = START.replace(r#"(0 "F.Cu" signal) (2 "B.Cu" signal)"#, &layers);
+        let b = Board::parse(format!("{text}{parts}{zones})")).unwrap();
+        let places = Places::new(&b);
+        let task = ecad_autoroute::task::Task::new(&b, &Rules::load(&b, &places), &places);
+        let found: Vec<usize> = (0..=last).filter(|&l| task.prices[l] > 1.0).collect();
+        assert_eq!(found, planes, "{nets:?}");
+    }
+}
+
+#[test]
+fn a_second_plan_may_have_more_pairs_than_the_first() {
+    let b = board(&[
+        (3.0, 4.3, "USB_P"), (3.0, 5.7, "USB_N"), (17.0, 4.3, "USB_P"), (17.0, 5.7, "USB_N"),
+        (3.0, 13.3, "ETH_P"), (3.0, 14.7, "ETH_N"), (17.0, 13.3, "ETH_P"), (17.0, 14.7, "ETH_N"),
+    ], "");
+    let (places, watch) = (Places::new(&b), Watch::default());
+    let rules = Rules::load(&b, &places);
+    let task = || ecad_autoroute::task::Task::new(&b, &rules, &places);
+    let (mut first, mut second) = (task(), task());
+    assert_eq!(first.pairs.len(), 2);
+    first.pairs.pop();
+    let step = first.grid_step();
+    let nets = |links: Vec<ecad_autoroute::pairs::Link>| links.iter().map(|l| l.net).collect::<Vec<_>>();
+    let (few, more) = (nets(first.join_pairs()), nets(second.join_pairs()));
+    assert_eq!((few.len(), more.len()), (1, 2));
+    let mut old = Router::new(&first, step, &watch);
+    old.plan(&few);
+    let mut new = Router::after(&old, &second, &watch);
+    new.plan_from(&old, &more);
+    assert!(more.iter().all(|&n| new.missing_of(n) == 0));
+}
+
+#[test]
+fn others_keep_their_distance_from_a_line_of_a_pair() {
+    let b = board(&[(3.0, 3.0, "USB_P"), (3.0, 5.0, "USB_N"), (3.0, 9.0, "A"), (17.0, 9.0, "A")], "");
+    let project = serde_json::json!({"net_settings": {"classes": [{
+        "name": "Default", "clearance": 0.3, "track_width": 0.2, "via_diameter": 0.6, "via_drill": 0.3, "diff_pair_width": 0.2, "diff_pair_gap": 0.12
+    }], "meta": {"version": 3}}});
+    let places = Places::new(&b);
+    let rules = Rules::new(&b, ecad_rules::Settings::new(&b, &project), None, &places);
+    let task = ecad_autoroute::task::Task::new(&b, &rules, &places);
+    let gaps = task.things.iter().filter(|t| t.is_copper).map(|t| task.gaps[t.gaps as usize][0].track);
+    assert_eq!(gaps.collect::<Vec<_>>(), [300_000.0; 4]);
 }
