@@ -3,7 +3,7 @@
 use crate::person::Person;
 use ecad_app::document::Document;
 use ecad_app::input::{Button, Event, Key};
-use ecad_bench::Doing;
+use ecad_bench::{Doing, Likeness};
 use ecad_board::Board;
 
 /// A part on the front whose two or three pads are 5 mm apart on these nets, from left to right.
@@ -228,6 +228,9 @@ fn a_processor_runs_the_program_in_the_folder() {
     p.presses(Key::F(11));
     p.sees("the program", Person::has_begun);
     assert_eq!(p.worker().file.as_deref(), Some("lamp.hex"));
+    let marks = &p.app.live.shown().marks;
+    assert_eq!(marks.iter().map(|m| m.like).collect::<Vec<_>>(), [Likeness::Program]);
+    p.uses("chip U1");
     assert!(p.amps("D1") < 1e-6);
     p.uses("press SW1");
     p.sees("light", |p| p.amps("D1") > 5e-3);

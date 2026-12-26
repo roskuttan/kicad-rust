@@ -4,7 +4,7 @@
 use super::scope::{SPAN, Seen, Track};
 use crate::app::Wake;
 use ecad_bench::{
-    Bench, Hand, Live, Loose, Processor, Settings, Told, Touch, Work, all_pins, filled,
+    Bench, Hand, Live, Loose, Mark, Processor, Settings, Told, Touch, Work, all_pins, filled,
     programs_near, read_firmware,
 };
 use ecad_board::{Board, NetId};
@@ -114,8 +114,8 @@ pub struct Shown {
     /// Of each net. Not a number where nothing is known.
     pub volts: Vec<f32>,
     pub probes: Vec<(NetId, Seen)>,
-    /// Chips that take current and do nothing else.
-    pub idle: Vec<u32>,
+    /// How near to the real ones its chips are.
+    pub marks: Vec<Mark>,
     /// Why it stopped.
     pub trouble: Option<String>,
 }
@@ -133,6 +133,7 @@ impl Shown {
             && other.probes.is_empty()
             && self.hands == other.hands
             && self.pins == other.pins
+            && self.marks == other.marks
             && self.workers == other.workers
             && self.trouble == other.trouble
             && self.lights.iter().zip(&other.lights).all(|(a, b)| near(a.amps, b.amps))
@@ -225,7 +226,6 @@ struct Runner {
     nets: usize,
     probes: Vec<(NetId, Track)>,
     lights: Vec<Shine>,
-    idle: Vec<u32>,
     /// When buttons were pressed, and which are let go again since.
     pressed: Vec<(usize, Instant, bool)>,
     /// The part of a frame that is simulated at once, in seconds on the board.
@@ -266,7 +266,6 @@ impl Runner {
                 live.tell(pin, *told);
             }
         }
-        let idle = live.idle.clone();
         let shine = |l: &ecad_bench::Light| Shine { part: l.part, colour: l.colour, amps: 0.0 };
         let worker = |is| Worker { is, file: None, trouble: None, said: String::new() };
         let mut runner = Runner {
@@ -280,7 +279,6 @@ impl Runner {
             live,
             nets: board.nets.len(),
             probes: Vec::new(),
-            idle,
             pressed: Vec::new(),
             piece: FRAME / 16.0,
         };
@@ -520,7 +518,7 @@ impl Runner {
                     (*net, track.look(time, span))
                 })
                 .collect(),
-            idle: self.idle.clone(),
+            marks: live.marks(),
             trouble: None,
         }
     }

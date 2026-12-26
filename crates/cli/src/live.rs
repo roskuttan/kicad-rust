@@ -2,7 +2,7 @@
 
 use crate::bench::{hertz, known, seconds, table, volts};
 use ecad_bench::{
-    Bench, Doing, Drive, Live, Loose, Processor, Settings, Told, Touch, Trace, Work, amps,
+    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Settings, Told, Touch, Trace, Work, amps,
     programs_near, read_firmware, three,
 };
 use ecad_board::{Board, NetId};
@@ -202,6 +202,24 @@ fn load(live: &mut Live, names: &Names, file: &str, named: &[&str]) -> Result<()
     Ok(())
 }
 
+/// Says how near to the real ones the chips are, the least real last.
+fn likeness(live: &Live, names: &Names) {
+    let marks = live.marks();
+    for (like, words) in [
+        (Likeness::Program, "Run their real program"),
+        (Likeness::Sheet, "Work by their data sheet"),
+        (Likeness::Near, "Approximated"),
+        (Likeness::Not, "Not simulated"),
+    ] {
+        let own = marks.iter().filter(|m| m.like == like);
+        let rows: Vec<_> = own.map(|m| vec![names.part(m.part), m.says.clone()]).collect();
+        if !rows.is_empty() {
+            println!("\n{words}");
+            table(&rows);
+        }
+    }
+}
+
 pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     let (variant, words) = crate::variants::taken(words)?;
     let mut steps: Vec<&str> = Vec::new();
@@ -343,10 +361,7 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
         });
         table(&rows.collect::<Vec<_>>());
     }
-    if !live.works.is_empty() {
-        let works: Vec<String> = live.works.iter().map(|&p| names.part(p)).collect();
-        println!("\nThese chips do their work: {}", works.join(", "));
-    }
+    likeness(&live, &names);
     println!(
         "\n{} of the board took {}, in {} rounds.",
         seconds(live.time()),
