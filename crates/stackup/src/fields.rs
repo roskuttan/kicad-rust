@@ -89,7 +89,8 @@ fn field(footprint: &Footprint, part: &Part, roles: &Roles) -> Option<Field> {
         let left = if ring == 1 { total(1) - first } else { total(ring) };
         left / ways(ring - 1, inner.max(1)).max(1.0)
     });
-    let more = most.fold(0.0, f64::max).ceil() as usize;
+    let most = most.fold(0.0, f64::max);
+    let more = most.ceil() as usize;
     Some(Field { reference: part.reference.clone(), pads: pads.len(), pitch, layers: 1 + more, is_tight })
 }
 

@@ -26,6 +26,7 @@ pub mod anneal;
 mod circuits;
 pub mod cover;
 pub mod edge;
+pub mod fit;
 pub mod frame;
 pub mod heat;
 pub mod labels;
@@ -38,13 +39,19 @@ pub mod region;
 pub mod shield;
 pub mod spot;
 pub mod state;
+pub mod tall;
 pub mod tidy;
 pub mod trial;
 pub mod unit;
+pub mod wish;
 
+pub use fit::{Fit, fit};
+pub use frame::{Form, Outline};
 pub use measure::Report;
+pub use tall::broken;
+pub use wish::{Broken, FIELD, Wish};
 pub use proposal::{PartMove, Proposal, old_tracks};
-pub use trial::{Prepare, Trial, place_and_route, place_and_route_with, try_out, try_out_with};
+pub use trial::{Prepare, Trial, place_and_route, place_and_route_with, smallest, try_out, try_out_with};
 
 use anneal::{Found, Plan, Start, search};
 use ecad_board::Board;
@@ -73,6 +80,17 @@ pub struct Options {
     /// How much larger than its parts a board gets that nobody drew an edge for. Boards of people lie
     /// around 1.8.
     pub room: f64,
+    /// Or how large it is in square millimetres, whatever the parts take.
+    pub area: Option<f64>,
+    /// The edge of a new board, and its width compared with its height if it is a rectangle.
+    pub form: Form,
+    pub aspect: f64,
+    /// The board has to be small, so nothing is left free around few parts and beside connectors.
+    pub tight: bool,
+    /// A board that somebody drew counts as so many times as long and wide, to see what would fit then.
+    pub grown: f64,
+    /// How much it matters that parts warm each other, compared with usual boards.
+    pub warmth: f64,
     /// How long to search, compared with the usual time.
     pub effort: f64,
     /// How many different layouts to give.
@@ -92,6 +110,12 @@ impl Default for Options {
             move_connectors: false,
             both_sides: false,
             room: 1.6,
+            area: None,
+            form: Form::Rectangle,
+            aspect: 1.4,
+            tight: false,
+            grown: 1.0,
+            warmth: 1.0,
             effort: 1.0,
             count: 3,
             seed: 1,

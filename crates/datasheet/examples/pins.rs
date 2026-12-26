@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let drawn: Vec<_> = pages
             .iter()
             .enumerate()
-            .flat_map(|(i, p)| ecad_datasheet::pinout::read(p, i + 1))
+            .flat_map(|(i, p)| ecad_datasheet::pinout::all(p, i + 1))
             .collect();
         for d in &drawn {
             let best = lists.iter().map(|l| ecad_datasheet::pinout::agree(l, d)).max();

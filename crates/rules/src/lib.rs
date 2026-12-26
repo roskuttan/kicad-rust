@@ -44,7 +44,7 @@ pub use item::Item;
 pub use kind::Kind;
 pub use known::pair_name;
 pub use local::ZoneConnection;
-pub use netclass::{NetClass, NetClasses, Size};
+pub use netclass::{DEFAULT, NetClass, NetClasses, Size};
 pub use pattern::matches_ignoring_case;
 pub use property::Property;
 pub use rule::{Constraint, Disallow, Limit, Options, Range, Rule, Source};

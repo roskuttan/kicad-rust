@@ -168,3 +168,55 @@ fn holes() {
     // A 50 ohm line has about 0.3 nH/mm.
     assert!((loop_over_plane(0.35, 0.2) - 0.28).abs() < 0.04, "{}", loop_over_plane(0.35, 0.2));
 }
+
+/// Sizes that engineers worked out with other calculators for boards that were built, and the
+/// impedance that they noted: a DDR5 tester with 12 layers (github.com/antmicro/ddr5-tester) and a
+/// DDR4 board with 12 layers (KiCad's demo vme-wren). Each time the outer layer and the first inner
+/// one with tracks, which has a plane on both sides.
+#[test]
+fn agrees_with_the_sizes_of_finished_boards() {
+    let stack = |outer: f64, prepreg: (f64, f64), core: (f64, f64)| {
+        format!(
+            r#"(stackup (layer "F.Mask" (type "Top Solder Mask") (thickness 0.01))
+            (layer "F.Cu" (type "copper") (thickness {outer}))
+            (layer "dielectric 1" (type "prepreg") (thickness {0}) (epsilon_r {1}))
+            (layer "In1.Cu" (type "copper") (thickness 0.018))
+            (layer "dielectric 2" (type "core") (thickness {2}) (epsilon_r {3}))
+            (layer "In2.Cu" (type "copper") (thickness 0.018))
+            (layer "dielectric 3" (type "prepreg") (thickness {0}) (epsilon_r {1}))
+            (layer "B.Cu" (type "copper") (thickness 0.018)))"#,
+            prepreg.0, prepreg.1, core.0, core.1,
+        )
+    };
+    let ddr5 = stack(0.035, (0.14, 3.92), (0.1, 4.04));
+    let ddr4 = stack(0.018, (0.119, 4.1), (0.203, 4.4));
+    for (stack, is_outer, width, gap, noted) in [
+        (&ddr5, true, 256, None, 50.0),
+        (&ddr5, true, 380, None, 40.0),
+        (&ddr5, true, 220, Some(160), 85.0),
+        (&ddr5, true, 260, Some(200), 80.0),
+        (&ddr5, true, 160, Some(150), 100.0),
+        (&ddr5, true, 200, Some(130), 90.0),
+        (&ddr5, false, 100, None, 50.0),
+        (&ddr5, false, 148, None, 40.0),
+        (&ddr5, false, 130, Some(110), 80.0),
+        (&ddr5, false, 100, Some(150), 95.0),
+        (&ddr4, true, 200, None, 50.0),
+        (&ddr4, true, 115, Some(100), 100.0),
+        (&ddr4, false, 110, None, 50.0),
+        (&ddr4, false, 100, Some(160), 100.0),
+    ] {
+        let lines = Lines::new(Stack::of(&board(&FOUR, stack)));
+        let place = match is_outer {
+            true => Place { layer: Layer::F_CU, front: None, back: inner(1), beside: None },
+            false => Place { layer: inner(2).unwrap(), front: inner(1), back: Some(Layer::B_CU), beside: None },
+        };
+        let ohms = match gap {
+            Some(gap) => lines.pair(&place, width * 1000, gap * 1000).unwrap().differential,
+            None => lines.single(&place, width * 1000).unwrap().ohms,
+        };
+        // The formulas that people use for pairs are off by more than those for single tracks.
+        let most = if gap.is_some() { 0.075 } else { 0.03 };
+        assert!((ohms / noted - 1.0f64).abs() < most, "{is_outer} {width} {gap:?}: {noted}, not {ohms:.1}");
+    }
+}

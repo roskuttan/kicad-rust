@@ -1,6 +1,6 @@
 //! The panel that says what the selection is, and where its settings are changed.
 
-use crate::app::App;
+use crate::app::{App, Command};
 use crate::document::{Document, Target};
 use crate::facts::{Link, Unit};
 use crate::icons::Icon;
@@ -346,6 +346,10 @@ impl App {
         if card.open {
             wanted += FACT;
         }
+        let is_edge = !looks_only && self.has_edge();
+        if is_edge {
+            wanted += theme::BUTTON + 8.0;
+        }
         if !card.links.is_empty() {
             wanted += 34.0 + card.links.len() as f32 * theme::ROW;
         }
@@ -482,6 +486,13 @@ impl App {
             self.set(&what, &usual);
         } else if let Some((what, spot)) = begin {
             self.begin(what, spot);
+        }
+        if is_edge && rest.h > theme::BUTTON {
+            rest.cut_top(4.0);
+            let row = rest.cut_top(theme::BUTTON).inset(theme::PADDING, 0.0);
+            if self.ui.side_button("board shape", row, "Shape and size") {
+                self.run(Command::Outline);
+            }
         }
         if !card.links.is_empty() {
             self.links(rest, &card);

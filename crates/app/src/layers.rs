@@ -48,7 +48,7 @@ pub(crate) struct Layers {
 }
 
 /// How the board got what is on it.
-enum Made {
+pub(crate) enum Made {
     /// There is no copper on it yet.
     Bare,
     /// We made all of it, from this.
@@ -115,7 +115,8 @@ impl Document {
 }
 
 impl App {
-    fn made(&self) -> Option<Made> {
+    /// How the board that is shown got what is on it. `None` if it is not only our work.
+    pub(crate) fn made(&self) -> Option<Made> {
         let doc = self.doc.as_ref().filter(|d| !d.is_schematic())?;
         let is_busy = self.is_making_whole() || self.layouts.is_placing();
         if doc.board.footprints.is_empty() || self.looks_only() || is_busy {
@@ -133,6 +134,13 @@ impl App {
 
     fn offers_layers(&self) -> bool {
         self.layers.offer.is_some() && self.made().is_some()
+    }
+
+    /// The number of layers that somebody took instead of the best one.
+    pub(crate) fn own_layers(&self) -> Option<usize> {
+        let now = count(&self.doc.as_ref()?.board);
+        let best = self.layers.offer.as_ref()?.best().layers();
+        (now != best).then_some(now)
     }
 
     /// The height of the numbers of layers above the cut through the board, if they are there.

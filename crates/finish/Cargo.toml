@@ -7,9 +7,12 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ecad-advice.workspace = true
 ecad-arrange.workspace = true
 ecad-autoroute.workspace = true
+ecad-bench.workspace = true
 ecad-board.workspace = true
+ecad-classes.workspace = true
 ecad-compute.workspace = true
 ecad-connect.workspace = true
 ecad-drc.workspace = true
@@ -17,9 +20,12 @@ ecad-edit.workspace = true
 ecad-fab.workspace = true
 ecad-fill.workspace = true
 ecad-geom.workspace = true
+ecad-guide.workspace = true
+ecad-heat.workspace = true
 ecad-intent.workspace = true
 ecad-paper.workspace = true
 ecad-poly.workspace = true
+ecad-project.workspace = true
 ecad-library.workspace = true
 ecad-roles.workspace = true
 ecad-rules.workspace = true
@@ -29,12 +35,7 @@ ecad-shape.workspace = true
 ecad-stackup.workspace = true
 ecad-update.workspace = true
 rayon.workspace = true
-
-[dev-dependencies]
-ecad-advice.workspace = true
-ecad-bench.workspace = true
-ecad-guide.workspace = true
-ecad-heat.workspace = true
+serde_json = "1"
 
 [lints]
 workspace = true

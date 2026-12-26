@@ -49,8 +49,8 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | The window | [app-window](docs/notes/app-window.md), [guided-path](docs/notes/guided-path.md) |
 | Schematics | [schematic-parts](docs/notes/schematic-parts.md), [neat-schematics](docs/notes/neat-schematics.md), [electrical-checks](docs/notes/electrical-checks.md), [assembly-variants](docs/notes/assembly-variants.md) |
 | Rules, copper fills, design checks | [design-rules](docs/notes/design-rules.md), [design-checks](docs/notes/design-checks.md), [printed-names](docs/notes/printed-names.md) |
-| Placing and routing | [part-placement](docs/notes/part-placement.md), [whole-boards](docs/notes/whole-boards.md), [autorouter](docs/notes/autorouter.md), [autorouter-tests](docs/notes/autorouter-tests.md), [router](docs/notes/router.md), [length-tuning](docs/notes/length-tuning.md) |
-| Signals, power, EMC | [signal-guide](docs/notes/signal-guide.md), [stackups](docs/notes/stackups.md) |
+| Placing and routing | [part-placement](docs/notes/part-placement.md), [board-shapes](docs/notes/board-shapes.md), [whole-boards](docs/notes/whole-boards.md), [layouts](docs/notes/layouts.md), [fixed-places](docs/notes/fixed-places.md), [autorouter](docs/notes/autorouter.md), [autorouter-tests](docs/notes/autorouter-tests.md), [router](docs/notes/router.md), [length-tuning](docs/notes/length-tuning.md) |
+| Signals, power, EMC | [signal-guide](docs/notes/signal-guide.md), [fast-signals](docs/notes/fast-signals.md), [stackups](docs/notes/stackups.md) |
 | Simulation | [simulation](docs/notes/simulation.md), [board-simulation](docs/notes/board-simulation.md), [processors](docs/notes/processors.md), [devices](docs/notes/devices.md) |
 | Libraries | [part-library](docs/notes/part-library.md), [datasheets](docs/notes/datasheets.md) |
 | Files of other programs and old KiCad | [importers](docs/notes/importers.md), [allegro-format](docs/notes/allegro-format.md), [pads-format](docs/notes/pads-format.md), [easyeda-import](docs/notes/easyeda-import.md), [easyeda-pro-format](docs/notes/easyeda-pro-format.md), [old-kicad-files](docs/notes/old-kicad-files.md) |
@@ -64,12 +64,12 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | --- | --- |
 | Design checks | Teardrops switched on and off by a command and in the window (in work); then refill of only some zones |
 | Autorouter | No fast tracks over gaps in the ground (in work), fewer rounds on full boards, 12-layer boards, graphics card, blind vias, numbers against other routers |
-| Placement | Names placed alike in equal circuits, vme-wren again once the router is faster |
-| Fast signals | Impedance and lengths for memory, pairs and radio without setup (in work), then loss, eye diagrams, crosstalk, antenna matching |
+| Placement | Logos get a place on new boards (in work), vias in pads and buried vias for very small boards, names placed alike in equal circuits, vme-wren again once the router is faster |
+| Fast signals | Loss, eye diagrams and crosstalk (in work), then a virtual network analyzer: S-parameters, antennas and their matching, noise next to the limits |
 | Router | Parts that push tracks aside, BGA fanout |
 | Simulation | Drivers of motors and lines, level shifters and seven-segment digits from their data sheets (next), models from chip makers; more processors (ATmega328P and STM32F103 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |
-| Importers | The rest of PADS (its own files, schematics, libraries), then others by use; DXF in, STEP out |
+| Importers | The rest of PADS (its own files, schematics, libraries), then others by use; STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
-| Window | Board shapes: circle, ring, L, or from a drawing of the case (in work), then moving pictures of tools |
+| Window | Finished layouts side by side (in work), then moving pictures of tools |
 | Not started | Factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
 | Never tried | A real graphics card (a download for a first try exists), Windows, macOS |

@@ -35,6 +35,7 @@ mod quick;
 mod rescue;
 mod schematic;
 mod scripts;
+mod shapes;
 mod signal;
 mod sketch;
 mod space;

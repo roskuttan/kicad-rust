@@ -1,0 +1,10 @@
+PLQP0032GE-A 2 body=7x7 gap=0.05~0.1~0.15 height=1.6 lead=0.45~0.6~0.75 pitch=0.8 span=9x9 thick=0.09~0.145~0.2 width=0.3~0.37~0.45
+PLQP0044GE-A 2 body=10x10 gap=0.05~0.1~0.15 height=1.6 lead=0.45~0.6~0.75 pitch=0.8 span=12x12 thick=0.09~0.145~0.2 width=0.3~0.37~0.45
+PLQP0044GF-A 2 body=10x10 gap=0.05~0.1~0.15 height=1.7 lead=0.45~0.6~0.75 pitch=0.8 span=12x12 thick=0.09~0.145~0.2 width=0.3~0.37~0.45
+PLQP0048KL-A 2 body=7x7 gap=0.05~0.1~0.15 height=1.6 lead=0.45~0.6~0.75 pitch=0.5 span=9x9 thick=0.09~0.145~0.2 width=0.17~0.22~0.27
+PLQP0064KL-A 2 body=10x10 gap=0.05~0.1~0.15 height=1.6 lead=0.45~0.6~0.75 pitch=0.5 span=12x12 thick=0.09~0.145~0.2 width=0.17~0.22~0.27
+PLQP0080KJ-A 2 body=12x12 gap=0.05~0.1~0.15 height=1.6 lead=0.45~0.6~0.75 pitch=0.5 span=14x14 thick=0.09~0.145~0.2 width=0.17~0.22~0.27
+PLQP0100KP-A 2 body=14x14 gap=0.05~0.1~0.15 height=1.6 lead=0.45~0.6~0.75 pitch=0.5 span=16x16 thick=0.09~0.145~0.2 width=0.17~0.22~0.27
+PLBG0176GA-A 1 ball=0.45~0.5~0.55 body=13x13 gap=0.35~0.4~0.45 height=1.4 pitch=0.8
+PTBG0064KB-A 1 ball=0.2~0.25~0.3 body=4.42~4.5~4.58x4.42~4.5~4.58 gap=0.15~0.2~0.25 height=1.2 pitch=0.5
+PWQN0024KG-A 1 body=4x4 gap=0~0.02~0.05 height=0.8 lead=0.35~0.4~0.45 pad=2.65~2.7~2.75x2.65~2.7~2.75 pitch=0.5 width=0.18~0.25~0.3

@@ -305,3 +305,67 @@ fn a_table_for_two_packages() {
     assert_eq!(lists[0].pins[0].others, ["GTIOC1A", "AGTIO1"]);
     assert_eq!(lists[0].pins[1].others, ["XTAL", "TS3"]);
 }
+
+/// A part with balls: letters at the left, numbers below, and what it is in the empty middle.
+#[test]
+fn a_grid_of_balls() {
+    let mut p = page();
+    write(&mut p, 60.0, 40.0, 14.0, "XYZ1234");
+    let names = |row: usize, column: usize| match (row, column) {
+        (0, 0) => Some("VDD".to_owned()),
+        (1, 1) | (1, 2) | (2, 1) | (2, 2) => None,
+        // One name that goes over two lines.
+        (3, 3) => Some("VDD_ USB".to_owned()),
+        _ => Some(format!("P{row}0{column}")),
+    };
+    for i in 0..4 {
+        let (x, y) = (200.0 + 50.0 * i as f64, 200.0 + 30.0 * i as f64);
+        write(&mut p, 160.0, y, 8.0, ["A", "B", "C", "D"][i]);
+        write(&mut p, x + 5.0, 320.0, 8.0, &(i + 1).to_string());
+        for row in 0..4 {
+            let Some(name) = names(row, i) else { continue };
+            for (n, part) in name.split(' ').enumerate() {
+                write(&mut p, x, 200.0 + 30.0 * row as f64 + 7.0 * n as f64, 6.0, part);
+            }
+        }
+    }
+    write(&mut p, 245.0, 245.0, 8.0, "XYZ1234 (12-Pin LFBGA)");
+    let found = crate::pinout::all(&p, 1);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].pins.len(), 12, "{:?}", found[0].pins);
+    assert_eq!(found[0].pins[11], ("D4".to_owned(), "VDD_USB".to_owned()));
+    assert!(found[0].title.contains("12-Pin LFBGA"));
+}
+
+/// The form `ITEM DIMENSIONS`, with limits behind the sizes.
+#[test]
+fn sizes_with_their_limits_behind() {
+    let mut p = page();
+    write(&mut p, 100.0, 100.0, 8.0, "P-LFQFP100-14X20-0.65 PLQP0100JC-A");
+    write(&mut p, 400.0, 300.0, 7.0, "ITEM DIMENSIONS");
+    let rows = [
+        ("D", "20.00±0.20"),
+        ("E", "14.00±0.20"),
+        ("HD", "22.00 ±0.20"),
+        ("HE", "16.00±0.20"),
+        ("A", "1.60 MAX."),
+        ("A1", "0.10±0.05"),
+        ("b", "0.32+0.08 -0.07"),
+        ("c", "0.145"),
+        ("Lp", "0.60±0.15"),
+        ("e", "0.65"),
+    ];
+    for (i, (name, size)) in rows.iter().enumerate() {
+        let y = 311.0 + 11.0 * i as f64;
+        write(&mut p, 403.0, y, 7.0, name);
+        write(&mut p, 420.0, y, 7.0, size);
+    }
+    let all = outline::read(&[p]);
+    assert_eq!(all.len(), 1);
+    let o = &all[0];
+    assert_eq!((o.code.as_str(), o.doubts.len()), ("PLQP0100JC-A", 0), "{:?}", o.doubts);
+    assert_eq!(o.answer("width"), "0.2500..0.3200..0.4000");
+    assert_eq!(o.answer("height"), "1.6000");
+    // Pin 1 is on a longer side.
+    assert_eq!(o.answer("pins"), "30 x 20");
+}

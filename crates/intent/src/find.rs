@@ -1,7 +1,7 @@
 //! Tells what a net carries from the names of the net and of the pins on it.
 
-use crate::Bus;
 use crate::words::Words;
+use crate::{Bus, MemoryKind};
 
 /// What is known of a net besides its own name.
 #[derive(Clone, Default, Debug)]
@@ -82,7 +82,7 @@ fn named_pair(w: &Words) -> Option<Bus> {
         } else if w.mentions(&["DISPLAYPORT"]) || w.any(&["EDP"]) || (w.any(&["DP"]) && is_link) {
             Bus::DisplayPort
         } else if w.any(&["DQS", "DQSP", "DQSN"]) || (w.is_ddr() && w.is_clock()) {
-            Bus::Ddr
+            Bus::Memory(MemoryKind::in_name(&w.whole).unwrap_or(MemoryKind::Unknown))
         } else if usb {
             Bus::Usb2
         } else if w.is_clock() || w.mentions(&["REFCLK"]) {
@@ -118,10 +118,8 @@ const SLOW: [&str; 62] = [
 /// Of a net that is no part of a pair.
 pub fn single_bus(own: &Words, pins: &Pins) -> Option<Bus> {
     let is_socket = |part: &[&str]| pins.socket_parts.iter().any(|p| p.mentions(part));
-    let is_memory = pins.chip_parts.iter().any(|p| {
-        p.mentions(&["DDR", "MT40", "MT41", "MT47", "MT53", "K4B", "K4A", "H5TQ", "IS43", "W632G"])
-    });
-    if let Some(bus) = named(own, is_memory) {
+    let memory = pins.chip_parts.iter().find_map(memory_part);
+    if let Some(bus) = named(own, memory) {
         return Some(bus);
     }
     let on_card =
@@ -137,7 +135,7 @@ pub fn single_bus(own: &Words, pins: &Pins) -> Option<Bus> {
     if radio || (is_antenna && is_radio_name(own)) {
         return Some(Bus::Radio);
     }
-    named_pins.find_map(|w| named(w, is_memory))
+    named_pins.find_map(|w| named(w, memory))
 }
 
 fn is_radio_name(w: &Words) -> bool {
@@ -156,7 +154,42 @@ fn is_radio_pin(w: &Words) -> bool {
     ]) && !w.mentions(&["GPIO", "VDD", "VCC", "GND", "VSS"])
 }
 
-fn named(w: &Words, is_memory: bool) -> Option<Bus> {
+/// Memories whose pins have no names that would tell, by how the names of the chips start.
+const MEMORIES: [(&str, MemoryKind); 24] = [
+    ("MT46", MemoryKind::Ddr1),
+    ("MT47", MemoryKind::Ddr2),
+    ("K4T", MemoryKind::Ddr2),
+    ("IS43DR", MemoryKind::Ddr2),
+    ("MT41", MemoryKind::Ddr3),
+    ("K4B", MemoryKind::Ddr3),
+    ("H5TQ", MemoryKind::Ddr3),
+    ("H5TC", MemoryKind::Ddr3),
+    ("IS43TR", MemoryKind::Ddr3),
+    ("W631G", MemoryKind::Ddr3),
+    ("W632G", MemoryKind::Ddr3),
+    ("NT5C", MemoryKind::Ddr3),
+    ("MT40", MemoryKind::Ddr4),
+    ("K4A", MemoryKind::Ddr4),
+    ("H5AN", MemoryKind::Ddr4),
+    ("IS43QR", MemoryKind::Ddr4),
+    ("NT5AD", MemoryKind::Ddr4),
+    ("MT60", MemoryKind::Ddr5),
+    ("MT52", MemoryKind::Lpddr3),
+    ("MT53", MemoryKind::Lpddr4),
+    ("K4F", MemoryKind::Lpddr4),
+    ("K4U", MemoryKind::Lpddr4),
+    ("IS43LQ", MemoryKind::Lpddr4),
+    ("MT62", MemoryKind::Lpddr5),
+];
+
+/// The kind of a memory chip by its name or that of its library.
+fn memory_part(w: &Words) -> Option<MemoryKind> {
+    let by_start = MEMORIES.iter().find(|(start, _)| w.iter().any(|w| w.starts_with(start)));
+    let is_some = || w.is_ddr().then_some(MemoryKind::Unknown);
+    by_start.map(|m| m.1).or_else(|| MemoryKind::in_name(&w.whole)).or_else(is_some)
+}
+
+fn named(w: &Words, memory: Option<MemoryKind>) -> Option<Bus> {
     let data = w.any(&["D", "DQ", "DATA", "DAT", "IO", "SIO", "SD"]);
     let spi = w.any(&[
         "SPI", "MISO", "MOSI", "SCK", "SCLK", "SDI", "SDO", "CIPO", "COPI", "HSPI", "VSPI", "FSPI",
@@ -167,10 +200,14 @@ fn named(w: &Words, is_memory: bool) -> Option<Bus> {
     } else if w.any(&SLOW) && !w.any(&["QSPI", "SDIO", "RGMII"]) {
         Bus::Slow
     } else if w.is_ddr()
-        || (is_memory
+        || (memory.is_some()
             && (clock || w.any(&["DQ", "DM", "DQM", "BA", "RAS", "CAS", "WE", "CKE", "ODT", "A"])))
     {
-        if w.any(&["VREF", "ZQ", "RSTN", "ALERTN"]) { Bus::Slow } else { Bus::Ddr }
+        if w.any(&["VREF", "ZQ", "RSTN", "ALERTN"]) {
+            Bus::Slow
+        } else {
+            Bus::Memory(MemoryKind::in_name(&w.whole).or(memory).unwrap_or(MemoryKind::Unknown))
+        }
     } else if w.any(&["RGMII", "GMII", "RMII", "MII"]) && !w.any(&["MDC", "MDIO"]) {
         Bus::Rgmii
     } else if w.any(&["MDC", "MDIO"]) {
@@ -234,7 +271,7 @@ mod tests {
             ("/DP0.AUX+", None),
             ("/SFP/SFI.RX+", Some(Bus::Serial)),
             ("/SFI_REFCLK+", Some(Bus::ClockPair)),
-            ("/DDR4-PS.DQS_P0", Some(Bus::Ddr)),
+            ("/DDR4-PS.DQS_P0", Some(Bus::Memory(MemoryKind::Ddr4))),
             ("/LVDS_TURNCLK1_N", Some(Bus::ClockPair)),
             ("/D+", Some(Bus::Usb2)),
             ("usb_d-", Some(Bus::Usb2)),
@@ -255,8 +292,8 @@ mod tests {
             ("/IO/SCL", Some(Bus::Slow)),
             ("/nRF54L15/D2_FLASH", Some(Bus::Qspi)),
             ("RP_proj_clk", Some(Bus::Clock)),
-            ("/DDR4-PS.DQ5", Some(Bus::Ddr)),
-            ("/DDR4-PS.A13", Some(Bus::Ddr)),
+            ("/DDR4-PS.DQ5", Some(Bus::Memory(MemoryKind::Ddr4))),
+            ("/DDR4-PS.A13", Some(Bus::Memory(MemoryKind::Ddr4))),
             ("/CM5/PWR_BUT", None),
             ("/CM5/GPIO16", Some(Bus::Slow)),
             ("/UART.RX", Some(Bus::Slow)),
