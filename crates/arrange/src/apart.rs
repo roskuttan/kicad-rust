@@ -36,6 +36,11 @@ pub struct Apart {
     pins: Vec<Vec<Vec<Pins>>>,
     /// The parts with any.
     all: Vec<u32>,
+    /// Groups that have to be far from the same others, such as all wires of the mains, by their places in
+    /// `sides`.
+    side_of: Vec<Option<usize>>,
+    /// Which sides have to be far from each other.
+    pairs: Vec<[usize; 2]>,
 }
 
 impl Apart {
@@ -92,7 +97,34 @@ impl Apart {
         };
         let pins: Vec<Vec<Vec<Pins>>> = board.footprints.iter().zip(parts).map(of_part).collect();
         let all = (0..).zip(&pins).filter(|(_, p)| p.iter().any(|p| !p.is_empty())).map(|p| p.0).collect();
-        Some(Apart { needs, pins, all })
+        let (side_of, pairs) = sides(&needs);
+        Some(Apart { needs, pins, all, side_of, pairs })
+    }
+
+    /// What it costs that the sides are mixed, in millimetres of track. A track keeps its gap on all of its
+    /// way, so those of one side cannot get past parts of the other. The best is a straight line between
+    /// them: what counts is by how much each pair of them misses that.
+    pub fn mixed(&self, places: &[Place]) -> f64 {
+        /// For a millimetre.
+        const PRICE: f64 = 3.0;
+        let mut boxes = vec![Rect::EMPTY; self.side_of.iter().flatten().max().map_or(0, |m| m + 1)];
+        for &i in &self.all {
+            let place = places[i as usize];
+            for p in &self.pins[i as usize][usize::from(place.pose)] {
+                if let (Some(side), Some(_)) = (self.side_of[p.group], p.net) {
+                    boxes[side] = boxes[side].union(shifted(&p.at, place.at));
+                }
+            }
+        }
+        let miss = |&[a, b]: &[usize; 2]| {
+            let (a, b) = (boxes[a], boxes[b]);
+            if a.is_empty() || b.is_empty() {
+                return 0.0;
+            }
+            let ways = [(a.max.x, b.min.x), (b.max.x, a.min.x), (a.max.y, b.min.y), (b.max.y, a.min.y)];
+            ways.iter().map(|w| f64::from(w.0) - f64::from(w.1)).fold(f64::MAX, f64::min).max(0.0) / f64::from(MM)
+        };
+        PRICE * self.pairs.iter().map(miss).sum::<f64>()
     }
 
     /// How much two parts are in each other's way, as [`common`] counts it.
@@ -133,6 +165,28 @@ impl Apart {
     }
 }
 
+/// Puts groups together that need the widest gaps to the same others, and says which of these sides are apart.
+fn sides(needs: &[Vec<Nm>]) -> (Vec<Option<usize>>, Vec<[usize; 2]>) {
+    let most = needs.iter().flatten().copied().max().unwrap_or(0);
+    let far: Vec<Vec<usize>> = needs.iter().enumerate().map(|(i, n)| (0..n.len()).filter(|&j| j != i && n[j] >= most / 5 * 4 && most > 0).collect()).collect();
+    let mut kinds: Vec<&Vec<usize>> = far.iter().filter(|f| !f.is_empty()).collect();
+    kinds.sort();
+    kinds.dedup();
+    let side_of: Vec<Option<usize>> = far.iter().map(|f| kinds.iter().position(|k| *k == f)).collect();
+    let mut pairs = Vec::new();
+    for (i, f) in far.iter().enumerate() {
+        for &j in f {
+            if let (Some(a), Some(b)) = (side_of[i], side_of[j]) {
+                pairs.push([a.min(b), a.max(b)]);
+            }
+        }
+    }
+    pairs.sort_unstable();
+    pairs.dedup();
+    pairs.retain(|p| p[0] != p[1]);
+    (side_of, pairs)
+}
+
 fn classes<'a>(rules: &'a Rules, net: NetId) -> Vec<&'a str> {
     rules.net_class(net).parts.iter().map(|p| &**p).collect()
 }
@@ -150,4 +204,32 @@ fn merged(pins: Vec<Pins>) -> Vec<Pins> {
         }
     }
     all.into_values().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wires_of_the_mains_are_one_side_and_earth_is_none() {
+        // Two wires, what else is on the mains, earth, and two kinds of others.
+        let (w, r) = (5 * MM / 2, 5 * MM);
+        let needs = vec![
+            vec![0, w, 0, w, r, r],
+            vec![w, 0, 0, w, r, r],
+            vec![0, 0, 0, w, r, r],
+            vec![w, w, w, 0, 0, 0],
+            vec![r, r, r, 0, 0, 0],
+            vec![r, r, r, 0, 0, 0],
+        ];
+        let (side_of, pairs) = sides(&needs);
+        assert_eq!(side_of[0], side_of[1]);
+        assert_eq!(side_of[0], side_of[2]);
+        assert_eq!((side_of[3], side_of[4]), (None, side_of[5]));
+        assert_eq!(pairs, [[0, 1]]);
+        // Three circuits that are all isolated from each other.
+        let (side_of, pairs) = sides(&[vec![0, w, w], vec![w, 0, w], vec![w, w, 0]]);
+        assert!(side_of.iter().all(Option::is_some));
+        assert_eq!(pairs.len(), 3);
+    }
 }

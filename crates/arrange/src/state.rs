@@ -90,12 +90,15 @@ pub struct State<'a> {
     row_costs: Vec<f64>,
     warm_costs: Vec<f64>,
     cover_costs: Vec<f64>,
+    /// That sides which have to be far apart are mixed.
+    mixed_cost: f64,
     // What it takes to go back.
     old_places: Vec<(u32, Place)>,
     old_pulls: Vec<(u32, f64)>,
     old_rows: Vec<(u32, f64)>,
     old_warm: Vec<(u32, f64)>,
     old_covers: Vec<(u32, f64)>,
+    old_mixed: f64,
     old_cost: Cost,
     // Kept to not ask for memory again and again.
     found: Vec<u32>,
@@ -149,11 +152,13 @@ impl<'a> State<'a> {
             row_costs: Vec::new(),
             warm_costs: Vec::new(),
             cover_costs: Vec::new(),
+            mixed_cost: 0.0,
             old_places: Vec::new(),
             old_pulls: Vec::new(),
             old_rows: Vec::new(),
             old_warm: Vec::new(),
             old_covers: Vec::new(),
+            old_mixed: 0.0,
             old_cost: Cost::default(),
             found: Vec::new(),
             moves: Vec::new(),
@@ -175,6 +180,9 @@ impl<'a> State<'a> {
         s.cost.pulls += s.warm_costs.iter().sum::<f64>();
         s.cover_costs = problem.covers.iter().map(|c| s.cover_cost(c)).collect();
         s.cost.pulls += s.cover_costs.iter().sum::<f64>();
+        s.mixed_cost = problem.apart.as_ref().map_or(0.0, |a| a.mixed(&s.places));
+        s.old_mixed = s.mixed_cost;
+        s.cost.pulls += s.mixed_cost;
         s.cost.wires = s.estimate.score().total;
         s.old_cost = s.cost;
         s
@@ -451,6 +459,11 @@ impl<'a> State<'a> {
                 self.cost.pulls += cost - old;
             }
         }
+        if let Some(apart) = &self.problem.apart {
+            let mixed = apart.mixed(&self.places);
+            self.cost.pulls += mixed - self.mixed_cost;
+            self.mixed_cost = mixed;
+        }
         self.cost
     }
 
@@ -479,6 +492,7 @@ impl<'a> State<'a> {
         self.old_rows.clear();
         self.old_warm.clear();
         self.old_covers.clear();
+        self.old_mixed = self.mixed_cost;
         self.old_cost = self.cost;
     }
 
@@ -500,6 +514,7 @@ impl<'a> State<'a> {
         while let Some((r, old)) = self.old_rows.pop() {
             self.row_costs[r as usize] = old;
         }
+        self.mixed_cost = self.old_mixed;
         self.cost = self.old_cost;
     }
 
