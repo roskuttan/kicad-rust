@@ -45,7 +45,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `heat` | How warm each place of a board and each part gets, with all copper layers, vias and the air around it, and a picture of it |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
 | `mcu` | Processors that run their real program cycle by cycle: the ATmega328P and its smaller relatives, and the STM32F103 |
-| `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, and the right widths |
+| `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, the right widths, and why each track and via is as it is |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
 | `stackup` | Which copper layers a board needs, why, what each is for, and how makers build them |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |

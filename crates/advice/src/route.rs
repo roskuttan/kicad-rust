@@ -56,6 +56,14 @@ impl PartialOrd for Reached {
     }
 }
 
+/// A way from one pad to another.
+pub struct Way {
+    /// In millimetres.
+    pub length: f64,
+    /// The ends of its tracks.
+    pub points: Vec<Pt>,
+}
+
 /// Tracks of one net, as ways between their ends. Holes join all layers where they are.
 pub struct Web {
     ways: HashMap<Pt, Vec<(Pt, f64)>>,
@@ -85,6 +93,35 @@ impl Web {
             }
         }
         Web { ways }
+    }
+
+    /// The shortest way from any of some pads to any of others.
+    pub fn way(&self, from: &[&End], to: &[&End]) -> Option<Way> {
+        // Each place with how far it is and where one comes from.
+        let mut best: HashMap<Pt, (f64, Pt)> = HashMap::new();
+        let mut open: BinaryHeap<(Reached, Reached)> =
+            from.iter().map(|e| (Reached(0.0, e.at), Reached(0.0, e.at))).collect();
+        while let Some((Reached(d, p), Reached(_, before))) = open.pop() {
+            if best.contains_key(&p) {
+                continue;
+            }
+            best.insert(p, (d, before));
+            if to.iter().any(|e| e.at == p) {
+                let mut points = vec![p];
+                while let Some(&(_, before)) = best.get(points.last()?) {
+                    if points.last() == Some(&before) {
+                        break;
+                    }
+                    points.push(before);
+                }
+                points.reverse();
+                return Some(Way { length: d, points });
+            }
+            for &(q, length) in self.ways.get(&p).into_iter().flatten() {
+                open.push((Reached(d + length, q), Reached(d, p)));
+            }
+        }
+        None
     }
 
     /// The shortest way between any of the pads of one part and any of another, in millimetres.
