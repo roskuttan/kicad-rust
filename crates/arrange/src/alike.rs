@@ -68,7 +68,7 @@ fn paths(board: &Board) -> Vec<Vec<&str>> {
 fn teams(board: &Board, parts: &[Part]) -> Vec<Team> {
     let paths = paths(board);
     let mut same_symbol: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (i, path) in paths.iter().enumerate().filter(|(i, p)| p.len() > 1 && !parts[*i].is_fixed) {
+    for (i, path) in paths.iter().enumerate().filter(|(i, p)| p.len() > 1 && !parts[*i].is_fixed && parts[*i].is_free()) {
         same_symbol.entry(path[path.len() - 1]).or_default().push(i);
     }
     // For each part of a circuit: where it is but for the sheet that repeats, and its copies.
@@ -89,7 +89,7 @@ fn teams(board: &Board, parts: &[Part]) -> Vec<Team> {
         copies.sort_unstable();
         let one = |c: &(&str, u32)| {
             let (f, p) = (&board.footprints[c.1 as usize], &parts[c.1 as usize]);
-            (&f.lib_id, p.side, p.pads.len())
+            (&f.lib_id, p.stands_on(), p.pads.len())
         };
         let is_same = copies.windows(2).all(|c| c[0].0 != c[1].0 && one(&c[0]) == one(&c[1]));
         if is_same && copies.len() > 1 {
@@ -123,7 +123,7 @@ impl Alike {
             weight: 1.0 + 0.15 * t.channels[0].len() as f64,
         }).collect();
         let mut hands: BTreeMap<(&str, Option<u32>), Vec<u32>> = BTreeMap::new();
-        for (i, _) in parts.iter().enumerate().filter(|(_, p)| is_for_hands(p)) {
+        for (i, _) in parts.iter().enumerate().filter(|(_, p)| is_for_hands(p) && p.wish.is_none()) {
             let mate: Option<Mate> = mates[i];
             // The other channels look the same.
             if mate.is_none_or(|m| m.channel == 0) {

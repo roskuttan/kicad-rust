@@ -24,6 +24,7 @@ Goal: very accurate, no LLM, one click without setup. Report numbers honestly, a
 - Metal shields (`shield.rs`), both sides if the outline given is too small (`FULL`, `LIGHT` in `problem.rs`), and footprints that draw the outline of the board: [whole-boards](whole-boards.md). Boards of other kinds are the best test: KiCad's demos showed none of these.
 - Names are placed so that nobody takes them for those of other parts with the same letters (`MISTAKEN` in `labels.rs`): [printed-names](printed-names.md).
 - Round boards, the smallest board, and whether the parts fit on a drawn one: [layouts](layouts.md).
+- Places and heights that a person decides: [fixed-places](fixed-places.md).
 - Ideas, not started: names placed alike in channels, room in a drawn outline for a connector's notch, more parallel work in the last steps on large boards, the holes that hold an M.2 card.
 
 ## Design

@@ -6,6 +6,7 @@
 
 mod body;
 mod find;
+mod heights;
 mod look;
 mod made;
 mod parts;
@@ -15,6 +16,7 @@ mod stack;
 
 pub use body::{Body, Face, Hole, Mesh};
 pub use find::Finder;
+pub use heights::{Height, heights};
 pub use look::Look;
 pub use parts::{Part, Room, Source};
 pub use place::Place;
