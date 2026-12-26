@@ -1,6 +1,7 @@
 //! Makes a board of a schematic, or brings one up to date, with all parts placed and connected.
 
 use crate::doubts::{About, Doubt, count, doubts};
+use crate::mend::mend;
 use crate::ready::{marked, ready};
 use ecad_arrange::{Options, place_and_route_with};
 use ecad_autoroute::route;
@@ -71,7 +72,8 @@ pub fn build_with(
     let mut layers = None;
     let nodes = board.footprints.iter().map(|f| f.node);
     let new: HashSet<NodeId> = nodes.filter(|n| !there.contains(n)).collect();
-    if !new.is_empty() {
+    let is_changed = !new.is_empty();
+    if is_changed {
         (wish.show)(&board);
         let only = (!there.is_empty()).then_some(new);
         let ready = ready(board, &Drawn::of(design), there.is_empty())?;
@@ -97,6 +99,9 @@ pub fn build_with(
     watch.begin("filling the copper areas");
     let poured = ecad_fill::refill(board.clone());
     board.edit("Fill zones", |e| poured.store(e))?;
+    if is_changed && let Some(better) = mend(&board)? {
+        board = better;
+    }
 
     watch.begin("checking the board");
     let missing = missing_parts(&update);

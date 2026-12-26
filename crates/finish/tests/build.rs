@@ -130,3 +130,46 @@ fn a_board_with_a_ground_gets_it_on_both_sides() {
         assert!(!z.fills.is_empty());
     }
 }
+
+#[test]
+fn a_pad_that_hangs_on_one_bridge_is_joined_better() {
+    let track = |n: u32, a: &str, b: &str| {
+        format!(r#"(segment (start {a}) (end {b}) (width 0.2) (layer "F.Cu") (net "S") (uuid "00000000-0000-0000-0000-{n:012}"))"#)
+    };
+    let area = |layer: &str| {
+        format!(
+            r#"(zone (net "GND") (layer "{layer}") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.25)
+            (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy 0 0) (xy 20 0) (xy 20 20) (xy 0 20))))"#
+        )
+    };
+    let pad = |name: &str, x: i32| {
+        format!(
+            r#"(footprint "T:{name}" (layer "F.Cu") (at {x} 10) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS"))
+            (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND")))"#
+        )
+    };
+    let text = format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (general (thickness 1.6))
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+        (gr_rect (start 0 0) (end 20 20) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+        {} {} {} {} {} {} {})"#,
+        pad("A", 5),
+        pad("B", 15),
+        track(1, "4.2 9", "4.2 11"),
+        track(2, "4.2 11", "5.8 11"),
+        track(3, "5.8 11", "5.8 9"),
+        area("F.Cu"),
+        area("B.Cu"),
+    );
+    let mut board = Board::parse(&text).unwrap();
+    let poured = ecad_fill::refill(board.clone());
+    board.edit("Fill zones", |e| poured.store(e)).unwrap();
+    let weak = |b: &Board| {
+        let all = ecad_drc::check(b.clone(), false).findings;
+        all.iter().filter(|f| f.kind == ecad_drc::Kind::StarvedThermal).count()
+    };
+    assert_eq!(weak(&board), 1);
+    let better = ecad_finish::mend(&board).unwrap().expect("there is room above it");
+    assert_eq!(weak(&better), 0);
+    assert_eq!((better.tracks.len(), better.vias.len()), (4, 1));
+}

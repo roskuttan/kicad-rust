@@ -447,6 +447,12 @@ impl Edit<'_> {
         set_value(&mut self.board.doc, within, "width", &format_mm(width))
     }
 
+    /// Copper areas are not to join this pad, though it is on their net.
+    pub fn keep_areas_off(&mut self, pad: NodeId) -> Result<(), EditError> {
+        self.touch(pad)?;
+        set_value(&mut self.board.doc, pad, "zone_connect", "0")
+    }
+
     pub fn set_layer(&mut self, node: NodeId, layer: Layer) -> Result<(), EditError> {
         self.touch(node)?;
         let name = self.layer_name(layer);
