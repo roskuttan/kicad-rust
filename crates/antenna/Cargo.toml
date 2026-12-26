@@ -1,0 +1,24 @@
+[package]
+name = "ecad-antenna"
+description = "Antennas made of the copper of a board: where they are, and what a network analyzer would see of them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-advice.workspace = true
+ecad-board.workspace = true
+ecad-fields.workspace = true
+ecad-geom.workspace = true
+ecad-intent.workspace = true
+ecad-poly.workspace = true
+ecad-roles.workspace = true
+ecad-rules.workspace = true
+ecad-shape.workspace = true
+ecad-signal.workspace = true
+ecad-sim.workspace = true
+ecad-wave.workspace = true
+
+[lints]
+workspace = true

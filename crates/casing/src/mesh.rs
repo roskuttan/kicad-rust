@@ -283,6 +283,15 @@ impl Mesh {
         }
     }
 
+    /// Takes over surfaces that are seen from the other side.
+    pub fn inside_out(&mut self, mut other: Mesh) {
+        for p in &mut other.pieces {
+            p.normals.iter_mut().for_each(|n| *n = n.map(|c| -c));
+            p.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+        }
+        self.add(other, |p| p);
+    }
+
     /// A ball of solder, flat where it is melted on.
     pub fn ball(&mut self, at: P2, radius: f32, height: f32, material: Material) {
         const N: usize = 10;

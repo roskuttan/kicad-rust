@@ -328,6 +328,7 @@ mod tests {
             opacity: 1.0,
             room: Room { place: Place::default(), min: [0.0; 3], max: [1.0; 3] },
             is_left_out: false,
+            is_guess: false,
         };
         space.parts = vec![part(file.clone()), part(file.clone()), part(folder.join("b.wrl"))];
         let kept = folder.join("kept");

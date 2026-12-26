@@ -22,6 +22,7 @@
 - Checked on 2026-12-26 with KiCad 11.0.0, boards made with Shift F8 and saved: ecc83 (11 s), complex_hierarchy (28 s), StickHub (66 s) and the four-layer CM5 carrier (120 s) no errors, pic_programmer (25 s) one: the pads of its solder jumper are closer than its own net class asks for. None has open connections.
 - "Your board is ready to make" also needs a schematic that has no quarrel with the board, such as pins without a pad.
 - Shift M also routes: every layout is tried by the router (`ecad_arrange::try_out`), best first, with its tracks. So F8, Shift M gives a routed board; Shift W is only for what is left.
+- On a board that has tracks already, Shift M changes nothing by itself: the board stays, stands as "Yours" at the top of the list, and one click leads to another layout and back. Edge, holes, connectors and drawn texts stay in all of them. Each says what is wrong with it (`ecad_finish::doubts`, worked out in the background with the copper filled anew) and how much track goes for it.
 - `lay.rs` (Shift M: place all parts, up to 3 layouts), `usual.rs` (Shift U: usual footprints; list of usual parts in the side panel), `mini.rs` (small drawings of boards), `hand.rs` (arrow keys move a cross or the selection, Ctrl to the next pin, Enter clicks).
 - Same key for the same idea in both halves: W wire and track, Shift W route all, T text, Shift L lock, Shift D arc.
 - The checks of `ecad-drc` are the stage "Check" on the way (PR 99).

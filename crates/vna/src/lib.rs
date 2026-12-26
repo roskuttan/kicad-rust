@@ -1,0 +1,11 @@
+//! A network analyzer for boards that are not built yet. It is joined to any two pads, or to an antenna, and
+//! shows what a real one would: how much comes back, how much gets through, and which parts would make it
+//! better.
+
+mod chart;
+mod fit;
+mod setup;
+
+pub use chart::{Curve, picture};
+pub use fit::{Fit, Fitted, Part, Spot, fit};
+pub use setup::{Fault, Load, Radio, Way, as_measured, radio, way};

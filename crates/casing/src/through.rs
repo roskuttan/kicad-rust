@@ -34,6 +34,63 @@ pub struct Header {
     pub pins: [u32; 2],
 }
 
+/// What a pin header is put into: a strip of plastic with springs in it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Strip {
+    pub height: f32,
+    /// The side of the pins that go in.
+    pub pin: f32,
+    pub pitch: f32,
+    /// Across and along: `1 x 6`.
+    pub pins: [u32; 2],
+}
+
+impl Strip {
+    pub(crate) fn build(&self, m: &mut Mesh) {
+        let p = self.pitch / 2.0;
+        let more = [0, 1].map(|i| (self.pins[i] as f32 - 1.0) * self.pitch);
+        let middle = [more[0] / 2.0, -more[1] / 2.0];
+        let half = [0, 1].map(|i| more[i] / 2.0 + p - 0.02);
+        let shape = Outline::rounded(middle, half, 0.0);
+        let steps = [edge(0.0, 0.0), edge(0.0, self.height - 0.1), edge(0.1, self.height)];
+        m.wall(&shape, &steps, BLACK);
+        m.face(&shape, 0.0, &[], 0.0, false, BLACK);
+        // Wide at the top, so that a pin finds its way.
+        let (wide, narrow) = (0.80 * self.pin, 0.62 * self.pin);
+        let deep = self.height - 1.1 * self.pitch;
+        let places = (0..self.pins[1]).flat_map(|r| (0..self.pins[0]).map(move |c| (c, r)));
+        let at = |(c, r): (u32, u32)| [c as f32 * self.pitch, -(r as f32) * self.pitch];
+        let holes: Vec<Outline> =
+            places.clone().map(|p| Outline::rounded(at(p), [wide; 2], 0.0)).collect();
+        m.face(&shape, 0.1, &holes.iter().collect::<Vec<_>>(), self.height, true, BLACK);
+        let leg = 0.36 * self.pin;
+        for place in places {
+            let at = at(place);
+            let mut hole = Mesh::default();
+            let outer = Outline::rounded(at, [wide; 2], 0.0);
+            let slope = wide - narrow;
+            hole.wall(
+                &outer,
+                &[edge(slope, deep), edge(slope, self.height - 0.35), edge(0.0, self.height)],
+                BLACK,
+            );
+            m.inside_out(hole);
+            m.face(&outer, slope, &[], deep, true, BLACK);
+            // Two springs that hold the pin between them.
+            for side in [-1.0, 1.0] {
+                let spring = Outline::rounded(
+                    [at[0] + side * (narrow - 0.05), at[1]],
+                    [0.045, 0.6 * narrow],
+                    0.0,
+                );
+                m.block(&spring, &[edge(0.0, deep), edge(0.0, self.height - 0.55)], GOLD);
+            }
+            let pin = Outline::rounded(at, [0.7 * self.pin, leg], 0.0);
+            m.block(&pin, &[edge(0.1, -BELOW), edge(0.0, 0.2 - BELOW), edge(0.0, 0.01)], GOLD);
+        }
+    }
+}
+
 impl Dual {
     pub(crate) fn build(&self, m: &mut Mesh, marking: &[&str]) {
         let (thick, low) = (self.lead_thickness, self.standoff);

@@ -2,7 +2,7 @@
 
 use crate::tip::{Basis, Fix, Level, Mark, Tip};
 use ecad_geom::{Pt, format_mm};
-use ecad_schematic::{Component, Design, Net, Nets, Node, PinKind, Power, unescape};
+use ecad_schematic::{Component, Design, Item, Net, Nets, Node, PinKind, Power, unescape};
 use std::collections::HashMap;
 
 /// More tips of one kind than this say the same thing over and over.
@@ -39,6 +39,25 @@ impl<'a> Places<'a> {
         self.pins.get(&(n.reference.as_str(), n.pin.clone())).copied()
     }
 
+    /// The values of the power symbols on a net.
+    fn powers<'b>(&'b self, net: &'b Net) -> impl Iterator<Item = &'b str> {
+        net.items.iter().filter_map(|(_, item)| {
+            let Item::Pin { part, .. } = *item else { return None };
+            let part = &self.design.parts[part as usize];
+            let lib = self.design.page(part.sheet).lib(self.design.symbol(part))?;
+            (lib.power != Power::No).then_some(part.value.as_str())
+        })
+    }
+
+    /// Somebody says that power comes in here.
+    fn is_flagged(&self, net: &Net) -> bool {
+        self.powers(net).any(|v| v == "PWR_FLAG")
+    }
+
+    fn has_power_symbol(&self, net: &Net) -> bool {
+        self.powers(net).any(|v| v != "PWR_FLAG")
+    }
+
     /// Points a tip at a pin.
     fn point(&self, tip: Tip, n: &Node) -> Tip {
         let Some((part, at)) = self.of(n) else { return tip };
@@ -64,7 +83,7 @@ pub(crate) fn open_points(design: &Design, nets: &Nets) -> Vec<Tip> {
     let places = Places::new(design);
     let mut tips = unnamed(design);
     tips.extend(nets.all.iter().filter_map(|n| fight(n, &places)));
-    tips.extend(nets.all.iter().filter_map(|n| unfed(n, &places)));
+    tips.extend(nets.all.iter().filter_map(|n| unfed(n, nets, &places)));
     let open = nets.all.iter().filter_map(is_open_pin);
     tips.extend(open.take(MOST).map(|n| open_pin(n, &places)));
     tips.extend(bridged(design, nets));
@@ -105,18 +124,32 @@ fn fight(net: &Net, places: &Places) -> Option<Tip> {
 }
 
 /// A supply that parts take from, but nothing gives to.
-fn unfed(net: &Net, places: &Places) -> Option<Tip> {
+fn unfed(net: &Net, nets: &Nets, places: &Places) -> Option<Tip> {
     let taker = net.nodes.iter().find(|n| n.kind == PinKind::PowerIn)?;
     if net.nodes.iter().any(|n| n.no_connect) || is_open_pin(net).is_some() {
         // It is not used, or an open pin, which says more.
         return None;
     }
     // Anything but a capacitor or resistor may bring power in: a connector, a battery, a coil.
+    let is_kind = |n: &Node, stem| is_stem(&n.reference, stem);
     let gives = |n: &Node| {
-        let only_helps = ["C", "R"].iter().any(|stem| is_stem(&n.reference, stem));
+        let only_helps = is_kind(n, "C") || is_kind(n, "R");
         n.kind == PinKind::PowerOut || (n.kind != PinKind::PowerIn && !only_helps)
     };
-    if net.nodes.iter().any(gives) {
+    if places.is_flagged(net) || net.nodes.iter().any(gives) {
+        return None;
+    }
+    // Small currents are often taken through a resistor, from a net that is a supply itself. Any
+    // other net at a resistor is a signal that is only pulled up.
+    let is_supply = |n: &Net| {
+        let is_one = places.has_power_symbol(n) || n.nodes.iter().any(|n| n.kind == PinKind::PowerIn);
+        places.is_flagged(n) || (is_one && n.nodes.iter().any(gives))
+    };
+    let beyond = |r: &Node| {
+        let is_other = |n: &Node| n.reference == r.reference && n.pin != r.pin;
+        nets.all.iter().filter(|n| !std::ptr::eq(*n, net)).find(|n| n.nodes.iter().any(is_other))
+    };
+    if net.nodes.iter().filter(|n| is_kind(n, "R")).filter_map(beyond).any(is_supply) {
         return None;
     }
     let name = short(&net.name);

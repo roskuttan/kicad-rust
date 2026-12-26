@@ -108,6 +108,5 @@ fn has_outline(board: &Board) -> bool {
 }
 
 fn has_stack(board: &Board) -> bool {
-    let doc = &board.doc;
-    doc.find(doc.root(), "setup").is_some_and(|s| doc.find(s, "stackup").is_some())
+    ecad_board::has_chosen_stack(&board.doc)
 }
