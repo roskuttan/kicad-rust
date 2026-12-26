@@ -4,6 +4,7 @@ use crate::person::Person;
 use ecad_app::app::Command;
 use ecad_app::document::Document;
 use ecad_app::input::{Event, Key};
+use ecad_app::question::Next;
 use ecad_board::Board;
 use ecad_outline::{Form, Kind, find};
 
@@ -173,4 +174,24 @@ fn a_drawing_that_is_none_is_refused_in_words() {
     assert!(p.app.drawing_shown().is_none());
     assert!(p.app.notice.as_ref().unwrap().text.ends_with("The drawing has no lines"));
     let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn a_shape_stays_on_the_board_when_the_schematic_comes_to_the_front() {
+    let (_, dir) = Person::with_schematic("shape-and-pages");
+    let file = dir.join("test.kicad_pcb");
+    std::fs::write(&file, PARTS.replace("EDGE", EDGE)).unwrap();
+    let mut p = Person::at(Document::open(&file).unwrap());
+    p.app.meet(Document::open(&dir.join("test.kicad_sch")).unwrap());
+    p.presses(Key::Letter('o'));
+    p.app.choose_shape(Kind::Circle);
+    p.app.leave(Next::Open(dir.join("test.kicad_sch")));
+    p.wait(0.05);
+    assert!(p.doc().is_schematic());
+    p.presses(Key::Enter);
+    p.app.take_shape();
+    assert!(!p.doc().is_unsaved());
+    p.app.run(Command::Switch);
+    assert_eq!(shape(&p).as_deref(), Some("60x40"));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
