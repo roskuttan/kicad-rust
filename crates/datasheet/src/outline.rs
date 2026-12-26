@@ -36,7 +36,15 @@ impl Outline {
     /// An answer for the form, such as `3.8..3.9..4 x 4.8..5`.
     pub fn answer(&self, key: &str) -> String {
         if key == "pins" {
-            return self.pins.to_string();
+            let four = matches!(self.form, Form::FourSides | Form::NoLeadFour);
+            return match (four, self.sizes.get("body").map(Vec::as_slice), self.sizes.get("pitch"))
+            {
+                (true, Some([across, down]), Some(p)) => {
+                    let (left, top) = in_rows(self.pins, across, down, p[0].nominal);
+                    if left == top { self.pins.to_string() } else { format!("{left} x {top}") }
+                }
+                _ => self.pins.to_string(),
+            };
         }
         let write = |s: &Size| format!("{:.4}..{:.4}..{:.4}", s.min, s.nominal, s.max);
         let all: Vec<String> = self
@@ -50,9 +58,19 @@ impl Outline {
     }
 }
 
+/// How many of the pins are at the left and at the top of a part with four sides. A longer side
+/// has as many more as fit into what it is longer.
+fn in_rows(pins: u32, across: &Size, down: &Size, pitch: f64) -> (u32, u32) {
+    let more = ((down.nominal - across.nominal) / pitch).round();
+    let left = ((f64::from(pins) / 2.0 + more) / 2.0).round() as u32;
+    let left = left.min(pins / 2);
+    (left, pins / 2 - left)
+}
+
 /// The number in `5.00 BSC`, `0.20 REF`, `-`.
 pub fn number(text: &str) -> Option<f64> {
     let first = text.split_whitespace().next()?;
+    let first = ["BSC", "REF"].iter().find_map(|e| Some(first.split_once(e)?.0)).unwrap_or(first);
     let t = first.trim_matches(|c: char| "()*".contains(c));
     let is_plain = t.bytes().all(|b| b.is_ascii_digit() || b == b'.');
     if t.is_empty() || !is_plain {
@@ -93,7 +111,8 @@ fn unit(text: &str) -> Option<f64> {
 
 /// A size from what is given of its limits. `A1` is the gap below, which can be nothing.
 pub fn size(name: &str, min: Option<f64>, nominal: Option<f64>, max: Option<f64>) -> Option<Size> {
-    let size = match (min, nominal, max) {
+    let round = |v: Option<f64>| v.map(|v| (v * 1e4).round() / 1e4);
+    let size = match (round(min), round(nominal), round(max)) {
         (Some(a), Some(n), Some(b)) => Size::new(a, n, b),
         (Some(a), None, Some(b)) => Size::between(a, b),
         (None, Some(n), Some(b)) => Size::new((2.0 * n - b).max(0.0), n, b),
@@ -147,7 +166,10 @@ fn letters(t: &Table) -> Option<BTreeMap<String, Size>> {
 }
 
 /// Names of families, longer ones first, and words that mean them.
-const FAMILIES: [(&str, Form); 37] = [
+const FAMILIES: [(&str, Form); 40] = [
+    ("BGA", Form::Balls),
+    ("LGA", Form::Balls),
+    ("CSP", Form::Balls),
     ("HTSSOP", Form::TwoSides),
     ("HVSSOP", Form::TwoSides),
     ("TSSOP", Form::TwoSides),
@@ -247,7 +269,8 @@ pub fn lines(page: &Page) -> Vec<(f64, String)> {
 }
 
 /// How far the body and the leads of well known packages go across, in millimetres.
-const KNOWN: [(&[&str], f64, f64); 14] = [
+const KNOWN: [(&[&str], f64, f64); 15] = [
+    (&["SSOP"], 6.1, 8.1),
     (&["SSOP"], 4.4, 6.4),
     (&["TSSOP", "SSOP"], 1.25, 2.1),
     (&["TSSOP", "SSOP"], 1.6, 2.8),
@@ -280,8 +303,15 @@ pub fn meaning(
         doubts.push("the pitch has wide limits".to_owned());
     }
     out.insert("pitch", vec![Size::exact(pitch.nominal)]);
+    let square = Size::exact(1.0);
     let in_row = if matches!(form, Form::FourSides | Form::NoLeadFour) {
-        pins / 4
+        // The first pin is on a longer side, whichever letter that has.
+        let names: [&[&str]; 2] =
+            if form == Form::FourSides { [&["E1"], &["D1"]] } else { [&["E"], &["D"]] };
+        let [across, down] = names.map(|n| get(n).unwrap_or(square));
+        let (across, down) =
+            if across.nominal > down.nominal { (down, across) } else { (across, down) };
+        in_rows(pins, &across, &down, pitch.nominal).0
     } else {
         pins.div_ceil(2)
     };
@@ -294,16 +324,36 @@ pub fn meaning(
     if let Some(gap) = get(&["A1"]) {
         out.insert("gap", vec![gap]);
     }
-    let length = get(&["L", "Lp"])?;
+    if form == Form::Balls {
+        let (across, down) = (get(&["D"])?, get(&["E"])?);
+        out.insert("body", vec![across, down]);
+        out.insert("ball", vec![width]);
+        // From an edge to the first ball.
+        for (body, edge) in [(across, get(&["ZD", "SD"])), (down, get(&["ZE", "SE"]))] {
+            let Some(edge) = edge else { continue };
+            let steps = (body.nominal - 2.0 * edge.nominal) / pitch.nominal;
+            if (steps - steps.round()).abs() > 0.15 {
+                doubts.push(format!("no whole number of balls fits along {}", body.nominal));
+            }
+        }
+        return Some((out, doubts));
+    }
+    let length = get(&["Lp", "L"])?;
     let middle = get(&["D2", "D1P"]).zip(get(&["E2", "E1P"]));
     match form {
         Form::TwoSides | Form::FourSides => {
-            let (body, span, along_span);
+            let (mut body, mut span, mut along_span);
             if form == Form::FourSides {
                 body = get(&["E1"])?;
                 span = get(&["E", "HE"])?;
                 along_span = get(&["HD"]).or(Some(along));
                 along = get(&["D1"])?;
+                if let Some(s) = &mut along_span
+                    && body.nominal > along.nominal
+                {
+                    std::mem::swap(&mut body, &mut along);
+                    std::mem::swap(&mut span, s);
+                }
             } else {
                 // `E` is the body where another letter is there for the leads.
                 let wide =

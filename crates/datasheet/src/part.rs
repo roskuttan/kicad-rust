@@ -153,9 +153,7 @@ fn fit<'a>(drawn: &Pinout, lists: &'a [PinList], used: &[&PinList]) -> Option<&'
         drawn
             .pins
             .iter()
-            .filter(|(n, name)| {
-                l.pins.iter().any(|p| p.number == n.to_string() && is_same(p, name))
-            })
+            .filter(|(n, name)| l.pins.iter().any(|p| p.number == *n && is_same(p, name)))
             .count()
     };
     // Packages can be alike. Then each drawing has a table of its own.
@@ -211,12 +209,11 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
         let rows: &[RawPin] = list.map_or(&[], |l| &l.pins);
         let mut pins: Vec<(Pin, Sure)> = Vec::new();
         for (number, drawn) in &d.pins {
-            let number = number.to_string();
-            let row = rows.iter().find(|p| p.number == number);
+            let row = rows.iter().find(|p| p.number == *number);
             pins.push(match row {
-                Some(row) if drawn.is_empty() => (from_row(&number, row), Sure::OnlyTable),
+                Some(row) if drawn.is_empty() => (from_row(number, row), Sure::OnlyTable),
                 Some(row) if is_same(row, drawn) => {
-                    let mut pin = from_row(&number, row);
+                    let mut pin = from_row(number, row);
                     if pin.name.ends_with('x') {
                         pin.name = clean(drawn);
                     }
@@ -225,11 +222,11 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
                 Some(row) => {
                     // A drawing can't mix up numbers as easily as a list such as `15-20, 1, 2`.
                     let named = rows.iter().find(|r| is_same(r, drawn));
-                    let pin = named.map(|r| from_row(&number, r));
-                    let pin = pin.unwrap_or_else(|| Pin::new(&number, &clean(drawn)));
+                    let pin = named.map(|r| from_row(number, r));
+                    let pin = pin.unwrap_or_else(|| Pin::new(number, &clean(drawn)));
                     (pin, Sure::Differ(row.name.clone()))
                 }
-                None => by_name(told, &number, drawn),
+                None => by_name(told, number, drawn),
             });
         }
         if let Some(l) = list {
@@ -253,14 +250,18 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
             package = package_of(&l.heading);
         }
         let title = d.title.clone();
-        let part =
-            Part { package, title, pins, sides: Some(d.sides), pages: vec![d.page], metal: None };
+        // A grid of balls has none at the sides.
+        let sides = (d.sides != [0; 4]).then_some(d.sides);
+        let part = Part { package, title, pins, sides, pages: vec![d.page], metal: None };
         // The same part is often drawn again.
         if !out.iter().any(|p| p.sides == part.sides && names_of(p) == names_of(&part)) {
             out.push(part);
         }
     }
-    for l in lists.iter().filter(|l| l.is_whole() && !used.iter().any(|u| std::ptr::eq(*u, *l))) {
+    for l in lists
+        .iter()
+        .filter(|l| (l.is_whole() || l.is_grid()) && !used.iter().any(|u| std::ptr::eq(*u, *l)))
+    {
         let mut pins: Vec<(Pin, Sure)> =
             l.pins.iter().map(|p| (from_row(&p.number, p), Sure::OnlyTable)).collect();
         pins.sort_by_key(|p| p.0.number.parse::<u32>().unwrap_or(u32::MAX));
@@ -279,7 +280,7 @@ fn names_of(p: &Part) -> Vec<String> {
 pub fn read(pages: &[crate::Page]) -> Vec<Part> {
     let (lists, told) = crate::pins::read(pages);
     let drawings: Vec<Pinout> =
-        pages.iter().enumerate().flat_map(|(i, p)| crate::pinout::read(p, i + 1)).collect();
+        pages.iter().enumerate().flat_map(|(i, p)| crate::pinout::all(p, i + 1)).collect();
     let mut out = parts(&lists, &told, &drawings);
     let text = metal_text(pages);
     for part in &mut out {

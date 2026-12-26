@@ -9,8 +9,12 @@ use std::collections::BTreeMap;
 /// Written by the example `book`.
 const BOOK: &str = include_str!("book.txt");
 
-const KEYS: [&str; 10] =
-    ["body", "span", "between", "pitch", "width", "lead", "thick", "gap", "height", "pad"];
+/// Read by eye, because the letters in these drawings are only lines. Where it says 2, the standard
+/// JEDEC MS-026 has the same sizes.
+const SEEN: &str = include_str!("seen.txt");
+
+const KEYS: [&str; 11] =
+    ["body", "span", "between", "pitch", "width", "lead", "thick", "gap", "height", "pad", "ball"];
 
 /// A line: the code, how many sheets say the same, the pins, and the sizes.
 pub fn write(o: &Outline, sheets: usize) -> String {
@@ -72,7 +76,7 @@ fn read(line: &str) -> Option<Outline> {
 
 /// The package with this code, if a data sheet told its sizes before.
 pub fn find(code: &str) -> Option<Outline> {
-    BOOK.lines().find(|l| l.split(' ').next() == Some(code)).and_then(read)
+    BOOK.lines().chain(SEEN.lines()).find(|l| l.split(' ').next() == Some(code)).and_then(read)
 }
 
 /// Compares a package with what other sheets say about the same code.

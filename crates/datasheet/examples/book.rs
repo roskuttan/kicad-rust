@@ -3,19 +3,45 @@
 
 use ecad_datasheet::book;
 use ecad_datasheet::outline::Outline;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let file = args.next().ok_or("BOOK.txt FILE.pdf...")?;
+    let files: Vec<String> = args.collect();
+    // How many sheets name a code, and the sizes that they give for it.
+    let mut named: BTreeMap<String, usize> = BTreeMap::new();
     let mut all: BTreeMap<String, Vec<(String, Outline)>> = BTreeMap::new();
-    for f in args {
-        let Ok(pages) = ecad_datasheet::read(std::fs::read(&f)?) else { continue };
-        let sheet = f.rsplit('/').next().unwrap_or(&f).to_owned();
-        for o in ecad_datasheet::outline::read(&pages) {
-            if !o.code.is_empty() {
-                all.entry(o.code.clone()).or_default().push((sheet.clone(), o));
-            }
+    let next = AtomicUsize::new(0);
+    let read = || {
+        let mut found = Vec::new();
+        while let Some(f) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let Some(pages) = std::fs::read(f).ok().and_then(|d| ecad_datasheet::read(d).ok())
+            else {
+                continue;
+            };
+            let words = pages.iter().flat_map(|p| &p.words);
+            let codes: BTreeSet<String> = words
+                .map(|w| w.text.trim_matches(['(', ')', ',', '.']))
+                .filter(|w| ecad_datasheet::jeita::own_code(w).is_some())
+                .map(str::to_owned)
+                .collect();
+            let sheet = f.rsplit('/').next().unwrap_or(f).to_owned();
+            found.push((sheet, codes, ecad_datasheet::outline::read(&pages)));
+        }
+        found
+    };
+    let found: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(read)).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+    });
+    for (sheet, codes, outlines) in found {
+        for code in codes {
+            *named.entry(code).or_default() += 1;
+        }
+        for o in outlines.into_iter().filter(|o| !o.code.is_empty()) {
+            all.entry(o.code.clone()).or_default().push((sheet.clone(), o));
         }
     }
     let mut lines = Vec::new();
@@ -40,7 +66,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        named.remove(code);
         lines.push(book::write(best, same));
+    }
+    for (code, sheets) in &named {
+        println!("no sizes for {code}, named in {sheets} sheets");
     }
     println!("{} packages", lines.len());
     std::fs::write(file, lines.join("\n") + "\n")?;

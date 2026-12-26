@@ -97,13 +97,14 @@ fn names_of_title(pages: &[Page]) -> Vec<String> {
 
 /// Whether two names of packages can mean the same.
 fn is_family(one: &str, other: &str) -> bool {
-    const SAME: [&[&str]; 6] = [
+    const SAME: [&[&str]; 7] = [
         &["SOIC", "SOP", "HSOP"],
         &["QSOP", "SSOP"],
         &["MSOP", "VSSOP", "HVSSOP"],
         &["DFN", "TDFN", "WDFN", "UDFN", "ODFN", "WSON", "USON", "VSON"],
         &["QFN", "TQFN", "WQFN", "VQFN", "UQFN"],
         &["PDIP", "DIP", "CERDIP"],
+        &["BGA", "LGA", "CSP"],
     ];
     let is_flat = |f: &str| f.contains("QFP");
     one == other
@@ -122,6 +123,24 @@ fn families(package: &str) -> Vec<(&'static str, Form)> {
         }
     }
     out
+}
+
+/// Columns and rows of a grid of balls, and the places without one.
+fn grid(pins: &[Pin]) -> (String, String) {
+    let place = |number: &str| -> Option<(u32, u32)> {
+        let at = number.find(|c: char| c.is_ascii_digit())?;
+        let row = (0..60).find(|r| ecad_package::row_name(*r) == number[..at])?;
+        Some((row, number[at..].parse().ok()?))
+    };
+    let all: Vec<(u32, u32)> = pins.iter().filter_map(|p| place(&p.number)).collect();
+    let rows = all.iter().map(|p| p.0 + 1).max().unwrap_or(0);
+    let columns = all.iter().map(|p| p.1).max().unwrap_or(0);
+    let every = (0..rows).flat_map(|r| (1..=columns).map(move |c| (r, c)));
+    let empty: Vec<String> = every
+        .filter(|p| !all.contains(p))
+        .map(|(r, c)| format!("{}{c}", ecad_package::row_name(r)))
+        .collect();
+    (format!("{columns} x {rows}"), empty.join(" "))
 }
 
 fn doubts(part: &Part) -> Vec<String> {
@@ -176,7 +195,13 @@ fn ready(
         open.extend(o.doubts.iter().map(|d| format!("{package}: {d}")));
         let answers: Vec<(&str, String)> =
             o.form.fields().iter().map(|f| (f.key, o.answer(f.key))).collect();
-        let get = |key: &str| answers.iter().find(|a| a.0 == key).map_or("", |a| a.1.as_str());
+        // Which places of a grid have a ball follows from the pins.
+        let (grid, without) = grid(&pins);
+        let get = |key: &str| match (o.form, key) {
+            (Form::Balls, "pins") => grid.as_str(),
+            (Form::Balls, "without") => without.as_str(),
+            _ => answers.iter().find(|a| a.0 == key).map_or("", |a| a.1.as_str()),
+        };
         match ecad_casing::footprint(o.form, &o.family, density, get) {
             Ok(made) => {
                 if o.sizes.contains_key("pad") && !pins.iter().any(|p| p.number == "EP") {
@@ -247,7 +272,9 @@ pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
                 && (families.is_empty() || families.iter().any(|f| is_family(f.0, &o.family)))
                 && part.sides.is_none_or(|s| {
                     let four = matches!(o.form, Form::FourSides | Form::NoLeadFour);
-                    four == (s[1] > 0)
+                    let rows = o.answer("pins");
+                    let first = rows.split_once(" x ").and_then(|r| r.0.parse().ok());
+                    four == (s[1] > 0) && first.is_none_or(|n: usize| n == s[0])
                 })
         };
         let mut fitting: Vec<&Outline> = sizes.iter().filter(fits).collect();

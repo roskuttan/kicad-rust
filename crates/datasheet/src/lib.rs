@@ -1,5 +1,6 @@
 //! Reads the pins and the package of a part out of its data sheet.
 
+pub mod balls;
 pub mod book;
 pub mod jeita;
 pub mod labels;
