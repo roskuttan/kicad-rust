@@ -81,6 +81,9 @@ struct Open {
     closing: bool,
     /// There was a picture.
     shown: bool,
+    /// Work in the background has sent something. The app reads that after it has laid out what is
+    /// shown, so only the picture after the next one has it.
+    heard: bool,
 }
 
 impl Shell {
@@ -166,6 +169,7 @@ impl Shell {
             clipboard: None,
             closing: false,
             shown: false,
+            heard: false,
         })
     }
 }
@@ -338,7 +342,7 @@ impl Open {
             input::Cursor::Cross => CursorIcon::Crosshair,
             input::Cursor::Text => CursorIcon::Text,
         });
-        if more {
+        if more | std::mem::take(&mut self.heard) {
             self.window.request_redraw();
         }
         self.app.next_change()
@@ -526,7 +530,7 @@ impl ApplicationHandler<Call> for Shell {
     fn user_event(&mut self, _: &ActiveEventLoop, call: Call) {
         let Some(open) = &mut self.open else { return };
         match call {
-            Call::Redraw => {}
+            Call::Redraw => open.heard = true,
             Call::Open(path) => {
                 open.choosing = false;
                 if !path.as_os_str().is_empty() {
