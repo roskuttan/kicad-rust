@@ -3,8 +3,6 @@
 use crate::add_parts::{self, Adding};
 use crate::advice::Advice;
 use crate::analyzer::Analyzer;
-use crate::jobs::Jobs;
-use crate::wanted::Wanted;
 use crate::around::Around;
 use crate::arrival::{self, Arrival};
 use crate::asked::Asked;
@@ -21,6 +19,7 @@ use crate::film::Watched;
 use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
+use crate::jobs::Jobs;
 use crate::keep::Noted;
 use crate::kept::Kept;
 use crate::lay::Layouts;
@@ -54,6 +53,7 @@ use crate::theme;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
 use crate::variants::Variants;
+use crate::wanted::Wanted;
 use crate::whole::Whole;
 use ecad_board::{Board, Layer, NetId};
 use ecad_compute::{Choice, Compute};
@@ -264,10 +264,7 @@ impl Command {
         use Command::*;
         matches!(self, Lock | Keep | Front | Back | Copper | Default | OnFront | OnBack | Outline)
             || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
-            || matches!(
-                self,
-                Track | Pair | Lengths | Route | NextLoose | Loose | Make | Fill
-            )
+            || matches!(self, Track | Pair | Lengths | Route | NextLoose | Loose | Make | Fill)
             || matches!(self, Simulate | Live | Analyzer | Wanted)
     }
 
@@ -1458,7 +1455,11 @@ impl App {
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
         let types = self.power.is_typing() || self.live.is_typing();
-        let types = types || self.types_length() || self.types_size() || self.analyzer.is_typing() || self.wanted.is_typing();
+        let types = types
+            || self.types_length()
+            || self.types_size()
+            || self.analyzer.is_typing()
+            || self.wanted.is_typing();
         let is_for_words = clipboard || !matches!(key, Key::Letter(l) if l != 'a');
         if types && self.palette.is_none() && (!mods.command || is_for_words) {
             return self.ui.input.keys.push(key);

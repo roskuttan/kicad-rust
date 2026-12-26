@@ -22,7 +22,8 @@ fn person(name: &str) -> (Person, PathBuf) {
 /// The nets that have tracks.
 fn laid(p: &Person) -> Vec<String> {
     let board = &p.doc().board;
-    let mut out: Vec<_> = board.tracks.iter().map(|t| board.nets[t.net.0 as usize].clone()).collect();
+    let mut out: Vec<_> =
+        board.tracks.iter().map(|t| board.nets[t.net.0 as usize].clone()).collect();
     out.sort();
     out.dedup();
     out

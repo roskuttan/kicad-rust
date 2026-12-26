@@ -263,7 +263,8 @@ impl App {
         if !std::ptr::eq(running.board.as_ptr(), Arc::as_ptr(&doc.board)) {
             self.auto.running = None;
             let keys = self.keys_for(Command::Route);
-            let text = format!("Routing has stopped, as the board was changed. {keys} begins again");
+            let text =
+                format!("Routing has stopped, as the board was changed. {keys} begins again");
             return self.tell(text, false);
         }
         // What is being drawn would be lost.
@@ -353,7 +354,7 @@ impl App {
             _ => {
                 let (length, vias) = (o.sum.length.abs(), o.sum.vias);
                 format!("{length:.0} mm of track, {vias} vias, {}", time(o.took))
-            },
+            }
         };
         self.ui.text(rest.cut_top(22.0), Side::Left, &facts, quiet);
         let mut more: Vec<(String, Color)> =
@@ -364,8 +365,13 @@ impl App {
         }
         match o.in_pads {
             0 => {}
-            1 => more.push(("One via is in a pad: the factory has to fill it.".into(), theme::TEXT)),
-            n => more.push((format!("{n} vias are in pads: the factory has to fill them."), theme::TEXT)),
+            1 => {
+                more.push(("One via is in a pad: the factory has to fill it.".into(), theme::TEXT))
+            }
+            n => more.push((
+                format!("{n} vias are in pads: the factory has to fill them."),
+                theme::TEXT,
+            )),
         }
         match &o.cost {
             Cost::None => {}

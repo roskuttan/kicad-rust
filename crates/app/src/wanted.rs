@@ -163,10 +163,8 @@ impl App {
         let [left, top, right, bottom] = self.insets();
         let corners = [[left, top], [w - right, h - bottom]].map(|p| self.camera.to_board(p));
         let far = f64::from(i32::MAX / 2);
-        let at = |[x, y]: [f64; 2]| Pt {
-            x: x.clamp(-far, far) as i32,
-            y: y.clamp(-far, far) as i32,
-        };
+        let at =
+            |[x, y]: [f64; 2]| Pt { x: x.clamp(-far, far) as i32, y: y.clamp(-far, far) as i32 };
         Rect::of(corners.map(at))
     }
 

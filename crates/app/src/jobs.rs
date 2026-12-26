@@ -42,13 +42,25 @@ const fn run(command: Command, title: &'static str, says: &'static str) -> Entry
 }
 
 const SCHEMATIC: &[Entry] = &[
-    run(Command::Part, "Place a part", "Search for LED, USB or anything else, and click where it goes"),
+    run(
+        Command::Part,
+        "Place a part",
+        "Search for LED, USB or anything else, and click where it goes",
+    ),
     run(Command::Wire, "Draw a wire", "Click on one pin, then on the other"),
-    run(Command::Around, "Draw what a chip needs", "Its capacitors and resistors, with their wires"),
+    run(
+        Command::Around,
+        "Draw what a chip needs",
+        "Its capacitors and resistors, with their wires",
+    ),
     run(Command::Power, "Place a power symbol", "Ground, 3V3 and other supplies"),
     run(Command::Label, "Name a net", "Wires with the same name belong together"),
     run(Command::Unused, "Mark a pin as unused", "It stays open on purpose"),
-    run(Command::Blocks, "Make or place a block", "A circuit to use again, such as a USB plug with all it needs"),
+    run(
+        Command::Blocks,
+        "Make or place a block",
+        "A circuit to use again, such as a USB plug with all it needs",
+    ),
     run(Command::Number, "Number the parts", "R? becomes R1, R2 and so on"),
     run(Command::Tidy, "Tidy up the page", "Parts and wires in good order"),
     run(Command::Signal, "Follow a signal", "Through all sheets, from its source to its end"),
@@ -67,20 +79,48 @@ const PLACE: &[Entry] = &[
         title: "Place only the selected parts",
         says: "All others stay where they are",
     },
-    run(Command::Whole, "Place and route in one go", "Places the parts, lays the tracks and checks the board"),
-    run(Command::Update, "Bring over what changed in the schematic", "New parts wait beside the board"),
+    run(
+        Command::Whole,
+        "Place and route in one go",
+        "Places the parts, lays the tracks and checks the board",
+    ),
+    run(
+        Command::Update,
+        "Bring over what changed in the schematic",
+        "New parts wait beside the board",
+    ),
     run(Command::Usual, "Choose the usual footprints", "For all parts that have none yet"),
-    run(Command::Outline, "Shape and size of the board", "Round, square or any other, also from a drawing of the case"),
+    run(
+        Command::Outline,
+        "Shape and size of the board",
+        "Round, square or any other, also from a drawing of the case",
+    ),
     run(Command::Keep, "Keep the selected part here", "All others go around it"),
-    run(Command::Compare, "Smaller, cheaper or cooler boards", "Makes some and shows them side by side"),
+    run(
+        Command::Compare,
+        "Smaller, cheaper or cooler boards",
+        "Makes some and shows them side by side",
+    ),
 ];
 
 const ROUTE: &[Entry] = &[
     run(Command::Route, "Route all connections", "Lays the tracks that are missing. Moves no part"),
-    run(Command::Wanted, "What I want of the tracks", "Layers, order, nets to leave alone. Nothing has to be set"),
-    run(Command::Track, "Lay a track by hand", "Click on a pad and lead the track to the other one"),
+    run(
+        Command::Wanted,
+        "What I want of the tracks",
+        "Layers, order, nets to leave alone. Nothing has to be set",
+    ),
+    run(
+        Command::Track,
+        "Lay a track by hand",
+        "Click on a pad and lead the track to the other one",
+    ),
     run(Command::Pair, "Lay a pair by hand", "Two lines side by side, as USB needs them"),
-    run(Command::Lengths, "Match the lengths of tracks", "For signals that have to arrive together"),
+    run(
+        Command::Lengths,
+        "Match the lengths of tracks",
+        "For signals that have to arrive together",
+    ),
     run(Command::Zone, "Fill an area with copper", "Mostly for ground"),
     run(Command::Fill, "Fill all copper areas again", "After tracks or parts have moved"),
     run(Command::NextLoose, "Go to the next open connection", "What is not joined yet"),
@@ -88,20 +128,32 @@ const ROUTE: &[Entry] = &[
 ];
 
 const CHECK: &[Entry] = &[
-    run(Command::Check, "Look for mistakes", "Distances, holes and connections, with a way to put them right"),
+    run(
+        Command::Check,
+        "Look for mistakes",
+        "Distances, holes and connections, with a way to put them right",
+    ),
     run(Command::Repair, "Repair mistakes", "All that the app can put right by itself"),
     run(Command::What, "What is this, and why?", "For the part, track or place under the pointer"),
     run(Command::Space, "See the board in 3D", "As it will look when it is made"),
 ];
 
 const SIMULATE: &[Entry] = &[
-    run(Command::Live, "Switch the board on and try it out", "Press its buttons, see its lights, measure its voltages"),
+    run(
+        Command::Live,
+        "Switch the board on and try it out",
+        "Press its buttons, see its lights, measure its voltages",
+    ),
     run(Command::Simulate, "Power and heat", "How warm it gets, and where voltage is lost"),
     run(Command::Analyzer, "Network analyzer", "Measures antennas, coils and fast lines"),
 ];
 
 const MAKE: &[Entry] = &[
-    run(Command::Make, "Make the files for the board house", "Copper, holes, mask and part places in one folder"),
+    run(
+        Command::Make,
+        "Make the files for the board house",
+        "Copper, holes, mask and part places in one folder",
+    ),
     run(Command::Space, "See the board in 3D", "As it will look when it is made"),
     run(Command::Print, "Print or export a PDF", "The schematic, or layers of the board"),
     run(Command::Variants, "Choose or make a variant", "The same board with other parts on it"),
@@ -311,7 +363,10 @@ impl App {
         let words = |tight: u8, s: &Shown| {
             let name = tight < 3 || is_current(s) || s.job == Job::More;
             let note = tight == 0 || tight == 1 && is_current(s);
-            (if name { s.job.name() } else { "" }, if note { s.note.clone() } else { String::new() })
+            (
+                if name { s.job.name() } else { "" },
+                if note { s.note.clone() } else { String::new() },
+            )
         };
         let sign = |s: &Shown| if s.job == Job::More { 8.0 } else { 26.0 };
         let width = |ui: &mut Ui, s: &Shown, (name, note): &(&str, String)| {
@@ -450,7 +505,8 @@ impl App {
         if left.is_some() {
             lines.insert(if is_urgent { 0 } else { own.len() }, None);
         }
-        let columns = if is_long { ((window.w - 24.0) / COLUMN).floor().clamp(1.0, 4.0) } else { 1.0 };
+        let columns =
+            if is_long { ((window.w - 24.0) / COLUMN).floor().clamp(1.0, 4.0) } else { 1.0 };
         let shown: Vec<(&str, Vec<Command>)> = if is_long {
             let doc = self.doc.as_ref();
             let fits = |all: &[Command]| all.iter().copied().filter(|c| c.fits(doc)).collect();

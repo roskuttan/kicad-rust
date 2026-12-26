@@ -183,8 +183,7 @@ impl Layouts {
 
     /// Whether the board of this version has its parts where we put all of them.
     pub(crate) fn made(&self, version: usize) -> bool {
-        self.is_all
-            && self.choice.as_ref().is_some_and(|c| c.version == version && !c.is_own())
+        self.is_all && self.choice.as_ref().is_some_and(|c| c.version == version && !c.is_own())
     }
 }
 
