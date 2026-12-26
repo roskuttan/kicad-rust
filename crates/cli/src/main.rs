@@ -10,6 +10,7 @@ mod erc;
 mod fab;
 mod files;
 mod fill;
+mod fix;
 mod import;
 mod info;
 mod intent;
@@ -166,6 +167,12 @@ ecad: tools for KiCad boards and schematics
       --gap MM                  how much smaller the board is than that line
       --unit NAME               what the drawing is in, if it says it wrongly: mm, cm, m, in, mil
   ecad shape DRAWING            the closed lines of a drawing, and which are the board and its holes
+  ecad fix FILE [PART WHERE...]  where you want a part, on every board made from this schematic, or on a BOARD:
+                                left, right, top or bottom edge, with the millimetres from its end if
+                                you like; middle; at X Y; front, back; turned ANGLE; or free
+  ecad heights FILE [front MM] [back MM]
+                                how tall parts may be on a side, and how tall they are. A rule area
+                                named \"max 5 mm\" says it for a place
   ecad layers SCHEMATIC [NUMBER]
                                 which copper layers the board should have, why, how a maker builds
                                 them, and what gets worse with fewer; also of a BOARD
@@ -275,6 +282,8 @@ fn main() -> ExitCode {
         ["variants", schematic, words @ ..] => variants::run(schematic, words),
         ["print", file, out, options @ ..] => print::run(file, out, options),
         ["make", schematic, options @ ..] => make::run(schematic, options),
+        ["fix", file, options @ ..] => fix::run(file, options),
+        ["heights", file, options @ ..] => fix::heights(file, options),
         ["layouts", schematic, options @ ..] => layouts::run(schematic, options),
         ["layers", path, options @ ..] => layers::run(path, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),

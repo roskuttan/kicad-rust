@@ -31,7 +31,7 @@ pub struct Facts {
     pub hole: Option<Nm>,
     pub thinnest: Option<Nm>,
     pub open: usize,
-    /// Places that break a rule.
+    /// Places that break a rule, and parts that are not where or as low as a person wants them.
     pub faults: usize,
     /// Tips about signals and supplies.
     pub tips: usize,
@@ -74,7 +74,7 @@ impl Facts {
             hole: board.vias.iter().map(|v| v.drill).min(),
             thinnest: board.tracks.iter().map(|t| t.width).min(),
             open,
-            faults: told().count() - open,
+            faults: told().count() - open + ecad_arrange::broken(board).len(),
             tips: tips.filter(|t| t.level != Level::Good).count(),
             warmth: warmth(board, roles),
         }

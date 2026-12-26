@@ -45,7 +45,7 @@ pub fn scatter(problem: &Problem, random: &mut Random) -> Vec<Place> {
             return p.home;
         }
         let at = bounds.min + pt((random.part() * w as f64) as Nm, (random.part() * h as f64) as Nm);
-        Place { at: on_grid(at), pose: (p.start.pose & 4) | random.below(4) as u8 }
+        Place { at: on_grid(at), pose: (p.home.pose & 4) | random.below(4) as u8 }
     };
     let mut places: Vec<Place> = problem.parts.iter().map(place).collect();
     problem.alike.scatter(&bounds, random, &mut places);

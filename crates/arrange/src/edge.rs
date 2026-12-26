@@ -107,6 +107,27 @@ impl EdgeWish {
         Some(EdgeWish { weight, is_facing: facing.is_some(), fronts: (0..8).map(pose).collect() })
     }
 
+    /// For a part that a person wants at one edge, given in quarter turns counterclockwise from the right.
+    /// If `pose` is given, it stands there in that one.
+    pub fn at(quarter: u8, pose: Option<u8>, facing: Option<Facing>, bounds: &Rect, middle: Pt, pins: usize) -> EdgeWish {
+        let mut wish = EdgeWish::new(Kind::Connector, facing, bounds, middle, pins).unwrap_or(EdgeWish {
+            weight: FACING,
+            is_facing: true,
+            fronts: vec![vec![Front { quarter, at: pt(0, 0), half: 0, extra: 0.0 }]; 8],
+        });
+        wish.weight = wish.weight.max(FACING);
+        wish.is_facing = true;
+        for (i, fronts) in wish.fronts.iter_mut().enumerate() {
+            let is_other = |f: &Front| f.quarter != quarter;
+            fronts.sort_by(|a, b| is_other(a).cmp(&is_other(b)).then(a.extra.total_cmp(&b.extra)));
+            fronts.truncate(1);
+            if is_other(&fronts[0]) || pose.is_some_and(|p| usize::from(p) != i) {
+                fronts[0].extra += WRONG;
+            }
+        }
+        wish
+    }
+
     /// What it costs a part to be at a place.
     pub fn cost(&self, region: &Region, place: Place) -> f64 {
         let far = |f: &Front| f.to_edge(region, place).abs() + f.extra;
@@ -125,6 +146,8 @@ impl EdgeWish {
 /// What a millimetre costs, before the pins are counted: they pull a connector to its chip.
 const FACING: f64 = 4.0;
 const REACHABLE: f64 = 0.7;
+/// So many millimetres away from its edge is a part that stands at another one than a person wants.
+const WRONG: f64 = 60.0;
 
 /// The direction that a number of quarter turns stands for. Up is towards smaller y.
 pub fn direction(quarter: u8) -> Pt {

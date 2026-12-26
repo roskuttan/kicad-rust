@@ -729,3 +729,94 @@ fn names_without_room_get_small_or_go() {
     let crowded = of(25, (10.0, 5.6));
     assert!(crowded.iter().filter(|n| !n.0).count() > 15, "{crowded:?}");
 }
+
+/// The same board with a field for some of its parts.
+fn with_fields(board: &Board, fields: &[(&str, &str, &str)]) -> Board {
+    let mut text = board.doc.write(Default::default());
+    for (part, name, value) in fields {
+        let at = text.find(&format!(r#"(property "Reference" "{part}""#)).unwrap();
+        text.insert_str(at, &format!(r#"(property "{name}" "{value}" (at 0 0) (layer "F.Fab") (hide yes)) "#));
+    }
+    Board::parse(text).unwrap()
+}
+
+#[test]
+fn parts_go_where_a_person_wants_them() {
+    let board = with_fields(&new_board(), &[
+        ("J1", wish::FIELD, "bottom edge 14"),
+        ("J2", wish::FIELD, "left edge"),
+        ("U1", wish::FIELD, "right"),
+        ("R1", wish::FIELD, "at 12 8 turned 90, back"),
+        ("H0", wish::FIELD, "middle"),
+    ]);
+    for form in [Form::Rectangle, Form::Round] {
+        let (mut board, options) = (board.clone(), Options { form, count: 1, room: 3.0, ..Options::default() });
+        let best = arrange(&board, Roles::of(&board), &options, &|_| true).remove(0);
+        assert!(best.no_room.is_empty(), "{form:?}");
+        let why = &best.moves.iter().find(|m| m.reference == "R1").unwrap().reason;
+        assert_eq!(why, "where it is wanted: at 12 8 back turned 90");
+        board.edit("Place", |e| best.apply(e)).unwrap();
+        assert_eq!(broken(&board), [], "{form:?}");
+        let edge = best.outline.unwrap().bounds;
+        assert_eq!(place(&board, "R1"), (edge.min + pt(12 * MM, 8 * MM), 90.0));
+        let r = board.footprints.iter().find(|f| f.reference() == "R1").unwrap();
+        assert_eq!(r.side, ecad_board::Layer::B_CU);
+        // Its opening looks down and to the left.
+        assert_eq!(place(&board, "J1").1, 0.0);
+        assert_eq!(place(&board, "J2").1, 270.0);
+        if form == Form::Rectangle {
+            assert_eq!(place(&board, "J1").0.x, edge.min.x + 14 * MM);
+        }
+    }
+}
+
+#[test]
+fn says_what_is_not_as_wanted() {
+    let mut board = with_fields(&board(), &[
+        ("J1", wish::FIELD, "left"), ("U1", wish::FIELD, "somewhere"), ("C1", wish::FIELD, "back"), ("C2", wish::FIELD, "at 90 5"),
+    ]);
+    let texts = |b: &Board| broken(b).into_iter().map(|b| b.text).collect::<Vec<_>>();
+    let before = texts(&board);
+    assert_eq!(before.len(), 4, "{before:?}");
+    let found = arrange(&board, Roles::of(&board), &Options { count: 1, ..Options::default() }, &|_| true);
+    board.edit("Place", |e| found[0].apply(e)).unwrap();
+    let after = texts(&board);
+    let [a, b] = &after[..] else { panic!("{after:?}") };
+    assert!(after.iter().any(|t| t.starts_with("The field Placement of U1 says \"somewhere\"")), "{a}");
+    assert!(after.iter().any(|t| t.starts_with("C2 is off the board")), "{b}");
+}
+
+#[test]
+fn tall_parts_keep_out_of_low_places() {
+    let area = r#"(zone (net 0) (net_name "") (layer "F.Cu") (name "max 3 mm") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)
+        (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))
+        (polygon (pts (xy 0 0) (xy 14 0) (xy 14 20) (xy 0 20))))"#;
+    let tall: Vec<String> = (1..=6).map(|i| format!("R{i}")).collect();
+    let fields: Vec<(&str, &str, &str)> = tall.iter().map(|r| (r.as_str(), "Height", "8")).collect();
+    let board = with_fields(&heap((24.0, 20.0), true, 24, area), &fields);
+    let (mut board, found) = placed(board);
+    assert!(found.no_room.is_empty());
+    let is_low = |b: &Board, name: &str| place(b, name).0.x < 15 * MM;
+    assert!(tall.iter().all(|r| !is_low(&board, r)));
+    assert!((7..=24).any(|i| is_low(&board, &format!("R{i}"))));
+    assert_eq!(broken(&board), []);
+    let (node, at) = (node(&board, "R1"), place(&board, "R1").0);
+    board.edit("Move", |e| e.translate(&[node], pt(5 * MM - at.x, 0))).unwrap();
+    assert_eq!(broken(&board)[0].text, "R1 is 8.0 mm tall, but only 3 mm are free on the front in that area");
+}
+
+#[test]
+fn what_is_too_tall_for_a_side_goes_to_the_other() {
+    let folder = std::env::temp_dir().join(format!("ecad-tall-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("b.kicad_pro"), r#"{"text_variables": {"MAX_HEIGHT_FRONT": "2 mm"}}"#).unwrap();
+    let text = with_fields(&heap((24.0, 20.0), true, 12, ""), &[("R3", "Height", "5 mm")]).doc.write(Default::default());
+    std::fs::write(folder.join("b.kicad_pcb"), text).unwrap();
+    let (board, found) = placed(Board::open(&folder.join("b.kicad_pcb")).unwrap());
+    let on_back = board.footprints.iter().filter(|f| f.side == ecad_board::Layer::B_CU);
+    assert_eq!(on_back.map(|f| f.reference()).collect::<Vec<_>>(), ["R3"]);
+    assert_eq!(broken(&board), []);
+    let why = &found.moves.iter().find(|m| m.reference == "R3").unwrap().reason;
+    assert!(why.starts_with("on the back as the front has room for only 2 mm, near R"), "{why}");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
