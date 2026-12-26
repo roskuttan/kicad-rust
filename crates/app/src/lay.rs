@@ -6,11 +6,12 @@ use crate::document::{Goal, Target};
 use crate::mini::Mini;
 use crate::theme;
 use crate::ui::{Area, Side, id, text};
-use ecad_arrange::{Options, Proposal, arrange, old_tracks, try_out};
+use ecad_arrange::{Options, Proposal, arrange, old_tracks, try_out_with};
 use ecad_autoroute::Outcome;
 use ecad_board::{Board, EditError};
 use ecad_compute::Compute;
-use ecad_roles::{Drawn, Roles};
+use ecad_finish::{Ready, marked, ready};
+use ecad_roles::Drawn;
 use ecad_sexpr::NodeId;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -53,7 +54,14 @@ struct Routed {
     vias: usize,
 }
 
-type Answer = Receiver<Result<Vec<Layout>, EditError>>;
+type Answer = Receiver<Result<Found, EditError>>;
+
+/// The layouts, the best one first.
+struct Found {
+    all: Vec<Layout>,
+    /// How many copper layers the board got and why, if it got more than usual.
+    layers: Option<String>,
+}
 
 struct Running {
     board: Weak<Board>,
@@ -86,6 +94,7 @@ struct Choice {
     /// Shown until the board changes.
     version: usize,
     all: Vec<Layout>,
+    layers: Option<String>,
     chosen: usize,
     /// Somebody chose it, so it stays the chosen one.
     is_picked: bool,
@@ -111,35 +120,33 @@ pub(crate) struct Layouts {
     choice: Option<Choice>,
 }
 
-/// The board with its parts in their places, and with these tracks, as one step.
-fn made(own: &Board, proposal: &Proposal, routed: Option<&Outcome>) -> Result<Made, EditError> {
-    let mut board = own.clone();
+/// The board with its parts in their places, with ground, and with these tracks.
+fn made(own: &Ready, proposal: &Proposal, routed: Option<&Outcome>) -> Result<Made, EditError> {
+    let mut board = own.board.clone();
     let old = old_tracks(&board, proposal);
     let nets = board.nets.clone();
     board.edit("Place parts", |e| {
         e.delete(&old)?;
-        proposal.apply(e)?;
-        routed.map_or(Ok(()), |r| r.copper.store(e, &nets))
+        proposal.apply(e)
     })?;
+    own.add_ground(&mut board)?;
+    if let Some(r) = routed {
+        board.edit("Lay tracks", |e| r.copper.store(e, &nets))?;
+    }
     let mini = Mini::of_board(&board);
     Ok(Made { board, mini })
 }
 
-fn work(
-    own: &Board,
-    drawn: &Drawn,
-    options: &Options,
-    watch: &Watch,
-) -> Result<Vec<Layout>, EditError> {
+fn work(own: &Ready, options: &Options, watch: &Watch) -> Result<Vec<Layout>, EditError> {
     let goes_on = |part: f64| {
         watch.done.fetch_max((part * 1000.0) as u32, Ordering::Relaxed);
         !watch.stopped.load(Ordering::Relaxed)
     };
-    let all = arrange(own, Roles::with_hints(own, drawn), options, &goes_on);
+    let all = arrange(&own.board, own.roles.clone(), options, &goes_on);
     all.into_iter().map(|proposal| layout(own, proposal, None)).collect()
 }
 
-fn layout(own: &Board, proposal: Proposal, routed: Option<Routed>) -> Result<Layout, EditError> {
+fn layout(own: &Ready, proposal: Proposal, routed: Option<Routed>) -> Result<Layout, EditError> {
     let placed = made(own, &proposal, None)?;
     let edge = ecad_shape::closed::board_area(&placed.board, 10_000).area.bounds();
     let (w, h) = edge.size();
@@ -148,12 +155,13 @@ fn layout(own: &Board, proposal: Proposal, routed: Option<Routed>) -> Result<Lay
 
 /// Lets the router find out which layout is the best one.
 fn try_all(
-    own: &Board,
+    own: &Ready,
     all: Vec<Proposal>,
     compute: &Compute,
     watch: &ecad_compute::Watch,
 ) -> Result<Vec<Layout>, EditError> {
-    let tried = try_out(own, all, compute, watch)?;
+    let with_ground = |b: &mut Board| own.add_ground(b);
+    let tried = try_out_with(&own.board, all, compute, watch, &with_ground)?;
     let one = |t: ecad_arrange::Trial| {
         let r = &t.routed;
         let routed = Routed {
@@ -222,23 +230,33 @@ impl App {
                 Running { board: Arc::downgrade(&board), watch: watch.clone(), result, trial };
             let design = self.halves().find_map(|d| d.pages.as_ref()).map(|p| p.design.clone());
             let (compute, wake) = (self.compute.clone(), self.wake.clone());
+            let is_new = only.is_none();
             // Its own thread, as the work itself spreads over the pool.
             std::thread::spawn(move || {
                 let drawn = design.map_or_else(Drawn::default, |d| Drawn::of(&d));
-                let options = Options { only, ..Options::default() };
-                let made = compute.pool.install(|| work(&board, &drawn, &options, &watch));
                 // The board is to be free again before anyone looks at the result.
                 let own = Board::clone(&board);
                 drop(board);
-                let all = made.as_ref().ok().map(|all| all.iter().map(|l| l.proposal.clone()));
-                let all: Vec<Proposal> = all.into_iter().flatten().collect();
-                if send.send(made).is_err() {
+                let own = if is_new { marked(own) } else { own };
+                let own = match ready(own, &drawn, is_new) {
+                    Ok(own) => own,
+                    Err(e) => {
+                        let _ = send.send(Err(e));
+                        return wake();
+                    }
+                };
+                let options = Options { only, ..Options::default() };
+                let made = compute.pool.install(|| work(&own, &options, &watch));
+                let all = made.iter().flatten().map(|l| l.proposal.clone());
+                let all: Vec<Proposal> = all.collect();
+                let found = |all| Found { all, layers: own.layers.clone() };
+                if send.send(made.map(found)).is_err() {
                     return;
                 }
                 wake();
                 if !all.is_empty()
                     && !routing.is_stopped()
-                    && send_tried.send(try_all(&own, all, &compute, &routing)).is_ok()
+                    && send_tried.send(try_all(&own, all, &compute, &routing).map(found)).is_ok()
                 {
                     wake();
                 }
@@ -269,13 +287,14 @@ impl App {
         let trial = self.layouts.running.take().and_then(|mut r| r.trial.take());
         match made {
             Err(e) => self.tell(format!("The parts could not be placed: {e}"), true),
-            Ok(all) if all.is_empty() => {
+            Ok(found) if found.all.is_empty() => {
                 self.tell("There is nothing that may move".to_owned(), false);
             }
-            Ok(all) => {
+            Ok(Found { all, layers }) => {
                 let choice = Choice {
                     version: 0,
                     all,
+                    layers,
                     chosen: 0,
                     is_picked: false,
                     with_tracks: self.layouts.gets_tracks,
@@ -302,7 +321,7 @@ impl App {
         };
         choice.trial = None;
         let all = match tried {
-            Ok(all) => all,
+            Ok(found) => found.all,
             Err(e) => return self.tell(format!("The layouts could not be routed: {e}"), true),
         };
         let Some(mut choice) = self.layouts.choice.take() else { return };
@@ -343,7 +362,8 @@ impl App {
             self.run(Command::Undo);
         }
         let Some(doc) = &mut self.doc else { return };
-        doc.take_board(choice.board().clone());
+        let old = Board::clone(&doc.board);
+        doc.take_board(choice.board().clone().in_place_of(old, "Place parts"));
         choice.version = doc.versions.now();
         self.layouts.choice = Some(choice);
         self.after_change();
@@ -383,6 +403,10 @@ impl App {
         let done = self.ui.main_button("Done", row.cut_right(72.0));
         let head = if choice.all.len() > 1 { "Choose a layout" } else { "All parts are placed" };
         self.ui.text(row, Side::Left, head, title);
+        let words = choice.layers.as_deref().map(|l| self.ui.wrapped(l, rest.w, 3, quiet));
+        for line in words.iter().flatten() {
+            self.ui.text(rest.cut_top(STEP), Side::Left, line, quiet);
+        }
         rest.cut_top(8.0);
         let mut switch = false;
         if let Some(trial) = &choice.trial {

@@ -104,7 +104,7 @@ pub fn place_and_route_with(
             if area(&layouts[0]) > 0.97 * area(&all[0].proposal) || new > old {
                 break;
             }
-            let mut found = try_with(board, layouts, compute, watch, prepare)?;
+            let mut found = try_out_with(board, layouts, compute, watch, prepare)?;
             let worth = |t: &Trial| t.cost() * area(&t.proposal).sqrt();
             if !is_complete(&found) || worth(&found[0]) > worth(&all[0]) {
                 break;
@@ -112,7 +112,7 @@ pub fn place_and_route_with(
             found.retain(|t| t.left() == 0);
             all = found;
         } else {
-            all.extend(try_with(board, layouts, compute, watch, prepare)?);
+            all.extend(try_out_with(board, layouts, compute, watch, prepare)?);
             best_first(&mut all);
         }
         if watch.is_stopped() {
@@ -131,10 +131,11 @@ pub fn place_and_route_with(
 /// Routes some layouts for a board at once and gives them back with their tracks, the best one first.
 /// If `watch` is stopped, they are compared by what is routed so far.
 pub fn try_out(board: &Board, layouts: Vec<Proposal>, compute: &Compute, watch: &Watch) -> Result<Vec<Trial>, EditError> {
-    try_with(board, layouts, compute, watch, &|_| Ok(()))
+    try_out_with(board, layouts, compute, watch, &|_| Ok(()))
 }
 
-fn try_with(
+/// The same, but each board is changed with `prepare` once its parts are placed.
+pub fn try_out_with(
     board: &Board, layouts: Vec<Proposal>, compute: &Compute, watch: &Watch, prepare: Prepare,
 ) -> Result<Vec<Trial>, EditError> {
     watch.begin("laying tracks");
