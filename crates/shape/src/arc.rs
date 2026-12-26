@@ -457,6 +457,18 @@ mod tests {
     }
 
     #[test]
+    fn nearly_straight_arcs_have_centres_far_apart() {
+        let bent = |y: Nm, by: Nm| {
+            ArcLine::new(Arc { start: pt(0, y), mid: pt(5_000_000, y + by), end: pt(10_000_000, y) }, 200)
+        };
+        let (a, b) = (bent(0, 1), bent(1_000_000, -1));
+        assert_eq!(distance_sq(a.center, b.center), i64::MAX);
+        let (_, _, near) = a.nearest_to_arc(&b);
+        // Coordinates end at 2.1 m, so the centres are nearer than they should be, as in KiCad.
+        assert!((near.isqrt() - 999_800).abs() < 10_000, "{near}");
+    }
+
+    #[test]
     fn arcs_around_one_centre_run_side_by_side() {
         let (outer, inner) = (arc(1e7, 90.0), arc(9e6, 45.0));
         let [own, other] = outer.side_by_side(&inner).unwrap();
