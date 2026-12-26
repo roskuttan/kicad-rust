@@ -54,6 +54,11 @@ impl Nets {
     }
 }
 
+/// Whether two wires would be joined. They can cross.
+pub(crate) fn touch(one: [Pt; 2], other: [Pt; 2]) -> bool {
+    other.iter().any(|&p| on_segment(one, p)) || one.iter().any(|&p| on_segment(other, p))
+}
+
 /// The wires and places that have found their position.
 #[derive(Default)]
 pub(crate) struct Taken {
@@ -77,11 +82,7 @@ impl Taken {
     /// Whether wires along these points would connect to no other net.
     pub fn is_free(&self, net: usize, way: &[Pt]) -> bool {
         way.windows(2).map(|w| [w[0], w[1]]).all(|part| {
-            let touches = |other: [Pt; 2]| {
-                other.iter().any(|&p| on_segment(part, p))
-                    || part.iter().any(|&p| on_segment(other, p))
-            };
-            !self.lines.iter().any(|&(n, other)| n != net && touches(other))
+            !self.lines.iter().any(|&(n, other)| n != net && touch(part, other))
                 && !self.places.iter().any(|&(n, p)| n != net && on_segment(part, p))
         })
     }
@@ -115,7 +116,7 @@ impl Taken {
         let way = simple.or_else(|| {
             let lines = self.lines.iter().filter(|(n, _)| *n != net).map(|(_, l)| *l);
             let places = self.places.iter().filter(|(n, _)| *n != net).map(|(_, p)| *p);
-            crate::maze::find([a, b], lines, places).filter(|w| fits(self, w))
+            crate::maze::find([a, b], STEP, lines, places, &[]).filter(|w| fits(self, w))
         })?;
         for w in way.windows(2) {
             self.line(net, [w[0], w[1]]);

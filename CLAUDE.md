@@ -69,6 +69,6 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Simulation | Displays, sensors, memories and drivers from their data sheets, each chip marked as running, approximated or not simulated (next); more processors (ATmega328P and STM32F103 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |
 | Importers | The rest of PADS (its own files, schematics, libraries), then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
-| Window | Walk the beginner courses again after the last changes |
+| Window | Number of layers suggested with its reason when a schematic becomes a board, moving pictures of tools, "Why?" on tracks and parts |
 | Not started | Factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
 | Never tried | A real graphics card, Wayland, Windows, macOS |

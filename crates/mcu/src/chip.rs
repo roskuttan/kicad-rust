@@ -311,6 +311,14 @@ impl Core {
         each!(self, a => a.sleeps())
     }
 
+    /// What the program has turned on that isn't simulated.
+    pub fn misses(&self) -> Vec<&'static str> {
+        match self {
+            Core::Avr(_) => Vec::new(),
+            Core::Arm(a) => a.misses(),
+        }
+    }
+
     /// What went wrong in the program, in words for a person.
     pub fn trouble(&self) -> Option<String> {
         match self {

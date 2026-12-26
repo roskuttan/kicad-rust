@@ -67,6 +67,7 @@ pub(crate) fn open_points(design: &Design, nets: &Nets) -> Vec<Tip> {
     tips.extend(nets.all.iter().filter_map(|n| unfed(n, &places)));
     let open = nets.all.iter().filter_map(is_open_pin);
     tips.extend(open.take(MOST).map(|n| open_pin(n, &places)));
+    tips.extend(bridged(design, nets));
     tips.extend(without_value(design));
     tips
 }
@@ -126,6 +127,35 @@ fn unfed(net: &Net, places: &Places) -> Option<Tip> {
     );
     let tip = Tip::new("no-supply", Level::Problem, title).says(says).lesson("power");
     Some(places.point(tip, taker))
+}
+
+/// Parts that do nothing, as all of their pins are on one net. A wire that runs over another one
+/// leads to this.
+fn bridged(design: &Design, nets: &Nets) -> Vec<Tip> {
+    let places = Places::new(design);
+    let mut pins: HashMap<&str, usize> = HashMap::new();
+    for (reference, _) in places.pins.keys() {
+        *pins.entry(reference).or_default() += 1;
+    }
+    let tip = |net: &Net| {
+        let two = |n: &&Node| {
+            let is_kind = ["R", "C", "L", "D"].iter().any(|stem| is_stem(&n.reference, stem));
+            is_kind && pins.get(n.reference.as_str()) == Some(&2)
+        };
+        let mut seen: HashMap<&str, &Node> = HashMap::new();
+        let mut found = Vec::new();
+        for n in net.nodes.iter().filter(two) {
+            if seen.insert(&n.reference, n).is_some_and(|first| first.pin != n.pin) {
+                let title = format!("{} is bridged", n.reference);
+                let says = "Both of its pins are on the same net, so no current goes through it. \
+                            Look for a wire that touches another one.";
+                let tip = Tip::new("bridged", Level::Advice, title).says(says).lesson("net");
+                found.push(places.point(tip, n));
+            }
+        }
+        found
+    };
+    nets.all.iter().flat_map(tip).take(MOST).collect()
 }
 
 /// Whether a reference is these letters and a number.
