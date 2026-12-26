@@ -31,6 +31,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
 | `script` | Scripts that read and change boards and schematics, in [PartScript](https://github.com/roskuttan/PartScript). The guides for [boards](crates/script/GUIDE.md) and [schematics](crates/script/SHEET_GUIDE.md) are also for language models. In the app, F9 opens a panel to write and run them |
+| `casing` | True bodies of parts, drawn from the dimensions in their data sheets |
 | `space` | The board as a body in space, and where the models of its parts stand |
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `blocks` | Turns parts of a schematic into a block with pins, uses blocks again, and keeps them for other projects in KiCad's own form. Has ready blocks with calculated values: a USB-C input and supplies |

@@ -573,6 +573,7 @@ dependencies = [
  "ecad-bench",
  "ecad-blocks",
  "ecad-board",
+ "ecad-casing",
  "ecad-compute",
  "ecad-connect",
  "ecad-drc",
@@ -732,6 +733,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-casing"
+version = "0.1.0"
+dependencies = [
+ "earcut",
+ "ecad-geom",
+ "ecad-package",
+ "ecad-solid",
+ "ecad-text",
+]
+
+[[package]]
 name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
@@ -741,6 +753,7 @@ dependencies = [
  "ecad-bench",
  "ecad-blocks",
  "ecad-board",
+ "ecad-casing",
  "ecad-compute",
  "ecad-connect",
  "ecad-drc",
@@ -1404,10 +1417,12 @@ dependencies = [
  "bytemuck",
  "earcut",
  "ecad-board",
+ "ecad-casing",
  "ecad-compute",
  "ecad-geom",
  "ecad-library",
  "ecad-models",
+ "ecad-package",
  "ecad-poly",
  "ecad-project",
  "ecad-sexpr",
