@@ -79,6 +79,7 @@ overlaps()
 - Every part needs a footprint, or it doesn't get onto the board. Many chips bring their own: read `u.footprint`.
 - A supply that comes in by a connector needs a `PWR_FLAG` on it and on GND, as above. Pins left open need `nc(pin)`.
 - Ready circuits with calculated values: `ecad block FILE.kicad_sch ready usb-c`, `... ready supply --in 5 --out 3.3 --current 0.5`.
+  Each gets a sheet of its own. Join the pins of its box in a script: `box=sheets()[1]`, `box.pins` lists them, `power("+5V",box.pins[0])`.
 - A part that no library has: `ecad parts read SHEET.pdf` makes it from its data sheet. Compare pins and sizes
   with the PDF yourself.
 
