@@ -1,7 +1,8 @@
 //! Shows how a tool is used: a short moving picture under the tools while the pointer rests on
-//! one, with a line of words. The pictures are drawn here, in the colours of the design.
+//! one, with a line of words. Beside the list of a job it shows what the line does. The pictures are drawn here, in the colours of the design.
 
 use crate::app::{App, Command};
+use crate::jobs::Does;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_board::Layer;
@@ -9,6 +10,8 @@ use ecad_scene::{Ink, Surface};
 use std::process::{Command as Program, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+mod jobs;
 
 /// Size of a picture as it is drawn below, in points.
 const SIZE: At = [136.0, 96.0];
@@ -68,10 +71,10 @@ pub fn ask_system(wants_calm: Arc<AtomicBool>) {
     });
 }
 
-/// The tool that the pointer rests on.
+/// The tool or the line of a list that the pointer rests on.
 #[derive(Default)]
 pub(crate) struct Watched {
-    at: Option<(Command, f64)>,
+    at: Option<(Does, f64)>,
     /// When a picture was seen last.
     seen: Option<f64>,
 }
@@ -92,8 +95,15 @@ impl Film {
 impl App {
     /// The pointer or the keyboard is on a tool, or on none.
     pub(crate) fn watch_tool(&mut self, command: Option<Command>) {
+        // An open list has the say.
+        if !self.has_list() {
+            self.watch(command.map(Does::Run));
+        }
+    }
+
+    pub(crate) fn watch(&mut self, does: Option<Does>) {
         let now = self.now;
-        match (command, self.watched.at) {
+        match (does, self.watched.at) {
             (Some(c), Some((old, _))) if c == old => {}
             (Some(c), _) => {
                 let goes_on = self.watched.seen.is_some_and(|t| now - t < STAYS);
@@ -110,21 +120,25 @@ impl App {
         self.prefs.films.unwrap_or(system)
     }
 
-    fn film_of(&self, command: Command) -> Option<Film> {
+    pub(crate) fn watched(&self) -> Option<Does> {
+        self.watched.at.map(|w| w.0)
+    }
+
+    fn film_of(&self, does: Does) -> Option<Film> {
         let is_free = self.films() != Films::Off && !self.ui.is_held() && self.asked.is_none();
-        let film = film(command, self.keys_for(Command::Turn));
+        let film = film(does, self.keys_for(Command::Turn));
         film.filter(|_| is_free)
     }
 
-    /// The tool whose picture shows now.
-    pub fn film_shown(&self) -> Option<Command> {
-        let (command, since) = self.watched.at?;
-        (self.now - since >= REST && self.film_of(command).is_some()).then_some(command)
+    /// The tool or line whose picture shows now.
+    pub fn film_shown(&self) -> Option<Does> {
+        let (does, since) = self.watched.at?;
+        (self.now - since >= REST && self.film_of(does).is_some()).then_some(does)
     }
 
     /// Whether that picture moves now.
     pub fn film_plays(&self) -> bool {
-        let film = self.film_shown().and_then(|c| self.film_of(c));
+        let film = self.film_shown().and_then(|d| self.film_of(d));
         film.is_some_and(|f| self.films() == Films::Moving && self.played() < TIMES * f.round())
     }
 
@@ -134,15 +148,16 @@ impl App {
     }
 
     pub(crate) fn time_to_film(&self) -> Option<f64> {
-        let (command, since) = self.watched.at?;
+        let (does, since) = self.watched.at?;
         let left = since + REST - self.now;
-        (left > 0.0 && self.film_of(command).is_some()).then_some(left)
+        (left > 0.0 && self.film_of(does).is_some()).then_some(left)
     }
 
     /// Shows how the tool works in `area` under the tools. Gives `false` if there is no room.
     pub(crate) fn show_film(&mut self, mut area: Area) -> bool {
-        let Some(command) = self.film_shown() else { return true };
-        let Some(film) = self.film_of(command) else { return true };
+        let shown = self.film_shown().filter(|_| !self.has_list());
+        let Some(does) = shown else { return true };
+        let Some(film) = self.film_of(does) else { return true };
         let style = text(theme::SMALL, theme::QUIET);
         area.cut_top(14.0);
         let k = area.w / SIZE[0];
@@ -168,17 +183,30 @@ impl App {
     /// The same beside a tool, where the tools have no names or there is no room under them. Gives
     /// `false` if there is nothing to show yet.
     pub(crate) fn film_beside(&mut self, under: Area, command: Command, window: Area) -> bool {
-        const K: f32 = 1.6;
-        if self.film_shown() != Some(command) {
+        if self.film_shown() != Some(Does::Run(command)) {
             return false;
         }
-        let Some(film) = self.film_of(command) else { return false };
+        let head = (command.title(self.doc.as_ref()), self.keys_for(command));
+        self.film_panel(under, Some(head), window)
+    }
+
+    /// The same beside a list. Its line has the name and the keys already.
+    pub(crate) fn film_at_list(&mut self, list: Area, window: Area) {
+        self.film_panel(list, None, window);
+    }
+
+    /// To the right of something, or else to its left. Gives `false` if it fits nowhere.
+    fn film_panel(&mut self, by: Area, head: Option<(&str, &str)>, window: Area) -> bool {
+        const K: f32 = 1.6;
+        let Some(film) = self.film_shown().and_then(|d| self.film_of(d)) else { return false };
         let (main, side) = (text(theme::BODY, theme::TEXT), text(theme::SMALL, theme::QUIET));
         let [w, h] = SIZE.map(|v| v * K);
         let lines = self.ui.wrapped(&film.words, w - 24.0, 6, side);
-        let whole = h + 34.0 + lines.len() as f32 * STEP + 10.0;
-        let (x, y) = (under.right() + 8.0, under.y.min(window.h - whole - 8.0).max(8.0));
-        if x + w > window.w || whole + 8.0 > window.h {
+        let whole = h + if head.is_some() { 34.0 } else { 8.0 } + lines.len() as f32 * STEP + 10.0;
+        let right = by.right() + 8.0;
+        let x = if right + w <= window.w { right } else { by.x - 8.0 - w };
+        let y = by.y.min(window.h - whole - 8.0).max(8.0);
+        if x < 0.0 || whole + 8.0 > window.h {
             return false;
         }
         let area = Area::new(x, y, w, whole);
@@ -186,9 +214,14 @@ impl App {
         let mut rest = area;
         self.play(&film, rest.cut_top(h));
         rest = rest.inset(12.0, 0.0);
-        let row = rest.cut_top(32.0);
-        self.ui.text(row, Side::Left, command.title(self.doc.as_ref()), main.semibold());
-        self.ui.text(row, Side::Right, self.keys_for(command), side);
+        match head {
+            Some((title, keys)) => {
+                let row = rest.cut_top(32.0);
+                self.ui.text(row, Side::Left, title, main.semibold());
+                self.ui.text(row, Side::Right, keys, side);
+            }
+            None => _ = rest.cut_top(8.0),
+        }
         for line in &lines {
             self.ui.text(rest.cut_top(STEP), Side::Left, line, side);
         }
@@ -251,6 +284,11 @@ fn bend([x, y]: At, b: At) -> [At; 3] {
 
 fn layer(l: Layer) -> Color {
     theme::surface(Surface::Layer(l)).on(theme::GROUND)
+}
+
+/// Of a bare board: green, but light on a light ground, so that all on it can be seen.
+fn laminate() -> Color {
+    theme::GROUND.mix(Color::hex(0x2E7A5C), 0.38)
 }
 
 fn ink(i: Ink) -> Color {
@@ -400,7 +438,7 @@ impl Stage<'_> {
     }
 
     fn chip(&mut self, a: At, b: At) {
-        self.field(a, b, 0.0, ink(Ink::BodyFill));
+        self.field(a, b, 0.0, theme::surface(Surface::Ink(Ink::BodyFill, None)));
         self.ring(&[a, [b[0], a[1]], b, [a[0], b[1]]], WIRE, ink(Ink::Body));
     }
 
@@ -435,7 +473,10 @@ impl Stage<'_> {
     }
 }
 
-fn film(command: Command, turn: &str) -> Option<Film> {
+fn film(does: Does, turn: &str) -> Option<Film> {
+    let of_job =
+        |(seconds, words, draw): (f32, &str, _)| Film { seconds, words: words.to_owned(), draw };
+    let Does::Run(command) = does else { return jobs::film(does).map(of_job) };
     let (seconds, words, draw): (f32, &str, fn(&mut Stage)) = match command {
         Command::Pointer => {
             let words = match turn {
@@ -462,7 +503,7 @@ fn film(command: Command, turn: &str) -> Option<Film> {
         Command::Label => (4.6, "Wires with the same name are joined, without a line.", label),
         Command::Unused => (2.4, "Click a pin that stays open on purpose.", unused),
         Command::Text => (3.5, "Click where it goes, then type.", page_text),
-        _ => return None,
+        _ => return jobs::film(does).map(of_job),
     };
     Some(Film { seconds, words: words.to_owned(), draw })
 }
@@ -546,8 +587,12 @@ fn ways_out(s: &mut Stage) {
     let way = [(0.1, [112.0, 84.0]), (0.9, middle), (3.6, middle)];
     let grown = s.since(1.1, 1.4);
     let pitch = 13.0;
-    let place = |x: i32, y: i32| [middle[0] + (x as f32 + 0.5) * pitch, middle[1] + (y as f32 + 0.5) * pitch];
-    let far = |from: At, to: At, by: f32| [from[0] + (to[0] - from[0]) * by, from[1] + (to[1] - from[1]) * by];
+    let place = |x: i32, y: i32| {
+        [middle[0] + (x as f32 + 0.5) * pitch, middle[1] + (y as f32 + 0.5) * pitch]
+    };
+    let far = |from: At, to: At, by: f32| {
+        [from[0] + (to[0] - from[0]) * by, from[1] + (to[1] - from[1]) * by]
+    };
     let outward = |v: i32| if v < 0 { -1.0 } else { 1.0 };
     for x in -2..2i32 {
         for y in -2..2i32 {
@@ -567,7 +612,11 @@ fn ways_out(s: &mut Stage) {
                     s.dot(via, 1.5, theme::GROUND);
                 }
             } else {
-                let end = if is_side { [p[0] + outward(x) * 27.0, p[1]] } else { [p[0], p[1] + outward(y) * 21.0] };
+                let end = if is_side {
+                    [p[0] + outward(x) * 27.0, p[1]]
+                } else {
+                    [p[0], p[1] + outward(y) * 21.0]
+                };
                 s.line(&[p, far(p, end, grown)], 2.6, front);
             }
             s.dot(p, 3.6, front.mix(theme::TEXT, 0.35));
@@ -586,7 +635,7 @@ fn outline(s: &mut Stage) {
     let way = [(0.1, [60.0, 50.0]), (0.7, a), (0.9, a), (2.1, b)];
     if s.t > 0.8 {
         let hand = on_way(&way, s.t);
-        s.field(a, hand, 0.0, Color::hex(0x1C3A2E));
+        s.field(a, hand, 0.0, laminate());
         s.ring(&pulled(a, hand), 1.6, layer(Layer::EDGE));
     }
     s.part([50.0, 34.0], 0.0, false);
