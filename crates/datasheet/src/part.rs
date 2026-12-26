@@ -214,7 +214,9 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
                 Some(row) if drawn.is_empty() => (from_row(number, row), Sure::OnlyTable),
                 Some(row) if is_same(row, drawn) => {
                     let mut pin = from_row(number, row);
-                    if pin.name.ends_with('x') {
+                    // Lines above names are easier lost than made up.
+                    let has_line = plain(drawn) == plain(&row.name) && !row.name.contains("~{");
+                    if pin.name.ends_with('x') || has_line && drawn.contains("~{") {
                         pin.name = clean(drawn);
                     }
                     (pin, Sure::Both)
@@ -278,15 +280,55 @@ fn names_of(p: &Part) -> Vec<String> {
 
 /// Reads all parts of a data sheet.
 pub fn read(pages: &[crate::Page]) -> Vec<Part> {
-    let (lists, told) = crate::pins::read(pages);
+    let (lists, mut told) = crate::pins::read(pages);
+    told.extend(crate::pins::identified(pages));
     let drawings: Vec<Pinout> =
         pages.iter().enumerate().flat_map(|(i, p)| crate::pinout::all(p, i + 1)).collect();
     let mut out = parts(&lists, &told, &drawings);
+    let truth = crate::truth::read(pages);
+    out.iter_mut().for_each(|p| confirm(p, &truth, pages));
     let text = metal_text(pages);
     for part in &mut out {
         connect_metal(part, &text);
     }
     out
+}
+
+/// Logic parts often have no list of pins. The table of functions names them once more, and the
+/// supply has to be on another page too.
+fn confirm(part: &mut Part, truth: &[Told], pages: &[crate::Page]) {
+    let is_elsewhere = |name: &str| {
+        let others = pages.iter().enumerate().filter(|(i, _)| !part.pages.contains(&(i + 1)));
+        others.flat_map(|(_, p)| &p.words).any(|w| w.text.eq_ignore_ascii_case(name))
+    };
+    // Logic parts have their supply at the last pin and the ground at the last of the first side.
+    let count = part.pins.len();
+    let is_two = part.sides.is_some_and(|s| s[1] == 0);
+    let is_usual = |number: &str, name: &str| {
+        let name = name.to_uppercase();
+        is_two
+            && (number == count.to_string() && ["VCC", "VDD"].contains(&name.as_str())
+                || number == (count / 2).to_string() && ["GND", "VSS"].contains(&name.as_str()))
+    };
+    for (pin, sure) in part.pins.iter_mut().filter(|p| p.1 == Sure::OnlyDrawing) {
+        if let Some(t) = crate::truth::find(truth, &pin.name) {
+            *sure = Sure::Named;
+            let known = Kind::read(&t.kind).or_else(|| told(&t.about));
+            if pin.description.is_empty() {
+                pin.description.clone_from(&t.about);
+            }
+            // The name alone is only a guess: `A2` can be an address or an output.
+            if known.is_some() && !matches!(pin.kind, Kind::PowerIn | Kind::NoConnect) {
+                let about = std::mem::take(&mut pin.description);
+                *pin = Pin::with_kind(&pin.number, &pin.name, known);
+                pin.description = about;
+            }
+        } else if pin.kind == Kind::PowerIn
+            && (is_elsewhere(&pin.name) || is_usual(&pin.number, &pin.name))
+        {
+            *sure = Sure::Named;
+        }
+    }
 }
 
 /// What the sheet says about where the metal area below the part goes.

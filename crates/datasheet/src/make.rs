@@ -4,6 +4,7 @@ use crate::book;
 use crate::outline::{self, Outline};
 use crate::page::Page;
 use crate::part::{self, Part, Sure};
+use crate::sold::Sold;
 use crate::standard;
 use ecad_package::{Density, Form, Kind, Made, MadeSymbol, Pin, Symbol, match_pads};
 
@@ -22,6 +23,12 @@ pub struct Ready {
     pub open: Vec<String>,
     /// Pages with the pins and the sizes, counted from 1.
     pub pages: Vec<usize>,
+    /// The order numbers of the maker's list, if there is one.
+    pub orders: Vec<String>,
+    /// The maker still makes it, by that list.
+    pub is_sold: bool,
+    /// The size of its package is the one in that list.
+    pub is_listed: bool,
 }
 
 /// Whether it looks like the name of a part: `ISL6622A`, `74HC595`, not `10-LEAD` or `2012`.
@@ -170,7 +177,41 @@ fn doubts(part: &Part) -> Vec<String> {
     if !unnamed.is_empty() {
         out.push(format!("no name for {}", unnamed.join(", ")));
     }
+    // `Q` and `~{Q}` look the same when the line above one of them was missed.
+    let drawn = part.pins.iter().filter(|(_, s)| matches!(s, Sure::OnlyDrawing | Sure::Named));
+    let signals: Vec<&Pin> = drawn
+        .map(|(p, _)| p)
+        .filter(|p| !p.name.is_empty() && !matches!(p.kind, Kind::PowerIn | Kind::NoConnect))
+        .collect();
+    let twice = signals.iter().enumerate().find_map(|(i, a)| {
+        let mut same = signals[i + 1..].iter().filter(|b| a.name == b.name);
+        // Some drawings give all inputs one name.
+        same.next().filter(|_| same.count() < 2).map(|b| (a, b))
+    });
+    if let Some((a, b)) = twice {
+        out.push(format!("pins {} and {} have the same name {}", a.number, b.number, a.name));
+    }
     out
+}
+
+/// Whether the sheet has one drawing of the pins, which is then for all of its products.
+fn has_one_pinout(pages: &[Page]) -> bool {
+    let is_heading = |w: &&crate::Word| {
+        let t = w.text.to_lowercase();
+        let first = t.starts_with("pin") || t.starts_with("connection");
+        let words = [
+            "arrangement",
+            "configuration",
+            "assignment",
+            "diagram",
+            "connection",
+            "pinout",
+            "out",
+        ];
+        first && t.len() < 60 && words.iter().any(|w| t.contains(w)) && !t.contains("....")
+    };
+    let is_one = |p: &&Page| crate::pinout::phrases(p, &[]).iter().any(|w| is_heading(&w));
+    pages.iter().filter(is_one).count() == 1
 }
 
 fn ready(
@@ -237,11 +278,27 @@ fn ready(
     };
     let pins = symbol.pins.clone();
     let symbol = symbol.make().ok()?;
-    Some(Ready { name: name.to_owned(), package, symbol, pins, footprint, open, pages })
+    Some(Ready {
+        name: name.to_owned(),
+        package,
+        symbol,
+        pins,
+        footprint,
+        open,
+        pages,
+        orders: Vec::new(),
+        is_sold: false,
+        is_listed: false,
+    })
 }
 
 /// All parts in a data sheet, in each of their packages.
 pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
+    parts_sold(pages, density, &[])
+}
+
+/// The same, checked against what the maker's list says about the products in this sheet.
+pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready> {
     let names = names(pages);
     let mut sizes = outline::read(pages);
     for o in &mut sizes {
@@ -253,11 +310,18 @@ pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
     codes.sort_unstable();
     codes.dedup();
     let is_new = |c: &&str| !sizes.iter().any(|o| o.code == *c && !o.lacks_metal());
-    let more: Vec<Outline> = codes.into_iter().filter(is_new).filter_map(book::find).collect();
+    let mut more: Vec<Outline> = codes.into_iter().filter(is_new).filter_map(book::find).collect();
+    // Old codes name the same packages once more.
+    more.sort_by(|a, b| a.code.cmp(&b.code));
+    more.dedup_by(|a, b| a.code == b.code);
+    more.retain(|m| !sizes.iter().any(|o| o.code == m.code && !o.lacks_metal()));
     sizes.retain(|o| !more.iter().any(|m| m.code == o.code));
     sizes.extend(more);
     let mut out: Vec<Ready> = Vec::new();
-    for part in part::read(pages) {
+    let read = part::read(pages);
+    let has_one = read.len() == 1 && has_one_pinout(pages);
+    for part in read {
+        let is_for_all = has_one && part.sides.is_some();
         let mut mine: Vec<String> = names_in(&part.title);
         // `ISL6622ACBZ` in a title is one of the parts in the heading, `VDD33` is none.
         mine.retain(|m| names.iter().any(|n| m.starts_with(&n[..n.len().min(4)])));
@@ -285,6 +349,34 @@ pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
             .collect();
         fitting.extend(&usual);
         for name in &mine {
+            let sold: Vec<&Sold> = list
+                .iter()
+                .filter(|s| s.is_of(name) && s.pins as usize == count)
+                .filter(|s| {
+                    let kind = outline::family(&s.kind);
+                    families.is_empty()
+                        || kind.is_none_or(|k| families.iter().any(|f| is_family(f.0, k.0)))
+                })
+                .collect();
+            // Another product of this sheet has this number of pins.
+            let is_other = list.iter().any(|s| s.is_of(name)) && sold.is_empty();
+            if is_other && !is_named {
+                continue;
+            }
+            let listed: Vec<Outline> = sold
+                .iter()
+                .filter(|s| !fitting.iter().any(|o| is_same_body(o, s)))
+                .filter_map(|s| standard::sized(s))
+                .collect();
+            let mut fitting = fitting.clone();
+            for o in &listed {
+                if !fitting
+                    .iter()
+                    .any(|f| f.family == o.family && f.sizes["body"] == o.sizes["body"])
+                {
+                    fitting.push(o);
+                }
+            }
             let mut add = |o: Option<&Outline>| {
                 let is_taken = |s: &str| out.iter().any(|q: &Ready| q.symbol.name == s);
                 let mut symbol = name.clone();
@@ -297,11 +389,14 @@ pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
                     }
                 }
                 let Some(mut r) = ready(name, &symbol, &part, o, density) else { return };
-                if !is_named && names.len() > 1 {
+                if !is_named && names.len() > 1 && sold.is_empty() && !is_for_all {
                     r.open.push(format!(
                         "the drawing does not say which of {} it is",
                         names.join(", ")
                     ));
+                }
+                if let Some(o) = o {
+                    look_up(&mut r, o, &sold);
                 }
                 let is_known = |q: &Ready| {
                     let foot = |r: &Ready| r.footprint.as_ref().map(|f| f.name.clone());
@@ -319,6 +414,33 @@ pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
         }
     }
     out
+}
+
+/// Whether a line of the list means the package of this drawing.
+fn is_same_body(o: &Outline, s: &Sold) -> bool {
+    let [across, along] = o.sizes["body"][..] else { return false };
+    outline::family(&s.kind).is_none_or(|k| is_family(k.0, &o.family))
+        && s.differs([across.nominal, along.nominal], o.sizes["pitch"][0].nominal).is_none()
+}
+
+/// Notes the order numbers of a part, and compares its package with that of the list.
+fn look_up(r: &mut Ready, o: &Outline, sold: &[&Sold]) {
+    let same: Vec<&&Sold> = sold.iter().filter(|s| is_same_body(o, s)).collect();
+    r.orders = same.iter().map(|s| s.order.clone()).collect();
+    r.is_sold = same.iter().any(|s| s.is_sold);
+    if same.iter().any(|s| s.length > 0.0 && s.pitch > 0.0) {
+        // Two sources agree now.
+        r.open.retain(|d| {
+            !d.contains("other data sheet") && !d.contains("the pitch was found only once")
+        });
+        r.is_listed = true;
+    } else if let Some(s) = sold.first()
+        && same.is_empty()
+    {
+        let body = o.sizes["body"].iter().map(|b| b.nominal).collect::<Vec<_>>();
+        let pitch = o.sizes["pitch"][0].nominal;
+        r.open.extend(s.differs([body[0], body[1]], pitch));
+    }
 }
 
 impl Ready {

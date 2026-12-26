@@ -166,7 +166,8 @@ fn letters(t: &Table) -> Option<BTreeMap<String, Size>> {
 }
 
 /// Names of families, longer ones first, and words that mean them.
-const FAMILIES: [(&str, Form); 40] = [
+const FAMILIES: [(&str, Form); 41] = [
+    ("TVSOP", Form::TwoSides),
     ("BGA", Form::Balls),
     ("LGA", Form::Balls),
     ("CSP", Form::Balls),

@@ -3,6 +3,7 @@
 
 use crate::page::{Page, Word};
 use kurbo::Point;
+use std::cmp::Ordering::Equal;
 
 /// A drawing of a part with its pins around it.
 #[derive(Clone, PartialEq, Debug)]
@@ -66,8 +67,42 @@ fn number(w: &Word) -> Option<u32> {
     (is_number && n > 0 && !t.starts_with('0')).then_some(n)
 }
 
-/// All rows of at least two numbers that count on in steps of the same length.
-fn runs(page: &Page) -> Vec<Run<'_>> {
+/// Numbers that touch are one word: `2019` can be pin 20 and pin 19. Where they stand in no row,
+/// nothing comes of it, and `phrases` joins them again.
+fn apart(page: &Page) -> Page {
+    let mut out = page.clone();
+    out.words.clear();
+    for w in &page.words {
+        let t = w.text.as_str();
+        let is_two = t.len() == 4 && t.bytes().all(|b| b.is_ascii_digit());
+        let halves = is_two.then(|| (t[..2].parse::<i32>(), t[2..].parse::<i32>()));
+        match halves {
+            Some((Ok(a), Ok(b))) if a > 9 && b > 9 && (a - b).abs() == 1 => {
+                let middle = 0.5 * (w.from + w.to);
+                out.words.push(Word { text: t[..2].to_owned(), to: middle, ..w.clone() });
+                out.words.push(Word { text: t[2..].to_owned(), from: middle, ..w.clone() });
+            }
+            _ => out.words.push(w.clone()),
+        }
+    }
+    out
+}
+
+/// If two words stand in one line, by an edge or by their middle.
+fn in_line(a: &Word, b: &Word, way: Way) -> bool {
+    let is_upright = matches!(way, Way::Down | Way::Up);
+    let off = if is_upright == (a.turns % 2 == 0) {
+        let middle = 0.5 * (a.from + a.to - b.from - b.to);
+        (a.from - b.from).abs().min((a.to - b.to).abs()).min(middle.abs())
+    } else {
+        (a.base - b.base).abs()
+    };
+    off < 0.2 * a.size
+}
+
+/// All rows of at least two numbers that count on in steps of the same length. In a strict row they
+/// stand in one line, so that a number at the corner is not in the rows of both sides.
+fn runs(page: &Page, is_strict: bool) -> Vec<Run<'_>> {
     let all: Vec<(u32, &Word)> = page.words.iter().filter_map(|w| Some((number(w)?, w))).collect();
     let mut out: Vec<Run> = Vec::new();
     for way in [Way::Down, Way::Right, Way::Up, Way::Left] {
@@ -85,6 +120,7 @@ fn runs(page: &Page) -> Vec<Run<'_>> {
             let near = all.iter().filter(|(m, _)| *m == n + 1).filter_map(|(m, v)| {
                 let (along, beside) = from_to(w, v);
                 let is_next = v.turns == w.turns
+                    && (!is_strict || in_line(w, v, way))
                     && along > 0.6 * w.size
                     && along < 9.0 * w.size
                     && beside.abs() < 0.75 * w.size
@@ -158,32 +194,63 @@ pub(crate) fn phrases(page: &Page, taken: &[&Word]) -> Vec<Word> {
     out
 }
 
+/// What can be the name of a pin: everything but the numbers. Words such as `Strobe 1G` can have
+/// more room between them there, and `AV` and `CC` of one name can be written apart.
+fn candidates(phrases: &[Word], taken: &[&Word]) -> Vec<Word> {
+    // Counters and memories have names such as `3`.
+    let is_name = |p: &&Word| {
+        !taken.iter().any(|t| t.middle() == p.middle()) && p.text.chars().any(char::is_alphanumeric)
+    };
+    let mut all: Vec<Word> = phrases.iter().filter(is_name).cloned().collect();
+    all.sort_by(|a, b| (a.turns, a.from).partial_cmp(&(b.turns, b.from)).unwrap_or(Equal));
+    let mut i = 0;
+    while i < all.len() {
+        let w = &all[i];
+        let next = (i + 1..all.len()).find(|&k| {
+            let n = &all[k];
+            let gap = (n.from - w.to) / w.size.max(n.size);
+            let low = (n.base - w.base).abs() / w.size;
+            n.turns == w.turns
+                && (low < 0.1 && (0.0..1.0).contains(&gap) && n.size == w.size
+                    || low < 0.3 && (-0.1..0.12).contains(&gap))
+        });
+        let Some(k) = next else {
+            i += 1;
+            continue;
+        };
+        let n = all.remove(k);
+        let w = &mut all[i];
+        if n.from - w.to > 0.12 * w.size {
+            w.text.push(' ');
+        }
+        w.text += &n.text;
+        w.to = n.to;
+    }
+    all
+}
+
 /// The names beside these numbers, all on the same side of them.
-fn names(run: &Run, phrases: &[Word], across: f64, taken: &[&Word]) -> Vec<String> {
+fn names(run: &Run, all: &[Word], across: f64) -> Vec<String> {
     let mut best: (f64, Vec<String>) = (f64::INFINITY, vec![String::new(); run.words.len()]);
+    let along = |w: &Word| if run.is_upright() { w.middle().y } else { w.middle().x };
     for side in [-1.0, 1.0] {
+        // How far a name is from a number, if it is not too far.
+        let gap = |w: &Word, p: &Word| {
+            let (me, a) = (w.area(), p.area());
+            let gap = match (run.is_upright(), side < 0.0) {
+                (true, true) => me.x0 - a.x1,
+                (true, false) => a.x0 - me.x1,
+                (false, true) => me.y0 - a.y1,
+                (false, false) => a.y0 - me.y1,
+            };
+            (-0.3 * w.size..(11.0 * w.size).min(across)).contains(&gap).then_some(gap)
+        };
         let mut far = 0.0;
         let mut found = Vec::new();
         for (_, w) in &run.words {
-            let me = w.area();
-            let near = phrases.iter().filter_map(|p| {
-                // Counters and memories have names such as `3`.
-                let is_number = taken.iter().any(|t| t.middle() == p.middle());
-                if is_number || !p.text.chars().any(char::is_alphanumeric) {
-                    return None;
-                }
-                let (a, m) = (p.area(), p.middle());
-                let (beside, gap) = if run.is_upright() {
-                    let gap = if side < 0.0 { me.x0 - a.x1 } else { a.x0 - me.x1 };
-                    (m.y - w.middle().y, gap)
-                } else {
-                    let gap = if side < 0.0 { me.y0 - a.y1 } else { a.y0 - me.y1 };
-                    (m.x - w.middle().x, gap)
-                };
-                let is_near = beside.abs() < 0.45 * run.step().min(1.6 * w.size)
-                    && (-0.3 * w.size..(11.0 * w.size).min(across)).contains(&gap);
-                is_near.then_some((gap, p.text.clone()))
-            });
+            let room = 0.45 * run.step().min(1.6 * w.size);
+            let near = all.iter().filter(|p| (along(p) - along(w)).abs() < room);
+            let near = near.filter_map(|p| Some((gap(w, p)?, p.text.clone())));
             match near.min_by(|a, b| a.0.total_cmp(&b.0)) {
                 Some((gap, text)) => {
                     far += gap.max(0.0);
@@ -192,10 +259,33 @@ fn names(run: &Run, phrases: &[Word], across: f64, taken: &[&Word]) -> Vec<Strin
                 None => found.push(String::new()),
             }
         }
+        // Letters can be larger than the steps between the pins, so that the names spread out.
+        // They still come in the order of the pins.
+        if found.iter().any(String::is_empty) && found.len() > 3 {
+            let mut pins: Vec<(f64, &Word)> = run.words.iter().map(|w| (along(w.1), w.1)).collect();
+            let is_turned = pins[0].0 > pins[pins.len() - 1].0;
+            pins.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let room = 1.6 * run.step();
+            let range = pins[0].0 - room..pins[pins.len() - 1].0 + room;
+            let mut near: Vec<&Word> = all
+                .iter()
+                .filter(|p| range.contains(&along(p)) && gap(pins[0].1, p).is_some())
+                .collect();
+            near.sort_by(|a, b| along(a).total_cmp(&along(b)));
+            let fits = near.len() == pins.len()
+                && near.iter().zip(&pins).all(|(p, w)| (along(p) - w.0).abs() < room);
+            if fits {
+                far = near.iter().zip(&pins).filter_map(|(p, w)| gap(w.1, p)).sum::<f64>().max(0.0);
+                found = near.iter().map(|p| p.text.clone()).collect();
+                if is_turned {
+                    found.reverse();
+                }
+            }
+        }
         let count = found.iter().filter(|f| !f.is_empty()).count();
         // Names are near. One that is missing weighs as much as a long way.
         let mean = far / count.max(1) as f64;
-        let score = mean + 40.0 * (found.len() - count) as f64 / found.len() as f64;
+        let score = mean + 90.0 * (found.len() - count) as f64 / found.len() as f64;
         if count > 0 && score < best.0 {
             best = (score, found);
         }
@@ -275,7 +365,14 @@ fn around_corner<'a>(runs: &'a [Run<'a>], before: &Run) -> Option<&'a Run<'a>> {
 
 /// All drawings of parts with numbered pins at two or four sides.
 pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
-    let runs = runs(page);
+    let page = &apart(page);
+    let strict = read_rows(page, number, true);
+    // Some drawings are made by a less careful hand.
+    if strict.is_empty() { read_rows(page, number, false) } else { strict }
+}
+
+fn read_rows(page: &Page, number: usize, is_strict: bool) -> Vec<Pinout> {
+    let runs = runs(page, is_strict);
     let mut out: Vec<Pinout> = Vec::new();
     for first in runs.iter().filter(|r| r.first() == 1) {
         // The first pin can be at any corner.
@@ -306,6 +403,7 @@ pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
         let mut pins = Vec::new();
         let taken: Vec<&Word> = sides.iter().flat_map(|r| r.words.iter().map(|w| w.1)).collect();
         let phrases = phrases(page, &taken);
+        let named = candidates(&phrases, &taken);
         let side = |way: Way| sides.iter().find(|r| r.way == way);
         let (Some(left), Some(right)) = (side(Way::Down), side(Way::Up)) else { continue };
         // Not beyond the numbers at the other side.
@@ -316,7 +414,7 @@ pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
         };
         for r in &sides {
             let across = if r.is_upright() { far } else { high } - 0.5 * left.words[0].1.size;
-            let named = names(r, &phrases, across, &taken);
+            let named = names(r, &named, across);
             pins.extend(r.words.iter().map(|(n, _)| n.to_string()).zip(named));
         }
         let count = |way: Way| side(way).map_or(0, |r| r.words.len());
@@ -393,4 +491,14 @@ pub fn all(page: &Page, number: usize) -> Vec<Pinout> {
     let mut out = read(page, number);
     out.extend(crate::balls::read(page, number));
     out
+}
+
+/// The rows of numbers on a page, to see why a drawing is not found.
+pub fn show(page: &Page) -> Vec<String> {
+    let one = |r: &Run| {
+        let (a, b) = (r.start(), r.end());
+        let (from, to) = (r.first(), r.last());
+        format!("{:?} {from}..{to} from {:.0} {:.0} to {:.0} {:.0}", r.way, a.x, a.y, b.x, b.y)
+    };
+    runs(&apart(page), true).iter().map(one).collect()
 }

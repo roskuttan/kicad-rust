@@ -67,7 +67,10 @@ impl Kind {
             return Some(Kind::NoConnect);
         }
         let spaced = text.replace("i/o", " io ").replace("in/out", " io ").replace("o/i", " io ");
-        let spaced = spaced.replace("input/output", " io ").replace("open-", "open ");
+        let mut spaced = spaced.replace("input/output", " io ").replace("open-", "open ");
+        for three in ["3-state", "3 state", "three-state", "three state", "tri-state", "3state"] {
+            spaced = spaced.replace(three, "tristate");
+        }
         let words: Vec<&str> =
             spaced.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
         let known = |w: &&str| {
