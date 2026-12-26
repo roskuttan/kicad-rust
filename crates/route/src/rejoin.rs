@@ -28,20 +28,7 @@ pub fn rejoin(
     patience: Duration,
 ) -> Option<Rejoined> {
     let rules = Rules::load(now, &Places::new(now));
-    let gaps: Vec<((NetId, Pt), [JoinEnd; 2])> = {
-        let outlines = [now, before].map(|b| Outlines::new(b, &rules));
-        let [now, before] = outlines.each_ref().map(Network::new);
-        let ends = |gap: &Gap| {
-            let [a, b] = gap.ends.map(|end| match end.part {
-                Part::Item(i) => now.contacts.items[i as usize].item.node().map(JoinEnd::Thing),
-                Part::Piece(i) => {
-                    Some(JoinEnd::Pour(gap.net, end.at, now.pieces[i as usize].layer))
-                }
-            });
-            Some(((gap.net, gap.ends[0].at), [a?, b?]))
-        };
-        now.lost(&before).iter().filter_map(ends).collect()
-    };
+    let gaps = lost(before, now, &rules);
     if gaps.is_empty() {
         return None;
     }
@@ -52,4 +39,23 @@ pub fn rejoin(
     let mut left = router.open_ends();
     left.extend(unknown.into_iter().map(|i| gaps[i].0));
     Some(Rejoined { changes: router.changes(), left })
+}
+
+/// Where pads are not connected any more that were in `before`.
+pub fn torn(before: &Board, now: &Board) -> Vec<(NetId, Pt)> {
+    let rules = Rules::load(now, &Places::new(now));
+    lost(before, now, &rules).into_iter().map(|g| g.0).collect()
+}
+
+fn lost(before: &Board, now: &Board, rules: &Rules) -> Vec<((NetId, Pt), [JoinEnd; 2])> {
+    let outlines = [now, before].map(|b| Outlines::new(b, rules));
+    let [now, before] = outlines.each_ref().map(Network::new);
+    let ends = |gap: &Gap| {
+        let [a, b] = gap.ends.map(|end| match end.part {
+            Part::Item(i) => now.contacts.items[i as usize].item.node().map(JoinEnd::Thing),
+            Part::Piece(i) => Some(JoinEnd::Pour(gap.net, end.at, now.pieces[i as usize].layer)),
+        });
+        Some(((gap.net, gap.ends[0].at), [a?, b?]))
+    };
+    now.lost(&before).iter().filter_map(ends).collect()
 }
