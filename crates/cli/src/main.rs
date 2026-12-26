@@ -257,6 +257,24 @@ ecad: tools for KiCad boards and schematics
       --again                   take the old tracks off first, but for locked ones
       --seconds NUMBER          stop then, with what is good so far
       --cores NUMBER            use only so many processor cores
+                                what you want of it, if anything; names are those of nets or net
+                                classes, with commas between them, and * and ? in them:
+      --only NETS  --parts PARTS  --area X,Y,X,Y
+                                only these nets, what these parts need, or what is in an area
+      --first NETS  --skip NETS
+                                lay these before all others; leave these for you
+      --layers \"NETS: LAYERS\"  keep them on these layers, but for the way out of their pads, as in
+                                \"SPI*: B.Cu; CLK: In1.Cu In2.Cu\"
+      --no-vias NETS            keep them on one layer
+      --ways \"F.Cu across, B.Cu down\"
+                                how most tracks of a layer should run
+      --via-price MM            how much further tracks go to save a via, 3 if left out
+      --vias-in-pads yes        vias may stand in small pads where that saves room; the factory has
+                                to fill and cap them
+      --gaps-through MM         gaps from so many millimetres on hold through all layers, 4 if left
+                                out; \"no\" is on the same layer only
+      --save                    keep all this in the project, for the next time and the window
+      --no-wishes               without what the project holds, this time
   ecad track BOARD FROM TO...   lay a track between pads and points such as U1.3 and 120.5,80, and
                                 push others aside; \"via\" after a point changes sides there, or
                                 goes to the layer that follows, as in 120.5,80 via In2.Cu

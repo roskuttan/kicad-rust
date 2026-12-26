@@ -3,6 +3,7 @@
 
 mod add_parts;
 mod advice;
+mod analyzer;
 pub mod app;
 mod around;
 mod arrival;
@@ -89,6 +90,7 @@ mod shapes;
 mod shelf;
 mod signal;
 mod sketch;
+mod smith;
 pub mod space;
 mod spots;
 mod stack;

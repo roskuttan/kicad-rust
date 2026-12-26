@@ -1,6 +1,6 @@
 //! Routing small boards from the start.
 
-use ecad_autoroute::{Outcome, real::gaps, route, route::Router, solid::point_to_side, strip};
+use ecad_autoroute::{Outcome, Why, real::gaps, route, route::Router, solid::point_to_side, strip};
 use ecad_board::{Board, Layer};
 use ecad_compute::{Choice, Compute, Watch};
 use ecad_geom::Vec2;
@@ -52,7 +52,8 @@ fn too_close(board: &Board) -> usize {
     for (i, &a) in items.iter().enumerate() {
         for &b in items[..i].iter().filter(|b| b.net() != a.net()) {
             for layer in [Layer::F_CU, Layer::B_CU] {
-                if !outlines.has_copper(a, layer) || !outlines.has_copper(b, layer) {
+                let is_there = |i: Item<'_>| if let Item::Track(t) = i { t.layer == layer } else { outlines.has_copper(i, layer) };
+                if !is_there(a) || !is_there(b) {
                     continue;
                 }
                 let gap = checker.eval(Kind::Clearance, a, Some(b), Some(layer)).map_or(0, |l| l.min());
@@ -118,7 +119,7 @@ fn what_cannot_be_reached_is_said_with_its_place() {
     let found = routed(&mut b, 1);
     assert_eq!((found.wanted, found.open.len()), (2, 1), "{found:?}");
     let o = found.open[0];
-    assert!(o.is_impossible);
+    assert_eq!(o.why, Why::NoRoom);
     assert_eq!((b.nets[o.net.0 as usize].as_str(), o.from.distance(o.to)), ("A", 10e6));
     assert_eq!((open(&b), too_close(&b)), (1, 0));
 }
@@ -456,4 +457,12 @@ fn the_lines_of_a_crystal_are_no_pair() {
         ecad_autoroute::task::Task::new(&b, &Rules::load(&b, &places), &places).pairs.len()
     };
     assert_eq!((pairs("USB", "Connector:USB", "J1"), pairs("32.768kHz", "Crystal:Crystal_SMD", "Y1")), (1, 0));
+}
+
+#[test]
+fn pads_outside_of_the_board_stay_open() {
+    let mut b = board(&[(-9.0, 3.0, "A"), (-9.0, 8.0, "A"), (30.0, 25.0, "B"), (35.0, 30.0, "B"), (3.0, 3.0, "C"), (17.0, 3.0, "C")], "");
+    let found = routed(&mut b, 1);
+    assert_eq!((found.wanted, found.open.len()), (3, 2));
+    assert!(found.open.iter().all(|o| o.why == Why::NoRoom));
 }

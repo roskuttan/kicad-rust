@@ -50,6 +50,8 @@ fn impedance(ui: &mut Ui, area: Area, y: &mut f32, noise: &Noise, chip: &Quiet, 
     levels.extend(decades(up).map(|d| (d, ohms(10f64.powf(d)), theme::PANEL_EDGE)));
     let words = format!("Supply at {name}");
     let plot = Plot {
+        more: Vec::new(),
+        band: None,
         words: &words,
         along,
         up,
@@ -81,6 +83,8 @@ fn ripple(ui: &mut Ui, area: Area, y: &mut f32, ripple: &Ripple, name: &str) {
     let digit = 10f64.powf((high - low).max(1e-9).log10().floor() - 1.0);
     let level = |v: f64| (v, volts((v / digit).round() * digit), theme::PANEL_EDGE);
     let plot = Plot {
+        more: Vec::new(),
+        band: None,
         words: &words,
         trace,
         along,

@@ -20,6 +20,10 @@ pub struct Plot<'a> {
     pub words: &'a str,
     /// The trace, from left to right.
     pub trace: Vec<[f64; 2]>,
+    /// The same in other cases, each in its own colour.
+    pub more: Vec<(Vec<[f64; 2]>, Color)>,
+    /// The piece that counts, from left to right.
+    pub band: Option<[f64; 2]>,
     /// From where to where, along and up.
     pub along: [f64; 2],
     pub up: [f64; 2],
@@ -33,8 +37,15 @@ pub struct Plot<'a> {
 }
 
 impl Plot<'_> {
-    /// Draws it from `y` on, and moves that below it. `reads` tells about a place on the trace.
-    pub fn show(&self, ui: &mut Ui, area: Area, y: &mut f32, reads: impl Fn(f64, f64) -> String) {
+    /// Draws it from `y` on, and moves that below it. `reads` tells about a place on the trace. Gives
+    /// what is under the pointer.
+    pub fn show(
+        &self,
+        ui: &mut Ui,
+        area: Area,
+        y: &mut f32,
+        reads: impl Fn(f64, f64) -> String,
+    ) -> Option<f64> {
         let mut rest = Area { y: *y, h: SCREEN + 2.0 * LINE, ..area };
         *y += rest.h + GAP;
         let (small, faint) = (text(theme::SMALL, theme::QUIET), text(theme::SMALL, theme::FAINT));
@@ -45,6 +56,10 @@ impl Plot<'_> {
         let across = |t: f64| screen.x + screen.w * ((t - from) / (to - from)) as f32;
         let down = |v: f64| screen.bottom() - screen.h * ((v - low) / (high - low)) as f32;
         ui.fill(screen, theme::SMALL_RADIUS, theme::GROUND);
+        if let Some(ends) = self.band {
+            let [a, b] = ends.map(|t| across(t.clamp(from, to)));
+            ui.fill(Area::new(a, screen.y, (b - a).max(1.0), screen.h), 0.0, theme::PRESSED);
+        }
 
         for (t, words) in &self.ticks {
             let x = across(*t);
@@ -73,6 +88,12 @@ impl Plot<'_> {
                 let place = Area::new(screen.x, y, screen.w - 6.0, LINE);
                 ui.text(place, Side::Right, words, small);
             }
+            for (trace, color) in &self.more {
+                let line = thinned(trace.iter().map(|&[t, v]| [across(t), down(v)]));
+                for ends in line.windows(2) {
+                    ui.line(ends[0], ends[1], 1.5, *color);
+                }
+            }
             for ends in line.windows(2) {
                 ui.line(ends[0], ends[1], 1.75, theme::TEXT);
             }
@@ -83,6 +104,7 @@ impl Plot<'_> {
             }
         };
         let here = ui.input.pointer.filter(|_| ui.hovers(screen));
+        let read = here.map(|[x, _]| from + (to - from) * f64::from((x - screen.x) / screen.w));
         if let Some([x, _]) = here {
             let t = from + (to - from) * f64::from((x - screen.x) / screen.w);
             let v = at(&self.trace, t);
@@ -99,6 +121,7 @@ impl Plot<'_> {
             }
         }
         ui.text(top, Side::Left, self.words, small);
+        read
     }
 }
 
