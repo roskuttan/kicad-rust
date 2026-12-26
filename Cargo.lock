@@ -817,6 +817,7 @@ dependencies = [
  "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
+ "ecad-noise",
  "ecad-outline",
  "ecad-package",
  "ecad-paper",

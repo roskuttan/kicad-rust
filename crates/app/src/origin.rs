@@ -271,6 +271,23 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (Command::Live, &[KiCad, OrCad], &["Transient"]),
     (Command::Live, &[Altium], &["Mixed Simulation"]),
     (
+        Command::Signals,
+        &[],
+        &[
+            "EMC",
+            "EMI",
+            "FCC",
+            "CE",
+            "CISPR",
+            "Eye diagram",
+            "Ringing",
+            "Overshoot",
+            "Termination",
+            "Signal integrity",
+        ],
+    ),
+    (Command::Signals, &[Altium], &["Signal Integrity"]),
+    (
         Command::Analyzer,
         &[],
         &[

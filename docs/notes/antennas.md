@@ -13,7 +13,7 @@
 - `--harmonics` runs a second model from 1.9 to 3.1 times the band and says what the chip may send there (FCC 15.205 and 15.247, EN 300 328). Only for 902 to 928 and 2400 to 2483.5 MHz.
 
 ## In the window
-F12 or "Network analyzer" (`crates/app/src/analyzer.rs`, `smith.rs`). It lists the antennas it finds and measures the first one. A click on a pad measures that pad, and a second one with Shift the way between both. The band is a guess unless a name tells it, so another one is a click away. A `.s1p` or `.s2p` file dropped on the window is laid over it as dots; the maker's file of a bought antenna has a button of its own.
+F12 or "Network analyzer" (`crates/app/src/analyzer.rs`, `smith.rs`). It lists the antennas it finds and measures the first one. A click on a pad measures that pad, and a second one with Shift the way between both. The band is a guess unless a name tells it, so another one is a click away. A `.s1p` or `.s2p` file dropped on the window is laid over it as dots; the maker's file of a bought antenna has a button of its own. An antenna of copper also has a button for its overtones, which take another 15 to 60 s.
 - The words are those of the command: both take them from `crates/vna/src/words.rs` and `coil.rs`. Change them there.
 - A coil shows the ohms between its ends instead of the Smith chart, and has a field for the capacitor inside its chip.
 - Lines and bought antennas are measured anew after each change of the board. Copper takes 15 to 60 s, or 90 s at 433 MHz, so its answer stays, is said to be old, and "Calculate again" starts it.

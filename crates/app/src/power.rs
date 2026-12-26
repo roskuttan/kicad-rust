@@ -238,13 +238,8 @@ impl App {
         // A board that was seen whole is still seen whole beside the list.
         let was_whole = self.sees_all();
         self.power.open = !self.power.open;
-        self.checks.open &= !self.power.open;
-        if self.power.open && self.live.open {
-            self.plug_in_or_not();
-        }
-        self.wanted.open &= !self.power.open;
-        if self.power.open && self.analyzer.open {
-            self.analyzer_or_not();
+        if self.power.open {
+            self.close_beside(Command::Simulate);
         }
         self.power.typing = None;
         if was_whole && !self.sees_all() {
@@ -252,6 +247,37 @@ impl App {
         }
         // The copper under it is drawn in other colours now.
         self.changed.all();
+    }
+
+    /// The panels that are open beside the board.
+    pub fn beside(&self) -> Vec<Command> {
+        let all = [
+            (self.checks.open, Command::Check),
+            (self.wanted.open, Command::Wanted),
+            (self.power.open, Command::Simulate),
+            (self.live.open, Command::Live),
+            (self.analyzer.open, Command::Analyzer),
+            (self.signals.open, Command::Signals),
+        ];
+        all.into_iter().filter(|a| a.0).map(|a| a.1).collect()
+    }
+
+    /// There is room for one panel beside the board. Closes all but one.
+    pub(crate) fn close_beside(&mut self, keep: Command) {
+        self.checks.open &= keep == Command::Check;
+        self.wanted.open &= keep == Command::Wanted;
+        if self.power.open && keep != Command::Simulate {
+            self.power_up_or_not();
+        }
+        if self.live.open && keep != Command::Live {
+            self.plug_in_or_not();
+        }
+        if self.analyzer.open && keep != Command::Analyzer {
+            self.analyzer_or_not();
+        }
+        if self.signals.open && keep != Command::Signals {
+            self.signals_or_not();
+        }
     }
 
     /// Whether all of the board is in view.
@@ -445,7 +471,13 @@ fn head(ui: &mut Ui, at: Area, y: &mut f32, words: &str, count: Option<usize>) {
 }
 
 /// A row that can be clicked. Gives its inside, and whether it was.
-fn row(ui: &mut Ui, at: Area, y: &mut f32, h: f32, name: impl std::hash::Hash) -> (Area, bool) {
+pub(crate) fn row(
+    ui: &mut Ui,
+    at: Area,
+    y: &mut f32,
+    h: f32,
+    name: impl std::hash::Hash,
+) -> (Area, bool) {
     let row = Area::new(at.x, *y, at.w, h);
     *y += h;
     let r = ui.sense(id(name), row);
