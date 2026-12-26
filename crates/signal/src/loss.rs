@@ -21,18 +21,17 @@ pub struct Losses {
     pub narrow: Vec<Vec<f64>>,
     /// The cut through the copper of each track.
     pub area: Vec<f64>,
-    /// Each insulating material.
+    /// The insulating materials, those with the same loss tangent together.
     pub shares: Vec<Share>,
 }
 
-/// What one insulating material does to a line.
+/// What insulating materials of one loss tangent do to a line.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Share {
-    pub permittivity: f64,
     /// The loss tangent.
     pub loss: f64,
-    /// How much capacitance changes with this material, for a change by its whole permittivity. In
-    /// farads per metre.
+    /// How much capacitance changes with these materials, for a change by their whole permittivity.
+    /// In farads per metre.
     pub capacitance: Vec<Vec<f64>>,
 }
 
@@ -76,12 +75,16 @@ const NUDGE: f64 = 0.02;
 impl Section {
     /// Works out what the loss follows from. `None` where [`Section::solve`] has no answer.
     pub fn losses(&self) -> Option<Losses> {
-        let base = self.solve()?;
+        self.losses_beside(&self.solve()?)
+    }
+
+    /// The same if the line without loss is known already.
+    pub(crate) fn losses_beside(&self, base: &PerMetre) -> Option<Losses> {
         let signals = self.strips.iter().filter(|s| !s.is_ground);
         Some(Losses {
             narrow: self.narrow()?,
             area: signals.map(|s| (s.right - s.left) * self.copper).collect(),
-            shares: self.shares(&base)?,
+            shares: self.shares(base)?,
         })
     }
 
@@ -112,31 +115,31 @@ impl Section {
         out
     }
 
-    /// How the capacitance follows each material, found by changing one after the other.
+    /// How the capacitance follows the materials, found by changing those of one loss after the others.
     fn shares(&self, base: &PerMetre) -> Option<Vec<Share>> {
         let sheets = self.below.iter().chain(&self.above).map(|s| (s.permittivity, s.loss));
         let coat = self.coat.iter().map(|c| (c.permittivity, c.loss));
-        let mut kinds: Vec<(f64, f64)> = Vec::new();
-        for kind in sheets.chain(coat).filter(|k| k.0 > 1.0) {
-            if !kinds.contains(&kind) {
-                kinds.push(kind);
+        let mut losses: Vec<f64> = Vec::new();
+        for (_, loss) in sheets.chain(coat).filter(|k| k.0 > 1.0 && k.1 > 0.0) {
+            if !losses.contains(&loss) {
+                losses.push(loss);
             }
         }
-        let change = |kind: (f64, f64)| {
+        let change = |wanted: f64| {
             let mut other = self.clone();
             let more = |permittivity: &mut f64, loss: f64| {
-                if (*permittivity, loss) == kind {
+                if loss == wanted && *permittivity > 1.0 {
                     *permittivity *= 1.0 + NUDGE;
                 }
             };
             other.below.iter_mut().chain(&mut other.above).for_each(|s| more(&mut s.permittivity, s.loss));
             other.coat.iter_mut().for_each(|c| more(&mut c.permittivity, c.loss));
-            let mut change = other.solve()?.capacitance;
+            let mut change = other.capacitance()?;
             for (row, base) in change.iter_mut().zip(&base.capacitance) {
                 row.iter_mut().zip(base).for_each(|(v, b)| *v = (*v - b) / NUDGE);
             }
-            Some(Share { permittivity: kind.0, loss: kind.1, capacitance: change })
+            Some(Share { loss: wanted, capacitance: change })
         };
-        kinds.into_iter().map(change).collect()
+        losses.into_iter().map(change).collect()
     }
 }
