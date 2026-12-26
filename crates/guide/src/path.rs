@@ -79,7 +79,8 @@ impl Step {
         Step { stage, state, done: 0, total: 0, tips: Vec::new() }
     }
 
-    fn problems(&self) -> usize {
+    /// How many things are wrong, rather than only open.
+    pub fn problems(&self) -> usize {
         self.tips.iter().filter(|t| t.level == Level::Problem).count()
     }
 

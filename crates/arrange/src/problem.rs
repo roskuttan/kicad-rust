@@ -400,17 +400,14 @@ impl Builder {
                 }
             }
         }
-        // The same for small marks beside the courtyard, such as the plus of a capacitor, and for lines
-        // of any length, such as the corner that marks the first pin of a connector.
+        // The same for small marks beside the courtyard, such as the plus of a capacitor.
         for s in &f.shapes {
             let b = drawing(&s.geometry, s.width, false, MAX_ERROR).iter().fold(Rect::EMPTY, |a, s| a.union(s.bounds()));
             let corners = [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)];
             let b = Rect::of(corners.map(|p| f.transform.invert(p).rotated(base)));
-            let (long, thin) = (b.size().0.max(b.size().1), b.size().0.min(b.size().1));
-            let is_small = long < 2 * i64::from(MM) || thin < i64::from(MM) / 2;
             for (on, layer) in [(FRONT, Layer::F_SILK), (BACK, Layer::B_SILK)] {
                 let is_held = || shape.boxes[on].iter().any(|r| r.contains(b.min) && r.contains(b.max));
-                if s.layers.contains(layer) && !b.is_empty() && is_small && !is_held() {
+                if s.layers.contains(layer) && !b.is_empty() && b.size().0.max(b.size().1) < 2 * i64::from(MM) && !is_held() {
                     shape.boxes[on].push(b);
                 }
             }

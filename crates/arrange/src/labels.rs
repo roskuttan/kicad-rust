@@ -17,11 +17,6 @@ const WORD: Nm = 500_000;
 /// Rows of places around a part, each this much further away.
 const ROWS: Nm = 4;
 const ROW: Nm = 500_000;
-/// So far a name may stand past the end of its part, or it seems to belong to the next one.
-const PAST: Nm = 2_000_000;
-/// Between the places along a large part, and so many of them at most.
-const APART: Nm = 2_500_000;
-const MOST: Nm = 24;
 /// Rounds in which each name looks for a better place among the others.
 const ROUNDS: usize = 4;
 
@@ -226,17 +221,10 @@ fn places(me: &Name) -> Vec<(Pt, usize, f64)> {
             let cost = upright + f64::from(away) / f64::from(MM);
             let (left, right) = (own.min.x - away - b.max.x, own.max.x + away - b.min.x);
             let (above, below) = (own.min.y - away - b.max.y, own.max.y + away - b.min.y);
-            // In the middle of a side, in line with its ends, between those, and a little past the ends.
-            // Along large parts there are more places in between.
+            // In the middle of a side, in line with its ends, between those, and half past the ends.
             let along_side = |middle: Nm, first: Nm, last: Nm| {
                 let (a, b) = (middle / 2 + first / 2, middle / 2 + last / 2);
-                let past = |end: Nm, inner: Nm| 2 * end - inner.clamp(end - PAST, end + PAST);
-                let mut all = vec![
-                    (middle, 0.0), (first, 0.1), (last, 0.1), (a, 0.15), (b, 0.15), (past(first, a), 0.3), (past(last, b), 0.3),
-                ];
-                let more = ((last - first).abs() / APART).min(MOST);
-                all.extend((1..more).map(|i| (first + (last - first) / more * i, 0.2)));
-                all
+                [(middle, 0.0), (first, 0.1), (last, 0.1), (a, 0.15), (b, 0.15), (2 * first - a, 0.3), (2 * last - b, 0.3)]
             };
             let across = along_side(center.x - half.x, own.min.x - b.min.x, own.max.x - b.max.x);
             let along = along_side(center.y - half.y, own.min.y - b.min.y, own.max.y - b.max.y);
