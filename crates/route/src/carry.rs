@@ -634,8 +634,29 @@ impl Carry {
                     open += 1;
                 }
             }
+            self.clear_rests(world, shove.current(), mend, net);
         }
         open
+    }
+
+    /// Takes away pieces of tracks that lead to no pad now, but did so at the start.
+    fn clear_rests(&self, world: &mut World, node: NodeId, mend: &Mend, net: Net) {
+        let loose = |node: NodeId| {
+            let all = world.in_net(node, net, Kinds::ANY).into_iter().filter(|id| !id.is_hole());
+            let (pads, mut rest): (Vec<ItemId>, Vec<ItemId>) =
+                all.partition(|&id| world.item(id).kind == Kinds::SOLID);
+            let joined = mend.joints.whole(world, node, net, &pads, &[]).items;
+            let joined: HashSet<ItemId> = joined.into_iter().collect();
+            rest.retain(|&id| !joined.contains(&id) && !world.item(id).traits.is_virtual);
+            (!pads.is_empty()).then_some(rest)
+        };
+        let Some(now) = loose(node).filter(|l| !l.is_empty()) else { return };
+        let before = loose(ROOT).unwrap_or_default();
+        for id in now.into_iter().filter(|id| !before.contains(id)) {
+            if !world.item(id).is_locked() {
+                world.remove(node, id);
+            }
+        }
     }
 
     /// Finds out what the fixed ends of the strands are joined to. Until a strand is there again,

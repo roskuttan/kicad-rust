@@ -564,6 +564,7 @@ impl Mend {
                 let is_on_plane = !self.joints.islands_at(world, world.item(via)).is_empty();
                 let is_useless = joined.iter().all(|j| j.0 == joined[0].0);
                 if is_useless && !is_on_plane && !world.item(via).is_locked() {
+                    if std::env::var_os("MEND").is_some() { println!("        CUT VIA {p:?} {joined:?}"); }
                     world.remove(node, via);
                     tips.extend(joined.first().map(|j| (p, j.0, net)));
                 }

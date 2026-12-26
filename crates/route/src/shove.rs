@@ -1470,9 +1470,13 @@ impl Shove {
         // Others may have been joined to them since, or have taken some of them away.
         let mut lines: Vec<Line> = Vec::new();
         for id in self.queue.iter().flat_map(|l| &l.links) {
-            let is_there = world.is_on(self.current, *id);
-            if is_there && !lines.iter().any(|l| l.links.contains(id)) {
-                lines.push(world.line(self.current, *id));
+            let is_there = world.is_on(self.current, *id) && world.item(*id).is_track();
+            if !is_there || lines.iter().any(|l| l.links.contains(id)) {
+                continue;
+            }
+            let line = world.line(self.current, *id);
+            if !world.has_locked(&line) {
+                lines.push(line);
             }
         }
         self.queue = lines;
