@@ -11,6 +11,7 @@ mod erc;
 mod edge;
 mod eye;
 mod noise;
+mod returns;
 mod vna;
 mod fab;
 mod fanout;
@@ -224,6 +225,8 @@ ecad: tools for KiCad boards and schematics
   ecad noise BOARD [NET=MHZ...] which signals and regulators a test house would hear, with which cable, against
                                 FCC and CE limits, and what makes them quieter. An estimate, never a pass
       --all                     each of them, not only the ten loudest
+  ecad returns BOARD [NET...]   where the current of a signal comes back: how much of it right below the track, how
+                                far the rest goes aside, and how large that loop is; without NET all fast ones
   ecad vna BOARD                what a network analyzer would see of the antennas made of copper, and which
                                 small parts match them to 50 ohms; about 20 seconds for each.
                                 Of coils for NFC: henries, losses, and the capacitor that tunes them
@@ -409,6 +412,7 @@ fn main() -> ExitCode {
         ["edge", board, options @ ..] => edge::run(board, options),
         ["eye", board, options @ ..] => eye::run(board, options),
         ["noise", board, options @ ..] => noise::run(board, options),
+        ["returns", board, nets @ ..] => returns::run(board, nets),
         ["vna", board, options @ ..] => vna::run(board, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),

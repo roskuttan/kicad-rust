@@ -1063,6 +1063,7 @@ dependencies = [
  "ecad-parts",
  "ecad-project",
  "ecad-render",
+ "ecad-returns",
  "ecad-roles",
  "ecad-route",
  "ecad-rules",
@@ -1660,6 +1661,23 @@ dependencies = [
  "png",
  "pollster 0.4.0",
  "wgpu",
+]
+
+[[package]]
+name = "ecad-returns"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-board",
+ "ecad-channel",
+ "ecad-copper",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-shape",
+ "ecad-signal",
+ "rayon",
 ]
 
 [[package]]

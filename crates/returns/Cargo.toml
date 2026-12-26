@@ -1,0 +1,25 @@
+[package]
+name = "ecad-returns"
+description = "Where the current of a fast signal comes back"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ecad-advice.workspace = true
+ecad-board.workspace = true
+ecad-channel.workspace = true
+ecad-copper.workspace = true
+ecad-geom.workspace = true
+ecad-poly.workspace = true
+ecad-roles.workspace = true
+ecad-shape.workspace = true
+ecad-signal.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+ecad-rules.workspace = true
+
+[lints]
+workspace = true
