@@ -387,7 +387,7 @@ impl Maps {
         if let Some((class, half)) = self.usual {
             let all = (0..grid.layers).flat_map(|layer| {
                 let walls = |(class, half): (usize, f64)| {
-                    let walls = task.things.iter().filter(move |t| t.stops_tracks && t.layers >> layer & 1 == 1);
+                    let walls = walls_of(task).filter(move |t| t.stops_tracks && t.layers >> layer & 1 == 1);
                     walls.map(|t| (t, task.gap(t, class).track + half)).collect::<Vec<_>>()
                 };
                 let wishes = lanes(task, grid, layer);
@@ -404,7 +404,7 @@ impl Maps {
             self.shift = all.collect();
         }
         for via in &mut self.vias {
-            let walls = task.things.iter().filter(|t| t.stops_vias);
+            let walls = walls_of(task).filter(|t| t.stops_vias);
             let walls = walls.map(|t| (t, task.via_reach(t, via.class, via.size)));
             let before = old.and_then(|o| o.vias.iter().find(|v| (v.class, v.size) == (via.class, via.size)));
             via.shift = find_shifts(grid, walls.collect(), 0.72, before.map(|v| &v.shift[..]), &HashMap::new());
@@ -422,7 +422,7 @@ impl Maps {
             v.cells = start.clone();
         }
         for layer in 0..grid.layers {
-            let things = task.things.iter().filter(|t| t.stops_tracks && t.layers >> layer & 1 == 1);
+            let things = walls_of(task).filter(|t| t.stops_tracks && t.layers >> layer & 1 == 1);
             let reach = |t: &Thing| {
                 let reach = |m: &TrackMap| match m.floor {
                     Some(_) if t.is_area => 0.0,
@@ -437,7 +437,7 @@ impl Maps {
             draw_walls(grid, shift, &walls, cells, true);
         }
         for via in &mut self.vias {
-            let things = task.things.iter().filter(|t| t.stops_vias);
+            let things = walls_of(task).filter(|t| t.stops_vias);
             let reach = |t| vec![task.via_reach(t, via.class, via.size) - SLACK];
             let walls: Vec<Wall> = things.map(|thing| Wall { thing, reach: reach(thing) }).collect();
             draw_walls(grid, &via.shift, &walls, vec![&mut via.cells], false);
@@ -681,6 +681,11 @@ fn across(a: Vec2, b: Vec2, reach: f64, y: f64) -> Option<(f64, f64)> {
     out
 }
 
+/// What tracks and vias have to stay away from.
+fn walls_of(task: &Task) -> impl Iterator<Item = &Thing> {
+    task.things.iter().chain(&task.kept)
+}
+
 /// Places for some points that are better than their own if there is room for a net.
 type Wishes = HashMap<usize, (u32, Vec2)>;
 
@@ -689,35 +694,9 @@ type Wishes = HashMap<usize, (u32, Vec2)>;
 fn lanes(task: &Task, grid: &Grid, layer: usize) -> Wishes {
     /// How far the lines go on after the pads, in nanometres. Then there is room to go apart.
     const LONG: f64 = 1_500_000.0;
-    let pads: Vec<(&crate::task::Pin, crate::task::Middle)> = task.pins.iter()
-        .filter(|p| p.is_pad && p.on(layer).is_some() && task.nets[p.net as usize].pins.len() > 1)
-        .filter_map(|p| Some((p, p.middle?)))
-        // Only long ones point somewhere.
-        .filter(|(_, m)| (m.half.x > 0.0) != (m.half.y > 0.0))
-        .collect();
-    let boxes: Vec<Rect> = task.things.iter().map(|t| if t.is_copper && t.layers >> layer & 1 == 1 { t.solid.bounds } else { Rect::EMPTY }).collect();
-    let tree = Tree::new(&boxes);
     let mut out: HashMap<usize, (f64, u32, Vec2)> = HashMap::new();
-    for (pin, middle) in pads {
-        let net = &task.nets[pin.net as usize];
-        let mut is_tight = false;
-        let center = middle.center;
-        tree.visit(&Rect::of([center.round()]).grown(1_000_000), |i| {
-            let thing = &task.things[i];
-            if thing.net != pin.net {
-                // With less than a step to spare, tracks next to each other cannot be on the grid.
-                let need = net.neck / 2.0 + task.gap(thing, net.class).track;
-                let room = thing.solid.distance(center, need + grid.step) - need;
-                is_tight |= (-SLACK..grid.step).contains(&room);
-            }
-            !is_tight
-        });
-        if !is_tight {
-            continue;
-        }
-        let along = if middle.half.x > 0.0 { Vec2::new(1.0, 0.0) } else { Vec2::new(0.0, 1.0) }.rotated(middle.turn);
-        let reach = middle.half.x.max(middle.half.y) + pin.width / 2.0 + LONG;
-        let (a, b) = (center - along.scaled(reach), center + along.scaled(reach));
+    for e in task.exits.iter().filter(|e| e.layers >> layer & 1 == 1) {
+        let (a, b) = (e.from, e.beyond(LONG));
         let limit = TRACK_SHIFT * grid.step;
         let [x0, y0, x1, y1] = grid.around(&Rect::of([a.round(), b.round()]), limit);
         for i in (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * grid.columns + x)) {
@@ -725,7 +704,7 @@ fn lanes(task: &Task, grid: &Grid, layer: usize) -> Wishes {
             let q = crate::solid::closest(p, a, b);
             let far = (q - p).length();
             if far <= limit && out.get(&i).is_none_or(|o| far < o.0) {
-                out.insert(i, (far, pin.net, q));
+                out.insert(i, (far, e.net, q));
             }
         }
     }
@@ -758,15 +737,6 @@ fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64)>, limit: f64, 
             }
             true
         });
-        if let Some(before) = before {
-            // At most one net has been in the way there.
-            let q = shifted(p, before);
-            let mut others = close.iter().filter(|c| c.0.solid.distance(q, c.1) < c.1 - SLACK / 2.0).map(|c| c.0.net);
-            let first = others.next();
-            if first.is_none_or(|f| f != 0 && others.all(|n| n == f)) {
-                return before;
-            }
-        }
         let shift = |q: Vec2| {
             let by = (q - p).scaled(1.0 / SHIFT_UNIT);
             [by.x.round() as i16, by.y.round() as i16]
@@ -775,6 +745,15 @@ fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64)>, limit: f64, 
             let mut others = close.iter().filter(|c| c.0.net != net);
             if others.all(|c| c.0.solid.distance(q, c.1) >= c.1 - SLACK / 4.0) {
                 return shift(q);
+            }
+        }
+        if let Some(before) = before {
+            // At most one net has been in the way there.
+            let q = shifted(p, before);
+            let mut others = close.iter().filter(|c| c.0.solid.distance(q, c.1) < c.1 - SLACK / 2.0).map(|c| c.0.net);
+            let first = others.next();
+            if first.is_none_or(|f| f != 0 && others.all(|n| n == f)) {
+                return before;
             }
         }
         if close.iter().all(|c| c.2 <= 0.0) {

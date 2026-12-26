@@ -19,6 +19,7 @@
 pub mod grid;
 pub mod bridge;
 pub mod current;
+pub mod exits;
 pub mod guide;
 pub mod joined;
 pub mod layers;
@@ -44,8 +45,9 @@ use ecad_rules::Rules;
 use ecad_sexpr::NodeId;
 use ecad_shape::Places;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use crate::pairs::Link;
-use crate::route::Router;
+use crate::route::{Effort, Router};
 use crate::task::Task;
 
 /// What came out of routing a board.
@@ -87,13 +89,14 @@ pub fn route(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> 
 /// Does a task that was made of a board. `log` tells on the way what is going on.
 pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool) -> Outcome {
     let mut best: Option<Outcome> = None;
+    let effort = Arc::new(Effort::default());
     for (i, via_price) in task::VIA_PRICES.into_iter().enumerate() {
         // On full boards much depends on what goes first. Another price leads to another order.
         let task = Task { via_price, ..task.clone() };
-        let is_last = i + 1 == task::VIA_PRICES.len();
-        let (out, hopeless) = with_pairs(task, board, rules, watch, log, is_last).unwrap_or_else(|task| {
+        let is_last = i + 1 == task::VIA_PRICES.len() || effort.is_over();
+        let (out, hopeless) = with_pairs(task, board, rules, watch, log, &effort, is_last).unwrap_or_else(|task| {
             let mut router = Router::new(&task, task.grid_step(), watch);
-            router.log = log;
+            (router.log, router.effort) = (log, effort.clone());
             router.run();
             let out = outcome(&mut router, board, rules);
             let hopeless = out.open.iter().filter(|o| o.is_impossible).count();
@@ -103,7 +106,7 @@ pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         if best.as_ref().is_none_or(|b| out.open.len() < b.open.len()) {
             best = Some(out);
         }
-        if is_done {
+        if is_done || is_last {
             break;
         }
     }
@@ -113,7 +116,7 @@ pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
 /// Routes pairs side by side along with all others, and then the rest again around their lines.
 /// Also says how many connections cannot be made whatever it does. If `gives_up`, also fast pairs
 /// that are in the way are routed like other nets. Gives the task back if there are none.
-fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool, gives_up: bool) -> Result<(Outcome, usize), Box<Task>> {
+fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: bool, effort: &Arc<Effort>, gives_up: bool) -> Result<(Outcome, usize), Box<Task>> {
     /// Pairs so close to an open connection may be what is in its way.
     const NEAR: f64 = 3_000_000.0;
     if task.pairs.is_empty() {
@@ -137,7 +140,7 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
     }
     // The same grid for all, so that ways can stay.
     let mut router = Router::new(&task, whole.grid_step(), watch);
-    router.log = log;
+    (router.log, router.effort) = (log, effort.clone());
     let nets = |links: &[Link]| links.iter().map(|l| l.net).collect::<Vec<u32>>();
     router.plan(&nets(&links));
     // Some may have more room with thinner lines.

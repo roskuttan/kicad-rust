@@ -1,6 +1,7 @@
 //! What there is to route, taken from the board itself: pins, obstacles, and the sizes and
 //! clearances that the design rules ask for.
 
+use crate::exits::Exit;
 use crate::pairs::{self, Gate, Pair};
 use crate::solid::{Outline, Part, Solid};
 use ecad_board::{Board, Islands, Layer, LayerSet, NetId, Footprint, Pad, PadCopper, PadKind, PadShape, Track, Via, Zone};
@@ -230,6 +231,10 @@ pub struct Task {
     pub nets: Vec<Net>,
     pub pins: Vec<Pin>,
     pub things: Vec<Thing>,
+    /// The ways out of pads that are very close to each other.
+    pub exits: Vec<Exit>,
+    /// What is only there while ways are searched: the first bit of these.
+    pub kept: Vec<Thing>,
     pub holes: Vec<Hole>,
     pub gaps: Vec<Vec<Gap>>,
     pub planes: Vec<Plane>,
@@ -566,6 +571,8 @@ impl Task {
             nets,
             pins,
             things,
+            exits: Vec::new(),
+            kept: Vec::new(),
             holes,
             gaps: r.gaps,
             planes,
@@ -587,6 +594,7 @@ impl Task {
         task.find_necks();
         task.find_power(board, &roles, &intent);
         task.find_widths();
+        task.find_exits(board);
         task
     }
 
