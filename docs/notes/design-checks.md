@@ -8,6 +8,7 @@ Rules, shapes and fills: `design-rules.md`.
 - Then: `library.rs`, footprints against the same ones in their library: library or footprint not found, and footprints that differ. `alike.rs` compares two footprints as seen from the front and not turned, and `Finding::details` says what differs: the app and `ecad drc` list it. It adds no measurable time; built-in originals are kept while the program runs.
 - Then: `parity.rs`, the board against its schematic (parts, settings, fields, nets; the 7 kinds of `PARITY`). `check_against(board, components, everything)` takes the parts of the schematic, `ecad drc` and the app read them from the file next to the board. Without a schematic these kinds count as not checked.
 - Then: accepted findings, and checks while something moves, see below.
+- `ecad drc` also tells of printed names and marks that mislead, which are no kind of KiCad: [printed-names](printed-names.md).
 - 77 of 78 kinds are there. For the last one, the track geometry of tuning profiles, KiCad has no check either. Next, in this order:
   1. Severities and limits against plain `kicad-cli pcb drc --format json`.
   2. A command and a place in the app to switch teardrops on and off; refill of only some zones.

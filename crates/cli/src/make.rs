@@ -66,6 +66,7 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
         eprintln!("The schematic has {mistakes} mistakes; `ecad erc` lists them");
     }
     crate::fab::tell(&built.doubts);
+    crate::names::tell(&crate::names::find(board));
     if is_stopped {
         eprintln!("The time was up before everything was tried");
     }

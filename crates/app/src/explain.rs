@@ -604,6 +604,7 @@ fn kind(kind: Kind) -> (&'static str, &'static str, Option<&'static str>) {
         Kind::Jumper => ("Jumper", "Two pads that a drop of solder or a cap joins."),
         Kind::NetTie => ("Net tie", "Joins two nets at just this one place."),
         Kind::TestPoint => ("Test point", "A place to touch with a probe, to measure."),
+        Kind::Shield => ("Shield", "A metal cover that keeps radio noise in or out."),
         Kind::MountingHole => ("Mounting hole", "Takes a screw that holds the board."),
         Kind::Fiducial => ("Fiducial", "A mark by which machines find the place of the board."),
         Kind::Graphic => ("Drawing", "Only drawn, without any pins."),
