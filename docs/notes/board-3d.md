@@ -8,7 +8,10 @@ On kicad-rust main since 2026-12-25: `ecad-solid` (PR 19), `ecad-space` (PR 22),
 - App: `App::in_space()` says whether 3D is shown, the state is in `App.depth`. The selection is the shared `doc.selection`. A new command that only makes sense on the flat board goes into `Command::is_flat`, and then leaves 3D first. Code that flies the flat camera or draws marks must call `leave_space()` first.
 - PR 61: works with OpenGL too (check with `WGPU_BACKEND=gl`). Do not use `sample_mask` in shaders, it is not valid there. If drawing fails, the app returns to the flat board with a message.
 
+- The colour of the solder mask comes from the board's stackup (`space/src/look.rs`), green if it says nothing. A black one looked like bare copper until 2026-12-26. The named colours follow a photo of real boards, not KiCad's viewer. A new choice of layers keeps the colours and the finish.
+
 ## Checks
+- Mask: `cargo test --release -p ecad-render3d --test mask -- --nocapture` draws a board in seven colours and measures them.
 - Positions: `kicad-cli pcb export glb --subst-models`, then `cargo run --release -p ecad-space --example against_kicad -- BOARD BOARD.glb ...`. 2,275 parts on 19 demo boards the same within 0.12 mm (2026-12-25). KiCad's export puts parts on the back about 0.09 mm lower than we do; accepted.
 - Bodies: `cargo run --release -p ecad-space --example bodies -- BOARD.kicad_pcb`, then `shot3d` of that board. Look at the leads from close by after each change.
 - Models: `--example look` in `solid`. 903 of 907 library models without loss.
@@ -17,4 +20,4 @@ On kicad-rust main since 2026-12-25: `ecad-solid` (PR 19), `ecad-space` (PR 22),
 - Always set CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16, or tests take over 10 minutes to build.
 
 ## Not done
-Backdrills and countersinks, taking the board apart by layers, models renamed in newer KiCad libraries (DSUB). Never tried on a real graphics card.
+Backdrills and countersinks, taking the board apart by layers, models renamed in newer KiCad libraries (DSUB). Runs on a real graphics card (RTX 3050, Vulkan, Wayland).

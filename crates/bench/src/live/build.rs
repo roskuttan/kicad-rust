@@ -6,11 +6,12 @@ use super::brain::{Brain, Joint};
 use super::hands::{Touch, contacts, joins};
 use super::logic::{self, Family, Memory, Out, Pin as Place};
 use super::mark::{Mark, marks};
+use super::motor::{self, Arm, Motor, Stepper};
 use super::ports::{self, Acts, Chip, Drive, Input, OFF, Output, Scale, Sense, Turns};
 use super::web;
 use super::wired::{self, Fit};
 use super::world::{Device, Giver, Load};
-use crate::Bench;
+use crate::{Bench, State};
 use crate::element::{Curve, Does, End};
 use crate::known::{self, ChipKind};
 use crate::relay::{self, Rest};
@@ -81,6 +82,8 @@ pub(crate) enum Moves {
     Contacts(Vec<usize>),
     /// Two resistors, and what both resist together.
     Halves([usize; 2], f64),
+    /// A motor that is plugged in, by its place among them.
+    Motor(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -137,6 +140,8 @@ pub(crate) struct Plan<'a> {
     pub wired: HashMap<u32, Fit>,
     /// What parts feel that aren't [`Device`]s, and the resistor that stands for it.
     pub feels: Vec<(u32, Feel, usize)>,
+    pub motors: Vec<Motor>,
+    pub steppers: Vec<Stepper>,
     /// How near to the real ones its parts are, without those that run a program.
     pub marks: Vec<Mark>,
 }
@@ -152,7 +157,7 @@ struct Power {
 
 impl<'a> Plan<'a> {
     /// `wakers` are the pins that turn regulators on.
-    pub fn new(bench: &'a Bench<'a>, wakers: &[PadRef]) -> Plan<'a> {
+    pub fn new(bench: &'a Bench<'a>, rest: &State, wakers: &[PadRef]) -> Plan<'a> {
         let mut plan = Plan {
             bench,
             view: bench.view(),
@@ -173,14 +178,25 @@ impl<'a> Plan<'a> {
             works: Vec::new(),
             wired: HashMap::new(),
             feels: Vec::new(),
+            motors: Vec::new(),
+            steppers: Vec::new(),
             marks: Vec::new(),
         };
         let present = |part: &u32| !plan.view.is_absent(*part);
         let parts: Vec<u32> = (0..bench.parts.len() as u32).filter(present).collect();
         plan.wired = parts.iter().filter_map(|&p| Some((p, fit(&plan.view, p)?))).collect();
+        let arms;
+        plan.steppers = parts.iter().filter_map(|p| Stepper::find(&plan.view, &bench.elements, *p)).collect();
+        (plan.motors, arms) = motor::find(&plan.view, &bench.elements, &plan.wired, &plan.steppers, rest);
         plan.find_quiet(&parts, wakers);
+        plan.turn();
+        arms.iter().for_each(|a| plan.arm(a));
+        plan.steps();
         for &part in &parts {
             let kind = plan.view.part_kind(part);
+            if plan.works.contains(&part) {
+                continue;
+            }
             if matches!(kind, Kind::Chip | Kind::Connector | Kind::Led) && plan.device(part) {
                 plan.works.push(part);
                 continue;
@@ -352,6 +368,10 @@ impl<'a> Plan<'a> {
     /// Whether a pin of a known chip gives a voltage of its own, or belongs to the lamp of a display.
     fn is_steady(&self, pad: PadRef) -> bool {
         let v = self.view;
+        let is_of_motor = self.motors.iter().any(|m| m.part == pad.part && m.pads().any(|p| p == pad));
+        if is_of_motor || self.steppers.iter().any(|s| s.is_steady(pad)) {
+            return true;
+        }
         if let Some(fit) = self.wired.get(&pad.part) {
             let place = v.by_number(pad.part).iter().position(|r| *r == pad);
             return place.is_some_and(|k| fit.is_steady(k));
@@ -696,6 +716,123 @@ impl<'a> Plan<'a> {
         true
     }
 
+    /// Puts the motors in.
+    fn turn(&mut self) {
+        let motors = std::mem::take(&mut self.motors);
+        for (k, motor) in motors.iter().enumerate() {
+            let mut text = String::new();
+            motor.write(&|end| self.node(end), &mut text);
+            self.text += &text;
+            self.without_loads(motor.part);
+            self.works.push(motor.part);
+            self.handles.push(Handle {
+                part: Some(motor.part),
+                touch: Touch::Plug,
+                place: None,
+                net: None,
+                value: 1.0,
+                moves: Moves::Motor(k),
+            });
+        }
+        self.motors = motors;
+    }
+
+    /// Drivers that hold the current in the coils of a stepper, and go on with each pulse.
+    fn steps(&mut self) {
+        use ecad_chips::steps::{BRIDGES, COILS, COUNT, LIMIT};
+        let steppers = std::mem::take(&mut self.steppers);
+        for s in &steppers {
+            let part = s.part;
+            let ground = self.node(self.view.ground(part));
+            let mut text = String::new();
+            let behind = s.write(&|end| self.node(end), &ground, &mut text);
+            self.text += &text;
+            let supply = self.at(s.supply);
+            let low = self.nodes.at(&ground);
+            let sees = |node, up, down| Sense { node, ground: low, scale: Scale::Volts, up, down, is_high: false };
+            let mut pins: Vec<Option<Sense>> = Vec::new();
+            for (k, pad) in s.inputs.iter().enumerate() {
+                pins.push(pad.map(|pad| {
+                    let node = self.at(pad);
+                    self.resistor(&format!("Rst{part}x{k}"), &node, &ground, LEAK);
+                    sees(self.nodes.at(&node), 2.0, 0.8)
+                }));
+            }
+            pins.resize(COUNT, None);
+            let one = Power { high: format!("st{part}o"), low: "0".to_owned() };
+            let mut sets: Vec<Option<Giver>> = vec![None; COUNT];
+            let own_limit = (!s.is_set()).then_some(LIMIT);
+            for k in COILS.into_iter().chain(own_limit) {
+                let node = format!("st{part}x{k}");
+                sets[k] = Some(Giver { is_smooth: true, ..self.giver(&node, &node, &one, 1.0) });
+                let _ = writeln!(self.text, "Rst{part}y{k} {node} 0 1e6");
+            }
+            let mut outputs = vec![None; COUNT];
+            for ((k, pad), behind) in BRIDGES.into_iter().zip(&s.outputs).zip(&behind) {
+                let node = self.at(*pad);
+                outputs[k] = Some(self.output(&node, Some((behind, s.is.ohms, 0)), None, Drive::Off));
+            }
+            let used = std::array::from_fn(|k| s.inputs[k].is_some());
+            self.works.push(part);
+            self.devices.push(Device {
+                part,
+                act: s.is.act(used, s.is_set(), s.is_joined),
+                power: Some(sees(self.nodes.at(&supply), s.is.least, 0.9 * s.is.least)),
+                supply: Some(self.nodes.at(&supply)),
+                ground: Some(low),
+                pins,
+                outputs,
+                pulls: vec![None; COUNT],
+                lacks: "the ripple of its current is missing, and so is what can be set over its bus",
+                is_board: false,
+                due: f64::INFINITY,
+                sets,
+                load: None,
+            });
+        }
+        self.steppers = steppers;
+    }
+
+    /// Leaves out the usual current of a part.
+    fn without_loads(&mut self, part: u32) {
+        let own = self.bench.elements.iter().enumerate();
+        let own = own.filter(|(_, e)| e.part == part && matches!(e.does, Does::Load { .. }));
+        self.without.extend(own.map(|e| e.0));
+    }
+
+    /// A servo, or a plug where one may be.
+    fn arm(&mut self, arm: &Arm) {
+        let part = arm.part;
+        let [signal, high, low] = [arm.signal, arm.supply, arm.ground].map(|p| self.at(p));
+        self.resistor(&format!("Rd{part}x0"), &signal, &low, 1e6);
+        // Its own capacitor takes the first of the current, which else comes at once.
+        let _ = writeln!(
+            self.text,
+            "Rd{part}l {high} {low} {OFF:e}\nRd{part}c {high} d{part}c 0.3\nCd{part}c d{part}c {low} 22u"
+        );
+        let element = self.elements.at(&format!("rd{part}l"));
+        let [node, supply, ground] = [&signal, &high, &low].map(|n| self.nodes.at(n));
+        let sees = |node, up, down| Sense { node, ground, scale: Scale::Volts, up, down, is_high: false };
+        self.without_loads(part);
+        self.works.push(part);
+        self.devices.push(Device {
+            part,
+            act: ecad_chips::servo(arm.is_told),
+            power: Some(sees(supply, 3.0, 2.7)),
+            supply: Some(supply),
+            ground: Some(ground),
+            // They hear those that run at 3.3 V as well.
+            pins: vec![Some(sees(node, 2.0, 1.0))],
+            outputs: vec![None],
+            pulls: vec![None],
+            lacks: "as quick as usual small ones, 0.1 s for 60°, from 0.544 ms for 0° to 2.4 ms for 180°",
+            is_board: false,
+            due: f64::INFINITY,
+            sets: vec![None],
+            load: Some(Load { supply, ground, element, amps: 0.0, ohms: OFF, told: 0.0 }),
+        });
+    }
+
     /// A chip or a small board that talks over a few wires, from what its data sheet says.
     fn device(&mut self, part: u32) -> bool {
         // The same name may stand for several, which are told apart by their pins.
@@ -792,9 +929,7 @@ impl<'a> Plan<'a> {
         });
         if model.loads {
             // Instead of the usual current.
-            let own = self.bench.elements.iter().enumerate();
-            let own = own.filter(|(_, e)| e.part == part && matches!(e.does, Does::Load { .. }));
-            self.without.extend(own.map(|e| e.0));
+            self.without_loads(part);
         }
         if let Some([a, k]) = self.lamp_behind(part).filter(|l| l.iter().all(is_used)) {
             let (a, k) = (self.at(a), self.at(k));
@@ -828,6 +963,7 @@ impl<'a> Plan<'a> {
             resistor: self.elements.at(&format!("rs{name}")),
             ohms,
             share: None,
+            is_smooth: false,
             told: (false, 0.0),
         }
     }

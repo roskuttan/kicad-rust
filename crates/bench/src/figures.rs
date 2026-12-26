@@ -22,10 +22,15 @@ pub struct Loss {
     pub idle: f64,
     /// The highest part of its input that comes out of one that steps down.
     pub most: f64,
+    /// The voltage at its input at which it makes what it should, for one without regulation.
+    pub follows: Option<f64>,
+    /// What its output resists, in ohms, if it isn't regulated.
+    pub holds: f64,
 }
 
 /// One of which nothing is known.
-pub const USUAL: Loss = Loss { efficiency: 0.88, ohms: 0.0, idle: 0.0, most: 0.98 };
+pub const USUAL: Loss =
+    Loss { efficiency: 0.88, ohms: 0.0, idle: 0.0, most: 0.98, follows: None, holds: 0.0 };
 
 /// From where on something is on, and from where on off again.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -80,12 +85,18 @@ impl View<'_> {
 
     /// How a regulator works.
     pub fn regulator(&self, part: u32) -> Option<Regulator> {
+        if self.module(part).is_some() {
+            return Some(Regulator { way: Way::Switching, feedback: None, drop: None, ohms: None });
+        }
         let family = known::regulator(&self.names(part));
         let Some(facts) = self.facts(part) else { return family };
         regulator(&facts, family)
     }
 
     pub fn limits(&self, part: u32) -> Limits {
+        if let Some(own) = self.module(part) {
+            return Limits { volts: Some(own.most()), start: Some(own.start()), speed: None };
+        }
         let usual = known::limits(&self.names(part));
         let Some(facts) = self.facts(part) else { return usual };
         Limits {
@@ -108,6 +119,9 @@ impl View<'_> {
 
     /// How much a regulator is made for, in amperes.
     pub fn rating(&self, part: u32) -> Option<f64> {
+        if let Some(own) = self.module(part) {
+            return Some(own.told.amps);
+        }
         let own = self.facts(part).and_then(|f| f.most("iout").or(f.usual("iout")));
         own.or_else(|| ecad_intent::regulator_amps(self.footprint(part)))
     }
@@ -146,6 +160,10 @@ impl View<'_> {
     }
 
     pub fn works(&self, part: u32) -> Works {
+        if let Some(own) = self.module(part) {
+            let input = own.works().map(|[up, down]| Edge { up, down });
+            return Works { input, most: Some(1.5 * own.told.amps), ..Works::default() };
+        }
         let Some(facts) = self.facts(part) else { return Works::default() };
         Works {
             enable: edge(&facts, "en_up", "en_down"),
@@ -206,7 +224,7 @@ fn loss(facts: &Facts, takes: f64, makes: f64) -> Loss {
         true => (resists / (1.0 - on).powi(2), makes * hertz * TURNS / takes + diode / makes),
         false => (resists, takes * hertz * TURNS / makes + diode * (1.0 - on) / makes),
     };
-    Loss { efficiency: 1.0 / (1.0 + lost), ohms, idle, most }
+    Loss { efficiency: 1.0 / (1.0 + lost), ohms, idle, most, ..USUAL }
 }
 
 #[cfg(test)]

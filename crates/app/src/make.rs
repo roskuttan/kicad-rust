@@ -22,6 +22,9 @@ const FOLDER: &str = "fabrication";
 /// Files that are written in one go are not further apart.
 const TOGETHER: Duration = Duration::from_secs(5);
 const ROW: f32 = 28.0;
+/// Between the lines of one doubt, and how many it may have.
+const STEP: f32 = 18.0;
+const MOST: usize = 5;
 
 /// Everything there is to know about a board before it is made.
 struct Order {
@@ -222,13 +225,21 @@ impl App {
         let doubts = order.map_or(&[][..], |o| &o.doubts);
         let files = order.map_or(&[][..], |o| &o.files);
         let w = 600.0f32.min(window.w - 24.0);
-        let lists = doubts.len().max(1) as f32 * ROW + files.len().max(1) as f32 * ROW;
+        let body = text(theme::BODY, theme::TEXT);
+        let can_fill = |d: &Doubt| d.about == About::Copper && !making.written;
+        let mut wrapped = |d: &Doubt| {
+            let buttons = f32::from(u8::from(!d.nodes.is_empty()) + u8::from(can_fill(d))) * 60.0;
+            self.ui.wrapped(&d.text, w - 48.0 - 18.0 - 6.0 - buttons, MOST, body)
+        };
+        let told: Vec<Vec<String>> = doubts.iter().map(&mut wrapped).collect();
+        let more: usize = told.iter().map(|lines| lines.len() - 1).sum();
+        let lists = doubts.len().max(1) as f32 * ROW + more as f32 * STEP + files.len().max(1) as f32 * ROW;
         let h = 36.0 + 22.0 + 22.0 + 14.0 + lists + 14.0 + 10.0 + 20.0 + 24.0 + 20.0 + 34.0;
         let area = Area::new((window.w - w) / 2.0, ((window.h - h) * 0.4).max(8.0), w, h);
         self.ui.panel(area);
         let mut rest = area.inset(24.0, 18.0);
         let head = text(theme::TITLE, theme::TEXT).semibold();
-        let (body, quiet) = (text(theme::BODY, theme::TEXT), text(theme::BODY, theme::QUIET));
+        let quiet = text(theme::BODY, theme::QUIET);
         let small = text(theme::SMALL, theme::QUIET);
         self.ui.text(rest.cut_top(22.0), Side::Left, "Files for the board house", head);
         let is_filling = making.looking.is_none();
@@ -239,21 +250,26 @@ impl App {
         rest.cut_top(14.0);
 
         let (mut show, mut fill) = (None, false);
-        for (i, d) in doubts.iter().enumerate() {
+        for (i, (d, lines)) in doubts.iter().zip(&told).enumerate() {
             let mut row = rest.cut_top(ROW);
+            let color = if d.about == About::Isolation { theme::ERROR } else { theme::WARNING };
             let dot = row.cut_left(18.0);
-            self.ui.fill(Area::new(dot.x + 1.0, dot.y + 11.0, 6.0, 6.0), 3.0, theme::WARNING);
+            self.ui.fill(Area::new(dot.x + 1.0, dot.y + 11.0, 6.0, 6.0), 3.0, color);
             if !d.nodes.is_empty() {
                 let place = row.cut_right(60.0).inset(0.0, 1.0);
                 if self.ui.button(&format!("show doubt {i}"), place, "Show", false) {
                     show = Some(d.nodes.clone());
                 }
             }
-            if d.about == About::Copper && !making.written {
+            if can_fill(d) {
                 let place = row.cut_right(60.0).inset(0.0, 1.0);
                 fill |= self.ui.button(&format!("fill {i}"), place, "Fill", false);
             }
-            self.ui.text(row, Side::Left, &d.text, body);
+            for (n, line) in lines.iter().enumerate() {
+                let place = Area::new(row.x, row.y + n as f32 * STEP, row.w, row.h);
+                self.ui.text(place, Side::Left, line, body);
+            }
+            rest.cut_top((lines.len() - 1) as f32 * STEP);
         }
         if doubts.is_empty() {
             let mut row = rest.cut_top(ROW);
@@ -296,7 +312,14 @@ impl App {
             let ready = making.order.is_some() && making.writing.is_none();
             if ready {
                 let label = if doubts.is_empty() { "Make the files" } else { "Make them anyway" };
-                go = self.ui.main_button(label, row.cut_right(160.0)) || go && doubts.is_empty();
+                let place = row.cut_right(160.0);
+                // Nothing that can kill is what one does next.
+                go = if doubts.iter().any(|d| d.about == About::Isolation) {
+                    self.ui.frame(place, theme::SMALL_RADIUS, Color::CLEAR, theme::PANEL_EDGE);
+                    self.ui.button(label, place, label, false)
+                } else {
+                    self.ui.main_button(label, place) || go && doubts.is_empty()
+                };
                 row.cut_right(8.0);
             }
             let place = row.cut_right(90.0);

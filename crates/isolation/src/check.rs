@@ -1,0 +1,143 @@
+//! Where a board lacks the gaps that the mains and isolated circuits need.
+
+use crate::{Carries, Circuits, Gap, SOURCE, circuits, gaps, rules::OWN};
+use ecad_board::{Board, NetId};
+use ecad_drc::Kind;
+use ecad_geom::{MM, Nm, Pt};
+use ecad_roles::Roles;
+use ecad_sexpr::NodeId;
+use std::collections::BTreeMap;
+
+/// Something about the mains or an isolation that is not as it has to be.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Lack {
+    pub text: String,
+    pub nodes: Vec<NodeId>,
+    /// The gap there and the one that it takes, if it is about one.
+    pub gap: Option<[Nm; 2]>,
+}
+
+/// To be said along with whatever is found on a board with the mains.
+pub const ASK: &str = "Don't plug it in, and have someone qualified check it";
+
+fn mm(nm: Nm) -> f64 {
+    // Never rounded up.
+    (f64::from(nm) / f64::from(MM) * 100.0).floor() / 100.0
+}
+
+struct Known<'a> {
+    board: &'a Board,
+    circuits: &'a Circuits,
+    /// The net of each item, and the footprint that it is a pad of.
+    of: BTreeMap<NodeId, (NetId, Option<u32>)>,
+}
+
+impl Known<'_> {
+    fn part(&self, node: NodeId) -> Option<u32> {
+        self.of.get(&node).and_then(|o| o.1)
+    }
+
+    /// A net and what it carries.
+    fn name(&self, node: NodeId) -> String {
+        let net = self.of.get(&node).map_or(NetId::NONE, |o| o.0);
+        let name = self.board.nets.get(net.0 as usize).map_or("", |n| n.as_str());
+        match self.circuits.of(net).map(|c| c.carries) {
+            _ if name.is_empty() => "copper without a net".to_owned(),
+            Some(Carries::Mains { is_sure: true, .. }) => format!("{name} (mains)"),
+            Some(Carries::Mains { .. }) => format!("{name} (may be the mains)"),
+            Some(Carries::Earth) => format!("{name} (protective earth)"),
+            _ => name.to_owned(),
+        }
+    }
+}
+
+/// Looks for all of it. Costs nothing on boards without mains and isolation.
+pub fn lacks(board: &Board, roles: &Roles) -> Vec<Lack> {
+    let circuits = circuits(board, roles);
+    let mut out = found(board, &circuits);
+    if let Some(first) = out.first_mut().filter(|_| circuits.mains().is_some()) {
+        first.text = format!("{}. {ASK}", first.text);
+    }
+    out
+}
+
+fn found(board: &Board, circuits: &Circuits) -> Vec<Lack> {
+    let mut out = Vec::new();
+    for b in circuits.bridged.iter().filter(|b| circuits.ends(b).iter().flatten().any(|&i| matches!(circuits.all[i].carries, Carries::Mains { .. }))) {
+        let f = &board.footprints[b.part as usize];
+        let text = format!("The two sides of the {} {} are joined elsewhere, so that all of it hangs on the mains", b.what, b.reference);
+        out.push(Lack { text, nodes: vec![f.node], gap: None });
+    }
+    let gaps = gaps(circuits);
+    if gaps.is_empty() {
+        return out;
+    }
+    let mut tried = board.clone();
+    gaps.alone(&mut tried);
+    let found = ecad_drc::check(tried, true);
+
+    let pads = (0..).zip(&board.footprints).flat_map(|(i, f)| f.pads.iter().map(move |p| (p.node, (p.net, Some(i)))));
+    let of = pads
+        .chain(board.tracks.iter().map(|t| (t.node, (t.net, None))))
+        .chain(board.vias.iter().map(|v| (v.node, (v.net, None))))
+        .chain(board.zones.iter().map(|z| (z.node, (z.net, None))));
+    let known = Known { board, circuits, of: of.collect() };
+
+    // The narrowest place of each gap, and of each part that has less between its own pads.
+    let mut worst: BTreeMap<(usize, Option<u32>), (f64, Place)> = BTreeMap::new();
+    for f in &found.findings {
+        let Some(rule) = f.rule.as_deref().filter(|r| r.contains(OWN)) else { continue };
+        let Some(gap) = gaps.gaps.iter().position(|g| rule.contains(&*g.name)) else { continue };
+        let ([a, b, ..], Some(actual), Some(wanted)) = (&f.items[..], f.actual, f.wanted) else { continue };
+        let part = known.part(a.node).filter(|p| known.part(b.node) == Some(*p));
+        // Between the wires of the mains, the maker of a part knows what it needs.
+        if part.is_some() && gaps.gaps[gap].need.kind == crate::Kind::Lines {
+            continue;
+        }
+        let place = Place { nodes: [a.node, b.node], at: f.at, layer: f.layer.clone(), actual, wanted, in_air: f.kind != Kind::Creepage };
+        let share = f64::from(actual) / f64::from(wanted.max(1));
+        let old = worst.entry((gap, part)).or_insert_with(|| (share, place.clone()));
+        if share < old.0 {
+            *old = (share, place);
+        }
+    }
+    let mut worst: Vec<_> = worst.into_iter().collect();
+    worst.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
+    out.extend(worst.into_iter().map(|((gap, part), (_, place))| place.told(&known, &gaps.gaps[gap], part)));
+    if found.rule_error.is_some() || found.left_out > 0 && out.is_empty() {
+        let text = format!("The gaps of the mains and of isolated circuits could not be checked against {SOURCE}");
+        out.push(Lack { text, nodes: Vec::new(), gap: None });
+    }
+    out
+}
+
+#[derive(Clone)]
+struct Place {
+    nodes: [NodeId; 2],
+    at: Pt,
+    layer: Option<String>,
+    actual: Nm,
+    wanted: Nm,
+    in_air: bool,
+}
+
+impl Place {
+    fn told(self, known: &Known, gap: &Gap, part: Option<u32>) -> Lack {
+        let [a, b] = self.nodes.map(|n| known.name(n));
+        let (is, takes) = (mm(self.actual), mm(self.wanted));
+        let way = if self.in_air { "through the air" } else { "along the surface" };
+        let why = gap.need.why();
+        let text = match part {
+            Some(p) => {
+                let name = known.board.footprints[p as usize].reference();
+                format!("The pads of {name} itself are only {is} mm apart {way}, between {a} and {b}. It takes {takes} mm ({why}): another part, or a slot between them")
+            }
+            None => {
+                let on = self.layer.as_deref().map(|l| format!(" on {l}")).unwrap_or_default();
+                let at = format!("{:.1}, {:.1}{on}", mm(self.at.x), mm(self.at.y));
+                format!("Only {is} mm {way} between {a} and {b}, at {at}. It takes {takes} mm ({why})")
+            }
+        };
+        Lack { text, nodes: self.nodes.to_vec(), gap: Some([self.actual, self.wanted]) }
+    }
+}

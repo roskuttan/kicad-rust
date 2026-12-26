@@ -35,6 +35,7 @@ mod heat;
 mod input;
 mod known;
 mod live;
+mod module;
 mod noise;
 mod note;
 mod pins;
@@ -54,7 +55,8 @@ pub use element::{Curve, Does, Element, End};
 pub use input::Input;
 pub use ecad_mcu::{Firmware, read as read_firmware};
 pub use live::{
-    Doing, Drive, Edge, Feel, Hand, Light, Likeness, Live, Loose, Mark, Processor, Screen, Told, Touch, Trace, work_of,
+    Doing, Drive, Edge, Feel, Hand, Light, Likeness, Live, Loose, Mark, Processor, Screen, Sort, Told, Touch, Trace, Turning,
+    work_of,
     is_program, programs_near,
 };
 pub use noise::{ABOVE, Hum, Noise, Quiet, Ripple};
@@ -330,4 +332,30 @@ pub fn three(value: f64) -> String {
     } else {
         text
     }
+}
+
+/// The sides of a part between which nothing conducts.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Sides {
+    /// The pads of each side. Those that are joined to neither are in none.
+    pub pads: Vec<Vec<ecad_roles::PadRef>>,
+    /// Which of them hangs on the mains, if the part is made for that.
+    pub mains: Option<usize>,
+}
+
+/// The sides of a power module or a relay: its input before its output, its coil before its contacts.
+/// `None` for all others, also if they isolate something.
+pub fn sides(board: &Board, roles: &Roles, intent: &Intent, part: u32) -> Option<Sides> {
+    let view = View { board, roles, intent };
+    if let Some(own) = view.module(part) {
+        let mains = (own.told.takes == module::Takes::Mains).then_some(0);
+        return Some(Sides { pads: view.module_sides(part).to_vec(), mains });
+    }
+    if view.part_kind(part) != Kind::Relay {
+        return None;
+    }
+    let own = relay::of(&view, part)?;
+    let coil = own.coils.iter().flatten().copied().collect();
+    let contacts = own.contacts.iter().flatten().flatten().copied().collect();
+    Some(Sides { pads: vec![coil, contacts], mains: None })
 }

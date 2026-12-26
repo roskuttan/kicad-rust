@@ -22,3 +22,9 @@
 ## Electrical figures
 - `crates/library/data/facts.txt` holds what data sheets say in numbers, one line for each part, in the form that its head explains. `ecad_library::facts(names)` finds the line with the longest start of a name that fits. The field `Figures` of a symbol or footprint has the same form and counts first (`facts_of`), so parts made from a PDF bring their figures along and a person can change them.
 - Only what a sheet says goes there, with the sheet and the page. `ecad-bench` takes its models from it, and calls all other figures not checked.
+
+## From an order number to a part
+- Most makers forbid programs to fetch their data sheets, but everyone may read them. So `ecad parts get TPS54331DR`, and "Find its datasheet" where one chooses a part, open the page in the browser of the person. They save the PDF as always, the program sees it in their folder for downloads and makes the part. The program itself fetches nothing: keep it so.
+- `ecad_parts::sheet`: the address (`page`: DuckDuckGo among PDFs, at the maker's site where the start of the number names only one maker), `is_order`, `downloads`, `Awaited` (gives a file once it has stopped growing). A sheet about something else is told and the wait goes on.
+- Tested with folders and a small PDF written in the test. Not tried with a real browser, nor on Windows or macOS.
+- `ecad_datasheet::make::ordered` takes the parts that the order number means: by the name, then by the package and number of pins in the row of the sheet where that number stands. Several come if the sheet doesn't tell them apart, and the person picks one. Example `orders` compares it with a maker's list.

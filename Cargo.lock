@@ -628,6 +628,7 @@ dependencies = [
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
  "ecad-outline",
@@ -858,6 +859,7 @@ dependencies = [
  "ecad-helper",
  "ecad-intent",
  "ecad-library",
+ "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
  "ecad-outline",
@@ -1101,6 +1103,7 @@ dependencies = [
  "ecad-guide",
  "ecad-heat",
  "ecad-intent",
+ "ecad-isolation",
  "ecad-library",
  "ecad-paper",
  "ecad-poly",
@@ -1213,6 +1216,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-isolation"
+version = "0.1.0"
+dependencies = [
+ "ecad-bench",
+ "ecad-board",
+ "ecad-classes",
+ "ecad-drc",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-project",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "serde_json",
+]
+
+[[package]]
 name = "ecad-legacy"
 version = "0.1.0"
 dependencies = [
@@ -1235,6 +1256,23 @@ dependencies = [
 [[package]]
 name = "ecad-mcu"
 version = "0.1.0"
+
+[[package]]
+name = "ecad-mend"
+version = "0.1.0"
+dependencies = [
+ "ecad-autoroute",
+ "ecad-board",
+ "ecad-compute",
+ "ecad-connect",
+ "ecad-drc",
+ "ecad-edit",
+ "ecad-fill",
+ "ecad-geom",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+]
 
 [[package]]
 name = "ecad-migrate"

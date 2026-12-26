@@ -35,4 +35,4 @@ Goal: chips at I²C, SPI and wires of their own answer the program of a board as
 - A module on a row of pins shows its picture only in the list, as nobody knows to which side it hangs.
 
 ## Next
-Seven-segment digits, servos that turn, LIS3DH, APA102, SSD1351. Whole bytes at once at SPI for large displays, which would make them several times faster. Address clashes in the checks of the schematic.
+Seven-segment digits, LIS3DH, APA102, SSD1351. Whole bytes at once at SPI for large displays, which would make them several times faster. Address clashes in the checks of the schematic.

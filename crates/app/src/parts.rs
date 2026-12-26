@@ -23,6 +23,7 @@ use ecad_compute::Compute;
 use ecad_geom::{Pt, pt};
 use ecad_library::Symbol;
 use ecad_library::passive::Passive;
+use ecad_parts::sheet;
 use ecad_render::View;
 use ecad_schematic::{Design, Edit, EditAll, EditError, Mirror, Pairing, Renumber, Turn};
 use ecad_sexpr::NodeId;
@@ -728,8 +729,8 @@ impl App {
         let shelf = self.shelves.shelf(&c.kind);
         self.ui.covered = true;
         self.ui.fill(window, 0.0, Color::hex(0).fade(0.35));
-        let (mut go, mut close, mut make) = (None, false, false);
-        let mut block = None;
+        let (mut go, mut close, mut make, mut find) = (None, false, false, false);
+        let (mut block, mut entered) = (None, false);
         let typed = std::mem::take(&mut self.ui.input.text);
         let before = c.query.text().to_owned();
         c.query.insert(&typed);
@@ -745,6 +746,7 @@ impl App {
             match key {
                 Key::Escape => close = true,
                 Key::Enter => {
+                    entered = true;
                     go = c.hit().cloned();
                     block = c.blocks.get(c.chosen).cloned();
                     if go.is_none() && self.is_reading_libraries() {
@@ -780,6 +782,10 @@ impl App {
             (go, block) = (c.hit().cloned(), c.blocks.get(c.chosen).cloned());
         }
 
+        let is_order = matches!(c.kind, Kind::Part) && sheet::is_order(c.query.text());
+        let is_nowhere = c.found.is_empty() && c.blocks.is_empty() && !self.is_reading_libraries();
+        find |= entered && is_order && is_nowhere;
+
         self.ui.panel(area);
         let mut rest = area;
         let mut field = rest.cut_top(52.0);
@@ -807,7 +813,7 @@ impl App {
             foot = foot.inset(12.0, 0.0);
             foot.cut_top(6.0);
             let more = foot.cut_right(150.0);
-            if self.ui.side_button("make part", more, "Make from datasheet") {
+            if self.ui.side_button("make part", more, "Make by hand") {
                 make = true;
             }
             foot.cut_right(8.0);
@@ -816,8 +822,16 @@ impl App {
                 self.choose_part_files();
             }
             let quiet = text(theme::SMALL, theme::QUIET);
-            let words = "Not here? Drop its file on the window";
-            self.ui.text(foot, Side::Left, words, quiet);
+            if let Some(coming) = self.adding.awaited() {
+                let words = format!("Waiting for the datasheet of {coming}");
+                self.ui.text(foot, Side::Left, &words, quiet);
+            } else if is_order && !c.found.is_empty() {
+                let more = foot.cut_left(150.0);
+                find |= self.ui.side_button("get sheet", more, "Find its datasheet");
+            } else {
+                let words = "Not here? Drop its file on the window";
+                self.ui.text(foot, Side::Left, words, quiet);
+            }
         }
         let list = rest;
         if c.found.is_empty() && c.blocks.is_empty() {
@@ -828,6 +842,16 @@ impl App {
                 false => "Nothing found",
             };
             self.ui.text(place, Side::Center, what, text(theme::BODY, theme::QUIET));
+            if is_order && is_nowhere {
+                let words = "Its datasheet is enough. Save the PDF, and the part is made from it: symbol, footprint and 3D body.";
+                let w = 340.0f32.min(list.w - 24.0);
+                let mut more = Area::new(list.x + (list.w - w) / 2.0, place.bottom(), w, 100.0);
+                let style = text(theme::BODY, theme::QUIET);
+                let used = self.ui.paragraph(more, words, 18.0, style);
+                more.cut_top(used + 12.0);
+                let button = Area { w: 170.0, h: 28.0, ..more };
+                find |= self.ui.main_button("Find its datasheet", button);
+            }
         }
         let mut chosen = c.chosen;
         let moved = self.ui.input.pointer != c.pointer && c.pointer.is_some();
@@ -903,7 +927,9 @@ impl App {
         if self.ui.input.pressed.is_some() && !self.ui.hovers(area) {
             close = true;
         }
-        if make {
+        if find {
+            self.get_sheet(c.query.text().trim());
+        } else if make {
             let query = c.query.text().trim().to_owned();
             self.make_part_named(&query);
         } else if let Some(deed) = block {
