@@ -8,5 +8,6 @@
 - Check against ngspice: `cargo run --release -p ecad-sim --example against_ngspice FILE.cir` (apt package `ngspice`; env `NGSPICE`, `BEHAVIOUR=ltpsa`, `LIST=1`). 11 of KiCad's 18 simulation demos run, now straight from the schematic.
 - Check netlists against KiCad 11: `cargo run --release -p ecad-compare -- --spice FOLDER...` (env `KICAD_CLI`; `--saved` reads `.cir` files beside the schematics). 35 of 41 the same; the others are explained in PR 50.
 - `kicad_builtin_opamp` and similar models live in `Simulation_SPICE.sp` of KiCad's installed symbol libraries. Not bundled yet.
+- `Simulation::live(longest)` gives a `Live` circuit that runs on and whose resistors and sources can be changed at any time (`crates/sim/src/live.rs`). The running board uses it.
 - State 2026-12-25 18:05 UTC: everything is merged (PR 30, 50, 60), no open branch.
 - Next: whole boards without setup, see `board-simulation.md`. Then here: XSPICE digital and special parts (most of the 7 missing demos); BSIM3 (PSpice level 7, demo Q17ng); Royer converter (phase) and power supply (start-up) differ from ngspice; lines with losses, IBIS, noise, JFET level 2, MOS levels 6 and 9.

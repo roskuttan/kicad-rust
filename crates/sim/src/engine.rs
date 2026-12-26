@@ -21,6 +21,8 @@ pub(crate) struct Engine {
     charges: Vec<State>,
     /// How often the equations were solved so far.
     pub rounds: usize,
+    /// How much longer a step may be than the one before it.
+    pub growth: f64,
 }
 
 /// A node with a given voltage at the start.
@@ -84,6 +86,7 @@ impl Engine {
             held,
             charges,
             rounds: 0,
+            growth: 2.0,
         })
     }
 
@@ -402,16 +405,17 @@ impl Engine {
         for device in &self.devices {
             device.limit_step(&self.sim, &mut longest);
         }
-        longest.min(2.0 * step)
+        // The first order bears steps that get longer quickly, as long as they are far from the error
+        // that is allowed. This error goes with the square of the step.
+        let most = match self.sim.order {
+            1 => (0.1 * (longest * step).sqrt()).clamp(2.0 * step, self.growth * step),
+            _ => 2.0 * step,
+        };
+        longest.min(most)
     }
 
-    /// Follows the circuit over time and calls `point` for each moment.
-    pub fn transient(
-        &mut self,
-        [step, stop, max_step]: [f64; 3],
-        mut point: impl FnMut(&Sim, &[Box<dyn Device>]) -> Found,
-    ) -> Found {
-        let shortest = 1e-11 * max_step;
+    /// Finds the state from which time starts.
+    pub fn begin(&mut self, [step, stop, max_step]: [f64; 3], shortest: f64) -> Found {
         let limits = self.sim.options.iterations;
         self.sim.step = step;
         self.sim.stop = stop;
@@ -433,17 +437,23 @@ impl Engine {
         sim.ag = [0.0; 7];
         let (now, last) = sim.states.split_at_mut(1);
         last[0].clone_from(&now[0]);
+        Ok(())
+    }
+
+    /// Follows the circuit over time and calls `point` for each moment.
+    pub fn transient(
+        &mut self,
+        [step, stop, max_step]: [f64; 3],
+        mut point: impl FnMut(&Sim, &[Box<dyn Device>]) -> Found,
+    ) -> Found {
+        let shortest = 1e-11 * max_step;
+        let limits = self.sim.options.iterations;
+        self.begin([step, stop, max_step], shortest)?;
         // The longest step that would have been taken before the last break.
         let mut usual = stop / 50.0;
         let mut is_first = true;
         loop {
-            // The point is final.
-            for device in &mut self.devices {
-                device.accept(&mut self.sim);
-            }
-            if self.sim.time > self.sim.breaks.times[0] {
-                self.sim.breaks.next();
-            }
+            self.accept();
             point(&self.sim, &self.devices)?;
             let sim = &mut self.sim;
             if almost_equal(sim.time, stop, 100) {
@@ -480,8 +490,34 @@ impl Engine {
         }
     }
 
+    /// Makes a point in time final.
+    pub fn accept(&mut self) {
+        for device in &mut self.devices {
+            device.accept(&mut self.sim);
+        }
+        if self.sim.time > self.sim.breaks.times[0] {
+            self.sim.breaks.next();
+        }
+    }
+
+    /// Lets go of how the equations were solved so far, after a large change of a part.
+    pub fn forget(&mut self) {
+        self.factors = None;
+    }
+
     /// Takes one step in time, a shorter one if need be.
-    fn advance(&mut self, is_first: &mut bool, shortest: f64, limit: usize) -> Found {
+    pub fn advance(&mut self, is_first: &mut bool, shortest: f64, limit: usize) -> Found {
+        self.advance_with(is_first, shortest, limit, false)
+    }
+
+    /// The same. If it is blind, the error is not looked at: after a jump nothing tells it.
+    pub fn advance_with(
+        &mut self,
+        is_first: &mut bool,
+        shortest: f64,
+        limit: usize,
+        is_blind: bool,
+    ) -> Found {
         let accepted = self.sim.x.clone();
         loop {
             let tried = self.sim.delta;
@@ -509,9 +545,14 @@ impl Engine {
                     *is_first = false;
                     return Ok(());
                 }
+                if is_blind {
+                    self.sim.delta = self.growth * tried;
+                    return Ok(());
+                }
                 let mut next = self.longest_step(tried);
                 if next > 0.9 * tried {
-                    if self.sim.order == 1 && self.sim.options.max_order > 1 {
+                    if self.sim.order == 1 && self.sim.options.max_order > 1 && next <= 2.0 * tried
+                    {
                         self.sim.order = 2;
                         next = self.longest_step(tried);
                         if next <= 1.05 * tried {
