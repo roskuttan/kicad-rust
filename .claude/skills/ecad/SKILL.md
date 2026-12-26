@@ -141,7 +141,8 @@ ecad why X.kicad_pcb U1        # why a part, net or track is as it is
 
 `ecad repair X.kicad_pcb` mends what tracks and vias can mend. Before `route`, `drc` lists all connections as missing; that is normal. Connections still open: `route` again with
 more room (a larger `shape`, or more layers). Fast signals (USB, Ethernet, memory): `ecad signals X.kicad_pcb`
-and `ecad eye X.kicad_pcb`. Antennas: `ecad vna X.kicad_pcb`.
+and `ecad eye X.kicad_pcb`; clocks and other logic that ring: `ecad edge X.kicad_pcb`. Antennas: `ecad vna X.kicad_pcb`.
+Noise against FCC and CE limits: `ecad noise X.kicad_pcb` (an estimate; never call it a pass).
 
 Ground on both sides hangs together only where a part or a via joins it. If the picture shows few such
 places, add vias with a script for boards, `via([x,y],net="GND")`, then `ecad fill` and `drc`.

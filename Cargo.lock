@@ -946,6 +946,7 @@ dependencies = [
  "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
+ "ecad-noise",
  "ecad-outline",
  "ecad-package",
  "ecad-paper",
@@ -1410,6 +1411,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-noise"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-board",
+ "ecad-channel",
+ "ecad-fields",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-library",
+ "ecad-poly",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-sim",
+ "ecad-wave",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-outline"
 version = "0.1.0"
 dependencies = [
@@ -1789,6 +1811,7 @@ dependencies = [
  "ecad-board",
  "ecad-channel",
  "ecad-geom",
+ "ecad-noise",
  "ecad-roles",
  "ecad-rules",
  "ecad-sim",

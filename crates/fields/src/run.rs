@@ -1,6 +1,7 @@
 //! One signal into one feed, and what comes back from it and out of the others.
 
 use crate::area::{inside, is_within};
+use crate::far::{Around, Far};
 use crate::grid::Axis;
 use crate::scene::{Feed, Scene};
 use crate::slab::{Common, SOFT, Slab, Soft, Three};
@@ -40,6 +41,7 @@ pub struct Run {
     pulse: Pulse,
     fed: usize,
     sent: Vec<f64>,
+    around: Option<Around>,
 }
 
 /// A wave that comes and goes, with all frequencies from one to another.
@@ -116,7 +118,7 @@ impl Run {
         });
         let slabs = slabs.collect();
         let pulse = Pulse::new(from, to);
-        Run { axes: scene.axes.clone(), common, slabs, sources, step, steps: 0, pulse, fed, sent: Vec::new() }
+        Run { axes: scene.axes.clone(), common, slabs, sources, step, steps: 0, pulse, fed, sent: Vec::new(), around: None }
     }
 
     pub fn cells(&self) -> usize {
@@ -170,12 +172,30 @@ impl Run {
                 s.volts.push((a + b) / 2.0);
             }
             self.steps += 1;
+            if let Some(a) = &mut self.around {
+                a.look(&self.slabs, self.steps, self.step);
+            }
         }
+    }
+
+    /// Also takes down what goes out into the air at these frequencies, for [`Run::far`]. Has to be asked for
+    /// before the first step, and needs a scene that is open.
+    pub fn listen(&mut self, hertz: &[f64]) {
+        assert!(self.steps == 0, "the wave is already on its way");
+        self.around = Some(Around::new(&self.axes, &self.slabs, hertz, self.every()));
+    }
+
+    /// What went out into the air, for the frequencies that were listened to.
+    pub fn far(&self) -> Vec<Far> {
+        let Some(a) = &self.around else { return Vec::new() };
+        a.far(&self.axes, &spectrum(&self.sent, self.step, &a.hertz), self.sources[self.fed].ohms)
     }
 
     /// Goes on until the rest is known: either there is hardly anything left, `down` decibels under the
     /// most there was, or it rings on in a way that can be told from what was seen. `goes_on` is asked now
     /// and then, with the seconds of time that have passed in the fields.
+    ///
+    /// What goes out into the air is not followed any further, so with [`Run::listen`] all of it is waited for.
     pub fn settle(&mut self, down: f64, goes_on: &mut dyn FnMut(f64) -> bool) {
         let look = (2.0 / self.pulse.middle / self.step).ceil() as usize;
         self.go((2.0 * self.pulse.at / self.step) as usize);
@@ -185,7 +205,7 @@ impl Run {
             let is_known = |s: &Source| {
                 let most = largest(&s.volts).max(1e-30);
                 let left = largest(&s.volts[s.volts.len() - look..]);
-                left < far * most || self.rest(s).is_some_and(|(_, wrong)| wrong < 0.5 * far * most)
+                left < far * most || self.around.is_none() && self.rest(s).is_some_and(|(_, wrong)| wrong < 0.5 * far * most)
             };
             let time = self.steps as f64 * self.step;
             if self.sources.iter().all(is_known) || !goes_on(time) {

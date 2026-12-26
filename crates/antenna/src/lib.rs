@@ -8,4 +8,5 @@ mod model;
 pub use band::{Band, NFC};
 pub use coil::{Coil, coils};
 pub use find::{Antenna, Feed, Found, find};
+pub use ecad_fields::Far;
 pub use model::{Case, Model, Options, Seen};
