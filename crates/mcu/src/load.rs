@@ -8,6 +8,8 @@ pub struct Firmware {
     pub pieces: Vec<(u32, Vec<u8>)>,
     /// The processor that an ELF file names: 83 is an AVR, 40 an ARM.
     pub machine: Option<u16>,
+    /// Only bytes, so nothing tells whether it is a program at all.
+    pub is_plain: bool,
 }
 
 /// Why a file can't be read, in words for a person.
@@ -79,7 +81,7 @@ pub fn read(bytes: &[u8]) -> Result<Firmware, Trouble> {
     match start.map(|k| bytes[k]) {
         None => trouble("The file is empty."),
         Some(b':') => hex(bytes),
-        Some(_) => Ok(Firmware { pieces: vec![(0, bytes.to_vec())], machine: None }),
+        Some(_) => Ok(Firmware { pieces: vec![(0, bytes.to_vec())], machine: None, is_plain: true }),
     }
 }
 

@@ -3,5 +3,5 @@
 mod avr;
 mod load;
 
-pub use avr::{Avr, Pin, Reference, Source, Stop};
+pub use avr::{Avr, Model, Pin, Place, Reference, Source, Stop};
 pub use load::{Firmware, Trouble, read};

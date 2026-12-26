@@ -221,7 +221,7 @@ impl Avr {
     }
 
     /// Types something to it. It comes as fast as its serial port is set.
-    pub fn tell(&mut self, bytes: &[u8]) {
+    pub fn hear(&mut self, bytes: &[u8]) {
         self.usart.typed.extend(bytes);
         self.await_typed(self.now);
         self.look_ahead();

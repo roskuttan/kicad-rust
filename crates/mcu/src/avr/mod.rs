@@ -5,10 +5,12 @@
 //! It is small and quick to copy, so that whoever runs it can go back if an input changes meanwhile.
 
 mod io;
+mod model;
 mod ops;
 mod serial;
 mod timer;
 
+pub use model::{Model, Place};
 use io::{Eeprom, Sampler, Watchdog};
 use ops::{Op, decode, is_long};
 use serial::{Bus, Usart, Wire};
@@ -113,6 +115,7 @@ pub struct Avr {
     slow: u8,
     /// When something inside happens next.
     next: u64,
+    model: Model,
     /// Clock cycles in a second.
     hz: f64,
     /// The clock is off, and so are the timers.
@@ -146,7 +149,7 @@ pub struct Avr {
 
 impl Avr {
     /// `flash` is the program, in bytes from the start on. `hz` is the clock.
-    pub fn new(flash: &[u8], hz: f64) -> Avr {
+    pub fn new(flash: &[u8], hz: f64, model: Model) -> Avr {
         let mut words: Vec<u16> = flash
             .chunks(2)
             .map(|b| u16::from_le_bytes([b[0], b.get(1).copied().unwrap_or(0xFF)]))
@@ -163,6 +166,7 @@ impl Avr {
             slow: 1,
             next: u64::MAX,
             hz,
+            model,
             is_frozen: false,
             changed: 0,
             half: 0,
@@ -192,7 +196,7 @@ impl Avr {
     pub fn reset(&mut self, why: u8) {
         self.data[0x20..0x100].fill(0);
         self.data[0x54] = why;
-        let end = DATA as u16 - 1;
+        let end = self.model.end;
         [self.data[SPL], self.data[SPH]] = end.to_le_bytes();
         (self.pc, self.status, self.slow) = (0, 0, 1);
         (self.raised, self.heeded) = (0, 0);
@@ -218,15 +222,6 @@ impl Avr {
     /// Cycles of the clock since the start.
     pub fn now(&self) -> u64 {
         self.now
-    }
-
-    /// Lets time pass without it, as while it is held in reset.
-    pub fn skip_to(&mut self, now: u64) {
-        self.now = self.now.max(now);
-        for t in &mut self.timers {
-            t.skip(self.now);
-        }
-        self.look_ahead();
     }
 
     /// The cycle at which its pins changed last.
@@ -301,7 +296,7 @@ impl Avr {
         self.answered(reason);
         self.push_place();
         self.status &= !I;
-        self.pc = u16::from(reason) * 2;
+        self.pc = u16::from(reason) * self.model.apart;
         self.now += 4 * u64::from(self.slow);
     }
 

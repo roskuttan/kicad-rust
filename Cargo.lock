@@ -679,6 +679,7 @@ dependencies = [
  "ecad-heat",
  "ecad-intent",
  "ecad-library",
+ "ecad-mcu",
  "ecad-roles",
  "ecad-rules",
  "ecad-schematic",
