@@ -576,6 +576,8 @@ impl App {
         let place = rest.cut_top(tall);
         rest.cut_top(16.0);
         let mut foot = rest.cut_top(30.0);
+        // In line with the buttons above.
+        foot.cut_right(8.0);
         let mut now = 0.0;
         self.ui.scrolled("packs", place, |ui, at| {
             let at = Area { w: at.w - 8.0, ..at };
