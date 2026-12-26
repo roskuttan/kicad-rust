@@ -1,0 +1,1161 @@
+# What chips do whose pins all have names of their own: drivers of motors, coils and lines, and those
+# between two supplies. The figures are typical ones from data sheets.
+#
+# = names, as the starts of what people write. `#` is a digit.
+# ~ what isn't simulated of it
+# on PIN VOLTS             the supply that it works from, and the least of it
+# rail NAME PIN PIN        a supply and its ground, for the pins behind which `@NAME` stands. The
+#                          first one is for all others. `rail 1` and `rail 2` with `half` in front
+#                          are those of the first and the second half of the pins.
+# in UP DOWN [part]        from where on inputs are high and low again, in volts or as part of the rail
+# out HIGH LOW [N N]       what outputs resist, in ohms, and how many diodes are in between
+#                          (0.7 V each, two for a Darlington)
+# pulls up|down|both       which way outputs pull
+# late SECONDS             from an input to an output
+# tie PIN PIN OHMS         a resistor that is always there
+# make PIN TIMES MOST OHMS a voltage, as so many times the supply, and the most of it
+# WORK inputs>outputs      as in logic.txt. A pin has several names with `|`, `^` turns it around, `*`
+#                          does if its name has a bar over it, `!` if not, `=1` is the level where a
+#                          chip has no such pin or it is left open, `'2` its own voltage to be high, `A:B` is
+#                          the voltage between two. `#` goes from 1 to 8 and `&` from A to H.
+
+# Eight or seven transistors that pull down.
+= ULN20 ULQ20 ULN28 MC1413 NCV1413 SN7546 TBD62003 TBD62083 TPL7407 XL2003 XD2003 KID65003
+in 1.6 1.3
+out 1 1.3 0 1
+pulls down
+late 2.5e-7
+tie I#|IN#|#B GND|E 3700
+nand I#|IN#|#B>O#|OUT#|#C
+
+# The same to the supply.
+= TBD6278 A298 UDN298 MIC298 UDN2987
+on VCC|VS|+VS 4.5
+in 1.9 1.6
+out 0.8 1 2 0
+pulls up
+late 1e-6
+tie I#|IN# GND 20000
+and I#|IN#>O#|OUT#
+
+# Four half bridges of bipolar transistors.
+= L293 SN754410
+on VCC1|VSS 4.4
+rail l VCC1|VSS GND
+rail m VCC2|VS GND
+in 1.9 1.6
+out 1 0.65 1 1
+late 8e-7
+passhigh EN12|12EN=1,1A|IN1>1Y@m|OUT1@m
+passhigh EN12|12EN=1,2A|IN2>2Y@m|OUT2@m
+passhigh EN34|34EN=1,3A|IN3>3Y@m|OUT3@m
+passhigh EN34|34EN=1,4A|IN4>4Y@m|OUT4@m
+
+= L298
+on VSS 4.4
+rail l VSS GND
+rail a VS SENSEA
+rail b VS SENSEB
+in 1.9 1.6
+out 0.5 0.4 1 1
+late 2e-6
+passhigh ENA,IN1>OUT1@a
+passhigh ENA,IN2>OUT2@a
+passhigh ENB,IN3>OUT3@b
+passhigh ENB,IN4>OUT4@b
+
+# Bridges of field transistors, with two inputs for each motor.
+= TB6612 TC78H6
+on VCC 2.7
+rail l VCC GND
+rail m VM1|VM2|VM3|VM PGND1|PGND2|PGND|GND
+in 0.55 0.45 part
+out 0.25 0.25
+late 2e-7
+tie AIN1 GND 200000
+tie AIN2 GND 200000
+tie PWMA GND 200000
+tie BIN1 GND 200000
+tie BIN2 GND 200000
+tie PWMB GND 200000
+tie STBY GND 200000
+bridge AIN1,AIN2,PWMA,STBY=1>AO1@m,AO2@m
+bridge BIN1,BIN2,PWMB,STBY=1>BO1@m,BO2@m
+
+= DRV8833 DRV8847 DRV8848 HR8833 DRV8411 DRV8410
+on VM|VCC 2.7
+rail a VM|VCC AISEN|ISEN12|GND
+rail b VM|VCC BISEN|ISEN34|GND
+rail l VM|VCC GND
+in 1.4 1.1
+out 0.2 0.16
+late 3e-7
+tie AIN1|IN1 GND 150000
+tie AIN2|IN2 GND 150000
+tie BIN1|IN3 GND 150000
+tie BIN2|IN4 GND 150000
+tie SLEEP|NSLEEP GND 500000
+pair AIN1@l|IN1@l,AIN2@l|IN2@l,SLEEP@l|NSLEEP@l=1>AOUT1@a|OUT1@a,AOUT2@a|OUT2@a
+pair BIN1@l|IN3@l,BIN2@l|IN4@l,SLEEP@l|NSLEEP@l=1>BOUT1@b|OUT3@b,BOUT2@b|OUT4@b
+
+= DRV8837 DRV8212 DRV8210 DRV8235 DRV8231 DRV8220DRL DRV8870 DRV8871 DRV8872 DRV8251 A4950 A4952 A4953 MAX22201 MAX22207 AT8870 TB67H450
+~ it doesn't hold the current down as the real one can
+on VCC|VM|VBB 1.8
+rail l VCC|VM|VBB GND|GNDA
+rail m VM|VBB LSS|ISEN|PGND|GNDP|GND
+in 1.4 1
+out 0.15 0.15
+late 2e-7
+tie IN1 GND 100000
+tie IN2 GND 100000
+pair IN1,IN2,SLEEP|NSLEEP=1>OUT1@m,OUT2@m
+
+= A4954
+~ it doesn't hold the current down as the real one can
+on VBB 7
+rail l VBB GND
+rail a VBB LSS12
+rail b VBB LSS34
+in 1.4 1
+out 0.3 0.3
+late 2e-7
+pair IN1,IN2>OUT1@a,OUT2@a
+pair IN3,IN4>OUT3@b,OUT4@b
+
+= DRV8838 DRV8839 MAX22202
+on VCC|VM 1.8
+rail l VCC|VM GND|GNDA
+rail m VM GNDP|GND
+in 1.4 1
+out 0.15 0.15
+late 2e-7
+phase PH|PHASE,EN|ENBL,SLEEP|NSLEEP=1>OUT2@m,OUT1@m
+
+= DRV8800 DRV8801
+~ it doesn't hold the current down as the real one can
+on VBB|VM 8
+rail l VBB|VM GND
+rail m VBB|VM SENSE
+in 1.6 1.2
+out 0.5 0.35
+late 5e-7
+phase PHASE,ENABLE,SLEEP|NSLEEP=1>OUT+@m,OUT-@m
+
+= STSPIN240 STSPIN250
+~ it doesn't hold the current down as the real one can
+on VS 1.8
+rail l VS GND
+rail a VS SENSEA|SENSE|GND
+rail b VS SENSEB|GND
+in 1.4 1.1
+out 0.2 0.2
+late 2e-7
+phase PHA|PH,PWMA|PWM,STBY|STBY/RESET=1>OUTA1@a|OUT1@a,OUTA2@a|OUT2@a
+phase PHB,PWMB,STBY|STBY/RESET=1>OUTB1@b,OUTB2@b
+
+= L9110 HG7881 L9110S
+on VCC|VDD 2.5
+in 1.6 1
+out 1.4 0.9
+late 3e-7
+low IA|IA1,IB|IB1>OA|OA1,OB|OB1
+low IA2,IB2>OA2,OB2
+
+= CP2119 CP3119 TA6586 RZ7899 MX1616 MX1508 TC1508 TC118 MX612
+on VCC|VDD 2
+in 1.4 1
+out 0.3 0.2
+late 3e-7
+pair FI|INA|IA|IN1,BI|INB|IB|IN2>FO|OUTA|OA|OUT1,BO|OUTB|OB|OUT2
+pair INC|IN3,IND|IN4>OUTC|OUT3,OUTD|OUT4
+
+= VNH2SP30 VNH3SP30 VNH5019 VNH5050 VNH7070
+~ the current that it tells at CS is missing
+on VCC 5.5
+rail l VCC GNDA|GND
+rail b VCC GNDB|GND
+in 2.6 1.6
+out 0.014 0.005
+late 3e-6
+chop INA,PWM=1,EN/DIAGA|EN/DIAA|ENA=1>OUTA
+chop INB,PWM=1,EN/DIAGB|EN/DIAB|ENB=1>OUTB@b
+
+= BTS7960 BTN7960 BTN8982 BTN8962 BTN9970 BTN7930 BTN7970
+~ the current that it tells at IS is missing
+on VS 5.5
+in 1.75 1.6
+out 0.007 0.009
+late 5e-6
+passhigh INH,IN>OUT
+
+# Drivers for the gates of field transistors. A line above a name says that it is turned.
+= TC442# DS0026 MC34152 MC33152 MC3X152 MCP14 TC14 MIC442# MIC502 UCC2752# UCC2732 FAN32 FAN31 IXDN IXDF MAX62 MAX442 ICL7667 EL72 LM5110 NCP81071 PM8834 UCC27322 MCP140 MCP141
+on VDD|VCC|VS|V+ 4
+in 1.9 1.4
+out 2.5 2
+late 4e-8
+passhigh EN|ENA|ENB1|EN1=1,INA|IN1|PWM1>*OUTA|*OUT1
+passhigh EN|ENB|EN2=1,INB|IN2|PWM2>*OUTB|*OUT2
+passhigh EN=1,INPUT|IN|INP>*OUTPUT|*OUT
+passhigh ^IN-=0,IN+>*OUT
+
+= LMG1020 ZXGD300 UCC27511 UCC27512 UCC27517 1EDN75 1EDN85
+on VDD|VCC 4
+in 1.9 1.4
+out 2.5 2
+late 4e-8
+pulls up
+and IN+|IN|IN1,^IN-=0>OUTH|OUTSRC|SOURCE|OUT
+pulls down
+and IN+|IN|IN2,^IN-=0>OUTL|OUTSNK|SINK|OUT
+
+= IR210# IRS210# IR211# IRS211# IR218# IRS218# IR200# IRS200# IR230# IRS230# IR2560# IRS2011 IR2011 IR2010 IRS21814 FAN784 FAN738 FAN73832 2ED21 2EDL IRS2186 IR2213 IR22 NCP5104 NCP5106 NCP5109 NCP5111 L638 L639 L649 EG2103 EG2104 EG3013 IR7304 IR7184 LM510# LM25101 LM2105 HIP210# HIP408# LF2190 LF210 FAN788 FAN7371 SM72295 LTC4440 LTC444 IR213# IR223# IRS213 IRS233 IRS2890 2ED13 MIC460 UCC2771 UCC2720 UCC2721 MAX1501 LMG120 DGD2 DGD0 ADP3
+on VCC|VDD|VLOGIC|GVDD 4
+rail l VDD|VCC|GVDD VSS|GND|COM|PGND
+rail h VB|HB|BOOT|BST|BOOST VS|HS|PHASE|SH|TS|OUT
+rail b VCC|VDD|GVDD COM|PGND|VSS|GND
+rail h1 VB1 VS1
+rail h2 VB2 VS2
+rail h3 VB3 VS3
+rail ha AHB|HBA AHS|HSA
+rail hb BHB|HBB BHS|HSB
+rail la VCC|VCCA|VDD ALS|PGND|VSS
+rail lb VCC|VCCB|VDD BLS|PGND|VSS
+in 1.9 1.3
+out 30 15
+late 1.5e-7
+and *HIN|*HI|*INH|INP,^LIN|^LI|^INL=0,!SD|!SD/OD=0>HO@h|HVG@h|DH@h|GH@h|TG@h
+and *LIN|*LI|*INL,!SD|!SD/OD=0>LO@b|LVG@b|DL@b|GL@b
+and IN|INP|PWM,!SD|!DT/SD=0,EN|HEN=1>HO@h|HVG@h|UGATE@h|TG@h
+and ^IN|^PWM,!SD|!DT/SD=0,EN|HEN=1>LO@b|LVG@b|LGATE@b
+and *HIN1,!SD=0>HO1@h1
+and *LIN1,!SD=0>LO1@b
+and *HIN2,!SD=0>HO2@h2
+and *LIN2,!SD=0>LO2@b
+and *HIN3,!SD=0>HO3@h3
+and *LIN3,!SD=0>LO3@b
+and AHI|HIA,^DIS=0>AHO|HOA@ha
+and ALI|LIA,^DIS=0>ALO|LOA@la
+and BHI|HIB,^DIS=0>BHO|HOB@hb
+and BLI|LIB,^DIS=0>BLO|LOB@lb
+
+# Lines with two wires that are opposite to each other.
+= MAX48 MAX348 MAX349 SNJ55LBC MAX490E MAX491E SSP3085 SSP348 MAX308 MAX30# MAX31 MAX13 MAX14783 MAX3485 MAX1487 MAX32 SP3485 SP348# SP485 SP308 ST348 ST485 STR485 SN65HVD0 SN65HVD1# SN65HVD3 SN65HVD7 SN65HVD17 SN75176 SN65176 SN75LBC SN65LBC SN75HVD THVD ISL317 ISL315 ISL32 ISL83 ISL41 ISL81 ADM148 ADM348 ADM485 ADM307 ADM306 ADM349 ADM149 ADM281 ADM283 LTC148 LTC285 LTC286 LTC49 LTC1480 LTC178 LT178 LT179 LT148 UM348 XR30 SIT348 SIT485 SIT65 TP75 TP85 DS75176 DS3695 DS485 NCS348 CA-IF48 CA-IS30 WS348 HT75
+on VCC|VDD 2.9
+rail p VCC|VDD GND
+rail v VL|VLOGIC|VIO|VCC|VDD GND
+in 1.5 1.2
+out 30 30
+late 5e-8
+tie A|RI+ VCC 100000
+tie B|RI- GND 100000
+tie Y GND 1e8
+passhigh DE=1,DI|D|TXD>Y|DO+|A|D/R
+passhigh DE=1,^DI|^D|^TXD>Z|DO-|B|*D/R
+in -0.05 -0.2
+pass RE'1.5=0,A|RI+:B|RI->RO@v|R@v|RXD@v
+
+# The same with a supply on each side.
+= ISO3082 ISO3088 ISO308 ISO15 ISO14 ISO1500 ADM2481 ADM2482 ADM2483 ADM2484 ADM2486 ADM2487 ADM2491 ADM258 ADM268 ADM2795 ADM286
+on VDD2|VCC2|VISOIN 2.9
+rail 1 VDD1|VCC1|VCC GND1
+rail 2 VDD2|VCC2|VISOIN GND2
+in 0.55 0.45 part
+out 30 30
+late 6e-8
+tie A VDD2|VCC2|VISOIN 100000
+tie B GND2 100000
+passhigh DE,D|DI|TXD>Y@2|A@2
+passhigh DE,^D|^DI|^TXD>Z@2|B@2
+in -0.05 -0.2
+pass RE'1.5=0,A@2:B@2>R|RO|RXD
+
+= AM26LS31 AM26LV31 AM26C31 DS26LS31 DS26C31 DS34C87 MC3487 SN75172 SN75174 LTC168 LTC48 MAX3030
+on VCC|VDD 3
+in 1.5 1.2
+out 25 25
+late 1e-8
+pass EN12|G|DE=1,#A|DI#>#Y|DO#A
+pass ^EN12|^G|^DE=1,#A|DI#>^#Z|^DO#B
+
+= AM26LS32 AM26LV32 AM26C32 AM26LS33 DS26LS32 DS26C32 DS34C86 MC3486 SN75173 SN75175 LTC1518 LTC1519 LTC488
+~ its outputs are always on
+on VCC|VDD 3
+in 0.1 -0.1
+out 40 40
+late 2e-8
+and #A|A#:#B|B#>#Y|OUT#
+
+# LVDS: 3.5 mA through 100 Ω, around 1.2 V.
+= SN65LVDS1D DS90LV011 DS90LV027 DS90LV047 SN65LVDS047 SN65LVDS31 FIN1001 FIN1017 FIN1027 FIN1031 DS90LV031
+~ its outputs are resistors that give the usual current
+on VCC|VDD 2.9
+in 1.5 1.2
+out 520 300
+late 2e-9
+pass ^EN|^DE=1,IN|D|DIN|DI>OUT+|Y|DOUT+|DO+
+pass ^EN|^DE=1,^IN|^D|^DIN|^DI>OUT-|Z|DOUT-|DO-
+pass ^EN=1,DIN#|DI#|#A>DOUT#+|DO+#|#Y
+pass ^EN=1,^DIN#|^DI#|^#A>DOUT#-|DO-#|#Z
+
+= SN65LVDS2D SN65LVDT2D DS90LV012 DS90LV018 DS90LV028 DS90LV048 DS90LV032 SN65LVDS32 SN65LVDS048 FIN1002 FIN1018 FIN1028 DS90C402
+on VCC|VDD 2.9
+in 0.02 -0.02
+out 40 40
+late 2e-9
+and A|IN+|RIN+:B|IN-|RIN->R|OUT|ROUT
+and RI#+|RIN#+|#A|A#:RI#-|RIN#-|#B|B#>RO#|ROUT#|#Y
+
+# CAN.
+= TJA105 TJA104 TJA144 TJA146 MCP2551 MCP2561 MCP2562 MCP2542 MCP2544 MCP2557 MCP2558 PCA82C25 SN65HVD25 SN65HVD10## TCAN10 TCAN4 ISO1044 ISO1050 ISO1042 ADM305 SIT1050 SIT1051 SIT1042 SIT1040 SIT1057 CA-IF104 CA-IF105 CA-IS205 XL1050 LTC2875 NCV734 ATA656 MAX1305 MAX1304 AMIS-42 AMIS-30 IFX105 TLE625 TLE725 TLE925 CTM MC33901
+~ it doesn't notice when the program holds the line for too long
+on VCC2|VDD2|VCC|VDD|VISOIN 2.9
+rail p VCC2|VDD2|VCC|VDD|VISOIN GND2|GND|VSS|GND1
+rail v VIO|VCC1|VDD1|VCC|VDD GND1|GND|VSS
+in 0.55 0.45 part
+out 45 45
+late 7e-8
+tie TXD|TXD@v VIO|VCC1|VDD1|VCC|VDD 50000
+tie CANH|CAN+ VCC2|VDD2|VCC|VDD|VISOIN 60000
+tie CANH|CAN+ GND2|GND|VSS 60000
+tie CANL|CAN- VCC2|VDD2|VCC|VDD|VISOIN 60000
+tie CANL|CAN- GND2|GND|VSS 60000
+pulls up
+nor TXD@v,S|STB|STBY|RS|SILENT|SHDN|SHUTDOWN=0>CANH|CAN+
+pulls down
+or TXD@v,S|STB|STBY|RS|SILENT|SHDN|SHUTDOWN=0>CANL|CAN-
+pulls both
+out 40 40
+in 0.8 0.65
+nand CANH|CAN+:CANL|CAN->RXD@v
+
+# CAN with 3.3 V. `Rs` low is fast, high is asleep.
+= SN65HVD23 SN65HVD233 SN65HVD234 SN65HVD235 VP230 TCAN33 MAX3051
+on VCC|VDD 2.9
+in 1.6 1.2
+out 14 30
+late 7e-8
+tie D|TXD VCC|VDD 50000
+tie CANH VCC|VDD 45000
+tie CANH GND 90000
+tie CANL VCC|VDD 45000
+tie CANL GND 90000
+in 0.75 0.7 part
+pulls up
+nor D|TXD,RS|S|STB|SHDN=0>CANH
+pulls down
+or D|TXD,RS|S|STB|SHDN=0>CANL
+pulls both
+out 40 40
+in 0.8 0.65
+nand CANH:CANL>R|RXD
+
+# LIN.
+= TJA102 MCP2050 MCP2003 MCP2004 MCP2021 MCP2022 MCP2025 SN65HVDA TLIN10 TLIN20 TLIN14 ATA663 TLE7259 NCV7321 SIT1021
+~ it is always awake
+on VBAT|VSUP|VBB|VS 5
+rail p VBAT|VSUP|VBB|VS GND|VSS
+in 1.6 1.2
+out 40 20
+pulls down
+late 4e-6
+tie LIN|LBUS VBAT|VSUP|VBB|VS 30000
+tie TXD GND 350000
+and TXD>LIN|LBUS
+in 0.55 0.45 part
+and LIN|LBUS>RXD
+
+# RS-232, with the voltages that it makes by itself.
+= MAX232 MAX202 MAX203 ICL232 ICL202 ST232 ST202 SP232 SP202 HIN232 ADM232 ADM202 ADM20# ADM21# ADM24 ADM22 ADM10 LT1080 LT1081 LT1181 TRS232 TRS202 MAX22 MAX23# MAX24 MAX21 UTC232 TC232 SN75LBC232 MAX220 MAX238
+on VCC 4.3
+rail l VCC GND
+rail s V+|VS+ V-|VS-
+in 1.6 1.3
+out 150 150
+late 1e-6
+make V+|VS+ 2 8.5 150
+make V-|VS- -2 8.5 150
+tie T#IN VCC 400000
+tie R#IN GND 5000
+not T#IN>T#OUT@s
+not R#IN>R#OUT
+
+= MAX3232 MAX3222 MAX3221 MAX3223 MAX3226 MAX3227 MAX3237 MAX3238 MAX3241 MAX3243 MAX3218 MAX323 MAX322 MAX324 ICL32 ST3232 SP3232 SP3222 SP323 SP322 TRS3232 TRS322 TRS323 SN65C32 SN75C32 SN65C322 ADM3202 ADM3222 ADM310 UM3232 XR32 LTC1385 LTC1386 LTC138 LT138 SIT3232 XL3232 TPT3232
+~ it never goes to sleep by itself
+on VCC 2.9
+rail l VCC GND
+rail s V+|VS+ V-|VS-
+in 1.5 1.1
+out 100 100
+late 3e-7
+make V+|VS+ 2 5.5 100
+make V-|VS- -2 5.5 100
+tie R#IN|RIN GND 5000
+not T#IN>T#OUT@s
+not DIN>DOUT@s
+not R#IN>R#OUT
+not RIN>ROUT
+
+# Between two supplies, with a pin for the direction.
+= SN74LVC1T45 SN74LVC2T45 SN74LVC8T245 SN74LVC16T245 SN74AVC SN74AXC SN74AUP1T34 74LVC1T45 74LVC2T45 74LVCH2T45 74LVC8T245 74LVCH1T45 74LVCH8T245 74LVC4245 74AVC 74AXP 74AUP1T45 74ALVC164245 NLSV2T NLSV4T NLSV1T NLSV8T FXL
+on VCCA 0.7
+rail a VCCA GND
+rail b VCCB GND
+in 0.55 0.45 part
+out 25 25
+late 4e-9
+both OE|1OE=0,DIR|1DIR,A#@a,B#@b>A#@a,B#@b
+both 1OE|OE=0,1DIR|DIR,1A#@a,1B#@b>1A#@a,1B#@b
+both 2OE=0,2DIR,2A#@a,2B#@b>2A#@a,2B#@b
+both OE=0,DIR,A@a,B@b>A@a,B@b
+both OE=0,DIR,1A@a,1B@b>1A@a,1B@b
+both OE=0,DIR,2A@a,2B@b>2A@a,2B@b
+
+= SN74AUP1T34 NLSV1T34 74AVC1T34 NLSV2T244 NLSV4T244 74AVC4T774 TXU0304 TXU0204 TXU0104 TXU0202 TXU0102 TXU0101
+on VCCA 0.7
+rail a VCCA GND
+rail b VCCB GND
+in 0.55 0.45 part
+out 25 25
+late 4e-9
+pass OE=0,A@a>B@b
+pass OE=0,A#@a>B#@b
+passhigh OE=1,A#@a>B#Y@b
+passhigh OE=1,B#@b>A#Y@a
+
+= SN74LV1T34 SN74LV1T125 SN74LV1T126
+on VCC 1.6
+in 1.1 0.8
+out 30 25
+late 6e-9
+pass OE=0,A>Y
+
+# Between two sides that have no wire in common.
+= ISO7### ISO77## ISO67## ISOW77 ADUM1## ADUM2## ADUM3### ADUM4### ADUM5### ADUM6### ADUM7### SI86## SI82## SI84## SI80## CA-IS36 CA-IS37 CA-IS38 CA-IS39 MAX144## MAX149## MAX1293 IL71 IL51 IL26 PI1## Π1## NSI81 NSI80 NSI82 NSI66 NSI84 HCPL-90 MAX2244 MAX2264 MAX2266 STISO62
+on VDD2|VCC2|VDDB|VDD2A|VISOIN|VISO 2.2
+half 1 VDD1|VCC1|VDDA|VDD1A|VIO|VCCA GND1|GNDA|GNDIO|GNDP
+half 2 VDD2|VCC2|VDDB|VDD2A|VISOIN|VISO|VCCB GND2|GNDB|GNDISO|GISOIN
+in 0.55 0.45 part
+out 35 30
+late 1.2e-8
+across IN&|VI&>OUT&|VO&
+across INA#>OUTA#
+across VI#>VO#
+across IN#>OUT#
+across INB#>OUTB#
+across IN&@half>OUT&@half
+across A#~B#
+across A&~B&
+
+# Watches a supply or a button.
+= MAX6816 MAX6817 MAX6818
+on VCC 2.7
+in 0.55 0.45 part
+out 60 60
+late 0.04
+tie IN VCC 63000
+and IN>OUT
+
+# Two-wire buses. The first side is low at 0.65 V, by which it knows its own output from others.
+= ISO154# ISO164# ADUM125# ADUM225# SI860# MAX14850 MAX14933
+half 1 VCC1|VDD1|VCCA GND1|GNDA
+half 2 VCC2|VDD2|VCCB GND2|GNDB
+on VCC2|VDD2|VCCB 2.7
+late 1e-7
+pulls down
+in 0.62 0.5
+out 30 6
+and SDA1@half|I/OA1@half>SDA2@half|I/OB1@half
+and SCL1@half|I/OA2@half>SCL2@half|I/OB2@half
+in 1.6 1.3
+out 30 25 0 1
+and SDA2@half|I/OB1@half>SDA1@half|I/OA1@half
+and SCL2@half|I/OB2@half>SCL1@half|I/OA2@half
+pulls both
+in 0.55 0.45 part
+across INA>OUTA
+across INB>OUTB
+across INA#>OUTA#
+across INB#>OUTB#
+
+# The same without a gap. Here the second side is the one that is low at 0.5 V.
+= TCA9517 PCA9517 TCA9617 PCA9617 PCA9509 FXL9517 TCA9800 TCA9801 TCA9802 TCA9803
+on VCCB 2.2
+rail a VCCA GND
+rail b VCCB GND
+late 1e-7
+pulls down
+in 0.45 0.35
+out 30 25 0 1
+passhigh EN=1,SDAA@a>SDAB@b
+passhigh EN=1,SCLA@a>SCLB@b
+in 0.55 0.45
+out 30 10
+passhigh EN=1,SDAB@b>SDAA@a
+passhigh EN=1,SCLB@b>SCLA@a
+
+# A bus split into two lines each way.
+= PCA9600 P82B96
+on VCC 2.5
+late 1e-7
+pulls down
+in 0.62 0.5
+out 30 10
+and SX>TX
+and SY>TY
+in 0.55 0.45 part
+out 30 25 0 1
+and RX>SX
+and RY>SY
+
+# Two buses that are joined by transistors while one side is low.
+= PCA9306 LSF010# LSF0204 GTL2002 GTL2003 GTL2010 NVT20 TCA39306
+on VREF1|VREFA|REFA|SREF 0.7
+rail a VREF1|VREFA|REFA|SREF GND
+in 0.92 0.85 part
+out 5 5
+late 1e-9
+meet EN|GREF=1,SDA1|SDAA,SDA2|SDAB>SDA1|SDAA~SDA2|SDAB
+meet EN|GREF=1,SCL1|SCLA,SCL2|SCLB>SCL1|SCLA~SCL2|SCLB
+meet EN|GREF=1,A#|S#,B#|D#>A#|S#~B#|D#
+
+= TXS010# TCA9406 FXMA2102 FXMA108 FXMA10 SLG4TXS NTS010# TXS0206
+~ it changes sides a little slower than the real one
+on VCCA 1.1
+rail a VCCA GND
+in 0.85 0.75 part
+out 25 25
+late 3e-9
+tie A#|A VCCA 10000
+tie B#|B VCCB 10000
+tie SDAA|SDA_A VCCA 10000
+tie SCLA|SCL_A VCCA 10000
+tie SDAB|SDA_B VCCB 10000
+tie SCLB|SCL_B VCCB 10000
+meet *OE=1,A#,B#>A#~B#
+meet *OE=1,A,B>A~B
+meet OE=1,SDAA,SDAB>SDAA~SDAB
+meet OE=1,SCLA,SCLB>SCLA~SCLB
+
+# Holds each side weakly, and follows the one that changes.
+= TXB010# TXB030# TXBN030# NLSX50 NLSX30 NTB010# FXLA10 MAX3377 MAX3378
+on VCCA 0.8
+rail a VCCA GND
+rail b VCCB GND
+in 0.6 0.4 part
+out 4000 4000
+late 5e-9
+follow OE=1,A#@a,B#@b>A#@a,B#@b
+follow OE=1,A@a,B@b>A@a,B@b
+
+= CD40109
+on VDD 3
+rail a VCC VSS
+rail b VDD VSS
+in 0.55 0.45 part
+out 300 300
+late 1.5e-7
+passhigh ENABLEA@b,A@a>E@b
+passhigh ENABLEB@b,B@a>F@b
+passhigh ENABLEC@b,C@a>G@b
+passhigh ENABLED@b,D@a>H@b
+
+# RS-232 with its voltages from outside.
+= GD75232 AZ75232 GD65232 SN75185 SN75C185 SN75196
+on VCC 4.5
+rail l VCC GND
+rail s VDD VSS
+in 1.9 1
+out 300 300
+late 1e-6
+tie RA# GND 5000
+not DA#>DY#@s
+not RA#>RY#
+
+= DS1488 MC1488 SN75188 SN75C1406 LM1488
+on V+|VCC+|VDD 4.5
+rail s V+|VCC+|VDD V-|VCC-|VSS
+in 1.9 0.8
+out 300 300
+late 3e-7
+not %2@s>%3@s
+nand %4@s,%5@s>%6@s
+nand %9@s,%10@s>%8@s
+nand %12@s,%13@s>%11@s
+
+= DS1489 MC1489 SN75189 LM1489
+on VCC 4.5
+in 1.9 1
+out 300 100
+late 1e-7
+tie %1 GND 5000
+tie %4 GND 5000
+tie %10 GND 5000
+tie %13 GND 5000
+not %1>%3
+not %4>%6
+not %10>%8
+not %13>%11
+
+# Pairs whose pins have the same names, by their numbers.
+= MC3486 SN75175 AM26LS32 DS34C86
+pins 16
+on VCC 4.5
+in 0.1 -0.1
+out 40 40
+late 2e-8
+passhigh %4'1.5=1,%2:%1>%3
+passhigh %4'1.5=1,%6:%7>%5
+passhigh %12'1.5=1,%10:%9>%11
+passhigh %12'1.5=1,%14:%15>%13
+
+= MC3487 SN75174
+pins 16
+on VCC 4.5
+in 1.5 1.2
+out 25 25
+late 1e-8
+passhigh %4,%1>%2
+passhigh %4,^%1>%3
+passhigh %4,%7>%6
+passhigh %4,^%7>%5
+passhigh %12,%9>%10
+passhigh %12,^%9>%11
+passhigh %12,%15>%14
+passhigh %12,^%15>%13
+
+= UA9637 SN75157
+on VCC 4.5
+in 0.1 -0.1
+out 40 40
+late 2e-8
+and %8:%7>%2
+and %6:%5>%3
+
+= UA9638 SN75158
+on VCC 4.5
+in 1.5 1.2
+out 25 25
+late 1e-8
+and %2>%8
+not %2>%7
+and %3>%6
+not %3>%5
+
+= DS89C21
+on VCC 4.5
+in 1.5 1.2
+out 25 25
+late 1e-8
+and %3>%6
+not %3>%5
+in 0.1 -0.1
+and %8:%7>%2
+
+= DS7830 DS8830
+on VCC 4.5
+in 1.5 1.2
+out 25 25
+late 1e-8
+and %1,%2,%3,%4>%5
+nand %1,%2,%3,%4>%6
+and %10,%11,%12,%13>%9
+nand %10,%11,%12,%13>%8
+
+= ADN465# ADN466#
+on VDD2 2.2
+half 1 VDD1 GND1
+half 2 VDD2 GND2
+in 0.05 -0.05
+out 520 300
+late 3e-9
+and DIN#+@half:DIN#-@half>DOUT#+@half
+nand DIN#+@half:DIN#-@half>DOUT#-@half
+
+# Field inputs of 24 V.
+= ISO1211 ISO1212
+on VCC1 2.2
+rail l VCC1 GND1
+tie SENSE FGND 3700
+tie SENSE1 FGND1 3700
+tie SENSE2 FGND2 3700
+in 8.25 7.1
+out 40 40
+late 2e-7
+and SENSE:FGND,EN'1.5=1>OUT
+and SENSE1:FGND1,EN'1.5=1>OUT1
+and SENSE2:FGND2,EN'1.5=1>OUT2
+
+# High-side switches with two channels on a pair of pins.
+= ITS711 ITS716 ITS724 BTS711 BTS716 BTS721 BTS724
+~ what it tells at its status pins is missing
+on VBB 5
+in 2.4 2
+out 0.15 1
+pulls up
+late 1e-4
+and IN#>OUT#
+
+# Drivers of gates with a gap in between.
+= STGAP2 UCC5310 UCC5320 UCC5350 UCC5390 NCP5700 NCD570 NCV570 1ED31 1EDI 1EDC ADUM4120 ADUM4121 SI827
+on VH|VCC2|VDD2|VCC 8
+rail 1 VDD|VCC1|VDD1|VREF GND|GND1|GNDA
+rail 2 VH|VCC2|VDD2|VCC GNDISO|VEE2|GND2|VEE
+in 0.55 0.45 part
+out 1 1
+late 7e-8
+pulls up
+and IN+|IN|VI+|VIN@1,^IN-|^VI-=0>GON@2|OUTH@2|OUT+@2|VOH@2|VOUT@2|OUT@2
+pulls down
+and IN+|IN|VI+|VIN@1,^IN-|^VI-=0>GOFF@2|OUTL@2|OUT-@2|VOL@2|VOUT@2|OUT@2
+
+= UCC215 UCC2054 UCC2122 SI823# 2EDF 2EDS 2EDR NCP5156 NCV5156 ADUM322 ADUM422 ADUM7223
+on VDDA|VDDB 6
+rail 1 VCCI|VDDI|VDD1 GND|GNDI|GND1
+rail a VDDA VSSA|GNDA
+rail b VDDB VSSB|GNDB
+in 1.8 1.1
+out 2 1
+late 3e-8
+and INA|VIA@1,^DIS|^DISABLE=0,EN=1>OUTA@a|VOA@a
+and INB|VIB@1,^DIS|^DISABLE=0,EN=1>OUTB@b|VOB@b
+
+# Lights that switch the gate of a field transistor. Its name is that of the light's current.
+= TLP250 TLP350 TLP351 TLP352 TLP155 TLP5751 TLP5752 TLP5754 TLP5214 TLP5771 TLP5772 HCPL-312 HCPL-J312 HCPL-315 HCNW312 ACPL-P343 ACPL-W343 ACPL-P34 ACPL-W34 ACPL-31 FOD3120 FOD3150 FOD3182 FOD3184 VO3120 VO3150 VOW3120 PS9031 LTV-3120 LTV-3150 1ED020
+on VCC 9
+rail p VCC VEE|GND
+lamp a A|%2 C|K|%3
+in 3 2
+out 4 3
+late 2e-7
+and $a>VO|VOUT
+
+= HCPL-314J ACPL-332 HCPL-315J
+on %16 9
+rail a %16 %14
+rail b %11 %9
+lamp a %2 %3
+lamp b %6 %7
+in 3 2
+out 10 8
+late 3e-7
+and $a>%15@a
+and $b>%10@b
+
+# Optocouplers with a logic output, turned: light pulls it down.
+= 6N137 HCPL-260 HCPL-261 HCPL-060 HCPL-061 HCNW137 HCNW2601 HCNW2611 VO0600 VO0601 VO0611 VO2601 VO2611 EL2601 EL2611 EL0600 EL0601 EL0611 TLP554 TLP2601 K1010 ACPL-M61 ACPL-061 ACNW2601
+on VCC|%8 2.7
+rail p VCC|%8 GND|%5
+lamp a A|%2 C|K|%3
+in 3 2.4
+out 30 30
+late 5e-8
+pulls down
+tie EN VCC|%8 20000
+nand $a,EN'2=1>VO|%6
+
+= HCPL-2630 HCPL-2631 HCPL-263 HCPL-063 HCPL-066 HCPL-4661 VO0630 VO0631 VO0661 VO2630 VO2631 VO4661 EL2631 EL0630 EL0631 EL0661 CPC5002 CPC-5002 ACPL-063
+on VCC|%8 2.7
+rail p VCC|%8 GND|%5
+lamp a A1|%1 C1|%2
+lamp b A2|%4 C2|%3
+in 3 2.4
+out 30 30
+late 5e-8
+pulls down
+nand $a>VO1|%7
+nand $b>VO2|%6
+
+= H11L MOCD223 PC900 TLP2200
+on %6 3
+rail p %6 %5
+lamp a %1 %2
+in 1.3 1
+out 30 25
+late 1e-6
+pulls down
+nand $a>%4
+
+= HCPL-2201 HCPL-2211 HCPL-0201 HCPL-0211 HCNW2201 HCNW2211 HCPL-2200
+on %8 4.4
+rail p %8 %5
+lamp a %2 %3
+in 1.6 1
+out 100 60
+late 2e-7
+and $a>%7
+
+= HCPL-2202 HCPL-2212
+on %8 4.4
+rail p %8 %5
+lamp a %2 %3
+in 1.6 1
+out 100 60
+late 2e-7
+and $a>%6
+
+= TLP2310 TLP2345 TLP2355 TLP2370 TLP2395 TLP2745 TLP2710 TLP2770 TLP2719
+on VDD|VCC 2.6
+rail p VDD|VCC GND
+lamp a A K|C
+in 1 0.7
+out 40 40
+late 6e-8
+and $a>VO
+
+= TLP2361 TLP2348 TLP2358 TLP2391 TLP2398 TLP2366 TLP2367 TLP2748 TLP2761 TLP2766 TLP2767
+on VDD|VCC 2.6
+rail p VDD|VCC GND
+lamp a A K|C
+in 1 0.7
+out 40 40
+late 6e-8
+nand $a>VO
+
+= TLP2362 TLP2368 TLP2768
+on VDD|VCC 2.6
+rail p VDD|VCC GND
+lamp a A K|C
+in 1.6 1.2
+out 40 40
+late 5e-8
+pulls down
+nand $a>VO
+
+= MID400
+on VCC 4.5
+lamp a VIN1 VIN2
+lamp b VIN2 VIN1
+in 2 1.5
+out 40 20
+late 1e-3
+pulls down
+nor $a,$b>VO
+
+# Optocouplers with a transistor. The number is how much of the light's current it lets through at
+# 5 to 10 mA. Collectors are the odd ones from the end.
+= EL817 PC817 PC827 PC837 PC847 LTV-817 LTV-827 LTV-837 LTV-847 LTV-81 LTV-82 LTV-84 KB817 CT817 FOD817 PS2501 PS2561 PS2701 PS2801 PS2811 SFH615 SFH617 SFH618 TLP521 TLP621 TLP785 TLP781 TLP183 TLP291 TLP293 TLP383 TLP385 VO615 VO617 VO618 VOS617 VOS618 VOM617 VOM618 TCMT110 TCMT41 TCLT10 HCPL-817 HCPL-181 ACPL-217 ACPL-227 ACPL-247 FODM217 LTV-247 LTV-217 LTV-227 LTV-356 LTV-357 LTV-358 EL357 EL3H7 PC357 PC3H7 IS181 IS281 CNY74 TCET11 VOA300 Optocoupler_DC
+~ it lets through as much as is usual for its type
+lamp a %1 %2
+lamp b %3 %4
+lamp c %5 %6
+lamp d %7 %8
+photo a 130 %-1 %-2
+photo b 130 %-3 %-4
+photo c 130 %-5 %-6
+photo d 130 %-7 %-8
+
+# The same for both ways of the light's current.
+= LTV-814 LTV-824 LTV-844 EL814 PC814 PC824 PC844 KB814 FOD814 PS2505 PS2565 PS2705 PS2805 SFH620 SFH628 SFH6206 SFH6286 TLP290 TLP292 TLP620 TCMT160 TCMT46 ACPL-214 ACPL-224 ACPL-244 FODM214 LTV-354 LTV-214 EL354 EL3H4 PC354 PC3H4 H11AA814
+~ it lets through as much as is usual for its type
+lamp a %1 %2
+lamp b %2 %1
+lamp c %3 %4
+lamp d %4 %3
+lamp e %5 %6
+lamp f %6 %5
+lamp g %7 %8
+lamp h %8 %7
+photo a 110 %-1 %-2
+photo b 110 %-1 %-2
+photo c 110 %-3 %-4
+photo d 110 %-3 %-4
+photo e 110 %-5 %-6
+photo f 110 %-5 %-6
+photo g 110 %-7 %-8
+photo h 110 %-7 %-8
+
+# With 1, 3, 4 and 6 of six pins.
+= TLP180 TLP181 TLP185 TLP124 TLP121
+pins 4
+~ it lets through as much as is usual for its type
+lamp a %1 %3
+photo a 130 %6 %4
+
+= TLP184 TLP185XSE TLP126 TLP280
+pins 4
+~ it lets through as much as is usual for its type
+lamp a %1 %3
+lamp b %3 %1
+photo a 110 %6 %4
+photo b 110 %6 %4
+
+= TLP127 TLP187
+pins 4
+~ it lets through as much as is usual for its type
+lamp a %1 %3
+photo a 1000 %6 %4
+
+= TLP131 TLP137 TLP130
+pins 5
+~ it lets through as much as is usual for its type
+lamp a %1 %3
+photo a 130 %5 %4 %6
+
+# Two transistors in a row.
+= LTV-352 LTV-355 LTV-815 LTV-825 LTV-845 PC815 PC825 PC845 TLP627 TLP523 TLP624 PS2502 PS2702 PS2802 EL815 EL852 PC355 PC852
+~ it lets through as much as is usual for its type
+lamp a %1 %2
+lamp b %3 %4
+lamp c %5 %6
+lamp d %7 %8
+photo a 1000 %-1 %-2
+photo b 1000 %-3 %-4
+photo c 1000 %-5 %-6
+photo d 1000 %-7 %-8
+
+# With the base of the transistor at a pin.
+= 4N25 4N26 4N27 4N28 TIL111 MCT2 H11A IL1 SFH600 MOC8050
+~ it lets through as much as is usual for its type
+lamp a %1 %2
+photo a 50 %5 %4 %6
+
+= 4N35 4N36 4N37 4N38 CNY17 SFH601 SFH640 MOC810 IL2 IL74 VO4N TIL117 CQY80
+~ it lets through as much as is usual for its type
+lamp a %1 %2
+photo a 110 %5 %4 %6
+
+= 4N29 4N30 4N31 4N32 4N33 H11B TIL113 MCA230
+~ it lets through as much as is usual for its type
+lamp a %1 %2
+photo a 500 %5 %4 %6
+
+= H11AA
+~ it lets through as much as is usual for its type
+lamp a %1 %2
+lamp b %2 %1
+photo a 60 %5 %4 %6
+photo b 60 %5 %4 %6
+
+= MOCD20 MOCD21
+~ it lets through as much as is usual for its type
+lamp a %1 %2
+lamp b %3 %4
+photo a 100 %-1 %-2
+photo b 100 %-3 %-4
+
+# Two channels, the second one the other way around.
+= ILD74 ILQ74 ILD1 ILD2 ILD5 ILQ1 ILQ2 ILQ5 ILD621 ILQ621 MCT6 MCT61
+~ it lets through as much as is usual for its type
+lamp a %1 %2
+lamp b %4 %3
+lamp c %5 %6
+lamp d %8 %7
+photo a 60 %-2 %-1
+photo b 60 %-3 %-4
+photo c 60 %-6 %-5
+photo d 60 %-7 %-8
+
+# Fast ones with a transistor, of which the base is at a pin.
+= 6N135 SFH6135 EL4501 PS8601
+~ it lets through as much as is usual for its type
+lamp a A|%2 C|K|%3
+photo a 18 VO|%6 GND|%5 VB|%7
+
+= 6N136 HCPL-4502 HCPL-4503 HCPL-0500 HCPL-0501 HCPL-0452 HCPL-0453 SFH6136 EL4502 EL4503 HCNW4502 HCNW136 PS8802 PS8701 TLP559 TLP2409 TLP109
+~ it lets through as much as is usual for its type
+lamp a A|%2 C|K|%3
+photo a 35 VO|%6 GND|%5 VB
+
+= 6N138 6N139 HCPL-0700 HCPL-0701 HCPL-4701 SFH6138 SFH6139 HCNW138 HCNW139
+~ it lets through as much as is usual for its type
+lamp a A|%2 C|%3
+photo a 1300 %6 %5 %7
+
+= HCPL2730 HCPL2731 HCPL-2730 HCPL-2731 HCPL-0730 HCPL-0731
+~ it lets through as much as is usual for its type
+lamp a %1 %2
+lamp b %4 %3
+photo a 1300 %7 %5
+photo b 1300 %6 %5
+
+= TLP2703 TLP2303
+~ it lets through as much as is usual for its type
+lamp a A K
+photo a 900 OUT|VO GND
+
+# Relays of light and field transistors, by what they resist. First those that close.
+= CPC1002 CPC1018 CPC1019 CPC1020 AQY282GS AQY212 AQY211 TLP3123 G3VM-61VY ASSR-1611 TLP222G
+lamp a %1 %2
+in 1 0.8
+out 0.6 0.6
+late 5e-4
+and $a>%-1~%-2
+
+= AQY282 AQY21 CPC1014 CPC1004 CPC2014 TLP222A TLP222 G3VM-61A G3VM-61G G3VM-62 AQW212 VO14642 VOR1142
+lamp a %1 %2
+lamp b %3 %4
+in 1.2 0.9
+out 2 2
+late 5e-4
+and $a>%-1~%-2
+and $b>%-3~%-4
+
+= CPC1006 CPC1008 CPC1009 CPC1010 CPC1016 CPC1017 CPC2017 ASSR-1218 ASSR-1228 G3VM-101 AQY221 AQW22
+lamp a %1 %2
+lamp b %3 %4
+in 0.8 0.6
+out 10 10
+late 3e-4
+and $a>%-1~%-2
+and $b>%-3~%-4
+
+= AQY280 AQY284 AQY210 AQY214 CPC1025 CPC1030 CPC1035 CPC2025 CPC2030 LAA110 LCA110 LCA710 LH1540 LH1518 PLA110 PVT412 PVT312 G3VM-351 G3VM-401 VO1400 AQW21
+lamp a %1 %2
+lamp b %3 %4
+in 1 0.7
+out 28 28
+late 5e-4
+and $a>%-1~%-2
+and $b>%-3~%-4
+
+= TLP175
+lamp a %1 %3
+in 1 0.7
+out 4 4
+late 2e-4
+and $a>%6~%4
+
+= TLP3542 TLP3543 TLP3544 TLP3545 TLP3546 AQV25 AQV21
+lamp a %1 %2
+in 1.5 1
+out 0.06 0.06
+late 1e-3
+and $a>%6~%5
+and $a>%5~%4
+and $a>%6~%4
+
+# Those that open.
+= CPC1106 CPC1114 CPC1117 AQY410 AQY412
+lamp a %1 %2
+in 1 0.7
+out 8 8
+late 1e-3
+nand $a>%-1~%-2
+
+= CPC1125 CPC1130 CPC1135 CPC1150 CPC2125 LBB110 LCB110 AQY414
+lamp a %1 %2
+lamp b %3 %4
+in 1 0.7
+out 33 33
+late 2e-3
+nand $a>%-1~%-2
+nand $b>%-3~%-4
+
+# Those with a triac, which conducts until its current ends. The second kind only starts near zero.
+= MOC301 MOC302 MOC305 FODM301 FODM302 FODM305 FOD420 FOD4208 FOD421 TLP302 TLP305 K3010 K3020 EL302 EL305 VO3052 VO3053 IL420
+~ the volt that the real triac loses is missing
+lamp a %1 %2
+in 5 3
+out 8 8
+late 1e-6
+triac $a,%6:%4'0.003,%4:%6'0.003>%6~%4
+triac $a,%4:%3'0.003,%3:%4'0.003>%4~%3
+
+= MOC303 MOC304 MOC306 MOC308 MOC316 TLP304 TLP306 EL303 EL304 EL306 EL308 VO306 VO406 IL410
+~ the volt that the real triac loses is missing
+lamp a %1 %2
+in 5 3
+out 8 8
+late 1e-6
+triac $a,%6:%4'0.003,%4:%6'0.003,%6:%4'15,%4:%6'15>%6~%4
+
+= TLP160 TLP163
+~ the volt that the real triac loses is missing
+lamp a %1 %3
+in 4 3
+out 8 8
+late 1e-6
+triac $a,%6:%4'0.003,%4:%6'0.003>%6~%4
+
+= TLP161
+~ the volt that the real triac loses is missing
+lamp a %1 %3
+in 4 3
+out 8 8
+late 1e-6
+triac $a,%6:%4'0.003,%4:%6'0.003,%6:%4'15,%4:%6'15>%6~%4
+
+= AQH022 AQH122 AQH222 AQH322
+~ the volt that the real triac loses is missing
+lamp a %2 %3
+in 6 4
+out 0.8 0.8
+late 1e-6
+triac $a,%8:%6'0.01,%6:%8'0.01>%8~%6
+
+= AQH021 AQH121 AQH221 AQH321 BC2213
+~ the volt that the real triac loses is missing
+lamp a %2 %3
+in 6 4
+out 0.8 0.8
+late 1e-6
+triac $a,%8:%6'0.01,%6:%8'0.01,%8:%6'30,%6:%8'30>%8~%6
+
+= S102S01 S112S01 S116S01 S202S01 S212S01 S216S01
+~ the volt that the real triac loses is missing
+lamp a %3 %4
+in 5 3
+out 0.08 0.08
+late 1e-6
+triac $a,%2:%1'0.002,%1:%2'0.002>%2~%1
+
+= S102S02 S116S02 S202S02 S216S02
+~ the volt that the real triac loses is missing
+lamp a %3 %4
+in 5 3
+out 0.08 0.08
+late 1e-6
+triac $a,%2:%1'0.002,%1:%2'0.002,%2:%1'30,%1:%2'30>%2~%1
+
+# Switches between pins.
+= TS5A3159 TS5A3157 TS5A9411 TS5A4624 TS5A4594 ADG719 ADG779 ADG819 ADG849 ADG1219 ADG1419 NC7SB3157 NLASB3157 MAX4624 MAX4644 NLAS4599 SN74LVC1G3157 TS3A24157 TS5A23157 TS5A23159 TS5A22 ADG736 ADG836 ADG884 ADG1436 ADG1236 ADG636 MAX4636 MAX4684 NLAS4684 STG3157 STG719 DG9431 DG419 DG2018 MAX319
+on V+|VCC|VDD 1.6
+rail p V+|VCC|VDD V-|VSS|GND
+in 1.4 1
+out 1 1
+late 2e-8
+way -,IN>COM|D|A~NC|S1|SB|B0,COM|D|A~NO|S2|SA|B1
+way -,IN1>COM1|D1~NC1|S1B,COM1|D1~NO1|S1A
+way -,IN2>COM2|D2~NC2|S2B,COM2|D2~NO2|S2A
+
+= DG411 ADG411 ADG431 ADG1211 ADG1411 ADG711 DG211 DG201 ADG201 DG441 MAX4501 MAX391 ADG701L
+on V+|VCC|VDD|VL 2
+rail p V+|VCC|VDD V-|VSS|GND
+in 1.6 1.2
+out 25 25
+late 1e-7
+way IN#>S#|COM#|NC#~D#|NO#
+
+= DG412 ADG412 ADG432 ADG1212 ADG1412 ADG712 DG212 DG202 ADG202 DG442 ADG812 ADG612 ADG452 MAX392 TS12A4514
+on V+|VCC|VDD|VL 2
+rail p V+|VCC|VDD V-|VSS|GND
+in 1.6 1.2
+out 25 25
+late 1e-7
+way ^IN#>S#|COM#~D#|NO#
+
+= TS5A3166 TS5A3160 ADG701 ADG801 ADG841 ADG601 ADG1401 ADG1201 MAX4514 MAX4594 TS5A4596 SN74LVC1G66 NC7SZ66 STG4157 TS12A12511
+on V+|VCC|VDD 1.6
+rail p V+|VCC|VDD V-|VSS|GND
+in 1.4 1
+out 1 1
+late 3e-8
+way ^IN|^C|^OE>COM|S|A~NO|D|B
+
+= DG408 ADG408 ADG508 MAX308 MAX338 MAX4508 ADG608 ADG708 ADG808 ADG1208 ADG1408 ADG658 MPC508 MUX508 MUX36S08 TMUX1108 TMUX1208 TMUX6208 HI-508
+on V+|VCC|VDD 1.8
+rail p V+|VCC|VDD V-|VSS|GND
+in 1.6 1.2
+out 60 60
+late 2e-7
+way ^EN=1,A0,A1,A2>D|COM~S1|NO1,D|COM~S2|NO2,D|COM~S3|NO3,D|COM~S4|NO4,D|COM~S5|NO5,D|COM~S6|NO6,D|COM~S7|NO7,D|COM~S8|NO8
+
+= DG409 ADG409 ADG509 MAX309 MAX339 ADG609 ADG709 ADG1209 ADG1409 ADG704 ADG804 MUX509 TMUX1109 TMUX1104 TMUX1204
+on V+|VCC|VDD 1.8
+rail p V+|VCC|VDD V-|VSS|GND
+in 1.6 1.2
+out 60 60
+late 2e-7
+way ^EN=1,A0,A1>DA|COMA|D~S1A|NO1A|S1,DA|COMA|D~S2A|NO2A|S2,DA|COMA|D~S3A|NO3A|S3,DA|COMA|D~S4A|NO4A|S4
+way ^EN=1,A0,A1>DB|COMB~S1B|NO1B,DB|COMB~S2B|NO2B,DB|COMB~S3B|NO3B,DB|COMB~S4B|NO4B

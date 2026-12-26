@@ -1,0 +1,128 @@
+# References of voltage: how it works, the least voltage that one in series needs over itself, the
+# start of the name, and what it gives in volts, or what stands behind that start for each voltage.
+# series: from an input to an output. shunt: between K and A, as a diode. adjust: the same, with what
+# holds between REF and A. upper: with what holds between K and FB.
+series 0.05 REF30 12=1.25 20=2.048 25=2.5 30=3 33=3.3 40=4.096
+series 0.05 REF31 12=1.25 20=2.048 25=2.5 30=3 33=3.3 40=4.096
+series 0.05 REF32 12=1.25 20=2.048 25=2.5 30=3 33=3.3 40=4.096
+series 0.2 REF33 12=1.25 18=1.8 20=2.048 25=2.5 30=3 33=3.3
+series 0.2 REF34 12=1.25 18=1.8 20=2.048 25=2.5 30=3 33=3.3 40=4.096
+series 0.1 REF35 102=1.024 120=1.2 125=1.25 160=1.6 170=1.7 180=1.8 205=2.048 250=2.5 300=3 330=3.3 360=3.6 409=4.096 500=5
+series 0.05 REF40 25=2.5 30=3 33=3.3 41=4.096 45=4.5 50=5
+series 0.2 REF50 10=10 20=2.048 25=2.5 30=3 40=4.096 45=4.5 50=5
+series 0.1 REF60 25=2.5 30=3 33=3.3 41=4.096 45=4.5 50=5
+series 0.05 REF62 25=2.5 30=3 33=3.3 41=4.096 45=4.5 50=5
+series 0.4 REF191 2.048
+series 0.4 REF192 2.5
+series 0.4 REF193 3
+series 0.4 REF194 4.5
+series 0.4 REF195 5
+series 0.4 REF196 3.3
+series 0.4 REF198 4.096
+series 2 REF01 10
+series 2 REF02 5
+series 2 REF03 2.5
+series 1.4 REF102 10
+series 2 AD586 5
+series 2 AD587 10
+series 2 AD581 10
+series 2 AD680 2.5
+series 2 AD780 2.5
+series 2 AD1582 2.5
+series 2 AD1583 3
+series 2 AD1584 4.096
+series 2 AD1585 5
+series 2 ADR01 10
+series 2 ADR02 5
+series 2 ADR03 2.5
+series 2 ADR06 3
+series 0.3 ADR36 0=2.048 1=2.5 3=3 4=4.096 5=5 6=3.3
+series 0.3 ADR38 0=2.048 1=2.5
+series 2 ADR42 0=2.048 1=2.5 3=3 5=5
+series 0.5 ADR43 0=2.048 1=2.5 3=3 4=4.096 5=5
+series 0.5 ADR44 0=2.048 1=2.5 3=3 4=4.096 5=5
+series 0.3 ADR45 20=2.048 25=2.5 30=3 33=3.3 40=4.096 50=5
+series 0.2 ISL210 CIH320=2.048 CIH325=2.5 DIH306=0.6 CIH312=1.25 CIH330=3 CIH333=3.3 CIH341=4.096 CIH350=5
+series 0.4 LM4120 -1.8=1.8 -2.0=2.048 -2.5=2.5 -3.0=3 -3.3=3.3 -4.1=4.096 -5.0=5
+series 0.4 LM4125 -2.0=2.048 -2.5=2.5 -4.1=4.096
+series 0.4 LM4128 -1.8=1.8 -2.0=2.048 -2.5=2.5 -3.0=3 -3.3=3.3 -4.1=4.096
+series 0.4 LM4132 -1.8=1.8 -2.0=2.048 -2.5=2.5 -3.0=3 -3.3=3.3 -4.1=4.096
+series 0.5 LT1019 -2.5=2.5 -4.5=4.5 -5=5 -10=10
+series 0.9 LT1021 -5=5 -7=7 -10=10
+series 0.9 LT1027 5
+series 1.5 LT1236 -5=5 -10=10
+series 0.3 LT1460 -2.5=2.5 -3=3 -3.3=3.3 -5=5 -10=10
+series 0.3 LT1461 -2.5=2.5 -3=3 -3.3=3.3 -4=4.096 -5=5
+series 0.2 LT1790 -1.25=1.25 -2.048=2.048 -2.5=2.5 -3=3 -3.3=3.3 -4.096=4.096 -5=5
+series 0.1 LT6654 -1.25=1.25 -2.048=2.048 -2.5=2.5 -3=3 -3.3=3.3 -4.096=4.096 -5=5
+series 0.1 LT6656 -1.25=1.25 -2.048=2.048 -2.5=2.5 -3=3 -3.3=3.3 -4.096=4.096 -5=5
+series 0.1 LT6657 -2.5=2.5 -3=3 -4.096=4.096 -5=5
+series 0.2 MAX6001 1.25
+series 0.2 MAX6002 2.5
+series 0.2 MAX6003 3
+series 0.2 MAX6004 4.096
+series 0.2 MAX6005 5
+series 0.2 MAX6035 25=2.5 30=3 50=5
+series 0.2 MAX607 12=1.25 18=1.8 21=2.048 25=2.5 30=3 33=3.3 41=4.096 50=5
+series 0.2 MAX6100 1.8
+series 0.2 MAX6101 1.25
+series 0.2 MAX6102 2.5
+series 0.2 MAX6103 3
+series 0.2 MAX6104 4.096
+series 0.2 MAX6105 5
+series 0.2 MAX6106 2.048
+series 0.2 MAX6107 4.5
+series 2 MAX6225 2.5
+series 2 MAX6241 4.096
+series 2 MAX6250 5
+series 2 MAX6325 2.5
+series 2 MAX6341 4.096
+series 2 MAX6350 5
+series 0.2 MAX872 2.5
+series 0.2 MAX874 4.096
+series 0.2 MCP1501 -10=1.024 -12=1.25 -18=1.8 -20=2.048 -25=2.5 -30=3 -33=3.3 -40=4.096
+series 0.25 MCP1525 2.5
+series 0.25 MCP1541 4.096
+series 1 TLE2425 2.5
+adjust 1.8 TL431 2.495
+adjust 1.8 TL432 2.495
+adjust 1.8 TL1431 2.5
+adjust 1.8 LM431 2.495
+adjust 1.8 KA431 2.495
+adjust 1.8 AP431 2.495
+adjust 1.8 AZ431 2.495
+adjust 1.8 TS431 2.495
+adjust 1.8 NCP431 2.5
+adjust 1.8 CJ431 2.495
+adjust 1.8 CJ432 2.495
+adjust 1.2 TLV431 1.24
+adjust 1.2 LMV431 1.24
+adjust 1.2 TS432 1.24
+adjust 1.2 ZR431 2.495
+adjust 1.2 ATL431 2.5
+upper 0 LM285 ADJ=1.24
+upper 0 LM385 ADJ=1.24
+upper 0 LM4041 ADJ=1.233
+shunt 0 LM185 -1.2=1.235 -2.5=2.5
+shunt 0 LM285 -1.2=1.235 -2.5=2.5
+shunt 0 LM385 -1.2=1.235 -2.5=2.5
+shunt 0 LM336 -2.5=2.49 -5.0=5 -5=5 2.5=2.49 5.0=5
+shunt 0 LM329 6.9
+shunt 0 LM399 6.95
+shunt 0 ADR1399 7.05
+shunt 0 LM4030 -2.5=2.5 -4.096=4.096
+shunt 0 LM4040 2.0=2.048 2.5=2.5 3.0=3 -3=3 4.1=4.096 5.0=5 -5=5 8.2=8.192 10.0=10 -10=10 20=2.048 25=2.5 30=3 41=4.096 50=5
+shunt 0 LM4041 1.2=1.225 12=1.225
+shunt 0 LM4050 2.0=2.048 2.1=2.048 2.5=2.5 3.0=3 3.3=3.3 4.1=4.096 5.0=5 8.2=8.192 10=10
+shunt 0 LM4051 1.2=1.225
+shunt 0 LT1004 -1.2=1.235 -2.5=2.5
+shunt 0 LT1009 2.5
+shunt 0 LT1029 5
+shunt 0 LT1034 -1.2=1.225 -2.5=2.5
+shunt 0 LT1634 -1.25=1.25 -2.5=2.5 -4.096=4.096 -5=5
+shunt 0 REF1112 1.25
+shunt 0 ADR504 0=2.048 1=2.5 3=3 4=4.096 5=5
+shunt 0 ADR512 1.2
+shunt 0 ADR510 1
+shunt 0 AD589 1.235
+shunt 0 ICL8069 1.23
