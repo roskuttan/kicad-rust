@@ -13,7 +13,7 @@ const ENTRY: &str = "applications/ecad-app.desktop";
 const PICTURE: &str = "icons/hicolor/scalable/apps/ecad-app.svg";
 const KINDS_FILE: &str = "mime/packages/ecad-app.xml";
 
-/// The download is this same program under the name "Install ecad", so a double click is enough.
+/// The download is this same program under the name "Install Falkonda", so a double click is enough.
 pub fn is_installer(program: &Path) -> bool {
     let name = program.file_name().unwrap_or_default().to_string_lossy();
     cfg!(target_os = "linux") && name.to_lowercase().starts_with("install")
@@ -77,7 +77,7 @@ fn entry(program: &Path) -> String {
     format!(
         "[Desktop Entry]
 Type=Application
-Name=ecad
+Name=Falkonda
 GenericName=Circuit board design
 Comment=Draw schematics, make circuit boards and try them out
 Exec={program} %f
@@ -85,12 +85,12 @@ Icon=ecad-app
 Terminal=false
 StartupWMClass=ecad-app
 Categories=Development;Electronics;Engineering;
-Keywords=pcb;kicad;schematic;board;circuit;electronics;
+Keywords=ecad;pcb;kicad;schematic;board;circuit;electronics;
 MimeType=application/x-kicad-project;application/x-kicad-schematic;application/x-kicad-pcb;
 Actions=remove;
 
 [Desktop Action remove]
-Name=Remove ecad
+Name=Remove Falkonda
 Exec={program} --remove
 "
     )
@@ -123,6 +123,6 @@ mod tests {
     #[test]
     fn only_the_download_installs() {
         assert!(!is_installer(Path::new("/x/install/ecad-app")));
-        assert_eq!(is_installer(Path::new("/x/Install ecad")), cfg!(target_os = "linux"));
+        assert_eq!(is_installer(Path::new("/x/Install Falkonda")), cfg!(target_os = "linux"));
     }
 }

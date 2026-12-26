@@ -58,17 +58,17 @@ fn linux_download() -> Result<(), Box<dyn Error>> {
 
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or(root.join("target"), |d| root.join(d));
     let out = target.join("linux-download");
-    let folder = out.join("ecad");
+    let folder = out.join("Falkonda");
     std::fs::create_dir_all(&folder)?;
     let program = target.join(TARGET).join("download/ecad-app");
-    std::fs::copy(program, folder.join("Install ecad"))?;
+    std::fs::copy(program, folder.join("Install Falkonda"))?;
     std::fs::copy(root.join("crates/app/linux/Read me.txt"), folder.join("Read me.txt"))?;
     std::fs::copy(root.join("LICENSE"), folder.join("LICENSE"))?;
     let file = out.join("ecad-linux.tar.xz");
     run(Command::new("tar")
         .args(["--owner=0", "--group=0", "-cJf"])
         .arg(&file)
-        .args(["ecad/Install ecad", "ecad/Read me.txt", "ecad/LICENSE"])
+        .args(["Falkonda/Install Falkonda", "Falkonda/Read me.txt", "Falkonda/LICENSE"])
         .env("XZ_OPT", "-9e")
         .current_dir(&out))?;
     println!("{} ({} MB)", file.display(), std::fs::metadata(&file)?.len() / 1_000_000);

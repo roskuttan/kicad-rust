@@ -1,7 +1,10 @@
-# KiCad in Rust
+# Falkonda
 
-A native port of KiCad to Rust. It reads KiCad's own files, and every part is checked against the
-real KiCad. The name is not decided yet, so the crates are called `ecad-*` for now.
+Circuit boards from the schematic to the factory, in Rust. It began as a native port of KiCad, reads
+and writes KiCad's own files, and every part is checked against the real KiCad. The command is called
+`ecad`, and the crates `ecad-*`.
+
+Falkonda is a project of its own. It is not connected with the KiCad project, nor endorsed by it.
 
 | Crate | What it does |
 | --- | --- |

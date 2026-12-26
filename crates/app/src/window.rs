@@ -89,7 +89,7 @@ struct Open {
 impl Shell {
     fn create(&self, on: &ActiveEventLoop) -> Result<Open, Error> {
         let look = Window::default_attributes()
-            .with_title("ecad")
+            .with_title(crate::NAME)
             .with_inner_size(LogicalSize::new(1440.0, 900.0))
             .with_min_inner_size(LogicalSize::new(720.0, 480.0));
         // The desktop finds the entry of the menu by this name, and with it the icon.
@@ -222,7 +222,7 @@ impl Open {
         self.app.update(self.events.drain(..), now);
         for r in std::mem::take(&mut self.app.requests) {
             match r {
-                Request::Title(name) => self.window.set_title(&name),
+                Request::Title(name) => self.window.set_title(&format!("{name} - {}", crate::NAME)),
                 Request::Recent => recent::save(&self.app.recent),
                 Request::Prefs => prefs::save(&self.app.prefs),
                 Request::FindCards => self.find_cards(proxy),

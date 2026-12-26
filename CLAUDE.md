@@ -1,6 +1,7 @@
-# KiCad in Rust: start here
+# Falkonda: start here
 
-A native port of KiCad to Rust, with features KiCad and Altium don't have. `README.md` lists all crates
+The app is called Falkonda where people see it (`ecad_app::NAME`); the command `ecad`, the crates, folders
+and files keep their names. A native port of KiCad to Rust, with features KiCad and Altium don't have. `README.md` lists all crates
 and commands. The notes in `docs/notes/` hold what the code doesn't say: state, decisions, traps, and how
 each part is checked. Read the note of an area before you touch it.
 
