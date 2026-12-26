@@ -101,9 +101,17 @@ fn strip(long: f64, width: f64, step: f64) -> (f64, f64) {
         axes: [x, y, z], solids: vec![], sheets: vec![sheet], posts: vec![], feeds: vec![feed], hertz: 2.4e9, is_open: true,
     };
     let mut run = Run::new(&scene, 0, 1e9, 4e9);
+    run.listen(&[2.3e9]);
     run.settle(50.0, &mut |_| true);
     let hertz: Vec<f64> = (0..=400).map(|i| 2e9 + 2.5e6 * f64::from(i)).collect();
     let answer = run.answer(&hertz);
+    // It loses nothing, so all that goes in comes out again, 1.64 times stronger to its sides than all around.
+    for f in run.far() {
+        let i = ((f.hertz - 2e9) / 2.5e6).round() as usize;
+        let into = 1.0 - answer.out[0][i].magnitude().powi(2);
+        println!("{into:.4} in, {:.4} out, {:.3} times", f.out, f.gain / f.out);
+        assert!((f.out / into - 1.0).abs() < 0.02 && (f.gain / f.out / 1.64 - 1.0).abs() < 0.03);
+    }
     rings(long, |f| impedance(answer.out[0][((f - 2e9) / 2.5e6).round() as usize], 73.0))
 }
 

@@ -66,6 +66,13 @@ fn from_an_empty_project_to_a_finished_board() {
     assert!(does(&["erc", page]).starts_with("0 errors, 0 others"));
     does(&["update", page, board, "--write"]);
 
+    // Drawn around parts that nobody has placed yet, the board still gets all of them, connectors too.
+    let small = "blink/small.kicad_pcb";
+    std::fs::copy(folder.0.join(board), folder.0.join(small)).unwrap();
+    does(&["shape", small, "30x24"]);
+    let said = does(&["arrange", small, "-o", small, "--why"]);
+    assert!(said.contains("9 parts placed") && said.contains("J1 goes"), "{said}");
+
     // Placing alone gives a new board its layers and its ground, and no tracks.
     does(&["arrange", board, "-o", board, "--layers", "4"]);
     let placed = std::fs::read_to_string(folder.0.join(board)).unwrap();

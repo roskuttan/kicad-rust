@@ -20,7 +20,7 @@ use ecad_roles::PadRef;
 use ecad_rules::Rules;
 use ecad_scene::{Ink, Source, Surface};
 use ecad_shape::Places;
-use ecad_vna::{Advice, Load, Need, OFF, Part, Radio, Tuning, as_measured, radio, way};
+use ecad_vna::{Advice, Load, Need, OFF, Part, Radio, Tuning, as_measured, radiates, radio, way};
 use ecad_wave::dense::Square;
 use ecad_wave::touchstone::{impedance, ports_by_name};
 use ecad_wave::{Complex, Touchstone};
@@ -358,8 +358,14 @@ impl Known {
             Found::Copper(copper) => {
                 let middle = (band[0] * band[1]).sqrt();
                 let (from, to) = (0.6 * middle, 1.5 * middle);
-                let options =
-                    Options { from, to, step: None, case: [None, None], surface: SURFACE };
+                let options = Options {
+                    from,
+                    to,
+                    step: None,
+                    case: [None, None],
+                    surface: SURFACE,
+                    listen: vec![middle],
+                };
                 let model = Model::new(&self.advisor, &self.board, copper, options)?;
                 said.extend(model.remarks.iter().map(|r| format!("{r}.")));
                 let seen = model.solve(&mut |_| !stop.load(Ordering::Relaxed));
@@ -376,12 +382,14 @@ impl Known {
                         "It is too {is} for this band. Make it about {by:.0} % {make}, or match it with parts."
                     ));
                 }
+                let measured = as_measured(&seen);
+                said.extend(seen.far.first().map(|f| format!("{}.", radiates(f, &measured))));
                 let sure = vec![
                     format!("Against published antennas that were measured, the frequency was off by {OFF}."),
                     "How deep the match is can't be promised on a small board: a cable or a hand on it is part of the antenna. Take the values as a start, and leave the places on the board.".to_owned(),
                     "Measure the first board, and lay its file over this.".to_owned(),
                 ];
-                (Load::copper(copper), as_measured(&seen), sure)
+                (Load::copper(copper), measured, sure)
             }
             Found::Part { net, part } | Found::Plug { net, part } => {
                 let load =

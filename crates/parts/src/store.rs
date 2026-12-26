@@ -66,11 +66,11 @@ impl Store {
         &self.folder
     }
 
-    fn symbols(&self) -> PathBuf {
+    pub(crate) fn symbols(&self) -> PathBuf {
         self.folder.join(format!("{}.kicad_symdir", self.library))
     }
 
-    fn footprints(&self) -> PathBuf {
+    pub(crate) fn footprints(&self) -> PathBuf {
         self.folder.join(format!("{}.pretty", self.library))
     }
 
@@ -222,7 +222,7 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// A name that every system takes for a file, and that cannot lead to another folder.
-fn file_name(name: &str) -> String {
+pub(crate) fn file_name(name: &str) -> String {
     let safe = |c: char| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c };
     let name: String = name.chars().map(safe).take(120).collect();
     let name = name.trim_matches([' ', '.']);

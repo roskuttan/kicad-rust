@@ -8,17 +8,27 @@
 //! index  piece  piece ...
 //! ```
 //!
+//! A newer form begins with `ECADPACK2\n` and has a check sum (SHA-256, 32 bytes) of the index and of
+//! each piece after the lengths. Its index also says what the pack is called, under which licence it
+//! may be used and whom to thank. A pack elsewhere is read by its beginning and then piece by piece,
+//! see [`crate::outside`].
+//!
 //! The index is text: tables, their columns, and the values in them, divided by control characters.
 //! Written by columns, it becomes a third smaller.
 
+use crate::outside::Far;
 use crate::{SymbolInfo, SymbolLibrary, skim};
 use ecad_sexpr::{Doc, Kind, Style};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Error, ErrorKind, Read, Result};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 const MAGIC: &[u8] = b"ECADPACK1\n";
+const CHECKED: &[u8] = b"ECADPACK2\n";
+/// More pieces than any pack has.
+const MOST: usize = 1 << 20;
 const TABLE: char = '\u{1d}';
 const COLUMN: char = '\u{1e}';
 const VALUE: char = '\u{1f}';
@@ -35,10 +45,109 @@ static SHEETS: &[u8] = include_bytes!("../data/sheets.pack");
 
 /// A file of libraries.
 pub struct Pack {
-    /// Each still compressed.
-    pieces: Vec<&'static [u8]>,
+    pieces: Vec<Piece>,
+    /// Empty for those of the program, which are told elsewhere.
+    pub about: About,
     pub symbols: Vec<PackedLibrary>,
     pub footprints: Vec<PackedLibrary>,
+}
+
+/// Still compressed.
+enum Piece {
+    Here(&'static [u8]),
+    /// The piece of this number in a pack elsewhere.
+    Far(Arc<Far>, usize),
+}
+
+/// What people have to know about a pack before they use or share it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct About {
+    pub name: String,
+    pub licence: String,
+    pub credits: String,
+}
+
+impl std::fmt::Debug for Pack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pack({}, {} pieces)", self.about.name, self.pieces.len())
+    }
+}
+
+/// The beginning of a pack: where its pieces are, and what they must add up to.
+pub(crate) struct Head {
+    /// Length of the index, then of each piece.
+    lengths: Vec<usize>,
+    /// Of the same ones. Empty in the old form.
+    sums: Vec<[u8; 32]>,
+    /// Where the index begins.
+    index: usize,
+}
+
+impl Head {
+    /// `None` if more of the file is needed.
+    pub(crate) fn read(bytes: &[u8]) -> Result<Option<Head>> {
+        let begins = |magic: &[u8]| bytes.starts_with(magic);
+        if bytes.len() >= MAGIC.len() && !begins(MAGIC) && !begins(CHECKED) {
+            return Err(Error::new(ErrorKind::InvalidData, "this is not a pack of parts"));
+        }
+        let number = |i: usize| {
+            let at = MAGIC.len() + 4 * i;
+            let four = bytes.get(at..at + 4)?;
+            Some(u32::from_le_bytes([four[0], four[1], four[2], four[3]]) as usize)
+        };
+        let (Some(index), Some(count)) = (number(0), number(1)) else {
+            return Ok(None);
+        };
+        if count > MOST {
+            return Err(broken());
+        }
+        let lengths = (0..count).map(|i| number(i + 2));
+        let Some(lengths) = std::iter::once(Some(index)).chain(lengths).collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
+        let from = MAGIC.len() + 4 * (count + 2);
+        if begins(MAGIC) {
+            return Ok(Some(Head { lengths, sums: Vec::new(), index: from }));
+        }
+        let to = from + 32 * lengths.len();
+        let Some(sums) = bytes.get(from..to) else {
+            return Ok(None);
+        };
+        let sums = sums.chunks_exact(32).map(|s| s.try_into().expect("32 of them")).collect();
+        Ok(Some(Head { lengths, sums, index: to }))
+    }
+
+    /// Where the pieces begin.
+    pub(crate) fn end(&self) -> usize {
+        self.index + self.lengths[0]
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.lengths.len() - 1
+    }
+
+    /// The whole file.
+    pub(crate) fn length(&self) -> usize {
+        self.index + self.lengths.iter().sum::<usize>()
+    }
+
+    /// From where to where a piece is in the file.
+    pub(crate) fn place(&self, piece: usize) -> (usize, usize) {
+        let from = self.index + self.lengths[..=piece].iter().sum::<usize>();
+        (from, from + self.lengths[piece + 1])
+    }
+
+    /// Whether these are the bytes of a piece. 0 is the index, the first piece is 1.
+    pub(crate) fn fits(&self, number: usize, bytes: &[u8]) -> bool {
+        self.lengths[number] == bytes.len()
+            && self.sums.get(number).is_none_or(|s| s[..] == Sha256::digest(bytes)[..])
+    }
+
+    /// Whether changes in the file would be seen.
+    pub(crate) fn is_checked(&self) -> bool {
+        !self.sums.is_empty()
+    }
 }
 
 /// A library in a pack.
@@ -72,11 +181,11 @@ impl PackedLibrary {
 }
 
 /// The libraries that are part of the program: KiCad's, then those made from data sheets.
-pub fn built_in() -> &'static Pack {
-    static PACK: OnceLock<Pack> = OnceLock::new();
+pub fn built_in() -> &'static Arc<Pack> {
+    static PACK: OnceLock<Arc<Pack>> = OnceLock::new();
     PACK.get_or_init(|| {
         let open = |bytes| Pack::open(bytes).expect("the program's own libraries are whole");
-        open(KICAD).and(open(SHEETS))
+        Arc::new(open(KICAD).and(open(SHEETS)))
     })
 }
 
@@ -86,7 +195,7 @@ pub fn of_kicad() -> &'static Pack {
     PACK.get_or_init(|| Pack::open(KICAD).expect("the program's own libraries are whole"))
 }
 
-fn broken() -> Error {
+pub(crate) fn broken() -> Error {
     Error::new(ErrorKind::InvalidData, "the file of libraries is damaged")
 }
 
@@ -99,34 +208,46 @@ fn unpack(bytes: &[u8]) -> Result<String> {
 
 impl Pack {
     pub fn open(bytes: &'static [u8]) -> Result<Pack> {
-        let number = |i: usize| -> Result<usize> {
-            let at = MAGIC.len() + 4 * i;
-            let four = bytes.get(at..at + 4).ok_or_else(broken)?;
-            Ok(u32::from_le_bytes([four[0], four[1], four[2], four[3]]) as usize)
-        };
-        if !bytes.starts_with(MAGIC) {
+        let head = Head::read(bytes)?.ok_or_else(broken)?;
+        if head.length() > bytes.len() {
             return Err(broken());
         }
-        let count = number(1)?;
-        let mut at = MAGIC.len() + 4 * (count + 2);
-        let mut next = |length: usize| {
-            let from = at;
-            at = from.checked_add(length).filter(|to| *to <= bytes.len()).ok_or_else(broken)?;
-            Ok::<_, Error>((from, at))
+        let piece = |i| {
+            let (from, to) = head.place(i);
+            let piece = &bytes[from..to];
+            head.fits(i + 1, piece).then_some(Piece::Here(piece)).ok_or_else(broken)
         };
-        let index = next(number(0)?)?;
-        let piece = |(from, to): (usize, usize)| &bytes[from..to];
-        let pieces = (0..count).map(|i| Ok(piece(next(number(i + 2)?)?)));
-        let pieces = pieces.collect::<Result<Vec<_>>>()?;
-        let index = unpack(&bytes[index.0..index.1])?;
+        let pieces = (0..head.count()).map(piece).collect::<Result<Vec<_>>>()?;
+        Pack::with(&head, bytes, pieces)
+    }
+
+    /// One of which only the beginning is here.
+    pub(crate) fn open_far(far: Arc<Far>, bytes: &[u8]) -> Result<Pack> {
+        let pieces = (0..far.head.count()).map(|i| Piece::Far(far.clone(), i)).collect();
+        Pack::with(&far.head, bytes, pieces)
+    }
+
+    fn with(head: &Head, bytes: &[u8], pieces: Vec<Piece>) -> Result<Pack> {
+        let index = bytes.get(head.index..head.end()).ok_or_else(broken)?;
+        if !head.fits(0, index) {
+            return Err(broken());
+        }
+        let index = unpack(index)?;
         let mut tables = index.split(TABLE);
-        let mut table = || read_table(tables.next().unwrap_or(""), count);
-        Ok(Pack { pieces, symbols: table()?, footprints: table()? })
+        let mut table = || read_table(tables.next().unwrap_or(""), head.count());
+        let (symbols, footprints) = (table()?, table()?);
+        let mut about = tables.next().unwrap_or("").split(VALUE);
+        let mut text = || about.next().unwrap_or("").to_owned();
+        let about = About { name: text(), licence: text(), credits: text() };
+        Ok(Pack { pieces, about, symbols, footprints })
     }
 
     /// The text of a piece, which has many parts.
     fn piece(&self, i: usize) -> Result<String> {
-        unpack(self.pieces[i])
+        match &self.pieces[i] {
+            Piece::Here(bytes) => unpack(bytes),
+            Piece::Far(far, i) => unpack(&far.piece(*i)?),
+        }
     }
 
     /// Both as one, with the libraries of the other one last.
@@ -172,7 +293,8 @@ fn read_table(text: &str, pieces: usize) -> Result<Vec<PackedLibrary>> {
     let (names, descriptions) = (column()?, column()?);
     let mut parts: Vec<Vec<Packed>> = names.clone().map(|_| Vec::new()).collect();
     let mut rows = (0..COLUMNS).map(|_| column()).collect::<Result<Vec<_>>>()?;
-    let count = rows[0].clone().count();
+    // Of nothing, there is still one empty text.
+    let count = rows[0].clone().filter(|l| !l.is_empty()).count();
     for _ in 0..count {
         let mut value = {
             let mut rows = rows.iter_mut();
@@ -214,6 +336,7 @@ fn read_table(text: &str, pieces: usize) -> Result<Vec<PackedLibrary>> {
 /// Puts libraries together to a pack.
 #[derive(Default)]
 pub struct Packer {
+    about: About,
     pieces: Vec<String>,
     symbols: Table,
     footprints: Table,
@@ -269,6 +392,10 @@ fn plain(text: &str) -> String {
 }
 
 impl Packer {
+    pub fn new(about: About) -> Packer {
+        Packer { about, ..Packer::default() }
+    }
+
     /// Adds a library of symbols, given as files.
     pub fn add_symbols(
         &mut self,
@@ -276,7 +403,16 @@ impl Packer {
         description: &str,
         files: &[PathBuf],
     ) -> std::result::Result<(), crate::LibraryError> {
-        let library = SymbolLibrary::open(name, files)?;
+        self.add_symbol_library(name, description, &SymbolLibrary::open(name, files)?)
+    }
+
+    /// The same for one that is open already.
+    pub fn add_symbol_library(
+        &mut self,
+        name: &str,
+        description: &str,
+        library: &SymbolLibrary,
+    ) -> std::result::Result<(), crate::LibraryError> {
         self.symbols.library(name, description);
         for (symbol, text) in library.single_files() {
             let info = library.info(symbol)?;
@@ -293,11 +429,24 @@ impl Packer {
         description: &str,
         files: &[PathBuf],
     ) -> Result<()> {
+        let read = |path: &PathBuf| {
+            let own = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            Ok((own, std::fs::read_to_string(path)?))
+        };
+        self.add_footprint_texts(name, description, files.iter().map(read))
+    }
+
+    /// The same with names and texts instead of files.
+    pub fn add_footprint_texts(
+        &mut self,
+        name: &str,
+        description: &str,
+        all: impl IntoIterator<Item = Result<(String, String)>>,
+    ) -> Result<()> {
         self.footprints.library(name, description);
-        for path in files {
-            let text = std::fs::read_to_string(path)?;
-            let own = path.file_stem().unwrap_or_default().to_string_lossy();
-            let info = SymbolInfo { name: own.clone().into_owned(), ..skim(&text) };
+        for footprint in all {
+            let (own, text) = footprint?;
+            let info = SymbolInfo { name: own.clone(), ..skim(&text) };
             let text = without_ids(&text).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
             let place = self.place(&tight(&text));
             self.footprints.part(&own, &info, place);
@@ -318,18 +467,28 @@ impl Packer {
     /// The file, compressed by this function, which has to give a zstd frame.
     pub fn write(&self, compress: impl Fn(&[u8]) -> Vec<u8> + Sync) -> Vec<u8> {
         use rayon::prelude::*;
-        let index = [self.symbols.write(), self.footprints.write()].join(&TABLE.to_string());
+        let about = [&self.about.name, &self.about.licence, &self.about.credits];
+        let about = about.map(|t| plain(t)).join(&VALUE.to_string());
+        let index = [self.symbols.write(), self.footprints.write(), about];
+        let index = index.join(&TABLE.to_string());
         let mut all: Vec<&str> = vec![&index];
         all.extend(self.pieces.iter().map(String::as_str));
         let all: Vec<Vec<u8>> = all.into_par_iter().map(|p| compress(p.as_bytes())).collect();
-        let mut out = MAGIC.to_vec();
+        let mut out = CHECKED.to_vec();
         let mut number = |n: usize| out.extend((n as u32).to_le_bytes());
         number(all[0].len());
         number(all.len() - 1);
         all[1..].iter().for_each(|p| number(p.len()));
+        all.iter().for_each(|p| out.extend(Sha256::digest(p)));
         out.extend(all.concat());
         out
     }
+}
+
+/// A way to compress for [`Packer::write`] that needs no C. The files are larger than those of the
+/// program's own packs, which are made once with the best that there is.
+pub fn compress(piece: &[u8]) -> Vec<u8> {
+    ruzstd::encoding::compress_to_vec(piece, ruzstd::encoding::CompressionLevel::Fastest)
 }
 
 /// The same file without identifiers. A footprint gets new ones when it comes on a board, and they

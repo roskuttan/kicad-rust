@@ -36,6 +36,7 @@ pub fn run(board: &str, folder: &str, options: &[&str]) -> Outcome {
     }
     let doubts = ecad_finish::doubts(&board, false);
     tell(&doubts);
+    tell_unordered(&board);
     Ok(if doubts.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
@@ -44,4 +45,17 @@ pub fn tell(doubts: &[Doubt]) {
     for (i, d) in doubts.iter().enumerate() {
         eprintln!("{}{}", if i == 0 { "Not finished: " } else { "              " }, d.text);
     }
+}
+
+/// Says which parts nobody can order yet. The board can be made all the same.
+pub fn tell_unordered(board: &ecad_board::Board) {
+    const SHOWN: usize = 12;
+    let all = ecad_fab::without_order_number(board);
+    if all.is_empty() {
+        return;
+    }
+    let more = all.len().saturating_sub(SHOWN);
+    let names = all[..all.len() - more].join(", ");
+    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+    eprintln!("No order number in the list of parts: {names}{more}. The field MPN is the place for it");
 }
