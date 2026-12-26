@@ -54,24 +54,26 @@ impl fmt::Display for Casing {
         match self {
             Casing::GullWing(p) => write!(
                 f,
-                "gull body={} span={} height={} standoff={} lead={} {}{}",
+                "gull body={} span={} height={} standoff={} lead={} {}{}{}",
                 list(&p.body),
                 list(&p.span),
                 short(p.height),
                 short(p.standoff),
                 list(&[p.lead_width, p.lead_length, p.lead_thickness]),
                 p.pins,
-                middle(&p.middle)
+                middle(&p.middle),
+                p.first.map_or(String::new(), |f| format!(" first={}", list(&f)))
             ),
             Casing::NoLead(p) => write!(
                 f,
-                "flat body={} height={} lead={} {}{}{}",
+                "flat body={} height={} lead={} {}{}{}{}",
                 list(&p.body),
                 short(p.height),
                 list(&[p.lead_width, p.lead_length, p.lead_thickness]),
                 p.pins,
                 middle(&p.middle),
-                if p.is_joined { " joined=1" } else { "" }
+                if p.is_joined { " joined=1" } else { "" },
+                if p.is_turned { " turned=1" } else { "" }
             ),
             Casing::Balls(p) => {
                 write!(
@@ -232,6 +234,7 @@ impl FromStr for Casing {
                     lead_thickness,
                     pins: w.pins()?,
                     middle: w.middle()?,
+                    first: w.0.contains_key("first").then(|| w.numbers("first")).transpose()?,
                 })
             }
             "flat" => {
@@ -246,6 +249,7 @@ impl FromStr for Casing {
                     pins: w.pins()?,
                     middle: w.middle()?,
                     is_joined: w.0.get("joined").is_some_and(|j| *j == "1"),
+                    is_turned: w.0.get("turned").is_some_and(|j| *j == "1"),
                 })
             }
             "balls" => {
@@ -399,6 +403,10 @@ impl Casing {
                 need(p.lead_thickness > 0.02 && p.lead_width > 0.02, "leads are too thin")?;
                 need(p.lead_thickness < 0.6 * p.height, "leads are too thick")?;
                 need((1..=MOST as u64).contains(&count(&p.pins)), "the number of pins is wrong")?;
+                let is_near = |f: [f32; 2]| {
+                    (0.02..p.body[1]).contains(&f[0]) && (0.0..p.pins.pitch).contains(&f[1])
+                };
+                need(p.first.is_none_or(is_near), "the first lead does not fit")?;
                 need(fits(&p.pins, p.body, 0.5), "the pins do not fit along the body")
             }
             Casing::NoLead(p) => {

@@ -159,8 +159,9 @@ fn names_of_title(pages: &[Page]) -> Vec<String> {
 
 /// Whether two names of packages can mean the same.
 fn is_family(one: &str, other: &str) -> bool {
-    const SAME: [&[&str]; 10] = [
+    const SAME: [&[&str]; 11] = [
         &["SOT-23", "SOT23", "TSOT-23"],
+        &["SOT-143", "SOT143"],
         &["SC-70", "SC70"],
         &["TO-220", "TO-220F"],
         &["SOIC", "SOP", "HSOP"],

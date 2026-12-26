@@ -55,6 +55,11 @@ pub(crate) enum Shape {
     Round,
     Rounded,
     Rect,
+    /// A rectangle without its corner that is nearest to the middle of the part, cut this far along
+    /// both sides.
+    Cut(f64),
+    /// A rectangle that is turned by 45°. The area is that of the rectangle before it was turned.
+    Turned,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -118,7 +123,10 @@ impl Drawing<'_> {
                 mm(size * 0.15),
             );
         };
-        text(&mut out, "property \"Reference\"", "\"REF**\"", edge.low().1 - 0.7, "F.SilkS", 1.0);
+        // Above the arrow too, which can stand out over the free room of small parts.
+        let first = self.pads.first().filter(|_| self.has_first).map(|p| self.arrow(p));
+        let tip = first.iter().flatten().map(|p| p.1 - SILK / 2.0).fold(edge.low().1, f64::min);
+        text(&mut out, "property \"Reference\"", "\"REF**\"", tip - 0.7, "F.SilkS", 1.0);
         let name = quoted(self.name);
         text(&mut out, "property \"Value\"", &name, edge.high().1 + 0.7, "F.Fab", 1.0);
         // Small enough to be inside the body.
@@ -180,12 +188,19 @@ impl Drawing<'_> {
             }
         }
         if let Some(first) = self.pads.first().filter(|_| self.has_first) {
-            self.arrow(first, out);
+            let points = self.arrow(first);
+            let points: String =
+                points.iter().map(|p| format!("(xy {} {})", mm(p.0), mm(p.1))).collect();
+            let _ = write!(
+                out,
+                "(fp_poly (pts {points}) (stroke (width {}) (type solid)) (fill solid) (layer \"F.SilkS\"))",
+                mm(SILK),
+            );
         }
     }
 
     /// Points at the first pad, from outside where the arrow can still be seen beside the part.
-    fn arrow(&self, first: &Pad, out: &mut String) {
+    fn arrow(&self, first: &Pad) -> [Point; 3] {
         let (long, half) = (0.33, 0.24);
         let clear = |a: Area| {
             let apart = |b: Area, by: f64| {
@@ -207,13 +222,7 @@ impl Drawing<'_> {
             let all = t.iter().map(|p| Area { at: *p, size: (SILK, SILK) });
             Area::around(all).is_some_and(clear)
         };
-        let t = [from_above, from_left].into_iter().find(room).unwrap_or(corner);
-        let points: String = t.iter().map(|p| format!("(xy {} {})", mm(p.0), mm(p.1))).collect();
-        let _ = write!(
-            out,
-            "(fp_poly (pts {points}) (stroke (width {}) (type solid)) (fill solid) (layer \"F.SilkS\"))",
-            mm(SILK),
-        );
+        [from_above, from_left].into_iter().find(room).unwrap_or(corner)
     }
 }
 
@@ -313,17 +322,25 @@ impl Pad {
         let kind = if self.drill.is_some() { "thru_hole" } else { "smd" };
         // Corners as KiCad has them: a quarter of the shorter side, but at most 0.25 mm.
         let ratio = (0.25 / size.0.min(size.1)).min(0.25);
+        let turn = if self.shape == Shape::Turned { " 45" } else { "" };
         let shape = match self.shape {
             Shape::Round if size.0 == size.1 => "circle",
             Shape::Round => "oval",
             Shape::Rounded => "roundrect",
-            Shape::Rect => "rect",
+            Shape::Cut(_) => "custom",
+            Shape::Rect | Shape::Turned => "rect",
         };
         let place = |at: Point, size: Point| {
-            format!("(at {} {}) (size {} {})", mm(at.0), mm(at.1), mm(size.0), mm(size.1))
+            format!("(at {} {}{turn}) (size {} {})", mm(at.0), mm(at.1), mm(size.0), mm(size.1))
         };
         let number = quoted(&self.number);
-        let _ = write!(out, "(pad {number} {kind} {shape} {}", place(at, size));
+        // KiCad adds this rectangle to a free shape, so it is one that lies inside.
+        let anchor = match self.shape {
+            Shape::Cut(by) if size.0 > size.1 => (size.0 - 2.0 * by, size.1),
+            Shape::Cut(by) => (size.0, size.1 - 2.0 * by),
+            _ => size,
+        };
+        let _ = write!(out, "(pad {number} {kind} {shape} {}", place(at, anchor));
         if let Some(drill) = self.drill {
             let _ = write!(out, "(drill {})", mm(drill));
         }
@@ -334,6 +351,17 @@ impl Pad {
         });
         if self.shape == Shape::Rounded {
             let _ = write!(out, "(roundrect_rratio {})", mm(ratio));
+        }
+        if let Shape::Cut(by) = self.shape {
+            // Towards the middle of the part.
+            let (x, y) = (-at.0.signum() * size.0 / 2.0, -at.1.signum() * size.1 / 2.0);
+            let (dx, dy) = (by * x.signum(), by * y.signum());
+            let corners = [(x - dx, y), (x, y - dy), (x, -y), (-x, -y), (-x, y)];
+            out.push_str("(options (clearance outline) (anchor rect)) (primitives (gr_poly (pts");
+            for c in corners {
+                let _ = write!(out, " (xy {} {})", mm(c.0), mm(c.1));
+            }
+            out.push_str(") (width 0) (fill yes)))");
         }
         out.push(')');
         let Some((nx, ny)) = self.paste.filter(|_| self.drill.is_none()) else { return };

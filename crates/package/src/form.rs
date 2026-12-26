@@ -122,7 +122,8 @@ impl Form {
     pub fn named(name: &str) -> Option<Form> {
         let name = name.to_uppercase();
         // With the number of pins or without.
-        let small = ["SOT23", "SOT323", "SOT353", "SOT363", "TSOT", "SC70", "SC74", "SC88"];
+        let small =
+            ["SOT23", "SOT143", "SOT323", "SOT353", "SOT363", "TSOT", "SC70", "SC74", "SC88"];
         let plain = name.replace('-', "");
         let ends = |all: &[&str]| all.iter().any(|e| name.ends_with(e));
         let starts = |all: &[&str]| all.iter().any(|s| plain.starts_with(s));
@@ -159,6 +160,7 @@ impl Form {
                         needed("width", "Lead width", "0.31..0.51"),
                         needed("pitch", "Pitch", "1.27"),
                         free("pad", "Metal area below, across × along", ""),
+                        free("first", "First lead, if it is wider: width × moved inwards", ""),
                         WITHOUT,
                         SKIP,
                         HEIGHT,
@@ -194,6 +196,7 @@ impl Form {
                         needed("width", "Contact width", "0.18..0.3"),
                         needed("pitch", "Pitch", "0.5"),
                         free("pad", "Metal area below, across × along", "1.5 x 2.4"),
+                        free("turned", "The metal area is turned by 45°", ""),
                         WITHOUT,
                         SKIP,
                         free("height", "Height of the part", "0.8"),
@@ -379,6 +382,11 @@ impl Form {
                 pins,
                 middle: a.maybe("pad", |k| a.pair(k))?,
                 is_flat: false,
+                first: match self {
+                    Form::TwoSides => a.maybe("first", |k| a.pair(k))?,
+                    _ => None,
+                }
+                .map(|[wide, shift]| (wide, shift.nominal)),
             })
         };
         let no_lead = |pins| {
@@ -391,6 +399,7 @@ impl Form {
                 pitch: a.number("pitch")?,
                 pins,
                 middle: a.maybe("pad", |k| a.pair(k))?,
+                is_turned: self == Form::NoLeadTwo && a.yes("turned")?,
             })
         };
         match self {

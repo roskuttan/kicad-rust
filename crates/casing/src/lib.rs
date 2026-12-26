@@ -54,6 +54,8 @@ pub struct GullWing {
     pub pins: Pins,
     /// The metal area under the part.
     pub middle: Option<[f32; 2]>,
+    /// The width of the first lead where it is wider, and how much nearer to the middle it stands.
+    pub first: Option<[f32; 2]>,
 }
 
 /// Contacts under the edge of a sawn body: QFN, DFN.
@@ -68,6 +70,8 @@ pub struct NoLead {
     pub middle: Option<[f32; 2]>,
     /// The metal is one with the contacts at the right, and starts where they end.
     pub is_joined: bool,
+    /// The metal area is turned by 45°, and the contacts are cut to make room for it.
+    pub is_turned: bool,
 }
 
 /// Balls in a grid: BGA, CSP.
@@ -439,12 +443,14 @@ impl GullWing {
         let middle = low + 0.52 * (self.height - low);
         let all = self.pins.places();
         let top = moulded(m, self.body, low, self.height, middle, all.len() > 3, 0.0);
-        for p in &all {
+        for (n, p) in all.iter().enumerate() {
+            let first = self.first.filter(|_| n == 0);
+            let p = &Place { along: p.along + first.map_or(0.0, |f| f[1]), turns: p.turns };
             let i = if p.is_at_side() { 0 } else { 1 };
             let tip = self.span[i] / 2.0;
             let from = self.body[i] / 2.0 - 0.05;
             let side = Outline::polygon(&lead_side(from, middle, tip, self.lead_length, thick));
-            let wide = self.lead_width;
+            let wide = first.map_or(self.lead_width, |f| f[0]);
             m.strip(&side, wide, 0.12 * thick, TIN, |q| p.put(q));
             // The cut end shows the copper inside.
             let mut end = Mesh::default();
@@ -493,10 +499,23 @@ impl NoLead {
             // Under the part it is round at its inner end.
             let r = wide / 2.0;
             let mut corners: Vec<P2> = vec![[edge_at, -r], [edge_at, r]];
-            corners.extend((0..=8).map(|i| {
-                let (sin, cos) = (i as f32 / 8.0 * std::f32::consts::PI).sin_cos();
-                [edge_at - long + r - r * sin, r * cos]
-            }));
+            if let Some(middle) = self.middle.filter(|_| self.is_turned) {
+                // The corner at the turned metal is cut off.
+                let reach = (middle[0].max(middle[1]) + 0.4) / 2f32.sqrt();
+                let inner = edge_at - long + p.along.abs() - r;
+                let cut = (reach - inner).clamp(0.0, 0.9 * wide.min(long));
+                let rest = if p.along > 0.0 {
+                    [[edge_at - long, r], [edge_at - long, cut - r], [edge_at - long + cut, -r]]
+                } else {
+                    [[edge_at - long + cut, r], [edge_at - long, r - cut], [edge_at - long, -r]]
+                };
+                corners.extend(rest);
+            } else {
+                corners.extend((0..=8).map(|i| {
+                    let (sin, cos) = (i as f32 / 8.0 * std::f32::consts::PI).sin_cos();
+                    [edge_at - long + r - r * sin, r * cos]
+                }));
+            }
             let mut own = Mesh::default();
             let shape = Outline::polygon(&corners);
             own.wall(&shape, &[edge(0.0, 0.0), edge(0.0, OUT + 0.01)], TIN);
@@ -519,7 +538,11 @@ impl NoLead {
             } else {
                 corners.to_vec()
             };
-            let corners: Vec<P2> = corners.into_iter().map(|[a, b]| [a + to, b]).collect();
+            let half = std::f32::consts::FRAC_1_SQRT_2;
+            let place = |[a, b]: P2| {
+                if self.is_turned { [half * (a - b), half * (a + b)] } else { [a + to, b] }
+            };
+            let corners: Vec<P2> = corners.into_iter().map(place).collect();
             let shape = Outline::polygon(&corners);
             m.block(&shape, &[edge(0.0, 0.0), edge(0.0, OUT + 0.01)], TIN);
         }

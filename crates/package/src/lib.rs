@@ -14,6 +14,7 @@
 //!     pins: Pins { rows: 4, ..Pins::default() },
 //!     middle: None,
 //!     is_flat: false,
+//!     first: None,
 //! }
 //! .footprint(Default::default())?;
 //! assert_eq!(made.name, "SOIC-8_3.9x4.9mm_P1.27mm");
@@ -87,6 +88,9 @@ pub enum Package {
         middle: Option<[Size; 2]>,
         /// The leads leave the body flat on the board, without a bend.
         is_flat: bool,
+        /// The width of the first lead where it is wider than the others, and how far it stands
+        /// nearer to the middle: SOT-143.
+        first: Option<(Size, f64)>,
     },
     /// Contacts under the edge of the body: QFN, DFN, SON.
     NoLead {
@@ -100,6 +104,9 @@ pub enum Package {
         pitch: f64,
         pins: Pins,
         middle: Option<[Size; 2]>,
+        /// The metal in the middle is turned by 45°, and the contacts have a corner less to make
+        /// room for it: DFN of 1 × 1 mm with 4 contacts.
+        is_turned: bool,
     },
     /// Contacts under two edges, and a metal area that is one with those of the second row:
     /// PowerPAK, TDSON, WPAK.
@@ -259,6 +266,19 @@ fn wrong<T>(why: impl Into<String>) -> Result<T, Wrong> {
     Err(Wrong(why.into()))
 }
 
+/// Between metal that is turned and the contacts around it.
+const TURNED: f64 = 0.15;
+
+/// The usual width of the leads.
+fn lead_width(package: &Package) -> f64 {
+    match package {
+        Package::GullWing { lead_width, .. } | Package::NoLead { lead_width, .. } => {
+            lead_width.nominal
+        }
+        _ => 0.0,
+    }
+}
+
 /// More pins than any package has.
 const MOST: u32 = 5000;
 
@@ -346,8 +366,20 @@ impl Package {
         let mut sizes: Vec<(&str, Size)> = Vec::new();
         let (count, pitch) = match self {
             Package::GullWing {
-                body, span, lead_length, lead_width, pitch, pins, middle, ..
+                body,
+                span,
+                lead_length,
+                lead_width,
+                pitch,
+                pins,
+                middle,
+                first,
+                ..
             } => {
+                sizes.extend(first.map(|f| ("width of the first lead", f.0)));
+                if first.is_some_and(|f| !(0.0..*pitch).contains(&f.1)) {
+                    return wrong("The first lead can only stand nearer to the middle.");
+                }
                 sizes.extend([("body width", body[0]), ("body height", body[1])]);
                 sizes.extend([("lead length", *lead_length), ("lead width", *lead_width)]);
                 if pins.rows > 0 {
@@ -366,7 +398,19 @@ impl Package {
                 sizes.extend(middle);
                 (check_gaps(pins)?, [*pitch; 2])
             }
-            Package::NoLead { body, lead_length, lead_width, pitch, pins, middle, .. } => {
+            Package::NoLead {
+                body,
+                lead_length,
+                lead_width,
+                pitch,
+                pins,
+                middle,
+                is_turned,
+                ..
+            } => {
+                if *is_turned && (pins.rows != 2 || pins.columns != 0 || middle.is_none()) {
+                    return wrong("Metal that is turned needs 4 contacts, one at each corner.");
+                }
                 sizes.extend([("body width", body[0]), ("body height", body[1])]);
                 sizes.extend([("contact width", *lead_width), ("contact length", lead_length[0])]);
                 sizes.push(("contact length", lead_length[1]));
@@ -443,6 +487,7 @@ impl Package {
 
     /// Pads in rows at two or four sides, counted from the top left against the clock.
     fn leads(&self, density: Density) -> Result<Plan, Wrong> {
+        let (mut wide, mut turned) = (None, false);
         let (name, body, pitch, pins, middle, solder, across, down) = match self {
             Package::GullWing {
                 name,
@@ -454,7 +499,9 @@ impl Package {
                 pins,
                 middle,
                 is_flat,
+                first,
             } => {
+                wide = *first;
                 let lead =
                     if *is_flat { Lead::Flat } else { Lead::GullWing { is_fine: *pitch < 0.625 } };
                 let solder = Solder::of(lead, density);
@@ -464,7 +511,18 @@ impl Package {
                 };
                 (name, body, *pitch, pins, middle, solder, rows(0), rows(1))
             }
-            Package::NoLead { name, body, lead_length, lead_width, inset, pitch, pins, middle } => {
+            Package::NoLead {
+                name,
+                body,
+                lead_length,
+                lead_width,
+                inset,
+                pitch,
+                pins,
+                middle,
+                is_turned,
+            } => {
+                turned = *is_turned;
                 let lead = if inset.nominal > 0.0 { Lead::NonePulledBack } else { Lead::None };
                 let solder = Solder::of(lead, density);
                 let rows = |i: usize| {
@@ -487,7 +545,11 @@ impl Package {
             }
         }
         let size = middle.map(|m| [m[0].nominal, m[1].nominal]).unwrap_or_default();
-        let (across, down) = (across.clear_of(size[0]), down.clear_of(size[1]));
+        let (across, down) = if turned {
+            (across, down)
+        } else {
+            (across.clear_of(size[0]), down.clear_of(size[1]))
+        };
         let mut pads = Vec::new();
         let mut last = 0;
         let mut side = |count: u32, place: &dyn Fn(f64) -> Area| {
@@ -509,6 +571,23 @@ impl Package {
         side(pins.columns, &|v| Area { at: (v, down.at()), size: flat });
         side(pins.rows, &|v| Area { at: (across.at(), -v), size: upright });
         side(pins.columns, &|v| Area { at: (-v, -down.at()), size: flat });
+        if let (Some((width, shift)), Some(first)) = (wide, pads.first_mut()) {
+            first.area.at.1 += shift;
+            first.area.size.1 += width.nominal - lead_width(self);
+        }
+        if turned {
+            // How far the turned metal reaches along x + y, and the space beside it.
+            let reach = (size[0].max(size[1]) + 2.0 * TURNED) / 2f64.sqrt();
+            for p in &mut pads {
+                let ((x, y), (w, h)) = (p.area.at, p.area.size);
+                let corner = x.abs() - w / 2.0 + y.abs() - h / 2.0;
+                let cut = (reach - corner).max(0.0);
+                if cut > (0.8 * w.min(h)).min(0.45 * w.max(h)) {
+                    return wrong("The metal in the middle leaves no room for the contacts.");
+                }
+                p.shape = Shape::Cut(cut);
+            }
+        }
         let count = pads.len();
         // `SOT-23-5` has the number in its name already.
         let family = name.strip_suffix(&format!("-{count}")).unwrap_or(name);
@@ -519,7 +598,7 @@ impl Package {
             pads.push(Pad {
                 number: (if pins.keeps_numbers { last as usize } else { count } + 1).to_string(),
                 area: Area::centred(size[0], size[1]),
-                shape: Shape::Rect,
+                shape: if turned { Shape::Turned } else { Shape::Rect },
                 drill: None,
                 paste: Some((parts(size[0]), parts(size[1]))),
             });
@@ -831,6 +910,10 @@ impl Plan {
             let right = a.area.at.0 + a.area.size.0 / 2.0;
             let next = order[i + 1..].iter().take_while(|b| left(b.1) < right - 1e-6);
             for (_, b) in next.filter(|b| b.0.min(*at) < one) {
+                // Its room was made by cutting the corners of the others.
+                if a.shape == Shape::Turned || b.shape == Shape::Turned {
+                    continue;
+                }
                 let apart =
                     (a.area.at.1 - b.area.at.1).abs() - (a.area.size.1 + b.area.size.1) / 2.0;
                 if apart < -1e-6 {

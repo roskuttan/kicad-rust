@@ -259,6 +259,7 @@ impl Radio {
             pins: Pins { rows: 7, columns: 7, pitch: 0.108 * side, gaps: vec![] },
             middle: None,
             is_joined: false,
+            is_turned: false,
         };
         put(Casing::NoLead(radio), &[], on(0.42, 0.55), false);
         let small =

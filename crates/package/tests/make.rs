@@ -1,4 +1,4 @@
-use ecad_package::{Density, Package, Pins, Size, row_name};
+use ecad_package::{Density, Form, Package, Pins, Size, row_name};
 
 fn size(text: &str) -> Size {
     text.parse().unwrap()
@@ -14,6 +14,7 @@ fn qfn() -> Package {
         pitch: 0.5,
         pins: Pins { rows: 8, columns: 8, ..Pins::default() },
         middle: Some([size("3.1"), size("3.1")]),
+        is_turned: false,
     }
 }
 
@@ -91,6 +92,7 @@ fn slips_are_explained() {
         pitch,
         pins: Pins { rows, columns: 8, ..Pins::default() },
         middle,
+        is_turned: false,
     };
     for package in
         [with(0.2, 8), with(0.5, 40), with(0.0, 8), with(f64::NAN, 8), with(0.5, u32::MAX)]
@@ -120,4 +122,50 @@ fn the_height_is_written_down() {
     assert!(fields.contains(&["Height".to_owned(), "0.85mm".to_owned()]), "{fields:?}");
     assert_eq!(with.pads, made.pads);
     assert!(made.with_height(0.0).is_err());
+}
+
+/// SOT-143, sizes of JEDEC TO-253: the first lead is twice as wide and stands a little inwards.
+#[test]
+fn a_wide_first_lead_stands_nearer_to_the_middle() {
+    let answers = [
+        ("pins", "4"),
+        ("body", "1.2..1.4 x 2.8..3"),
+        ("span", "2.25..2.55"),
+        ("lead", "0.3..0.5"),
+        ("width", "0.3..0.5"),
+        ("pitch", "1.9"),
+        ("first", "0.75..0.9 x 0.2"),
+    ];
+    let get = |key: &str| answers.iter().find(|a| a.0 == key).map_or("", |a| a.1);
+    let made = Form::TwoSides.footprint("SOT-143", Density::Nominal, get).unwrap();
+    let ys: Vec<f64> = made.pads.iter().map(|p| p.1.at.1).collect();
+    assert_eq!(ys, [-0.75, 0.95, 0.95, -0.95]);
+    let wide: Vec<f64> = made.pads.iter().map(|p| p.1.size.1).collect();
+    assert!((wide[0] - wide[1] - 0.425).abs() < 1e-9 && wide[1] == wide[2], "{wide:?}");
+    // The outer edges are nearly in one line, as those of the leads are.
+    let edge = |i: usize| ys[i].abs() + wide[i] / 2.0;
+    assert!((edge(0) - edge(3)).abs() < 0.03, "{} {}", edge(0), edge(3));
+}
+
+/// DFN of 1 x 1 mm: four contacts around a square that stands on its corner.
+#[test]
+fn contacts_make_room_for_turned_metal() {
+    let make = |pad: &'static str| {
+        let answers = [
+            ("pins", "4"),
+            ("body", "1 x 1"),
+            ("lead", "0.2..0.3"),
+            ("width", "0.2..0.3"),
+            ("pitch", "0.65"),
+            ("pad", pad),
+            ("turned", "yes"),
+        ];
+        let get = move |key: &str| answers.iter().find(|a| a.0 == key).map_or("", |a| a.1);
+        Form::NoLeadTwo.footprint("DFN", Density::Nominal, get)
+    };
+    let made = make("0.48 x 0.48").unwrap();
+    assert_eq!(made.pads.len(), 5);
+    assert!(made.text.contains("(at 0 0 45)"), "{}", made.text);
+    assert_eq!(made.text.matches("gr_poly").count(), 4, "{}", made.text);
+    assert!(make("0.9 x 0.9").is_err());
 }
