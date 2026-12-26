@@ -8,7 +8,7 @@ Goal: a board with an ESP32 runs the program that would be flashed, unchanged, f
 - Parts (`parts/`): pins with their matrix, PWM (LEDC), both serial ports and USB serial, converter, I²C, SPI, RMT, pulse counters, motor outputs (MCPWM), DMA, timers, watchdogs, clocks, fuses, temperature, AES, SHA, RSA, elliptic curves.
 - Programs: one whole `.bin`, the `.bin` of the program alone, or `.elf` (`image.rs`). What lies beside it is used: `flasher_args.json`, `bootloader.bin`, `partitions.bin`, file systems. What is missing is filled in with a usual bootloader and table.
 - What a program turns on that isn't simulated is named (`missing.rs`), so nobody takes its silence for the real thing.
-- Wi-Fi programs of Espressif start: their calibration ends without a mistake (`radio.rs`), an access point opens. The radio (`parts/air.rs`) sends and hears frames with their WPA2 protection. The router for it is the crate `ecad-air`: without a board (example `join`) Espressif's station program joins with its password and gets an address. On a board there is no router yet, so a scan finds nothing.
+- Wi-Fi works, see [wifi](wifi.md). The radio (`parts/air.rs`) sends and hears frames with their WPA2 protection, its calibration ends without a mistake (`radio.rs`), and the clocks of its networks wake it (`beat.rs`).
 
 ## How it works
 - The processor runs ahead of the circuit and goes back if an input changed before. Memory is too big for copies, so `memory.rs` keeps a list of what was overwritten since a moment. Moments nest. `keep`, `go_back`, `forget`.
@@ -32,9 +32,9 @@ Goal: a board with an ESP32 runs the program that would be flashed, unchanged, f
 - Cycles of the core are not measured on a chip. Loops that wait by the clock are right, code from the flash can be some percent off.
 
 ## Known gaps
-- Wi-Fi, Bluetooth, 802.15.4; I2S, CAN, PARLIO, sleep with the processor off, the small processor, SPI and I²C as the one that is asked, sigma-delta, glitch filters, events between parts, HMAC and signatures.
+- Bluetooth, 802.15.4; I2S, CAN, PARLIO, sleep with the processor off, the small processor, SPI and I²C as the one that is asked, sigma-delta, glitch filters, events between parts, HMAC and signatures.
 - The current that the chip draws doesn't follow its work yet.
 - Boards that carry a ready module (DevKit, XIAO).
 
 ## Next
-A router in the simulation, so that a board joins it and its page opens in a browser. Then Bluetooth and the gaps, then the C3, H2, S3 and the first ESP32.
+Large programs by others (MicroPython, Doom). Then Bluetooth and the gaps, then the C3, H2, S3 and the first ESP32.

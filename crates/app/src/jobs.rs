@@ -66,6 +66,11 @@ const SCHEMATIC: &[Entry] = &[
     run(Command::Signal, "Follow a signal", "Through all sheets, from its source to its end"),
     run(Command::MakePart, "Make a part from its datasheet", "Reads pins and size from the PDF"),
     run(Command::AddParts, "Add downloaded parts", "Files from a maker or a library site"),
+    run(
+        Command::Packs,
+        "Your parts and packs",
+        "What you added, packs from others, and sharing your own",
+    ),
 ];
 
 const PLACE: &[Entry] = &[
@@ -121,6 +126,11 @@ const ROUTE: &[Entry] = &[
         "Match the lengths of tracks",
         "For signals that have to arrive together",
     ),
+    run(
+        Command::Fanout,
+        "Lead all pads of a chip out",
+        "For chips with rows of pads below them. Then the rest is easy to route",
+    ),
     run(Command::Zone, "Fill an area with copper", "Mostly for ground"),
     run(Command::Fill, "Fill all copper areas again", "After tracks or parts have moved"),
     run(Command::NextLoose, "Go to the next open connection", "What is not joined yet"),
@@ -134,6 +144,11 @@ const CHECK: &[Entry] = &[
         "Distances, holes and connections, with a way to put them right",
     ),
     run(Command::Repair, "Repair mistakes", "All that the app can put right by itself"),
+    run(
+        Command::Signals,
+        "Signals and radio noise",
+        "Do clocks ring, does fast data arrive, and how loud is it for FCC and CE",
+    ),
     run(Command::What, "What is this, and why?", "For the part, track or place under the pointer"),
     run(Command::Space, "See the board in 3D", "As it will look when it is made"),
 ];
@@ -438,7 +453,7 @@ impl App {
     }
 
     /// Why this cannot be done now, if so.
-    fn what_lacks(&self, does: Does) -> Option<&'static str> {
+    pub(crate) fn what_lacks(&self, does: Does) -> Option<&'static str> {
         let board = self.halves().find(|d| !d.is_schematic());
         let has_pages = self.halves().any(Document::is_schematic) || self.is_loading_other();
         let has_parts = board.is_some_and(|d| !d.board.footprints.is_empty());

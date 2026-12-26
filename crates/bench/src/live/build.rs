@@ -1360,6 +1360,7 @@ impl<'a> Plan<'a> {
             run: None,
             core: None,
             is_alone: true,
+            number: 0,
         };
         for &pad in &pads {
             let Some(leg) = leg(pad) else { continue };

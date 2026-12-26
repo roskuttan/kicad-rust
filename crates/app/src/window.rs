@@ -30,6 +30,7 @@ enum Call {
     Parts(Vec<PathBuf>),
     Create(PathBuf),
     SaveScript(PathBuf),
+    SavePack(PathBuf),
     Cards(Vec<Card>),
 }
 
@@ -231,12 +232,15 @@ impl Open {
                 Request::ChooseProgram(folder) => {
                     let dialog = rfd::AsyncFileDialog::new()
                         .set_title("The program of the processor")
-                        .add_filter("Programs", &["hex", "elf", "bin", "ihex", "HEX", "ELF", "BIN"]);
+                        .add_filter(
+                            "Programs",
+                            &["hex", "elf", "bin", "ihex", "HEX", "ELF", "BIN"],
+                        );
                     let dialog = match folder {
                         Some(folder) => dialog.set_directory(folder),
                         None => dialog,
                     };
-                    self.ask(proxy, dialog, false);
+                    self.ask(proxy, dialog, None);
                 }
                 Request::ChooseDrawing(folder) => {
                     let dialog = rfd::AsyncFileDialog::new()
@@ -246,7 +250,7 @@ impl Open {
                         Some(folder) => dialog.set_directory(folder),
                         None => dialog,
                     };
-                    self.ask(proxy, dialog, false);
+                    self.ask(proxy, dialog, None);
                 }
                 Request::ChooseMeasured(folder) => {
                     let dialog = rfd::AsyncFileDialog::new()
@@ -259,24 +263,30 @@ impl Open {
                         Some(folder) => dialog.set_directory(folder),
                         None => dialog,
                     };
-                    self.ask(proxy, dialog, false);
+                    self.ask(proxy, dialog, None);
                 }
                 Request::ChooseColors => {
                     let dialog = rfd::AsyncFileDialog::new()
                         .set_title("A colour file of KiCad")
                         .add_filter("Colour files", &["json", "JSON"]);
-                    self.ask(proxy, dialog, false);
+                    self.ask(proxy, dialog, None);
                 }
                 Request::ChooseScript(folder) => {
                     let dialog = rfd::AsyncFileDialog::new().set_title("Open a script");
-                    self.ask(proxy, script_dialog(dialog, folder), false);
+                    self.ask(proxy, script_dialog(dialog, folder), None);
                 }
                 Request::ChooseParts => self.choose_parts(proxy),
                 Request::ChooseFolder => self.choose_folder(proxy),
                 Request::NameScript(folder, name) => {
                     let dialog = rfd::AsyncFileDialog::new().set_title("Save the script");
                     let dialog = dialog.set_file_name(format!("{name}.kern"));
-                    self.ask(proxy, script_dialog(dialog, folder), true);
+                    self.ask(proxy, script_dialog(dialog, folder), Some(Call::SaveScript));
+                }
+                Request::NamePack(name) => {
+                    let dialog = rfd::AsyncFileDialog::new().set_title("Save the pack of parts");
+                    let dialog = dialog.set_file_name(format!("{name}.pack"));
+                    let dialog = dialog.add_filter("Pack of parts", &["pack"]);
+                    self.ask(proxy, dialog, Some(Call::SavePack));
                 }
                 Request::KeepScripts => self.app.scripts.keep(),
                 Request::NameProject => self.name_project(proxy),
@@ -422,20 +432,28 @@ impl Open {
     }
 
     /// Asks for a script, or for a file to save one in.
-    fn ask(&mut self, proxy: &EventLoopProxy<Call>, dialog: rfd::AsyncFileDialog, save: bool) {
+    fn ask(
+        &mut self,
+        proxy: &EventLoopProxy<Call>,
+        dialog: rfd::AsyncFileDialog,
+        save: Option<fn(PathBuf) -> Call>,
+    ) {
         if self.choosing {
             return;
         }
         self.choosing = true;
         let dialog = dialog.set_parent(&self.window);
         let proxy = proxy.clone();
-        let answer: std::pin::Pin<Box<dyn Future<Output = _> + Send>> =
-            if save { Box::pin(dialog.save_file()) } else { Box::pin(dialog.pick_file()) };
+        let answer: std::pin::Pin<Box<dyn Future<Output = _> + Send>> = if save.is_some() {
+            Box::pin(dialog.save_file())
+        } else {
+            Box::pin(dialog.pick_file())
+        };
         std::thread::spawn(move || {
             let file = pollster::block_on(answer).map(|f| f.path().to_owned());
-            let call = match file {
-                Some(file) if save => Call::SaveScript(file),
-                file => Call::Open(file.unwrap_or_default()),
+            let call = match (file, save) {
+                (Some(file), Some(save)) => save(file),
+                (file, _) => Call::Open(file.unwrap_or_default()),
             };
             let _ = proxy.send_event(call);
         });
@@ -526,6 +544,10 @@ impl ApplicationHandler<Call> for Shell {
             Call::SaveScript(path) => {
                 open.choosing = false;
                 open.events.push(Event::SaveScript(path));
+            }
+            Call::SavePack(path) => {
+                open.choosing = false;
+                open.events.push(Event::SavePack(path));
             }
             Call::Cards(cards) => open.events.push(Event::Cards(cards)),
         }

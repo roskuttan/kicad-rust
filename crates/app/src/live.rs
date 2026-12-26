@@ -9,9 +9,11 @@ mod programs;
 mod run;
 mod scope;
 mod turns;
+mod wifi;
 
 pub use run::{Shine, Shown, Worker};
 pub use scope::Seen;
+pub use wifi::Radio;
 
 use crate::app::{App, Command};
 use crate::document::{Document, Target};
@@ -19,7 +21,7 @@ use crate::icons::Icon;
 use crate::line::Line;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
-use ecad_bench::{Hand, Loose, Told, Touch};
+use ecad_bench::{Hand, Loose, Told, Touch, Wifi};
 use ecad_board::{Board, Layer, NetId};
 use ecad_geom::{Pt, Rect, pt};
 use ecad_schematic::Design;
@@ -51,6 +53,16 @@ pub struct Probe {
     name: String,
     /// Where it touches the board, if a click put it there.
     at: Option<Pt>,
+}
+
+/// Where one types.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Typed {
+    /// To the serial port of this processor.
+    Say(u32),
+    /// The name and the password of the router.
+    Name,
+    Password,
 }
 
 /// A knob that is being turned.
@@ -87,8 +99,13 @@ pub struct Live {
     /// The processor for which a file is being chosen.
     asks: Option<String>,
     wants_file: bool,
-    /// What is typed to a processor.
-    typing: Option<(u32, Line)>,
+    typing: Option<(Typed, Line)>,
+    /// What the router around the board is told.
+    wifi: Wifi,
+    /// The chip whose network is joined, to open its page then.
+    visits: Option<u32>,
+    /// An address that the browser is to open.
+    opens: Option<String>,
     grab: Option<Grab>,
     /// The button that is held down, and what is held in this pass.
     pressed: Option<usize>,
@@ -129,6 +146,9 @@ impl Default for Live {
             asks: None,
             wants_file: false,
             typing: None,
+            wifi: Wifi::default(),
+            opens: None,
+            visits: None,
             grab: None,
             pressed: None,
             holds: None,
@@ -391,14 +411,7 @@ impl App {
         let was_whole = self.sees_all();
         self.live.open = !self.live.open;
         if self.live.open {
-            self.checks.open = false;
-            if self.power.open {
-                self.power_up_or_not();
-            }
-            self.wanted.open = false;
-            if self.analyzer.open {
-                self.analyzer_or_not();
-            }
+            self.close_beside(Command::Live);
             self.drop_tool();
             self.select(Vec::new());
         } else {
@@ -483,6 +496,7 @@ impl App {
             felt: live.felt.clone(),
             folder: doc.path.parent().map(|p| p.to_owned()),
             programs: live.programs.clone(),
+            wifi: live.wifi.clone(),
         };
         live.table = Some(Table::new(start, &self.compute, self.wake.clone()));
     }

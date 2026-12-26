@@ -3,10 +3,11 @@
 
 use super::glass::Felt;
 use super::scope::{SPAN, Seen, Track};
+use super::wifi::Radio;
 use crate::app::Wake;
 use ecad_bench::{
-    Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Turning, Work,
-    all_pins, filled, programs_near, open_firmware,
+    Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Turning, Wifi, Work,
+    all_pins, filled, open_firmware, programs_near,
 };
 use ecad_board::{Board, NetId};
 use ecad_compute::Compute;
@@ -51,6 +52,10 @@ pub(crate) enum Order {
     Restart(u32),
     /// Types something to its serial port.
     Say(u32, String),
+    /// Changes the router around it.
+    Wifi(Wifi),
+    /// Lets this computer join the network that a chip opens.
+    Visit(u32),
     /// Seconds on the board for each second at the wall. 0 stops it.
     Pace(f64),
 }
@@ -71,6 +76,7 @@ pub(crate) struct Start {
     /// Where programs are looked for, and those that were chosen by hand.
     pub folder: Option<PathBuf>,
     pub programs: Vec<(Option<String>, PathBuf)>,
+    pub wifi: Wifi,
 }
 
 /// Something that was set, by its name.
@@ -129,6 +135,8 @@ pub struct Shown {
     pub clashes: Vec<(Vec<u32>, u8)>,
     /// What programs do wrong with chips, by their parts, as the ends of sentences.
     pub warnings: Vec<(u32, String)>,
+    /// What is on the air, if a chip uses Wi-Fi.
+    pub radio: Option<Radio>,
     /// Why it stopped.
     pub trouble: Option<String>,
 }
@@ -151,6 +159,7 @@ impl Shown {
             && self.feels == other.feels
             && self.motors == other.motors
             && self.warnings == other.warnings
+            && self.radio == other.radio
             && self.workers == other.workers
             && self.trouble == other.trouble
             && self
@@ -266,6 +275,7 @@ impl Runner {
         let (rest, most) = (bench.run(Work::Normal)?, bench.run(Work::Most)?);
         let story = bench.story(&rest, &most).ok();
         let mut live = bench.live(&rest, &most, story.as_ref())?;
+        live.set_wifi(start.wifi);
         for kept in &start.hands {
             let is_it = |h: &Hand| {
                 let part = h.part.map(|p| board.footprints[p as usize].reference());
@@ -409,6 +419,8 @@ impl Runner {
                 }
             }
             Order::Say(part, text) => self.live.say(part, text.as_bytes()),
+            Order::Wifi(settings) => self.live.set_wifi(settings),
+            Order::Visit(part) => drop(self.live.visit(Some(part))),
             Order::Pace(_) => {}
         }
     }
@@ -556,6 +568,12 @@ impl Runner {
             motors: live.motors(),
             clashes: live.clashes(),
             warnings: live.warnings(),
+            radio: live.has_wifi().then(|| Radio {
+                settings: live.wifi().clone(),
+                chips: live.wireless(),
+                networks: live.networks(),
+                wants: live.wanted().to_vec(),
+            }),
             trouble: None,
         }
     }

@@ -1,6 +1,6 @@
 //! The processors of a running board: their programs, and the text that they write and read.
 
-use super::Live;
+use super::{Live, Typed};
 use super::list::{GAP, STEP, head, hertz, note};
 use super::run::{Order, Worker};
 use crate::app::{App, Request};
@@ -37,6 +37,9 @@ impl App {
             let folder = self.doc.as_ref().and_then(|d| d.path.parent()).map(ToOwned::to_owned);
             self.requests.push(Request::ChooseProgram(folder));
         }
+        if let Some(address) = self.live.opens.take() {
+            self.requests.push(Request::Show(address.into()));
+        }
     }
 }
 
@@ -45,13 +48,13 @@ impl Live {
         self.open && self.typing.is_some()
     }
 
-    /// Takes what is typed to a processor.
+    /// Takes what is typed to a processor or about the router.
     pub(super) fn hear(&mut self, ui: &mut Ui) {
         if ui.blocked {
             return;
         }
-        let Some((part, line)) = &mut self.typing else { return };
-        let part = *part;
+        let Some((what, line)) = &mut self.typing else { return };
+        let what = *what;
         let typed = std::mem::take(&mut ui.input.text);
         if !typed.is_empty() {
             line.insert(&typed);
@@ -60,6 +63,7 @@ impl Live {
             match key {
                 Key::Escape => return self.typing = None,
                 Key::Enter => {
+                    let Typed::Say(part) = what else { return self.settle_wifi() };
                     let words = format!("{}\n", line.text());
                     *line = Line::new(String::new());
                     if let Some(table) = &self.table {
@@ -158,7 +162,7 @@ impl Live {
         *y += theme::BUTTON + GAP;
         self.mark(ui, format!("say to {name}"), field);
         let r = ui.sense(id(("say", name)), field);
-        let is_now = self.typing.as_ref().is_some_and(|t| t.0 == w.is.part);
+        let is_now = self.typing.as_ref().is_some_and(|t| t.0 == Typed::Say(w.is.part));
         let edge = if is_now { ui.light } else { theme::CONTROL };
         ui.frame(field, theme::SMALL_RADIUS, theme::FIELD, edge);
         let inner = field.inset(8.0, 0.0);
@@ -172,7 +176,7 @@ impl Live {
         let words = format!("Type to the serial port of {name}");
         ui.text(inner, Side::Left, &words, text(theme::SMALL, theme::QUIET));
         if r.clicked {
-            self.typing = Some((w.is.part, Line::new(String::new())));
+            self.typing = Some((Typed::Say(w.is.part), Line::new(String::new())));
         }
     }
 }

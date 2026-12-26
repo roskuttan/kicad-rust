@@ -816,6 +816,7 @@ dependencies = [
  "ecad-mend",
  "ecad-migrate",
  "ecad-neat",
+ "ecad-noise",
  "ecad-outline",
  "ecad-package",
  "ecad-paper",
@@ -912,6 +913,7 @@ dependencies = [
 name = "ecad-bench"
 version = "0.1.0"
 dependencies = [
+ "ecad-air",
  "ecad-board",
  "ecad-chips",
  "ecad-copper",

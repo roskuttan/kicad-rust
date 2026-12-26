@@ -76,6 +76,15 @@ impl Person {
         self.does(Event::Key(key));
     }
 
+    /// Clicks a button by its name.
+    pub fn clicks_button(&mut self, name: &str) {
+        self.wait(0.05);
+        let at = self.app.place_of_button(name).unwrap_or_else(|| panic!("there is no {name}"));
+        self.does(Event::Pointer(at));
+        self.does(Event::Press(Button::Left));
+        self.does(Event::Release(Button::Left));
+    }
+
     /// Ctrl and a letter.
     pub fn command(&mut self, letter: char) {
         self.does(Event::Mods(Mods { command: true, ..Mods::default() }));

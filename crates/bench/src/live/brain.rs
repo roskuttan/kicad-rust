@@ -5,7 +5,8 @@
 //! one sees. Then that one goes back to where both were together, and comes again with the new input.
 
 use super::ports::{Drive, Sense};
-use ecad_mcu::{Chip, Core, Firmware, Kept, Pin, Reference, Source, Stop};
+use ecad_mcu::{Chip, Core, Firmware, Frame, Kept, Pin, Reference, Source, Stop};
+use std::sync::Arc;
 
 /// A pin where something is simulated.
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +57,8 @@ pub(crate) struct Brain {
     pub core: Option<Core>,
     /// No other processor is on the board, so nothing comes as a surprise.
     pub is_alone: bool,
+    /// Which one it is on the board.
+    pub number: u32,
 }
 
 /// A program that runs.
@@ -112,6 +115,7 @@ impl Brain {
         let all = joints.chain(self.tied.iter().map(|t| t.0));
         let watched = all.fold(0, |all, pin| all | 1u128 << pin);
         let mut core = self.chip.start(firmware, self.quartz)?;
+        core.be_one_of(self.number);
         for j in &self.joints {
             core.set_level(j.pin, j.sense.is_high);
         }
@@ -301,6 +305,49 @@ impl Brain {
             run.go_back(core, now);
             core.hear(bytes);
         }
+    }
+
+    /// The frames that it sent over the air, by the time of the board.
+    pub fn sent(&mut self, now: f64) -> Vec<Frame> {
+        let (Some(run), Some(core)) = (&mut self.run, &mut self.core) else { return Vec::new() };
+        run.go_back(core, now);
+        if !self.is_alone && run.next.is_some() {
+            return Vec::new();
+        }
+        let mut all = core.sent();
+        all.iter_mut().for_each(|f| f.at += run.begun);
+        all
+    }
+
+    /// A frame is on its way to it.
+    pub fn catch(&mut self, now: f64, mut frame: Frame) {
+        if let (Some(run), Some(core)) = (&mut self.run, &mut self.core) {
+            run.go_back(core, now);
+            frame.at -= run.begun;
+            core.catch(frame);
+        }
+    }
+
+    /// Says who is near on the air.
+    pub fn near(&mut self, macs: &Arc<[[u8; 6]]>) {
+        if let Some(core) = &mut self.core {
+            core.meet(macs.clone());
+        }
+    }
+
+    pub fn has_radio(&self) -> bool {
+        self.core.as_ref().is_some_and(Core::has_radio)
+    }
+
+    /// Whether its program uses Wi-Fi now.
+    pub fn is_on_air(&self) -> bool {
+        let is_run = self.run.as_ref().is_some_and(|r| r.waits.is_none());
+        is_run && self.core.as_ref().is_some_and(Core::is_on_air)
+    }
+
+    /// Words in its memory that may be the password of a network with this name.
+    pub fn passwords(&self, name: &[u8]) -> Vec<String> {
+        self.core.as_ref().map_or(Vec::new(), |c| c.passwords(name))
     }
 
     /// Whether it does nothing but wait for something to wake it, and whether it is held in reset.
