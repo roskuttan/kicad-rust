@@ -19,9 +19,9 @@ use std::collections::HashMap;
 
 /// From here on, in nanohenries, a capacitor no longer helps with quick bursts. 0.1 A within 3 ns
 /// then takes a tenth of 3 V.
-const FAR: f64 = 9.0;
+pub(crate) const FAR: f64 = 9.0;
 /// The same for the input of a switching regulator, where amperes jump.
-const FAR_FOR_SWITCHING: f64 = 5.0;
+pub(crate) const FAR_FOR_SWITCHING: f64 = 5.0;
 /// A usual track to a supply pin, in millimetres.
 const WIDTH: f64 = 0.4;
 /// Copper around a hole and the hole itself.
@@ -29,24 +29,29 @@ const HOLE: f64 = 0.3;
 const PLATING: f64 = 0.02;
 
 /// A supply of a chip with its nearest capacitor.
-struct Rail {
-    net: NetId,
-    pin: PadRef,
-    is_switching: bool,
-    nearest: Option<Nearest>,
+pub(crate) struct Rail {
+    pub net: NetId,
+    pub pin: PadRef,
+    pub is_switching: bool,
+    pub nearest: Option<Nearest>,
 }
 
-struct Nearest {
+pub(crate) struct Nearest {
     /// Its pad on the supply.
-    pad: PadRef,
-    away: f64,
+    pub pad: PadRef,
+    pub away: f64,
     /// Of the loop, in nanohenries.
-    inductance: f64,
+    pub inductance: f64,
 }
 
 impl Nearest {
+    /// Whether that is too much, by more than the estimate can be off.
+    pub fn is_far(&self, is_switching: bool) -> bool {
+        self.excess(is_switching) > 1.1
+    }
+
     /// How many times more than is good.
-    fn excess(&self, is_switching: bool) -> f64 {
+    pub fn excess(&self, is_switching: bool) -> f64 {
         self.inductance / if is_switching { FAR_FOR_SWITCHING } else { FAR }
     }
 }
@@ -58,8 +63,10 @@ impl Advisor {
         let mut far: Vec<(f64, Rail)> = Vec::new();
         let mut without: Vec<Rail> = Vec::new();
         for rail in self.rails(board, &at) {
-            match rail.nearest.as_ref().map(|n| n.excess(rail.is_switching)) {
-                Some(excess) if excess > 1.0 => far.push((excess, rail)),
+            match &rail.nearest {
+                Some(n) if n.is_far(rail.is_switching) => {
+                    far.push((n.excess(rail.is_switching), rail));
+                }
                 Some(_) => {}
                 None => without.push(rail),
             }
@@ -129,7 +136,7 @@ impl Advisor {
     }
 
     /// The supplies of all chips on the board, as far as their capacitors are there as well.
-    fn rails(&self, board: &Board, at: &impl Fn(PadRef) -> Pt) -> Vec<Rail> {
+    pub(crate) fn rails(&self, board: &Board, at: &impl Fn(PadRef) -> Pt) -> Vec<Rail> {
         let mut out = Vec::new();
         // The capacitors on each supply, if all of them are on the board.
         let mut of_nets: HashMap<NetId, Option<Vec<PadRef>>> = HashMap::new();
@@ -196,7 +203,7 @@ impl Advisor {
     }
 
     /// The other pad of a capacitor, if that is on ground.
-    fn ground_pad(&self, part: u32) -> Option<PadRef> {
+    pub(crate) fn ground_pad(&self, part: u32) -> Option<PadRef> {
         let p = &self.roles.parts[part as usize];
         if p.kind != Kind::Capacitor || p.pads.len() != 2 {
             return None;
@@ -207,7 +214,7 @@ impl Advisor {
 
     /// The least inductance that the loop from a pin through a capacitor can have on this board.
     /// `across` is from one pad of the capacitor to the other.
-    fn loop_through(&self, supply: NetId, ends: [Pt; 2], across: f64) -> f64 {
+    pub(crate) fn loop_through(&self, supply: NetId, ends: [Pt; 2], across: f64) -> f64 {
         let stack = &self.lines.stack;
         let layers = &self.picture.layers;
         let away = mm(ends[0], ends[1]);
@@ -254,7 +261,7 @@ impl Advisor {
     }
 
     /// Moves the capacitor that is meant for a pin there, if it is still free to go.
-    fn move_nearer(&self, board: &Board, rail: &Rail, at: &impl Fn(PadRef) -> Pt) -> Option<Fix> {
+    pub(crate) fn move_nearer(&self, board: &Board, rail: &Rail, at: &impl Fn(PadRef) -> Pt) -> Option<Fix> {
         let kinds = [BondKind::HotLoop, BondKind::Decoupling];
         let is_for_this = |b: &&ecad_roles::Bond| {
             kinds.contains(&b.kind)

@@ -25,7 +25,7 @@
 - `lay.rs` (Shift M: place all parts, up to 3 layouts), `usual.rs` (Shift U: usual footprints; list of usual parts in the side panel), `mini.rs` (small drawings of boards), `hand.rs` (arrow keys move a cross or the selection, Ctrl to the next pin, Enter clicks).
 - Same key for the same idea in both halves: W wire and track, Shift W route all, T text, Shift L lock, Shift D arc.
 - The checks of `ecad-drc` are the stage "Check" on the way (PR 99).
-- Key `?` (and a button beside the selection's actions) says what a part, pin, track, via or button is and does here; pressed again it opens the lesson. On a track or via the reasons follow (`why.rs`, worked out in the background), each with a sign and, for a flaw, a button; what it would draw is on the board before. On an empty place of a board it judges all tracks and vias, marks the flaws and lists them; a click goes there. Words in `explain.rs` (from `ecad-roles`), window and lessons of commands in `asked.rs`. A new kind of thing or command needs its line there.
+- Key `?` (and a button beside the selection's actions) says what a part, pin, track, via or button is and does here; pressed again it opens the lesson. On a part, track or via the reasons follow (`why.rs`, worked out in the background), each with a sign and, for a flaw, a button; what it would draw is on the board before. On an empty place of a board it judges all parts, tracks and vias, marks the flaws and lists them; a click goes there. Words in `explain.rs` (from `ecad-roles`), window and lessons of commands in `asked.rs`. A new kind of thing or command needs its line there.
 
 ## Pictures
 - Example `shot` draws the window without a screen; `at X Y` is in points, also at scale 2.

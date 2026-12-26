@@ -173,10 +173,10 @@ ecad: tools for KiCad boards and schematics
       --drill-origin            measure from the board's drill and place origin
   ecad roles BOARD [SCHEMATIC]  what the parts and nets are for, and what belongs together
   ecad advice BOARD             tips about signals, power and noise
-  ecad why BOARD                what could be better on each track and via, and why, and how many
+  ecad why BOARD                what could be better on parts, tracks and vias, and why, and how many
                                 are fine
-  ecad why BOARD PLACE...       why the tracks and vias there are as they are: what they join, why
-                                they go that way, and why this wide; as in 120.5,80 or a net
+  ecad why BOARD PLACE...       why the things there are as they are: what they join or serve, why
+                                they go that way, and why this wide; as in R5, 120.5,80 or a net
   ecad arrange BOARD [-o FILE]  find the best places for the parts
       --route                   also route the best few, and take the one that comes out best
       --seconds NUMBER          stop routing then
