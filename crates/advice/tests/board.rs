@@ -238,9 +238,23 @@ fn does_not_judge_impedances_without_a_stack() {
     let mut d = Drawing::good();
     d.stack = "";
     d.copper[0] = track("/USB_D+", "F.Cu", 0.1, &[(10.0, 20.0), (90.0, 20.0)]);
-    let tip = only(&d.board());
-    assert_eq!((tip.key, tip.fix.is_none()), ("layer-stack", true));
+    let board = d.board();
+    let tip = only(&board);
+    assert_eq!(tip.key, "layer-stack");
     assert!(tip.says.starts_with("The right width of 2 fast tracks"), "{}", tip.says);
+    let left = tips(&fixed(&board, &tip));
+    assert!(left.iter().all(|t| t.key == "impedance"), "now they can be judged: {left:#?}");
+}
+
+#[test]
+fn a_stack_of_a_maker_can_be_taken() {
+    let mut d = Drawing::good();
+    d.stack = "";
+    let board = d.board();
+    let fixed = fixed(&board, &only(&board));
+    let stack = ecad_signal::Stack::of(&fixed);
+    assert_eq!(stack.known, ecad_signal::Known::Described);
+    assert!((stack.height() - 1.55).abs() < 0.06, "{}", stack.height());
 }
 
 #[test]
