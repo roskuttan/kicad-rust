@@ -8,6 +8,8 @@ Goal: very accurate, no LLM, one click without setup. Report numbers honestly, a
 - 12 KiCad demo boards, same router, connectors left in place: shorter tracks than the human placement on 10, all connected on 9. StickHub 1 of 226 open (human 0). RoyalBlue and Tiny Tapeout hit the time limit for both. Tables in PR 112 and 128.
 - Boards of professionals, made from their schematic alone: numbers in [whole-boards](whole-boards.md).
 - New boards are 1.6 times as large as their parts (`Options::room`), larger if that leaves something open, and smaller where that pays (up to 200 parts). People: around 1.8.
+- A new board is then cut back to its parts and 1.25 mm around them (`cut_back` in `frame.rs`), where no part stands at the edge. Holes in the corners come along if they have room, and places counted from the corner keep it. A connector, a resistor and an LED get 9 × 6 mm instead of 14 × 10. Boards with parts at all four edges stay as they were; multichannel_mixer went from 132 × 94 to 122 × 86 mm.
+- Logos and other parts that are only printed (`art.rs`) get a free place after the tracks: side by side if they can, near the edge, on the other side if theirs is full, never where an open mask would show copper of two nets. They may have a wished place too. Without room they stay where they were, and `build` says so.
 - Capacitors go under chips with a field of pins, on the back. Numbers for this and for smaller boards: [whole-boards](whole-boards.md).
 - Sockets: `edge.rs` finds the side that looks off the board. Example `edges` checks it on finished boards: of KiCad's own, 213 right, 26 wrong, 126 not found (these are mostly upright headers).
 - `unit.rs`: the two connectors of one plug-in module (same large drawing, same origin) and the connector in the cage of an optical module move as one part. M.2 cards lie over the board, if nobody drew its edge.
@@ -39,6 +41,8 @@ Goal: very accurate, no LLM, one click without setup. Report numbers honestly, a
 - Estimates only, quick: example `against_people -- BOARDS`. Length estimates are within about 2% of routed ones.
 - KiCad 11 `pcb drc` on the output: look only at errors between two different parts that moved.
 - StickHub is an outlier: its human layout has 116 overlapping courtyards and chips at 45 degrees. We keep courtyards legal and lose there.
+
+- Layouts are compared once their fast lines have their lengths (`with_lengths` in `trial.rs`, by `ecad-tune`). One where some cannot get them loses, and another is searched first, then a larger board.
 
 ## Who uses it
 - The window calls `arrange`, `adapt` and `old_tracks`; the EMC guide calls `place_near`.
