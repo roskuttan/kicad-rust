@@ -11,7 +11,6 @@
 //! moments, as a circuit of partial elements).
 
 use ecad_sim::Complex;
-use rayon::prelude::*;
 use std::f64::consts::{PI, TAU};
 
 pub const LIGHT: f64 = 2.997_924_58e8;
@@ -78,8 +77,6 @@ pub struct Cable {
     pub from: [f64; 2],
     pub to: Vector,
     pub radius: f64,
-    /// Of a ferrite around it, right at the board.
-    pub ohms: f64,
 }
 
 /// A piece of copper that holds a charge or carries a current.
@@ -99,7 +96,6 @@ struct Way {
     middle: Vector,
     /// As a vector with its length.
     along: Vector,
-    ohms: f64,
 }
 
 /// How things act on each other over a distance, at one frequency.
@@ -307,24 +303,6 @@ pub fn all_around(down: usize) -> Vec<Direction> {
     out
 }
 
-/// A board with its cables, ready for any frequency.
-pub struct Body {
-    sheet: Sheet,
-    cables: Vec<Cable>,
-}
-
-/// What waves from many directions do to the board, at one frequency.
-pub struct Lit {
-    pub hertz: f64,
-    pub directions: Vec<Direction>,
-    sheet: Sheet,
-    /// By cell and direction, in coulombs per square metre: on both sides together.
-    charges: Vec<Complex>,
-    /// By cell, direction, and x or y, in amperes per metre: on both sides together.
-    currents: Vec<[Complex; 2]>,
-    cells: Vec<Option<usize>>,
-}
-
 /// A piece of a track over the board, with what it carries.
 #[derive(Clone, Copy, Debug)]
 pub struct Driver {
@@ -342,15 +320,55 @@ pub struct Driver {
 /// Pieces of a cable, for each wavelength.
 const PIECES: f64 = 24.0;
 
-impl Body {
-    pub fn new(sheet: Sheet, cables: Vec<Cable>) -> Body {
-        Body { sheet, cables }
-    }
+/// The copper of a board at one frequency, ready for tracks and cables.
+pub struct Ground<'a> {
+    pub hertz: f64,
+    sheet: &'a Sheet,
+    directions: &'a [Direction],
+    reach: Reach,
+    /// What holds a charge, by the numbers of the rectangles.
+    nodes: Vec<Piece>,
+    cells: Vec<Option<usize>>,
+    ways: Vec<Way>,
+    factors: Factors,
+    /// What waves of one volt per metre do to each way, by direction.
+    waves: Vec<Complex>,
+}
 
-    /// All that holds a charge and all currents, the sheet first: the cells, their places in the list of
-    /// charges, the ways, and how many of those are flat.
-    fn pieces(&self, hertz: f64) -> (Vec<Piece>, Vec<Option<usize>>, Vec<Way>, usize) {
-        let s = &self.sheet;
+/// What tracks do to the copper under them.
+pub struct Push {
+    /// By way.
+    on: Vec<(usize, Complex)>,
+    /// By cell: what a charge there does to the tracks.
+    charges: Vec<(usize, Complex)>,
+    /// What they send by themselves, by direction.
+    free: Vec<Complex>,
+}
+
+/// A cable at one frequency.
+pub struct Wire {
+    nodes: Vec<Piece>,
+    ways: Vec<Way>,
+    /// The cell that it hangs on.
+    cell: usize,
+    /// How much of the current in each of its pieces flows in each way of the copper, with the other sign.
+    in_copper: Vec<Complex>,
+    /// What waves do to it, with what they do to the copper, by piece and direction.
+    waves: Vec<Complex>,
+}
+
+/// Cables that can be plugged in together.
+pub struct Harness {
+    wires: Vec<Wire>,
+    /// Where each of them begins in the matrix, and where the last one ends.
+    first: Vec<usize>,
+    /// The voltage along each piece that a current in each other one makes, also by way of the board.
+    matrix: Vec<Complex>,
+}
+
+impl<'a> Ground<'a> {
+    pub fn new(sheet: &'a Sheet, hertz: f64, directions: &'a [Direction]) -> Ground<'a> {
+        let s = sheet;
         let mut nodes = Vec::new();
         let mut cells = vec![None; s.is_copper.len()];
         for (i, _) in s.is_copper.iter().enumerate().filter(|c| *c.1) {
@@ -361,130 +379,36 @@ impl Body {
         let mut ways = Vec::new();
         for y in 0..s.count[1] {
             for x in 0..s.count[0] {
-                let Some(a) = cells[y * s.count[0] + x] else { continue };
+                let own = y * s.count[0] + x;
+                let Some(a) = cells[own] else { continue };
                 let middle = s.middle(x, y);
-                let (i, j) = (2 * x as i32 + 1, 2 * y as i32 + 1);
-                let goes_on = s.goes_on[y * s.count[0] + x];
-                if let Some(b) = (goes_on[0] && x + 1 < s.count[0]).then(|| cells[y * s.count[0] + x + 1]).flatten() {
-                    ways.push(Way {
-                        ends: [a, b],
-                        piece: Piece::Flat([i + 1, j]),
-                        middle: [middle[0] + s.cell[0] / 2.0, middle[1], 0.0],
-                        along: [s.cell[0], 0.0, 0.0],
-                        ohms: 0.0,
-                    });
-                }
-                if let Some(b) = (goes_on[1] && y + 1 < s.count[1]).then(|| cells[(y + 1) * s.count[0] + x]).flatten() {
-                    ways.push(Way {
-                        ends: [a, b],
-                        piece: Piece::Flat([i, j + 1]),
-                        middle: [middle[0], middle[1] + s.cell[1] / 2.0, 0.0],
-                        along: [0.0, s.cell[1], 0.0],
-                        ohms: 0.0,
-                    });
-                }
-            }
-        }
-        let flat = ways.len();
-        for c in &self.cables {
-            // It hangs on the nearest copper.
-            let far = |i: usize| {
-                let m = s.middle(i % s.count[0], i / s.count[0]);
-                (m[0] - c.from[0]).hypot(m[1] - c.from[1])
-            };
-            let nearest = (0..cells.len()).filter(|&i| cells[i].is_some()).min_by(|&a, &b| far(a).total_cmp(&far(b)));
-            let Some(cell) = nearest else { continue };
-            let at = s.middle(cell % s.count[0], cell / s.count[0]);
-            let start = [at[0], at[1], 0.0];
-            let way = minus(c.to, start);
-            let length = dot(way, way).sqrt();
-            let count = (length * hertz / LIGHT * PIECES).max(20.0).min(length / (4.0 * c.radius)).ceil();
-            let on = |part: f64| [0, 1, 2].map(|d| start[d] + part * way[d]);
-            let mut before = cells[cell].unwrap_or_default();
-            for i in 1..=count as usize {
-                let i = i as f64;
-                // The charge around each point, half a step to both sides.
-                nodes.push(Piece::Round(on((i - 0.5) / count), on(((i + 0.5) / count).min(1.0)), c.radius));
-                let (a, b) = (on((i - 1.0) / count), on(i / count));
-                ways.push(Way {
-                    ends: [before, nodes.len() - 1],
-                    piece: Piece::Round(a, b, c.radius),
-                    middle: on((i - 0.5) / count),
-                    along: minus(b, a),
-                    ohms: if i == 1.0 { c.ohms } else { 0.0 },
-                });
-                before = nodes.len() - 1;
-            }
-        }
-        (nodes, cells, ways, flat)
-    }
-
-    /// What waves of one volt per metre do to it.
-    pub fn lit(&self, hertz: f64, directions: &[Direction]) -> Lit {
-        let s = &self.sheet;
-        let (nodes, cells, ways, _) = self.pieces(hertz);
-        let omega = TAU * hertz;
-        let k = omega / LIGHT;
-        let reach = Reach::new(s, k);
-        let count = ways.len();
-        // Potentials for charges, and voltages for currents.
-        let mut acts = vec![ZERO; nodes.len() * nodes.len()];
-        for i in 0..nodes.len() {
-            for j in 0..=i {
-                let v = reach.between(&nodes[i], &nodes[j]);
-                acts[i * nodes.len() + j] = v;
-                acts[j * nodes.len() + i] = v;
-            }
-        }
-        let per_charge = J * Complex::from(-1.0 / (omega * 4.0 * PI * FARADS));
-        let per_current = J * Complex::from(omega * HENRIES / (4.0 * PI));
-        let mut matrix = vec![ZERO; count * count];
-        for (i, a) in ways.iter().enumerate() {
-            for (j, b) in ways.iter().enumerate().take(i + 1) {
-                let same = dot(a.along, b.along);
-                let mut v = if same == 0.0 { ZERO } else { per_current * scaled(reach.between(&a.piece, &b.piece), same) };
-                let act = |p: usize, q: usize| acts[a.ends[p] * nodes.len() + b.ends[q]];
-                v += per_charge * (act(1, 1) - act(1, 0) - act(0, 1) + act(0, 0));
-                matrix[i * count + j] = v;
-                matrix[j * count + i] = v;
-            }
-            matrix[i * count + i] += Complex::from(a.ohms);
-        }
-        let n = directions.len();
-        let mut right = Vec::with_capacity(count * n);
-        for w in &ways {
-            let one = |d: &Direction| scaled(cis(k * dot(d.from, w.middle)), dot(d.field, w.along));
-            right.extend(directions.iter().map(one));
-        }
-        let amps = Factors::new(count, matrix).solve(&right, n);
-        let flat = cells.iter().flatten().count();
-        let mut charges = vec![ZERO; flat * n];
-        let mut currents = vec![[ZERO; 2]; flat * n];
-        let area = s.cell[0] * s.cell[1];
-        let per = Complex::new(0.0, -1.0 / (omega * area));
-        for (i, w) in ways.iter().enumerate() {
-            let own = &amps[i * n..(i + 1) * n];
-            for (end, sign) in w.ends.iter().zip([-1.0, 1.0]) {
-                if *end < flat {
-                    charges[end * n..(end + 1) * n].iter_mut().zip(own).for_each(|(c, &a)| *c += scaled(a, sign) * per);
-                    if let Piece::Flat(_) = w.piece {
-                        // Each cell has half of what flows at both of its sides.
-                        let d = usize::from(w.along[0] == 0.0);
-                        let by = 0.5 / s.cell[1 - d];
-                        let to = &mut currents[end * n..(end + 1) * n];
-                        to.iter_mut().zip(own).for_each(|(c, &a)| c[d] += scaled(a, by));
+                for (d, step) in [(0, 1), (1, s.count[0])] {
+                    let is_last = [x, y][d] + 1 == s.count[d];
+                    if is_last || !s.goes_on[own][d] {
+                        continue;
                     }
+                    let Some(b) = cells[own + step] else { continue };
+                    let mut half = [2 * x as i32 + 1, 2 * y as i32 + 1];
+                    let mut at = [middle[0], middle[1], 0.0];
+                    let mut along = [0.0; 3];
+                    half[d] += 1;
+                    at[d] += s.cell[d] / 2.0;
+                    along[d] = s.cell[d];
+                    ways.push(Way { ends: [a, b], piece: Piece::Flat(half), middle: at, along });
                 }
             }
         }
-        Lit { hertz, directions: directions.to_vec(), sheet: s.clone(), charges, currents, cells }
+        let k = TAU * hertz / LIGHT;
+        let reach = Reach::new(s, k);
+        let matrix = voltages(&reach, TAU * hertz, (&nodes, &ways), (&nodes, &ways));
+        let factors = Factors::new(ways.len(), matrix);
+        let waves = lit(k, &ways, directions);
+        Ground { hertz, sheet, directions, reach, nodes, cells, ways, factors, waves }
     }
-}
 
-impl Lit {
     /// The cells around a point, with how much each counts.
     fn around(&self, at: [f64; 2]) -> Vec<(usize, f64)> {
-        let s = &self.sheet;
+        let s = self.sheet;
         let place = [0, 1].map(|d| ((at[d] - s.corner[d]) / s.cell[d] - 0.5).clamp(0.0, s.count[d] as f64 - 1.0));
         let low = place.map(|p| p.floor());
         let part = [place[0] - low[0], place[1] - low[1]];
@@ -497,62 +421,227 @@ impl Lit {
                 }
             }
         }
-        if out.is_empty() {
-            // Over a gap, the next copper there is.
-            let far = |i: usize| {
-                let m = s.middle(i % s.count[0], i / s.count[0]);
-                (m[0] - at[0]).hypot(m[1] - at[1])
-            };
-            let all = (0..self.cells.len()).filter_map(|i| Some((self.cells[i]?, far(i))));
-            out.extend(all.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(c, _)| (c, 1.0)));
-        }
+        // Over a gap, the next copper there is.
+        out.extend(if out.is_empty() { self.nearest(at).map(|c| (c, 1.0)) } else { None });
         let sum: f64 = out.iter().map(|o| o.1).sum();
         out.iter_mut().for_each(|o| o.1 /= sum);
         out
     }
 
-    /// The field far away that these make together, by direction, in volts: divided by the distance it is the
-    /// field there.
-    pub fn sent(&self, drivers: &[Driver]) -> Vec<Complex> {
-        let n = self.directions.len();
+    fn nearest(&self, at: [f64; 2]) -> Option<usize> {
+        let far = |i: usize| {
+            let m = self.sheet.middle(i % self.sheet.count[0], i / self.sheet.count[0]);
+            (m[0] - at[0]).hypot(m[1] - at[1])
+        };
+        let all = (0..self.cells.len()).filter_map(|i| Some((self.cells[i]?, far(i))));
+        all.min_by(|a, b| a.1.total_cmp(&b.1)).map(|n| n.0)
+    }
+
+    pub fn push(&self, drivers: &[Driver]) -> Push {
         let omega = TAU * self.hertz;
         let k = omega / LIGHT;
-        let mut sum = vec![ZERO; n];
+        let s = self.sheet;
+        // What charges and currents of each cell do to the tracks.
+        let mut on = vec![[ZERO; 3]; self.nodes.len()];
+        let mut free = vec![ZERO; self.directions.len()];
         for d in drivers {
             let middle = [0, 1].map(|i| (d.ends[0][i] + d.ends[1][i]) / 2.0);
             let along = [d.ends[1][0] - d.ends[0][0], d.ends[1][1] - d.ends[0][1], 0.0];
-            let near = self.around(middle);
-            if near.is_empty() {
-                continue;
-            }
             let up = if d.is_front { 1.0 } else { -1.0 };
             let side = cross([0.0, 0.0, up], along);
-            for (i, (sum, wave)) in sum.iter_mut().zip(&self.directions).enumerate() {
-                let mean = |of: &dyn Fn(usize) -> Complex| {
-                    near.iter().fold(ZERO, |a, &(c, w)| a + scaled(of(c * n + i), w))
-                };
+            let turn = J * Complex::from(omega);
+            // By the field that goes straight out of the copper, and by the one along it, across the track.
+            let (electric, magnetic) =
+                (turn * scaled(d.charge, d.height / d.permittivity), turn * scaled(d.current, HENRIES * d.height));
+            for (cell, w) in self.around(middle) {
+                // Half of all charges and currents are on each side of the copper.
+                on[cell][0] += scaled(electric, 0.5 * w / FARADS);
+                on[cell][1] += scaled(magnetic, 0.5 * w * along[0]);
+                on[cell][2] += scaled(magnetic, 0.5 * w * along[1]);
+            }
+            for (to, wave) in free.iter_mut().zip(self.directions) {
                 let phase = cis(k * dot(wave.from, [middle[0], middle[1], 0.0]));
-                // Straight out of the copper, and along the track.
-                let out = scaled(mean(&|c| self.charges[c]), 0.5 / FARADS) + scaled(phase, up * wave.field[2]);
-                let flows = mean(&|c| scaled(self.currents[c][0], along[0]) + scaled(self.currents[c][1], along[1]));
                 // The magnetic field of a wave is across its way and its electric field.
                 let own = cross(wave.field, wave.from).map(|v| v / (HENRIES * LIGHT));
-                let magnetic = scaled(flows, 0.5) - scaled(phase, dot(own, side));
-                let one = d.charge * scaled(out, d.height / d.permittivity)
-                    + d.current * scaled(magnetic, HENRIES * d.height);
-                *sum += J * scaled(one, omega);
+                *to += phase * (scaled(electric, up * wave.field[2]) - scaled(magnetic, dot(own, side)));
             }
         }
-        sum.iter().map(|&v| scaled(v, omega * HENRIES / (4.0 * PI))).collect()
+        let per = Complex::new(0.0, -1.0 / (omega * s.cell[0] * s.cell[1]));
+        let of = |w: &Way| {
+            // Each cell has half of what flows at both of its sides.
+            let d = usize::from(w.along[0] == 0.0);
+            let by = 0.5 / s.cell[1 - d];
+            let [a, b] = w.ends;
+            (on[b][0] - on[a][0]) * per + scaled(on[a][1 + d] + on[b][1 + d], by)
+        };
+        let ways = self.ways.iter().enumerate().map(|(i, w)| (i, of(w))).filter(|w| w.1 != ZERO).collect();
+        let charges = on.iter().enumerate().filter(|c| c.1[0] != ZERO).map(|(i, c)| (i, c[0] * per)).collect();
+        Push { on: ways, charges, free }
     }
 
-    /// The strongest of all directions.
-    pub fn most(&self, drivers: &[Driver]) -> f64 {
-        self.sent(drivers).iter().map(|v| v.magnitude()).fold(0.0, f64::max)
+    /// The field far away that each of them makes on the board without cables, by direction, in volts: divided by
+    /// the distance it is the field there.
+    pub fn alone(&self, pushes: &[Push]) -> Vec<Vec<Complex>> {
+        let (n, m, dirs) = (self.ways.len(), pushes.len(), self.directions.len());
+        // The same comes out if waves come from there, so the way with fewer questions is taken.
+        let mut right = vec![ZERO; n * m];
+        if m < dirs {
+            for (j, p) in pushes.iter().enumerate() {
+                p.on.iter().for_each(|&(i, v)| right[i * m + j] = v);
+            }
+            right = self.factors.solve(&right, m);
+        } else {
+            right = self.factors.solve(&self.waves, dirs);
+        }
+        let one = |(j, p): (usize, &Push)| {
+            let mut out = p.free.clone();
+            if m < dirs {
+                for i in 0..n {
+                    add(&mut out, right[i * m + j], &self.waves[i * dirs..(i + 1) * dirs]);
+                }
+            } else {
+                p.on.iter().for_each(|&(i, v)| add(&mut out, v, &right[i * dirs..(i + 1) * dirs]));
+            }
+            out
+        };
+        pushes.iter().enumerate().map(one).collect()
+    }
+
+    pub fn wire(&self, cable: &Cable) -> Option<Wire> {
+        let cell = self.nearest(cable.from)?;
+        let start = self.reach.middle(&self.nodes[cell]);
+        let way = minus(cable.to, start);
+        let length = dot(way, way).sqrt();
+        let count = (length * self.hertz / LIGHT * PIECES).max(20.0).min(length / (4.0 * cable.radius)).ceil();
+        let on = |part: f64| [0, 1, 2].map(|d| start[d] + part * way[d]);
+        let (mut nodes, mut ways) = (Vec::new(), Vec::new());
+        for i in 1..=count as usize {
+            // The charge around each point, half a step to both sides. The first place is the cell.
+            let at = i as f64;
+            nodes.push(Piece::Round(on((at - 0.5) / count), on(((at + 0.5) / count).min(1.0)), cable.radius));
+            let (a, b) = (on((at - 1.0) / count), on(at / count));
+            let piece = Piece::Round(a, b, cable.radius);
+            ways.push(Way { ends: [i - 1, i], piece, middle: on((at - 0.5) / count), along: minus(b, a) });
+        }
+        nodes.insert(0, self.nodes[cell]);
+        let omega = TAU * self.hertz;
+        let across = voltages(&self.reach, omega, (&self.nodes, &self.ways), (&nodes, &ways));
+        let in_copper = self.factors.solve(&across, ways.len());
+        let mut waves = lit(omega / LIGHT, &ways, self.directions);
+        let (n, dirs) = (ways.len(), self.directions.len());
+        for (i, by) in in_copper.chunks_exact(n).enumerate() {
+            for (j, &v) in by.iter().enumerate() {
+                add(&mut waves[j * dirs..(j + 1) * dirs], -v, &self.waves[i * dirs..(i + 1) * dirs]);
+            }
+        }
+        Some(Wire { nodes, ways, cell, in_copper, waves })
+    }
+
+    /// Some cables together, of which any can be plugged in.
+    pub fn harness(&self, wires: Vec<Wire>) -> Harness {
+        let omega = TAU * self.hertz;
+        let mut first = vec![0];
+        wires.iter().for_each(|w| first.push(first[first.len() - 1] + w.ways.len()));
+        let n = first[wires.len()];
+        let mut matrix = vec![ZERO; n * n];
+        for (i, a) in wires.iter().enumerate() {
+            let back = voltages(&self.reach, omega, (&a.nodes, &a.ways), (&self.nodes, &self.ways));
+            for (j, b) in wires.iter().enumerate() {
+                let own = voltages(&self.reach, omega, (&a.nodes, &a.ways), (&b.nodes, &b.ways));
+                let columns = b.ways.len();
+                for r in 0..a.ways.len() {
+                    let to = (first[i] + r) * n + first[j];
+                    let to = &mut matrix[to..to + columns];
+                    to.copy_from_slice(&own[r * columns..(r + 1) * columns]);
+                    let through = &back[r * self.ways.len()..(r + 1) * self.ways.len()];
+                    for (&v, by) in through.iter().zip(b.in_copper.chunks_exact(columns)) {
+                        add(to, -v, by);
+                    }
+                }
+            }
+        }
+        Harness { wires, first, matrix }
+    }
+
+    /// The same as [`Ground::alone`], which it needs, with some of the cables of a harness. Each of them has a
+    /// ferrite of so many ohms around it, right at the board.
+    pub fn wired(
+        &self,
+        harness: &Harness,
+        plugged: &[usize],
+        ohms: f64,
+        pushes: &[Push],
+        alone: &[Vec<Complex>],
+    ) -> Vec<Vec<Complex>> {
+        let all = harness.first[harness.wires.len()];
+        let own: Vec<usize> = plugged.iter().flat_map(|&w| harness.first[w]..harness.first[w + 1]).collect();
+        let (n, m) = (own.len(), pushes.len());
+        let mut matrix: Vec<Complex> = Vec::with_capacity(n * n);
+        own.iter().for_each(|&r| matrix.extend(own.iter().map(|&c| harness.matrix[r * all + c])));
+        let mut right = Vec::with_capacity(n * m);
+        for &w in plugged {
+            let wire = &harness.wires[w];
+            let columns = wire.ways.len();
+            let begins = right.len() / m.max(1);
+            matrix[begins * (n + 1)] += Complex::from(ohms);
+            right.resize(right.len() + columns * m, ZERO);
+            for (j, p) in pushes.iter().enumerate() {
+                // What flows away over the cable is missing where it begins.
+                let own = p.charges.iter().find(|c| c.0 == wire.cell).map_or(ZERO, |c| -c.1);
+                right[begins * m + j] += own;
+                for &(i, v) in &p.on {
+                    let by = &wire.in_copper[i * columns..(i + 1) * columns];
+                    by.iter().enumerate().for_each(|(r, &b)| right[(begins + r) * m + j] -= v * b);
+                }
+            }
+        }
+        let amps = Factors::new(n, matrix).solve(&right, m);
+        let dirs = self.directions.len();
+        let one = |(j, alone): (usize, &Vec<Complex>)| {
+            let mut out = alone.clone();
+            let waves = plugged.iter().flat_map(|&w| harness.wires[w].waves.chunks_exact(dirs));
+            waves.enumerate().for_each(|(r, waves)| add(&mut out, amps[r * m + j], waves));
+            out
+        };
+        alone.iter().enumerate().map(one).collect()
+    }
+
+    /// The strongest field of all directions, in volts, of what [`Ground::alone`] or [`Ground::wired`] gave.
+    pub fn most(&self, sent: &[Complex]) -> f64 {
+        TAU * self.hertz * HENRIES / (4.0 * PI) * sent.iter().map(|v| v.magnitude()).fold(0.0, f64::max)
     }
 }
 
-/// The same for many frequencies at once.
-pub fn lit_at(body: &Body, hertz: &[f64], directions: &[Direction]) -> Vec<Lit> {
-    hertz.par_iter().map(|&f| body.lit(f, directions)).collect()
+/// Adds so much of one to the other.
+fn add(to: &mut [Complex], by: Complex, from: &[Complex]) {
+    for (v, a) in to.iter_mut().zip(from) {
+        v.re += by.re * a.re - by.im * a.im;
+        v.im += by.re * a.im + by.im * a.re;
+    }
+}
+
+/// What waves of one volt per metre do to each way, by way and direction.
+fn lit(k: f64, ways: &[Way], directions: &[Direction]) -> Vec<Complex> {
+    let one = |w: &Way, d: &Direction| scaled(cis(k * dot(d.from, w.middle)), dot(d.field, w.along));
+    ways.iter().flat_map(|w| directions.iter().map(move |d| one(w, d))).collect()
+}
+
+/// The voltage along each way of the first ones that a current in each way of the others makes.
+fn voltages(reach: &Reach, omega: f64, first: (&[Piece], &[Way]), other: (&[Piece], &[Way])) -> Vec<Complex> {
+    let n = other.0.len();
+    let mut acts = Vec::with_capacity(first.0.len() * n);
+    first.0.iter().for_each(|a| acts.extend(other.0.iter().map(|b| reach.between(a, b))));
+    let per_charge = J * Complex::from(-1.0 / (omega * 4.0 * PI * FARADS));
+    let per_current = J * Complex::from(omega * HENRIES / (4.0 * PI));
+    let mut out = Vec::with_capacity(first.1.len() * other.1.len());
+    for a in first.1 {
+        let [from, to] = a.ends.map(|e| &acts[e * n..(e + 1) * n]);
+        out.extend(other.1.iter().map(|b| {
+            let [p, q] = b.ends;
+            let charges = per_charge * (to[q] - to[p] - from[q] + from[p]);
+            let same = dot(a.along, b.along);
+            if same == 0.0 { charges } else { charges + per_current * scaled(reach.between(&a.piece, &b.piece), same) }
+        }));
+    }
+    out
 }

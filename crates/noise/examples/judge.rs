@@ -4,7 +4,7 @@
 //! height, which is its width, too.
 
 use ecad_fields::{Area, Copper, Feed, Flat, Layer, Run};
-use ecad_noise::body::{Body, Cable, Driver, LIGHT, Sheet, all_around};
+use ecad_noise::body::{Cable, Driver, Ground, LIGHT, Sheet, all_around};
 use ecad_sim::Complex;
 use std::f64::consts::TAU;
 
@@ -62,9 +62,10 @@ fn main() {
         1.0 => (126.0, LIGHT),
         _ => (76.0, LIGHT / 3.08f64.sqrt()),
     };
-    let right = Cable { from: [0.05, 0.0], to: [0.55, 0.0, 0.0], radius: 5e-4, ohms: 0.0 };
-    let left = Cable { from: [-0.05, 0.0], to: [-0.55, 0.0, 0.0], radius: 5e-4, ohms: 0.0 };
-    let body = Body::new(Sheet::plain([-0.05, -0.02], [0.1, 0.04], [20, 8]), [right, left][..cables].to_vec());
+    let right = Cable { from: [0.05, 0.0], to: [0.55, 0.0, 0.0], radius: 5e-4 };
+    let left = Cable { from: [-0.05, 0.0], to: [-0.55, 0.0, 0.0], radius: 5e-4 };
+    let sheet = Sheet::plain([-0.05, -0.02], [0.1, 0.04], [20, 8]);
+    let directions = all_around(24);
     let one = Complex::from(1.0);
     for (i, far) in run.far().iter().enumerate() {
         let f = far.hertz;
@@ -92,7 +93,15 @@ fn main() {
                 }
             })
             .collect();
-        let own = body.lit(f, &all_around(24)).most(&drivers);
+        let ground = Ground::new(&sheet, f, &directions);
+        let push = [ground.push(&drivers)];
+        let mut sent = ground.alone(&push);
+        if cables > 0 {
+            let wires: Vec<_> = [right, left][..cables].iter().filter_map(|c| ground.wire(c)).collect();
+            let all: Vec<usize> = (0..wires.len()).collect();
+                sent = ground.wired(&ground.harness(wires), &all, 0.0, &push, &sent);
+        }
+        let own = ground.most(&sent[0]);
         println!(
             "{:5.0} MHz: fields {:6.1} dB, board as antenna {:6.1} dB ({:+.1}); back {:.3} calculated {:.3}",
             f / 1e6,

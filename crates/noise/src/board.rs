@@ -1,6 +1,6 @@
 //! All fast signals of a board, and how strong the field is that each of them makes 3 m away.
 
-use crate::body::{Body, Cable, Driver, Lit, Sheet, all_around};
+use crate::body::{Cable, Driver, Ground, Push, Sheet, Wire, all_around};
 use crate::limits;
 use crate::source::Source;
 use ecad_advice::Advisor;
@@ -13,6 +13,7 @@ use ecad_signal::Place;
 use ecad_sim::Complex;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How far away it is measured, in metres.
 const AWAY: f64 = 3.0;
@@ -326,48 +327,55 @@ impl Noise {
             each.par_iter().map(|&(i, t, sender)| ready(advisor, t, i, sender, &hertz)).collect();
 
         let plugs = plugs(advisor, board);
-        let cable = |p: &(u32, [f64; 2], [f64; 2]), long: f64, ohms: f64| Cable {
-            from: p.1,
-            to: [p.1[0] + p.2[0] * long, p.1[1] + p.2[1] * long, 0.0],
-            radius: RADIUS,
-            ohms,
+        let cable = |p: &(u32, [f64; 2], [f64; 2]), long: f64| {
+            let to = [p.1[0] + p.2[0] * long, p.1[1] + p.2[1] * long, 0.0];
+            Cable { from: p.1, to, radius: RADIUS }
         };
-        // What is tried: the setup, and the body with it. Ferrites only tell what they would help.
-        let mut tries: Vec<(Setup, bool, Vec<Cable>)> = vec![(Setup::Alone, false, Vec::new())];
-        for long in CABLES {
-            for (is_calm, ohms) in [(false, 0.0), (true, FERRITE)] {
-                tries.extend(plugs.iter().map(|p| (Setup::Cable(p.0), is_calm, vec![cable(p, long, ohms)])));
-                if plugs.len() > 1 {
-                    tries.push((Setup::All, is_calm, plugs.iter().map(|p| cable(p, long, ohms)).collect()));
-                }
-            }
+        // Each plug alone, and all of them together.
+        let mut tries: Vec<(Setup, Vec<usize>)> = plugs.iter().enumerate().map(|(i, p)| (Setup::Cable(p.0), vec![i])).collect();
+        if plugs.len() > 1 {
+            tries.push((Setup::All, (0..plugs.len()).collect()));
         }
         let fine = if up_to > HIGH { Some(sheet(advisor, board, CELLS[1])?) } else { None };
-        let mut jobs: Vec<(usize, usize)> = Vec::new();
-        for f in 0..hertz.len() {
-            jobs.extend((0..if f < low { tries.len() } else { 1 }).map(|t| (f, t)));
-        }
-        let done = std::sync::atomic::AtomicUsize::new(0);
+        let done = AtomicUsize::new(0);
         let directions = all_around(12);
-        let far = |lit: &Lit, drivers: &[Driver]| lit.most(drivers) / AWAY * FLOOR;
+        // What each signal makes at one frequency: the setup, whether there is a ferrite, and the fields.
+        let at_one = |f: usize, ready: &[&[Driver]]| -> Option<Vec<(Setup, bool, Vec<f64>)>> {
+            let sheet = if f < low { &coarse } else { fine.as_ref()? };
+            let ground = Ground::new(sheet, hertz[f], &directions);
+            let pushes: Vec<Push> = ready.iter().map(|r| ground.push(r)).collect();
+            let far = |sent: Vec<Vec<Complex>>| sent.iter().map(|s| ground.most(s) / AWAY * FLOOR).collect();
+            let alone = ground.alone(&pushes);
+            let mut out = Vec::new();
+            for long in CABLES.iter().filter(|_| f < low) {
+                let wires: Vec<Wire> = plugs.iter().filter_map(|p| ground.wire(&cable(p, *long))).collect();
+                let harness = ground.harness(wires);
+                for (setup, own) in &tries {
+                    for ohms in [0.0, FERRITE] {
+                        let sent = ground.wired(&harness, own, ohms, &pushes, &alone);
+                        out.push((setup.clone(), ohms > 0.0, far(sent)));
+                    }
+                }
+            }
+            out.push((Setup::Alone, false, far(alone)));
+            Some(out)
+        };
         // The largest ones first, so that no processor waits for them at the end.
-        jobs.reverse();
-        let found: Vec<((usize, usize), Vec<f64>)> = jobs
+        let order: Vec<usize> = (0..hertz.len()).rev().collect();
+        let found: Vec<(usize, Vec<(Setup, bool, Vec<f64>)>)> = order
             .par_iter()
             .with_max_len(1)
-            .filter_map(|&(f, t)| {
-                let count = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if !goes_on(count as f64 / jobs.len() as f64) {
+            .filter_map(|&f| {
+                let count = done.fetch_add(1, Ordering::Relaxed);
+                if !goes_on(count as f64 / hertz.len() as f64) {
                     return None;
                 }
-                let sheet = if f < low { &coarse } else { fine.as_ref()? };
-                let lit = Body::new(sheet.clone(), tries[t].2.clone()).lit(hertz[f], &directions);
-                Some(((f, t), ready.iter().map(|r| far(&lit, &r.drivers[f])).collect()))
+                let drivers: Vec<&[Driver]> = ready.iter().map(|r| &*r.drivers[f]).collect();
+                Some((f, at_one(f, &drivers)?))
             })
             .collect();
         let mut sends: Vec<[Sends; 2]> = vec![Default::default(); ready.len()];
-        for ((f, t), values) in &found {
-            let (setup, is_calm, _) = &tries[*t];
+        for (f, setup, is_calm, values) in found.iter().flat_map(|(f, all)| all.iter().map(move |(s, c, v)| (f, s, c, v))) {
             for (s, &v) in sends.iter_mut().zip(values) {
                 let to = s[usize::from(*is_calm)].entry(setup.clone()).or_insert_with(|| vec![0.0; hertz.len()]);
                 to[*f] = to[*f].max(v);
@@ -395,13 +403,13 @@ impl Noise {
         signals.par_iter_mut().for_each(|s| {
             let f = hertz.partition_point(|&h| h < s.worst.hertz).min(hertz.len() - 1);
             let Some(r) = ready.iter().find(|r| r.from == s.from && talks[r.talk].nets() == s.nets) else { return };
-            let t = tries.iter().position(|t| t.0 == s.worst.setup && !t.1).unwrap_or(0);
-            let sheet = if f < low { &coarse } else { fine.as_ref().unwrap_or(&coarse) };
-            let lit = Body::new(sheet.clone(), tries[t].2.clone()).lit(hertz[f], &directions);
             let none = Complex::from(0.0);
             let volts: Vec<Driver> = r.drivers[f].iter().map(|d| Driver { current: none, ..*d }).collect();
             let amps: Vec<Driver> = r.drivers[f].iter().map(|d| Driver { charge: none, ..*d }).collect();
-            s.by = [volts, amps].map(|d| decibels(far(&lit, &d) * s.source.part(s.worst.hertz, 1.0)));
+            let all = at_one(f, &[&volts, &amps]).unwrap_or_default();
+            let own = all.iter().filter(|a| a.0 == s.worst.setup && !a.1);
+            let most = own.fold([0.0f64; 2], |m, a| [m[0].max(a.2[0]), m[1].max(a.2[1])]);
+            s.by = most.map(|m| decibels(m * s.source.part(s.worst.hertz, 1.0)));
         });
         signals.sort_by(|a, b| b.worst.over().total_cmp(&a.worst.over()));
 
