@@ -55,12 +55,15 @@ struct Room {
     outline: PolySet,
     bounds: Rect,
     shrunk: OnceLock<Shape>,
+    /// Its copper on each of its layers. That of a plane takes long to get ready.
+    copper: Vec<(Layer, OnceLock<Shape>)>,
 }
 
 impl Room {
     fn new(z: &Zone) -> Room {
         let outline = outline(&z.outline);
-        Room { bounds: outline.bounds(), outline, shrunk: OnceLock::new() }
+        let copper = z.layers.iter().map(|l| (l, OnceLock::new())).collect();
+        Room { bounds: outline.bounds(), outline, shrunk: OnceLock::new(), copper }
     }
 }
 
@@ -162,6 +165,15 @@ impl<'a> Places<'a> {
         self.shrunk(area).is_some_and(|a| a.touches(shape, 0))
     }
 
+    fn copper_reaches(&self, area: NodeId, z: &Zone, layer: Layer) -> bool {
+        let copper = || Shape::Area(poured(z, layer).into());
+        let known = self.rooms.get(&z.node).filter(|_| !self.is_new(z.node));
+        match known.and_then(|r| r.copper.iter().find(|c| c.0 == layer)) {
+            Some((_, known)) => self.reaches(area, known.get_or_init(copper)),
+            None => self.reaches(area, &copper()),
+        }
+    }
+
     fn footprint_in_area(&self, f: &Footprint, area: NodeId, layers: LayerSet) -> bool {
         let sides = [Layer::F_CU, Layer::B_CU].map(|s| Some((side(s), self.courtyard(f, s)?)));
         sides.iter().flatten().all(|(_, c)| c.is_good)
@@ -209,8 +221,7 @@ impl Shapes for Places<'_> {
             }
             Item::Zone(..) if !self.is_near(item, node, Layer::F_CU, &room.bounds) => false,
             Item::Zone(_, z) if poured_only => layers.iter().any(|l| {
-                let copper = || Shape::Area(poured(z, l).into());
-                ask(Test::CopperInArea, Some(l), &|| self.reaches(zone.node, &copper()))
+                ask(Test::CopperInArea, Some(l), &|| self.copper_reaches(zone.node, z, l))
             }),
             Item::Zone(..) => {
                 ask(Test::InArea, None, &|| self.reaches(zone.node, &self.room_or_shape(item, None)))

@@ -302,6 +302,73 @@ impl Mesh {
         f64::from(self.squares[square as usize].side) * self.step / f64::from(MM)
     }
 
+    /// How wide the copper is around each square, in millimetres, up to about `most`.
+    pub fn widths(&self, most: f64) -> Vec<f32> {
+        // How much of the way across and down through each square is copper. What its neighbours
+        // share with it tells that.
+        let mut parts = vec![[0_f32; 2]; self.squares.len()];
+        let mut counts = vec![[0_u8; 2]; self.squares.len()];
+        for &(a, b, value) in self.links.iter().filter(|l| l.2 > 0.0) {
+            let (one, other) = (self.squares[a as usize], self.squares[b as usize]);
+            let is_beside = other.x >= one.x + one.side || one.x >= other.x + other.side;
+            for (n, s) in [(a, one), (b, other)] {
+                if s.side == 1 && one.side == other.side {
+                    parts[n as usize][usize::from(is_beside)] += value as f32;
+                    counts[n as usize][usize::from(is_beside)] += 1;
+                }
+            }
+        }
+        for ((part, count), s) in parts.iter_mut().zip(&counts).zip(&self.squares) {
+            for way in 0..2 {
+                // With nothing beside it, copper goes all the way through.
+                let is_full = s.side > 1 || count[way] == 0;
+                part[way] = if is_full { 1.0 } else { part[way] / f32::from(count[way]) };
+            }
+        }
+        let limit = (most / self.step()) as f32;
+        let ways = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, y)| self.runs(&parts, x, y, limit));
+        let own = |n: usize| {
+            let s = self.squares[n];
+            let middle = (s.y + s.side / 2) as usize * self.wide + (s.x + s.side / 2) as usize;
+            let [across, down] = [0, 1]
+                .map(|w| ways[2 * w][middle] + ways[2 * w + 1][middle] - parts[n][w])
+                .map(|cells| f64::from(cells.max(0.05)) * self.step());
+            // Of a strip at any angle, seen across and down.
+            (across * down / across.hypot(down)) as f32
+        };
+        (0..self.squares.len()).map(own).collect()
+    }
+
+    /// How much copper there is in a row, from each of the smallest squares on in a direction, up to
+    /// a limit. `parts` is what each square has of it across and down.
+    fn runs(&self, parts: &[[f32; 2]], dx: i32, dy: i32, limit: f32) -> Vec<f32> {
+        let (wide, high) = (self.wide as i32, self.high as i32);
+        let way = usize::from(dy != 0);
+        let mut out = vec![0_f32; self.owner.len()];
+        let mut row = |y: i32| {
+            let mut square = |x: i32| {
+                let at = (y * wide + x) as usize;
+                let Some(part) = parts.get(self.owner[at] as usize) else { return };
+                let (nx, ny) = (x + dx, y + dy);
+                let is_inside = (0..wide).contains(&nx) && (0..high).contains(&ny);
+                let next = if is_inside { out[(ny * wide + nx) as usize] } else { 0.0 };
+                out[at] = (next + part[way]).min(limit);
+            };
+            // Those that are looked at must be done already.
+            if dx > 0 {
+                (0..wide).rev().for_each(&mut square);
+            } else {
+                (0..wide).for_each(&mut square);
+            }
+        };
+        if dy > 0 {
+            (0..high).rev().for_each(&mut row);
+        } else {
+            (0..high).for_each(&mut row);
+        }
+        out
+    }
+
     /// The squares whose middle lies under a shape.
     pub fn under(&self, shape: &Shape) -> Vec<u32> {
         let Rect { min, max } = shape.bounds();
@@ -457,6 +524,30 @@ mod tests {
         marks.extend(along(at(length, -half), at(length, half)));
         let mesh = Mesh::new(&copper, step, &marks);
         ohms(&mesh, &[contact(-9.0, 0.0), contact(length, length + 9.0)])
+    }
+
+    /// Strips narrower and wider than the squares.
+    #[test]
+    fn widths_of_strips() {
+        for width in [0.12, 0.3, 0.5, 1.3] {
+            for degrees in [0.0_f64, 30.0, 45.0, 80.0] {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let turned = |x: f64, y: f64| (x * cos - y * sin, x * sin + y * cos);
+                let half = width / 2.0;
+                let corners = [(0.0, -half), (30.0, -half), (30.0, half), (0.0, half)];
+                let mesh = Mesh::new(&sheet(&corners.map(|c| turned(c.0, c.1))), 250_000, &[]);
+                let widths = mesh.widths(12.0);
+                // As currents flow: by how much of them each square carries.
+                let all: f64 = mesh.links.iter().map(|l| l.2).sum();
+                let sum = mesh.links.iter().map(|l| {
+                    let mean = f64::from(widths[l.0 as usize] + widths[l.1 as usize]) / 2.0;
+                    l.2 * mean
+                });
+                let found = sum.sum::<f64>() / all;
+                // Slanted ones that are narrower than the squares seem wider than they are.
+                assert!((0.98..1.5).contains(&(found / width)), "{width} {degrees}: {found}");
+            }
+        }
     }
 
     #[test]
