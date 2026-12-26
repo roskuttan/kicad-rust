@@ -383,7 +383,7 @@ impl App {
             let mut place = title;
             place.w -= 28.0;
             if let Some(s) = &card.title_set {
-                let w = self.ui.width(&card.title, style).clamp(24.0, place.w) + 12.0;
+                let w = self.ui.width(&card.title, style).min(place.w).max(24.0) + 12.0;
                 let spot = Area::new(place.x - 6.0, place.y, w, place.h);
                 if self.live(spot, "title") {
                     begin = Some((s.clone(), spot));

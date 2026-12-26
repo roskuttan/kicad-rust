@@ -54,11 +54,11 @@ pub(crate) struct Again {
 }
 
 /// What came of it.
-struct Outcome {
+pub(crate) struct Outcome {
     /// Said until the board changes.
-    version: usize,
-    facts: String,
-    is_ready: bool,
+    pub version: usize,
+    pub facts: String,
+    pub is_ready: bool,
 }
 
 #[derive(Default)]
@@ -70,7 +70,7 @@ pub(crate) struct Whole {
     /// So it is once a footprint was chosen for a part that has no usual one. So many had none.
     asks: Option<usize>,
     running: Option<Running>,
-    outcome: Option<Outcome>,
+    pub outcome: Option<Outcome>,
     /// The versions of the board that we made, up to the present one, and what each was made of.
     made: Vec<(usize, Again)>,
 }
@@ -95,7 +95,7 @@ fn lacks_footprint(c: &Component) -> bool {
     c.footprint.is_empty() && !c.dnp
 }
 
-fn facts(board: &Board, layers: Option<&str>, unit: crate::facts::Unit) -> String {
+pub(crate) fn facts(board: &Board, layers: Option<&str>, unit: crate::facts::Unit) -> String {
     let (w, h) = board_area(board, CURVES).area.bounds().size();
     // Nobody needs to know a board's size to the nanometre.
     let tidy = |nm: i64| ((nm + 50_000) / 100_000 * 100_000) as i32;

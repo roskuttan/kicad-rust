@@ -53,7 +53,7 @@ fn at_start(story: &Story, course: &Course) -> View {
         let mut all = story.times.iter().zip(&course.volts).rev().filter(|(t, _)| **t < end);
         1.4 * all.find(|(_, v)| is_off(**v)).map_or(end, |(t, _)| *t)
     };
-    let to = until.clamp(1e-5, end);
+    let to = until.max(1e-5).min(end);
     let mut far = course.peak.abs().max(course.rest.abs());
     // What a part takes is only of interest if it is near.
     if let Some((_, limit)) = course.weakest.filter(|w| w.1 < 1.5 * far) {
