@@ -25,8 +25,8 @@ Goal: any chip does its work on the running board, not only those with a program
 - A whole board, made with `ecad make` from a schematic and run with a program: L298N with a load, ACS712, LM35 behind an MCP6001, LM4040 as reference, MAX811 at the reset, PC817, ULN2003A with a relay, MAX485, A1101. The program reads 25.0 °C for 25 and 59.8 for 60, and 0.41 A through 22 Ω at 90 % of 12 V less the loss of the L298. It runs 1.25 times faster than real time.
 
 ## Known gaps
-- Few of these yet: analog switches (20 of 174), ADCs (12 of 189) and DACs (1 of 156), LED drivers (26 of 131), battery chips (67 of 159), character displays (4 of 125), audio amplifiers (18 of 107), light sensors, step motor drivers with step and direction, USB to serial.
-- Motors are only a load and don't turn. Relays have no kick of the coil and contacts that don't bounce. The filter pin of an ACS712 does nothing.
+- Few of these yet: analog switches (20 of 174), ADCs (12 of 189) and DACs (1 of 156), LED drivers (26 of 131), battery chips (67 of 159), character displays (4 of 125), audio amplifiers (18 of 107), light sensors, USB to serial.
+- Relays have no kick of the coil and contacts that don't bounce. The filter pin of an ACS712 does nothing.
 - 3.3 V at an input that asks for more is only told by not working.
 
 ## Ready power modules
@@ -38,7 +38,7 @@ Goal: any chip does its work on the running board, not only those with a program
 
 ## Next
 One model for each kind of chip, filled from its data sheet: amplifiers, resets, drivers, switches, converters and logic still use the tables here.
-Then motors, servos and step motors that turn, with the drivers for them; seven-segment digits; the libraries above, the largest first.
+Then seven-segment digits; the libraries above, the largest first.
 
 ## Figures from data sheets
 - The part library writes the figures, `crates/library/data/facts.txt` (see [part-library](part-library.md)); `crates/bench/src/figures.rs` decides what a kind of chip does with them. No figure goes into the tables here by hand where a sheet gives it. Only sheets that programs may read, or that a person drops in.

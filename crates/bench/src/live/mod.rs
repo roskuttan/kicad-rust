@@ -12,6 +12,7 @@ mod formula;
 mod hands;
 mod logic;
 mod mark;
+mod motor;
 mod ports;
 mod web;
 mod wired;
@@ -21,6 +22,7 @@ pub use find::{is_program, programs_near};
 pub use hands::Touch;
 pub(crate) use wired::is_known as is_wired;
 pub use mark::{Likeness, Mark};
+pub use motor::{Sort, Turning};
 pub use ecad_chips::{Edge, Feel, Screen};
 pub use ports::Drive;
 
@@ -41,6 +43,7 @@ use ecad_roles::{Kind, NetKind, PadRef};
 use ecad_schematic::PinKind;
 use ecad_sim::{Method, Simulation};
 use ecad_spice::{Dialect, Netlist};
+use motor::Spin;
 use ports::{Input, Place, Scale, Sense};
 use web::{Far, Link, Web};
 use world::{Device, Host, Traced, World};
@@ -230,28 +233,29 @@ pub struct Live {
     /// The place of the voltage of each net.
     nets: Vec<Option<usize>>,
     watched: Vec<Option<usize>>,
-    /// Whether a net is a supply, and the coils of the cables.
+    /// Whether a net is a supply, and the coils of the cables and the capacitors at supplies.
     supplies: Vec<bool>,
-    coils: Vec<usize>,
+    calm: Vec<usize>,
     trace: Trace,
     /// How near to the real ones its parts are, without the processors.
     marks: Vec<Mark>,
     /// What parts feel that aren't devices with a program of their own, and the resistor for it.
     feels: Vec<(u32, Feel, usize)>,
+    spins: Vec<Spin>,
 }
 
 impl Bench<'_> {
     /// Puts the board on the table. It is plugged in at once. `story` tells what its regulators wait
     /// for, if it is there.
     pub fn live(&self, rest: &State, most: &State, story: Option<&Story>) -> Result<Live, String> {
-        let plan = Plan::new(self, &self.wakers(rest));
+        let plan = Plan::new(self, rest, &self.wakers(rest));
         let text = self.live_text(&plan, rest, most, story);
         Live::new(self, plan, &text)
     }
 
     /// The circuit of the running board, as text for the simulator. All contacts are as at the start.
     pub fn live_as_spice(&self, rest: &State, most: &State, story: Option<&Story>) -> String {
-        self.live_text(&Plan::new(self, &self.wakers(rest)), rest, most, story)
+        self.live_text(&Plan::new(self, rest, &self.wakers(rest)), rest, most, story)
     }
 
     fn live_text(&self, plan: &Plan, rest: &State, most: &State, story: Option<&Story>) -> String {
@@ -345,10 +349,21 @@ impl Live {
                 *node = nodes[*node];
             }
         }
-        let nets = (0..bench.board.nets.len()).map(node).collect();
+        let nets: Vec<Option<usize>> = (0..bench.board.nets.len()).map(node).collect();
         let light = |l: &Lamp| Light { part: l.part, colour: l.colour, amps: 0.0, peak: 0.0 };
         let inputs = bench.inputs.iter();
-        let coils = inputs.filter_map(|i| circuit.element(&format!("l{}", i.element))).collect();
+        let coils = inputs.filter_map(|i| circuit.element(&format!("l{}", i.element)));
+        let supplies: Vec<bool> =
+            bench.roles.nets.iter().map(|n| n.kind == NetKind::Supply).collect();
+        let rails: Vec<usize> =
+            nets.iter().zip(&supplies).filter(|n| *n.1).filter_map(|n| *n.0).chain([0]).collect();
+        let is_rail = |node: usize| rails.contains(&node);
+        let banks = (0..).map_while(|i| {
+            Some([circuit.element(&format!("cb{i}"))?, circuit.element(&format!("rb{i}"))?])
+        });
+        let banks = banks
+            .filter(|[c, r]| is_rail(circuit.ends(*c)[0]) && is_rail(circuit.ends(*r)[1]));
+        let calm: Vec<usize> = Iterator::chain(coils, banks.map(|b| b[0])).collect();
         let told = plan.pins.iter().map(|p| Told::Is(plan.outputs[p.output].now)).collect();
         for device in &mut plan.devices {
             device.pins.iter_mut().flatten().chain(&mut device.power).for_each(place);
@@ -370,6 +385,14 @@ impl Live {
         let shining = world.devices.iter().filter(|d| d.act.light().is_some());
         let dark = |d: &Device| Light { part: d.part, colour: [255; 3], amps: 0.0, peak: 0.0 };
         lights.extend(shining.map(dark));
+        let spins = plan.motors.into_iter().map(|m| Spin::new(m, &circuit).ok_or("a motor got lost"));
+        let spins: Vec<Spin> = spins.collect::<Result<_, _>>()?;
+        let mut circuit = circuit;
+        spins.iter().for_each(|s: &Spin| s.calm(&mut circuit));
+        for s in &plan.steppers {
+            let own = ["e0", "e1", "g"].map(|k| circuit.element(&format!("cst{}{k}", s.part)));
+            own.into_iter().flatten().for_each(|e| circuit.bear(e, UNSEEN));
+        }
         let mut live = Live {
             lights,
             told,
@@ -380,10 +403,11 @@ impl Live {
             free: plan.pins,
             nets,
             watched: Vec::new(),
-            supplies: bench.roles.nets.iter().map(|n| n.kind == NetKind::Supply).collect(),
-            coils,
+            supplies,
+            calm,
             trace: Trace::default(),
             marks: plan.marks,
+            spins,
         };
         live.watch(&[]);
         for k in 0..live.handles.len() {
@@ -436,6 +460,11 @@ impl Live {
                 self.host.circuit.set(*a, ohms * part);
                 self.host.circuit.set(*b, ohms * (1.0 - part));
                 handle.value = value;
+            }
+            Moves::Motor(k) => {
+                handle.value = f64::from(u8::from(value >= 0.5));
+                self.spins[*k].is_in = value >= 0.5;
+                self.spins[*k].tell(&mut self.host.circuit);
             }
             Moves::Contacts(outputs) => {
                 let is_on = value >= 0.5;
@@ -541,6 +570,11 @@ impl Live {
                 (mark.like, mark.says) = (Likeness::Near, format!("the program uses what is missing: {misses}"));
             }
         }
+        let is_missing = |m: &Mark| {
+            let mut own = self.host.world.devices.iter().filter(|d| d.part == m.part);
+            own.any(|d| !d.act.is_there())
+        };
+        all.retain(|m| !is_missing(m));
         all.sort_by_key(|m| m.part);
         all
     }
@@ -549,7 +583,8 @@ impl Live {
     pub fn feels(&self) -> Vec<(u32, Feel)> {
         let devices = self.host.world.devices.iter();
         let own = devices.flat_map(|d| d.act.feels().into_iter().map(|f| (d.part, f)));
-        own.chain(self.feels.iter().map(|f| (f.0, f.1))).collect()
+        let own = own.chain(self.feels.iter().map(|f| (f.0, f.1)));
+        own.chain(self.spins.iter().flat_map(|s| s.motor.feels().map(|f| (s.motor.part, f)))).collect()
     }
 
     /// Changes what a sensor feels, by its place in [`Live::feels`].
@@ -569,7 +604,26 @@ impl Live {
         if let Some((_, feel, element)) = self.feels.get_mut(left) {
             feel.value = value.clamp(feel.least, feel.most);
             self.host.circuit.set(*element, feel.value - feel.least + 1.0);
+            return;
         }
+        left -= self.feels.len();
+        if let Some(spin) = self.spins.get_mut(left / 4) {
+            spin.motor.feel(left % 4, value);
+            spin.tell(&mut self.host.circuit);
+        }
+    }
+
+    /// The motors on the board and at its plugs, as they turned since [`Live::run`] was last called.
+    pub fn motors(&self) -> Vec<Turning> {
+        let now = self.time();
+        let of = |d: &Device| {
+            let turns = d.act.turned(now)? / 360.0;
+            let amps = d.act.amps(now);
+            let (part, sort) = (d.part, Sort::Servo);
+            Some(Turning { part, sort, speed: 0.0, turns, amps, lost: 0, is_stuck: false })
+        };
+        let servos = self.host.world.devices.iter().filter_map(of);
+        self.spins.iter().map(|s| s.turning(now)).chain(servos).collect()
     }
 
     /// Chips on the same bus that answer to the same address, and that address. A program can't
@@ -587,9 +641,17 @@ impl Live {
     }
 
     /// What programs do wrong with chips, as the ends of sentences that begin with their names.
-    pub fn warnings(&self) -> Vec<(u32, &'static str)> {
+    pub fn warnings(&self) -> Vec<(u32, String)> {
         let devices = self.host.world.devices.iter();
-        devices.filter_map(|d| Some((d.part, d.act.warns()?))).collect()
+        let devices = devices.filter_map(|d| Some((d.part, d.act.warns()?.to_owned())));
+        // Its transistors would have to take what the coils still hold.
+        let open = |s: &Spin| s.motor.open.clone();
+        let mut open: Vec<u32> = self.spins.iter().flat_map(open).collect();
+        open.sort_unstable();
+        open.dedup();
+        let says = "has no diodes in it against the kick of a motor, and there are none at its outputs. \
+                    Without two at each it breaks sooner or later";
+        devices.chain(open.into_iter().map(|p| (p, says.to_owned()))).collect()
     }
 
     /// What the displays on the board show, by their parts.
@@ -643,8 +705,8 @@ impl Live {
         let own = own.filter(|n| self.host.world.is_own(*n)).collect();
         self.host.world.probe(own);
         let is_seen = nets.iter().any(|n| self.supplies.get(n.0 as usize) == Some(&true));
-        for &coil in &self.coils {
-            self.host.circuit.bear(coil, if is_seen { 1.0 } else { UNSEEN });
+        for &element in &self.calm {
+            self.host.circuit.bear(element, if is_seen { 1.0 } else { UNSEEN });
         }
     }
 
@@ -661,7 +723,8 @@ impl Live {
         for light in &mut self.lights {
             (light.amps, light.peak) = (0.0, 0.0);
         }
-        let Live { host, lamps, lights, watched, trace, .. } = self;
+        let Live { host, lamps, lights, watched, trace, spins, .. } = self;
+        spins.iter_mut().for_each(|s| s.begin(start));
         let trace = RefCell::new(trace);
         let begun = Cell::new(trace.borrow().times.len());
         let own: Vec<bool> =
@@ -674,6 +737,7 @@ impl Live {
                 light.peak = light.peak.max(amps);
             }
             last = now;
+            spins.iter_mut().for_each(|s| s.follow(circuit));
             if !watched.is_empty() {
                 let trace = &mut **trace.borrow_mut();
                 trace.times.push(now);
