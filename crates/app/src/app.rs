@@ -47,6 +47,7 @@ use crate::theme;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
 use crate::variants::Variants;
+use crate::whole::Whole;
 use ecad_board::{Board, Layer, NetId};
 use ecad_compute::{Choice, Compute};
 use ecad_formats::Imported;
@@ -432,8 +433,8 @@ pub struct App {
     pub(crate) shelves: Shelves,
     /// The schematic was changed since the board was updated from it.
     pub(crate) behind: bool,
-    /// Once the board is updated, its new parts are to be placed and joined as well.
-    pub(crate) whole: bool,
+    /// The whole board is being made in one go.
+    pub(crate) whole: Whole,
     pub(crate) moving: Option<Moving>,
     /// About the tracks that are laid.
     pub(crate) advice: Advice,
@@ -539,7 +540,7 @@ impl App {
             followed: None,
             shelves: Shelves::default(),
             behind: false,
-            whole: false,
+            whole: Whole::default(),
             moving: None,
             advice: Advice::default(),
             drawing: None,
@@ -689,6 +690,7 @@ impl App {
         self.forget_live();
         self.saving = None;
         self.auto = Auto::default();
+        self.whole = Whole::default();
         self.layouts = Layouts::default();
         if !again {
             self.camera.jump(view, self.insets());
@@ -868,6 +870,9 @@ impl App {
         if !command.only_looks() && self.refuses() {
             return;
         }
+        if !command.only_looks() && !self.on_schematic() && self.whole_is_in_the_way() {
+            return;
+        }
         if command != Command::What {
             self.stop_asking();
         }
@@ -979,7 +984,7 @@ impl App {
             Command::Look => self.look_or_not(),
             Command::Switch => self.switch(),
             Command::Update => {
-                self.whole = false;
+                self.whole.wanted = false;
                 self.review_update();
             }
             Command::Whole => self.make_whole(),
@@ -1111,6 +1116,7 @@ impl App {
         self.save_at_last();
         self.look_at_layouts();
         self.look_at_auto();
+        self.look_at_whole();
         self.finish_tidying();
         self.look_around();
         self.look_at_checks();
@@ -1939,6 +1945,7 @@ impl App {
         let own = self.time_to_look().into_iter().chain(self.time_to_refine());
         let own = own.chain(self.time_to_keep_scripts()).chain(self.time_to_count());
         let own = own.chain(self.time_to_keep_work()).chain(self.time_to_lay());
+        let own = own.chain(self.time_to_make());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }

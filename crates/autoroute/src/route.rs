@@ -346,7 +346,9 @@ impl<'a> Router<'a> {
         let pin_of: HashMap<_, u32> = self.task.pins.iter().enumerate().filter_map(|(i, p)| Some((p.node?, i as u32))).collect();
         let mut kept: Vec<(u32, Vec<Wire>)> = nets.iter().map(|&n| (n, Vec::new())).collect();
         for (net, kept) in kept.iter_mut().filter(|_| is_same) {
-            for w in &old.routes[*net as usize].wires {
+            // Pairs that are only joined now had no net of their own there.
+            let Some(route) = old.routes.get(*net as usize) else { continue };
+            for w in &route.wires {
                 let mut w = w.clone();
                 let mut is_known = true;
                 for p in w.pins.iter_mut().flatten() {

@@ -72,6 +72,7 @@ impl App {
             self.ui.light = self.light();
             self.measure_prompt(window);
             let rooms = self.rooms(window);
+            self.show_whole(rooms.design);
             self.bar(rooms.bar);
             if self.panels {
                 self.side(rooms.side);
@@ -547,6 +548,7 @@ impl App {
         rest.cut_left(6.0);
         if self.panels && self.guide.path().is_some() {
             self.way(&mut rest);
+            self.next_button(&mut rest);
         } else {
             self.loose_count(&mut rest);
         }

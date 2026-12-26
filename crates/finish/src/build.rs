@@ -27,13 +27,36 @@ pub struct Built {
     pub layers: Option<String>,
 }
 
+/// How a board is made, for those who want something else than usual.
+#[derive(Clone, Copy)]
+pub struct Wish<'a> {
+    pub update: &'a ecad_update::Options,
+    /// Nobody placed the parts that are on the board yet, so all of them get a new place.
+    pub anew: bool,
+    /// Gets to see the board now and then on its way. May be called by several threads at once.
+    pub show: &'a (dyn Fn(&Board) + Sync),
+}
+
 /// Puts all parts of a schematic on a board and connects them. On a board that has parts already,
 /// these and their tracks stay where they are, and only new ones get a place. If `watch` is
 /// stopped, connections stay open.
 pub fn build(
     design: &Design,
+    board: Board,
+    libraries: &Libraries,
+    compute: &Compute,
+    watch: &Watch,
+) -> Result<Built, EditError> {
+    let wish = Wish { update: &ecad_update::Options::default(), anew: false, show: &|_| {} };
+    build_with(design, board, libraries, wish, compute, watch)
+}
+
+/// The same with a wish.
+pub fn build_with(
+    design: &Design,
     mut board: Board,
     libraries: &Libraries,
+    wish: Wish,
     compute: &Compute,
     watch: &Watch,
 ) -> Result<Built, EditError> {
@@ -42,15 +65,19 @@ pub fn build(
     if is_empty(&board) && let Some(marked) = with_planes(&board) {
         board = marked;
     }
-    let there: HashSet<NodeId> = board.footprints.iter().map(|f| f.node).collect();
+    let mut there: HashSet<NodeId> = board.footprints.iter().map(|f| f.node).collect();
+    if wish.anew {
+        there.clear();
+    }
     let components = design.components(&Nets::new(design), Audience::Board);
-    let (variants, options) = (design.variants(), ecad_update::Options::default());
-    let update = ecad_update::apply(&mut board, &components, &variants, libraries, &options)?;
+    let variants = design.variants();
+    let update = ecad_update::apply(&mut board, &components, &variants, libraries, wish.update)?;
 
     let mut layers = None;
     let nodes = board.footprints.iter().map(|f| f.node);
     let new: HashSet<NodeId> = nodes.filter(|n| !there.contains(n)).collect();
     if !new.is_empty() {
+        (wish.show)(&board);
         let only = (!there.is_empty()).then_some(new);
         let hints = Drawn::of(design);
         let mut roles = Roles::with_hints(&board, &hints);
@@ -68,14 +95,18 @@ pub fn build(
             // If there is an outline already, the parts are placed for the planes that there will be.
             add_ground(&mut board, &roles)?;
         }
-        let with_ground = |b: &mut Board| match is_bare {
-            true => add_ground(b, &roles).map(drop),
-            false => Ok(()),
+        let with_ground = |b: &mut Board| {
+            if is_bare {
+                add_ground(b, &roles)?;
+            }
+            (wish.show)(b);
+            Ok(())
         };
         let options = Options { only, ..Options::default() };
         let found = place_and_route_with(&board, &roles, &options, compute, watch, &with_ground)?;
         if let Some(best) = found.first() {
             board = best.finished()?;
+            (wish.show)(&board);
         }
     }
     if board.footprints.iter().any(|f| !f.pads.is_empty()) {

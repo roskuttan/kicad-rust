@@ -91,4 +91,5 @@ pub mod update;
 mod usual;
 mod variants;
 mod welcome;
+mod whole;
 pub mod window;

@@ -96,9 +96,6 @@ pub struct State<'a> {
 }
 
 const MM: f64 = 1e6;
-/// What it costs a part to be on the other side than before, in millimetres of track. Parts there are
-/// harder to reach and to see, so it has to be worth it.
-const FLIPPED: f64 = 4.0;
 
 /// Parts may overlap by this much, as numbers in files are rounded.
 pub const SLACK: Nm = 1_000;
@@ -319,7 +316,8 @@ impl<'a> State<'a> {
     /// What a place costs a part by itself, wherever the others are.
     fn alone(&self, i: usize, place: Place) -> f64 {
         let edge = self.problem.parts[i].edge.as_ref().map_or(0.0, |e| e.cost(&self.problem.region, place));
-        let flipped = if (place.pose ^ self.problem.parts[i].start.pose) & 4 != 0 { FLIPPED } else { 0.0 };
+        let is_flipped = (place.pose ^ self.problem.parts[i].start.pose) & 4 != 0;
+        let flipped = self.problem.parts[i].flip.filter(|_| is_flipped).unwrap_or(0.0);
         edge + flipped + if self.problem.staying > 0.0 { self.away(i, place) } else { 0.0 }
     }
 

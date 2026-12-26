@@ -46,6 +46,9 @@ pub struct Bond {
 const SAME_PIN: f64 = 1.3 * MM as f64;
 /// Capacitors from here on hold energy for a whole supply rather than for one pin.
 const LARGE: f64 = 3.9e-6;
+/// How much it counts for a capacitor where it is drawn, against how many the pins have already.
+/// Example `owners` of `ecad-finish` says how often the chip is the one that people chose.
+const DRAWN: f64 = 4.0;
 
 /// Something on a supply net that wants capacitors.
 struct Sink {
@@ -134,14 +137,14 @@ impl<'a> Finder<'a> {
     }
 
     /// How unlikely it is that two parts belong together, from where they are drawn: about 0 for
-    /// neighbours, 1 for a large page's other end, more for other sheets.
+    /// neighbours, 1.5 for a large page's other end, more for other sheets.
     fn strangeness(&self, a: u32, b: u32) -> f64 {
         let (a, b) = (&self.roles.parts[a as usize], &self.roles.parts[b as usize]);
         if a.reference.is_empty() || b.reference.is_empty() {
             return 0.0;
         }
         match self.drawn.distance(&a.reference, &b.reference) {
-            Some(d) => (d / 150.0).min(1.5),
+            Some(d) => (d / 100.0).min(1.5),
             None if a.sheet != b.sheet => 2.0,
             None if self.drawn.is_empty() => 0.0,
             None => 2.0,
@@ -345,7 +348,7 @@ impl<'a> Finder<'a> {
                 (false, true, _) => 1.2,
             };
             let size = self.roles.part(s.pad).pads.len() as f64;
-            fits + s.count * (s.count + 1.0) * 0.35 - (size.ln() * 0.05).min(0.3) + 2.0 * self.strangeness(c.part, s.pad.part)
+            fits + s.count * (s.count + 1.0) * 0.35 - (size.ln() * 0.05).min(0.3) + DRAWN * self.strangeness(c.part, s.pad.part)
         };
         let choose = |c: PadRef, sinks: &[Sink]| {
             let costs = sinks.iter().enumerate().map(|(i, s)| (i, cost(c, s)));

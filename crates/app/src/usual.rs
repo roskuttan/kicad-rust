@@ -150,5 +150,6 @@ impl App {
             says += &format!("{gap}{what} {}{more}", list.join(", "));
         }
         self.tell(says, false);
+        self.footprints_are_given();
     }
 }

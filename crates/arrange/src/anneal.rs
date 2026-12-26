@@ -197,7 +197,7 @@ impl<'a> Chain<'a> {
         }
         self.state.refresh();
         if to == 1.0 && !self.state.cost.is_legal() {
-            make_legal(self.state.problem, &mut self.state, moves.both_sides, &|| goes_on(1.0));
+            make_legal(self.state.problem, &mut self.state, &|| goes_on(1.0));
         }
         remember(&mut self.best, &self.state);
         if to < 1.0 {

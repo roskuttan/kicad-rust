@@ -23,10 +23,12 @@ const ROUNDS: usize = 4;
 // What a square millimetre of overlap costs, compared with a millimetre away from the part.
 const ON_PAD: f64 = 30.0;
 const ON_NAME: f64 = 30.0;
-const ON_LINE: f64 = 8.0;
+const ON_LINE: f64 = 20.0;
 /// Under another part it cannot be read, and beside it, it seems to be that part's name.
 const ON_PART: f64 = 6.0;
 const OFF_BOARD: f64 = 60.0;
+/// What only touching costs, as if so many square millimetres lay on each other: a check finds that too.
+const TOUCH: f64 = 0.1;
 
 /// A name that goes elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,6 +68,11 @@ fn common(a: &Rect, b: &Rect) -> f64 {
     if min.x < max.x && min.y < max.y { square(Rect { min, max }) } else { 0.0 }
 }
 
+fn clash(a: &Rect, b: &Rect) -> f64 {
+    let area = common(a, b);
+    if area > 0.0 { area + TOUCH } else { 0.0 }
+}
+
 /// The reference of a part and other fields, if they are printed on the board.
 pub(crate) fn names_of(f: &Footprint) -> impl Iterator<Item = &Text> {
     let printed = LayerSet::of(&[Layer::F_SILK, Layer::B_SILK]);
@@ -101,7 +108,7 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
                 if s.layers.contains(layer) {
                     // Line by line, as the inside of an outline is free.
                     for piece in drawing(&s.geometry, s.width, false, MAX_ERROR) {
-                        things[side].push((f.node, piece.bounds(), ON_LINE));
+                        things[side].push((f.node, piece.bounds().grown(GAP / 2), ON_LINE));
                         room = room.union(piece.bounds());
                     }
                 }
@@ -172,8 +179,8 @@ pub fn labels(board: &Board, of: &HashSet<NodeId>) -> Vec<Label> {
                 .map(|(_, n)| box_of(n)).filter(|r| r.touches(&reach)).collect();
             let rate = |at: Pt, turned: usize, extra: f64| {
                 let r = shifted(&me.boxes[turned], at);
-                let things: f64 = me.near.iter().map(|(t, cost)| cost * common(&r, t)).sum();
-                let names: f64 = others.iter().map(|o| ON_NAME * common(&r, o)).sum();
+                let things: f64 = me.near.iter().map(|(t, cost)| cost * clash(&r, t)).sum();
+                let names: f64 = others.iter().map(|o| ON_NAME * clash(&r, o)).sum();
                 let off = if on_board(&r.grown(GAP)) { 0.0 } else { OFF_BOARD * square(r) };
                 things + names + off + extra
             };
@@ -214,9 +221,13 @@ fn places(me: &Name) -> Vec<(Pt, usize, f64)> {
             let cost = upright + f64::from(away) / f64::from(MM);
             let (left, right) = (own.min.x - away - b.max.x, own.max.x + away - b.min.x);
             let (above, below) = (own.min.y - away - b.max.y, own.max.y + away - b.min.y);
-            // In the middle of a side, and in line with its ends.
-            let across = [(center.x - half.x, 0.0), (own.min.x - b.min.x, 0.1), (own.max.x - b.max.x, 0.1)];
-            let along = [(center.y - half.y, 0.0), (own.min.y - b.min.y, 0.1), (own.max.y - b.max.y, 0.1)];
+            // In the middle of a side, in line with its ends, between those, and half past the ends.
+            let along_side = |middle: Nm, first: Nm, last: Nm| {
+                let (a, b) = (middle / 2 + first / 2, middle / 2 + last / 2);
+                [(middle, 0.0), (first, 0.1), (last, 0.1), (a, 0.15), (b, 0.15), (2 * first - a, 0.3), (2 * last - b, 0.3)]
+            };
+            let across = along_side(center.x - half.x, own.min.x - b.min.x, own.max.x - b.max.x);
+            let along = along_side(center.y - half.y, own.min.y - b.min.y, own.max.y - b.max.y);
             out.extend(across.iter().flat_map(|&(x, more)| [(pt(x, above), turned, cost + more), (pt(x, below), turned, cost + more + 0.05)]));
             out.extend(along.iter().flat_map(|&(y, more)| [(pt(right, y), turned, cost + more + 0.1), (pt(left, y), turned, cost + more + 0.15)]));
         }

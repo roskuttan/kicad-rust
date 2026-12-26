@@ -38,6 +38,10 @@ pub(crate) enum Click {
     /// Goes back to the course.
     Course,
     EndCourse,
+    /// Shows the steps to a board one after the other, instead of all in one go.
+    Steps,
+    /// Ends the work on the whole board.
+    Stop,
 }
 
 /// A part of the prompt.
@@ -145,9 +149,10 @@ impl App {
     /// still to come. Takes its room off the left of `rest`.
     pub(crate) fn way(&mut self, rest: &mut Area) {
         let Some(path) = self.guide.path() else { return };
-        let current = path.stage();
-        let looked_at = self.guide.at().filter(|_| self.guide.shown);
-        let steps: Vec<(Stage, State, String)> = path
+        let making = self.whole_stage();
+        let current = making.or(path.stage());
+        let looked_at = self.guide.at().filter(|_| self.guide.shown && making.is_none());
+        let mut steps: Vec<(Stage, State, String)> = path
             .steps
             .iter()
             .filter(|s| s.state != State::Missing)
@@ -156,6 +161,15 @@ impl App {
                 (s.stage, s.state, if is_done { String::new() } else { s.note() })
             })
             .collect();
+        // The board on the way is further than the one that is shown.
+        for (stage, state, note) in steps.iter_mut().filter(|_| making.is_some()) {
+            note.clear();
+            *state = match making {
+                Some(m) if *stage < m => State::Done,
+                Some(m) if *stage == m => State::Open,
+                _ => State::Ahead,
+            };
+        }
         let style = text(theme::SMALL, theme::TEXT).medium();
         let small = text(theme::SMALL, theme::QUIET);
         // As much as fits: all names and notes, then the note of the current step alone, then
@@ -224,6 +238,35 @@ impl App {
         }
     }
 
+    /// What comes next, one click away while the line above the foot is closed.
+    pub(crate) fn next_button(&mut self, rest: &mut Area) {
+        if self.guide.shown || self.is_making_whole() || self.looks_only() {
+            return;
+        }
+        let next = match self.offers_whole() {
+            true => Some(("Make the board", Command::Whole)),
+            false => self.next_step().and_then(|n| App::command_for(n.act)),
+        };
+        let Some((label, command)) = next else { return };
+        let style = text(theme::SMALL, theme::TEXT).semibold();
+        let w = self.ui.width(label, style) + 24.0;
+        if rest.w < w + 12.0 {
+            return;
+        }
+        rest.cut_left(12.0);
+        if self.ui.side_button("next on the way", rest.cut_left(w).inset(0.0, 3.0), label) {
+            self.do_next(command);
+        }
+    }
+
+    /// Runs what the way asks for, on the half of the project that it is for.
+    fn do_next(&mut self, command: Command) {
+        if !command.fits(self.doc.as_ref()) {
+            self.run(Command::Switch);
+        }
+        self.run(command);
+    }
+
     /// A pad of a board: a ring around its hole, or only its outline.
     pub(crate) fn pad(&mut self, area: Area, is_full: bool, color: Color) {
         let ring = |size: f32| {
@@ -240,10 +283,49 @@ impl App {
 
     /// What the prompt says now.
     fn pieces(&self) -> Vec<Piece> {
+        if let Some(now) = self.whole_progress() {
+            let mut all = vec![
+                Piece::Head { title: now.time, note: String::new() },
+                Piece::Title(now.title.to_owned()),
+                Piece::Says(now.says),
+                Piece::Buttons(vec![(now.button.to_owned(), Click::Stop)]),
+            ];
+            all.extend(now.part.map(|(done, total)| Piece::Progress(done, total)));
+            return all;
+        }
         let Some(path) = self.guide.path() else { return Vec::new() };
         let learn = |id: &'static str| ("Why?".to_owned(), Click::Read(id));
         if let Some(run) = self.guide.run.as_ref().filter(|_| self.guide.stage.is_none()) {
             return self.course_pieces(run);
+        }
+        let nowhere = || Piece::Head { title: String::new(), note: String::new() };
+        if let Some(facts) = self.finished_whole().filter(|_| self.guide.stage.is_none()) {
+            let undo = self.keys_for(Command::Undo);
+            let says = format!(
+                "{facts}. All is connected, and the check found no mistake. {undo} takes it back."
+            );
+            return vec![
+                nowhere(),
+                Piece::Title("Your board is ready to make".to_owned()),
+                Piece::Says(says),
+                Piece::Buttons(vec![
+                    ("Make the files".to_owned(), Click::Run(Command::Make)),
+                    ("See it in 3D".to_owned(), Click::Run(Command::Space)),
+                ]),
+            ];
+        }
+        if self.guide.stage.is_none() && self.offers_whole() {
+            let says = "Places all parts, lays the tracks and checks everything. Parts without a \
+                        footprint get the usual one.";
+            return vec![
+                nowhere(),
+                Piece::Title("Make the board of this schematic".to_owned()),
+                Piece::Says(says.to_owned()),
+                Piece::Buttons(vec![
+                    ("Make the board".to_owned(), Click::Run(Command::Whole)),
+                    ("Step by step".to_owned(), Click::Steps),
+                ]),
+            ];
         }
         let Some(stage) = self.guide.at() else {
             return vec![
@@ -456,7 +538,9 @@ impl App {
         for (i, (label, does, keys, w, room)) in all.buttons.iter().enumerate() {
             let place = row.cut_left(*w);
             row.cut_left(8.0);
-            let is_main = i == 0 && !matches!(does, Click::Read(_) | Click::Course | Click::List);
+            let is_aside =
+                matches!(does, Click::Read(_) | Click::Course | Click::List | Click::Stop);
+            let is_main = i == 0 && !is_aside;
             let clicked = if is_main {
                 let clicked = self.ui.main_button_wide(label, place, *room);
                 let small = text(theme::SMALL, theme::INK.fade(0.75));
@@ -479,12 +563,7 @@ impl App {
             None => {}
             Some(Click::Close) => self.guide.shown = false,
             Some(Click::List) => self.guide.list = !self.guide.list,
-            Some(Click::Run(c)) => {
-                if !c.fits(self.doc.as_ref()) {
-                    self.run(Command::Switch);
-                }
-                self.run(c);
-            }
+            Some(Click::Run(c)) => self.do_next(c),
             Some(Click::Show(i)) => self.show_tip(i),
             Some(Click::Fix(i)) => self.fix_tip(i),
             Some(Click::Settle(i, c)) => self.settle_tip(i, c),
@@ -492,6 +571,8 @@ impl App {
             Some(Click::Act(act)) => self.act(act),
             Some(Click::Course) => self.guide.stage = None,
             Some(Click::EndCourse) => self.end_course(),
+            Some(Click::Steps) => self.guide.stage = self.guide.at(),
+            Some(Click::Stop) => self.stop_whole(),
         }
     }
 

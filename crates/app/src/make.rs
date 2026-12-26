@@ -39,6 +39,8 @@ pub struct Making {
     writing: Option<Receiver<Result<(), String>>>,
     /// They are on the disk.
     written: bool,
+    /// There is nothing to ask, so they are written as soon as it is clear that nothing is missing.
+    at_once: bool,
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -89,8 +91,10 @@ impl App {
         let Some(doc) = self.doc.as_ref().filter(|d| !d.is_schematic()) else { return };
         let folder = doc.path.parent().map_or(PathBuf::new(), |p| p.join(FOLDER));
         self.palette = None;
-        self.making =
-            Some(Making { folder, order: None, looking: None, writing: None, written: false });
+        // Files that were made before are only replaced by someone who saw what is new.
+        let at_once = !folder.exists();
+        let (order, looking, writing) = (None, None, None);
+        self.making = Some(Making { folder, order, looking, writing, written: false, at_once });
     }
 
     /// Works out in the background what belongs on the page, once the copper is as it will be.
@@ -162,7 +166,11 @@ impl App {
         match making.looking.as_ref().map(Receiver::try_recv) {
             Some(Ok(mut order)) => {
                 order.doubts.extend(self.not_on_board());
+                let is_good = order.doubts.is_empty();
                 (making.order, making.looking) = (Some(order), None);
+                if is_good && making.at_once {
+                    self.write_files(&mut making);
+                }
             }
             Some(Err(TryRecvError::Disconnected)) => {
                 return self.tell("The files could not be made".to_owned(), true);
