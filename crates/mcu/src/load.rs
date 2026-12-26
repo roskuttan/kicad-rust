@@ -1,15 +1,21 @@
 //! Reads a program as the usual tools write it: Intel HEX, ELF, or plain bytes.
 
+use crate::esp::image::{RISC, place_of_files};
 use std::fmt;
+use std::path::Path;
 
 /// A program, with where each piece of it goes.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Firmware {
     pub pieces: Vec<(u32, Vec<u8>)>,
-    /// The processor that an ELF file names: 83 is an AVR, 40 an ARM.
+    /// The processor that an ELF file names: 83 is an AVR, 40 an ARM, 243 a RISC-V.
     pub machine: Option<u16>,
     /// Only bytes, so nothing tells whether it is a program at all.
     pub is_plain: bool,
+    /// Where an ELF file says that the program begins.
+    pub entry: u32,
+    /// What the tools put into the flash beside the program, such as a bootloader.
+    pub beside: Vec<(u32, Vec<u8>)>,
 }
 
 /// Why a file can't be read, in words for a person.
@@ -82,9 +88,58 @@ pub fn read(bytes: &[u8]) -> Result<Firmware, Trouble> {
         None => trouble("The file is empty."),
         Some(b':') => hex(bytes),
         Some(_) => {
-            Ok(Firmware { pieces: vec![(0, bytes.to_vec())], machine: None, is_plain: true })
+            let pieces = vec![(0, bytes.to_vec())];
+            Ok(Firmware { pieces, is_plain: true, ..Firmware::default() })
         }
     }
+}
+
+
+/// Reads a program from its file, and what the tools have put beside it for the same flash.
+pub fn open(path: &Path) -> Result<Firmware, Trouble> {
+    let bytes = std::fs::read(path).map_err(|_| Trouble("This file can't be read.".to_owned()))?;
+    let mut out = read(&bytes)?;
+    let is_for_flash = out.machine == Some(RISC) || out.is_plain && bytes[0] == 0xE9;
+    // A file with a table of what is where has everything already.
+    let is_whole = out.is_plain && bytes.get(0x8000..0x8002) == Some(&[0xAA, 0x50]);
+    if is_for_flash && !is_whole {
+        out.beside = beside(path).unwrap_or_default();
+    }
+    Ok(out)
+}
+
+/// The bootloader, the table and the files for the flash, as ESP-IDF, PlatformIO and Arduino name them.
+fn beside(path: &Path) -> Option<Vec<(u32, Vec<u8>)>> {
+    let folder = path.parent()?;
+    let stem = path.file_stem()?.to_str()?;
+    let get = |name: &str| std::fs::read(folder.join(name)).ok();
+    if let Some(told) = get("flasher_args.json").and_then(|b| String::from_utf8(b).ok()) {
+        let files = told.split_once("\"flash_files\"")?.1.split_once('}')?.0;
+        let mut out = Vec::new();
+        for row in files.split(',') {
+            let mut words = row.split('"').skip(1).step_by(2);
+            let (Some(at), Some(name)) = (words.next(), words.next()) else { continue };
+            let at = u32::from_str_radix(at.trim_start_matches("0x"), 16).ok()?;
+            let is_program = Path::new(name).file_stem().is_some_and(|s| s == stem);
+            if !is_program {
+                out.push((at, get(name)?));
+            }
+        }
+        return Some(out);
+    }
+    let either = |a: String, b: &str| get(&a).or_else(|| get(b));
+    let mut out = Vec::new();
+    if let Some(loader) = either(format!("{stem}.bootloader.bin"), "bootloader.bin") {
+        out.push((0, loader));
+    }
+    if let Some(table) = either(format!("{stem}.partitions.bin"), "partitions.bin") {
+        let files = ["littlefs.bin", "spiffs.bin", "fatfs.bin"].iter().find_map(|n| get(n));
+        if let (Some(at), Some(files)) = (place_of_files(&table), files) {
+            out.push((at, files));
+        }
+        out.push((0x8000, table));
+    }
+    Some(out)
 }
 
 fn hex(bytes: &[u8]) -> Result<Firmware, Trouble> {
@@ -128,7 +183,21 @@ fn elf(bytes: &[u8]) -> Result<Firmware, Trouble> {
         return trouble("This program is for a computer, not for a processor on a board.");
     }
     let parts = || -> Option<Firmware> {
-        let mut out = Firmware { machine: short(18), ..Firmware::default() };
+        let mut out = Firmware { machine: short(18), entry: long(24)?, ..Firmware::default() };
+        if out.machine == Some(RISC) {
+            // Its larger pieces have holes that lie over others, so only its sections tell what is there.
+            let (table, size, count) =
+                (long(32)? as usize, short(46)? as usize, short(48)? as usize);
+            for k in 0..count {
+                let at = table.checked_add(size * k)?;
+                let (from, length) = (long(at + 16)? as usize, long(at + 20)? as usize);
+                let is_loaded = long(at + 8)? & 2 != 0;
+                if matches!(long(at + 4)?, 1 | 14 | 15) && is_loaded && length > 0 {
+                    out.put(long(at + 12)?, bytes.get(from..from.checked_add(length)?)?);
+                }
+            }
+            return Some(out);
+        }
         let (table, size, count) = (long(28)? as usize, short(42)? as usize, short(44)? as usize);
         for k in 0..count {
             let at = table.checked_add(size * k)?;
