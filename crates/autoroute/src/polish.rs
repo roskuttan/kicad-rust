@@ -132,6 +132,16 @@ impl Tidy<'_> {
         })
     }
 
+    /// The pads that a via of a net at `p` stands in, with a layer of each.
+    pub(crate) fn pads_with_via(&self, net: u32, p: Vec2) -> Vec<(usize, u32)> {
+        let pins = self.task.nets[net as usize].pins.iter().filter(|&&i| self.task.pins[i as usize].takes_vias);
+        let inside = pins.filter_map(|&i| {
+            let on = self.task.pins[i as usize].copper.iter().find(|c| c.1.distance(p, 1.0) == 0.0)?;
+            Some((on.0.trailing_zeros() as usize, i))
+        });
+        inside.collect()
+    }
+
     /// Moves a joint to where its tracks look best.
     fn settle(&mut self, joint: &Joint) -> bool {
         let net = joint.net;
@@ -142,6 +152,9 @@ impl Tidy<'_> {
         }
         let layers: BTreeSet<usize> = joint.ends.iter().map(|e| self.strands[e.0].layer).collect();
         let mut pins: Vec<(usize, u32)> = layers.iter().flat_map(|&l| self.pins_at(net, l, joint.at).map(move |p| (l, p))).collect();
+        if !joint.vias.is_empty() {
+            pins.extend(self.pads_with_via(net, joint.at));
+        }
         pins.dedup_by_key(|p| p.1);
         if pins.is_empty() && joint.vias.is_empty() && (joint.ends.len() == 1 || self.is_plane_end(net, joint.at)) {
             return false;

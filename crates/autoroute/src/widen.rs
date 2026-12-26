@@ -52,9 +52,9 @@ impl Tidy<'_> {
         let task = self.task;
         let class = &task.classes[task.nets[s.net as usize].class];
         let needed = amps.filter(|a| *a > 0.0).map_or(0.0, |a| task.width_for(a, s.layer));
-        let wish = needed.max(USUAL * class.width).min(WIDEST).min(class.widest);
+        let wish = needed.max(USUAL * class.width[s.layer]).min(WIDEST).min(class.widest[s.layer]);
         let wish = (wish / STEP).ceil() * STEP;
-        if wish > class.widest || wish <= 2.0 * s.half {
+        if wish > class.widest[s.layer] || wish <= 2.0 * s.half {
             return None;
         }
         // Tracks join pads no wider than these are.

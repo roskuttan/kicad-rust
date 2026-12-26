@@ -144,6 +144,9 @@ impl Tidy<'_> {
         let task = self.task;
         for &net in nets {
             let (Some(power), Some(joints)) = (&task.nets[net as usize].power, joints.get(&net)) else { continue };
+            if task.nets[net as usize].no_vias {
+                continue;
+            }
             for (via, amps) in self.loads(net, power, joints, planes).vias {
                 let v = self.vias[via].clone();
                 let hole = ecad_signal::current::Barrel { hole: v.drill / 1e6, plating: ecad_signal::current::PLATING, length: 1.6 };

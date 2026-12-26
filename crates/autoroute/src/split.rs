@@ -277,7 +277,8 @@ impl Splitter<'_> {
         }
         // Tracks in pads next to them may need more room than the pads.
         let at_pads = m.gates.map(|g| {
-            let halves = [g.half, (g.half + class.thinnest / 2.0) / 2.0, class.thinnest / 2.0];
+            let thinnest = class.thinnest[g.layer] / 2.0;
+            let halves = [g.half, (g.half + thinnest) / 2.0, thinnest];
             let fits = |&half: &f64| (0..2).all(|line| self.fits(line, g.layer, half, &g.fans[line]));
             halves.into_iter().find(fits).unwrap_or(g.half)
         });

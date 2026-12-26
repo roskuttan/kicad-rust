@@ -46,4 +46,4 @@ Impedances lie between those that AMD (UG863), TI (SPRAD06C), NXP (AN5097) and I
 - What becomes of a signal on the way: [signal-eyes](signal-eyes.md).
 
 ## Good to know
-- The router takes one width for all layers yet, the widest. On boards of four layers with planes inside that is right; with tracks inside, lines there have about 10 Ω too little.
+- The router keeps the width of each layer, for single nets and for pairs, and stays off layers that a rule forbids.

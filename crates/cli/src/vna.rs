@@ -1,11 +1,13 @@
 use ecad_advice::Advisor;
-use ecad_antenna::{Antenna, Band, Case, Found, Model, Options, Seen, find};
-use ecad_board::Board;
+use ecad_antenna::{Antenna, Band, Case, Found, Model, Options, Seen, coils, find};
+use ecad_board::{Board, NetId};
 use ecad_roles::PadRef;
 use ecad_rules::Rules;
 use ecad_shape::Places;
 use ecad_sim::Complex;
-use ecad_vna::{Curve, Load, Part, Radio, as_measured, picture, radio, way};
+use ecad_vna::{
+    Advice, Curve, Load, OFF, Part, Radio, as_measured, picture, radio, ringing, way,
+};
 use ecad_wave::dense::Square;
 use ecad_wave::touchstone::ports_by_name;
 use ecad_wave::Touchstone;
@@ -15,7 +17,7 @@ use std::process::ExitCode;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Wanted<'a> {
     places: Vec<&'a str>,
     band: Option<[f64; 2]>,
@@ -26,10 +28,9 @@ struct Wanted<'a> {
     case: Option<f64>,
     step: Option<f64>,
     tolerances: bool,
+    /// Inside the chip of a coil, in farads.
+    chip: Option<f64>,
 }
-
-/// How far the calculated frequency of an antenna was off from published, measured ones.
-const OFF: &str = "0.4 to 5 %, and 12 % on a board only 0.4 mm thick";
 
 /// `ecad vna BOARD [FROM [TO]] ...`
 pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
@@ -51,6 +52,7 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
             "--picture" => wanted.picture = Some(next("a file")?),
             "--case" => wanted.case = Some(number(next("a distance in mm")?)?),
             "--step" => wanted.step = Some(number(next("a length in mm")?)?),
+            "--chip" => wanted.chip = Some(number(next("the capacitor inside the chip in pF")?)? * 1e-12),
             "--tolerances" => wanted.tolerances = true,
             _ if o.starts_with("--") => return Err(format!("unknown option {o}").into()),
             _ => wanted.places.push(o),
@@ -85,11 +87,6 @@ fn pad(board: &Board, name: &str) -> Result<PadRef> {
 
 fn decibels(v: Complex) -> f64 {
     20.0 * v.magnitude().max(1e-6).log10()
-}
-
-fn ohms(z: Complex) -> String {
-    let sign = if z.im < 0.0 { '-' } else { '+' };
-    format!("{:.0} {sign} j{:.0} ohms", z.re, z.im.abs())
 }
 
 fn between(
@@ -137,7 +134,7 @@ fn compare(seen: &Touchstone, measured: &Touchstone) {
         println!("  The measured file has none of these frequencies");
         return;
     }
-    for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))).filter(|(i, j)| i == j || i > j) {
+    for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))).filter(|(i, j)| i >= j) {
         let mut sum = 0.0;
         for &f in &at {
             if let (Some(a), Some(b)) = (seen.at(f), measured.at(f)) {
@@ -158,7 +155,6 @@ fn compare(seen: &Touchstone, measured: &Touchstone) {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "all that a file or picture can hold")]
 fn save(
     title: &str,
     seen: &Touchstone,
@@ -191,8 +187,35 @@ fn antennas(advisor: &Advisor, board: &Board, wanted: &Wanted, over: Option<&Tou
     let name = |part: u32| board.footprints[part as usize].reference().to_owned();
     let is_wanted = |n: &str| wanted.places.first().is_none_or(|w| n.eq_ignore_ascii_case(w));
     let mut any = false;
+    let coils = coils(advisor, board);
+    for c in &coils {
+        let ends = c.ends.map(|e| name(e.part));
+        if wanted.places.is_empty() || ends.iter().any(|e| is_wanted(e)) {
+            any = true;
+            let [seen, tuned] = crate::coil::tell(advisor, board, c, wanted.band, wanted.chip);
+            let [back, better] = [&seen, &tuned].map(|t| t.values.iter().map(|s| s.at(0, 0)).collect::<Vec<_>>());
+            if let Some(m) = over {
+                compare(&seen, m);
+            }
+            let band = wanted.band.or(c.band.map(|b| [b.from, b.to]));
+            let title = format!("Coil at {}", ends[0]);
+            save(&title, &seen, &back, None, band, &Wanted { picture: None, ..wanted.clone() }, over)?;
+            if let Some(path) = wanted.picture {
+                let mut curves = vec![
+                    Curve { name: "as it is", hertz: &seen.hertz, back: &back },
+                    Curve { name: "with the capacitor", hertz: &tuned.hertz, back: &better },
+                ];
+                let measured: Vec<Complex> = over.iter().flat_map(|m| &m.values).map(|s| s.at(0, 0)).collect();
+                curves.extend(over.map(|m| Curve { name: "measured", hertz: &m.hertz, back: &measured }));
+                std::fs::write(path, ringing(&title, &curves, band))?;
+                println!("  Drew {path}");
+            }
+        }
+    }
+    let is_coil = |net: NetId| coils.iter().any(|c| c.nets.contains(&net));
     for found in find(advisor, board) {
         match found {
+            Found::Copper(Antenna { net, .. }) | Found::Part { net, .. } | Found::Plug { net, .. } if is_coil(net) => {}
             Found::Copper(a) => {
                 let name = a.part.map_or_else(|| "The antenna of tracks".to_owned(), name);
                 if is_wanted(&name) {
@@ -210,7 +233,8 @@ fn antennas(advisor: &Advisor, board: &Board, wanted: &Wanted, over: Option<&Tou
     }
     if !any {
         println!("No antenna found on this board. A module with an antenna of its own was measured by its maker;");
-        println!("keep its end free of copper. For any line, give two pads, such as U1.21 J3.1.");
+        println!("keep its end free of copper. A coil is found if it is made of tracks, lines or arcs, not of a filled area.");
+        println!("For any line, give two pads, such as U1.21 J3.1.");
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -229,6 +253,11 @@ fn bought(
     let known = known.or_else(|| Band::of(&words.map(|f| [&*f.lib_id, f.field("Value").unwrap_or_default()])?));
     let band = wanted.band.or(known.map(|b| [b.from, b.to])).unwrap_or([2400e6, 2483.5e6]);
     let what = board.nets[load.net.0 as usize].trim_start_matches('/');
+    if band[1] < 30e6 && wanted.antenna.is_none() {
+        println!("{name} on {what}: a coil for NFC is joined here. Its own board tells what it is and which capacitor");
+        println!("  tunes it: ecad vna COIL.kicad_pcb. A line this short does nothing at 13.56 MHz.");
+        return Ok(());
+    }
     println!("{name} on {what}, for {:.0} to {:.1} MHz", band[0] / 1e6, band[1] / 1e6);
     let antenna = match wanted.antenna {
         Some(path) => {
@@ -328,42 +357,22 @@ fn antenna(
 
 /// Which parts to fit, and what each of them does.
 fn advise(board: &Board, on: &Radio) {
-    if on.now.least < 1e-3 && on.best.least < 1e-3 {
-        println!("  Nothing reaches it: a track is missing on the way, or a part in the line is not fitted");
-        return;
-    }
-    let used = on.best.parts.iter().filter(|p| **p != Part::None).count();
-    if used == 0 || on.best.parts == on.now.parts || on.best.least_real < on.now.least_real + 0.03 {
-        println!("  No small part would make that better by more than 3 %");
-        return;
-    }
-    let end = |i: usize| if i == 1 { "at the antenna" } else { "on the side of the chip" };
-    for (k, (spot, part)) in on.spots.iter().zip(&on.best.parts).enumerate() {
-        match on.fitted.get(k) {
-            Some(&f) => {
-                let f = &board.footprints[f as usize];
-                let none = if spot.to.is_some() { "0 ohms".to_owned() } else { "leave it out".to_owned() };
-                let to = if *part == Part::None { none } else { part.to_string() };
-                println!("    {}: {to}{}", f.reference(), if spot.to.is_some() { ", in the line" } else { ", to ground" });
+    match on.advice(board) {
+        Advice::Unreached => println!("  Nothing reaches it: a track is missing on the way, or a part in the line is not fitted"),
+        Advice::Enough => println!("  No small part would make that better by more than 3 %"),
+        Advice::Fixes { list, has_places, why } => {
+            list.iter().for_each(|f| println!("    {}", f.text));
+            println!(
+                "  Then {:.0} % get into it, and at least {:.0} % with parts that are 5 % off",
+                on.best.least * 100.0,
+                on.best.least_real * 100.0,
+            );
+            if !has_places {
+                println!("  There are no places for them yet. Add three beside the antenna: to ground, in the line, to ground.");
             }
-            None if *part != Part::None => {
-                let place = if spot.to.is_some() { "in the line, right at the antenna".to_owned() } else { format!("to ground, {}", end(spot.at)) };
-                println!("    {part} {place}");
-            }
-            None => {}
+            println!("  Why: {why}");
         }
     }
-    println!(
-        "  Then {:.0} % get into it, and at least {:.0} % with parts that are 5 % off",
-        on.best.least * 100.0,
-        on.best.least_real * 100.0,
-    );
-    if on.fitted.is_empty() {
-        println!("  There are no places for them yet. Add three beside the antenna: to ground, in the line, to ground.");
-    }
-    let i = on.fit.hertz.len() / 2;
-    let own = Complex::from(1.0) / on.fit.antenna[i];
-    println!("  Why: in the middle of the band the antenna is {}, and the line wants 50", ohms(own));
 }
 
 /// The same with the insulation as far off as boards are.

@@ -139,6 +139,8 @@ pub struct Open {
     pub to: Vec2,
     /// Whether things that do not move are in the way.
     pub is_impossible: bool,
+    /// Whether the net may have no tracks or vias where it would need them.
+    pub is_forbidden: bool,
 }
 
 /// The room that one thread works with.
@@ -176,11 +178,9 @@ impl<'a> Router<'a> {
         let world = World::new(task);
         let entries: Vec<Entry> = (0..task.pins.len()).into_par_iter().map(|p| entry(task, &maps, &world, p)).collect();
         let layers = (0..task.layers.len()).map(|l| {
-            let c = task.prices[l];
             // Tracks across one layer and down the next are less in each other's way.
             const OTHER_WAY: f32 = 1.2;
-            let diagonal = c * (1.0 + OTHER_WAY) / 2.0;
-            if l % 2 == 0 { [c, c * OTHER_WAY, diagonal] } else { [c * OTHER_WAY, c, diagonal] }
+            wished_way(task, l).unwrap_or_else(|| by_way(task.prices[l], OTHER_WAY, l % 2 == 0))
         });
         let costs = Costs { via: (task.via_price * MM / step) as f32, layers: layers.collect(), conflict: 0.5 };
         let threads = rayon::current_num_threads() + 1;
@@ -266,6 +266,12 @@ impl<'a> Router<'a> {
             }
         }
         self.rescue(nets);
+    }
+
+    /// Which of these nets could be connected if there were no others.
+    pub fn can_connect(&mut self, nets: &[u32]) -> Vec<u32> {
+        self.route(&nets.iter().map(|&n| (n, Vec::new())).collect::<Vec<_>>());
+        nets.iter().copied().filter(|&n| !self.open(n).iter().any(|o| o.is_impossible)).collect()
     }
 
     /// Finds ways for the pairs, and for all others only as far as it shows where there is room.
@@ -369,7 +375,7 @@ impl<'a> Router<'a> {
 
     fn price_planes(&mut self) {
         for (l, costs) in self.costs.layers.iter_mut().enumerate() {
-            *costs = [self.task.prices[l]; 3];
+            *costs = wished_way(self.task, l).unwrap_or([self.task.prices[l]; 3]);
         }
     }
 
@@ -428,19 +434,29 @@ impl<'a> Router<'a> {
         })
     }
 
+    /// What steps cost for a net that some layers are better for than others.
+    fn own_costs(&self, net: u32) -> Option<Costs> {
+        let dear = &self.task.nets[net as usize].dear;
+        let layers = self.costs.layers.iter().zip(dear).map(|(costs, times)| costs.map(|c| c * times)).collect();
+        (!dear.is_empty()).then(|| Costs { layers, ..self.costs })
+    }
+
     /// Finds what the wires cost with the current costs.
     fn price_again(&mut self) {
         for net in self.nets() {
+            let own_costs = self.own_costs(net);
+            let costs = own_costs.as_ref().unwrap_or(&self.costs);
             let mut wires = std::mem::take(&mut self.routes[net as usize].wires);
             for w in &mut wires {
                 let steps = w.nodes.windows(2).zip(&w.thin).map(|(s, &thin)| {
                     let (layer, l) = (self.layer(s[0]), self.layer(s[1]));
                     let ((ax, ay), (bx, by)) = (self.place(s[0]), self.place(s[1]));
                     if layer != l {
-                        return self.costs.via * if thin { crate::search::SMALL_VIA } else { 1.0 } * (1.0 + self.maps.history[self.maps.history_at(self.maps.grid.layers, ax, ay)]);
+                        let in_pad = if self.maps.is_in_pad(s[0] as usize % self.maps.grid.sheet) { crate::search::VIA_IN_PAD } else { 1.0 };
+                        return in_pad * self.costs.via * if thin { crate::search::SMALL_VIA } else { 1.0 } * (1.0 + self.maps.history[self.maps.history_at(self.maps.grid.layers, ax, ay)]);
                     }
                     let long = (ax as f32 - bx as f32).hypot(ay as f32 - by as f32);
-                    long * self.costs.layers[layer][0] * if thin { self.maps.narrow[net as usize] } else { 1.0 } * (1.0 + self.maps.history[self.maps.history_at(layer, bx, by)])
+                    long * costs.layers[layer][0] * if thin { self.maps.narrow[net as usize] } else { 1.0 } * (1.0 + self.maps.history[self.maps.history_at(layer, bx, by)])
                 });
                 w.cost = steps.sum();
             }
@@ -903,7 +919,7 @@ impl<'a> Router<'a> {
         for run in self.runs(net, w) {
             match run {
                 Run::Track { layer, thin, points } => {
-                    let half = self.maps.tracks[if thin { neck } else { wide } as usize].half;
+                    let half = self.maps.tracks[if thin { neck } else { wide } as usize].half[layer];
                     for p in points.windows(2) {
                         self.maps.cover_line(self.task, class, half, layer, p[0], p[1], &mut spans);
                     }
@@ -996,6 +1012,7 @@ impl<'a> Router<'a> {
         let task = self.task;
         let pins = &task.nets[net as usize].pins;
         let class = task.nets[net as usize].class;
+        let own_costs = self.own_costs(net);
         let grid = &self.maps.grid;
         let sheet = grid.sheet;
         self.trim(pins, &mut wires, islands);
@@ -1078,7 +1095,7 @@ impl<'a> Router<'a> {
                 own,
                 net,
                 class,
-                costs: &self.costs,
+                costs: own_costs.as_ref().unwrap_or(&self.costs),
                 prices: &self.prices,
                 starts: &starts,
                 ends: &ends,
@@ -1088,6 +1105,7 @@ impl<'a> Router<'a> {
                 planes: islands.map(|islands| Planes { islands, starts: &start_islands, ends: &end_islands }),
                 is_pair: !task.pins[pins[0] as usize].gates.is_empty(),
                 barred: task.nets[net as usize].barred,
+                no_vias: task.nets[net as usize].no_vias,
             };
             let far = (from.1 - to.1).length();
             let near = ecad_geom::Rect::of([from.1.round(), to.1.round()]);
@@ -1406,7 +1424,10 @@ impl<'a> Router<'a> {
             let from = nearest[to].1;
             joining = part_of[to];
             let is_impossible = region_of.get(&joining) != region_of.get(&part_of[from]);
-            open.push(Open { net, from: center(from), to: center(to), is_impossible });
+            let of = &self.task.nets[net as usize];
+            let [a, b] = [from, to].map(|i| self.task.pins[pins[i] as usize].layers());
+            let is_forbidden = is_impossible && (a & !of.barred == 0 || b & !of.barred == 0 || of.no_vias && a & b == 0);
+            open.push(Open { net, from: center(from), to: center(to), is_impossible, is_forbidden });
         }
     }
 
@@ -1577,6 +1598,19 @@ fn copper_ports(maps: &Maps, neck: &TrackMap, layer: usize, net: u32, part: &Par
     }
 }
 
+/// What steps across, down and diagonally on a layer cost if one way is better than the other.
+fn by_way(cost: f32, other_way: f32, is_across: bool) -> [f32; 3] {
+    let diagonal = cost * (1.0 + other_way) / 2.0;
+    if is_across { [cost, cost * other_way, diagonal] } else { [cost * other_way, cost, diagonal] }
+}
+
+/// The same for a layer where a person wants most tracks to run in one way.
+fn wished_way(task: &Task, layer: usize) -> Option<[f32; 3]> {
+    const OTHER_WAY: f32 = 4.0;
+    let way = task.plan.ways.get(layer).copied().flatten()?;
+    Some(by_way(task.prices[layer], OTHER_WAY, way == crate::wishes::Way::Across))
+}
+
 /// Finds the points of the grid where tracks can end on a pin.
 fn entry(task: &Task, maps: &Maps, world: &World<'_>, pin: usize) -> Entry {
     let p = &task.pins[pin];
@@ -1586,7 +1620,7 @@ fn entry(task: &Task, maps: &Maps, world: &World<'_>, pin: usize) -> Entry {
         return Entry::default();
     }
     let (wide_map, neck_map) = maps.of_net[p.net as usize];
-    let halves = [maps.tracks[wide_map as usize].half, maps.tracks[neck_map as usize].half];
+    let halves_on = |layer: usize| [wide_map, neck_map].map(|m| maps.tracks[m as usize].half[layer]);
     let neck = &maps.tracks[neck_map as usize];
     if !p.gates.is_empty() {
         let mut out = Entry::default();
@@ -1596,7 +1630,7 @@ fn entry(task: &Task, maps: &Maps, world: &World<'_>, pin: usize) -> Entry {
                 let node = g.layer * grid.sheet + i;
                 let at = maps.place(g.layer, i);
                 let is_free = neck.cells[node] & BLOCKED == FREE && (at - g.at).dot(g.way) > -0.3 * grid.step;
-                if is_free && world.fits(&Piece { net: p.net, layers: 1 << g.layer, a: at, b: g.at, half: halves[0], drill: 0.0 }) {
+                if is_free && world.fits(&Piece { net: p.net, layers: 1 << g.layer, a: at, b: g.at, half: halves_on(g.layer)[0], drill: 0.0 }) {
                     out.ports.push(Port { node: node as u32, cost: (((at - g.at).length() + g.cost()) / grid.step) as f32, side: g.side() });
                     out.landings.push(Landing { at: g.at, is_thin: false });
                 }
@@ -1604,11 +1638,26 @@ fn entry(task: &Task, maps: &Maps, world: &World<'_>, pin: usize) -> Entry {
         }
         return out;
     }
-    // Larger pads can be entered anywhere.
-    let is_small = p.is_pad && p.width < 4.0 * halves[0];
     let mut ports = Vec::new();
     for layer in 0..grid.layers {
         let Some(solid) = p.on(layer) else { continue };
+        if net.barred >> layer & 1 == 1 {
+            // No tracks, but a via in the pad leads to the other layers.
+            if p.takes_vias && !net.no_vias {
+                let [x0, y0, x1, y1] = grid.around(&solid.bounds, grid.step);
+                let points = (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * grid.columns + x)).filter(|&i| maps.is_in_pad(i));
+                for i in points {
+                    let at = maps.place(layer, i);
+                    if neck.cells[layer * grid.sheet + i] & BLOCKED == p.net && solid.distance(at, 1.0) == 0.0 {
+                        ports.push((Port { node: (layer * grid.sheet + i) as u32, cost: 0.0, side: false }, Landing { at, is_thin: false }));
+                    }
+                }
+            }
+            continue;
+        }
+        let halves = halves_on(layer);
+        // Larger pads can be entered anywhere.
+        let is_small = p.is_pad && p.width < 4.0 * halves[0];
         let fits = |a: Vec2, b: Vec2| {
             let piece = |half: f64| Piece { net: p.net, layers: 1 << layer, a, b, half, drill: 0.0 };
             halves.iter().position(|&half| world.fits(&piece(half)))
