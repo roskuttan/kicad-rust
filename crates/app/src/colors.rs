@@ -151,6 +151,11 @@ pub(crate) fn is_colors(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))
 }
 
+/// Whether there are colours in a file.
+pub(crate) fn holds_colors(path: &Path) -> bool {
+    is_colors(path) && read(path).is_ok()
+}
+
 fn read(path: &Path) -> Result<Look, String> {
     // Nothing that holds colours is that large.
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();

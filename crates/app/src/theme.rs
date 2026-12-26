@@ -297,7 +297,8 @@ pub fn space() -> [[f32; 3]; 2] {
     match NOW.with_borrow(|now| now.shade) {
         Shade::Dark => [[0.172, 0.172, 0.165], [0.071, 0.071, 0.067]],
         Shade::Light => [[0.953, 0.945, 0.925], [0.760, 0.745, 0.710]],
-        Shade::Strong => [[0.0; 3]; 2],
+        // Not black, as many boards and parts are.
+        Shade::Strong => [[0.24; 3], [0.15; 3]],
     }
 }
 

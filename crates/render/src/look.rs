@@ -162,6 +162,17 @@ impl Look {
         }
     }
 
+    /// The one that goes by this name in commands.
+    pub fn named(name: &str) -> Option<Look> {
+        Some(match name {
+            "dark" => Look::dark(),
+            "light" => Look::light(),
+            "contrast" => Look::strong(),
+            "kicad" => Look::kicad(),
+            _ => return None,
+        })
+    }
+
     /// Light things on a dark ground.
     pub fn dark() -> Look {
         Look::new("Dark", 0x121211, 0x121211, 0x34332F, dark_ink)

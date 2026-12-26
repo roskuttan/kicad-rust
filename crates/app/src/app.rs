@@ -1315,7 +1315,9 @@ impl App {
                 if crate::plans::is_drawing(&path) {
                     return self.open_drawing(&path);
                 }
-                if crate::colors::is_colors(&path) {
+                // Parts and designs of other programs come as such files too.
+                let for_page = self.colors.is_some() && crate::colors::is_colors(&path);
+                if for_page || crate::colors::holds_colors(&path) {
                     return self.open_color_file(&path);
                 }
                 if path.extension().is_some_and(|e| e == "kern") {
