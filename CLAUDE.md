@@ -49,7 +49,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | The window | [app-window](docs/notes/app-window.md), [guided-path](docs/notes/guided-path.md) |
 | Schematics | [schematic-parts](docs/notes/schematic-parts.md), [neat-schematics](docs/notes/neat-schematics.md), [electrical-checks](docs/notes/electrical-checks.md), [assembly-variants](docs/notes/assembly-variants.md) |
 | Rules, copper fills, design checks | [design-rules](docs/notes/design-rules.md), [design-checks](docs/notes/design-checks.md) |
-| Placing and routing | [part-placement](docs/notes/part-placement.md), [autorouter](docs/notes/autorouter.md), [autorouter-tests](docs/notes/autorouter-tests.md), [router](docs/notes/router.md) |
+| Placing and routing | [part-placement](docs/notes/part-placement.md), [whole-boards](docs/notes/whole-boards.md), [autorouter](docs/notes/autorouter.md), [autorouter-tests](docs/notes/autorouter-tests.md), [router](docs/notes/router.md), [length-tuning](docs/notes/length-tuning.md) |
 | Signals, power, EMC | [signal-guide](docs/notes/signal-guide.md) |
 | Simulation | [simulation](docs/notes/simulation.md), [board-simulation](docs/notes/board-simulation.md) |
 | Libraries | [part-library](docs/notes/part-library.md) |
@@ -62,10 +62,10 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 
 | Area | Next |
 | --- | --- |
-| Design checks | Teardrops made anew before a refill; then refill of only some zones |
+| Design checks | Teardrops switched on and off by a command and in the window (in work); then refill of only some zones |
 | Autorouter | Pairs and equal lengths (in work), supplies planned wide, ground under fast tracks, 12-layer boards, graphics card, blind vias |
-| Router | Length tuning (in work), several tracks side by side |
-| Simulation | Behaviour over time with plots in the window, lost voltage in colours, interference, digital parts |
+| Router | Length tuning in the window (in work), several tracks side by side |
+| Simulation | Interference (in work: supply noise, tolerances), lost voltage in colours, digital parts |
 | Importers | Allegro (in work), OrCAD and PADS, then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
 | Window | Kept blocks in the part chooser, fewer clicks |

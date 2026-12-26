@@ -20,6 +20,7 @@ ecad-schematic = { path = "crates/schematic" }
 ecad-route = { path = "crates/route" }
 ecad-rules = { path = "crates/rules" }
 ecad-text = { path = "crates/text" }
+ecad-teardrop = { path = "crates/teardrop" }
 ecad-scene = { path = "crates/scene" }
 ecad-render = { path = "crates/render" }
 ecad-fab = { path = "crates/fab" }
@@ -65,6 +66,7 @@ ecad-formats = { path = "crates/formats" }
 ecad-migrate = { path = "crates/migrate" }
 ecad-neat = { path = "crates/neat" }
 ecad-trace = { path = "crates/trace" }
+ecad-tune = { path = "crates/tune" }
 ecad-helper = { path = "crates/helper" }
 ecad-blocks = { path = "crates/blocks" }
 # The language of the scripts, without its modelling kernel.

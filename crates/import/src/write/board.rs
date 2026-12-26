@@ -142,7 +142,7 @@ impl Writer<'_> {
         self.out
             .open("general")
             .mm_of("thickness", b.thickness)
-            .yes("legacy_teardrops", false)
+            .yes("legacy_teardrops", b.zones.iter().any(|z| z.teardrop))
             .close();
         self.page();
         self.layers();

@@ -173,7 +173,7 @@ impl Property {
 
     /// An item's value. Parts of a footprint answer with their footprint's if they have no such
     /// property themselves.
-    pub(crate) fn of<'a>(self, item: Item<'a>, cx: &Context<'a>) -> Value<'a> {
+    pub(crate) fn of<'a>(self, item: Item<'a>, cx: &Context<'_, 'a>) -> Value<'a> {
         let own = self.own(item, cx);
         let footprint = || self.of_footprint(item.footprint()?, cx);
         own.or_else(footprint).unwrap_or(Value::Undefined)
@@ -181,7 +181,7 @@ impl Property {
 
     /// `None` if items of this kind never have the property, which is not the same as when only
     /// this one does not.
-    fn own<'a>(self, item: Item<'a>, cx: &Context<'a>) -> Option<Value<'a>> {
+    fn own<'a>(self, item: Item<'a>, cx: &Context<'_, 'a>) -> Option<Value<'a>> {
         if let Item::Footprint(f) = item {
             return self.of_footprint(f, cx);
         }
@@ -291,7 +291,7 @@ impl Property {
         })
     }
 
-    fn of_pad<'a>(self, p: &'a Pad, cx: &Context<'a>) -> Option<Value<'a>> {
+    fn of_pad<'a>(self, p: &'a Pad, cx: &Context<'_, 'a>) -> Option<Value<'a>> {
         let front = p.stack.on(Layer::F_CU);
         let plain = matches!(p.stack, PadStack::Same(_));
         let if_plain = |v| if plain { v } else { Value::Undefined };
@@ -371,7 +371,7 @@ impl Property {
         })
     }
 
-    fn of_zone<'a>(self, z: &'a Zone, cx: &Context<'a>) -> Option<Value<'a>> {
+    fn of_zone<'a>(self, z: &'a Zone, cx: &Context<'_, 'a>) -> Option<Value<'a>> {
         let local = cx.known.locals.zone(z.node);
         let first = z.outline.first().and_then(|o| o.points().first()).copied().unwrap_or_default();
         let is_copper = z.keepout.is_none() && z.layers.iter().any(Layer::is_copper);
@@ -401,7 +401,7 @@ impl Property {
         })
     }
 
-    fn of_footprint<'a>(self, f: &'a Footprint, cx: &Context<'a>) -> Option<Value<'a>> {
+    fn of_footprint<'a>(self, f: &'a Footprint, cx: &Context<'_, 'a>) -> Option<Value<'a>> {
         let facts = Facts::of(cx.board, f.node);
         let word = |head| facts.text(head).map_or(text(""), Value::Text);
         let has = |name| Value::flag(f.has_attribute(name));
@@ -453,7 +453,7 @@ impl Property {
         })
     }
 
-    fn of_shape<'a>(self, s: &Shape, item: Item<'a>, cx: &Context<'a>) -> Option<Value<'a>> {
+    fn of_shape<'a>(self, s: &Shape, item: Item<'a>, cx: &Context<'_, 'a>) -> Option<Value<'a>> {
         let ends = match &s.geometry {
             Geometry::Line(a, b) | Geometry::Bezier([a, _, _, b]) => Some((*a, *b)),
             Geometry::Rect { a, b, .. } => Some((pt(a.x.min(b.x), a.y.min(b.y)), pt(a.x.max(b.x), a.y.max(b.y)))),
@@ -530,7 +530,7 @@ impl Property {
         })
     }
 
-    fn of_text<'a>(self, t: &'a Text, in_footprint: bool, item: Item<'a>, cx: &Context<'a>) -> Option<Value<'a>> {
+    fn of_text<'a>(self, t: &'a Text, in_footprint: bool, item: Item<'a>, cx: &Context<'_, 'a>) -> Option<Value<'a>> {
         Some(match self {
             Property::PositionX => Value::size(t.position.x),
             Property::PositionY => Value::size(t.position.y),
@@ -577,7 +577,7 @@ impl Property {
     }
 
     fn of_dimension<'a>(
-        self, d: &'a Dimension, in_footprint: bool, item: Item<'a>, cx: &Context<'a>,
+        self, d: &'a Dimension, in_footprint: bool, item: Item<'a>, cx: &Context<'_, 'a>,
     ) -> Option<Value<'a>> {
         let is_leader = matches!(d.kind, DimensionKind::Leader { .. });
         Some(match self {
@@ -606,7 +606,7 @@ impl Property {
         })
     }
 
-    fn of_target<'a>(self, t: &Target, cx: &Context<'a>) -> Option<Value<'a>> {
+    fn of_target<'a>(self, t: &Target, cx: &Context<'_, 'a>) -> Option<Value<'a>> {
         Some(match self {
             Property::PositionX => Value::size(t.position.x),
             Property::PositionY => Value::size(t.position.y),

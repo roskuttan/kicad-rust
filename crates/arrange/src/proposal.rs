@@ -62,9 +62,12 @@ impl Proposal {
         let mut state = State::new(problem, places.to_vec());
         let report = measure(problem, &mut state);
         let movable = || (0..problem.parts.len()).filter(|&i| !problem.parts[i].is_fixed);
-        let was_put = |&i: &usize| !problem.parts[i].is_fixed || problem.parts[i].home != problem.parts[i].start;
+        let was_put = |&i: &usize| {
+            let p = &problem.parts[i];
+            !p.is_fixed || p.ride.is_some() || p.home != p.start
+        };
         let moves = (0..problem.parts.len()).filter(was_put).map(|i| {
-            let (part, place) = (&problem.parts[i], places[i]);
+            let (part, place) = (&problem.parts[i], problem.place_of(i, places));
             PartMove {
                 node: part.node,
                 reference: part.reference.clone(),
@@ -173,8 +176,14 @@ pub fn old_tracks(board: &Board, proposal: &Proposal) -> Vec<NodeId> {
 /// The strongest bond that brought a part to its place, in words.
 fn reason(problem: &Problem, state: &State, i: usize) -> String {
     let own = &problem.parts[i];
+    if let Some(ride) = own.ride {
+        return format!("together with {}, as both hold the same thing", problem.parts[ride.on as usize].reference);
+    }
     if own.is_fixed {
-        return "where it holds the board".into();
+        return match own.kind {
+            Kind::MountingHole => "where it holds the board",
+            _ => "where the part is that it belongs to",
+        }.into();
     }
     if let Some(edge) = own.edge.as_ref().filter(|e| e.cost(&problem.region, state.places[i]) < 2.0 * e.weight) {
         return match (edge.is_facing, own.kind) {

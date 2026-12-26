@@ -14,17 +14,19 @@ mod site;
 mod solid;
 mod spokes;
 mod store;
+mod unwanted;
 
 use ecad_board::{Layer, LayerSet, NetId};
 use ecad_connect::Joins;
 use ecad_geom::Nm;
 use ecad_poly::PolySet;
 use ecad_rules::{Rules, Shapes};
+use ecad_sexpr::NodeId;
 use ecad_shape::item::{Outlines, poured};
 use rayon::prelude::*;
 use site::{Site, Unpoured};
 pub use store::{Refill, refill};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Added to every distance, because curves are made of straight pieces.
 const EXTRA_CLEARANCE: Nm = 500;
@@ -55,8 +57,27 @@ pub struct Poured {
     pub joins: Joins,
 }
 
+/// A teardrop that is not wanted if one piece of another zone joins the pad and the track.
+#[derive(Clone, Copy, Debug)]
+struct Doubt {
+    /// Its place in the board's list of zones.
+    zone: usize,
+    pad: NodeId,
+    track: NodeId,
+}
+
 /// Fills every zone of a board. `shapes` answers for the rules.
 pub fn pour(outlines: &Outlines, shapes: &dyn Shapes, rules: &Rules) -> Poured {
+    pour_unless(outlines, shapes, rules, &[]).0
+}
+
+/// The same, but takes teardrops away again that are not wanted. Gives their places, too.
+fn pour_unless(
+    outlines: &Outlines,
+    shapes: &dyn Shapes,
+    rules: &Rules,
+    doubts: &[Doubt],
+) -> (Poured, BTreeSet<usize>) {
     let shapes = Unpoured(shapes);
     let check = rules.on(outlines.board, &shapes);
     let site = Site::new(outlines, &check, rules);
@@ -71,20 +92,19 @@ pub fn pour(outlines: &Outlines, shapes: &dyn Shapes, rules: &Rules) -> Poured {
     }
     let is_filled = |i: usize| !site.plots[i].is_area() && !site.plots[i].is_broken;
     let zones = (0..own).filter(|&i| is_filled(i));
-    let mut waiting: Vec<(usize, Layer)> =
-        zones.flat_map(|i| site.plots[i].layers.iter().map(move |l| (i, l))).collect();
+    let mut waiting: Vec<Key> = zones.flat_map(|i| site.plots[i].layers.iter().map(move |l| (i, l))).collect();
     let order = waiting.clone();
     let mut drafts = HashMap::new();
     while !waiting.is_empty() {
-        let left: HashMap<Layer, Vec<usize>> = waiting.iter().fold(HashMap::new(), |mut m, &(i, l)| {
-            m.entry(l).or_insert_with(Vec::new).push(i);
-            m
-        });
-        let must_wait = |&(i, layer): &(usize, Layer)| {
+        let left: HashSet<Key> = waiting.iter().copied().collect();
+        let must_wait = |&(i, layer): &Key| {
             let plot = &site.plots[i];
-            left[&layer].iter().any(|&k| {
-                let other = &site.plots[k];
-                other.goes_before(plot) && !other.is_same_net(plot) && site.may_interact(plot, other)
+            let mut near = site.plots_near(plot.bounds.grown(site.widest_reach(plot)), layer);
+            near.any(|(k, other)| {
+                left.contains(&(k, layer))
+                    && other.goes_before(plot)
+                    && !other.is_same_net(plot)
+                    && site.may_interact(plot, other)
             })
         };
         let (later, now): (Vec<_>, Vec<_>) = waiting.par_iter().partition(|w| must_wait(w));
@@ -111,6 +131,13 @@ pub fn pour(outlines: &Outlines, shapes: &dyn Shapes, rules: &Rules) -> Poured {
     }
     let mut kept = site.settle_islands(&mut fills, &drafts, &joins);
     site.drop_outside(&mut fills, &mut kept);
+    flash::settle(&site, &fills, &mut joins);
+    let unwanted = site.unwanted(&fills, &joins, doubts);
+    if !unwanted.is_empty() {
+        fills.retain(|k, _| !unwanted.contains(&k.0));
+        site.drop_lost(&mut fills, &mut kept, &joins, &unwanted);
+        flash::settle(&site, &fills, &mut joins);
+    }
     let filled = |key: Key| {
         let copper = fills.remove(&key).unwrap_or_default();
         let has_net = board.zones[key.0].net != NetId::NONE;
@@ -118,8 +145,7 @@ pub fn pour(outlines: &Outlines, shapes: &dyn Shapes, rules: &Rules) -> Poured {
         let islands = islands.unwrap_or_else(|| if has_net { Vec::new() } else { (0..copper.polygons.len()).collect() });
         Filled { zone: key.0, layer: key.1, copper, islands }
     };
-    let fills: Vec<Filled> = order.into_iter().map(filled).collect();
-    flash::settle(&site, &fills, &mut joins);
-    Poured { fills, joins }
+    let fills = order.into_iter().filter(|k| !unwanted.contains(&k.0)).map(filled).collect();
+    (Poured { fills, joins }, unwanted)
 }
 

@@ -97,6 +97,7 @@ impl Body<'_> {
             let known = before.celsius.iter().copied().chain(parts.iter().map(own));
             rise.iter_mut().zip(known).for_each(|(r, k)| *r = k - air.celsius);
         }
+        let mut solver: Option<Solver> = None;
         for _ in 0..ROUNDS {
             let mean = |floor: usize| {
                 let own = self.areas.iter().enumerate();
@@ -120,7 +121,13 @@ impl Body<'_> {
                 }
             }
             ground.extend(&open);
-            let solver = Solver::new(Web::new(ground.len(), &links, ground));
+            let solver = match &mut solver {
+                Some(solver) => {
+                    solver.set_ground(ground);
+                    solver
+                }
+                None => solver.insert(Solver::new(Web::new(ground.len(), &links, ground))),
+            };
             let next = solver.solve_until(rise.clone(), &watts, GOOD);
             let change = next.iter().zip(&rise).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
             rise = next;

@@ -1,6 +1,7 @@
 //! What the `.kicad_pro` file next to a board says about its rules.
 
 use crate::netclass::{NetClass, NetClasses, Size};
+use crate::teardrops::Teardrops;
 use ecad_board::{Board, Layer};
 use ecad_geom::{Nm, parse_mm};
 use ecad_sexpr::markup::modern_overbars;
@@ -179,6 +180,7 @@ pub struct Settings {
     pub tuning_profiles: Vec<TuningProfile>,
     /// The sizes that the person has set up to choose from: copper and hole.
     pub via_sizes: Vec<(Nm, Nm)>,
+    pub teardrops: Teardrops,
 }
 
 impl Settings {
@@ -205,6 +207,7 @@ impl Settings {
             let sizes = design["via_dimensions"].as_array().into_iter().flatten();
             let sizes = sizes.filter_map(|v| Some((nm(v["diameter"].as_f64()?), nm(v["drill"].as_f64()?))));
             p.via_sizes = sizes.filter(|&(size, hole)| hole > 0 && size > hole).collect();
+            p.teardrops.take(design);
         }
         p.take_net_classes(&json["net_settings"]);
         if old.has_classes {
@@ -415,7 +418,7 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_owned()
 }
 
-fn nm(mm: f64) -> Nm {
+pub(crate) fn nm(mm: f64) -> Nm {
     ecad_geom::round(mm / 1e-6)
 }
 

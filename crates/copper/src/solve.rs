@@ -16,6 +16,11 @@ pub struct Web {
     ground: Vec<f64>,
     /// All that a node lets through.
     sum: Vec<f64>,
+    /// The first link of each node to one in the same block of work, the first of these to one after
+    /// it, and the end of these. Links are sorted by where they lead.
+    parts: Vec<[u32; 3]>,
+    /// What a node lets through to other blocks.
+    outside: Vec<f64>,
 }
 
 impl Web {
@@ -65,10 +70,48 @@ impl Web {
         }
         to.truncate(kept);
         value.truncate(kept);
-        let mut web = Web { start, to, value, ground, sum: Vec::new() };
+        let mut web = Web { start, to, value, ground, ..Web::default() };
+        web.sort();
         web.sum =
             (0..count).map(|i| web.ground[i] + web.links(i).map(|l| l.1).sum::<f64>()).collect();
         web
+    }
+
+    fn set_ground(&mut self, ground: Vec<f64>) {
+        let change = ground.iter().zip(&self.ground).map(|(new, old)| new - old);
+        self.sum.iter_mut().zip(change).for_each(|(sum, change)| *sum += change);
+        self.ground = ground;
+    }
+
+    /// Sorts the links of each node, and finds those to its own block.
+    fn sort(&mut self) {
+        let mut own: Vec<(u32, f64)> = Vec::new();
+        for i in 0..self.ground.len() {
+            let first = self.start[i];
+            let range = first as usize..self.start[i + 1] as usize;
+            let (to, value) = (&mut self.to[range.clone()], &mut self.value[range]);
+            own.clear();
+            own.extend(to.iter().copied().zip(value.iter().copied()));
+            own.sort_unstable_by_key(|l| l.0);
+            for ((to, value), l) in to.iter_mut().zip(value).zip(&own) {
+                (*to, *value) = *l;
+            }
+            let block = i - i % BLOCK;
+            let before =
+                |node: usize| first + own.partition_point(|l| (l.0 as usize) < node) as u32;
+            let parts = [block, i, block + BLOCK].map(before);
+            self.parts.push(parts);
+            let inside = (parts[0] - first) as usize..(parts[2] - first) as usize;
+            let outside = own.iter().enumerate().filter(|(i, _)| !inside.contains(i));
+            self.outside.push(outside.map(|(_, l)| l.1).sum());
+        }
+    }
+
+    /// What some links bring from these voltages.
+    fn bring(&self, from: u32, to: u32, volts: &[f64], first: usize) -> f64 {
+        let range = from as usize..to as usize;
+        let links = self.to[range.clone()].iter().zip(&self.value[range]);
+        links.map(|(&n, &g)| g * volts[n as usize - first]).sum()
     }
 
     pub fn len(&self) -> usize {
@@ -100,37 +143,41 @@ impl Web {
         volts.par_chunks_mut(BLOCK).enumerate().for_each(|(block, volts)| {
             let first = block * BLOCK;
             for i in 0..volts.len() {
-                let (mut around, mut outside) = (0.0, 0.0);
-                for (n, g) in self.links(first + i) {
-                    match n.checked_sub(first).filter(|n| *n < volts.len()) {
-                        Some(n) => around += if n < i { g * volts[n] } else { 0.0 },
-                        None => outside += g,
-                    }
-                }
+                let node = first + i;
+                let [own, after, _] = self.parts[node];
+                let around = self.bring(own, after, volts, first);
                 // What other blocks do at the same time must not add up to too much.
-                volts[i] = (rest[first + i] + around) / (self.sum[first + i] + outside);
+                volts[i] = (rest[node] + around) / (self.sum[node] + self.outside[node]);
             }
         });
     }
 
-    /// The same backwards, from any voltages.
+    /// The currents that are missing after [`Web::relax`]. What came before a node in its block is
+    /// in its voltage already.
+    fn missing(&self, volts: &[f64], out: &mut [f64]) {
+        out.par_chunks_mut(BLOCK).enumerate().for_each(|(block, out)| {
+            for (i, out) in (block * BLOCK..).zip(out) {
+                let [own, after, _] = self.parts[i];
+                *out = self.outside[i] * volts[i]
+                    + self.bring(self.start[i], own, volts, 0)
+                    + self.bring(after, self.start[i + 1], volts, 0);
+            }
+        });
+    }
+
+    /// Like [`Web::relax`], but backwards and from any voltages.
     fn relax_back(&self, rest: &[f64], volts: &mut [f64]) {
         let before = volts.to_vec();
         volts.par_chunks_mut(BLOCK).enumerate().for_each(|(block, volts)| {
             let first = block * BLOCK;
             for i in (0..volts.len()).rev() {
-                let (mut around, mut outside) = (0.0, 0.0);
-                for (n, g) in self.links(first + i) {
-                    match n.checked_sub(first).filter(|n| *n < volts.len()) {
-                        Some(n) => around += g * volts[n],
-                        None => {
-                            around += g * before[n];
-                            outside += g;
-                        }
-                    }
-                }
-                let own = self.sum[first + i];
-                volts[i] = (rest[first + i] + around + outside * volts[i]) / (own + outside);
+                let node = first + i;
+                let [own, _, end] = self.parts[node];
+                let around = self.bring(self.start[node], own, &before, 0)
+                    + self.bring(own, end, volts, first)
+                    + self.bring(end, self.start[node + 1], &before, 0);
+                let outside = self.outside[node];
+                volts[i] = (rest[node] + around + outside * volts[i]) / (self.sum[node] + outside);
             }
         });
     }
@@ -173,7 +220,7 @@ impl Web {
             }
             // Many can hang on the same node, such as all squares around a pad.
             let hub = strongest[i].0;
-            let is_hub = self.start[hub + 1] - self.start[hub] >= HUB || least == 0.0;
+            let is_hub = least == 0.0 || self.start[hub + 1] - self.start[hub] >= HUB;
             if best.is_none()
                 && is_hub
                 && group[hub] != FREE
@@ -211,6 +258,9 @@ const FITS: f64 = 0.25;
 const HANGS: f64 = 0.3;
 /// From so many links on, others may hang on a node.
 const HUB: u32 = 8;
+/// A coarser web with more than this part of the nodes is not worth its time. Heat has such webs:
+/// copper passes it on so much better than what is below it that few nodes fit.
+const POOR: f64 = 0.45;
 
 /// The group of a node without links.
 const ALONE: u32 = u32::MAX;
@@ -268,17 +318,64 @@ const GOOD: f64 = 1e-9;
 /// Up to so many nodes are solved at once.
 const SMALL: usize = 120;
 
+/// Which node of the next coarser web each node belongs to.
+#[derive(Debug)]
+struct Groups {
+    of: Vec<u32>,
+    /// All nodes of the groups, one group after the other, and where each of them starts.
+    nodes: Vec<u32>,
+    start: Vec<u32>,
+}
+
+impl Groups {
+    fn new(of: Vec<u32>, count: usize) -> Groups {
+        let mut start = vec![0; count + 1];
+        of.iter().filter(|g| **g != ALONE).for_each(|&g| start[g as usize + 1] += 1);
+        for g in 0..count {
+            start[g + 1] += start[g];
+        }
+        let mut next = start.clone();
+        let mut nodes = vec![0; start[count] as usize];
+        for (node, &g) in of.iter().enumerate().filter(|g| *g.1 != ALONE) {
+            let place = &mut next[g as usize];
+            nodes[*place as usize] = node as u32;
+            *place += 1;
+        }
+        Groups { of, nodes, start }
+    }
+
+    /// Adds up what the nodes of each group have.
+    fn gather(&self, from: &[f64], to: &mut [f64]) {
+        to.par_chunks_mut(BLOCK).enumerate().for_each(|(block, to)| {
+            for (g, to) in (block * BLOCK..).zip(to) {
+                let own = &self.nodes[self.start[g] as usize..self.start[g + 1] as usize];
+                *to = own.iter().map(|&n| from[n as usize]).sum();
+            }
+        });
+    }
+
+    /// Adds what each group has to all of its nodes.
+    fn spread(&self, from: &[f64], to: &mut [f64]) {
+        to.par_chunks_mut(BLOCK).zip(self.of.par_chunks(BLOCK)).for_each(|(to, of)| {
+            for (to, &g) in to.iter_mut().zip(of).filter(|t| *t.1 != ALONE) {
+                *to += from[g as usize];
+            }
+        });
+    }
+}
+
 /// A web with its coarser copies, ready to be solved for any currents.
 #[derive(Debug)]
 pub struct Solver {
-    /// From fine to coarse, each with the node of the next one that each node belongs to.
-    levels: Vec<(Web, Vec<u32>)>,
+    /// From fine to coarse, each with what becomes one in the next.
+    levels: Vec<(Web, Groups)>,
+    end: Web,
     last: Small,
 }
 
 /// Work is shared in blocks of so many nodes. Their size doesn't depend on the computer, so that
 /// results don't either.
-const BLOCK: usize = 32_768;
+const BLOCK: usize = 8_192;
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     let parts = a.par_chunks(BLOCK).zip(b.par_chunks(BLOCK));
@@ -295,7 +392,7 @@ fn add(to: &mut [f64], factor: f64, what: &[f64]) {
 impl Solver {
     /// Every part of the web that hangs together needs a way to ground somewhere.
     pub fn new(web: Web) -> Solver {
-        let mut levels: Vec<(Web, Vec<u32>)> = Vec::new();
+        let mut levels: Vec<(Web, Groups)> = Vec::new();
         let mut here = web;
         while here.len() > SMALL {
             let half = |web: &Web, fits: f64| {
@@ -305,17 +402,29 @@ impl Solver {
             };
             let (mut first, mut middle) = half(&here, FITS);
             let (mut second, mut next) = half(&middle, FITS);
-            if next.len() * 10 > here.len() * 8 {
+            if next.len() as f64 > here.len() as f64 * POOR {
                 (first, middle) = half(&here, 0.0);
                 (second, next) = half(&middle, 0.0);
             }
             let of = |&g: &u32| if g == ALONE { ALONE } else { second[g as usize] };
             let group = first.iter().map(of).collect();
-            levels.push((here, group));
+            levels.push((here, Groups::new(group, next.len())));
             here = next;
         }
         let last = Small::new(&here);
-        Solver { levels, last }
+        Solver { levels, end: here, last }
+    }
+
+    /// Changes what each node has to ground, much faster than to begin anew.
+    pub fn set_ground(&mut self, mut ground: Vec<f64>) {
+        for (web, groups) in &mut self.levels {
+            let mut next = vec![0.0; groups.start.len() - 1];
+            groups.gather(&ground, &mut next);
+            web.set_ground(ground);
+            ground = next;
+        }
+        self.end.set_ground(ground);
+        self.last = Small::new(&self.end);
     }
 
     /// A good guess of the voltages, always the same for the same currents.
@@ -326,16 +435,12 @@ impl Solver {
         volts.fill(0.0);
         web.relax(rest, volts);
         let mut left = vec![0.0; web.len()];
-        web.currents(volts, &mut left);
+        web.missing(volts, &mut left);
         let count = self.levels.get(level + 1).map_or(self.last.count, |l| l.0.len());
         let mut wanted = vec![0.0; count];
-        for ((&g, r), l) in group.iter().zip(rest).zip(&left).filter(|g| *g.0.0 != ALONE) {
-            wanted[g as usize] += r - l;
-        }
+        group.gather(&left, &mut wanted);
         let coarse = self.coarse(level + 1, wanted);
-        for (v, &g) in volts.iter_mut().zip(group).filter(|v| *v.1 != ALONE) {
-            *v += coarse[g as usize];
-        }
+        group.spread(&coarse, volts);
         web.relax_back(rest, volts);
     }
 
@@ -386,7 +491,12 @@ impl Solver {
     }
 
     /// The same, but it ends when no more than this part of all currents is wrong.
-    pub fn solve_until(&self, mut volts: Vec<f64>, amps: &[f64], good: f64) -> Vec<f64> {
+    pub fn solve_until(&self, volts: Vec<f64>, amps: &[f64], good: f64) -> Vec<f64> {
+        // Sharing work is cheaper from inside of the threads that do it.
+        rayon::scope(|_| self.solve_here(volts, amps, good))
+    }
+
+    fn solve_here(&self, mut volts: Vec<f64>, amps: &[f64], good: f64) -> Vec<f64> {
         let Some((web, _)) = self.levels.first() else {
             self.last.solve(amps, &mut volts);
             return volts;
@@ -406,9 +516,9 @@ impl Solver {
             self.guess(0, &rest, &mut better);
             // The guess isn't quite linear, so make sure that ways don't disturb each other.
             let back = if step == 0 { 0.0 } else { dot(&better, &gives) / size };
-            for (w, b) in way.iter_mut().zip(&better) {
-                *w = b - back * *w;
-            }
+            way.par_chunks_mut(BLOCK).zip(better.par_chunks(BLOCK)).for_each(|(way, better)| {
+                way.iter_mut().zip(better).for_each(|(w, b)| *w = b - back * *w);
+            });
             web.currents(&way, &mut gives);
             size = dot(&way, &gives);
             if size <= 0.0 {
@@ -485,6 +595,33 @@ mod tests {
         let mut amps = vec![0.0; count];
         (amps[5], amps[count - 7]) = (2.0, -1.5);
         check(&web, &amps, &Solver::new(web.clone()).solve(&amps));
+    }
+
+    /// Sheets with weak links between them, as heat has them, and another ground later.
+    #[test]
+    fn layers_and_a_new_ground() {
+        let side = 60;
+        let one = side * side;
+        let mut links = Vec::new();
+        for layer in 0..4_u32 {
+            let value = [1.0, 0.02, 0.02, 1.0][layer as usize];
+            let own = sheet(side).into_iter();
+            links.extend(own.map(|l| (l.0 + layer * one, l.1 + layer * one, value)));
+            if layer < 3 {
+                links.extend((0..one).map(|i| (i + layer * one, i + (layer + 1) * one, 0.05)));
+            }
+        }
+        let count = 4 * one as usize;
+        let ground = |value: f64| (0..count).map(|i| value * (1 + i % 3) as f64).collect();
+        let mut amps = vec![0.0; count];
+        (amps[7], amps[count - 99]) = (1.0, 0.3);
+        let web = Web::new(count, &links, ground(1e-4));
+        let mut solver = Solver::new(web.clone());
+        let sizes: Vec<usize> = solver.levels.iter().map(|l| l.0.len()).collect();
+        assert!(sizes.windows(2).all(|s| s[1] as f64 <= 0.5 * s[0] as f64), "{sizes:?}");
+        check(&web, &amps, &solver.solve(&amps));
+        solver.set_ground(ground(3e-4));
+        check(&Web::new(count, &links, ground(3e-4)), &amps, &solver.solve(&amps));
     }
 
     #[test]

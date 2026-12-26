@@ -15,8 +15,10 @@ use std::ops::Range;
 
 /// The items under test and all that conditions may ask about them.
 #[derive(Clone, Copy)]
-pub(crate) struct Context<'a> {
+pub(crate) struct Context<'c, 'a> {
     pub board: &'a Board,
+    /// Its zones that have a name. The others may be many: teardrops have none.
+    pub named: &'c [Item<'a>],
     pub known: &'a Known,
     pub shapes: &'a dyn Shapes,
     pub kind: Kind,
@@ -27,7 +29,7 @@ pub(crate) struct Context<'a> {
     pub part: Part,
 }
 
-impl<'a> Context<'a> {
+impl<'a> Context<'_, 'a> {
     /// Whether a condition holds for the items in one order or the other.
     pub fn holds(&self, condition: &'a Expr) -> bool {
         self.number(condition) != 0.0
@@ -289,6 +291,10 @@ impl<'a> Context<'a> {
             _ => {}
         }
         let by_id = is_id(selector);
+        if !by_id && !matches(selector, "") {
+            let fits = |z: &Item<'a>| matches!(z, Item::Zone(_, zone) if matches(selector, &zone.name));
+            return self.named.iter().any(|z| fits(z) && test(*z));
+        }
         let fits = |zone: &ecad_board::Zone| {
             if by_id {
                 Facts::of(self.board, zone.node).id().is_some_and(|id| id == selector)

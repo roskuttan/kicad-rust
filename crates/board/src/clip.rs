@@ -95,6 +95,7 @@ impl Edit<'_> {
         for &node in &out.nodes {
             rename_members(&mut self.board.doc, node, &new_ids);
         }
+        self.forget_groups();
         Ok(out)
     }
 

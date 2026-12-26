@@ -47,15 +47,19 @@ pub use describe::{name, place};
 pub use ecad_finding::{Finding, Involved, Severity};
 pub use exclusion::{code, is_same};
 pub use kind::Kind;
+pub use lengths::{Compared, LengthRule, Stretch};
 pub use live::Live;
 
-use ecad_board::Board;
-use ecad_connect::{Network, Paths, WithPaths, settle_nets};
+use ecad_board::{Board, NetId};
+use ecad_connect::{Length, Network, Paths, WithPaths, settle_nets};
+use ecad_geom::Nm;
 use ecad_rules::{RuleError, Rules};
 use ecad_schematic::Component;
+use ecad_sexpr::NodeId;
 use ecad_shape::{Places, item::Outlines};
 use rayon::prelude::*;
 use site::Site;
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering::Relaxed;
 
 /// The kinds of findings that a check can have, and the check.
@@ -210,18 +214,60 @@ pub fn check_settled(
     everything: bool,
 ) -> Checked {
     let rules = Rules::load(board, &Places::new(board));
-    let places = Places::with_rules(board, &rules);
-    let outlines = Outlines::new(board, &rules);
+    on_site(board, &rules, components, everything, |site| find(site, decisions))
+}
+
+fn find(site: &Site, decisions: &Decisions) -> Checked {
+    let wanted = CHECKS.par_iter().with_max_len(1).filter(|c| c.0.iter().any(|&k| site.wants(k)));
+    let mut findings: Vec<_> = wanted.flat_map_iter(|c| c.1(site)).collect();
+    let ids = |f: &Finding<Kind>| f.items.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>();
+    findings.sort_by_cached_key(|f| (f.kind, f.at.x, f.at.y, f.layer.clone(), ids(f), f.message.clone()));
+    decisions.mark(site, &mut findings);
+    let left_out = site.left_out.load(Relaxed);
+    Checked { findings, hidden: decisions.hidden().collect(), left_out, rule_error: site.rules.error.clone() }
+}
+
+fn on_site<R>(
+    board: &Board,
+    rules: &Rules,
+    components: Option<&[Component]>,
+    everything: bool,
+    f: impl FnOnce(&Site) -> R,
+) -> R {
+    let places = Places::with_rules(board, rules);
+    let outlines = Outlines::new(board, rules);
     let network = Network::new(&outlines);
     let paths = Paths::new(&network);
     let places = WithPaths { shapes: &places, paths: &paths };
     let check = rules.on(board, &places);
-    let site = Site::new(&network, &check, components, everything);
-    let wanted = CHECKS.par_iter().with_max_len(1).filter(|c| c.0.iter().any(|&k| site.wants(k)));
-    let mut findings: Vec<_> = wanted.flat_map_iter(|c| c.1(&site)).collect();
-    let ids = |f: &Finding<Kind>| f.items.iter().map(|i| i.uuid.clone()).collect::<Vec<_>>();
-    findings.sort_by_cached_key(|f| (f.kind, f.at.x, f.at.y, f.layer.clone(), ids(f), f.message.clone()));
-    decisions.mark(&site, &mut findings);
-    let left_out = site.left_out.load(Relaxed);
-    Checked { findings, hidden: decisions.hidden().collect(), left_out, rule_error: rules.error }
+    f(&Site::new(&network, &check, components, everything))
+}
+
+/// How long connections are, and the rules about it.
+#[derive(Clone, Debug, Default)]
+pub struct Measured {
+    pub rules: Vec<LengthRule>,
+    /// Of what was asked for.
+    pub lengths: Vec<Length>,
+    /// The nets that are not complete yet.
+    pub open: BTreeSet<NetId>,
+}
+
+/// How far the tracks of pairs may run without the other one beside them, and how far they do.
+/// None for pairs without a rule about it. The nets of the board have to be settled.
+pub fn runs_alone(board: &Board, rules: &Rules, pairs: &[[NetId; 2]]) -> Vec<Option<(Nm, i64)>> {
+    match rules.has(ecad_rules::Kind::MaxUncoupled) {
+        true => on_site(board, rules, None, true, |site| pairs::runs_alone(site, pairs)),
+        false => vec![None; pairs.len()],
+    }
+}
+
+/// Measures all connections that have a rule about their length, and some other tracks, vias and
+/// pads together. The nets of the board have to be settled.
+pub fn measure(board: &Board, rules: &Rules, others: &[Vec<NodeId>]) -> Measured {
+    on_site(board, rules, None, true, |site| Measured {
+        rules: lengths::rules(site),
+        lengths: lengths::measure(site, others),
+        open: site.network.gaps().into_iter().map(|g| g.net).collect(),
+    })
 }

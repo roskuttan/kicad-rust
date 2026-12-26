@@ -147,6 +147,8 @@ pub struct Estimate {
     moved: Vec<u32>,
     round: u32,
     new: Vec<u32>,
+    /// The places of moved pins in their net.
+    places: Vec<u32>,
 }
 
 /// What it takes to undo the last moves.
@@ -202,6 +204,7 @@ impl Estimate {
             touched: Vec::new(),
             round: 0,
             new: Vec::new(),
+            places: Vec::new(),
         };
         for i in 0..e.pins.len() {
             e.load.pad(&e.grid, &e.pins[i], 1);
@@ -334,7 +337,15 @@ impl Estimate {
         self.journal.parents.extend_from_slice(&self.parents[start..start + count]);
         let order = &self.order[start..start + count];
         self.new.resize(count, 0);
-        self.tree.build(order.iter().map(|&p| &self.pins[p as usize]), &mut self.new);
+        let pins = order.iter().map(|&p| &self.pins[p as usize]);
+        if count < tree::LARGE {
+            self.tree.build(pins, &mut self.new);
+        } else {
+            let is_moved = |&i: &u32| self.moved[order[i as usize] as usize] == self.round;
+            self.places.clear();
+            self.places.extend((0..count as u32).filter(is_moved));
+            self.tree.update(pins, &self.places, &self.parents[start..start + count], &mut self.new);
+        }
         let (pitch, extra) = (self.nets[net].pitch, i64::from(self.nets[net].extra));
         let (mut length, mut changes) = (0, 0);
         for i in 1..count {

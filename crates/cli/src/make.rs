@@ -54,6 +54,7 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
         board.tracks.len(),
         board.vias.len(),
     );
+    built.layers.iter().for_each(|l| println!("  {l}"));
     built.update.notes.iter().filter(|n| n.kind.is_error()).for_each(|n| println!("  {n}"));
 
     if mistakes > 0 {
