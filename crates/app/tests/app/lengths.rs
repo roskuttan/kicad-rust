@@ -56,7 +56,8 @@ fn a_length_is_typed_and_a_shape_put_down() {
     p.points(20.0, 20.0);
     p.waits_for_the_router();
     assert!(note(&p).contains("Type a length"), "{}", note(&p));
-    assert!(p.app.laid().is_none());
+    // The connection is lit, but nothing would change.
+    assert!(p.app.laid().unwrap().2.is_empty());
 
     p.presses(Key::Letter('2'));
     p.types("2");
@@ -114,14 +115,16 @@ fn a_shape_is_taken_up_and_put_somewhere_else() {
     let middle = |p: &Person| {
         let board = &p.doc().board;
         let own = board.tracks.iter().filter(|t| &*board.nets[t.net.0 as usize] == "D1");
-        let off: Vec<_> = own.flat_map(|t| [t.start, t.end]).filter(|p| p.y != 20_000_000).collect();
+        let off: Vec<_> =
+            own.flat_map(|t| [t.start, t.end]).filter(|p| p.y != 20_000_000).collect();
         let (least, most) = (off.iter().map(|p| p.x).min(), off.iter().map(|p| p.x).max());
         f64::from(least.unwrap()).midpoint(f64::from(most.unwrap())) / 1e6
     };
     assert!((middle(&p) - 15.0).abs() < 0.6, "{}", middle(&p));
     let leg = {
         let board = &p.doc().board;
-        let leg = board.tracks.iter().find(|t| t.start.x == t.end.x && t.net == board.tracks[1].net);
+        let leg =
+            board.tracks.iter().find(|t| t.start.x == t.end.x && t.net == board.tracks[1].net);
         let leg = leg.expect("a shape has legs");
         [f64::from(leg.start.x) / 1e6, f64::from(leg.start.y).midpoint(f64::from(leg.end.y)) / 1e6]
     };
@@ -135,7 +138,7 @@ fn a_shape_is_taken_up_and_put_somewhere_else() {
     // It follows the pointer, also far away from its track.
     p.points(25.0, 15.0);
     p.waits_for_the_router();
-    assert!(p.app.laid().is_some());
+    assert!(!p.app.laid().unwrap().2.is_empty());
     // Back it goes.
     p.presses(Key::Escape);
     p.waits_for_the_router();
@@ -170,11 +173,11 @@ fn all_that_is_wrong_gets_right_at_once() {
     // Both lines of USB should be equally long, no rule needed.
     p.points(18.0, 35.2);
     p.waits_for_the_router();
-    assert!(p.app.laid().is_some(), "{}", note(&p));
+    assert_eq!(p.app.laid().unwrap().2.len(), 1, "{}", note(&p));
     p.presses(Key::Letter('j'));
     p.wait(1.0);
     p.waits_for_the_router();
-    assert!(p.app.laid().is_some(), "{}", note(&p));
+    assert_eq!(p.app.laid().unwrap().2.len(), 1, "{}", note(&p));
     p.presses(Key::Escape);
     p.app.match_everything();
     p.waits_for_the_router();

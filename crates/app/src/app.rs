@@ -21,6 +21,7 @@ use crate::lay::Layouts;
 use crate::looking::Looking;
 use crate::make::Making;
 use crate::make_part::NewPart;
+use crate::matching::Matching;
 use crate::mini::Minis;
 use crate::moving::{Moving, Step};
 use crate::neat::Tidying;
@@ -1854,7 +1855,8 @@ impl App {
                 };
                 paints.iter().map(light).collect()
             };
-            let focused = !self.focus().is_empty();
+            let matched = self.matching().is_some_and(Matching::is_focused);
+            let focused = matched || !self.focus().is_empty();
             let mut selected = lit(if focused { 0.12 } else { 0.55 }, 1.0);
             if self.ghost().is_some_and(|g| !g.is_ok) {
                 // What cannot stay there.

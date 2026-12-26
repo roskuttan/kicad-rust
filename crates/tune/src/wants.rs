@@ -34,6 +34,8 @@ pub struct Want {
     pub partner: Option<usize>,
     /// Some of it is not connected yet, so its length means nothing.
     pub is_open: bool,
+    /// How far it may run without its partner beside it, and how far it does.
+    pub(crate) alone: Option<(Nm, i64)>,
 }
 
 impl Want {
@@ -116,6 +118,7 @@ impl Gathered {
                 most: i64::MAX,
                 why: why.to_owned(),
                 partner: None,
+                alone: None,
             });
             self.best.push(None);
             self.all.len() - 1
@@ -181,12 +184,16 @@ pub(crate) fn find(board: &Board, known: &Known, ask: &Ask) -> Vec<Want> {
         tracks.chain(vias).chain(pads).collect::<Vec<NodeId>>()
     };
     let has_tracks: BTreeSet<NetId> = board.tracks.iter().map(|t| t.net).collect();
+    let pairs = known.intent.pairs().map(|(p, n)| [p, n]);
+    let pairs: Vec<_> = pairs.filter(|p| p.iter().all(|n| has_tracks.contains(n))).collect();
+    let alone;
     match ask {
         Ask::Nets { nets: named, to } => {
             let named: Vec<NetId> =
                 named.iter().copied().filter(|n| has_tracks.contains(n)).collect();
             let items: Vec<Vec<NodeId>> = named.iter().map(|&n| nets(&[n])).collect();
-            let found = measure(board, &known.rules, &items);
+            let found = measure(board, &known.rules, &items, &pairs);
+            alone = found.alone;
             for ((&net, items), length) in named.iter().zip(&items).zip(&found.lengths) {
                 let lengths = [length.total(), length.delay.total()];
                 let i = out.add_nets(vec![net], items, lengths, false, "", &found.open);
@@ -200,8 +207,10 @@ pub(crate) fn find(board: &Board, known: &Known, ask: &Ask) -> Vec<Want> {
                 out.groups.push(Group { members, most: NEAR, best: 0, is_pair: false });
             }
         }
-        Ask::Rules => rules(known, &nets, &has_tracks, board, &mut out),
+        Ask::Rules => alone = rules(known, &nets, &has_tracks, board, &pairs, &mut out),
     }
+    let alone: HashMap<NetId, _> =
+        pairs.iter().zip(alone).flat_map(|(p, a)| p.map(|net| (net, a))).collect();
     let by_net: HashMap<(NetId, String, bool), usize> = out
         .all
         .iter()
@@ -213,6 +222,7 @@ pub(crate) fn find(board: &Board, known: &Known, ask: &Ask) -> Vec<Want> {
         let other = known.intent.net(want.nets[0]).partner;
         let other = other.and_then(|n| by_net.get(&(n, want.why.clone(), want.is_time)).copied());
         out.all[i].partner = other;
+        out.all[i].alone = alone.get(&out.all[i].nets[0]).copied().flatten();
         // They stay together, also where a rule leaves each of them more room.
         if let Some(other) = other.filter(|&o| o > i)
             && !out.groups.iter().any(|g| g.is_pair && g.members.contains(&i))
@@ -231,8 +241,9 @@ fn rules(
     nets: &dyn Fn(&[NetId]) -> Vec<NodeId>,
     has_tracks: &BTreeSet<NetId>,
     board: &Board,
+    couples: &[[NetId; 2]],
     out: &mut Gathered,
-) {
+) -> Vec<Option<(Nm, i64)>> {
     // Pairs of fast signals, over all nets that carry the signal.
     let intent = &known.intent;
     let is_first = |net: NetId| intent.line(net).first() == Some(&net);
@@ -249,7 +260,7 @@ fn rules(
         .filter(|(_, lines)| !lines.0.is_empty())
         .collect();
     let items: Vec<Vec<NodeId>> = pairs.iter().flat_map(|(_, (p, n))| [nets(p), nets(n)]).collect();
-    let found = measure(board, &known.rules, &items);
+    let found = measure(board, &known.rules, &items, couples);
     let mut ruled_pairs: BTreeSet<NetId> = BTreeSet::new();
     for rule in &found.rules {
         let range = rule.range;
@@ -298,4 +309,5 @@ fn rules(
         let most = (needs.skew / DELAY * 1e6) as i64;
         out.groups.push(Group { members: members.to_vec(), most, best: 0, is_pair: true });
     }
+    found.alone
 }

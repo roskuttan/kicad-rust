@@ -3,7 +3,6 @@
 use crate::{Found, Known, Shape, Want};
 use ecad_board::{Board, Layer, NetId};
 use ecad_connect::track_delay;
-use ecad_drc::runs_alone;
 use ecad_geom::{Nm, Pt};
 use ecad_poly::Segment;
 use ecad_route::{Changes, Mode, Near, Pattern, Place, Purpose, Reason, Router, Settings};
@@ -158,17 +157,12 @@ impl<'a> Planner<'a> {
                 units.push((i, partner));
             }
         }
-        let pairs: Vec<(usize, [NetId; 2])> = units
-            .iter()
-            .filter_map(|&(a, b)| Some((a, [wants[a].nets[0], wants[b?].nets[0]])))
-            .collect();
-        let nets: Vec<[NetId; 2]> = pairs.iter().map(|p| p.1).collect();
         let left = |rule: Option<(Nm, i64)>| match rule {
             Some((most, now)) => (i64::from(most) - now - CLOSE).max(0) as Nm,
             None => ALONE,
         };
-        let spans = runs_alone(board, &known.rules, &nets).into_iter().map(left);
-        let spans = pairs.iter().map(|p| p.0).zip(spans).collect();
+        let pairs = units.iter().filter(|u| u.1.is_some());
+        let spans = pairs.map(|&(a, _)| (a, left(wants[a].alone))).collect();
         Planner { board, known, wants, tuning, rounds, tracks, along, units, spans, aim: None }
     }
 

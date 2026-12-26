@@ -75,16 +75,17 @@ pub(crate) struct Shown {
     pub lines: Vec<(Want, i64)>,
     /// Whether anything says how long it should be.
     pub has_goal: bool,
-    /// How many new shapes there are. If there are none, `head` is the one that the pointer is on.
+    /// How many new shapes there are.
     pub new: usize,
     pub is_on_shape: bool,
     /// How many shapes the connection has already.
     pub has: usize,
     /// Tracks and vias that are not where they were.
     pub hidden: Vec<Place>,
-    pub head: Option<Scene>,
-    /// Other things in their new places.
-    pub pushed: Option<Scene>,
+    /// The connection with its new shapes, or the shape that the pointer is on.
+    pub head: Scene,
+    /// Other things in their new places, or the rest of the connection.
+    pub pushed: Scene,
     /// The space and height of the shape.
     pub sizes: Option<(Nm, Nm)>,
 }
@@ -93,21 +94,27 @@ pub(crate) type Lane = beside::Lane<Ask, Answer, Change>;
 
 impl Lane {
     pub fn tune(board: Arc<Board>, how: How, wake: Wake) -> Lane {
-        // A copy, so that changing the board does not have to wait for this.
-        Lane::new(wake, move |asked, tell| work(Arc::unwrap_or_clone(board), how, asked, tell))
+        Lane::new(wake, move |asked, tell| work(board, how, asked, tell))
     }
 }
 
 /// Does what is asked for until there is something to change on the board. Gives that, and how
 /// many things it has done.
 fn work(
-    mut board: Board,
+    board: Arc<Board>,
     how: How,
     asked: &Receiver<Ask>,
     tell: &mut dyn FnMut(Answer, usize) -> bool,
 ) -> Option<(Change, usize)> {
-    settle_nets(&mut board);
-    let known = Known::of(&board);
+    // Works on a copy, so that changing the board does not have to wait for this.
+    let settled = || {
+        let mut board = Board::clone(&board);
+        settle_nets(&mut board);
+        board
+    };
+    let (own, known) = rayon::join(settled, || Known::of(&board));
+    drop(board);
+    let board = own;
     let places = known.places(&board);
     let mut bench = Bench::new(&board, &known, &places);
     if !tell(Answer { all: Some(bench.wants().to_vec()), ..Answer::default() }, 0) {
@@ -220,33 +227,49 @@ impl Hand<'_> {
     fn shown(&mut self) -> Option<Shown> {
         let shape = self.shape();
         let (_, Seen { lines, has_goal, found }) = self.look()?.clone();
-        let own: HashSet<NetId> = lines.iter().flat_map(|l| l.0.nets.iter().copied()).collect();
         let has = lines.first().map_or(0, |l| self.bench.shapes_on(&l.0).count());
+        // All of the connection that stays as it is.
+        let hidden: Vec<Place> = found.iter().flat_map(|f| f.changes.hidden()).collect();
+        let nodes: HashSet<NodeId> = lines.iter().flat_map(|l| &l.0.items).copied().collect();
+        let stays = |place: Place, node| nodes.contains(&node) && !hidden.contains(&place);
+        let tracks = (0..).zip(&self.board.tracks).filter(|(i, t)| stays(Place::Track(*i), t.node));
+        let vias = (0..).zip(&self.board.vias).filter(|(i, v)| stays(Place::Via(*i), v.node));
+        let vias: Vec<Copper> = vias.map(|(_, v)| Copper::Via(Box::new(v.clone()))).collect();
+        let rest: Vec<(u32, Copper)> = tracks.map(|(i, t)| (i, Copper::Track(t.clone()))).collect();
         let mut shown = Shown {
             lines,
             has_goal,
             new: 0,
             is_on_shape: shape.is_some(),
             has,
-            hidden: Vec::new(),
-            head: None,
-            pushed: None,
+            hidden,
+            head: draw(&mut self.blank, Vec::new()),
+            pushed: draw(&mut self.blank, Vec::new()),
             sizes: None,
         };
         if let Some(shape) = shape {
-            let tracks = shape.tracks.iter().map(|&i| Copper::Track(self.board.tracks[i].clone()));
-            shown.head = Some(draw(&mut self.blank, tracks.collect()));
+            let is_of_it = |r: &(u32, Copper)| shape.tracks.contains(&(r.0 as usize));
+            let (own, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(is_of_it);
+            let rest = rest.into_iter().map(|r| r.1).chain(vias);
+            shown.pushed = draw(&mut self.blank, rest.collect());
+            shown.head = draw(&mut self.blank, own.into_iter().map(|r| r.1).collect());
+            shown.hidden.clear();
             shown.sizes = shape.tuning.space.zip(shape.tuning.height);
             shown.lines.iter_mut().for_each(|l| l.1 = l.0.length);
-        } else if let Some(Found { changes, shapes }) = found {
+            return Some(shown);
+        }
+        let mut head: Vec<Copper> = rest.into_iter().map(|r| r.1).chain(vias).collect();
+        if let Some(Found { changes, shapes }) = found {
+            let own: HashSet<NetId> =
+                shown.lines.iter().flat_map(|l| l.0.nets.iter().copied()).collect();
             let new = changes.shown().cloned();
-            let (head, pushed) = new.partition(|c| own.contains(&copper_net(c)));
+            let (new, pushed) = new.partition::<Vec<_>, _>(|c| own.contains(&copper_net(c)));
+            head.extend(new);
             shown.new = shapes.len();
-            shown.hidden = changes.hidden().collect();
-            shown.head = Some(draw(&mut self.blank, head));
-            shown.pushed = Some(draw(&mut self.blank, pushed));
+            shown.pushed = draw(&mut self.blank, pushed);
             shown.sizes = shapes.first().map(|s| (s.shaped.space, s.shaped.height));
         }
+        shown.head = draw(&mut self.blank, head);
         Some(shown)
     }
 }

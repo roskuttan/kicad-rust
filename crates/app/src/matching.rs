@@ -38,7 +38,7 @@ const HEIGHTS: [Nm; 14] = [
     3_000_000, 4_000_000, 5_000_000, 7_000_000, 10_000_000,
 ];
 const PATTERNS: [(Pattern, &str); 4] = [
-    (Pattern::Auto, "What fits"),
+    (Pattern::Auto, "Auto"),
     (Pattern::Accordion, "Accordion"),
     (Pattern::Trombone, "Trombone"),
     (Pattern::Sawtooth, "Sawtooth"),
@@ -95,6 +95,7 @@ enum Pressed {
     Push(bool),
     /// Goes to this one of all.
     Go(usize),
+    Next,
     /// Puts down what is shown.
     Put,
     Everything,
@@ -113,14 +114,18 @@ impl Matching {
         self.taken_up || self.pressed.is_some() || self.typing.is_some()
     }
 
+    /// Whether it is about one connection and all others don't matter now.
+    pub fn is_focused(&self) -> bool {
+        self.held.is_some() && self.shown.is_some()
+    }
+
     fn is_due(&self) -> bool {
         self.lane.as_ref().is_some_and(|l| !l.waiting().is_empty()) || self.all.is_none()
     }
 
     pub fn ghost(&self) -> Ghost<'_> {
         let shown = self.shown.as_ref();
-        let (head, pushed) =
-            (shown.and_then(|s| s.head.as_ref()), shown.and_then(|s| s.pushed.as_ref()));
+        let (head, pushed) = (shown.map(|s| &s.head), shown.map(|s| &s.pushed));
         Ghost { head, pushed, hidden: &self.hidden, is_ok: true, is_on: shown.is_some() }
     }
 }
@@ -560,6 +565,7 @@ impl App {
             Change::Put(found) => {
                 // It is where it should be now.
                 m.taken_up = false;
+                m.count_as_done();
                 let Some(doc) = &mut self.doc else { return };
                 let done = doc.put_shapes(&found, along);
                 if let Err(e) = done {
@@ -681,7 +687,7 @@ impl App {
 
     /// What the foot says about the tool.
     pub fn match_note(&self) -> String {
-        let (Some(m), Some(doc)) = (self.matching(), &self.doc) else { return String::new() };
+        let Some(m) = self.matching() else { return String::new() };
         if m.picks {
             return "Click on the track that others should be as long as   Esc cancels".to_owned();
         }
@@ -692,8 +698,6 @@ impl App {
             return "Lengths   Point at a track   Type a length, or Shift click on a track to copy it"
                 .to_owned();
         };
-        let name = m.shown.as_ref().and_then(|s| doc.name_of_lines(&s.lines));
-        let name = name.map_or(String::new(), |n| format!("{n}   "));
         let words = match () {
             _ if m.taken_up && s.new > 0 => "Click puts it down   S other shape   Esc puts it back",
             _ if m.taken_up => "No room here, point somewhere else   Esc puts it back",
@@ -709,7 +713,7 @@ impl App {
             _ if s.has > 0 => "Click on its shape to take it up",
             _ => "Point somewhere else on it   P push others   S other shape",
         };
-        format!("{name}{words}")
+        words.to_owned()
     }
 
     /// Hands what was typed to the field.
@@ -812,6 +816,7 @@ impl App {
             Some(Pressed::Height(larger)) => self.match_height(larger),
             Some(Pressed::Push(on)) => self.match_with(|how| how.pushes = on),
             Some(Pressed::Go(i)) => self.match_go(i),
+            Some(Pressed::Next) => self.match_next(),
             Some(Pressed::Put) => {
                 if let Some(at) = self.matching().and_then(|m| m.at) {
                     self.ask_matcher(Ask::Click(at));
@@ -833,6 +838,15 @@ impl Matching {
             std::cmp::Reverse((share * 1e9) as i64)
         });
         wrong
+    }
+
+    /// Counts what is shown as done, until all is measured again.
+    fn count_as_done(&mut self) {
+        let (Some(all), Some(shown)) = (&mut self.all, &self.shown) else { return };
+        for (want, length) in &shown.lines {
+            let same = |w: &&mut Want| w.items == want.items && w.why == want.why;
+            all.iter_mut().filter(same).for_each(|w| w.length = *length);
+        }
     }
 
     fn is_held(&self, i: usize) -> bool {
@@ -911,7 +925,10 @@ impl View<'_> {
         let rows = [
             Some(("Length", say(want.length))),
             shown.has_goal.then(|| ("Should be", range(want, unit))),
-            (!want.why.is_empty()).then(|| ("Asked for by", want.why.clone())),
+            (!want.why.is_empty()).then(|| match want.why.strip_prefix("rule '") {
+                Some(rule) => ("Rule", rule.trim_end_matches('\'').to_owned()),
+                None => ("Because it is a", want.why.clone()),
+            }),
             apart.filter(|_| shown.lines.len() > 1).map(|a| ("One line is longer by", say(a))),
         ];
         for (label, value) in rows.into_iter().flatten() {
@@ -966,14 +983,17 @@ impl View<'_> {
         if wrong.is_empty() {
             return None;
         }
-        let row = self.line(theme::BUTTON);
+        let mut row = self.line(theme::BUTTON);
+        let next = row.cut_right(row.w * 0.4);
+        row.cut_right(8.0);
         // What is shown for one of them comes first.
-        let clicked = match self.m.held {
+        let all = match self.m.held {
             None => self.ui.main_button("Match all", row),
             Some(_) => self.ui.side_button("match all", row, "Match all"),
         };
+        let next = self.ui.side_button("next wrong length", next, "Next one");
         self.rest.cut_top(4.0);
-        clicked.then_some(Pressed::Everything)
+        all.then_some(Pressed::Everything).or(next.then_some(Pressed::Next))
     }
 
     /// How long they should be.
@@ -1062,8 +1082,7 @@ impl View<'_> {
                 out = Some(None);
             }
         }
-        let value =
-            chosen.or(now).map_or("what fits".to_owned(), |v| self.unit.length(f64::from(v)));
+        let value = chosen.or(now).map_or("Auto".to_owned(), |v| self.unit.length(f64::from(v)));
         let style = text(theme::BODY, theme::TEXT);
         let w = self.ui.width(&value, style) + 8.0;
         let value_at = place.cut_right(w);
