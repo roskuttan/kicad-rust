@@ -12,8 +12,8 @@ mod radio;
 mod through;
 mod words;
 
-pub use package::footprint;
 pub use known::{Footing, Land, Placed, recognize};
+pub use package::footprint;
 pub use power::{Back, Tab, Upright};
 pub use radio::{Antenna, Mask, Radio};
 pub use through::{Dual, Header, Strip};
@@ -66,6 +66,8 @@ pub struct NoLead {
     pub lead_thickness: f32,
     pub pins: Pins,
     pub middle: Option<[f32; 2]>,
+    /// The metal is one with the contacts at the right, and starts where they end.
+    pub is_joined: bool,
 }
 
 /// Balls in a grid: BGA, CSP.
@@ -509,8 +511,15 @@ impl NoLead {
         if let Some(pad) = self.middle {
             let [x, y] = pad.map(|p| p / 2.0);
             // The corner at the first pin is cut off.
-            let cut = 0.15 * x.min(y);
+            let cut = if self.is_joined { 0.0 } else { 0.15 * x.min(y) };
+            let to = if self.is_joined { half[0] - 0.9 * self.lead_length - x } else { 0.0 };
             let corners = [[x, -y], [x, y], [cut - x, y], [-x, y - cut], [-x, -y]];
+            let corners = if self.is_joined {
+                vec![corners[0], corners[1], corners[2], corners[4]]
+            } else {
+                corners.to_vec()
+            };
+            let corners: Vec<P2> = corners.into_iter().map(|[a, b]| [a + to, b]).collect();
             let shape = Outline::polygon(&corners);
             m.block(&shape, &[edge(0.0, 0.0), edge(0.0, OUT + 0.01)], TIN);
         }

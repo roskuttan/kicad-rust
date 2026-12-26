@@ -81,7 +81,7 @@ fn numbers(text: &str) -> impl Iterator<Item = f64> {
 fn prove(o: &mut Outline, lacks: Option<&str>, pages: &[Page]) {
     let is_code = |t: &str| t.trim_matches(['(', ')', ',']) == o.code;
     let values = |p: &Page| -> Vec<f64> { p.words.iter().flat_map(|w| numbers(&w.text)).collect() };
-    let wanted: Vec<(&str, [f64; 3])> = ["body", "pitch", "span", "out", "width", "tab"]
+    let wanted: Vec<(&str, [f64; 3])> = ["body", "pitch", "span", "out", "width", "tab", "pad"]
         .iter()
         .filter(|k| lacks != Some(**k))
         .filter_map(|k| Some((*k, o.sizes.get(k)?)))
@@ -123,7 +123,7 @@ fn prove(o: &mut Outline, lacks: Option<&str>, pages: &[Page]) {
 mod tests {
     use super::*;
     use crate::Word;
-    use ecad_package::Density;
+    use ecad_package::{Density, Form};
 
     fn page(text: &[&str]) -> Page {
         let word = |t: &&str| Word {
@@ -150,7 +150,8 @@ mod tests {
             let get = |k: &str| answers.iter().find(|a| a.0 == k).map_or("", |a| a.1.as_str());
             let made = o.form.footprint(&o.family, Density::default(), get);
             let made = made.unwrap_or_else(|e| panic!("{code}: {}", e.why));
-            let count = l.pins + u32::from(l.family == "SOT-223");
+            let is_split = l.family == "SOT-223" || o.form == Form::Joined;
+            let count = l.pins + u32::from(is_split);
             assert_eq!(made.pads.len() as u32, count, "{code}");
         }
     }
