@@ -8,6 +8,7 @@ use crate::allegro::blocks::{self, Block, Key, Value};
 use ecad_geom::{Angle, Chain, Geometry, Nm, Pt};
 use ecad_import::board::*;
 use ecad_import::models::Body;
+use ecad_import::outline;
 use ecad_import::{Level, Sides, file_name, map_geometry};
 use ecad_poly::PolySet;
 use std::collections::HashMap;
@@ -117,7 +118,7 @@ impl<'a> Converter<'a> {
                     self.dimension(own, p);
                     continue;
                 }
-                let since = self.counts();
+                let since = self.board.counts();
                 let mut f = self.part(own, p, c, &name, &sides);
                 f.models.extend(model.clone());
                 self.finish(&mut f);
@@ -217,7 +218,7 @@ impl<'a> Converter<'a> {
         if let Some(side) = layers::PLACE_BOUND.iter().position(|l| *l == on) {
             if let Some((_, chains)) = draw::shape(self.file, key, b) {
                 let (low, high) = self.heights(b, key);
-                bounds.push(Bound { back: side == 1, area: draw::solid(&chains), low, high });
+                bounds.push(Bound { back: side == 1, area: outline::area(&chains), low, high });
             }
             return;
         }

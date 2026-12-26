@@ -5,10 +5,11 @@ use super::draw::{self, ERROR, angle};
 use crate::allegro::blocks::{self, Block, Shape, Stack as Padstack};
 use crate::allegro::file::File;
 use crate::allegro::reader::Version::V172;
-use ecad_geom::{Angle, Chain, Geometry, Nm, Pt, pt};
+use ecad_geom::{Chain, Geometry, Nm, Pt, pt};
 use ecad_import::Level;
 use ecad_import::board::*;
 use ecad_import::outline::solid;
+use ecad_import::{growth, outline, stack};
 use ecad_poly::PolySet;
 use std::collections::{HashMap, HashSet};
 
@@ -47,7 +48,7 @@ fn symbol(file: &File, key: blocks::Key) -> Vec<Chain> {
             if chains.len() == 1 {
                 all.extend(chains);
             } else {
-                let mut own = draw::solid(&chains);
+                let mut own = outline::area(&chains);
                 own.fracture();
                 all.extend(own.polygons.into_iter().map(|p| Chain::from_points(p.outline)));
             }
@@ -74,40 +75,6 @@ fn custom(chains: Vec<Chain>, hole: Pt) -> Option<Copper> {
     };
     let shape = PadShape::Custom { round_anchor: true, shapes };
     (!all.is_empty()).then_some(Copper { shape, size: pt(across, across), offset: zero })
-}
-
-/// How a pad would have to grow to be like an opening. `None` if it has another shape.
-fn growth(pad: &Copper, opening: &Copper) -> Option<Nm> {
-    if (pad.offset - opening.offset).distance(Pt::default()) > 1_000.0 {
-        return None;
-    }
-    let even = |a: Pt, b: Pt| {
-        let d = b - a;
-        ((d.x - d.y).abs() <= 2_000).then_some((d.x + d.y) / 4)
-    };
-    match (&pad.shape, &opening.shape) {
-        (PadShape::Custom { shapes: a, .. }, PadShape::Custom { shapes: b, .. }) => {
-            let [a, b] = [a, b].map(|all| match &all[..] {
-                [Drawing { geometry: Geometry::Polygon(c), .. }] => Some(c),
-                _ => None,
-            });
-            let (a, b) = (a?, b?);
-            let (p, q) = (a.bounds(), b.bounds());
-            let same = a.points().len() == b.points().len() && a.arc_count() == b.arc_count();
-            let middle = (p.min + p.max) - (q.min + q.max);
-            let size = |r: ecad_geom::Rect| r.max - r.min;
-            even(size(p), size(q)).filter(|_| same && middle.distance(Pt::default()) <= 4_000.0)
-        }
-        (PadShape::Circle, PadShape::Circle) | (PadShape::Rect, PadShape::Rect) => {
-            even(pad.size, opening.size)
-        }
-        (PadShape::Oval, PadShape::Oval) => even(pad.size, opening.size),
-        // Round corners grow with the pad.
-        (PadShape::RoundRect { .. }, PadShape::RoundRect { .. }) => even(pad.size, opening.size),
-        (PadShape::Rect, PadShape::RoundRect { .. }) => None,
-        (a, b) if a == b => even(pad.size, opening.size),
-        _ => None,
-    }
 }
 
 impl Converter<'_> {
@@ -417,45 +384,5 @@ impl Converter<'_> {
             unconnected: self.unconnected(1),
             group: None,
         })
-    }
-}
-
-/// The copper of a pad that has some on all layers.
-fn stack(all: impl Iterator<Item = (Layer, Copper)>) -> Stack {
-    let all: Vec<(Layer, Copper)> = all.collect();
-    let same = |part: &[(Layer, Copper)]| part.windows(2).all(|w| w[0].1 == w[1].1);
-    match &all[..] {
-        [(_, one), ..] if same(&all) => Stack::Same(one.clone()),
-        [(_, front), inner @ .., (_, back)] if !inner.is_empty() && same(inner) => {
-            let [front, inner, back] = [front, &inner[0].1, back].map(Copper::clone);
-            Stack::FrontInnerBack { front, inner, back }
-        }
-        [(_, front), (_, back)] => {
-            let [front, back] = [front, back].map(Copper::clone);
-            Stack::FrontInnerBack { inner: front.clone(), front, back }
-        }
-        _ => Stack::Custom(all),
-    }
-}
-
-/// A pad with copper that lies on the board without a part.
-pub fn lone(pad: Pad, count: usize) -> Footprint {
-    let back = pad.layers.contains(Layer::B_CU) && !pad.layers.contains(Layer::F_CU);
-    let field =
-        |name: &str, text: String| Field { name: name.to_owned(), text: Text::hidden(text, back) };
-    let position = pad.position;
-    let turn = pad.angle;
-    Footprint {
-        key: format!("pad {count}"),
-        name: "Pad".to_owned(),
-        position,
-        angle: Angle::ZERO,
-        back,
-        fields: vec![field("Reference", format!("PAD{count}")), field("Value", "Pad".to_owned())],
-        pads: vec![Pad { position: Pt::default(), angle: turn, ..pad }],
-        board_only: true,
-        not_in_bom: true,
-        not_in_positions: true,
-        ..Footprint::default()
     }
 }

@@ -127,6 +127,9 @@ pub fn kind(path: &Path) -> io::Result<Option<Kind>> {
             let with = orcad::schematic_of(folder, &data).into_iter().collect();
             Kind::Design(Files { with, order: 0 })
         }
+        "pcb" | "asc" | "txt" if ecad_pads::is_one(&head()?) => {
+            Kind::Design(Files { order: 1, ..Files::default() })
+        }
         "pcb" | "asc" | "txt" => match other(&ending, &head()?) {
             Some(program) => Kind::Other(program),
             None if ending == "pcb" => Kind::Other("another program"),
