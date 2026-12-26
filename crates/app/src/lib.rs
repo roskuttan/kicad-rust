@@ -67,6 +67,7 @@ mod moving;
 pub mod names;
 mod naming;
 mod neat;
+mod noise;
 pub mod number;
 pub mod origin;
 mod page_change;

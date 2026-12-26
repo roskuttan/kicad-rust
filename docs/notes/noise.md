@@ -28,3 +28,4 @@
 
 ## Good to know
 - 8 to 15 s for a board on four cores. Most of it are the matrices above 1 GHz, which are only worked out if a clock is quick enough that the standard asks for it.
+- In the window: Shift F7, "Signals and radio noise" under Check, see [app-window](app-window.md).
