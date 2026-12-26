@@ -942,6 +942,7 @@ dependencies = [
  "ecad-rules",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-teardrop",
  "rayon",
 ]
 
@@ -957,6 +958,7 @@ dependencies = [
 name = "ecad-finish"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
  "ecad-arrange",
  "ecad-autoroute",
  "ecad-board",
@@ -966,6 +968,8 @@ dependencies = [
  "ecad-fab",
  "ecad-fill",
  "ecad-geom",
+ "ecad-guide",
+ "ecad-intent",
  "ecad-library",
  "ecad-paper",
  "ecad-poly",
@@ -1385,6 +1389,21 @@ dependencies = [
 [[package]]
 name = "ecad-spice"
 version = "0.1.0"
+
+[[package]]
+name = "ecad-teardrop"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-connect",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "rayon",
+ "serde_json",
+]
 
 [[package]]
 name = "ecad-text"

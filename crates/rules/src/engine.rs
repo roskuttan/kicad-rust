@@ -251,8 +251,14 @@ impl Rules {
         let parts = board.footprints.iter();
         let parts = parts.flat_map(|f| f.zones.iter().map(move |z| (z.node, Item::Zone(Some(f), z))));
         let keepouts = own.chain(parts).filter(|(_, z)| is_keepout(*z)).collect();
-        Checker { rules: self, board, shapes, keepouts }
+        Checker { rules: self, board, shapes, keepouts, named: named_zones(board) }
     }
+}
+
+fn named_zones(board: &Board) -> Vec<Item<'_>> {
+    let own = board.zones.iter().map(|z| Item::Zone(None, z));
+    let parts = board.footprints.iter().flat_map(|f| f.zones.iter().map(move |z| Item::Zone(Some(f), z)));
+    own.chain(parts).filter(|z| matches!(z, Item::Zone(_, z) if !z.name.is_empty())).collect()
 }
 
 
@@ -263,6 +269,7 @@ pub struct Checker<'a> {
     pub board: &'a Board,
     pub shapes: &'a dyn Shapes,
     keepouts: HashMap<NodeId, Item<'a>>,
+    named: Vec<Item<'a>>,
 }
 
 impl<'a> Checker<'a> {
@@ -345,9 +352,9 @@ impl<'a> Checker<'a> {
         property.of(item, &self.context(Kind::Assertion, item, None, None, Part::Copper)).into()
     }
 
-    fn context(&self, kind: Kind, a: Item<'a>, b: Option<Item<'a>>, layer: Option<Layer>, part: Part) -> Context<'a> {
+    fn context(&self, kind: Kind, a: Item<'a>, b: Option<Item<'a>>, layer: Option<Layer>, part: Part) -> Context<'_, 'a> {
         let Checker { board, shapes, rules, .. } = *self;
-        Context { board, known: &rules.known, shapes, kind, a, b, layer, part }
+        Context { board, named: &self.named, known: &rules.known, shapes, kind, a, b, layer, part }
     }
 
     fn eval_part(
@@ -394,7 +401,7 @@ impl<'a> Checker<'a> {
 /// One evaluation.
 struct Question<'c, 'a> {
     checker: &'c Checker<'a>,
-    cx: Context<'a>,
+    cx: Context<'c, 'a>,
     /// The nets of the items, for those that conduct.
     nets: [Option<NetId>; 2],
     /// The numbers of the nets' classes.
@@ -429,7 +436,7 @@ fn thousandths(ratio: f64) -> Nm {
 }
 
 impl<'c, 'a> Question<'c, 'a> {
-    fn new(checker: &'c Checker<'a>, cx: Context<'a>) -> Question<'c, 'a> {
+    fn new(checker: &'c Checker<'a>, cx: Context<'c, 'a>) -> Question<'c, 'a> {
         let items = [Some(cx.a), cx.b];
         let nets = items.map(|i| i.and_then(Item::net));
         let off_copper = |i: Item<'_>| !i.is_on_copper(cx.board) || is_keepout(i);
@@ -781,9 +788,11 @@ fn assign_component_classes(board: &Board, settings: &Settings, known: &mut Know
     // KiCad uses none if one of them is wrong.
     let Ok(wanted) = wanted.into_iter().map(parse).collect::<Result<Vec<_>, _>>() else { return };
     let mut added = Vec::new();
+    let named = named_zones(board);
     for f in &board.footprints {
         let cx = Context {
             board,
+            named: &named,
             known,
             shapes,
             kind: Kind::Assertion,

@@ -1,8 +1,9 @@
 //! With `--nets`, compares the nets of schematics instead, and with `--pages` their pictures. See
 //! `nets.rs` and `pages.rs`. With `--spice`, compares netlists for a simulation, see `spice.rs`.
 //! With `--rules`, compares design rules, with `--fills` the copper of zones and what it connects,
-//! and with `--drc` what the design rule check finds. See `rules.rs`, `fills.rs` and `drc.rs`,
-//! and `libraries.rs` for how KiCad gets the libraries for it.
+//! with `--teardrops` boards after a refill, and with `--drc` what the design rule check finds. See
+//! `rules.rs`, `fills.rs`, `teardrops.rs` and `drc.rs`, and `libraries.rs` for how KiCad gets the
+//! libraries for it.
 //!
 //! With `--live MOVES`, compares the check of what moves with that of the whole board, see
 //! `live.rs`.
@@ -27,6 +28,7 @@ mod pages;
 mod probe;
 mod rules;
 mod spice;
+mod teardrops;
 
 use ecad_board::{Board, Layer};
 use ecad_geom::Rect;
@@ -55,7 +57,7 @@ fn main() -> ExitCode {
     let mut newest = u32::MAX;
     let (mut nets, mut saved, mut pages, mut frames) = (false, false, false, false);
     let (mut with_rules, mut with_fills, mut with_drc, mut answers) = (false, false, false, None);
-    let (mut with_spice, mut page_frames) = (false, false);
+    let (mut with_spice, mut page_frames, mut with_teardrops) = (false, false, false);
     let mut libraries = None;
     let mut moves = None;
     let mut boards = Vec::new();
@@ -64,19 +66,24 @@ fn main() -> ExitCode {
         match a.as_str() {
             "--save" => save = args.next().map(PathBuf::from),
             "--newest" => newest = args.next().and_then(|v| v.parse().ok()).unwrap_or(newest),
-            "--saved" if with_rules || with_fills || with_drc => answers = args.next().map(PathBuf::from),
+            "--saved" if with_rules || with_fills || with_drc || with_teardrops => {
+                answers = args.next().map(PathBuf::from);
+            }
             "--saved" => saved = true,
             "--nets" => nets = true,
             "--page-frames" => page_frames = true,
             "--spice" => with_spice = true,
             "--rules" => with_rules = true,
             "--fills" => with_fills = true,
+            "--teardrops" => with_teardrops = true,
             "--drc" => with_drc = true,
             "--libraries" => libraries = args.next().map(PathBuf::from),
             "--live" => moves = args.next().and_then(|n| n.parse().ok()),
             "--pages" => pages = true,
             "--frames" => (pages, frames) = (true, true),
-            _ if with_rules || with_fills || with_drc || moves.is_some() => probe::find(Path::new(&a), &mut boards),
+            _ if with_rules || with_fills || with_drc || with_teardrops || moves.is_some() => {
+                probe::find(Path::new(&a), &mut boards);
+            }
             _ if nets || pages || with_spice => nets::find(Path::new(&a), &mut boards),
             _ => find(Path::new(&a), &mut boards),
         }
@@ -99,6 +106,9 @@ fn main() -> ExitCode {
     }
     if with_fills {
         return probe::run(&boards, |b| fills::compare(b, answers));
+    }
+    if with_teardrops {
+        return probe::run(&boards, |b| teardrops::compare(b, answers));
     }
     if with_drc {
         return probe::run(&boards, |b| drc::compare(b, answers));

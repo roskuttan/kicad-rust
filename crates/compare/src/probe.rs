@@ -115,11 +115,16 @@ pub fn ask(file: &Path, saved: Option<&Path>, probe: &str, inputs: &[(&str, &str
         let table = table.replace("${KIPRJMOD}", &folder).replace("$(KIPRJMOD)", &folder);
         std::fs::write(work.join("fp-lib-table"), table)?;
     }
-    let out = work.join("answers.txt");
+    // One of the answers is a whole board.
+    let (name, last) = if probe == "ECAD_REFILL" { ("answers.kicad_pcb", ")\n") } else { ("answers.txt", "end\n") };
+    let out = work.join(name);
     let mut command = crate::kicad();
     command.args(["pcb", "drc", "--severity-all", "--all-track-errors", "-o"]).arg(work.join("report.rpt"));
     if probe == "ECAD_DRC" && copy_schematic(file, &work)? {
         command.arg("--schematic-parity");
+    }
+    if probe == "ECAD_REFILL" {
+        command.arg("--refill-zones");
     }
     command.arg(work.join(file.file_name().unwrap_or_default())).env(probe, &out);
     for (name, content) in inputs {
@@ -133,7 +138,7 @@ pub fn ask(file: &Path, saved: Option<&Path>, probe: &str, inputs: &[(&str, &str
     let text = std::fs::read(&out);
     std::fs::remove_dir_all(&work)?;
     let text = String::from_utf8_lossy(&text.unwrap_or_default()).into_owned();
-    if !text.ends_with("end\n") {
+    if !text.ends_with(last) {
         let said = String::from_utf8_lossy(&output.stderr).into_owned();
         return Err(format!("KiCad gave no answers: {}", said.lines().last().unwrap_or("")).into());
     }

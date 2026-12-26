@@ -186,7 +186,7 @@ fn search(range: RangeInclusive<Nm>, wanted: f64, f: impl Fn(Nm) -> Option<f64>)
     }
     // Impedance falls about evenly with the logarithm of the width.
     for turn in 0..24 {
-        if high - low < 1.5 * STEP || (at_low - at_high).abs() < 1e-9 {
+        if high - low < 2.0 * STEP || (at_low - at_high).abs() < 1e-9 {
             break;
         }
         let part = if turn % 3 == 2 { 0.5 } else { at_low / (at_low - at_high) };

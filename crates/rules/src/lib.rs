@@ -31,6 +31,7 @@ mod quantity;
 mod rule;
 mod settings;
 mod shapes;
+mod teardrops;
 mod value;
 
 pub use context::side;
@@ -48,4 +49,5 @@ pub use property::Property;
 pub use rule::{Constraint, Disallow, Limit, Options, Range, Rule, Source};
 pub use settings::{ClassAssignment, Settings, Setup, Severity, TuningLayer, TuningProfile};
 pub use shapes::{NoShapes, Part, Shapes};
+pub use teardrops::{TeardropStyle, Teardrops};
 pub use value::PropertyValue;
