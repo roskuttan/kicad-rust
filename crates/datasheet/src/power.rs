@@ -56,10 +56,10 @@ pub fn find(code: &str, pages: &[Page]) -> Option<Outline> {
     let l = all().find(|l| l.codes != l.family && l.codes.split(',').any(|c| c == code))?;
     let mut out = outline(&l, code)?;
     if let Some(key) = lacks(&l) {
-        let what = if key == "tab" { "how long the tab is" } else { "the length of the leads" };
+        let what = if key == "tab" { "the length of the tab" } else { "the length of the leads" };
         out.doubts.push(format!("{what} is not in the drawing, so that of JEDEC was taken"));
     }
-    prove(&mut out, pages);
+    prove(&mut out, lacks(&l), pages);
     Some(out)
 }
 
@@ -78,11 +78,12 @@ fn numbers(text: &str) -> impl Iterator<Item = f64> {
 }
 
 /// Looks for the sizes on the page with the drawing. What is there too was read twice.
-fn prove(o: &mut Outline, pages: &[Page]) {
+fn prove(o: &mut Outline, lacks: Option<&str>, pages: &[Page]) {
     let is_code = |t: &str| t.trim_matches(['(', ')', ',']) == o.code;
     let values = |p: &Page| -> Vec<f64> { p.words.iter().flat_map(|w| numbers(&w.text)).collect() };
     let wanted: Vec<(&str, [f64; 3])> = ["body", "pitch", "span", "out", "width", "tab"]
         .iter()
+        .filter(|k| lacks != Some(**k))
         .filter_map(|k| Some((*k, o.sizes.get(k)?)))
         .flat_map(|(k, all)| all.iter().map(move |s| (k, [s.min, s.nominal, s.max])))
         .collect();
