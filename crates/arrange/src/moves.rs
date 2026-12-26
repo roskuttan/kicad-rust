@@ -75,6 +75,13 @@ impl Moves {
                 at = up;
             }
         }
+        // What is under a shield goes with it.
+        for c in &problem.covers {
+            let [shield, part] = c.parts;
+            if movable.contains(&part) {
+                groups[shield as usize].push(part);
+            }
+        }
         let heads: Vec<u32> = movable.iter().copied().filter(|&i| !groups[i as usize].is_empty()).collect();
         let pulled: Vec<u32> = movable.iter().copied().filter(|&i| !problem.pulls_of[i as usize].is_empty()).collect();
         // In the order of `pick`. The search is not sensitive to these.

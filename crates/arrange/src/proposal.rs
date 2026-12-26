@@ -192,6 +192,9 @@ fn reason(problem: &Problem, state: &State, i: usize) -> String {
             _ => "to the edge, where it can be reached",
         }.into();
     }
+    if own.kind == Kind::Shield {
+        return "over the parts that it shields from noise".into();
+    }
     // Bonds lead from the part that belongs to another one.
     let pulls = problem.pulls_of[i].iter().map(|&k| &problem.pulls[k as usize]);
     let pulls = pulls.filter(|p| p.parts[0] as usize == i);

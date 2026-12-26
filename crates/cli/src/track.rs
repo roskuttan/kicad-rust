@@ -25,6 +25,10 @@ struct Options<'a> {
     layer: Option<Layer>,
     /// Both lines of a pair, or only one. None if it is as it fits.
     pair: Option<bool>,
+    /// Also lay all tracks beside it that go to the same part.
+    together: bool,
+    /// Also lay tracks from these places.
+    with: Vec<Stop<'a>>,
     around: bool,
     /// The same width all the way, also at small pads.
     one_width: bool,
@@ -111,6 +115,18 @@ fn read<'a>(board: &Board, words: &[&'a str]) -> Result<(Vec<Stop<'a>>, Options<
             "--layer" => options.layer = Some(copper_layer(board, value()?)?),
             "--pair" => options.pair = Some(true),
             "--single" => options.pair = Some(false),
+            "--together" => options.together = true,
+            "--with" => {
+                let words = value()?;
+                // A point has a comma too.
+                let all: Vec<&str> = match place(words) {
+                    Some(_) => vec![words],
+                    None => words.split(',').filter(|w| !w.is_empty()).collect(),
+                };
+                for word in all {
+                    options.with.push(stop(board, word)?);
+                }
+            }
             "--around" => options.around = true,
             "--one-width" => options.one_width = true,
             "--try" => options.only_try = true,
@@ -196,8 +212,31 @@ fn lay(
     let name = |net: NetId| board.nets[net.0 as usize].as_str();
     let is_paired = advisor.intent.net(net).partner.is_some();
     let both = router.starts_of_pair(spot);
-    let is_pair = options.pair.unwrap_or(is_paired && both.is_some_and(|s| s.is_likely));
+    let mut several = Vec::new();
+    if options.together {
+        several = router.alike(spot, layer);
+        if several.len() < 2 {
+            return Err(format!("nothing beside {} goes to the same part", first.word));
+        }
+    }
+    for stop in &options.with {
+        let spot_here = find(&router, stop, layer);
+        let Some(here) = spot_here.item else {
+            return Err(format!("nothing to start at: there is no pad, via or track at {}", stop.word));
+        };
+        if several.is_empty() {
+            several.push(spot);
+        }
+        if several.iter().all(|s| s.item.is_none_or(|i| router.net_of(i) != router.net_of(here))) {
+            several.push(spot_here);
+        }
+    }
+    let is_group = several.len() > 1;
+    let is_pair = !is_group
+        && options.pair.unwrap_or(is_paired && both.is_some_and(|s| s.is_likely));
     let mut nets = vec![net];
+    let others = several.iter().skip(1).filter_map(|s| s.item);
+    nets.extend(others.map(|i| router.net_of(i)));
     nets.extend(both.filter(|_| is_pair).map(|s| router.net_of(s.items[1])));
 
     let wish = |layer: Layer| {
@@ -212,6 +251,7 @@ fn lay(
     };
     let begin = |router: &mut Router, spot: Spot, layer: Layer| {
         let begun = match is_pair {
+            _ if is_group => router.start_several(&several, layer, wish(layer)),
             true => router.start_pair(spot, layer, wish(layer)),
             false => router.start_route(spot, layer, wish(layer)),
         };
@@ -249,13 +289,17 @@ fn lay(
         if !router.lead_to(spot, i + 1 == stops.len()) {
             let mut why = format!("found no way to {} on {}", stop.word, layer.name());
             why += match (stop.via.is_some(), is_pair) {
+                (false, _) if is_group => " for all of them side by side",
                 (false, _) => "",
+                (true, _) if is_group => " with room for all vias there",
                 (true, false) => " with room for a via there",
                 (true, true) => " with room for both vias there",
             };
             why += if options.around { "" } else { ", also not by pushing others aside" };
             let width = format_mm(router.sizes(spot, layer).width);
-            if is_pair {
+            if is_group {
+                why += &format!(". The tracks are {width} mm wide: try a smaller --width, or fewer of them --with");
+            } else if is_pair {
                 why += &format!(". The lines are {width} mm wide: try a smaller --width, or --single");
             } else if let Some((_, got)) = router.ends() {
                 let far = got.distance(stop.at) * 1e-6;
@@ -271,11 +315,23 @@ fn lay(
         if router.is_done() || is_last {
             changes = router.finish(false).or(changes);
             if !is_last {
+                if is_group {
+                    return Err(format!("the tracks end at {} already", stop.word));
+                }
                 spot = find(&router, stop, layer);
                 begin(&mut router, spot, layer)?;
             }
         } else {
             router.set_wish(wish(router.layer().unwrap_or(layer)));
+        }
+    }
+    if is_group {
+        // One of them may have got less than the others.
+        let has_track = |n: &&NetId| {
+            changes.iter().flat_map(|c| &c.added).any(|a| matches!(&a.copper, Copper::Track(t) if t.net == **n))
+        };
+        if let Some(net) = nets.iter().find(|n| !has_track(n)) {
+            return Err(format!("no track came out for {}", name(*net)));
         }
     }
     let changes = changes.ok_or("the track is there already")?;
@@ -305,6 +361,8 @@ fn refused(why: &Refusal, place: &str) -> String {
         Refusal::Text => format!("there is text at {place}"),
         Refusal::TooClose => format!("even a thin track is too close to something at {place}"),
         Refusal::NoPair => format!("what is at {place} is not half of a differential pair"),
+        Refusal::NothingBeside => format!("there is only one track to lay from {place}"),
+        Refusal::OnOtherLayers => "the tracks start on different layers".to_owned(),
         Refusal::NoOtherHalf => format!("the other half of the pair is not next to {place}"),
     }
 }

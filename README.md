@@ -26,12 +26,13 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
 | `congest` | A quick estimate of how well the parts can be connected where they stand, for placement |
-| `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part. New boards get an outline, connectors at its edge and holes in its corners. Circuits that repeat are laid out alike, also without a repeated sheet, and knobs and connectors stand in rows. The names of the parts go where they can be read. Can route the best few to see which one really is the best |
+| `arrange` | Finds good places for the parts: searches many layouts at once and gives the best few, with a reason for each part. New boards get an outline, connectors at its edge and holes in its corners. Circuits that repeat are laid out alike, also without a repeated sheet, radio parts go under their metal shield, and knobs and connectors stand in rows. The names of the parts go where they can be read. Can route the best few to see which one really is the best |
 | `guide` | What a design still needs and why: open points as tips, short [lessons](crates/guide/lessons/en), and courses that build a real board |
 | `fab` | Files for making the board: Gerbers, drill files and part positions |
 | `solid` | Reads the 3D models of parts, STEP and VRML, as triangles with colours |
 | `script` | Scripts that read and change boards and schematics, in [PartScript](https://github.com/roskuttan/PartScript). The guides for [boards](crates/script/GUIDE.md) and [schematics](crates/script/SHEET_GUIDE.md) are also for language models. In the app, F9 opens a panel to write and run them |
 | `casing` | True bodies of parts, drawn from the dimensions in their data sheets |
+| `datasheet` | Reads pins and package sizes out of data sheets (PDF), each in two ways, and makes the part |
 | `space` | The board as a body in space, and where the models of its parts stand |
 | `render3d` | Draws the board in 3D on the graphics card, with shadows; says what the pointer meets |
 | `blocks` | Turns parts of a schematic into a block with pins, uses blocks again, and keeps them for other projects in KiCad's own form. Has ready blocks with calculated values: a USB-C input and supplies |
@@ -80,6 +81,7 @@ cargo run --release -p ecad-cli -- route board.kicad_pcb -o routed.kicad_pcb
 cargo run --release -p ecad-cli -- tune board.kicad_pcb -o tuned.kicad_pcb
 cargo run --release -p ecad-cli -- fill board.kicad_pcb
 cargo run --release -p ecad-cli -- drc board.kicad_pcb
+cargo run --release -p ecad-cli -- names board.kicad_pcb --fix   # printed names and marks that mislead
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
 cargo run --release -p ecad-cli -- script main.kicad_sch add-sensor.kern
 cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language model (MCP), also main.kicad_sch

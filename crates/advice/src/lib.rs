@@ -13,6 +13,7 @@ mod copper;
 mod crystal;
 mod flow;
 mod impedance;
+mod names;
 mod noise;
 mod part;
 mod picture;
@@ -29,6 +30,7 @@ mod text;
 mod why;
 
 pub use impedance::{Reason, Sizing};
+pub use names::names;
 pub use part::Parts;
 pub use why::{About, Because, Currents, Flaw, Judgement, Laid, Verdict};
 

@@ -770,6 +770,10 @@ impl<L: Legs> Lay for Necked<L> {
         self.lay.nets()
     }
 
+    fn is_pair(&self) -> bool {
+        self.lay.is_pair()
+    }
+
     fn ends(&self) -> (Pt, Pt) {
         (if self.is_done() { self.lay.ends().0 } else { self.base.lay.ends().0 }, self.lay.ends().1)
     }

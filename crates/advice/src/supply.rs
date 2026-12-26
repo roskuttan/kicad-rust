@@ -87,6 +87,7 @@ impl Advisor {
             tips.push(self.far_away(worst, rest.len() - 1, &at).about(nodes));
         }
         tips.extend(self.crystals(board));
+        tips.extend(crate::names::names(board, &self.roles));
         tips
     }
 
