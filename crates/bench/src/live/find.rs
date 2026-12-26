@@ -18,7 +18,9 @@ pub fn is_program(path: &Path) -> bool {
 /// ELF file counts, and those with a bootloader don't.
 pub fn programs_near(folder: &Path) -> Vec<PathBuf> {
     let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
-    let mut folders = vec![(folder.to_owned(), 0)];
+    // A file that is named without its folder lies in this one.
+    let is_here = folder.as_os_str().is_empty();
+    let mut folders = vec![(if is_here { ".".into() } else { folder.to_owned() }, 0)];
     let mut looked = 0;
     while let Some((folder, deep)) = folders.pop() {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {

@@ -192,8 +192,8 @@ fn load(live: &mut Live, names: &Names, file: &str, named: &[&str]) -> Result<()
         from(p.ok_or(none)?, Path::new(path), live)?;
     }
     if let ([], [p]) = (named, &all[..]) {
-        let folder = Path::new(file).parent().filter(|f| !f.as_os_str().is_empty());
-        for path in programs_near(folder.unwrap_or(Path::new("."))) {
+        let folder = Path::new(file).parent().unwrap_or(Path::new(""));
+        for path in programs_near(folder) {
             if from(p, &path, live).is_ok() {
                 break;
             }
@@ -315,7 +315,8 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
             Doing::Held => "is held in reset, or has too little supply".to_owned(),
             Doing::Runs => format!("runs its program at {}", hertz(p.hertz)),
             Doing::Sleeps => "sleeps until something wakes it".to_owned(),
-            Doing::Lost(at) => format!("is lost: there is no instruction at {at:#x}"),
+            Doing::Other => "waits for a program over its serial port, as BOOT0 is high".to_owned(),
+            Doing::Lost(why) => format!("failed: {why}"),
         };
         println!("\n{} {does}", names.part(p.part));
         let said = live.said(p.part);

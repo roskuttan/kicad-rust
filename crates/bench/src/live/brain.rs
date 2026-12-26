@@ -5,18 +5,8 @@
 //! both were together, and comes again with the new input.
 
 use super::ports::{Drive, Sense};
-use ecad_mcu::{Avr, Firmware, Model, Pin, Reference, Source, Stop};
+use ecad_mcu::{Chip, Core, Firmware, Pin, Reference, Source, Stop};
 
-/// How long it waits after a reset, as an Arduino is set: 65 ms and 16 Ki cycles of its quartz.
-const WAITS: f64 = 65e-3;
-const SWINGS: f64 = 16_384.0;
-/// The voltage that it makes inside, and that of its sensor for the temperature at 25 °C.
-const BAND: f64 = 1.1;
-const WARMTH: f64 = 0.314;
-/// How an ELF file names this kind, where it has other memories, and the one that stays.
-const AVR: u16 = 83;
-const OTHERS: u32 = 0x80_0000;
-const KEPT: u32 = 0x81_0000;
 /// How far it runs at once if nothing happens, in seconds.
 const AHEAD: f64 = 1.0 / 60.0;
 
@@ -28,18 +18,37 @@ pub(crate) struct Joint {
     /// Places among the outputs: the pin itself, and its weak resistor to the supply.
     pub output: usize,
     pub pull: usize,
+    /// That to ground, if it has one.
+    pub pull_down: Option<usize>,
+}
+
+impl Joint {
+    /// What its outputs do for something that a pin does.
+    fn does(&self, pin: Pin) -> impl Iterator<Item = (usize, Drive)> + use<> {
+        let drive = match pin {
+            Pin::High => Drive::High,
+            Pin::Low => Drive::Low,
+            _ => Drive::Off,
+        };
+        let up = if pin == Pin::Up { Drive::High } else { Drive::Off };
+        let down = if pin == Pin::Down { Drive::Low } else { Drive::Off };
+        [(self.output, drive), (self.pull, up)].into_iter().chain(self.pull_down.map(|p| (p, down)))
+    }
 }
 
 /// A processor, with its program or without.
 pub(crate) struct Brain {
     pub part: u32,
-    pub model: Model,
-    pub hz: f64,
+    pub chip: Chip,
+    /// The clock at its pins, if there is one.
+    pub quartz: Option<f64>,
     pub power: Sense,
     pub reset: Option<Sense>,
+    /// A pin that makes it run something else than the program while it is high at the start.
+    pub boot: Option<Sense>,
     pub joints: Vec<Joint>,
     /// The nodes of the pins of its converter, and of its reference.
-    pub analog: [Option<usize>; 8],
+    pub analog: [Option<usize>; 16],
     pub reference: Option<usize>,
     pub supply: usize,
     pub run: Option<Run>,
@@ -48,30 +57,29 @@ pub(crate) struct Brain {
 /// A program that runs.
 pub(crate) struct Run {
     /// It may be ahead of the circuit.
-    core: Avr,
+    core: Core,
     /// As it was when both were together.
-    kept: Avr,
-    /// The moment of its first cycle.
+    kept: Core,
+    /// The moment at which its own time began.
     begun: f64,
     /// When it has to meet the circuit, and why.
     next: Option<(f64, Stop)>,
     /// When it begins, once it has power and isn't held in reset. None if it runs.
     waits: Option<f64>,
+    lost_power: bool,
+    /// It runs what its maker put in, and not the program.
+    is_other: bool,
 }
 
 impl Run {
-    fn moment(&self, cycle: u64, hz: f64) -> f64 {
-        self.begun + cycle as f64 / hz
-    }
-
     /// Brings the processor to where the circuit is.
-    fn go_back(&mut self, now: f64, hz: f64) {
+    fn go_back(&mut self, now: f64) {
         if self.waits.is_some() {
             return;
         }
         if self.next.take().is_some() {
             self.core.clone_from(&self.kept);
-            let stop = self.core.run(((now - self.begun) * hz).max(0.0) as u64);
+            let stop = self.core.run(now - self.begun);
             // The instruction in which the input changes may have changed a pin as well.
             if stop != Stop::Time {
                 self.next = Some((now, stop));
@@ -87,37 +95,29 @@ impl Brain {
 
     /// Puts a program in, and lets it begin.
     pub fn load(&mut self, firmware: &Firmware, now: f64) -> Result<(), String> {
-        let (name, size) = (self.model.name, self.model.flash);
-        let flash = firmware.image(0, size);
-        if firmware.machine.is_some_and(|m| m != AVR) || flash.is_empty() {
-            return Err(format!("This program is for another kind of processor than {name}."));
-        }
-        // An ELF file has what belongs in other memories far behind the program.
-        let others = firmware.outside(0, OTHERS as usize);
-        let length = firmware.outside(0, 0) - others;
-        if length > flash.len() {
-            return Err(format!("The program has {length} bytes, and {name} only holds {size}."));
-        }
-        // Every program begins with a jump over the table of its interrupts.
-        let first = u16::from_le_bytes([flash[0], flash.get(1).copied().unwrap_or(0)]);
-        if firmware.is_plain && first != 0x940C && first & 0xF000 != 0xC000 {
-            return Err("This file is no program.".to_owned());
-        }
-        let watched = self.joints.iter().fold(0, |all, j| all | 1 << j.pin);
-        let mut core = Avr::new(&flash, self.hz, self.model);
+        let watched = self.joints.iter().fold(0, |all, j| all | 1u128 << j.pin);
+        let mut core = self.chip.start(firmware, self.quartz)?;
         for j in &self.joints {
             core.set_level(j.pin, j.sense.is_high);
         }
         core.watch(watched);
-        core.keep(&firmware.image(KEPT, 1024));
-        let waits = if self.is_awake() { now + self.wait() } else { f64::INFINITY };
-        self.run =
-            Some(Run { kept: core.clone(), core, begun: 0.0, next: None, waits: Some(waits) });
+        let waits = if self.is_awake() { now + self.wait(true) } else { f64::INFINITY };
+        let kept = core.clone();
+        let waits = Some(waits);
+        self.run = Some(Run {
+            core,
+            kept,
+            begun: 0.0,
+            next: None,
+            waits,
+            lost_power: true,
+            is_other: false,
+        });
         Ok(())
     }
 
-    fn wait(&self) -> f64 {
-        WAITS + SWINGS / self.hz
+    fn wait(&self, is_power: bool) -> f64 {
+        self.chip.wait(self.quartz.unwrap_or(self.chip.facts().inner), is_power)
     }
 
     /// Whether the circuit sets a level that the program can see now. That of a pin that it drives
@@ -135,16 +135,15 @@ impl Brain {
 
     /// Lets it run ahead, and gives the moment at which it has to meet the circuit.
     pub fn next(&mut self, now: f64) -> f64 {
-        let hz = self.hz;
         let Some(run) = &mut self.run else { return f64::INFINITY };
         if let Some(at) = run.waits {
             return at;
         }
         if run.next.is_none() {
             run.kept.clone_from(&run.core);
-            let stop = run.core.run(((now + AHEAD - run.begun) * hz) as u64);
-            let cycle = if stop == Stop::Pins { run.core.changed() } else { run.core.now() };
-            run.next = Some((run.moment(cycle, hz).max(now), stop));
+            let stop = run.core.run(now + AHEAD - run.begun);
+            let own = if stop == Stop::Pins { run.core.changed() } else { run.core.now() };
+            run.next = Some(((run.begun + own).max(now), stop));
         }
         run.next.map_or(f64::INFINITY, |n| n.0)
     }
@@ -152,17 +151,20 @@ impl Brain {
     /// Looks at its inputs. Gives what its pins do now if that has changed.
     pub fn look(&mut self, now: f64, volts: &[f64]) -> Vec<(usize, Drive)> {
         let was_awake = self.is_awake();
+        let had_power = self.power.is_high;
         for s in [Some(&mut self.power), self.reset.as_mut()].into_iter().flatten() {
             s.look(volts);
         }
         let is_awake = self.is_awake();
-        let (hz, wait) = (self.hz, self.wait());
+        let wait = self.wait(!had_power);
         let Some(run) = &mut self.run else { return Vec::new() };
         if was_awake != is_awake {
-            run.go_back(now, hz);
+            run.go_back(now);
             run.next = None;
             run.waits = Some(if is_awake { now + wait } else { f64::INFINITY });
-            let off = |j: &Joint| [(j.output, Drive::Off), (j.pull, Drive::Off)];
+            run.lost_power |= !self.power.is_high;
+            run.is_other = false;
+            let off = |j: &Joint| j.does(Pin::Free);
             return self.joints.iter().flat_map(off).collect();
         }
         for j in &mut self.joints {
@@ -171,7 +173,7 @@ impl Brain {
             }
             let is_driven = matches!(run.kept.pin(j.pin), Pin::High | Pin::Low);
             if run.waits.is_none() && !is_driven {
-                run.go_back(now, hz);
+                run.go_back(now);
             } else {
                 run.kept.set_level(j.pin, j.sense.is_high);
             }
@@ -182,12 +184,21 @@ impl Brain {
 
     /// Does what was due when it meets the circuit. Gives what its pins do now.
     pub fn meet(&mut self, now: f64, near: f64, volts: &[f64]) -> Vec<(usize, Drive)> {
-        let hz = self.hz;
+        if let Some(boot) = &mut self.boot {
+            boot.look(volts);
+        }
+        let is_boot = self.boot.is_some_and(|b| b.is_high);
         let Some(run) = &mut self.run else { return Vec::new() };
         if run.waits.is_some_and(|at| at <= now + near) {
+            run.is_other = is_boot;
+            if is_boot {
+                run.waits = Some(f64::INFINITY);
+                return Vec::new();
+            }
             run.waits = None;
-            run.core.reset(if run.core.now() == 0 { 1 } else { 2 });
-            run.begun = now - run.core.now() as f64 / hz;
+            run.core.reset(run.lost_power);
+            run.lost_power = false;
+            run.begun = now - run.core.now();
             run.next = None;
             return Vec::new();
         }
@@ -198,33 +209,25 @@ impl Brain {
         match stop {
             Stop::Time => Vec::new(),
             Stop::Sample(source, reference) => {
+                let (band, warmth) = (self.chip.facts().band, self.chip.facts().warmth);
                 let ground = volts[self.power.ground];
                 let at = |node: Option<usize>| node.map_or(0.0, |n| volts[n] - ground);
                 let full = match reference {
-                    Reference::Outside => at(self.reference),
-                    Reference::Supply => volts[self.supply] - ground,
-                    Reference::Band => BAND,
+                    Reference::Supply if self.reference.is_none() => volts[self.supply] - ground,
+                    Reference::Outside | Reference::Supply => at(self.reference),
+                    Reference::Band => band,
                 };
                 let volts = match source {
                     Source::Pin(k) => at(self.analog[usize::from(k)]),
-                    Source::Warmth => WARMTH,
-                    Source::Band => BAND,
+                    Source::Warmth => warmth,
+                    Source::Band => band,
                     Source::Ground => 0.0,
                 };
                 run.core.give(volts.max(0.0) / full.max(1e-6));
                 Vec::new()
             }
             Stop::Pins => {
-                let does = |j: &Joint| {
-                    let (drive, pull) = match run.core.pin(j.pin) {
-                        Pin::High => (Drive::High, Drive::Off),
-                        Pin::Low => (Drive::Low, Drive::Off),
-                        Pin::Up => (Drive::Off, Drive::High),
-                        Pin::Free => (Drive::Off, Drive::Off),
-                    };
-                    [(j.output, drive), (j.pull, pull)]
-                };
-                self.joints.iter().flat_map(does).collect()
+                self.joints.iter().flat_map(|j| j.does(run.core.pin(j.pin))).collect()
             }
         }
     }
@@ -233,14 +236,14 @@ impl Brain {
     pub fn said(&mut self, now: f64) -> Vec<u8> {
         let Some(run) = &mut self.run else { return Vec::new() };
         // What it says ahead of the circuit it may not say in the end.
-        run.go_back(now, self.hz);
+        run.go_back(now);
         if run.next.is_none() { run.core.said() } else { Vec::new() }
     }
 
     /// Types something to its serial port.
     pub fn hear(&mut self, now: f64, bytes: &[u8]) {
         if let Some(run) = &mut self.run {
-            run.go_back(now, self.hz);
+            run.go_back(now);
             run.core.hear(bytes);
         }
     }
@@ -254,8 +257,19 @@ impl Brain {
         self.run.as_ref().is_some_and(|r| r.waits.is_some())
     }
 
-    /// The place of something in its program that is no instruction.
-    pub fn trouble(&self) -> Option<u32> {
-        self.run.as_ref().and_then(|r| r.core.trouble)
+    /// What went wrong in its program.
+    pub fn trouble(&self) -> Option<String> {
+        self.run.as_ref().and_then(|r| r.core.trouble())
+    }
+
+    /// Whether it runs what its maker put in, because a pin says so.
+    pub fn is_other(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| r.is_other)
+    }
+
+    /// The cycles that it makes in a second.
+    pub fn hz(&self) -> f64 {
+        let clock = || self.quartz.unwrap_or(self.chip.facts().inner);
+        self.run.as_ref().map_or_else(clock, |r| r.core.hz())
     }
 }

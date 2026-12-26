@@ -98,7 +98,7 @@ pub struct Processor {
     pub does: Doing,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Doing {
     /// It has no program yet.
     Nothing,
@@ -106,8 +106,10 @@ pub enum Doing {
     Held,
     Runs,
     Sleeps,
-    /// It came to something that is no instruction, at a place in its program.
-    Lost(u32),
+    /// Its pin `BOOT0` was high at the start, so it runs what its maker put in and not the program.
+    Other,
+    /// The program went wrong, with why and where.
+    Lost(String),
 }
 
 /// What a probe saw since the last time.
@@ -218,7 +220,7 @@ impl Live {
         };
         for brain in &mut plan.brains {
             let senses = brain.joints.iter_mut().map(|j| &mut j.sense);
-            senses.chain([&mut brain.power]).chain(&mut brain.reset).for_each(place);
+            senses.chain([&mut brain.power]).chain(&mut brain.reset).chain(&mut brain.boot).for_each(place);
             brain.supply = nodes[brain.supply];
             for node in brain.analog.iter_mut().chain([&mut brain.reference]).flatten() {
                 *node = nodes[*node];
@@ -362,11 +364,12 @@ impl Live {
     pub fn processors(&self) -> Vec<Processor> {
         let of = |b: &Brain| Processor {
             part: b.part,
-            name: b.model.name,
-            hertz: b.hz,
+            name: b.chip.name(),
+            hertz: b.hz(),
             does: match b.trouble() {
                 _ if b.run.is_none() => Doing::Nothing,
-                Some(at) => Doing::Lost(at),
+                Some(why) => Doing::Lost(why),
+                None if b.is_other() => Doing::Other,
                 None if b.is_held() => Doing::Held,
                 None if b.sleeps() => Doing::Sleeps,
                 None => Doing::Runs,

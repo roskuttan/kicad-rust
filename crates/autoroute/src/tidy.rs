@@ -153,9 +153,24 @@ pub(crate) fn drawn<'a>(router: &mut Router<'a>, nets: &[u32]) -> Tidy<'a> {
 /// Makes tracks of the ways of some nets on the grid.
 pub(crate) fn draw<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>, nets: &[u32]) {
     let board = router.task.bounds.grown(1_000_000);
+    let with_planes: Vec<u32> = router.nets().into_iter().filter(|&n| router.has_planes(n) && !nets.contains(&n)).collect();
     tidy.mend();
-    tidy.run(|n| nets.contains(&n));
-    nets.iter().for_each(|&n| tidy.tell(router, n));
+    let open = count_open(router);
+    tidy.shorten_nets(router, nets, &with_planes, open);
+    // What lost its way gets another one while there still is room. So do pins of planes that were
+    // cut in two.
+    for _ in 0..5 {
+        let mut lost = guard(router, tidy);
+        lost.extend(with_planes.iter().filter(|&&n| router.open(n).iter().any(|o| !o.is_impossible)));
+        if lost.is_empty() || router.is_stopped() {
+            break;
+        }
+        router.mend(&lost);
+        lost.iter().for_each(|&n| tidy.renew(router, n));
+        tidy.mend();
+        tidy.run(|n| nets.contains(&n) && lost.contains(&n));
+        lost.iter().filter(|n| nets.contains(n)).for_each(|&n| tidy.tell(router, n));
+    }
     guard(router, tidy);
     let open = count_open(router);
     tidy.change(router, nets, open, board, "polished", &|t, nets, area| t.polish(nets, area));

@@ -7,6 +7,7 @@ use crate::solid::{Outline, Part, closest};
 use crate::joined::{ByNode, Joined};
 use crate::own::Own;
 use crate::pairs::{Gate, GateId};
+use crate::price::Prices;
 use crate::search::{Costs, Planes, Port, Query, Scratch, Window};
 use crate::task::Task;
 use crate::tidy::{PlacedVia, Strand};
@@ -17,7 +18,7 @@ use ecad_geom::Vec2;
 use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// A way between two pins or wires of a net.
 #[derive(Clone, Debug)]
@@ -29,6 +30,8 @@ pub struct Wire {
     /// wire.
     pub pins: [Option<(u32, Landing)>; 2],
     pub cost: f32,
+    /// Everything that it is in the way of, once that was asked for.
+    spans: OnceLock<Arc<[Span]>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -77,6 +80,7 @@ pub struct Router<'a> {
     /// For each net, where its planes are.
     sheets: Vec<Vec<Sheet>>,
     pub costs: Costs,
+    prices: Prices,
     /// What the history starts with: places that are better left to others.
     bias: Vec<f32>,
     /// How far around a connection to look for ways, in steps.
@@ -87,9 +91,13 @@ pub struct Router<'a> {
     pub wanted: u32,
     /// Connections of the nets that have been tried once.
     first_ones: u32,
+    /// How many points were looked at for each net the last time.
+    work: Vec<u64>,
     round: usize,
     /// Whether the last few rounds were in vain.
     is_stuck: bool,
+    /// Whether it looks for the ways of pairs, before the lines are drawn.
+    is_planning: bool,
     /// How often something did not fit: its net, layers and place on the grid.
     did_not_fit: HashMap<(u32, u32, ecad_geom::Pt), u32>,
     /// See [`pairs::rivals`](crate::pairs::rivals).
@@ -142,13 +150,13 @@ impl<'a> Router<'a> {
         let world = World::new(task);
         let entries: Vec<Entry> = (0..task.pins.len()).into_par_iter().map(|p| entry(task, &maps, &world, p)).collect();
         let layers = (0..task.layers.len()).map(|l| {
-            let c = if task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 };
+            let c = task.prices[l];
             // Tracks across one layer and down the next are less in each other's way.
             const OTHER_WAY: f32 = 1.2;
             let diagonal = c * (1.0 + OTHER_WAY) / 2.0;
             if l % 2 == 0 { [c, c * OTHER_WAY, diagonal] } else { [c * OTHER_WAY, c, diagonal] }
         });
-        let costs = Costs { via: (2.0 * MM / step) as f32, layers: layers.collect(), conflict: 0.5 };
+        let costs = Costs { via: (task.via_price * MM / step) as f32, layers: layers.collect(), conflict: 0.5 };
         let threads = rayon::current_num_threads() + 1;
         let mut maps = maps;
         let mut sheets = sheets(task, &maps);
@@ -162,6 +170,7 @@ impl<'a> Router<'a> {
             task,
             sheets,
             bias: maps.history.clone(),
+            prices: Prices::new(&maps),
             maps,
             entries,
             routes: vec![NetRoute::default(); task.nets.len()],
@@ -171,8 +180,10 @@ impl<'a> Router<'a> {
             watch,
             wanted: 0,
             first_ones: 0,
+            work: vec![0; task.nets.len()],
             round: 0,
             is_stuck: false,
+            is_planning: false,
             did_not_fit: HashMap::new(),
             rivals: crate::pairs::rivals(task),
             log: false,
@@ -229,6 +240,7 @@ impl<'a> Router<'a> {
 
     /// Finds ways for the pairs, and for all others only as far as it shows where there is room.
     pub fn plan(&mut self, links: &[u32]) {
+        self.is_planning = true;
         let nets = self.nets();
         self.wanted = nets.iter().map(|&n| self.connections(n)).sum();
         self.watch.set(0, self.wanted);
@@ -239,6 +251,7 @@ impl<'a> Router<'a> {
 
     /// Like [`Router::plan`], but goes on from the ways that another router found.
     pub fn plan_from(&mut self, old: &Router<'_>, links: &[u32]) {
+        self.is_planning = true;
         let kept = self.kept_of(old);
         self.route(&kept);
         let nets = self.nets();
@@ -255,9 +268,10 @@ impl<'a> Router<'a> {
         self.say(|| format!("{open} of {} pairs have no way yet, {} others", links.len(), self.missing() as usize - open));
     }
 
-    /// Tries harder to find ways for pairs, and better ones.
+    /// Tries harder to find ways for pairs, and better ones. The lines of the pairs do not move any
+    /// more later on, so all others need to have a way by now, too.
     pub fn improve_plan(&mut self, links: &[u32]) {
-        if links.iter().any(|&n| self.is_open(n)) {
+        if self.missing() > 0 {
             let nets = self.nets();
             self.rescue_for(&nets, links, 4);
         }
@@ -318,9 +332,14 @@ impl<'a> Router<'a> {
         self.route(&[(net, Vec::new())]);
     }
 
+    /// Brings the prices of squares up to date. Before each search, but once for many.
+    fn look_at_prices(&mut self) {
+        self.prices.update(&mut self.maps, &self.costs);
+    }
+
     fn price_planes(&mut self) {
         for (l, costs) in self.costs.layers.iter_mut().enumerate() {
-            *costs = [if self.task.plane_layers >> l & 1 == 1 { 4.0 } else { 1.0 }; 3];
+            *costs = [self.task.prices[l]; 3];
         }
     }
 
@@ -349,7 +368,7 @@ impl<'a> Router<'a> {
             // Pairs that are only joined now had no net of their own there.
             let Some(route) = old.routes.get(*net as usize) else { continue };
             for w in &route.wires {
-                let mut w = w.clone();
+                let mut w = Wire { spans: OnceLock::new(), ..w.clone() };
                 let mut is_known = true;
                 for p in w.pins.iter_mut().flatten() {
                     let new = old.task.pins[p.0 as usize].node.and_then(|n| pin_of.get(&n));
@@ -420,6 +439,11 @@ impl<'a> Router<'a> {
         self.rescue_for(nets, &[], 8);
     }
 
+    /// Moves nets to make room for some of them that have no way.
+    pub fn make_room(&mut self, nets: &[u32], links: &[u32]) {
+        self.rescue_for(nets, links, 4);
+    }
+
     /// Tries up to so many times to make missing connections. `links` count more than others.
     fn rescue_for(&mut self, nets: &[u32], links: &[u32], tries: usize) {
         let lacking = |r: &Self| r.missing() + 3 * links.iter().map(|&n| r.missing_of(n)).sum::<u32>();
@@ -433,7 +457,7 @@ impl<'a> Router<'a> {
             let old = self.routes.clone();
             self.costs.conflict = conflict;
             self.margin = 40 * (try_nr + 1);
-            self.maps.history.copy_from_slice(&learned);
+            self.maps.set_history(&learned);
             self.negotiate(nets, 40);
             for (l, (new, bias)) in learned.iter_mut().zip(self.maps.history.iter().zip(&self.bias)) {
                 *l = bias + (new - bias) * 0.8;
@@ -484,17 +508,13 @@ impl<'a> Router<'a> {
         let is_closed = *often >= TOO_OFTEN;
         let grid = &self.maps.grid;
         let [x0, y0, x1, y1] = grid.around(&ecad_geom::Rect::of([p.a.round(), p.b.round()]), grid.step);
-        let mut closed = Vec::new();
+        let (mut closed, mut places) = (Vec::new(), Vec::new());
         let layers: Vec<usize> = if p.drill > 0.0 { vec![grid.layers] } else { (0..grid.layers).filter(|l| p.layers >> l & 1 == 1).collect() };
         for (x, y) in (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))) {
             if (closest(grid.point(y * grid.columns + x), p.a, p.b) - grid.point(y * grid.columns + x)).length() > grid.step {
                 continue;
             }
-            for &layer in &layers {
-                let i = self.maps.history_at(layer, x, y);
-                self.bias[i] += 5.0;
-                self.maps.history[i] += 5.0;
-            }
+            places.extend(layers.iter().map(|&layer| self.maps.history_at(layer, x, y)));
             if is_closed && p.net != 0 {
                 let span = |map: usize| Span { map: map as u16, row: y as u16, from: x as u16, to: x as u16 + 1 };
                 let count = self.maps.grid.layers;
@@ -507,14 +527,23 @@ impl<'a> Router<'a> {
                 }
             }
         }
+        for i in places {
+            self.bias[i] += 5.0;
+            self.maps.learn(i, 5.0);
+        }
         self.maps.block(&closed);
     }
 
     /// Routes nets again and again, until none are in the way of others.
     fn negotiate(&mut self, nets: &[u32], rounds: usize) {
-        /// So many rounds without getting better are enough.
-        const PATIENCE: usize = 6;
+        /// Above this, a search looks at half the board before it crosses another net. What was learned
+        /// about places goes on making them dearer. Once few wires are left in conflict, they have to give in.
+        const DEAREST: f32 = 20.0;
+        const FEW: f64 = 0.3;
+        // So many rounds without getting better are enough. Pairs are few and matter most.
+        let patience = if self.is_planning { 14 } else { 6 };
         let mut best = (usize::MAX, 0);
+        let mut most = 0;
         for round in 1..=rounds {
             self.round = round;
             let mut again = Vec::new();
@@ -537,7 +566,7 @@ impl<'a> Router<'a> {
             let bad = fights + self.missing() as usize;
             if bad < best.0 {
                 best = (bad, round);
-            } else if fights > 0 && round > best.1 + PATIENCE {
+            } else if fights > 0 && round > best.1 + patience {
                 break;
             }
             self.is_stuck = round > best.1 + 2;
@@ -550,9 +579,12 @@ impl<'a> Router<'a> {
                 }
                 continue;
             }
-            self.costs.conflict = (self.costs.conflict * 1.35).min(1e4);
+            most = most.max(fights);
+            if self.costs.conflict < DEAREST || (fights as f64) < FEW * most as f64 {
+                self.costs.conflict = (self.costs.conflict * 1.35).min(1e4);
+            }
             self.margin += 5;
-            self.route(&again);
+            self.route_all(&again, true);
         }
     }
 
@@ -674,7 +706,7 @@ impl<'a> Router<'a> {
         places.sort_unstable();
         places.dedup();
         for p in places {
-            self.maps.history[p] += by;
+            self.maps.learn(p, by);
         }
         /// How many steps of the grid a gate is worth.
         const GATE: f32 = 10.0;
@@ -691,15 +723,33 @@ impl<'a> Router<'a> {
 
     /// Routes nets again, but for the wires that they keep.
     fn route(&mut self, nets: &[(u32, Vec<Wire>)]) {
+        self.route_all(nets, false);
+    }
+
+    /// Whether a net still is in conflict, now that others were routed again. Keeps what is not.
+    fn is_needed(&self, job: &mut Job) -> bool {
+        let bad = self.fights(job.net);
+        let route = &self.routes[job.net as usize];
+        job.route.wires = route.wires.iter().zip(&bad).filter(|(_, b)| **b == 0).map(|(w, _)| w.clone()).collect();
+        job.route.wires.len() < route.wires.len() || self.is_open(job.net) || self.has_planes(job.net)
+    }
+
+    /// The same, or if `lazy`, only what still is in conflict when it is its turn.
+    fn route_all(&mut self, nets: &[(u32, Vec<Wire>)], lazy: bool) {
         /// So many nets go at the same time, or more if they are far apart. The choice must not
         /// depend on the number of threads, so that the result does not either.
         const TOGETHER: usize = 16;
         const APART: usize = 64;
         let mut queue: Vec<Job> = nets.iter().map(|(net, kept)| self.job(*net, kept.clone())).collect();
+        // Those that take about as long go together, so that no core has to wait.
+        queue.sort_by_key(|j| Reverse(self.work[j.net as usize]));
         while !queue.is_empty() {
             let mut batch: Vec<Job> = Vec::new();
             let mut rest = Vec::new();
-            for job in queue {
+            for mut job in queue {
+                if lazy && !self.is_needed(&mut job) {
+                    continue;
+                }
                 let meets = |w: &Window| {
                     let o = &job.window;
                     w.x0 < o.x1 && o.x0 < w.x1 && w.y0 < o.y1 && o.y0 < w.y1
@@ -709,21 +759,24 @@ impl<'a> Router<'a> {
             let more = TOGETHER.saturating_sub(batch.len()).min(rest.len());
             queue = rest.split_off(more);
             batch.extend(rest);
+            self.look_at_prices();
             let this = &*self;
-            let done: Vec<(Job, NetRoute, u32)> = batch.into_par_iter().map(|job| this.work(job.net, |scratch, own| {
+            let done: Vec<(Job, NetRoute, u32, u64)> = batch.into_par_iter().with_max_len(1).map(|job| this.work(job.net, |scratch, own| {
+                let before = scratch.visited + scratch.guide.visited;
                 let islands = this.islands(job.net, Some(own));
                 let route = this.connect(job.net, job.route.clone(), &mut Vec::new(), islands.as_ref(), scratch, own);
                 let crossed = this.crossed(job.net, &route.wires, |cell, bit| own.others(cell, bit), own);
                 let route = NetRoute { spans: this.cover(job.net, &route.wires), ..route };
-                (job, route, crossed)
+                (job, route, crossed, scratch.visited + scratch.guide.visited - before)
             })).collect();
             if self.round == 0 {
                 self.first_ones += done.iter().map(|d| self.connections(d.0.net)).sum::<u32>();
                 self.watch.set(self.first_ones, self.wanted);
             }
             let mut again = Vec::new();
-            for (i, (job, route, crossed)) in done.into_iter().enumerate() {
+            for (i, (job, route, crossed, work)) in done.into_iter().enumerate() {
                 let net = job.net;
+                self.work[net as usize] = work;
                 self.maps.count(&self.routes[net as usize].spans, false);
                 self.maps.count(&route.spans, true);
                 let old = std::mem::replace(&mut self.routes[net as usize], route);
@@ -752,26 +805,31 @@ impl<'a> Router<'a> {
     }
 
     fn cover(&self, net: u32, wires: &[Wire]) -> Vec<Span> {
+        let of = |w: &Wire| w.spans.get_or_init(|| self.cover_wire(net, w).into()).clone();
+        let mut spans = wires.iter().map(of).collect::<Vec<_>>().concat();
+        Maps::settle(&mut spans);
+        spans
+    }
+
+    fn cover_wire(&self, net: u32, w: &Wire) -> Vec<Span> {
         let mut spans = Vec::new();
         let class = self.task.nets[net as usize].class;
         let (wide, neck) = self.maps.of_net[net as usize];
-        for w in wires {
-            for run in self.runs(net, w) {
-                match run {
-                    Run::Track { layer, thin, points } => {
-                        let half = self.maps.tracks[if thin { neck } else { wide } as usize].half;
-                        for p in points.windows(2) {
-                            self.maps.cover_line(self.task, class, half, layer, p[0], p[1], &mut spans);
-                        }
+        for run in self.runs(net, w) {
+            match run {
+                Run::Track { layer, thin, points } => {
+                    let half = self.maps.tracks[if thin { neck } else { wide } as usize].half;
+                    for p in points.windows(2) {
+                        self.maps.cover_line(self.task, class, half, layer, p[0], p[1], &mut spans);
                     }
-                    Run::Via { at, is_small } => {
-                        let map = self.maps.via_of[class][is_small as usize] as usize;
-                        self.maps.cover_via(self.task, map, class, at, &mut spans);
-                    }
+                }
+                Run::Via { at, is_small } => {
+                    let map = self.maps.via_of[class][is_small as usize] as usize;
+                    self.maps.cover_via(self.task, map, class, at, &mut spans);
                 }
             }
         }
-        for g in self.gates_of(wires) {
+        for g in self.gates_of(std::slice::from_ref(w)) {
             for (a, b, half) in g.pieces() {
                 self.maps.cover_line(self.task, class, half, g.layer, a, b, &mut spans);
             }
@@ -936,6 +994,7 @@ impl<'a> Router<'a> {
                 net,
                 class,
                 costs: &self.costs,
+                prices: &self.prices,
                 starts: &starts,
                 ends: &ends,
                 window: Window { x0: 0, y0: 0, x1: 0, y1: 0 },
@@ -1003,7 +1062,7 @@ impl<'a> Router<'a> {
                 give_up(lost);
                 continue;
             }
-            wires.push(Wire { thin, pins: ends, nodes: way.nodes, cost: way.cost });
+            wires.push(Wire { thin, pins: ends, nodes: way.nodes, cost: way.cost, spans: OnceLock::new() });
             parts.add(&wires[wires.len() - 1]);
         };
         self.trim(pins, &mut wires, islands);
@@ -1110,6 +1169,7 @@ impl<'a> Router<'a> {
                 }
                 points(w).into_iter().for_each(|n| *count.get_mut(&n).unwrap() -= 1);
                 let keep = w.nodes.len() - skip[1];
+                w.spans = OnceLock::new();
                 w.nodes.truncate(keep);
                 w.thin.truncate(keep.saturating_sub(1));
                 w.nodes.drain(..skip[0]);
@@ -1144,7 +1204,7 @@ impl<'a> Router<'a> {
             }
         }
         self.costs.conflict = f32::INFINITY;
-        self.maps.history.copy_from_slice(&self.bias);
+        self.maps.set_history(&self.bias);
         open.extend(nets.iter().filter(|&&n| self.is_open(n)));
         open.sort_unstable();
         open.dedup();
@@ -1196,6 +1256,25 @@ impl<'a> Router<'a> {
             (v.cell, grid.nearest(v.at) as u32)
         });
         self.routes[net as usize].moved = moved.filter(|m| m.0 != m.1).collect();
+        let old = std::mem::replace(&mut self.routes[net as usize].spans, spans);
+        self.maps.count(&old, false);
+        self.maps.count(&self.routes[net as usize].spans, true);
+    }
+
+    /// The same for a pair, once it has its two lines. Next to vias these need more room in some places
+    /// than the wide track had, and less in others.
+    pub fn set_lines(&mut self, net: u32, lines: &[Vec<Piece>; 2]) {
+        let mut spans = Vec::new();
+        for p in lines.iter().flatten() {
+            let class = self.task.nets[p.net as usize].class;
+            if p.drill > 0.0 {
+                let is_small = self.task.classes[class].small_via.is_some_and(|v| (v.width, v.drill) == (2.0 * p.half, p.drill));
+                self.maps.cover_via(self.task, self.maps.via_of[class][is_small as usize] as usize, class, p.a, &mut spans);
+            } else {
+                self.maps.cover_line(self.task, class, p.half, p.layers.trailing_zeros() as usize, p.a, p.b, &mut spans);
+            }
+        }
+        Maps::settle(&mut spans);
         let old = std::mem::replace(&mut self.routes[net as usize].spans, spans);
         self.maps.count(&old, false);
         self.maps.count(&self.routes[net as usize].spans, true);
@@ -1291,6 +1370,7 @@ impl<'a> Router<'a> {
                 if self.watch.is_stopped() {
                     return;
                 }
+                self.look_at_prices();
                 let this = &*self;
                 let better: Vec<Option<NetRoute>> = batch.par_iter().map(|&net| this.improved(net)).collect();
                 for (&net, new) in batch.iter().zip(better).filter_map(|(net, new)| Some((net, new?))) {
