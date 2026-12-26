@@ -69,7 +69,7 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
     );
     built.layers.iter().for_each(|l| println!("  {l}"));
     built.signals.told().iter().for_each(|l| println!("  {l}"));
-    built.rooms.iter().for_each(|l| println!("  {l}"));
+    built.notes.iter().for_each(|l| println!("  {l}"));
     built.update.notes.iter().filter(|n| n.kind.is_error()).for_each(|n| println!("  {n}"));
 
     if mistakes > 0 {

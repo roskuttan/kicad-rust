@@ -9,7 +9,7 @@ use ecad_board::{Board, EditError};
 use ecad_classes::Plan;
 use ecad_compute::{Compute, Watch};
 use ecad_library::Libraries;
-use ecad_roles::Drawn;
+use ecad_roles::{Drawn, Roles};
 use ecad_rules::Rules;
 use ecad_schematic::{Audience, Design, Nets};
 use ecad_sexpr::NodeId;
@@ -29,8 +29,8 @@ pub struct Built {
     /// How wide the tracks of its fast signals are and why, and which of them are equally long. The
     /// board goes by it already; [`ecad_classes::keep`] writes it to the project once it is saved.
     pub signals: Plan,
-    /// What was done to pins of a part that are too close for the mains or an isolation.
-    pub rooms: Vec<String>,
+    /// What was done for the mains or an isolation, such as slots between pins, and what would be good besides.
+    pub notes: Vec<String>,
     /// Parts that got a smaller package than the schematic says.
     pub swaps: Vec<Swap>,
 }
@@ -116,7 +116,7 @@ pub fn build_with(
     let variants = design.variants();
     let update = ecad_update::apply(&mut board, &components, &variants, libraries, wish.update)?;
 
-    let (mut layers, mut tight, mut signals, mut rooms) = (None, None, Plan::default(), Vec::new());
+    let (mut layers, mut tight, mut signals, mut notes) = (None, None, Plan::default(), Vec::new());
     let nodes = board.footprints.iter().map(|f| f.node);
     let new: HashSet<NodeId> = nodes.filter(|n| !there.contains(n)).collect();
     let mut printed = new.clone();
@@ -143,7 +143,7 @@ pub fn build_with(
         if found.is_empty() && wish.how.small {
             let text = "No smaller board got a place for everything and all connections".to_owned();
             let doubts = vec![Doubt { about: About::Outline, text, nodes: Vec::new() }];
-            return Ok(Built { board: ready.board, update, doubts, layers: ready.layers, signals: ready.signals, rooms: ready.rooms, swaps });
+            return Ok(Built { board: ready.board, update, doubts, layers: ready.layers, signals: ready.signals, notes: ready.rooms, swaps });
         }
         board = match found.first() {
             Some(best) => best.finished()?,
@@ -151,7 +151,7 @@ pub fn build_with(
         };
         layers = ready.layers.clone();
         signals = ready.signals.clone();
-        rooms = ready.rooms.clone();
+        notes = ready.rooms.clone();
         if found.first().is_some_and(|f| !f.proposal.no_room.is_empty()) {
             watch.begin("finding out what would fit");
             let look = || fit(&ready.board, &ready.roles, &options, &|_| !watch.is_stopped());
@@ -194,7 +194,8 @@ pub fn build_with(
         all.push(Doubt { about: About::Outline, text, nodes: homeless });
     }
     all.extend(doubts(&board, false));
-    Ok(Built { board, update, doubts: all, layers, signals, rooms, swaps })
+    notes.extend(ecad_isolation::hints(&board, &Roles::of(&board)));
+    Ok(Built { board, update, doubts: all, layers, signals, notes, swaps })
 }
 
 /// Parts for which there was no footprint.

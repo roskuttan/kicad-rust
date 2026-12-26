@@ -8,10 +8,12 @@ mod circuits;
 mod pins;
 mod rules;
 mod standard;
+mod why;
 
 pub use areas::free_areas;
-pub use check::{ASK, Lack, lacks};
+pub use check::{ASK, Lack, hints, lacks};
 pub use circuits::{ISOLATION_VOLTS, MAINS_VOLTS, Barrier, Carries, Circuit, Circuits, circuits};
 pub use pins::{Room, make_room};
 pub use rules::{Gap, Gaps, gaps, keep};
 pub use standard::{Kind, Need, SLOT, SOURCE};
+pub use why::Reasons;

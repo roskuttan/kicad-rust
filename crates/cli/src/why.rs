@@ -24,17 +24,20 @@ pub fn run(board: &str, places: &[&str]) -> crate::Outcome {
         return Ok(ExitCode::SUCCESS);
     }
     let name = |l: Layer| layer(&board, l);
+    let isolation = ecad_isolation::Reasons::new(&board, &advisor.roles);
     for place in places {
         let mut parts = board.footprints.iter().zip(0..);
         if let Some((_, i)) = parts.find(|(f, _)| f.reference() == *place) {
             println!("{place}");
             advisor.parts(&board, watts).why(i).iter().for_each(tell);
+            isolation.of_part(&board, i).iter().for_each(tell);
             continue;
         }
         let found = find(&board, place)?;
         for (copper, because) in advisor.reasons(&board, currents.as_ref(), &found, &name) {
             println!("{}", title(&board, copper));
             because.iter().for_each(tell);
+            isolation.of_copper(&board, copper.net(), copper.node()).iter().for_each(tell);
         }
     }
     Ok(ExitCode::SUCCESS)

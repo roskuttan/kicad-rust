@@ -1,7 +1,8 @@
 //! Small boards with and without the mains.
 
-use ecad_board::{Board, NetId};
-use ecad_isolation::{Carries, Kind, circuits, gaps, lacks};
+use ecad_board::{Board, Layer, NetId, PadKind};
+use ecad_geom::pt;
+use ecad_isolation::{Carries, Kind, Reasons, circuits, free_areas, gaps, keep, lacks, make_room};
 use ecad_roles::Roles;
 use std::fmt::Write;
 
@@ -141,4 +142,146 @@ fn names_that_only_look_like_the_mains() {
     ]);
     assert!(circuits(&b, &Roles::of(&b)).mains().is_none());
     assert_eq!(texts(&b), [""; 0]);
+}
+
+/// A relay on a mains board, whose contact is in the middle of the two ends of its coil.
+fn lamp(between: f64) -> Board {
+    let pad = |number: &str, net: &str, x: f64, y: f64| {
+        format!(r#"(pad "{number}" thru_hole circle (at {x} {y}) (size 2.6 2.6) (drill 1.3) (layers "*.Cu" "*.Mask") (net "{net}") (pintype "passive"))"#)
+    };
+    let relay = [pad("1", "/LIVE", 0.0, 0.0), pad("2", "/COIL", 2.0, between), pad("5", "+5V", 2.0, -between), pad("3", "/LAMP", 14.0, between)];
+    let relay = format!(
+        r#"(footprint "Relay_THT:Relay_SPDT_SANYOU_SRD_Series_Form_C" (layer "F.Cu") (at 40 40 30) (property "Reference" "K1" (at 0 0) (layer "F.SilkS"))
+        (property "Value" "SRD-05VDC-SL-C" (at 0 0) (layer "F.Fab")) {})"#,
+        relay.concat()
+    );
+    let plug = |name: &str, at: (i32, i32), a: &str, b: &str| {
+        let pads = [pad("1", a, 0.0, 0.0), pad("2", b, 0.0, 5.08)].concat();
+        format!(
+            r#"(footprint "TerminalBlock:TerminalBlock_1x02" (layer "F.Cu") (at {} {}) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS"))
+            (property "Value" "Screw" (at 0 0) (layer "F.Fab")) {pads})"#, at.0, at.1
+        )
+    };
+    board(&[
+        relay,
+        r#"(gr_rect (start -20 -20) (end 110 70) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))"#.to_owned(),
+        plug("J1", (0, 0), "/AC_L", "/AC_N"),
+        plug("J2", (0, 20), "/LAMP", "/AC_N"),
+        part("Fuse:Fuse_5x20", "F1", "5A", (20, 0), "1 /AC_L 0 0, 2 /LIVE 10 0"),
+        part("Resistor_SMD:R_0603", "R1", "1k", (80, 0), "1 /COIL 0 0, 2 +5V 2 0"),
+    ])
+}
+
+/// Slots where the way through the air is long enough, and pads that are a little smaller.
+#[test]
+fn pins_too_close_for_the_mains_get_room() {
+    let mut b = lamp(6.0);
+    assert!(texts(&b).iter().any(|t| t.starts_with("The pads of K1 itself are only 3.7")), "{:?}", texts(&b));
+    let known = circuits(&b, &Roles::of(&b));
+    // A fuse, a relay: both are the same wire.
+    assert_eq!(known.wires.len(), 2);
+    let rooms: Vec<String> = make_room(&mut b, &known).unwrap().into_iter().map(|r| r.text).collect();
+    assert_eq!(rooms.len(), 3, "{rooms:?}");
+    assert!(rooms[0].starts_with("Slots of ") && rooms[1].starts_with("The pads of J1 are 0.05 mm smaller"), "{rooms:?}");
+    let slots = || b.footprints[0].pads.iter().filter(|p| p.kind == PadKind::Mechanical);
+    assert_eq!(slots().count(), 2);
+    assert!(slots().all(|p| p.drill.unwrap().size.y >= ecad_isolation::SLOT));
+    assert_eq!(texts(&b), [""; 0]);
+    // Nothing is left to do.
+    assert_eq!(make_room(&mut b, &known).unwrap(), []);
+}
+
+/// Less than the 3 mm that it takes through the air: no slot helps.
+#[test]
+fn pins_that_no_slot_helps_are_told() {
+    let mut b = lamp(5.0);
+    let known = circuits(&b, &Roles::of(&b));
+    make_room(&mut b, &known).unwrap();
+    assert!(b.footprints[0].pads.iter().all(|p| p.kind != PadKind::Mechanical));
+    assert!(texts(&b).iter().any(|t| t.contains("K1 itself")));
+}
+
+/// A switch with two poles opens both wires, which stay two.
+#[test]
+fn a_switch_with_two_poles_does_not_join_the_wires() {
+    let b = board(&[
+        part("TerminalBlock:TerminalBlock_1x02", "J1", "Screw", (0, 0), "1 /AC_L 0 0, 2 /AC_N 0 8"),
+        part("Button_Switch_THT:SW_DPST", "SW1", "DPST", (20, 0), "1 /AC_L 0 0, 2 /L2 10 0, 3 /AC_N 0 10, 4 /N2 10 10"),
+        part("TerminalBlock:TerminalBlock_1x02", "J2", "Screw", (50, 0), "1 /L2 0 0, 2 /N2 0 8"),
+    ]);
+    let known = circuits(&b, &Roles::of(&b));
+    let id = |n: &str| NetId(b.nets.iter().position(|x| x.as_str() == n).unwrap() as u32);
+    for (a, c) in [("/AC_L", "/AC_N"), ("/L2", "/N2"), ("/L2", "/AC_N")] {
+        assert_eq!(known.need(id(a), id(c)).map(|n| n.kind), Some(Kind::Lines), "{a} {c}");
+    }
+}
+
+#[test]
+fn a_missing_fuse_and_varistor_are_told() {
+    let mut all = supply(90);
+    all[1] = part("Resistor_SMD:R_0603", "R9", "0", (10, 0), "1 /L 0 0, 2 /LIVE 20 0");
+    let b = board(&all);
+    assert!(texts(&b)[0].starts_with("No fuse opens the mains between J1"), "{:?}", texts(&b));
+    assert!(ecad_isolation::hints(&b, &Roles::of(&b))[0].contains("before PS1"));
+    all.push(part("Varistor:RV_Disc_D12mm", "RV1", "S10K275", (30, 20), "1 /LIVE 0 0, 2 /N 8 0"));
+    let b = board(&all);
+    assert_eq!(ecad_isolation::hints(&b, &Roles::of(&b)), [""; 0]);
+}
+
+/// No ground under the part that isolates, nor beside the mains on the other side of the board.
+#[test]
+fn copper_areas_stay_away_on_all_layers() {
+    let mut all = supply(90);
+    all.push(track("/LIVE", (30.0, 0.0), (40.0, 0.0)));
+    all.push(r#"(gr_rect (start -10 -20) (end 110 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))"#.to_owned());
+    all.push(
+        r#"(zone (net "GND") (layer "B.Cu") (hatch edge 0.5) (connect_pads (clearance 0.25)) (min_thickness 0.25)
+        (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3)) (polygon (pts (xy -10 -20) (xy 110 -20) (xy 110 40) (xy -10 40))))"#.to_owned(),
+    );
+    let mut b = board(&all);
+    free_areas(&mut b).unwrap();
+    free_areas(&mut b).unwrap();
+    let names: Vec<&str> = b.zones.iter().filter(|z| z.keepout.is_some()).map(|z| z.name.as_str()).collect();
+    assert_eq!(names.iter().filter(|n| **n == "isolation of PS1").count(), 1, "{names:?}");
+    assert!(names.contains(&"isolation around the mains"));
+    let is_free = |x: f64, y: f64| {
+        let at = pt((x * 1e6) as i32, (y * 1e6) as i32);
+        let around = b.zones.iter().filter(|z| z.keepout.is_some_and(|k| k.copper) && z.layers.contains(Layer::B_CU));
+        around.flat_map(|z| &z.outline).any(|c| ecad_poly::ring_contains(c.points(), at))
+    };
+    assert!(is_free(35.0, 4.9) && is_free(55.0, 4.0) && !is_free(35.0, 15.0) && !is_free(90.0, 4.0));
+}
+
+/// What a board tries on ends up in the files next to it, along with what others wrote there.
+#[test]
+fn gaps_are_kept_beside_the_board() {
+    let folder = std::env::temp_dir().join(format!("ecad-isolation-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("a.kicad_dru");
+    std::fs::write(&file, "(version 1)\n(rule \"mine\" (constraint clearance (min 0.3mm)))\n").unwrap();
+    let mut b = lamp(6.0);
+    b.path = folder.join("a.kicad_pcb");
+    let known = circuits(&b, &Roles::of(&b));
+    let made = gaps(&b, &known);
+    made.try_on(&mut b);
+    let rules = ecad_rules::Rules::load(&b, &ecad_rules::NoShapes);
+    assert!(rules.worst(ecad_rules::Kind::Clearance).unwrap() >= 5_000_000);
+    keep(&b, &b.path).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"mine\"") && text.contains("isolation mains to others at K1"), "{text}");
+    let settings = std::fs::read_to_string(folder.join("a.kicad_pro")).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(settings.contains("isolation mains wire 1") && settings.contains("/LIVE"));
+}
+
+#[test]
+fn reasons_name_the_gap_and_never_say_that_all_is_well() {
+    let b = lamp(6.0);
+    let why = Reasons::new(&b, &Roles::of(&b));
+    let k1 = why.of_part(&b, 0);
+    assert!(k1[0].says.contains("It keeps") && k1[0].says.contains("5 mm"), "{k1:?}");
+    let id = |n: &str| NetId(b.nets.iter().position(|x| x.as_str() == n).unwrap() as u32);
+    let live = why.of_copper(&b, id("/LIVE"), b.footprints[3].node);
+    assert!(live[0].says.starts_with("It carries the mains, taken as 250 V, so it keeps 5 mm to all that people can touch"), "{live:?}");
+    assert!(k1.iter().chain(&live).all(|r| !r.says.contains("safe")));
 }

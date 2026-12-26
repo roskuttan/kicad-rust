@@ -37,6 +37,7 @@ ecad-library.workspace = true
 ecad-heat.workspace = true
 ecad-helper.workspace = true
 ecad-intent.workspace = true
+ecad-isolation.workspace = true
 ecad-neat.workspace = true
 ecad-outline.workspace = true
 ecad-poly.workspace = true

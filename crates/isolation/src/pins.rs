@@ -5,7 +5,7 @@
 
 use crate::circuits::{apart, pad_shapes};
 use crate::{Circuits, Gaps, Kind, SLOT, gaps};
-use ecad_board::{Board, Drill, EditError, Footprint, NetId, Pad, PadKind, PadShape, PadStack};
+use ecad_board::{Board, EditError, Footprint, NetId, Pad, PadKind, PadShape, PadStack};
 use ecad_geom::{Angle, MM, Nm, Pt, Rect, Vec2, format_mm};
 use ecad_poly::Segment;
 use ecad_sexpr::{Doc, NodeId, Style};
@@ -275,10 +275,13 @@ fn short_ways(board: &Board, f: &Footprint, gaps: &Gaps, slots: &[Slot]) -> Opti
     Some(found.into_iter().map(|f| (f.1, f.2)).collect())
 }
 
+pub(crate) fn has_slot(f: &Footprint) -> bool {
+    f.pads.iter().any(|p| p.kind == PadKind::Mechanical && p.drill.is_some_and(|d| d.slot))
+}
+
 /// Whether the ways along the surface between the pins of a part are long enough.
 pub(crate) fn is_far_around(board: &Board, f: &Footprint, gaps: &Gaps) -> bool {
-    let has_slot = f.pads.iter().any(|p| p.kind == PadKind::Mechanical && p.drill.is_some_and(|d: Drill| d.slot));
-    has_slot && short_ways(board, f, gaps, &[]).is_some_and(|w| w.is_empty())
+    has_slot(f) && short_ways(board, f, gaps, &[]).is_some_and(|w| w.is_empty())
 }
 
 /// A board with only this part on it, far from the edge.

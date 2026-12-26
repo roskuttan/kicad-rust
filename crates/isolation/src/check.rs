@@ -1,10 +1,10 @@
 //! Where a board lacks the gaps that the mains and isolated circuits need.
 
-use crate::{Carries, Circuits, Gap, SOURCE, circuits, gaps, rules::OWN};
-use ecad_board::{Board, NetId};
+use crate::{Carries, Circuit, Circuits, Gap, SOURCE, circuits, gaps, rules::OWN};
+use ecad_board::{Board, Footprint, NetId};
 use ecad_drc::Kind;
 use ecad_geom::{MM, Nm, Pt};
-use ecad_roles::Roles;
+use ecad_roles::{Kind as PartKind, Roles};
 use ecad_sexpr::NodeId;
 use std::collections::BTreeMap;
 
@@ -55,10 +55,44 @@ impl Known<'_> {
 pub fn lacks(board: &Board, roles: &Roles) -> Vec<Lack> {
     let circuits = circuits(board, roles);
     let mut out = found(board, &circuits);
+    out.extend(no_fuse(board, roles, &circuits));
     if let Some(first) = out.first_mut().filter(|_| circuits.mains().is_some()) {
         first.text = format!("{}. {ASK}", first.text);
     }
     out
+}
+
+/// A fault in what hangs on the mains can start a fire if no fuse opens the wire.
+fn no_fuse(board: &Board, roles: &Roles, circuits: &Circuits) -> Option<Lack> {
+    let is_on = |i: usize, c: &Circuit| board.footprints[i].pads.iter().any(|p| c.nets.contains(&p.net));
+    let is_sure = |c: &&Circuit| matches!(c.carries, Carries::Mains { is_sure: true, .. });
+    circuits.all.iter().filter(is_sure).find_map(|c| {
+        let on: Vec<usize> = (0..board.footprints.len()).filter(|&i| is_on(i, c)).collect();
+        let plugs = on.iter().filter(|&&i| roles.parts[i].kind == PartKind::Connector);
+        let plugs: Vec<&Footprint> = plugs.map(|&i| &board.footprints[i]).collect();
+        let has_fuse = on.iter().any(|&i| roles.parts[i].kind == PartKind::Fuse || board.footprints[i].value().to_uppercase().contains("FUSE"));
+        // Something has to hang on it, not only more plugs.
+        if plugs.is_empty() || plugs.len() == on.len() || has_fuse {
+            return None;
+        }
+        let names: Vec<&str> = plugs.iter().map(|f| f.reference()).collect();
+        let text = format!("No fuse opens the mains between {} and the rest of the board, so a fault can start a fire. Put one in the wire that comes in", names.join(", "));
+        Some(Lack { text, nodes: plugs.iter().map(|f| f.node).collect(), gap: None })
+    })
+}
+
+/// What makers of supplies ask for as well, although a board works without it.
+pub fn hints(board: &Board, roles: &Roles) -> Vec<String> {
+    let circuits = circuits(board, roles);
+    let is_varistor = |i: &usize| {
+        let f = &board.footprints[*i];
+        let about = format!("{} {}", f.lib_id, f.value()).to_uppercase();
+        f.reference().starts_with("RV") || ["VARISTOR", "MOV", "RV_DISC", "S10K", "S14K", "S07K"].iter().any(|w| about.contains(w))
+    };
+    let has_one = (0..board.footprints.len()).filter(is_varistor).any(|i| board.footprints[i].pads.iter().any(|p| circuits.is_mains(p.net)));
+    let supply = circuits.barriers.iter().find(|b| b.what == "power supply" && circuits.is_mains(b.nets[0]));
+    let text = |b: &crate::Barrier| format!("No varistor lies across the mains before {}, so surges go into it. Most makers ask for one behind the fuse", b.reference);
+    supply.filter(|_| !has_one).map(text).into_iter().collect()
 }
 
 fn found(board: &Board, circuits: &Circuits) -> Vec<Lack> {

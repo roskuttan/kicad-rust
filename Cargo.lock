@@ -627,6 +627,7 @@ dependencies = [
  "ecad-heat",
  "ecad-helper",
  "ecad-intent",
+ "ecad-isolation",
  "ecad-library",
  "ecad-migrate",
  "ecad-neat",
@@ -855,6 +856,7 @@ dependencies = [
  "ecad-heat",
  "ecad-helper",
  "ecad-intent",
+ "ecad-isolation",
  "ecad-library",
  "ecad-migrate",
  "ecad-neat",
@@ -1215,6 +1217,7 @@ dependencies = [
 name = "ecad-isolation"
 version = "0.1.0"
 dependencies = [
+ "ecad-advice",
  "ecad-bench",
  "ecad-board",
  "ecad-classes",
