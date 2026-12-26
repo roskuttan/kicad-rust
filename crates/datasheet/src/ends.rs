@@ -37,6 +37,8 @@ pub struct Order {
     pub product: String,
     /// The code of its package, where it is known.
     pub code: Option<String>,
+    /// `L-Type`, where one package comes with two orders of pins.
+    pub variant: Option<String>,
     pub is_sold: bool,
 }
 
@@ -194,7 +196,7 @@ pub fn orders(pages: &[Page]) -> Vec<Order> {
                 Some(o) => o.code = o.code.take().or(code),
                 None => {
                     let (order, product) = (order.clone(), product.to_owned());
-                    out.push(Order { order, product, code, is_sold });
+                    out.push(Order { order, product, code, variant: None, is_sold });
                 }
             }
         }

@@ -1,9 +1,11 @@
-//! Makes libraries from many data sheets: `library FOLDER LIST.tsv FILE.pdf...`. The list is what
-//! the maker sells, see `sold.rs`. Only parts without an open question get in: everything was read
+//! Makes libraries from many data sheets: `library FOLDER LIST.tsv KINDS.tsv FILE.pdf...`. The list
+//! is what the maker sells, see `sold.rs`. The other one has the kind of each product of SG Micro
+//! and `sold`, `old` or `gone`, as its site shows them: `SGM2036`, `Linear Regulators`, `sold`.
+//! Only parts without an open question get in: everything was read
 //! twice and agrees, or another sheet or KiCad's symbol of the same name has the same pins.
 //! The other parts are in `FOLDER/left-out.txt`, with the reasons.
 
-use ecad_datasheet::make::{Ready, parts_sold};
+use ecad_datasheet::make::{ORDERS, Ready, parts_sold};
 use ecad_datasheet::pinout::plain;
 use ecad_datasheet::sold::{self, Sold};
 use ecad_datasheet::{Page, Word};
@@ -15,7 +17,42 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 type Pins = Vec<(String, String)>;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Maker {
+    Renesas,
+    Peak,
+    SgMicro,
+}
+
+impl Maker {
+    fn of(sheet: &str, pages: &[Page]) -> Maker {
+        match pages.first() {
+            Some(p) if ecad_datasheet::sgmicro::is_mine(p) => Maker::SgMicro,
+            _ if sheet.starts_with(PEAK) => Maker::Peak,
+            _ => Maker::Renesas,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Maker::Renesas => "Renesas",
+            Maker::Peak => "3PEAK",
+            Maker::SgMicro => "SGMicro",
+        }
+    }
+
+    /// Where the sheet is.
+    fn address(self, sheet: &str) -> String {
+        match self {
+            Maker::Renesas => format!("https://www.renesas.com/document/dst/{sheet}"),
+            Maker::Peak => format!("https://static.3peak.com/res/doc/ds/{sheet}.pdf"),
+            Maker::SgMicro => format!("https://www.sg-micro.com/product/{sheet}"),
+        }
+    }
+}
+
 struct Found {
+    maker: Maker,
     sheet: String,
     part: Ready,
     title: String,
@@ -111,6 +148,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mut next = || args.next().ok_or("FOLDER LIST.tsv FILE.pdf...");
     let (folder, list) = (next()?, sold::read(&std::fs::read_to_string(next()?)?));
+    let kinds = std::fs::read_to_string(next()?)?;
+    let kinds: HashMap<&str, Vec<&str>> =
+        kinds.lines().filter_map(|l| Some((l.split('\t').next()?, l.split('\t').collect()))).collect();
     let files: Vec<String> = args.collect();
     let mut by_sheet: HashMap<&str, Vec<Sold>> = HashMap::new();
     for s in &list {
@@ -126,15 +166,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             };
             let sold = by_sheet.get(sheet.as_str()).map_or(&[][..], Vec::as_slice);
-            for part in parts_sold(&pages, Density::default(), sold) {
+            let maker = Maker::of(&sheet, &pages);
+            for mut part in parts_sold(&pages, Density::default(), sold) {
                 let one = sold.iter().find(|s| s.is_of(&part.name)).or(sold.first());
                 let (mut title, mut group) =
                     one.map(|s| (s.title.clone(), s.group.clone())).unwrap_or_default();
-                if sheet.starts_with(PEAK) {
+                if maker != Maker::Renesas {
                     title = title_of(&pages, &ecad_datasheet::make::names(&pages));
-                    group = group_of(&sheet).to_owned();
                 }
-                out.push(Found { sheet: sheet.clone(), part, title, group });
+                match (maker, kinds.get(sheet.as_str()).map(Vec::as_slice)) {
+                    (Maker::Peak, _) => group = group_of(&sheet).to_owned(),
+                    (Maker::SgMicro, Some([_, kind, state])) => {
+                        group = (*kind).to_owned();
+                        part.is_listed = true;
+                        part.is_sold = *state != "gone";
+                    }
+                    _ => {}
+                }
+                out.push(Found { maker, sheet: sheet.clone(), part, title, group });
             }
         }
         out
@@ -174,7 +223,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut written: HashMap<String, Vec<String>> = HashMap::new();
     for f in &all {
         let p = &f.part;
-        let is_good = if p.open.is_empty() {
+        // One of two pin orders: that goes into the description.
+        let note = p.open.iter().find_map(|o| o.strip_prefix(ORDERS));
+        let note = note.map_or(String::new(), |n| format!(". One of the pin orders:{n}"));
+        let is_good = if p.open.iter().all(|o| o.starts_with(ORDERS)) {
             twice += 1;
             true
         } else if is_read_once(p) && p.pins.len() > 3 && is_elsewhere(f) {
@@ -194,8 +246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let first = f.group.split(" /").next().unwrap_or_default();
         let group: String =
             first.replace(['&', ','], " ").split_whitespace().collect::<Vec<_>>().join("_");
-        let is_peak = f.sheet.starts_with(PEAK);
-        let maker = if is_peak { "3PEAK" } else { "Renesas" };
+        let maker = f.maker.name();
         let library = format!("{maker}_{}", if group.is_empty() { "Other" } else { &group });
         let name = p.symbol.name.replace('/', "-");
         if !taken.insert(name.clone()) {
@@ -217,14 +268,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             name: name.clone(),
             pins: p.pins.clone(),
             reference: String::new(),
-            description: format!("{}{old}", f.title).trim().to_owned(),
+            description: format!("{}{old}{note}", f.title).trim().to_owned(),
             keywords: [f.group.replace(" / ", " "), p.orders.join(" ")].join(" "),
             footprint: format!("Sheet_Packages:{package}"),
-            datasheet: if is_peak {
-                format!("https://static.3peak.com/res/doc/ds/{}.pdf", f.sheet)
-            } else {
-                format!("https://www.renesas.com/document/dst/{}", f.sheet)
-            },
+            datasheet: f.maker.address(&f.sheet),
             // These are in `facts.txt`.
             figures: String::new(),
             inside: p.inside,

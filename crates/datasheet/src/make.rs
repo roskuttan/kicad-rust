@@ -6,7 +6,9 @@ use crate::facts;
 use crate::outline::{self, Outline};
 use crate::page::Page;
 use crate::part::{self, Part, Sure};
+use crate::pinout;
 use crate::power;
+use crate::sgmicro;
 use crate::sold::{self, Sold};
 use crate::standard;
 use ecad_package::{Density, Form, Inside, Kind, Made, MadeSymbol, Pin, Symbol, match_pads};
@@ -34,6 +36,21 @@ pub struct Ready {
     pub is_sold: bool,
     /// The size of its package is the one in that list.
     pub is_listed: bool,
+    /// `L-Type`, where the maker sells one package with two orders of pins.
+    pub variant: Option<String>,
+}
+
+/// How the note begins that tells two drawings of one package apart. It is nothing to look at, but
+/// whoever takes the part has to know it.
+pub const ORDERS: &str = "pin orders of this package:";
+
+impl Ready {
+    /// Gives the symbol another name.
+    fn rename(&mut self, name: &str) {
+        let old = std::mem::replace(&mut self.symbol.name, name.to_owned());
+        let text = self.symbol.text.replace(&format!("\"{old}\""), &format!("\"{name}\""));
+        self.symbol.text = text.replace(&format!("\"{old}_"), &format!("\"{name}_"));
+    }
 }
 
 /// Whether it looks like the name of a part: `ISL6622A`, `74HC595`, not `10-LEAD` or `2012`.
@@ -404,6 +421,7 @@ fn ready(
         orders: Vec::new(),
         is_sold: false,
         is_listed: false,
+        variant: None,
     })
 }
 
@@ -554,6 +572,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
             }
         }
         let part = &part;
+        let variant = sgmicro::variant(&part.title);
         let beside = families(&beside);
         let families = families(&part.package);
         let mut fitting: Vec<&Outline> = sizes.iter().filter(|o| fits(part, o)).collect();
@@ -630,9 +649,10 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
             }
             let mut add = |o: Option<&Outline>| {
                 let is_taken = |s: &str| out.iter().any(|q: &Ready| q.symbol.name == s);
-                let mut symbol = name.clone();
+                let mut symbol = variant.map_or(name.clone(), |v| format!("{name}_{v}"));
+                let start = symbol.clone();
                 if let Some(o) = o.filter(|_| is_taken(&symbol)) {
-                    symbol = format!("{name}_{}-{}", o.family, o.pins);
+                    symbol = format!("{start}_{}-{}", o.family, o.pins);
                     if is_taken(&symbol) {
                         // An SO of 14 pins comes in two widths.
                         let wide = o.sizes["body"][0].nominal;
@@ -647,6 +667,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 };
                 let is_only = has_ends && names.iter().filter(comes).eq([name])
                     || part.sides.is_some() && o.is_some_and(|o| lone.contains(&o.code));
+                r.variant = variant.map(str::to_owned);
                 if !is_named && names.len() > 1 && sold.is_empty() && !is_for_all && !is_only {
                     r.open.push(format!(
                         "the drawing does not say which of {} it is",
@@ -655,7 +676,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 }
                 if let Some(o) = o {
                     look_up(&mut r, o, &sold, is_whole);
-                    let own = mine.iter().filter(|m| m.is_in(o));
+                    let own = mine.iter().filter(|m| m.is_in(o) && m.variant.as_deref() == variant);
                     for m in own {
                         r.orders.push(m.order.clone());
                         r.is_sold |= m.is_sold;
@@ -675,6 +696,68 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
             }
             fitting.iter().for_each(|o| add(Some(o)));
         }
+    }
+    // Which of two orders of pins one gets can't be told by the name of the package.
+    let foot = |r: &Ready| r.footprint.as_ref().map(|f| f.name.clone());
+    let order = |r: &Ready| -> Vec<(String, String)> {
+        let mut all: Vec<_> =
+            r.pins.iter().map(|p| (p.number.clone(), pinout::plain(&p.name))).collect();
+        all.sort();
+        all
+    };
+    let is_like = |r: &Ready, q: &Ready| {
+        r.footprint.is_some()
+            && (&q.name, foot(q), &q.variant) == (&r.name, foot(r), &r.variant)
+            && r.open.is_empty()
+            && q.open.is_empty()
+    };
+    let mut told: Vec<(usize, String, String)> = Vec::new();
+    for (i, r) in out.iter().enumerate() {
+        let like: Vec<&Ready> = out.iter().filter(|q| is_like(r, q)).collect();
+        let mine = order(r);
+        let Some(other) = like.iter().find(|q| order(q) != mine) else { continue };
+        let page = |r: &Ready| r.pages.first().copied().unwrap_or(0);
+        let shown = |r: &Ready, n: &str| {
+            r.pins.iter().find(|p| p.number == n).map_or(String::new(), |p| p.name.clone())
+        };
+        // One pin for each of the others.
+        let mut apart: Vec<String> = Vec::new();
+        for q in std::iter::once(other).chain(&like).filter(|q| order(q) != mine) {
+            let theirs = order(q);
+            let pin = mine.iter().find(|m| theirs.iter().any(|t| t.0 == m.0 && t.1 != m.1));
+            let Some((n, _)) = pin else { continue };
+            let text = format!("pin {n} is {} and not {}", shown(r, n), shown(q, n));
+            if !apart.contains(&text) {
+                apart.push(text);
+            }
+        }
+        let is_apart = like.iter().filter(|q| page(q) == page(r)).count() == 1;
+        let (note, name) = match apart.is_empty() {
+            // A sheet about one product: its order number tells.
+            false if names.len() == 1 && is_apart => {
+                let at = like.iter().position(|q| std::ptr::eq(*q, r)).unwrap_or(0) + 1;
+                let whole = format!("{}_{}_pinout{at}", r.name, r.package);
+                (
+                    format!(
+                        "{ORDERS} page {}, {}",
+                        page(r),
+                        apart.join(", ")
+                    ),
+                    whole,
+                )
+            }
+            _ => ("two drawings of this package have different pins".to_owned(), String::new()),
+        };
+        told.push((i, note, name));
+    }
+    for (i, note, name) in told {
+        if !name.is_empty() {
+            let is_taken = out.iter().any(|r| r.symbol.name == name);
+            let wide = foot(&out[i]).and_then(|f| Some(f.split('_').nth(1)?.to_owned()));
+            let more = wide.filter(|_| is_taken).map_or(String::new(), |w| format!("_{w}"));
+            out[i].rename(&format!("{name}{more}"));
+        }
+        out[i].open.push(note);
     }
     if has_ends {
         // A drawing without a title, or the one in the circuit, shows such a part once more.

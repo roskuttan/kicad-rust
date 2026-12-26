@@ -49,6 +49,19 @@ pub fn plain(name: &str) -> String {
     name.trim().replace(['x', 'X', '*'], "×").replace("×TDFN", "XTDFN").replace(' ', "")
 }
 
+/// `L-Type` in `SOT-23-5 (L-Type)`, and `B` in `SOT23-5 (B)`: the same package with other pins.
+pub fn variant(text: &str) -> Option<&str> {
+    let is_kind = |before: &str| {
+        let word = before.split_whitespace().next_back().unwrap_or_default();
+        family(word).is_some() && word.ends_with(|c: char| c.is_ascii_digit())
+    };
+    text.split('(').zip(text.split('(').skip(1)).find_map(|(before, t)| {
+        let t = t.split(')').next()?.trim();
+        let is_letter = matches!(t.as_bytes(), [b'A'..=b'Z']) && is_kind(before);
+        (is_letter || t.len() < 8 && t.ends_with("-Type")).then_some(t)
+    })
+}
+
 /// The name below the heading, and how far down it is.
 fn title(page: &Page) -> Option<(String, f64)> {
     let lines = outline::lines(page);
@@ -74,10 +87,17 @@ pub fn read(page: &Page, number: usize) -> Option<Outline> {
     let name = named(&title)?;
     let mut tables = table::ruled(page, number);
     tables.extend(table::loose(page, number));
-    let letters = tables.iter().find_map(outline::letters);
-    let (sizes, mut doubts, letters) = match letters {
-        Some(l) => {
-            let (sizes, doubts) = meaning(&name, page, &l)?;
+    let found = tables.iter().find_map(|t| Some((t.area, outline::letters(t)?)));
+    let (sizes, mut doubts, letters) = match found {
+        Some((area, l)) => {
+            let copper: Vec<f64> = page
+                .words
+                .iter()
+                .filter(|w| !area.contains(w.middle()))
+                .filter_map(|w| outline::number(w.text.trim_end_matches('°')))
+                .collect();
+            let (sizes, mut doubts) = meaning(&name, &copper, &l)?;
+            doubts.extend(differs(name.form, &sizes, &copper));
             (sizes, doubts, l)
         }
         None => {
@@ -95,7 +115,7 @@ pub fn read(page: &Page, number: usize) -> Option<Outline> {
     let _ = drawing(page);
     Some(Outline {
         family: name.family.to_owned(),
-        code: plain(&title),
+        code: plain(title.split(" (").next().unwrap_or(&title)),
         title,
         pins: name.pins,
         form: name.form,
@@ -108,9 +128,32 @@ pub fn read(page: &Page, number: usize) -> Option<Outline> {
 
 type Sizes = BTreeMap<&'static str, Vec<Size>>;
 
+/// What is not alike in the table and in the drawing of the copper that SG Micro recommends.
+fn differs(form: Form, sizes: &Sizes, copper: &[f64]) -> Option<String> {
+    if copper.len() < 3 {
+        return None;
+    }
+    let of = |k: &str, i: usize| sizes.get(k).and_then(|s| s.get(i)).map(|s| s.nominal);
+    let has = |from: f64, to: f64| copper.iter().any(|n| (from..=to).contains(n));
+    let pitch = of("pitch", 0)?;
+    if !has(pitch - 0.026, pitch + 0.026) {
+        return Some(format!("the pitch {pitch} is not in the drawing of the copper"));
+    }
+    let (tips, lead) = match form {
+        Form::TwoSides | Form::FourSides => (of("span", 0)?, of("lead", 0)?),
+        Form::NoLeadTwo | Form::NoLeadFour => (of("body", 0)?, of("lead", 0)?),
+        _ => return None,
+    };
+    // From end to end of the pads, from middle to middle, or from pad to pad.
+    let is_wide = has(tips - 0.05, tips + 1.2)
+        || has(tips - lead - 0.2, tips - lead + 0.7)
+        || has(tips - 2.0 * lead - 0.8, tips - 2.0 * lead + 0.1);
+    (!is_wide).then(|| format!("no copper is drawn for leads that go over {tips}"))
+}
+
 fn meaning(
     name: &Named,
-    page: &Page,
+    copper: &[f64],
     letters: &BTreeMap<String, Size>,
 ) -> Option<(Sizes, Vec<String>)> {
     let mut l = letters.clone();
@@ -121,6 +164,14 @@ fn meaning(
     {
         l.insert("E".to_owned(), e1);
         l.insert("E1".to_owned(), e);
+    }
+    // The metal area below a part with leads is `D1` × `E2`.
+    if matches!(name.form, Form::TwoSides)
+        && l.contains_key("E2")
+        && !l.contains_key("D2")
+        && let Some(d) = l.get("D1").copied()
+    {
+        l.insert("D2".to_owned(), d);
     }
     // `L` is the whole lead there, and `L1` its foot.
     if name.form == Form::TwoSides
@@ -143,15 +194,14 @@ fn meaning(
     let is_turned = name.form == Form::NoLeadTwo
         && name.pins == 4
         && sizes.contains_key("pad")
-        && page.words.iter().any(|w| w.text.trim_end_matches('°') == "45");
+        && copper.contains(&45.0);
     if is_turned {
         sizes.insert("turned", vec![Size::exact(1.0)]);
         doubts.retain(|d| !d.contains("touches"));
     }
     // The drawing of the copper for it says the pitch once more.
     let pitch = sizes.get("pitch").map_or(0.0, |p| p[0].nominal);
-    let said = page.words.iter().filter_map(|w| outline::number(&w.text));
-    if said.filter(|n| (n - pitch).abs() < 0.026).count() > 1 {
+    if copper.iter().any(|n| (n - pitch).abs() < 0.026) {
         doubts.retain(|d| !d.contains("the pitch has wide limits"));
     }
     // It has none, or else its letters would be there.
@@ -210,7 +260,8 @@ pub fn orders(pages: &[Page]) -> Vec<Order> {
                         out.push(Order {
                             order: word.to_owned(),
                             product: product.replace(' ', ""),
-                            code: Some(plain(&kind)),
+                            code: Some(plain(kind.split(" (").next().unwrap_or(&kind))),
+                            variant: variant(&kind).map(str::to_owned),
                             is_sold: true,
                         });
                     }

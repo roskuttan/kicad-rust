@@ -420,19 +420,19 @@ pub(crate) fn title(
     let text = |l: &[&Word]| l.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
     let found = text(&lines);
     let is_enough = found.chars().filter(|c| c.is_alphabetic()).count() > 5;
-    // `(TOP VIEW)` above and `SOT-23-5/SC70-5` below.
-    let is_view = is_enough
-        && !lines.is_empty()
-        && found.to_uppercase().contains("TOP VIEW")
-        && crate::outline::family(&found).is_none();
-    if is_enough && !is_view {
+    // `SGM2019 (TOP VIEW)` above and `SOT-23-5/SC70-5` below.
+    let lacks = is_enough && crate::outline::family(&found).is_none();
+    if is_enough && !lacks {
         return found;
     }
     let mut below: Vec<&Word> =
         phrases.iter().filter(mine).filter(|p| (y1 + 8.0..y1 + 60.0).contains(&p.base)).collect();
     below.sort_by(|a, b| a.base.total_cmp(&b.base));
-    if is_view {
-        let name = below.iter().find(|p| crate::outline::family(&p.text).is_some());
+    if lacks {
+        let name = below.first().filter(|p| {
+            let first = p.text.split(['-', '(', ' ']).next().unwrap_or_default();
+            crate::outline::family(&p.text).is_some() && first.len() < 9
+        });
         return name.map_or(found.clone(), |n| format!("{found} {}", n.text));
     }
     text(&below)
@@ -474,7 +474,10 @@ pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
     let page = &apart(page);
     let mut out = read_rows(page, number, true);
     // Some drawings are made by a less careful hand, also beside good ones.
-    let small = read_small(page, number).into_iter().chain(read_corners(page, number));
+    let small = read_small(page, number)
+        .into_iter()
+        .chain(read_corners(page, number))
+        .chain(read_tab(page, number));
     for d in read_rows(page, number, false).into_iter().chain(small) {
         let is_near = |o: &Pinout| (o.at - d.at).hypot() < 12.0;
         let is_whole = d.pins.iter().all(|p| !p.1.is_empty());
@@ -569,7 +572,7 @@ fn read_corners(page: &Page, count: usize) -> Vec<Pinout> {
                 })
             };
             let side = 2.0 * first.size..14.0 * first.size;
-            let level = 0.5 * first.size;
+            let level = 1.1 * first.size;
             let right = |p: Point| side.contains(&p.x) && p.y.abs() < level;
             let up = |p: Point| side.contains(&-p.y) && p.x.abs() < level;
             let down = |p: Point| side.contains(&p.y) && p.x.abs() < level;
@@ -620,6 +623,50 @@ fn read_corners(page: &Page, count: usize) -> Vec<Pinout> {
             let title = title(area, &phrases, &pins);
             out.push(Pinout { page: count, pins, sides: [2, 0, 2, 0], at: first.middle(), title });
         }
+    }
+    out
+}
+
+/// Parts with a tab at the top and the leads below, as SOT-89 and TO-252: the names stand below the
+/// numbers, and the tab has the name of one of them.
+fn read_tab(page: &Page, count: usize) -> Vec<Pinout> {
+    let mut out = Vec::new();
+    let runs = runs(page, false);
+    let is_it = |r: &&Run| r.way == Way::Right && r.first() == 1 && [3, 5].contains(&r.last());
+    for run in runs.iter().filter(is_it) {
+        let taken: Vec<&Word> = run.words.iter().map(|w| w.1).collect();
+        let phrases = phrases(page, &taken);
+        let named = candidates(&phrases, &taken);
+        let is_name = |p: &&Word| p.text.contains(char::is_alphabetic);
+        let below = |w: &Word| {
+            let at = w.middle();
+            let is_below = |p: &&Word| {
+                let d = p.middle() - at;
+                d.x.abs() < 0.4 * run.step() && (1.0..5.0 * w.size).contains(&d.y)
+            };
+            let far = |p: &Word| p.middle().y - at.y;
+            named.iter().filter(is_below).filter(is_name).min_by(|a, b| far(a).total_cmp(&far(b)))
+        };
+        let Some(names) = taken.iter().map(|w| below(w)).collect::<Option<Vec<&Word>>>() else {
+            continue;
+        };
+        let middle = run.start().midpoint(run.end());
+        let is_tab = |p: &&Word| {
+            let d = p.middle() - middle;
+            d.x.abs() < 0.5 * run.step()
+                && (3.0 * p.size..20.0 * p.size).contains(&-d.y)
+                && names.iter().any(|n| plain(&n.text) == plain(&p.text))
+        };
+        let Some(tab) = named.iter().find(is_tab) else { continue };
+        let pins: Vec<(String, String)> = (1..)
+            .map(|n: u32| n.to_string())
+            .zip(names.iter().map(|w| w.text.clone()))
+            .collect();
+        let low = names.iter().map(|w| w.base).fold(f64::MIN, f64::max);
+        let area = (run.start().x, run.end().x, tab.base - tab.size + 4.0, low - 4.0);
+        let title = title(area, &phrases, &pins);
+        let sides = [run.words.len(), 0, 0, 0];
+        out.push(Pinout { page: count, pins, sides, at: run.start(), title });
     }
     out
 }
