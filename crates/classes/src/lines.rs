@@ -2,7 +2,7 @@
 
 use ecad_advice::{Advisor, Fit};
 use ecad_board::{Board, Layer, NetId};
-use ecad_geom::Nm;
+use ecad_geom::{MM, Nm};
 use ecad_intent::{Bus, Ohms, Source};
 use ecad_roles::NetKind;
 use ecad_rules::{Rules, Size};
@@ -54,6 +54,8 @@ pub struct Line {
     pub layer: Layer,
     /// `None` if no usual track has the impedance there.
     pub fit: Option<Fit>,
+    /// The room to leave to other lines outside of the chips, where neighbours matter much.
+    pub room: Option<Nm>,
 }
 
 impl Class {
@@ -79,7 +81,10 @@ impl Class {
             _ => "is what the standard or chip makers ask for",
         };
         let name = self.bus.needs().name;
-        format!("{name}: {ohms} Ω{between} {who}; {from:.0} to {to:.0} Ω still works")
+        let room = self.bus.room().map(|r| {
+            format!(". Outside of the chips, leave {r} times the height above the plane to other lines, or they can shut its eye")
+        });
+        format!("{name}: {ohms} Ω{between} {who}; {from:.0} to {to:.0} Ω still works{}", room.unwrap_or_default())
     }
 }
 
@@ -90,7 +95,8 @@ impl Line {
             return "no usual track has the impedance here: the next plane is too far away".to_owned();
         };
         let over = fit.over.and_then(|l| Some(format!(", as {} is {:.3} mm away", name(l), height(l)?)));
-        format!("{} gives {:.1} Ω{}", fit.size(), fit.ohms, over.unwrap_or_default())
+        let room = self.room.map(|r| format!("; leave {:.2} mm beside them", f64::from(r) / f64::from(MM)));
+        format!("{} gives {:.1} Ω{}{}", fit.size(), fit.ohms, over.unwrap_or_default(), room.unwrap_or_default())
     }
 }
 
@@ -138,9 +144,11 @@ pub(crate) fn classes(
     for ((bus, is_pair, ohms), nets) in sorted {
         let needs = bus.needs();
         let Some(wanted) = (if is_pair { needs.pair } else { needs.single }) else { continue };
-        let lines = layers.iter().filter(|&&l| advisor.has_tracks(l)).map(|&layer| Line {
-            layer,
-            fit: advisor.fit(nets[0], layer, wanted.ohms, [smallest.width, smallest.gap]),
+        let lines = layers.iter().filter(|&&l| advisor.has_tracks(l)).map(|&layer| {
+            let fit = advisor.fit(nets[0], layer, wanted.ohms, [smallest.width, smallest.gap]);
+            let height = fit.as_ref().and_then(|f| advisor.lines.stack.distance(layer, f.over?));
+            let room = bus.room().zip(height).map(|(r, h)| (r * h * f64::from(MM)).round() as Nm);
+            Line { layer, fit, room }
         });
         let is_tight = usual > smallest.gap && nets.iter().any(|&n| at_field(n));
         out.push(Class {

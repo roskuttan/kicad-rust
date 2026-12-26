@@ -44,6 +44,10 @@ impl Eyes<'_> {
             let what = format!("without the way to {} (not fitting {})", list(&others), list(&aside));
             add(what, again(&Without { parts: aside, ..Without::default() }));
         }
+        if self.channel(sight).wiring.stretches.iter().any(|s| s.detour > 0.0) {
+            let what = "with the plane below it whole".into();
+            add(what, again(&Without { gaps: true, ..Without::default() }));
+        }
         add("with the unused ends of holes drilled out".into(), again(&Without { stubs: true, ..Without::default() }));
         if let Some(&(loudest, volts)) = sight.noises.first() {
             let what = format!("with {} farther away", board.nets[loudest.0 as usize]);

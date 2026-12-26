@@ -119,7 +119,9 @@ fn memory(kind: MemoryKind, duty: Option<Duty>, general: Traffic) -> Option<Traf
             Some(Duty::Command) => (speed / 2.0, None, volts, None),
             Some(Duty::Clock) => (speed, None, 2.0 * volts, None),
             Some(Duty::Strobe) => (speed, end, 2.0 * volts, None),
-            _ => (speed, end, volts, limit),
+            Some(_) => (speed, end, volts, limit),
+            // Only its name says that it belongs to a memory, so it could be any of these.
+            None => (speed, end, volts, None),
         };
         Some(Traffic { speed: speed * MEGA, volts, ohms, end, pin, limit, ..general })
     };
@@ -130,7 +132,14 @@ fn memory(kind: MemoryKind, duty: Option<Duty>, general: Traffic) -> Option<Traf
         // 10 ps before the strobe at 150 mV and 45 ps after it at 100 mV, of 625 ps.
         MemoryKind::Ddr3 => {
             let from = "DDR3-1600: 150 mV for 10 ps before the strobe, 100 mV for 45 ps after it";
-            ram(1600.0, 1.5, 34.0, Some(60.0), 2.3, limit(0.3, 0.09, from))
+            let mut t = ram(1600.0, 1.5, 34.0, Some(60.0), 2.3, limit(0.3, 0.09, from))?;
+            if duty == Some(Duty::Command) {
+                // Of 1250 ps.
+                let from = "DDR3-1600: 150 mV for 170 ps before the clock, 100 mV for 120 ps after it";
+                t.limit = limit(0.3, 0.23, from);
+                t.pin.0 = 1.2 * PICO;
+            }
+            Some(t)
         }
         MemoryKind::Ddr4 => {
             let from = "DDR4-2666: the mask of the receiver, 120 mV for 0.22 of a bit";

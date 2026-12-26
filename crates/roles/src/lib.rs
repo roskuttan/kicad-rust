@@ -19,6 +19,7 @@ use ecad_board::{Board, Footprint, NetId, PadKind};
 use ecad_geom::Pt;
 use ecad_schematic::{Design, PinKind};
 use ecad_sexpr::NodeId;
+use ecad_sexpr::markup::level;
 use std::collections::{HashMap, HashSet};
 
 /// A pad of a part, as places in [`Roles::parts`] and [`Part::pads`].
@@ -47,7 +48,7 @@ pub struct Pad {
     pub number: String,
     /// [`NetId::NONE`] also for a pad that is alone on its net.
     pub net: NetId,
-    /// The name of the pin, such as `VDD` or `PA3`. Often empty.
+    /// The name of the pin, such as `VDD` or `PA3`, without raised and lowered letters. Often empty.
     pub function: String,
     pub pin: Option<PinKind>,
     /// Relative to the footprint, before it is turned.
@@ -104,7 +105,9 @@ fn read_part(board: &Board, i: usize, sheet: u32, pins: &Pins) -> Part {
     // Chips have pins with names, connectors only numbers.
     let known = |p: &ecad_board::Pad| pins.get(i, &p.number);
     let function = |p: &ecad_board::Pad| {
-        known(p).map_or_else(|| text(p.node, "pinfunction"), |known| known.0.clone())
+        let name = known(p).map_or_else(|| text(p.node, "pinfunction"), |known| known.0.clone());
+        // KiCad's own symbols call a supply `V_{DD}`.
+        level(&name).into_owned()
     };
     let named = |p: &ecad_board::Pad| {
         let name = function(p);
