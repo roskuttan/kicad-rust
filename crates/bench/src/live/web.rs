@@ -167,27 +167,50 @@ impl Web {
         self.rest[spot] + (0..n).map(left).sum::<f64>() / self.farads[spot].sqrt()
     }
 
-    /// Something was switched, or the voltages around it have changed. `links`: all that can be
-    /// switched, and whether they are on. `around` has the voltages of the nodes.
-    pub fn change(&mut self, time: f64, links: &[(Link, bool)], around: &[f64]) {
-        let n = self.rest.len();
-        let before: Vec<f64> = (0..n).map(|i| self.volts(i, time)).collect();
+    /// Finds how fast it settles with these links.
+    fn switch(&mut self, links: &[(Link, bool)]) {
         let fixed = self.fixed.len();
         let is_same = |m: &Modes| {
             m.key.len() == fixed + links.len()
                 && m.key[fixed..].iter().zip(links).all(|(a, b)| *a == b.1)
         };
-        if !is_same(&self.now) {
-            let known = self.known.iter().find(|m| is_same(m)).cloned();
-            self.now = known.unwrap_or_else(|| {
-                let all: Vec<Link> =
-                    self.fixed.iter().copied().chain(links.iter().map(|l| l.0)).collect();
-                let key = self.fixed.iter().map(|_| true).chain(links.iter().map(|l| l.1));
-                let new = Arc::new(Modes::new(&self.farads, &all, key.collect()));
-                Arc::make_mut(&mut self.known).push(new.clone());
-                new
-            });
+        if is_same(&self.now) {
+            return;
         }
+        let known = self.known.iter().find(|m| is_same(m)).cloned();
+        self.now = known.unwrap_or_else(|| {
+            let all: Vec<Link> =
+                self.fixed.iter().copied().chain(links.iter().map(|l| l.0)).collect();
+            let key = self.fixed.iter().map(|_| true).chain(links.iter().map(|l| l.1));
+            let new = Arc::new(Modes::new(&self.farads, &all, key.collect()));
+            Arc::make_mut(&mut self.known).push(new.clone());
+            new
+        });
+    }
+
+    /// The same for a single net, which most are.
+    fn change_one(&mut self, time: f64, links: &[(Link, bool)], around: &[f64]) {
+        let before = self.volts(0, time);
+        self.switch(links);
+        let on = links.iter().filter(|l| l.1).map(|l| &l.0);
+        let into = self.fixed.iter().chain(on).map(|l| match l.to {
+            Far::Node(node, lost) => (around[node] - lost) / l.ohms,
+            Far::Own(_) => 0.0,
+        });
+        self.rest[0] = into.sum::<f64>() / self.now.web[0];
+        self.parts[0] = before - self.rest[0];
+        self.begun = time;
+    }
+
+    /// Something was switched, or the voltages around it have changed. `links`: all that can be
+    /// switched, and whether they are on. `around` has the voltages of the nodes.
+    pub fn change(&mut self, time: f64, links: &[(Link, bool)], around: &[f64]) {
+        let n = self.rest.len();
+        if n == 1 {
+            return self.change_one(time, links, around);
+        }
+        let before: Vec<f64> = (0..n).map(|i| self.volts(i, time)).collect();
+        self.switch(links);
         let mut into = vec![0.0; n];
         let on = links.iter().filter(|l| l.1).map(|l| &l.0);
         for l in self.fixed.iter().chain(on) {
@@ -197,10 +220,6 @@ impl Web {
         }
         self.rest = solve(&self.now.web, &into);
         self.begun = time;
-        if n == 1 {
-            self.parts[0] = before[0] - self.rest[0];
-            return;
-        }
         for k in 0..n {
             let part = |i: usize| {
                 self.now.shapes[i * n + k] * self.farads[i].sqrt() * (before[i] - self.rest[i])

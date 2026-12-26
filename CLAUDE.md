@@ -67,7 +67,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Placement | Names placed alike in equal circuits, vme-wren again once the router is faster |
 | Fast signals | Impedance and lengths for memory, pairs and radio without setup (in work), then loss, eye diagrams, crosstalk, antenna matching |
 | Router | Parts that push tracks aside, BGA fanout |
-| Simulation | More displays, sensors, converters and drivers from their data sheets, models from chip makers (next); more processors (ATmega328P and STM32F103 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |
+| Simulation | Drivers of motors and lines, level shifters and seven-segment digits from their data sheets (next), models from chip makers; more processors (ATmega328P and STM32F103 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |
 | Importers | The rest of PADS (its own files, schematics, libraries), then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
 | Window | Board shapes: circle, ring, L, or from a drawing of the case (in work), then moving pictures of tools |

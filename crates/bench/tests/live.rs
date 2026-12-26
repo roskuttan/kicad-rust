@@ -653,6 +653,51 @@ fn a_program_speaks_to_a_sensor_and_a_display() {
     }
 }
 
+/// It measures the voltage of the knob with an ADS1115, gives the same one with an MCP4725, and tells
+/// two lamps on a wire: the first is red, the second as green as the knob is high.
+const MEASURER: &str = include_str!("data/chips.hex");
+
+/// Voltages of the circuit go through chips and a program and come out in the circuit again.
+#[test]
+fn chips_measure_and_set_voltages() {
+    let lamp = |name: &str, from: &str, to: &str| {
+        let pads = [("1", "+5V", "VDD"), ("2", to, "DOUT"), ("3", "GND", "VSS"), ("4", from, "DIN")];
+        on_the_bus("LED_SMD:LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm", name, "WS2812B", &pads)
+    };
+    let mut t = arduino(&[
+        resistor("R5", "4.7k", "+5V", "/SDA"),
+        resistor("R6", "4.7k", "+5V", "/SCL"),
+        on_the_bus("Package_SO:MSOP-10", "U2", "ADS1115", &[
+            ("1", "GND", "ADDR"), ("2", "", "ALERT/RDY"), ("3", "GND", "GND"), ("4", "/TURN", "AIN0"), ("5", "GND", "AIN1"),
+            ("6", "GND", "AIN2"), ("7", "GND", "AIN3"), ("8", "+5V", "VDD"), ("9", "/SDA", "SDA"), ("10", "/SCL", "SCL"),
+        ]),
+        on_the_bus("Package_TO_SOT_SMD:SOT-23-6", "U3", "MCP4725", &[
+            ("1", "/OUT", "VOUT"), ("2", "GND", "VSS"), ("3", "+5V", "VDD"), ("4", "/SDA", "SDA"), ("5", "/SCL", "SCL"), ("6", "GND", "A0"),
+        ]),
+        resistor("R7", "10k", "/OUT", "GND"),
+        lamp("D2", "/WAVE", "/NEXT"),
+        lamp("D3", "/NEXT", ""),
+    ]);
+    let processor = t.live.processors()[0].part;
+    t.live.load(processor, &read_firmware(MEASURER.as_bytes()).unwrap()).unwrap();
+    let knob = t.hand(Touch::Knob);
+    for turn in [0.2, 0.8] {
+        t.live.set(knob, turn);
+        t.run(0.12);
+        let volts = t.volts("/TURN");
+        assert!((volts - 5.0 * turn).abs() < 0.1, "{volts} V at {turn}");
+        // A step of the MCP4725 is 1.2 mV.
+        assert!((t.volts("/OUT") - volts).abs() < 0.01, "{} from {volts} V", t.volts("/OUT"));
+        let high = (volts / 187.5e-6) as u32 >> 8;
+        assert!(t.live.said(processor).last().unwrap().abs_diff(high as u8) <= 1);
+        // Both lamps heard their own bits.
+        let lights: Vec<_> = t.live.lights().iter().filter(|l| l.part > 12).collect();
+        let [red, green] = lights[..] else { panic!("{lights:?}") };
+        assert!(red.colour[0] > 0 && red.colour[1] == 0 && green.colour[0] == 0 && green.colour[1] > 0, "{lights:?}");
+    }
+    assert!(t.live.warnings().is_empty(), "{:?}", t.live.warnings());
+}
+
 /// Every chip tells how near to the real one it is.
 #[test]
 fn chips_say_how_real_they_are() {
