@@ -104,8 +104,8 @@ ecad: tools for KiCad boards and schematics
       pull J1  plug J1          a cable or battery
       say \"text\\n\"           type something to the serial port of the processor
       wait 0.2                  so many seconds between the steps
-      --program [U1=]FILE.hex   the program of an ATmega328P, or .elf. Without it, the newest one
-                                near the board is taken
+      --program [U1=]FILE.hex   the program of a processor (ATmega328P, STM32F103, ESP32-C6), also
+                                .elf or .bin. Without it, the newest one near the board is taken
       --watch A,B               only these nets; --table FILE.csv: save what they do
       --netlist                 write the netlist for SPICE
   ecad erc SCHEMATIC            find electrical mistakes
