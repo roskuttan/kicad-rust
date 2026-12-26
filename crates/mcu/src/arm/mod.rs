@@ -113,8 +113,18 @@ struct Core {
     fault: Option<Fault>,
     /// Cycles since the start.
     now: u64,
-    /// When the instructions that are at hand were read from the flash.
-    fetched: u64,
+}
+
+/// How it was when it came by a place in the program.
+#[derive(Clone, Copy, Default, Debug)]
+struct Mark {
+    is_set: bool,
+    pc: u32,
+    r: [u32; 16],
+    flags: u32,
+    at: u64,
+    /// Jumps since then.
+    age: u8,
 }
 
 /// A processor with its program and its parts.
@@ -134,6 +144,14 @@ pub struct Arm {
     moves: bool,
     /// Cycles that the flash makes it wait.
     waits: u64,
+    /// The same for the first instructions behind a jump.
+    refill: u64,
+    /// A place that a loop came by, to find out if it only waits.
+    mark: Mark,
+    /// Something happened since then that can change what a loop does.
+    is_busy: bool,
+    /// Up to here it may run.
+    last: u64,
     /// The counter of cycles: its control, where it began, and what a debugger would set.
     counts: (u32, u64, u32),
     /// When something inside happens next.
@@ -165,7 +183,6 @@ impl Arm {
             sleeps: false,
             fault: None,
             now: 0,
-            fetched: 0,
         };
         let mut arm = Arm {
             program: Arc::new(Program::new(flash.to_vec(), memory::FLASH)),
@@ -179,6 +196,10 @@ impl Arm {
             hz: stm32::INNER,
             moves: false,
             waits: 0,
+            refill: 0,
+            mark: Mark::default(),
+            is_busy: true,
+            last: 0,
             counts: (0, 0, 0),
             next: u64::MAX,
             wants_reset: false,
@@ -233,20 +254,20 @@ impl Arm {
 
     /// Runs until a moment, or until the world around it has to know something.
     pub fn run(&mut self, until: f64) -> Stop {
-        let mut last = self.cycle(until);
+        self.last = self.cycle(until);
         loop {
             if let Some(stop) = self.parts.stop.take() {
                 return stop;
             }
             if self.core.now >= self.next {
                 self.look_inside();
-                last = self.cycle(until);
+                self.last = self.cycle(until);
                 continue;
             }
-            if self.core.now >= last {
+            if self.core.now >= self.last {
                 // The clock may be another one than at the start.
-                last = self.cycle(until);
-                if self.core.now >= last {
+                self.last = self.cycle(until);
+                if self.core.now >= self.last {
                     return Stop::Time;
                 }
             }
@@ -258,7 +279,7 @@ impl Arm {
                 continue;
             }
             if self.core.sleeps || self.is_dead {
-                self.core.now = self.next.min(last).max(self.core.now);
+                self.core.now = self.next.min(self.last).max(self.core.now);
                 continue;
             }
             self.step();
@@ -283,8 +304,8 @@ impl Arm {
     /// Goes on somewhere else, and gives the cycles that this takes.
     fn go(&mut self, to: u32) -> u64 {
         self.core.pc = to & !1;
-        self.core.fetched = 0;
-        1
+        let is_flash = to < 0x2000_0000;
+        1 + if is_flash { self.refill } else { 0 }
     }
 
     /// Goes to an address that says by its lowest bit what kind of code is there.
@@ -393,6 +414,7 @@ impl Arm {
                 self.core.r[usize::from($k) & 31]
             };
         }
+        let mut loops = false;
         let sets = |flags| flags == Flags::Set || flags == Flags::Usual && !in_block;
         let cycles = match op {
             Op::Unknown => {
@@ -546,9 +568,14 @@ impl Arm {
                 let to = at.wrapping_add(4).wrapping_add(far * 2);
                 3 + self.go(to)
             }
-            Op::Jump { far } => 1 + self.go(at.wrapping_add(4).wrapping_add_signed(far)),
+            Op::Jump { far } => {
+                let cycles = 1 + self.go(at.wrapping_add(4).wrapping_add_signed(far));
+                loops = far < 0;
+                cycles
+            }
             Op::JumpIf { cond, far } => {
                 if self.holds(cond) {
+                    loops = far < 0;
                     1 + self.go(at.wrapping_add(4).wrapping_add_signed(far))
                 } else {
                     1
@@ -674,10 +701,12 @@ impl Arm {
                 2
             }
             Op::WriteSpecial { n, which } => {
+                self.is_busy = true;
                 self.set_special(which, r!(n));
                 2
             }
             Op::Mask { off, primask, faultmask } => {
+                self.is_busy = true;
                 if primask {
                     self.irq.primask = off;
                 }
@@ -705,6 +734,7 @@ impl Arm {
                 1
             }
             Op::WaitEvent => {
+                self.is_busy = true;
                 self.core.sleeps = !std::mem::take(&mut self.core.event);
                 1
             }
@@ -714,12 +744,39 @@ impl Arm {
             }
         };
         self.core.now += cycles;
+        if loops {
+            self.skip_waiting();
+        }
         if let Some(fault) = self.core.fault.take() {
             self.core.pc = at;
             self.fail(fault);
         }
         if self.wants_reset {
             self.reset(1 << 28);
+        }
+    }
+
+    /// A loop that comes back to exactly how it was, and changed nothing on its way, goes on like that
+    /// until something happens. So its rounds up to there don't have to be run.
+    fn skip_waiting(&mut self) {
+        let now = self.core.now;
+        self.mark.age = self.mark.age.wrapping_add(1);
+        if self.mark.is_set && self.mark.pc == self.core.pc && !self.is_busy {
+            self.mark.is_set = false;
+            let r = &self.core.r;
+            if r[..PC] == self.mark.r[..PC] && self.flags() == self.mark.flags {
+                let end = self.next.min(self.last);
+                let round = now - self.mark.at;
+                self.core.now += end.saturating_sub(now) / round * round;
+                return;
+            }
+        }
+        // Most loops do something, so not each of them is looked at.
+        if self.mark.age % 8 == 0 {
+            let mut r = [0; 16];
+            r.copy_from_slice(&self.core.r[..16]);
+            self.mark = Mark { is_set: true, pc: self.core.pc, r, flags: self.flags(), at: now, age: 0 };
+            self.is_busy = false;
         }
     }
 
@@ -740,6 +797,7 @@ impl Arm {
     }
 
     fn write_part(&mut self, at: u32, value: u32) -> bool {
+        self.is_busy = true;
         let is_there = self.parts.write(at, value, self.core.now);
         if !Parts::is_quiet(at, false) {
             self.after();
@@ -752,6 +810,7 @@ impl Arm {
         if self.moves {
             return;
         }
+        self.is_busy = true;
         self.moves = true;
         while let Some(m) = self.parts.next_move() {
             let size = |k: u32| [Size::Byte, Size::Half, Size::Word][k.min(2) as usize];
@@ -766,6 +825,8 @@ impl Arm {
             self.hz = self.parts.hz;
         }
         self.waits = self.parts.waits();
+        // What was read ahead is lost, and one more cycle.
+        self.refill = if self.waits > 0 { self.waits + 1 } else { 0 };
         self.core.event |= std::mem::take(&mut self.parts.event);
         self.irq.hold(self.parts.lines());
         self.parts.pass_on(self.core.now);

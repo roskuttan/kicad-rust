@@ -104,7 +104,13 @@ impl Arm {
         let k = at.wrapping_sub(RAM) as usize;
         let count = bytes(size);
         match self.ram.get_mut(k..k.wrapping_add(count)) {
-            Some(place) => place.copy_from_slice(&value.to_le_bytes()[..count]),
+            Some(place) => {
+                let new = &value.to_le_bytes()[..count];
+                if place != new {
+                    self.is_busy = true;
+                    place.copy_from_slice(new);
+                }
+            }
             None => self.store_far(at, size, value),
         }
     }
@@ -116,7 +122,10 @@ impl Arm {
         }
         let shift = (at & 3) * 8;
         let whole = match at >> 24 {
-            0xE0 => self.read_core(at & !3),
+            0xE0 => {
+                self.is_busy = true;
+                self.read_core(at & !3)
+            }
             0x40..=0x5F => match self.read_part(at & !3) {
                 Some(value) => value,
                 None => return self.nothing(at),
@@ -143,6 +152,7 @@ impl Arm {
         }
         match at >> 24 {
             0xE0 => {
+                self.is_busy = true;
                 let shift = (at & 3) * 8;
                 match size {
                     Size::Word => self.write_core(at & !3, value, !0),

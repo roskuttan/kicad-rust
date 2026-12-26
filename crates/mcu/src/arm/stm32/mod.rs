@@ -543,7 +543,9 @@ impl Parts {
     pub fn is_quiet(at: u32, is_read: bool) -> bool {
         let place = (at - 0x4000_0000) >> 10;
         let is_port = (0x42..=0x46).contains(&place);
-        is_port || is_read && (matches!(place, 0x40 | 0x41 | 0x80 | 0x84 | 0x88) || at & 0x3FF == 0)
+        let is_status = matches!((place, at & 0x3FF), (0x0E | 0x4C, 0x08) | (0x15 | 0x16, 0x14));
+        let is_plain = matches!(place, 0x40 | 0x41 | 0x80 | 0x84 | 0x88) || at & 0x3FF == 0;
+        is_port || is_read && (is_status || is_plain)
     }
 
     pub fn waits(&self) -> u64 {

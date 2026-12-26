@@ -160,6 +160,40 @@ fn waves_are_exact() {
     }
 }
 
+/// A loop of `subs` and `bhi` takes 3 cycles, and 6 at 72 MHz, where the flash has two wait states.
+/// libmaple counts on that in its `delay_us`.
+#[test]
+fn the_flash_slows_jumps_down() {
+    let half: Vec<u16> = vec![
+        0x4803, // ldr r0, [pc, #12]: the register for the wait states
+        0x2102, // movs r1, #2
+        0x6001, // str r1, [r0]
+        0x2064, // movs r0, #100
+        0x3801, // subs r0, #1
+        0xD8FD, // bhi
+        0xE7FE, // b, for ever
+        0xBF00,
+        0x2000,
+        0x4002,
+    ];
+    let time = |waits: u16| {
+        let mut half = half.clone();
+        half[1] = 0x2100 | waits;
+        let mut flash = [0x2000_5000u32.to_le_bytes(), 0x0800_0009u32.to_le_bytes()].concat();
+        flash.extend(half.iter().flat_map(|h| h.to_le_bytes()));
+        let mut arm = Arm::new(&flash, Stm32::of("STM32F103C8").unwrap(), None);
+        let mut reach = |place: u32| {
+            while arm.place() < place {
+                arm.run(arm.now() + 1.1 / 8e6);
+            }
+            arm.now() * 8e6
+        };
+        let begun = reach(0x0800_0010);
+        ((reach(0x0800_0014) - begun) / 100.0).round()
+    };
+    assert_eq!([time(0), time(2)], [3.0, 6.0]);
+}
+
 /// A quartz of another frequency than the program was made for makes all of it too fast.
 #[test]
 fn a_wrong_quartz_shows() {

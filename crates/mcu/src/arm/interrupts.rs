@@ -185,12 +185,13 @@ impl Arm {
         self.core.r[LR] = back;
         self.core.fault = None;
         self.jump_to_handler(which);
-        self.core.now += 12;
+        self.core.now += 12 + self.refill;
     }
 
     fn jump_to_handler(&mut self, which: u8) {
         self.irq.pending &= !(1 << which);
         self.irq.active |= 1 << which;
+        self.is_busy = true;
         self.irq.runs = which;
         self.irq.see();
         self.core.block = 0;
@@ -198,7 +199,6 @@ impl Arm {
         self.core.event = true;
         let to = self.load_word(self.irq.table.wrapping_add(u32::from(which) * 4));
         self.core.pc = to & !1;
-        self.core.fetched = 0;
         if to & 1 == 0 {
             self.core.fault = Some(Fault::Kind);
         }
@@ -214,6 +214,7 @@ impl Arm {
             return;
         }
         self.irq.active &= !(1 << which);
+        self.is_busy = true;
         if which != HARD && which != NMI {
             self.irq.faultmask = false;
         }
@@ -226,7 +227,7 @@ impl Arm {
             // The next one follows at once, and the stack stays.
             self.core.r[LR] = back;
             self.jump_to_handler(next);
-            self.core.now += 6;
+            self.core.now += 6 + self.refill;
             return;
         }
         if to_thread && own {
@@ -241,14 +242,13 @@ impl Arm {
         let pc = word(self, 6);
         let status = word(self, 7);
         self.core.pc = pc & !1;
-        self.core.fetched = 0;
         self.core.r[SP] = from.wrapping_add(32) | if status >> 9 & 1 != 0 { 4 } else { 0 };
         self.set_flags(status);
         self.core.block = (status >> 25 & 3 | status >> 8 & 0xFC) as u8;
         self.irq.runs = (status & 0x7F) as u8;
         self.core.alone = None;
         self.core.event = true;
-        self.core.now += 12;
+        self.core.now += 12 + self.refill;
         self.irq.see();
         // Sleeps between interrupts, if the program wants that.
         if to_thread && self.irq.sleep & 2 != 0 {
