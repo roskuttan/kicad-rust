@@ -157,6 +157,8 @@ impl App {
             return;
         }
         self.cancel_move();
+        // A tool belongs to the half that it was taken on.
+        self.drop_tool();
         let (Some(doc), Some(other)) = (&mut self.doc, &mut self.other) else {
             let what = match self.doc.as_ref().is_some_and(Document::is_schematic) {
                 true => "There is no board next to this schematic",
