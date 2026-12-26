@@ -117,11 +117,20 @@ pub fn find(advisor: &Advisor, board: &Board) -> Vec<Found> {
     }
     for n in 0..advisor.intent.nets.len() {
         let net = NetId(n as u32);
-        if advisor.intent.net(net).bus == Bus::Radio && !seen.contains(&net) {
+        let is_radio = advisor.intent.net(net).bus == Bus::Radio || is_alone(board, net);
+        if is_radio && !seen.contains(&net) {
             out.extend(from_tracks(advisor, board, net).map(Found::Copper));
         }
     }
     out
+}
+
+/// Whether a net has only the pin of a radio on it. Such a net seems to lead nowhere.
+fn is_alone(board: &Board, net: NetId) -> bool {
+    let name = board.nets[net.0 as usize].to_uppercase();
+    let is_radio = |w: &str| ["ANT", "ANTENNA", "RF", "RFIO", "RFOUT", "LNA"].contains(&w);
+    let mut pads = board.footprints.iter().flat_map(|f| &f.pads).filter(|p| p.net == net);
+    name.split(|c: char| !c.is_ascii_alphanumeric()).any(is_radio) && pads.next().is_some() && pads.next().is_none()
 }
 
 fn holds(advisor: &Advisor, net: NetId) -> bool {
@@ -219,6 +228,7 @@ fn from_part(advisor: &Advisor, board: &Board, net: NetId, part: u32) -> Option<
 fn from_tracks(advisor: &Advisor, board: &Board, net: NetId) -> Option<Antenna> {
     let wiring = advisor.wiring(board, &[net]);
     let ways = Ways::new(&wiring);
+    if std::env::var("LOOK").is_ok() { for s in &wiring.stretches { eprintln!("{:?} {:?} {:.2} {:?}", s.points[0], s.place, s.length, s.ends); } eprintln!("{:?}", wiring.joints); }
     let joints: HashSet<usize> = wiring.joints.iter().map(|j| j.spot).collect();
     let mut known: HashSet<usize> = HashSet::new();
     let mut best: Option<(f64, Feed, Vec<usize>)> = None;

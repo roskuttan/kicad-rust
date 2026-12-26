@@ -94,9 +94,13 @@ pub fn board(size: [f64; 2], kind: Kind, more: &str) -> String {
             (pad "1" smd rect (at 0 0) (size 0.3 0.6) (layers "F.Cu") (net "/ANT") (pinfunction "ANT") (pintype "bidirectional"))
             (pad "2" smd rect (at 2 2) (size 0.3 0.6) (layers "F.Cu") (net "GND") (pinfunction "GND") (pintype "power_in"))
             (pad "3" smd rect (at -2 2) (size 0.3 0.6) (layers "F.Cu") (net "+3V3") (pinfunction "VDD") (pintype "power_in")))
+        (footprint "Capacitor_SMD:C_0402_1005Metric" (layer "F.Cu") (at {x} 28) {}
+            (pad "1" smd rect (at -0.5 0) (size 0.5 0.6) (layers "F.Cu") (net "+3V3") (pintype "passive"))
+            (pad "2" smd rect (at 0.5 0) (size 0.5 0.6) (layers "F.Cu") (net "GND") (pintype "passive")))
         {}
         {vias}{}{}{}{}{more})"#,
         property("U1", "nRF52840"),
+        property("C1", "100n"),
         track(x, 18.0, x, 7.0, 0.35),
         zone("F.Cu", &[&left, &right, &low]),
         zone("In1.Cu", &[&whole]),
