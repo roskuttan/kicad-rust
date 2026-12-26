@@ -24,6 +24,18 @@ pub(crate) enum Lines {
     Fitting,
     /// Both, and nothing else.
     Both,
+    /// All that start side by side and go to the same part. Where there are none, as `Fitting`.
+    All,
+}
+
+/// What a track is, or would be if it started here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum Kind {
+    #[default]
+    One,
+    Pair,
+    /// Several side by side.
+    Several,
 }
 
 /// How tracks are laid.
@@ -41,6 +53,10 @@ pub(crate) enum Ask {
     To(Pointer),
     /// Starts a track if there is something here to start at.
     Start(Pointer),
+    /// Takes what is here along with the next track, or leaves it out again.
+    Also(Pointer),
+    /// Starts at all of these at once. The pointer is here.
+    Several(Vec<Place>, Pointer),
     /// Starts a track, or keeps it up to here. The second click of a `double` one ends it.
     Click {
         at: Pointer,
@@ -81,7 +97,8 @@ pub(crate) struct Laid {
     pub places_via: bool,
     /// The vias fit where the track got to.
     pub has_room: bool,
-    /// One, or both of a pair with the positive one first.
+    pub kind: Kind,
+    /// One, both of a pair with the positive one first, or all of several.
     pub lines: Vec<LaidLine>,
     /// False if it is too close to something and cannot stay there.
     pub is_ok: bool,
@@ -110,9 +127,13 @@ pub(crate) struct Answer {
     pub spot: Option<(Pt, bool)>,
     /// What it would be on, if that is on the board.
     pub on: Option<Place>,
-    /// Where the second line of a pair would start with a click.
-    pub second: Option<Pt>,
-    /// The width of the track, the gap of a pair, and the diameter and drill of a via.
+    /// Where the other lines would start with a click.
+    pub others: Vec<Pt>,
+    /// What would start with a click.
+    pub kind: Kind,
+    /// How many tracks go the same way from here, with this one.
+    pub alike: usize,
+    /// The width of the track, the gap between lines, and the diameter and drill of a via.
     pub width: Nm,
     pub gap: Nm,
     pub via: (Nm, Nm),
@@ -164,7 +185,9 @@ fn work(
         start: None,
         dragged: None,
         is_stuck: false,
-        for_pair: false,
+        kind: Kind::One,
+        picked: Vec::new(),
+        alike: None,
         starts: Vec::new(),
         clicks: 0,
         kept: None,
@@ -209,8 +232,12 @@ struct Hand<'a> {
     /// What is dragged, and where it was taken.
     dragged: Option<(Vec<Place>, Pointer)>,
     is_stuck: bool,
-    /// Whether it was to be a pair.
-    for_pair: bool,
+    /// What it was to be.
+    kind: Kind,
+    /// Where the lines start that were taken one by one.
+    picked: Vec<Spot>,
+    /// What goes the same way as a track from the last place, on this layer.
+    alike: Option<(Spot, Layer, Vec<Spot>)>,
     /// What each net started at.
     starts: Vec<(NetId, Place)>,
     /// Those that have kept a part of the track.
@@ -237,6 +264,19 @@ impl Hand<'_> {
                     self.begin(spot, at.layer)?;
                 }
             }
+            Ask::Also(at) if self.start.is_none() => {
+                let spot = self.go_to(at);
+                self.pick(spot, at.layer);
+            }
+            Ask::Several(all, at) if self.start.is_none() => {
+                let spots = all.iter().filter_map(|&p| self.router.spot_on(p, &at));
+                self.picked = spots.collect();
+                if let Some(&first) = self.picked.first() {
+                    self.begin(first, at.layer)?;
+                }
+                self.go_to(at);
+            }
+            Ask::Also(_) | Ask::Several(..) => {}
             Ask::Click { at, double } if self.start.is_none() => {
                 let spot = self.go_to(at);
                 if !double {
@@ -286,6 +326,9 @@ impl Hand<'_> {
                 if self.kept.is_none() {
                     self.router.cancel();
                     self.start = None;
+                    if self.lines == Lines::All {
+                        self.picked.clear();
+                    }
                 }
             }
             Ask::Back => {
@@ -313,7 +356,16 @@ impl Hand<'_> {
                     return Ok(None);
                 }
                 let lays = self.start.is_some();
-                let changes = self.start.is_some_and(|s| self.takes_pair(s.0) != self.for_pair);
+                if lines != before {
+                    self.picked.clear();
+                }
+                let layer = self.router.layer();
+                let now = self.start.zip(layer).map(|(s, l)| self.kind_at(s.0, l).0);
+                if lines == Lines::All && before != lines && lays && now != Some(Kind::Several) {
+                    self.lines = before;
+                    return Err(Refusal::NothingBeside);
+                }
+                let changes = now.is_some_and(|k| k != self.kind);
                 if lays && (changes || settings != self.router.settings) {
                     if let Err(why) = self.go_on_with(settings.clone()) {
                         // As before, then.
@@ -363,21 +415,30 @@ impl Hand<'_> {
     }
 
     fn begin(&mut self, spot: Spot, layer: Layer) -> Result<(), Refusal> {
-        let mut items = [spot.item, None];
-        self.for_pair = self.takes_pair(spot);
-        let as_pair = self.for_pair.then(|| {
-            items[1] = self.router.starts_of_pair(spot).map(|s| s.items[1]);
-            self.router.start_pair(spot, layer, self.wish)
-        });
-        match as_pair {
-            Some(Ok(())) => {}
-            Some(Err(why)) if self.lines == Lines::Both => return Err(why),
-            _ => self.router.start_route(spot, layer, self.wish)?,
+        let (kind, others) = self.kind_at(spot, layer);
+        self.kind = kind;
+        let mut items: Vec<_> = spot.item.into_iter().collect();
+        let begun = match kind {
+            Kind::One => Err(Refusal::NoPair),
+            Kind::Pair => {
+                items.extend(self.router.starts_of_pair(spot).map(|s| s.items[1]));
+                self.router.start_pair(spot, layer, self.wish)
+            }
+            Kind::Several => {
+                items = others.iter().filter_map(|s| s.item).collect();
+                self.router.start_several(&others, layer, self.wish)
+            }
+        };
+        match begun {
+            // From now on it is about these, also on other layers.
+            Ok(()) => self.picked = others,
+            Err(why) if kind == Kind::Several || self.lines == Lines::Both => return Err(why),
+            Err(_) => self.router.start_route(spot, layer, self.wish)?,
         }
         if self.kept.is_none() {
             self.starts.clear();
         }
-        for item in items.into_iter().flatten() {
+        for item in items {
             let (net, place) = (self.router.net_of(item), self.router.place(item));
             if self.starts.iter().all(|s| s.0 != net) {
                 self.starts.extend(place.map(|p| (net, p)));
@@ -393,15 +454,72 @@ impl Hand<'_> {
         match self.lines {
             Lines::One => false,
             Lines::Both => true,
-            Lines::Fitting => {
+            Lines::Fitting | Lines::All => {
                 self.is_paired(spot)
                     && self.router.starts_of_pair(spot).is_some_and(|s| s.is_likely)
             }
         }
     }
 
+    /// What would start here. If it is several tracks, also where each of them starts.
+    fn kind_at(&mut self, spot: Spot, layer: Layer) -> (Kind, Vec<Spot>) {
+        if self.picked.len() > 1 {
+            return (Kind::Several, self.picked.clone());
+        }
+        let takes_pair = self.takes_pair(spot);
+        let all = match self.lines {
+            Lines::All => self.alike(spot, layer),
+            _ => Vec::new(),
+        };
+        match all.len() {
+            0..=1 if !takes_pair => (Kind::One, Vec::new()),
+            0..=2 if takes_pair => (Kind::Pair, Vec::new()),
+            _ => (Kind::Several, all),
+        }
+    }
+
+    /// Where the tracks start that go the same way as one from here, with this one.
+    fn alike(&mut self, spot: Spot, layer: Layer) -> Vec<Spot> {
+        if spot.item.is_none() {
+            return Vec::new();
+        }
+        match &self.alike {
+            Some((s, l, all)) if (s.item, *l) == (spot.item, layer) => all.clone(),
+            _ => {
+                let all = self.router.alike(spot, layer);
+                self.alike = Some((spot, layer, all.clone()));
+                all
+            }
+        }
+    }
+
+    /// Takes one more track along, or leaves it out again.
+    fn pick(&mut self, spot: Spot, layer: Layer) {
+        let Some(item) = spot.item else { return };
+        if self.picked.is_empty() && self.lines == Lines::All {
+            self.picked = self.alike(spot, layer);
+        }
+        let net = self.router.net_of(item);
+        let before = self.picked.len();
+        let router = &self.router;
+        self.picked.retain(|s| s.item.is_some_and(|i| router.net_of(i) != net));
+        if self.picked.len() == before && net != NetId::NONE {
+            self.picked.push(spot);
+        }
+    }
+
+    /// What is being laid. It was to be a pair, maybe, but there was no other half.
+    fn kind_now(&self) -> Kind {
+        match self.kind {
+            Kind::Pair if !self.router.is_laying_pair() => Kind::One,
+            kind => kind,
+        }
+    }
+
     fn end(&mut self) -> Option<Changes> {
         self.start = None;
+        self.picked.clear();
+        self.alike = None;
         self.clicks = 0;
         // What the router gives has all that was kept before.
         self.router.finish(false).or(self.kept.take())
@@ -410,18 +528,20 @@ impl Hand<'_> {
     /// The track so far stays, and a new one goes on from there.
     fn go_on_with(&mut self, settings: Settings) -> Result<(), Refusal> {
         let pointer = self.at.map(|a| a.1.at);
-        let from = self.router.all_ends().into_iter().map(|e| e.0);
+        let from: Vec<Pt> = self.router.all_ends().into_iter().map(|e| e.0).collect();
+        let all = if self.picked.len() > 1 { from.clone() } else { Vec::new() };
         // If only one line of a pair goes on, it is the one that the user points at.
-        let from = from.min_by_key(|p| pointer.map(|at| p.distance_sq(at)));
+        let from = from.into_iter().min_by_key(|p| pointer.map(|at| p.distance_sq(at)));
         let layer = self.router.layer().or(self.at.map(|a| a.1.layer));
         let (Some(from), Some(layer)) = (from.or(self.start.map(|s| s.0.at)), layer) else {
             return Ok(());
         };
         self.kept = self.router.finish(false).or(self.kept.take());
+        self.alike = None;
         self.router.settings = settings;
-        let here =
-            Pointer { at: from, reach: 0, grid: None, snaps: true, layer, ..self.at_or(from) };
-        let spot = self.router.spot(&here);
+        let here = |at| Pointer { at, reach: 0, grid: None, snaps: true, layer, ..self.at_or(at) };
+        let spot = self.router.spot(&here(from));
+        self.picked = all.into_iter().map(|at| self.router.spot(&here(at))).collect();
         self.begin(spot, layer)?;
         if let Some((_, at)) = self.at {
             self.go_to(at);
@@ -437,14 +557,24 @@ impl Hand<'_> {
 
     fn answer(&mut self, refusal: Option<Refusal>) -> Answer {
         let (spot, layer) = self.at.map_or((Spot::default(), Layer::F_CU), |(s, p)| (s, p.layer));
-        let is_new = self.start.is_none() && self.takes_pair(spot);
-        let second = self.router.starts_of_pair(spot).filter(|_| is_new).map(|s| s.at[1]);
+        let is_new = self.start.is_none();
+        let (kind, all) = match is_new {
+            true => self.kind_at(spot, layer),
+            false => (self.kind_now(), Vec::new()),
+        };
+        let second = self.router.starts_of_pair(spot).filter(|_| is_new && kind == Kind::Pair);
+        let taken = if self.picked.is_empty() || !is_new { &all } else { &self.picked };
+        let mut others: Vec<Pt> = taken.iter().map(|s| s.at).collect();
+        others.extend(second.map(|s| s.at[1]));
+        let alike = if is_new { self.alike(spot, layer).len() } else { 0 };
         let sizes = second.and_then(|_| self.router.pair_sizes(spot, layer));
         let sizes = sizes.unwrap_or_else(|| self.router.sizes(spot, layer));
         Answer {
             spot: self.at.map(|(s, _)| (s.at, s.item.is_some())),
             on: spot.item.and_then(|i| self.router.place(i)),
-            second,
+            others,
+            kind,
+            alike,
             width: sizes.width,
             gap: sizes.gap,
             via: (sizes.via_diameter, sizes.via_drill),
@@ -501,6 +631,7 @@ impl Hand<'_> {
             layer: self.router.layer().unwrap_or(Layer::F_CU),
             places_via: self.router.is_placing_via(),
             has_room,
+            kind: if is_drag { Kind::One } else { self.kind_now() },
             lines,
             is_ok: self.router.is_ok(),
             hidden: changes.hidden().collect(),
