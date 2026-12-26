@@ -382,7 +382,12 @@ impl App {
 
     /// Size and layers of a board that was just finished without anything left to do.
     pub(crate) fn finished_whole(&self) -> Option<&str> {
-        let is_new = |o: &&Outcome| o.is_ready && !self.has_made_files();
+        // What the schematic says about the board counts too, such as pins without a pad.
+        let is_wrong = |path: &ecad_guide::Path| {
+            [Stage::Parts, Stage::Check].iter().any(|s| path.step(*s).problems() > 0)
+        };
+        let is_wrong = self.guide.path().is_some_and(is_wrong);
+        let is_new = |o: &&Outcome| o.is_ready && !is_wrong && !self.has_made_files();
         let outcome = self.whole.outcome.as_ref().filter(is_new)?;
         Some(&outcome.facts)
     }

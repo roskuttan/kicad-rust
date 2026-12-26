@@ -233,7 +233,30 @@ impl Looked {
     }
 }
 
-/// What to do about a kind of finding, for those that come up often.
+/// What to do about a finding, for kinds that come up often.
+fn remedy_of(f: &Finding) -> Option<&'static str> {
+    if f.kind == Kind::Board(OnBoard::Clearance) && is_within_part(f) {
+        return Some(
+            "Both pads belong to one part, whose footprint is made like that. Say that this is fine, or \
+             choose another footprint.",
+        );
+    }
+    remedy(f.kind)
+}
+
+/// Whether it is about two pads of the same part, as in "Pad 2 [GND] of JP1 on F.Cu".
+fn is_within_part(f: &Finding) -> bool {
+    let part = |name: &str| {
+        let (_, after) = name.strip_prefix("Pad ")?.rsplit_once(" of ")?;
+        after.split(" on ").next().map(str::to_owned)
+    };
+    match f.items.as_slice() {
+        [a, b] => part(&a.name).is_some_and(|p| Some(p) == part(&b.name)),
+        _ => false,
+    }
+}
+
+/// What to do about a kind of finding.
 fn remedy(kind: Kind) -> Option<&'static str> {
     let kind = match kind {
         Kind::Page(k) => k,
@@ -459,7 +482,7 @@ impl App {
                 1 => kind.title().to_owned(),
                 n => format!("{}, {n} times", kind.title()),
             };
-            let help = remedy_on_board(kind).unwrap_or_default();
+            let help = remedy_of(first).unwrap_or_default();
             let mut tip = Tip::new(kind.key(), level, title).lesson("checks");
             tip.says = format!("{}. {help}", first.message);
             tip.nodes = first.items.iter().map(|i| i.node).collect();
@@ -678,7 +701,7 @@ impl App {
                     if is_shown {
                         lines = ui.wrapped(&lines[0], wide, 6, body);
                         // On a board the message has the sizes.
-                        let words = match (remedy(kind), kind) {
+                        let words = match (remedy_of(f), kind) {
                             (Some(r), Kind::Board(_) | Kind::Join(_)) => {
                                 format!("{}. {r}", f.message)
                             }
