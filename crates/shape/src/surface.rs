@@ -1,17 +1,16 @@
 //! The board's surface with its slots and holes, and where ways along it can go.
 
-
 use ecad_board::{Board, PadKind};
 use ecad_geom::{Nm, Pt, Rect, Vec2};
 use ecad_poly::{Corners, Fit, PolySet, Segment, edges, ring_area};
 use ecad_rules::Item;
-use ecad_shape::closed::board_outline;
-use ecad_shape::polygon::Curves;
-use ecad_shape::{Area, Shape, Tree, item::hole};
+use crate::closed::board_outline;
+use crate::polygon::Curves;
+use crate::{Area, Shape, Tree, item::hole};
 use rayon::prelude::*;
 
 /// Curves have pieces so short that a way around a slot is right to a few times this.
-pub(crate) const FINE: Curves = Curves { max_error: 25, fit: Fit::Inside };
+pub const FINE: Curves = Curves { max_error: 25, fit: Fit::Inside };
 
 /// How deep a way may cut into the edge. Points are rounded, so ways along the edge would
 /// sometimes be blocked otherwise.
@@ -21,7 +20,7 @@ const SLACK: Nm = 25;
 const STEP: f64 = 500_000.0;
 
 /// A corner that points into the board. Only there can the shortest way between two things bend.
-pub(crate) struct Corner {
+pub struct Corner {
     pub at: Pt,
     /// The directions of the two sides, of length 1.
     sides: [Vec2; 2],
@@ -29,7 +28,7 @@ pub(crate) struct Corner {
 
 /// Where ways can go. Anywhere, if the board has no outline.
 #[derive(Default)]
-pub(crate) struct Surface {
+pub struct Surface {
     pub area: Area,
     walls: Vec<Segment>,
     tree: Tree,
@@ -65,8 +64,9 @@ fn is_wall(a: Vec2, b: Vec2, wall: &Segment) -> bool {
 }
 
 impl Surface {
-    pub fn new(board: &Board) -> Surface {
-        let outline = board_outline(board, FINE.max_error);
+    /// Slots and notches less wide than `narrowest` count as closed.
+    pub fn new(board: &Board, curves: Curves, narrowest: Nm) -> Surface {
+        let outline = board_outline(board, curves.max_error);
         if !outline.is_good || outline.area.is_empty() {
             return Surface::default();
         }
@@ -75,16 +75,33 @@ impl Surface {
         let pads = board.footprints.iter().flat_map(|f| f.pads.iter().map(move |p| Item::Pad(f, p)));
         for pad in pads.filter(|i| matches!(i, Item::Pad(_, p) if p.kind == PadKind::Mechanical)) {
             if let Some((line, width)) = hole(pad) {
-                holes.append(FINE.track(line.a, line.b, width));
+                holes.append(curves.track(line.a, line.b, width));
             }
         }
         holes.simplify();
         area.subtract(&holes);
+        if narrowest > 1 {
+            let mut closed = area.clone();
+            closed.inflate(narrowest / 2 - 1, Corners::AllowAcute, curves.max_error);
+            closed.inflate(1 - narrowest / 2, Corners::AllowAcute, curves.max_error);
+            area.append(closed);
+            area.simplify();
+        }
         let mut wider = area.clone();
-        wider.inflate(SLACK, Corners::AllowAcute, FINE.max_error);
+        wider.inflate(SLACK, Corners::AllowAcute, curves.max_error);
         let walls: Vec<Segment> = wider.rings().flat_map(|r| edges(r)).collect();
         let boxes: Vec<Rect> = walls.iter().map(|w| Rect::of([w.a, w.b])).collect();
         Surface { corners: corners(&area), area: area.into(), tree: Tree::new(&boxes), walls }
+    }
+
+    /// Whether the edge of the board, a slot or a hole is in or near a box.
+    pub fn has_wall(&self, near: &Rect) -> bool {
+        let mut has_wall = false;
+        self.tree.visit(near, |_| {
+            has_wall = true;
+            false
+        });
+        has_wall
     }
 
     /// Whether the straight way between two points stays on the board.

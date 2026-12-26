@@ -74,9 +74,10 @@ impl Task {
                 let t = &self.things[i];
                 if t.net != pin.net && t.layers & layers != 0 {
                     // With less than a step to spare, tracks next to each other cannot be on the grid.
-                    let need = neck / 2.0 + self.gap(t, net.class).track;
-                    let room = t.solid.distance(center, need + step) - need;
-                    is_tight |= (-SLACK..step).contains(&room);
+                    let gap = self.gap(t, net.class);
+                    let need = neck / 2.0 + gap.track;
+                    let far = t.solid.distance(center, need + step);
+                    is_tight |= (-SLACK..step).contains(&(far - need)) && !t.is_behind_slot(center, center, far, need + step, neck / 2.0 + gap.air);
                 }
                 !is_tight
             });
@@ -102,8 +103,10 @@ impl Task {
             tree.visit(&Rect::of([e.to.round(), end.round()]).grown(1_000_000), |i| {
                 let t = &self.things[i];
                 if t.net != e.net && t.layers & e.layers != 0 {
-                    let need = neck / 2.0 + self.gap(t, net.class).track - SLACK;
-                    is_free = t.solid.distance_to_line(e.to, end, need) >= need;
+                    let gap = self.gap(t, net.class);
+                    let need = neck / 2.0 + gap.track - SLACK;
+                    let far = t.solid.distance_to_line(e.to, end, need);
+                    is_free = far >= need || t.is_behind_slot(e.to, end, far, need, neck / 2.0 + gap.air);
                 }
                 is_free
             });
@@ -141,7 +144,7 @@ impl Task {
             }) as u32;
             let solid = Arc::new(Solid::new(vec![Part::Bar { a: e.to, b: e.beyond(long), radius: net.neck_on(e.layers) / 2.0 }]));
             // Planes need not stay away from it, like from areas.
-            self.kept.push(Thing { solid, layers: e.layers, net: e.net, gaps, stops_tracks: true, stops_vias: true, is_copper: true, is_area: true });
+            self.kept.push(Thing { solid, layers: e.layers, net: e.net, gaps, stops_tracks: true, stops_vias: true, is_copper: true, is_area: true, around: None });
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Exact distances between everything on the board, for the last word on what fits.
 
-use crate::task::{SLACK, Task, ViaSize};
+use crate::task::{Gap, SLACK, Task, ViaSize};
 use ecad_geom::{Nm, Rect, Vec2};
 use ecad_shape::Tree;
 use crate::solid::{closest, side_to_side};
@@ -67,7 +67,7 @@ impl<'a> World<'a> {
         let size = task.bounds.size();
         let count = |s: i64| (s as f64 / SQUARE) as usize + 3;
         let (columns, rows) = (count(size.0), count(size.1));
-        let widest = |f: fn(&crate::task::Gap) -> f64| task.between.iter().flatten().map(f).fold(0.0, f64::max);
+        let widest = |f: fn(&Gap) -> f64| task.between.iter().flatten().map(f).fold(0.0, f64::max);
         let wall = task.gaps.iter().flatten().map(|g| g.track.max(g.via)).fold(0.0, f64::max);
         World {
             things: Tree::new(&boxes),
@@ -132,9 +132,12 @@ impl<'a> World<'a> {
         self.things.visit(&near.grown((p.half + self.widest_wall) as Nm + 1), |i| {
             let t = &task.things[i];
             if (t.net != p.net || t.net == 0) && t.layers & p.layers != 0 && t.stops_tracks {
-                let need = p.half + task.gap(t, class).track.min(self.partly(p.net, t));
-                let missing = need - t.solid.distance_to_line(p.a, p.b, need);
-                if missing > SLACK && worst.is_none_or(|w| missing > w.0) {
+                let gap = task.gap(t, class);
+                let need = p.half + gap.track.min(self.partly(p.net, t));
+                let far = t.solid.distance_to_line(p.a, p.b, need);
+                let missing = need - far;
+                let is_worst = missing > SLACK && worst.is_none_or(|w| missing > w.0);
+                if is_worst && !t.is_behind_slot(p.a, p.b, far, need - SLACK, p.half + gap.air) {
                     let at = closest_place(p, |q| t.solid.distance(q, need));
                     worst = Some((missing, at, t.solid.away(at, need).0));
                 }
@@ -144,13 +147,14 @@ impl<'a> World<'a> {
         let (xs, ys) = self.squares_of(&near, p.half + self.reach);
         for h in ys.flat_map(|y| xs.clone().flat_map(move |x| &self.squares[y * self.columns + x])) {
             let Some(o) = self.pieces[*h as usize].as_ref().filter(|o| o.net != p.net && self.meet(p, o)) else { continue };
-            let via_gap = task.between[class][task.nets[o.net as usize].class].via;
-            let mut need = p.half + o.half + if o.drill > 0.0 { via_gap } else { self.between(p.net, o.net) };
+            let gap = task.between[class][task.nets[o.net as usize].class];
+            let mut need = p.half + o.half + if o.drill > 0.0 { gap.via } else { self.between(p.net, o.net) };
             if o.drill > 0.0 {
                 need = need.max(o.drill / 2.0 + task.hole_to_copper + p.half);
             }
-            let missing = need - side_to_side(p.a, p.b, o.a, o.b);
-            if missing > SLACK && worst.is_none_or(|w| missing > w.0) {
+            let far = side_to_side(p.a, p.b, o.a, o.b);
+            let missing = need - far;
+            if missing > SLACK && worst.is_none_or(|w| missing > w.0) && !self.are_behind_slot(p, o, far, need, gap) {
                 let at = closest_place(p, |q| side_to_side(q, q, o.a, o.b));
                 let from = at - closest(at, o.a, o.b);
                 let far = from.length();
@@ -170,6 +174,12 @@ impl<'a> World<'a> {
     fn meet(&self, a: &Piece, b: &Piece) -> bool {
         let class = |p: &Piece| self.task.nets[p.net as usize].class;
         a.layers & b.layers != 0 || self.task.is_apart(class(a), class(b))
+    }
+
+    /// Whether two pieces are so near only because a slot is between them.
+    fn are_behind_slot(&self, p: &Piece, o: &Piece, far: f64, need: f64, gap: Gap) -> bool {
+        let is_far = far >= p.half + o.half + gap.air - SLACK;
+        is_far && self.task.cuts.as_ref().is_some_and(|c| !c.are_near([p.a, p.b], [o.a, o.b], need - SLACK))
     }
 
     /// How far a track must be from that of another net.
@@ -200,7 +210,11 @@ impl<'a> World<'a> {
             if is_via && t.is_copper {
                 need = need.max(p.drill / 2.0 + task.hole_to_copper);
             }
-            worst = worst.max(need - t.solid.distance_to_line(p.a, p.b, need));
+            let far = t.solid.distance_to_line(p.a, p.b, need);
+            if need - far > SLACK.max(worst) && t.is_behind_slot(p.a, p.b, far, need - SLACK, p.half + gap.air) {
+                return true;
+            }
+            worst = worst.max(need - far);
             all || worst <= SLACK
         });
         if worst > SLACK && !all {
@@ -226,13 +240,13 @@ impl<'a> World<'a> {
             for x in xs.clone() {
                 for &h in &self.squares[y * self.columns + x] {
                     let Some(o) = &self.pieces[h as usize] else { continue };
+                    let gap = task.between[class][task.nets[o.net as usize].class];
                     let need = if o.net == p.net {
                         if !is_via || o.drill == 0.0 {
                             continue;
                         }
                         (p.drill + o.drill) / 2.0 + task.hole_gap
                     } else {
-                        let gap = task.between[class][task.nets[o.net as usize].class];
                         let mut need = 0.0f64;
                         if self.meet(p, o) {
                             need = p.half + o.half + if is_via || o.drill > 0.0 { gap.via } else { self.between(p.net, o.net) };
@@ -249,7 +263,11 @@ impl<'a> World<'a> {
                         need
                     };
                     if need > 0.0 {
-                        worst = worst.max(need - side_to_side(p.a, p.b, o.a, o.b));
+                        let far = side_to_side(p.a, p.b, o.a, o.b);
+                        if need - far > SLACK.max(worst) && self.are_behind_slot(p, o, far, need, gap) {
+                            continue;
+                        }
+                        worst = worst.max(need - far);
                         if !all && worst > SLACK {
                             return worst;
                         }

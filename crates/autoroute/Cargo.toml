@@ -25,6 +25,7 @@ serde_json = "1"
 
 [dev-dependencies]
 ecad-advice.workspace = true
+ecad-drc.workspace = true
 ecad-guide.workspace = true
 
 [lints]

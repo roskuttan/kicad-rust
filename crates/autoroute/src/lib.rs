@@ -19,6 +19,7 @@
 pub mod grid;
 pub mod bridge;
 pub mod current;
+pub mod cuts;
 pub mod exits;
 pub mod guide;
 pub mod joined;
@@ -179,7 +180,7 @@ fn find_wide_gaps(task: &Task, open: &mut [Open], watch: &Watch) {
     let nets: Vec<u32> = nets.into_iter().collect();
     let found: BTreeSet<u32> = router.can_connect(&nets).into_iter().collect();
     for o in open.iter_mut().filter(|o| is_near(o) && found.contains(&o.net.0)) {
-        o.why = Why::Apart(task.widest_gap(o.net.0) as Nm);
+        o.why = Why::Apart(task.widest_gap(o.net.0) as Nm / 1_000 * 1_000);
     }
 }
 

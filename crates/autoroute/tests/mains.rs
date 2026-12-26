@@ -4,10 +4,12 @@ use ecad_autoroute::wishes::Wishes;
 use ecad_autoroute::{Outcome, Why, route_as_wished};
 use ecad_board::{Board, NetId};
 use ecad_compute::{Compute, Watch};
+use ecad_drc::{Finding, Kind};
 use ecad_geom::Pt;
 use ecad_rules::{Item, Rules, Settings};
 use ecad_shape::Places;
 use ecad_shape::item::Outlines;
+use std::path::Path;
 
 const GAP: f64 = 6.5;
 const MAINS: [&str; 3] = ["L", "N", "L_FUSED"];
@@ -41,15 +43,18 @@ const PADS: [(f64, f64, &str); 18] = [
 const RULES: &str = r#"(version 1)
     (rule "mains" (condition "A.hasNetclass('Mains') && !B.hasNetclass('Mains')") (constraint clearance (min 6.5mm)))"#;
 
-fn routed(b: &Board, rules: &str, wishes: &Wishes) -> Outcome {
+fn project() -> serde_json::Value {
     let class = |name: &str, width: f64| {
         serde_json::json!({"name": name, "clearance": 0.2, "track_width": width, "via_diameter": 0.6, "via_drill": 0.3})
     };
     let of_mains = MAINS.map(|n| serde_json::json!({"netclass": "Mains", "pattern": n}));
-    let project = serde_json::json!({"net_settings": {
+    serde_json::json!({"net_settings": {
         "classes": [class("Default", 0.2), class("Mains", 1.0)], "netclass_patterns": of_mains, "meta": {"version": 5}
-    }});
-    let rules = Rules::new(b, Settings::new(b, &project), Some(rules), &Places::new(b));
+    }})
+}
+
+fn routed(b: &Board, rules: &str, wishes: &Wishes) -> Outcome {
+    let rules = Rules::new(b, Settings::new(b, &project()), Some(rules), &Places::new(b));
     assert!(rules.error.is_none(), "{:?}", rules.error);
     route_as_wished(b, &rules, wishes, &Compute::new(Default::default()), &Watch::default())
 }
@@ -168,4 +173,93 @@ fn rules_for_an_area_are_kept() {
     let (low, mains) = count(rules);
     assert!(low.is_empty() && !mains.is_empty(), "{low:?} {mains:?}");
     assert!(!count("(version 1)").0.is_empty());
+}
+
+/// Pads of an optocoupler that are 5.6 mm apart, with something milled between them, and what they lead to.
+fn over_slot(cut: &str) -> Board {
+    let pads = [
+        (26.4, 20.0, "L"), (33.6, 20.0, "SIG"), (26.4, 22.5, "N"), (33.6, 22.5, "GND"),
+        (8.0, 20.0, "L"), (52.0, 20.0, "SIG"), (8.0, 30.0, "N"), (52.0, 30.0, "GND"),
+        (12.0, 5.0, "N"), (48.0, 5.0, "GND"),
+    ];
+    board(&pads, cut)
+}
+
+const ALONG: &str = r#"(version 1) (rule "mains" (condition "A.hasNetclass('Mains') && !B.hasNetclass('Mains')")
+    (constraint clearance (min 5.5mm)) (constraint creepage (min 8mm)))"#;
+
+fn slot(left: f64, right: f64) -> String {
+    format!(r#"(gr_rect (start {left} 12) (end {right} 30) (stroke (width 0.05) (type solid)) (layer "Edge.Cuts") (uuid "s"))"#)
+}
+
+/// What is too close along the surface: pads that were so before, and the rest.
+fn creepage(b: &Board, rules: &str, name: &str) -> (Vec<String>, Vec<String>) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |end: &str, text: String| std::fs::write(dir.join(format!("slot.kicad_{end}")), text).unwrap();
+    write("pcb", b.doc.write(Default::default()));
+    write("pro", project().to_string());
+    write("dru", rules.to_string());
+    let checked = ecad_drc::check(Board::open(&dir.join("slot.kicad_pcb")).unwrap(), true);
+    assert!(checked.rule_error.is_none());
+    let kinds = [Kind::Creepage, Kind::Clearance, Kind::CopperEdgeClearance];
+    let is_old = |f: &&&Finding<Kind>| f.items.iter().all(|i| i.uuid.starts_with('p'));
+    let (old, new): (Vec<_>, Vec<_>) = checked.findings.iter().filter(|f| kinds.contains(&f.kind)).partition(|f| is_old(&f));
+    let text = |found: Vec<&Finding<Kind>>| found.iter().map(|f| f.message.clone() + &format!("{:?}", f.items)).collect();
+    (text(old), text(new))
+}
+
+#[test]
+fn a_slot_makes_the_way_along_the_surface_longer() {
+    let b = over_slot(&slot(29.25, 30.75));
+    let found = routed(&b, ALONG, &Wishes::default());
+    assert_eq!(found.open, []);
+    let done = laid(&b, &found);
+    let straight = gap(&done, true);
+    assert!((5.499..8.0).contains(&straight), "{straight} mm");
+    let short = creepage(&done, ALONG, "slot");
+    assert_eq!(short, Default::default());
+}
+
+#[test]
+fn without_a_wide_slot_the_distance_is_too_short() {
+    for cut in [String::new(), slot(29.8, 30.2)] {
+        let b = over_slot(&cut);
+        let found = routed(&b, ALONG, &Wishes::default());
+        assert_eq!(found.open.len(), 4 + 2, "{cut}");
+        assert!(found.open.iter().all(|o| o.why == Why::Apart(8_000_000)), "{:?}", found.open);
+    }
+}
+
+#[test]
+fn slots_count_as_far_as_they_reach() {
+    let mut seed = 5u32;
+    let mut random = |from: f64, to: f64| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ((from + (to - from) * f64::from(seed >> 8) / f64::from(1 << 24)) * 100.0).round() / 100.0
+    };
+    let (mut joined, mut used) = (0, 0);
+    for _ in 0..6 {
+        let (mut pads, mut cuts) = (Vec::new(), String::new());
+        for (i, (mains, low)) in [("L", "SIG"), ("N", "GND"), ("L_FUSED", "+5V")].into_iter().enumerate() {
+            let (y, far) = (8.0 + 12.0 * i as f64, 8.0 + 12.0 * ((i + 1) % 3) as f64);
+            pads.extend([(26.4 - random(0.0, 0.8), y, mains), (33.6 + random(0.0, 0.8), y, low), (8.0, far + random(-4.0, 4.0), mains), (52.0, far + random(-4.0, 4.0), low)]);
+            let (x, y, turn, long) = (30.0 + random(-0.4, 0.4), y + random(-1.0, 1.0), random(-15.0, 15.0), random(3.0, 11.0));
+            cuts += &format!(r#"(footprint "S" (layer "F.Cu") (uuid "g{i}") (at {x} {y} {turn}) (property "Reference" "H{i}" (at 0 0) (layer "F.SilkS"))
+                (pad "" np_thru_hole oval (at 0 0 {turn}) (size 1.2 {long}) (drill oval 1.2 {long}) (layers "*.Cu") (uuid "h{i}")))"#);
+        }
+        let b = board(&pads, &cuts);
+        let found = routed(&b, ALONG, &Wishes::default());
+        let done = laid(&b, &found);
+        let (old, new) = creepage(&done, ALONG, "slots");
+        assert_eq!(new, Vec::<String>::new());
+        for o in &found.open {
+            let name = format!("[{}]", b.nets[o.net.0 as usize]);
+            assert!(o.why == Why::Apart(8_000_000) && old.iter().any(|t| t.contains(&name)), "{name} {:?} {old:?}", o.why);
+        }
+        joined += 6 - found.open.len();
+        used += (gap(&done, true) < 7.9) as usize;
+    }
+    println!("{joined} joined, {used} boards that used a slot");
+    assert!(joined >= 18 && used >= 4, "{joined} joined, {used} used a slot");
 }
