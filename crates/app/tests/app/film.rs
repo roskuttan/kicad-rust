@@ -16,7 +16,7 @@ fn on_a_tool(name: &str) -> Person {
     let mut p = Person::at(Document::open(&file).unwrap());
     std::fs::remove_file(file).unwrap();
     p.does(Event::Resize([1280, 800]));
-    p.does(Event::Pointer([60.0, 99.0]));
+    p.does(Event::Pointer([60.0, 136.0]));
     p
 }
 
@@ -29,7 +29,7 @@ fn a_tool_shows_how_it_works() {
     assert_eq!(p.app.film_shown(), Some(Command::Track));
     assert!(p.app.film_plays());
     // The next one is there at once.
-    p.does(Event::Pointer([60.0, 129.0]));
+    p.does(Event::Pointer([60.0, 166.0]));
     p.wait(0.05);
     assert_eq!(p.app.film_shown(), Some(Command::Lengths));
     // It comes to an end by itself.
@@ -67,7 +67,7 @@ fn every_tool_has_a_picture() {
     p.does(Event::Resize([1280, 800]));
     let seen = |p: &mut Person, tools: usize| {
         for i in 0..tools {
-            let y = 60 + 30 * i + if i > 0 { 9 } else { 0 };
+            let y = 97 + 30 * i + if i > 0 { 9 } else { 0 };
             p.does(Event::Pointer([60.0, y as f64]));
             p.wait(0.6);
             assert!(p.app.film_shown().is_some(), "tool {i} of {tools}");
