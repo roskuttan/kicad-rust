@@ -82,6 +82,8 @@ pub struct Part {
     pub is_fixed: bool,
     /// The part whose place decides where this one is. Its pads and its room count for that one.
     pub ride: Option<Ride>,
+    /// If it may go to the other side of the board: what that costs, in millimetres of track.
+    pub flip: Option<f64>,
     /// Whether it should be at the edge of the board.
     pub edge: Option<EdgeWish>,
     /// The ends of an opening in the board's edge that it draws itself, in its first pose.
@@ -398,6 +400,18 @@ impl Builder {
                 }
             }
         }
+        // The same for small marks beside the courtyard, such as the plus of a capacitor.
+        for s in &f.shapes {
+            let b = drawing(&s.geometry, s.width, false, MAX_ERROR).iter().fold(Rect::EMPTY, |a, s| a.union(s.bounds()));
+            let corners = [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)];
+            let b = Rect::of(corners.map(|p| f.transform.invert(p).rotated(base)));
+            for (on, layer) in [(FRONT, Layer::F_SILK), (BACK, Layer::B_SILK)] {
+                let is_held = || shape.boxes[on].iter().any(|r| r.contains(b.min) && r.contains(b.max));
+                if s.layers.contains(layer) && !b.is_empty() && b.size().0.max(b.size().1) < 2 * i64::from(MM) && !is_held() {
+                    shape.boxes[on].push(b);
+                }
+            }
+        }
         // Such as the room around an antenna. It may hang over the edge.
         for (area, sides) in f.zones.iter().filter_map(keep_out) {
             for on in [FRONT, BACK].into_iter().filter(|&on| sides[on]) {
@@ -583,10 +597,12 @@ impl Problem {
             }));
         }
 
+        under_chips(board, &roles, &mut parts);
+
         // Without parts on the back, the room of pins there says nothing that the front does not.
         for side in [FRONT, BACK] {
             let lives = |p: &Part| p.side == side && p.kind != Kind::MountingHole && !p.shapes[0].boxes[side].is_empty();
-            if !options.both_sides && !parts.iter().any(lives) {
+            if parts.iter().all(|p| p.flip.is_none()) && !parts.iter().any(lives) {
                 for shape in parts.iter_mut().flat_map(|p| &mut p.shapes) {
                     shape.boxes[side].clear();
                     shape.bounds[side] = Rect::EMPTY;
@@ -726,6 +742,7 @@ fn parts_of(board: &Board, roles: &Roles, options: &Options, stays: &[bool], bui
             notch: notch(f).filter(|_| base == 0.0),
             is_fixed: is_fixed || pads.is_empty() && first_is_empty(&shapes[0]),
             ride: None,
+            flip: (options.both_sides && !is_fixed).then_some(FLIPPED),
             shapes,
             numbers: pads.iter().map(|&p| f.pads[p as usize].number.clone()).collect(),
             pads,
@@ -734,6 +751,40 @@ fn parts_of(board: &Board, roles: &Roles, options: &Options, stays: &[bool], bui
         });
     }
     parts
+}
+
+/// What it costs a part to be on the other side than before, in millimetres of track. Parts there are
+/// harder to reach and to see, so it has to be worth it.
+const FLIPPED: f64 = 4.0;
+/// For capacitors under a chip with a field of pins.
+const UNDER_CHIP: f64 = 1.0;
+/// Chips with a field of at least so many pins get capacitors under them. If the board has parts on both
+/// sides anyway, smaller ones do too.
+const FIELD: [usize; 2] = [100, 40];
+
+/// Lets capacitors go to the other side of the board, right under the chips that they steady, if the
+/// pins of those lie in a field. Around such a chip they are far from the pins in its middle, and in the
+/// way of all tracks that come out.
+fn under_chips(board: &Board, roles: &Roles, parts: &mut [Part]) {
+    let is_small = |p: &&Part| p.kind.is_passive() && !p.pads.is_empty();
+    let has_back = [FRONT, BACK].iter().all(|&side| parts.iter().filter(is_small).any(|p| p.side == side));
+    let copper = board.layers.iter().filter(|l| l.layer.is_copper()).count();
+    let has_field: Vec<bool> = parts.iter().map(|p| {
+        let (pins, r) = (&p.shapes[0].pins, p.shapes[0].copper);
+        let is_inside = |q: &&PinShape| {
+            let deep = r.size().0.min(r.size().1) as f64 / 5.0;
+            let near = [q.at.x - r.min.x, r.max.x - q.at.x, q.at.y - r.min.y, r.max.y - q.at.y];
+            f64::from(near.into_iter().min().unwrap_or(0)) > deep
+        };
+        let is_chip = matches!(p.kind, Kind::Chip | Kind::Regulator);
+        is_chip && copper > 2 && pins.len() >= FIELD[usize::from(has_back)] && pins.iter().filter(is_inside).count() * 5 > pins.len()
+    }).collect();
+    for b in roles.bonds.iter().filter(|b| matches!(b.kind, BondKind::Decoupling | BondKind::Bulk)) {
+        let part = &mut parts[b.from.part as usize];
+        if has_field[b.to.part as usize] && part.kind == Kind::Capacitor && !part.is_fixed && part.flip.is_none() {
+            part.flip = Some(UNDER_CHIP);
+        }
+    }
 }
 
 /// Makes one of parts that belong around the same origin.

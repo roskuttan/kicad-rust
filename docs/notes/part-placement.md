@@ -7,13 +7,14 @@ Goal: very accurate, no LLM, one click without setup. Report numbers honestly, a
 - Commands: `ecad arrange BOARD -o OUT [--why] [--route [--seconds N]]`. Window: Shift M (`crates/app/src/lay.rs`).
 - 12 KiCad demo boards, same router, connectors left in place: shorter tracks than the human placement on 10, all connected on 9. StickHub 1 of 226 open (human 0). RoyalBlue and Tiny Tapeout hit the time limit for both. Tables in PR 112 and 128.
 - Boards of professionals, made from their schematic alone: numbers in [whole-boards](whole-boards.md).
-- New boards are 1.6 times as large as their parts (`Options::room`), and larger if that leaves something open. People: around 1.8.
+- New boards are 1.6 times as large as their parts (`Options::room`), larger if that leaves something open, and smaller where that pays (up to 200 parts). People: around 1.8.
+- Capacitors go under chips with a field of pins, on the back. Numbers for this and for smaller boards: [whole-boards](whole-boards.md).
 - Sockets: `edge.rs` finds the side that looks off the board. Example `edges` checks it on finished boards: of KiCad's own, 213 right, 26 wrong, 126 not found (these are mostly upright headers).
 - `unit.rs`: the two connectors of one plug-in module (same large drawing, same origin) and the connector in the cage of an optical module move as one part. M.2 cards lie over the board, if nobody drew its edge.
 - Boards of more than 400 parts get one layout, others three, and up to four rounds while connections stay open.
 - Nets with 24 or more pins keep their tree when a few pins move (`congest/src/tree.rs`): the Thor baseboard is placed in 1 minute instead of over 3.
-- Text that belongs to a footprint, such as the K of a diode, takes room like the part.
-- Parts stay on the front unless asked (`--both-sides`). Tried on its own where the back has parts already: no gain on the CM5 carrier, more open connections on the Thor baseboard (141 instead of 68, before there was room for vias).
+- Text that belongs to a footprint, such as the K of a diode, takes room like the part, and so do small marks beside the courtyard. Names that only touch a pad or a line count as a fault (`TOUCH` in `labels.rs`).
+- Other parts stay on the front unless asked (`--both-sides`). Tried on its own where the back has parts already: no gain on the CM5 carrier, more open connections on the Thor baseboard (141 instead of 68, before there was room for vias).
 - Room for vias (`way_out` in `problem.rs`): along the sides of chips with pins closer than 0.66 mm, and at the ends of parts with two pads. Left out if the parts then cover more than 55 % of a drawn board. It took the Thor baseboard from 103 open connections to 1.
 - With the newer router (after PR 126) the mixer has 38 % less track than the human's, but 42 vias against 30. The other boards were not measured again.
 - Alike channels cost 3 % more track on the mixer and 19 % on complex_hierarchy than free ones.
