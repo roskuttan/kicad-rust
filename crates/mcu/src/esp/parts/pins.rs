@@ -1,6 +1,6 @@
 //! The pins, and what leads which signal to which of them.
 
-use super::{Parts, base, source};
+use super::{Parts, base, pulses, source};
 use crate::{Pin, Stop};
 
 /// GPIO0 to GPIO30.
@@ -51,6 +51,10 @@ pub struct Pins {
     takes: [u8; COUNT],
     /// Edges that came while the program listened.
     told: u32,
+    /// The signals that each pin leads into the chip.
+    into: [u128; COUNT],
+    /// Those that lead somewhere because the program wants it.
+    heard: u32,
 }
 
 const NOTHING: u8 = 0xFF;
@@ -66,6 +70,8 @@ impl Default for Pins {
             drives: !0,
             takes: [NOTHING; COUNT],
             told: 0,
+            into: [0; COUNT],
+            heard: 0,
         }
     }
 }
@@ -85,6 +91,7 @@ impl Parts {
             let at = base::MUX + 4 + pin * 4;
             self.set(at, self.get(at) | 1 << 8 | 1 << 9);
         }
+        (0..128).for_each(|signal| self.see_input(signal));
         self.see_pins(now);
     }
 
@@ -187,11 +194,43 @@ impl Parts {
 
     /// Leads a change of a pin to the parts that take it in.
     fn signal_comes(&mut self, p: usize, now: u64) {
-        for (which, signal) in [(0, 6u8), (1, 9)] {
-            if self.leads(p, signal) {
-                let level = self.input(signal);
-                self.serial_hears(which, level, now);
-            }
+        let mut left = self.pins.into[p];
+        while left != 0 {
+            let signal = left.trailing_zeros() as u8;
+            left &= left - 1;
+            let level = self.input(signal);
+            self.hears(signal, level, now);
+        }
+    }
+
+    fn hears(&mut self, signal: u8, level: bool, now: u64) {
+        match signal {
+            6 => self.serial_hears(0, level, now),
+            9 => self.serial_hears(1, level, now),
+            71 | 72 => self.pulses_hear(usize::from(signal - pulses::FIRST), level, now),
+            87..=95 => self.bridge_hears(signal, level, now),
+            101..=116 => self.counts_hear(signal, level),
+            _ => {}
+        }
+    }
+
+    /// Remembers where a signal comes from.
+    fn see_input(&mut self, signal: u8) {
+        for p in 0..COUNT {
+            let leads = self.leads(p, signal);
+            let into = &mut self.pins.into[p];
+            *into = *into & !(1 << signal) | u128::from(leads) << signal;
+        }
+        self.pins.heard = (0..128)
+            .map(|s| self.get(base::PINS + FROM + s * 4))
+            .filter(|conf| conf >> 7 & 1 != 0 && (conf & 63) < COUNT as u32)
+            .fold(0, |all, conf| all | 1 << (conf & 63));
+    }
+
+    pub(super) fn set_drives(&mut self, signal: u8, is_on: bool, now: u64) {
+        if self.drives(signal) != is_on {
+            self.pins.drives ^= 1 << signal;
+            self.see_signal(signal, now);
         }
     }
 
@@ -239,9 +278,10 @@ impl Parts {
         }
     }
 
-    /// Whether anything of the board sees a signal.
+    /// Whether anything of the board or of the chip sees a signal.
     pub(super) fn is_listened(&self, signal: u8) -> bool {
-        (0..COUNT).any(|p| self.pins.takes[p] == signal && self.pins.watched >> p & 1 != 0)
+        let seen = self.pins.watched | self.pins.heard;
+        (0..COUNT).any(|p| self.pins.takes[p] == signal && seen >> p & 1 != 0)
     }
 
     /// A part has another level at one of its outputs.
@@ -332,6 +372,12 @@ impl Parts {
             0x74..=0xEC => {
                 self.see_pin(((k - EACH) / 4) as usize, now);
                 self.tell_pins();
+            }
+            FROM..=0x350 => {
+                let signal = ((k - FROM) / 4) as u8;
+                let old = self.input(signal);
+                self.see_input(signal);
+                let _ = old;
             }
             TO..=0x5CC => self.see_pin(((k - TO) / 4) as usize, now),
             _ => {}

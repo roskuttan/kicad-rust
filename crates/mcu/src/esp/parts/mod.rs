@@ -1,25 +1,45 @@
 //! What is around the processor in an ESP32-C6. Registers that nothing special happens at only keep what
 //! is written, from the values on that they have after a reset.
 
+mod bridge;
+mod bus;
+mod carrier;
+mod ciphers;
 mod clocks;
+mod counts;
 mod flash;
 mod guard;
+mod light;
 mod lines;
 mod pins;
+mod pulses;
 mod serial;
 mod ticks;
 mod usb;
+mod volts;
+mod wires;
 
 use super::memory::Memory;
 use super::space::Space;
 use crate::{Pin, Stop};
+use std::collections::VecDeque;
+use std::sync::Arc;
+use bridge::Bridge;
+use bus::Bus;
+use carrier::Carrier;
+use ciphers::Ciphers;
+use counts::Counts;
 use flash::Flash;
 use guard::Guard;
+use light::Light;
 use lines::Lines;
 use pins::Pins;
+use pulses::Pulses;
 use serial::Serial;
 use ticks::{General, Ticks};
 use usb::Usb;
+use volts::Volts;
+use wires::Wires;
 
 /// Ticks in a second. Each clock of the chip that comes from its quartz is a whole part of it.
 pub const HZ: u64 = 480_000_000;
@@ -38,9 +58,21 @@ mod base {
     pub const UART: u32 = 0x6000_0000;
     pub const FLASH_TABLE: u32 = 0x6000_2000;
     pub const FLASH: u32 = 0x6000_3000;
+    pub const WIRES: u32 = 0x6000_4000;
+    pub const PULSES: u32 = 0x6000_6000;
+    pub const LIGHT: u32 = 0x6000_7000;
     pub const TIMERS: u32 = 0x6000_8000;
     pub const TICKS: u32 = 0x6000_A000;
+    pub const VOLTS: u32 = 0x6000_E000;
     pub const USB: u32 = 0x6000_F000;
+    pub const COUNTS: u32 = 0x6001_2000;
+    pub const BRIDGE: u32 = 0x6001_4000;
+    pub const CARRIER: u32 = 0x6008_0000;
+    pub const BUS: u32 = 0x6008_1000;
+    pub const CIPHER: u32 = 0x6008_8000;
+    pub const DIGEST: u32 = 0x6008_9000;
+    pub const LONG: u32 = 0x6008_A000;
+    pub const CURVE: u32 = 0x6008_B000;
     pub const MATRIX: u32 = 0x6001_0000;
     pub const MUX: u32 = 0x6009_0000;
     pub const PINS: u32 = 0x6009_1000;
@@ -67,9 +99,22 @@ mod source {
     pub const PINS: u8 = 30;
     pub const PINS_URGENT: u8 = 31;
     pub const UART: u8 = 43;
+    pub const LIGHT: u8 = 45;
     pub const USB: u8 = 48;
+    pub const PULSES: u8 = 49;
+    pub const WIRES: u8 = 50;
     pub const TIMERS: u8 = 51;
     pub const TICKS: u8 = 57;
+    pub const VOLTS: u8 = 60;
+    pub const BRIDGE: u8 = 61;
+    pub const COUNTS: u8 = 62;
+    pub const CARRIER_IN: u8 = 66;
+    pub const CARRIER_OUT: u8 = 69;
+    pub const BUS: u8 = 72;
+    pub const CIPHER: u8 = 73;
+    pub const DIGEST: u8 = 74;
+    pub const LONG: u8 = 75;
+    pub const CURVE: u8 = 76;
 }
 
 /// Things that happen by themselves at a moment.
@@ -81,7 +126,13 @@ mod due {
     pub const LOW_TIMER: usize = 8;
     pub const SERIAL: usize = 9;
     pub const USB: usize = 11;
-    pub const COUNT: usize = 12;
+    pub const LIGHT: usize = 12;
+    pub const PULSES: usize = 13;
+    pub const WIRES: usize = 14;
+    pub const BUS: usize = 15;
+    pub const VOLTS: usize = 16;
+    pub const BRIDGE: usize = 17;
+    pub const COUNT: usize = 18;
 }
 
 /// Why it begins again, as the program can read it.
@@ -100,8 +151,9 @@ pub mod reset {
 
 #[derive(Clone, Debug)]
 pub struct Parts {
-    /// What the registers hold.
+    /// What the registers hold, and what they hold after a reset.
     raw: Memory,
+    resets: Arc<[(u32, u32)]>,
     due: [u64; due::COUNT],
     /// The first of those moments.
     pub next: u64,
@@ -114,6 +166,17 @@ pub struct Parts {
     serials: [Serial; 2],
     usb: Usb,
     flash: Flash,
+    carrier: Carrier,
+    ciphers: Ciphers,
+    light: Light,
+    pulses: Pulses,
+    wires: Wires,
+    bus: Bus,
+    volts: Volts,
+    counts: Counts,
+    bridge: Bridge,
+    /// Degrees of the chip.
+    pub warmth: f64,
     /// Registers of the parts that aren't digital, by block and number.
     analog: Vec<(u8, u8, u8)>,
     /// Ticks of a cycle of the processor.
@@ -126,7 +189,7 @@ pub struct Parts {
     /// What the program says, in the order in which it says it.
     pub said: Vec<u8>,
     /// Lines that it said over one way and may say again over the other.
-    twice: Vec<Vec<u8>>,
+    twice: VecDeque<Vec<u8>>,
     line: Vec<u8>,
     /// When a measurement of a slow clock ends, and what it finds.
     measured: [(u64, u32); 2],
@@ -141,13 +204,14 @@ pub struct Parts {
 }
 
 impl Parts {
-    pub fn new(resets: &[(u32, u32)]) -> Parts {
+    pub fn new(resets: Arc<[(u32, u32)]>) -> Parts {
         let mut raw = Memory::new((TO - FROM) as usize, 0);
-        for (at, value) in resets {
+        for (at, value) in resets.iter() {
             raw.set_word((at - FROM) as usize, *value);
         }
         let mut parts = Parts {
             raw,
+            resets,
             due: [u64::MAX; due::COUNT],
             next: u64::MAX,
             lines: Lines::default(),
@@ -159,6 +223,16 @@ impl Parts {
             serials: Default::default(),
             usb: Usb::default(),
             flash: Flash::default(),
+            carrier: Carrier::default(),
+            ciphers: Ciphers::default(),
+            light: Light::default(),
+            pulses: Pulses::default(),
+            wires: Wires::default(),
+            bus: Bus::default(),
+            volts: Volts::default(),
+            counts: Counts::default(),
+            bridge: Bridge::default(),
+            warmth: 25.0,
             analog: Vec::new(),
             step: QUARTZ as u32,
             is_urgent: false,
@@ -166,7 +240,7 @@ impl Parts {
             changed: 0,
             wants_reset: None,
             said: Vec::new(),
-            twice: Vec::new(),
+            twice: VecDeque::new(),
             line: Vec::new(),
             measured: [(0, 0); 2],
             low_begun: (0, 0),
@@ -229,7 +303,6 @@ impl Parts {
 
     /// Does what is due at a moment.
     pub fn look(&mut self, now: u64, space: &mut Space) {
-        let _ = space;
         for k in 0..due::COUNT {
             if self.due[k] > now {
                 continue;
@@ -242,7 +315,13 @@ impl Parts {
                 due::LOW_GUARD => self.low_guard_bites(now),
                 due::LOW_TIMER => self.low_timer_rings(now),
                 due::SERIAL..due::USB => self.serial_moves(k - due::SERIAL, now),
-                _ => self.usb_moves(now),
+                due::USB => self.usb_moves(now),
+                due::LIGHT => self.light_moves(now),
+                due::PULSES => self.pulses_move(now),
+                due::WIRES => self.wires_move(now),
+                due::BUS => self.bus_moves(now, space),
+                due::VOLTS => self.volts_move(now),
+                _ => self.bridge_moves(now),
             }
         }
         self.next = self.due.iter().copied().min().unwrap_or(u64::MAX);
@@ -296,6 +375,16 @@ impl Parts {
             }
             base::TICKS => self.read_ticks(k, now),
             base::USB => self.read_usb(k, now),
+            base::WIRES => self.read_wires(k),
+            base::PULSES => self.read_pulses(k),
+            base::LIGHT => self.read_light(k, now),
+            base::VOLTS => self.read_volts(k),
+            base::COUNTS => self.read_counts(k),
+            base::BRIDGE => self.read_bridge(k, now),
+            base::BUS => self.read_bus(k),
+            base::CARRIER => self.read_carrier(k),
+            // It is ready at once.
+            base::LONG if k == 0x818 || k == 0x808 => 1,
             base::PINS => self.read_pins(k),
             0x600A_F000 if at >= base::ANALOG => self.read_analog(at - base::ANALOG),
             0x600B_0000..=0x600B_3000 => self.read_low(at, now),
@@ -338,6 +427,18 @@ impl Parts {
                 self.set(at, value);
                 self.see_pins(now);
             }
+            base::WIRES => self.write_wires(k, value, now),
+            base::PULSES => self.write_pulses(k, value, now),
+            base::LIGHT => self.write_light(k, value, now),
+            base::VOLTS => self.write_volts(k, value, now),
+            base::COUNTS => self.write_counts(k, value),
+            base::BRIDGE => self.write_bridge(k, value, now),
+            base::BUS => self.write_bus(k, value, now, space),
+            base::CARRIER => self.write_carrier(k, value, space),
+            base::CIPHER => self.write_cipher(k, value, space),
+            base::DIGEST => self.write_digest(k, value, space),
+            base::LONG => self.write_long(k, value),
+            base::CURVE => self.write_curve(k, value),
             base::PINS => self.write_pins(k, value, now),
             base::CLOCKS => {
                 self.set(at, value);
@@ -417,7 +518,7 @@ fn ticks_of(cycles: f64, hz: f64) -> u64 {
 
 impl Parts {
     /// Begins again. What stays on in sleep keeps its values unless the power was gone.
-    pub fn reset(&mut self, why: u32, now: u64, resets: &[(u32, u32)]) {
+    pub fn reset(&mut self, why: u32, now: u64) {
         self.why = why;
         let is_all = !matches!(
             why,
@@ -440,6 +541,7 @@ impl Parts {
                 self.set(at, 0);
             }
         }
+        let resets = self.resets.clone();
         for (at, value) in resets.iter().filter(|r| !stays(r.0)) {
             self.set(*at, *value);
         }
@@ -456,10 +558,19 @@ impl Parts {
         self.guards = Default::default();
         self.low_guard = Guard::default();
         self.flash = Flash::default();
+        self.carrier = Carrier::default();
+        self.ciphers = Ciphers::default();
+        self.light = Light::default();
+        self.pulses = Pulses::default();
+        self.volts = Volts::default();
+        self.counts = Counts::default();
+        self.bridge = Bridge::default();
         self.measured = [(0, 0); 2];
         self.start_pins(now);
         self.start_strap();
         self.start_serials(now);
+        self.start_wires(now);
+        self.start_bus(now);
         self.start_usb();
         self.start_ticks(now);
         self.feed(0, now);
@@ -496,10 +607,10 @@ impl Parts {
         self.line.push(byte);
         if byte == b'\n' {
             let line = std::mem::take(&mut self.line);
-            if self.twice.len() > 50 {
-                self.twice.remove(0);
+            if self.twice.len() > 2000 {
+                self.twice.pop_front();
             }
-            self.twice.push(line);
+            self.twice.push_back(line);
         }
     }
 }

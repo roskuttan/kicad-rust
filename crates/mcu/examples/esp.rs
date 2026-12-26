@@ -23,7 +23,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::io::stdout().write_all(&esp.said())?;
             match stop {
                 Stop::Time => break,
-                Stop::Sample(..) => {}
+                Stop::Sample(source, _) => {
+                    // Half a volt at the first pin, and a tenth more at each further one.
+                    let volts = match source {
+                        ecad_mcu::Source::Pin(k) => 0.5 + 0.1 * f64::from(k),
+                        _ => 0.0,
+                    };
+                    esp.give(volts / 1.1);
+                }
                 Stop::Pins => {
                     for (k, old) in pins.iter_mut().enumerate().filter(|_| shows) {
                         let new = esp.pin(k);

@@ -29,7 +29,7 @@ const C6: Map = Map {
 /// What Espressif has burnt in, and what the registers hold after a reset.
 struct Burnt {
     rom: Arc<[u8]>,
-    resets: Vec<(u32, u32)>,
+    resets: Arc<[(u32, u32)]>,
 }
 
 fn burnt() -> &'static Burnt {
@@ -69,7 +69,7 @@ impl Esp {
             cpu: Cpu::new(C6.rom, 0, QUARTZ as u32),
             code: Code::default(),
             space: Space::new(C6, burnt.rom.clone(), memory),
-            parts: Parts::new(&burnt.resets),
+            parts: Parts::new(burnt.resets.clone()),
             quartz,
         };
         esp.reset(reset::POWER);
@@ -79,7 +79,7 @@ impl Esp {
     /// Begins again. The time goes on.
     fn reset(&mut self, why: u32) {
         let now = self.cpu.now;
-        self.parts.reset(why, now, &burnt().resets);
+        self.parts.reset(why, now);
         self.space.table = [0; 256];
         self.space.other_table = true;
         if why == reset::POWER {
@@ -171,6 +171,11 @@ impl Esp {
 
     pub fn set_level(&mut self, pin: usize, level: bool) {
         self.parts.set_level(pin, level, self.cpu.now);
+    }
+
+    /// Answers [`Stop::Sample`]: the voltage as a part of what it is compared with.
+    pub fn give(&mut self, part: f64) {
+        self.parts.give(part, self.cpu.now, &mut self.space);
     }
 
     pub fn pin(&self, pin: usize) -> Pin {

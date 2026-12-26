@@ -106,8 +106,26 @@ impl Parts {
         self.set(base::FUSES + 0x44, 0xCAFE_0001);
         self.set(base::FUSES + 0x48, 0xFFFE_0242);
         // Revision 0.2 of the chip, 4 MB of flash not inside.
-        self.set(base::FUSES + 0x50, 2 << 18);
+        self.set(base::FUSES + 0x50, 2 << 18 | 3 << 27);
         self.set(base::FUSES + 0x38, 0x0008_0000);
+        // What the factory measured: for the voltage that all others are made of, and the converter.
+        self.burn(137, 0x50);
+        for k in 0..4 {
+            self.burn(145 + k * 10, 600);
+        }
+        for k in 0..4 {
+            self.burn(k * 32, 0x5A17_0000 | k);
+        }
+    }
+
+    /// Puts a value into the second block, from a bit on.
+    fn burn(&mut self, bit: u32, value: u32) {
+        let at = base::FUSES + 0x5C + bit / 32 * 4;
+        let both = u64::from(value) << (bit % 32);
+        self.set(at, self.get(at) | both as u32);
+        if both >> 32 != 0 {
+            self.set(at + 4, self.get(at + 4) | (both >> 32) as u32);
+        }
     }
 
     // What stays on.
