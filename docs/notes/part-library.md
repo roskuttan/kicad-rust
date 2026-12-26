@@ -17,3 +17,7 @@
 - PR 151: the own folder can hold several libraries besides `My_Parts` (`Store::library(name)`); imported folders of other programs land there.
 - Plan: one place to manage own parts (all own libraries, not only `My_Parts`); more open sources. PR 121: sides with places without a pin (SOT-23 with 3 or 5 pins); 529 of 541 now equal KiCad's. Cannot be made yet: leads of different widths or a wide tab (SOT-223, SOT-89, TO-252).
 - Pictures without a window (`shot`) need the apt package `mesa-vulkan-drivers`.
+
+## Electrical figures
+- `crates/library/data/facts.txt` holds what data sheets say in numbers, one line for each part, in the form that its head explains. `ecad_library::facts(names)` finds the line with the longest start of a name that fits. The field `Figures` of a symbol or footprint has the same form and counts first (`facts_of`), so parts made from a PDF bring their figures along and a person can change them.
+- Only what a sheet says goes there, with the sheet and the page. `ecad-bench` takes its models from it, and calls all other figures not checked.

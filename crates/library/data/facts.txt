@@ -1,0 +1,7 @@
+# Electrical figures of parts, read from the data sheets of their makers. One line for each part:
+#
+# NAME|NAME sheet=MAKER_NUMBER_DATE way=KIND key=LEAST~USUAL~MOST@AMPS#PAGE;...
+#
+# In volts, amperes, ohms, seconds, hertz and degrees. `-` for what the sheet doesn't say, a single
+# number for the usual one. `@` is the current that it holds at, or `@v=5` for something else. Several
+# points of one figure stand behind each other with `;`.
