@@ -771,11 +771,13 @@ impl Ui {
         }
         let lit = self.glide(id, if r.held || r.hovered { 1.0 } else { 0.0 });
         let handle = 6.0;
-        let way = Area::new(area.x + handle, area.y + area.h / 2.0 - 1.5, area.w - 2.0 * handle, 3.0);
+        let way =
+            Area::new(area.x + handle, area.y + area.h / 2.0 - 1.5, area.w - 2.0 * handle, 3.0);
         let x = way.x + way.w * value.clamp(0.0, 1.0);
         self.fill(way, 1.5, theme::CONTROL);
         self.fill(Area { w: x - way.x, ..way }, 1.5, theme::QUIET.mix(theme::TEXT, lit));
-        let knob = Area::new(x - handle, area.y + area.h / 2.0 - handle, 2.0 * handle, 2.0 * handle);
+        let knob =
+            Area::new(x - handle, area.y + area.h / 2.0 - handle, 2.0 * handle, 2.0 * handle);
         self.frame(knob, handle, theme::QUIET.mix(theme::TEXT, lit), theme::PANEL);
         let to = match self.input.pointer.filter(|_| r.held) {
             Some([x, _]) => (x - way.x) / way.w.max(1.0),

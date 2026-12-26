@@ -90,3 +90,9 @@ debug = "line-tables-only"
 
 [profile.dev]
 opt-level = 1
+
+# What people download: small, without anything for debugging.
+[profile.download]
+inherits = "release"
+debug = false
+strip = true
