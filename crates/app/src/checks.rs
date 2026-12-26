@@ -832,10 +832,12 @@ impl App {
                     ui.text(inner.cut_top(STEP), Side::Left, line, body.medium());
                 }
                 if let Some((label, way)) = settles(kind).filter(|_| is_quiet) {
-                    let words = "The board differs from the schematic. The update shows each change first.";
+                    let words =
+                        "The board differs from the schematic. The update shows each change first.";
                     let row = Area::new(at.x + 30.0, y, at.w - 44.0, 1e4);
                     y += ui.paragraph(row, words, STEP, small) + GAP;
-                    let place = Area { h: theme::BUTTON, w: ui.width(label, body) + 20.0, y, ..row };
+                    let place =
+                        Area { h: theme::BUTTON, w: ui.width(label, body) + 20.0, y, ..row };
                     y += theme::BUTTON + GAP;
                     if ui.side_button(&format!("settle {from}"), place, label) {
                         decision = Some(way);

@@ -177,7 +177,8 @@ impl Layouts {
 
     /// Whether the board of this version has its parts where we put all of them.
     pub(crate) fn made(&self, version: usize) -> bool {
-        self.gets_tracks && self.choice.as_ref().is_some_and(|c| c.version == version && !c.is_own())
+        self.gets_tracks
+            && self.choice.as_ref().is_some_and(|c| c.version == version && !c.is_own())
     }
 }
 
@@ -501,9 +502,8 @@ impl App {
 
     /// Whether the tracks of the layout on the board are known, but not on it. Then they come.
     pub(crate) fn take_known_tracks(&mut self) -> bool {
-        let is_known = |c: &mut Choice| {
-            !c.is_own() && !c.with_tracks && c.all[c.chosen].routed.is_some()
-        };
+        let is_known =
+            |c: &mut Choice| !c.is_own() && !c.with_tracks && c.all[c.chosen].routed.is_some();
         let Some(mut choice) = self.layouts.choice.take_if(is_known) else {
             // The router is wanted for this one alone now.
             if let Some(choice) = &mut self.layouts.choice {

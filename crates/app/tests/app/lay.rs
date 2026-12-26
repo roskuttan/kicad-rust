@@ -86,8 +86,7 @@ fn a_new_board_gets_ground_with_its_layout() {
 fn a_board_with_tracks_stays_until_another_is_picked() {
     use ecad_app::document::Document;
     let edge = r#"(gr_rect (start 0 0) (end 100 60) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))"#;
-    let track =
-        r#"(segment (start 9 30) (end 89 30) (width 0.2) (layer "B.Cu") (net "A") (uuid "00000000-0000-0000-0000-000000000001"))"#;
+    let track = r#"(segment (start 9 30) (end 89 30) (width 0.2) (layer "B.Cu") (net "A") (uuid "00000000-0000-0000-0000-000000000001"))"#;
     let text = format!("{}{edge}{track})", &PAIR[..PAIR.len() - 1]);
     let board = ecad_board::Board::parse(&text).unwrap();
     let mut p = Person::at(Document::new("mine.kicad_pcb".into(), board));

@@ -654,7 +654,8 @@ impl App {
         }
         rest.cut_top(8.0);
         let look = self.doc.as_ref().map(|d| Look::new(&d.board));
-        let painted = look.filter(|l| l.has_mask != [false; 2]).map(|l| l.mask[usize::from(!l.has_mask[0])]);
+        let painted =
+            look.filter(|l| l.has_mask != [false; 2]).map(|l| l.mask[usize::from(!l.has_mask[0])]);
         let mut paint = None;
         let mut show = self.depth.show;
         let rows = [
