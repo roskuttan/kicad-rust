@@ -194,6 +194,7 @@ ecad: tools for KiCad boards and schematics
       --over MEASURED.s1p       lays the file of a real analyzer over it
       --picture FILE.svg        what comes back, and the Smith chart
       --to FILE.s1p             as a file that other programs read
+      --antenna MAKER.s1p       what the maker of a bought antenna measured
       --case MM                 a plastic lid so far above the board
       --tolerances              also with insulation that is 5 % off
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic

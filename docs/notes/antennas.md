@@ -1,0 +1,33 @@
+# Antennas and the network analyzer
+
+`ecad vna BOARD` finds the antennas that are made of copper, calculates what a network analyzer would see of them, and names the small parts that match them to 50 Ω. `ecad vna BOARD U1.21 J3.1` does the same for a line between two pads. Files of a real analyzer are laid over it with `--over`.
+
+## How it goes together
+- `ecad-fields`: electromagnetic fields in space, followed through time on a grid (FDTD). Knows nothing of boards. `Flat` makes a grid from flat copper: fine at the antenna and the feed, coarse over the rest of the ground, wide in the air.
+- `ecad-antenna`: `find` says which antennas there are, `Model` turns one with the board around it into a `Flat`. The analyzer is joined to the line 0.8 mm inside the ground; that piece is taken off the answer again.
+- `ecad-vna`: `way` between two pads by the circuit of `ecad-channel`, `radio` for an antenna with the line and parts between it and its chip, `fit` tries all values that are sold (E24) in the places for small parts, with their losses, and keeps those that stay the best when all are 5 % off. `picture` draws the decibels and the Smith chart.
+
+## Choices
+- An antenna is found by the name of its footprint, or as tracks of a radio net that go on for 5 mm without any ground.
+- An antenna to buy has no shape on the board. Its maker's file (`--antenna`) takes the place of the calculation; without one it counts as perfect, and that is said.
+- If there are places for matching parts on the board, values for just those are given. If not, three places beside the antenna are thought of.
+- Copper of other nets near the ground counts as ground, as it is joined to it by its closeness. Holes and gaps smaller than two steps of the grid are closed.
+- Edges of copper lie a third of a step beyond the last line of the grid. Without that, everything rings some percent too low.
+- Copper goes into the grid only where it covers the whole way between two lines, or gaps would be bridged.
+
+## Checked
+- A box of copper rings within 0.03 % of the formula. A strip half a wave long rings 0.3 to 0.7 % below the answer of Hallén's equation, with a resistance within 1 %.
+- The patch of Sheen and others (1990), measured at 7.6 and 18.3 GHz: 7.59 and 18.35 GHz.
+- The meandered antenna of Cypress (AN91445), measured on three sizes of ground: 2.9 % and 0.4 % too low, 2.3 % too high. As a KiCad board through the whole way of `ecad vna`: 2.7 % too low.
+- The inverted F of the same note, where the size of the ground is not given: 2 to 5 % too high.
+- **Bad:** lengths that the note gives for thinner boards. 1.6 mm comes out right (0.6 %), 1.2 and 0.8 mm 2 to 3 % too low, 0.4 mm 12 % too low. Finer grids do not change that. Not explained yet.
+- How deep the match is cannot be compared on small boards: with the analyzer's cable in the calculation, it went from -3 to -28 dB. The cable becomes part of the antenna.
+- Parts that match: against the formulas for an L of two parts.
+
+## Not in it
+How well the antenna radiates (its efficiency and gain), the solder mask (it makes everything ring a little lower), and parts and shields near the antenna. Coils for NFC are not calculated.
+
+## Good to know
+- The time goes into memory, not into arithmetic: about 300 million cells a second on four cores, 15 to 25 s for an antenna at 2.4 GHz. Wider vectors do not help.
+- Voltages are followed until the rest can be told from how they ring (`Run::settle`). Very small numbers are cut to zero, or the processor gets slow.
+- A line that leaves its plane for more than 2 mm is cut there by `Advisor::wiring`, so that each piece has its own impedance.

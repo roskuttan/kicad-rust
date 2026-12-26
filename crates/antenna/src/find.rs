@@ -76,6 +76,9 @@ const LONG: f64 = 5.0;
 /// Tracks without any ground that are longer than this are meant as an antenna, in millimetres.
 const BARE: f64 = 5.0;
 
+/// So near to the middle of a pad, a track that ends there is joined to it, in nanometres.
+const NEAR: f64 = 1.5e6;
+
 const NAMES: [&str; 5] = ["ANTENNA", "_IFA", "MIFA", "PIFA", "ANT_"];
 const PLUGS: [&str; 10] = ["U.FL", "UFL", "IPEX", "MHF", "SMA", "COAX", "MMCX", "MCX", "BNC", "W.FL"];
 
@@ -235,8 +238,15 @@ impl<'a> Ways<'a> {
 /// One that is drawn as a footprint.
 fn from_part(advisor: &Advisor, board: &Board, net: NetId, part: u32) -> Option<Antenna> {
     let wiring = advisor.wiring(board, &[net]);
-    let spot = wiring.joints.iter().find(|j| j.pad.part == part)?.spot;
-    let (feed, own) = Ways::new(&wiring).feed(spot, &HashSet::new())?;
+    let pad = wiring.joints.iter().find(|j| j.pad.part == part)?.spot;
+    let ways = Ways::new(&wiring);
+    let here = wiring.spots[pad];
+    // The track may end beside the pad's middle, and only its round end touches the pad.
+    let far = |i: &usize| wiring.spots[*i].at.distance(here.at);
+    let on_track = |i: &usize| wiring.spots[*i].layer == here.layer && !ways.from(*i).is_empty();
+    let near = (0..wiring.spots.len()).filter(on_track).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+    let spot = if ways.from(pad).is_empty() { Some(near).filter(|n| far(n) < NEAR)? } else { pad };
+    let (feed, own) = ways.feed(spot, &HashSet::new())?;
     Some(Antenna { net, part: Some(part), feed, own, band: names(advisor, board, net), wiring })
 }
 

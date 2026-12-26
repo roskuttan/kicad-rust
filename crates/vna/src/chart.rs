@@ -51,9 +51,9 @@ pub fn picture(title: &str, curves: &[Curve], band: Option<[f64; 2]>) -> String 
         out += &text((a + b) / 2.0, top - 6.0, "middle", QUIET, 12.0, "band");
     }
     for i in 0..=4 {
-        let d = -10.0 * f64::from(i);
+        let d = 0.0 - 10.0 * f64::from(i);
         out += &line([(left, y(d)), (left + wide, y(d))].into_iter(), GRID, 1.0);
-        out += &text(left - 8.0, y(d) + 4.0, "end", QUIET, 12.0, &format!("{d:.0} dB"));
+        out += &text(left - 8.0, y(d) + 4.0, "end", QUIET, 12.0, &format!("{:.0} dB", d + 0.0));
     }
     // Round steps, about six of them.
     let rough = (most - low) / 6.0;

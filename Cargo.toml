@@ -101,6 +101,10 @@ debug = "line-tables-only"
 opt-level = 1
 
 # What people download: small, without anything for debugging.
+# Its tests follow fields for thousands of steps.
+[profile.dev.package.ecad-fields]
+opt-level = 3
+
 [profile.download]
 inherits = "release"
 debug = false

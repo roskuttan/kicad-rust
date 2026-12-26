@@ -54,6 +54,9 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `classes` | Finds the fast signals of a board, works out width and gap of their tracks on each layer and which are equally long, and writes net classes, tuning profiles and rules |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
 | `wave` | Lines, holes and parts as a network at each frequency: scattering (Touchstone files too), loss, crosstalk between lines, and the eye at the end |
+| `fields` | Electromagnetic fields in space, followed through time, for antennas |
+| `antenna` | Antennas made of the copper of a board, and what a network analyzer would see of them |
+| `vna` | A network analyzer for boards that are not built yet, and the small parts that match an antenna |
 | `channel` | Fast signals of a finished board as such networks: what each receiver sees, whether that is enough, why, and what would make it better |
 | `import` | What designs of other programs become: one model, one writer and a report of what differs, for all formats |
 | `altium` | Reads designs of Altium Designer: boards, schematics and whole projects |
@@ -80,6 +83,7 @@ cargo run --release -p ecad-cli -- live board.kicad_pcb press SW1 wait 0.1   # w
 cargo run --release -p ecad-cli -- layers project.kicad_sch   # which layers its board needs, and why
 cargo run --release -p ecad-cli -- signals board.kicad_pcb   # widths and lengths of fast signals, and why
 cargo run --release -p ecad-cli -- eye board.kicad_pcb   # what receivers see of fast signals, and what would help
+cargo run --release -p ecad-cli -- vna board.kicad_pcb   # what a network analyzer would see of the antennas, and what matches them
 cargo run --release -p ecad-cli -- roles board.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb -o placed.kicad_pcb
 cargo run --release -p ecad-cli -- arrange board.kicad_pcb --route -o routed.kicad_pcb

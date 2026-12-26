@@ -66,7 +66,7 @@ pub fn board(size: [f64; 2], kind: Kind, more: &str) -> String {
         // Upwards, and then along the upper edge.
         Kind::Tracks => track(x, 7.0, x, 2.0, 0.5) + &track(x, 2.0, x - 20.0, 2.0, 0.5),
         Kind::Bought => format!(
-            r#"(footprint "RF_Antenna:Johanson_2450AT18x100" (layer "F.Cu") (at {x} 5) {}
+            r#"(footprint "RF_Antenna:Johanson_2450AT18x100" (layer "F.Cu") (at {x} 6.6) {}
             (pad "1" smd rect (at 0 0) (size 0.8 1.2) (layers "F.Cu") (net "/ANT"))
             (pad "2" smd rect (at -3 0) (size 0.8 1.2) (layers "F.Cu") (net "")))"#,
             property("AE1", "2450AT18A100"),
@@ -106,5 +106,84 @@ pub fn board(size: [f64; 2], kind: Kind, more: &str) -> String {
         zone("In1.Cu", &[&whole]),
         zone("In2.Cu", &[&whole]),
         zone("B.Cu", &[&whole]),
+    )
+}
+
+/// The meandered antenna that Cypress built and measured on 26 by 20 mm (AN91445, figures 10 and 15). Its
+/// best match was at 2.335 GHz. Sizes in the drawing are in mils, and those of the board are taken off the
+/// photograph.
+pub fn measured() -> String {
+    let (w, h, x, edge) = (26.0, 20.0, 11.5, 7.5);
+    let mil = |v: f64| v * 0.0254;
+    let rectangles = [
+        [0, 0, 20, 280], [0, 260, 65, 280], [45, 110, 65, 280], [45, 110, 110, 130], [90, 110, 110, 280],
+        [90, 260, 155, 280], [135, 110, 155, 280], [135, 110, 200, 130], [180, 110, 200, 280], [180, 260, 245, 280],
+        [225, 110, 245, 280], [225, 110, 290, 130], [20, 30, 293, 50], [270, 110, 290, 280], [270, 260, 435, 280],
+    ];
+    let shapes: String = rectangles
+        .iter()
+        .map(|r| {
+            let [a, b, c, d] = r.map(|v| mil(f64::from(v)));
+            format!(
+                r#"(fp_poly (pts (xy {a} {}) (xy {c} {}) (xy {c} {}) (xy {a} {})) (stroke (width 0) (type solid)) (fill yes) (layer "F.Cu"))"#,
+                -b, -b, -d, -d
+            )
+        })
+        .collect();
+    // The line in the ground of the front, with 12 mils on both sides.
+    let middle = x + mil(10.0);
+    let (a, b) = (middle - mil(32.5 + 12.0), middle + mil(32.5 + 12.0));
+    let end = edge + mil(200.0);
+    let corner = x + mil(62.0);
+    let zone = |layer: &str, fills: &[String]| {
+        let fills: String =
+            fills.iter().map(|f| format!(r#"(filled_polygon (layer "{layer}") (pts {}))"#, points(f))).collect();
+        format!(
+            r#"(zone (net "GND") (layer "{layer}") (hatch edge 0.5) (connect_pads (clearance 0.2)) (min_thickness 0.2)
+            (fill yes) (polygon (pts {})) {fills})"#,
+            points(&format!("0 0 {w} 0 {w} {h} 0 {h}"))
+        )
+    };
+    let box_of = |x0: f64, y0: f64, x1: f64, y1: f64| format!("{x0} {y0} {x1} {y0} {x1} {y1} {x0} {y1}");
+    let front = [box_of(0.0, edge, a, h), box_of(b, edge, w, h), box_of(a - 0.1, end + 1.6, b + 0.1, h)];
+    let back = [box_of(0.0, edge, w, h), box_of(corner, edge - mil(60.0), w, edge + 0.1)];
+    let mut vias = String::new();
+    let mut via = |x: f64, y: f64| {
+        vias += &format!(r#"(via (at {x} {y}) (size 0.5) (drill 0.25) (layers "F.Cu" "B.Cu") (net "GND"))"#);
+    };
+    // The way to ground of the antenna, and those that keep the two sides together.
+    via(x + mil(283.0), edge - mil(40.0));
+    for i in 0..24 {
+        let at = 0.7 + f64::from(i) * 1.07;
+        if at < a - 0.35 || at > b + 0.35 {
+            for y in [0.45, 2.5, 4.5, 6.6, 8.6, 10.6] {
+                via(at, edge + y);
+            }
+        }
+    }
+    format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (general (thickness 1.6))
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user) (25 "Edge.Cuts" user))
+        (setup (stackup
+            (layer "F.Cu" (type "copper") (thickness 0.035))
+            (layer "dielectric 1" (type "core") (thickness 1.5) (epsilon_r 4.3) (loss_tangent 0.02))
+            (layer "B.Cu" (type "copper") (thickness 0.035))))
+        (gr_rect (start 0 0) (end {w} {h}) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+        (footprint "RF_Antenna:Cypress_MIFA" (layer "F.Cu") (at {x} {edge})
+            (property "Reference" "AE1" (at 0 0) (layer "F.SilkS")) (property "Value" "2.4 GHz" (at 0 0) (layer "F.Fab"))
+            {shapes}
+            (pad "1" connect rect (at {} 0) (size 0.508 0.5) (layers "F.Cu") (net "/ANT")))
+        (footprint "Package_DFN:QFN-32" (layer "F.Cu") (at {middle} {end})
+            (property "Reference" "U1" (at 0 0) (layer "F.SilkS")) (property "Value" "CYBL10162" (at 0 0) (layer "F.Fab"))
+            (pad "1" smd rect (at 0 0) (size 0.3 0.6) (layers "F.Cu") (net "/ANT") (pinfunction "ANT") (pintype "bidirectional"))
+            (pad "2" smd rect (at 3 1) (size 0.3 0.6) (layers "F.Cu") (net "GND") (pinfunction "GND") (pintype "power_in"))
+            (pad "3" smd rect (at -3 1) (size 0.3 0.6) (layers "F.Cu") (net "GND") (pinfunction "GND") (pintype "power_in")))
+        (segment (start {middle} {end}) (end {middle} {}) (width {}) (layer "F.Cu") (net "/ANT"))
+        {vias}{}{})"#,
+        mil(10.0),
+        edge + 0.4,
+        mil(65.0),
+        zone("F.Cu", &front),
+        zone("B.Cu", &back),
     )
 }
