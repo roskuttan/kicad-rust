@@ -42,7 +42,8 @@ Impedances lie between those that AMD (UG863), TI (SPRAD06C), NXP (AN5097) and I
 - StickHub made from its schematic with and without this: all 140 connections laid and no rule broken both times. With it the four USB pairs have the width for 90 Ω as a rule that KiCad checks too. CM5_MINIMA_3 and RoyalBlue54L come with classes for their pairs that people chose, so nothing changes there.
 
 ## Loss (`loss.rs` in `ecad-signal`)
-- Copper: Wheeler's rule, two more solutions with all surfaces moved by a hundredth of the thickness. It agrees within 1 % with the square of the current added up over tracks and plane (at 4 times finer pieces), and within 1.3 % with Pozar's example 3.5. Insulation: each material changed by 2 % in turn; 0.3 % off that example.
+- Copper: Wheeler's rule, two more solutions with all surfaces moved by a hundredth of the thickness. It agrees within 1 % with the square of the current added up over tracks and plane (at 4 times finer pieces), and within 1.3 % with Pozar's example 3.5. Insulation: the materials of each loss tangent changed by 2 % in turn; 0.3 % off that example.
+- What becomes of a signal on the way: [signal-eyes](signal-eyes.md).
 
 ## Good to know
 - The router takes one width for all layers yet, the widest. On boards of four layers with planes inside that is right; with tracks inside, lines there have about 10 Ω too little.

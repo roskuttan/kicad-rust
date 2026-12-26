@@ -45,11 +45,17 @@ pub(crate) struct Shaping {
     /// How many square millimetres the board has now, and its parts need.
     has: f64,
     needs: f64,
+    /// How tall parts may be on the front and on the back, in millimetres.
+    heights: [Option<f64>; 2],
     /// The size that is typed.
     typing: Option<(usize, Line)>,
     /// The drawing that the shape is taken from.
     plan: Option<Box<Planned>>,
 }
+
+/// The sizes that are heights begin with this number, the front first.
+const HEIGHTS: usize = 10;
+const ANY: &str = "any";
 
 /// What was pressed in the panel.
 enum Pressed {
@@ -97,6 +103,12 @@ fn area_of(mm2: f64, unit: Unit) -> String {
     if v < 10.0 { format!("{v:.1} {name}") } else { format!("{v:.0} {name}") }
 }
 
+/// How tall parts may be on both sides of the whole board.
+fn heights(board: &Board) -> [Option<f64>; 2] {
+    let all = ecad_arrange::tall::limits(board);
+    [0, 1].map(|side| all.iter().find(|l| l.side == side && l.area.is_none()).map(|l| l.mm))
+}
+
 impl App {
     /// How large the board is, and how much of that its parts need.
     pub(crate) fn why_so_large(&self, board: &Board) -> String {
@@ -141,6 +153,7 @@ impl Shaping {
             bottom: None,
             has,
             needs,
+            heights: heights(board),
             typing: None,
             plan: None,
         };
@@ -212,6 +225,12 @@ impl Shaping {
             (None, Some(form)) => rows(form.kind()),
             _ => &[],
         }
+    }
+
+    /// The fields one can type in, in their order.
+    fn fields(&self) -> Vec<usize> {
+        let sizes = self.rows().iter().flat_map(|r| r.1.iter().copied());
+        sizes.chain([HEIGHTS, HEIGHTS + 1]).collect()
     }
 
     /// Changes one of the sizes, or says why that cannot be.
@@ -373,8 +392,14 @@ impl App {
     pub(crate) fn type_size(&mut self, size: usize) {
         let unit = self.unit;
         let Some(s) = self.shaping_mut() else { return };
-        let Some(now) = s.sizes().get(size).copied() else { return };
-        s.typing = Some((size, Line::new(unit.length(f64::from(now)))));
+        let now = match size.checked_sub(HEIGHTS) {
+            Some(side) => s.heights[side].map(|mm| mm * f64::from(MM)),
+            None => match s.sizes().get(size) {
+                Some(now) => Some(f64::from(*now)),
+                None => return,
+            },
+        };
+        s.typing = Some((size, Line::new(now.map_or(String::new(), |now| unit.length(now)))));
     }
 
     /// Hands what was typed to the field.
@@ -398,10 +423,12 @@ impl App {
                 Key::Enter => drop(self.settle_size()),
                 Key::Tab => {
                     if self.settle_size() {
-                        let rows = self.shaping().map_or(&[][..], Shaping::rows);
-                        let count = rows.iter().map(|r| r.1.len()).sum::<usize>().max(1);
-                        let next = if mods.shift { size + count - 1 } else { size + 1 };
-                        self.type_size(next % count);
+                        let all = self.shaping().map_or(Vec::new(), Shaping::fields);
+                        let at = all.iter().position(|f| *f == size).unwrap_or(0);
+                        let step = if mods.shift { all.len().max(1) - 1 } else { 1 };
+                        if let Some(next) = all.get((at + step) % all.len().max(1)) {
+                            self.type_size(*next);
+                        }
                     }
                 }
                 key => {
@@ -418,8 +445,11 @@ impl App {
         let unit = self.unit;
         let Some(s) = self.shaping_mut() else { return true };
         let Some((size, line)) = &s.typing else { return true };
-        let (words, size) = (line.text().trim(), *size);
-        let new = match measure::length(words, unit) {
+        let (words, size) = (line.text().trim().to_owned(), *size);
+        if let Some(side) = size.checked_sub(HEIGHTS) {
+            return self.limit_height(side, &words);
+        }
+        let new = match measure::length(&words, unit) {
             Some(to) => s.set(size, to),
             None => Err(format!("\u{201c}{words}\u{201d} is not a length, such as 25.4 mm")),
         };
@@ -433,6 +463,50 @@ impl App {
                 false
             }
         }
+    }
+
+    /// Says how tall parts may be on one side. The project keeps it, not the board.
+    fn limit_height(&mut self, side: usize, words: &str) -> bool {
+        let new = match words {
+            "" | ANY => None,
+            words => match measure::length(words, self.unit) {
+                Some(to) if to > 0 => Some(f64::from(to) / f64::from(MM)),
+                _ => {
+                    self.tell(
+                        format!("\u{201c}{words}\u{201d} is not a height, such as 5 mm"),
+                        true,
+                    );
+                    return false;
+                }
+            },
+        };
+        let Some(s) = self.shaping_mut() else { return true };
+        s.typing = None;
+        if s.heights[side] == new {
+            return true;
+        }
+        if self.refuses() {
+            return true;
+        }
+        let Some(doc) = &self.doc else { return true };
+        if let Err(e) = ecad_arrange::tall::limit(&doc.board.path, side, new) {
+            self.tell(format!("The project file could not be written: {e}"), true);
+            return true;
+        }
+        let count = ecad_arrange::tall::too_tall(&doc.board).len();
+        let keys = self.keys_for(Command::Arrange);
+        let text = match (new, count) {
+            (None, _) => "Parts may be as tall as they are".to_owned(),
+            (_, 0) => "All parts are low enough. New places keep to that too".to_owned(),
+            (_, 1) => format!("1 part is too tall where it is. {keys} places all anew"),
+            (_, n) => format!("{n} parts are too tall where they are. {keys} places all anew"),
+        };
+        if let Some(s) = self.shaping_mut() {
+            s.heights[side] = new;
+        }
+        self.check_again();
+        self.tell(text, count > 0 && new.is_some());
+        true
     }
 
     /// Gives the board the shape that is shown.
@@ -573,8 +647,18 @@ impl App {
                 }
             }
         }
+        rest.cut_top(4.0);
+        for (side, label) in ["Height on the front", "Height on the back"].iter().enumerate() {
+            let mut row = rest.cut_top(theme::BUTTON + 2.0).inset(theme::PADDING, 1.0);
+            fields.push((HEIGHTS + side, row.cut_right(FIELD)));
+            ui.text(row, Side::Left, label, QUIET);
+        }
         for (i, field) in fields {
-            let size = sizes[i];
+            let (now, style) = match i.checked_sub(HEIGHTS).map(|side| s.heights[side]) {
+                Some(None) => (ANY.to_owned(), QUIET),
+                Some(Some(mm)) => (unit.length(mm * f64::from(MM)), BODY),
+                None => (unit.length(f64::from(sizes[i])), BODY),
+            };
             let r = ui.sense(id(("board size", i)), field);
             let types = s.typing.as_mut().filter(|t| t.0 == i);
             let edge = if types.is_some() { ui.light } else { theme::CONTROL };
@@ -584,7 +668,7 @@ impl App {
                 is_in_field = r.hovered;
                 ui.typed(id("board size typed"), inner, line, 20.0, BODY);
             } else {
-                ui.text(inner, Side::Left, &unit.length(f64::from(size)), BODY);
+                ui.text(inner, Side::Left, &now, style);
                 if r.clicked {
                     pressed = Some(Pressed::Type(i));
                 }

@@ -15,7 +15,7 @@ const SMALL: &str = r#"(footprint "Small" (version 20240108) (generator "test") 
   (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste"))
   (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu" "F.Mask" "F.Paste")))"#;
 
-fn library(dir: &Path) {
+pub fn library(dir: &Path) {
     let folder = dir.join("Parts.pretty");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("Small.kicad_mod"), SMALL).unwrap();
@@ -186,7 +186,7 @@ fn a_footprint_is_changed_on_the_board_and_the_schematic_follows() {
 }
 
 /// Gives all parts of the test's schematic a footprint.
-fn gives_footprints(p: &mut Person) {
+pub fn gives_footprints(p: &mut Person) {
     for (sheet, x, y) in [("Root", 50.8, 50.8), ("Root", 76.2, 50.8), ("Power", 50.8, 101.6)] {
         if p.sheet() != sheet {
             p.app.run(Command::NextSheet);

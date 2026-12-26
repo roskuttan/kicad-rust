@@ -94,6 +94,8 @@ impl Bench<'_> {
         notes.extend(self.warm_note(&runs.most, body, &runs.warmth));
         notes.extend(runs.story.iter().flat_map(|story| self.story_notes(story)));
         notes.extend(self.noise_notes(&runs.noise));
+        // What can kill comes first.
+        notes.splice(0..0, self.mains_note());
         notes
     }
 
@@ -104,6 +106,7 @@ impl Bench<'_> {
             part: i.part,
             volts: i.volts,
             is_guess: i.is_guess,
+            is_mains: i.is_mains,
             amps: -runs.most.amps[i.element][0],
         });
         fed.filter(|f| f.amps.abs() > USED).collect()
@@ -138,6 +141,7 @@ pub struct Fed {
     pub part: Option<u32>,
     pub volts: f64,
     pub is_guess: bool,
+    pub is_mains: bool,
     /// At most.
     pub amps: f64,
 }

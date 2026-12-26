@@ -506,6 +506,7 @@ impl App {
             let route = m.route();
             return self.commit(label, &route, |new| route.copy.then_some(new));
         }
+        let held = if m.copy { Vec::new() } else { self.held(&m.nodes) };
         self.change(label, |e| {
             m.followers.apply(e, &m.way())?;
             let copies = if m.copy { Some(e.duplicate(&m.nodes)?) } else { None };
@@ -515,6 +516,7 @@ impl App {
             m.way().apply(e, copies.as_deref().unwrap_or(&m.nodes))?;
             Ok(copies)
         });
+        self.keep_up(label, held);
     }
 
     /// Makes a change that was tried out, and says what it did to the nets. `chosen` gives what
@@ -726,6 +728,7 @@ impl App {
                 }
                 self.behind |= self.on_schematic();
                 self.go_along(&label, back);
+                self.places_go_along(&label, back);
                 self.after_change();
                 self.copper_is_back(unsure);
                 self.tell(format!("{word}: {label}"), false);
