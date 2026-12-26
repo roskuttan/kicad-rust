@@ -433,6 +433,13 @@ impl Core {
         }
     }
 
+    /// Which one of several on a board it is.
+    pub fn be_one_of(&mut self, number: u32) {
+        if let Core::Esp(a) = self {
+            a.be_one_of(number);
+        }
+    }
+
     pub fn has_radio(&self) -> bool {
         matches!(self, Core::Esp(_))
     }

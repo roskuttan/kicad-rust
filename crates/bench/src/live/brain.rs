@@ -57,6 +57,8 @@ pub(crate) struct Brain {
     pub core: Option<Core>,
     /// No other processor is on the board, so nothing comes as a surprise.
     pub is_alone: bool,
+    /// Which one it is on the board.
+    pub number: u32,
 }
 
 /// A program that runs.
@@ -113,6 +115,7 @@ impl Brain {
         let all = joints.chain(self.tied.iter().map(|t| t.0));
         let watched = all.fold(0, |all, pin| all | 1u128 << pin);
         let mut core = self.chip.start(firmware, self.quartz)?;
+        core.be_one_of(self.number);
         for j in &self.joints {
             core.set_level(j.pin, j.sense.is_high);
         }

@@ -86,7 +86,9 @@ struct Names {
 fn instead(bytes: Vec<u8>, old: &str, new: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut rest = &bytes[..];
-    while let Some(at) = rest.windows(old.len()).position(|w| w.eq_ignore_ascii_case(old.as_bytes())) {
+    while let Some(at) =
+        rest.windows(old.len()).position(|w| w.eq_ignore_ascii_case(old.as_bytes()))
+    {
         out.extend(&rest[..at]);
         out.extend(new.as_bytes());
         rest = &rest[at + old.len()..];
@@ -101,9 +103,12 @@ fn instead(bytes: Vec<u8>, old: &str, new: &str) -> Vec<u8> {
 impl Names {
     /// Changes what a browser asks for.
     fn inwards(&self, bytes: Vec<u8>) -> Vec<u8> {
-        ["\r\nHost: ", "\r\nOrigin: http://", "\r\nReferer: http://"].iter().fold(bytes, |b, head| {
-            instead(b, &format!("{head}{}", self.outside), &format!("{head}{}", self.board))
-        })
+        ["\r\nHost: ", "\r\nOrigin: http://", "\r\nReferer: http://"].iter().fold(
+            bytes,
+            |b, head| {
+                instead(b, &format!("{head}{}", self.outside), &format!("{head}{}", self.board))
+            },
+        )
     }
 
     /// Changes where the board sends it.
@@ -726,7 +731,10 @@ impl Net {
                 let mut socket = Net::socket();
                 self.port = (self.port + 1) % 16_000;
                 let to = IpEndpoint::new(IpAddress::Ipv4(home.address), 80);
-                let from = IpEndpoint::new(IpAddress::Ipv4(home.beside.unwrap_or(COMPUTER)), 49_152 + self.port);
+                let from = IpEndpoint::new(
+                    IpAddress::Ipv4(home.beside.unwrap_or(COMPUTER)),
+                    49_152 + self.port,
+                );
                 if socket.connect(self.face.context(), to, from).is_ok() {
                     let socket = self.sockets.add(socket);
                     self.lines.push(Line {

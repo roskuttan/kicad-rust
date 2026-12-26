@@ -32,9 +32,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             esp.catch(frame);
         }
-        if has("phone") && world.phone.step().is_none() && let Some(open) = world.phone.open.first() {
+        if has("phone")
+            && world.phone.step().is_none()
+            && let Some(open) = world.phone.open.first()
+        {
             let (mac, words) = (open.mac, esp.passwords(&open.name));
-            eprintln!("The phone joins {}, passwords {words:?}", String::from_utf8_lossy(&open.name));
+            eprintln!(
+                "The phone joins {}, passwords {words:?}",
+                String::from_utf8_lossy(&open.name)
+            );
             world.phone.join(Some(mac), words, until);
         }
         esp.meet(world.macs().collect());

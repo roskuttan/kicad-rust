@@ -213,6 +213,8 @@ pub struct Parts {
     asked_analog: radio::Asked,
     /// What it has turned on that isn't simulated, bit by bit.
     missing: u32,
+    /// Which one of several chips it is.
+    number: u32,
     is_strapped: bool,
 }
 
@@ -265,6 +267,7 @@ impl Parts {
             asked: Default::default(),
             asked_analog: Default::default(),
             missing: 0,
+            number: 0,
             is_strapped: false,
         };
         parts.burn_fuses();

@@ -351,8 +351,7 @@ impl Phone {
         let has_proof = message.info & KeyMessage::PROOF != 0;
         let answer = |info: u16, nonce: [u8; 32], data: Vec<u8>, pair: &Pair| {
             let info = info | KeyMessage::PROOF;
-            let message =
-                KeyMessage { info, count: message.count, nonce, proof: [0; 16], data };
+            let message = KeyMessage { info, count: message.count, nonce, proof: [0; 16], data };
             let bytes = message.write(Some(&pair.proves));
             [&link.to[..], &PHONE, &KEYS.to_be_bytes(), &bytes].concat()
         };
@@ -371,7 +370,9 @@ impl Phone {
             // Fields that begin with 221, a length, and a number for what they are: 1 is the key for all.
             let mut rest = &data[..];
             while let [0xDD, len, others @ ..] | [_, len, others @ ..] = rest {
-                let Some((this, others)) = others.split_at_checked(usize::from(*len)) else { break };
+                let Some((this, others)) = others.split_at_checked(usize::from(*len)) else {
+                    break;
+                };
                 if this.starts_with(&[0, 0x0F, 0xAC, 1]) && this.len() >= 22 {
                     link.group = this[6..22].try_into().ok();
                 }

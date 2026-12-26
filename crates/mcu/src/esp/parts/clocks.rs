@@ -154,9 +154,15 @@ impl Parts {
 
     // What is burnt in.
 
+    /// Each of several chips has an address of its own, with three more after it for its other radios.
+    pub fn be_one_of(&mut self, number: u32) {
+        self.number = number;
+        self.set(base::FUSES + 0x44, 0xCAFE_0001 + number * 4);
+    }
+
     pub(super) fn burn_fuses(&mut self) {
         // An address of its own that nobody has: the second bit says that nobody gave it out.
-        self.set(base::FUSES + 0x44, 0xCAFE_0001);
+        self.be_one_of(self.number);
         self.set(base::FUSES + 0x48, 0xFFFE_0242);
         // Revision 0.2 of the chip, 4 MB of flash not inside.
         self.set(base::FUSES + 0x50, 2 << 18 | 3 << 27);

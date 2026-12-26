@@ -55,7 +55,10 @@ pub enum Visit {
     Comes,
     /// The password wasn't found in the program.
     Wrong,
-    In { address: Ipv4Addr, page: Option<u16> },
+    In {
+        address: Ipv4Addr,
+        page: Option<u16>,
+    },
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -84,7 +87,9 @@ fn visit(world: &World, open: &Open) -> Visit {
         None if open.is_new => Visit::Never,
         None => Visit::Not,
         Some(Step::Wrong) => Visit::Wrong,
-        Some(Step::Joined) => home().map_or(Visit::Comes, |h| Visit::In { address: h.address, page: h.page }),
+        Some(Step::Joined) => {
+            home().map_or(Visit::Comes, |h| Visit::In { address: h.address, page: h.page })
+        }
         Some(_) => Visit::Comes,
     }
 }
@@ -153,7 +158,11 @@ impl Live {
                 Joins::Not(own().find_map(|t| t.looks_for.clone()))
             };
             let open = world.phone.open.iter().find(|o| own().any(|t| t.mac == o.mac));
-            Wireless { part, does, own: open.map(|o| Own { name: shown(&o.name), visit: visit(world, o) }) }
+            Wireless {
+                part,
+                does,
+                own: open.map(|o| Own { name: shown(&o.name), visit: visit(world, o) }),
+            }
         };
         brains.map(|b| of(b.part)).collect()
     }

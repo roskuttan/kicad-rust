@@ -116,7 +116,8 @@ impl Router {
 
     /// Takes other settings. With another name or password the networks begin anew.
     pub fn set(&mut self, settings: Settings) {
-        let is_same = settings.name == self.settings.name && settings.password == self.settings.password;
+        let is_same =
+            settings.name == self.settings.name && settings.password == self.settings.password;
         self.settings.has_internet = settings.has_internet;
         if !is_same {
             let Router { beats, next, free, chance, .. } = *self;

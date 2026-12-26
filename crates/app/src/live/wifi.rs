@@ -107,7 +107,15 @@ impl Live {
     }
 
     /// A network that the program opens, and the way to its web page.
-    fn own_network(&mut self, ui: &mut Ui, at: Area, y: &mut f32, part: u32, name: &str, own: &Own) {
+    fn own_network(
+        &mut self,
+        ui: &mut Ui,
+        at: Area,
+        y: &mut f32,
+        part: u32,
+        name: &str,
+        own: &Own,
+    ) {
         let words = match own.visit {
             Visit::Never => format!(
                 "The program opens a network of its own, {}. It only lets in who can do WPA3, and that \

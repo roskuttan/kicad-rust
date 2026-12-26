@@ -273,7 +273,7 @@ impl Parts {
         let is_group = bytes[4] & 1 != 0;
         let has_group = word(MAC + 4) >> 31 != 0;
         let from = if bytes[1] & 3 == 2 { &bytes[10..16] } else { &bytes[16..22] };
-        own || is_group && (!has_group || is(word(MAC), word(MAC + 4), from))
+        own || is_group && (!has_group || from == [0xFF; 6] || is(word(MAC), word(MAC + 4), from))
     }
 
     /// Puts a frame that came in the next buffer.
