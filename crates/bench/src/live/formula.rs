@@ -76,11 +76,31 @@ mod tests {
     #[test]
     fn pins_find_their_places() {
         let pin = |name: &str| ["+", "-", "REF"].iter().position(|p| *p == name);
-        let of = |text| read(text, &Places { by: &[('K', 50.0)], is_used: &|p| p != 2, pin: &pin, meter: &|_| Some(0) });
+        let of = |text| {
+            read(
+                text,
+                &Places {
+                    by: &[('K', 50.0)],
+                    is_used: &|p| p != 2,
+                    pin: &pin,
+                    meter: &|_| Some(0),
+                },
+            )
+        };
         let text = |t: &str| Bit::Text(t.to_owned());
         assert_eq!(
             of("{K}*([+]-[-])+[REF=1.5]").unwrap(),
-            [text("(5e1)"), text("*("), Bit::Pin(0), text("-"), Bit::Pin(1), text(")+"), text("("), text("1.5"), text(")")]
+            [
+                text("(5e1)"),
+                text("*("),
+                Bit::Pin(0),
+                text("-"),
+                Bit::Pin(1),
+                text(")+"),
+                text("("),
+                text("1.5"),
+                text(")")
+            ]
         );
         assert_eq!(of("2*i[+]-{a}").unwrap(), [text("2*"), Bit::Amps(0), text("-"), Bit::Meter(0)]);
         assert_eq!(of("[OTHER=mid]").unwrap(), [text("("), Bit::High, text("/2"), text(")")]);

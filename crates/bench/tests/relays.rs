@@ -25,7 +25,8 @@ impl Table {
     /// Presses the nth button for a while, and tells which contact has power then and afterwards.
     fn press(&mut self, nth: usize) -> [(bool, bool); 2] {
         let hands = self.live.hands();
-        let own = (0..hands.len()).filter(|k| hands[*k].part.is_some_and(|_| hands[*k].value == 0.0));
+        let own =
+            (0..hands.len()).filter(|k| hands[*k].part.is_some_and(|_| hands[*k].value == 0.0));
         let hand = own.collect::<Vec<_>>()[nth];
         self.live.set(hand, 1.0);
         self.run(0.02);
@@ -44,8 +45,12 @@ const REST: (bool, bool) = (true, false);
 const WORK: (bool, bool) = (false, true);
 
 fn with(relay: String, others: &[String]) -> Table {
-    let mut all =
-        vec![plug("12V"), relay, resistor("R1", "1k", "/REST", "GND"), resistor("R2", "1k", "/WORK", "GND")];
+    let mut all = vec![
+        plug("12V"),
+        relay,
+        resistor("R1", "1k", "/REST", "GND"),
+        resistor("R2", "1k", "/WORK", "GND"),
+    ];
     all.extend_from_slice(others);
     let mut table = Table::new(&all);
     table.run(0.02);
@@ -108,8 +113,11 @@ fn power_goes_through_a_current_sensor() {
         ("7", "/OUT", "VIOUT", "output"),
         ("8", "+5V", "VCC", "power_in"),
     ];
-    let regulator =
-        [("1", "GND", "GND", "power_in"), ("2", "+5V", "VO", "power_out"), ("3", "+12V", "VI", "power_in")];
+    let regulator = [
+        ("1", "GND", "GND", "power_in"),
+        ("2", "+5V", "VO", "power_out"),
+        ("3", "+12V", "VI", "power_in"),
+    ];
     let mut t = Table::new(&[
         plug("12V"),
         part("Package_TO_SOT_SMD:SOT-223-3", "U2", "AMS1117-5.0", &regulator),

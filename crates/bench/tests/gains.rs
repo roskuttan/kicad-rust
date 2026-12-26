@@ -47,7 +47,9 @@ impl Table {
 /// Half an ampere through 50 mΩ, and the gain that the name tells.
 #[test]
 fn shunts_are_amplified_as_their_names_tell() {
-    for (value, gain) in [("INA180A1", 20.0), ("INA180A2IDBVR", 50.0), ("INA180A3", 100.0), ("INA180", 20.0)] {
+    for (value, gain) in
+        [("INA180A1", 20.0), ("INA180A2IDBVR", 50.0), ("INA180A3", 100.0), ("INA180", 20.0)]
+    {
         let mut t = Table::new(&[
             plug("5V"),
             capacitor("C1", "10uF", "+5V"),
@@ -133,7 +135,10 @@ fn a_hall_sensor_measures_a_current() {
     let mut t = Table::new(&[
         plug("5V"),
         capacitor("C1", "10uF", "+5V"),
-        chip("ACS712ELCTR-05B-T", "1 IP+=+5V,2 IP+=+5V,3 IP-=/LOAD,4 IP-=/LOAD,5 GND=GND,6 FILTER=/F,7 VIOUT=/OUT,8 VCC=+5V"),
+        chip(
+            "ACS712ELCTR-05B-T",
+            "1 IP+=+5V,2 IP+=+5V,3 IP-=/LOAD,4 IP-=/LOAD,5 GND=GND,6 FILTER=/F,7 VIOUT=/OUT,8 VCC=+5V",
+        ),
         resistor("R1", "5", "/LOAD", "GND"),
         capacitor("C2", "1nF", "/F"),
         resistor("R2", "10k", "/OUT", "GND"),

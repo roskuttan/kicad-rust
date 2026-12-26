@@ -89,9 +89,13 @@ fn find<'t>(names: &'t str, name: &str) -> Option<&'t str> {
     let fits = |at: usize| {
         let is_edge = at == 0 || !bytes[at - 1].is_ascii_alphanumeric() && bytes[at - 1] != b'.';
         let is_same = |(w, n): (&u8, u8)| *w == n || n == b'#' && w.is_ascii_digit();
-        is_edge && bytes.len() >= at + name.len() && bytes[at..].iter().zip(name.bytes()).all(is_same)
+        is_edge
+            && bytes.len() >= at + name.len()
+            && bytes[at..].iter().zip(name.bytes()).all(is_same)
     };
-    (0..bytes.len()).find(|&at| names.is_char_boundary(at) && fits(at)).and_then(|at| names.get(at + name.find('#').unwrap_or(name.len())..))
+    (0..bytes.len())
+        .find(|&at| names.is_char_boundary(at) && fits(at))
+        .and_then(|at| names.get(at + name.find('#').unwrap_or(name.len())..))
 }
 
 /// The voltage in a name: `12VDC`, `DC5`, or a usual one behind the name of a family, as in
