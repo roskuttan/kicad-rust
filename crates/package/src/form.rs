@@ -307,13 +307,14 @@ impl Form {
             Ok(n / 2)
         };
         // Places without a pin, and whether they have a number all the same.
-        let gaps = || -> Result<(Vec<u32>, bool), Mistake> {
-            let gaps = a.places("without").map(|p| match p.parse() {
+        let empty = || -> Result<Vec<u32>, Mistake> {
+            let all = a.places("without").map(|p| match p.parse() {
                 Ok(n) => Ok(n),
                 Err(_) => a.wrong("without", format!("'{p}' is not a number. Write such as 5, 7")),
             });
-            Ok((gaps.collect::<Result<_, _>>()?, a.yes("skip")?))
+            all.collect()
         };
+        let gaps = || -> Result<(Vec<u32>, bool), Mistake> { Ok((empty()?, a.yes("skip")?)) };
         // `48` or `8 x 16`
         let four = || {
             let ((n, other), (gaps, keeps_numbers)) = (a.counts("pins")?, gaps()?);
@@ -373,7 +374,7 @@ impl Form {
         };
         match self {
             Form::Tab => {
-                let (gaps, _) = gaps()?;
+                let gaps = empty()?;
                 let joined = a.maybe("joined", |k| a.count(k))?;
                 Ok(Package::Tab {
                     name,

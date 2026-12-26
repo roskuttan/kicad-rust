@@ -647,9 +647,17 @@ impl Package {
             true => ((lead + 0.1) * 20.0 - 1e-6).ceil() / 20.0,
             false => ((lead + 0.2) * 10.0 - 1e-6).ceil() / 10.0,
         };
-        let long = drill + if is_close { 0.75 } else { 1.0 };
+        // Where there is room, more copper holds a heavy part and leads its current.
+        let is_wide = *rows > 1 && *pitch > 4.0;
+        let long = drill
+            + match () {
+                _ if is_close => 0.75,
+                _ if is_wide => 2.9,
+                _ => 1.0,
+            };
         let wide =
             if *rows > 1 { long.min(pitch - if is_close { 0.2 } else { 0.6 }) } else { long };
+        let wide = if is_wide { drill + 1.0 } else { wide };
         if wide < drill + 0.25 {
             return wrong(
                 "The leads are too thick for this pitch: no copper is left around the holes.",

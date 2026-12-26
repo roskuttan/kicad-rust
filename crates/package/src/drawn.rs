@@ -47,7 +47,8 @@ impl Inside {
     pub fn of_words(text: &str) -> Option<Inside> {
         let text = text.to_lowercase().replace(['-', '\u{2010}', '\u{2011}', '\u{2013}'], " ");
         let has = |all: &[&str]| all.iter().any(|w| text.contains(w));
-        let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
+        let words: Vec<&str> =
+            text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
         let is_word = |all: &[&str]| words.iter().any(|w| all.contains(w));
         // Which of two kinds it is. Both or none of them is no answer.
         let one_of = |a: bool, b: bool| (a != b).then_some(b);
@@ -59,6 +60,12 @@ impl Inside {
             let is_other = has(&["junction", "depletion", "gan ", "hemt"]) || is_word(&["jfet"]);
             let n = has(&["n channel", "n ch ", "nch"]) || is_word(&["nmos"]);
             let p = has(&["p channel", "p ch ", "pch"]) || is_word(&["pmos"]);
+            // `N and P-channel`, `N/P-channel`: a pair with one of each.
+            let is_pair = words.windows(3).any(|w| {
+                matches!(w, ["n", "and", "p"] | ["p", "and", "n"])
+                    || matches!(w, ["n", "p", _] | ["p", "n", _])
+            });
+            let is_other = is_other || is_pair || is_word(&["complementary"]);
             return one_of(n, p).filter(|_| !is_other).map(|is_p| Inside::Mosfet { is_p });
         }
         let (npn, pnp) = (is_word(&["npn"]), is_word(&["pnp"]));

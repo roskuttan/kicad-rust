@@ -102,8 +102,13 @@ fn words_that_say_what_it_is() {
         );
     }
     // One symbol cannot show these.
-    for other in ["N and P-channel MOSFET", "NPN Darlington", "Photodiode", "A step-down converter"]
-    {
+    for other in [
+        "N and P-channel MOSFET",
+        "N/P-channel MOSFET pair",
+        "NPN Darlington",
+        "Photodiode",
+        "A step-down converter",
+    ] {
         assert_eq!(of(other), None, "{other}");
     }
 }
