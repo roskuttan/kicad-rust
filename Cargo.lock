@@ -1352,6 +1352,7 @@ dependencies = [
  "ecad-fields",
  "ecad-geom",
  "ecad-intent",
+ "ecad-library",
  "ecad-poly",
  "ecad-roles",
  "ecad-rules",

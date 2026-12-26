@@ -197,6 +197,9 @@ ecad: tools for KiCad boards and schematics
                                 and what would make it better
       --speed GBIT              other than the usual speed of each kind, in Gbit/s
       --all                     each way, not only those that are too bad
+  ecad noise BOARD [NET=MHZ...] which signals and regulators a test house would hear, with which cable, against
+                                FCC and CE limits, and what makes them quieter. An estimate, never a pass
+      --all                     each of them, not only the ten loudest
   ecad vna BOARD                what a network analyzer would see of the antennas made of copper, and which
                                 small parts match them to 50 ohms; about 20 seconds for each.
                                 Of coils for NFC: henries, losses, and the capacitor that tunes them

@@ -12,8 +12,10 @@ ecad-board.workspace = true
 ecad-channel.workspace = true
 ecad-geom.workspace = true
 ecad-intent.workspace = true
+ecad-library.workspace = true
 ecad-poly.workspace = true
 ecad-roles.workspace = true
+ecad-rules.workspace = true
 ecad-shape.workspace = true
 ecad-signal.workspace = true
 ecad-sim.workspace = true
@@ -22,7 +24,6 @@ rayon.workspace = true
 
 [dev-dependencies]
 ecad-fields.workspace = true
-ecad-rules.workspace = true
 
 [lints]
 workspace = true

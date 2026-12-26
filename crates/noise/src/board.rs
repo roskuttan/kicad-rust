@@ -3,6 +3,7 @@
 use crate::body::{Cable, Driver, Ground, Push, Sheet, Wire, all_around};
 use crate::limits;
 use crate::source::Source;
+use crate::switcher::{self, Switcher};
 use ecad_advice::Advisor;
 use ecad_board::{Board, Layer, NetId};
 use ecad_channel::{Mode, Talk};
@@ -74,10 +75,25 @@ pub enum Change {
     Ferrite(f64),
 }
 
-/// A signal with the noise that it makes.
+/// What makes the noise.
+#[derive(Clone, PartialEq, Debug)]
+pub enum What {
+    /// A signal: how long all of its tracks are in millimetres, how much of that is between two planes, which
+    /// sends nothing, and how much has no plane, for which this is only a rough number. And how high the others
+    /// are over their plane, as a mean.
+    Signal { length: f64, hidden: f64, bare: f64, height: f64 },
+    /// A switching regulator: the current that jumps in amperes, and whether anything tells it. The part that
+    /// carries the current on, how far it is around that loop, and how high that is over the plane, in
+    /// millimetres.
+    Regulator { amps: f64, is_known: bool, with: Option<u32>, around: f64, height: f64 },
+}
+
+/// A signal or a regulator with the noise that it makes.
 #[derive(Clone, Debug)]
 pub struct Loud {
+    pub what: What,
     pub nets: Vec<NetId>,
+    /// The part that sends it.
     pub from: u32,
     pub source: Source,
     /// The highest against the limit.
@@ -86,13 +102,6 @@ pub struct Loud {
     pub levels: Vec<Level>,
     /// How much its voltage and its current make of the worst one, each alone, in decibels.
     pub by: [f64; 2],
-    /// In millimetres: of all tracks, of those between two planes, which send nothing, and of those without a
-    /// plane, for which this is only a rough number.
-    pub length: f64,
-    pub hidden: f64,
-    pub bare: f64,
-    /// How high its tracks are over their plane, in millimetres, as a mean.
-    pub height: f64,
     pub changes: Vec<Change>,
 }
 
@@ -107,8 +116,6 @@ pub struct Noise {
     pub up_to: f64,
     /// Signals with chips at both ends that nobody told the speed of.
     pub unknown: Vec<NetId>,
-    /// Nets of switching regulators, whose noise is not in it.
-    pub switching: Vec<NetId>,
 }
 
 /// Why there is no answer.
@@ -247,16 +254,20 @@ fn over_plane(advisor: &Advisor, place: &Place) -> Option<(f64, f64, bool)> {
     }
 }
 
-/// A signal ready to be looked at from far away: for each frequency what it drives the board with.
+/// Something ready to be looked at from far away: for each frequency what it drives the board with.
 struct Ready {
-    talk: usize,
+    /// Of signals with several senders only the loudest counts.
+    group: usize,
+    what: What,
+    nets: Vec<NetId>,
     from: u32,
+    source: Source,
     /// By frequency, for one step from a zero to a one.
     drivers: Vec<Vec<Driver>>,
 }
 
 /// All drivers of one part on one signal.
-fn ready(advisor: &Advisor, talk: &Talk, number: usize, from: u32, hertz: &[f64]) -> Ready {
+fn signal(advisor: &Advisor, talk: &Talk, source: Source, group: usize, from: u32, hertz: &[f64]) -> Ready {
     let mut drivers: Vec<Vec<Driver>> = vec![Vec::new(); hertz.len()];
     let modes: &[(Mode, f64)] = if talk.is_pair() { &[(Mode::Meant, 1.0), (Mode::Together, UNEVEN)] } else { &[(Mode::Meant, 1.0)] };
     for &(mode, by) in modes {
@@ -270,7 +281,23 @@ fn ready(advisor: &Advisor, talk: &Talk, number: usize, from: u32, hertz: &[f64]
             }
         }
     }
-    Ready { talk: number, from, drivers }
+    let (mut length, mut hidden, mut bare, mut high) = (0.0, 0.0, 0.0, 0.0);
+    for s in &talk.wiring().stretches {
+        length += s.length;
+        match over_plane(advisor, &s.place) {
+            None => hidden += s.length,
+            Some(_) if s.place.front.is_none() && s.place.back.is_none() => bare += s.length,
+            Some((h, ..)) => high += h * 1e3 * s.length,
+        }
+    }
+    let seen: f64 = length - hidden - bare;
+    let what = What::Signal { length, hidden, bare, height: if seen > 0.0 { high / seen } else { 0.0 } };
+    Ready { group, what, nets: talk.nets().to_vec(), from, source, drivers }
+}
+
+fn regulator(s: Switcher, group: usize, count: usize) -> Ready {
+    let what = What::Regulator { amps: s.amps, is_known: s.is_known, with: s.with, around: s.around, height: s.height };
+    Ready { group, what, nets: vec![s.net], from: s.chip, source: s.source, drivers: vec![s.drivers; count] }
 }
 
 /// Frequencies from one to the other.
@@ -323,8 +350,11 @@ impl Noise {
         }
         let each = talks.iter().enumerate().flat_map(|(i, t)| t.senders().into_iter().map(move |s| (i, t, s)));
         let each: Vec<_> = each.collect();
-        let ready: Vec<Ready> =
-            each.par_iter().map(|&(i, t, sender)| ready(advisor, t, i, sender, &hertz)).collect();
+        let one = |&(i, t, sender): &(usize, &Talk, u32)| Some(signal(advisor, t, source(t)?, i, sender, &hertz));
+        let mut ready: Vec<Ready> = each.par_iter().filter_map(one).collect();
+        for (i, s) in switcher::find(advisor, board, &told).into_iter().enumerate() {
+            ready.push(regulator(s, talks.len() + i, hertz.len()));
+        }
 
         let plugs = plugs(advisor, board);
         let cable = |p: &(u32, [f64; 2], [f64; 2]), long: f64| {
@@ -384,10 +414,8 @@ impl Noise {
         // Each signal by the one of its senders that is the loudest.
         let mut signals: BTreeMap<usize, Loud> = BTreeMap::new();
         for (r, sends) in ready.iter().zip(&sends) {
-            let talk = &talks[r.talk];
-            let Some(source) = source(talk) else { continue };
-            let Some(loud) = loud(advisor, talk, r, &source, sends, &hertz, [low, hertz.len()]) else { continue };
-            match signals.entry(r.talk) {
+            let Some(loud) = loud(r, sends, &hertz, [low, hertz.len()]) else { continue };
+            match signals.entry(r.group) {
                 std::collections::btree_map::Entry::Occupied(mut o) => {
                     if loud.worst.over() > o.get().worst.over() {
                         o.insert(loud);
@@ -402,7 +430,7 @@ impl Noise {
         // By what the worst one is made of.
         signals.par_iter_mut().for_each(|s| {
             let f = hertz.partition_point(|&h| h < s.worst.hertz).min(hertz.len() - 1);
-            let Some(r) = ready.iter().find(|r| r.from == s.from && talks[r.talk].nets() == s.nets) else { return };
+            let Some(r) = ready.iter().find(|r| r.from == s.from && r.nets == s.nets) else { return };
             let none = Complex::from(0.0);
             let volts: Vec<Driver> = r.drivers[f].iter().map(|d| Driver { current: none, ..*d }).collect();
             let amps: Vec<Driver> = r.drivers[f].iter().map(|d| Driver { charge: none, ..*d }).collect();
@@ -426,27 +454,18 @@ impl Noise {
         let is_signal = |n: &NetId| advisor.roles.kind(*n) == NetKind::Signal;
         let unknown =
             nets().filter(|n| is_signal(n) && advisor.intent.net(*n).bus == Bus::Unknown && !known.contains_key(n) && is_wired(*n));
-        let switching = nets().filter(|n| advisor.intent.net(*n).bus == Bus::Switching);
         Ok(Noise {
             signals,
             plugs: plugs.iter().map(|p| p.0).collect(),
             up_to,
             unknown: unknown.collect(),
-            switching: switching.collect(),
         })
     }
 }
 
 /// What a signal makes with everything that it sends.
-fn loud(
-    advisor: &Advisor,
-    talk: &Talk,
-    ready: &Ready,
-    source: &Source,
-    [bare, calm]: &[Sends; 2],
-    hertz: &[f64],
-    [low, all]: [usize; 2],
-) -> Option<Loud> {
+fn loud(ready: &Ready, [bare, calm]: &[Sends; 2], hertz: &[f64], [low, all]: [usize; 2]) -> Option<Loud> {
+    let source = &ready.source;
     let top = hertz[all - 1];
     let level = |sends: &Sends, f: f64, slower: f64| -> Option<Level> {
         let limit = limits::strictest(f)?;
@@ -482,27 +501,14 @@ fn loud(
             changes.push(Change::Ferrite(quieter));
         }
     }
-    let (mut length, mut hidden, mut bare_length, mut high) = (0.0, 0.0, 0.0, 0.0);
-    for s in &talk.wiring().stretches {
-        length += s.length;
-        match over_plane(advisor, &s.place) {
-            None => hidden += s.length,
-            Some(_) if s.place.front.is_none() && s.place.back.is_none() => bare_length += s.length,
-            Some((h, ..)) => high += h * 1e3 * s.length,
-        }
-    }
-    let seen: f64 = length - hidden - bare_length;
     Some(Loud {
-        nets: talk.nets().to_vec(),
+        what: ready.what.clone(),
+        nets: ready.nets.clone(),
         from: ready.from,
         source: *source,
         worst: highest,
         levels,
         by: [0.0; 2],
-        length,
-        hidden,
-        bare: bare_length,
-        height: if seen > 0.0 { high / seen } else { 0.0 },
         changes,
     })
 }

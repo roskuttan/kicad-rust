@@ -7,6 +7,7 @@ pub mod body;
 mod board;
 pub mod limits;
 mod source;
+mod switcher;
 
-pub use board::{Change, Fault, Level, Loud, Noise, Setup, sheet};
+pub use board::{Change, Fault, Level, Loud, Noise, Setup, What, sheet};
 pub use source::{Beat, Known, Source};

@@ -109,9 +109,11 @@ impl Source {
                     // As LVDS and HCSL have it.
                     _ => Traffic { ohms: 50.0, end: Some(50.0), pin: (1e-12, 30e-12), ..logic(edge, 1.4) },
                 };
+                let is_pcie = || line.iter().any(|&n| board.nets[n.0 as usize].to_uppercase().contains("PCI"));
                 let (hertz, known) = match (told, named()) {
                     (Some(t), _) => (t, Known::Told),
                     (None, Some(n)) => (n, Known::Named),
+                    _ if is_pcie() => (100e6, Known::Usual),
                     _ => (CLOCK, Known::Guessed),
                 };
                 return source(Beat::Clock(hertz), traffic, known);
@@ -134,7 +136,10 @@ impl Source {
                     (Some(Duty::Slow), _) => return None,
                     // Two bits for each time that it goes up and down.
                     (Some(Duty::Clock | Duty::Strobe), _) => Beat::Clock(speed / 2.0),
-                    (_, Bus::Rgmii) if is_named() => Beat::Clock(speed / 2.0),
+                    (_, Bus::Rgmii | Bus::Mipi) if is_named() => Beat::Clock(speed / 2.0),
+                    // One time up and down for the ten bits of a colour, and for the seven of a display's line.
+                    (_, Bus::Hdmi) if is_named() => Beat::Clock(speed / 10.0),
+                    (_, Bus::Lvds) if is_named() => Beat::Clock(speed / 7.0),
                     (_, Bus::SdCard | Bus::Qspi | Bus::Spi) if is_named() => Beat::Clock(speed),
                     _ => Beat::Data(speed),
                 };
