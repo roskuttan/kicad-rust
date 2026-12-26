@@ -3,6 +3,7 @@ mod around;
 mod block;
 mod arrange;
 mod convert;
+mod coil;
 mod drag;
 mod draw;
 mod drc;
@@ -36,6 +37,7 @@ mod script;
 mod serve;
 mod bench;
 mod live;
+mod shift;
 mod signals;
 mod simulate;
 mod tidy;
@@ -195,13 +197,15 @@ ecad: tools for KiCad boards and schematics
       --speed GBIT              other than the usual speed of each kind, in Gbit/s
       --all                     each way, not only those that are too bad
   ecad vna BOARD                what a network analyzer would see of the antennas made of copper, and which
-                                small parts match them to 50 ohms; about 20 seconds for each
+                                small parts match them to 50 ohms; about 20 seconds for each.
+                                Of coils for NFC: henries, losses, and the capacitor that tunes them
   ecad vna BOARD U1.21 [J3.1]   what comes back from a line and what gets through to the other end
       --band 2400-2483.5        in MHz; else by the names of the parts
       --over MEASURED.s1p       lays the file of a real analyzer over it
       --picture FILE.svg        what comes back, and the Smith chart
       --to FILE.s1p             as a file that other programs read
       --antenna MAKER.s1p       what the maker of a bought antenna measured
+      --chip PF                 the capacitor inside the chip of a coil
       --case MM                 a plastic lid so far above the board
       --tolerances              also with insulation that is 5 % off
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
@@ -253,6 +257,24 @@ ecad: tools for KiCad boards and schematics
       --again                   take the old tracks off first, but for locked ones
       --seconds NUMBER          stop then, with what is good so far
       --cores NUMBER            use only so many processor cores
+                                what you want of it, if anything; names are those of nets or net
+                                classes, with commas between them, and * and ? in them:
+      --only NETS  --parts PARTS  --area X,Y,X,Y
+                                only these nets, what these parts need, or what is in an area
+      --first NETS  --skip NETS
+                                lay these before all others; leave these for you
+      --layers \"NETS: LAYERS\"  keep them on these layers, but for the way out of their pads, as in
+                                \"SPI*: B.Cu; CLK: In1.Cu In2.Cu\"
+      --no-vias NETS            keep them on one layer
+      --ways \"F.Cu across, B.Cu down\"
+                                how most tracks of a layer should run
+      --via-price MM            how much further tracks go to save a via, 3 if left out
+      --vias-in-pads yes        vias may stand in small pads where that saves room; the factory has
+                                to fill and cap them
+      --gaps-through MM         gaps from so many millimetres on hold through all layers, 4 if left
+                                out; \"no\" is on the same layer only
+      --save                    keep all this in the project, for the next time and the window
+      --no-wishes               without what the project holds, this time
   ecad track BOARD FROM TO...   lay a track between pads and points such as U1.3 and 120.5,80, and
                                 push others aside; \"via\" after a point changes sides there, or
                                 goes to the layer that follows, as in 120.5,80 via In2.Cu
@@ -272,6 +294,12 @@ ecad: tools for KiCad boards and schematics
       --layer NAME              if there are tracks on several layers
       --around                  don't push anything
       --far                     as far as there is room, if there is none at the end
+      -o FILE  --try            save it there, or nothing
+  ecad move BOARD PART... to X,Y  move a part, or several that keep their distances, with its
+                                tracks, and push others aside; or by X,Y. Says what has no room
+      --turn DEGREES  --flip    turn it too, or take it to the other side; alone also in its place
+      --around                  don't push anything
+      --anyway                  also if a track has no room or something gets too close
       -o FILE  --try            save it there, or nothing
   ecad tune BOARD [NET...]      make tracks as long as the rules of the board and its fast pairs
                                 need, or only those nets, all as long as the longest of them.
@@ -339,6 +367,7 @@ fn main() -> ExitCode {
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),
         ["drag", board, words @ ..] => drag::run(board, words),
+        ["move", board, words @ ..] => shift::run(board, words),
         ["tune", board, words @ ..] => tune::run(board, words),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),

@@ -41,6 +41,9 @@ A plot is the screen of an oscilloscope (`plot.rs`): `GROUND` with thin lines of
 one trace in `TEXT`. The values that count stand beside it, the unit only at the last number below.
 What a part is made for is a line of `CONTROL`, or of `ERROR` if the trace goes over it, with words.
 Two things of different size are two plots, never two scales in one. The pointer reads values.
+A second case of the same thing, such as "with these parts", is a trace in the green of wires, and what was
+measured is a row of dots in `TEXT`. A band that counts is lit from top to bottom. A Smith chart (`smith.rs`) is
+round, has the same colours, and shares its pointer with the plot beside it.
 
 ## A running board
 The board is dimmed, and what it does is lit. Lights glow in the colour of the part, which is the only

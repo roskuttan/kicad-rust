@@ -12,6 +12,7 @@ mod places;
 pub mod polygon;
 mod push;
 mod stack;
+pub mod surface;
 mod tree;
 
 pub use arc::ArcLine;
@@ -393,6 +394,30 @@ impl Shape {
             Shape::Polygon(p) => Rect::of(p.iter().copied()),
             Shape::Area(a) => a.bounds(),
             Shape::Group(shapes) => shapes.iter().map(Shape::bounds).fold(Rect::EMPTY, Rect::union),
+        }
+    }
+
+    /// The shape seen from the other side: left is right.
+    pub fn mirrored(&self) -> Shape {
+        let at = |p: Pt| pt(-p.x, p.y);
+        match self {
+            Shape::Circle { center, radius } => {
+                Shape::Circle { center: at(*center), radius: *radius }
+            }
+            Shape::Track { line, width } => Shape::track(at(line.a), at(line.b), *width),
+            Shape::Arc(a) => {
+                let ecad_geom::Arc { start, mid, end } = a.arc;
+                Shape::arc(ecad_geom::Arc { start: at(start), mid: at(mid), end: at(end) }, a.width)
+            }
+            Shape::Rect(r) => Shape::Rect(Rect::of([at(r.min), at(r.max)])),
+            // Backwards, so that it still runs the same way round.
+            Shape::Polygon(p) => Shape::Polygon(p.iter().rev().map(|&p| at(p)).collect()),
+            Shape::Area(a) => {
+                let mut set = a.polygons().clone();
+                set.map(at);
+                Shape::Area(set.into())
+            }
+            Shape::Group(shapes) => Shape::Group(shapes.iter().map(Shape::mirrored).collect()),
         }
     }
 

@@ -3,7 +3,7 @@
 use crate::drag::Moved;
 use crate::item::{Item, Kinds, Origin};
 use crate::places::Place;
-use crate::router::Router;
+use crate::router::{Action, Router};
 use crate::world::{ItemId, NodeId};
 use ecad_board::{Edit, EditError, Layer, NetId, Track, Via, ViaKind};
 use ecad_edit::values::{quoted, set_point, set_value};
@@ -188,7 +188,17 @@ impl Router<'_> {
     }
 
     pub(crate) fn changes_at(&self, node: NodeId) -> Changes {
-        let (lost, new) = self.world.since_start(node);
+        let (mut lost, mut new) = self.world.since_start(node);
+        // Others move the parts themselves.
+        let is_given = |origin: Option<Origin>| match &self.action {
+            Action::Carry(carry) => carry.is_given(origin),
+            _ => false,
+        };
+        lost.retain(|&o| {
+            let is_copper = matches!(self.places[o as usize], Place::Track(_) | Place::Via(_));
+            is_copper && !is_given(Some(o))
+        });
+        new.retain(|&id| !is_given(self.world.item(id).parent));
         // One part of what changed stays the same thing, so it keeps its id and whatever else the
         // file says about it. At best that is one that was not even taken off the board.
         let mut first: BTreeMap<Origin, (bool, ItemId)> = BTreeMap::new();

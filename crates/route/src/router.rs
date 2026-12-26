@@ -1,8 +1,11 @@
 //! Runs one drag or one new track at a time on a board.
 
 use crate::bundle::Bundle;
+use crate::carry::{Carry, Pose};
 use crate::changes::Changes;
 use crate::drag::{Drag, Dragger, Moved};
+use crate::joints::place_of;
+use crate::mend::Anchor;
 use crate::hash::FastSet;
 use crate::item::{Item, Kinds, LOCKED, Layers, Net, Origin};
 use crate::lay::Lay;
@@ -21,7 +24,9 @@ use crate::world::{ItemId, NodeId, ROOT, Search, World};
 use ecad_board::{Layer, NetId, PadKind, Track, ViaKind};
 use ecad_geom::{Nm, Pt, Rect};
 use ecad_rules::{Checker, Item as Thing, Kind, Limit};
+use ecad_shape::Shape;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// What the user is doing.
 #[derive(Debug, Default)]
@@ -31,6 +36,16 @@ pub(crate) enum Action {
     Route(Box<dyn Lay>),
     Drag(Box<dyn Drag>),
     Tune(Box<Tuner>),
+    Carry(Box<Carry>),
+}
+
+/// Something that a connection is missing to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum JoinEnd {
+    /// By where the file describes it.
+    Thing(ecad_sexpr::NodeId),
+    /// Poured copper at a point.
+    Pour(NetId, Pt, Layer),
 }
 
 /// Why no track can start at a place.
@@ -273,6 +288,66 @@ impl<'a> Router<'a> {
         if let Action::Tune(tuner) = &self.action { Some(tuner) } else { None }
     }
 
+    /// Takes hold of parts, by their numbers on the board, and of tracks and vias that move with
+    /// them. What is joined to them stays so, and others make way. The parts and `others`
+    /// themselves are not among the changes: whoever asks moves those. It starts where they are.
+    pub fn start_carry(&mut self, parts: &[u32], others: &[Place]) {
+        self.cancel();
+        let (settings, layers) = (self.settings.clone(), self.layers.count());
+        let places = self.places.clone();
+        let carry = Carry::new(&mut self.world, settings, &places, layers, parts, others);
+        self.action = Action::Carry(Box::new(carry));
+    }
+
+    /// Puts what is carried somewhere. It takes no longer than about `patience`.
+    pub fn carry_to(&mut self, pose: &Pose, patience: Duration) {
+        if let Action::Carry(carry) = &mut self.action {
+            carry.go_to(&mut self.world, pose, patience);
+        }
+    }
+
+    /// Joins what is missing a connection, for areas that were filled again and do not reach
+    /// everything any more. The rest is as after `start_carry`. Gives the places of those that
+    /// have an end which is not on the board.
+    pub fn join(&mut self, gaps: &[[JoinEnd; 2]], patience: Duration) -> Vec<usize> {
+        self.start_carry(&[], &[]);
+        let mut unknown = Vec::new();
+        let Action::Carry(carry) = &mut self.action else { return unknown };
+        let mut all = Vec::new();
+        for (i, ends) in gaps.iter().enumerate() {
+            let anchors = ends.map(|end| match end {
+                JoinEnd::Thing(node) => {
+                    let board = self.checker.board;
+                    let own = self.places.iter().position(|p| p.on(board).node() == Some(node))?;
+                    let own = self.world.of_origin(own as Origin).into_iter().next()?;
+                    let item = self.world.item(own);
+                    Some((item.net, place_of(item), Anchor::Thing(own)))
+                }
+                JoinEnd::Pour(net, at, layer) => {
+                    let layer = self.layers.number(layer)?;
+                    let net = Net::new(net.0);
+                    let near = Shape::Circle { center: at, radius: 1000 };
+                    let mut found = Vec::new();
+                    self.world.rules.islands(net, &near, layer, &mut found);
+                    Some((net, at, Anchor::Pour(*found.first()?)))
+                }
+            });
+            match anchors {
+                [Some(a), Some(b)] => all.push((a.0, a.1, [a.2, b.2])),
+                _ => unknown.push(i),
+            }
+        }
+        carry.join(&mut self.world, &all, patience);
+        unknown
+    }
+
+    /// What has no way to the rest of its net where the parts are now, and is not joined any more.
+    pub fn open_ends(&self) -> Vec<(NetId, Pt)> {
+        let Action::Carry(carry) = &self.action else { return Vec::new() };
+        let net = |net: Net| NetId(net.code().unwrap_or(0));
+        carry.open().iter().map(|&(n, at)| (net(n), at)).collect()
+    }
+
     /// Follows the pointer. False if there is no way: a dragged thing then stays where it could
     /// go last. A single track always ends where it could get to.
     pub fn go_to(&mut self, to: Spot) -> bool {
@@ -379,6 +454,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.finish(&mut self.world),
             Action::Drag(d) => d.finish(&mut self.world, force),
             Action::Tune(t) => t.shaped().next().map(|_| t.node()),
+            Action::Carry(c) => Some(c.node()),
         };
         if let Some(node) = node {
             self.world.remove_doubles(node);
@@ -432,6 +508,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.layer(),
             Action::Drag(d) => d.layer()?,
             Action::Tune(t) => t.layer()?,
+            Action::Carry(_) => return None,
         })
     }
 
@@ -442,6 +519,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.nets(),
             Action::Drag(d) => d.nets(),
             Action::Tune(t) => t.nets(),
+            Action::Carry(_) => Vec::new(),
         };
         nets.into_iter().map(|net| NetId(net.code().unwrap_or(0))).collect()
     }
@@ -514,12 +592,18 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.is_ok(),
             Action::Drag(d) => d.is_ok(),
             Action::Tune(t) => t.is_enough(),
+            Action::Carry(c) => c.open().is_empty() && c.clashes().is_empty(),
         }
     }
 
-    /// Things that the head is too close to. Only if they are not avoided.
+    /// Things that the head is too close to. Only if they are not avoided. For moved parts: tracks
+    /// and vias that can't make way, because they are locked or part of a length pattern.
     pub fn clashes(&self) -> Vec<Place> {
         let mut found = std::collections::BTreeSet::new();
+        if let Action::Carry(c) = &self.action {
+            found.extend(c.clashes().iter().filter_map(|&id| self.world.item(id).parent));
+            return found.into_iter().map(|o| self.places[o as usize]).collect();
+        }
         for part in self.head_parts() {
             let hits = self.world.hits(self.node(), &(&part).into(), &Search::any(Kinds::ANY));
             found.extend(hits.iter().filter_map(|h| self.world.item(h.item).parent));
@@ -540,6 +624,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.node(),
             Action::Drag(d) => d.node(),
             Action::Tune(t) => t.node(),
+            Action::Carry(c) => c.node(),
         }
     }
 
@@ -549,6 +634,7 @@ impl<'a> Router<'a> {
             Action::Route(p) => p.lines().into_iter().map(Moved::Line).collect(),
             Action::Drag(d) => d.moved().to_vec(),
             Action::Tune(t) => t.moved().to_vec(),
+            Action::Carry(c) => c.moved().to_vec(),
         }
     }
 
@@ -612,7 +698,7 @@ impl<'a> Router<'a> {
 
     pub(crate) fn move_to(&mut self, to: Pt, target: Option<ItemId>) -> bool {
         match &mut self.action {
-            Action::None | Action::Tune(_) => false,
+            Action::None | Action::Tune(_) | Action::Carry(_) => false,
             Action::Route(p) => p.go_to(&mut self.world, to, target),
             Action::Drag(d) => d.go_to(&mut self.world, to),
         }
@@ -942,7 +1028,7 @@ impl<'a> Router<'a> {
 }
 
 /// The size that a rule asks for.
-fn best(limit: Option<Limit>) -> Option<Nm> {
+pub(crate) fn best(limit: Option<Limit>) -> Option<Nm> {
     let range = limit?.range;
     let least = range.min.unwrap_or(0);
     Some(least.max(range.opt.unwrap_or(least).min(range.max.unwrap_or(Nm::MAX))))

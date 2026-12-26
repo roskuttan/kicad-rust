@@ -3,7 +3,7 @@
 //! `gull body=3.9x4.9 span=6x6 height=1.75 standoff=0.15 lead=0.42x0.7x0.21 pitch=1.27 pins=4x0`
 
 use crate::{Antenna, Balls, Casing, Chip, ChipKind, Dual, GullWing, Header, Mask, NoLead, Pins};
-use crate::{Radio, Strip};
+use crate::{Back, Radio, Strip, Tab, Upright};
 use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
@@ -22,6 +22,12 @@ const ANTENNAS: [(&str, Antenna); 5] = [
     ("chip", Antenna::Chip),
     ("patch", Antenna::Patch),
     ("socket", Antenna::Socket),
+];
+const BACKS: [(&str, Back); 4] = [
+    ("tab", Back::Tab),
+    ("plastic", Back::Plastic),
+    ("plate", Back::Plate),
+    ("round", Back::Round),
 ];
 const MASKS: [(&str, Mask); 3] =
     [("black", Mask::Black), ("blue", Mask::Blue), ("green", Mask::Green)];
@@ -120,6 +126,37 @@ impl fmt::Display for Casing {
                 short(p.pitch),
                 p.pins[0],
                 p.pins[1]
+            ),
+            Casing::Tab(p) => {
+                write!(
+                    f,
+                    "tab body={} span={} out={} height={} standoff={} lead={} pitch={} pins={} tab={}",
+                    list(&p.body),
+                    short(p.span),
+                    short(p.out),
+                    short(p.height),
+                    short(p.standoff),
+                    list(&p.lead),
+                    short(p.pitch),
+                    p.rows,
+                    list(&p.tab)
+                )?;
+                if !p.cut.is_empty() {
+                    let all: Vec<String> = p.cut.iter().map(u32::to_string).collect();
+                    write!(f, " cut={}", all.join(","))?;
+                }
+                Ok(())
+            }
+            Casing::Upright(p) => write!(
+                f,
+                "upright back={} body={} height={} lead={} pitch={} pins={} behind={}",
+                BACKS.iter().find(|b| b.1 == p.back).map_or("tab", |b| b.0),
+                list(&p.body),
+                short(p.height),
+                list(&p.lead),
+                short(p.pitch),
+                p.rows,
+                short(p.behind)
             ),
             Casing::Radio(p) => write!(
                 f,
@@ -258,6 +295,46 @@ impl FromStr for Casing {
                 let pins = w.numbers("pins")?.map(|n: f32| n as u32);
                 Casing::Strip(Strip { height, pin, pitch, pins })
             }
+            "tab" => {
+                let ([span], [out], [height], [standoff], [pitch]) = (
+                    w.numbers("span")?,
+                    w.numbers("out")?,
+                    w.numbers("height")?,
+                    w.numbers("standoff")?,
+                    w.numbers("pitch")?,
+                );
+                let [rows] = w.numbers("pins")?.map(|n: f32| n as u32);
+                let cut = w.0.get("cut").into_iter().flat_map(|t| t.split(','));
+                let cut: Result<Vec<u32>, _> = cut.map(str::parse).collect();
+                Casing::Tab(Tab {
+                    body: w.numbers("body")?,
+                    span,
+                    out,
+                    height,
+                    standoff,
+                    lead: w.numbers("lead")?,
+                    pitch,
+                    rows,
+                    cut: cut.map_err(|_| NotABody("cut is wrong".into()))?,
+                    tab: w.numbers("tab")?,
+                })
+            }
+            "upright" => {
+                let ([height], [pitch], [behind]) =
+                    (w.numbers("height")?, w.numbers("pitch")?, w.numbers("behind")?);
+                let [rows] = w.numbers("pins")?.map(|n: f32| n as u32);
+                let word = w.0.get("back").copied().unwrap_or("");
+                let back = BACKS.iter().find(|b| b.0 == word);
+                Casing::Upright(Upright {
+                    back: back.ok_or_else(|| NotABody("back is not known".into()))?.1,
+                    body: w.numbers("body")?,
+                    height,
+                    lead: w.numbers("lead")?,
+                    pitch,
+                    rows,
+                    behind,
+                })
+            }
             "radio" => {
                 let ([height], [board], [reach]) =
                     (w.numbers("height")?, w.numbers("board")?, w.numbers("reach")?);
@@ -294,6 +371,8 @@ impl Casing {
             Casing::Header(p) => &mut p.height,
             Casing::Strip(p) => &mut p.height,
             Casing::Radio(p) => &mut p.height,
+            Casing::Tab(p) => &mut p.height,
+            Casing::Upright(p) => &mut p.height,
         };
         *height = to;
         self.check().ok()?;
@@ -363,6 +442,8 @@ impl Casing {
                 need((1..=8).contains(&p.pins[0]), "the number of rows is wrong")?;
                 need((1..=200).contains(&p.pins[1]), "the number of pins is wrong")
             }
+            Casing::Tab(p) => p.check().map_err(|e| NotABody(e.to_owned())),
+            Casing::Upright(p) => p.check().map_err(|e| NotABody(e.to_owned())),
             Casing::Radio(p) => {
                 need(p.body.iter().all(|b| *b > 3.0), "the module is too small")?;
                 need(p.board > 0.1, "its board is too thin")?;

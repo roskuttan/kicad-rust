@@ -81,6 +81,7 @@ fn a_part_is_kept_where_it_is_in_both_halves() {
     // Turned by hand, it is wanted like that. That is one step as well.
     picks(&mut p, "R1");
     p.app.run(Command::Turn);
+    p.wait(0.01);
     let turned = said(&p, "R1").unwrap();
     assert!(turned != kept && turned.contains("turned"), "{turned}");
     assert_eq!(noted(&mut p, "R1"), Some(turned));

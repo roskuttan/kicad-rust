@@ -2,7 +2,7 @@
 //! search goes by cannot tell layouts apart that are a few vias from each other.
 
 use crate::{Form, Options, Proposal, arrange, old_tracks};
-use ecad_autoroute::{Outcome, route};
+use ecad_autoroute::{Outcome, route, route_soon};
 use ecad_board::{Board, EditError};
 use ecad_compute::{Compute, Watch};
 use ecad_congest::Weights;
@@ -122,7 +122,7 @@ pub fn place_and_route_with(
             if area(&layouts[0]) > 0.97 * area(&all[0].proposal) || new > old {
                 break;
             }
-            let mut found = try_out_with(board, layouts, compute, watch, prepare)?;
+            let mut found = try_soon(board, layouts, compute, watch, prepare)?;
             let worth = |t: &Trial| t.cost() * area(&t.proposal);
             if !is_complete(&found) || worth(&found[0]) > worth(&all[0]) {
                 break;
@@ -130,7 +130,7 @@ pub fn place_and_route_with(
             found.retain(Trial::is_good);
             all = found;
         } else {
-            all.extend(try_out_with(board, layouts, compute, watch, prepare)?);
+            all.extend(try_soon(board, layouts, compute, watch, prepare)?);
             best_first(&mut all);
         }
         if watch.is_stopped() {
@@ -145,6 +145,7 @@ pub fn place_and_route_with(
             false => room += 0.3,
         }
     }
+    take_time(&mut all, compute, watch)?;
     all.truncate(options.count.max(1));
     Ok(all)
 }
@@ -198,7 +199,7 @@ pub fn smallest(
         layouts.retain(|l| l.no_room.is_empty() && l.outline.is_some() && area(l) <= most);
         let mut found = match layouts.is_empty() {
             true => Vec::new(),
-            false => try_out_with(board, layouts, compute, watch, prepare)?,
+            false => try_soon(board, layouts, compute, watch, prepare)?,
         };
         found.retain(Trial::is_good);
         found.sort_by(|a, b| area(&a.proposal).total_cmp(&area(&b.proposal)));
@@ -227,6 +228,14 @@ pub fn try_out(board: &Board, layouts: Vec<Proposal>, compute: &Compute, watch: 
 pub fn try_out_with(
     board: &Board, layouts: Vec<Proposal>, compute: &Compute, watch: &Watch, prepare: Prepare,
 ) -> Result<Vec<Trial>, EditError> {
+    let mut all = try_soon(board, layouts, compute, watch, prepare)?;
+    take_time(&mut all, compute, watch)?;
+    Ok(all)
+}
+
+fn try_soon(
+    board: &Board, layouts: Vec<Proposal>, compute: &Compute, watch: &Watch, prepare: Prepare,
+) -> Result<Vec<Trial>, EditError> {
     watch.begin("laying tracks");
     let one = |proposal: Proposal| {
         let mut placed = board.clone();
@@ -237,7 +246,7 @@ pub fn try_out_with(
         })?;
         prepare(&mut placed)?;
         let rules = Rules::load(&placed, &Places::new(&placed));
-        let routed = route(&placed, &rules, compute, &watch.part());
+        let routed = route_soon(&placed, &rules, compute, &watch.part());
         let uneven = with_lengths(&placed, &routed)?.1;
         Ok(Trial { proposal, routed, placed, uneven })
     };
@@ -245,6 +254,27 @@ pub fn try_out_with(
     let mut all = all?;
     best_first(&mut all);
     Ok(all)
+}
+
+/// Gives the best layouts all the time that routing takes, if none is complete. Boards with wide gaps
+/// were only looked at for a short time before, as most layouts have no way for some of their nets.
+fn take_time(all: &mut [Trial], compute: &Compute, watch: &Watch) -> Result<(), EditError> {
+    /// So many of them.
+    const MORE: usize = 2;
+    if all.first().is_none_or(|t| t.routed.open.is_empty()) || watch.is_stopped() {
+        return Ok(());
+    }
+    let again = |t: &mut Trial| -> Result<(), EditError> {
+        let rules = Rules::load(&t.placed, &Places::new(&t.placed));
+        t.routed = route(&t.placed, &rules, compute, &watch.part());
+        t.uneven = with_lengths(&t.placed, &t.routed)?.1;
+        Ok(())
+    };
+    let short = all.iter_mut().filter(|t| t.routed.is_cut_short).take(MORE);
+    let short: Vec<&mut Trial> = short.collect();
+    compute.pool.install(|| short.into_par_iter().try_for_each(again))?;
+    best_first(all);
+    Ok(())
 }
 
 fn best_first(all: &mut [Trial]) {

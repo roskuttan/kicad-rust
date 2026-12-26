@@ -58,6 +58,8 @@ fn what_is_in_the_way_is_told_while_a_part_moves() {
     let mut p = person();
     p.clicks(10.0, 10.0);
     p.presses(Key::Letter('m'));
+    // Tracks stay where they are.
+    p.presses(Key::Letter('t'));
     assert_eq!(p.holds_it_at(20.0, 10.0), nothing());
     // Its lower pads are 0.1 mm away from the track there.
     assert_eq!(
@@ -84,6 +86,7 @@ fn turned_and_flipped_things_are_looked_at_as_they_are() {
     let mut p = person();
     p.clicks(10.0, 10.0);
     p.presses(Key::Letter('m'));
+    p.presses(Key::Letter('t'));
     assert_eq!(p.holds_it_at(20.0, 14.0), nothing());
     // Upright, its lower pad is on the track.
     p.presses(Key::Letter('r'));
@@ -91,6 +94,40 @@ fn turned_and_flipped_things_are_looked_at_as_they_are() {
     // The track is on the front.
     p.presses(Key::Letter('f'));
     assert_eq!(p.holds_it_at(20.0, 14.0), nothing());
+}
+
+#[test]
+fn a_track_makes_way_for_a_part() {
+    let mut p = person();
+    let before = p.doc().board.tracks[0].clone();
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('m'));
+    // It would touch the track, but that goes around it.
+    assert_eq!(p.holds_it_at(20.0, 15.0), nothing());
+    let (shown, _) = p.app.in_motion().expect("the part moves");
+    assert!(!shown.sheets.is_empty());
+    p.clicks(20.0, 15.0);
+    let (tracks, net) = (&p.doc().board.tracks, before.net);
+    let places: Vec<_> = tracks.iter().map(|t| (t.start, t.end, t.net)).collect();
+    assert!(tracks.len() > 2 && tracks.iter().all(|t| t.net == net), "{places:?}");
+    let is_at = |at| tracks.iter().any(|t| t.start == at || t.end == at);
+    assert!(is_at(before.start) && is_at(before.end), "its ends stay");
+    let found = ecad_drc::check((*p.doc().board).clone(), true).findings;
+    assert!(found.iter().all(|f| f.kind != ecad_drc::Kind::Clearance), "{found:?}");
+    // All of it is one change.
+    p.command('z');
+    assert_eq!(p.doc().board.tracks.len(), 1);
+}
+
+#[test]
+fn a_locked_track_does_not_make_way() {
+    let locked = BOARD.replace("(width 0.5) (layer \"F.Cu\") (net 3)", "(width 0.5) (locked yes) (layer \"F.Cu\") (net 3)");
+    let board = Board::parse(&locked).unwrap();
+    let mut p = Person::at(Document::new(PathBuf::from("test.kicad_pcb"), board));
+    p.clicks(10.0, 10.0);
+    p.presses(Key::Letter('m'));
+    let (count, words) = p.holds_it_at(20.0, 16.0);
+    assert_eq!((count, words.as_str()), (2, "Touches a track of /A/B, and 1 more"));
 }
 
 #[test]
