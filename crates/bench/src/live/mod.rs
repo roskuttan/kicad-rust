@@ -7,10 +7,12 @@
 mod analog;
 mod brain;
 mod build;
+mod find;
 mod hands;
 mod logic;
 mod ports;
 
+pub use find::{is_program, programs_near};
 pub use hands::Touch;
 pub use ports::Drive;
 
@@ -23,7 +25,7 @@ use brain::Brain;
 use build::{Free, Handle, Lamp, Moves, Plan};
 use ecad_board::NetId;
 use ecad_mcu::Firmware;
-use ecad_roles::PadRef;
+use ecad_roles::{NetKind, PadRef};
 use ecad_sim::{Method, Simulation};
 use ecad_spice::{Dialect, Netlist};
 use ports::{Host, Input, Scale, Sense};
@@ -35,6 +37,10 @@ const LONGEST: f64 = 1.0 / 60.0;
 /// take one to two milliseconds (Ganssle, A Guide to Debouncing).
 const BOUNCES: [f64; 6] = [1.1e-4, 2.9e-4, 3.8e-4, 7.2e-4, 8.0e-4, 1.4e-3];
 const SETTLED: f64 = 1.5e-3;
+/// Cables ring with the capacitors behind them at every edge. As long as nobody looks at a supply, so
+/// many times the error of others is good enough there. That makes boards with quick pins five times
+/// as fast.
+const UNSEEN: f64 = 30.0;
 /// How near a knob gets to its ends.
 const END: f64 = 0.002;
 
@@ -123,6 +129,9 @@ pub struct Live {
     /// The place of the voltage of each net.
     nets: Vec<Option<usize>>,
     watched: Vec<Option<usize>>,
+    /// Whether a net is a supply, and the coils of the cables.
+    supplies: Vec<bool>,
+    coils: Vec<usize>,
     trace: Trace,
     /// The parts whose work is simulated.
     pub works: Vec<u32>,
@@ -217,7 +226,9 @@ impl Live {
         }
         let nets = (0..bench.board.nets.len()).map(node).collect();
         let light = |l: &Lamp| Light { part: l.part, colour: l.colour, amps: 0.0, peak: 0.0 };
-        Ok(Live {
+        let inputs = bench.inputs.iter();
+        let coils = inputs.filter_map(|i| circuit.element(&format!("l{}", i.element))).collect();
+        let mut live = Live {
             lights: plan.lamps.iter().map(light).collect(),
             told: plan.pins.iter().map(|p| Told::Is(plan.outputs[p.output].now)).collect(),
             host: Host::new(circuit, plan.chips, plan.outputs, plan.brains),
@@ -226,10 +237,14 @@ impl Live {
             free: plan.pins,
             nets,
             watched: Vec::new(),
+            supplies: bench.roles.nets.iter().map(|n| n.kind == NetKind::Supply).collect(),
+            coils,
             trace: Trace::default(),
             works: plan.works,
             idle: plan.idle,
-        })
+        };
+        live.watch(&[]);
+        Ok(live)
     }
 
     /// Seconds since it was put on the table.
@@ -400,6 +415,10 @@ impl Live {
     pub fn watch(&mut self, nets: &[NetId]) {
         self.watched = nets.iter().map(|n| self.nets[n.0 as usize]).collect();
         self.trace = Trace { times: Vec::new(), volts: vec![Vec::new(); nets.len()] };
+        let is_seen = nets.iter().any(|n| self.supplies.get(n.0 as usize) == Some(&true));
+        for &coil in &self.coils {
+            self.host.circuit.bear(coil, if is_seen { 1.0 } else { UNSEEN });
+        }
     }
 
     /// Gives what was seen since the last time.
