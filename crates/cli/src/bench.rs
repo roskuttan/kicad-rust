@@ -347,6 +347,13 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
         "\nModels of parts: {} by their value, {} as is common for their family, {} guessed, {} left out.",
         of(Grade::Value).len(), known.len(), guessed.len(), out.len()
     );
+    let typical: Vec<String> = bench.typical().into_iter().map(part).collect();
+    if !typical.is_empty() {
+        println!(
+            "Typical values that nobody has checked against the data sheets: {}",
+            typical.join(", ")
+        );
+    }
     if options.all {
         println!("\nCommon for the family");
         list(&known);

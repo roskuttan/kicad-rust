@@ -1,5 +1,7 @@
 //! What a net carries, and what that asks of its tracks.
 
+use crate::MemoryKind;
+
 /// An impedance and how far off it may be, in ohms.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Ohms {
@@ -31,7 +33,8 @@ pub enum Bus {
     Lvds,
     /// A clock on a pair.
     ClockPair,
-    Ddr,
+    /// Memory with addresses, commands and data of its own.
+    Memory(MemoryKind),
     Rgmii,
     SdCard,
     /// Flash memory with four or eight lines.
@@ -64,6 +67,34 @@ pub struct Needs {
     pub skew: f64,
 }
 
+impl MemoryKind {
+    /// Drivers and terminations can be set, so the makers of controllers do not agree on one value.
+    /// Those here fit all of them, within the ten per cent that they allow:
+    /// - DDR4: TI 40 and 80 ohms (SPRAD06C), AMD 50 and 90 (UG863), NXP 40 or 50 and 75 to 95
+    ///   (AN5097).
+    /// - LPDDR4: TI 40 and 80, AMD 45 and 82. DDR5: AMD 40 and 75, Intel 45. LPDDR5: AMD 40 and 75.
+    /// - DDR2 and DDR3: 50 and 100 at nearly all, some 40 and 80.
+    ///
+    /// An edge takes about a third of the time of one bit at the usual speed, such as 2400 Mbit/s for
+    /// DDR4. The two lines of a
+    /// pair: AMD and TI want 0.4 to 2 ps for the newer ones, NXP 0.8 ps for DDR4.
+    fn needs(self) -> Needs {
+        let (pair, single, edge, skew) = match self {
+            MemoryKind::Unknown => (None, None, 150.0, 5.0),
+            MemoryKind::Sdram | MemoryKind::Octal => (None, None, 1000.0, 20.0),
+            MemoryKind::Ddr1 => (ohms(100.0, 80.0, 120.0), ohms(50.0, 40.0, 65.0), 800.0, 15.0),
+            MemoryKind::Ddr2 => (ohms(100.0, 72.0, 115.0), ohms(50.0, 36.0, 60.0), 400.0, 10.0),
+            MemoryKind::Ddr3 => (ohms(100.0, 72.0, 115.0), ohms(50.0, 36.0, 60.0), 200.0, 5.0),
+            MemoryKind::Lpddr3 => (ohms(100.0, 72.0, 115.0), ohms(50.0, 36.0, 60.0), 180.0, 5.0),
+            MemoryKind::Ddr4 => (ohms(85.0, 72.0, 100.0), ohms(45.0, 36.0, 55.0), 150.0, 2.0),
+            MemoryKind::Lpddr4 => (ohms(82.0, 72.0, 90.0), ohms(42.0, 36.0, 50.0), 100.0, 1.5),
+            MemoryKind::Ddr5 => (ohms(78.0, 67.0, 90.0), ohms(42.0, 36.0, 50.0), 70.0, 2.0),
+            MemoryKind::Lpddr5 => (ohms(75.0, 67.0, 83.0), ohms(40.0, 36.0, 46.0), 55.0, 1.5),
+        };
+        Needs { name: self.name(), pair, single, edge, skew }
+    }
+}
+
 impl Bus {
     pub fn needs(self) -> Needs {
         let n = |name, pair, single, edge, skew| Needs { name, pair, single, edge, skew };
@@ -88,8 +119,7 @@ impl Bus {
             // TIA-644: 90 to 132 ohms.
             Bus::Lvds => n("LVDS", ohms(100.0, 85.0, 132.0), None, 300.0, 20.0),
             Bus::ClockPair => n("clock pair", ohms(100.0, 76.0, 120.0), None, 300.0, 20.0),
-            // What a memory wants depends on its settings, so there is no one value.
-            Bus::Ddr => n("DDR memory", None, None, 150.0, 5.0),
+            Bus::Memory(kind) => kind.needs(),
             Bus::Rgmii => n("RGMII", None, ohms(50.0, 40.0, 65.0), 750.0, 0.0),
             Bus::SdCard => n("SD card", None, ohms(50.0, 35.0, 75.0), 1500.0, 0.0),
             Bus::Qspi => n("fast flash memory", None, None, 1500.0, 0.0),

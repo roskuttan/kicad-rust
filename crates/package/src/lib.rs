@@ -448,7 +448,9 @@ impl Package {
         let Package::Balls { name, body, ball, pitch, columns, rows, without } = self else {
             unreachable!("only called for these")
         };
-        let size = ball_pad(ball.nominal, density);
+        // Flat contacts have pads as large as they are.
+        let is_flat = name.to_uppercase().contains("LGA");
+        let size = if is_flat { ball.nominal } else { ball_pad(ball.nominal, density) };
         let mut pads = Vec::new();
         for (row, column) in (0..*rows).flat_map(|r| (0..*columns).map(move |c| (r, c))) {
             let number = format!("{}{}", row_name(row), column + 1);

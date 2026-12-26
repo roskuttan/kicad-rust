@@ -6,6 +6,7 @@ use crate::document::Document;
 use crate::drawing::{Drawing, Tool, Words};
 use crate::facts::Unit;
 use crate::input::Key;
+use crate::shapes::Shaping;
 use crate::ui::Area;
 use ecad_board::{Board, EditError, Layer, NetId, Shape, Zone};
 use ecad_edit::values::{quoted, set_value};
@@ -31,6 +32,8 @@ pub(crate) struct Sketch {
     pub shown: Option<Scene>,
     /// The layer that was on top before.
     before: Option<Surface>,
+    /// The shape that the board gets, for its edge.
+    pub shape: Option<Shaping>,
 }
 
 impl Tool {
@@ -106,7 +109,7 @@ fn items(tool: Tool, corners: &[Pt], layer: Layer, priority: u32) -> Vec<String>
     let points = || all.iter().map(|p| format!("(xy {})", xy(*p))).collect::<Vec<_>>().join(" ");
     match (tool, all.as_slice()) {
         (_, [] | [_]) => Vec::new(),
-        (Tool::Rectangle | Tool::Outline, &[a, b]) if a.x != b.x && a.y != b.y => {
+        (Tool::Rectangle, &[a, b]) if a.x != b.x && a.y != b.y => {
             vec![format!("(gr_rect (start {}) (end {}) {}", xy(a), xy(b), end("(fill none)"))]
         }
         (Tool::Circle, &[a, b]) => {
@@ -219,7 +222,7 @@ impl Sketch {
     }
 
     /// The corners so far and the pointer.
-    fn all(&self) -> Vec<Pt> {
+    pub(crate) fn all(&self) -> Vec<Pt> {
         let at = self.at.filter(|_| self.is_busy());
         self.corners.iter().copied().chain(at).collect()
     }
@@ -237,7 +240,8 @@ impl Sketch {
         let at = self.at?;
         let far = |a: Pt, b: Pt| (b.x as f64 - a.x as f64).hypot(b.y as f64 - a.y as f64);
         Some(match tool {
-            Tool::Rectangle | Tool::Outline => {
+            Tool::Outline => self.shape_size(unit)?,
+            Tool::Rectangle => {
                 let side = |a: i32, b: i32| unit.length((a as f64 - b as f64).abs());
                 format!("{} × {}", side(at.x, first.x), side(at.y, first.y))
             }
@@ -277,6 +281,7 @@ impl App {
             _ if flipped => active.or(self.habits.layer).unwrap_or(Layer::B_SILK),
             _ => active.or(self.habits.layer).unwrap_or(Layer::F_SILK),
         };
+        let shape = (tool == Tool::Outline).then(|| Shaping::of(doc));
         // From one tool to the next, what was there before the first one counts.
         let before = self.sketch().map_or(doc.active, |s| s.before);
         self.select(Vec::new());
@@ -291,6 +296,7 @@ impl App {
             ends: None,
             shown: None,
             before,
+            shape,
         };
         self.drawing = Some(Drawing::sketching(tool, sketch));
         if let Some(doc) = &mut self.doc {
@@ -372,6 +378,9 @@ impl App {
 
     /// Follows the pointer.
     pub(crate) fn sketch_to(&mut self, p: Point) {
+        if self.has_plan() {
+            return self.plan_to(p);
+        }
         if self.asks_for_words() {
             return;
         }
@@ -392,6 +401,7 @@ impl App {
         let Some(s) = &mut d.sketch else { return };
         let items = match &d.words {
             Some(words) => vec![text_item(words, s.layer)],
+            None if s.shape.is_some() => s.shape_items(),
             None => {
                 let pulled = s.pulled(d.tool).filter(|_| d.held);
                 items(d.tool, &pulled.unwrap_or_else(|| s.all()), s.layer, 0)
@@ -407,6 +417,9 @@ impl App {
 
     /// The button went down on the board.
     pub(crate) fn sketch_down(&mut self, p: Point) {
+        if self.has_plan() {
+            return self.plan_down(p);
+        }
         self.sketch_to(p);
         let first = self.sketch().is_some_and(|s| !s.is_busy());
         let Some(d) = &mut self.drawing else { return };
@@ -472,6 +485,9 @@ impl App {
     pub(crate) fn finish_sketch(&mut self) {
         let Some(d) = &self.drawing else { return };
         let (Some(s), Some(doc)) = (&d.sketch, &self.doc) else { return };
+        if s.shape.is_some() {
+            return self.take_shape();
+        }
         let (tool, layer, net) = (d.tool, s.layer, s.net.clone());
         let few = matches!(tool, Tool::Polygon | Tool::Zone) && s.corners.len() < 3;
         let (priority, raised) = match tool {
@@ -502,7 +518,7 @@ impl App {
         self.put_sketch(Tool::BoardText, layer, "", &items, &[]);
     }
 
-    fn put_sketch(
+    pub(crate) fn put_sketch(
         &mut self,
         tool: Tool,
         layer: Layer,
@@ -544,6 +560,8 @@ impl App {
         let Some(s) = self.sketch_mut() else { return false };
         match key {
             Key::Enter if !s.is_busy() && tool == Some(Tool::Zone) => self.cover_board(),
+            Key::Enter if !s.is_busy() && tool == Some(Tool::Outline) => self.take_shape(),
+            Key::Tab if tool == Some(Tool::Outline) => self.type_size(0),
             Key::Escape if s.is_busy() => self.drop_begun(),
             Key::Escape => drop(self.drop_tool()),
             Key::Enter if s.is_busy() => self.finish_sketch(),
@@ -575,6 +593,11 @@ impl App {
         let d = self.drawing.as_ref()?;
         let (s, doc) = (d.sketch.as_ref()?, self.doc.as_ref()?);
         let layer = doc.layer_name(s.layer);
+        if !s.is_busy()
+            && let Some(words) = self.plan_words()
+        {
+            return Some(words);
+        }
         let size = s.size(d.tool, self.unit).map_or(String::new(), |s| s + "   ");
         let what = match (d.tool, s.is_busy() || d.words.is_some()) {
             (Tool::Line, false) => "Line   Click where it starts",
@@ -587,7 +610,7 @@ impl App {
             (Tool::Circle, true) => "Click on its edge",
             (Tool::Polygon, false) => "Filled shape   Click on the first corner",
             (Tool::Polygon | Tool::Zone, true) => "Click for a corner, double click ends",
-            (Tool::Outline, false) => "Board outline   Click on a corner of the board",
+            (Tool::Outline, false) => "Board edge   Type its size, or pull it open",
             (Tool::Rectangle | Tool::Outline, true) => {
                 "Click on the corner across, Shift for a square"
             }

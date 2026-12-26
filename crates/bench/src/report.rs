@@ -177,6 +177,9 @@ pub struct Report {
     pub noise: Noise,
     /// Parts whose model is a guess, and those that have none.
     pub guessed: Vec<u32>,
+    /// Chips and other parts with figures that are usual for their family, which nobody has compared
+    /// with their data sheets.
+    pub typical: Vec<u32>,
     pub left_out: Vec<u32>,
     /// Parts that run a program, which is not simulated.
     pub programs: Vec<u32>,
@@ -233,6 +236,7 @@ impl Report {
             story: runs.story.ok(),
             noise: runs.noise,
             guessed: of(Grade::Guess),
+            typical: bench.typical(),
             left_out: of(Grade::Out),
             programs: bench.programs(),
         })

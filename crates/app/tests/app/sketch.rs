@@ -60,18 +60,18 @@ fn lines_go_from_click_to_click_and_catch_the_ends_of_others() {
 #[test]
 fn an_outline_is_pulled_open_in_one_go() {
     let mut p = person();
-    let count = p.doc().board.shapes.len();
     p.presses(Key::Letter('o'));
     p.drags([10.0, 10.0], [50.0, 40.0]);
+    // It takes the place of the edge that was never closed.
     let new = p.doc().board.shapes.last().unwrap();
-    assert_eq!(p.doc().board.shapes.len(), count + 1);
+    assert_eq!(p.doc().board.shapes.len(), 1);
     assert!(new.layers.contains(Layer::EDGE));
     let Geometry::Rect { a, b, .. } = new.geometry else { panic!("{:?}", new.geometry) };
     assert_eq!((a, b), (mm(10.0, 10.0), mm(50.0, 40.0)));
     // The tool is done.
     p.clicks(70.0, 50.0);
     p.clicks(75.0, 55.0);
-    assert_eq!(p.doc().board.shapes.len(), count + 1);
+    assert_eq!(p.doc().board.shapes.len(), 1);
 }
 
 #[test]

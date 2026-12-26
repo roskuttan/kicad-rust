@@ -2,86 +2,12 @@
 
 mod common;
 
-use common::{board, part, two};
-use ecad_bench::{Bench, Doing, Drive, Likeness, Live, Settings, Told, Touch, Work, read_firmware};
-use ecad_board::{Board, NetId};
-use ecad_intent::Intent;
-use ecad_roles::Roles;
-use ecad_rules::{NoShapes, Rules};
+use common::{part, two};
+use ecad_bench::{Doing, Drive, Likeness, Told, Touch, read_firmware};
 
-/// A board that is plugged in, and the way to its nets.
-struct Table {
-    live: Live,
-    nets: Vec<String>,
-}
-
-impl Table {
-    fn new(parts: &[String]) -> Table {
-        let board: Board = board(parts);
-        let roles = Roles::of(&board);
-        let intent = Intent::of(&board, &roles, &Rules::load(&board, &NoShapes));
-        let bench = Bench::new(&board, &roles, &intent, &Settings::default());
-        let (rest, most) = (bench.run(Work::Normal).unwrap(), bench.run(Work::Most).unwrap());
-        let story = bench.story(&rest, &most).ok();
-        let live = bench.live(&rest, &most, story.as_ref());
-        let live = live.unwrap_or_else(|e| {
-            panic!("{e}\n{}", bench.live_as_spice(&rest, &most, story.as_ref()))
-        });
-        Table { live, nets: board.nets.iter().map(|n| n.to_string()).collect() }
-    }
-
-    fn net(&self, name: &str) -> NetId {
-        NetId(self.nets.iter().position(|n| n == name).unwrap() as u32)
-    }
-
-    fn volts(&self, name: &str) -> f64 {
-        self.live.volts(self.net(name)).unwrap()
-    }
-
-    fn run(&mut self, seconds: f64) {
-        self.live.run(seconds).unwrap();
-    }
-
-    /// When a net rises through and falls through a voltage, from now on.
-    fn edges(&mut self, name: &str, level: f64, seconds: f64) -> [Vec<f64>; 2] {
-        self.live.watch(&[self.net(name)]);
-        self.run(seconds);
-        let seen = self.live.seen();
-        let volts = &seen.volts[0];
-        let mut out = [Vec::new(), Vec::new()];
-        for i in 1..volts.len() {
-            let (a, b) = (volts[i - 1], volts[i]);
-            if (a < level) != (b < level) {
-                let at =
-                    seen.times[i - 1] + (seen.times[i] - seen.times[i - 1]) * (level - a) / (b - a);
-                out[usize::from(b < a)].push(at);
-            }
-        }
-        out
-    }
-
-    fn hand(&self, touch: Touch) -> usize {
-        self.live.hands().iter().position(|h| h.touch == touch).unwrap()
-    }
-}
-
-/// The time from the first to the last of them, for each one.
-fn period(edges: &[f64]) -> f64 {
-    assert!(edges.len() > 2, "{edges:?}");
-    (edges[edges.len() - 1] - edges[0]) / (edges.len() - 1) as f64
-}
-
-fn plug(volts: &str) -> String {
-    two("Connector_BarrelJack:BarrelJack", "J1", volts, &format!("+{volts}"), "GND")
-}
-
-fn resistor(name: &str, value: &str, a: &str, b: &str) -> String {
-    two("Resistor_SMD:R_0603", name, value, a, b)
-}
-
-fn capacitor(name: &str, value: &str, a: &str) -> String {
-    two("Capacitor_SMD:C_0603", name, value, a, "GND")
-}
+#[path = "common/table.rs"]
+mod table;
+use table::{Table, capacitor, close, period, plug, resistor};
 
 /// A chip whose pins are on these nets, from pin 1 on. Those on supplies bring power.
 fn chip(name: &str, value: &str, lib: &str, nets: &[&str]) -> String {
@@ -98,10 +24,6 @@ fn chip(name: &str, value: &str, lib: &str, nets: &[&str]) -> String {
         })
         .collect();
     part(lib, name, value, &pads)
-}
-
-fn close(is: f64, wanted: f64, part: f64) {
-    assert!((is / wanted - 1.0).abs() < part, "{is} instead of {wanted}");
 }
 
 /// NE555: high for 0.693 (RA + RB) C, low for 0.693 RB C. Its data sheet says 1.44 / ((RA + 2 RB) C).
@@ -653,6 +575,51 @@ fn a_program_speaks_to_a_sensor_and_a_display() {
     }
 }
 
+/// It measures the voltage of the knob with an ADS1115, gives the same one with an MCP4725, and tells
+/// two lamps on a wire: the first is red, the second as green as the knob is high.
+const MEASURER: &str = include_str!("data/chips.hex");
+
+/// Voltages of the circuit go through chips and a program and come out in the circuit again.
+#[test]
+fn chips_measure_and_set_voltages() {
+    let lamp = |name: &str, from: &str, to: &str| {
+        let pads = [("1", "+5V", "VDD"), ("2", to, "DOUT"), ("3", "GND", "VSS"), ("4", from, "DIN")];
+        on_the_bus("LED_SMD:LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm", name, "WS2812B", &pads)
+    };
+    let mut t = arduino(&[
+        resistor("R5", "4.7k", "+5V", "/SDA"),
+        resistor("R6", "4.7k", "+5V", "/SCL"),
+        on_the_bus("Package_SO:MSOP-10", "U2", "ADS1115", &[
+            ("1", "GND", "ADDR"), ("2", "", "ALERT/RDY"), ("3", "GND", "GND"), ("4", "/TURN", "AIN0"), ("5", "GND", "AIN1"),
+            ("6", "GND", "AIN2"), ("7", "GND", "AIN3"), ("8", "+5V", "VDD"), ("9", "/SDA", "SDA"), ("10", "/SCL", "SCL"),
+        ]),
+        on_the_bus("Package_TO_SOT_SMD:SOT-23-6", "U3", "MCP4725", &[
+            ("1", "/OUT", "VOUT"), ("2", "GND", "VSS"), ("3", "+5V", "VDD"), ("4", "/SDA", "SDA"), ("5", "/SCL", "SCL"), ("6", "GND", "A0"),
+        ]),
+        resistor("R7", "10k", "/OUT", "GND"),
+        lamp("D2", "/WAVE", "/NEXT"),
+        lamp("D3", "/NEXT", ""),
+    ]);
+    let processor = t.live.processors()[0].part;
+    t.live.load(processor, &read_firmware(MEASURER.as_bytes()).unwrap()).unwrap();
+    let knob = t.hand(Touch::Knob);
+    for turn in [0.2, 0.8] {
+        t.live.set(knob, turn);
+        t.run(0.12);
+        let volts = t.volts("/TURN");
+        assert!((volts - 5.0 * turn).abs() < 0.1, "{volts} V at {turn}");
+        // A step of the MCP4725 is 1.2 mV.
+        assert!((t.volts("/OUT") - volts).abs() < 0.01, "{} from {volts} V", t.volts("/OUT"));
+        let high = (volts / 187.5e-6) as u32 >> 8;
+        assert!(t.live.said(processor).last().unwrap().abs_diff(high as u8) <= 1);
+        // Both lamps heard their own bits.
+        let lights: Vec<_> = t.live.lights().iter().filter(|l| l.part > 12).collect();
+        let [red, green] = lights[..] else { panic!("{lights:?}") };
+        assert!(red.colour[0] > 0 && red.colour[1] == 0 && green.colour[0] == 0 && green.colour[1] > 0, "{lights:?}");
+    }
+    assert!(t.live.warnings().is_empty(), "{:?}", t.live.warnings());
+}
+
 /// Every chip tells how near to the real one it is.
 #[test]
 fn chips_say_how_real_they_are() {
@@ -672,5 +639,5 @@ fn chips_say_how_real_they_are() {
     ]);
     t.run(0.01);
     let marks: Vec<_> = t.live.marks().iter().map(|m| (m.part, m.like)).collect();
-    assert_eq!(marks, [(1, Likeness::Sheet), (2, Likeness::Not)]);
+    assert_eq!(marks, [(1, Likeness::Typical), (2, Likeness::Not)]);
 }

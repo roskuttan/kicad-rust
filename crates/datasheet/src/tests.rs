@@ -305,3 +305,174 @@ fn a_table_for_two_packages() {
     assert_eq!(lists[0].pins[0].others, ["GTIOC1A", "AGTIO1"]);
     assert_eq!(lists[0].pins[1].others, ["XTAL", "TS3"]);
 }
+
+/// A part with balls: letters at the left, numbers below, and what it is in the empty middle.
+#[test]
+fn a_grid_of_balls() {
+    let mut p = page();
+    write(&mut p, 60.0, 40.0, 14.0, "XYZ1234");
+    let names = |row: usize, column: usize| match (row, column) {
+        (0, 0) => Some("VDD".to_owned()),
+        (1, 1) | (1, 2) | (2, 1) | (2, 2) => None,
+        // One name that goes over two lines.
+        (3, 3) => Some("VDD_ USB".to_owned()),
+        _ => Some(format!("P{row}0{column}")),
+    };
+    for i in 0..4 {
+        let (x, y) = (200.0 + 50.0 * i as f64, 200.0 + 30.0 * i as f64);
+        write(&mut p, 160.0, y, 8.0, ["A", "B", "C", "D"][i]);
+        write(&mut p, x + 5.0, 320.0, 8.0, &(i + 1).to_string());
+        for row in 0..4 {
+            let Some(name) = names(row, i) else { continue };
+            for (n, part) in name.split(' ').enumerate() {
+                write(&mut p, x, 200.0 + 30.0 * row as f64 + 7.0 * n as f64, 6.0, part);
+            }
+        }
+    }
+    write(&mut p, 245.0, 245.0, 8.0, "XYZ1234 (12-Pin LFBGA)");
+    let found = crate::pinout::all(&p, 1);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].pins.len(), 12, "{:?}", found[0].pins);
+    assert_eq!(found[0].pins[11], ("D4".to_owned(), "VDD_USB".to_owned()));
+    assert!(found[0].title.contains("12-Pin LFBGA"));
+}
+
+/// The form `ITEM DIMENSIONS`, with limits behind the sizes.
+#[test]
+fn sizes_with_their_limits_behind() {
+    let mut p = page();
+    write(&mut p, 100.0, 100.0, 8.0, "P-LFQFP100-14X20-0.65 PLQP0100JC-A");
+    write(&mut p, 400.0, 300.0, 7.0, "ITEM DIMENSIONS");
+    let rows = [
+        ("D", "20.00±0.20"),
+        ("E", "14.00±0.20"),
+        ("HD", "22.00 ±0.20"),
+        ("HE", "16.00±0.20"),
+        ("A", "1.60 MAX."),
+        ("A1", "0.10±0.05"),
+        ("b", "0.32+0.08 -0.07"),
+        ("c", "0.145"),
+        ("Lp", "0.60±0.15"),
+        ("e", "0.65"),
+    ];
+    for (i, (name, size)) in rows.iter().enumerate() {
+        let y = 311.0 + 11.0 * i as f64;
+        write(&mut p, 403.0, y, 7.0, name);
+        write(&mut p, 420.0, y, 7.0, size);
+    }
+    let all = outline::read(&[p]);
+    assert_eq!(all.len(), 1);
+    let o = &all[0];
+    assert_eq!((o.code.as_str(), o.doubts.len()), ("PLQP0100JC-A", 0), "{:?}", o.doubts);
+    assert_eq!(o.answer("width"), "0.2500..0.3200..0.4000");
+    assert_eq!(o.answer("height"), "1.6000");
+    // Pin 1 is on a longer side.
+    assert_eq!(o.answer("pins"), "30 x 20");
+}
+
+/// A gate with its table of functions on the next page.
+fn gate(names: &[&str], heads: [&str; 3]) -> Vec<Page> {
+    let mut first = page();
+    write(&mut first, 60.0, 40.0, 14.0, "XY74HC999");
+    drawing(&mut first, "(Top view)", names);
+    let mut next = page();
+    write(&mut next, 60.0, 100.0, 11.0, "Function Table");
+    write(&mut next, 113.0, 114.0, 8.0, "Inputs");
+    write(&mut next, 197.0, 114.0, 8.0, "Outputs");
+    for (x, head) in [100.0, 150.0, 210.0].into_iter().zip(heads) {
+        write(&mut next, x, 126.0, 8.0, head);
+    }
+    for (r, row) in [["H", "X", "Z"], ["L", "L", "L"], ["L", "H", "H"]].iter().enumerate() {
+        for (x, level) in [100.0, 150.0, 210.0].into_iter().zip(row) {
+            write(&mut next, x, 140.0 + 12.0 * r as f64, 8.0, level);
+        }
+    }
+    vec![first, next]
+}
+
+#[test]
+fn a_table_of_functions_is_a_second_look_at_logic() {
+    let names = ["1~{G}", "1A", "1Y", "GND", "2A", "2Y", "2~{G}", "VCC"];
+    let part = &read(&gate(&names, ["~{G}", "A", "Y"]))[0];
+    assert!(part.pins.iter().all(|p| p.1 == Sure::Named), "{:?}", part.pins);
+    let kinds: Vec<Kind> = part.pins.iter().map(|p| p.0.kind).collect();
+    assert_eq!(kinds[..4], [Kind::Input, Kind::Input, Kind::TriState, Kind::PowerIn]);
+    // Another index is another pin.
+    let names = ["1~{G}", "C0", "1Y", "GND", "2A", "2Y", "2~{G}", "VCC"];
+    let part = &read(&gate(&names, ["~{G}", "C4", "Y"]))[0];
+    assert_eq!(part.pins[1].1, Sure::OnlyDrawing);
+}
+
+#[test]
+fn two_pins_with_one_name_are_told() {
+    let names = ["1A", "1Y", "1Y", "GND", "2A", "2G", "3G", "VCC"];
+    let made = ready(&gate(&names, ["G", "A", "Y"]), Density::default());
+    let open = &made[0].open;
+    assert!(open.iter().any(|o| o == "pins 2 and 3 have the same name 1Y"), "{open:?}");
+}
+
+#[test]
+fn the_page_that_identifies_pins() {
+    let mut p = page();
+    write(&mut p, 60.0, 80.0, 11.0, "1.4 Pin Identification");
+    write(&mut p, 60.0, 100.0, 9.0, "ANI0 to ANI2,");
+    write(&mut p, 60.0, 112.0, 9.0, "ANI16: Analog input");
+    write(&mut p, 60.0, 124.0, 9.0, "P00 to P03: Port 0");
+    write(&mut p, 60.0, 136.0, 9.0, "REGC: Regulator capacitance");
+    write(&mut p, 320.0, 100.0, 9.0, "RESET: Reset");
+    write(&mut p, 320.0, 112.0, 9.0, "VSS: Ground");
+    let told = crate::pins::identified(&[p]);
+    let find = |n: &str| told.iter().find(|t| t.names.iter().any(|m| m == n));
+    for name in ["ANI0", "ANI1", "ANI16", "P00", "P03", "REGC", "RESET", "VSS"] {
+        assert!(find(name).is_some(), "{name} in {told:?}");
+    }
+    assert_eq!(find("ANI1").map(|t| t.about.as_str()), Some("Analog input"));
+    assert_eq!(find("P02").map(|t| t.kind.as_str()), Some("I/O"));
+}
+
+#[test]
+fn old_codes_of_packages() {
+    let new = crate::book::find("PRSP0016DH-B").map(|o| o.sizes);
+    assert!(new.is_some());
+    assert_eq!(crate::book::find("FP-16DAV").map(|o| o.sizes), new);
+    assert_eq!(crate::book::find("FP-16DA").map(|o| o.sizes), new);
+}
+
+/// A table of sizes in sheets of memory chips: letter and first value in one cell, three values in
+/// one wide cell, and a value with its old one still there.
+#[test]
+fn sizes_in_joined_cells() {
+    let table = |rows: &[&str]| {
+        let line = |t: &str| vec![crate::table::Line { text: t.trim().to_owned(), base: 0.0 }];
+        crate::table::Table {
+            page: 1,
+            area: kurbo::Rect::ZERO,
+            rows: rows.iter().map(|r| r.split('|').map(line).collect()).collect(),
+            columns: vec![0.0; rows[0].split('|').count() + 1],
+        }
+    };
+    let read = |rows: &[&str]| {
+        let all = crate::outline::letters(&table(rows)).unwrap();
+        all.into_iter().map(|(n, s)| (n, [s.min, s.nominal, s.max])).collect::<Vec<_>>()
+    };
+    let sizes = read(&[
+        "SYMBOL MIN | NOM | MAX | NOTE",
+        "A 0.45 | 0.55 | 0.60 |",
+        "b 0.35 | 0.40 | 0.48 | 4",
+        "D 4.90 | 5.00 | 5.10 |",
+        "E 7.70 | | 8.108.26 |",
+        "e 1.27 BSC | e 1.27 BSC | e 1.27 BSC |",
+    ]);
+    let of = |n: &str| sizes.iter().find(|s| s.0 == n).map(|s| s.1);
+    assert_eq!(of("A"), Some([0.45, 0.55, 0.6]));
+    assert_eq!(of("e"), Some([1.27; 3]));
+    assert_eq!(of("E"), None);
+    let sizes = read(&[
+        "SYMBOL | MIN | NOM | MAX",
+        "A | 0.80 | - | 1.00",
+        "b | 0.35 | 0.40 | 0.48",
+        "D | 5.90 6.00 6.10 | 5.90 6.00 6.10 | 5.90 6.00 6.10",
+        "E | 7.90 | 8.00 | 8.10",
+    ]);
+    assert_eq!(sizes[1], ("D".to_owned(), [5.9, 6.0, 6.1]));
+}

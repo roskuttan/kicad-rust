@@ -3,6 +3,7 @@
 
 use crate::app::{App, Request};
 use crate::facts::Unit;
+use crate::film::Films;
 use crate::input::Key;
 use crate::origin::Origin;
 use crate::recent::own_file;
@@ -24,11 +25,19 @@ pub struct Prefs {
     pub size: u32,
     /// What work in the background may use.
     pub compute: Choice,
+    /// How the pictures at the tools are shown. As the system wants it if there is none.
+    pub films: Option<Films>,
 }
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { origin: None, unit: Unit::default(), size: 100, compute: Choice::default() }
+        Prefs {
+            origin: None,
+            unit: Unit::default(),
+            size: 100,
+            compute: Choice::default(),
+            films: None,
+        }
     }
 }
 
@@ -55,6 +64,7 @@ impl Prefs {
                 "keys" => p.origin = Origin::ALL.into_iter().find(|o| o.code() == value),
                 "size" => p.size = value.parse().ok().filter(|s| SIZES.contains(s)).unwrap_or(100),
                 "cores" => p.compute.cores = value.parse().ok(),
+                "pictures" => p.films = Films::ALL.into_iter().find(|f| f.name() == value),
                 _ => {}
             }
         }
@@ -64,7 +74,8 @@ impl Prefs {
     pub fn write(&self) -> String {
         let cores = self.compute.cores.map_or("automatic".to_owned(), |n| n.to_string());
         let keys = self.origin.map_or(String::new(), |o| format!("keys {}\n", o.code()));
-        format!("{keys}unit {}\nsize {}\ncores {cores}\n", self.unit.name(), self.size)
+        let films = self.films.map_or(String::new(), |f| format!("pictures {}\n", f.name()));
+        format!("{keys}unit {}\nsize {}\ncores {cores}\n{films}", self.unit.name(), self.size)
     }
 }
 
@@ -107,7 +118,7 @@ impl App {
         let mut new = self.prefs;
         let cards = self.cards.clone();
         let rows = cards.as_ref().map_or(1, |c| c.len().max(1)) as f32;
-        let (w, h) = (520.0f32.min(window.w - 24.0), 424.0 + rows * 24.0);
+        let (w, h) = (520.0f32.min(window.w - 24.0), 464.0 + rows * 24.0);
         let area = Area::new((window.w - w) / 2.0, ((window.h - h) * 0.4).max(8.0), w, h);
         // A click next to the page closes it too.
         let around = self.ui.sense(id("around the preferences"), window);
@@ -135,6 +146,13 @@ impl App {
             new.size = SIZES[i];
         }
         self.ui.text(row, Side::Left, "Size of the interface", body);
+        rest.cut_top(8.0);
+        let mut row = rest.cut_top(32.0);
+        let names = Films::ALL.map(|f| (f.name().to_owned(), f));
+        if let Some(films) = self.one_of("pictures", row.cut_right(200.0), &names, self.films()) {
+            new.films = Some(films);
+        }
+        self.ui.text(row, Side::Left, "Pictures at the tools", body);
 
         rest.cut_top(16.0);
         self.ui.text(rest.cut_top(20.0), Side::Left, "Keys as in", head);
@@ -243,7 +261,13 @@ mod tests {
         let compute = Choice { cores: NonZeroUsize::new(3) };
         for p in [
             Prefs::default(),
-            Prefs { origin: Some(Origin::EasyEda), unit: Unit::Inch, size: 125, compute },
+            Prefs {
+                origin: Some(Origin::EasyEda),
+                unit: Unit::Inch,
+                size: 125,
+                compute,
+                films: Some(Films::Still),
+            },
         ] {
             assert_eq!(Prefs::read(&p.write()), p);
         }

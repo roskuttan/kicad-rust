@@ -7,9 +7,11 @@ mod drag;
 mod draw;
 mod drc;
 mod erc;
+mod eye;
 mod fab;
 mod files;
 mod fill;
+mod fix;
 mod import;
 mod info;
 mod intent;
@@ -18,6 +20,7 @@ mod names;
 mod print;
 mod join;
 mod layers;
+mod layouts;
 mod mistakes;
 mod netlist;
 mod number;
@@ -30,6 +33,7 @@ mod script;
 mod serve;
 mod bench;
 mod live;
+mod signals;
 mod simulate;
 mod tidy;
 mod trace;
@@ -37,6 +41,7 @@ mod track;
 mod tune;
 mod update;
 mod variants;
+mod shape;
 mod why;
 mod widths;
 
@@ -147,11 +152,40 @@ ecad: tools for KiCad boards and schematics
                                 and the files for the factory
       -o BOARD  --to FOLDER     other places for them
       --layers NUMBER           so many copper layers, whatever would be best
+      --shape SHAPE|DRAWING     of this shape, with the options of `ecad shape`
       --seconds NUMBER          stop placing and connecting then
       --anyway                  write the files even if something is not finished
+  ecad layouts SCHEMATIC        finished boards to choose from: the usual one, the smallest, the cheapest
+                                to make and the coolest, each in a folder of its own
+      --to FOLDER  --seconds NUMBER
+      --round                   circles instead of rectangles
+      --keep WHAT               what not to give up for a small board: packages, one-side, tracks,
+                                layers, or all
+  ecad shape BOARD [SHAPE]      the shape of the board and its sizes, or another one for it:
+                                40x30, 40x30 r3, circle 50, ring 60/20, L 60x40/30x20 bottom left
+                                or from a drawing of its case, a DXF file
+      -o FILE                   into another file
+      --line NUMBER             which closed line of the drawing is the board
+      --gap MM                  how much smaller the board is than that line
+      --unit NAME               what the drawing is in, if it says it wrongly: mm, cm, m, in, mil
+  ecad shape DRAWING            the closed lines of a drawing, and which are the board and its holes
+  ecad fix FILE [PART WHERE...]  where you want a part, on every board made from this schematic, or on a BOARD:
+                                left, right, top or bottom edge, with the millimetres from its end if
+                                you like; middle; at X Y; front, back; turned ANGLE; or free
+  ecad heights FILE [front MM] [back MM]
+                                how tall parts may be on a side, and how tall they are. A rule area
+                                named \"max 5 mm\" says it for a place
   ecad layers SCHEMATIC [NUMBER]
                                 which copper layers the board should have, why, how a maker builds
                                 them, and what gets worse with fewer; also of a BOARD
+  ecad signals BOARD            how wide the tracks of fast signals have to be on each layer and why,
+                                and which lines have to be equally long
+      --set                     write it as net classes, tuning profiles and rules
+      --all                     also signals that somebody chose a net class for
+  ecad eye BOARD [NET...]       what each receiver sees of the fast signals, whether that is enough,
+                                and what would make it better
+      --speed GBIT              other than the usual speed of each kind, in Gbit/s
+      --all                     each way, not only those that are too bad
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board, or make it if there is none
       --delete-extra  --by-reference  --keep-footprints  --locked-too
@@ -180,10 +214,10 @@ ecad: tools for KiCad boards and schematics
   ecad names BOARD              printed names that are wrong, missing, twice or beside another part,
                                 and marks for pin 1 and polarity at the wrong pin
       --fix  -o FILE            correct what has one right answer; into another file
-  ecad why BOARD                what could be better on each track and via, and why, and how many
+  ecad why BOARD                what could be better on parts, tracks and vias, and why, and how many
                                 are fine
-  ecad why BOARD PLACE...       why the tracks and vias there are as they are: what they join, why
-                                they go that way, and why this wide; as in 120.5,80 or a net
+  ecad why BOARD PLACE...       why the things there are as they are: what they join or serve, why
+                                they go that way, and why this wide; as in R5, 120.5,80 or a net
   ecad arrange BOARD [-o FILE]  find the best places for the parts
       --route                   also route the best few, and take the one that comes out best
       --seconds NUMBER          stop routing then
@@ -258,13 +292,19 @@ fn main() -> ExitCode {
         ["variants", schematic, words @ ..] => variants::run(schematic, words),
         ["print", file, out, options @ ..] => print::run(file, out, options),
         ["make", schematic, options @ ..] => make::run(schematic, options),
+        ["fix", file, options @ ..] => fix::run(file, options),
+        ["heights", file, options @ ..] => fix::heights(file, options),
+        ["layouts", schematic, options @ ..] => layouts::run(schematic, options),
         ["layers", path, options @ ..] => layers::run(path, options),
+        ["signals", board, options @ ..] => signals::run(board, options),
+        ["eye", board, options @ ..] => eye::run(board, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
         ["drc", board, options @ ..] => drc::run(board, options),
         ["fab", board, folder, options @ ..] => fab::run(board, folder, options),
         ["roles", board, options @ ..] => roles::run(board, options),
         ["advice", board] => advice::run(board),
+        ["shape", board, options @ ..] => shape::run(board, options),
         ["names", board, options @ ..] => names::run(board, options),
         ["why", board, places @ ..] => why::run(board, places),
         ["arrange", board, options @ ..] => arrange::run(board, options),

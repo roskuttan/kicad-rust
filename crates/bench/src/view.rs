@@ -1,7 +1,8 @@
 //! Pins by what they are called, and nets that are at one voltage.
 
 use crate::element::{Does, Element, End};
-use crate::known;
+use crate::known::{self, ChipKind};
+use crate::triangle;
 use ecad_board::{Board, Footprint, NetId};
 use ecad_intent::Intent;
 use ecad_roles::{Kind, NetKind, Pad, PadRef, Part, Roles};
@@ -53,6 +54,12 @@ pub fn is_supply_pin(name: &str) -> bool {
     STARTS.iter().any(|s| name.starts_with(s)) && !is_called(name, &ABOUT)
 }
 
+/// What the two pins of the lamp behind a display are called. They are no supply, though some symbols
+/// say so.
+pub const LAMP_PLUS: [&str; 10] =
+    ["A", "LED+", "BLA", "BL+", "LEDA", "LED-A", "ANODE", "LED(+)", "A/VEE", "BKL+"];
+pub const LAMP_MINUS: [&str; 8] = ["K", "LED-", "BLK", "BL-", "LEDK", "LED-K", "LED(-)", "BKL-"];
+
 /// Other names that bring power, if nothing speaks against it.
 pub const SUPPLY_PINS: [&str; 8] = ["VIN", "VBAT", "VS", "VM", "3V", "5V", "VREG", "VSUP"];
 
@@ -78,8 +85,31 @@ impl<'a> View<'a> {
         }
         let is_unsure =
             matches!(kind, Kind::Chip | Kind::Resistor | Kind::Transistor | Kind::Connector);
-        let is_regulator = || known::regulator(&names).is_some();
-        if is_unsure && count >= 3 && is_regulator() { Kind::Regulator } else { kind }
+        let is_regulator = || self.regulator(part).is_some();
+        let kind = if is_unsure && count >= 3 && is_regulator() { Kind::Regulator } else { kind };
+        if is_unsure && known::shunt(&names).is_some() {
+            return Kind::Chip;
+        }
+        // Drivers of motors and coils give power as well, but not a voltage of their own, and the pins
+        // of an optocoupler look like those of a connector.
+        let is_driver = matches!(kind, Kind::Regulator | Kind::Connector | Kind::Relay)
+            && crate::live::is_wired(&names);
+        if is_driver { Kind::Chip } else { kind }
+    }
+
+    /// What is known of a chip, by its name or else by its pins.
+    pub fn known(&self, part: u32) -> Option<known::Chip> {
+        known::chip(&self.names(part)).or_else(|| {
+            let own = triangle::of(self, part)?;
+            let count = own.places.len() as u8;
+            let kind = match own.is_comparator {
+                true => ChipKind::Comparators(count),
+                false => ChipKind::Amplifiers(count),
+            };
+            // About what one of them takes.
+            let amps = f64::from(count) * 1e-3;
+            Some(known::Chip { kind, amps: (amps, 3.0 * amps) })
+        })
     }
 
     pub fn footprint(&self, part: u32) -> &'a Footprint {

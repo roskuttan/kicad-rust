@@ -610,6 +610,7 @@ dependencies = [
  "ecad-blocks",
  "ecad-board",
  "ecad-casing",
+ "ecad-classes",
  "ecad-compute",
  "ecad-connect",
  "ecad-datasheet",
@@ -629,9 +630,11 @@ dependencies = [
  "ecad-library",
  "ecad-migrate",
  "ecad-neat",
+ "ecad-outline",
  "ecad-package",
  "ecad-paper",
  "ecad-parts",
+ "ecad-poly",
  "ecad-project",
  "ecad-render",
  "ecad-render3d",
@@ -668,14 +671,18 @@ dependencies = [
  "ecad-board",
  "ecad-compute",
  "ecad-congest",
+ "ecad-connect",
  "ecad-edit",
  "ecad-geom",
  "ecad-intent",
  "ecad-poly",
+ "ecad-project",
  "ecad-roles",
  "ecad-rules",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-space",
+ "ecad-tune",
  "rayon",
 ]
 
@@ -783,8 +790,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-channel"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-board",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-wave",
+ "rayon",
+]
+
+[[package]]
 name = "ecad-chips"
 version = "0.1.0"
+
+[[package]]
+name = "ecad-classes"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-board",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-project",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+ "ecad-stackup",
+ "serde_json",
+]
 
 [[package]]
 name = "ecad-cli"
@@ -797,6 +838,8 @@ dependencies = [
  "ecad-blocks",
  "ecad-board",
  "ecad-casing",
+ "ecad-channel",
+ "ecad-classes",
  "ecad-compute",
  "ecad-connect",
  "ecad-datasheet",
@@ -814,6 +857,7 @@ dependencies = [
  "ecad-library",
  "ecad-migrate",
  "ecad-neat",
+ "ecad-outline",
  "ecad-package",
  "ecad-paper",
  "ecad-parts",
@@ -830,6 +874,7 @@ dependencies = [
  "ecad-signal",
  "ecad-sim",
  "ecad-simulate",
+ "ecad-space",
  "ecad-stackup",
  "ecad-trace",
  "ecad-tune",
@@ -1042,6 +1087,7 @@ dependencies = [
  "ecad-autoroute",
  "ecad-bench",
  "ecad-board",
+ "ecad-classes",
  "ecad-compute",
  "ecad-connect",
  "ecad-drc",
@@ -1055,6 +1101,7 @@ dependencies = [
  "ecad-library",
  "ecad-paper",
  "ecad-poly",
+ "ecad-project",
  "ecad-roles",
  "ecad-rules",
  "ecad-schematic",
@@ -1063,6 +1110,7 @@ dependencies = [
  "ecad-stackup",
  "ecad-update",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
@@ -1216,6 +1264,17 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "rayon",
+]
+
+[[package]]
+name = "ecad-outline"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-sexpr",
+ "ecad-shape",
 ]
 
 [[package]]
@@ -1575,6 +1634,16 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
+]
+
+[[package]]
+name = "ecad-wave"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-signal",
+ "ecad-sim",
+ "rayon",
 ]
 
 [[package]]

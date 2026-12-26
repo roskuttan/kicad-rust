@@ -1,4 +1,4 @@
-//! "Why is it like this?" Reasons for a track or a via, worked out from the board in the
+//! "Why is it like this?" Reasons for a part, a track or a via, worked out from the board in the
 //! background while the answer to "What is this?" is already there.
 
 use crate::app::App;
@@ -19,14 +19,18 @@ struct Known {
     advisor: Arc<Advisor>,
     /// With all parts at work. `None` if that can't be told.
     currents: Option<Currents>,
+    /// The heat of each part then.
+    watts: Option<Vec<f64>>,
 }
 
 /// Reasons, or where they will come from.
 pub(crate) struct Why {
     /// What they are about.
+    about: About,
     board: Weak<Board>,
     work: Option<Receiver<(Arc<Known>, Found)>>,
     pub all: Vec<Because>,
+    pub is_part: bool,
     /// If it is about the whole board.
     pub judged: Option<Judgement>,
     /// The first flaw of the board that is listed.
@@ -37,6 +41,8 @@ pub(crate) struct Why {
 #[derive(Clone, Copy)]
 pub(crate) enum About {
     Copper(Source),
+    /// By its place on the board.
+    Part(u32),
     Board,
 }
 
@@ -57,6 +63,11 @@ impl Why {
         self.work.is_some()
     }
 
+    /// Whether there is nothing to show yet.
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty() && self.judged.is_none()
+    }
+
     /// Goes on to the next flaws of the board, and from the last ones back to the first.
     pub fn turn(&mut self, by: usize) {
         let count = self.judged.as_ref().map_or(0, |j| j.flaws.len());
@@ -67,11 +78,11 @@ impl Why {
 /// What a whole board is like.
 pub(crate) fn summary(j: &Judgement) -> String {
     let count = |n: usize| match n {
-        1 => "1 track or via".to_owned(),
-        n => format!("{n} tracks and vias"),
+        1 => "1 thing".to_owned(),
+        n => format!("{n} parts, tracks and vias"),
     };
     let mut says = match (j.fine + j.open, j.flawed) {
-        (0, 0) => return "There are no tracks yet.".to_owned(),
+        (0, 0) => return "There is nothing on it yet.".to_owned(),
         (_, 0) => format!("{} are fine, and none could be better.", count(j.fine)),
         (_, flawed) => format!("{} are fine, {flawed} could be better.", count(j.fine)),
     };
@@ -112,6 +123,7 @@ impl App {
         {
             return None;
         }
+        let is_part = matches!(about, About::Part(_));
         let board = doc.board.clone();
         let is_same = self.explained.board.ptr_eq(&Arc::downgrade(&board));
         let known = self.explained.known.clone().filter(|_| is_same);
@@ -128,22 +140,45 @@ impl App {
                     None => Advisor::new(&board, &rules),
                 });
                 let bench = Bench::new(&board, &advisor.roles, &advisor.intent, &settings);
-                let currents = bench.run(Work::Most).ok().map(|s| bench.at_pads(&s));
-                Arc::new(Known { advisor, currents })
+                let state = bench.run(Work::Most).ok();
+                let currents = state.as_ref().map(|s| bench.at_pads(s));
+                Arc::new(Known { advisor, currents, watts: state.map(|s| s.watts) })
             });
             let found = match about {
                 About::Copper(source) => Found::Reasons(reasons(&board, &known, source)),
+                About::Part(i) => {
+                    let parts = known.advisor.parts(&board, known.watts.as_deref());
+                    Found::Reasons(parts.why(i))
+                }
                 About::Board => {
                     let name = |l: Layer| layer_name(&board, l);
                     let currents = known.currents.as_ref();
-                    Found::Judgement(known.advisor.judge(&board, currents, &name))
+                    Found::Judgement(known.advisor.judge(
+                        &board,
+                        currents,
+                        known.watts.as_deref(),
+                        &name,
+                    ))
                 }
             };
             if send.send((known, found)).is_ok() {
                 wake();
             }
         });
-        Some(Why { board: of, work: Some(work), all: Vec::new(), judged: None, from: 0 })
+        let (all, judged) = (Vec::new(), None);
+        Some(Why { about, board: of, work: Some(work), all, is_part, judged, from: 0 })
+    }
+
+    /// Only the copper of the areas is another: what was said stays, and is worked out again.
+    pub(crate) fn why_again(&mut self) {
+        let Some(about) = self.asked.as_ref().and_then(|a| Some(a.why.as_ref()?.about)) else {
+            return;
+        };
+        let new = self.begin_why(about);
+        let why = self.asked.as_mut().and_then(|a| a.why.as_mut());
+        if let (Some(why), Some(new)) = (why, new) {
+            (why.board, why.work) = (new.board, new.work);
+        }
     }
 
     /// Takes the reasons that were found, and closes the answer once the board is another.
@@ -163,7 +198,11 @@ impl App {
                 why.work = None;
                 match found {
                     Found::Reasons(all) => why.all = all,
-                    Found::Judgement(judged) => why.judged = Some(judged),
+                    Found::Judgement(judged) => {
+                        why.from = why.from.min(judged.flaws.len());
+                        why.judged = Some(judged);
+                        why.turn(0);
+                    }
                 }
                 self.explained = Before { board: why.board.clone(), known: Some(known) };
             }

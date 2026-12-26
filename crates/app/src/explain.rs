@@ -15,6 +15,8 @@ use std::fmt::Write;
 
 /// Parts that are named one by one. Of more, only the number is said.
 const NAMED: usize = 3;
+/// Said last of a part that serves another one.
+pub(crate) const CLOSE: &str = "It belongs close to it.";
 /// So much warmer than its surroundings a track may get, in degrees.
 const WARMER: f64 = 10.0;
 
@@ -406,7 +408,7 @@ impl Circuit<'_> {
                     )
                 }
             };
-            return Some((format!("{here} It belongs close to it."), Some(lesson_of(b.kind))));
+            return Some((format!("{here} {CLOSE}"), Some(lesson_of(b.kind))));
         }
         let ends: Vec<NetId> = part.pads.iter().map(|p| p.net).collect();
         let two = <[NetId; 2]>::try_from(ends).ok().filter(|e| !e.contains(&NetId::NONE));

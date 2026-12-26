@@ -8,19 +8,76 @@
 //! from `kicad-packages3D`:
 //!
 //!     cargo run --release -p xtask --features pack -- models ../kicad-packages3D
+//!
+//! The parts made from data sheets, with the example `library` of `ecad-datasheet`, are packed too:
+//!
+//!     cargo run --release -p xtask --features pack -- sheets FOLDER
+//!
+//! And one makes the download for Linux, which runs with glibc 2.28 (2018) and newer. It needs
+//! `zig` and `cargo-zigbuild`, which link against that old version:
+//!
+//!     cargo run -p xtask -- linux-download
 
 use std::error::Error;
 use std::path::Path;
+use std::process::Command;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["stroke-font", kicad] => stroke_font(Path::new(kicad)),
-        ["pack", symbols, footprints] => pack(Path::new(symbols), Path::new(footprints)),
+        ["pack", symbols, footprints] => {
+            pack(Path::new(symbols), Path::new(footprints), "parts.pack")
+        }
+        ["sheets", folder] => {
+            let folder = Path::new(folder);
+            pack(&folder.join("symbols"), &folder.join("footprints"), "sheets.pack")
+        }
         ["models", folder] => models(Path::new(folder)),
-        _ => Err("usage: xtask stroke-font KICAD_SOURCE | pack SYMBOLS FOOTPRINTS | models MODELS"
+        ["linux-download"] => linux_download(),
+        _ => Err("usage: xtask stroke-font KICAD_SOURCE | pack SYMBOLS FOOTPRINTS | sheets FOLDER | \
+            models MODELS | linux-download"
             .into()),
     }
+}
+
+/// Builds the window and packs it with a name that makes it install itself on a double click.
+fn linux_download() -> Result<(), Box<dyn Error>> {
+    const TARGET: &str = "x86_64-unknown-linux-gnu";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize()?;
+    let git = Command::new("git")
+        .args(["log", "-1", "--format=%cs %h"])
+        .current_dir(&root)
+        .output()?;
+    let build = String::from_utf8(git.stdout)?.trim().to_owned();
+    run(Command::new("cargo")
+        .args(["zigbuild", "--profile", "download", "-p", "ecad-app"])
+        .args(["--target", &format!("{TARGET}.2.28")])
+        .env("ECAD_BUILD", build)
+        .current_dir(&root))?;
+
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or(root.join("target"), |d| root.join(d));
+    let out = target.join("linux-download");
+    let folder = out.join("ecad");
+    std::fs::create_dir_all(&folder)?;
+    let program = target.join(TARGET).join("download/ecad-app");
+    std::fs::copy(program, folder.join("Install ecad"))?;
+    std::fs::copy(root.join("crates/app/linux/Read me.txt"), folder.join("Read me.txt"))?;
+    std::fs::copy(root.join("LICENSE"), folder.join("LICENSE"))?;
+    let file = out.join("ecad-linux.tar.xz");
+    run(Command::new("tar")
+        .args(["--owner=0", "--group=0", "-cJf"])
+        .arg(&file)
+        .args(["ecad/Install ecad", "ecad/Read me.txt", "ecad/LICENSE"])
+        .env("XZ_OPT", "-9e")
+        .current_dir(&out))?;
+    println!("{} ({} MB)", file.display(), std::fs::metadata(&file)?.len() / 1_000_000);
+    Ok(())
+}
+
+fn run(command: &mut Command) -> Result<(), Box<dyn Error>> {
+    let end = command.status().map_err(|e| format!("{command:?}: {e}"))?;
+    if end.success() { Ok(()) } else { Err(format!("{command:?}: {end}").into()) }
 }
 
 /// Writes one line per glyph, starting at the space character, in the Hershey-like code of the
@@ -54,13 +111,13 @@ fn stroke_font(kicad: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 #[cfg(not(feature = "pack"))]
-fn pack(_: &Path, _: &Path) -> Result<(), Box<dyn Error>> {
+fn pack(_: &Path, _: &Path, _: &str) -> Result<(), Box<dyn Error>> {
     Err("this needs `--features pack`".into())
 }
 
-/// Packs KiCad's libraries. Every part is taken out again and compared.
+/// Packs libraries, KiCad's or those made from data sheets. Every part is taken out again and compared.
 #[cfg(feature = "pack")]
-fn pack(symbols: &Path, footprints: &Path) -> Result<(), Box<dyn Error>> {
+fn pack(symbols: &Path, footprints: &Path, name: &str) -> Result<(), Box<dyn Error>> {
     use ecad_library::pack::{Pack, Packer, files, without_ids};
     use ecad_library::{Libraries, Places};
     use ecad_sexpr::Doc;
@@ -121,7 +178,7 @@ fn pack(symbols: &Path, footprints: &Path) -> Result<(), Box<dyn Error>> {
         }
         Ok(())
     })?;
-    let to = Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/data/parts.pack");
+    let to = Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/data").join(name);
     std::fs::write(&to, &bytes)?;
     println!("{} symbols, {} footprints, {} bytes", counts[0], counts[1], bytes.len());
     Ok(())

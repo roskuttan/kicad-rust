@@ -154,7 +154,7 @@ impl Shelf {
     }
 }
 
-fn read(source: &Source, bytes: Option<Vec<u8>>, folder: Option<&Path>) -> Result<Solid, Error> {
+pub(crate) fn read(source: &Source, bytes: Option<Vec<u8>>, folder: Option<&Path>) -> Result<Solid, Error> {
     let damaged = |e: std::io::Error| Error::Damaged(e.to_string());
     let (name, stamp) = match source {
         Source::File(path) => {

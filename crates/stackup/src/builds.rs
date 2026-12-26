@@ -6,7 +6,7 @@ use ecad_signal::{Copper, Insulation, Known, Stack};
 
 const LIST: &str = include_str!("builds.txt");
 /// The solder mask of the makers: 15 µm on copper and 30 µm beside it.
-pub(crate) const MASK: Coat = Coat { permittivity: 3.8, height: 0.02 };
+pub(crate) const MASK: Coat = Coat { permittivity: 3.8, loss: 0.025, height: 0.02 };
 
 /// One sheet of insulation.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -72,7 +72,7 @@ impl Build {
 
     /// For working out lines on it. `layers` are the copper layers of the board.
     pub fn stack(&self, layers: &[Layer]) -> Stack {
-        let sheet = |p: &Ply| Sheet { permittivity: p.permittivity, height: p.height };
+        let sheet = |p: &Ply| Sheet { permittivity: p.permittivity, loss: p.loss, height: p.height };
         let copper = layers.iter().enumerate();
         Stack {
             copper: copper.map(|(i, &layer)| Copper { layer, thickness: self.copper_of(i) }).collect(),

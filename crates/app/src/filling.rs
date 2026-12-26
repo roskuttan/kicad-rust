@@ -192,6 +192,7 @@ impl App {
             if !doc.fill(new, !asked) {
                 return self.tell("The copper areas could not be filled".to_owned(), true);
             }
+            self.why_again();
             self.changed.all();
             self.unsettle();
             self.retitle();
@@ -210,6 +211,9 @@ impl App {
     pub(crate) fn work_note(&self) -> Option<String> {
         if let Some(now) = self.whole_progress().filter(|_| !self.guide.shown || !self.panels) {
             return Some(format!("{}, {}", now.title, now.time));
+        }
+        if self.is_making_boards() && !self.is_comparing() {
+            return Some("Making boards to compare…".to_owned());
         }
         if self.tidying.is_some() {
             return Some("Tidying up the page…".to_owned());

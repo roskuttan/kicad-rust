@@ -8,34 +8,41 @@ mod analog;
 mod brain;
 mod build;
 mod find;
+mod formula;
 mod hands;
 mod logic;
 mod mark;
 mod ports;
 mod web;
+mod wired;
 mod world;
 
 pub use find::{is_program, programs_near};
 pub use hands::Touch;
+pub(crate) use wired::is_known as is_wired;
 pub use mark::{Likeness, Mark};
-pub use ecad_chips::{Feel, Screen};
+pub use ecad_chips::{Edge, Feel, Screen};
 pub use ports::Drive;
 
 pub(crate) use analog::amplifier;
 
 use crate::element::End;
+use crate::known::{self, ChipKind};
 use crate::time::{Made, Waits};
+use crate::triangle;
+use crate::view::View;
 use crate::{Bench, State, Story};
 use brain::Brain;
 use build::{Free, Handle, Lamp, Moves, Plan};
 use ecad_board::NetId;
 use ecad_mcu::Firmware;
-use ecad_roles::{NetKind, PadRef};
+use ecad_roles::{Kind, NetKind, PadRef};
+use ecad_schematic::PinKind;
 use ecad_sim::{Method, Simulation};
 use ecad_spice::{Dialect, Netlist};
 use ports::{Input, Place, Scale, Sense};
 use web::{Far, Link, Web};
-use world::{Host, Traced, World};
+use world::{Device, Host, Traced, World};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
@@ -49,6 +56,8 @@ const SETTLED: f64 = 1.5e-3;
 /// many times the error of others is good enough there. That makes boards with quick pins five times
 /// as fast.
 const UNSEEN: f64 = 30.0;
+/// What a colour of a lamp with a chip in it takes at most, in amperes.
+const CHIP_LIGHT: f64 = 0.012;
 /// How near a knob gets to its ends.
 const END: f64 = 0.002;
 
@@ -226,6 +235,8 @@ pub struct Live {
     trace: Trace,
     /// How near to the real ones its parts are, without the processors.
     marks: Vec<Mark>,
+    /// What parts feel that aren't devices with a program of their own, and the resistor for it.
+    feels: Vec<(u32, Feel, usize)>,
 }
 
 impl Bench<'_> {
@@ -297,6 +308,9 @@ impl Live {
                 }
             }
         }
+        for feel in &mut plan.feels {
+            feel.2 = elements[feel.2];
+        }
         for lamp in &mut plan.lamps {
             lamp.element = elements[lamp.element];
         }
@@ -337,15 +351,31 @@ impl Live {
         let told = plan.pins.iter().map(|p| Told::Is(plan.outputs[p.output].now)).collect();
         for device in &mut plan.devices {
             device.pins.iter_mut().flatten().chain(&mut device.power).for_each(place);
+            for node in [&mut device.supply, &mut device.ground].into_iter().flatten() {
+                *node = nodes[*node];
+            }
+            for giver in device.sets.iter_mut().flatten() {
+                (giver.supply, giver.ground) = (nodes[giver.supply], nodes[giver.ground]);
+                (giver.source, giver.resistor) = (elements[giver.source], elements[giver.resistor]);
+            }
+            if let Some(load) = &mut device.load {
+                (load.supply, load.ground) = (nodes[load.supply], nodes[load.ground]);
+                load.element = elements[load.element];
+            }
         }
         let world =
             World::new(own, plan.chips, plan.outputs, plan.brains, plan.devices, webs, spots);
+        let mut lights: Vec<Light> = plan.lamps.iter().map(light).collect();
+        let shining = world.devices.iter().filter(|d| d.act.light().is_some());
+        let dark = |d: &Device| Light { part: d.part, colour: [255; 3], amps: 0.0, peak: 0.0 };
+        lights.extend(shining.map(dark));
         let mut live = Live {
-            lights: plan.lamps.iter().map(light).collect(),
+            lights,
             told,
             host: Host::new(circuit, world),
             handles: plan.handles,
             lamps: plan.lamps,
+            feels: plan.feels,
             free: plan.pins,
             nets,
             watched: Vec::new(),
@@ -355,6 +385,11 @@ impl Live {
             marks: plan.marks,
         };
         live.watch(&[]);
+        for k in 0..live.handles.len() {
+            if matches!(live.handles[k].moves, Moves::Halves(..)) {
+                live.set(k, live.handles[k].value);
+            }
+        }
         Ok(live)
     }
 
@@ -512,7 +547,8 @@ impl Live {
     /// What the sensors on the board feel, by the parts. All of it can be changed.
     pub fn feels(&self) -> Vec<(u32, Feel)> {
         let devices = self.host.world.devices.iter();
-        devices.flat_map(|d| d.act.feels().into_iter().map(|f| (d.part, f))).collect()
+        let own = devices.flat_map(|d| d.act.feels().into_iter().map(|f| (d.part, f)));
+        own.chain(self.feels.iter().map(|f| (f.0, f.1))).collect()
     }
 
     /// Changes what a sensor feels, by its place in [`Live::feels`].
@@ -521,9 +557,17 @@ impl Live {
         for device in &mut self.host.world.devices {
             let own = device.act.feels();
             match own.get(left) {
-                Some(f) => return device.act.feel(left, value.clamp(f.least, f.most)),
+                Some(f) => {
+                    device.act.feel(left, value.clamp(f.least, f.most));
+                    device.due = device.act.due();
+                    return;
+                }
                 None => left -= own.len(),
             }
+        }
+        if let Some((_, feel, element)) = self.feels.get_mut(left) {
+            feel.value = value.clamp(feel.least, feel.most);
+            self.host.circuit.set(*element, feel.value - feel.least + 1.0);
         }
     }
 
@@ -539,6 +583,12 @@ impl Live {
         }
         let several = all.into_iter().filter(|(_, parts)| parts.len() > 1);
         several.map(|((_, address), parts)| (parts, address)).collect()
+    }
+
+    /// What programs do wrong with chips, as the ends of sentences that begin with their names.
+    pub fn warnings(&self) -> Vec<(u32, &'static str)> {
+        let devices = self.host.world.devices.iter();
+        devices.filter_map(|d| Some((d.part, d.act.warns()?))).collect()
     }
 
     /// What the displays on the board show, by their parts.
@@ -645,6 +695,86 @@ impl Live {
         if taken > 0.0 {
             self.lights.iter_mut().for_each(|l| l.amps /= taken);
         }
+        let devices = self.host.world.devices.iter().filter_map(|d| d.act.light());
+        for (light, colour) in self.lights.iter_mut().skip(self.lamps.len()).zip(devices) {
+            let most = colour.into_iter().max().unwrap_or(0);
+            light.amps = f64::from(most) / 255.0 * CHIP_LIGHT;
+            light.peak = light.amps;
+            if most > 0 {
+                // Its colour alone, as eyes see it.
+                light.colour = colour.map(|c| (255.0 * (f64::from(c) / f64::from(most)).powf(0.45)) as u8);
+            }
+        }
         result
     }
+}
+
+/// What a chip on a board does by the names of its pins, if it is of a kind that is known so. Its
+/// pins are counted as by `View::by_number`.
+pub(crate) fn fit(view: &View, part: u32) -> Option<wired::Fit> {
+    let names = view.names(part);
+    let is_other = view.part_kind(part) != Kind::Chip
+        || ecad_chips::find(&names).is_some()
+        || logic::chip(&names).is_some()
+        || ecad_mcu::Chip::of(&names).is_some();
+    if is_other {
+        return None;
+    }
+    let pads = view.by_number(part);
+    let leg = |r: &PadRef| {
+        let pad = view.roles.pad(*r);
+        let net = view.net(*r);
+        let mut own = wired::Leg::new(&pad.function, &pad.number, pads.len());
+        own.is_used = net != NetId::NONE && view.on(net).iter().any(|o| o.part != part);
+        own.is_input = pad.pin == Some(PinKind::Input);
+        own.is_output = matches!(pad.pin, Some(PinKind::Output | PinKind::TriState));
+        own
+    };
+    let legs: Vec<_> = pads.iter().map(leg).collect();
+    wired::find(&names, &legs)
+}
+
+/// How a chip of a library would do its work on a running board, by its names and the numbers and
+/// names of its pins. None if it would only take its current.
+pub fn work_of(names: &str, pins: &[(&str, &str, PinKind)]) -> Option<&'static str> {
+    let names = names.to_uppercase();
+    let legs = || -> Vec<wired::Leg> {
+        let leg = |(number, name, kind): &(&str, &str, PinKind)| {
+            let mut own = wired::Leg::new(name, number, pins.len());
+            own.is_input = *kind == PinKind::Input;
+            own.is_output = matches!(kind, PinKind::Output | PinKind::TriState);
+            own
+        };
+        pins.iter().map(leg).collect()
+    };
+    if let Some(way) = ecad_library::facts(&names).and_then(|f| f.way.as_deref()) {
+        let is_regulator =
+            ["linear", "buck", "boost", "buckboost", "invert", "switch", "charger"].contains(&way);
+        if is_regulator {
+            return Some("regulator");
+        }
+    }
+    let known = known::chip(&names).map(|k| k.kind);
+    Some(match known {
+        _ if ecad_mcu::Chip::of(&names).is_some() => "program",
+        _ if ecad_chips::find(&names).is_some() => "bus",
+        _ if logic::chip(&names).is_some() => "logic",
+        _ if wired::find(&names, &legs()).is_some() => "wired",
+        Some(ChipKind::Amplifiers(_)) => "amplifier",
+        Some(ChipKind::Comparators(_)) => "comparator",
+        Some(ChipKind::Protector) => "protector",
+        _ if known::regulator(&names).is_some() => "regulator",
+        _ if known::shunt(&names).is_some() => "reference",
+        _ if names.contains("555") => "timer",
+        _ => {
+            let pin = |&(number, name, kind): &(&str, &str, PinKind)| triangle::Pin {
+                number: number.to_owned(),
+                name: name.trim_matches(['~', '{', '}']).to_uppercase(),
+                kind: Some(kind),
+                is_used: true,
+            };
+            let own = triangle::find(&names, &pins.iter().map(pin).collect::<Vec<_>>())?;
+            if own.is_comparator { "comparator" } else { "amplifier" }
+        }
+    })
 }

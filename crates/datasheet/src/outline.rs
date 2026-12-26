@@ -13,6 +13,8 @@ pub struct Outline {
     pub family: String,
     /// What the maker calls the drawing, such as `M8.15`, and what it is.
     pub title: String,
+    /// The maker's code of the package, such as `PLQP0064KB-C`, or empty.
+    pub code: String,
     pub pins: u32,
     pub form: Form,
     /// By the letters of the drawing.
@@ -26,10 +28,23 @@ pub struct Outline {
 }
 
 impl Outline {
+    /// Whether it should have a metal area below, but no size of it was found.
+    pub fn lacks_metal(&self) -> bool {
+        matches!(self.form, Form::NoLeadTwo | Form::NoLeadFour) && !self.sizes.contains_key("pad")
+    }
+
     /// An answer for the form, such as `3.8..3.9..4 x 4.8..5`.
     pub fn answer(&self, key: &str) -> String {
         if key == "pins" {
-            return self.pins.to_string();
+            let four = matches!(self.form, Form::FourSides | Form::NoLeadFour);
+            return match (four, self.sizes.get("body").map(Vec::as_slice), self.sizes.get("pitch"))
+            {
+                (true, Some([across, down]), Some(p)) => {
+                    let (left, top) = in_rows(self.pins, across, down, p[0].nominal);
+                    if left == top { self.pins.to_string() } else { format!("{left} x {top}") }
+                }
+                _ => self.pins.to_string(),
+            };
         }
         let write = |s: &Size| format!("{:.4}..{:.4}..{:.4}", s.min, s.nominal, s.max);
         let all: Vec<String> = self
@@ -43,9 +58,19 @@ impl Outline {
     }
 }
 
+/// How many of the pins are at the left and at the top of a part with four sides. A longer side
+/// has as many more as fit into what it is longer.
+fn in_rows(pins: u32, across: &Size, down: &Size, pitch: f64) -> (u32, u32) {
+    let more = ((down.nominal - across.nominal) / pitch).round();
+    let left = ((f64::from(pins) / 2.0 + more) / 2.0).round() as u32;
+    let left = left.min(pins / 2);
+    (left, pins / 2 - left)
+}
+
 /// The number in `5.00 BSC`, `0.20 REF`, `-`.
 pub fn number(text: &str) -> Option<f64> {
     let first = text.split_whitespace().next()?;
+    let first = ["BSC", "REF"].iter().find_map(|e| Some(first.split_once(e)?.0)).unwrap_or(first);
     let t = first.trim_matches(|c: char| "()*".contains(c));
     let is_plain = t.bytes().all(|b| b.is_ascii_digit() || b == b'.');
     if t.is_empty() || !is_plain {
@@ -86,7 +111,8 @@ fn unit(text: &str) -> Option<f64> {
 
 /// A size from what is given of its limits. `A1` is the gap below, which can be nothing.
 pub fn size(name: &str, min: Option<f64>, nominal: Option<f64>, max: Option<f64>) -> Option<Size> {
-    let size = match (min, nominal, max) {
+    let round = |v: Option<f64>| v.map(|v| (v * 1e4).round() / 1e4);
+    let size = match (round(min), round(nominal), round(max)) {
         (Some(a), Some(n), Some(b)) => Size::new(a, n, b),
         (Some(a), None, Some(b)) => Size::between(a, b),
         (None, Some(n), Some(b)) => Size::new((2.0 * n - b).max(0.0), n, b),
@@ -99,9 +125,23 @@ pub fn size(name: &str, min: Option<f64>, nominal: Option<f64>, max: Option<f64>
 }
 
 /// The sizes by their letters, if this is a table of sizes.
-fn letters(t: &Table) -> Option<BTreeMap<String, Size>> {
-    let wide = t.columns.len() - 1;
-    let text = |r: usize, c: usize| text_of(&t.rows[r][c]);
+pub(crate) fn letters(t: &Table) -> Option<BTreeMap<String, Size>> {
+    let mut cells: Vec<Vec<String>> =
+        t.rows.iter().map(|r| r.iter().map(|c| text_of(c)).collect()).collect();
+    // A letter and its first value can stand in one cell: `SYMBOL MIN` above `A1 0.10`.
+    let is_joined = cells.iter().any(|r| {
+        r[0].rsplit_once(' ').is_some_and(|(a, b)| !a.contains(' ') && limit(b).is_some())
+            && r.iter().skip(1).any(|t| limit(t) == Some(Limit::Max))
+    });
+    if is_joined {
+        for row in &mut cells {
+            let first = row.remove(0);
+            let (name, value) = first.split_once(' ').unwrap_or((&first, ""));
+            row.splice(0..0, [name.to_owned(), value.to_owned()]);
+        }
+    }
+    let wide = t.columns.len() - 1 + usize::from(is_joined);
+    let text = |r: usize, c: usize| cells[r][c].clone();
     let head = (0..t.rows.len()).find(|&r| {
         let all: Vec<Limit> = (0..wide).filter_map(|c| limit(&text(r, c))).collect();
         all.contains(&Limit::Max) && (all.contains(&Limit::Min) || all.contains(&Limit::Nominal))
@@ -127,10 +167,24 @@ fn letters(t: &Table) -> Option<BTreeMap<String, Size>> {
         if name.len() > 4 {
             continue;
         }
+        // All limits can stand in one wide cell: `5.90 6.00 6.10`.
+        let wide = text(r, block[0].0);
+        let values: Vec<f64> = wide.split(' ').filter_map(number).collect();
+        let is_wide = values.len() > 1
+            && values.len() == wide.split(' ').count()
+            && block.iter().all(|(c, _)| text(r, *c) == wide);
+        if is_wide && values.len() != block.len() {
+            continue;
+        }
         let find = |limit: Limit| {
-            let (c, _) = block.iter().find(|(_, l)| *l == limit)?;
-            Some(number(&text(r, *c))? * unit)
+            let at = block.iter().position(|(_, l)| *l == limit)?;
+            let value = if is_wide { values[at] } else { number(&text(r, block[at].0))? };
+            Some(value * unit)
         };
+        // Old and new value in one cell, one of them crossed out: `8.108.26`.
+        if block.iter().any(|(c, _)| text(r, *c).split(' ').any(|w| w.matches('.').count() > 1)) {
+            continue;
+        }
         let (min, nominal, max) = (find(Limit::Min), find(Limit::Nominal), find(Limit::Max));
         if let Some(size) = size(&name, min, nominal, max) {
             out.entry(name).or_insert(size);
@@ -140,7 +194,11 @@ fn letters(t: &Table) -> Option<BTreeMap<String, Size>> {
 }
 
 /// Names of families, longer ones first, and words that mean them.
-const FAMILIES: [(&str, Form); 37] = [
+const FAMILIES: [(&str, Form); 41] = [
+    ("TVSOP", Form::TwoSides),
+    ("BGA", Form::Balls),
+    ("LGA", Form::Balls),
+    ("CSP", Form::Balls),
     ("HTSSOP", Form::TwoSides),
     ("HVSSOP", Form::TwoSides),
     ("TSSOP", Form::TwoSides),
@@ -206,7 +264,7 @@ fn count(text: &str) -> Option<u32> {
     let words: Vec<&str> =
         text.split_whitespace().map(|w| w.trim_matches(['(', ')', ','])).collect();
     let before = words.windows(2).find_map(|w| {
-        let is_pin = ["LEAD", "LEADS", "LD", "PIN", "PINS"].contains(&w[1]);
+        let is_pin = ["LEAD", "LEADS", "LD", "PIN", "PINS", "PAD", "PADS"].contains(&w[1]);
         w[0].parse().ok().filter(|_| is_pin)
     });
     before.or_else(|| {
@@ -219,7 +277,7 @@ fn count(text: &str) -> Option<u32> {
 }
 
 /// The lines of a page as text, from the top.
-fn lines(page: &Page) -> Vec<(f64, String)> {
+pub fn lines(page: &Page) -> Vec<(f64, String)> {
     let mut words: Vec<_> = page.words.iter().filter(|w| w.turns == 0).collect();
     words.sort_by(|a, b| a.base.total_cmp(&b.base).then(a.from.total_cmp(&b.from)));
     let mut out: Vec<(f64, f64, String)> = Vec::new();
@@ -240,7 +298,11 @@ fn lines(page: &Page) -> Vec<(f64, String)> {
 }
 
 /// How far the body and the leads of well known packages go across, in millimetres.
-const KNOWN: [(&[&str], f64, f64); 11] = [
+const KNOWN: [(&[&str], f64, f64); 15] = [
+    (&["SSOP"], 6.1, 8.1),
+    (&["SSOP"], 4.4, 6.4),
+    (&["TSSOP", "SSOP"], 1.25, 2.1),
+    (&["TSSOP", "SSOP"], 1.6, 2.8),
     (&["SOIC", "SOP"], 3.9, 6.0),
     (&["SOIC", "SOP"], 7.5, 10.3),
     (&["SOIC", "SOP"], 5.3, 7.8),
@@ -270,8 +332,15 @@ pub fn meaning(
         doubts.push("the pitch has wide limits".to_owned());
     }
     out.insert("pitch", vec![Size::exact(pitch.nominal)]);
+    let square = Size::exact(1.0);
     let in_row = if matches!(form, Form::FourSides | Form::NoLeadFour) {
-        pins / 4
+        // The first pin is on a longer side, whichever letter that has.
+        let names: [&[&str]; 2] =
+            if form == Form::FourSides { [&["E1"], &["D1"]] } else { [&["E"], &["D"]] };
+        let [across, down] = names.map(|n| get(n).unwrap_or(square));
+        let (across, down) =
+            if across.nominal > down.nominal { (down, across) } else { (across, down) };
+        in_rows(pins, &across, &down, pitch.nominal).0
     } else {
         pins.div_ceil(2)
     };
@@ -284,16 +353,42 @@ pub fn meaning(
     if let Some(gap) = get(&["A1"]) {
         out.insert("gap", vec![gap]);
     }
-    let length = get(&["L", "Lp"])?;
-    let middle = get(&["D2", "D1P"]).zip(get(&["E2", "E1P"]));
+    if form == Form::Balls {
+        let (across, down) = (get(&["D"])?, get(&["E"])?);
+        out.insert("body", vec![across, down]);
+        out.insert("ball", vec![width]);
+        // From an edge to the first ball.
+        for (body, edge) in [(across, get(&["ZD", "SD"])), (down, get(&["ZE", "SE"]))] {
+            let Some(edge) = edge else { continue };
+            let steps = (body.nominal - 2.0 * edge.nominal) / pitch.nominal;
+            if (steps - steps.round()).abs() > 0.15 {
+                doubts.push(format!("no whole number of balls fits along {}", body.nominal));
+            }
+        }
+        return Some((out, doubts));
+    }
+    let length = get(&["Lp", "L"])?;
+    // `D1` is the metal area where no `D2` is there, but on some parts it is the top of the body.
+    let inner = |inner: &str, body: &str| {
+        get(&[inner]).filter(|i| get(&[body]).is_some_and(|b| i.nominal < 0.9 * b.nominal))
+    };
+    let middle = get(&["D2", "D1P"])
+        .zip(get(&["E2", "E1P"]))
+        .or_else(|| inner("D1", "D").zip(inner("E1", "E")));
     match form {
         Form::TwoSides | Form::FourSides => {
-            let (body, span, along_span);
+            let (mut body, mut span, mut along_span);
             if form == Form::FourSides {
                 body = get(&["E1"])?;
                 span = get(&["E", "HE"])?;
                 along_span = get(&["HD"]).or(Some(along));
                 along = get(&["D1"])?;
+                if let Some(s) = &mut along_span
+                    && body.nominal > along.nominal
+                {
+                    std::mem::swap(&mut body, &mut along);
+                    std::mem::swap(&mut span, s);
+                }
             } else {
                 // `E` is the body where another letter is there for the leads.
                 let wide =
@@ -434,6 +529,7 @@ pub fn read(pages: &[Page]) -> Vec<Outline> {
             out.push(Outline {
                 family,
                 title,
+                code: String::new(),
                 pins,
                 form,
                 letters: all,

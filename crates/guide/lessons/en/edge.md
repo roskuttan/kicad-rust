@@ -16,6 +16,6 @@ Any shape works, also round ones, and closed shapes inside are cut out. If the b
 
 rule: Keep copper at least 0.3 mm from the edge, and parts about 1 mm or more. Round corners are free and do not scratch.
 
-try: Press {Outline} to draw an outline.
+try: Press {Outline} to choose a shape and type its size.
 
 see: layers, placement

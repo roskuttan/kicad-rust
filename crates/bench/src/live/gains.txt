@@ -1,0 +1,1381 @@
+# What chips do that give a voltage or a current in proportion to something. It is read as
+# `wired.txt` is, whose words hold here as well. The figures are typical ones from data sheets.
+#
+# by END NUMBER ...           what stands behind the start of the name, and the number `{K}` for it. The
+#                             first is taken if none is there. `VOLTS` is the voltage that a regulator of
+#                             that name would give, and `##` two digits, as so many times the number. In
+#                             front of them stands the letter of the number, if it isn't K.
+# feel NAME UNIT LEAST MOST NOW    what it feels, `{T}` and as an input `$T`
+# meter NAME PIN PIN OHMS     a small resistor whose current is `{NAME}`
+# stage ABOVE BELOW MA OHMS   how near outputs get to their supplies, in volts, and what they give
+# late SECONDS                how long outputs take
+# gives PIN FORMULA           the voltage at a pin above the lower supply. `[IN+|+IN]` is that at a pin,
+#                             `[REF=0]` is 0 if there is none or if it is open, and `[REF=mid]` half the
+#                             supply. `{H}` is the whole supply, `i[OUT]` the current out of an output, and
+#                             `[RG;2]` the second pin of that name.
+# each FORMULA                the same for every plus, minus and output that stand together
+# flow PIN PIN FORMULA        a current from one pin to the other
+
+# Amplifiers for the small voltage at a resistor through which a current flows.
+= INA180 INA181 INA185 INA2180 INA2181 INA4180 INA4181
+on V+|VS 2.7
+rail v V+|VS GND
+by A1 20 A2 50 A3 100 A4 200 B1 20 B2 50 B3 100 B4 200
+late 6e-7
+each {K}*([+]-[-])+[REF=0]
+
+= INA280 INA281 INA290 INA293
+on V+|VS 2.7
+rail v V+|VS GND
+by A1 20 A2 50 A3 100 A4 200 A5 500 B1 20 B2 50 B3 100 B4 200 B5 500
+late 1.5e-7
+each {K}*([+]-[-])
+
+= INA240
+on V+|VS 2.7
+rail v V+|VS GND
+by A1 20 A2 50 A3 100 A4 200
+late 4e-7
+each {K}*([+]-[-])+([REF1=0]+[REF2=0])/2
+
+= INA241 INA296
+on V+|VS 2.7
+rail v V+|VS GND
+by A1 10 A2 20 A3 50 A4 100 A5 200 B1 10 B2 20 B3 50 B4 100 B5 200
+late 2e-7
+each {K}*([+]-[-])+([REF1=0]+[REF2=0])/2
+
+= INA199 NCS199 NCV199 SGM8199
+on V+|VS 2.7
+rail v V+|VS GND
+by A1 50 A2 100 A3 200 B1 50 B2 100 B3 200 C1 50 C2 100 C3 200
+late 2e-6
+each {K}*([+]-[-])+[REF=0]
+
+= INA21 NCS21 NCV21
+on V+|VS 2.2
+rail v V+|VS GND
+must by 0 200 1 500 2 1000 3 50 4 100 5 75
+late 1e-5
+each {K}*([+]-[-])+[REF=0]
+
+= INA216
+on VIN+|+IN|IN+ 1.8
+rail v VIN+|+IN|IN+ GND
+by A1 25 A2 50 A3 100 A4 200
+late 1e-5
+each {K}*([+]-[-])
+
+= INA19
+on V+|VS 2.7
+rail v V+|VS GND
+must by 3 20 4 50 5 100 6 20 7 50 8 100
+late 4e-7
+each {K}*([+]-[-])
+
+= INA20
+~ its comparators
+on VS|V+ 2.7
+rail v VS|V+ GND
+must by 0 20 1 50 2 100 3 20 4 50 5 100 6 20 7 50 8 100
+late 4e-7
+each {K}*([+]-[-])
+
+= INA225
+on VS|V+ 2.7
+rail v VS|V+ GND
+late 2e-6
+each 25*(1.5+0.5*tanh(20*([GS0=0]-1.2)))*(2.5+1.5*tanh(20*([GS1=0]-1.2)))*([+]-[-])+[REF=0]
+
+= INA253
+on VS|V+ 2.7
+rail v VS|V+ GND
+by A1 0.1 A2 0.2 A3 0.4
+meter a IS+ IS- 0.002
+late 4e-7
+gives OUT {K}*{a}+([REF1=0]+[REF2=0])/2
+
+= INA28
+on V+|VS 2.7
+rail v V+|VS GND
+must by 2 50 3 200 4 500 5 1000 6 100
+late 1.6e-5
+each {K}*([+]-[-])+([REF1=0]+[REF2=0])/2
+
+= BQ500100
+on V+ 2.7
+rail v V+ GND
+late 2e-6
+each 50*([+]-[-])
+
+= INA138 INA168
+on V+ 2.7
+flow V+ %1 0.0002*([+]-[-])
+
+= INA139 INA169
+on V+ 2.7
+flow V+ %1 0.001*([+]-[-])
+
+= LMP8640 LMP8645
+on V+ 2.7
+rail v V+ V-
+by T 20 F 50 H 100
+late 2e-7
+each {K}*([+]-[-])
+
+= LMP860
+on VS|V+ 3
+rail v VS|V+ GND
+must by 1 20 2 50 3 100
+late 2e-6
+each {K}*([+]-[-])+[OFFSET=0]/2
+
+= MAX4080 MAX4081
+on VCC|V+|RS+ 1.6
+rail v VCC|V+|RS+ GND
+by F 5 T 20 S 60
+late 6e-7
+each {K}*([+]-[-])+([REF1A=0]+[REF1B=0])/2
+
+= MAX4173 MAX4372 MAX4376
+on VCC|V+ 2.7
+rail v VCC|V+ GND
+by T 20 F 50 H 100
+late 1e-7
+each {K}*([+]-[-])
+
+= MAX9634
+on RS+ 1.6
+rail v RS+ GND
+by T 25 F 50 H 100 W 200
+late 1e-6
+each {K}*([+]-[-])
+
+= TSC101 TSC1021
+on VCC 4
+rail v VCC GND
+by A 20 B 50 C 100
+late 3e-7
+each {K}*([+]-[-])
+
+= AD8210 AD8206 AD8207 AD8418
+on V+|VS|+VS 2.7
+rail v V+|VS|+VS GND
+late 2e-6
+each 20*([+]-[-])+([REF1|VREF1=0]+[REF2|VREF2=0])/2
+
+= AD8205
+on V+|VS|+VS 4.5
+rail v V+|VS|+VS GND
+late 3e-6
+each 50*([+]-[-])+([REF1|VREF1=0]+[REF2|VREF2=0])/2
+
+= AD8216
+on V+|VS|+VS 4.5
+rail v V+|VS|+VS GND
+late 5e-8
+each 3*([+]-[-])+([REF1|VREF1=0]+[REF2|VREF2=0])/2
+
+= AD8417
+on V+|VS|+VS 2.7
+rail v V+|VS|+VS GND
+late 6e-7
+each 60*([+]-[-])+([REF1|VREF1=0]+[REF2|VREF2=0])/2
+
+= AD8211 AD8215 AD8218 AD8213
+on V+|VS|+VS 4
+rail v V+|VS|+VS GND
+late 3e-7
+each 20*([+]-[-])+[REF=0]
+
+# This one takes its power from what it measures.
+= AD8217
+on +IN 4.5
+rail v +IN GND
+late 3e-7
+gives OUT 20*([+IN]-[-IN])
+
+= AD8219
+on V+|VS|+VS 4
+rail v V+|VS|+VS GND
+late 3e-7
+each 60*([+]-[-])
+
+= AD8202 AD8208
+on +VS|VS|V+ 3.5
+rail v +VS|VS|V+ GND
+late 3e-6
+stage 0.1 0.02 0.1 100000
+gives A1 10*([+IN]-[-IN])
+stage 0.1 0.02 10 10
+gives OUT 2*[A2]
+
+= AD8203 AD8209
+on +VS|VS|V+ 3.5
+rail v +VS|VS|V+ GND
+late 3e-6
+stage 0.1 0.02 0.1 100000
+gives A1 7*([+IN]-[-IN])
+stage 0.1 0.02 10 10
+gives OUT 2*[A2]
+
+= AD8212
+on V+ 7
+flow V+ IOUT 0.001*([V+]-[VSNS])
+
+= LT6106 LTC6101 LTC6102
+on V+ 2.7
+flow -INF|-INS|-|-IN|IN- OUT|%1 100*([-INS|-|-IN|IN-]-[+IN|+|IN+])
+
+= MAX471
+on RS+ 3
+meter a RS+ RS- 0.035
+flow RS+ OUT 0.0005*abs({a})
+
+= MAX472
+on VCC 3
+flow SENSE+|RG1 OUT 100*([SENSE+|RG1]-[SENSE-|RG2])
+
+= ZXCT1009 ZXCT1010 ZXCT1109 ZXCT1110
+flow VS+ IOUT|OUT 0.01*([VS+]-[VS-])
+
+= ZXCT1107
+flow VS+ IOUT|OUT 0.004*([VS+]-[VS-])
+
+# Amplifiers for the difference of two voltages, whose gain one resistor sets.
+= AD620 AD8221 AD8226 AD8220 AD8224 INA129 INA826 INA821 LT1167 LT1168 LT1920
+on VS+|+VS|V+ 2.7
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 1e-6
+stage -5 -5 100 0.02
+gives RG;1|-RG|RG- [-|-IN|IN-]
+gives RG;2|+RG|RG+ [+|+IN|IN+]
+stage 0.8 0.8 15 10
+each [REF=0]+[+]-[-]+49400*i[RG;2|+RG|RG+]
+
+= INA217 SSM2019
+on VS+|+VS|V+ 9
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 1e-7
+stage -5 -5 100 0.02
+gives RG;1|-RG|RG- [-|-IN|IN-]
+gives RG;2|+RG|RG+ [+|+IN|IN+]
+stage 1.5 1.5 30 10
+each [REF=0]+[+]-[-]+10000*i[RG;2|+RG|RG+]
+
+= INA128 INA118 INA114 INA121 INA818 INA819 INA828 INA188 MAX4194
+on VS+|+VS|V+ 2.7
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 1e-6
+stage -5 -5 100 0.02
+gives RG;1|-RG|RG- [-|-IN|IN-]
+gives RG;2|+RG|RG+ [+|+IN|IN+]
+stage 0.8 0.8 15 10
+each [REF=0]+[+]-[-]+50000*i[RG;2|+RG|RG+]
+
+= AD623 INA333
+on VS+|+VS|V+ 1.8
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 5e-6
+stage -5 -5 100 0.02
+gives RG;1|-RG|RG- [-|-IN|IN-]
+gives RG;2|+RG|RG+ [+|+IN|IN+]
+stage 0.05 0.05 10 10
+each [REF=0]+[+]-[-]+100000*i[RG;2|+RG|RG+]
+
+= AD8236
+on VS+|+VS|V+ 1.8
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 7e-6
+stage -5 -5 100 0.02
+gives RG;1|-RG|RG- [-|-IN|IN-]
+gives RG;2|+RG|RG+ [+|+IN|IN+]
+stage 0.01 0.01 10 10
+each [REF=0]+5*([+]-[-])+420000*i[RG;2|+RG|RG+]
+
+= INA122 AD627
+on VS+|+VS|V+ 2.2
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 2e-5
+stage -5 -5 100 0.02
+gives RG;1|-RG|RG- [-|-IN|IN-]
+gives RG;2|+RG|RG+ [+|+IN|IN+]
+stage 0.05 0.05 10 10
+each [REF=0]+5*([+]-[-])+200000*i[RG;2|+RG|RG+]
+
+= INA126 INA827 AD8223
+on VS+|+VS|V+ 2.7
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 3e-6
+stage -5 -5 100 0.02
+gives RG;1|-RG|RG- [-|-IN|IN-]
+gives RG;2|+RG|RG+ [+|+IN|IN+]
+stage 0.1 0.1 10 10
+each [REF=0]+5*([+]-[-])+80000*i[RG;2|+RG|RG+]
+
+= AD8421
+on VS+|+VS|V+ 5
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 8e-8
+stage -5 -5 100 0.02
+gives RG;1|-RG|RG- [-|-IN|IN-]
+gives RG;2|+RG|RG+ [+|+IN|IN+]
+stage 1.5 1.5 50 10
+each [REF=0]+[+]-[-]+9900*i[RG;2|+RG|RG+]
+
+= AD8422
+on VS+|+VS|V+ 4.6
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 2e-7
+stage -5 -5 100 0.02
+gives RG;1|-RG|RG- [-|-IN|IN-]
+gives RG;2|+RG|RG+ [+|+IN|IN+]
+stage 0.2 0.2 20 10
+each [REF=0]+[+]-[-]+19800*i[RG;2|+RG|RG+]
+
+= AD8429 INA849 INA163
+on VS+|+VS|V+ 8
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 3e-8
+stage -5 -5 100 0.02
+gives RG;1|-RG|RG- [-|-IN|IN-]
+gives RG;2|+RG|RG+ [+|+IN|IN+]
+stage 1.5 1.5 35 10
+each [REF=0]+[+]-[-]+6000*i[RG;2|+RG|RG+]
+
+= INA326 INA327
+on V+ 2.7
+rail v V+ V-
+late 2e-4
+stage -5 -5 100 0.02
+gives R1;1 [-]
+gives R1;2 [+]
+flow V+ R2 2*i[R1;2]
+flow R2 V- -2*i[R1;2]
+stage 0.01 0.01 10 10
+each [R2]
+
+= LTC1100
+~ its gain of 10
+on V+ 4
+rail v V+ V-
+late 9e-6
+stage 0.1 0.1 10 10
+each [GND]+100*([+]-[-])
+
+= AD8230
+on V+ 8
+rail v V+ V-
+late 1
+stage 0.2 0.2 15 10
+each 10000*(2*([+]-[-])+[VR2|VREF2]-[RG])
+
+= AD8231
+~ the free amplifier inside it, and that it keeps its gain while CS is high
+on V+|+ 3
+rail v V+|+ V-|-
+late 2e-7
+stage 0.1 0.1 20 10
+gives %10 [REF=0]+(1.5+0.5*tanh(20*([A0=0]-1.5)))*(2.5+1.5*tanh(20*([A1=0]-1.5)))*(8.5+7.5*tanh(20*([A2=0]-1.5)))*([%3]-[%2])
+
+# Four resistors that are alike, and an amplifier.
+= INA105 AD8276 INA132 INA133 INA134 INA154 AMP03
+on V+|+VS 2.7
+rail v V+|+VS V-|-VS
+tie - SENSE 50000
+tie + REF 50000
+late 1e-3
+stage 0.5 0.5 10 10
+gives OUT|%6 10000*([+|+IN]+[REF]-[-|-IN]-[SENSE])/2
+
+# The same with a gain of a half.
+= AD8278 AD8279 INA137
+on V+|+VS 2.7
+rail v V+|+VS V-|-VS
+tie - SENSE 60000
+tie + REF 60000
+late 1e-3
+stage 0.5 0.5 10 10
+gives OUT|%6 10000*(([+|+IN]-[-|-IN])/3+([REF]-[SENSE])*2/3)
+
+= AD628
+on V+ 4.5
+rail v V+ V-
+late 3e-7
+stage 1 1 1 10000
+gives CFILT 0.1*([+]-[-])+[VREF]
+stage 0.5 0.5 10 10
+late 3e-3
+gives %5 10000*([CFILT]-[RG])
+
+# Amplifiers with two outputs that go opposite ways.
+= THS4521 THS4531
+~ how fast its outputs can rise at most
+on VS+ 2.5
+rail v VS+ VS-
+late 1.7e-5
+stage 0.1 0.1 50 5
+gives OUT+|VOUT+|%4 [VOCM=mid]+5000*([+|IN+]-[-|IN-])
+gives OUT-|VOUT-|%5 [VOCM=mid]-5000*([+|IN+]-[-|IN-])
+
+= LTC1992
+~ how fast its outputs can rise at most
+on +VS 2.7
+rail v +VS -VS
+late 5e-4
+stage 0.1 0.1 20 5
+gives OUT+|+OUT|%4 [VOCM=mid]+5000*([+|+IN]-[-|-IN])
+gives OUT-|-OUT|%5 [VOCM=mid]-5000*([+|+IN]-[-|-IN])
+
+= THS4551 ADA4938-1 ADA4940-1
+~ how fast its outputs can rise at most
+on VS+|+VS|V+ 2.7
+rail v VS+|+VS|V+ VS-|-VS|V-
+late 8e-6
+stage 0.1 0.1 50 5
+gives OUT+|+OUT|%10 [VOCM=mid]+5000*([IN+|+IN|+]-[IN-|-IN|-])
+gives OUT-|-OUT|%11 [VOCM=mid]-5000*([IN+|+IN|+]-[IN-|-IN|-])
+tie FB-|-FB OUT+|+OUT|%10 1
+tie FB+|+FB OUT-|-OUT|%11 1
+
+= ADA4940-2
+~ how fast its outputs can rise at most
+on +VS1 2.7
+rail v +VS1 -VS1
+late 8e-6
+stage 0.1 0.1 50 5
+gives +1|+OUT1 [VOCM1=mid]+5000*([+IN1]-[-IN1])
+gives -1|-OUT1 [VOCM1=mid]-5000*([+IN1]-[-IN1])
+gives +2|+OUT2 [VOCM2=mid]+5000*([+IN2]-[-IN2])
+gives -2|-OUT2 [VOCM2=mid]-5000*([+IN2]-[-IN2])
+tie -FB1 +1|+OUT1 1
+tie +FB1 -1|-OUT1 1
+tie -FB2 +2|+OUT2 1
+tie +FB2 -2|-OUT2 1
+
+= AD8475
+on +VS 3
+rail v +VS -VS
+tie -IN0.8X VOCM 3000
+tie +IN0.8X VOCM 3000
+late 1e-9
+stage 0.1 0.1 50 5
+gives +|+OUT [VOCM=mid]+0.4*([+IN0.8X=0]-[-IN0.8X=0])+0.2*([+IN0.4X=0]-[-IN0.4X=0])
+gives -|-OUT [VOCM=mid]-0.4*([+IN0.8X=0]-[-IN0.8X=0])-0.2*([+IN0.4X=0]-[-IN0.4X=0])
+
+# Half of the supply.
+= TLE2426
+on IN 4
+rail v IN COMMON|GND
+late 1e-6
+stage 1 1 40 0.05
+gives OUT {H}/2
+
+# Amplifiers that only give more current.
+= BUF602
+on V+|V1+ 2.8
+rail v V+|V1+ V-|V1-
+late 1e-9
+stage 1.8 1.8 250 8
+gives OUT|%8 0.99*[IN|VIN]
+
+= BUF602XDBV BUF602
+on V+ 2.8
+rail v V+ V-
+late 2e-10
+pins 5
+stage 1 1 60 1
+gives OUT|%1 0.99*[IN]
+
+= BUF634
+on V+ 4.5
+rail v V+ V-
+late 2e-9
+stage 1.8 1.8 250 8
+gives OUT|%6 0.99*[IN|VIN]
+
+= BUF802
+on VS+ 9
+rail v VS+ VS-
+late 1e-10
+stage 2 2 100 1
+gives OUT|%11 0.96*[IN]
+
+= EL2001
+on V+ 5
+rail v V+ V-
+late 5e-9
+stage 1.5 1.5 100 10
+gives OUT|%7 0.99*[IN]
+
+= LM6321 LH0002
+on V+|V1+ 5
+rail v V+|V1+ V-|V1-
+late 7e-9
+stage 1.8 1.8 200 5
+gives OUT|%4 0.98*[IN]
+
+# Thermometers that give a voltage.
+= LM35$
+on VS|+VS|V+ 4
+rail v VS|+VS|V+ GND
+feel Temperature °C -55 150 25
+stage 1 0.002 10 1
+gives OUT|VOUT 0.01*{T}
+
+= TMP36 LM50$ TC1047 MCP9700
+on VS|+VS|V+|VDD 2.3
+rail v VS|+VS|V+|VDD GND
+feel Temperature °C -40 125 25
+stage 0.1 0.005 1 20
+gives OUT|VOUT|VO 0.5+0.01*{T}
+
+= LM34$
+on VS|+VS|V+ 5
+rail v VS|+VS|V+ GND
+feel Temperature °C -45 150 25
+stage 1 0.002 10 1
+gives OUT|VOUT 0.01*(1.8*{T}+32)
+
+= TMP37
+on VS|+VS|V+ 2.7
+rail v VS|+VS|V+ GND
+feel Temperature °C -40 125 25
+stage 0.1 0.005 1 20
+gives OUT|VOUT 0.02*{T}
+
+= TMP35
+on VS|+VS|V+ 2.7
+rail v VS|+VS|V+ GND
+feel Temperature °C -40 125 25
+stage 0.1 0.005 1 20
+gives OUT|VOUT 0.01*{T}
+
+= MCP9701
+on VDD 3.1
+rail v VDD GND
+feel Temperature °C -40 125 25
+stage 0.1 0.005 1 20
+gives OUT|VOUT 0.4+0.0195*{T}
+
+= LM60$
+on V+|VS|+VS 2.7
+rail v V+|VS|+VS GND
+feel Temperature °C -40 125 25
+stage 0.1 0.005 1 800
+gives VO|OUT|VOUT 0.424+0.00625*{T}
+
+= LM61$
+on V+|VS|+VS 2.7
+rail v V+|VS|+VS GND
+feel Temperature °C -30 100 25
+stage 0.1 0.005 1 800
+gives VO|OUT|VOUT 0.6+0.01*{T}
+
+= LM62$
+on V+|VS|+VS 2.7
+rail v V+|VS|+VS GND
+feel Temperature °C 0 90 25
+stage 0.1 0.005 1 800
+gives VO|OUT|VOUT 0.48+0.0156*{T}
+
+= LM20$ TMP20$
+on V+|VDD|VS 2.4
+rail v V+|VDD|VS GND
+feel Temperature °C -55 130 25
+stage 0.1 0.005 1 160
+gives VO|OUT|VOUT 1.8639-0.0115*{T}-3.88e-6*{T}*{T}
+
+= LMT84
+on VDD 1.5
+rail v VDD GND
+feel Temperature °C -50 150 25
+stage 0.1 0.005 1 20
+gives OUT 0.8706-5.506e-3*({T}-30)-1.76e-6*({T}-30)*({T}-30)
+
+= LMT85
+on VDD 1.8
+rail v VDD GND
+feel Temperature °C -50 150 25
+stage 0.1 0.005 1 20
+gives OUT 1.324-8.194e-3*({T}-30)-2.62e-6*({T}-30)*({T}-30)
+
+= LMT86
+on VDD 2.2
+rail v VDD GND
+feel Temperature °C -50 150 25
+stage 0.1 0.005 1 20
+gives OUT 1.7773-1.0888e-2*({T}-30)-3.47e-6*({T}-30)*({T}-30)
+
+= LMT87
+on VDD 2.7
+rail v VDD GND
+feel Temperature °C -50 150 25
+stage 0.1 0.005 1 20
+gives OUT 2.2308-1.3582e-2*({T}-30)-4.33e-6*({T}-30)*({T}-30)
+
+= BD1020
+on VDD 2.4
+rail v VDD GND
+feel Temperature °C -30 100 25
+stage 0.1 0.005 1 20
+gives OUT 1.3-0.0082*({T}-30)
+
+= AD22100
+on V+|VS 4
+rail v V+|VS GND
+feel Temperature °C -50 150 25
+stage 0.1 0.005 1 20
+gives VO|OUT|VOUT {H}/5*(1.375+0.0225*{T})
+
+# Amplifiers for thermocouples. They feel the temperature of the chip.
+= AD849
+on +VS 2.7
+rail v +VS -VS
+must by 4 96.7 5 122.4 6 90.35 7 122.4
+feel Temperature °C -25 100 25
+late 1e-5
+stage 0.1 0.025 5 10
+gives OUT|%6 [REF=0]+{K}*([+IN]-[-IN])+0.005*{T}
+
+# Pressure.
+= MPXA6115 MPXAZ6115 MPXH6115 MPXHZ6115 MPX4115 MPXA4115
+on VCC|VS 4.5
+rail v VCC|VS GND
+feel Pressure kPa 15 115 101.3
+late 3e-4
+stage 0.1 0.02 1 50
+gives VOUT|OUT {H}*(0.009*{T}-0.095)
+
+= MPX5010 MPXV5010
+on VCC|VS 4.5
+rail v VCC|VS GND
+feel Pressure kPa 0 10 1
+late 3e-4
+stage 0.1 0.02 1 50
+gives VOUT|OUT {H}*(0.09*{T}+0.04)
+
+= MPX5050 MPXV5050
+on VCC|VS 4.5
+rail v VCC|VS GND
+feel Pressure kPa 0 50 5
+late 3e-4
+stage 0.1 0.02 1 50
+gives VOUT|OUT {H}*(0.018*{T}+0.04)
+
+= MPX5100 MPXV5100
+on VCC|VS 4.5
+rail v VCC|VS GND
+feel Pressure kPa 0 100 10
+late 3e-4
+stage 0.1 0.02 1 50
+gives VOUT|OUT {H}*(0.009*{T}+0.04)
+
+= MPX5700
+on VCC|VS 4.5
+rail v VCC|VS GND
+feel Pressure kPa 0 700 100
+late 3e-4
+stage 0.1 0.02 1 50
+gives VOUT|OUT {H}*(0.0012858*{T}+0.04)
+
+= MPXV7002
+on VCC|VS 4.5
+rail v VCC|VS GND
+feel Pressure kPa -2 2 0
+late 3e-4
+stage 0.1 0.02 1 50
+gives VOUT|OUT {H}*(0.2*{T}+0.5)
+
+= 40PC
+on VCC 4.5
+rail v VCC GND
+by 015 0.26667 100 0.04 150 0.026667 250 0.016
+feel Pressure psi 0 250 5
+late 3e-4
+stage 0.1 0.02 1 50
+gives VOUT 0.5+{K}*{T}
+
+# Hall sensors that give a voltage in proportion to the magnet. 10 gauss are a millitesla.
+= A1301
+on VCC|VDD 2.7
+rail v VCC|VDD GND
+feel Magnet mT -100 100 0
+late 8e-6
+stage 0.2 0.2 2 5
+gives VOUT|OUT|OUTPUT {H}/2+0.025*{T}
+
+= SS49 OH49
+on VCC|VDD 2.7
+rail v VCC|VDD GND
+feel Magnet mT -150 150 0
+late 8e-6
+stage 0.8 0.8 2 5
+gives VOUT|OUT|OUTPUT {H}/2+0.014*{T}*{H}/5
+
+= SS495 SS496
+on VCC|VDD|V+ 4.5
+rail v VCC|VDD|V+ GND
+must by 5 0.03125 6 0.025
+feel Magnet mT -80 80 0
+late 3e-6
+stage 0.2 0.2 2 5
+gives VOUT|OUT|OUTPUT {H}/2+{K}*{T}*{H}/5
+
+= A1302
+on VCC 4.5
+rail v VCC GND
+feel Magnet mT -150 150 0
+late 8e-6
+stage 0.2 0.2 2 5
+gives VOUT {H}/2+0.013*{T}
+
+= A1308 A1309
+on VCC 4.5
+rail v VCC GND
+by -1 0.013 -2 0.025 -3 0.031 -5 0.05 -9 0.09
+feel Magnet mT -150 150 0
+late 8e-6
+stage 0.2 0.2 2 5
+gives VOUT {H}/2+{K}*{T}
+
+= A1363 A1365 A1366 A1367
+on VCC 4.5
+rail v VCC GND
+by -10 0.1 -1 0.01 -2 0.02 -5 0.05
+feel Magnet mT -200 200 0
+late 1.5e-6
+stage 0.3 0.3 2 5
+gives VOUT {H}/2+{K}*{T}
+
+= A1369
+on VCC 4.5
+rail v VCC GND
+by -10 0.1 -24 0.24
+feel Magnet mT -30 30 0
+late 1.5e-5
+stage 0.2 0.2 2 5
+gives VOUT {H}/2-{K}*{T}
+
+= DRV5055
+on VCC 3
+rail v VCC GND
+by A1 0.1 A2 0.05 A3 0.025 A4 0.0125 Z1 0.1 Z2 0.05 Z3 0.025 Z4 0.0125
+feel Magnet mT -170 170 0
+late 8e-6
+stage 0.2 0.2 2 5
+gives OUT {H}/2+{K}*{T}*{H}/5
+
+# Those that switch, first of all with the south pole.
+= A1101
+on VCC 3.8
+feel Magnet mT -50 50 0
+out 1000000 10
+pulls down
+late 4e-6
+nand $T'10~4.5>VOUT|OUT
+
+= A1102 A1104
+on VCC 3.8
+feel Magnet mT -50 50 0
+out 1000000 10
+pulls down
+late 4e-6
+nand $T'18~12.5>VOUT|OUT
+
+= A1103
+on VCC 3.8
+feel Magnet mT -50 50 0
+out 1000000 10
+pulls down
+late 4e-6
+nand $T'28~22.5>VOUT|OUT
+
+= A1106
+on VCC 3.8
+feel Magnet mT -50 50 0
+out 1000000 10
+pulls down
+late 4e-6
+nand $T'34~24>VOUT|OUT
+
+= A3144 OH3144 A3141 A3142 A3143 US5881 SS441
+on VCC|VDD 4
+feel Magnet mT -50 50 0
+out 1000000 10
+pulls down
+late 4e-6
+nand $T'11~9>VOUT|OUT|OUTPUT
+
+# These stay as they are until the other pole comes.
+= US1881 A3290 SS41 SS411 DRV5013 OH3172
+on VCC|VDD 3
+feel Magnet mT -50 50 0
+out 1000000 10
+pulls down
+late 4e-6
+nand $T'5~-5>VOUT|OUT|OUTPUT
+
+# These feel both poles.
+= A3214 AH1806 AH452 AH1815 AH1911
+on VCC|VDD 2.4
+feel Magnet mT -50 50 0
+out 1000000 10
+pulls down
+late 1e-3
+nor $T'4.2~3.2,^$T'-3.8~-4.8>VOUT|OUT|OUTPUT
+
+= DRV5033AJ
+on VCC 2.5
+feel Magnet mT -50 50 0
+out 1000000 22
+pulls down
+late 1.3e-5
+nor $T'6.9~3.5,^$T'-3.5~-6.9>OUT
+
+= DRV5033FA DRV5033
+on VCC 2.5
+feel Magnet mT -50 50 0
+out 1000000 22
+pulls down
+late 1.3e-5
+nor $T'3.5~2,^$T'-2~-3.5>OUT
+
+= SM351 SM353
+on VCC 1.65
+feel Magnet mT -50 50 0
+out 300 300
+late 1e-2
+nor $T'1.1~0.9,^$T'-0.9~-1.1>OUTPUT|OUT
+
+# Chips that hold a processor until its supply is good. With a letter or two digits for the voltage.
+= CAT811 MAX811 MIC811 MAX809 MAX810 CAT809 CAT810 ADM809 ADM810 ADM811 TCM809 TCM810 LM809 LM810 STM809 STM811 MCP809 APX809 TLV809 TLV810 CN809 CN810 SGM809 IMP809 IMP811
+on VCC|VDD 1
+by L 4.63 M 4.38 J 4 T 3.08 S 2.93 R 2.63 Z 2.32 Y 2.19 ## 0.1
+in 0.6 0.5 part
+out 200 60
+late 2e-5 0.2
+tie MR VCC|VDD 20000
+and VCC|VDD'K,MR=1>!RESET|RST
+
+= MAX803 APX803 TLV803 CN803 MCP803 STM1001
+on VCC|VDD 1
+by L 4.63 M 4.38 J 4 T 3.08 S 2.93 R 2.63 Z 2.32 Y 2.19 ## 0.1
+out 200 60
+pulls down
+late 2e-5 0.2
+and VCC|VDD'K>!RESET|RST
+
+= MCP100 MCP101
+on VDD 1
+by 270 2.625 300 2.925 315 3.075 450 4.375 460 4.475 475 4.625 485 4.725
+out 200 60
+late 1e-5 0.35
+and VDD'K>!RST|RESET
+
+= MCP120 MCP130
+on VDD 1
+by 270 2.625 300 2.925 315 3.075 450 4.375 460 4.475 475 4.625 485 4.725
+out 200 60
+pulls down
+late 1e-5 0.35
+and VDD'K>!RST|RESET
+
+= MCP130
+on VDD 1
+by 270 2.625 300 2.925 315 3.075 450 4.375 460 4.475 475 4.625 485 4.725
+out 200 60
+pulls down
+tie RST|RESET VDD 5000
+late 1e-5 0.35
+and VDD'K>!RST|RESET
+
+# These watch a voltage and let go at once.
+= MC34064 MC33064
+on IN|VIN 1
+out 200 30
+pulls down
+late 1e-5
+and IN|VIN'4.61~4.59>RESET
+
+= MC34164 MC33164
+on IN|VIN 1
+by -3 2.71 -5 4.33
+out 200 30
+pulls down
+late 1e-5
+and IN|VIN'K>RESET
+
+= BD48 BD52 NCP30 XC61 S-80 KA75 PST
+on VDD|VCC|IN|VIN 0.9
+by ## 0.1
+out 200 50
+pulls down
+late 5e-5
+and VDD|VCC|IN|VIN'K>RESET|RST|VOUT|OUT
+
+= BD49 BD53
+on VDD|VCC 0.9
+by ## 0.1
+out 200 50
+late 5e-5
+and VDD|VCC'K>RESET|RST|VOUT|OUT
+
+= TPS3839 TPS3831
+on VDD 0.9
+by G33 3.08 K33 2.93 L30 2.63 E16 1.52 G12 1.1 G18 1.67 K50 4.38 L33 2.63 A09 0.9 G25 2.33
+in 0.6 0.5 part
+out 200 60
+late 2e-5 0.2
+and VDD'K,MR=1>RESET
+
+= TPS382
+~ its watch over the program
+on VDD 1.1
+by -33 2.93 -50 4.55 -30 2.63 -25 2.25
+in 0.6 0.5 part
+out 200 60
+late 2e-5 0.2
+tie MR VDD 52000
+and VDD'K,MR=1>RESET
+
+= TPS3808
+on VDD 1.7
+by G01 0.405 G09 0.84 G12 1.12 G125 1.16 G15 1.4 G18 1.67 G25 2.33 G30 2.79 G33 3.07 G50 4.65
+in 0.6 0.5 part
+out 200 60
+pulls down
+late 2e-5 0.02
+tie MR VDD 90000
+and SENSE'K,MR=1>RESET
+
+= MAX69 MAX80
+~ its battery and its watch over the program
+on VCC 1
+must by 0 4.65 2L 4.65 2M 4.4 2 4.4 4 4.65 5 4.65 1 4.65 3 4.4
+in 2 0.8
+out 100 40
+late 2e-5 0.2
+tie VOUT VCC 1
+and VCC'K>!RESET
+and VCC'K>^RESET;2
+late 1e-6
+and PFI'1.25~1.24>PFO
+
+= TL77
+~ its reference, its capacitor for the delay
+on VCC 3.6
+must by 02 2.53 05 4.55 09 7.6 12 10.8 15 13.5 33 3
+in 1.5 1.3
+out 100 20
+pulls down
+late 1e-6 1e-3
+tie RESIN VCC 100000
+and SENSE'K,RESIN=1>RESET;1
+and SENSE'K,RESIN=1>^RESET;2
+
+= DIO705 MAX705 MAX707 IMP705 ADM705
+~ its watch over the program
+on VCC 1
+in 2 0.8
+out 100 40
+late 2e-5 0.2
+tie MR VCC 20000
+and VCC'4.65~4.61,MR=1>!RESET
+late 1e-6
+and PFI'1.25~1.24>PFO
+
+= DIO706 MAX706 MAX708 IMP706 ADM706
+~ its watch over the program
+on VCC 1
+by R 2.63 S 2.93 T 3.08 J 4 VOLTS 1
+in 2 0.8
+out 100 40
+late 2e-5 0.2
+tie MR VCC 20000
+and VCC'K,MR=1>!RESET
+late 1e-6
+and PFI'1.25~1.24>PFO
+
+= TPS3702
+~ voltages other than 3.3 V
+on VDD 2
+out 1000000 40
+pulls down
+late 3e-5
+and SENSE'3.17~3.15>UV
+and ^SENSE'3.45~3.43>OV
+
+= LM3880 LM3881
+on VCC 2.7
+in 1.25 1.2
+out 1000000 40
+pulls down
+late 1e-2 1e-2
+and EN>FLAG1
+late 6e-2 2e-2
+and EN>FLAG2
+late 1e-2 3e-2
+and EN>FLAG3
+
+# Sensors for the magnet of a current that flows through them.
+= ACS706
+on VCC 4
+rail v VCC GND
+by 05C 0.133
+meter a IP+ IP- 0.0015
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT 0.5*{H}+{K}*{a}*{H}/5
+
+= ACS709
+on VCC 3
+rail v VCC GND
+by 10BB 0.085 20BB 0.056 35BB 0.028 6BB 0.09
+meter a IP+ IP- 0.0011
+late 1.3e-06
+stage 0.3 0.3 1 1700
+gives FILTER 0.5*{H}+{K}*{a}*{H}/3.3
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT [FILTER=0.5*{H}+{K}*{a}*{H}/3.3]
+
+= ACS710
+on VCC 3
+rail v VCC GND
+by 10BB 0.085 12BB 0.056 25BB 0.028 6BB 0.151
+meter a IP+ IP- 0.001
+late 2e-06
+stage 0.3 0.3 1 1700
+gives FILTER 0.5*{H}+{K}*{a}*{H}/3.3
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT [FILTER=0.5*{H}+{K}*{a}*{H}/3.3]
+
+= ACS711
+on VCC 3
+rail v VCC GND
+by 15AB 0.09 31AB 0.045 12AB 0.11 25AB 0.055
+meter a IP+ IP- 0.0012
+late 1.6e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT 0.5*{H}+{K}*{a}*{H}/3.3
+
+= ACS712
+on VCC 4
+rail v VCC GND
+by 05B 0.185 20A 0.1 30A 0.066
+meter a IP+ IP- 0.0012
+late 2e-06
+stage 0.3 0.3 1 1700
+gives FILTER 0.5*{H}+{K}*{a}*{H}/5
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT [FILTER=0.5*{H}+{K}*{a}*{H}/5]
+
+= ACS713
+on VCC 4
+rail v VCC GND
+by 20A 0.185 30A 0.133
+meter a IP+ IP- 0.0012
+late 2e-06
+stage 0.3 0.3 1 1700
+gives FILTER 0.1*{H}+{K}*{a}*{H}/5
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT [FILTER=0.1*{H}+{K}*{a}*{H}/5]
+
+= ACS714
+on VCC 4
+rail v VCC GND
+by 05B 0.185 20A 0.1 30A 0.066 50A 0.04
+meter a IP+ IP- 0.0012
+late 2e-06
+stage 0.3 0.3 1 1700
+gives FILTER 0.5*{H}+{K}*{a}*{H}/5
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT [FILTER=0.5*{H}+{K}*{a}*{H}/5]
+
+= ACS715
+on VCC 4
+rail v VCC GND
+by 20A 0.185 30A 0.133
+meter a IP+ IP- 0.0012
+late 2e-06
+stage 0.3 0.3 1 1700
+gives FILTER 0.1*{H}+{K}*{a}*{H}/5
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT [FILTER=0.1*{H}+{K}*{a}*{H}/5]
+
+= ACS716
+on VCC 3
+rail v VCC GND
+by 12BB 0.037 25BB 0.0185 6BB 0.1
+meter a IP+ IP- 0.001
+late 2e-06
+stage 0.3 0.3 1 1700
+gives FILTER 0.5*{H}+{K}*{a}*{H}/3.3
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT [FILTER=0.5*{H}+{K}*{a}*{H}/3.3]
+
+= ACS717
+on VCC 3
+rail v VCC GND
+by 10B 0.133 20B 0.066
+meter a IP+ IP- 0.00085
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT 0.5*{H}+{K}*{a}*{H}/3.3
+
+= ACS718
+on VCC 4
+rail v VCC GND
+by 10B 0.2 20B 0.1
+meter a IP+ IP- 0.00085
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT 0.5*{H}+{K}*{a}*{H}/5
+
+= ACS720
+on VCC 4
+rail v VCC GND
+by 15B 0.09 35B 0.0385 65B 0.0205
+meter a IP+ IP- 0.00085
+late 2e-06
+stage 0.3 0.3 1 1700
+gives FILTER 0.5*{H}+{K}*{a}*{H}/5
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT [FILTER=0.5*{H}+{K}*{a}*{H}/5]
+
+= ACS722
+on VCC 3
+rail v VCC GND
+by 05AB 0.264 10AB 0.132 10AU 0.264 20AB 0.066 20AU 0.132 40AB 0.033 40AU 0.066
+by M 05AB 0.5 10AB 0.5 10AU 0.1 20AB 0.5 20AU 0.1 40AB 0.5 40AU 0.1
+meter a IP+ IP- 0.0012
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT {M}*{H}+{K}*{a}*{H}/3.3
+
+= ACS723
+on VCC 4
+rail v VCC GND
+by 05AB 0.4 10AB 0.2 10AU 0.4 20AB 0.1 20AU 0.2 40AB 0.05 40AU 0.1
+by M 05AB 0.5 10AB 0.5 10AU 0.1 20AB 0.5 20AU 0.1 40AB 0.5 40AU 0.1
+meter a IP+ IP- 0.0012
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT {M}*{H}+{K}*{a}*{H}/5
+
+= ACS724
+on VCC 4
+rail v VCC GND
+by 05AB 0.4 10AB 0.2 10AU 0.4 20AB 0.1 20AU 0.2 30AB 0.066 30AU 0.133 50AB 0.04 12AB 0.166 65AB 0.03075
+by M 05AB 0.5 10AB 0.5 10AU 0.1 20AB 0.5 20AU 0.1 30AB 0.5 30AU 0.1 50AB 0.5 12AB 0.5 65AB 0.5
+meter a IP+ IP- 0.0012
+late 2e-06
+stage 0.3 0.3 1 1700
+gives FILTER {M}*{H}+{K}*{a}*{H}/5
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT [FILTER={M}*{H}+{K}*{a}*{H}/5]
+
+= ACS725
+on VCC 3
+rail v VCC GND
+by 10AU 0.264 20AB 0.066 20AU 0.132 30AB 0.044 30AU 0.088 40AB 0.033 50AB 0.0264
+by M 10AU 0.1 20AB 0.5 20AU 0.1 30AB 0.5 30AU 0.1 40AB 0.5 50AB 0.5
+meter a IP+ IP- 0.0012
+late 2e-06
+stage 0.3 0.3 1 1700
+gives FILTER {M}*{H}+{K}*{a}*{H}/3.3
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT [FILTER={M}*{H}+{K}*{a}*{H}/3.3]
+
+= ACS726
+on VCC 3
+rail v VCC GND
+by 20B 0.1 40B 0.05
+meter a IP+ IP- 0.0008
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT 0.5*{H}+{K}*{a}*{H}/3.3
+
+= ACS730
+on VCC 4
+rail v VCC GND
+by 20AB 0.1 40AB 0.05 40AU 0.1 50AB 0.04 80AU 0.05
+by M 20AB 0.5 40AB 0.5 40AU 0.1 50AB 0.5 80AU 0.1
+meter a IP+ IP- 0.0012
+late 1.6e-07
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT {M}*{H}+{K}*{a}*{H}/5
+
+= ACS732
+on VCC 4
+rail v VCC GND
+by 40AB 0.05
+meter a IP+ IP- 0.001
+late 1.6e-07
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT 0.5*{H}+{K}*{a}*{H}/5
+
+= ACS733
+on VCC 3
+rail v VCC GND
+by 20AB 0.066 40AB 0.033 40AU 0.066 65AB 0.02
+by M 20AB 0.5 40AB 0.5 40AU 0.1 65AB 0.5
+meter a IP+ IP- 0.001
+late 1.6e-07
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT {M}*{H}+{K}*{a}*{H}/3.3
+
+= ACS756
+on VCC 4
+rail v VCC GND
+by 050B 0.04 100B 0.02
+meter a IP+ IP- 0.00013
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT 0.5*{H}+{K}*{a}*{H}/5
+
+= ACS758
+on VCC 4
+rail v VCC GND
+by 050B 0.04 050U 0.06 100B 0.02 100U 0.04 150B 0.0133 150U 0.0267 200B 0.01 200U 0.02
+by M 050B 0.5 050U 0.1 100B 0.5 100U 0.1 150B 0.5 150U 0.1 200B 0.5 200U 0.1
+meter a IP+ IP- 0.0001
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT {M}*{H}+{K}*{a}*{H}/5
+
+= ACS759
+on VCC 3
+rail v VCC GND
+by 050B 0.0264 100B 0.0132 150B 0.0088 200B 0.0066
+meter a IP+ IP- 0.0001
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT 0.5*{H}+{K}*{a}*{H}/3.3
+
+= ACS770
+on VCC 4
+rail v VCC GND
+by 050B 0.04 050U 0.08 100B 0.02 100U 0.04 150B 0.0133 150U 0.0267 200B 0.01 200U 0.02
+by M 050B 0.5 050U 0.1 100B 0.5 100U 0.1 150B 0.5 150U 0.1 200B 0.5 200U 0.1
+meter a IP+ IP- 0.0001
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT {M}*{H}+{K}*{a}*{H}/5
+
+= ACS780
+on VCC 4
+rail v VCC GND
+by 050B 0.04 050U 0.06 100B 0.02 100U 0.04 150B 0.01333 150U 0.02666
+by M 050B 0.5 050U 0.1 100B 0.5 100U 0.1 150B 0.5 150U 0.1
+meter a IP+ IP- 0.0002
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT {M}*{H}+{K}*{a}*{H}/5
+
+= ACS781
+on VCC 3
+rail v VCC GND
+by 050B 0.0264 050U 0.0396 100B 0.0132 100U 0.0264 150B 0.0088 150U 0.0176
+by M 050B 0.5 050U 0.1 100B 0.5 100U 0.1 150B 0.5 150U 0.1
+meter a IP+ IP- 0.0002
+late 2e-06
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT {M}*{H}+{K}*{a}*{H}/3.3
+
+= CQ-
+on VDD 4
+rail v VDD VSS
+by 2063 0.06 2064 0.04 2065 0.025 206A 0.045 206B 0.09 2092 0.1 2093 0.06 209A 0.066 209B 0.115 209D 0.05 2232 0.0625 2233 0.0375 2234 0.0245 2235 0.0155 2332 0.1 2333 0.06 2334 0.04 2335 0.025 2336 0.012 236B 0.16 3200 0.155 3201 0.13 3202 0.0625 3203 0.037 3204 0.03 320A 0.045 320B 0.12 3300 0.325 3301 0.195 3302 0.1 3303 0.06 330A 0.066 330B 0.195 330E 0.2 330F 0.08 330G 0.45 330H 0.05 330J 0.0827
+by M 2063 0.5 2064 0.5 2065 0.5 206A 0.5 206B 0.1 2092 0.5 2093 0.5 209A 0.5 209B 0.1 209D 0.5 2232 0.5 2233 0.5 2234 0.5 2235 0.5 2332 0.5 2333 0.5 2334 0.5 2335 0.5 2336 0.5 236B 0.1 3200 0.5 3201 0.5 3202 0.5 3203 0.5 3204 0.5 320A 0.5 320B 0.1 3300 0.5 3301 0.5 3302 0.5 3303 0.5 330A 0.5 330B 0.1 330E 0.1 330F 0.1 330G 0.5 330H 0.5 330J 0.1
+meter a P N 0.0003
+late 1.6e-07
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT {M}*{H}+{K}*{a}*{H}/5
+
+= CZ-
+on VDD 4
+rail v VDD VSS
+by 3813 0.06 3814 0.04 3815 0.033
+meter a IN IP 0.0003
+late 4e-07
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT 0.5*{H}+{K}*{a}*{H}/5
+
+= MCA1101
+on VCC 4
+rail v VCC GND
+by -20-3 0.06 -20-5 0.09 -5-3 0.23 -5-5 0.35 -50-3 0.025 -50-5 0.035 -65-5 0.027
+meter a IP+ IP- 0.0009
+late 1.1e-07
+stage 0.2 0.1 5 2
+gives VIOUT|VOUT 0.5*{H}+{K}*{a}*{H}/5
+
+# Transducers with a core. Their windings carry the current once each.
+= LTSR
+on +5V 4.5
+rail v +5V 0V
+by 6- 0.104167 15- 0.0416667 25- 0.025
+meter a IN1 OUT6 0.0005
+meter b IN2 OUT5 0.0005
+meter c IN3 OUT4 0.0005
+late 1e-6
+stage 0.2 0.2 2 5
+gives REF 0.5*{H}
+gives OUT 0.5*{H}+{K}*({a}+{b}+{c})
+
+= CKSR
+on UC 4.5
+rail v UC GND
+by 6- 0.104167 15- 0.0416667 25- 0.025 50- 0.0125 75- 0.00833333
+meter a IN1 OUT1 0.0005
+meter b IN2 OUT2 0.0005
+meter c IN3 OUT3 0.0005
+meter d IN4 OUT4 0.0005
+meter e IN5 OUT5 0.0005
+late 3e-7
+stage 0.2 0.2 2 5
+gives UREF 0.5*{H}
+gives UOUT 0.5*{H}+{K}*({a}+{b}+{c}+{d}+{e})
+
+= HO
+on +UC 3
+rail v +UC 0V
+must by 8- 0.1 15- 0.0533333 25- 0.032 40- 0.02 60- 0.0133333 120- 0.00666667 128- 0.00625 150- 0.00533333
+meter a IN1 OUT1 0.0003
+meter b IN2 OUT2 0.0003
+meter c IN3 OUT3 0.0003
+meter d IN4 OUT4 0.0003
+late 1.5e-6
+stage 0.2 0.2 2 5
+gives UREF 0.5*{H}
+gives UOUT 0.5*{H}+{K}*({a}+{b}+{c}+{d})*{H}/5
+
+= HX
+on + 11
+rail v + -
+must by 02- 2 03- 1.33333 04- 1 05- 0.8 06- 0.666667 10- 0.4 15- 0.266667 20- 0.2 25- 0.16 50- 0.08
+meter a IN+|IN1+ IN-|IN1- 0.001
+meter b IN2+ IN2- 0.001
+late 7e-6
+stage 1 1 5 50
+gives OUT [GND]+{K}*({a}+{b})
+
+# The wire goes through a hole in these.
+= HTFS
+on +VC 4.5
+rail v +VC GND
+must by 200- 0.00625 400- 0.003125 600- 0.00208333 800- 0.0015625
+feel Current A -1000 1000 0
+late 1e-6
+stage 0.2 0.2 5 5
+gives VREF 0.5*{H}
+gives VOUT 0.5*{H}+{K}*{T}
+
+= LA
+on + 11
+must by 25-P 0.001 55-P 0.001 100-P 0.0005
+feel Current A -150 150 0
+flow + M {K}*{T}
+flow M - -{K}*{T}
+

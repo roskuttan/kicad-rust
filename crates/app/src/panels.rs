@@ -74,7 +74,10 @@ impl App {
             self.measure_prompt(window);
             let rooms = self.rooms(window);
             self.show_whole(rooms.design);
+            self.show_compared(rooms.design);
             self.bar(rooms.bar);
+            // Its buttons show and hide panels, which then need their room at once.
+            let rooms = self.rooms(window);
             if self.panels {
                 self.side(rooms.side);
                 self.toolbox(rooms.tools);
@@ -82,6 +85,7 @@ impl App {
             }
             self.foot(rooms);
             self.show_script(window);
+            let rooms = self.rooms(window);
             self.show_checks(rooms.checks);
             self.show_power(rooms.checks);
             self.show_live(rooms.checks);
@@ -123,7 +127,7 @@ impl App {
             let area = window.inset(6.0, 6.0);
             self.ui.frame(area, theme::RADIUS, theme::GROUND.fade(0.6), theme::TEXT);
             let style = text(theme::LARGE, theme::TEXT).semibold();
-            let label = "Drop a design to open it, parts to add them, a program to run it, or a whole folder";
+            let label = "Drop a design to open it, parts to add them, a drawing for the board's edge, or a whole folder";
             self.ui.text(area, Side::Center, label, style);
         }
     }
@@ -295,6 +299,9 @@ impl App {
 
     /// Says what a button does, below it.
     fn hint(&mut self, under: Area, command: Command, window: Area) {
+        if self.film_beside(under, command, window) {
+            return;
+        }
         let (name, keys) = (command.title(self.doc.as_ref()), self.keys_for(command));
         let (main, side) = (text(theme::SMALL, theme::TEXT), text(theme::SMALL, theme::QUIET));
         let (a, b) = (self.ui.width(name, main), self.ui.width(keys, side));
@@ -314,6 +321,9 @@ impl App {
 
     fn side(&mut self, area: Area) {
         self.dock(area);
+        if self.is_comparing() {
+            return self.compared_panel(area);
+        }
         let mut rest = area;
         let Some(doc) = &self.doc else { return };
         let sheets = doc.pages.as_ref().map(|p| p.design.sheets.len());
@@ -324,7 +334,8 @@ impl App {
             None => self.stack_height(),
         };
         let matches = self.matching().is_some();
-        let lays = matches || self.laying().is_some() && !self.is_dragging_copper();
+        let shapes = self.shaping().is_some();
+        let lays = matches || shapes || self.laying().is_some() && !self.is_dragging_copper();
         let auto = !doc.is_schematic()
             && !lays
             && self.shows_auto()
@@ -343,7 +354,9 @@ impl App {
             if list > 0.0 {
                 self.ui.fill(rest.cut_top(1.0), 0.0, theme::GROUND);
             }
-            if matches {
+            if shapes {
+                self.shape_panel(rest);
+            } else if matches {
                 self.lengths_panel(rest);
             } else if lays {
                 self.track_panel(rest);

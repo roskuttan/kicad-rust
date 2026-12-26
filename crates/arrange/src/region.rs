@@ -21,6 +21,8 @@ pub struct Region {
     pub cell_area: f64,
     /// The outer edges of the board, without cutouts.
     outer: Vec<Ring>,
+    /// Some of that edge is round or lies aslant.
+    pub is_slanted: bool,
 }
 
 /// Cells of a row that lie between two places, those only touched included.
@@ -28,6 +30,21 @@ fn cells(from: f64, to: f64, count: i32) -> std::ops::Range<usize> {
     let first = from.floor().clamp(0.0, f64::from(count)) as usize;
     let last = to.ceil().clamp(0.0, f64::from(count)) as usize;
     first..last.max(first)
+}
+
+/// Whether an outline is more than a rectangle with rounded corners: some place in the middle of a side
+/// is not level or upright.
+fn is_slanted(outline: &Ring) -> bool {
+    let sides = outline.iter().zip(outline.iter().cycle().skip(1));
+    let (mut slanted, mut all) = (0.0, 0.0);
+    for (a, b) in sides {
+        let long = a.distance(*b);
+        all += long;
+        if a.x != b.x && a.y != b.y {
+            slanted += long;
+        }
+    }
+    slanted > 0.2 * all
 }
 
 impl Region {
@@ -46,6 +63,7 @@ impl Region {
             free: [Vec::new(), Vec::new()],
             cell_area: (f64::from(cell) / 1e6).powi(2),
             outer: area.polygons.iter().map(|p| p.outline.clone()).collect(),
+            is_slanted: area.polygons.iter().any(|p| is_slanted(&p.outline)),
         };
         let mut board = vec![false; columns as usize * rows as usize];
         r.fill(area, &mut board, true);

@@ -9,6 +9,7 @@ mod fields;
 mod needs;
 mod offer;
 mod order;
+mod room;
 mod write;
 
 pub use builds::{Build, Ply};
@@ -16,4 +17,5 @@ pub use fields::{Field, fields};
 pub use needs::{Need, Needs};
 pub use offer::{Choice, MOST, Offer, offer, offer_for, usual};
 pub use order::{Goal, Purpose, best, cost, planned, purposes};
+pub use room::Room;
 pub use write::{stackup, with_layers};

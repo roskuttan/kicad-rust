@@ -1,7 +1,7 @@
 //! Routes finished layouts, as only that shows which one is really the best. The estimate that the
 //! search goes by cannot tell layouts apart that are a few vias from each other.
 
-use crate::{Options, Proposal, arrange, old_tracks};
+use crate::{Form, Options, Proposal, arrange, old_tracks};
 use ecad_autoroute::{Outcome, route};
 use ecad_board::{Board, EditError};
 use ecad_compute::{Compute, Watch};
@@ -9,6 +9,7 @@ use ecad_congest::Weights;
 use ecad_roles::Roles;
 use ecad_rules::Rules;
 use ecad_shape::Places;
+use ecad_tune::{Ask, tune};
 use rayon::prelude::*;
 
 /// A layout and the tracks that the router found for it.
@@ -18,12 +19,19 @@ pub struct Trial {
     pub routed: Outcome,
     /// The board with the parts in their places, without the tracks.
     placed: Board,
+    /// How many connections are not as long as the rules want them, also after shapes were laid for them.
+    uneven: usize,
 }
 
 impl Trial {
     /// What is left to people: open connections and parts without room.
     pub fn left(&self) -> usize {
         self.proposal.no_room.len() + self.routed.open.len()
+    }
+
+    /// Whether all is connected and has the lengths that the rules ask for.
+    pub fn is_good(&self) -> bool {
+        self.left() == 0 && self.uneven == 0
     }
 
     /// Everything else that tells good layouts from bad ones, in millimetres of track: tracks, vias,
@@ -42,10 +50,20 @@ impl Trial {
     /// The board with the parts in their places and the tracks between them. Areas of copper are to
     /// be filled again after this.
     pub fn finished(&self) -> Result<Board, EditError> {
-        let mut board = self.placed.clone();
-        self.routed.copper.add_to(&mut board)?;
-        Ok(board)
+        Ok(with_lengths(&self.placed, &self.routed)?.0)
     }
+}
+
+/// A board with its tracks, and how many of them are not as long as they should be. If the router laid all
+/// of them, those get the lengths that the rules ask for.
+fn with_lengths(placed: &Board, routed: &Outcome) -> Result<(Board, usize), EditError> {
+    let mut board = placed.clone();
+    routed.copper.add_to(&mut board)?;
+    if !placed.tracks.is_empty() || !routed.open.is_empty() {
+        return Ok((board, 0));
+    }
+    let done = tune(&mut board, &Ask::Rules, &ecad_tune::Options::default())?;
+    Ok((board, done.all.iter().filter(|t| !t.is_good()).count()))
 }
 
 /// So often new layouts are searched while the best one leaves something open.
@@ -56,12 +74,12 @@ const MANY: usize = 400;
 
 /// Boards of up to so many parts are made smaller while everything still gets connected.
 const SHRINKS: usize = 200;
-/// Each time by this, as long as tracks, vias and the like do not grow more than its sides shrink.
+/// Each time by this, as long as tracks, vias and the like do not grow more than its area shrinks.
 const SMALLER: f64 = 0.86;
 
 /// The area of a new board, and nothing for one that is given.
 fn area(p: &Proposal) -> f64 {
-    p.outline.map_or(0.0, |r| r.size().0 as f64 * r.size().1 as f64)
+    p.outline.map_or(0.0, |o| o.area())
 }
 
 /// Places and routes a board: searches layouts as [`arrange`] does, routes them, and searches others
@@ -93,11 +111,11 @@ pub fn place_and_route_with(
             break;
         }
         let is_new = layouts.iter().all(|l| l.outline.is_some());
-        let is_complete = |all: &[Trial]| all.first().is_some_and(|t| t.left() == 0);
+        let is_complete = |all: &[Trial]| all.first().is_some_and(Trial::is_good);
         if is_complete(&all) {
             // This is a try with a smaller board. Routing it takes the most time, so the estimate has
             // to be good first.
-            let expected = |p: &Proposal| (p.report.wires + p.report.pulls) * area(p).sqrt();
+            let expected = |p: &Proposal| (p.report.wires + p.report.pulls) * area(p);
             let least = |all: &mut dyn Iterator<Item = f64>| all.fold(f64::INFINITY, f64::min);
             let (old, new) = (least(&mut all.iter().map(|t| expected(&t.proposal))), least(&mut layouts.iter().map(expected)));
             // Something else than the parts may decide how large it is.
@@ -105,11 +123,11 @@ pub fn place_and_route_with(
                 break;
             }
             let mut found = try_out_with(board, layouts, compute, watch, prepare)?;
-            let worth = |t: &Trial| t.cost() * area(&t.proposal).sqrt();
+            let worth = |t: &Trial| t.cost() * area(&t.proposal);
             if !is_complete(&found) || worth(&found[0]) > worth(&all[0]) {
                 break;
             }
-            found.retain(|t| t.left() == 0);
+            found.retain(Trial::is_good);
             all = found;
         } else {
             all.extend(try_out_with(board, layouts, compute, watch, prepare)?);
@@ -119,13 +137,84 @@ pub fn place_and_route_with(
             break;
         }
         match is_complete(&all) {
-            true if is_new && board.footprints.len() <= SHRINKS && room <= options.room => room *= SMALLER,
+            // A board that is to stay cool keeps its room.
+            true if is_new && options.warmth <= 1.0 && board.footprints.len() <= SHRINKS && room <= options.room => room *= SMALLER,
             true => break,
+            // Another layout may do for lengths, before a larger board.
+            false if all.first().is_some_and(|t| t.left() == 0) && round == 0 => {}
             false => room += 0.3,
         }
     }
     all.truncate(options.count.max(1));
     Ok(all)
+}
+
+/// Boards are not tried closer to the smallest one than this.
+const CLOSE: f64 = 1.06;
+/// Widths compared with heights that are tried for boards that have to be small.
+const ASPECTS: [f64; 3] = [1.4, 1.0, 2.2];
+/// The search is repeated so often that each one may take less time.
+const EFFORT: f64 = 0.5;
+/// So much larger the next board is if the first one is too small, and so often that is tried.
+const LARGER: f64 = 1.3;
+const FIRST_TRIES: usize = 6;
+
+/// The smallest new board on which everything gets a place and all connections. The first one is
+/// [`Options::room`] times as large as the parts. Then boards are made smaller until one fails, and those
+/// between are tried. With `below`, only boards smaller than so many square millimetres count, and there
+/// is nothing if the first of them fails.
+pub fn smallest(
+    board: &Board, roles: &Roles, options: &Options, below: Option<f64>, compute: &Compute, watch: &Watch, prepare: Prepare,
+) -> Result<Option<Trial>, EditError> {
+    let mut best: Option<Trial> = None;
+    // The largest area that was not enough, and the one to try next.
+    let (mut short, mut next) = (0.0, below.map(|b| 0.96 * b));
+    // What was tried last and came out too large, as sides are rounded up.
+    let mut rounded = f64::INFINITY;
+    for round in 0..12 {
+        watch.begin("looking for the smallest board");
+        let aspects: &[f64] = if options.form == Form::Round { &ASPECTS[..1] } else { &ASPECTS };
+        let one = |(i, &aspect): (usize, &f64)| {
+            let seed = options.seed.wrapping_add(round * 16 + i as u64);
+            let effort = options.effort * EFFORT;
+            let options = Options { area: next, aspect, seed, effort, tight: true, count: 1, ..options.clone() };
+            arrange(board, roles.clone(), &options, &|_| !watch.is_stopped())
+        };
+        let layouts = || aspects.par_iter().enumerate().flat_map_iter(one).collect::<Vec<Proposal>>();
+        let mut layouts = compute.pool.install(layouts);
+        if watch.is_stopped() || layouts.is_empty() {
+            break;
+        }
+        // Holes and connectors may ask for more board than was wanted.
+        let tried = layouts.iter().map(area).fold(f64::INFINITY, f64::min);
+        let most = best.as_ref().map(|b| 0.99 * area(&b.proposal)).or(below).unwrap_or(f64::INFINITY);
+        let is_only_large = tried > most && layouts.iter().any(|l| l.no_room.is_empty() && l.outline.is_some());
+        if is_only_large && tried < 0.999 * rounded && let Some(area) = next {
+            (rounded, next) = (tried, Some(area * most / tried * 0.97));
+            continue;
+        }
+        rounded = f64::INFINITY;
+        // Without room for the parts, tracks tell nothing.
+        layouts.retain(|l| l.no_room.is_empty() && l.outline.is_some() && area(l) <= most);
+        let mut found = match layouts.is_empty() {
+            true => Vec::new(),
+            false => try_out_with(board, layouts, compute, watch, prepare)?,
+        };
+        found.retain(Trial::is_good);
+        found.sort_by(|a, b| area(&a.proposal).total_cmp(&area(&b.proposal)));
+        match found.into_iter().next() {
+            Some(t) => best = Some(t),
+            None if below.is_some() && best.is_none() => break,
+            None => short = next.unwrap_or(tried).max(short),
+        }
+        next = match best.as_ref().map(|b| area(&b.proposal)) {
+            None if round as usize >= FIRST_TRIES => break,
+            None => Some(short * LARGER),
+            Some(enough) if enough < short * CLOSE => break,
+            Some(enough) => Some((enough * SMALLER * SMALLER).max((enough * short).sqrt())),
+        };
+    }
+    Ok(best)
 }
 
 /// Routes some layouts for a board at once and gives them back with their tracks, the best one first.
@@ -149,7 +238,8 @@ pub fn try_out_with(
         prepare(&mut placed)?;
         let rules = Rules::load(&placed, &Places::new(&placed));
         let routed = route(&placed, &rules, compute, &watch.part());
-        Ok(Trial { proposal, routed, placed })
+        let uneven = with_lengths(&placed, &routed)?.1;
+        Ok(Trial { proposal, routed, placed, uneven })
     };
     let all: Result<Vec<Trial>, EditError> = compute.pool.install(|| layouts.into_par_iter().map(one).collect());
     let mut all = all?;
@@ -158,5 +248,5 @@ pub fn try_out_with(
 }
 
 fn best_first(all: &mut [Trial]) {
-    all.sort_by(|a, b| a.left().cmp(&b.left()).then(a.cost().total_cmp(&b.cost())));
+    all.sort_by(|a, b| a.left().cmp(&b.left()).then(a.uneven.cmp(&b.uneven)).then(a.cost().total_cmp(&b.cost())));
 }

@@ -725,6 +725,7 @@ impl App {
                     self.look_at_sheet(&before);
                 }
                 self.behind |= self.on_schematic();
+                self.go_along(&label, back);
                 self.after_change();
                 self.copper_is_back(unsure);
                 self.tell(format!("{word}: {label}"), false);

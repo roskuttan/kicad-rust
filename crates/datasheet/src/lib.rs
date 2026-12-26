@@ -1,5 +1,7 @@
 //! Reads the pins and the package of a part out of its data sheet.
 
+pub mod balls;
+pub mod book;
 pub mod jeita;
 pub mod labels;
 pub mod make;
@@ -8,8 +10,10 @@ mod page;
 pub mod part;
 pub mod pinout;
 pub mod pins;
+pub mod sold;
 pub mod standard;
 pub mod table;
+pub mod truth;
 
 pub use page::{NotAPdf, Page, Rule, Word, read};
 

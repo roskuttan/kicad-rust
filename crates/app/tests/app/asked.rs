@@ -5,6 +5,7 @@ use ecad_app::document::{Document, Target};
 use ecad_app::facts::Unit;
 use ecad_app::input::Key;
 use ecad_board::Board;
+use ecad_geom::pt;
 
 /// A supply, a chip with its capacitor and crystal, and an LED at a pin.
 fn board() -> Document {
@@ -210,4 +211,38 @@ fn an_empty_place_asks_about_the_whole_board() {
     p.wait(1.0);
     assert_eq!(p.app.asked().unwrap().title, "Track, 0.25 mm wide");
     assert_eq!(p.doc().selection.len(), 1);
+}
+
+#[test]
+fn a_part_says_why_it_is_there_and_can_be_brought_nearer() {
+    let mut own = Board::clone(&board().board);
+    let edge = r#"(gr_rect (start 0 0) (end 70 30) (stroke (width 0.1) (type solid)) (fill no)
+        (layer "Edge.Cuts"))"#;
+    own.edit("", |e| e.add(edge)).unwrap();
+    let far = own.footprints.iter().find(|f| f.reference() == "C1").unwrap().node;
+    own.edit("", |e| e.translate(&[far], pt(0, 17_000_000))).unwrap();
+    let mut p = Person::at(Document::new("test.kicad_pcb".into(), own));
+    asks(&mut p, 30.0, 27.0);
+    assert_eq!(p.app.asked().unwrap().title, "C1, capacitor 100n");
+    let says = &p.app.why()[0].says;
+    assert!(says.starts_with("Nothing on +3V3 is closer to pin 1 of U2 than this"), "{says}");
+    let place = |p: &Person| {
+        let all = &p.doc().board.footprints;
+        all.iter().find(|f| f.reference() == "C1").unwrap().transform.translate
+    };
+    let before = place(&p);
+    p.app.settle_why(0);
+    p.wait(0.1);
+    assert!(place(&p).y < before.y - 10_000_000);
+    p.command('z');
+    assert_eq!(place(&p), before);
+
+    // The board as a whole names it too.
+    asks(&mut p, 60.0, 25.0);
+    let flaws = &p.app.judgement().unwrap().flaws;
+    let own = flaws.iter().find(|f| f.part.is_some()).unwrap();
+    p.app.ask_about(own.node);
+    p.wait(1.0);
+    assert_eq!(p.doc().selection.len(), 1);
+    assert!(matches!(p.doc().selection[0], Target::Part(_)));
 }

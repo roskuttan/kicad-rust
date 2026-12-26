@@ -1,8 +1,10 @@
 //! From a data sheet to parts that can be placed: symbol, footprint and body.
 
+use crate::book;
 use crate::outline::{self, Outline};
 use crate::page::Page;
 use crate::part::{self, Part, Sure};
+use crate::sold::Sold;
 use crate::standard;
 use ecad_package::{Density, Form, Kind, Made, MadeSymbol, Pin, Symbol, match_pads};
 
@@ -21,6 +23,12 @@ pub struct Ready {
     pub open: Vec<String>,
     /// Pages with the pins and the sizes, counted from 1.
     pub pages: Vec<usize>,
+    /// The order numbers of the maker's list, if there is one.
+    pub orders: Vec<String>,
+    /// The maker still makes it, by that list.
+    pub is_sold: bool,
+    /// The size of its package is the one in that list.
+    pub is_listed: bool,
 }
 
 /// Whether it looks like the name of a part: `ISL6622A`, `74HC595`, not `10-LEAD` or `2012`.
@@ -55,7 +63,19 @@ fn names_in(text: &str) -> Vec<String> {
 /// The parts that the data sheet is about: from the top of its first page, or else what stands at
 /// the top of most pages.
 pub fn names(pages: &[Page]) -> Vec<String> {
-    let all = names_of_title(pages);
+    let mut all: Vec<String> = Vec::new();
+    for name in names_of_title(pages) {
+        // `HD74AC107/HD74ACT107` are two, `RL78/G13` is one.
+        let two: Vec<&str> = name.split('/').collect();
+        let is_two =
+            two.len() > 1 && two.iter().all(|t| t.len() > 5 && t.get(..3) == two[0].get(..3));
+        let more = if is_two { two } else { vec![name.as_str()] };
+        for one in more {
+            if !all.iter().any(|a| a == one) {
+                all.push(one.to_owned());
+            }
+        }
+    }
     if !all.is_empty() {
         return all;
     }
@@ -96,13 +116,14 @@ fn names_of_title(pages: &[Page]) -> Vec<String> {
 
 /// Whether two names of packages can mean the same.
 fn is_family(one: &str, other: &str) -> bool {
-    const SAME: [&[&str]; 6] = [
+    const SAME: [&[&str]; 7] = [
         &["SOIC", "SOP", "HSOP"],
         &["QSOP", "SSOP"],
         &["MSOP", "VSSOP", "HVSSOP"],
         &["DFN", "TDFN", "WDFN", "UDFN", "ODFN", "WSON", "USON", "VSON"],
         &["QFN", "TQFN", "WQFN", "VQFN", "UQFN"],
         &["PDIP", "DIP", "CERDIP"],
+        &["BGA", "LGA", "CSP"],
     ];
     let is_flat = |f: &str| f.contains("QFP");
     one == other
@@ -121,6 +142,24 @@ fn families(package: &str) -> Vec<(&'static str, Form)> {
         }
     }
     out
+}
+
+/// Columns and rows of a grid of balls, and the places without one.
+fn grid(pins: &[Pin]) -> (String, String) {
+    let place = |number: &str| -> Option<(u32, u32)> {
+        let at = number.find(|c: char| c.is_ascii_digit())?;
+        let row = (0..60).find(|r| ecad_package::row_name(*r) == number[..at])?;
+        Some((row, number[at..].parse().ok()?))
+    };
+    let all: Vec<(u32, u32)> = pins.iter().filter_map(|p| place(&p.number)).collect();
+    let rows = all.iter().map(|p| p.0 + 1).max().unwrap_or(0);
+    let columns = all.iter().map(|p| p.1).max().unwrap_or(0);
+    let every = (0..rows).flat_map(|r| (1..=columns).map(move |c| (r, c)));
+    let empty: Vec<String> = every
+        .filter(|p| !all.contains(p))
+        .map(|(r, c)| format!("{}{c}", ecad_package::row_name(r)))
+        .collect();
+    (format!("{columns} x {rows}"), empty.join(" "))
 }
 
 fn doubts(part: &Part) -> Vec<String> {
@@ -150,7 +189,57 @@ fn doubts(part: &Part) -> Vec<String> {
     if !unnamed.is_empty() {
         out.push(format!("no name for {}", unnamed.join(", ")));
     }
+    // `Q` and `~{Q}` look the same when the line above one of them was missed.
+    let drawn = part.pins.iter().filter(|(_, s)| matches!(s, Sure::OnlyDrawing | Sure::Named));
+    let signals: Vec<&Pin> = drawn
+        .map(|(p, _)| p)
+        .filter(|p| !p.name.is_empty() && !matches!(p.kind, Kind::PowerIn | Kind::NoConnect))
+        .filter(|p| !p.name.to_uppercase().contains("REF"))
+        .collect();
+    let twice = signals.iter().enumerate().find_map(|(i, a)| {
+        let same = |b: &&&Pin| a.name == b.name;
+        // Some drawings give all inputs one name.
+        let is_pair = signals.iter().filter(same).count() == 2;
+        signals[i + 1..].iter().find(same).filter(|_| is_pair).map(|b| (a, b))
+    });
+    // Text that was cut off, a number, a remark, letters without a known shape.
+    let is_odd = |p: &&Pin| {
+        let n = p.name.trim();
+        !n.is_empty()
+            && (n.contains(['\u{fffd}', '[', ']'])
+                || n.ends_with(" to")
+                || n.contains(" to ")
+                || n.starts_with('(') && n.ends_with(')')
+                || !n.contains(char::is_alphanumeric)
+                || n.contains(' ') && !n.contains(char::is_alphabetic))
+    };
+    if let Some(p) = part.pins.iter().map(|(p, _)| p).find(is_odd) {
+        out.push(format!("{} is an odd name for pin {}", p.name, p.number));
+    }
+    if let Some((a, b)) = twice {
+        out.push(format!("pins {} and {} have the same name {}", a.number, b.number, a.name));
+    }
     out
+}
+
+/// Whether the sheet has one drawing of the pins, which is then for all of its products.
+fn has_one_pinout(pages: &[Page]) -> bool {
+    let is_heading = |w: &&crate::Word| {
+        let t = w.text.to_lowercase();
+        let first = t.starts_with("pin") || t.starts_with("connection");
+        let words = [
+            "arrangement",
+            "configuration",
+            "assignment",
+            "diagram",
+            "connection",
+            "pinout",
+            "out",
+        ];
+        first && t.len() < 60 && words.iter().any(|w| t.contains(w)) && !t.contains("....")
+    };
+    let is_one = |p: &&Page| crate::pinout::phrases(p, &[]).iter().any(|w| is_heading(&w));
+    pages.iter().filter(is_one).count() == 1
 }
 
 fn ready(
@@ -175,12 +264,23 @@ fn ready(
         open.extend(o.doubts.iter().map(|d| format!("{package}: {d}")));
         let answers: Vec<(&str, String)> =
             o.form.fields().iter().map(|f| (f.key, o.answer(f.key))).collect();
-        let get = |key: &str| answers.iter().find(|a| a.0 == key).map_or("", |a| a.1.as_str());
+        // Which places of a grid have a ball follows from the pins.
+        let (grid, without) = grid(&pins);
+        let get = |key: &str| match (o.form, key) {
+            (Form::Balls, "pins") => grid.as_str(),
+            (Form::Balls, "without") => without.as_str(),
+            _ => answers.iter().find(|a| a.0 == key).map_or("", |a| a.1.as_str()),
+        };
         match ecad_casing::footprint(o.form, &o.family, density, get) {
             Ok(made) => {
                 if o.sizes.contains_key("pad") && !pins.iter().any(|p| p.number == "EP") {
-                    pins.push(Pin::with_kind("EP", "EP", Some(Kind::Passive)));
-                    open.push("what the metal area below connects to was not found".to_owned());
+                    let same = part.metal.as_ref().and_then(|m| pins.iter().find(|p| p.name == *m));
+                    let kind = same.map_or(Kind::Passive, |p| p.kind);
+                    let name = part.metal.as_deref().unwrap_or("EP");
+                    pins.push(Pin::with_kind("EP", name, Some(kind)));
+                    if part.metal.is_none() {
+                        open.push("what the metal area below connects to was not found".to_owned());
+                    }
                 }
                 if !o.sizes.contains_key("pad") {
                     pins.retain(|p| p.number != "EP");
@@ -206,15 +306,60 @@ fn ready(
     };
     let pins = symbol.pins.clone();
     let symbol = symbol.make().ok()?;
-    Some(Ready { name: name.to_owned(), package, symbol, pins, footprint, open, pages })
+    Some(Ready {
+        name: name.to_owned(),
+        package,
+        symbol,
+        pins,
+        footprint,
+        open,
+        pages,
+        orders: Vec::new(),
+        is_sold: false,
+        is_listed: false,
+    })
 }
 
 /// All parts in a data sheet, in each of their packages.
 pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
+    parts_sold(pages, density, &[])
+}
+
+/// The same, checked against what the maker's list says about the products in this sheet.
+pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready> {
     let names = names(pages);
-    let sizes = outline::read(pages);
+    let mut sizes = outline::read(pages);
+    for o in &mut sizes {
+        book::check(o);
+    }
+    // A drawing can be a picture, but its code is known from other sheets.
+    let mut codes: Vec<&str> =
+        pages.iter().flat_map(|p| &p.words).map(|w| w.text.trim_matches(['(', ')', ','])).collect();
+    codes.sort_unstable();
+    codes.dedup();
+    let is_new = |c: &&str| !sizes.iter().any(|o| o.code == *c && !o.lacks_metal());
+    let mut more: Vec<Outline> = codes.into_iter().filter(is_new).filter_map(book::find).collect();
+    // Old codes name the same packages once more.
+    more.sort_by(|a, b| a.code.cmp(&b.code));
+    more.dedup_by(|a, b| a.code == b.code);
+    more.retain(|m| !sizes.iter().any(|o| o.code == m.code && !o.lacks_metal()));
+    sizes.retain(|o| !more.iter().any(|m| m.code == o.code));
+    sizes.extend(more);
     let mut out: Vec<Ready> = Vec::new();
-    for part in part::read(pages) {
+    let read = part::read(pages);
+    // Drawings of one number of pins, each for another package, none with a name of a part above.
+    let is_alike = read.iter().filter(|p| p.sides.is_some()).all(|p| {
+        let count = |p: &Part| p.pins.iter().filter(|(p, _)| p.number != "EP").count();
+        let others = || read.iter().filter(|q| q.sides.is_some() && !std::ptr::eq(*q, p));
+        !p.package.is_empty()
+            && !names_in(&p.title)
+                .iter()
+                .any(|m| names.iter().any(|n| m.starts_with(&n[..n.len().min(4)])))
+            && others().all(|q| count(q) == count(p) && q.package != p.package)
+    });
+    let has_one = is_alike || read.len() == 1 && has_one_pinout(pages);
+    for part in read {
+        let is_for_all = has_one && part.sides.is_some();
         let mut mine: Vec<String> = names_in(&part.title);
         // `ISL6622ACBZ` in a title is one of the parts in the heading, `VDD33` is none.
         mine.retain(|m| names.iter().any(|n| m.starts_with(&n[..n.len().min(4)])));
@@ -229,7 +374,9 @@ pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
                 && (families.is_empty() || families.iter().any(|f| is_family(f.0, &o.family)))
                 && part.sides.is_none_or(|s| {
                     let four = matches!(o.form, Form::FourSides | Form::NoLeadFour);
-                    four == (s[1] > 0)
+                    let rows = o.answer("pins");
+                    let first = rows.split_once(" x ").and_then(|r| r.0.parse().ok());
+                    four == (s[1] > 0) && first.is_none_or(|n: usize| n == s[0])
                 })
         };
         let mut fitting: Vec<&Outline> = sizes.iter().filter(fits).collect();
@@ -240,6 +387,34 @@ pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
             .collect();
         fitting.extend(&usual);
         for name in &mine {
+            let sold: Vec<&Sold> = list
+                .iter()
+                .filter(|s| s.is_of(name) && s.pins as usize == count)
+                .filter(|s| {
+                    let kind = outline::family(&s.kind);
+                    families.is_empty()
+                        || kind.is_none_or(|k| families.iter().any(|f| is_family(f.0, k.0)))
+                })
+                .collect();
+            // Another product of this sheet has this number of pins.
+            let is_other = list.iter().any(|s| s.is_of(name)) && sold.is_empty();
+            if is_other && !is_named {
+                continue;
+            }
+            let listed: Vec<Outline> = sold
+                .iter()
+                .filter(|s| !fitting.iter().any(|o| is_same_body(o, s)))
+                .filter_map(|s| standard::sized(s))
+                .collect();
+            let mut fitting = fitting.clone();
+            for o in &listed {
+                if !fitting
+                    .iter()
+                    .any(|f| f.family == o.family && f.sizes["body"] == o.sizes["body"])
+                {
+                    fitting.push(o);
+                }
+            }
             let mut add = |o: Option<&Outline>| {
                 let is_taken = |s: &str| out.iter().any(|q: &Ready| q.symbol.name == s);
                 let mut symbol = name.clone();
@@ -252,11 +427,14 @@ pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
                     }
                 }
                 let Some(mut r) = ready(name, &symbol, &part, o, density) else { return };
-                if !is_named && names.len() > 1 {
+                if !is_named && names.len() > 1 && sold.is_empty() && !is_for_all {
                     r.open.push(format!(
                         "the drawing does not say which of {} it is",
                         names.join(", ")
                     ));
+                }
+                if let Some(o) = o {
+                    look_up(&mut r, o, &sold);
                 }
                 let is_known = |q: &Ready| {
                     let foot = |r: &Ready| r.footprint.as_ref().map(|f| f.name.clone());
@@ -274,6 +452,33 @@ pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
         }
     }
     out
+}
+
+/// Whether a line of the list means the package of this drawing.
+fn is_same_body(o: &Outline, s: &Sold) -> bool {
+    let [across, along] = o.sizes["body"][..] else { return false };
+    outline::family(&s.kind).is_none_or(|k| is_family(k.0, &o.family))
+        && s.differs([across.nominal, along.nominal], o.sizes["pitch"][0].nominal).is_none()
+}
+
+/// Notes the order numbers of a part, and compares its package with that of the list.
+fn look_up(r: &mut Ready, o: &Outline, sold: &[&Sold]) {
+    let same: Vec<&&Sold> = sold.iter().filter(|s| is_same_body(o, s)).collect();
+    r.orders = same.iter().map(|s| s.order.clone()).collect();
+    r.is_sold = same.iter().any(|s| s.is_sold);
+    if same.iter().any(|s| s.length > 0.0 && s.pitch > 0.0) {
+        // Two sources agree now.
+        r.open.retain(|d| {
+            !d.contains("other data sheet") && !d.contains("the pitch was found only once")
+        });
+        r.is_listed = true;
+    } else if let Some(s) = sold.first()
+        && same.is_empty()
+    {
+        let body = o.sizes["body"].iter().map(|b| b.nominal).collect::<Vec<_>>();
+        let pitch = o.sizes["pitch"][0].nominal;
+        r.open.extend(s.differs([body[0], body[1]], pitch));
+    }
 }
 
 impl Ready {

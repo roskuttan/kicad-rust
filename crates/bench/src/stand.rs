@@ -2,7 +2,9 @@
 
 use crate::element::{Curve, Does, Element, End};
 use crate::known::{self, ChipKind};
-use crate::view::{SUPPLY_PINS, View, is_called, is_supply_pin};
+use crate::relay;
+use crate::triangle;
+use crate::view::{LAMP_MINUS, LAMP_PLUS, SUPPLY_PINS, View, is_called, is_supply_pin};
 use crate::{Grade, Stand};
 use ecad_board::NetId;
 use ecad_roles::value::{farads, number};
@@ -308,7 +310,7 @@ impl Builder<'_> {
                     self.chip(part);
                 }
             }
-            Kind::Relay => self.relay(part, &value, &pads),
+            Kind::Relay => self.relay(part),
             Kind::Transformer => {
                 self.say(part, Grade::Out, "a transformer only passes on what changes");
             }
@@ -431,8 +433,28 @@ impl Builder<'_> {
         }
     }
 
+    /// A reference of voltage that takes what is too much.
+    fn shunt(&mut self, part: u32, own: known::Reference) {
+        let one = |words: &[&str]| self.called(part, words).first().copied();
+        let (k, a) = (one(&["K", "C", "CATHODE", "+REFF", "+"]), one(&["A", "ANODE", "-REFF", "-"]));
+        let (Some(k), Some(a)) = (k, a) else {
+            return self.say(part, Grade::Out, "which of its pins are K and A isn't known");
+        };
+        let seen = if own.way == known::Holds::Shunt { Some(k) } else { one(&["REF", "R", "FB", "ADJ"]) };
+        let Some(seen) = seen else {
+            return self.say(part, Grade::Out, "which of its pins is REF isn't known");
+        };
+        let is_upper = own.way == known::Holds::Upper;
+        let does = Does::Shunt { volts: own.volts, least: own.drop, is_upper };
+        self.add(part, does, [k, a, seen].map(End::Pad));
+        self.say(part, Grade::Known, format!("holds {} V", own.volts));
+    }
+
     fn diode(&mut self, part: u32, about: &str, pads: &[PadRef]) {
         let v = self.view;
+        if let Some(own) = known::shunt(&v.names(part)) {
+            return self.shunt(part, own);
+        }
         let curve = if has(about, &ZENER) {
             match zener_volts(about) {
                 Some(volts) => Curve::Zener(volts),
@@ -554,28 +576,39 @@ impl Builder<'_> {
         }
     }
 
-    fn relay(&mut self, part: u32, value: &str, _pads: &[PadRef]) {
-        let v = self.view;
-        let coil =
-            |name: &str| v.pads(part).find(|&r| v.pin(r) == name || v.roles.pad(r).number == name);
-        let (Some(a), Some(b)) = (coil("A1"), coil("A2")) else {
+    fn relay(&mut self, part: u32) {
+        let Some(own) = relay::of(&self.view, part) else {
             return self.say(part, Grade::Out, "which pins are its coil isn't known");
         };
-        let volts = zener_volts(&value.to_uppercase()).unwrap_or(5.0);
-        // Small relays need about 0.36 W.
-        let ohms = volts * volts / 0.36;
-        self.join(part, a, b, ohms);
-        self.say(
-            part,
-            Grade::Guess,
-            format!("its coil taken as {ohms:.0} Ω, its contacts as open"),
-        );
+        let ohms = own.ohms();
+        for [a, b] in &own.coils {
+            self.join(part, *a, *b, ohms);
+        }
+        let volts = own.volts;
+        let usual = if own.is_known { "as usual for its kind" } else { "as usual for small ones" };
+        let says = match own.is_told {
+            true => format!("its coil of {volts} V taken as {ohms:.0} Ω, {usual}, its contacts as open"),
+            false => format!(
+                "its coil taken as {ohms:.0} Ω, made for {volts} V, which is a guess, its contacts as open"
+            ),
+        };
+        self.say(part, Grade::Guess, says);
     }
 
     /// What a chip takes from its supplies, and its amplifiers.
     pub fn chip(&mut self, part: u32) {
         let v = self.view;
-        let known = known::chip(&v.names(part));
+        if let Some(own) = known::shunt(&v.names(part)) {
+            return self.shunt(part, own);
+        }
+        // Current sensors carry the current that they measure.
+        if let Some(fit) = crate::live::fit(&v, part) {
+            let pads = v.by_number(part);
+            for ([a, b], ohms) in &fit.meters {
+                self.join(part, pads[*a], pads[*b], *ohms);
+            }
+        }
+        let known = v.known(part);
         let supplies = self.supplies(part);
         let is_amplifier = matches!(
             known.map(|k| k.kind),
@@ -652,6 +685,10 @@ impl Builder<'_> {
             if is_other || is_below || gives || !is_above(r) || v.is_own(v.net(r), part) {
                 return false;
             }
+            // Neither is the lamp of a display.
+            if LAMP_PLUS.iter().chain(&LAMP_MINUS).any(|l| *l == name) {
+                return false;
+            }
             // The voltage for the other end of a memory's lines is no supply.
             if is_called(&name, &["ZQ", "VREF", "VREFCA", "VREFDQ", "REF"]) {
                 return false;
@@ -681,6 +718,13 @@ impl Builder<'_> {
 
     fn amplifiers(&mut self, part: u32, known: known::Chip) {
         let v = self.view;
+        if let Some(own) = triangle::of(&v, part) {
+            let pads = v.by_number(part);
+            let end = |k: usize| End::Pad(pads[k]);
+            let places: Vec<_> = own.places.iter().map(|p| p.map(end)).collect();
+            let is_open = own.is_comparator.then_some(own.is_open);
+            return self.triangles(part, known.amps, is_open, &places, [end(own.high), end(own.low)]);
+        }
         let pins = v.by_number(part);
         let (count, is_comparator) = match known.kind {
             ChipKind::Amplifiers(n) => (n, false),
@@ -701,18 +745,30 @@ impl Builder<'_> {
             pins.iter().copied().find(|&r| v.roles.pad(r).number == number)
         };
         let end = |number: u32| pad(number).map_or(End::Ground, End::Pad);
-        let [high, low] = places.1.map(end);
-        let (normal, most) = known.amps;
+        let own: Vec<_> = places.0.iter().map(|p| p.map(end)).collect();
+        self.triangles(part, known.amps, is_comparator.then_some(true), &own, places.1.map(end));
+    }
+
+    /// Amplifiers, or comparators, which only pull down or not. Plus, minus and output of each, then
+    /// the supplies.
+    fn triangles(
+        &mut self,
+        part: u32,
+        (normal, most): (f64, f64),
+        is_open: Option<bool>,
+        places: &[[End; 3]],
+        [high, low]: [End; 2],
+    ) {
+        let v = self.view;
         self.add(part, Does::Load { normal, most, volts: 1.0 }, [high, low]);
-        for place in places.0 {
-            let [plus, minus, output] = place.map(end);
-            let does = if is_comparator { Does::Comparator } else { Does::Amplifier };
+        for &[plus, minus, output] in places {
+            let does = is_open.map_or(Does::Amplifier, |is_open| Does::Comparator { is_open });
             // One without anything at its inputs would only be in the way.
             if plus.net(&v).is_some() && minus.net(&v).is_some() {
                 self.add(part, does, [plus, minus, output, high, low]);
             }
         }
-        let what = if is_comparator { "comparators" } else { "amplifiers" };
+        let what = if is_open.is_some() { "comparators" } else { "amplifiers" };
         self.say(part, Grade::Known, format!("ideal {what} that take {}", crate::amps(normal)));
     }
 }

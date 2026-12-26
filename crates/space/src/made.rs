@@ -275,6 +275,11 @@ impl Plan {
         })
     }
 
+    /// Nothing says how high the body is, so its width has to tell.
+    pub fn is_guess(&self) -> bool {
+        self.casing.is_none() && self.height.is_none() && kin(&self.library, &self.name).is_none()
+    }
+
     /// The same for footprints that would get the same body, however they are turned.
     pub fn key(&self) -> String {
         let r = |p: P2| p.map(|c| (c * 50.0).round() as i32);
@@ -448,7 +453,7 @@ fn height_in(name: &str) -> Option<f32> {
     name.split('_').filter_map(|w| millimetres(w.strip_prefix('H')?)).next()
 }
 
-fn millimetres(text: &str) -> Option<f32> {
+pub(crate) fn millimetres(text: &str) -> Option<f32> {
     let number = text.trim().strip_suffix("mm")?.trim().parse::<f32>().ok()?;
     (number > 0.05 && number < 200.0).then_some(number)
 }

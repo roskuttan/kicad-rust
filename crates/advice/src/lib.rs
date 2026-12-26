@@ -15,6 +15,7 @@ mod flow;
 mod impedance;
 mod names;
 mod noise;
+mod part;
 mod picture;
 mod power;
 mod room;
@@ -27,9 +28,11 @@ mod signal;
 mod supply;
 mod text;
 mod why;
+pub mod wiring;
 
-pub use impedance::{Reason, Sizing};
+pub use impedance::{Fit, Reason, Sizing, snap};
 pub use names::names;
+pub use part::Parts;
 pub use why::{About, Because, Currents, Flaw, Judgement, Laid, Verdict};
 
 use ecad_board::{Board, Layer, NetId, Track, Via};
@@ -39,6 +42,7 @@ use ecad_intent::Intent;
 use ecad_roles::Roles;
 use ecad_rules::Rules;
 use ecad_signal::{Known, Lines, Stack};
+use ecad_stackup::Purpose;
 use picture::{Hole, Picture, Piece};
 use room::Room;
 use ruled::Ruled;
@@ -65,6 +69,8 @@ pub struct Advisor {
     profiles: HashMap<(NetId, Layer), (Nm, Nm)>,
     ruled: HashMap<(NetId, Layer), Ruled>,
     least_width: Nm,
+    /// What the copper layers are meant for, for a board on which nothing is poured yet.
+    planned: Vec<Purpose>,
     loud: OnceLock<noise::Loud>,
 }
 
@@ -93,6 +99,7 @@ impl Advisor {
             ruled: ruled::of(board, rules, &intent),
             names: board.nets.clone(),
             least_width: rules.settings.setup.track_width.max(75_000),
+            planned: ecad_stackup::planned(board).into_iter().map(|p| p.1).collect(),
             loud: OnceLock::new(),
             intent,
             roles,

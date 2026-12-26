@@ -12,14 +12,18 @@ ecad-bench.workspace = true
 ecad-board.workspace = true
 ecad-compute.workspace = true
 ecad-congest.workspace = true
+ecad-connect.workspace = true
 ecad-edit.workspace = true
 ecad-geom.workspace = true
 ecad-intent.workspace = true
 ecad-poly.workspace = true
+ecad-project.workspace = true
 ecad-roles.workspace = true
 ecad-rules.workspace = true
 ecad-sexpr.workspace = true
 ecad-shape.workspace = true
+ecad-space.workspace = true
+ecad-tune.workspace = true
 rayon.workspace = true
 
 [lints]

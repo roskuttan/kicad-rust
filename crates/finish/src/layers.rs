@@ -1,5 +1,6 @@
 //! The copper layers of a new board.
 
+use crate::build::missing_parts;
 use ecad_board::{Board, EditError, Layer};
 use ecad_library::Libraries;
 use ecad_roles::{Drawn, Roles};
@@ -13,8 +14,10 @@ pub fn stacks(design: &Design, board: &Board, libraries: &Libraries) -> Result<O
     let mut board = board.clone();
     let components = design.components(&Nets::new(design), Audience::Board);
     let options = ecad_update::Options::default();
-    ecad_update::apply(&mut board, &components, &design.variants(), libraries, &options)?;
-    Ok(offer(&board, &Roles::with_hints(&board, &Drawn::of(design))))
+    let report = ecad_update::apply(&mut board, &components, &design.variants(), libraries, &options)?;
+    let mut offer = offer(&board, &Roles::with_hints(&board, &Drawn::of(design)));
+    offer.missing = missing_parts(&report).into_iter().map(str::to_owned).collect();
+    Ok(offer)
 }
 
 /// What to tell about the layers that a board got.
