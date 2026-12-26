@@ -19,7 +19,7 @@ const LIT: f32 = 0.86;
 /// Narrower than that is a row of pins and no display.
 const NARROW: i32 = 5_000_000;
 /// From so many pixels for each dot on, the gaps between the dots are seen.
-const GAPS: f32 = 3.0;
+const GAPS: f32 = 5.0;
 /// In the list a display is no higher than this part of its width.
 const TALLEST: f32 = 0.75;
 /// What stands at the right of a sensor's row, and the letters in it.
