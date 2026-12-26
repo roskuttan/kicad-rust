@@ -1,0 +1,265 @@
+//! From a data sheet to parts that can be placed: symbol, footprint and body.
+
+use crate::outline::{self, Outline};
+use crate::page::Page;
+use crate::part::{self, Part, Sure};
+use ecad_package::{Density, Form, Kind, Made, MadeSymbol, Pin, Symbol, match_pads};
+
+/// A part that was made from a data sheet.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Ready {
+    /// Such as `HIP2100`.
+    pub name: String,
+    /// Such as `SOIC-8`.
+    pub package: String,
+    pub symbol: MadeSymbol,
+    pub pins: Vec<Pin>,
+    /// `None` if the sizes of its package were not found.
+    pub footprint: Option<Made>,
+    /// What a person has to look at. Empty if everything was read twice and agrees.
+    pub open: Vec<String>,
+    /// Pages with the pins and the sizes, counted from 1.
+    pub pages: Vec<usize>,
+}
+
+/// Whether it looks like the name of a part: `ISL6622A`, `74HC595`, not `10-LEAD` or `2012`.
+fn is_name(word: &str) -> bool {
+    let digits = word.bytes().filter(u8::is_ascii_digit).count();
+    let letters = word.bytes().filter(u8::is_ascii_alphabetic).count();
+    let is_plain =
+        word.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b"-/".contains(&b));
+    (4..=20).contains(&word.len())
+        && digits >= 2
+        && (letters >= 2
+            || letters == 1 && digits >= 3 && word.starts_with(|c: char| c.is_ascii_alphabetic()))
+        && is_plain
+        && outline::family(word).is_none()
+        && !["JESD", "FN", "REV", "MIL-", "RS-", "IEC", "ISO", "MO-", "TB3", "R01", "R10", "REJ"]
+            .iter()
+            .any(|s| word.starts_with(s))
+}
+
+fn names_in(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for w in text.split(|c: char| c.is_whitespace() || ",;()[]™®".contains(c)) {
+        let w = w.trim_matches(['-', '/', '.', ':']);
+        if is_name(w) && !out.iter().any(|o| o == w) {
+            out.push(w.to_owned());
+        }
+    }
+    out
+}
+
+/// The parts that the data sheet is about: from the top of its first page, or else what stands at
+/// the top of most pages.
+pub fn names(pages: &[Page]) -> Vec<String> {
+    let all = names_of_title(pages);
+    if !all.is_empty() {
+        return all;
+    }
+    let mut seen: Vec<(String, usize)> = Vec::new();
+    for page in pages {
+        let top: Vec<&str> = page
+            .words
+            .iter()
+            .filter(|w| w.turns == 0 && w.base < page.size.1 * 0.12)
+            .map(|w| w.text.as_str())
+            .collect();
+        for name in names_in(&top.join(" ")) {
+            match seen.iter_mut().find(|s| s.0 == name) {
+                Some(s) => s.1 += 1,
+                None => seen.push((name, 1)),
+            }
+        }
+    }
+    seen.retain(|s| s.1 * 2 >= pages.len());
+    seen.into_iter().map(|s| s.0).collect()
+}
+
+fn names_of_title(pages: &[Page]) -> Vec<String> {
+    let Some(page) = pages.first() else { return Vec::new() };
+    let mut top: Vec<_> = page
+        .words
+        .iter()
+        .filter(|w| w.turns == 0 && w.base < page.size.1 * 0.25 && w.size > 9.0)
+        .collect();
+    top.sort_by(|a, b| {
+        b.size.total_cmp(&a.size).then(a.base.total_cmp(&b.base)).then(a.from.total_cmp(&b.from))
+    });
+    let Some(first) = top.iter().find(|w| !names_in(&w.text).is_empty()) else { return Vec::new() };
+    let text: Vec<&str> =
+        top.iter().filter(|w| (w.size - first.size).abs() < 0.5).map(|w| w.text.as_str()).collect();
+    names_in(&text.join(" "))
+}
+
+/// Whether two names of packages can mean the same.
+fn is_family(one: &str, other: &str) -> bool {
+    const SAME: [&[&str]; 6] = [
+        &["SOIC", "SOP", "HSOP"],
+        &["QSOP", "SSOP"],
+        &["MSOP", "VSSOP", "HVSSOP"],
+        &["DFN", "TDFN", "WDFN", "UDFN", "ODFN"],
+        &["QFN", "TQFN", "WQFN", "VQFN", "UQFN"],
+        &["PDIP", "DIP", "CERDIP"],
+    ];
+    one == other || SAME.iter().any(|s| s.contains(&one) && s.contains(&other))
+}
+
+/// The packages that a title such as `28 LD PDIP, SOIC` names.
+fn families(package: &str) -> Vec<(&'static str, Form)> {
+    let mut out: Vec<(&'static str, Form)> = Vec::new();
+    for word in package.split([',', ' ', '/', '(', ')']) {
+        if let Some(f) = outline::family(word)
+            && !out.contains(&f)
+        {
+            out.push(f);
+        }
+    }
+    out
+}
+
+fn doubts(part: &Part) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut only = |sure: Sure, what: &str| {
+        let count = part.pins.iter().filter(|(p, s)| *s == sure && p.number != "EP").count();
+        if count > 0 {
+            out.push(format!("{count} of {} pins were only found in {what}", part.pins.len()));
+        }
+    };
+    only(Sure::OnlyDrawing, "the drawing of the pins");
+    only(Sure::OnlyTable, "the table of pins");
+    for (pin, sure) in &part.pins {
+        if let Sure::Differ(other) = sure {
+            out.push(format!(
+                "pin {} is {} in the drawing and {other} in the table",
+                pin.number, pin.name
+            ));
+        }
+    }
+    let unnamed: Vec<&str> = part
+        .pins
+        .iter()
+        .filter(|(p, _)| p.name.is_empty())
+        .map(|(p, _)| p.number.as_str())
+        .collect();
+    if !unnamed.is_empty() {
+        out.push(format!("no name for {}", unnamed.join(", ")));
+    }
+    out
+}
+
+fn ready(
+    name: &str,
+    part: &Part,
+    sizes: Option<&Outline>,
+    density: Density,
+    is_first: bool,
+) -> Option<Ready> {
+    let mut pins: Vec<Pin> = part.pins.iter().map(|(p, _)| p.clone()).collect();
+    let mut open = doubts(part);
+    let count = pins.iter().filter(|p| p.number != "EP").count();
+    let mut package = match families(&part.package)[..] {
+        [(family, _), ..] => format!("{family}-{count}"),
+        [] => String::new(),
+    };
+    let mut footprint = None;
+    let mut pages = part.pages.clone();
+    if let Some(o) = sizes {
+        package = format!("{}-{}", o.family, o.pins);
+        pages.push(o.page);
+        open.extend(o.doubts.iter().map(|d| format!("{package}: {d}")));
+        let answers: Vec<(&str, String)> =
+            o.form.fields().iter().map(|f| (f.key, o.answer(f.key))).collect();
+        let get = |key: &str| answers.iter().find(|a| a.0 == key).map_or("", |a| a.1.as_str());
+        match ecad_casing::footprint(o.form, &o.family, density, get) {
+            Ok(made) => {
+                if o.sizes.contains_key("pad") && !pins.iter().any(|p| p.number == "EP") {
+                    pins.push(Pin::with_kind("EP", "EP", Some(Kind::Passive)));
+                    open.push("what the metal area below connects to was not found".to_owned());
+                }
+                if !o.sizes.contains_key("pad") {
+                    pins.retain(|p| p.number != "EP");
+                }
+                let lone = match_pads(&mut pins, &made);
+                if !lone.pads.is_empty() || !lone.pins.is_empty() {
+                    let (a, b) = (lone.pads.join(", "), lone.pins.join(", "));
+                    open.push(format!("pads without a pin: {a}; pins without a pad: {b}"));
+                }
+                footprint = Some(made);
+            }
+            Err(e) => open.push(format!("{package}: {}", e.why)),
+        }
+    } else {
+        open.push("the sizes of its package were not found".to_owned());
+    }
+    // A symbol names one footprint, so each package has its own.
+    let symbol = Symbol {
+        name: if is_first { name.to_owned() } else { format!("{name}_{package}") },
+        pins,
+        footprint: footprint.as_ref().map(|f| f.name.clone()).unwrap_or_default(),
+        ..Symbol::default()
+    };
+    let pins = symbol.pins.clone();
+    let symbol = symbol.make().ok()?;
+    Some(Ready { name: name.to_owned(), package, symbol, pins, footprint, open, pages })
+}
+
+/// All parts in a data sheet, in each of their packages.
+pub fn parts(pages: &[Page], density: Density) -> Vec<Ready> {
+    let names = names(pages);
+    let sizes = outline::read(pages);
+    let mut out: Vec<Ready> = Vec::new();
+    for part in part::read(pages) {
+        let mut mine: Vec<String> = names_in(&part.title);
+        // `ISL6622ACBZ` in a title is one of the parts in the heading, `VDD33` is none.
+        mine.retain(|m| names.iter().any(|n| m.starts_with(&n[..n.len().min(4)])));
+        let is_named = !mine.is_empty();
+        if mine.is_empty() {
+            mine.clone_from(&names);
+        }
+        let count = part.pins.iter().filter(|(p, _)| p.number != "EP").count();
+        let families = families(&part.package);
+        let fits = |o: &&Outline| {
+            o.pins as usize == count
+                && (families.is_empty() || families.iter().any(|f| is_family(f.0, &o.family)))
+                && part.sides.is_none_or(|s| {
+                    let four = matches!(o.form, Form::FourSides | Form::NoLeadFour);
+                    four == (s[1] > 0)
+                })
+        };
+        let fitting: Vec<&Outline> = sizes.iter().filter(fits).collect();
+        for name in &mine {
+            let mut add = |o: Option<&Outline>| {
+                let is_first = !out.iter().any(|q: &Ready| q.name == *name);
+                let Some(mut r) = ready(name, &part, o, density, is_first) else { return };
+                if !is_named && names.len() > 1 {
+                    r.open.push(format!(
+                        "the drawing does not say which of {} it is",
+                        names.join(", ")
+                    ));
+                }
+                let is_known =
+                    |q: &Ready| q.name == r.name && q.package == r.package && q.pins == r.pins;
+                if !out.iter().any(is_known) {
+                    out.push(r);
+                }
+            };
+            if fitting.is_empty() {
+                add(None);
+            }
+            fitting.iter().for_each(|o| add(Some(o)));
+        }
+    }
+    out
+}
+
+impl Ready {
+    /// The files of the part, by their names.
+    pub fn files(&self) -> Vec<(String, &str)> {
+        let mut all = vec![(format!("{}.kicad_sym", self.symbol.name), self.symbol.text.as_str())];
+        if let Some(f) = &self.footprint {
+            all.push((format!("{}.kicad_mod", f.name), f.text.as_str()));
+        }
+        all
+    }
+}

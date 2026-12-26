@@ -611,6 +611,7 @@ dependencies = [
  "ecad-casing",
  "ecad-compute",
  "ecad-connect",
+ "ecad-datasheet",
  "ecad-drc",
  "ecad-edit",
  "ecad-erc",
@@ -791,6 +792,7 @@ dependencies = [
  "ecad-casing",
  "ecad-compute",
  "ecad-connect",
+ "ecad-datasheet",
  "ecad-drc",
  "ecad-erc",
  "ecad-fab",
@@ -899,6 +901,7 @@ dependencies = [
 name = "ecad-datasheet"
 version = "0.1.0"
 dependencies = [
+ "ecad-casing",
  "ecad-library",
  "ecad-package",
  "hayro-cmap",

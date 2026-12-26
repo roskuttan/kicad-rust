@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+ecad-casing.workspace = true
 ecad-package.workspace = true
 hayro-interpret = "0.10"
 hayro-syntax = "0.10"

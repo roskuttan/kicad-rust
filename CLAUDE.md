@@ -52,7 +52,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Placing and routing | [part-placement](docs/notes/part-placement.md), [whole-boards](docs/notes/whole-boards.md), [autorouter](docs/notes/autorouter.md), [autorouter-tests](docs/notes/autorouter-tests.md), [router](docs/notes/router.md), [length-tuning](docs/notes/length-tuning.md) |
 | Signals, power, EMC | [signal-guide](docs/notes/signal-guide.md) |
 | Simulation | [simulation](docs/notes/simulation.md), [board-simulation](docs/notes/board-simulation.md), [processors](docs/notes/processors.md) |
-| Libraries | [part-library](docs/notes/part-library.md) |
+| Libraries | [part-library](docs/notes/part-library.md), [datasheets](docs/notes/datasheets.md) |
 | Files of other programs and old KiCad | [importers](docs/notes/importers.md), [allegro-format](docs/notes/allegro-format.md), [pads-format](docs/notes/pads-format.md), [easyeda-import](docs/notes/easyeda-import.md), [easyeda-pro-format](docs/notes/easyeda-pro-format.md), [old-kicad-files](docs/notes/old-kicad-files.md) |
 | Factory files, PDF | [schematic-to-factory](docs/notes/schematic-to-factory.md), [fabrication-output](docs/notes/fabrication-output.md) |
 | 3D | [board-3d](docs/notes/board-3d.md) |

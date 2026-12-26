@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
 /// Endings of files that hold parts, or something of a part.
-pub(crate) const ENDINGS: [&str; 21] = [
+pub(crate) const ENDINGS: [&str; 22] = [
+    "pdf",
     "zip",
     "json",
     "kicad_sym",
@@ -107,6 +108,22 @@ fn add(store: &Store, found: &Found) -> Result<Outcome, String> {
     Ok(Outcome { parts, notes, sample })
 }
 
+/// Makes the parts that a data sheet is about. Gives what a person has to look at.
+fn read_sheet(file: &Path, found: &mut Found) -> Result<Vec<String>, String> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let bytes = std::fs::read(file).map_err(|e| format!("{name}: {e}"))?;
+    let pages = ecad_datasheet::read(bytes).map_err(|e| format!("{name}: {e}"))?;
+    let parts = ecad_datasheet::make::parts(&pages, ecad_package::Density::default());
+    if parts.is_empty() {
+        return Err(format!("No pins were found in {name}. Make the part from its sizes instead"));
+    }
+    for part in &parts {
+        part.files().iter().for_each(|(name, text)| found.add(name, text.as_bytes()));
+    }
+    let open = parts.iter().flat_map(|p| p.open.iter().map(|o| format!("{}: {o}", p.symbol.name)));
+    Ok(open.collect())
+}
+
 fn short(id: &str) -> &str {
     id.split_once(':').map_or(id, |(_, name)| name)
 }
@@ -133,8 +150,16 @@ impl Adding {
         let made = self.made.take();
         self.start(compute, wake, move || {
             let mut found = made.unwrap_or_default();
-            files.iter().for_each(|f| found.open(f));
-            add(&store, &found)
+            let mut said = Vec::new();
+            for f in &files {
+                match f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+                    true => said.extend(read_sheet(f, &mut found)?),
+                    false => found.open(f),
+                }
+            }
+            let mut outcome = add(&store, &found)?;
+            outcome.notes.splice(0..0, said);
+            Ok(outcome)
         });
     }
 

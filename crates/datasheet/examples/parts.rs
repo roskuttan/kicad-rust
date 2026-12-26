@@ -22,11 +22,12 @@ fn main() {
         for p in &parts {
             let count = |s: fn(&Sure) -> bool| p.pins.iter().filter(|p| s(&p.1)).count();
             println!(
-                "{name}: [{}] {} pins {:?}, both {}, table {}, drawing {}, differ {}, page {:?}",
+                "{name}: [{}] {} pins {:?}, both {}, named {}, table {}, drawing {}, differ {}, page {:?}",
                 p.package,
                 p.pins.len(),
                 p.sides,
                 count(|s| *s == Sure::Both),
+                count(|s| *s == Sure::Named),
                 count(|s| *s == Sure::OnlyTable),
                 count(|s| *s == Sure::OnlyDrawing),
                 count(|s| matches!(s, Sure::Differ(_))),

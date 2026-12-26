@@ -2,7 +2,7 @@
 //! where they differ. A pin is only sure when both say the same.
 
 use crate::pinout::{Pinout, plain};
-use crate::pins::{PinList, RawPin};
+use crate::pins::{PinList, RawPin, Told};
 use ecad_package::{Kind, Pin};
 
 /// How far a pin can be trusted.
@@ -12,6 +12,8 @@ pub enum Sure {
     Both,
     OnlyTable,
     OnlyDrawing,
+    /// The drawing has its number, and a table without numbers has its name.
+    Named,
     /// They differ. The drawing was taken; this is what the table says.
     Differ(String),
 }
@@ -34,7 +36,9 @@ impl Part {
     /// Whether the table and the drawing agree on each pin. Drawings often leave out the metal
     /// area below the part.
     pub fn is_sure(&self) -> bool {
-        self.pins.iter().all(|(p, s)| *s == Sure::Both || p.number == "EP" && *s == Sure::OnlyTable)
+        self.pins.iter().all(|(p, s)| {
+            matches!(s, Sure::Both | Sure::Named) || p.number == "EP" && *s == Sure::OnlyTable
+        })
     }
 }
 
@@ -111,6 +115,14 @@ fn split(name: &str) -> (String, Vec<String>) {
 /// Whether two names are the same pin. Tables and drawings both leave out some of many uses.
 fn is_same(row: &RawPin, drawn: &str) -> bool {
     let whole = plain(drawn);
+    // One row for `VDDVx`, or for `GPx`.
+    let any = row.name.strip_suffix('x').filter(|s| s.len() > 1 && !s.contains('/'));
+    if let Some(rest) = any.and_then(|s| drawn.strip_prefix(s))
+        && (1..=3).contains(&rest.len())
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
+        return true;
+    }
     let (first, others) = split(drawn);
     let drawn: Vec<String> =
         std::iter::once(&first).chain(&others).map(|n| plain(n)).chain([whole.clone()]).collect();
@@ -159,8 +171,32 @@ fn from_row(number: &str, row: &RawPin) -> Pin {
     pin
 }
 
+/// A pin that has its number from the drawing alone.
+fn by_name(told: &[Told], number: &str, drawn: &str) -> (Pin, Sure) {
+    let row = |t: &Told, name: &str| RawPin {
+        number: number.to_owned(),
+        name: name.to_owned(),
+        others: Vec::new(),
+        kind: t.kind.clone(),
+        about: t.about.clone(),
+    };
+    let mine = plain(drawn);
+    let all = || told.iter().flat_map(|t| t.names.iter().map(move |n| (t, n)));
+    let found = all().find(|(_, n)| plain(n) == mine && !mine.is_empty());
+    let found =
+        found.or_else(|| all().find(|(t, n)| plain(n).len() > 1 && is_same(&row(t, n), drawn)));
+    match found {
+        // The drawing tells `INA+` from `INA-`, which look alike without their signs.
+        Some((t, _)) => (from_row(number, &row(t, &clean(drawn))), Sure::Named),
+        None if Pin::new(number, drawn).kind == Kind::NoConnect => {
+            (Pin::new(number, &clean(drawn)), Sure::Named)
+        }
+        None => (Pin::new(number, &clean(drawn)), Sure::OnlyDrawing),
+    }
+}
+
 /// The parts of a data sheet, one for each package.
-pub fn parts(lists: &[PinList], drawings: &[Pinout]) -> Vec<Part> {
+pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part> {
     let mut out: Vec<Part> = Vec::new();
     let mut used: Vec<&PinList> = Vec::new();
     for d in drawings {
@@ -172,7 +208,13 @@ pub fn parts(lists: &[PinList], drawings: &[Pinout]) -> Vec<Part> {
             let row = rows.iter().find(|p| p.number == number);
             pins.push(match row {
                 Some(row) if drawn.is_empty() => (from_row(&number, row), Sure::OnlyTable),
-                Some(row) if is_same(row, drawn) => (from_row(&number, row), Sure::Both),
+                Some(row) if is_same(row, drawn) => {
+                    let mut pin = from_row(&number, row);
+                    if pin.name.ends_with('x') {
+                        pin.name = clean(drawn);
+                    }
+                    (pin, Sure::Both)
+                }
                 Some(row) => {
                     // A drawing can't mix up numbers as easily as a list such as `15-20, 1, 2`.
                     let named = rows.iter().find(|r| is_same(r, drawn));
@@ -180,7 +222,7 @@ pub fn parts(lists: &[PinList], drawings: &[Pinout]) -> Vec<Part> {
                     let pin = pin.unwrap_or_else(|| Pin::new(&number, &clean(drawn)));
                     (pin, Sure::Differ(row.name.clone()))
                 }
-                None => (Pin::new(&number, &clean(drawn)), Sure::OnlyDrawing),
+                None => by_name(told, &number, drawn),
             });
         }
         if let Some(l) = list {
@@ -189,6 +231,13 @@ pub fn parts(lists: &[PinList], drawings: &[Pinout]) -> Vec<Part> {
             if !used.iter().any(|u| std::ptr::eq(*u, l)) {
                 used.push(l);
             }
+        }
+        if !pins.iter().any(|p| p.0.number == "EP")
+            && let Some(t) = told.iter().find(|t| t.names.iter().any(|n| crate::pins::is_metal(n)))
+        {
+            let mut pin = Pin::with_kind("EP", "EP", Some(Kind::Passive));
+            pin.description.clone_from(&t.about);
+            pins.push((pin, Sure::OnlyTable));
         }
         let package = package_of(&d.title);
         let title = d.title.clone();
@@ -215,8 +264,8 @@ fn names_of(p: &Part) -> Vec<String> {
 
 /// Reads all parts of a data sheet.
 pub fn read(pages: &[crate::Page]) -> Vec<Part> {
-    let lists = crate::pins::read(pages);
+    let (lists, told) = crate::pins::read(pages);
     let drawings: Vec<Pinout> =
         pages.iter().enumerate().flat_map(|(i, p)| crate::pinout::read(p, i + 1)).collect();
-    parts(&lists, &drawings)
+    parts(&lists, &told, &drawings)
 }

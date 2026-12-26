@@ -40,6 +40,11 @@ impl PinList {
 const METAL: [&str; 9] =
     ["EP", "PAD", "EPAD", "TAB", "DAP", "THERMAL PAD", "EXPOSED PAD", "PADDLE", "E-PAD"];
 
+/// Whether it is a word for the metal area below a part.
+pub(crate) fn is_metal(name: &str) -> bool {
+    METAL.contains(&name.trim().to_uppercase().as_str())
+}
+
 fn is_number(t: &str) -> bool {
     let digits = t.trim_start_matches(|c: char| c.is_ascii_uppercase());
     let letters = t.len() - digits.len();
@@ -351,17 +356,92 @@ fn overlaps(a: &Table, b: &Table) -> bool {
 
 /// The lists of pins on all pages. Tables with lines around their cells tell more, so others are
 /// only taken where there are none.
-pub fn read(pages: &[crate::Page]) -> Vec<PinList> {
+pub fn read(pages: &[crate::Page]) -> (Vec<PinList>, Vec<Told>) {
     let mut tables: Vec<Table> = Vec::new();
+    // With names of pins, but perhaps no numbers.
+    let mut others: Vec<Table> = Vec::new();
     for (i, page) in pages.iter().enumerate() {
         let ruled = crate::table::ruled(page, i + 1);
-        let good: Vec<Table> = ruled.into_iter().filter(|t| columns(t).is_some()).collect();
+        let (good, ruled_others): (Vec<Table>, Vec<Table>) =
+            ruled.into_iter().partition(|t| columns(t).is_some());
         let loose = crate::table::loose(page, i + 1);
         let mut all: Vec<Table> =
             loose.into_iter().filter(|l| !good.iter().any(|g| overlaps(g, l))).collect();
         all.extend(good);
         all.sort_by(|a, b| a.area.y0.total_cmp(&b.area.y0));
         tables.extend(all);
+        for t in ruled_others {
+            others.push(t);
+        }
     }
-    lists(&tables)
+    others.extend(tables.iter().cloned());
+    others.sort_by(|a, b| {
+        (a.page, a.area.y0).partial_cmp(&(b.page, b.area.y0)).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    (lists(&tables), told(&others))
+}
+
+/// What is said about a pin by its name alone, without a number.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Told {
+    pub names: Vec<String>,
+    pub kind: String,
+    pub about: String,
+    pub page: usize,
+}
+
+/// `VDD, VSS`, `D0-D7` and `D[7:0]` as single names.
+fn all_names(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in text.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+        // A range tells itself how many it has.
+        let range = (2..=128).find_map(|n| names(part, n).filter(|_| !part.contains(',')));
+        match range {
+            Some(all) => out.extend(all),
+            None => out.push(part.to_owned()),
+        }
+    }
+    out
+}
+
+/// Tables that have the names of pins and what they are for, but no numbers.
+pub fn told(tables: &[Table]) -> Vec<Told> {
+    let mut out: Vec<Told> = Vec::new();
+    // The columns of the last table: it may go on without a heading.
+    let mut last: Option<(&Table, [Option<usize>; 3])> = None;
+    for t in tables {
+        let wide = t.columns.len() - 1;
+        let text = |r: usize, c: usize| text_of(&t.rows[r][c]);
+        let find = |r: usize, all: &[&str]| {
+            (0..wide).find(|&c| text(r, c).len() < 24 && has(&text(r, c), all))
+        };
+        let head = (0..t.rows.len().min(3)).find_map(|r| {
+            let about = find(r, &ABOUT)?;
+            let name = find(r, &NAME).or_else(|| find(r, &PIN)).filter(|n| *n != about)?;
+            Some((r + 1, [Some(name), find(r, &KIND), Some(about)]))
+        });
+        let (from, columns) = match (head, last) {
+            (Some(h), _) => h,
+            (None, Some((before, columns)))
+                if t.page <= before.page + 1 && t.columns.len() == before.columns.len() =>
+            {
+                (0, columns)
+            }
+            _ => {
+                last = None;
+                continue;
+            }
+        };
+        last = Some((t, columns));
+        for r in from..t.rows.len() {
+            let get = |i: usize| columns[i].map_or(String::new(), |c| text(r, c));
+            let name = get(0);
+            if name.is_empty() || name.len() > 60 || numbers(&name).is_some_and(|n| n != ["EP"]) {
+                continue;
+            }
+            let names = all_names(&name);
+            out.push(Told { names, kind: get(1), about: get(2), page: t.page });
+        }
+    }
+    out
 }

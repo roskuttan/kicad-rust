@@ -123,7 +123,7 @@ fn runs(page: &Page) -> Vec<Run<'_>> {
 }
 
 /// Words with only a space between them.
-fn phrases(page: &Page, taken: &[&Word]) -> Vec<Word> {
+pub(crate) fn phrases(page: &Page, taken: &[&Word]) -> Vec<Word> {
     let is_taken = |w: &Word| taken.iter().any(|t| t.middle() == w.middle());
     let mut words: Vec<&Word> = page.words.iter().collect();
     words.sort_by(|a, b| {
@@ -202,12 +202,46 @@ fn names(run: &Run, phrases: &[Word], across: f64, taken: &[&Word]) -> Vec<Strin
     best.1
 }
 
+/// What stands above the drawing, line by line, or else below it. The area goes from left to right
+/// and from the top to the bottom.
+fn title(area: (f64, f64, f64, f64), phrases: &[Word], pins: &[(u32, String)]) -> String {
+    let (x0, x1, y0, y1) = area;
+    let mine = |p: &&Word| {
+        let x = p.middle().x;
+        p.turns == 0
+            && (x0 - 60.0..x1 + 60.0).contains(&x)
+            && !pins.iter().any(|(_, n)| *n == p.text)
+    };
+    let mut above: Vec<&Word> = phrases.iter().filter(mine).filter(|p| p.base < y0 - 4.0).collect();
+    above.sort_by(|a, b| b.base.total_cmp(&a.base));
+    let mut lines: Vec<&Word> = Vec::new();
+    let mut last = y0;
+    for p in above {
+        let room = if lines.is_empty() { 60.0 } else { 1.9 * p.size };
+        if last - p.base > room {
+            break;
+        }
+        // Several in one line count as one step.
+        last = p.base;
+        lines.push(p);
+    }
+    lines.reverse();
+    let text = |l: &[&Word]| l.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+    let found = text(&lines);
+    if found.chars().filter(|c| c.is_alphabetic()).count() > 5 {
+        return found;
+    }
+    let mut below: Vec<&Word> =
+        phrases.iter().filter(mine).filter(|p| (y1 + 8.0..y1 + 60.0).contains(&p.base)).collect();
+    below.sort_by(|a, b| a.base.total_cmp(&b.base));
+    text(&below)
+}
+
 /// All drawings of parts with numbered pins at two or four sides.
 pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
     let runs = runs(page);
     let mut out: Vec<Pinout> = Vec::new();
     for left in runs.iter().filter(|r| r.way == Way::Down && r.first() == 1) {
-        let long = left.step() * left.words.len() as f64;
         let follows = |before: &Run, way: Way| {
             let end = before.end();
             let near = runs.iter().filter(|r| r.way == way && r.first() == before.last() + 1);
@@ -265,22 +299,11 @@ pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
         } else {
             [count(0), 0, count(1), 0]
         };
-        // The title is above the drawing, or below it.
-        let (x0, x1) = (left.start().x, sides[sides.len() / 2].start().x);
-        let (y0, y1) = (left.start().y, left.end().y);
-        let mut titles: Vec<&Word> = phrases
-            .iter()
-            .filter(|p| {
-                let m = p.middle();
-                p.turns == 0
-                    && (x0 - 60.0..x1 + 60.0).contains(&m.x)
-                    && ((y0 - 90.0 - long * 0.2..y0 - 4.0).contains(&m.y)
-                        || (y1 + 8.0..y1 + 60.0).contains(&m.y))
-                    && !pins.iter().any(|(_, n)| *n == p.text)
-            })
-            .collect();
-        titles.sort_by(|a, b| a.base.total_cmp(&b.base));
-        let title = titles.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+        let around =
+            (left.start().x, sides[sides.len() / 2].start().x, left.start().y, left.end().y);
+        let top = if sides.len() == 4 { sides[3].start().y.min(around.2) } else { around.2 };
+        let title =
+            title((around.0, around.1, top, around.3.max(sides[1].start().y)), &phrases, &pins);
         // At least most of them need a name.
         let named = pins.iter().filter(|p| !p.1.is_empty()).count();
         if named * 3 >= pins.len() * 2 {
@@ -290,9 +313,22 @@ pub fn read(page: &Page, number: usize) -> Vec<Pinout> {
     out
 }
 
-/// The letters and digits of a name, so that it can be compared.
+/// The letters and digits of a name, so that it can be compared. `IN+` is `INP` and `IN-` is `INN`.
 pub fn plain(name: &str) -> String {
-    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_uppercase).collect()
+    let all: Vec<char> = name.chars().collect();
+    let sign = |i: usize| {
+        // `CS-B` only joins two words.
+        let joins = i > 0
+            && all[i - 1].is_alphanumeric()
+            && all.get(i + 1).is_some_and(|c| c.is_alphanumeric());
+        match all[i] {
+            '+' => Some('P'),
+            '-' | '\u{2212}' | '\u{2013}' if !joins => Some('N'),
+            c if c.is_alphanumeric() => Some(c),
+            _ => None,
+        }
+    };
+    (0..all.len()).filter_map(sign).flat_map(char::to_uppercase).collect()
 }
 
 /// How many pins have the same name in both, and how many have both a name.

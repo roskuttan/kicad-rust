@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
         };
-        let lists = ecad_datasheet::pins::read(&pages);
+        let (lists, _) = ecad_datasheet::pins::read(&pages);
         let unknown: usize = pages.iter().map(|p| p.unknown).sum();
         println!("{name}: {} pages, {} lists, {unknown} unknown letters", pages.len(), lists.len());
         let drawn: Vec<_> = pages
