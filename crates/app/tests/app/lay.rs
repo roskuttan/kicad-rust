@@ -54,3 +54,30 @@ fn parts_are_placed_and_one_undo_takes_it_back() {
     assert_eq!(p.doc().board.tracks.len(), 0);
     p.presses(Key::Escape);
 }
+
+#[test]
+fn a_new_board_gets_ground_with_its_layout() {
+    use ecad_app::document::Document;
+    let part = |i: i32, a: &str, b: &str| {
+        format!(
+            r#"(footprint "R:R" (layer "F.Cu") (at {} 30) (property "Reference" "R{i}" (at 0 0) (layer "F.SilkS"))
+            (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu") (net "{a}")) (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (net "{b}")))"#,
+            10 * i
+        )
+    };
+    let parts = part(1, "A", "GND") + &part(2, "A", "GND") + &part(3, "A", "GND");
+    let end = PAIR.find("(footprint").unwrap();
+    let text = format!("{}{parts})", &PAIR[..end]);
+    let board = ecad_board::Board::parse(&text).unwrap();
+    let mut p = Person::at(Document::new("ground.kicad_pcb".into(), board));
+    p.app.run(Command::Arrange);
+    p.waits_until("it is routed", |p| {
+        let board = &p.doc().board;
+        !board.tracks.is_empty() && board.zones.iter().any(|z| !z.fills.is_empty())
+    });
+    assert_eq!(p.doc().board.zones.len(), 2, "on both sides");
+    // Ground, places and tracks go with one step.
+    p.command('z');
+    let board = &p.doc().board;
+    assert!(board.zones.is_empty() && board.tracks.is_empty() && board.shapes.is_empty());
+}
