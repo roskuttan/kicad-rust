@@ -405,6 +405,20 @@ mod tests {
     }
 
     #[test]
+    fn unknown_letters_with_rows_of_pins_are_connectors() {
+        let kind = |lib: &str| {
+            let pads = r#"(pad "1" thru_hole circle (at 0 0) (size 1 1) (drill 0.5) (layers "*.Cu") (net "A")) (pad "2" thru_hole circle (at 2.54 0) (size 1 1) (drill 0.5) (layers "*.Cu") (net "B"))"#;
+            let board = Board::parse(format!(
+                r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) (footprint "{lib}" (layer "F.Cu") (at 0 0) (property "Reference" "PG1" (at 0 0) (layer "F.SilkS")) {pads}))"#
+            )).unwrap();
+            Roles::of(&board).parts[0].kind
+        };
+        assert_eq!(kind("own:MillMax_8290-22-002_1x02_P2.54mm_Horizontal"), Kind::Connector);
+        assert_eq!(kind("own:TDFN-14_3x3mm_P0.4mm"), Kind::Chip);
+        assert_eq!(kind("own:TO-220_Horizontal"), Kind::Chip);
+    }
+
+    #[test]
     fn follows_a_signal_through_a_resistor() {
         let board = board();
         let roles = Roles::of(&board);

@@ -6,6 +6,7 @@ use crate::alike::Alike;
 use crate::cover::cover;
 use crate::edge::{EdgeWish, Facing, facing, notch};
 use crate::heat::{Warming, warmings};
+use crate::shield::{Cover, covers};
 use crate::frame::{frame, holes_to_corners, heaped, rectangle};
 use crate::labels::names_of;
 use crate::region::Region;
@@ -129,6 +130,9 @@ pub struct Problem {
     /// Parts that warm others, and for each part the places in that list.
     pub warmings: Vec<Warming>,
     pub warmings_of: Vec<Vec<u32>>,
+    /// What goes under metal shields.
+    pub covers: Vec<Cover>,
+    pub covers_of: Vec<Vec<u32>>,
     /// For each net, its pins. Empty for nets that a plane feeds.
     pub pins_of: Vec<Vec<u32>>,
     /// Channels that repeat, and parts that should stand in rows.
@@ -178,13 +182,13 @@ fn extra(bus: Bus) -> u32 {
 }
 
 /// Turns a box by quarter turns, counterclockwise as seen on the screen.
-fn turned(r: Rect, quarters: usize) -> Rect {
+pub fn turned(r: Rect, quarters: usize) -> Rect {
     let angle = Angle(90.0 * quarters as f64);
     Rect::of([r.min.rotated(angle), r.max.rotated(angle)])
 }
 
 /// Turned over top to bottom, as flipping a part changes its own coordinates.
-fn mirrored(r: Rect) -> Rect {
+pub fn mirrored(r: Rect) -> Rect {
     Rect { min: pt(r.min.x, -r.max.y), max: pt(r.max.x, -r.min.y) }
 }
 
@@ -208,6 +212,11 @@ struct Builder {
 const FINE: f64 = 0.66;
 /// Room for vias is only left if the parts with it do not cover more than this of a drawn board.
 const CROWDED: f64 = 0.55;
+/// If they cover more than this of a side, there is no room for all of them there, and they go to both.
+const FULL: f64 = 0.75;
+/// Only parts smaller than this, in mm², go to the other side: the board is soldered twice, and what is there
+/// hangs upside down the second time. People keep the large chips on one side too.
+const LIGHT: f64 = 25.0;
 
 /// The room for vias beside the pads of a part: at the ends of small parts, so that one via fits between
 /// two of them, and along the sides of chips with fine pins, where a via for each pin takes more than
@@ -321,7 +330,8 @@ impl Builder {
         }
         let mut pads = Vec::new();
         let mut copper = Rect::EMPTY;
-        let has_courtyard = !shape.boxes[side].is_empty();
+        // A module that lies on a board may have its only one on the other side.
+        let has_courtyard = shape.boxes.iter().any(|b| !b.is_empty());
         let mut loose = Vec::new();
         for (i, p) in f.pads.iter().enumerate() {
             let has_copper = !(p.layers & LayerSet::ALL_COPPER).is_empty() && p.kind != PadKind::Mechanical;
@@ -381,7 +391,10 @@ impl Builder {
             [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)]
         });
         let slots = Rect::of(slots.map(|p| f.transform.invert(p).rotated(base)));
-        if !slots.is_empty() {
+        // Around the part's own pads it is the outline of the whole board, as a footprint for a standard
+        // size of board has it.
+        let is_outline = shape.pins.iter().any(|p| slots.contains(p.at));
+        if !slots.is_empty() && !is_outline {
             shape.boxes.iter_mut().for_each(|b| b.push(slots.grown(self.edge_clearance)));
         }
         for on in [FRONT, BACK] {
@@ -580,13 +593,21 @@ impl Problem {
             }
         }
         let mut parts = parts_of(board, &roles, options, &stays, &Builder { via: Some(via), ..builder }, has_no_outline);
-        let covered = |side: usize| parts.iter().filter(|p| p.side == side).map(|p| p.area).sum::<f64>();
-        if covered(FRONT).max(covered(BACK)) > CROWDED * size / f64::from(MM).powi(2) {
+        let covered = |parts: &[Part]| {
+            let on = |side: usize| parts.iter().filter(|p| p.side == side).map(|p| p.area).sum::<f64>();
+            on(FRONT).max(on(BACK)) / (size / f64::from(MM).powi(2))
+        };
+        if covered(&parts) > CROWDED {
             parts = parts_of(board, &roles, options, &stays, &builder, has_no_outline);
+            if options.only.is_none() && covered(&parts) > FULL {
+                let may = |p: &&mut Part| !p.is_fixed && p.area < LIGHT && !matches!(p.kind, Kind::Connector | Kind::Switch | Kind::Battery | Kind::TestPoint | Kind::Led);
+                parts.iter_mut().filter(may).for_each(|p| p.flip = Some(FLIPPED));
+            }
         }
         if options.only.is_none() {
             join_units(board, &mut parts, has_no_outline);
         }
+        let covers = covers(board, &roles, &mut parts);
         let mut pins: Vec<Pin> = Vec::new();
         for i in 0..parts.len() {
             parts[i].first_pin = pins.len() as u32;
@@ -661,6 +682,8 @@ impl Problem {
             pulls_of: vec![Vec::new(); parts.len()],
             warmings: Vec::new(),
             warmings_of: vec![Vec::new(); parts.len()],
+            covers_of: covers_of(&covers, parts.len()),
+            covers,
             owner,
             pins_of,
             alike: Alike::new(board, &roles, &parts),
@@ -720,6 +743,14 @@ impl Problem {
     pub fn shape(&self, part: usize, place: Place) -> &Shape {
         &self.parts[part].shapes[place.pose as usize]
     }
+}
+
+fn covers_of(covers: &[Cover], parts: usize) -> Vec<Vec<u32>> {
+    let mut out = vec![Vec::new(); parts];
+    for (k, c) in covers.iter().enumerate() {
+        c.parts.iter().for_each(|&p| out[p as usize].push(k as u32));
+    }
+    out
 }
 
 /// The parts as they are before any of them moves.
