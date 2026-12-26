@@ -1741,6 +1741,7 @@ dependencies = [
  "ecad-board",
  "ecad-channel",
  "ecad-geom",
+ "ecad-noise",
  "ecad-roles",
  "ecad-rules",
  "ecad-sim",
