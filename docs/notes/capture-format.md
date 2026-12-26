@@ -30,4 +30,4 @@ Designs (`.DSN`) and libraries (`.OLB`) are compound files as those of old Offic
 - `Views/<folder>/CISSchematic/SchematicInfoStorage/<page>`: values for each group by the number of the part on its page. `UNDEFINED` means no value.
 
 ## Results (2026-12-26)
-SIGGEN 106 nets and CLAYR6 26 nets, all as in the file and as in KiCad's import. RR_MR3610 (20 sheets, 3,758 pins): as in the file but for two pins that a wire runs over; KiCad's import loses the four nets of a bus whose members are spelled differently.
+SIGGEN 106 nets and CLAYR6 26 nets, all as in the file and as in KiCad's import. RR_MR3610 (17 pages, 3,758 pins): as in the file but for two pins that a wire runs over; KiCad's import loses the four nets of a bus whose members are spelled differently.
