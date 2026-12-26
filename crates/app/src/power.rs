@@ -727,7 +727,11 @@ impl Power {
         );
         let is_guess = f.is_guess && known.is_none();
         let color = if is_guess { theme::WARNING } else { theme::QUIET };
-        let sure = if is_guess { ". The voltage is a guess" } else { "" };
+        let sure = match (is_guess, f.is_mains && known.is_none()) {
+            (true, _) => ". The voltage is a guess",
+            (_, true) => ". The mains, 120 V in some countries",
+            _ => "",
+        };
         let words = format!("{} at most{sure}", amps(f.amps.abs()));
         let line = Area { h: STEP - 3.0, w: at.w - 28.0, ..place };
         ui.text(line, Side::Left, &words, text(theme::SMALL, color));

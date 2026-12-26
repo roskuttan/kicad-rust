@@ -183,6 +183,11 @@ impl Bench<'_> {
             let is_one = nets.iter().any(|&n| {
                 crate::stand::is_supply(&view, n) && !view.is_low(n) && view.on(n).len() >= 2
             });
+            let is_made = |e: &Element| {
+                matches!(e.does, Does::Linear { .. } | Does::Switching { .. })
+                    && e.ends[3].net(&view).is_some_and(|n| self.rails.of(n) == i as u32)
+            };
+            let is_one = is_one || self.elements.iter().any(is_made);
             if is_one || self.inputs.iter().any(|input| self.rails.of(input.net) == i as u32) {
                 let net = self.rails.main(&view, i as u32);
                 let wanted = self.rails.volts[i];

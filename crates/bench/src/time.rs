@@ -266,6 +266,10 @@ impl Bench<'_> {
         if is_no_cable.iter().any(is_one) || looks(&view, part?) < 3 {
             return None;
         }
+        // The mains have no such cable, and come up within a wave.
+        if input.is_some_and(|i| i.is_mains) {
+            return None;
+        }
         let is_battery = input.is_some_and(|i| i.cells > 0)
             || part.is_some_and(|p| view.part(p).kind == Kind::Battery);
         Some(if is_battery {
@@ -303,7 +307,9 @@ impl Bench<'_> {
         let own = self.elements.iter().filter_map(|c| {
             let Does::Capacitor { farads } = c.does else { return None };
             let is_low =
-                |end: End| end.net(&view).is_none_or(|n| view.roles.kind(n) == NetKind::Ground);
+                |end: End| end.net(&view).is_none_or(|n| {
+                    view.roles.kind(n) == NetKind::Ground || view.is_low(n)
+                });
             let is_on = rail.is_some_and(|r| {
                 self.is_joined(c.ends[0], r) && is_low(c.ends[1])
                     || self.is_joined(c.ends[1], r) && is_low(c.ends[0])
@@ -594,7 +600,9 @@ impl Bench<'_> {
         moved: &HashSet<NetId>,
         out: &mut String,
     ) {
-        let [input, _, g, sense] = n else { return };
+        let [input, _, g, sense, ..] = n else { return };
+        // What is isolated has a way back of its own.
+        let back = n.get(4).unwrap_or(g);
         let (volts, is_up) = match e.does {
             Does::Linear { volts, .. } => (volts, false),
             Does::Switching { volts, is_up, .. } => (volts, is_up || volts < 0.0),
@@ -606,7 +614,7 @@ impl Bench<'_> {
         // Seen from ground, away from zero.
         let made = if is_negative { format!("v({g},{sense})") } else { format!("v({sense},{g})") };
         let is_low = is_negative && matches!(e.does, Does::Linear { .. });
-        let over = if is_low { format!("v({g},{input})") } else { format!("v({input},{g})") };
+        let over = if is_low { format!("v({g},{input})") } else { format!("v({input},{back})") };
         // It waits for its input, and for the pin that turns it on.
         let at_input = self.volts_of(rest, e.ends[0]).abs();
         let wakes = match e.does {
@@ -630,6 +638,9 @@ impl Bench<'_> {
         }
         let reach = match e.does {
             Does::Linear { drop, ohms, .. } => format!("{over}-{drop}-{ohms:e}*i(V{i})"),
+            Does::Switching { loss: Loss { follows: Some(usual), holds, .. }, .. } => {
+                format!("{set:e}/{usual}*{over}-{holds:e}*i(V{i})")
+            }
             _ if is_up => format!("{:e}", 2.0 * set),
             Does::Switching { loss, .. } => format!("{}*{over}", loss.most),
             _ => return,
@@ -639,6 +650,10 @@ impl Bench<'_> {
             true => format!("{limit:e}*min(1,max(0,{over})/{set:e})"),
             false => format!("{limit:e}"),
         };
+        let aim = match e.does {
+            Does::Switching { loss: Loss { follows: Some(_), .. }, .. } => 2.0 * set,
+            _ => set,
+        };
         // `s` goes from 0 to 1 as it starts, `x` is the voltage that it aims at, `k` the current that
         // it has settled for.
         let _ = writeln!(
@@ -646,7 +661,7 @@ impl Bench<'_> {
             "Bon{i} on{i} 0 V={is_on}\n\
              Bs{i} 0 s{i} I=1e-6*(v(on{i})*min(1,50*(1-v(s{i})))/{start:e}-(1-v(on{i}))*v(s{i})/1e-4)\n\
              Cs{i} s{i} 0 1u\n\
-             Bx{i} x{i} 0 V=max(0,min({set:e}*v(s{i}),{reach}))\n\
+             Bx{i} x{i} 0 V=max(0,min({aim:e}*v(s{i}),{reach}))\n\
              Bk{i} 0 k{i} I=max(-v(k{i}),min({limit}-v(k{i}),1e-6*{growth:e}*(v(x{i})-{made})))\n\
              Ck{i} k{i} 0 1u"
         );
@@ -661,12 +676,12 @@ impl Bench<'_> {
             Does::Linear { .. } => writeln!(out, "Bi{i} {input} {g} I=i(V{i})"),
             Does::Switching { loss: Loss { efficiency, ohms, idle, .. }, .. } => writeln!(
                 out,
-                "Bi{i} {input} {g} I=(max(0,{made}*i(V{i}))/{efficiency}+{ohms:e}*i(V{i})^2)/max(0.5,v({input},{g}))+{idle:e}*tanh(v({input},{g}))"
+                "Bi{i} {input} {back} I=(max(0,{made}*i(V{i}))/{efficiency}+{ohms:e}*i(V{i})^2)/max(0.5,v({input},{back}))+{idle:e}*tanh(v({input},{back}))"
             ),
             _ => Ok(()),
         };
         // One that steps up passes its input on before it starts.
-        if is_up && !is_negative && !self.has_diode_into(e) {
+        if is_up && !is_negative && n.len() == 4 && !self.has_diode_into(e) {
             let ideal = Element { part: e.part, does: Does::Diode(Curve::Schottky), ends: vec![] };
             ideal.write(100_000 + i, false, false, &[input.clone(), sense.clone()], out);
         }

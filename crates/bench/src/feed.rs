@@ -3,6 +3,7 @@
 use crate::element::{Curve, Does, End};
 use crate::figures::{Loss, USUAL};
 use crate::known::{self, Way};
+use crate::module::Makes;
 use crate::stand::{Builder, is_supply};
 use crate::view::{Rails, View, is_called};
 use crate::{Conflict, Grade};
@@ -62,6 +63,18 @@ fn inputs(v: &View, part: u32, gives: &[NetId]) -> Vec<Vec<PadRef>> {
 
 /// What a regulator, or a chip that also makes a supply, has at its outputs.
 pub(crate) fn outputs(v: &View, rails: &Rails, part: u32) -> Vec<Output> {
+    if let Some(own) = v.module(part) {
+        let output = |m: &Makes| Output {
+            part,
+            inputs: vec![own.input[0]],
+            out: End::Pad(m.out),
+            sense: v.net(m.out),
+            has_coil: false,
+            is_up: true,
+            is_one_of_many: own.makes.len() > 1,
+        };
+        return own.makes.iter().map(output).collect();
+    }
     let known = v.regulator(part);
     let is_regulator = v.part_kind(part) == Kind::Regulator;
     let gives = v.by_net(part, |r| {
@@ -272,6 +285,10 @@ impl Builder<'_> {
     ) -> bool {
         let v = self.view;
         let part = o.part;
+        if let (Some(own), End::Pad(out)) = (v.module(part), o.out) {
+            self.module(rails, part, &own, out, conflicts);
+            return true;
+        }
         let about = v.about(part);
         let known = v.regulator(part);
         // Whether it does something else as well, for which it takes current.
