@@ -120,10 +120,19 @@ fn a_course_follows_the_design() {
 
     // The resistor may just as well be behind the LED.
     let mut other = parts("");
-    other.push(wire([(45.08, 50.0), (83.81, 50.0)]));
+    other.push(wire([(45.08, 50.0), (83.81, 40.0)]));
+    other.push(wire([(83.81, 40.0), (83.81, 50.0)]));
     other.push(wire([(76.19, 50.0), (60.0, 46.19)]));
     other.push(wire([(60.0, 53.81), (45.08, 52.54)]));
     assert!(done(&other)[..8].iter().all(|d| *d));
+
+    // A wire that runs over the other pin of the LED closes no loop.
+    let mut bridged = all;
+    bridged.push(wire([(76.19, 50.0), (83.81, 50.0)]));
+    assert_eq!(done(&bridged)[3..6], [true, true, false]);
+    let p = path(&design(&bridged), None);
+    let tips = &p.step(Stage::Schematic).tips;
+    assert!(tips.iter().any(|t| t.title == "D1 is bridged"), "{tips:?}");
 }
 
 /// Three parts of two pads each, with the nets of the schematic.

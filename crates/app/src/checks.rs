@@ -17,6 +17,7 @@ use ecad_helper::join::{self, Slip};
 use ecad_scene::Source;
 use ecad_schematic::{Audience, Component, Design, Nets};
 use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
 
@@ -599,8 +600,17 @@ impl App {
         if is_on_way && !self.on_schematic() && !self.checks.open {
             return;
         }
-        // Open pins are counted at the step for the schematic already.
-        let is_open = |f: &&Finding| f.kind == Kind::Page(OnPage::PinNotConnected);
+        // Open pins are counted at the step for the schematic already. What else is wrong with
+        // them, such as that nothing feeds them, comes from that.
+        let is_pin = |f: &&Finding| f.kind == Kind::Page(OnPage::PinNotConnected);
+        let open_at: HashSet<_> = found.iter().filter(is_pin).map(|f| (f.sheet, f.at)).collect();
+        // KiCad wants a flag wherever power comes in through a connector. The step for the
+        // schematic knows connectors, and tells which supplies nothing feeds.
+        let is_told = is_on_way && !self.checks.open;
+        let is_open = |f: &&Finding| {
+            let is_supply = f.kind == Kind::Page(OnPage::PowerPinNotDriven);
+            open_at.contains(&(f.sheet, f.at)) || (is_told && is_supply)
+        };
         let open = found.iter().filter(is_open).count();
         if found.len() == open && !self.checks.open {
             return;

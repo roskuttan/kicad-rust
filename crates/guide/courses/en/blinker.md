@@ -34,6 +34,7 @@ The 555 is a timer from 1972 and still made. Search for NE555P and put it in the
 goal: part Connector*:*01x02*|Device:Battery*
 goal: part Device:LED*
 do: place Conn_01x02_Pin
+do: place LED
 lesson: power
 Put a connector with two pins on the left and an LED on the right.
 
@@ -41,57 +42,57 @@ Put a connector with two pins on the left and an LED on the right.
 goal: joined Connector*:*|Device:Battery*.* net:+*|VCC|VDD
 goal: joined Connector*:*|Device:Battery*.* net:GND*
 do: power +5V
+do: power GND
 lesson: power
 Press {Power} and put +5V on one pin of the connector and GND on the other. All symbols of the same name are joined, without a wire.
 
 ## Power the chip
-goal: joined Timer:*555*.VCC net:+*|VCC|VDD
-goal: joined Timer:*555*.GND net:GND*
+goal: joined Timer:*555*.8 net:+*|VCC|VDD
+goal: joined Timer:*555*.1 net:GND*
 do: power +5V
+do: power GND
 lesson: ground
-VCC of the chip goes to +5V, GND to GND.
+Put +5V on the pin VCC of the chip, and GND on its pin GND.
 
 ## Do not hold it in reset
-goal: joined Timer:*555*.R net:+*|VCC|VDD
+goal: joined Timer:*555*.4 net:+*|VCC|VDD
 do: wire
 lesson: open-pin
-Pin 4, named R, stops the timer when it is low. We never want that, so it goes to +5V as well.
+Pin 4, RST, stops the timer when it is low. We never want that, so it goes to +5V as well.
 
 ## The first timing resistor
-goal: joined Device:R*.* Timer:*555*.DIS
-goal: joined Device:R*.* net:+*|VCC|VDD
+goal: between Device:R* Timer:*555*.7 net:+*|VCC|VDD
 do: place R
 lesson: value
-Place a resistor from +5V to the pin DIS. The capacitor fills through it.
+Place a resistor from +5V to pin 7, DISCH. The capacitor fills through it.
 
 ## The second timing resistor
-goal: joined Device:R*.* Timer:*555*.THR
+goal: between Device:R* Timer:*555*.6 Timer:*555*.7
 do: place R
 lesson: value
-Another one from DIS to THR. The capacitor fills and empties through it, so it sets most of the time.
+Another one from DISCH to pin 6, THRES. The capacitor fills and empties through it, so it sets most of the time.
 
 ## Watch the capacitor
-goal: joined Timer:*555*.THR Device:C*.*
-goal: joined Device:C*.* net:GND*
+goal: between Device:C* Timer:*555*.6 net:GND*
 do: place C
 lesson: ground
-Place a capacitor from THR to GND. The chip lets it fill to two thirds of the supply, then empties it to one third.
+Place a capacitor from THRES to GND. The chip lets it fill to two thirds of the supply, then empties it to one third.
 
 ## Join both inputs
-goal: joined Device:C*.* Timer:*555*.TR
+goal: joined Device:C*.* Timer:*555*.2
 do: wire
 lesson: net
-TR looks for one third, THR for two thirds. Both watch the same capacitor, so wire them together.
+TRIG looks for one third, THRES for two thirds. Both watch the same capacitor, so wire them together.
 
 ## Connect the lamp
-goal: joined Timer:*555*.Q Device:R*.* or joined Timer:*555*.Q Device:LED*.*
-goal: joined Device:R*.* Device:LED*.*
+goal: between Device:R* Timer:*555*.3 Device:LED*.A or joined Timer:*555*.3 Device:LED*.A
+goal: between Device:LED* Device:R*.* net:GND* or between Device:R* Device:LED*.K net:GND*
 do: place R
 lesson: led
-From the output Q through a resistor to the LED, and from there to GND.
+From the output, pin 3, through a resistor to the LED, and from there to GND.
 
 ## A capacitor right at the chip
-goal: joined Device:C*.* net:+*|VCC|VDD
+goal: between Device:C* net:+*|VCC|VDD net:GND*
 do: place C
 lesson: decoupling
 The 555 takes a strong pulse of current each time it switches. Put 100n between +5V and GND for that.
@@ -107,7 +108,7 @@ lesson: value
 goal: stage Schematic
 do: next
 lesson: open-pin
-CV gets 10n to GND, which keeps noise out. What else is open is listed below, on the step Schematic.
+CONT gets 10n to GND, which keeps noise out. What else is open is listed below, on the step Schematic.
 
 ## Choose footprints and fill the board
 goal: stage Parts

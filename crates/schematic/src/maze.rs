@@ -1,8 +1,7 @@
 //! Looks for a way through a crowded page, for wires that no simple bend can lead past others.
 
-use crate::bends::STEP;
 use crate::drag::on_segment;
-use ecad_geom::Pt;
+use ecad_geom::{Pt, Rect};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -16,11 +15,11 @@ struct Axis(Vec<i32>);
 
 impl Axis {
     /// Steps from `a`, with an extra line where `b` is.
-    fn new(a: i32, b: i32) -> Axis {
+    fn new(a: i32, b: i32, step: i32) -> Axis {
         let (low, high) = (a.min(b), a.max(b));
-        let first = (low - a) / STEP - MARGIN;
-        let last = (high - a) / STEP + MARGIN;
-        let mut all: Vec<i32> = (first..=last).map(|k| a.saturating_add(k * STEP)).collect();
+        let first = (low - a) / step - MARGIN;
+        let last = (high - a) / step + MARGIN;
+        let mut all: Vec<i32> = (first..=last).map(|k| a.saturating_add(k * step)).collect();
         if let Err(at) = all.binary_search(&b) {
             all.insert(at, b);
         }
@@ -85,6 +84,16 @@ impl Maze {
         }
     }
 
+    /// Nothing leads through here. The edge can be used.
+    fn shut(&mut self, r: Rect) {
+        for y in self.y.between(r.min.y + 1, r.max.y - 1) {
+            for x in self.x.between(r.min.x + 1, r.max.x - 1) {
+                let i = self.at(x, y);
+                self.closed[i] = true;
+            }
+        }
+    }
+
     /// A wire that this one may cross, but not touch with a corner or an end.
     fn cross(&mut self, line: [Pt; 2]) {
         let [a, b] = line;
@@ -100,13 +109,16 @@ impl Maze {
 }
 
 /// The corners of the best way from `a` to `b` that touches none of the lines and places, which
-/// belong to other nets. It is short, has few corners, and crosses few wires.
+/// belong to other nets, and leads through none of the boxes. It is short, has few corners, and
+/// crosses few wires. `step` is the distance between the places where it can turn.
 pub(crate) fn find(
     [a, b]: [Pt; 2],
+    step: i32,
     lines: impl Iterator<Item = [Pt; 2]>,
     places: impl Iterator<Item = Pt>,
+    boxes: &[Rect],
 ) -> Option<Vec<Pt>> {
-    let (x, y) = (Axis::new(a.x, b.x), Axis::new(a.y, b.y));
+    let (x, y) = (Axis::new(a.x, b.x, step), Axis::new(a.y, b.y, step));
     let n = x.len() * y.len();
     let mut maze = Maze {
         x,
@@ -121,6 +133,7 @@ pub(crate) fn find(
         maze.close(line[1]);
     }
     places.for_each(|p| maze.close(p));
+    boxes.iter().for_each(|r| maze.shut(*r));
 
     let start = maze.at(maze.x.index(a.x)?, maze.y.index(a.y)?);
     let goal = maze.at(maze.x.index(b.x)?, maze.y.index(b.y)?);
@@ -198,7 +211,7 @@ mod tests {
     fn leads_around_ends_and_crosses_wires() {
         let [a, b] = [pt(0, 0), pt(10 * G, 0)];
         let way = |lines: &[[Pt; 2]], places: &[Pt]| {
-            find([a, b], lines.iter().copied(), places.iter().copied())
+            find([a, b], G / 2, lines.iter().copied(), places.iter().copied(), &[])
         };
         assert_eq!(way(&[], &[]), Some(vec![a, b]));
         // Another wire can be crossed, but not at its end.

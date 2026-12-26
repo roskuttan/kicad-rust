@@ -3,6 +3,7 @@
 
 use crate::app::{App, Command};
 use crate::camera::Point;
+use crate::document::Document;
 use crate::icons::Icon;
 use crate::input::{Cursor, Key};
 use crate::joins::Rewired;
@@ -14,14 +15,14 @@ use crate::pages::{PAGE_GRID, Pages};
 use crate::parts::Held;
 use crate::routing::{Laying, Ways};
 use crate::sketch::Sketch;
-use crate::spots::{self, On, Spot, Wish, way};
+use crate::spots::{self, On, Spot, Wish, way, way_past};
 use crate::theme;
 use crate::trial::{Attempt, Trial};
 use crate::ui::{Area, Side, id, text};
 use ecad_board::Layer;
 use ecad_edit::values::quoted;
 use ecad_geom::{Pt, format_mm, pt};
-use ecad_schematic::{Edit, EditError, LabelKind, escape_net_name, unescape};
+use ecad_schematic::{Edit, EditError, LabelKind, Others, escape_net_name, unescape};
 use ecad_sexpr::NodeId;
 use std::collections::HashMap;
 
@@ -75,6 +76,8 @@ pub(crate) struct Drawing {
     /// Where the pointer is, or what it has jumped to.
     at: Option<Spot>,
     wish: Wish,
+    /// What a wire must not run into, from when it is begun.
+    others: Option<Others>,
     /// The way that the wire goes has been chosen since the last corner.
     led: bool,
     /// The mouse button is down, and letting go puts the end down.
@@ -200,6 +203,7 @@ impl Drawing {
             points: Vec::new(),
             at: None,
             wish: Wish { level: true, flip: false, back: pt(0, 0) },
+            others: None,
             led: false,
             held: false,
             words: None,
@@ -271,7 +275,11 @@ impl Drawing {
         // The corners put down are all there already.
         points.extend(spots[1..last.max(1).min(spots.len())].iter().map(|s| s.at));
         if last > 0 {
-            points.extend(way(self.leaving(spots[last - 1]), spots[last], self.wish));
+            let (from, to) = (self.leaving(spots[last - 1]), spots[last]);
+            points.extend(match &self.others {
+                Some(others) => way_past(from, to, self.wish, others),
+                None => way(from, to, self.wish),
+            });
         }
         Some(NewWire { points, is_bus: self.is_bus(), entries })
     }
@@ -589,6 +597,9 @@ impl App {
         let Some(d) = &mut self.drawing else { return };
         let Some(pages) = self.doc.as_ref().and_then(|d| d.pages.as_ref()) else { return };
         let had = d.trial.is_some();
+        if d.tool == Tool::Wire && !had && !d.points.is_empty() {
+            d.others = self.doc.as_ref().and_then(Document::others);
+        }
         if let Some(part) = d.part.as_mut().filter(|_| !had) {
             part.name(&pages.design, pages.design.sheets[pages.sheet].page);
         }

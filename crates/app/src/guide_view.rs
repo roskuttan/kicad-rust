@@ -6,9 +6,10 @@ use crate::guide::{Run, points};
 use crate::icons::Icon;
 use crate::lessons::flow;
 use crate::rooms::Rooms;
+use crate::spots::{self, Spot, Wish, way_past};
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, TextStyle, Ui, id, text};
-use ecad_geom::Pt;
+use ecad_geom::{Pt, pt};
 use ecad_guide::{Do, Gap, Level, Shape, Stage, State, Tip, lesson};
 
 /// Rows of tips that are seen at once.
@@ -34,7 +35,7 @@ pub(crate) enum Click {
     Settle(usize, Command),
     Read(&'static str),
     /// Does what a task of a course is about.
-    Act(&'static Do),
+    Act,
     /// Goes back to the course.
     Course,
     EndCourse,
@@ -405,8 +406,9 @@ impl App {
             Piece::Title(task.title.clone()),
             Piece::Says(self.names().with_keys(&task.says)),
         ];
-        let label = match &task.act {
-            Do::Place(_) | Do::Power(_) => "Find it",
+        let act = run.act();
+        let label = match act {
+            Do::Place(name) | Do::Power(name) => &format!("Find {name}"),
             Do::Wire => "Draw a wire",
             Do::Value => "Set the value",
             Do::Footprint => "Choose a footprint",
@@ -418,7 +420,7 @@ impl App {
         let why = task.lesson.as_deref().and_then(lesson);
         let why = why.map(|l| ("Why?".to_owned(), Click::Read(l.id)));
         if !label.is_empty() {
-            let own = [(label.to_owned(), Click::Act(&task.act))];
+            let own = [(label.to_owned(), Click::Act)];
             all.push(Piece::Buttons(own.into_iter().chain(why).collect()));
             return all;
         }
@@ -568,7 +570,11 @@ impl App {
             Some(Click::Fix(i)) => self.fix_tip(i),
             Some(Click::Settle(i, c)) => self.settle_tip(i, c),
             Some(Click::Read(l)) => self.read(l),
-            Some(Click::Act(act)) => self.act(act),
+            Some(Click::Act) => {
+                if let Some(act) = self.guide.run().map(|r| r.act().clone()) {
+                    self.act(&act);
+                }
+            }
             Some(Click::Course) => self.guide.stage = None,
             Some(Click::EndCourse) => self.end_course(),
             Some(Click::Steps) => self.guide.stage = self.guide.at(),
@@ -644,12 +650,17 @@ impl App {
         let sheet = doc.pages.as_ref().map(|p| p.sheet);
         // While parts are put down, that their pins are open goes without saying.
         let task = self.guide.run.as_ref().filter(|_| self.guide.stage.is_none());
-        let act = task.and_then(Run::task).map(|(_, t)| &t.act);
+        let act = task.filter(|r| r.task().is_some()).map(Run::act);
         // The one wire that is asked for says more than all pins that are open.
-        if let Some(gap) = task.and_then(|r| r.gap)
+        if let Some(gap) = task.and_then(|r| r.ask.as_ref()?.gap)
             && sheet == Some(gap.sheet)
         {
             return self.show_gap(gap);
+        }
+        if let Some((on, at)) = task.and_then(|r| r.ask.as_ref()?.pin)
+            && sheet == Some(on)
+        {
+            return self.show_ring(at);
         }
         if !matches!(act, None | Some(Do::Next | Do::Wire)) {
             return;
@@ -661,21 +672,42 @@ impl App {
         self.mark(marks);
     }
 
+    fn show_ring(&mut self, p: Pt) {
+        let k = self.ui.scale as f64;
+        let [x, y] = self.camera.to_screen([p.x as f64, p.y as f64]).map(|v| (v / k) as f32);
+        let color = self.ui.light;
+        self.ui.frame(Area::new(x - 8.0, y - 8.0, 16.0, 16.0), 8.0, color.fade(0.15), color);
+    }
+
     /// Shows from where to where a wire goes: two rings, and dots that run from one to the other.
     fn show_gap(&mut self, gap: Gap) {
+        let known = self.guide.run.as_ref().and_then(|r| r.gap_way.clone());
+        let way = known.unwrap_or_else(|| self.way_across(gap));
+        if let Some(run) = &mut self.guide.run {
+            run.gap_way = Some(way.clone());
+        }
         let k = self.ui.scale as f64;
-        let [a, b] = [gap.from, gap.to].map(|p| {
+        let on = |p: &Pt| {
             let at = self.camera.to_screen([p.x as f64, p.y as f64]);
             at.map(|v| (v / k) as f32)
-        });
+        };
+        let way: Vec<[f32; 2]> = way.iter().map(on).collect();
         let color = self.ui.light;
-        for [x, y] in [a, b] {
-            let ring = Area::new(x - 8.0, y - 8.0, 16.0, 16.0);
-            self.ui.frame(ring, 8.0, color.fade(0.15), color);
-        }
-        // Around the corner, as the wire will be.
-        flow(&mut self.ui, &[a, [b[0], a[1]], b], color, self.now);
+        self.show_ring(gap.from);
+        self.show_ring(gap.to);
+        flow(&mut self.ui, &way, color, self.now);
         self.ui.moving = true;
+    }
+
+    /// The way that a wire takes there if one clicks on its two ends.
+    fn way_across(&self, gap: Gap) -> Vec<Pt> {
+        let Some(doc) = &self.doc else { return Vec::new() };
+        let (Some(pages), Some(others)) = (&doc.pages, doc.others()) else { return Vec::new() };
+        let at = |p| spots::find(pages, p, 1.0).unwrap_or(Spot::free(p));
+        let wish = Wish { level: true, flip: false, back: pt(0, 0) };
+        let mut way = vec![gap.from];
+        way.extend(way_past(at(gap.from), at(gap.to), wish, &others));
+        way
     }
 
     /// Where the marks of tips are now, each with whether it is chosen.
