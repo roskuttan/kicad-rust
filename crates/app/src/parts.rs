@@ -67,6 +67,8 @@ pub(crate) struct Chooser {
     pointer: Option<[f32; 2]>,
     /// This one is taken without asking, once it is there.
     wanted: Option<String>,
+    /// This one was taken and is still on its way, as it is in a pack elsewhere.
+    waits: Option<Hit>,
     /// Enter was pressed before the libraries were read. Then it means what is found first.
     is_hasty: bool,
 }
@@ -305,14 +307,22 @@ impl Shelves {
     }
 
     /// Starts to read the libraries for a project, if that is not done yet.
-    pub(crate) fn want(&mut self, folder: &Path, footprints: bool, compute: &Compute, wake: &Wake) {
+    pub(crate) fn want(
+        &mut self,
+        folder: &Path,
+        own: Option<&Path>,
+        footprints: bool,
+        compute: &Compute,
+        wake: &Wake,
+    ) {
         if self.folder != folder {
             *self = Shelves { folder: folder.to_owned(), ..Shelves::default() };
         }
-        let folder = folder.to_owned();
+        let (folder, own) = (folder.to_owned(), own.map(Path::to_owned));
+        let all = move || shelf::libraries(&folder, own.as_deref());
         match footprints {
-            true => self.footprints.want(compute, wake, move || Shelf::read_footprints(&folder)),
-            false => self.symbols.want(compute, wake, move || Shelf::read(&folder)),
+            true => self.footprints.want(compute, wake, move || Shelf::read_footprints(all())),
+            false => self.symbols.want(compute, wake, move || Shelf::read(all())),
         }
         self.arrive();
     }
@@ -357,6 +367,21 @@ impl Chooser {
     /// The chosen part, if it is not a block.
     fn hit(&self) -> Option<&Hit> {
         self.found.get(self.chosen.checked_sub(self.blocks.len())?)
+    }
+
+    /// Whether this one has been read.
+    fn is_here(&self, hit: &Hit) -> bool {
+        self.pictured.as_ref().is_some_and(|(at, sample)| *at == hit.at && sample.is_ok())
+    }
+
+    /// Takes this one as soon as it has been loaded.
+    fn wait_for(&mut self, hit: Hit) {
+        // A click takes the part under the pointer, so that is the one to show.
+        let at = self.found.iter().position(|h| h.at == hit.at);
+        self.chosen = at.map_or(self.chosen, |i| self.blocks.len() + i);
+        // Asks once more where it failed before, as the network may be back.
+        self.pictured = None;
+        self.waits = Some(hit);
     }
 
     fn search(&mut self, shelf: &Shelf, doc: Option<&Document>) {
@@ -477,7 +502,7 @@ impl App {
         self.drop_tool();
         let Some(doc) = &self.doc else { return };
         let folder = doc.path.parent().map(Path::to_owned).unwrap_or_default();
-        self.shelves.want(&folder, false, &self.compute, &self.wake);
+        self.shelves.want(&folder, self.own_parts.as_deref(), false, &self.compute, &self.wake);
         let used = design_of(Some(doc)).map(shelf::used).unwrap_or_default();
         self.choose(if power { Kind::Power } else { Kind::Part }, used);
     }
@@ -501,6 +526,11 @@ impl App {
         let shelf = self.shelves.shelf(&c.kind);
         let hit = c.found.iter().find(|h| shelf.known(&c.used, h.at).id == id).cloned();
         match hit {
+            Some(hit) if shelf.is_elsewhere(shelf.known(&c.used, hit.at)) && !c.is_here(&hit) => {
+                c.wanted = None;
+                c.wait_for(hit);
+                self.chooser = Some(c);
+            }
             Some(hit) => self.hold(&mut c, &hit),
             None if self.is_reading_libraries() => self.chooser = Some(c),
             None => {
@@ -540,7 +570,7 @@ impl App {
             }
             let kind = Kind::Footprint(exchange::fit(&doc.board, &parts));
             let counts = exchange::used(&doc.board);
-            self.shelves.want(&folder, true, &self.compute, &self.wake);
+            self.shelves.want(&folder, self.own_parts.as_deref(), true, &self.compute, &self.wake);
             self.drop_tool();
             self.select(parts.into_iter().map(Target::Part).collect());
             let used = self.shelves.shelf(&kind).named(&counts);
@@ -563,7 +593,7 @@ impl App {
         let nodes: Vec<NodeId> = parts.iter().map(|p| p.1).collect();
         let fit = Fit::new(&pages.design, pages.design.sheets[pages.sheet].page, &nodes);
         let counts = shelf::footprints(&pages.design, None);
-        self.shelves.want(&folder, true, &self.compute, &self.wake);
+        self.shelves.want(&folder, self.own_parts.as_deref(), true, &self.compute, &self.wake);
         self.drop_tool();
         self.select(parts.into_iter().map(|p| Target::Part(p.0)).collect());
         let kind = Kind::Footprint(fit);
@@ -592,6 +622,7 @@ impl App {
             frame: Area::default(),
             pointer: None,
             wanted: None,
+            waits: None,
             is_hasty: false,
         };
         chooser.search(&self.shelves.shelf(&chooser.kind), self.doc.as_ref());
@@ -782,7 +813,17 @@ impl App {
             (go, block) = (c.hit().cloned(), c.blocks.get(c.chosen).cloned());
         }
 
-        let is_order = matches!(c.kind, Kind::Part) && sheet::is_order(c.query.text());
+        // Whoever goes on to something else doesn't wait any more.
+        c.waits = c.waits.take().filter(|w| c.hit().is_some_and(|h| h.at == w.at));
+        let came =
+            c.waits.as_ref().is_some_and(|w| c.pictured.as_ref().is_some_and(|p| p.0 == w.at));
+        let came = came.then(|| c.waits.take()).flatten();
+
+        let is_address =
+            matches!(c.kind, Kind::Part) && crate::add_parts::is_address(c.query.text());
+        let mut fetch = entered && is_address;
+        let is_order =
+            matches!(c.kind, Kind::Part) && !is_address && sheet::is_order(c.query.text());
         let is_nowhere = c.found.is_empty() && c.blocks.is_empty() && !self.is_reading_libraries();
         find |= entered && is_order && is_nowhere;
 
@@ -837,11 +878,28 @@ impl App {
         if c.found.is_empty() && c.blocks.is_empty() {
             let place = Area { h: ROW, ..list };
             let what = match self.is_reading_libraries() {
+                _ if is_address => "This is an address",
                 true => "Reading the libraries",
                 false if shelf.all.is_empty() => "No libraries on this computer",
                 false => "Nothing found",
             };
             self.ui.text(place, Side::Center, what, text(theme::BODY, theme::QUIET));
+            if is_address {
+                let words = "If a pack of parts is there, all its parts can be found here. Only those that you take are loaded.";
+                let w = 340.0f32.min(list.w - 24.0);
+                let mut more = Area::new(list.x + (list.w - w) / 2.0, place.bottom(), w, 100.0);
+                let style = text(theme::BODY, theme::QUIET);
+                let used = self.ui.paragraph(more, words, 18.0, style);
+                more.cut_top(used + 12.0);
+                let button = Area { w: 130.0, h: 28.0, ..more };
+                fetch |= self.ui.main_button("Add the pack", button);
+            }
+            if is_nowhere && !is_address && !is_order && matches!(c.kind, Kind::Part) {
+                let words = "Drop a file with it on the window: a part, its datasheet or a pack of parts. Or paste the address of a pack above.";
+                let w = 340.0f32.min(list.w - 24.0);
+                let more = Area::new(list.x + (list.w - w) / 2.0, place.bottom(), w, 80.0);
+                self.ui.paragraph(more, words, 18.0, text(theme::BODY, theme::QUIET));
+            }
             if is_order && is_nowhere {
                 let words = "Its datasheet is enough. Save the PDF, and the part is made from it: symbol, footprint and 3D body.";
                 let w = 340.0f32.min(list.w - 24.0);
@@ -927,7 +985,21 @@ impl App {
         if self.ui.input.pressed.is_some() && !self.ui.hovers(area) {
             close = true;
         }
-        if find {
+        if let Some(hit) =
+            go.take_if(|h| shelf.is_elsewhere(shelf.known(&c.used, h.at)) && !c.is_here(h))
+        {
+            c.wait_for(hit);
+        }
+        if let Some(hit) = came.filter(|_| !close) {
+            match &c.pictured {
+                Some((_, Err(e))) => self.tell(format!("This part cannot be loaded: {e}"), true),
+                _ => go = go.or(Some(hit)),
+            }
+        }
+        if fetch {
+            self.adding.fetch(c.query.text());
+            self.tell("Looking for the pack".to_owned(), false);
+        } else if find {
             self.get_sheet(c.query.text().trim());
         } else if make {
             let query = c.query.text().trim().to_owned();
@@ -970,6 +1042,11 @@ impl App {
             Some((at, Err(e))) if *at == hit.at => {
                 let quiet = text(theme::SMALL, theme::QUIET);
                 self.ui.paragraph(picture.inset(16.0, 16.0), e, 16.0, quiet);
+            }
+            _ if shelf.is_elsewhere(known) => {
+                let words = if c.waits.is_some() { "Loading, then it is yours" } else { "Loading" };
+                let quiet = text(theme::SMALL, theme::QUIET);
+                self.ui.text(picture, Side::Center, words, quiet);
             }
             _ => {}
         }

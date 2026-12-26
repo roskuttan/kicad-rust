@@ -658,7 +658,9 @@ impl App {
             room.cut_bottom(self.scripts.height());
         }
         let y = room.bottom() - 48.0 + (1.0 - show) * 8.0;
-        let area = Area::new(room.x + (room.w - w) / 2.0, y, w, 36.0);
+        // A long one may be wider than its place, but never leaves the window.
+        let x = (room.x + (room.w - w) / 2.0).min(window.right() - w - 12.0).max(window.x + 12.0);
+        let area = Area::new(x, y, w, 36.0);
         self.ui.panel(area);
         if error {
             let line = Area::new(area.x + 1.0, area.y + 1.0, 4.0, area.h - 2.0);
