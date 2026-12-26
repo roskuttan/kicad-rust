@@ -517,6 +517,9 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
             if names.contains(m) || all.is_empty() { vec![m.clone()] } else { all }
         };
         if !orders.is_empty() {
+            let words = part.title.split(|c: char| c.is_whitespace() || ",()".contains(c));
+            let stems = words.filter_map(|w| w.strip_suffix('x')).filter(|w| is_name(w));
+            mine.extend(stems.map(str::to_owned));
             mine = mine.iter().flat_map(of_family).collect();
             mine.dedup();
         }
@@ -647,6 +650,16 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
             }
             fitting.iter().for_each(|o| add(Some(o)));
         }
+    }
+    if has_ends {
+        // A drawing without a title, or the one in the circuit, shows such a part once more.
+        let foot = |r: &Ready| r.footprint.as_ref().map(|f| f.name.clone());
+        let sure: Vec<_> = out
+            .iter()
+            .filter(|r| r.open.is_empty() && r.footprint.is_some())
+            .map(|r| (r.name.clone(), foot(r)))
+            .collect();
+        out.retain(|r| r.open.is_empty() || !sure.contains(&(r.name.clone(), foot(r))));
     }
     out
 }

@@ -77,7 +77,30 @@ fn number(w: &Word) -> Option<u32> {
 fn apart(page: &Page) -> Page {
     let mut out = page.clone();
     out.words.clear();
+    // `Part Number` in the middle of a drawing stands for the name of the part, not for a pin.
+    let is_beside = |a: &Word, b: &Word| {
+        (a.base - b.base).abs() < 1.0 && (0.0..a.size).contains(&(b.from - a.to))
+    };
+    let is_part = |w: &Word| {
+        let is_next = |v: &&Word| v.text == "Number" && is_beside(w, v);
+        w.text.ends_with("Part") && page.words.iter().any(|v| is_next(&v))
+    };
+    let is_number = |w: &Word| {
+        w.text == "Number" && page.words.iter().any(|v| v.text.ends_with("Part") && is_beside(v, w))
+    };
     for w in &page.words {
+        if is_number(w) {
+            continue;
+        }
+        if is_part(w) {
+            // The number of a pin can touch it: `2Part`.
+            let number = w.text.trim_end_matches("Part");
+            if !number.is_empty() {
+                let to = w.from + (w.to - w.from) * number.len() as f64 / w.text.len() as f64;
+                out.words.push(Word { text: number.to_owned(), to, ..w.clone() });
+            }
+            continue;
+        }
         let t = w.text.as_str();
         let is_two = t.len() == 4 && t.bytes().all(|b| b.is_ascii_digit());
         let halves = is_two.then(|| (t[..2].parse::<i32>(), t[2..].parse::<i32>()));
@@ -308,7 +331,10 @@ fn names(run: &Run, all: &[Word], across: f64) -> Vec<String> {
                 (false, true) => me.y0 - a.y1,
                 (false, false) => a.y0 - me.y1,
             };
-            (-0.3 * w.size..(11.0 * w.size).min(across)).contains(&gap).then_some(gap)
+            // Outside there is no other side that names could belong to.
+            let is_outside = (side < 0.0) == matches!(run.way, Way::Down | Way::Left);
+            let far = if is_outside { 2.0 * across } else { across };
+            (-0.3 * w.size..(11.0 * w.size).min(far)).contains(&gap).then_some(gap)
         };
         let mut far = 0.0;
         let mut found = Vec::new();

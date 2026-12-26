@@ -159,6 +159,35 @@ fn is_same(row: &RawPin, drawn: &str) -> bool {
         })
 }
 
+/// Whether the row and the drawing of one number mean the same pin, written in another way. Here
+/// the number says already which pin it is.
+fn is_like(row: &str, drawn: &str) -> bool {
+    let bus = |n: &str| -> Option<(String, u32)> {
+        let n = plain(n);
+        let stem = n.trim_end_matches(|c: char| c.is_ascii_digit());
+        Some((stem.to_owned(), n[stem.len()..].parse().ok()?))
+    };
+    // `DB6-DB1` for each of them.
+    let is_within = || {
+        let (from, to) = row.split_once('-')?;
+        let (from, to, one) = (bus(from)?, bus(to)?, bus(drawn)?);
+        let range = from.1.min(to.1)..=from.1.max(to.1);
+        Some(from.0 == to.0 && one.0 == from.0 && range.contains(&one.1))
+    };
+    // `NC/FB` where only some have the second one, but not `R/W`.
+    let has = |long: &str, short: &str| {
+        let pieces: Vec<String> = long.split('/').map(plain).collect();
+        pieces.len() == 2 && pieces.contains(&plain(short))
+    };
+    let same = |n: &str| match plain(n).replace('0', "O").as_str() {
+        "STDBY" => "STBY".to_owned(),
+        "VOUT" => "OUT".to_owned(),
+        n => n.strip_prefix("DB").map_or_else(|| n.to_owned(), |rest| format!("D{rest}")),
+    };
+    let is_one = !plain(drawn).is_empty() && same(row) == same(drawn);
+    is_one || is_within().unwrap_or(false) || has(row, drawn) || has(drawn, row)
+}
+
 /// Whether a row stands for several pins that only the drawing numbers.
 fn is_one_of(row: &RawPin, drawn: &str, rows: &[RawPin]) -> bool {
     let name = clean(&row.name);
@@ -242,6 +271,17 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
                     let has_line = plain(drawn) == plain(&row.name) && !row.name.contains("~{");
                     if pin.name.ends_with('x') || has_line && drawn.contains("~{") {
                         pin.name = clean(drawn);
+                    }
+                    (pin, Sure::Both)
+                }
+                Some(row) if is_like(&row.name, drawn) => {
+                    let mut pin = from_row(number, row);
+                    if row.name.contains('-') || plain(drawn).len() > plain(&row.name).len() {
+                        pin.name = clean(drawn);
+                    }
+                    // Only some of the versions leave it open.
+                    if pin.kind == Kind::NoConnect && drawn.contains('/') {
+                        pin.kind = Kind::Passive;
                     }
                     (pin, Sure::Both)
                 }
