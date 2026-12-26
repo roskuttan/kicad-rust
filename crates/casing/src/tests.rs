@@ -37,6 +37,7 @@ fn all() -> Vec<Casing> {
         lead_thickness: 0.2,
         pins: Pins { rows: 8, columns: 8, pitch: 0.5, gaps: vec![] },
         middle: Some([3.45, 3.45]),
+        is_joined: false,
     };
     let bga = Balls {
         body: [8.0, 8.0],
@@ -128,6 +129,16 @@ fn power() -> Vec<Casing> {
         let lead = [0.8, 0.5];
         Casing::Upright(Upright { back, body, height, lead, pitch, rows: 3, behind })
     };
+    let flat = NoLead {
+        body: [6.0, 5.0],
+        height: 1.0,
+        lead_width: 0.42,
+        lead_length: 0.6,
+        lead_thickness: 0.25,
+        pins: Pins { rows: 4, columns: 0, pitch: 1.27, gaps: vec![] },
+        middle: Some([3.6, 3.9]),
+        is_joined: true,
+    };
     vec![
         Casing::Tab(dpak()),
         Casing::Tab(bent),
@@ -135,6 +146,7 @@ fn power() -> Vec<Casing> {
         upright(Back::Plastic, [10.0, 4.5], 17.0, 2.54, 2.6),
         upright(Back::Plate, [15.9, 5.0], 25.0, 5.45, 2.4),
         upright(Back::Round, [4.8, 3.7], 8.0, 1.27, 1.4),
+        Casing::NoLead(flat),
     ]
 }
 
@@ -144,7 +156,7 @@ fn transistors_have_their_size() {
     let [low, high] = Casing::Tab(dpak()).solid(&["X"]).bounds().unwrap();
     assert!((high[0] - low[0] - 9.9).abs() < 0.02, "{low:?} {high:?}");
     assert!((high[0] - 4.15).abs() < 0.02 && (high[2] - 2.3).abs() < 0.02, "{high:?}");
-    for casing in &power()[2..] {
+    for casing in &power()[2..6] {
         let Casing::Upright(u) = casing else { unreachable!() };
         let [low, high] = casing.solid(&["X"]).bounds().unwrap();
         assert!((high[2] - u.height).abs() < 0.02, "{:?}: {high:?}", u.back);
