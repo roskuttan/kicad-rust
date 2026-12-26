@@ -1,8 +1,7 @@
 //! Small drawings of boards and schematics, to know them again on the start screen.
 
 use crate::app::App;
-use crate::pages::ink;
-use crate::theme::Color;
+use crate::theme::{self, Color};
 use crate::ui::{Area, Ui};
 use ecad_board::{Board, Layer};
 use ecad_geom::{Pt, Rect, pt};
@@ -31,6 +30,8 @@ struct Stroke {
 /// The longer side is 1, the middle is at 0, 0.
 pub(crate) struct Mini {
     pub size: [f32; 2],
+    /// A schematic, whose ink has to stand out from the ground.
+    is_page: bool,
     strokes: Vec<Stroke>,
 }
 
@@ -55,13 +56,8 @@ impl Mini {
         let scene = ecad_scene::build_page(&design, &classes, 0);
         let kinds = [Ink::Note, Ink::Sheet, Ink::Bus, Ink::Wire, Ink::Body, Ink::Pin];
         let bars = |i: Ink| of(&scene, Surface::Ink(i, None));
-        let all: Vec<_> = kinds
-            .into_iter()
-            .map(|i| {
-                let [r, g, b, _] = ink(i);
-                (bars(i), Color([r, g, b, 1.0]))
-            })
-            .collect();
+        let all: Vec<_> =
+            kinds.into_iter().map(|i| (bars(i), theme::surface(Surface::Ink(i, None)))).collect();
         let mut bounds = Rect::EMPTY;
         for b in all.iter().flat_map(|(bars, _)| *bars) {
             bounds.add(middle(b));
@@ -87,7 +83,7 @@ impl Mini {
         }
         let color = |l| {
             let [r, g, b, _] = look::color(Surface::Layer(l));
-            Color([r, g, b, 1.0])
+            Color::of([r, g, b, 1.0])
         };
         let all = [
             (layer(Layer::B_CU), color(Layer::B_CU)),
@@ -145,7 +141,7 @@ impl Mini {
                 i <= body || size(s) > least
             });
         }
-        Some(Mini { size: [w as f32 / long, h as f32 / long], strokes })
+        Some(Mini { size: [w as f32 / long, h as f32 / long], is_page: edge.is_none(), strokes })
     }
 
     /// Draws it as large as it fits into `area`.
@@ -156,7 +152,9 @@ impl Mini {
         ui.clipped(area, |ui| {
             for s in &self.strokes {
                 let at = [x + s.center[0] * k, y + s.center[1] * k];
-                ui.bar(at, s.along.map(|v| v * k), s.across * k, s.color);
+                // Pages take their colours from the theme, which may be for paper of another kind.
+                let color = if self.is_page { s.color.on(theme::FIELD) } else { s.color };
+                ui.bar(at, s.along.map(|v| v * k), s.across * k, color);
             }
         });
     }

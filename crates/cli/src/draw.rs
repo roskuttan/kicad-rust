@@ -1,13 +1,15 @@
 use crate::Outcome;
-use ecad_render::{Renderer, View, look};
+use ecad_render::look::{self, Look};
+use ecad_render::{Renderer, View};
 use ecad_schematic::{Classes, Nets};
 use std::process::ExitCode;
 use std::time::Instant;
 
-/// `ecad draw BOARD PICTURE [--back] [--page N] [--width N] [--at X Y MM]`
+/// `ecad draw BOARD PICTURE [--back] [--page N] [--width N] [--at X Y MM]
+/// `[--colors dark|light|contrast|kicad|FILE.json]`
 pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
     let (mut back, mut width, mut window) = (false, 2400u32, None);
-    let mut page = None;
+    let (mut page, mut wanted) = (None, None);
     let (variant, options) = crate::variants::taken(options)?;
     let mut rest = &options[..];
     loop {
@@ -28,6 +30,10 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
             ["--at", x, y, mm, r @ ..] => {
                 let (x, y, mm): (f64, f64, f64) = (x.parse()?, y.parse()?, mm.parse()?);
                 window = Some((x, y, mm.max(1e-3)));
+                r
+            }
+            ["--colors", name, r @ ..] => {
+                wanted = Some(colors(name)?);
                 r
             }
             [other, ..] => return Err(format!("unknown option '{other}'").into()),
@@ -76,9 +82,11 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
         }
     };
     view.flipped = back;
-    let (paper, paints) = match is_page {
-        true => (look::PAPER, look::inks(&scene)),
-        false => (look::BACKGROUND, look::layers(&scene, back)),
+    let (paper, paints) = match (&wanted, is_page) {
+        (Some(l), true) => (l.page, l.inks(&scene)),
+        (Some(l), false) => (l.board, l.layers(&scene, back)),
+        (None, true) => (look::PAPER, look::inks(&scene)),
+        (None, false) => (look::BACKGROUND, look::layers(&scene, back)),
     };
     let pixels = renderer.image(&model, &view, paper, &paints)?;
     lap("draw");
@@ -89,6 +97,17 @@ pub fn run(board: &str, picture: &str, options: &[&str]) -> Outcome {
         println!("{} outlines have a wrong area", scene.bad_outlines.len());
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The colours of a theme of the app, or of a colour file of KiCad.
+fn colors(name: &str) -> Result<Look, Box<dyn std::error::Error>> {
+    if let Some(look) = Look::named(name) {
+        return Ok(look);
+    }
+    let text = std::fs::read_to_string(name).map_err(|e| {
+        format!("'{name}' is neither dark, light, contrast or kicad, nor a colour file: {e}")
+    })?;
+    Ok(Look::read(&text).map_err(|e| format!("{name}: {e}"))?)
 }
 
 fn save_png(path: &str, pixels: &[u8], w: u32, h: u32) -> Result<(), Box<dyn std::error::Error>> {

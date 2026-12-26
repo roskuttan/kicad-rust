@@ -376,6 +376,7 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (Command::Space, &[KiCad], &["3D Viewer"]),
     (Command::Space, &[Altium], &["3D Layout Mode"]),
     (Command::Preferences, &[], &["Options", "Settings"]),
+    (Command::Colors, &[], &["Theme", "Dark mode", "Light mode", "Appearance"]),
     (Command::Panels, &[Altium], &["View Configuration"]),
 ];
 
