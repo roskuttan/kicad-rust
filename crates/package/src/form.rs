@@ -60,6 +60,8 @@ const fn free(key: &'static str, label: &'static str, example: &'static str) -> 
 }
 
 const HEIGHT: Field = free("height", "Height of the part", "1.75");
+const GAP: Field = free("gap", "Gap between board and body", "0.1..0.25");
+const THICK: Field = free("thick", "Thickness of the leads", "0.17..0.25");
 const WITHOUT: Field = free("without", "Places without a pin, counted like pins", "");
 const SKIP: Field = free("skip", "Pin numbers skip these places too", "");
 
@@ -140,6 +142,8 @@ impl Form {
                         WITHOUT,
                         SKIP,
                         HEIGHT,
+                        GAP,
+                        THICK,
                     ]
                 }
             }
@@ -156,6 +160,8 @@ impl Form {
                         WITHOUT,
                         SKIP,
                         free("height", "Height of the part", "1.6"),
+                        free("gap", "Gap between board and body", "0.05..0.15"),
+                        free("thick", "Thickness of the leads", "0.09..0.2"),
                     ]
                 }
             }

@@ -195,7 +195,7 @@ impl NewPart {
                 let field = asked.iter().find(|f| f.key == key);
                 field.map_or("", |f| self.text(Spot::Size(f.key)))
             };
-            match form.footprint(self.text(Spot::Family), self.density, answer) {
+            match ecad_casing::footprint(form, self.text(Spot::Family), self.density, answer) {
                 Ok(made) => {
                     new.unmatched = if table.pins.is_empty() {
                         Unmatched::default()
