@@ -6,6 +6,7 @@ use crate::index::{Hit, Index};
 use crate::loose::{Loose, Search};
 use crate::pages::{Pages, is_fill};
 use crate::project::new_name;
+use crate::theme::{self, Color};
 use ecad_board::{Board, Layer, NetId, PadKind};
 use ecad_geom::{Pt, Rect};
 use ecad_render::{Paint, look};
@@ -42,11 +43,14 @@ pub enum Goal {
 pub struct LayerRow {
     pub surface: Surface,
     pub name: String,
-    pub color: [f32; 4],
     pub visible: bool,
 }
 
 impl LayerRow {
+    pub fn color(&self) -> Color {
+        theme::surface(self.surface)
+    }
+
     pub fn layer(&self) -> Option<Layer> {
         match self.surface {
             Surface::Layer(l) => Some(l),
@@ -576,7 +580,7 @@ impl Document {
 
     fn paint(&self, surface: Surface, top: Option<Surface>) -> Paint {
         let row = self.layers.iter().find(|r| r.surface == surface);
-        let mut color = row.map_or_else(|| look::color(surface), |r| r.color);
+        let mut color = theme::paint(surface);
         if self.active == Some(surface) {
             color[3] = color[3].max(0.95);
         } else if row.is_some_and(LayerRow::is_copper) && top != Some(surface) {
@@ -908,7 +912,6 @@ fn rows(board: &Board, scene: &Scene, all: bool) -> Vec<LayerRow> {
                 Some(LayerRow {
                     surface: s.surface,
                     name: def.and_then(|d| d.user_name.clone()).unwrap_or_else(|| l.name()),
-                    color: look::color(s.surface),
                     visible: start.iter().any(|p| p.surface == s.surface),
                 })
             }
@@ -920,7 +923,7 @@ fn rows(board: &Board, scene: &Scene, all: bool) -> Vec<LayerRow> {
             let surface = Surface::Layer(def.layer);
             if !rows.iter().any(|r| r.surface == surface) {
                 let name = def.user_name.clone().unwrap_or_else(|| def.layer.name());
-                rows.push(LayerRow { surface, name, color: look::color(surface), visible: true });
+                rows.push(LayerRow { surface, name, visible: true });
             }
         }
     }

@@ -216,7 +216,7 @@ impl App {
     pub(crate) fn show_followed(&mut self, window: Area) {
         let Some(mut f) = self.followed.take() else { return };
         self.ui.covered = true;
-        self.ui.fill(window, 0.0, theme::GROUND);
+        self.ui.fill(window, 0.0, theme::PAGE);
         let mut close = false;
         for key in std::mem::take(&mut self.ui.input.keys) {
             match key {

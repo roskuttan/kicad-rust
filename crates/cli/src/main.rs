@@ -72,6 +72,7 @@ ecad: tools for KiCad boards and schematics
       --replace                 even if there are such files already
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
       --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
+      --colors NAME             dark, light, contrast or kicad, or a colour file of KiCad (.json)
   ecad print FILE OUT.pdf       all pages of a schematic, or all layers of a board in true size
       or OUT.svg                a file for each page or layer
       --page N                  only this page of a schematic

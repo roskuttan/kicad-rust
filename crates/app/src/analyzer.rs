@@ -16,7 +16,6 @@ use ecad_antenna::{Band, Coil, Found, Model, NFC, Options, coils, find};
 use ecad_board::{Board, NetId};
 use ecad_channel::SURFACE;
 use ecad_geom::Pt;
-use ecad_render::look;
 use ecad_roles::PadRef;
 use ecad_rules::Rules;
 use ecad_scene::{Ink, Source, Surface};
@@ -868,8 +867,7 @@ impl App {
 
 /// What parts would make of it, in the green of what carries current.
 fn better() -> Color {
-    let [r, g, b, _] = look::color(Surface::Ink(Ink::Wire, None));
-    Color([r, g, b, 1.0]).on_panel()
+    theme::surface(Surface::Ink(Ink::Wire, None)).on_panel()
 }
 
 /// The ohms between the ends of a coil over frequency. They are highest where it rings.

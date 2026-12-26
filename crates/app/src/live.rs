@@ -296,7 +296,7 @@ fn glows(lights: &[Shine]) -> Vec<(u32, Color, f32)> {
     let one = |(part, sum): (u32, [f64; 3])| {
         let most = sum.iter().copied().fold(1e-9, f64::max);
         let [r, g, b] = sum.map(|c| (c / most) as f32);
-        (part, Color([r, g, b, 1.0]), most.min(1.0) as f32)
+        (part, Color::of([r, g, b, 1.0]), most.min(1.0) as f32)
     };
     out.into_iter().map(one).collect()
 }
@@ -551,7 +551,7 @@ impl App {
             let far = (own * 2.2).max(9.0) * (0.6 + 0.4 * bright);
             self.ui.shadow(disc(far), far, far * 1.3, color.fade(0.34 * bright));
             self.ui.shadow(disc(own), own, own * 0.6, color.fade(0.25 + 0.75 * bright));
-            let white = Color([1.0, 1.0, 1.0, 1.0]);
+            let white = Color::of([1.0, 1.0, 1.0, 1.0]);
             let core = own * 0.55;
             self.ui.shadow(disc(core), core, core * 0.5, color.mix(white, 0.75).fade(bright));
         }
@@ -699,7 +699,7 @@ mod tests {
         let all = [shine(3, red, 0.01), shine(3, green, 0.01), shine(5, red, 1e-7)];
         let glows = glows(&all);
         assert_eq!(glows.len(), 1);
-        assert_eq!((glows[0].0, glows[0].1.0, glows[0].2), (3, [1.0, 1.0, 0.0, 1.0], 1.0));
+        assert_eq!((glows[0].0, glows[0].1.rgba(), glows[0].2), (3, [1.0, 1.0, 0.0, 1.0], 1.0));
         // A tenth of the current looks more than a third as bright.
         assert!((brightness(1e-3) - 0.398).abs() < 0.01);
     }

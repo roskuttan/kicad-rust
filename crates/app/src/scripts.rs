@@ -28,10 +28,6 @@ const STACK: usize = 64 << 20;
 const INDENT: &str = "    ";
 const LETTERS: TextStyle = TextStyle { boldness: Boldness::Code, ..text(12.5, theme::TEXT) };
 
-const KEYWORD: Color = Color::hex(0xC9A7FF);
-const CALL: Color = Color::hex(0x7CC4FF);
-const STRING: Color = Color::hex(0xA8D98B);
-const NUMBER: Color = Color::hex(0xFFC46B);
 const KEYWORDS: &str = "and assert break continue def elif else False for if in is lambda None not \
                         or pass return True while";
 
@@ -297,6 +293,22 @@ fn indent(l: &mut Line, back: bool) {
     }
 }
 
+fn keyword() -> Color {
+    Color::hex(0xC9A7FF).on(theme::FIELD)
+}
+
+fn call() -> Color {
+    Color::hex(0x7CC4FF).on(theme::FIELD)
+}
+
+fn string() -> Color {
+    Color::hex(0xA8D98B).on(theme::FIELD)
+}
+
+fn number() -> Color {
+    Color::hex(0xFFC46B).on(theme::FIELD)
+}
+
 /// The parts of a line of a script that have a colour of their own.
 fn colors(line: &str) -> Vec<(Range<usize>, Color)> {
     let mut all: Vec<(Range<usize>, Color)> = Vec::new();
@@ -314,16 +326,16 @@ fn colors(line: &str) -> Vec<(Range<usize>, Color)> {
                     skip = d == '\\' && !skip;
                     is_end
                 };
-                (until(rest.char_indices().find(closes).map(|(i, _)| i + 1)), STRING)
+                (until(rest.char_indices().find(closes).map(|(i, _)| i + 1)), string())
             }
             _ if c.is_ascii_digit() => {
-                (until(rest.find(|d: char| !is_word(d) && d != '.')), NUMBER)
+                (until(rest.find(|d: char| !is_word(d) && d != '.')), number())
             }
             _ if is_word(c) => {
                 let end = until(rest.find(|d| !is_word(d)));
                 let color = match &line[at..end] {
-                    w if KEYWORDS.split(' ').any(|k| k == w) => KEYWORD,
-                    _ if line[end..].starts_with('(') => CALL,
+                    w if KEYWORDS.split(' ').any(|k| k == w) => keyword(),
+                    _ if line[end..].starts_with('(') => call(),
                     _ => theme::TEXT,
                 };
                 (end, color)
@@ -1196,10 +1208,10 @@ mod tests {
             let all = colors(line).into_iter().filter(|x| x.1 == c);
             all.map(|(r, _)| &line[r]).collect()
         };
-        assert_eq!(of(KEYWORD), ["for", "in"]);
-        assert_eq!(of(STRING), [r##""R#\"1""##]);
-        assert_eq!(of(NUMBER), ["2.5"]);
-        assert_eq!(of(CALL), ["parts", "at"]);
+        assert_eq!(of(keyword()), ["for", "in"]);
+        assert_eq!(of(string()), [r##""R#\"1""##]);
+        assert_eq!(of(number()), ["2.5"]);
+        assert_eq!(of(call()), ["parts", "at"]);
         assert_eq!(of(theme::FAINT), ["# moves"]);
         colors("print(\"µ open");
     }

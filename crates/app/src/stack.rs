@@ -3,7 +3,7 @@
 use crate::app::{App, Command};
 use crate::document::LayerRow;
 use crate::icons::Icon;
-use crate::theme::{self, Color};
+use crate::theme;
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_scene::Surface;
 
@@ -11,8 +11,6 @@ use ecad_scene::Surface;
 const MASK: f32 = 3.0;
 const ROW: f32 = 25.0;
 const TABS: f32 = 36.0;
-const CORE: Color = Color::hex(0x3B3D2F);
-const HATCH: Color = Color::hex(0x56594A);
 
 /// Heights of a copper layer and of what is between two, for so many layers.
 fn heights(copper: usize) -> (f32, f32) {
@@ -67,8 +65,7 @@ impl App {
             let copper = rows.iter().filter(|r| r.is_copper()).count();
             let (own, gap) = heights(copper);
             let mut left = Area { h: 1e5, ..at };
-            let mask = Color::hex(0x3E5B4B);
-            ui.fill(left.cut_top(MASK), 0.0, mask);
+            ui.fill(left.cut_top(MASK), 0.0, theme::MASK);
             for (i, row) in rows.iter().filter(|r| r.is_copper()).enumerate() {
                 if i > 0 {
                     let words = between.get(i - 1).map_or("", String::as_str);
@@ -77,7 +74,7 @@ impl App {
                 let place = left.cut_top(own);
                 click = click.or(copper_row(ui, place, row, active == Some(row.surface)));
             }
-            ui.fill(left.cut_top(MASK), 0.0, mask);
+            ui.fill(left.cut_top(MASK), 0.0, theme::MASK);
             left.cut_top(4.0);
             for row in rows.iter().filter(|r| !r.is_copper()) {
                 let place = left.cut_top(ROW);
@@ -130,11 +127,11 @@ fn between(board: &ecad_board::Board, unit: crate::facts::Unit) -> Vec<String> {
 
 /// The board itself, hatched as in a drawing.
 fn core(ui: &mut Ui, area: Area, words: &str) {
-    ui.fill(area, 0.0, CORE);
+    ui.fill(area, 0.0, theme::CORE);
     ui.clipped(area, |ui| {
         let mut x = area.x - area.h;
         while x < area.right() {
-            ui.line([x, area.bottom()], [x + area.h, area.y], 1.0, HATCH);
+            ui.line([x, area.bottom()], [x + area.h, area.y], 1.0, theme::HATCH);
             x += 9.0;
         }
     });
@@ -142,7 +139,7 @@ fn core(ui: &mut Ui, area: Area, words: &str) {
         let style = text(theme::SMALL, theme::TEXT);
         let w = ui.width(words, style) + 12.0;
         let place = Area::new(area.x + 12.0, area.y, w, area.h);
-        ui.fill(place.inset(0.0, 1.0), 0.0, CORE);
+        ui.fill(place.inset(0.0, 1.0), 0.0, theme::CORE);
         ui.text(place, Side::Center, words, style);
     }
 }
@@ -154,8 +151,7 @@ fn copper_row(ui: &mut Ui, area: Area, row: &LayerRow, active: bool) -> Option<C
     let e = ui.sense(eye, end);
     let near = ui.glide(eye, (r.hovered || e.hovered) as u8 as f32);
     let on = ui.glide(eye ^ 1, active as u8 as f32);
-    let [cr, cg, cb, _] = row.color;
-    let own = Color([cr, cg, cb, 1.0]);
+    let own = row.color();
     let still = if row.visible { 0.34 } else { 0.0 };
     let back = theme::PANEL.mix(own, (still + 0.1 * near).max(on));
     ui.fill(area, 0.0, back);
@@ -179,8 +175,7 @@ fn plain_row(ui: &mut Ui, area: Area, row: &LayerRow, active: bool) -> Option<Cl
     let end = left.cut_right(38.0);
     let r = ui.sense(id(("layer", &row.name)), left);
     let e = ui.sense(eye, end);
-    let [cr, cg, cb, _] = row.color;
-    let own = Color([cr, cg, cb, 1.0]);
+    let own = row.color();
     let near = r.hovered || e.hovered;
     if active {
         ui.fill(area, 0.0, own);

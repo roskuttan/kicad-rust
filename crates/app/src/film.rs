@@ -2,11 +2,9 @@
 //! one, with a line of words. The pictures are drawn here, in the colours of the design.
 
 use crate::app::{App, Command};
-use crate::pages;
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_board::Layer;
-use ecad_render::look;
 use ecad_scene::{Ink, Surface};
 use std::process::{Command as Program, Stdio};
 use std::sync::Arc;
@@ -252,13 +250,11 @@ fn bend([x, y]: At, b: At) -> [At; 3] {
 }
 
 fn layer(l: Layer) -> Color {
-    let [r, g, b, _] = look::color(Surface::Layer(l));
-    Color([r, g, b, 1.0])
+    theme::surface(Surface::Layer(l)).on(theme::GROUND)
 }
 
 fn ink(i: Ink) -> Color {
-    let [r, g, b, _] = pages::ink(i);
-    Color([r, g, b, 1.0])
+    theme::surface(Surface::Ink(i, None)).on(theme::GROUND)
 }
 
 impl Stage<'_> {

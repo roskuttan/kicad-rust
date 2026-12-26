@@ -12,7 +12,7 @@ use ecad_bench::{Edge, Feel, Screen, three};
 use ecad_board::Layer;
 
 /// Glass without light.
-const GLASS: Color = Color([0.012, 0.013, 0.016, 1.0]);
+const GLASS: Color = Color::of([0.012, 0.013, 0.016, 1.0]);
 /// How much of a part its display may cover, and how much of a dot its light.
 const COVERS: f32 = 0.84;
 const LIT: f32 = 0.86;
@@ -40,7 +40,7 @@ fn draw(ui: &mut Ui, area: Area, screen: &Screen) {
     let edge = (area.w * 0.02).clamp(1.0, 6.0);
     ui.fill(area.inset(-edge, -edge), theme::SMALL_RADIUS.min(edge), GLASS);
     let each = area.w / screen.width as f32;
-    let color = |c: [f32; 3]| Color([c[0], c[1], c[2], 1.0]);
+    let color = |c: [f32; 3]| Color::of([c[0], c[1], c[2], 1.0]);
     if each * ui.scale >= GAPS {
         for (i, dot) in screen.dots.iter().enumerate().filter(|d| *d.1 != [0; 3]) {
             let (x, y) = ((i % screen.width) as f32 * each, (i / screen.width) as f32 * each);
