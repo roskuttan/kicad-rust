@@ -22,7 +22,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `teardrop` | Copper that widens the ends of tracks towards pads, vias and wider tracks, in the same places and shapes as KiCad |
 | `drc` | Finds what breaks the design rules of a board, with KiCad's words and numbers |
 | `isolation` | Finds what carries the mains and which parts isolate, how far apart that has to be by IEC 60664-1, keeps new boards to it, and says where a board has less |
-| `route` | Lays and drags tracks, vias and differential pairs that go around others or push them aside, like KiCad's router; moved parts take their tracks along |
+| `route` | Lays and drags tracks, vias and differential pairs that go around others or push them aside, like KiCad's router; moved parts take their tracks along, and all pads of a chip are led out at once |
 | `tune` | Makes tracks of a whole board as long as its rules and its fast pairs need, with calm shapes where there is room |
 | `autoroute` | Routes whole boards by itself: plans all nets at once, settles their fights, pulls the tracks tight, and says what could not be connected and where |
 | `roles` | What the parts and nets of a board are for, and which parts belong together |
@@ -49,7 +49,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `heat` | How warm each place of a board and each part gets, with all copper layers, vias and the air around it, and a picture of it |
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
 | `chips` | What chips around a processor do, from their data sheets: displays (dots, letters and colour), lamps with a chip, sensors, memories, clocks, converters, meters, port expanders |
-| `air` | What a simulated board reaches by Wi-Fi: a router that every program finds, addresses, names, time, a way out if it is allowed |
+| `air` | What a simulated board reaches by Wi-Fi: a router that every program finds, addresses, names, time, a way out if it is allowed, a phone that joins the network of a board |
 | `mcu` | Processors that run their real program cycle by cycle: the ATmega328P and its smaller relatives, the STM32F103, and the ESP32-C6 |
 | `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, the right widths, and why each part, track and via is as it is |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
@@ -98,6 +98,7 @@ cargo run --release -p ecad-cli -- layouts project.kicad_sch   # finished boards
 cargo run --release -p ecad-cli -- fix project.kicad_sch J1 left edge 12   # where you want a part; the rest goes around it
 cargo run --release -p ecad-cli -- heights project.kicad_pcb front 5     # how tall parts may be, and how tall they are
 cargo run --release -p ecad-cli -- route board.kicad_pcb -o routed.kicad_pcb
+cargo run --release -p ecad-cli -- fanout board.kicad_pcb U1   # leads all pads of a chip out, and says why if one can't be
 cargo run --release -p ecad-cli -- tune board.kicad_pcb -o tuned.kicad_pcb
 cargo run --release -p ecad-cli -- fill board.kicad_pcb
 cargo run --release -p ecad-cli -- drc board.kicad_pcb

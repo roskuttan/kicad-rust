@@ -13,6 +13,7 @@ mod eye;
 mod noise;
 mod vna;
 mod fab;
+mod fanout;
 mod files;
 mod fill;
 mod fix;
@@ -105,6 +106,11 @@ ecad: tools for KiCad boards and schematics
       pull J1  plug J1          a cable or battery
       say \"text\\n\"           type something to the serial port of the processor
       wait 0.2                  so many seconds between the steps
+      serve                     let it run at its real pace until Ctrl+C, so that a browser can open
+                                its web page; serve 60 for a minute
+      join                      join the Wi-Fi network that the board opens itself
+      --wifi NAME  --password TEXT  another router than the one that the program looks for
+      --internet                let the program reach the internet
       --program [U1=]FILE.hex   the program of a processor (ATmega328P, STM32F103, ESP32-C6), also
                                 .elf or .bin. Without it, the newest one near the board is taken
       --watch A,B               only these nets; --table FILE.csv: save what they do
@@ -329,6 +335,14 @@ ecad: tools for KiCad boards and schematics
       --around                  don't push anything
       --anyway                  also if a track has no room or something gets too close
       -o FILE  --try            save it there, or nothing
+  ecad fanout BOARD PART...     lead all pads of a chip out, or only some, such as U1.A3: supplies
+                                down to the copper that fills a layer, the rest past the last pads.
+                                Says what has no way out, why, and what would help
+      --layers F.Cu,In2.Cu      tracks only there; if left out, on all that are no planes
+      --width MM  --via D/HOLE  other sizes than what fits best, such as --via 0.45/0.2
+      --in-pads                 vias may stand in the pads; the factory has to fill and cap them
+      --beyond MM               how far tracks go past the last pads
+      -o FILE  --try            save it there, or nothing
   ecad tune BOARD [NET...]      make tracks as long as the rules of the board and its fast pairs
                                 need, or only those nets, all as long as the longest of them.
                                 Names may have * and ?, and leave out the sheet and bus, as in \"DQ?\"
@@ -412,6 +426,7 @@ fn main() -> ExitCode {
         ["track", board, words @ ..] => track::run(board, words),
         ["drag", board, words @ ..] => drag::run(board, words),
         ["move", board, words @ ..] => shift::run(board, words),
+        ["fanout", board, words @ ..] => fanout::run(board, words),
         ["tune", board, words @ ..] => tune::run(board, words),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),

@@ -33,6 +33,27 @@ impl Store {
         Ok(all.into_iter().collect())
     }
 
+    /// How many symbols and footprints there are.
+    pub fn count_parts(&self) -> Result<(usize, usize), LibraryError> {
+        if !self.folder().is_dir() {
+            return Ok((0, 0));
+        }
+        let failed = |e| LibraryError::File(self.folder().to_owned(), e);
+        let (mut symbols, mut footprints) = (0, 0);
+        for own in self.libraries().map_err(failed)? {
+            let store = self.library(&own);
+            if store.symbols().is_dir() {
+                let files = ecad_library::pack::files(&store.symbols(), "kicad_sym").map_err(failed)?;
+                symbols += SymbolLibrary::open(&own, &files)?.names().count();
+            }
+            if store.footprints().is_dir() {
+                let files = ecad_library::pack::files(&store.footprints(), "kicad_mod");
+                footprints += files.map_err(failed)?.len();
+            }
+        }
+        Ok((symbols, footprints))
+    }
+
     /// Packs these libraries, or all if none is named. The 3D files are put into the footprints,
     /// and no path of this computer is left in what others get.
     pub fn share(&self, libraries: &[String], about: About) -> Result<Shared, LibraryError> {

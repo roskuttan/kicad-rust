@@ -212,6 +212,10 @@ fn wound(advisor: &Advisor, board: &Board, pieces: &[Piece], pads: &[PadRef], pa
     let is_wound = |t: &f64| (0.05..0.95).contains(&(t.abs() / turns));
     let around = way.iter().zip(&so_far).filter(|(_, t)| is_wound(t)).map(|(&k, _)| points[k].1);
     around.for_each(|p| bounds = bounds.union(Rect { min: p, max: p }));
+    // A way without any turn winds around nothing.
+    if bounds.is_empty() {
+        return None;
+    }
     let size = [bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y].map(mm);
     let nets = ends.map(|e| pad(&e).net);
     let band = band(board, &nets, &ends, part);

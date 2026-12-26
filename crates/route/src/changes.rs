@@ -14,6 +14,9 @@ use ecad_shape::Shape;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+/// Files from this version on can say that a via is filled.
+pub(crate) const KNOWS_FILLED: u32 = 20250228;
+
 /// A track or via as it would be on the board. Its node is that of the whole board.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Copper {
@@ -30,6 +33,8 @@ pub struct Added {
     /// It is a part of `like`, which goes away or has become another part. So it also takes its
     /// place in a group.
     pub is_part: bool,
+    /// A via in a small pad. The factory has to fill and cap it, or it draws the solder away.
+    pub is_filled: bool,
 }
 
 /// How the board differs from what it was when the router was made.
@@ -70,7 +75,12 @@ impl Changes {
                     node
                 }
                 (copper, ..) => {
-                    let text = copper.text(e);
+                    let mut text = copper.text(e);
+
+                    if a.is_filled && e.board().version >= KNOWS_FILLED {
+                        text.truncate(text.len() - 1);
+                        text += " (capping yes) (filling yes))";
+                    }
                     let node = e.add(&text)?;
                     let net = copper.net();
                     let name = e.board().nets.get(net.0 as usize).cloned().unwrap_or_default();
@@ -234,6 +244,7 @@ impl Router<'_> {
                 copper,
                 like: origin.map(|o| self.places[o as usize]),
                 is_part,
+                is_filled: false,
             });
         }
         out

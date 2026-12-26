@@ -2,19 +2,22 @@
 
 use crate::bench::{hertz, known, seconds, table, volts};
 use ecad_bench::{
-    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Screen, Settings, Sort, Told, Touch, Trace,
-    Turning, Work, amps, programs_near, open_firmware, three,
+    Bench, Doing, Drive, Joins, Likeness, Live, Loose, Processor, Screen, Settings, Sort, Told, Touch, Trace,
+    Turning, Visit, Wifi, Wireless, Work, amps, programs_near, open_firmware, three,
 };
 use ecad_board::{Board, NetId};
 use ecad_roles::Roles;
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// How long the board runs at first, and at the end to see what goes on.
 const SETTLES: f64 = 0.1;
 const LOOKS: f64 = 0.1;
+/// How long the network of a board may take to come, in seconds.
+const PATIENCE: f64 = 15.0;
 
 struct Names<'a> {
     board: &'a Board,
@@ -164,6 +167,73 @@ fn show(screen: &Screen) {
     }
 }
 
+/// How a chip gets on with Wi-Fi, in words.
+fn wireless(names: &Names, live: &Live, w: &Wireless) -> Vec<String> {
+    let name = names.part(w.part);
+    let mut lines = match &w.does {
+        Joins::Not(Some(wanted)) if !live.networks().contains(wanted) => {
+            vec![format!("{name} looks for the Wi-Fi network \"{wanted}\", which isn't there")]
+        }
+        Joins::Not(Some(wanted)) => vec![format!("{name} looks for the Wi-Fi network \"{wanted}\"")],
+        Joins::Not(None) => vec![format!("{name} uses Wi-Fi and has joined no network")],
+        Joins::Wrong(wifi) => vec![format!("{name} has the wrong password for the Wi-Fi network \"{wifi}\"")],
+        Joins::Joined { name: wifi, address, page } => {
+            let mut lines = vec![format!("{name} has joined the Wi-Fi network \"{wifi}\"")];
+            lines.extend(address.map(|a| format!("Its address is {a}")));
+            // Someone who isn't there while it runs can't open it.
+            lines.extend(page.map(|p| format!("Its web page is at http://127.0.0.1:{p} while the board runs")));
+            lines
+        }
+    };
+    if let Some(own) = &w.own {
+        lines.push(format!("{name} opens a Wi-Fi network of its own, \"{}\"", own.name));
+        lines.extend(match own.visit {
+            Visit::Not => Some("The step join lets this computer join it, and so opens its web page".into()),
+            Visit::Never => Some("It only lets in who can do WPA3, and that isn't simulated yet".into()),
+            Visit::Wrong => Some("This computer can't join it: its password wasn't found in the program".into()),
+            Visit::Comes => None,
+            Visit::In { address, page: Some(page) } => Some(format!(
+                "This computer has joined it. The board is {address} there, its web page is at http://127.0.0.1:{page} while the board runs"
+            )),
+            Visit::In { address, page: None } => Some(format!("This computer has joined it. The board is {address} there")),
+        });
+    }
+    lines
+}
+
+/// Runs the board at its real pace, for so many seconds or until it is stopped, and tells what happens. So a
+/// browser can open its web page.
+fn serve(live: &mut Live, names: &Names, time: Option<f64>) -> Result<(), String> {
+    /// One look, in seconds.
+    const LOOK: f64 = 0.01;
+    let (begun, from) = (Instant::now(), live.time());
+    println!("The board runs. {}", if time.is_none() { "Stop it with Ctrl+C." } else { "" });
+    let mut known: Vec<String> = Vec::new();
+    let mut late = 0.0;
+    while time.is_none_or(|t| live.time() - from < t) {
+        live.run(LOOK)?;
+        for p in live.processors() {
+            let said = live.said(p.part);
+            let mut out = std::io::stdout().lock();
+            out.write_all(&said).and_then(|()| out.flush()).map_err(|e| e.to_string())?;
+        }
+        let states = live.wireless();
+        let states: Vec<String> = states.iter().flat_map(|w| wireless(names, live, w)).collect();
+        let wants = live.wanted().iter().map(|w| format!("The program wants to reach {w}. Allow it with --internet"));
+        let states: Vec<String> = states.into_iter().chain(wants).collect();
+        states.iter().filter(|s| !known.contains(s)).for_each(|s| println!("[{s}]"));
+        known = states;
+        // What was lost isn't made up for.
+        let ahead = live.time() - from - begun.elapsed().as_secs_f64() + late;
+        if ahead > 0.0 {
+            std::thread::sleep(Duration::from_secs_f64(ahead));
+        } else {
+            late -= ahead;
+        }
+    }
+    Ok(())
+}
+
 /// Does one thing after the other.
 fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
     let mut steps = steps;
@@ -190,6 +260,26 @@ fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
                 let time = ecad_roles::value::number(time).ok_or("wait for how many seconds?")?;
                 live.run(time)?;
                 rest
+            }
+            ["join", rest @ ..] => {
+                let from = live.time();
+                let opens = |w: &Wireless| w.own.is_some().then_some(w.part);
+                let part = loop {
+                    if let Some(part) = live.wireless().iter().find_map(opens) {
+                        break part;
+                    }
+                    if live.time() - from > PATIENCE {
+                        return Err("the board opens no Wi-Fi network that one could join".into());
+                    }
+                    live.run(LOOKS)?;
+                };
+                live.visit(Some(part));
+                rest
+            }
+            ["serve", rest @ ..] => {
+                let time = rest.first().and_then(|t| ecad_roles::value::number(t));
+                serve(live, names, time)?;
+                if time.is_some() { &rest[1..] } else { rest }
             }
             ["set", what, rest @ ..] => {
                 let (name, value) = what.split_once('=').ok_or("set needs NAME=VALUE")?;
@@ -297,6 +387,7 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     let mut steps: Vec<&str> = Vec::new();
     let (mut watched, mut out, mut only_netlist) = (Vec::new(), None, false);
     let mut programs = Vec::new();
+    let mut wifi = Wifi::default();
     let mut words = &words[..];
     loop {
         words = match words {
@@ -306,6 +397,18 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
             }
             ["--program", file, rest @ ..] => {
                 programs.push(*file);
+                rest
+            }
+            ["--wifi", name, rest @ ..] => {
+                wifi.name = Some((*name).to_owned());
+                rest
+            }
+            ["--password", text, rest @ ..] => {
+                wifi.password = Some((*text).to_owned());
+                rest
+            }
+            ["--internet", rest @ ..] => {
+                wifi.has_internet = true;
                 rest
             }
             ["--table", file, rest @ ..] => {
@@ -334,6 +437,7 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     }
     let names = Names { board: &board, roles: &roles };
     let mut live = bench.live(&rest, &most, story.as_ref())?;
+    live.set_wifi(wifi);
     load(&mut live, &names, file, &programs)?;
     let start = Instant::now();
     live.run(SETTLES)?;
@@ -446,6 +550,13 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
                 println!("  {line}");
             }
         }
+    }
+    for w in live.wireless() {
+        println!("\n{}", wireless(&names, &live, &w).join("\n"));
+    }
+    if !live.wanted().is_empty() {
+        println!("\nThe program wanted to reach these, and may only with --internet:");
+        live.wanted().iter().for_each(|w| println!("  {w}"));
     }
     if !live.pins().is_empty() {
         println!("\nPins that a program would move");

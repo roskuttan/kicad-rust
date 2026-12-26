@@ -29,6 +29,18 @@ const NAMES: usize = 3;
 enum Length {
     Via,
     Gaps,
+    /// Of the tracks of the nets that are selected.
+    Wide,
+}
+
+impl Length {
+    fn name(self) -> &'static str {
+        match self {
+            Length::Via => "wished via price",
+            Length::Gaps => "wished gaps",
+            Length::Wide => "wished width",
+        }
+    }
 }
 
 #[derive(Default)]
@@ -45,6 +57,8 @@ pub(crate) struct Wanted {
     board: Weak<Board>,
     rules: Option<Rules>,
     typing: Option<(Length, Line)>,
+    /// The nets that a typed width is for.
+    typed_for: Vec<String>,
 }
 
 /// What was pressed in the panel.
@@ -226,6 +240,21 @@ impl Wanted {
     fn settle(&mut self) -> Option<Wishes> {
         let (length, line) = self.typing.take()?;
         let words = line.text().trim().replace(',', ".");
+        if length == Length::Wide {
+            let nets = std::mem::take(&mut self.typed_for);
+            let bare = words.trim_end_matches("mm").trim();
+            let width = bare.parse::<f64>().ok().filter(|w| *w > 0.0 && *w <= 1000.0);
+            // Nothing means the usual, and what is no width changes nothing.
+            if width.is_none() && !bare.is_empty() {
+                return None;
+            }
+            let mut wishes = self.wishes.clone();
+            wishes.widths.retain(|w| !nets.contains(&w.0));
+            wishes
+                .widths
+                .extend(width.into_iter().flat_map(|w| nets.iter().map(move |n| (n.clone(), w))));
+            return (wishes != self.wishes).then_some(wishes);
+        }
         let mut texts = [""; VARIABLES.len()];
         texts[if length == Length::Via { 5 } else { 7 }] = &words;
         let (new, wrong) = Wishes::read(&texts);
@@ -236,6 +265,7 @@ impl Wanted {
         match length {
             Length::Via => wishes.via_price = new.via_price,
             Length::Gaps => wishes.gaps_through = new.gaps_through,
+            Length::Wide => {}
         }
         (wishes != self.wishes).then_some(wishes)
     }
@@ -270,12 +300,12 @@ impl Wanted {
         words: &str,
         length: Length,
         value: Option<f64>,
-        usual: f64,
+        usual: Option<f64>,
     ) -> Option<Wishes> {
         let field = row.cut_right(FIELD);
         let body = text(theme::BODY, theme::TEXT);
         ui.text(row, Side::Left, words, body);
-        let r = ui.sense(id(("wished length", length == Length::Via)), field);
+        let r = ui.sense(id(length.name()), field);
         let is_now = self.typing.as_ref().is_some_and(|t| t.0 == length);
         let edge = if is_now { ui.light } else { theme::CONTROL };
         ui.frame(field, theme::SMALL_RADIUS, theme::FIELD, edge);
@@ -290,13 +320,13 @@ impl Wanted {
         }
         let shown = match value {
             Some(v) if v.is_infinite() => "no".to_owned(),
-            v => format!("{} mm", v.unwrap_or(usual)),
+            v => v.or(usual).map_or("usual".to_owned(), |v| format!("{v} mm")),
         };
         let color = if value.is_some() { theme::TEXT } else { theme::QUIET };
         ui.text(inner, Side::Right, &shown, text(theme::BODY, color));
         if r.clicked {
             let out = self.settle();
-            let bare = shown.trim_end_matches(" mm").to_owned();
+            let bare = shown.trim_end_matches(" mm").trim_end_matches("usual").to_owned();
             self.typing = Some((length, Line::new(bare)));
             return out;
         }
@@ -350,6 +380,11 @@ impl Wanted {
         };
         let names: Vec<String> =
             picked.nets.iter().map(|n| kept(&board.nets[n.0 as usize])).collect();
+        // A width that was typed is for the nets that were selected then.
+        let is_wide = self.typing.as_ref().is_some_and(|t| t.0 == Length::Wide);
+        if is_wide && self.typed_for != names {
+            pressed = self.settle().and_then(set).or(pressed);
+        }
         ui.scrolled("wishes", rest, |ui, at| {
             let mut y = at.y;
             let inner = |y: f32| Area::new(at.x + 14.0, y, at.w - 28.0, 1e4);
@@ -400,6 +435,19 @@ impl Wanted {
                         pressed = set(wishes);
                     }
                 }
+                let all = names.iter().map(|n| self.wishes.widths.iter().rev().find(|w| w.0 == *n || is_on(&w.0)).map(|w| w.1));
+                let all: Vec<Option<f64>> = all.collect();
+                let width = all[0].filter(|_| all.iter().all(|w| *w == all[0]));
+                let row = Area { h: theme::BUTTON, ..inner(y) };
+                y += theme::BUTTON;
+                let was = self.typing.as_ref().map(|t| t.0);
+                if let Some(w) = self.field(ui, row, "Width of their tracks", Length::Wide, width, None) {
+                    pressed = set(w);
+                }
+                if was != Some(Length::Wide) {
+                    self.typed_for.clone_from(&names);
+                }
+                let now = &self.wishes;
                 y += GAP;
                 ui.text(Area { h: STEP, ..inner(y) }, Side::Left, "Rather on these layers than others", small);
                 y += STEP + 2.0;
@@ -478,6 +526,15 @@ impl Wanted {
                 let without = Wishes { layers: others, ..now.clone() };
                 rows.push((format!("On {}: {}", on.join(", "), said(&list)), list, without));
             }
+            let mut widths: Vec<f64> = now.widths.iter().map(|w| w.1).collect();
+            widths.sort_by(f64::total_cmp);
+            widths.dedup();
+            for width in widths {
+                let (own, others): (Vec<_>, Vec<_>) = now.widths.iter().cloned().partition(|w| w.1 == width);
+                let list: Vec<String> = own.into_iter().map(|w| w.0).collect();
+                let without = Wishes { widths: others, ..now.clone() };
+                rows.push((format!("{width} mm wide: {}", said(&list)), list, without));
+            }
             if !rows.is_empty() {
                 head(ui, &mut y, "Asked for");
             }
@@ -533,11 +590,11 @@ impl Wanted {
             let (via, gaps) = (self.wishes.via_price, self.wishes.gaps_through);
             let row = Area { h: theme::BUTTON, ..inner(y) };
             y += theme::BUTTON + 2.0;
-            let typed = self.field(ui, row, "A via is worth", Length::Via, via, VIA_PRICES[0]);
+            let typed = self.field(ui, row, "A via is worth", Length::Via, via, Some(VIA_PRICES[0]));
             says(ui, &mut y, "So much longer a track gets to save one. More means fewer vias.");
             let row = Area { h: theme::BUTTON, ..inner(y) };
             y += theme::BUTTON + 2.0;
-            let other = self.field(ui, row, "Gaps through the board", Length::Gaps, gaps, THROUGH);
+            let other = self.field(ui, row, "Gaps through the board", Length::Gaps, gaps, Some(THROUGH));
             says(ui, &mut y, "Rules that ask for this gap or more are there for safety, such as at mains. They hold between layers, too.");
             if let Some(w) = typed.or(other) {
                 pressed = set(w);
@@ -549,6 +606,14 @@ impl Wanted {
                 pressed = set(Wishes { vias_in_pads, ..self.wishes.clone() });
             }
             says(ui, &mut y, "Saves room on tight boards. The factory has to fill them, which costs more.");
+            let row = Area { h: theme::BUTTON, ..inner(y) };
+            y += theme::BUTTON + 2.0;
+            let label = "Vias between ground areas";
+            if ui.check("ground vias", row, label, !self.wishes.no_ground_vias) {
+                let no_ground_vias = !self.wishes.no_ground_vias;
+                pressed = set(Wishes { no_ground_vias, ..self.wishes.clone() });
+            }
+            says(ui, &mut y, "They join the ground of all layers, which makes the board quieter and cooler.");
             if self.wishes != Wishes::default() {
                 let row = Area { h: theme::BUTTON, ..inner(y) };
                 y += theme::BUTTON + GAP;

@@ -311,6 +311,11 @@ impl Esp {
         self.parts.is_on_air()
     }
 
+    /// Which one of several on a board it is, so that each has an address of its own on the air.
+    pub fn be_one_of(&mut self, number: u32) {
+        self.parts.be_one_of(number);
+    }
+
     /// Words in the memory of the chip that may be the password of a network with this name.
     pub fn passwords(&self, name: &[u8]) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();

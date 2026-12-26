@@ -9,6 +9,7 @@ use crate::input::{Cursor, Key};
 use crate::joins::Rewired;
 use crate::line::Line;
 use crate::matcher::How;
+use crate::fanout::Fanout;
 use crate::matching::Matching;
 use crate::moving::{REST, Step};
 use crate::pages::{PAGE_GRID, Pages};
@@ -55,6 +56,8 @@ pub enum Tool {
     Track,
     /// Makes tracks longer.
     Lengths,
+    /// Leads all pads of a chip out.
+    Fanout,
     /// The edge of the board, as a rectangle.
     Outline,
     /// An area of copper.
@@ -71,6 +74,8 @@ pub(crate) struct Drawing {
     pub laying: Option<Laying>,
     /// Tracks that are made longer.
     pub matching: Option<Matching>,
+    /// Pads that are led out.
+    pub fanout: Option<Fanout>,
     /// The corners of a wire so far.
     points: Vec<Spot>,
     /// Where the pointer is, or what it has jumped to.
@@ -200,6 +205,7 @@ impl Drawing {
             sketch: None,
             laying: None,
             matching: None,
+            fanout: None,
             points: Vec::new(),
             at: None,
             wish: Wish { level: true, flip: false, back: pt(0, 0) },
@@ -224,6 +230,10 @@ impl Drawing {
 
     pub fn matching(matching: Matching) -> Drawing {
         Drawing { matching: Some(matching), ..Drawing::new(Tool::Lengths) }
+    }
+
+    pub fn fanning(fanout: Fanout) -> Drawing {
+        Drawing { fanout: Some(fanout), ..Drawing::new(Tool::Fanout) }
     }
 
     /// A tool that places this part.
@@ -455,6 +465,9 @@ impl App {
         if tool == Tool::Lengths {
             return self.take_lengths();
         }
+        if tool == Tool::Fanout {
+            return self.take_fanout();
+        }
         let same = self.drawing.as_ref().is_some_and(|d| d.tool == tool && !d.once);
         if tool.is_for_boards() && !same {
             return self.take_sketch(tool);
@@ -498,11 +511,18 @@ impl App {
         if let Some(matching) = had.as_ref().and_then(|d| d.matching.as_ref()) {
             self.end_matching(matching);
         }
+        if had.as_ref().is_some_and(|d| d.fanout.is_some()) {
+            self.changed.all();
+        }
         had.is_some()
     }
 
     /// Forgets what is begun, and keeps the tool.
     pub(crate) fn drop_begun(&mut self) {
+        // What was found is for the board as it was.
+        if self.fanout().is_some() {
+            self.drop_tool();
+        }
         let Some(d) = &mut self.drawing else { return };
         (d.points, d.words, d.held, d.led) = (Vec::new(), None, false, false);
         if let Some(s) = &mut d.sketch {
@@ -578,6 +598,9 @@ impl App {
         if self.matching().is_some() {
             return self.match_to(p);
         }
+        if self.fanout().is_some() {
+            return self.fan_to(p);
+        }
         let spot = self.spot(p);
         let Some(d) = &mut self.drawing else { return };
         if d.words.is_some() || d.at == Some(spot) {
@@ -644,6 +667,9 @@ impl App {
         if self.matching().is_some() {
             return self.match_down(p);
         }
+        if self.fanout().is_some() {
+            return self.fan_down(p);
+        }
         self.draw_to(p);
         let Some(d) = &mut self.drawing else { return };
         let Some(at) = d.at else { return };
@@ -670,6 +696,9 @@ impl App {
         }
         if self.matching().is_some() {
             return self.match_up();
+        }
+        if self.fanout().is_some() {
+            return;
         }
         let Some(d) = self.drawing.as_mut().filter(|d| d.held) else { return };
         d.held = false;
@@ -787,7 +816,8 @@ impl App {
             }
             return true;
         }
-        let is_plain = |d: &&mut Drawing| d.sketch.is_none() && d.matching.is_none();
+        let is_plain =
+            |d: &&mut Drawing| d.sketch.is_none() && d.matching.is_none() && d.fanout.is_none();
         let Some(d) = self.drawing.as_mut().filter(is_plain) else { return false };
         let bends = d.is_busy();
         match &mut d.part {
@@ -809,6 +839,9 @@ impl App {
         }
         if self.matching().is_some() {
             return self.match_key(key);
+        }
+        if self.fanout().is_some() {
+            return self.fan_key(key);
         }
         let shift = self.ui.input.mods.shift;
         let Some(d) = &mut self.drawing else { return false };
@@ -861,6 +894,9 @@ impl App {
         if self.matching().is_some() {
             return self.match_mark();
         }
+        if self.fanout().is_some() {
+            return self.fan_mark();
+        }
         let spot = match &self.drawing {
             Some(d) if d.part.is_some() => d.at.filter(Spot::joins),
             Some(d) if d.words.is_none() => d.at,
@@ -899,6 +935,9 @@ impl App {
         }
         if d.matching.is_some() {
             return Some(self.match_note());
+        }
+        if d.fanout.is_some() {
+            return Some(self.fan_note());
         }
         let words = match (d.tool, d.is_busy()) {
             (Tool::Wire, false) => "Wire   Click where it starts   Esc puts the tool away",
@@ -1089,6 +1128,7 @@ impl App {
         let for_boards = [
             (Icon::Track, Tool::Track, Command::Track, "Track"),
             (Icon::Lengths, Tool::Lengths, Command::Lengths, "Lengths"),
+            (Icon::Fanout, Tool::Fanout, Command::Fanout, "Pads out"),
             (Icon::Outline, Tool::Outline, Command::Outline, "Board edge"),
             (Icon::Zone, Tool::Zone, Command::Zone, "Filled area"),
             (Icon::Line, Tool::Line, Command::Line, "Line"),

@@ -213,6 +213,9 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (Command::Lengths, &[Altium], &["Interactive Length Tuning"]),
     (Command::Lengths, &[EasyEda], &["Track Length Tuning"]),
     (Command::Lengths, &[OrCad], &["Delay Tune", "Auto-interactive Delay Tune"]),
+    (Command::Fanout, &[], &["Fanout", "BGA escape", "Escape routing", "Dog bone", "Breakout"]),
+    (Command::Fanout, &[Altium], &["Fanout Component"]),
+    (Command::Fanout, &[OrCad], &["Create Fanout"]),
     (Command::Label, &[KiCad, Altium, EasyEda], &["Net Label"]),
     (Command::Label, &[OrCad], &["Net Alias"]),
     (Command::Label, &[Eagle], &["Name"]),
@@ -393,6 +396,8 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (Command::Space, &[KiCad], &["3D Viewer"]),
     (Command::Space, &[Altium], &["3D Layout Mode"]),
     (Command::Preferences, &[], &["Options", "Settings"]),
+    (Command::Packs, &[], &["My parts", "Share my parts", "Work offline", "Component library"]),
+    (Command::Packs, &[KiCad], &["Plugin and Content Manager", "Manage Symbol Libraries"]),
     (Command::Colors, &[], &["Theme", "Dark mode", "Light mode", "Appearance"]),
     (Command::Panels, &[Altium], &["View Configuration"]),
 ];

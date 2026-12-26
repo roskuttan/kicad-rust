@@ -66,6 +66,11 @@ const SCHEMATIC: &[Entry] = &[
     run(Command::Signal, "Follow a signal", "Through all sheets, from its source to its end"),
     run(Command::MakePart, "Make a part from its datasheet", "Reads pins and size from the PDF"),
     run(Command::AddParts, "Add downloaded parts", "Files from a maker or a library site"),
+    run(
+        Command::Packs,
+        "Your parts and packs",
+        "What you added, packs from others, and sharing your own",
+    ),
 ];
 
 const PLACE: &[Entry] = &[
@@ -120,6 +125,11 @@ const ROUTE: &[Entry] = &[
         Command::Lengths,
         "Match the lengths of tracks",
         "For signals that have to arrive together",
+    ),
+    run(
+        Command::Fanout,
+        "Lead all pads of a chip out",
+        "For chips with rows of pads below them. Then the rest is easy to route",
     ),
     run(Command::Zone, "Fill an area with copper", "Mostly for ground"),
     run(Command::Fill, "Fill all copper areas again", "After tracks or parts have moved"),

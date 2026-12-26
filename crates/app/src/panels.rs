@@ -71,6 +71,7 @@ impl App {
             || self.chooser.is_some()
             || self.prefs_open
             || self.colors.is_some()
+            || self.packs.is_some()
             || self.making.is_some()
             || self.printing.is_some()
             || self.arrival.is_some()
@@ -134,6 +135,7 @@ impl App {
         self.show_chooser(window);
         self.show_prefs(window);
         self.show_colors(window);
+        self.show_packs(window);
         self.show_making(window);
         self.show_printing(window);
         self.show_arrival(window);
@@ -362,7 +364,8 @@ impl App {
         };
         let matches = self.matching().is_some();
         let shapes = self.shaping().is_some();
-        let lays = matches || shapes || self.laying().is_some() && !self.is_dragging_copper();
+        let fans = self.fanout().is_some();
+        let lays = matches || fans || shapes || self.laying().is_some() && !self.is_dragging_copper();
         let auto = !doc.is_schematic()
             && !lays
             && self.shows_auto()
@@ -385,6 +388,8 @@ impl App {
                 self.shape_panel(rest);
             } else if matches {
                 self.lengths_panel(rest);
+            } else if fans {
+                self.fanout_panel(rest);
             } else if lays {
                 self.track_panel(rest);
             } else if layouts {

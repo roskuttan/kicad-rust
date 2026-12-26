@@ -38,6 +38,7 @@ ecad-render3d = { path = "crates/render3d" }
 ecad-compute = { path = "crates/compute" }
 ecad-channel = { path = "crates/channel" }
 ecad-fields = { path = "crates/fields" }
+ecad-air = { path = "crates/air" }
 ecad-antenna = { path = "crates/antenna" }
 ecad-vna = { path = "crates/vna" }
 ecad-noise = { path = "crates/noise" }
