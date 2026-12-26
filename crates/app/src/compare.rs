@@ -17,7 +17,7 @@ use ecad_schematic::{Audience, Design};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// What the change is called.
@@ -63,7 +63,9 @@ impl Drop for Running {
 pub(crate) struct Compared {
     /// The board that all are compared with was this version, and the schematic this one.
     version: usize,
-    design: Weak<Design>,
+    pages: usize,
+    /// The schematic that the boards are made of.
+    design: Arc<Design>,
     /// The first is the board that was there before.
     all: Vec<One>,
     picked: usize,
@@ -226,10 +228,10 @@ impl App {
             loading.then = Some(Command::Compare);
             return;
         }
-        let Some(design) = self.halves().find_map(|d| d.pages.as_ref()).map(|p| &p.design) else {
+        let pages = self.halves().find_map(|d| Some((d.versions.now(), d.pages.as_ref()?)));
+        let Some((pages, design)) = pages.map(|(v, p)| (v, p.design.clone())) else {
             return self.tell("There is no schematic next to this board".to_owned(), false);
         };
-        let design = design.clone();
         let doc = self.halves().find(|d| !d.is_schematic());
         let Some(doc) = doc.filter(|d| !is_open(&d.board)) else {
             let keys = self.keys_for(Command::Whole);
@@ -252,7 +254,8 @@ impl App {
         };
         self.compared = Some(Compared {
             version: doc.versions.now(),
-            design: Arc::downgrade(&design),
+            pages,
+            design: Arc::new(design),
             all: vec![first],
             picked: 0,
             taken: None,
@@ -283,7 +286,7 @@ impl App {
     /// Begins to make boards in the background, with what may be given up now.
     fn search_boards(&mut self) {
         let Some(c) = &mut self.compared else { return };
-        let Some(design) = c.design.upgrade() else { return };
+        let design = c.design.clone();
         let Some(project) = design.pages.first().map(|p| p.0.clone()) else { return };
         let own = c.all[0].board.clone();
         let only_smaller = c.has_others;
@@ -318,8 +321,6 @@ impl App {
                 &design, &project, &folder, &libraries, ask, &compute, &watch, &mut made,
             );
             let _ = std::fs::remove_dir_all(&folder);
-            // It may be edited again without a copy.
-            drop(design);
             if send.send(Err(all.err().map(|e| e.to_string()))).is_ok() {
                 wake();
             }
@@ -351,8 +352,8 @@ impl App {
     pub(crate) fn look_at_boards(&mut self) {
         let Some(c) = &self.compared else { return };
         let board = self.halves().find(|d| !d.is_schematic()).map(|d| d.versions.now());
-        let design = self.halves().find_map(|d| d.pages.as_ref()).map(|p| Arc::as_ptr(&p.design));
-        let is_same = design.is_none_or(|d| std::ptr::eq(d, c.design.as_ptr()));
+        let pages = self.halves().find(|d| d.is_schematic()).map(|d| d.versions.now());
+        let is_same = pages.is_none_or(|v| v == c.pages);
         let is_ours = board.is_some_and(|v| c.on_board(v).is_some()) && is_same;
         if !is_ours {
             // They were made for something else.
@@ -375,6 +376,7 @@ impl App {
                 }
             }
         }
+        let is_stopped = running.watch.is_stopped();
         for one in new {
             // The first is the board that was there.
             if one.why.is_empty() {
@@ -385,7 +387,7 @@ impl App {
             }
         }
         let Some(failure) = end else { return };
-        c.has_others |= !running.watch.is_stopped();
+        c.has_others |= !is_stopped;
         c.running = None;
         let count = c.seen().len() - 1;
         if let Some(e) = failure {
@@ -522,8 +524,8 @@ impl App {
             }
             Ok(None)
         });
-        if let (Some(c), Some(pages)) = (&mut self.compared, &doc.pages) {
-            c.design = Arc::downgrade(&pages.design);
+        if let Some(c) = &mut self.compared {
+            c.pages = doc.versions.now();
         }
         if let Err(e) = done {
             self.tell(format!("The schematic keeps its packages: {e}"), true);
