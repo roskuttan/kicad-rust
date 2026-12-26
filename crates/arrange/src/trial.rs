@@ -54,6 +54,12 @@ const ROUNDS: u64 = 4;
 /// parts, so that one layout is about as good as the best of several.
 const MANY: usize = 400;
 
+/// Boards of up to so many parts are made smaller while everything still gets connected.
+const SHRINKS: usize = 200;
+/// Each time by this, as long as tracks and the like do not cost so much more.
+const SMALLER: f64 = 0.86;
+const WORSE: f64 = 1.05;
+
 /// Places and routes a board: searches layouts as [`arrange`] does, routes them, and searches others
 /// as long as none of them gets all connections. Gives the best ones with their tracks. If `watch` is
 /// stopped, this gives what is good so far, which is nothing while the first layouts are searched.
@@ -70,12 +76,11 @@ pub type Prepare<'a> = &'a (dyn Fn(&mut Board) -> Result<(), EditError> + Sync);
 pub fn place_and_route_with(
     board: &Board, roles: &Roles, options: &Options, compute: &Compute, watch: &Watch, prepare: Prepare,
 ) -> Result<Vec<Trial>, EditError> {
+    let count = board.footprints.len();
     let mut all: Vec<Trial> = Vec::new();
-    let is_large = board.footprints.len() > MANY;
-    for round in 0..if is_large { 1 } else { ROUNDS } {
-        let count = if is_large { 1 } else { options.count };
-        // If a small board is too tight, the next one is larger.
-        let room = options.room + 0.3 * round as f64;
+    let mut room = options.room;
+    for round in 0..if count > MANY { 1 } else { ROUNDS } {
+        let count = if count > MANY { 1 } else { options.count };
         let options = Options { seed: options.seed.wrapping_add(round), count, room, ..options.clone() };
         watch.begin("placing the parts");
         let search = || arrange(board, roles.clone(), &options, &|_| !watch.is_stopped());
@@ -83,10 +88,32 @@ pub fn place_and_route_with(
         if layouts.is_empty() {
             break;
         }
-        all.extend(try_with(board, layouts, compute, watch, prepare)?);
-        best_first(&mut all);
-        if all[0].left() == 0 || watch.is_stopped() {
+        let is_new = layouts.iter().all(|l| l.outline.is_some());
+        let size = |l: &Proposal| l.outline.map_or(0.0, |r| r.size().0 as f64 * r.size().1 as f64);
+        if all.first().is_some_and(|t| t.left() == 0 && size(&layouts[0]) > 0.97 * size(&t.proposal)) {
+            // Something else than the parts decides how large it is.
             break;
+        }
+        let mut found = try_with(board, layouts, compute, watch, prepare)?;
+        let is_complete = |all: &[Trial]| all.first().is_some_and(|t| t.left() == 0);
+        if is_complete(&all) {
+            // This was the try with a smaller board.
+            if !is_complete(&found) || found[0].cost() > WORSE * all[0].cost() {
+                break;
+            }
+            found.retain(|t| t.left() == 0);
+            all = found;
+        } else {
+            all.extend(found);
+            best_first(&mut all);
+        }
+        if watch.is_stopped() {
+            break;
+        }
+        match is_complete(&all) {
+            true if is_new && board.footprints.len() <= SHRINKS && room <= options.room => room *= SMALLER,
+            true => break,
+            false => room += 0.3,
         }
     }
     all.truncate(options.count.max(1));

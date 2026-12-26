@@ -129,9 +129,10 @@ fn wires(state: &State, i: usize, place: Place) -> f64 {
 
 /// The best free place of a part among all others, or `None` if there is no room for it. `mates` move
 /// along. Gives the whole change.
-pub fn best_spot(state: &mut State, i: usize, mates: &[u32], both_sides: bool) -> Option<Vec<(u32, Place)>> {
+pub fn best_spot(state: &mut State, i: usize, mates: &[u32]) -> Option<Vec<(u32, Place)>> {
     let own = state.places[i].pose & 4;
-    let poses: Vec<u8> = (0..8).filter(|p| both_sides || p & 4 == own).collect();
+    let may_flip = state.problem.parts[i].flip.is_some();
+    let poses: Vec<u8> = (0..8).filter(|p| may_flip || p & 4 == own).collect();
     let rate = |s: &State, place: Place| s.pulls_at(i, place) + wires(s, i, place);
     let near = free_places(state, i, mates, &poses, rate);
     let (old, overlap) = (state.places[i].at, state.cost.overlap);
@@ -152,9 +153,9 @@ pub fn best_spot(state: &mut State, i: usize, mates: &[u32], both_sides: bool) -
 }
 
 /// The free place where a pin of a part is nearest to a point.
-pub fn spot_near(state: &mut State, i: usize, pin: usize, target: Pt, both_sides: bool) -> Option<Place> {
+pub fn spot_near(state: &mut State, i: usize, pin: usize, target: Pt) -> Option<Place> {
     let own = state.places[i].pose & 4;
-    let poses: Vec<u8> = (0..8).filter(|p| both_sides || p & 4 == own).collect();
+    let poses: Vec<u8> = (0..8).filter(|p| p & 4 == own).collect();
     let shapes = &state.problem.parts[i].shapes;
     let rate = |s: &State, place: Place| {
         let at = shapes[place.pose as usize].pins[pin].at + place.at;
@@ -166,7 +167,7 @@ pub fn spot_near(state: &mut State, i: usize, pin: usize, target: Pt, both_sides
 
 /// Finds free places for the parts that are in the way or not on the board, the large ones first.
 /// Those that find none stay. Ends early when `goes_on` says so.
-pub fn make_legal(problem: &Problem, state: &mut State, both_sides: bool, goes_on: &dyn Fn() -> bool) {
+pub fn make_legal(problem: &Problem, state: &mut State, goes_on: &dyn Fn() -> bool) {
     for _ in 0..3 {
         if state.cost.is_legal() {
             return;
@@ -183,10 +184,10 @@ pub fn make_legal(problem: &Problem, state: &mut State, both_sides: bool, goes_o
                 continue;
             }
             let mates: Vec<u32> = problem.alike.mates(i).collect();
-            let mut change = best_spot(state, i, &mates, both_sides);
+            let mut change = best_spot(state, i, &mates);
             if change.is_none() && !mates.is_empty() {
                 // Rather not alike than in the way.
-                change = best_spot(state, i, &[], both_sides);
+                change = best_spot(state, i, &[]);
             }
             if let Some(change) = change {
                 state.try_places(&change);

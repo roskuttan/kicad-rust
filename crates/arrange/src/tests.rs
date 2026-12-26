@@ -169,7 +169,7 @@ fn undo_goes_back_exactly() {
 
 fn undo_goes_back_on(board: &Board) {
     let problem = Problem::new(board, Roles::of(board), &Options { both_sides: true, ..Options::default() });
-    let moves = Moves::new(&problem, true);
+    let moves = Moves::new(&problem);
     let mut random = Random::new(3);
     let mut now = State::new(&problem, anneal::scatter(&problem, &mut random));
     let mut change = Vec::new();
