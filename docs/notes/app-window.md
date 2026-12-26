@@ -5,7 +5,8 @@
 - State 2026-12-25 18:40 UTC: all of it is merged to main, no open branch or pull request. The ready program is main 262ef50 (136). Older ones laid tracks on new boards without the project's rules. Check boards made by the window with KiCad's `pcb drc`, not only with our own check.
 - To merge: pull request in kicad-rust, main merged in, `cargo test -p ecad-app` passes, then merge. Build for people: `cargo build --release -p ecad-app` with the usual profile, about 10 min, then try it under xvfb.
 - The window to choose a part (A) also finds blocks: kept ones, pages of this design, ready ones, and supplies such as `12V to 3.3V 1A` (`blocks::to_use`). They stand above the parts, but Enter takes the first part unless the words can only mean the block (`Deed::is_meant`).
-- Next: walk through import, print and variants for needless questions. Known: "Stop and keep these" keeps no tracks on boards with pairs, the cause is in `ecad-autoroute` (`with_pairs`).
+- A dropped folder or zip with one design and nothing else is brought over and opened at once, as a dropped file is. More designs, libraries (they stay for every project) or files we cannot read are shown first. Print and variants were looked at too: a key and Enter, nothing to take away.
+- Known: "Stop and keep these" keeps no tracks on boards with pairs, the cause is in `ecad-autoroute` (`with_pairs`).
 - Not done: pictures, several layers for an area, saving number rules in the project.
 - Recovery (`rescue.rs`): unsaved work is written 1.5 s after a change to `~/.local/state/ecad/unsaved/<program>/`, never into the project. A free lock there means a crash.
 - Preferences (like Blender's): limit on processor cores works, graphics cards are only listed. Choice of processor, card or both comes when the autorouter really uses a card: no choice that does nothing. Crate `ecad-compute`: `Compute` (thread pool), `Watch` (progress, stop); all long work uses it.

@@ -126,6 +126,7 @@ impl App {
 
     /// Takes what the threads have found or done.
     pub(crate) fn look_at_bringing(&mut self) {
+        let is_unsaved = self.is_unsaved();
         let Some(bringing) = &mut self.bringing else { return };
         let name = name_of(&bringing.source);
         match &bringing.state {
@@ -133,6 +134,13 @@ impl App {
                 Ok(Ok(plan)) if plan.is_empty() => {
                     self.bringing = None;
                     self.say_nothing_found(&name, &plan);
+                }
+                // One design is taken over as if its file was opened. More, or libraries that
+                // stay for every project, are worth a look first.
+                Ok(Ok(plan)) if is_simple(&plan) => {
+                    if let Some(bringing) = self.bringing.take() {
+                        self.begin_bringing(bringing, plan);
+                    }
                 }
                 Ok(Ok(plan)) => bringing.state = State::Found(Box::new(plan)),
                 Ok(Err(e)) => {
@@ -142,8 +150,17 @@ impl App {
                 Err(_) => {}
             },
             State::Working(_, coming) => match coming.try_recv() {
-                Ok(Ok(done)) => {
-                    bringing.state = State::Done(Box::new(done));
+                Ok(Ok(mut done)) => {
+                    // The page is only for what has more to say than the design itself.
+                    let only = only_project(&done).is_some() && says_nothing(&done);
+                    match done.designs.pop_if(|_| only && !is_unsaved) {
+                        Some((_, Ok(new))) => {
+                            self.bringing = None;
+                            self.leave(Next::Open(new.project.clone()));
+                            self.arrive(new);
+                        }
+                        _ => bringing.state = State::Done(Box::new(done)),
+                    }
                     // The own parts are read again with the new libraries.
                     self.shelves.forget();
                     self.chooser = None;
@@ -207,8 +224,11 @@ impl App {
             }
             State::Done(done) => {
                 let (open, no) = self.show_brought(window, &name, done);
-                close |= no || enter;
-                if let Some(file) = open {
+                close |= no;
+                // With one project there is only one thing to go on with.
+                let only = only_project(done).filter(|_| no || enter);
+                close |= enter;
+                if let Some(file) = open.or(only) {
                     // The page can be found again in the notes.
                     return self.leave(Next::Open(file));
                 }
@@ -309,6 +329,7 @@ impl App {
                 format!("Library {}: {n} a footprint that is in none of the libraries", l.name);
             notes.push(Note { text, is_bad: false });
         }
+        let yes = if only_project(done).is_some() { "Go on" } else { "Close" };
         let mut open = None;
         let list = |ui: &mut Ui, at: Area, place: Area| {
             let is_good = |d: &&_| -> bool { matches!(d, &&(_, Ok(_))) };
@@ -361,7 +382,7 @@ impl App {
             y - at.y
         };
         let (close, show) =
-            self.page(window, &title, &says, &notes, "Close", Some("Show the folder"), list);
+            self.page(window, &title, &says, &notes, yes, Some("Show the folder"), list);
         if show {
             self.requests.push(Request::Show(done.folder.clone()));
         }
@@ -424,6 +445,25 @@ impl App {
         });
         (yes, other)
     }
+}
+
+/// Whether there is one design and nothing else to say about the folder.
+fn is_simple(plan: &Plan) -> bool {
+    let has_rest = !plan.others.is_empty() || !plan.unreadable.is_empty();
+    plan.designs.len() == 1 && plan.libraries.is_empty() && !has_rest
+}
+
+/// The project, if one design was brought over and that went well.
+fn only_project(done: &Done) -> Option<PathBuf> {
+    match &done.designs[..] {
+        [(_, Ok(new))] => Some(new.project.clone()),
+        _ => None,
+    }
+}
+
+/// Whether nothing is to be told apart from the designs.
+fn says_nothing(done: &Done) -> bool {
+    done.libraries.is_empty() && done.library_error.is_none() && done.left.is_empty()
 }
 
 /// How well a design came over, in a line.
