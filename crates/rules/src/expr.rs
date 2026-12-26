@@ -218,6 +218,50 @@ impl Expr {
         }) || self.any(|e| e.place().is_some_and(|p| p.up > 0 || p.subject == Subject::Pair))
     }
 
+    /// Whether it asks for nothing but what a [`crate::sort::Sort`] holds, and the layer.
+    pub(crate) fn is_about_sorts(&self) -> bool {
+        use Function::*;
+        match self {
+            Expr::Number(..) | Expr::Text { .. } | Expr::Null | Expr::Layer | Expr::Item(_) => true,
+            Expr::Field(place, field) => {
+                let is_known = matches!(field, Field::Type | Field::NetClass | Field::Property(Property::PadType));
+                place.up == 0 && is_known
+            }
+            Expr::Call(place, f, args) => {
+                let is_known = match f {
+                    IsMicroVia | IsBlindVia | IsBuriedVia | IsBlindBuriedVia => true,
+                    HasNetclass | HasExactNetclass => args.iter().all(Expr::is_about_sorts),
+                    _ => false,
+                };
+                place.up == 0 && is_known
+            }
+            Expr::Not(x) => x.is_about_sorts(),
+            Expr::Binary(_, sides) => sides.0.is_about_sorts() && sides.1.is_about_sorts(),
+        }
+    }
+
+    /// Moves the cheap sides of `&&` and `||` to the front, which decide most cases. That can't
+    /// change an answer. Gives what the expression costs at most.
+    pub(crate) fn cheap_first(&mut self) -> u32 {
+        match self {
+            Expr::Number(..) | Expr::Text { .. } | Expr::Null | Expr::Layer | Expr::Item(_) => 0,
+            Expr::Field(..) => 1,
+            Expr::Call(_, f, args) => {
+                let own = if f.needs_shapes() { 100 } else { 3 };
+                own + args.iter_mut().map(Expr::cheap_first).sum::<u32>()
+            }
+            Expr::Not(x) => x.cheap_first(),
+            Expr::Binary(op, sides) => {
+                let (left, right) = &mut **sides;
+                let (l, r) = (left.cheap_first(), right.cheap_first());
+                if matches!(op, Op::And | Op::Or) && r < l {
+                    std::mem::swap(left, right);
+                }
+                l.max(r)
+            }
+        }
+    }
+
     pub fn place(&self) -> Option<Place> {
         match self {
             Expr::Item(p) | Expr::Field(p, _) | Expr::Call(p, _, _) => Some(*p),

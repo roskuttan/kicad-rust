@@ -4,7 +4,7 @@ use crate::item::Item;
 use ecad_board::{Footprint, Layer, LayerSet, Via};
 
 /// Which part of an item touches something.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Part {
     Copper,
     Hole,

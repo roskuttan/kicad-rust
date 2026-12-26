@@ -31,6 +31,7 @@ mod quantity;
 mod rule;
 mod settings;
 mod shapes;
+mod sort;
 mod teardrops;
 mod value;
 
