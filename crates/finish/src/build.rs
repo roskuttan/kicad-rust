@@ -2,7 +2,8 @@
 
 use crate::doubts::{About, Doubt, count, doubts};
 use crate::ready::{marked, ready};
-use ecad_arrange::{Options, place_and_route_with};
+use crate::smaller::{Heat, Swap, shrink};
+use ecad_arrange::{Form, fit, Options, Trial, place_and_route_with, smallest};
 use ecad_autoroute::route;
 use ecad_board::{Board, EditError};
 use ecad_compute::{Compute, Watch};
@@ -24,6 +25,8 @@ pub struct Built {
     pub doubts: Vec<Doubt>,
     /// How many copper layers a new board got and why.
     pub layers: Option<String>,
+    /// Parts that got a smaller package than the schematic says.
+    pub swaps: Vec<Swap>,
 }
 
 /// How a board is made, for those who want something else than usual.
@@ -34,8 +37,43 @@ pub struct Wish<'a> {
     pub anew: bool,
     /// How many copper layers a new board gets. `None` takes the best, see [`crate::stacks`].
     pub layers: Option<usize>,
+    pub how: How<'a>,
     /// Gets to see the board now and then on its way. May be called by several threads at once.
     pub show: &'a (dyn Fn(&Board) + Sync),
+}
+
+/// What a new board is like that nobody drew an edge for.
+#[derive(Clone, Copy, Default)]
+pub struct How<'a> {
+    pub form: Form,
+    /// As small as everything still fits and gets connected.
+    pub small: bool,
+    /// Only boards smaller than so many square millimetres are of use, if it is to be small.
+    pub below: Option<f64>,
+    /// Parts may go to both sides.
+    pub both_sides: bool,
+    /// The parts get more room and hot ones keep away from each other.
+    pub cool: bool,
+    /// Resistors and capacitors get the smallest package that does, by the heat they make.
+    pub(crate) swaps: Option<&'a Heat>,
+}
+
+/// How much larger than its parts a board is that is to stay cool, and how much more warmth matters.
+const COOL: (f64, f64) = (2.6, 5.0);
+/// Where the search for the smallest board begins.
+const SMALL: f64 = 1.5;
+
+impl How<'_> {
+    fn options(&self) -> Options {
+        let usual = Options::default();
+        let room = match (self.small, self.cool) {
+            (true, _) => SMALL,
+            (_, true) => COOL.0,
+            _ => usual.room,
+        };
+        let warmth = if self.cool { COOL.1 } else { usual.warmth };
+        Options { form: self.form, both_sides: self.both_sides, room, warmth, ..usual }
+    }
 }
 
 /// Puts all parts of a schematic on a board and connects them. On a board that has parts already,
@@ -48,7 +86,7 @@ pub fn build(
     compute: &Compute,
     watch: &Watch,
 ) -> Result<Built, EditError> {
-    let wish = Wish { update: &ecad_update::Options::default(), anew: false, layers: None, show: &|_| {} };
+    let wish = Wish { update: &ecad_update::Options::default(), anew: false, layers: None, how: How::default(), show: &|_| {} };
     build_with(design, board, libraries, wish, compute, watch)
 }
 
@@ -67,11 +105,12 @@ pub fn build_with(
     if wish.anew {
         there.clear();
     }
-    let components = design.components(&Nets::new(design), Audience::Board);
+    let mut components = design.components(&Nets::new(design), Audience::Board);
+    let swaps = wish.how.swaps.map_or_else(Vec::new, |heat| shrink(&mut components, libraries, heat));
     let variants = design.variants();
     let update = ecad_update::apply(&mut board, &components, &variants, libraries, wish.update)?;
 
-    let mut layers = None;
+    let (mut layers, mut tight) = (None, None);
     let nodes = board.footprints.iter().map(|f| f.node);
     let new: HashSet<NodeId> = nodes.filter(|n| !there.contains(n)).collect();
     if !new.is_empty() {
@@ -83,13 +122,28 @@ pub fn build_with(
             (wish.show)(b);
             Ok(())
         };
-        let options = Options { only, ..Options::default() };
-        let found = place_and_route_with(&ready.board, &ready.roles, &options, compute, watch, &with_ground)?;
+        let options = Options { only, ..wish.how.options() };
+        let found: Vec<Trial> = if wish.how.small && there.is_empty() {
+            let below = wish.how.below;
+            smallest(&ready.board, &ready.roles, &options, below, compute, watch, &with_ground)?.into_iter().collect()
+        } else {
+            place_and_route_with(&ready.board, &ready.roles, &options, compute, watch, &with_ground)?
+        };
+        if found.is_empty() && wish.how.small {
+            let text = "No smaller board got a place for everything and all connections".to_owned();
+            let doubts = vec![Doubt { about: About::Outline, text, nodes: Vec::new() }];
+            return Ok(Built { board: ready.board, update, doubts, layers: ready.layers, swaps });
+        }
         board = match found.first() {
             Some(best) => best.finished()?,
             None => ready.board.clone(),
         };
         layers = ready.layers.clone();
+        if found.first().is_some_and(|f| !f.proposal.no_room.is_empty()) {
+            watch.begin("finding out what would fit");
+            let look = || fit(&ready.board, &ready.roles, &options, &|_| !watch.is_stopped());
+            tight = compute.pool.install(look).filter(|f| !f.is_good());
+        }
         (wish.show)(&board);
     }
     if board.footprints.iter().any(|f| !f.pads.is_empty()) {
@@ -112,8 +166,11 @@ pub fn build_with(
         let text = format!("{n} not on the board: {}", missing.join(", "));
         all.push(Doubt { about: About::Schematic, text, nodes: Vec::new() });
     }
+    if let Some(fit) = tight {
+        all.push(Doubt { about: About::Outline, text: fit.text(), nodes: Vec::new() });
+    }
     all.extend(doubts(&board, false));
-    Ok(Built { board, update, doubts: all, layers })
+    Ok(Built { board, update, doubts: all, layers, swaps })
 }
 
 /// Parts for which there was no footprint.
