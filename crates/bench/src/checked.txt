@@ -1,0 +1,5 @@
+# Chips whose figures here were compared with a data sheet, line by line. All others have typical
+# figures from memory, and the app says that they weren't checked.
+#
+# NAMES, as the starts of names (`#` is a digit) | WHOSE SHEET, and its number or date | WHAT was compared
+ULN2003A ULQ2003A MC1413 NCV1413 | onsemi ULN2003A/D, June 2025 | what the outputs lose, input current, delay

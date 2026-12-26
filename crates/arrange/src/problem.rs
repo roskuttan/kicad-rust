@@ -160,6 +160,8 @@ pub struct Problem {
     pub has_no_outline: bool,
     /// Nothing at all of an outline was drawn, so this can become it.
     pub new_outline: Option<Outline>,
+    /// How far a new board reaches around its parts, once they have their places. What is left over is cut off.
+    pub margin: Option<Nm>,
 }
 
 fn weight(kind: BondKind) -> f64 {
@@ -793,6 +795,8 @@ impl Problem {
             staying: 0.0,
             has_no_outline,
             new_outline,
+            // A board that is to stay cool keeps its room.
+            margin: (options.warmth <= 1.0).then_some(if options.tight { 0 } else { crate::frame::MARGIN }),
         };
         problem.add_pulls();
         // One part alone goes where it was asked to.

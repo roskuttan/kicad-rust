@@ -3,7 +3,7 @@
 use crate::doubts::{About, Doubt, count, doubts};
 use crate::ready::{marked, ready};
 use crate::smaller::{Heat, Swap, shrink};
-use ecad_arrange::{Form, fit, Options, Trial, place_and_route_with, smallest};
+use ecad_arrange::{Form, Options, Trial, fit, place_and_route_with, place_art, smallest};
 use ecad_autoroute::route;
 use ecad_board::{Board, EditError};
 use ecad_classes::Plan;
@@ -117,10 +117,15 @@ pub fn build_with(
     let (mut layers, mut tight, mut signals) = (None, None, Plan::default());
     let nodes = board.footprints.iter().map(|f| f.node);
     let new: HashSet<NodeId> = nodes.filter(|n| !there.contains(n)).collect();
+    let mut printed = new.clone();
     if !new.is_empty() {
         (wish.show)(&board);
         let only = (!there.is_empty()).then_some(new);
         let ready = ready(board, &Drawn::of(design), there.is_empty(), wish.layers)?;
+        if there.is_empty() {
+            // With other layers it is a new file.
+            printed = ready.board.footprints.iter().map(|f| f.node).collect();
+        }
         let with_ground = |b: &mut Board| {
             ready.add_ground(b)?;
             (wish.show)(b);
@@ -162,6 +167,7 @@ pub fn build_with(
     if !board.zones.is_empty() {
         crate::spokes::mend(&mut board)?;
     }
+    let homeless = place_art(&mut board, &printed)?;
 
     watch.begin("checking the board");
     let missing = missing_parts(&update);
@@ -173,6 +179,12 @@ pub fn build_with(
     }
     if let Some(fit) = tight {
         all.push(Doubt { about: About::Outline, text: fit.text(), nodes: Vec::new() });
+    }
+    if !homeless.is_empty() {
+        let of = |n: &NodeId| board.footprints.iter().find(|f| f.node == *n).map(|f| f.reference().to_owned());
+        let names: Vec<String> = homeless.iter().filter_map(of).collect();
+        let text = format!("There is no free place to print {}, so it lies where the schematic left it", names.join(", "));
+        all.push(Doubt { about: About::Outline, text, nodes: homeless });
     }
     all.extend(doubts(&board, false));
     Ok(Built { board, update, doubts: all, layers, signals, swaps })

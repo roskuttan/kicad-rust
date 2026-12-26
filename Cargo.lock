@@ -671,6 +671,7 @@ dependencies = [
  "ecad-board",
  "ecad-compute",
  "ecad-congest",
+ "ecad-connect",
  "ecad-edit",
  "ecad-geom",
  "ecad-intent",
@@ -681,6 +682,7 @@ dependencies = [
  "ecad-sexpr",
  "ecad-shape",
  "ecad-space",
+ "ecad-tune",
  "rayon",
 ]
 
