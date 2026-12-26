@@ -253,7 +253,8 @@ fn likeness(live: &Live, names: &Names) {
     let marks = live.marks();
     for (like, words) in [
         (Likeness::Program, "Run their real program"),
-        (Likeness::Sheet, "Work by their data sheet"),
+        (Likeness::Sheet, "Work by their data sheet, compared with it"),
+        (Likeness::Typical, "Work by their data sheet, with typical values that nobody has checked"),
         (Likeness::Near, "Approximated"),
         (Likeness::Not, "Not simulated"),
     ] {
