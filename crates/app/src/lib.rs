@@ -19,6 +19,7 @@ pub mod change;
 pub mod checks;
 mod clashes;
 mod clip;
+pub mod colors;
 mod compare;
 mod course;
 mod create;

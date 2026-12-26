@@ -9,6 +9,9 @@
 
 - `ecad_antenna::coils` finds coils for NFC, `ecad_fields::Coil` calculates them. They are far smaller than the wave (22 m), so no wave is followed: each track is cut into strips, and the current spreads among them by what they induce in each other (Neumann's integral). Copper nearby is a grid of whirls of current. Half a second for a coil.
 
+- How well it radiates: a box around the antenna gathers the fields (`Run::listen`), and `ecad-fields/src/far.rs` turns them into the waves far away. That gives the gain and which part of the power goes out. The words are in `radiates`.
+- `--harmonics` runs a second model from 1.9 to 3.1 times the band and says what the chip may send there (FCC 15.205 and 15.247, EN 300 328). Only for 902 to 928 and 2400 to 2483.5 MHz.
+
 ## In the window
 F12 or "Network analyzer" (`crates/app/src/analyzer.rs`, `smith.rs`). It lists the antennas it finds and measures the first one. A click on a pad measures that pad, and a second one with Shift the way between both. The band is a guess unless a name tells it, so another one is a click away. A `.s1p` or `.s2p` file dropped on the window is laid over it as dots; the maker's file of a bought antenna has a button of its own.
 - The words are those of the command: both take them from `crates/vna/src/words.rs` and `coil.rs`. Change them there.
@@ -31,6 +34,7 @@ F12 or "Network analyzer" (`crates/app/src/analyzer.rs`, `smith.rs`). It lists t
 
 ## Checked
 - A box of copper rings within 0.03 % of the formula. A strip half a wave long rings 0.3 to 0.7 % below the answer of Hallén's equation, with a resistance within 1 %.
+- A dipole of half a wave sends out 0.99 of what goes in, 1.63 times as strong as evenly to all sides; the book says 1.64.
 - The patch of Sheen and others (1990), measured at 7.6 and 18.3 GHz: 7.59 and 18.35 GHz.
 - The meandered antenna of Cypress (AN91445), measured on three sizes of ground: 2.9 % and 0.4 % too low, 2.3 % too high. As a KiCad board through the whole way of `ecad vna`: 2.7 % too low.
 - The inverted F of the same note, where the size of the ground is not given: 2 to 5 % too high.
@@ -42,7 +46,7 @@ F12 or "Network analyzer" (`crates/app/src/analyzer.rs`, `smith.rs`). It lists t
 - Parts that match: against the formulas for an L of two parts.
 
 ## Not in it
-How well the antenna radiates (its efficiency and gain), the solder mask (it makes everything ring a little lower), and parts and shields near the antenna. Of coils: ferrite, how far away they are read, and the readers' matching to 50 ohms.
+The solder mask (it makes everything ring a little lower), and parts and shields near the antenna. Of coils: ferrite, how far away they are read, and the readers' matching to 50 ohms.
 
 ## Good to know
 - The time goes into memory, not into arithmetic: about 300 million cells a second on four cores, 15 to 25 s for an antenna at 2.4 GHz. Wider vectors do not help.

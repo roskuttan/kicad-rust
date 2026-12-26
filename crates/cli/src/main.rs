@@ -8,7 +8,9 @@ mod drag;
 mod draw;
 mod drc;
 mod erc;
+mod edge;
 mod eye;
+mod noise;
 mod vna;
 mod fab;
 mod fanout;
@@ -71,6 +73,7 @@ ecad: tools for KiCad boards and schematics
       --replace                 even if there are such files already
   ecad draw FILE PICTURE.png    draw a board or a page of a schematic
       --back  --page NUMBER  --width PIXELS  --at X Y WIDTH_IN_MM
+      --colors NAME             dark, light, contrast or kicad, or a colour file of KiCad (.json)
   ecad print FILE OUT.pdf       all pages of a schematic, or all layers of a board in true size
       or OUT.svg                a file for each page or layer
       --page N                  only this page of a schematic
@@ -103,8 +106,8 @@ ecad: tools for KiCad boards and schematics
       pull J1  plug J1          a cable or battery
       say \"text\\n\"           type something to the serial port of the processor
       wait 0.2                  so many seconds between the steps
-      --program [U1=]FILE.hex   the program of an ATmega328P, or .elf. Without it, the newest one
-                                near the board is taken
+      --program [U1=]FILE.hex   the program of a processor (ATmega328P, STM32F103, ESP32-C6), also
+                                .elf or .bin. Without it, the newest one near the board is taken
       --watch A,B               only these nets; --table FILE.csv: save what they do
       --netlist                 write the netlist for SPICE
   ecad erc SCHEMATIC            find electrical mistakes
@@ -161,6 +164,14 @@ ecad: tools for KiCad boards and schematics
       --footprint LIBRARY:NAME  instead of a package
       --small-pads  --large-pads  --description TEXT  --keywords WORDS  --datasheet LINK
       --reference LETTER  --replace  --to FOLDER
+  ecad parts packs              packs of parts outside of the program. The search finds their parts,
+                                and only what you take of them is loaded
+      add ADDRESS...            https://... or a file; again for a newer one
+      load NAME...              all of a pack, to work without a network
+      remove NAME...
+  ecad parts share FILE.pack --licence CC0-1.0
+                                make a pack of your own parts for others, 3D files included
+      --name TEXT  --credits TEXT  --library NAME ...  --from FOLDER
   ecad make SCHEMATIC           the whole way: a board with all parts placed and connected, checked,
                                 and the files for the factory
       -o BOARD  --to FOLDER     other places for them
@@ -196,10 +207,16 @@ ecad: tools for KiCad boards and schematics
                                 and which lines have to be equally long
       --set                     write it as net classes, tuning profiles and rules
       --all                     also signals that somebody chose a net class for
+  ecad edge BOARD [NET...]      how clocks and other plain logic arrive: how late, how much they ring, and which
+                                resistor calms them
+      --rise NS --ohms OHMS     how steep and how strong the chip that sends is, if known
   ecad eye BOARD [NET...]       what each receiver sees of the fast signals, whether that is enough,
                                 and what would make it better
       --speed GBIT              other than the usual speed of each kind, in Gbit/s
       --all                     each way, not only those that are too bad
+  ecad noise BOARD [NET=MHZ...] which signals and regulators a test house would hear, with which cable, against
+                                FCC and CE limits, and what makes them quieter. An estimate, never a pass
+      --all                     each of them, not only the ten loudest
   ecad vna BOARD                what a network analyzer would see of the antennas made of copper, and which
                                 small parts match them to 50 ohms; about 20 seconds for each.
                                 Of coils for NFC: henries, losses, and the capacitor that tunes them
@@ -212,6 +229,7 @@ ecad: tools for KiCad boards and schematics
       --chip PF                 the capacitor inside the chip of a coil
       --case MM                 a plastic lid so far above the board
       --tolerances              also with insulation that is 5 % off
+      --harmonics               how well it sends the overtones of the chip, against FCC and CE limits
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board, or make it if there is none
       --delete-extra  --by-reference  --keep-footprints  --locked-too
@@ -377,7 +395,9 @@ fn main() -> ExitCode {
         ["layouts", schematic, options @ ..] => layouts::run(schematic, options),
         ["layers", path, options @ ..] => layers::run(path, options),
         ["signals", board, options @ ..] => signals::run(board, options),
+        ["edge", board, options @ ..] => edge::run(board, options),
         ["eye", board, options @ ..] => eye::run(board, options),
+        ["noise", board, options @ ..] => noise::run(board, options),
         ["vna", board, options @ ..] => vna::run(board, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),

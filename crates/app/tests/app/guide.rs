@@ -355,8 +355,8 @@ fn everything_on_the_start_screen_can_be_reached_with_keys() {
         }
         stops += 1;
     }
-    // New, open, a folder, back, tools one may know, preferences, and the courses.
-    assert_eq!(stops, 4 + Origin::ALL.len() + 1 + ecad_guide::courses().len());
+    // New, open, a folder, back, tools one may know, colours, preferences, and the courses.
+    assert_eq!(stops, 4 + Origin::ALL.len() + 2 + ecad_guide::courses().len());
 
     // From "Open" to the right is the first course.
     p.presses(Key::Down);

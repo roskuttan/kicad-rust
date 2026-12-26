@@ -73,6 +73,12 @@ impl Words {
     }
 }
 
+/// Whether a net is a clock by its name, also one of a slow bus.
+pub fn is_clock(name: &str) -> bool {
+    let words = Words::of_net(name);
+    words.is_clock() || words.any(&["SCK", "BCK", "SCKL"])
+}
+
 /// The name without what tells the two lines of a pair apart, the partner's name, and whether it
 /// is the positive line. Knows more spellings than KiCad does.
 pub fn pair_name(name: &str) -> Option<(String, String, bool)> {

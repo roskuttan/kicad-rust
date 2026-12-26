@@ -726,16 +726,22 @@ impl App {
 
         let first = rest.cut_top((rest.h * 0.54).floor());
         rest.cut_top(10.0);
-        for place in [first, rest] {
-            self.ui.frame(place, theme::SMALL_RADIUS, theme::FIELD, theme::PANEL_EDGE);
+        for (place, back) in [(first, theme::PAGE), (rest, theme::BOARD)] {
+            self.ui.frame(place, theme::SMALL_RADIUS, back, theme::PANEL_EDGE);
         }
+        let on = |back| text(theme::BODY, theme::QUIET.on(back));
         new.frame = first.inset(12.0, 12.0);
         if new.result.symbol.is_none() {
-            self.ui.text(first, Side::Center, "The symbol appears here", quiet);
+            self.ui.text(first, Side::Center, "The symbol appears here", on(theme::PAGE));
         }
         match &new.result.footprint {
             Some(made) => footprint(&mut self.ui, made, rest),
-            None => drop(self.ui.text(rest, Side::Center, "The footprint appears here", quiet)),
+            None => drop(self.ui.text(
+                rest,
+                Side::Center,
+                "The footprint appears here",
+                on(theme::BOARD),
+            )),
         }
     }
 

@@ -12,7 +12,7 @@ mod tester;
 mod zip;
 
 pub use assembly::{Assembly, assembly};
-pub use bom::parts_list;
+pub use bom::{parts_list, without_order_number};
 pub use drill::{DrillRun, DrillTool, Zeros, drill_runs, report};
 pub use excellon::{ExcellonOptions, excellon};
 pub use gerber::{

@@ -135,6 +135,7 @@ impl Shell {
         let mut app = App::new([config.width, config.height], window.scale_factor(), wake);
         app.recent = recent::load();
         app.depth.folder = crate::space::models_folder();
+        app.color_places = crate::colors::Places::here();
         app.set_prefs(prefs::load());
         film::ask_system(app.wants_calm.clone());
         app.kept = Kept::load();
@@ -230,7 +231,7 @@ impl Open {
                 Request::ChooseProgram(folder) => {
                     let dialog = rfd::AsyncFileDialog::new()
                         .set_title("The program of the processor")
-                        .add_filter("Programs", &["hex", "elf", "ihex", "HEX", "ELF"]);
+                        .add_filter("Programs", &["hex", "elf", "bin", "ihex", "HEX", "ELF", "BIN"]);
                     let dialog = match folder {
                         Some(folder) => dialog.set_directory(folder),
                         None => dialog,
@@ -258,6 +259,12 @@ impl Open {
                         Some(folder) => dialog.set_directory(folder),
                         None => dialog,
                     };
+                    self.ask(proxy, dialog, false);
+                }
+                Request::ChooseColors => {
+                    let dialog = rfd::AsyncFileDialog::new()
+                        .set_title("A colour file of KiCad")
+                        .add_filter("Colour files", &["json", "JSON"]);
                     self.ask(proxy, dialog, false);
                 }
                 Request::ChooseScript(folder) => {

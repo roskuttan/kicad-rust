@@ -23,6 +23,9 @@ const NO_WAY_BACK: f64 = 10.0;
 /// The impedance and speed of the way inside of a package, in ohms and picoseconds per millimetre.
 const INSIDE: (f64, f64) = (50.0, 7.0);
 
+/// A track without a plane, in ohms and seconds per millimetre.
+pub(crate) const NO_PLANE: (f64, f64) = (90.0, 5e-12);
+
 /// A pad of a chip or connector that a signal can come from or go to.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct End {
@@ -106,7 +109,7 @@ impl Channel {
             let Some(kind) = kind else {
                 // Better a line that is only about right than none.
                 unknown += s.length;
-                near.iter().zip(&far).for_each(|(&a, &b)| network.ideal(90.0, s.length * 5e-12, a, b));
+                near.iter().zip(&far).for_each(|(&a, &b)| network.ideal(NO_PLANE.0, s.length * NO_PLANE.1, a, b));
                 stretches.push(None);
                 continue;
             };

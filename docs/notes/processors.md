@@ -5,10 +5,11 @@ Goal: the running board (F11, `ecad live`) runs the real, compiled program of it
 ## State
 - Crate `ecad-mcu`: `Avr`, an ATmega328P, 168, 88 or 48. All instructions with their cycles, pins with weak resistors, timers 0 to 2 with their waves, serial port, SPI and I²C as the one that gives the clock, converter, EEPROM, watchdog, sleep, interrupts of pins. `load.rs` reads Intel HEX, ELF and plain bytes. Nothing in it knows of circuits.
 - `Arm` in the same crate: an STM32F103, F101 or F102 up to 128 KB. Cortex-M3 with all instructions, interrupts by priority and faults (`arm/`), and around it (`arm/stm32/`) the clocks with quartz and PLL, ports with their remapping, timers 1 to 4 (waves, capture, encoders), serial ports, SPI, I²C as the one that gives the clock, converters, DMA, edges at pins, watchdog, checksum.
+- `Esp`: an ESP32-C6, see [esp32](esp32.md).
 - `chip.rs`: `Chip::of(name)` finds either, with its pins, `Facts` (resistances, thresholds) and `start(&firmware, quartz)`, which gives a `Core`. All times of a `Core` are in seconds, as an STM32 changes its clock while it runs. A new family is added there, and the board needs nothing new.
 - `crates/bench/src/live/brain.rs` joins it to the circuit. `Live::processors()`, `.load(part, &firmware)`, `.said(part)`, `.say(part, bytes)`.
 - Command: `ecad live BOARD [--program [U1=]FILE] say "text\n" ...`. Examples `avr` and `arm` of `ecad-mcu` run a program without a board.
-- Window (`crates/app/src/live/programs.rs`): the newest `.hex` or `.elf` in the folder of the project is taken by itself (`programs_near`), any other is dropped on the window or chosen. The file is looked at each second, so a new build starts by itself. The list shows what the processor says and has a field to type to it.
+- Window (`crates/app/src/live/programs.rs`): the newest `.hex`, `.elf` or `.bin` in the folder of the project is taken by itself (`programs_near`), any other is dropped on the window or chosen. The file is looked at each second, so a new build starts by itself. The list shows what the processor says and has a field to type to it.
 
 ## How it works
 - `Avr::run(until)` stops when a pin that is joined to something changes, or when it has to know a voltage (`Stop::Sample`, answered by `give`). So it runs ahead of the circuit, which then steps up to that moment. If an input crosses its threshold before that, the processor goes back to a copy of itself (3 KB, an STM32 about 25) and comes again up to the crossing.
@@ -40,4 +41,4 @@ Goal: the running board (F11, `ecad live`) runs the real, compiled program of it
 - Boards that carry a ready module (Arduino Nano, Pro Mini) don't run it yet.
 
 ## Next
-More chips around them, see [devices](devices.md). Then other families: STM32F4 and G0 (the core is there, F4 needs floating point), RP2040 (two cores, its own small machines at the pins), nRF52, ATtiny, ATmega2560 and 32U4, ESP32. Ready modules (Arduino Nano, Blue Pill).
+More chips around them, see [devices](devices.md). Then other families: STM32F4 and G0 (the core is there, F4 needs floating point), RP2040 (two cores, its own small machines at the pins), nRF52, ATtiny, ATmega2560 and 32U4. Ready modules (Arduino Nano, Blue Pill).

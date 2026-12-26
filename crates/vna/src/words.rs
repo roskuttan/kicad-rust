@@ -2,8 +2,11 @@
 
 use crate::fit::Part;
 use crate::setup::Radio;
+use ecad_antenna::Far;
 use ecad_board::Board;
+use ecad_noise::limits;
 use ecad_sim::Complex;
+use ecad_wave::Touchstone;
 
 /// How far the calculated frequency of an antenna was off from published, measured ones.
 pub const OFF: &str = "0.4 to 5 %, and 12 % on a board only 0.4 mm thick";
@@ -67,4 +70,47 @@ impl Radio {
         let why = format!("in the middle of the band the antenna is {}, and the line wants 50", ohms(own));
         Advice::Fixes { list, has_places: !self.fitted.is_empty(), why }
     }
+}
+
+/// How much of the power goes out into the air, of that which gets in. `seen` is what comes back.
+pub fn radiates(far: &Far, seen: &Touchstone) -> String {
+    let back = seen.at(far.hertz).map_or(0.0, |s| s.at(0, 0).magnitude().powi(2));
+    let entered = 1.0 - back.min(0.99);
+    format!(
+        "Of what gets in, {:.0} % go out into the air and the rest warms the board; {:+.1} dBi in the strongest direction",
+        (far.out / entered * 100.0).min(100.0),
+        10.0 * (far.gain / entered).max(1e-9).log10(),
+    )
+}
+
+/// How well an antenna sends its frequency two and three times over, and so how weak a chip has to be there.
+/// `far` holds both, `band` is what the radio is for.
+pub fn overtones(far: &[Far], band: [f64; 2]) -> Vec<String> {
+    // 47 CFR 15.247 and EN 300 328 are for these bands only.
+    let is_wifi = band[0] >= 2400e6 && band[1] <= 2483.5e6;
+    let is_fcc = is_wifi || band[0] >= 902e6 && band[1] <= 928e6;
+    let mut out = Vec::new();
+    for (f, times) in far.iter().zip([2.0, 3.0]) {
+        let gain = 10.0 * f.gain.max(1e-9).log10();
+        out.push(format!("{:.2} GHz: {gain:+.1} dBi as it is, without the parts that match it", f.hertz / 1e9));
+        if is_fcc {
+            let is_free = limits::is_kept_free(band[0] * times, band[1] * times);
+            out.push(match is_free.then(|| limits::Rule::Fcc.at(f.hertz)).flatten() {
+                Some(most) => {
+                    let most = limits::power(most);
+                    let chip = most - gain;
+                    format!("  FCC 15.205 keeps this band free: {most:.1} dBm may go out on average, so the chip may give {chip:.0} dBm")
+                }
+                None => "  FCC 15.247: at least 20 dB below the signal itself".to_owned(),
+            });
+        }
+        if is_wifi {
+            out.push(format!("  EN 300 328: -30 dBm may go out, so the chip may give {:.0} dBm", -30.0 - gain));
+        }
+    }
+    if !is_fcc {
+        out.push("What is allowed there depends on the band and the country; no limit is built in for this one yet".to_owned());
+    }
+    out.push("What your chip gives is in its data sheet. If that is more, a low-pass between chip and antenna helps.".to_owned());
+    out
 }
