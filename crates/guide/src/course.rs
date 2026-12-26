@@ -177,9 +177,10 @@ impl<'a> Facts<'a> {
     /// The nets that this part is on together with an end that is not its own.
     fn nets_at(&self, reference: &str, end: &str) -> Vec<usize> {
         let all = self.nets.map_or(&[][..], |n| &n.all).iter().enumerate();
+        let others = |on: Vec<&str>| on.is_empty() || on.iter().any(|r| *r != reference);
         let is_it = |net: &Net| {
-            net.nodes.iter().any(|n| n.reference == reference)
-                && self.on(net, end).is_some_and(|on| on.is_empty() || on.iter().any(|r| *r != reference))
+            let has_part = net.nodes.iter().any(|n| n.reference == reference);
+            has_part && self.on(net, end).is_some_and(others)
         };
         all.filter(|(_, n)| is_it(n)).map(|(i, _)| i).collect()
     }
@@ -353,8 +354,10 @@ impl Course {
             let Goal::Joined(a, b) = goal else { return None };
             let (from, to) = (ends(design, nets, a), ends(design, nets, b));
             let pairs = from.iter().flat_map(|a| to.iter().map(move |b| (a, b)));
+            let is_joined = |a: &End, b: &End| a.net.is_some() && a.net == b.net;
             let new = pairs.filter(|(a, b)| {
-                is_new(a) && is_new(b) && a.sheet == b.sheet && a.part != b.part && (a.net.is_none() || a.net != b.net)
+                let are_two = a.part != b.part && !is_joined(a, b);
+                is_new(a) && is_new(b) && a.sheet == b.sheet && are_two
             });
             let (a, b) = new.min_by_key(|(a, b)| {
                 (a.is_used as u8 + b.is_used as u8, a.turn + b.turn, far(a, b))

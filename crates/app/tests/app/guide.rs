@@ -130,7 +130,9 @@ fn a_course_begins_in_a_project_of_its_own_and_goes_on_there() {
     opens(&mut p);
     assert_eq!(p.doc().path, file);
     assert_eq!(p.app.kept.courses.len(), 1);
-    std::fs::remove_dir_all(&home).unwrap();
+    // Work in the background may still write there.
+    drop(p);
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// Does what each task asks for by its button and by what is marked on the page, as a beginner
