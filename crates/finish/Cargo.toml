@@ -13,6 +13,7 @@ ecad-board.workspace = true
 ecad-compute.workspace = true
 ecad-connect.workspace = true
 ecad-drc.workspace = true
+ecad-edit.workspace = true
 ecad-fab.workspace = true
 ecad-fill.workspace = true
 ecad-geom.workspace = true
@@ -30,7 +31,9 @@ rayon.workspace = true
 
 [dev-dependencies]
 ecad-advice.workspace = true
+ecad-bench.workspace = true
 ecad-guide.workspace = true
+ecad-heat.workspace = true
 
 [lints]
 workspace = true

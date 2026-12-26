@@ -518,3 +518,33 @@ fn capacitors_go_under_a_field_of_pins() {
     // With two layers the tracks from the pins need the room on the back.
     assert_eq!(count_under(""), 0);
 }
+
+#[test]
+fn a_sensor_keeps_away_from_what_gets_hot() {
+    let part = |lib: &str, name: &str, value: &str, at: &str, more: &str, pins: [(&str, &str); 2]| {
+        let pads: String = pins.iter().enumerate().map(|(i, (net, function))| format!(
+            r#"(pad "{}" smd rect (at {} 0) (size 1 1.5) (layers "F.Cu") (net "{net}") (pinfunction "{function}"))"#, i + 1, i as f64 * 3.0 - 1.5,
+        )).collect();
+        format!(
+            r#"(footprint "{lib}" {more} (layer "F.Cu") (at {at}) (property "Reference" "{name}" (at 0 0) (layer "F.SilkS")) (property "Value" "{value}" (at 0 0) (layer "F.Fab"))
+            (fp_rect (start -2.5 -1.5) (end 2.5 1.5) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd")) {pads})"#
+        )
+    };
+    let away = |value: &str, seed: u64| {
+        let mut board = Board::parse(format!(
+            r#"(kicad_pcb (version 20260206) (generator "x") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+            (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts")) {} {} {})"#,
+            part("Connector_JST:Conn", "J1", "5V", "30 20", "(locked yes)", [("+5V", "+5V"), ("GND", "GND")]),
+            part("Resistor_SMD:R_2512", "R1", value, "5 5", "", [("+5V", ""), ("GND", "")]),
+            part("Package_TO_SOT_SMD:SOT-23", "U1", "TMP102", "6 6", "", [("+5V", "VCC"), ("GND", "GND")]),
+        )).unwrap();
+        let found = arrange(&board, Roles::of(&board), &Options { count: 1, seed, ..Options::default() }, &|_| true);
+        let why = &found[0].moves.iter().find(|m| m.reference == "U1").unwrap().reason;
+        assert_eq!(why.contains("away from R1"), value == "22", "{why}");
+        board.edit("Place", |e| found[0].apply(e)).unwrap();
+        place(&board, "R1").0.distance(place(&board, "U1").0) / f64::from(MM)
+    };
+    // 1.1 W, and nothing worth mentioning.
+    let (hot, cold) = (away("22", 1), away("100k", 1));
+    assert!(hot > 15.0 && hot > 2.0 * cold, "{hot} {cold}");
+}

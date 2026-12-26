@@ -26,6 +26,7 @@ pub mod anneal;
 pub mod cover;
 pub mod edge;
 pub mod frame;
+pub mod heat;
 pub mod labels;
 pub mod measure;
 pub mod moves;
