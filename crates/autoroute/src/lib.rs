@@ -28,6 +28,7 @@ pub mod own;
 pub mod pairs;
 pub mod plane;
 pub mod price;
+pub mod quiet;
 pub mod polish;
 pub mod real;
 pub mod route;
@@ -35,6 +36,7 @@ pub mod search;
 pub mod shadow;
 pub mod solid;
 pub mod split;
+pub mod stitch;
 pub mod task;
 pub mod tidy;
 pub mod widen;
@@ -53,7 +55,7 @@ use std::sync::Arc;
 use crate::pairs::Link;
 use crate::route::{Effort, Router};
 use crate::task::{Task, ViaSize};
-use crate::wishes::Wishes;
+use crate::wishes::{Before, Wishes};
 
 /// What came out of routing a board.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -67,6 +69,8 @@ pub struct Outcome {
     pub notes: Vec<String>,
     /// Whether [`route_soon`] stopped looking for ways that may be there.
     pub is_cut_short: bool,
+    /// How many of the vias join the ground areas of several layers. They are the last ones.
+    pub ground_vias: usize,
 }
 
 /// A connection that could not be made: the two places that are closest to each other.
@@ -104,18 +108,8 @@ impl Open {
 /// `watch` counts connections. If it is stopped, this gives what is good so far. Wishes that the board's
 /// project holds are kept.
 pub fn route(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> Outcome {
-    route_board(board, rules, compute, watch, false)
-}
-
-/// The same, but it soon stops looking for the last connections on boards with gaps through all layers,
-/// where a net often has no way at all and each try takes long. Good for a first look at several layouts.
-pub fn route_soon(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> Outcome {
-    route_board(board, rules, compute, watch, true)
-}
-
-fn route_board(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch, is_short: bool) -> Outcome {
     let (wishes, wrong) = Wishes::of(board);
-    let mut out = route_plans(board, rules, &wishes, compute, watch, is_short);
+    let mut out = route_as_wished(board, rules, &wishes, compute, watch);
     out.notes.splice(0..0, wrong);
     out
 }
@@ -126,14 +120,22 @@ pub fn route_as_wished(board: &Board, rules: &Rules, wishes: &Wishes, compute: &
     route_plans(board, rules, wishes, compute, watch, false)
 }
 
+/// The same, but it soon stops looking for the last connections on boards with gaps through all layers,
+/// where a net often has no way at all and each try takes long. Good for a first look at several layouts.
+pub fn route_soon(board: &Board, rules: &Rules, wishes: &Wishes, compute: &Compute, watch: &Watch) -> Outcome {
+    route_plans(board, rules, wishes, compute, watch, true)
+}
+
 fn route_plans(board: &Board, rules: &Rules, wishes: &Wishes, compute: &Compute, watch: &Watch, is_short: bool) -> Outcome {
     compute.pool.install(|| {
         let (plans, notes) = wishes.plans(board, rules);
         let mut out = Outcome { notes, ..Outcome::default() };
+        let whole = board;
         let mut board = Cow::Borrowed(board);
         let count = plans.len();
         for (i, plan) in plans.into_iter().enumerate() {
-            let task = Task::planned(&board, rules, &Places::new(&board), Arc::new(plan));
+            let plan = Arc::new(plan);
+            let task = Task::planned(&board, rules, &Places::new(&board), plan.clone());
             if task.layers.is_empty() || task.pins.is_empty() {
                 break;
             }
@@ -151,8 +153,22 @@ fn route_plans(board: &Board, rules: &Rules, wishes: &Wishes, compute: &Compute,
             out.copper.tracks.extend(found.copper.tracks);
             out.copper.vias.extend(found.copper.vias);
             out.open = found.open;
+            if i + 1 == count && out.wanted > 0 {
+                stitch::add_ground_vias(whole, rules, &plan, watch, &mut out);
+            }
         }
         out
+    })
+}
+
+/// Vias between the ground areas of all layers of a board that is routed already, unless its project
+/// says that nobody wants them. [`route`] lays them by itself if it has anything to connect.
+pub fn ground_vias(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> Copper {
+    compute.pool.install(|| {
+        let plan = Wishes::of(board).0.plans(board, rules).0.pop().unwrap_or_default();
+        let mut out = Outcome::default();
+        stitch::add_ground_vias(board, rules, &Arc::new(plan), watch, &mut out);
+        out.copper
     })
 }
 
@@ -387,10 +403,13 @@ pub struct NewVia {
     pub in_pad: Option<NodeId>,
 }
 
-/// Takes all tracks and vias off a board that are not locked.
-pub fn strip(board: &mut Board) -> Result<(), EditError> {
+/// Takes all tracks and vias off a board that are not locked. What they tell about widths and vias
+/// between areas belongs into [`Wishes::before`].
+pub fn strip(board: &mut Board) -> Result<Before, EditError> {
     let nodes = loose_copper(board);
-    board.edit("Remove tracks", |e| e.delete(&nodes))
+    let before = Before::of(board, &nodes.iter().copied().collect());
+    board.edit("Remove tracks", |e| e.delete(&nodes))?;
+    Ok(before)
 }
 
 /// The tracks and vias of a board that are not locked.

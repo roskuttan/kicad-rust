@@ -2,6 +2,7 @@
 //! with the exact clearance to everything else.
 
 use crate::current::Planes;
+use crate::quiet;
 use crate::real::Seen;
 use crate::route::{NetRoute, Router, Wire};
 use crate::task::{SLACK, Task};
@@ -212,10 +213,12 @@ pub(crate) fn finished<'a>(router: &mut Router<'a>) -> Tidy<'a> {
     let open = count_open(router);
     let board = router.task.bounds.grown(1_000_000);
     tidy.change(router, &nets, open, board, "polished", &|t, nets, area| t.polish(nets, area));
-    let power: Vec<u32> = nets.into_iter().filter(|&n| router.task.nets[n as usize].power.is_some()).collect();
+    let of_task = &router.task.nets;
+    let wide: Vec<u32> = nets.iter().copied().filter(|&n| of_task[n as usize].power.is_some() || of_task[n as usize].wished.is_some()).collect();
+    let power: Vec<u32> = nets.into_iter().filter(|&n| of_task[n as usize].power.is_some()).collect();
     let open = count_open(router);
     let planes = Planes::new(router, &power);
-    tidy.change(router, &power, open, board, "widened", &|t, nets, area| t.widen(&planes, nets, area));
+    tidy.change(router, &wide, open, board, "widened", &|t, nets, area| t.widen(&planes, nets, area));
     let open = count_open(router);
     tidy.change(router, &power, open, board, "given more vias", &|t, nets, area| t.strengthen(&planes, nets, area));
     tidy
@@ -718,9 +721,9 @@ impl<'a> Tidy<'a> {
         points.windows(2).all(|w| w[0] == w[1] || self.world.fits(&track_piece(s, w[0], w[1])))
     }
 
-    /// What a part of a track costs, with a lot added where it does not fit.
+    /// What a part of a track costs.
     fn full_cost(&self, s: &Strand, points: &[Vec2]) -> f64 {
-        cost(points, s.half)
+        cost(points, s.half) + quiet::price(self.task, s.net, points)
     }
 
     /// Replaces parts of a track by ones with one corner.

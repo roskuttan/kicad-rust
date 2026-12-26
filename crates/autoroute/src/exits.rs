@@ -144,7 +144,7 @@ impl Task {
             }) as u32;
             let solid = Arc::new(Solid::new(vec![Part::Bar { a: e.to, b: e.beyond(long), radius: net.neck_on(e.layers) / 2.0 }]));
             // Planes need not stay away from it, like from areas.
-            self.kept.push(Thing { solid, layers: e.layers, net: e.net, gaps, stops_tracks: true, stops_vias: true, is_copper: true, is_area: true, around: None });
+            self.kept.push(Thing { solid, layers: e.layers, net: e.net, gaps, stops_tracks: true, stops_vias: true, is_copper: true, is_area: true, around: None, spares: 0.0 });
         }
     }
 }

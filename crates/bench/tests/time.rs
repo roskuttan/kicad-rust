@@ -97,6 +97,37 @@ fn a_live_cable_makes_a_jump_as_measured() {
     assert!((32.0..38.0).contains(&clamped), "{clamped}");
 }
 
+/// 5 V from a live USB cable (0.15 Ω, 0.6 µH) on a few microfarads swings to more than 7 V, and an
+/// ATmega328P bears 6.0 V by its data sheet. The parts of the ready USB block take that away, whatever
+/// hangs behind them.
+#[test]
+fn a_usb_plug_harms_no_chip_behind_the_ready_block() {
+    let plug = |resistor: Option<&str>, chip: &str, behind: &str| {
+        let pads = [("1", "GND", "GND", "power_in"), ("2", "+5V", "VCC", "power_in")];
+        let mut parts = vec![
+            part("Package_QFP:TQFP-32", "U1", chip, &pads),
+            capacitor("C1", "4.7uF 16V X5R", "C_0805", "+5V"),
+            capacitor("C2", behind, "C_0805", "+5V"),
+        ];
+        let input = resistor.map_or("+5V", |_| "VBUS");
+        parts.push(two("Connector_USB:USB_C", "J1", "USB_C", input, "GND"));
+        parts.extend(resistor.map(|r| two("Resistor_SMD:R_1206", "R1", r, input, "+5V")));
+        let board = board(&parts);
+        let (story, notes) = plugged_in(&board);
+        (course(&board, &story, "+5V").peak, notes)
+    };
+    let (peak, notes) = plug(None, "ATmega328P-A", "100nF");
+    assert!((7.0..8.5).contains(&peak), "{peak}");
+    assert!(notes[0].is_bad && notes[0].text.contains("U1"), "{notes:?}");
+    // Nobody knows what this one bears, so it is a hint to look.
+    let (_, notes) = plug(None, "XYZ1234", "100nF");
+    assert!(!notes[0].is_bad && notes[0].text.contains("data sheet of U1"), "{notes:?}");
+    for behind in ["100nF", "4.7uF", "22uF"] {
+        let (peak, notes) = plug(Some("0.47"), "ATmega328P-A", behind);
+        assert!(peak < 5.5 && notes.iter().all(|n| !n.is_bad), "{behind}: {peak} {notes:?}");
+    }
+}
+
 /// The dip of a regulator that is a quarter as fast at making up for all of an error as it is at
 /// making up for a part of it is 0.74 times the current through its speed and capacitor. In TI's
 /// SLUA847 this comes to 0.1 V for 2 A at 47 µF and 50 kHz.

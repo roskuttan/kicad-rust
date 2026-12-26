@@ -4,7 +4,8 @@ use crate::doubts::{About, Doubt, count, doubts};
 use crate::ready::{marked, ready};
 use crate::smaller::{Heat, Swap, shrink};
 use ecad_arrange::{Form, Options, Trial, fit, place_and_route_with, place_art, smallest};
-use ecad_autoroute::route;
+use ecad_autoroute::wishes::Wishes;
+use ecad_autoroute::{ground_vias, route_as_wished};
 use ecad_board::{Board, EditError};
 use ecad_classes::Plan;
 use ecad_compute::{Compute, Watch};
@@ -168,7 +169,9 @@ pub fn build_with(
         for _ in 0..ROUNDS {
             let is_isolated = has_areas && ecad_isolation::free_areas(&mut board)?;
             let rules = Rules::load(&board, &Places::new(&board));
-            let copper = route(&board, &rules, compute, watch).copper;
+            // Vias between ground areas come at the end, where these are for good.
+            let wishes = Wishes { no_ground_vias: true, ..Wishes::of(&board).0 };
+            let copper = route_as_wished(&board, &rules, &wishes, compute, watch).copper;
             let is_done = copper.tracks.is_empty() && copper.vias.is_empty();
             copper.add_to(&mut board)?;
             if is_done || !is_isolated {
@@ -178,6 +181,8 @@ pub fn build_with(
         if has_areas {
             ecad_isolation::free_areas(&mut board)?;
         }
+        let rules = Rules::load(&board, &Places::new(&board));
+        ground_vias(&board, &rules, compute, watch).add_to(&mut board)?;
     }
     watch.begin("filling the copper areas");
     let poured = ecad_fill::refill(board.clone());

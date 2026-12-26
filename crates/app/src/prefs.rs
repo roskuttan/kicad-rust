@@ -2,12 +2,13 @@
 //! small text file.
 
 use crate::app::{App, Request};
+use crate::colors::Paints;
 use crate::facts::Unit;
 use crate::film::Films;
 use crate::input::Key;
 use crate::origin::Origin;
 use crate::recent::own_file;
-use crate::theme::{self, Color};
+use crate::theme::{self, Color, Shade};
 use crate::ui::{Area, Side, id, text};
 use ecad_compute::Choice;
 use std::num::NonZeroUsize;
@@ -16,7 +17,7 @@ use std::path::PathBuf;
 /// Sizes of the interface to choose from, in percent.
 const SIZES: [u32; 7] = [80, 90, 100, 110, 125, 150, 200];
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Prefs {
     /// The tool that one knows: its keys work here. Nobody was asked yet if there is none.
     pub origin: Option<Origin>,
@@ -27,6 +28,9 @@ pub struct Prefs {
     pub compute: Choice,
     /// How the pictures at the tools are shown. As the system wants it if there is none.
     pub films: Option<Films>,
+    /// The colours of the window, and of the design in it.
+    pub shade: Shade,
+    pub paints: Paints,
 }
 
 impl Default for Prefs {
@@ -37,6 +41,8 @@ impl Default for Prefs {
             size: 100,
             compute: Choice::default(),
             films: None,
+            shade: Shade::default(),
+            paints: Paints::default(),
         }
     }
 }
@@ -65,6 +71,11 @@ impl Prefs {
                 "size" => p.size = value.parse().ok().filter(|s| SIZES.contains(s)).unwrap_or(100),
                 "cores" => p.compute.cores = value.parse().ok(),
                 "pictures" => p.films = Films::ALL.into_iter().find(|f| f.name() == value),
+                "colors" => {
+                    let shade = Shade::ALL.into_iter().find(|s| s.code() == value);
+                    p.shade = shade.unwrap_or_default();
+                }
+                "design" => p.paints = Paints::read(value),
                 _ => {}
             }
         }
@@ -75,7 +86,9 @@ impl Prefs {
         let cores = self.compute.cores.map_or("automatic".to_owned(), |n| n.to_string());
         let keys = self.origin.map_or(String::new(), |o| format!("keys {}\n", o.code()));
         let films = self.films.map_or(String::new(), |f| format!("pictures {}\n", f.name()));
-        format!("{keys}unit {}\nsize {}\ncores {cores}\n{films}", self.unit.name(), self.size)
+        let colors = format!("colors {}\n{}", self.shade.code(), self.paints.write());
+        let (unit, size) = (self.unit.name(), self.size);
+        format!("{keys}unit {unit}\nsize {size}\ncores {cores}\n{films}{colors}")
     }
 }
 
@@ -115,10 +128,10 @@ impl App {
         let mut close = std::mem::take(&mut self.ui.input.keys)
             .into_iter()
             .any(|k| matches!(k, Key::Escape | Key::Enter));
-        let mut new = self.prefs;
+        let mut new = self.prefs.clone();
         let cards = self.cards.clone();
         let rows = cards.as_ref().map_or(1, |c| c.len().max(1)) as f32;
-        let (w, h) = (520.0f32.min(window.w - 24.0), 464.0 + rows * 24.0);
+        let (w, h) = (520.0f32.min(window.w - 24.0), 504.0 + rows * 24.0);
         let area = Area::new((window.w - w) / 2.0, ((window.h - h) * 0.4).max(8.0), w, h);
         // A click next to the page closes it too.
         let around = self.ui.sense(id("around the preferences"), window);
@@ -153,6 +166,11 @@ impl App {
             new.films = Some(films);
         }
         self.ui.text(row, Side::Left, "Pictures at the tools", body);
+        rest.cut_top(8.0);
+        let mut row = rest.cut_top(32.0);
+        let label = format!("{}…", new.shade.name());
+        let colors = self.ui.side_button("choose colours", row.cut_right(168.0), &label);
+        self.ui.text(row, Side::Left, "Colours", body);
 
         rest.cut_top(16.0);
         self.ui.text(rest.cut_top(20.0), Side::Left, "Keys as in", head);
@@ -210,6 +228,9 @@ impl App {
             self.requests.push(Request::Prefs);
         }
         self.prefs_open = !close;
+        if colors {
+            self.open_colors();
+        }
     }
 
     /// Words next to each other, one of which is chosen.
@@ -267,7 +288,10 @@ mod tests {
                 size: 125,
                 compute,
                 films: Some(Films::Still),
+                shade: Shade::Light,
+                paints: Paints::File("/a b/c d.json".into()),
             },
+            Prefs { shade: Shade::Strong, paints: Paints::KiCad, ..Prefs::default() },
         ] {
             assert_eq!(Prefs::read(&p.write()), p);
         }

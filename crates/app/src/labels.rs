@@ -3,7 +3,7 @@
 use crate::app::{App, DIMMED};
 use crate::document::Target;
 use crate::names;
-use crate::theme::Color;
+use crate::theme::{self, Color, Over};
 use crate::ui::Area;
 use ecad_board::{Layer, NetId};
 use ecad_geom::{Pt, Rect, pt, round};
@@ -15,8 +15,8 @@ const SMALLEST: f32 = 9.0;
 const LARGEST: f32 = 26.0;
 /// Height of a net's name on a track, times the track's width.
 const FILL: f64 = 0.72;
-const INK: Color = Color([1.0, 1.0, 1.0, 0.92]);
-const DARK: Color = Color([0.1, 0.07, 0.08, 0.95]);
+const INK: Color = Color::of([1.0, 1.0, 1.0, 0.92]);
+const DARK: Color = Color::of([0.1, 0.07, 0.08, 0.95]);
 
 struct Label {
     at: [f32; 2],
@@ -38,15 +38,17 @@ impl App {
         self.pad_labels(&mut labels);
         self.track_labels(&mut labels);
         let shown = self.focus();
+        let (usual, lit) = if theme::is_dark(Over::Board) { (INK, DARK) } else { (DARK, INK) };
         for l in labels {
             // While some nets are shown, the names of others step back too.
             let dim = !shown.is_empty() && !shown.contains(&l.net);
+            // What is selected is lighter than the rest on a dark ground, and darker on a light one.
             let ink = if dim {
-                INK.fade(DIMMED)
+                usual.fade(DIMMED)
             } else if l.lit {
-                DARK
+                lit
             } else {
-                INK
+                usual
             };
             self.ui.label(l.at, l.along, &l.text, l.size, ink);
         }

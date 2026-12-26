@@ -70,7 +70,7 @@ impl App {
         let Some(doc) = self.doc.as_ref().filter(|d| d.is_schematic()) else { return };
         let folder = doc.path.parent().map(Path::to_owned).unwrap_or_default();
         self.cancel_move();
-        self.shelves.want(&folder, true, &self.compute, &self.wake);
+        self.shelves.want(&folder, self.own_parts.as_deref(), true, &self.compute, &self.wake);
         self.usual = true;
         self.give_usual();
     }

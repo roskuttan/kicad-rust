@@ -2,7 +2,8 @@
 //! search goes by cannot tell layouts apart that are a few vias from each other.
 
 use crate::{Form, Options, Proposal, arrange, old_tracks};
-use ecad_autoroute::{Outcome, route, route_soon};
+use ecad_autoroute::wishes::Wishes;
+use ecad_autoroute::{Outcome, route_as_wished, route_soon};
 use ecad_board::{Board, EditError};
 use ecad_compute::{Compute, Watch};
 use ecad_congest::Weights;
@@ -246,7 +247,7 @@ fn try_soon(
         })?;
         prepare(&mut placed)?;
         let rules = Rules::load(&placed, &Places::new(&placed));
-        let routed = route_soon(&placed, &rules, compute, &watch.part());
+        let routed = route_soon(&placed, &rules, &only_ways(&placed), compute, &watch.part());
         let uneven = with_lengths(&placed, &routed)?.1;
         Ok(Trial { proposal, routed, placed, uneven })
     };
@@ -254,6 +255,11 @@ fn try_soon(
     let mut all = all?;
     best_first(&mut all);
     Ok(all)
+}
+
+/// Vias between ground areas tell nothing about a layout. They come at the end.
+fn only_ways(placed: &Board) -> Wishes {
+    Wishes { no_ground_vias: true, ..Wishes::of(placed).0 }
 }
 
 /// Gives the best layouts all the time that routing takes, if none is complete. Boards with wide gaps
@@ -266,7 +272,7 @@ fn take_time(all: &mut [Trial], compute: &Compute, watch: &Watch) -> Result<(), 
     }
     let again = |t: &mut Trial| -> Result<(), EditError> {
         let rules = Rules::load(&t.placed, &Places::new(&t.placed));
-        t.routed = route(&t.placed, &rules, compute, &watch.part());
+        t.routed = route_as_wished(&t.placed, &rules, &only_ways(&t.placed), compute, &watch.part());
         t.uneven = with_lengths(&t.placed, &t.routed)?.1;
         Ok(())
     };

@@ -198,6 +198,7 @@ impl<'a> Router<'a> {
             let i = maps.history_at(layer, x, y);
             maps.history[i] = 0.7;
         }
+        crate::quiet::learn(task, &mut maps);
         Router {
             task,
             sheets,
@@ -1091,9 +1092,12 @@ impl<'a> Router<'a> {
             if let Some(islands) = islands {
                 let mut has_pins = vec![false; part_of.len()];
                 part_of[..pins.len()].iter().for_each(|&p| has_pins[p] = true);
+                // Pieces that no pin is on are of no use. But if all pads are on one side, a way has to
+                // go to the plane on another layer first, and that joins the others.
+                let is_empty = |i: usize| !islands.kept[i - first_island] && !has_pins[part_of[i]];
+                let largest = (first_island..first_wire).filter(|_| pins.len() > 2 || task.nets[net as usize].is_ground).max_by_key(|&i| (islands.sizes[i - first_island], usize::MAX - i));
                 for i in first_island..first_wire {
-                    // Pieces that no pin is on are of no use.
-                    let is_wanted = islands.kept[i - first_island] || has_pins[part_of[i]];
+                    let is_wanted = !is_empty(i) || largest == Some(i);
                     start_islands.push(is_start(i));
                     end_islands.push(!is_start(i) && is_wanted);
                 }

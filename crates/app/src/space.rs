@@ -72,7 +72,7 @@ pub struct InSpace {
 
 impl Default for InSpace {
     fn default() -> InSpace {
-        let [r, g, b, _] = theme::TEXT.0;
+        let [r, g, b, _] = theme::TEXT.rgba();
         InSpace {
             is_on: false,
             leaving: false,
@@ -80,8 +80,6 @@ impl Default for InSpace {
             motion: Motion::Still,
             show: Show {
                 accent: [r, g, b],
-                // The same greys as around it: the ground, a little lighter behind the board.
-                background: [[0.172, 0.172, 0.165], [0.071, 0.071, 0.067]],
                 ..Show::default()
             },
             folder: None,
@@ -604,7 +602,8 @@ impl App {
         let chosen: Vec<u32> = doc.selection.iter().filter_map(part).collect();
         renderer.choose(&doc.scene, space, &chosen, doc.hover.as_ref().and_then(part));
         let rests = self.now - s.touched >= REST;
-        let show = Show { refine: rests, ..s.show };
+        let background = theme::space();
+        let show = Show { refine: rests, background, ..s.show };
         let [w, h] = self.camera.size().map(|v| v as u32);
         let mut encoder = stage.device().create_command_encoder(&Default::default());
         let more = renderer.draw(&mut encoder, &s.camera, (w, h), &show);
@@ -694,7 +693,7 @@ impl App {
                             let edge = if look == now { theme::TEXT } else { theme::CONTROL };
                             ui.frame(ring, ring.w / 2.0, Color::CLEAR, edge);
                         }
-                        ui.frame(dot, size / 2.0, Color([red, green, blue, 1.0]), theme::CONTROL);
+                        ui.frame(dot, size / 2.0, Color::of([red, green, blue, 1.0]), theme::CONTROL);
                         if r.clicked && look != now {
                             paint = Some(color);
                         }

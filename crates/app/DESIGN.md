@@ -29,11 +29,24 @@ The window is the faceplate of an instrument, and the design is on its screen. T
 | `TEXT`, `QUIET`, `FAINT` | what one reads, what goes with it, keys and hints |
 | `INK` | letters on light fields. For other colours, `Color::ink` picks |
 | `WARNING`, `ERROR` | something is open, something is wrong. Always with words |
+| `CORE`, `HATCH`, `MASK` | the inside of a board, seen from its side |
+| `BOARD`, `PAGE`, `LESSON` | behind a board, a page, the drawing of a lesson |
 | `ui.light` | the active tool, layer, sheet or step; caret and picked text; progress |
 
+These are names, not colours: what each looks like is decided when it is drawn. So:
+
+- Write `theme::TEXT`, never a number. A colour of its own is `Color::of([r, g, b, a])`, only for what has
+  that colour in every theme (heat, a lamp).
+- Colours of layers and inks come from `theme::surface`, never from `look::color`.
+- What lies on the design goes by the design's ground, which can be light in a dark window (KiCad's
+  colours): say `theme::over(Some(Over::Board))` or `Over::Page` before, and `over(None)` after it.
+- A colour that somebody may have picked is made readable with `.on(back)`.
+- To make something stand out, mix it with `TEXT`, never with white.
+- Look at a new screen in Dark, Light and High contrast: `ECAD_PREFS="colors light"` for `shot`.
+
 - The main button is light with dark letters. There is one at most in a window or prompt.
-- Text has a contrast of 4.5 or more, signs and edges of controls 3 or more. Tests in `theme.rs`
-  check this; add new colours there.
+- Text has a contrast of 4.5 or more, signs and edges of controls 3 or more, in every theme. Tests in
+  `theme.rs` check this; add new colours there.
 - Never by colour alone: an active row is also bold, a hidden layer has a crossed-out eye.
 
 ## Plots
