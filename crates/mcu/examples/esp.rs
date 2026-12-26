@@ -1,5 +1,6 @@
 //! Runs a program on an ESP32-C6 without a board, and shows what it says:
-//! `esp flash.bin [seconds] [pins]`. With `pins` every change of a pin is shown.
+//! `esp flash.bin [seconds] [pins] [say TEXT]`. With `pins` every change of a pin is shown. The text is typed
+//! after half a second, with `\n` for the key Enter.
 
 use ecad_mcu::{Esp, Stop};
 use std::io::Write;
@@ -13,11 +14,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if shows {
         esp.watch(0x7FFF_FFFF);
     }
+    let mut typed = args.iter().position(|a| a == "say").and_then(|k| args.get(k + 1));
     let mut pins = [ecad_mcu::Pin::Free; 31];
     let begun = std::time::Instant::now();
     let mut until = 0.0;
     while until < seconds {
         until += 0.01;
+        if until > 0.5
+            && let Some(text) = typed.take()
+        {
+            esp.hear(text.replace("\\n", "\r").as_bytes());
+        }
         loop {
             let stop = esp.run(until);
             std::io::stdout().write_all(&esp.said())?;
