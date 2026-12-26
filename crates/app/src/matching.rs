@@ -558,6 +558,7 @@ impl App {
 
     /// Puts a shape on the board, or takes one off.
     fn put_match(&mut self, change: Change) {
+        let is_pressed = self.drawing.as_ref().is_some_and(|d| d.held);
         let Some(m) = self.matching_mut() else { return };
         let (before, along) = (m.lane.take(), m.taken_up);
         let mut held = None;
@@ -589,6 +590,8 @@ impl App {
                 }
             }
         }
+        // A click that began before the board changed still counts.
+        self.drawing.iter_mut().for_each(|d| d.held = is_pressed);
         let Some(m) = self.matching_mut() else { return };
         (m.held, m.taken_up) = (held, held.is_some());
         self.begin_matcher();

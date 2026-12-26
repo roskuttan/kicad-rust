@@ -3,7 +3,7 @@
 use crate::person::Person;
 use ecad_app::app::Command;
 use ecad_app::document::{Document, track_length};
-use ecad_app::input::{Event, Key, Mods};
+use ecad_app::input::{Button, Event, Key, Mods};
 use ecad_board::Board;
 
 /// Tracks of 30 and 20 mm next to a track that is in the way, and a USB pair of which one line is
@@ -153,6 +153,18 @@ fn a_shape_is_taken_up_and_put_somewhere_else() {
     p.command('z');
     p.waits_for_the_router();
     assert!((middle(&p) - 15.0).abs() < 0.6, "{}", middle(&p));
+
+    // The shape is off before the button goes up, and the click still counts.
+    p.clicks(leg[0], leg[1]);
+    p.points(25.0, 15.0);
+    p.does(Event::Press(Button::Left));
+    p.waits_for_the_router();
+    assert_eq!(shapes(&p), 0);
+    p.does(Event::Release(Button::Left));
+    p.waits_for_the_router();
+    assert!((middle(&p) - 25.0).abs() < 0.6, "{}", middle(&p));
+    p.command('z');
+    p.waits_for_the_router();
 
     p.points(leg[0], leg[1]);
     p.presses(Key::Delete);
