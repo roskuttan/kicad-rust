@@ -235,6 +235,16 @@ impl Open {
                     };
                     self.ask(proxy, dialog, false);
                 }
+                Request::ChooseDrawing(folder) => {
+                    let dialog = rfd::AsyncFileDialog::new()
+                        .set_title("A drawing of the case or the board")
+                        .add_filter("DXF drawings", &["dxf", "DXF"]);
+                    let dialog = match folder {
+                        Some(folder) => dialog.set_directory(folder),
+                        None => dialog,
+                    };
+                    self.ask(proxy, dialog, false);
+                }
                 Request::ChooseScript(folder) => {
                     let dialog = rfd::AsyncFileDialog::new().set_title("Open a script");
                     self.ask(proxy, script_dialog(dialog, folder), false);

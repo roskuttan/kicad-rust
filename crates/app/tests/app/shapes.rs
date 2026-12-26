@@ -3,7 +3,7 @@
 use crate::person::Person;
 use ecad_app::app::Command;
 use ecad_app::document::Document;
-use ecad_app::input::Key;
+use ecad_app::input::{Event, Key};
 use ecad_board::Board;
 use ecad_outline::{Form, Kind, find};
 
@@ -111,4 +111,63 @@ fn escape_leaves_the_field_first_and_then_the_tool() {
     p.presses(Key::Escape);
     assert_eq!(p.app.board_shape(), None);
     assert_eq!(shape(&p).as_deref(), Some("60x40"));
+}
+
+fn drawing(name: &str) -> std::path::PathBuf {
+    let file = std::env::temp_dir().join(format!("ecad-{}-{name}.dxf", std::process::id()));
+    std::fs::write(&file, include_bytes!("../../../outline/tests/case.dxf")).unwrap();
+    file
+}
+
+#[test]
+fn a_drawing_of_the_case_becomes_the_edge() {
+    let mut p = person(EDGE);
+    let file = drawing("case");
+    p.does(Event::File(file.clone()));
+    let plan = |p: &Person| p.app.drawing_shown().cloned();
+    let first = plan(&p).unwrap();
+    assert_eq!((first.gap, first.holes.len()), (500_000, 5));
+    p.wait(1.0);
+    // The board was from 0 to 60 and 0 to 40, and its middle stays. The drawing's inner line is
+    // 79 mm wide, the posts on the left are 33.5 mm from its middle, 18 up and down.
+    p.clicks(30.0 - 33.5 + 1.6, 20.0 - 18.0);
+    let left = plan(&p).unwrap();
+    assert_eq!(left.holes.len(), 4, "this hole is left out");
+    p.clicks(30.0 - 33.5 + 1.6, 20.0 - 18.0);
+    assert_eq!(plan(&p).unwrap().holes.len(), 5, "and comes back");
+    // The outside of the wall, and back to the inside.
+    p.clicks(30.0, 20.0 - 27.0);
+    assert_eq!(plan(&p).unwrap().board, 0);
+    p.clicks(30.0, 20.0 - 24.0);
+    assert_eq!((plan(&p).unwrap().board, plan(&p).unwrap().holes.len()), (1, 5));
+    p.presses(Key::Tab);
+    retypes(&mut p, "1");
+    p.presses(Key::Enter);
+    assert_eq!(plan(&p).unwrap().gap, 1_000_000);
+    p.presses(Key::Enter);
+    assert!(plan(&p).is_none());
+    let found = find(&p.doc().board).unwrap();
+    let r = found.bounds;
+    assert_eq!(
+        (r.size(), found.center().x, found.center().y),
+        ((77_000_000, 46_000_000), 30_000_000, 20_000_000)
+    );
+    // Its own holes are gone with the old edge, as the drawing has them all.
+    let is_circle =
+        |s: &&ecad_board::Shape| matches!(s.geometry, ecad_board::Geometry::Circle { .. });
+    assert_eq!(p.doc().board.shapes.iter().filter(is_circle).count(), 4);
+    p.app.run(Command::Undo);
+    assert_eq!(shape(&p).as_deref(), Some("60x40"));
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn a_drawing_that_is_none_is_refused_in_words() {
+    let mut p = person(EDGE);
+    let file = drawing("none");
+    std::fs::write(&file, "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n").unwrap();
+    p.does(Event::File(file.clone()));
+    assert!(p.app.drawing_shown().is_none());
+    assert!(p.app.notice.as_ref().unwrap().text.ends_with("The drawing has no lines"));
+    let _ = std::fs::remove_file(file);
 }

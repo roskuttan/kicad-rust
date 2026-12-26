@@ -378,6 +378,9 @@ impl App {
 
     /// Follows the pointer.
     pub(crate) fn sketch_to(&mut self, p: Point) {
+        if self.has_plan() {
+            return self.plan_to(p);
+        }
         if self.asks_for_words() {
             return;
         }
@@ -414,6 +417,9 @@ impl App {
 
     /// The button went down on the board.
     pub(crate) fn sketch_down(&mut self, p: Point) {
+        if self.has_plan() {
+            return self.plan_down(p);
+        }
         self.sketch_to(p);
         let first = self.sketch().is_some_and(|s| !s.is_busy());
         let Some(d) = &mut self.drawing else { return };
@@ -587,6 +593,11 @@ impl App {
         let d = self.drawing.as_ref()?;
         let (s, doc) = (d.sketch.as_ref()?, self.doc.as_ref()?);
         let layer = doc.layer_name(s.layer);
+        if !s.is_busy()
+            && let Some(words) = self.plan_words()
+        {
+            return Some(words);
+        }
         let size = s.size(d.tool, self.unit).map_or(String::new(), |s| s + "   ");
         let what = match (d.tool, s.is_busy() || d.words.is_some()) {
             (Tool::Line, false) => "Line   Click where it starts",

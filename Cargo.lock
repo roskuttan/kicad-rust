@@ -633,6 +633,7 @@ dependencies = [
  "ecad-package",
  "ecad-paper",
  "ecad-parts",
+ "ecad-poly",
  "ecad-project",
  "ecad-render",
  "ecad-render3d",

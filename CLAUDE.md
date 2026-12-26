@@ -68,8 +68,8 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Fast signals | Impedance and lengths for memory, pairs and radio without setup (in work), then loss, eye diagrams, crosstalk, antenna matching |
 | Router | Parts that push tracks aside, BGA fanout |
 | Simulation | Drivers of motors and lines, level shifters and seven-segment digits from their data sheets (next), models from chip makers; more processors (ATmega328P and STM32F103 run) and ready modules; tolerances, static discharge, lost voltage in colours, digital parts of SPICE |
-| Importers | The rest of PADS (its own files, schematics, libraries), then others by use; DXF in, STEP out |
+| Importers | The rest of PADS (its own files, schematics, libraries), then others by use; STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
-| Window | Outline of the board from a drawing of the case (in work), then moving pictures of tools |
+| Window | Finished layouts side by side (in work), then moving pictures of tools |
 | Not started | Factory check with panels and cost, compare two versions of a design, several people on one board (on a server people run themselves), several boards in one project, rigid-flex, test and bring-up helper |
 | Never tried | A real graphics card (a download for a first try exists), Windows, macOS |
