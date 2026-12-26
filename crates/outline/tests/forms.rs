@@ -11,7 +11,7 @@ fn blank() -> Board {
 
 fn with(form: Form) -> Board {
     let mut board = blank();
-    board.edit("", |e| put(e, None, &form.paths(pt(100 * MM, 80 * MM)))).unwrap();
+    board.edit("", |e| put(e, None, &form.paths(pt(100 * MM, 80 * MM)), false)).unwrap();
     board
 }
 
@@ -70,7 +70,7 @@ fn another_shape_keeps_the_holes_that_fit() {
     assert_eq!((old.form, old.edge.len()), ("60x40".parse().ok(), 1));
     let form: Form = "circle 40".parse().unwrap();
     let (new, lost) =
-        board.edit("", |e| put(e, Some(&old), &form.paths(old.center()))).unwrap();
+        board.edit("", |e| put(e, Some(&old), &form.paths(old.center()), false)).unwrap();
     assert_eq!((new.len(), lost, board.shapes.len()), (1, 1, 2));
     assert_eq!(find(&board).unwrap().form, Some(form));
     board.undo();

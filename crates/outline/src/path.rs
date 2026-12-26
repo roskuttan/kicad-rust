@@ -92,12 +92,17 @@ impl Path {
     }
 
     pub fn ring(&self) -> Ring {
+        self.ring_within(CURVES)
+    }
+
+    /// Its corners, with arcs as lines that are off by no more than this.
+    pub(crate) fn ring_within(&self, off: Nm) -> Ring {
         let mut ring = Ring::new();
         for piece in &self.0 {
             match piece {
                 Piece::Line(a, _) => ring.push(*a),
                 Piece::Arc(a) => {
-                    let mut points = arc_points(a, 0, CURVES);
+                    let mut points = arc_points(a, 0, off);
                     if points.first().is_some_and(|p| p.distance(a.end) < p.distance(a.start)) {
                         points.reverse();
                     }
@@ -105,7 +110,7 @@ impl Path {
                     ring.extend(points);
                 }
                 Piece::Circle(c, r) => {
-                    return ecad_poly::circle(*c, *r, CURVES, ecad_poly::Fit::Inside);
+                    return ecad_poly::circle(*c, *r, off, ecad_poly::Fit::Inside);
                 }
             }
         }
@@ -114,10 +119,12 @@ impl Path {
     }
 
     pub fn bounds(&self) -> Rect {
-        match self.0[..] {
-            [Piece::Circle(c, r)] => Rect { min: c - pt(r, r), max: c + pt(r, r) },
-            _ => Rect::of(self.ring()),
-        }
+        let of = |p: &Piece| match *p {
+            Piece::Line(a, b) => Rect::of([a, b]),
+            Piece::Arc(a) => a.bounds(),
+            Piece::Circle(c, r) => Rect { min: c - pt(r, r), max: c + pt(r, r) },
+        };
+        self.0.iter().map(of).fold(Rect::EMPTY, Rect::union)
     }
 
     /// In square millimetres.

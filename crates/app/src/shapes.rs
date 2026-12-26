@@ -208,7 +208,7 @@ impl Sketch {
 /// board are lost.
 fn draw(e: &mut Edit, form: &Form, center: Pt) -> Result<(Vec<NodeId>, usize), EditError> {
     let old = find(e.board());
-    put(e, old.as_ref(), &form.paths(center))
+    put(e, old.as_ref(), &form.paths(center), false)
 }
 
 /// How many parts have a pad that is not on the board.

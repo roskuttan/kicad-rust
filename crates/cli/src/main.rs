@@ -148,12 +148,17 @@ ecad: tools for KiCad boards and schematics
                                 and the files for the factory
       -o BOARD  --to FOLDER     other places for them
       --layers NUMBER           so many copper layers, whatever would be best
-      --shape SHAPE             of this shape, written as for `ecad shape`
+      --shape SHAPE|DRAWING     of this shape, with the options of `ecad shape`
       --seconds NUMBER          stop placing and connecting then
       --anyway                  write the files even if something is not finished
   ecad shape BOARD [SHAPE]      the shape of the board and its sizes, or another one for it:
                                 40x30, 40x30 r3, circle 50, ring 60/20, L 60x40/30x20 bottom left
+                                or from a drawing of its case, a DXF file
       -o FILE                   into another file
+      --line NUMBER             which closed line of the drawing is the board
+      --gap MM                  how much smaller the board is than that line
+      --unit NAME               what the drawing is in, if it says it wrongly: mm, cm, m, in, mil
+  ecad shape DRAWING            the closed lines of a drawing, and which are the board and its holes
   ecad layers SCHEMATIC [NUMBER]
                                 which copper layers the board should have, why, how a maker builds
                                 them, and what gets worse with fewer; also of a BOARD
