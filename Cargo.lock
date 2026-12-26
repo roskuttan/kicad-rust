@@ -814,6 +814,7 @@ dependencies = [
  "ecad-library",
  "ecad-migrate",
  "ecad-neat",
+ "ecad-outline",
  "ecad-package",
  "ecad-paper",
  "ecad-parts",

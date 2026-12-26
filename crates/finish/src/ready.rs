@@ -2,9 +2,13 @@
 
 use crate::ground::add_ground;
 use crate::layers::{told, with_planes};
-use ecad_board::{Board, EditError, Layer};
+use ecad_board::{Board, EditError, Footprint, Layer};
+use ecad_geom::{MM, Pt, Rect};
 use ecad_roles::{Drawn, Roles};
+use ecad_sexpr::NodeId;
+use ecad_shape::closed::board_area;
 use ecad_stackup::{offer, with_layers};
+use std::collections::HashSet;
 
 /// A board that is ready for placing: with all its layers, and with ground if it has an outline.
 pub struct Ready {
@@ -16,8 +20,8 @@ pub struct Ready {
     is_bare: bool,
 }
 
-/// Prepares a board. If `is_new`, all parts get a new place, so that the layers are open too as long
-/// as there is no outline. `wish` is the number of copper layers that a person wants, whatever we
+/// Prepares a board. If `is_new`, all parts get a new place, so that the layers are open too unless
+/// somebody drew an outline and said how the board is made. `wish` is the number of copper layers that a person wants, whatever we
 /// think of it.
 pub fn ready(
     mut board: Board,
@@ -28,7 +32,7 @@ pub fn ready(
     let mut roles = Roles::with_hints(&board, drawn);
     let mut layers = None;
     let is_simple = board.layers.iter().filter(|l| l.layer.is_copper()).count() == 2;
-    if is_new && is_simple && (wish.is_some() || !has_outline(&board)) {
+    if is_new && is_simple && (wish.is_some() || !has_outline(&board) || !has_stack(&board)) {
         let offer = offer(&board, &roles);
         let taken = wish.map_or_else(|| offer.best().clone(), |n| offer.with(n));
         layers = Some(told(&offer, &taken));
@@ -62,6 +66,23 @@ pub fn marked(board: Board) -> Board {
     let is_area = |z: &ecad_board::Zone| z.keepout.is_none();
     let has_copper = !board.tracks.is_empty() || !board.vias.is_empty() || board.zones.iter().any(is_area);
     if has_copper { board } else { with_planes(&board).unwrap_or(board) }
+}
+
+/// The parts of a board that somebody put there: they are on it, locked, or have tracks. Without an
+/// outline nobody can tell, so then it is all of them.
+pub(crate) fn placed(board: &Board) -> HashSet<NodeId> {
+    let all = board.footprints.iter();
+    let closed = board_area(board, 50_000);
+    if !has_outline(board) || !closed.is_good {
+        return all.map(|f| f.node).collect();
+    }
+    let ends = board.tracks.iter().flat_map(|t| [t.start, t.end]).chain(board.vias.iter().map(|v| v.position));
+    let ends: Vec<Pt> = ends.collect();
+    let is_placed = |f: &&Footprint| {
+        let pads = Rect::of(f.pads.iter().map(|p| p.position)).grown(MM / 10);
+        f.pads.is_empty() || f.locked || f.pads.iter().any(|p| closed.area.contains(p.position)) || ends.iter().any(|p| pads.contains(*p))
+    };
+    all.filter(is_placed).map(|f| f.node).collect()
 }
 
 fn has_outline(board: &Board) -> bool {

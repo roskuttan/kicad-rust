@@ -28,6 +28,7 @@ ecad-formats.workspace = true
 ecad-fill.workspace = true
 ecad-finish.workspace = true
 ecad-geom.workspace = true
+ecad-outline.workspace = true
 ecad-heat.workspace = true
 ecad-helper.workspace = true
 ecad-blocks.workspace = true
