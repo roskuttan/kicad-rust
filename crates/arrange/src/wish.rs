@@ -177,7 +177,7 @@ pub struct Broken {
 
 /// So far from its edge a part still counts as standing there, in millimetres: also on round boards and
 /// where the edge has a gap for it.
-const AT_EDGE: f64 = 2.5;
+pub(crate) const AT_EDGE: f64 = 2.5;
 
 /// The parts of a finished board that are not where their field wants them.
 pub fn misplaced(board: &Board) -> Vec<Broken> {

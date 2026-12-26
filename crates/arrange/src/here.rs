@@ -39,9 +39,10 @@ impl Here {
             Spot::Edge(quarter, Some(mm(along)))
         });
         Wish {
+            // A socket that looks over its edge can only be turned one way.
+            turned: spot.is_none().then(|| tidy(f.transform.rotate.0.rem_euclid(360.0))),
             spot: Some(spot.unwrap_or(Spot::At(mm(at.x), mm(at.y)))),
             side: Some(if f.side == Layer::B_CU { BACK } else { FRONT }),
-            turned: Some(tidy(f.transform.rotate.0.rem_euclid(360.0))),
         }
     }
 

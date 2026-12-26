@@ -1,6 +1,7 @@
 //! What the side panel says about something on the board.
 
 use crate::document::{Document, Goal, Target, track_length};
+use crate::keep;
 use ecad_board::{BarcodeKind, Layer, LayerSet, NetId, PadKind, PadShape, Text, ViaKind};
 use ecad_geom::Nm;
 use ecad_scene::Source;
@@ -158,6 +159,7 @@ impl Document {
             ("X", unit.length(at.x as f64)),
             ("Y", unit.length(at.y as f64)),
             ("Rotation", degrees(fp.transform.rotate.0)),
+            ("Place", keep::words(keep::field_of(fp), unit)),
             ("Fitted", if fp.has_attribute("dnp") { "no" } else { "yes" }.to_owned()),
         ];
         if fp.locked {

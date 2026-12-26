@@ -96,6 +96,8 @@ struct Choice {
     version: usize,
     all: Vec<Layout>,
     layers: Option<String>,
+    /// The parts that are not where they are wanted.
+    unmet: Vec<String>,
     chosen: usize,
     /// Somebody chose it, so it stays the chosen one.
     is_picked: bool,
@@ -105,6 +107,10 @@ struct Choice {
 }
 
 impl Choice {
+    fn proposal(&self) -> &Proposal {
+        &self.all[self.chosen].proposal
+    }
+
     fn board(&self) -> &Board {
         let l = &self.all[self.chosen];
         l.routed.as_ref().filter(|_| self.with_tracks).map_or(&l.placed.board, |r| &r.made.board)
@@ -308,6 +314,7 @@ impl App {
                     version: 0,
                     all,
                     layers,
+                    unmet: Vec::new(),
                     chosen: 0,
                     is_picked: false,
                     with_tracks: self.layouts.gets_tracks,
@@ -378,6 +385,11 @@ impl App {
         let old = Board::clone(&doc.board);
         doc.take_board(choice.board().clone().in_place_of(old, "Place parts"));
         choice.version = doc.versions.now();
+        let moved: Vec<NodeId> = choice.proposal().moves.iter().map(|m| m.node).collect();
+        let unmet = ecad_arrange::wish::misplaced(&doc.board).into_iter();
+        let name = |n: NodeId| doc.board.footprints.iter().find(|f| f.node == n);
+        let names = unmet.filter(|b| moved.contains(&b.node)).filter_map(|b| name(b.node));
+        choice.unmet = names.map(|f| f.reference().to_owned()).collect();
         self.layouts.choice = Some(choice);
         self.after_change();
         self.notice = None;
@@ -424,8 +436,27 @@ impl App {
         };
         let mut row = rest.cut_top(theme::BUTTON);
         let done = self.ui.main_button("Done", row.cut_right(72.0));
-        let head = if choice.all.len() > 1 { "Choose a layout" } else { "All parts are placed" };
-        self.ui.text(row, Side::Left, head, title);
+        let head = match (choice.all.len(), choice.proposal().moves.len()) {
+            (2.., _) => "Choose a layout".to_owned(),
+            (_, 1) if !self.layouts.gets_tracks => "1 part is placed".to_owned(),
+            (_, n) if !self.layouts.gets_tracks => format!("{n} parts are placed"),
+            _ => "All parts are placed".to_owned(),
+        };
+        self.ui.text(row, Side::Left, &head, title);
+        if !choice.unmet.is_empty() {
+            let names = choice.unmet.join(", ");
+            let words = match self.layouts.gets_tracks {
+                true => format!("No room where they are wanted: {names}"),
+                false => format!(
+                    "No room for {names} at that place while the others stay. {} places all anew.",
+                    self.keys_for(Command::Arrange)
+                ),
+            };
+            let warning = text(theme::SMALL, theme::WARNING);
+            for line in self.ui.wrapped(&words, rest.w, 3, warning) {
+                self.ui.text(rest.cut_top(STEP), Side::Left, &line, warning);
+            }
+        }
         let words = choice.layers.as_deref().map(|l| self.ui.wrapped(l, rest.w, 3, quiet));
         for line in words.iter().flatten() {
             self.ui.text(rest.cut_top(STEP), Side::Left, line, quiet);

@@ -186,6 +186,11 @@ fn reason(problem: &Problem, state: &State, i: usize) -> String {
     let sides = ["front", "back"];
     let side = own.side ^ usize::from(state.places[i].pose >> 2);
     if let Some(wish) = own.wish {
+        let far = |e: &crate::edge::EdgeWish| e.cost(&problem.region, state.places[i]) / e.weight;
+        let edge = own.edge.as_ref().filter(|_| matches!(wish.spot, Some(crate::wish::Spot::Edge(..))));
+        if edge.is_some_and(|e| far(e) > crate::wish::AT_EDGE) {
+            return format!("no room where it is wanted: {wish}");
+        }
         match wish.spot {
             Some(_) => return format!("where it is wanted: {wish}"),
             None => return format!("on the {} as it is wanted, {}", sides[side], usual_reason(problem, state, i)),

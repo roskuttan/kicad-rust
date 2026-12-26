@@ -40,6 +40,7 @@ pub mod index;
 pub mod input;
 pub mod install;
 mod joins;
+mod keep;
 pub mod kept;
 mod labels;
 mod lane;
