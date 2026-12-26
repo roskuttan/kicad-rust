@@ -91,8 +91,17 @@ impl Tab {
         let leads = (0..self.rows)
             .filter(|i| !self.cut.contains(&(i + 1)))
             .map(|i| ([[tip + long / 2.0, self.along(i)], [long / 2.0, wide / 2.0]], 0.7 * thick));
-        let half = self.tab.map(|t| t / 2.0);
-        leads.chain([([[self.end() - half[0], 0.0], half], 0.7 * thick)]).collect()
+        // Solder climbs at the part of the tab that one sees.
+        let (end, half) = (self.end(), self.body[0] / 2.0);
+        let start = if self.neck().is_some() { half } else { end - self.tab[0] };
+        let tab = [[(start + end) / 2.0, 0.0], [(end - start) / 2.0, self.tab[1] / 2.0]];
+        leads.chain([(tab, 0.7 * thick)]).collect()
+    }
+
+    /// Below the body a wide tab is narrower, or one would see it beside the sloping sides.
+    fn neck(&self) -> Option<f32> {
+        let inner = 0.39 * self.body[1];
+        (!self.is_bent() && self.tab[1] / 2.0 > inner).then_some(inner)
     }
 
     pub(crate) fn build(&self, m: &mut Mesh, marking: &[&str]) {
@@ -146,6 +155,12 @@ impl Tab {
             let round = 0.06 * thick;
             let steps =
                 [edge(round, 0.0), edge(0.0, round), edge(0.0, thick - round), edge(round, thick)];
+            if let Some(inner) = self.neck() {
+                let neck = [[x, -inner], [half, -inner], [half, inner], [x, inner]];
+                m.block(&Outline::polygon(&neck), &steps, TIN);
+            }
+            let from = if self.neck().is_some() { half - 0.15 } else { x };
+            let corners = corners.map(|[a, b]| [a.max(from), b]);
             m.block(&Outline::polygon(&corners), &steps, TIN);
         }
         // One reads it with the leads below.
