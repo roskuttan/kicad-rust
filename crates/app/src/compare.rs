@@ -69,6 +69,8 @@ pub(crate) struct Compared {
     /// The first is the board that was there before.
     all: Vec<One>,
     picked: usize,
+    /// Somebody picked it, so it stays.
+    is_picked: bool,
     /// The one that was taken, and whether it is on the board: an undo takes it off.
     taken: Option<usize>,
     is_on: bool,
@@ -115,6 +117,7 @@ impl Compared {
         let now = seen.iter().position(|s| s.0 == self.picked).unwrap_or(0);
         let next = now.saturating_add_signed(by).min(seen.len().saturating_sub(1));
         self.picked = seen.get(next).map_or(0, |s| s.0);
+        self.is_picked = true;
     }
 
     fn take_in(&mut self, new: One) {
@@ -123,6 +126,9 @@ impl Compared {
         match self.all.iter().skip(1).position(|o| o.why == new.why) {
             Some(i) if self.taken != Some(i + 1) => self.all[i + 1] = new,
             _ => self.all.push(new),
+        }
+        if !self.is_picked {
+            self.picked = self.seen().last().map_or(0, |s| s.0);
         }
         self.has_others |= is_small;
     }
@@ -258,6 +264,7 @@ impl App {
             design: Arc::new(design),
             all: vec![first],
             picked: 0,
+            is_picked: false,
             taken: None,
             is_on: false,
             is_shown: true,
@@ -469,7 +476,7 @@ impl App {
         let facts = in_words(&doc.board, None, unit);
         let is_ready = one.doubts.is_empty();
         let swaps = one.swaps.clone();
-        (c.taken, c.is_on) = (Some(i), true);
+        (c.taken, c.is_on, c.is_picked) = (Some(i), true, true);
         self.whole.outcome = Some(Outcome { version, facts, is_ready });
         self.along.retain(|a| a.version < version);
         self.give_packages(&swaps, false);
@@ -599,7 +606,7 @@ impl App {
         }
         scale(ui, foot, k);
         if let Some(i) = picked {
-            c.picked = i;
+            (c.picked, c.is_picked) = (i, true);
         }
     }
 
