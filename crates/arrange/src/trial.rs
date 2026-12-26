@@ -1,7 +1,7 @@
 //! Routes finished layouts, as only that shows which one is really the best. The estimate that the
 //! search goes by cannot tell layouts apart that are a few vias from each other.
 
-use crate::{Options, Proposal, arrange, old_tracks};
+use crate::{Form, Options, Proposal, arrange, old_tracks};
 use ecad_autoroute::{Outcome, route};
 use ecad_board::{Board, EditError};
 use ecad_compute::{Compute, Watch};
@@ -61,7 +61,7 @@ const SMALLER: f64 = 0.86;
 
 /// The area of a new board, and nothing for one that is given.
 fn area(p: &Proposal) -> f64 {
-    p.outline.map_or(0.0, |r| r.size().0 as f64 * r.size().1 as f64)
+    p.outline.map_or(0.0, |o| o.area())
 }
 
 /// Places and routes a board: searches layouts as [`arrange`] does, routes them, and searches others
@@ -119,13 +119,74 @@ pub fn place_and_route_with(
             break;
         }
         match is_complete(&all) {
-            true if is_new && board.footprints.len() <= SHRINKS && room <= options.room => room *= SMALLER,
+            // A board that is to stay cool keeps its room.
+            true if is_new && options.warmth <= 1.0 && board.footprints.len() <= SHRINKS && room <= options.room => room *= SMALLER,
             true => break,
             false => room += 0.3,
         }
     }
     all.truncate(options.count.max(1));
     Ok(all)
+}
+
+/// Boards are not tried closer to the smallest one than this.
+const CLOSE: f64 = 1.06;
+/// Widths compared with heights that are tried for boards that have to be small.
+const ASPECTS: [f64; 3] = [1.4, 1.0, 2.2];
+/// The search is repeated so often that each one may take less time.
+const EFFORT: f64 = 0.5;
+/// So much larger the next board is if the first one is too small, and so often that is tried.
+const LARGER: f64 = 1.3;
+const FIRST_TRIES: usize = 6;
+
+/// The smallest new board on which everything gets a place and all connections. The first one is
+/// [`Options::room`] times as large as the parts. Then boards are made smaller until one fails, and those
+/// between are tried. With `below`, only boards smaller than so many square millimetres count, and there
+/// is nothing if the first of them fails.
+pub fn smallest(
+    board: &Board, roles: &Roles, options: &Options, below: Option<f64>, compute: &Compute, watch: &Watch, prepare: Prepare,
+) -> Result<Option<Trial>, EditError> {
+    let mut best: Option<Trial> = None;
+    // The largest area that was not enough, and the one to try next.
+    let (mut short, mut next) = (0.0, below.map(|b| 0.96 * b));
+    for round in 0..12 {
+        watch.begin("looking for the smallest board");
+        let aspects: &[f64] = if options.form == Form::Round { &ASPECTS[..1] } else { &ASPECTS };
+        let one = |(i, &aspect): (usize, &f64)| {
+            let seed = options.seed.wrapping_add(round * 16 + i as u64);
+            let effort = options.effort * EFFORT;
+            let options = Options { area: next, aspect, seed, effort, tight: true, count: 1, ..options.clone() };
+            arrange(board, roles.clone(), &options, &|_| !watch.is_stopped())
+        };
+        let layouts = || aspects.par_iter().enumerate().flat_map_iter(one).collect::<Vec<Proposal>>();
+        let mut layouts = compute.pool.install(layouts);
+        if watch.is_stopped() || layouts.is_empty() {
+            break;
+        }
+        // Holes and connectors may ask for more board than was wanted.
+        let tried = layouts.iter().map(area).fold(f64::INFINITY, f64::min);
+        let most = best.as_ref().map(|b| 0.99 * area(&b.proposal)).or(below).unwrap_or(f64::INFINITY);
+        // Without room for the parts, tracks tell nothing.
+        layouts.retain(|l| l.no_room.is_empty() && l.outline.is_some() && area(l) <= most);
+        let mut found = match layouts.is_empty() {
+            true => Vec::new(),
+            false => try_out_with(board, layouts, compute, watch, prepare)?,
+        };
+        found.retain(|t| t.left() == 0);
+        found.sort_by(|a, b| area(&a.proposal).total_cmp(&area(&b.proposal)));
+        match found.into_iter().next() {
+            Some(t) => best = Some(t),
+            None if below.is_some() && best.is_none() => break,
+            None => short = next.unwrap_or(tried).max(short),
+        }
+        next = match best.as_ref().map(|b| area(&b.proposal)) {
+            None if round as usize >= FIRST_TRIES => break,
+            None => Some(short * LARGER),
+            Some(enough) if enough < short * CLOSE => break,
+            Some(enough) => Some((enough * SMALLER * SMALLER).max((enough * short).sqrt())),
+        };
+    }
+    Ok(best)
 }
 
 /// Routes some layouts for a board at once and gives them back with their tracks, the best one first.

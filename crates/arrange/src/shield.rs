@@ -72,7 +72,7 @@ pub fn covers(board: &Board, roles: &Roles, parts: &mut [Part]) -> Vec<Cover> {
     let mut taken = vec![false; parts.len()];
     for s in (0..parts.len()).filter(|&i| parts[i].kind == Kind::Shield).collect::<Vec<_>>() {
         let Some(room) = room_in(&board.footprints[s], parts[s].base, &parts[s].shapes[0]) else { continue };
-        let side = parts[s].side;
+        let side = parts[s].stands_on();
         let room: [Rect; POSES] = std::array::from_fn(|pose| {
             let own = if pose < 4 { room } else { crate::problem::mirrored(room) };
             turned(own, pose % 4)
@@ -87,7 +87,7 @@ pub fn covers(board: &Board, roles: &Roles, parts: &mut [Part]) -> Vec<Cover> {
         for i in under(board, roles, parts, s) {
             let own = &parts[i].shapes[0].extent;
             let fits = own.size().0.max(own.size().1) < room[0].size().0.min(room[0].size().1);
-            if taken[i] || parts[i].side != side || !fits || size(own) > left {
+            if taken[i] || parts[i].stands_on() != side || !fits || size(own) > left {
                 continue;
             }
             left -= size(own);

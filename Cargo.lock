@@ -630,9 +630,11 @@ dependencies = [
  "ecad-library",
  "ecad-migrate",
  "ecad-neat",
+ "ecad-outline",
  "ecad-package",
  "ecad-paper",
  "ecad-parts",
+ "ecad-poly",
  "ecad-project",
  "ecad-render",
  "ecad-render3d",
@@ -673,10 +675,12 @@ dependencies = [
  "ecad-geom",
  "ecad-intent",
  "ecad-poly",
+ "ecad-project",
  "ecad-roles",
  "ecad-rules",
  "ecad-sexpr",
  "ecad-shape",
+ "ecad-space",
  "rayon",
 ]
 
@@ -834,6 +838,7 @@ dependencies = [
  "ecad-library",
  "ecad-migrate",
  "ecad-neat",
+ "ecad-outline",
  "ecad-package",
  "ecad-paper",
  "ecad-parts",
@@ -850,6 +855,7 @@ dependencies = [
  "ecad-signal",
  "ecad-sim",
  "ecad-simulate",
+ "ecad-space",
  "ecad-stackup",
  "ecad-trace",
  "ecad-tune",
@@ -1076,6 +1082,7 @@ dependencies = [
  "ecad-library",
  "ecad-paper",
  "ecad-poly",
+ "ecad-project",
  "ecad-roles",
  "ecad-rules",
  "ecad-schematic",
@@ -1084,6 +1091,7 @@ dependencies = [
  "ecad-stackup",
  "ecad-update",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]
@@ -1237,6 +1245,17 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "rayon",
+]
+
+[[package]]
+name = "ecad-outline"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-poly",
+ "ecad-sexpr",
+ "ecad-shape",
 ]
 
 [[package]]

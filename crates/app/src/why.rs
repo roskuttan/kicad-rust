@@ -26,6 +26,7 @@ struct Known {
 /// Reasons, or where they will come from.
 pub(crate) struct Why {
     /// What they are about.
+    about: About,
     board: Weak<Board>,
     work: Option<Receiver<(Arc<Known>, Found)>>,
     pub all: Vec<Because>,
@@ -60,6 +61,11 @@ pub(crate) struct Before {
 impl Why {
     pub fn is_working(&self) -> bool {
         self.work.is_some()
+    }
+
+    /// Whether there is nothing to show yet.
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty() && self.judged.is_none()
     }
 
     /// Goes on to the next flaws of the board, and from the last ones back to the first.
@@ -159,7 +165,20 @@ impl App {
                 wake();
             }
         });
-        Some(Why { board: of, work: Some(work), all: Vec::new(), is_part, judged: None, from: 0 })
+        let (all, judged) = (Vec::new(), None);
+        Some(Why { about, board: of, work: Some(work), all, is_part, judged, from: 0 })
+    }
+
+    /// Only the copper of the areas is another: what was said stays, and is worked out again.
+    pub(crate) fn why_again(&mut self) {
+        let Some(about) = self.asked.as_ref().and_then(|a| Some(a.why.as_ref()?.about)) else {
+            return;
+        };
+        let new = self.begin_why(about);
+        let why = self.asked.as_mut().and_then(|a| a.why.as_mut());
+        if let (Some(why), Some(new)) = (why, new) {
+            (why.board, why.work) = (new.board, new.work);
+        }
     }
 
     /// Takes the reasons that were found, and closes the answer once the board is another.
@@ -179,7 +198,11 @@ impl App {
                 why.work = None;
                 match found {
                     Found::Reasons(all) => why.all = all,
-                    Found::Judgement(judged) => why.judged = Some(judged),
+                    Found::Judgement(judged) => {
+                        why.from = why.from.min(judged.flaws.len());
+                        why.judged = Some(judged);
+                        why.turn(0);
+                    }
                 }
                 self.explained = Before { board: why.board.clone(), known: Some(known) };
             }

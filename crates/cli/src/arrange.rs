@@ -76,7 +76,7 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
 fn tell(f: &Proposal, why: bool) {
     if let Some(r) = &f.outline {
         let (w, h) = r.size();
-        println!("  on a new board of {} x {} mm, as none was drawn", w / 1_000_000, h / 1_000_000);
+        println!("  on a new board of {} x {} mm, as none was drawn", w as f64 / 1e6, h as f64 / 1e6);
     }
     let names = f.moves.iter().filter(|m| f.no_room.contains(&m.node)).map(|m| m.reference.as_str());
     let names: Vec<&str> = names.collect();
