@@ -389,6 +389,9 @@ fn plain(text: &str) -> String {
         '\u{2126}' => "Ω".to_owned(),
         '\u{b5}' => "μ".to_owned(),
         '\u{2018}' | '\u{2019}' => "'".to_owned(),
+        // Small signs.
+        '\u{fe62}' => "+".to_owned(),
+        '\u{fe63}' => "-".to_owned(),
         // Full width letters of Japanese makers.
         '\u{ff01}'..='\u{ff5e}' => {
             char::from_u32(c as u32 - 0xfee0).map(String::from).unwrap_or_default()

@@ -76,12 +76,23 @@ pub(crate) fn names_in(text: &str) -> Vec<String> {
     out
 }
 
+/// `TPT9L484L1-TSR` in a title is an order number of the TPT9L484L1.
+fn product_of(orders: &[Order], name: &str) -> String {
+    let is_order = |o: &&Order| o.order.starts_with(name) && name.len() > o.product.len();
+    orders.iter().find(is_order).map_or_else(|| name.to_owned(), |o| o.product.clone())
+}
+
 /// The parts that the data sheet is about: from the top of its first page, or else what stands at
 /// the top of most pages.
 pub fn names(pages: &[Page]) -> Vec<String> {
-    let all = named(pages);
+    let mut all = named(pages);
     // `TPT773x` in the title is a TPT7730 or a TPT7731 in the table of order numbers.
-    let orders = ends::orders(pages);
+    let mut orders = ends::orders(pages);
+    // `TPV8368XXX` stands for all versions.
+    orders.retain(|o| !o.product.ends_with("XXX"));
+    for n in &mut all {
+        *n = product_of(&orders, n);
+    }
     if orders.is_empty() || all.iter().any(|n| orders.iter().any(|o| o.product.starts_with(n))) {
         return all;
     }
@@ -520,6 +531,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
             let words = part.title.split(|c: char| c.is_whitespace() || ",()".contains(c));
             let stems = words.filter_map(|w| w.strip_suffix('x')).filter(|w| is_name(w));
             mine.extend(stems.map(str::to_owned));
+            mine = mine.iter().map(|m| product_of(&orders, m)).collect();
             mine = mine.iter().flat_map(of_family).collect();
             mine.dedup();
         }
@@ -581,6 +593,17 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                 .filter_map(|s| standard::sized(s))
                 .collect();
             let mut fitting = fitting.clone();
+            // `ISL89163FR` is how the order numbers of one package begin, not a product.
+            let begins: Vec<&Sold> =
+                list.iter().filter(|s| !s.is_of(name) && s.order.starts_with(name.as_str())).collect();
+            let is_mine = |o: &Outline| {
+                begins.iter().any(|s| {
+                    outline::family(&s.kind).is_some_and(|k| is_family(k.0, &o.family))
+                })
+            };
+            if sold.is_empty() && fitting.iter().any(|o| is_mine(o)) {
+                fitting.retain(|o| is_mine(o));
+            }
             let mine: Vec<&Order> = orders.iter().filter(|o| is_of(o, name)).collect();
             // `TP1281L1` is what one can order, `TP1281` only stands in the title.
             let is_other = |o: &Order| o.product.starts_with(name.as_str());

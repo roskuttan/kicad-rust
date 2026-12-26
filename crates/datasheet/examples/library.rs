@@ -4,6 +4,7 @@
 //! The other parts are in `FOLDER/left-out.txt`, with the reasons.
 
 use ecad_datasheet::make::{Ready, parts_sold};
+use ecad_datasheet::{Page, Word};
 use ecad_datasheet::pinout::plain;
 use ecad_datasheet::sold::{self, Sold};
 use ecad_library::pack::of_kicad;
@@ -20,6 +21,44 @@ struct Found {
     title: String,
     group: String,
 }
+
+/// The kind of a part of 3PEAK, by the letters its name begins with.
+fn group_of(sheet: &str) -> &'static str {
+    let name = sheet.trim_start_matches(PEAK);
+    let is = |all: &[&str]| all.iter().any(|a| name.starts_with(a));
+    if is(&["TPC", "TPAFE", "3PA", "3PD"]) {
+        "Data Converters"
+    } else if is(&["TP8485", "TPT"]) {
+        "Interface"
+    } else if is(&["TPW"]) {
+        "Switches & Multiplexers"
+    } else if is(&["TPM"]) {
+        "Drivers"
+    } else if is(&["TPA", "TPH", "TP1", "TP2", "TP5", "TP6", "TP0", "LM"]) {
+        "Amplifiers"
+    } else {
+        "Power Management"
+    }
+}
+
+/// What the part is, from the large letters at the top of the first page.
+fn title_of(pages: &[Page], names: &[String]) -> String {
+    let Some(page) = pages.first() else { return String::new() };
+    let mut words: Vec<_> =
+        page.words.iter().filter(|w| w.turns == 0 && w.base < 128.0 && w.size >= 12.0).collect();
+    words.sort_by(|a, b| {
+        let line = |w: &Word| (w.base / 6.0).round();
+        line(a).total_cmp(&line(b)).then(a.from.total_cmp(&b.from))
+    });
+    let is_name = |w: &str| w == "Series" || names.iter().any(|n| w.contains(&n[..n.len().min(5)]));
+    let is_heading = |w: &&&str| !["Features", "Description", "Applications"].contains(*w);
+    let all: Vec<&str> = words.iter().map(|w| w.text.as_str()).filter(|w| !is_name(w)).collect();
+    let all: Vec<&str> = all.iter().take_while(|w| is_heading(w)).copied().collect();
+    all.join(" ").replace(" / ", " ").trim_matches(['/', ' ']).to_owned()
+}
+
+/// How the files of 3PEAK begin.
+const PEAK: &str = "Datasheet_";
 
 /// A name to compare. Without its line, `~{Q}` would be the same as `Q`.
 fn with_line(name: &str) -> String {
@@ -89,8 +128,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let sold = by_sheet.get(sheet.as_str()).map_or(&[][..], Vec::as_slice);
             for part in parts_sold(&pages, Density::default(), sold) {
                 let one = sold.iter().find(|s| s.is_of(&part.name)).or(sold.first());
-                let (title, group) =
+                let (mut title, mut group) =
                     one.map(|s| (s.title.clone(), s.group.clone())).unwrap_or_default();
+                if sheet.starts_with(PEAK) {
+                    title = title_of(&pages, &ecad_datasheet::make::names(&pages));
+                    group = group_of(&sheet).to_owned();
+                }
                 out.push(Found { sheet: sheet.clone(), part, title, group });
             }
         }
@@ -151,7 +194,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let first = f.group.split(" /").next().unwrap_or_default();
         let group: String =
             first.replace(['&', ','], " ").split_whitespace().collect::<Vec<_>>().join("_");
-        let library = format!("Renesas_{}", if group.is_empty() { "Other" } else { &group });
+        let is_peak = f.sheet.starts_with(PEAK);
+        let maker = if is_peak { "3PEAK" } else { "Renesas" };
+        let library = format!("{maker}_{}", if group.is_empty() { "Other" } else { &group });
         let name = p.symbol.name.replace('/', "-");
         if !taken.insert(name.clone()) {
             continue;
@@ -175,7 +220,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             description: format!("{}{old}", f.title).trim().to_owned(),
             keywords: [f.group.replace(" / ", " "), p.orders.join(" ")].join(" "),
             footprint: format!("Sheet_Packages:{package}"),
-            datasheet: format!("https://www.renesas.com/document/dst/{}", f.sheet),
+            datasheet: if is_peak {
+                format!("https://static.3peak.com/res/doc/ds/{}.pdf", f.sheet)
+            } else {
+                format!("https://www.renesas.com/document/dst/{}", f.sheet)
+            },
             // These are in `facts.txt`.
             figures: String::new(),
             inside: p.inside,
@@ -197,8 +246,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         format!("({kind}\n  (version 7)\n{lines})\n")
     };
     let about = |n: &String| {
-        let what = n.trim_start_matches("Renesas_").replace('_', " ");
-        (n.clone(), format!("Renesas, {what}: read from the data sheets"))
+        let (maker, what) = n.split_once('_').unwrap_or((n, ""));
+        (n.clone(), format!("{maker}, {}: read from the data sheets", what.replace('_', " ")))
     };
     let symbols = table("sym_lib_table", "kicad_symdir", &mut libraries.keys().map(about));
     std::fs::write(root.join("symbols/sym-lib-table"), symbols)?;

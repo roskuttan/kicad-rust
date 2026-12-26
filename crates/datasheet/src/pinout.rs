@@ -526,6 +526,10 @@ fn read_small(page: &Page, count: usize) -> Vec<Pinout> {
         }
         let area = (left.start().x, edge, left.start().y, left.end().y);
         let title = title(area, &phrases, &pins);
+        // Three numbers with names beside them stand in many tables and circuits.
+        if !["View", "VIEW", "SOT", "SC70", "SC-70", "TO-"].iter().any(|t| title.contains(t)) {
+            continue;
+        }
         let sides = [last as usize, 0, usize::from(right.is_some()), 0];
         out.push(Pinout { page: count, pins, sides, at: left.start(), title });
     }

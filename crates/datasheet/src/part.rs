@@ -279,8 +279,9 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
                     if row.name.contains('-') || plain(drawn).len() > plain(&row.name).len() {
                         pin.name = clean(drawn);
                     }
-                    // Only some of the versions leave it open.
-                    if pin.kind == Kind::NoConnect && drawn.contains('/') {
+                    // Only some of the versions leave it open, or it goes both ways.
+                    let is_one = !matches!(pin.kind, Kind::PowerIn | Kind::PowerOut);
+                    if is_one && pin.name == clean(drawn) && drawn.contains('/') {
                         pin.kind = Kind::Passive;
                     }
                     (pin, Sure::Both)
@@ -490,7 +491,48 @@ fn kinds(part: &mut Part) {
     // `NC` beside `COM` is the contact of a switch that is closed at rest, not an unused pin.
     let is_switch = count("COM", false) > 0 && (count("NO", false) > 0 || count("NC", false) > 0);
     let is_single = count("COM", true) == 1 && count("NO", true) == 1 && count("NC", true) == 1;
+    let is_amplifier = names.iter().any(|n| n.starts_with("INP") || n.starts_with("PIN"));
+    let is_transceiver = ["DE", "RE", "A", "B"].iter().all(|n| names.iter().any(|m| m == n));
     for ((pin, _), name) in part.pins.iter_mut().zip(&names) {
+        // The line goes over the first of two names.
+        if let Some((one, other)) = pin.name.strip_prefix("~{").and_then(|n| n.split_once("/}")) {
+            pin.name = format!("~{{{one}}}/{other}");
+        }
+        if !pin.is_kind_given && pin.kind == Kind::Passive {
+            let is_supply = ["PVS", "NVS", "VSP", "VSN"].contains(&name.as_str());
+            let is_input = ["PIN", "NIN", "INP", "INN"].iter().any(|s| is_numbered(name, s));
+            let kind = match name.as_str() {
+                _ if is_amplifier && is_supply => Some(Kind::PowerIn),
+                _ if is_amplifier && is_input => Some(Kind::Input),
+                _ if is_amplifier && is_numbered(name, "OUT") => Some(Kind::Output),
+                "D" if is_transceiver => Some(Kind::Input),
+                "R" if is_transceiver => Some(Kind::Output),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                let made = Pin::with_kind(&pin.number, &pin.name, Some(kind));
+                *pin = Pin { description: pin.description.clone(), ..made };
+            }
+        }
+        // Some sheets say `O` for each pin that is no input of a signal.
+        if pin.is_kind_given && pin.kind == Kind::Output {
+            let about = pin.description.to_lowercase();
+            let is_usual = Pin::new(&pin.number, &pin.name).kind == Kind::PowerIn;
+            let is_input = ["EN", "FB", "VFB", "INP", "INN"].contains(&name.as_str());
+            let right = if is_usual && !about.contains("output") {
+                Some(Kind::PowerIn)
+            } else if is_input && ["enable", "feedback", "input"].iter().any(|w| about.contains(w)) {
+                Some(Kind::Input)
+            } else if ["SET", "CT", "GS", "SS", "NR"].contains(&name.as_str()) {
+                Some(Kind::Passive)
+            } else {
+                None
+            };
+            if let Some(kind) = right {
+                let made = Pin::with_kind(&pin.number, &pin.name, Some(kind));
+                *pin = Pin { description: pin.description.clone(), ..made };
+            }
+        }
         let is_contact = is_switch
             && !pin.name.contains('.')
             && ["COM", "NO", "NC"]
