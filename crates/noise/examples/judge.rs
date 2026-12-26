@@ -40,19 +40,15 @@ fn main() {
     };
     let mut run = Run::new(&flat.scene(), 0, hertz[0] * 0.5, hertz[hertz.len() - 1] * 1.3);
     run.listen(&hertz);
+    if cables == 0 {
+        run.settle(35.0, &mut |_| true);
+    }
     // The feed does not hear how a cable rings on.
     let still = if cables > 0 { 45e-9 * (100.0 + 2.0 * long) / 1100.0 } else { 0.0 };
-    let mut time = 0.0;
-    run.settle(35.0, &mut |t| {
-        time = t;
-        true
-    });
-    while time < still {
-        run.go(500);
-        run.settle(35.0, &mut |t| {
-            time = t;
-            false
-        });
+    let begun = std::time::Instant::now();
+    while run.time() < still {
+        run.go(2000);
+        eprintln!("{:.1} of {:.1} ns after {:.0} s", run.time() * 1e9, still * 1e9, begun.elapsed().as_secs_f64());
     }
     let answer = run.answer(&hertz);
     println!("{} cells, {} steps", run.cells(), answer.steps);
