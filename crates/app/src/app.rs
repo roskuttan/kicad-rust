@@ -414,6 +414,7 @@ pub struct App {
     pub(crate) usual: bool,
     pub auto: Auto,
     pub(crate) layouts: Layouts,
+    pub(crate) layers: crate::layers::Layers,
     pub(crate) arrival: Option<Arrival>,
     pub(crate) adding: Adding,
     pub(crate) bringing: Option<Bringing>,
@@ -528,6 +529,7 @@ impl App {
             usual: false,
             auto: Auto::default(),
             layouts: Layouts::default(),
+            layers: Default::default(),
             arrival: None,
             adding: Adding::default(),
             bringing: None,
@@ -1125,6 +1127,7 @@ impl App {
         self.look_at_layouts();
         self.look_at_auto();
         self.look_at_whole();
+        self.look_at_layers();
         self.finish_tidying();
         self.look_around();
         self.look_at_checks();

@@ -623,3 +623,118 @@ fn what_the_router_cannot_drag_moves_as_it_is() {
     let arc = p.doc().board.tracks.iter().find(|t| t.net.0 == 4).unwrap();
     assert!((f64::from(arc.start.y) * 1e-6 - 32.0).abs() < 0.2, "{:?}", arc.start);
 }
+
+/// Two rows of four pads of the same nets, 20 mm apart, and a pad of a fifth net beside the first.
+fn rows() -> Person {
+    let mut text = String::from(
+        r#"(kicad_pcb (version 20240108) (generator "test")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (5 "F.SilkS" user) (25 "Edge.Cuts" user))
+  (net 0 "") (net 1 "A0") (net 2 "A1") (net 3 "A2") (net 4 "A3") (net 5 "RUN") (net 6 "LED")
+  (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (fill no) (layer "Edge.Cuts") (uuid "edge"))"#,
+    );
+    let pad = |i: u32, part: &str, net: u32| {
+        let y = f64::from(i) * 0.8;
+        format!(
+            r#"(pad "{i}" smd rect (at 0 {y}) (size 1 0.4) (layers "F.Cu") (net {net}) (uuid "{part}{i}"))"#
+        )
+    };
+    for (part, x, fifth) in [("a", 10, 5), ("b", 30, 6)] {
+        text += &format!(r#"(footprint "U" (layer "F.Cu") (uuid "{part}") (at {x} 10)"#);
+        text.extend((0..5).map(|i| pad(i, part, if i < 4 { i + 1 } else { fifth })));
+        text.push(')');
+    }
+    text.push(')');
+    let mut p = Person::at(Document::new("rows.kicad_pcb".into(), Board::parse(&text).unwrap()));
+    while p.app.is_looking_for_loose() {
+        p.wait(0.01);
+    }
+    p
+}
+
+#[test]
+fn all_that_go_the_same_way_are_laid_side_by_side() {
+    let mut p = rows();
+    p.app.run(Command::Track);
+    p.points(10.1, 10.0);
+    p.waits_for_the_router();
+    let note = p.app.track_note().unwrap();
+    assert!(note.contains("G takes all 4"), "{note}");
+    p.presses(Key::Letter('g'));
+    p.waits_for_the_router();
+    assert!(p.app.track_note().unwrap().starts_with("4 tracks"), "{:?}", p.app.track_note());
+    p.clicks(10.0, 10.0);
+    p.points(20.0, 16.0);
+    p.waits_for_the_router();
+    assert!(p.app.track_note().unwrap().starts_with("A0 and 3 more"), "{:?}", p.app.track_note());
+    p.clicks(20.0, 16.0);
+    p.wait(1.0);
+    p.clicks(30.0, 10.0);
+    p.waits_for_the_router();
+    for net in 1..=4 {
+        let (new, y) = (tracks(&p, net), 10.0 + 0.8 * f64::from(net - 1));
+        assert!(ends_at(&new, mm(10.0, y)) && ends_at(&new, mm(30.0, y)), "{net}: {new:?}");
+    }
+    assert!(tracks(&p, 5).is_empty());
+    // One step back takes all of them.
+    p.app.run(Command::Undo);
+    assert!((1..=4).all(|net| tracks(&p, net).is_empty()));
+}
+
+#[test]
+fn a_group_is_put_together_with_shift() {
+    let mut p = rows();
+    p.app.run(Command::Track);
+    p.also_clicks(10.0, 10.0);
+    p.also_clicks(10.0, 11.6);
+    p.also_clicks(10.0, 12.4);
+    p.also_clicks(10.0, 11.6);
+    p.waits_for_the_router();
+    assert!(p.app.track_note().unwrap().starts_with("2 tracks"), "{:?}", p.app.track_note());
+    p.clicks(10.0, 10.0);
+    p.points(20.0, 11.0);
+    p.waits_for_the_router();
+    // One line goes on alone.
+    p.presses(Key::Letter('b'));
+    p.waits_for_the_router();
+    assert_eq!(p.app.track_note().unwrap().split("   ").next(), Some("A0"));
+    p.presses(Key::Escape);
+    p.presses(Key::Escape);
+    p.waits_for_the_router();
+    assert!(p.app.laid().is_none());
+}
+
+#[test]
+fn selected_pads_are_laid_together() {
+    let mut p = rows();
+    let pads = |p: &Person| -> Vec<Target> {
+        let doc = p.doc();
+        let is_mine = |i: &u32| match doc.item(*i).source {
+            ecad_scene::Source::Pad { footprint, pad } => footprint == 0 && (1..3).contains(&pad),
+            _ => false,
+        };
+        (0..doc.scene.items.len() as u32).filter(is_mine).map(Target::Item).collect()
+    };
+    let chosen = pads(&p);
+    p.app.doc.as_mut().unwrap().selection = chosen;
+    p.points(20.0, 11.0);
+    p.presses(Key::Letter('w'));
+    p.waits_for_the_router();
+    assert!(p.app.track_note().unwrap().starts_with("A1 / 2"), "{:?}", p.app.track_note());
+    p.clicks(30.0, 10.8);
+    p.waits_for_the_router();
+    assert!([2, 3].iter().all(|&net| !tracks(&p, net).is_empty()));
+    assert!([1, 4].iter().all(|&net| tracks(&p, net).is_empty()));
+}
+
+#[test]
+fn it_says_when_nothing_goes_the_same_way() {
+    let mut p = rows();
+    p.app.run(Command::Track);
+    p.clicks(10.0, 13.2);
+    p.points(15.0, 13.2);
+    p.waits_for_the_router();
+    p.presses(Key::Letter('g'));
+    p.waits_for_the_router();
+    assert!(p.app.laid().is_some());
+    assert_eq!(p.app.track_note().unwrap().split("   ").next(), Some("RUN"));
+}

@@ -2,7 +2,7 @@
 
 use crate::person::Person;
 use ecad_app::app::Command;
-use ecad_app::document::Target;
+use ecad_app::document::{Document, Target};
 use ecad_app::facts::Unit;
 use ecad_app::input::{Event, Key, Mods};
 use ecad_app::settings::Setting;
@@ -236,4 +236,74 @@ fn an_update_asks_only_if_something_would_get_lost() {
     p.presses(Key::F8);
     assert!(p.app.review.is_some());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn copper(p: &Person) -> usize {
+    p.doc().board.layers.iter().filter(|l| l.layer.is_copper()).count()
+}
+
+/// A schematic whose signal has this name, and whose parts have footprints.
+fn with_signal(folder: &str, name: &str) -> (Person, std::path::PathBuf) {
+    let (_, dir) = Person::with_schematic(folder);
+    library(&dir);
+    for file in ["test.kicad_sch", "power.kicad_sch"] {
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+        let footprint = r#"(property "Footprint" "Parts:Small" (at 0 0 0)) (property "MPN""#;
+        let text = text.replace(r#"(label "IN""#, &format!(r#"(label "{name}""#));
+        std::fs::write(dir.join(file), text.replace(r#"(property "MPN""#, footprint)).unwrap();
+    }
+    (Person::at(Document::open(&dir.join("test.kicad_sch")).unwrap()), dir)
+}
+
+#[test]
+fn a_new_board_gets_the_layers_that_its_signals_need() {
+    let (mut p, dir) = with_signal("layers", "RGMII_TXC");
+    p.presses(Key::F8);
+    p.waits_until("the layers are chosen", |p| p.app.layers_offered().is_some());
+    assert_eq!(p.app.layers_offered().unwrap().1, 4);
+    assert_eq!(copper(&p), 4);
+    assert_eq!(p.has().len(), 3, "the new parts are still selected");
+    // It came with the parts, and goes with them.
+    p.command('z');
+    assert_eq!((copper(&p), p.doc().board.footprints.len()), (2, 0));
+    p.command('y');
+    assert_eq!((copper(&p), p.doc().board.footprints.len()), (4, 3));
+
+    // Whoever wants fewer gets them, and they stay.
+    p.app.take_layers(2);
+    assert_eq!(copper(&p), 2);
+    p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
+    p.presses(Key::F8);
+    p.does(Event::Mods(Mods::default()));
+    p.waits_until("it is made", |p| !p.app.is_making_whole());
+    assert!(!p.doc().board.shapes.is_empty());
+    assert_eq!(copper(&p), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_finished_board_is_made_again_with_other_layers() {
+    let (mut p, dir) = with_signal("again", "IN");
+    p.does(Event::Mods(Mods { shift: true, ..Mods::default() }));
+    p.presses(Key::F8);
+    p.does(Event::Mods(Mods::default()));
+    let is_done = |p: &Person| p.app.layers_offered().is_some() && !p.app.is_making_whole();
+    p.waits_until("it is made", is_done);
+    assert_eq!((copper(&p), p.app.layers_offered().unwrap().1), (2, 2));
+    p.app.take_layers(4);
+    p.waits_until("it is made again", is_done);
+    assert_eq!((copper(&p), p.doc().board.footprints.len()), (4, 3));
+    assert!(!p.doc().board.tracks.is_empty());
+    // One undo brings the first one back, and it can still be made another way.
+    p.command('z');
+    p.wait(0.1);
+    assert_eq!((copper(&p), p.doc().board.footprints.len()), (2, 3));
+    assert!(p.app.layers_offered().is_some());
+    // Once somebody works on it, it is theirs.
+    let place = p.doc().board.footprints[0].transform.translate;
+    p.clicks(place.x as f64 * 1e-6, place.y as f64 * 1e-6);
+    p.presses(Key::Letter('r'));
+    p.wait(1.0);
+    assert!(p.app.layers_offered().is_none());
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -3,6 +3,7 @@
 
 use crate::app::{App, Command};
 use crate::document::{Goal, Target};
+use crate::layers::chosen;
 use crate::mini::Mini;
 use crate::theme;
 use crate::ui::{Area, Side, id, text};
@@ -118,6 +119,17 @@ pub(crate) struct Layouts {
     /// Whether the tracks come with it, as they do if all parts move.
     gets_tracks: bool,
     choice: Option<Choice>,
+}
+
+impl Layouts {
+    pub(crate) fn is_placing(&self) -> bool {
+        self.due.is_some() || self.running.is_some()
+    }
+
+    /// Whether the board of this version has its parts where we put all of them.
+    pub(crate) fn made(&self, version: usize) -> bool {
+        self.gets_tracks && self.choice.as_ref().is_some_and(|c| c.version == version)
+    }
 }
 
 /// The board with its parts in their places, with ground, and with these tracks.
@@ -237,8 +249,9 @@ impl App {
                 // The board is to be free again before anyone looks at the result.
                 let own = Board::clone(&board);
                 drop(board);
+                let wish = chosen(&own);
                 let own = if is_new { marked(own) } else { own };
-                let own = match ready(own, &drawn, is_new, None) {
+                let own = match ready(own, &drawn, is_new, wish) {
                     Ok(own) => own,
                     Err(e) => {
                         let _ = send.send(Err(e));

@@ -131,6 +131,9 @@ ecad: tools for KiCad boards and schematics
                                 Eagle and EasyEDA
       --replace                 instead of parts with the same name
       --to FOLDER               and not to the library of your own
+  ecad parts read SHEET.pdf...  make parts from data sheets alone: symbol, footprint, 3D body
+      --look                    only show what was read, and what to look at
+      --small-pads  --large-pads  --replace  --to FOLDER
   ecad parts make NAME          make a part from its datasheet
       --pins TABLE.txt          the pin table, as copied; \"-\" reads it from the input
       --column NUMBER           which of the columns with pin numbers, if there are several
@@ -192,6 +195,8 @@ ecad: tools for KiCad boards and schematics
                                 goes to the layer that follows, as in 120.5,80 via In2.Cu
       --pair  --single          both lines of a differential pair, or only one; if left out, both
                                 where they start next to each other
+      --together                also all tracks beside it that go to the same part, side by side
+      --with U1.4,U1.5          also tracks from these pads, side by side
       --width MM  --gap MM      other sizes than the signal or current needs
       --one-width               don't get narrower at pads that are smaller than the track
       --layer NAME              where to start if the first pad goes through the board
