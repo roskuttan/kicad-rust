@@ -132,6 +132,14 @@ impl Mend {
         self.take_up(world, node, id) && self.settle(world, node)
     }
 
+    /// Takes something up without a need to join again what it joined.
+    pub fn take_off(&mut self, world: &mut World, node: NodeId, id: ItemId) -> bool {
+        self.start();
+        let is_off = self.take_up(world, node, id);
+        self.cut_tips(world, node);
+        is_off
+    }
+
     /// Joins what a line joined that was cut off at its last end. As much of it stays as there is room for. The branch is only good if this gives true.
     pub fn lead_back(
         &mut self,

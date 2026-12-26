@@ -19,6 +19,7 @@ use crate::world::{Along, ItemId, NodeId, Obstacle, Search, World};
 use ecad_geom::{Nm, Pt, Rect};
 use ecad_poly::{length, resized};
 use ecad_shape::{Shape, push_off_line};
+use std::collections::HashSet;
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1291,14 +1292,13 @@ impl Shove {
     /// Lets the tracks and vias that are too close to something new make way for it, one after
     /// the other. Gives the first one that can't. Ends of lines stay where they are.
     ///
-    /// `may_stay` tells which things to leave alone.
     pub fn make_room(
         &mut self,
         world: &mut World,
         new: &Newcomer,
         settings: &Settings,
         until: Instant,
-        may_stay: &dyn Fn(&World, ItemId) -> bool,
+        may_stay: &Allowed,
     ) -> Option<ItemId> {
         const MOST: usize = 200;
         self.makes_room = true;
@@ -1376,20 +1376,28 @@ impl Shove {
         }
     }
 
-    /// The first track or via that is too close to something and can be moved.
+    /// The first track or via that is too close to something new and can be moved.
+    pub fn in_way(&self, world: &World, new: &Newcomer, may_stay: &Allowed) -> Option<ItemId> {
+        match new {
+            Newcomer::Solid(id) => self.in_way_of(world, *id, may_stay),
+            Newcomer::Line(line) => self.in_way_of_line(world, line, may_stay),
+        }
+    }
+
     fn in_way_of(
         &self,
         world: &World,
         solid: ItemId,
-        may_stay: &dyn Fn(&World, ItemId) -> bool,
+        may_stay: &Allowed,
     ) -> Option<ItemId> {
         let filter = |id: ItemId, _: &Thing| {
             let item = world.item(id);
             !item.is_locked()
                 && !item.traits.is_virtual
-                && !may_stay(world, id)
+                && !may_stay.stuck.contains(&item.uid)
         };
-        let search = Search { filter: Some(&filter), ..Search::any(Kinds::ANY) };
+        let gap = may_stay.gap();
+        let search = Search { filter: Some(&filter), clearance: Some(&gap), ..Search::any(Kinds::ANY) };
         let kinds = [Kinds::VIA, Kinds::TRACK, Kinds::HOLE];
         let own = [Some(world.thing(solid)), Thing::hole_of(world.item(solid))];
         own.iter().flatten().find_map(|thing| {
@@ -1406,16 +1414,17 @@ impl Shove {
         &self,
         world: &World,
         line: &Line,
-        may_stay: &dyn Fn(&World, ItemId) -> bool,
+        may_stay: &Allowed,
     ) -> Option<ItemId> {
         let filter = |id: ItemId, _: &Thing| {
             let item = world.item(id);
             !item.is_locked()
                 && !item.traits.is_virtual
                 && item.kind != Kinds::SOLID
-                && !may_stay(world, id)
+                && !may_stay.stuck.contains(&item.uid)
         };
-        let search = Search { filter: Some(&filter), ..Search::any(Kinds::ANY) };
+        let gap = may_stay.gap();
+        let search = Search { filter: Some(&filter), clearance: Some(&gap), ..Search::any(Kinds::ANY) };
         world.line_hit(self.current, line, &search).map(|h| h.item.whole())
     }
 
@@ -1554,6 +1563,21 @@ fn own_hole<'a>(thing: &Thing<'a>) -> Option<Thing<'a>> {
 enum HeadShape {
     Line(Box<Line>),
     Via(Box<Item>),
+}
+
+/// What something new need not be kept away from.
+#[derive(Default)]
+pub struct Allowed {
+    /// Things that can't make way.
+    pub stuck: HashSet<u64>,
+    /// Things that were too close to it right from the start. They only must not touch.
+    pub close: HashSet<u64>,
+}
+
+impl Allowed {
+    fn gap(&self) -> impl Fn(&Thing, &Thing) -> Option<Nm> {
+        |a, b| [a, b].iter().any(|t| self.close.contains(&t.item.uid)).then_some(1)
+    }
 }
 
 /// How far straight pieces may be off the arc they stand for.

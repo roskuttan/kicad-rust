@@ -18,7 +18,7 @@ use crate::mend::{Anchor, Mend};
 use crate::places::Place;
 use crate::seg::distance;
 use crate::settings::{Mode, Settings};
-use crate::shove::{Newcomer, Shove};
+use crate::shove::{Allowed, Newcomer, Shove};
 use crate::slide::{Part, Style, ways};
 use crate::world::{Along, ItemId, NodeId, ROOT, Search, World};
 use ecad_geom::{Angle, Nm, Pt, pt};
@@ -563,6 +563,11 @@ impl Carry {
                 unlaid.insert(strand.line.net);
             }
         }
+        if pushes {
+            for newcomer in &new {
+                self.clear_all(world, &shove, &mut mend, newcomer);
+            }
+        }
         self.open = self.join_lost(world, &mut shove, &mut mend, &unlaid);
         self.audit(world, shove.current(), &mend, "join");
         if pushes {
@@ -672,7 +677,9 @@ impl Carry {
             rest.retain(|&id| !joined.contains(&id) && !world.item(id).traits.is_virtual);
             (!pads.is_empty()).then_some(rest)
         };
-        let Some(now) = loose(node).filter(|l| !l.is_empty()) else { return };
+        let now = loose(node);
+        if std::env::var_os("MEND").is_some() { println!("        RESTS {net:?} {:?}", now.as_ref().map(|n| n.iter().map(|&i| (i, world.item(i).ends())).collect::<Vec<_>>())); }
+        let Some(now) = now.filter(|l| !l.is_empty()) else { return };
         let before = loose(ROOT).unwrap_or_default();
         for id in now.into_iter().filter(|id| !before.contains(id)) {
             if !world.item(id).is_locked() {
@@ -739,25 +746,41 @@ impl Carry {
         settings: &Settings,
         until: Instant,
     ) {
-        let own = match new {
-            Newcomer::Solid(id) => world.item(*id).uid,
-            Newcomer::Line(_) => 0,
-        };
-        let mut stuck: HashSet<u64> = HashSet::new();
+        let mut allowed = self.allowed(world, new);
         loop {
-            let may_stay = |world: &World, id: ItemId| {
-                let uid = world.item(id).uid;
-                stuck.contains(&uid) || self.were_close.contains(&(own, uid))
-            };
-            let Some(id) = shove.make_room(world, new, settings, until, &may_stay) else { return };
+            let Some(id) = shove.make_room(world, new, settings, until, &allowed) else { return };
             let uid = world.item(id).uid;
             let is_gone = shove.try_out(world, |shove, world| {
                 mend.take_away(world, shove.current(), id)
             });
             if !is_gone {
-                stuck.insert(uid);
+                allowed.stuck.insert(uid);
             }
         }
+    }
+
+    /// Takes away what still is where something that moved has to be. A track that is not joined is
+    /// better than one that joins what must not be joined.
+    fn clear_all(&self, world: &mut World, shove: &Shove, mend: &mut Mend, new: &Newcomer) {
+        const MOST: usize = 200;
+        let allowed = self.allowed(world, new);
+        for _ in 0..MOST {
+            let Some(id) = shove.in_way(world, new, &allowed) else { return };
+            if std::env::var_os("MEND").is_some() { println!("        STILL IN WAY {:?} {:?}", world.item(id).net, world.item(id).ends()); }
+            if !mend.take_off(world, shove.current(), id) {
+                return;
+            }
+        }
+    }
+
+    fn allowed(&self, world: &World, new: &Newcomer) -> Allowed {
+        let own = match new {
+            Newcomer::Solid(id) => vec![*id],
+            Newcomer::Line(line) => line.links.clone(),
+        };
+        let own: HashSet<u64> = own.into_iter().map(|id| world.item(id).uid).collect();
+        let close = self.were_close.iter().filter(|(a, _)| own.contains(a)).map(|(_, b)| *b);
+        Allowed { stuck: HashSet::new(), close: close.collect() }
     }
 
     /// Joins a track to its pad again. False if there is no way. With `settings` it may push others

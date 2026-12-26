@@ -3,7 +3,7 @@
 use ecad_board::{Board, Edit};
 use ecad_drc::Kind;
 use ecad_geom::{Angle, Pt, pt};
-use ecad_route::{Copper, Mode, Pose, Router, Settings};
+use ecad_route::{Copper, Mode, Place, Pose, Router, Settings};
 use ecad_rules::Rules;
 use ecad_shape::Places;
 use std::collections::HashSet;
@@ -189,6 +189,7 @@ fn parts_take_their_tracks_along() {
                 !f.pads.iter().any(|p| p.net == net)
             });
             let pushed = pushed.count();
+            if std::env::var_os("SHOW").is_some() { for p in &changes.removed { if let Place::Track(i) = p { let t = &board.tracks[*i as usize]; println!("REMOVED {:?} {:?} net {:?}", t.start, t.end, t.net); } } for (p, c) in &changes.moved { if let (Place::Track(i), Copper::Track(n)) = (p, c) { let t = &board.tracks[*i as usize]; println!("MOVED {:?} {:?} net {:?} -> {:?} {:?}", t.start, t.end, t.net, n.start, n.end); } } }
             let mut new = board.clone();
             let node = f.node;
             new.edit("Move", |e| {
