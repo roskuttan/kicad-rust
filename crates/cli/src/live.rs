@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 /// How long the board runs at first, and at the end to see what goes on.
-const SETTLES: f64 = 1e-6;
+const SETTLES: f64 = 0.1;
 const LOOKS: f64 = 0.1;
 
 struct Names<'a> {

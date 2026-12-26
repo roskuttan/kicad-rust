@@ -363,7 +363,7 @@ impl Weather {
     fn new(has_damp: bool) -> Weather {
         let mut own = Meter {
             has_damp,
-            world: [22.0, 1013.25, 45.0],
+            world: [25.0, 1013.25, 45.0],
             noise: Noise::new(280),
             strap: false,
             set: [0; 4],
@@ -722,7 +722,7 @@ struct Climate {
 impl Climate {
     fn new(seed: u64) -> Climate {
         let noise = Noise::new(seed);
-        Climate { warm: 22.0, damp: 45.0, noise, ready: 0.0, out: Vec::new(), sent: 0 }
+        Climate { warm: 25.0, damp: 45.0, noise, ready: 0.0, out: Vec::new(), sent: 0 }
     }
 
     /// As parts of a whole, with the noise of a good measurement.
@@ -1247,7 +1247,7 @@ mod tests {
         let raw = line.read(0x44, &[], 6);
         assert_eq!(check(&raw[..2], 0xFF), raw[2]);
         let part = |k: usize| f64::from(u16::from_be_bytes([raw[k], raw[k + 1]])) / 65535.0;
-        near(part(0) * 175.0 - 45.0, 22.0, 0.1);
+        near(part(0) * 175.0 - 45.0, 25.0, 0.1);
         near(part(3) * 100.0, 45.0, 0.3);
     }
 
@@ -1262,7 +1262,7 @@ mod tests {
         let damp = own[1] << 12 | own[2] << 4 | own[3] >> 4;
         let warm = (own[3] & 15) << 16 | own[4] << 8 | own[5];
         near(f64::from(damp) / 1_048_576.0 * 100.0, 45.0, 0.3);
-        near(f64::from(warm) / 1_048_576.0 * 200.0 - 50.0, 22.0, 0.1);
+        near(f64::from(warm) / 1_048_576.0 * 200.0 - 50.0, 25.0, 0.1);
         assert_eq!((raw[0], raw[6]), (0x18, check(&raw[..6], 0xFF)));
 
         let mut line = Line::new("BH1750FVI");

@@ -182,6 +182,9 @@ impl Model {
     }
 }
 
+static MODELS: [&[Model]; 6] =
+    [air::MODELS, clock::MODELS, memory::MODELS, motion::MODELS, port::MODELS, screen::MODELS];
+
 /// How much of the start of a word fits a name, with `#` for a digit.
 fn fits(word: &str, name: &str) -> bool {
     word.len() >= name.len()
@@ -192,16 +195,20 @@ fn fits(word: &str, name: &str) -> bool {
 pub fn find(names: &str) -> Option<&'static Model> {
     let names = names.to_uppercase();
     let is_edge = |c: char| c.is_whitespace() || matches!(c, '_' | '/' | '(' | ')' | ',');
-    let all = [air::MODELS, clock::MODELS, memory::MODELS, motion::MODELS, port::MODELS, screen::MODELS];
     for word in names.split(is_edge) {
         let bare = word.strip_prefix("SN").unwrap_or(word);
-        let own = all.iter().copied().flatten().flat_map(|m| m.names.iter().map(move |n| (m, *n)));
+        let own = MODELS.iter().copied().flatten().flat_map(|m| m.names.iter().map(move |n| (m, *n)));
         let best = own.filter(|(_, n)| fits(word, n) || fits(bare, n)).max_by_key(|(_, n)| n.len());
         if let Some((model, _)) = best {
             return Some(model);
         }
     }
     None
+}
+
+/// The names of all chips that are known here, as the starts of what people write.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    MODELS.iter().copied().flatten().flat_map(|m| m.names.iter().copied())
 }
 
 /// The first number behind a text in a name, as the 256 of `24LC256`.
@@ -240,8 +247,7 @@ mod tests {
 
     #[test]
     fn every_model_can_be_made() {
-        let all = [air::MODELS, clock::MODELS, memory::MODELS, motion::MODELS, port::MODELS, screen::MODELS];
-        for model in all.iter().copied().flatten() {
+        for model in MODELS.iter().copied().flatten() {
             let mut chip = (model.make)(model.names[0]);
             let mut out = Vec::new();
             chip.power(0.0, true, &mut out);

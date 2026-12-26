@@ -509,7 +509,10 @@ impl<'a> Plan<'a> {
         let other = named(&["VDDIO", "VCCI", "VDDI", "VLOGIC", "VIO"]).map(|p| self.at(p));
         let speaks = other.unwrap_or_else(|| own.high.clone());
         let ground = self.nodes.at(&own.low);
-        let is_board = self.is_board(part);
+        let mut act = (model.make)(&names);
+        act.wires(&places.iter().map(Option::is_some).collect::<Vec<_>>());
+        // With SPI there are no such resistors.
+        let is_board = self.is_board(part) && !act.addresses().is_empty();
         let (mut pins, mut outputs, mut pulls) = (Vec::new(), Vec::new(), Vec::new());
         for (k, place) in places.iter().enumerate() {
             let Some(pad) = place else {
@@ -534,12 +537,10 @@ impl<'a> Plan<'a> {
             outputs.push(has_output.then(|| self.output(&node, sides.0, sides.1, Drive::Off)));
             let pull = Some((&**supply, model.pull, 0));
             pulls.push(is_port.then(|| self.output(&node, pull, None, Drive::Off)));
-            if is_board && k < 2 && model.pins[0].starts_with("SDA") {
+            if is_board && k < 2 {
                 self.resistor(&format!("Rd{part}p{k}"), &node, supply, BOARD);
             }
         }
-        let mut act = (model.make)(&names);
-        act.wires(&places.iter().map(Option::is_some).collect::<Vec<_>>());
         let power = self.wakes(&own, model.least);
         let lacks = model.lacks;
         self.devices.push(Device { part, act, power, pins, outputs, pulls, lacks, is_board });

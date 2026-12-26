@@ -36,9 +36,8 @@ Goal: the running board (F11, `ecad live`) runs the real, compiled program of it
 
 ## Known gaps
 - Of the ATmega: comparator, SPI and I²C where another one gives the clock, asynchronous timer 2, programs that write to their own flash, fuses (from the file or otherwise), the bits that switch parts of it off, less current while it sleeps. The clock divider works.
-- Chips at I²C and SPI (displays, sensors, memories) don't answer yet, so a program gets no acknowledge.
 - Of the STM32F1: USB (so `Serial` over USB says nothing), CAN, the clock with a battery, the window watchdog, dead time and brake of timer 1, timers that drive each other, SPI and I²C where another one gives the clock, both converters together, a program that writes to its own flash, deep sleep (is taken as light sleep), bigger chips than 128 KB.
 - Boards that carry a ready module (Arduino Nano, Pro Mini) don't run it yet.
 
 ## Next
-Displays, sensors and memories at I²C and SPI, and drivers, from their data sheets. Then other families: STM32F4 and G0 (the core is there, F4 needs floating point), RP2040 (two cores, its own small machines at the pins), nRF52, ATtiny, ATmega2560 and 32U4, ESP32. Ready modules (Arduino Nano, Blue Pill).
+More chips around them, see [devices](devices.md). Then other families: STM32F4 and G0 (the core is there, F4 needs floating point), RP2040 (two cores, its own small machines at the pins), nRF52, ATtiny, ATmega2560 and 32U4, ESP32. Ready modules (Arduino Nano, Blue Pill).

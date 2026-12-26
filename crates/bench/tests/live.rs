@@ -368,6 +368,7 @@ fn arduino(more: &[String]) -> Table {
     (nets[6], nets[7], nets[19], nets[21]) = ("+5V", "GND", "+5V", "GND");
     (nets[8], nets[9], nets[11]) = ("/X1", "/X2", "/DIM");
     (nets[14], nets[18], nets[22]) = ("/WAVE", "/LAMP", "/TURN");
+    (nets[26], nets[27]) = ("/SDA", "/SCL");
     let names = [
         "PC6/~{RESET}", "PD0", "PD1", "PD2", "PD3", "PD4", "VCC", "GND", "PB6/XTAL1", "PB7/XTAL2",
         "PD5", "PD6", "PD7", "PB0", "PB1", "PB2", "PB3", "PB4", "PB5", "AVCC", "AREF", "GND", "PC0",
@@ -607,6 +608,49 @@ fn an_stm32_without_a_quartz_or_with_a_wrong_jumper() {
     assert_eq!(like(&t), Likeness::Not, "no program yet");
     load_other(&mut t);
     assert_eq!(like(&t), Likeness::Program);
+}
+
+/// It reads the temperature of an LM75, says it over its serial port, and fills a display with it.
+const READER: &str = include_str!("data/devices.hex");
+
+/// A chip on the bus of the ATmega328P.
+fn on_the_bus(lib: &str, name: &str, value: &str, pads: &[(&str, &str, &str)]) -> String {
+    let pads: Vec<_> = pads.iter().map(|(n, net, pin)| (*n, *net, *pin, "bidirectional")).collect();
+    part(lib, name, value, &pads)
+}
+
+/// A sensor that is warmed by hand, and a display that shows it, both spoken to by a program.
+#[test]
+fn a_program_speaks_to_a_sensor_and_a_display() {
+    let mut t = arduino(&[
+        resistor("R5", "4.7k", "+5V", "/SDA"),
+        resistor("R6", "4.7k", "+5V", "/SCL"),
+        on_the_bus("Package_SO:SOIC-8", "U2", "LM75", &[
+            ("1", "/SDA", "SDA"), ("2", "/SCL", "SCL"), ("3", "/ALARM", "OS"), ("4", "GND", "GND"),
+            ("5", "GND", "A2"), ("6", "GND", "A1"), ("7", "GND", "A0"), ("8", "+5V", "+VS"),
+        ]),
+        on_the_bus("Connector_PinSocket_2.54mm:PinSocket_1x04", "J2", "SSD1306 OLED", &[
+            ("1", "GND", "Pin_1"), ("2", "+5V", "Pin_2"), ("3", "/SCL", "Pin_3"), ("4", "/SDA", "Pin_4"),
+        ]),
+    ]);
+    let processor = t.live.processors()[0].part;
+    t.live.load(processor, &read_firmware(READER.as_bytes()).unwrap()).unwrap();
+    let feels = t.live.feels();
+    let [(_, feel)] = &feels[..] else { panic!("{feels:?}") };
+    assert_eq!((feel.name, feel.unit), ("Temperature", "°C"));
+    assert!(t.live.clashes().is_empty());
+    for warm in [25u8, 37] {
+        t.live.feel(0, f64::from(warm) + 0.25);
+        t.run(0.4);
+        assert_eq!(t.live.said(processor).last(), Some(&warm));
+        let screens = t.live.screens();
+        let [(_, screen)] = &screens[..] else { panic!("one display, not {}", screens.len()) };
+        assert_eq!((screen.width, screen.height), (128, 64));
+        for (i, dot) in screen.dots.iter().enumerate() {
+            let is_lit = warm >> (i / 128 % 8) & 1 == 1;
+            assert_eq!(*dot != [0; 3], is_lit, "dot {} in row {}", i % 128, i / 128);
+        }
+    }
 }
 
 /// Every chip tells how near to the real one it is.
