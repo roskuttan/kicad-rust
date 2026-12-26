@@ -841,6 +841,10 @@ pub fn sheet(pages: &[Page]) -> String {
             && w[..2].bytes().all(|b| b.is_ascii_uppercase())
             && w.get(2..10).is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit()))
     };
+    if pages.iter().any(crate::sgmicro::is_mine) {
+        out.push(crate::sgmicro::sheet(pages));
+        return out.join(" ");
+    }
     let is_foot = |w: &Word| w.text.to_lowercase().contains("3peak");
     if pages.iter().flat_map(|p| &p.words).any(is_foot) {
         out.push("3PEAK".to_owned());
@@ -873,11 +877,14 @@ pub fn title(pages: &[Page], names: &[String]) -> String {
             && names.iter().any(|n| w.text.contains(n))
     };
     let Some(name) = page.words.iter().find(is_name) else { return String::new() };
+    // SG Micro has long titles in letters as large as the name.
+    let is_mine = crate::sgmicro::is_mine(page);
+    let (least, far) = if is_mine { (name.size - 0.5, 90.0) } else { (9.4, 36.0) };
     let mut near: Vec<&Word> = page
         .words
         .iter()
         .filter(|w| {
-            w.turns == 0 && w.size > 9.4 && (name.base - 2.0..name.base + 36.0).contains(&w.base)
+            w.turns == 0 && w.size > least && (name.base - 2.0..name.base + far).contains(&w.base)
         })
         .collect();
     near.sort_by(|a, b| a.base.round().total_cmp(&b.base.round()).then(a.from.total_cmp(&b.from)));

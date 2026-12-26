@@ -149,8 +149,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut next = || args.next().ok_or("FOLDER LIST.tsv FILE.pdf...");
     let (folder, list) = (next()?, sold::read(&std::fs::read_to_string(next()?)?));
     let kinds = std::fs::read_to_string(next()?)?;
-    let kinds: HashMap<&str, Vec<&str>> =
-        kinds.lines().filter_map(|l| Some((l.split('\t').next()?, l.split('\t').collect()))).collect();
+    let kinds: HashMap<&str, Vec<&str>> = kinds
+        .lines()
+        .filter_map(|l| Some((l.split('\t').next()?, l.split('\t').collect())))
+        .collect();
     let files: Vec<String> = args.collect();
     let mut by_sheet: HashMap<&str, Vec<Sold>> = HashMap::new();
     for s in &list {
@@ -268,7 +270,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             name: name.clone(),
             pins: p.pins.clone(),
             reference: String::new(),
-            description: format!("{}{old}{note}", f.title).trim().to_owned(),
+            description: format!("{}{old}{note}", f.title)
+                .trim_start_matches(". ")
+                .trim()
+                .to_owned(),
             keywords: [f.group.replace(" / ", " "), p.orders.join(" ")].join(" "),
             footprint: format!("Sheet_Packages:{package}"),
             datasheet: f.maker.address(&f.sheet),

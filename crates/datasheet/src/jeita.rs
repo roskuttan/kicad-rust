@@ -60,6 +60,21 @@ pub fn own_code(text: &str) -> Option<Code> {
     Some(Code { family, form, pins: text[4..8].parse().ok()?, body: None, pitch: None })
 }
 
+/// The pitch that the maker's own code gives with the letter after the number of pins. So it is in
+/// all 795 codes of 400 of its sheets that have the whole code beside them.
+pub fn own_pitch(text: &str) -> Option<f64> {
+    own_code(text)?;
+    Some(match text.as_bytes()[8] {
+        b'A' => 2.54,
+        b'B' => 1.778,
+        b'G' => 0.8,
+        b'J' => 0.65,
+        b'K' => 0.5,
+        b'L' => 0.4,
+        _ => return None,
+    })
+}
+
 /// The letters and their sizes below a heading `Min Nom Max`, of which this is the last word.
 fn letters(words: &[&Word], head: &Word) -> BTreeMap<String, Size> {
     let near = |w: &&&Word| {

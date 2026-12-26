@@ -14,6 +14,19 @@ pub fn is_mine(page: &Page) -> bool {
     page.words.iter().any(|w| w.text.contains("sg-micro.com"))
 }
 
+/// `SGMicro JULY 2019 REV. A.1`, from the foot of the first page.
+pub fn sheet(pages: &[Page]) -> String {
+    let lines = pages.first().map(outline::lines).unwrap_or_default();
+    let is_foot = |t: &str| {
+        let year = t.split(|c: char| !c.is_ascii_digit()).any(|w| w.len() == 4 && w.starts_with("20"));
+        year && t.starts_with(|c: char| c.is_ascii_uppercase()) && t.len() < 40
+    };
+    let foot = lines.iter().rev().take(6).find(|l| is_foot(&l.1));
+    let words = foot.map(|l| l.1.replace(['–', '-'], " "));
+    let words = words.iter().flat_map(|t| t.split_whitespace());
+    std::iter::once("SGMicro").chain(words).collect::<Vec<_>>().join(" ")
+}
+
 /// What the name of a package says.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Named {
