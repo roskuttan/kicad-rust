@@ -28,6 +28,7 @@ pub mod exchange;
 mod explain;
 pub mod facts;
 mod filling;
+pub mod film;
 mod follow;
 pub mod gpu;
 pub mod guide;

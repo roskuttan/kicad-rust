@@ -1104,12 +1104,17 @@ impl App {
         rest.cut_top(4.0);
         let first = [(Icon::Pointer, used.is_none(), Command::Pointer, "Select")];
         let all = tools.iter().map(|&(icon, tool, c, word)| (icon, used == Some(tool), c, word));
+        let mut pointed = None;
         for (i, (icon, lit, command, word)) in first.into_iter().chain(all).enumerate() {
             if i == 1 {
                 rest.cut_top(9.0);
             }
             let place = rest.cut_top(30.0);
-            let r = self.ui.sense(id(("tool", command.name())), place);
+            let own = id(("tool", command.name()));
+            let r = self.ui.sense(own, place);
+            if self.ui.hovers(place) || pointed.is_none() && self.ui.focus() == Some(own) {
+                pointed = Some((place, command));
+            }
             let near = self.ui.glide(id(("tool lit", command.name())), r.hovered as u8 as f32);
             let (back, ink) = match lit {
                 true => (self.ui.light, self.ui.light.ink()),
@@ -1131,6 +1136,10 @@ impl App {
             if r.clicked {
                 self.run(command);
             }
+        }
+        self.watch_tool(pointed.map(|p| p.1));
+        if named && !self.show_film(rest) {
+            self.tip = pointed;
         }
     }
 }
