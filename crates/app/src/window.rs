@@ -1,6 +1,7 @@
 //! The real window: passes on what the system says, and shows the frames.
 
 use crate::app::{App, Request, Wake};
+use crate::film;
 use crate::gpu::Stage;
 use crate::input::{self, Event, Key};
 use crate::kept::Kept;
@@ -135,6 +136,7 @@ impl Shell {
         app.recent = recent::load();
         app.depth.folder = crate::space::models_folder();
         app.set_prefs(prefs::load());
+        film::ask_system(app.wants_calm.clone());
         app.kept = Kept::load();
         if let Some(file) = recent::own_file("scripts.json", "XDG_STATE_HOME", ".local/state") {
             app.scripts.load(file);

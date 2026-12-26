@@ -205,7 +205,13 @@ impl Roles {
                 continue;
             }
             let net = NetId(i as u32);
-            let is_supply = if net::is_supply(name) { self.may_feed(net) } else { self.feeds(net) };
+            // `+5V` at a plug is one, even if only a lamp and its resistor hang on it.
+            let is_plugged = || name.rsplit('/').next().is_some_and(|n| n.starts_with('+'))
+                && self.nets[i].pads.iter().any(|r| matches!(self.part(*r).kind, Kind::Connector | Kind::Battery));
+            let is_supply = match net::is_supply(name) {
+                true => self.may_feed(net) || is_plugged(),
+                false => self.feeds(net),
+            };
             if is_supply {
                 self.nets[i].kind = NetKind::Supply;
             }

@@ -51,6 +51,9 @@ pub fn look<'a>(router: &mut Router<'a>, tidy: &Tidy<'a>, board: &Board, rules: 
         return Seen { gaps: Vec::new(), bridges: Vec::new() };
     }
     let (board, gaps) = filled(&board, rules);
+    for g in &gaps {
+        router.say(|| format!("open: {} from {:?} to {:?}", board.nets[g.net.0 as usize], g.ends[0], g.ends[1]));
+    }
     let nets: BTreeSet<NetId> = gaps.iter().map(|g| g.net).collect();
     for net in nets {
         let outline = |zone: usize, layer| {

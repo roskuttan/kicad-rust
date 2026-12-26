@@ -23,6 +23,7 @@
 
 pub mod alike;
 pub mod anneal;
+pub mod art;
 mod circuits;
 pub mod cover;
 pub mod edge;
@@ -45,6 +46,7 @@ pub mod trial;
 pub mod unit;
 pub mod wish;
 
+pub use art::{is_art, place_art};
 pub use fit::{Fit, fit};
 pub use frame::{Form, Outline};
 pub use measure::Report;

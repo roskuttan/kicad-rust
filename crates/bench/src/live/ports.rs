@@ -94,16 +94,28 @@ pub(crate) struct Output {
     pub clock: Option<[f64; 2]>,
 }
 
+/// The bits of inputs and outputs that are turned around, and whether outputs pull up and down.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Turns {
+    pub inputs: u32,
+    pub outputs: u32,
+    pub pulls: [bool; 2],
+}
+
 /// What a chip does.
 #[derive(Clone, Debug)]
 pub(crate) enum Acts {
     Logic(&'static Unit, Memory),
+    /// The same with inputs and outputs that are turned around, and which way it pulls.
+    Wired(&'static Unit, Memory, Turns),
     /// Threshold, trigger, reset. Gives the output and the way that discharges.
     Timer(bool),
-    /// Whether the minus is above the plus. The output only pulls down.
+    /// Whether the minus is above the plus. The output of most only pulls down.
     Compare,
     /// The coil of a relay. Its contacts are joined to the upper side while it is off.
     Relay,
+    /// A relay that stays: what brings it over, and what back.
+    Latch(bool),
 }
 
 /// A chip, or a part of one that works by itself.
@@ -117,6 +129,8 @@ pub(crate) struct Chip {
     pub outputs: Vec<Option<usize>>,
     pub acts: Acts,
     pub delay: f64,
+    /// The delay before an output is true, if that differs.
+    pub wait: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -143,13 +157,21 @@ impl Chip {
         inputs.chain(&self.power)
     }
 
+    /// How long the output `k` takes to become this.
+    pub fn delay_to(&self, k: usize, drive: Drive) -> f64 {
+        let (Some(wait), Acts::Wired(_, _, turns)) = (self.wait, &self.acts) else { return self.delay };
+        let is_high = if turns.pulls[1] { drive != Drive::Low } else { drive == Drive::High };
+        let is_true = is_high != (turns.outputs >> k & 1 == 1);
+        if is_true { wait } else { self.delay }
+    }
+
     pub fn react(&mut self) -> Vec<Drive> {
         if self.power.is_some_and(|p| !p.is_high) {
             // It forgets everything.
             match &mut self.acts {
-                Acts::Logic(_, memory) => *memory = Memory::default(),
+                Acts::Logic(_, memory) | Acts::Wired(_, memory, _) => *memory = Memory::default(),
                 Acts::Timer(is_set) => *is_set = false,
-                Acts::Relay | Acts::Compare => {}
+                Acts::Relay | Acts::Latch(_) | Acts::Compare => {}
             }
             return vec![Drive::Off; self.outputs.len()];
         }
@@ -163,13 +185,30 @@ impl Chip {
                 }
                 out
             }
+            Acts::Wired(unit, memory, turns) => {
+                let is = |bits: u32, k: usize| bits >> k & 1 == 1;
+                let now: Vec<bool> = now.iter().enumerate().map(|(k, b)| b ^ is(turns.inputs, k)).collect();
+                let mut out = unit.react(&now, memory);
+                for (k, d) in out.iter_mut().enumerate() {
+                    *d = match (*d, is(turns.outputs, k)) {
+                        (Drive::High, false) | (Drive::Low, true) if turns.pulls[0] => Drive::High,
+                        (Drive::Low, false) | (Drive::High, true) if turns.pulls[1] => Drive::Low,
+                        _ => Drive::Off,
+                    };
+                }
+                out
+            }
             Acts::Timer(is_set) => {
                 // The trigger wins over the threshold, and the reset over both.
                 *is_set = now[2] && (!now[1] || *is_set && !now[0]);
                 vec![Drive::of(*is_set), if *is_set { Drive::Off } else { Drive::Low }]
             }
-            Acts::Compare => vec![if now[0] { Drive::Low } else { Drive::Off }],
+            Acts::Compare => vec![if now[0] { Drive::Low } else { Drive::High }],
             Acts::Relay => vec![Drive::of(!now[0]); self.outputs.len()],
+            Acts::Latch(is_over) => {
+                *is_over = now[0] || *is_over && !now[1];
+                vec![Drive::of(!*is_over); self.outputs.len()]
+            }
         }
     }
 }

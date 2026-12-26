@@ -405,7 +405,8 @@ fn a_smaller_board_takes_its_rules_and_packages_along() {
     p.points(at(edge.min.x), at(edge.min.y) + 3.0);
     p.presses(Key::Letter('?'));
     let says = p.app.asked().unwrap().says.join(" ");
-    assert!(says.contains("28 × 20 mm, 5.6 cm² in all"), "{says}");
+    let (w, h) = (at(edge.max.x - edge.min.x), at(edge.max.y - edge.min.y));
+    assert!(says.contains(&format!("{w} × {h} mm, {:.1} cm² in all", w * h / 100.0)), "{says}");
     p.presses(Key::Escape);
     let first = size(&p);
     p.does(Event::Mods(Mods { alt: true, ..Mods::default() }));

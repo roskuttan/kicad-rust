@@ -17,7 +17,8 @@ use ecad_compute::Watch;
 use ecad_geom::Vec2;
 use rayon::prelude::*;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A way between two pins or wires of a net.
@@ -93,6 +94,13 @@ pub struct Router<'a> {
     first_ones: u32,
     /// How many points were looked at for each net the last time.
     work: Vec<u64>,
+    /// How many were looked at in all, how many of those in rescues, and since the last one that
+    /// helped.
+    looked: u64,
+    in_rescues: u64,
+    in_vain: u64,
+    /// The same for all routers of a board.
+    pub effort: Arc<Effort>,
     round: usize,
     /// Whether the last few rounds were in vain.
     is_stuck: bool,
@@ -104,6 +112,23 @@ pub struct Router<'a> {
     rivals: HashMap<GateId, Vec<(u32, GateId)>>,
     pub log: bool,
     started: std::time::Instant,
+}
+
+/// How many points of the grid were looked at for a board.
+#[derive(Default, Debug)]
+pub struct Effort {
+    /// The most that a router needed without rescues.
+    usual: AtomicU64,
+    in_rescues: AtomicU64,
+}
+
+impl Effort {
+    /// Whether what is still open is not worth more time.
+    pub fn is_over(&self) -> bool {
+        /// So many times more than usual, but not more than this, which takes some minutes.
+        const IN_ALL: (u64, u64) = (40, 1_500_000_000);
+        self.in_rescues.load(Relaxed) > IN_ALL.1.min(IN_ALL.0 * self.usual.load(Relaxed))
+    }
 }
 
 /// A connection that has not been made: two pins of a net, and where they are.
@@ -142,6 +167,7 @@ impl<'a> Router<'a> {
     pub fn after(old: &Router<'_>, task: &'a Task, watch: &'a Watch) -> Router<'a> {
         let mut new = Router::with_maps(task, Maps::new(task, old.maps.grid.step, Some(&old.maps)), watch);
         new.log = old.log;
+        new.effort = old.effort.clone();
         new
     }
 
@@ -181,6 +207,10 @@ impl<'a> Router<'a> {
             wanted: 0,
             first_ones: 0,
             work: vec![0; task.nets.len()],
+            looked: 0,
+            in_rescues: 0,
+            in_vain: 0,
+            effort: Arc::default(),
             round: 0,
             is_stuck: false,
             is_planning: false,
@@ -273,7 +303,7 @@ impl<'a> Router<'a> {
     pub fn improve_plan(&mut self, links: &[u32]) {
         if self.missing() > 0 {
             let nets = self.nets();
-            self.rescue_for(&nets, links, 4);
+            self.make_room(&nets, links);
         }
         self.costs.conflict = f32::INFINITY;
         if !self.watch.is_stopped() {
@@ -434,43 +464,97 @@ impl<'a> Router<'a> {
         route.missing > route.hopeless()
     }
 
-    /// Lets nets cross each other again where some have no way, and looks for a better order.
+    /// Makes room for nets that have no way.
     pub fn rescue(&mut self, nets: &[u32]) {
-        self.rescue_for(nets, &[], 8);
+        self.make_room(nets, &[]);
     }
 
-    /// Moves nets to make room for some of them that have no way.
+    /// The same, where `links` count more than others.
+    ///
+    /// One net after the other takes the way it wants, and those that lay there look for another one.
+    /// Places that nets fought for get dearer, so in the end each goes where it is needed the least.
+    /// Unlike in [`Router::negotiate`], nothing ever crosses, so it does not go around in circles
+    /// where only a few nets are left that all want the same place.
     pub fn make_room(&mut self, nets: &[u32], links: &[u32]) {
-        self.rescue_for(nets, links, 4);
-    }
-
-    /// Tries up to so many times to make missing connections. `links` count more than others.
-    fn rescue_for(&mut self, nets: &[u32], links: &[u32], tries: usize) {
+        /// What it costs to push another net aside, for each try.
+        const PRICES: [f32; 4] = [20.0, 60.0, 10.0, 120.0];
+        /// So many ways in vain are enough, or this many for all that is missing.
+        const IN_VAIN: (usize, usize) = (300, 1000);
         let lacking = |r: &Self| r.missing() + 3 * links.iter().map(|&n| r.missing_of(n)).sum::<u32>();
-        // What each try learns about crowded places helps the next one.
-        let mut learned = self.maps.history.clone();
-        for (try_nr, conflict) in [1.0, 4.0, 0.5, 10.0, 2.0, 1.0, 5.0, 0.5].into_iter().take(tries).enumerate() {
+        self.is_stuck = false;
+        self.round = 1;
+        self.effort.usual.fetch_max(self.looked - self.in_rescues, Relaxed);
+        for (i, price) in PRICES.into_iter().enumerate() {
             let before = lacking(self);
-            if before == 0 || self.watch.is_stopped() {
+            // A short try is always worth it.
+            if before == 0 || (i > 0 && self.has_tried_enough()) || self.watch.is_stopped() {
                 break;
             }
             let old = self.routes.clone();
-            self.costs.conflict = conflict;
-            self.margin = 40 * (try_nr + 1);
-            self.maps.set_history(&learned);
-            self.negotiate(nets, 40);
-            for (l, (new, bias)) in learned.iter_mut().zip(self.maps.history.iter().zip(&self.bias)) {
-                *l = bias + (new - bias) * 0.8;
+            let mut best = (before, None);
+            self.margin = 40 * (i + 1);
+            let mut queue: VecDeque<u32> = nets.iter().copied().filter(|&n| self.is_open(n)).collect();
+            let mut in_vain = 0;
+            while let Some(net) = queue.pop_front() {
+                let enough = if self.has_tried_enough() { IN_VAIN.0 } else { IN_VAIN.0.max(IN_VAIN.1 / best.0.max(1) as usize) };
+                if in_vain > enough || self.watch.is_stopped() {
+                    break;
+                }
+                in_vain += 1;
+                let looked = self.looked;
+                self.costs.conflict = price;
+                self.route(&[(net, self.routes[net as usize].wires.clone())]);
+                // It comes last itself: it only has to go again where it crosses the lines between a
+                // pair and its pads, which cannot move.
+                for other in nets.iter().copied().filter(|&n| n != net).chain([net]) {
+                    if self.clear_fights(other) && !queue.contains(&other) {
+                        queue.push_back(other);
+                    }
+                }
+                if queue.is_empty() {
+                    self.costs.conflict = f32::INFINITY;
+                    self.mend(nets);
+                    queue.extend(nets.iter().filter(|&&n| self.is_open(n)));
+                }
+                let work = self.looked - looked;
+                self.in_rescues += work;
+                self.in_vain += work;
+                self.effort.in_rescues.fetch_add(work, Relaxed);
+                let now = lacking(self);
+                if now < best.0 {
+                    best = (now, Some(self.routes.clone()));
+                    (in_vain, self.in_vain) = (0, 0);
+                }
             }
-            self.settle_fights(nets);
-            self.mend(nets);
-            let now = lacking(self);
-            self.say(|| format!("rescue: {before} missing to {now}"));
-            if now >= before {
-                self.restore(old);
+            self.say(|| format!("made room: {before} missing to {}", best.0));
+            let is_better = best.1.is_some();
+            self.restore(best.1.unwrap_or(old));
+            self.maps.set_history(&self.bias);
+            // Pairs can also get thinner lines or run apart, so this need not go on for long.
+            if !links.is_empty() && !is_better {
+                break;
             }
         }
         self.costs.conflict = f32::INFINITY;
+    }
+
+    /// Whether more rescues are not worth the time. Counts points that were looked at, since the
+    /// result must not depend on how fast the computer is.
+    fn has_tried_enough(&self) -> bool {
+        /// So many times more than it usually takes, since the last one that helped.
+        const IN_VAIN: u64 = 10;
+        self.in_vain > IN_VAIN * self.effort.usual.load(Relaxed) || self.effort.is_over()
+    }
+
+    /// Takes away wires of a net until none is in conflict. Says whether there were any.
+    fn clear_fights(&mut self, net: u32) -> bool {
+        let mut had_some = false;
+        loop {
+            let bad = self.fights(net);
+            let Some((wire, _)) = bad.iter().enumerate().filter(|b| *b.1 > 0).max_by_key(|b| *b.1) else { return had_some };
+            self.remove(net, wire);
+            had_some = true;
+        }
     }
 
     pub fn restore(&mut self, old: Vec<NetRoute>) {
@@ -777,6 +861,7 @@ impl<'a> Router<'a> {
             for (i, (job, route, crossed, work)) in done.into_iter().enumerate() {
                 let net = job.net;
                 self.work[net as usize] = work;
+                self.looked += work;
                 self.maps.count(&self.routes[net as usize].spans, false);
                 self.maps.count(&route.spans, true);
                 let old = std::mem::replace(&mut self.routes[net as usize], route);
@@ -1196,10 +1281,7 @@ impl<'a> Router<'a> {
         fighting.sort_unstable();
         for (.., net) in fighting.into_iter().rev() {
             // What is removed only makes room, so once a net is clean it stays so.
-            loop {
-                let bad = self.fights(net);
-                let Some((wire, _)) = bad.iter().enumerate().filter(|b| *b.1 > 0).max_by_key(|b| *b.1) else { break };
-                self.remove(net, wire);
+            if self.clear_fights(net) {
                 open.push(net);
             }
         }
@@ -1278,6 +1360,8 @@ impl<'a> Router<'a> {
         let old = std::mem::replace(&mut self.routes[net as usize].spans, spans);
         self.maps.count(&old, false);
         self.maps.count(&self.routes[net as usize].spans, true);
+        // They stay there, so nobody needs to try to push them aside.
+        self.maps.block(&self.routes[net as usize].spans);
     }
 
     /// The pieces of a net's planes where all copper is now.
@@ -1566,7 +1650,9 @@ fn entry(task: &Task, maps: &Maps, world: &World<'_>, pin: usize) -> Entry {
             let into = |by: f64| if far > by { at + toward.scaled(by / far) } else { p.center };
             let mut places = vec![into(off + 0.5 * grid.step), into(off + 1_000.0)];
             if is_small {
-                places.insert(0, p.center);
+                // Not further into long ones: two tracks that come from both ends of neighbours that
+                // are very close would be too close to each other in the middle.
+                places.insert(0, p.middle.map_or(p.center, |m| m.closest(at)));
             }
             if off <= 0.0 {
                 if !is_small {

@@ -1,6 +1,6 @@
 # Displays, sensors, converters, memories and clocks
 
-Goal: chips at I²C, SPI and wires of their own answer the program of a board as the real ones do, so that a program runs unchanged, with the same libraries. See [processors](processors.md) and [board-simulation](board-simulation.md).
+Goal: chips at I²C, SPI and wires of their own answer the program of a board as the real ones do, so that a program runs unchanged, with the same libraries. See [processors](processors.md), [board-simulation](board-simulation.md) and, for drivers, amplifiers and analog sensors, [chips-by-pins](chips-by-pins.md).
 
 ## State
 - Crate `ecad-chips`, which knows nothing of circuits: a chip gets the levels at its pins and the time, and says how it changes its own. `find(name)` gives a `Model` (names, pins, voltages, what is missing), `Model::make` an `Act`.
@@ -35,4 +35,4 @@ Goal: chips at I²C, SPI and wires of their own answer the program of a board as
 - A module on a row of pins shows its picture only in the list, as nobody knows to which side it hangs.
 
 ## Next
-Motor drivers, ULN2003, line drivers (RS-485, CAN, RS-232), level shifters, seven-segment digits, servos that turn, LIS3DH, APA102, SSD1351. Whole bytes at once at SPI for large displays, which would make them several times faster. Address clashes in the checks of the schematic.
+Seven-segment digits, servos that turn, LIS3DH, APA102, SSD1351. Whole bytes at once at SPI for large displays, which would make them several times faster. Address clashes in the checks of the schematic.
