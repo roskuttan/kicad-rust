@@ -186,11 +186,16 @@ impl LayerSet {
         let (Some(a), Some(b)) = (a.copper_depth(), b.copper_depth()) else {
             return LayerSet::EMPTY;
         };
-        let range = a.min(b)..=a.max(b);
-        LayerSet::ALL_COPPER
-            .iter()
-            .filter(|l| l.copper_depth().is_some_and(|d| range.contains(&d)))
-            .collect()
+        // Rules ask for this all the time. Inner layers are 4, 6 and so on, the back is 2.
+        let (top, bottom) = (a.min(b), a.max(b));
+        let mut span = LayerSet((1 << (2 * bottom + 3)) - (1 << (2 * top + 2))) & Self::INNER_COPPER;
+        if top == 0 {
+            span.insert(Layer::F_CU);
+        }
+        if bottom == 31 {
+            span.insert(Layer::B_CU);
+        }
+        span
     }
 
     /// A name from a `(layers ...)` list, which may stand for several layers.

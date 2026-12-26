@@ -3,9 +3,11 @@
 use ecad_geom::{Pt, Vec2, pt, round};
 use ecad_poly::{Segment, angle, resized};
 
+/// The square of the distance, or the largest number if it is more than that. The centres of two
+/// nearly straight arcs can be that far apart.
 pub fn distance_sq(a: Pt, b: Pt) -> i64 {
     let (dx, dy) = (a.x as i64 - b.x as i64, a.y as i64 - b.y as i64);
-    dx * dx + dy * dy
+    dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy))
 }
 
 /// The distance between two points, rounded to the nearest.
@@ -173,8 +175,8 @@ impl Round {
     }
 
     fn common(&self, other: &Round) -> [Option<Pt>; 2] {
-        let d = distance(self.center, other.center);
-        let (r1, r2) = (self.radius as i64, other.radius as i64);
+        let d = distance(self.center, other.center) as i128;
+        let (r1, r2) = (self.radius as i128, other.radius as i128);
         if d > r1 + r2 || d < (r1 - r2).abs() || d == 0 {
             return [None, None];
         }

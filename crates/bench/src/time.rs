@@ -112,6 +112,8 @@ struct Pace {
     gain: f64,
     /// The same for each volt and second.
     growth: f64,
+    /// In radians a second.
+    speed: f64,
     most: f64,
 }
 
@@ -293,7 +295,20 @@ impl Bench<'_> {
         let farads = own.sum::<f64>().clamp(MADE_FOR.0, MADE_FOR.1);
         let speed = TAU * limits.speed.unwrap_or(SPEED[kind]);
         let gain = speed * farads;
-        Pace { start: limits.start.unwrap_or(START[kind]), gain, growth: gain * speed / SLOW, most }
+        let start = limits.start.unwrap_or(START[kind]);
+        Pace { start, gain, growth: gain * speed / SLOW, speed, most }
+    }
+
+    /// How a regulator follows its load: the current that it adds for each volt that is missing, the
+    /// same for each volt and second, and how fast it is, in radians a second.
+    pub(crate) fn follows(&self, e: &Element, amps: f64) -> (f64, f64, f64) {
+        let Pace { gain, growth, speed, .. } = self.pace(e, amps);
+        (gain, growth, speed)
+    }
+
+    /// The resistance and coil of the cable or wires that bring power.
+    pub(crate) fn cable_of(&self, element: usize, ohms: f64) -> (f64, f64) {
+        self.cable(element, ohms).map_or((ohms, 1e-7), |c| (c.ohms, c.henries))
     }
 
     /// What has to be there before a regulator starts, besides its input: a net and the voltage that
@@ -478,7 +493,7 @@ impl Bench<'_> {
         e.part != NOBODY && self.view().part_kind(e.part) == Kind::Regulator
     }
 
-    fn volts_of(&self, state: &State, end: End) -> f64 {
+    pub(crate) fn volts_of(&self, state: &State, end: End) -> f64 {
         end.net(&self.view()).map_or(0.0, |n| state.volts[n.0 as usize])
     }
 
@@ -498,7 +513,7 @@ impl Bench<'_> {
             Does::Switching { volts, is_up, .. } => (volts, is_up || volts < 0.0),
             _ => return,
         };
-        let Pace { start, gain, growth, most: limit } = self.pace(e, most.amps[i][1]);
+        let Pace { start, gain, growth, most: limit, .. } = self.pace(e, most.amps[i][1]);
         let is_negative = volts < 0.0;
         let set = volts.abs();
         // Seen from ground, away from zero.
