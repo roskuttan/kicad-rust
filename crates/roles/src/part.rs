@@ -160,7 +160,9 @@ pub(crate) fn kind_of(f: &Footprint, has_names: bool) -> Kind {
         _ if name.starts_with("R_") && pins == 2 => Kind::Resistor,
         _ if name.starts_with("C_") && pins == 2 => Kind::Capacitor,
         _ if pins == 1 => Kind::TestPoint,
-        _ if letters.contains("SW") || contains(name, &["SWITCH", "BUTTON"]) => Kind::Switch,
+        _ if letters.contains("SW") || contains(name, &["SWITCH", "BUTTON", "SW_PUSH", "SW_SP", "SW_DIP"]) => {
+            Kind::Switch
+        }
         _ if !has_names && pins > 2 => Kind::Connector,
         _ => Kind::Chip,
     }

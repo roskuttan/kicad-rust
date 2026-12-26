@@ -83,6 +83,7 @@ impl App {
             self.show_script(window);
             self.show_checks(rooms.checks);
             self.show_power(rooms.checks);
+            self.show_live(rooms.checks);
         }
         if !self.is_at_start() {
             let rooms = self.rooms(window);

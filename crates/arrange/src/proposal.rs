@@ -217,6 +217,13 @@ fn reason(problem: &Problem, state: &State, i: usize) -> String {
             BondKind::Protection => format!("close to {at}, because it must catch surges right where they come in"),
         };
     }
+    // Only if it matters more than a short track.
+    const MUCH: f64 = 5.0;
+    let warm = problem.warmings_of[i].iter().map(|&k| &problem.warmings[k as usize]);
+    let warm = warm.filter(|w| w.is_minded && w.parts[1] as usize == i && w.cost(0.0) > MUCH);
+    if let Some(w) = warm.max_by(|a, b| a.cost(0.0).total_cmp(&b.cost(0.0))) {
+        return format!("away from {}, because that gets hot and this part minds warmth", problem.parts[w.parts[0] as usize].reference);
+    }
     // The parts it is connected to, by how many nets, and the fastest of those.
     let mut shared: Vec<(usize, usize, Bus)> = Vec::new();
     for pin in own.first_pin as usize..own.first_pin as usize + own.pads.len() {

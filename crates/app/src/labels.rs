@@ -30,6 +30,10 @@ struct Label {
 
 impl App {
     pub(crate) fn labels(&mut self) {
+        if self.shows_live() {
+            // Those of probes are enough.
+            return;
+        }
         let mut labels = Vec::new();
         self.pad_labels(&mut labels);
         self.track_labels(&mut labels);

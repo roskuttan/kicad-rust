@@ -5,6 +5,7 @@ use crate::Options;
 use crate::alike::Alike;
 use crate::cover::cover;
 use crate::edge::{EdgeWish, Facing, facing, notch};
+use crate::heat::{Warming, warmings};
 use crate::frame::{frame, holes_to_corners, heaped, rectangle};
 use crate::labels::names_of;
 use crate::region::Region;
@@ -28,6 +29,9 @@ pub const BACK: usize = 1;
 pub const POSES: usize = 8;
 
 const MAX_ERROR: Nm = 10_000;
+/// Printed lines beside the courtyard of parts with up to so many pads get room of their own. Those of
+/// large ones, such as modules, would take too much for something that only looks better.
+const FEW_PADS: usize = 10;
 /// Around parts that say nothing about the room they need.
 const AROUND: Nm = 250_000;
 
@@ -122,6 +126,9 @@ pub struct Problem {
     pub pulls_of: Vec<Vec<u32>>,
     /// For each pin, its part and its place there.
     pub owner: Vec<(u32, u32)>,
+    /// Parts that warm others, and for each part the places in that list.
+    pub warmings: Vec<Warming>,
+    pub warmings_of: Vec<Vec<u32>>,
     /// For each net, its pins. Empty for nets that a plane feeds.
     pub pins_of: Vec<Vec<u32>>,
     /// Channels that repeat, and parts that should stand in rows.
@@ -400,14 +407,16 @@ impl Builder {
                 }
             }
         }
-        // The same for small marks beside the courtyard, such as the plus of a capacitor.
+        // The same for small marks and lines beside the courtyard, such as the plus of a capacitor.
         for s in &f.shapes {
             let b = drawing(&s.geometry, s.width, false, MAX_ERROR).iter().fold(Rect::EMPTY, |a, s| a.union(s.bounds()));
             let corners = [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)];
             let b = Rect::of(corners.map(|p| f.transform.invert(p).rotated(base)));
+            let (long, short) = (b.size().0.max(b.size().1), b.size().0.min(b.size().1));
+            let is_slim = long < 2 * i64::from(MM) || short < i64::from(MM) / 2 && f.pads.len() <= FEW_PADS;
             for (on, layer) in [(FRONT, Layer::F_SILK), (BACK, Layer::B_SILK)] {
                 let is_held = || shape.boxes[on].iter().any(|r| r.contains(b.min) && r.contains(b.max));
-                if s.layers.contains(layer) && !b.is_empty() && b.size().0.max(b.size().1) < 2 * i64::from(MM) && !is_held() {
+                if s.layers.contains(layer) && !b.is_empty() && is_slim && !is_held() {
                     shape.boxes[on].push(b);
                 }
             }
@@ -650,6 +659,8 @@ impl Problem {
         }
         let mut problem = Problem {
             pulls_of: vec![Vec::new(); parts.len()],
+            warmings: Vec::new(),
+            warmings_of: vec![Vec::new(); parts.len()],
             owner,
             pins_of,
             alike: Alike::new(board, &parts),
@@ -665,6 +676,14 @@ impl Problem {
             is_new_outline,
         };
         problem.add_pulls();
+        // One part alone goes where it was asked to.
+        if options.only.as_ref().is_none_or(|o| o.len() > 1) {
+            let bonds: HashSet<[u32; 2]> = problem.pulls.iter().map(|p| p.parts).collect();
+            problem.warmings = warmings(board, &problem.roles, &intent, &problem.parts, &bonds);
+        }
+        for (i, w) in problem.warmings.iter().enumerate() {
+            w.parts.iter().for_each(|&p| problem.warmings_of[p as usize].push(i as u32));
+        }
         problem
     }
 

@@ -18,7 +18,8 @@ Goal: very accurate, no LLM, one click without setup. Report numbers honestly, a
 - Room for vias (`way_out` in `problem.rs`): along the sides of chips with pins closer than 0.66 mm, and at the ends of parts with two pads. Left out if the parts then cover more than 55 % of a drawn board. It took the Thor baseboard from 103 open connections to 1.
 - With the newer router (after PR 126) the mixer has 38 % less track than the human's, but 42 vias against 30. The other boards were not measured again.
 - Alike channels cost 3 % more track on the mixer and 19 % on complex_hierarchy than free ones.
-- Ideas, not started: hot parts away from sensitive ones (needs power figures), equal circuits on flat schematics, names placed alike in channels, room in a drawn outline for a connector's notch, more parallel work in the last steps on large boards, the holes that hold an M.2 card.
+- Warmth (`heat.rs`): `ecad-bench` says how much heat each part makes at most, in 2 to 70 ms and without tracks. How much that warms another part comes from a thin sheet that loses heat to the air (K0), so it costs next to nothing in the search. Parts that mind it (`minds`): temperature, humidity and pressure sensors, voltage references, batteries, crystals, capacitors with a liquid. Hot parts also keep a little apart from each other. Parts with a bond stay together, however warm that is.
+- Ideas, not started: equal circuits on flat schematics, names placed alike in channels, room in a drawn outline for a connector's notch, more parallel work in the last steps on large boards, the holes that hold an M.2 card.
 
 ## Design
 - `Problem` (parts as boxes and pins in 8 poses, raster of the board, bonds as weighted pulls) -> `State` (moves tried and undone) -> `anneal::search` -> `spot::make_legal` -> `tidy` -> `Proposal`; `labels` places the names when it is applied.

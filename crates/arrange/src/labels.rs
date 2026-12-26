@@ -14,8 +14,8 @@ const MAX_ERROR: Nm = 10_000;
 const GAP: Nm = 150_000;
 /// And between two names in one line, as they would read as one word.
 const WORD: Nm = 500_000;
-/// Rows of places around a part, each this much further away.
-const ROWS: Nm = 4;
+/// Rows of places around a part, each this much further away. The far ones only win if the others are taken.
+const ROWS: Nm = 14;
 const ROW: Nm = 500_000;
 /// Rounds in which each name looks for a better place among the others.
 const ROUNDS: usize = 4;
