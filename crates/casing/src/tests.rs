@@ -15,6 +15,19 @@ pub(crate) fn soic8() -> Casing {
     })
 }
 
+fn dip8() -> Dual {
+    Dual {
+        body: [6.35, 9.8],
+        between: 7.62,
+        height: 4.0,
+        standoff: 0.5,
+        lead_width: 0.46,
+        lead_thickness: 0.25,
+        pitch: 2.54,
+        rows: 4,
+    }
+}
+
 fn all() -> Vec<Casing> {
     let qfn = NoLead {
         body: [5.0, 5.0],
@@ -42,6 +55,8 @@ fn all() -> Vec<Casing> {
         Casing::Balls(bga),
         Casing::Chip(chip(ChipKind::Resistor)),
         Casing::Chip(chip(ChipKind::Capacitor)),
+        Casing::Dual(dip8()),
+        Casing::Header(Header { height: 8.5, pin: 0.64, pitch: 2.54, pins: [2, 5] }),
     ]
 }
 
@@ -118,4 +133,37 @@ fn leads_are_closed() {
     }
     let open = edges.values().filter(|&&n| n != 0).count();
     assert_eq!(open, 0, "of {}", edges.len());
+}
+
+/// Leads through the board are where the footprint has its holes: from the first pin on.
+#[test]
+fn leads_meet_their_holes() {
+    let solid = Casing::Dual(dip8()).solid(&[]);
+    let [low, high] = solid.bounds().unwrap();
+    assert!((high[2] - 4.0).abs() < 0.01 && low[2] < -3.0, "{low:?} {high:?}");
+    let tin = solid.pieces.iter().find(|p| p.material == TIN).unwrap();
+    for (x, y) in [0.0, 7.62].into_iter().flat_map(|x| (0..4).map(move |i| (x, i as f32 * -2.54))) {
+        let near = |p: &&[f32; 3]| p[2] < -3.0 && (p[0] - x).abs() < 0.3 && (p[1] - y).abs() < 0.3;
+        assert!(tin.points.iter().any(|p| near(&p)), "nothing at {x}, {y}");
+    }
+}
+
+/// The answers for a footprint give the body too, once the height is known.
+#[test]
+fn footprints_have_a_body() {
+    use ecad_package::{Density, Form};
+    for form in Form::ALL {
+        let get = |key: &str| {
+            let field = form.fields().iter().find(|f| f.key == key);
+            field.map_or("", |f| f.example)
+        };
+        let family = if form == Form::Chip { "R" } else { form.name() };
+        let made = footprint(form, family, Density::default(), get).unwrap();
+        let text = made.text.split("\"Body\" \"").nth(1).and_then(|t| t.split('"').next());
+        let body: Casing = text.unwrap_or_else(|| panic!("{form:?}")).parse().unwrap();
+        assert!(body.solid(&["X"]).bounds().is_some());
+        let without = |key: &str| if key == "height" { "" } else { get(key) };
+        let made = footprint(form, family, Density::default(), without).unwrap();
+        assert!(!made.text.contains("\"Body\""));
+    }
 }

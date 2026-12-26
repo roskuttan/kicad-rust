@@ -5,14 +5,19 @@
 //! All dimensions are in millimetres. The board is at height 0 and the first pin at the top left.
 
 mod mesh;
+mod package;
+mod through;
 mod words;
 
+pub use package::footprint;
+pub use through::{Dual, Header};
 pub use words::{FIELD, NotABody};
 
 use ecad_geom::{Angle, Pt};
 use ecad_solid::{Material, Solid};
 use ecad_text::{Align, Style};
 use mesh::{Mesh, Outline, P2, P3, Step, bend, edge};
+use through::{notched, rise};
 
 /// Pins at each side, and places without one.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -93,6 +98,8 @@ pub enum Casing {
     NoLead(NoLead),
     Balls(Balls),
     Chip(Chip),
+    Dual(Dual),
+    Header(Header),
 }
 
 const fn plastic(color: P3, roughness: f32) -> Material {
@@ -123,6 +130,8 @@ const ALUMINA: Material = plastic([0.930, 0.925, 0.900], 0.45);
 /// The glass over the film of a resistor.
 const GLAZE: Material = plastic([0.085, 0.085, 0.095], 0.22);
 const WHITE: Material = plastic([0.930, 0.930, 0.910], 0.60);
+/// Of connectors, which are smoother than chips.
+const BLACK: Material = plastic([0.060, 0.060, 0.063], 0.48);
 const CERAMIC: Material = plastic([0.640, 0.520, 0.390], 0.38);
 
 /// How far printing is above a surface. The eye does not see it, but the depth buffer does.
@@ -171,7 +180,7 @@ impl Casing {
                 along(&p.pins, ends, p.lead_length, p.lead_width, 0.8 * p.lead_thickness)
             }
             // Balls are solder themselves.
-            Casing::Balls(_) => Vec::new(),
+            Casing::Balls(_) | Casing::Dual(_) | Casing::Header(_) => Vec::new(),
             Casing::Chip(p) => [-1.0, 1.0]
                 .map(|side| {
                     let x = side * (p.length - p.contact) / 2.0;
@@ -193,6 +202,8 @@ impl Casing {
             Casing::NoLead(p) => p.build(&mut m, marking),
             Casing::Balls(p) => p.build(&mut m, marking),
             Casing::Chip(p) => p.build(&mut m, marking),
+            Casing::Dual(p) => p.build(&mut m, marking),
+            Casing::Header(p) => p.build(&mut m),
         }
         m
     }
@@ -295,10 +306,16 @@ fn lead_side(from: f32, middle: f32, tip: f32, foot: f32, thick: f32) -> Vec<P2>
     let knee = (tip - foot + half).max(from + half);
     let shoulder = (knee - lean).max(from + 0.5 * half);
     let corners = [[from, middle], [shoulder, middle], [knee, half], [tip, half]];
-    // Each bend is an arc around a point beside the middle line.
     let radius =
         (thick * 1.1).min(fall * 0.45).min((shoulder - from) * 0.9).min((tip - knee) * 0.7);
+    bent(&corners, radius, thick)
+}
+
+/// The side of a strip that follows these corners. Each bend is an arc around a point beside it.
+fn bent(corners: &[P2], radius: f32, thick: f32) -> Vec<P2> {
+    let half = thick / 2.0;
     let radius = radius.max(half * 1.05);
+    let last = corners.len() - 1;
     let mut line: Vec<(P2, P2)> = Vec::new();
     let way = |a: P2, b: P2| {
         let d = [b[0] - a[0], b[1] - a[1]];
@@ -306,7 +323,7 @@ fn lead_side(from: f32, middle: f32, tip: f32, foot: f32, thick: f32) -> Vec<P2>
         [d[0] / l, d[1] / l]
     };
     line.push((corners[0], way(corners[0], corners[1])));
-    for i in 1..3 {
+    for i in 1..last {
         let (a, b) = (way(corners[i - 1], corners[i]), way(corners[i], corners[i + 1]));
         let turn = (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1]);
         let cut = radius * (turn.abs() / 2.0).tan();
@@ -320,7 +337,7 @@ fn lead_side(from: f32, middle: f32, tip: f32, foot: f32, thick: f32) -> Vec<P2>
             line.push(([center[0] + d[1] * side * radius, center[1] - d[0] * side * radius], d));
         }
     }
-    line.push((corners[3], way(corners[2], corners[3])));
+    line.push((corners[last], way(corners[last - 1], corners[last])));
     let beside = |k: f32| move |(p, d): &(P2, P2)| [p[0] + d[1] * k * half, p[1] - d[0] * k * half];
     let mut out: Vec<P2> = line.iter().map(beside(1.0)).collect();
     out.extend(line.iter().rev().map(beside(-1.0)));
@@ -336,19 +353,30 @@ fn moulded(
     high: f32,
     seam: f32,
     has_mark: bool,
+    notch: f32,
 ) -> [f32; 2] {
     // Tangent of the 7 degrees at which parts leave the mould.
     const LEAN: f32 = 0.123;
     let size = body[0].min(body[1]);
     let round = (0.12 * (high - low)).min(0.06 * size).clamp(0.01, 0.12);
-    let outline = Outline::rounded([0.0; 2], body.map(|b| b / 2.0), (0.03 * size).min(0.12));
+    let half = body.map(|b| b / 2.0);
+    let corner = if notch > 0.0 { 0.0 } else { (0.03 * size).min(0.12) };
+    let outline = Outline::rounded([0.0; 2], half, corner);
     let below = LEAN * (seam - low);
     let above = LEAN * (high - seam);
     let mut steps = bend((below + round, low), (below * 0.98, low + round), false);
     steps.push(edge(0.0, seam));
-    steps.push(edge(0.004, seam));
-    steps.extend(bend((above * 0.98, high - round), (above + round, high), true));
-    m.wall(&outline, &steps, MOULD);
+    let upper = if notch > 0.0 {
+        m.wall(&outline, &steps, MOULD);
+        m.face(&outline, 0.0, &[], seam, true, MOULD);
+        let upper = notched(half, notch);
+        m.wall(&upper, &rise(seam, high, above, round), MOULD);
+        upper
+    } else {
+        steps.extend(rise(seam, high, above, round));
+        m.wall(&outline, &steps, MOULD);
+        outline.clone()
+    };
     let inset = above + round;
     m.face(&outline, below + round, &[], low, false, MOULD);
     let top = body.map(|b| b - 2.0 * inset);
@@ -356,10 +384,10 @@ fn moulded(
     let at = [-top[0] / 2.0 + 2.1 * radius, top[1] / 2.0 - 2.1 * radius];
     let hole = Outline::circle(at, radius, 32);
     if !has_mark {
-        m.face(&outline, inset, &[], high, true, MOULD);
+        m.face(&upper, inset, &[], high, true, MOULD);
         return top;
     }
-    m.face(&outline, inset, &[&hole], high, true, MOULD);
+    m.face(&upper, inset, &[&hole], high, true, MOULD);
     // A shallow dish. Its wall is seen from inside, so it goes from the bottom of it outwards.
     let deep = (0.25 * radius).min(0.08);
     let mut dish = vec![edge(radius * 0.55, high - deep)];
@@ -387,7 +415,7 @@ impl GullWing {
         let low = self.standoff;
         let middle = low + 0.52 * (self.height - low);
         let all = self.pins.places();
-        let top = moulded(m, self.body, low, self.height, middle, all.len() > 3);
+        let top = moulded(m, self.body, low, self.height, middle, all.len() > 3, 0.0);
         for p in &all {
             let i = if p.is_at_side() { 0 } else { 1 };
             let tip = self.span[i] / 2.0;

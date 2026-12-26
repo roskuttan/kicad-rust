@@ -2,7 +2,7 @@
 //!
 //! `gull body=3.9x4.9 span=6x6 height=1.75 standoff=0.15 lead=0.42x0.7x0.21 pitch=1.27 pins=4x0`
 
-use crate::{Balls, Casing, Chip, ChipKind, GullWing, NoLead, Pins};
+use crate::{Balls, Casing, Chip, ChipKind, Dual, GullWing, Header, NoLead, Pins};
 use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
@@ -80,6 +80,26 @@ impl fmt::Display for Casing {
                 if p.kind == ChipKind::Resistor { "resistor" } else { "capacitor" },
                 list(&[p.length, p.width, p.height]),
                 short(p.contact)
+            ),
+            Casing::Dual(p) => write!(
+                f,
+                "dual body={} between={} height={} standoff={} lead={} pitch={} pins={}",
+                list(&p.body),
+                short(p.between),
+                short(p.height),
+                short(p.standoff),
+                list(&[p.lead_width, p.lead_thickness]),
+                short(p.pitch),
+                p.rows
+            ),
+            Casing::Header(p) => write!(
+                f,
+                "header height={} pin={} pitch={} pins={}x{}",
+                short(p.height),
+                short(p.pin),
+                short(p.pitch),
+                p.pins[0],
+                p.pins[1]
             ),
         }
     }
@@ -179,6 +199,28 @@ impl FromStr for Casing {
                     (w.numbers("size")?, w.numbers("contact")?);
                 Casing::Chip(Chip { kind, length, width, height, contact })
             }
+            "dual" => {
+                let [lead_width, lead_thickness] = w.numbers("lead")?;
+                let ([height], [standoff]) = (w.numbers("height")?, w.numbers("standoff")?);
+                let ([between], [pitch]) = (w.numbers("between")?, w.numbers("pitch")?);
+                let [rows] = w.numbers("pins")?.map(|n: f32| n as u32);
+                Casing::Dual(Dual {
+                    body: w.numbers("body")?,
+                    between,
+                    height,
+                    standoff,
+                    lead_width,
+                    lead_thickness,
+                    pitch,
+                    rows,
+                })
+            }
+            "header" => {
+                let ([height], [pin], [pitch]) =
+                    (w.numbers("height")?, w.numbers("pin")?, w.numbers("pitch")?);
+                let pins = w.numbers("pins")?.map(|n: f32| n as u32);
+                Casing::Header(Header { height, pin, pitch, pins })
+            }
             _ => return Err(NotABody(format!("{kind:?} is not known"))),
         };
         casing.check()?;
@@ -227,6 +269,22 @@ impl Casing {
             Casing::Chip(p) => {
                 need(p.length.min(p.width).min(p.height) > 0.05, "it is too small")?;
                 need(p.contact > 0.02 && p.contact < 0.5 * p.length, "the contacts are wrong")
+            }
+            Casing::Dual(p) => {
+                need(p.body.iter().all(|b| *b > 1.0), "the body is too small")?;
+                need(p.height > p.standoff + 0.5, "it is not higher than its standoff")?;
+                need(p.lead_thickness.min(p.lead_width) > 0.05, "leads are too thin")?;
+                need(p.lead_width < 0.8 * p.pitch, "leads are too wide")?;
+                need(p.between > p.body[0] / 2.0, "the rows are too close")?;
+                need((1..=100).contains(&p.rows), "the number of pins is wrong")?;
+                let long = (p.rows - 1) as f32 * p.pitch;
+                need(long < p.body[1], "the pins do not fit along the body")
+            }
+            Casing::Header(p) => {
+                need(p.pin > 0.1 && p.pin < 0.6 * p.pitch, "the pins are too thick")?;
+                need(p.height > 1.2 * p.pitch, "it is too low")?;
+                need((1..=8).contains(&p.pins[0]), "the number of rows is wrong")?;
+                need((1..=200).contains(&p.pins[1]), "the number of pins is wrong")
             }
         }
     }

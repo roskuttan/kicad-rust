@@ -572,6 +572,7 @@ dependencies = [
  "ecad-bench",
  "ecad-blocks",
  "ecad-board",
+ "ecad-casing",
  "ecad-compute",
  "ecad-connect",
  "ecad-drc",
@@ -736,6 +737,7 @@ version = "0.1.0"
 dependencies = [
  "earcut",
  "ecad-geom",
+ "ecad-package",
  "ecad-solid",
  "ecad-text",
 ]
@@ -750,6 +752,7 @@ dependencies = [
  "ecad-bench",
  "ecad-blocks",
  "ecad-board",
+ "ecad-casing",
  "ecad-compute",
  "ecad-connect",
  "ecad-drc",

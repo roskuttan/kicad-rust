@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 earcut = "0.4"
 ecad-geom.workspace = true
+ecad-package.workspace = true
 ecad-solid.workspace = true
 ecad-text.workspace = true
 

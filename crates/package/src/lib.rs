@@ -153,21 +153,28 @@ pub struct Made {
 impl Made {
     /// Writes down how high the part is, in millimetres. The 3D view shows it so, as long as there
     /// is no model.
-    pub fn with_height(mut self, height: f64) -> Result<Made, Wrong> {
+    pub fn with_height(self, height: f64) -> Result<Made, Wrong> {
         if !(0.05..200.0).contains(&height) {
             return wrong("The height must be between 0.05 and 200 mm.");
         }
+        Ok(self.with_field("Height", &format!("{}mm", short(height))))
+    }
+
+    /// Adds a hidden field to the footprint.
+    pub fn with_field(mut self, name: &str, value: &str) -> Made {
+        let quoted = |t: &str| t.replace('\\', "\\\\").replace('"', "\\\"");
         let field = format!(
-            "(property \"Height\" \"{}mm\" (at 0 0 0) (unlocked yes) (layer \"F.Fab\") (hide yes) \
+            "(property \"{}\" \"{}\" (at 0 0 0) (unlocked yes) (layer \"F.Fab\") (hide yes) \
              (effects (font (size 1 1) (thickness 0.15))))",
-            short(height)
+            quoted(name),
+            quoted(value)
         );
         // After the other fields.
         let at = self.text.find("(fp_text user").expect("each footprint has one");
         self.text.insert_str(at, &field);
         let doc = Doc::parse(self.text).expect("it was written here");
         self.text = doc.write(Style::Normal);
-        Ok(self)
+        self
     }
 }
 
