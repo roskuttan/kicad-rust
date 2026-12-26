@@ -998,6 +998,7 @@ dependencies = [
  "ecad-erc",
  "ecad-fill",
  "ecad-import",
+ "ecad-pads",
  "ecad-schematic",
  "ecad-sexpr",
 ]
@@ -1141,6 +1142,19 @@ dependencies = [
  "ecad-library",
  "ecad-sexpr",
  "serde_yaml_ng",
+]
+
+[[package]]
+name = "ecad-pads"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-import",
+ "ecad-poly",
+ "ecad-project",
+ "ecad-schematic",
+ "ecad-text",
 ]
 
 [[package]]

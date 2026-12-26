@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 ecad-altium.workspace = true
 ecad-cadence.workspace = true
+ecad-pads.workspace = true
 ecad-eagle.workspace = true
 ecad-easyeda.workspace = true
 ecad-board.workspace = true

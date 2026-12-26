@@ -104,7 +104,7 @@ impl<'a> Options<'a> {
 }
 
 /// Lines of a table, with every column as wide as it has to be.
-fn table(rows: &[Vec<String>]) {
+pub fn table(rows: &[Vec<String>]) {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let width = |c: usize| rows.iter().filter_map(|r| r.get(c)).map(|t| t.chars().count()).max().unwrap_or(0);
     let widths: Vec<usize> = (0..columns).map(width).collect();
@@ -118,19 +118,31 @@ fn watts(watts: f64) -> String {
     amps(watts).replace('A', "W")
 }
 
-fn seconds(seconds: f64) -> String {
+pub fn seconds(seconds: f64) -> String {
     amps(seconds).replace('A', "s")
 }
 
-fn volts(volts: f64) -> String {
+pub fn volts(volts: f64) -> String {
     amps(volts).replace('A', "V")
 }
 
-fn hertz(hertz: f64) -> String {
+pub fn hertz(hertz: f64) -> String {
     match hertz {
         h if h >= 0.9995e6 => format!("{} MHz", three(h / 1e6)),
         h => format!("{} kHz", three(h / 1e3)),
     }
+}
+
+/// What the parts and nets of a board are for.
+pub fn known(file: &str, board: &Board) -> (Roles, Intent) {
+    // Files that other programs write often have no names of pins.
+    let schematic = Path::new(file).with_extension("kicad_sch");
+    let is_missing = board.footprints.iter().any(|f| Pins::are_missing(board, f));
+    let design = (is_missing && schematic.exists()).then(|| Design::load(&schematic).ok()).flatten();
+    let pins = ecad_bench::all_pins(board, design.as_ref());
+    let roles = Roles::with_pins(board, &Drawn::default(), &pins);
+    let intent = Intent::of(board, &roles, &Rules::load(board, &NoShapes));
+    (roles, intent)
 }
 
 /// Powers a board up and tells what happens.
@@ -141,14 +153,7 @@ pub fn run(file: &str, options: &[&str]) -> crate::Outcome {
     if !options.only_netlist {
         board = ecad_bench::filled(board)?;
     }
-    // Files that other programs write often have no names of pins.
-    let schematic = Path::new(file).with_extension("kicad_sch");
-    let is_missing = board.footprints.iter().any(|f| Pins::are_missing(&board, f));
-    let design = (is_missing && schematic.exists()).then(|| Design::load(&schematic).ok()).flatten();
-    let pins = ecad_bench::all_pins(&board, design.as_ref());
-    let roles = Roles::with_pins(&board, &Drawn::default(), &pins);
-    let rules = Rules::load(&board, &NoShapes);
-    let intent = Intent::of(&board, &roles, &rules);
+    let (roles, intent) = known(file, &board);
     let bench = Bench::new(&board, &roles, &intent, &options.settings(&board, &roles)?);
     if options.only_netlist {
         let text = match options.over_time {

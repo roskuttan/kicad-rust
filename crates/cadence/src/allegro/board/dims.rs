@@ -6,6 +6,7 @@ use super::{Converter, layers};
 use crate::allegro::blocks::{Block, Key, Placed, Value};
 use ecad_geom::{Geometry, Nm, Pt, Vec2};
 use ecad_import::board::*;
+use ecad_import::{Counts, dimension_format};
 
 /// The kind of the tables of dimensions, and their field with the places.
 const TABLE: u16 = 0x23;
@@ -21,44 +22,6 @@ pub fn is_dimension(name: &str) -> bool {
     name.ends_with("_DIMENSION") || matches!(&name[..], "LEADER" | "DATUM_REFERENCE" | "BALLOON")
 }
 
-/// Splits a text at the number that is this length in one of the units.
-fn live(text: &str, length: f64, units: &[Units]) -> Option<DimensionFormat> {
-    let is_number = |c: char| c.is_ascii_digit() || c == '.';
-    let mut start = 0;
-    while let Some(from) = text[start..].find(is_number).map(|i| i + start) {
-        let len = text[from..].find(|c| !is_number(c)).unwrap_or(text.len() - from);
-        let number = &text[from..from + len];
-        start = from + len;
-        let precision = number.split_once('.').map_or(0, |(_, after)| after.len());
-        if precision > 5 || number.contains("..") {
-            continue;
-        }
-        let full = if number.starts_with('.') { format!("0{number}") } else { number.to_owned() };
-        for unit in units {
-            let one = match unit {
-                Units::Inch => 25.4e6,
-                Units::Mils => 25.4e3,
-                _ => 1e6,
-            };
-            if format!("{:.precision$}", length / one) == full {
-                return Some(DimensionFormat {
-                    prefix: text[..from].to_owned(),
-                    suffix: text[start..].to_owned(),
-                    units: *unit,
-                    units_style: UnitsStyle::None,
-                    precision,
-                    instead: None,
-                    trim_zeroes: false,
-                });
-            }
-        }
-    }
-    None
-}
-
-/// How much of everything the board has.
-pub struct Counts([usize; 7]);
-
 impl Converter<'_> {
     /// The group that something is in.
     fn group(&mut self, key: Key) -> Option<usize> {
@@ -72,27 +35,9 @@ impl Converter<'_> {
         if let Some(known) = self.made.get(&table) {
             return Some(*known);
         }
-        let new = self.new_group(name);
+        let new = self.board.new_group(name);
         self.made.insert(table, new);
         Some(new)
-    }
-
-    fn new_group(&mut self, name: &str) -> usize {
-        self.board.groups.push(name.to_owned());
-        self.board.groups.len() - 1
-    }
-
-    pub fn counts(&self) -> Counts {
-        let b = &self.board;
-        Counts([
-            b.footprints.len(),
-            b.tracks.len(),
-            b.vias.len(),
-            b.zones.len(),
-            b.drawings.len(),
-            b.texts.len(),
-            b.dimensions.len(),
-        ])
     }
 
     /// Puts what is new since then into the group that `key` is in.
@@ -100,25 +45,13 @@ impl Converter<'_> {
         if self.groups.contains_key(&key)
             && let Some(group) = self.group(key)
         {
-            self.join(group, since);
+            self.board.group_since(group, since);
         }
-    }
-
-    fn join(&mut self, group: usize, since: &Counts) {
-        let [footprints, tracks, vias, zones, drawings, texts, dimensions] = since.0;
-        let (b, group) = (&mut self.board, Some(group));
-        b.footprints[footprints..].iter_mut().for_each(|i| i.group = group);
-        b.tracks[tracks..].iter_mut().for_each(|i| i.group = group);
-        b.vias[vias..].iter_mut().for_each(|i| i.group = group);
-        b.zones[zones..].iter_mut().for_each(|i| i.group = group);
-        b.drawings[drawings..].iter_mut().for_each(|i| i.group = group);
-        b.texts[texts..].iter_mut().for_each(|i| i.group = group);
-        b.dimensions[dimensions..].iter_mut().for_each(|i| i.group = group);
     }
 
     /// Takes over a symbol that is only a dimension, as a real one if it is straight.
     pub fn dimension(&mut self, key: Key, p: &Placed) {
-        let (file, since) = (self.file, self.counts());
+        let (file, since) = (self.file, self.board.counts());
         if !self.linear(key, p) {
             for first in [p.graphics, p.others, p.areas, p.texts] {
                 for (own, b) in file.from(first, key) {
@@ -128,10 +61,10 @@ impl Converter<'_> {
                 }
             }
         }
-        let new = self.counts();
-        if new.0.iter().sum::<usize>() > since.0.iter().sum::<usize>() + 1 {
-            let group = self.new_group("Dimension");
-            self.join(group, &since);
+        let new = self.board.counts();
+        if new.sum() > since.sum() + 1 {
+            let group = self.board.new_group("Dimension");
+            self.board.group_since(group, &since);
         }
     }
 
@@ -210,7 +143,10 @@ impl Converter<'_> {
             [Units::Inch, Units::Mils, Units::Mm]
         };
         let formats = units.iter().flat_map(|u| {
-            texts.iter().enumerate().map(|(i, t)| (i, live(&t.text, length.abs(), &[*u])))
+            texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (i, dimension_format(&t.text, length.abs(), &[*u])))
         });
         let known = formats.filter_map(|(i, f)| Some((i, f?))).next();
         let (main, format) = match known {

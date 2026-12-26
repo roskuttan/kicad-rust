@@ -6,11 +6,13 @@
 mod devices;
 mod dual;
 mod engine;
+mod live;
 mod matrix;
 mod random;
 mod run;
 mod state;
 
+pub use live::Live;
 pub use matrix::Complex;
 pub use run::{Probe, Progress, Results, Samples, Simulation};
 pub use state::{Method, Options};

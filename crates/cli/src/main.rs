@@ -27,6 +27,7 @@ mod roundtrip;
 mod script;
 mod serve;
 mod bench;
+mod live;
 mod simulate;
 mod tidy;
 mod trace;
@@ -44,8 +45,8 @@ ecad: tools for KiCad boards and schematics
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
   ecad info PATH...             what is on a board, or what we cannot read on many
   ecad import FILE [FOLDER]     make a project of a design from another program: Altium, Eagle,
-                                Allegro, OrCAD, or EasyEDA (.epro, .epro2, or the .json files that
-                                EasyEDA Standard exports, or a zip of them)
+                                Allegro, OrCAD, PADS (.asc), or EasyEDA (.epro, .epro2, or
+                                the .json files that EasyEDA Standard exports, or a zip of them)
   ecad import OLD [FOLDER]      a folder or a zip: all designs in it and below become projects, and
                                 its libraries become your own, for every project
       --no-parts                only the designs
@@ -78,6 +79,15 @@ ecad: tools for KiCad boards and schematics
                                 happens to them when all chips take their most at once
       --all  --netlist          list every part and its model; write the netlist for SPICE
       --netlist --over-time     that of the board when it is plugged in
+  ecad live BOARD STEP...       run the board as if it lay on the table: which lights shine, what swings
+      press SW1  release SW1    a button; on SW2 and off SW2 for a switch
+      set RV1=0.3               a knob, from 0 to 1
+      set U1.PB0=high           a pin that a program would move: high, low, free, 5Hz, or 1kHz@20
+                                for one that is high for 20 % of the time
+      pull J1  plug J1          a cable or battery
+      wait 0.2                  so many seconds between the steps
+      --watch A,B               only these nets; --table FILE.csv: save what they do
+      --netlist                 write the netlist for SPICE
   ecad erc SCHEMATIC            find electrical mistakes
       --errors                  leave out warnings
       --all  --json             add what the project excluded; print for programs
@@ -218,6 +228,7 @@ fn main() -> ExitCode {
         ["netlist", schematic] => netlist::run(schematic),
         ["simulate", board, options @ ..] if board.ends_with(".kicad_pcb") => bench::run(board, options),
         ["simulate", schematic, options @ ..] => simulate::run(schematic, options),
+        ["live", board, words @ ..] => live::run(board, words),
         ["erc", schematic, options @ ..] => erc::run(schematic, options),
         ["number", schematic, options @ ..] => number::run(schematic, options),
         ["place", schematic, id, place @ ..] => place::run(schematic, id, place),

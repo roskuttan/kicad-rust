@@ -1,0 +1,294 @@
+//! Runs a board as if it lay on the table, and does by the command line what hands would do.
+
+use crate::bench::{hertz, known, seconds, table, volts};
+use ecad_bench::{Bench, Drive, Live, Loose, Settings, Told, Touch, Trace, Work, amps, three};
+use ecad_board::{Board, NetId};
+use ecad_roles::Roles;
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Instant;
+
+/// How long the board runs at first, and at the end to see what goes on.
+const SETTLES: f64 = 0.1;
+const LOOKS: f64 = 0.1;
+
+struct Names<'a> {
+    board: &'a Board,
+    roles: &'a Roles,
+}
+
+impl Names<'_> {
+    fn net(&self, name: &str) -> Result<NetId, String> {
+        let is_it = |n: &String| n == name || n.rsplit('/').next() == Some(name);
+        let found = self.board.nets.iter().position(is_it);
+        found.map(|i| NetId(i as u32)).ok_or_else(|| format!("there is no net {name}"))
+    }
+
+    fn part(&self, part: u32) -> String {
+        let value = self.board.footprints[part as usize].value();
+        format!("{} ({value})", self.roles.parts[part as usize].reference)
+    }
+
+    /// `SW1`, or `SW1.3` for the third of several.
+    fn hand(&self, live: &Live, name: &str) -> Result<usize, String> {
+        let (reference, place) = match name.split_once('.') {
+            Some((r, n)) => (r, Some(n.parse().map_err(|_| format!("`{n}` is no number"))?)),
+            None => (name, None),
+        };
+        let found = live.hands().iter().position(|h| match h.part {
+            Some(p) => {
+                self.roles.parts[p as usize].reference.eq_ignore_ascii_case(reference)
+                    && (place.is_none() || h.place == place)
+            }
+            None => h.net.is_some_and(|n| self.board.nets[n.0 as usize] == *name),
+        });
+        found.ok_or_else(|| format!("{name} is nothing to press, switch, turn or plug in"))
+    }
+
+    fn pin(&self, p: &Loose) -> (String, String) {
+        let pad = self.roles.pad(p.pad);
+        let reference = &self.roles.parts[p.pad.part as usize].reference;
+        (format!("{reference}.{}", pad.number), pad.function.clone())
+    }
+
+    /// `U1.PB0`, `U1.14`, or the net at a pin.
+    fn loose(&self, live: &Live, name: &str) -> Result<usize, String> {
+        let pins = live.pins();
+        let is_it = |p: &Loose| {
+            let (by_number, function) = self.pin(p);
+            let reference = &self.roles.parts[p.pad.part as usize].reference;
+            let is_called = |f: &str| format!("{reference}.{f}").eq_ignore_ascii_case(name);
+            by_number.eq_ignore_ascii_case(name) || function.split('/').any(is_called)
+        };
+        let by_net = || {
+            let net = self.net(name).ok()?;
+            pins.iter().position(|p| self.roles.pad(p.pad).net == net)
+        };
+        let found = pins.iter().position(is_it).or_else(by_net);
+        found.ok_or_else(|| format!("{name} is no pin that a program would move"))
+    }
+}
+
+/// `high`, `low`, `free`, `5Hz`, or `1kHz@20` for one that is high for 20 % of the time.
+fn told(text: &str) -> Result<Told, String> {
+    Ok(match text {
+        "high" | "1" => Told::Is(Drive::High),
+        "low" | "0" => Told::Is(Drive::Low),
+        "free" => Told::Is(Drive::Off),
+        _ => {
+            let wrong = || format!("`{text}` should be high, low, free, or as 5Hz or 1kHz@20");
+            let (rate, high) = text.split_once('@').unwrap_or((text, "50"));
+            let rate = rate.strip_suffix("Hz").ok_or_else(wrong)?;
+            let hertz = ecad_roles::value::number(rate).ok_or_else(wrong)?;
+            Told::Blinks { hertz, high: high.parse::<f64>().map_err(|_| wrong())? / 100.0 }
+        }
+    })
+}
+
+/// What a voltage did: from where to where, and how often a second.
+fn moves(times: &[f64], volts: &[f64]) -> (f64, f64, Option<f64>) {
+    let least = volts.iter().copied().fold(f64::INFINITY, f64::min);
+    let most = volts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let (up, down) = (least + 0.6 * (most - least), least + 0.4 * (most - least));
+    let mut is_high = volts.first().is_some_and(|&v| v > up);
+    let mut rises = Vec::new();
+    for (&t, &v) in times.iter().zip(volts) {
+        if !is_high && v > up {
+            is_high = true;
+            rises.push(t);
+        } else if v < down {
+            is_high = false;
+        }
+    }
+    let rate = match rises[..] {
+        [first, .., last] => Some((rises.len() - 1) as f64 / (last - first)),
+        _ => None,
+    };
+    (least, most, rate)
+}
+
+fn write(file: &str, names: &[&str], trace: &Trace) -> std::io::Result<()> {
+    let mut text = "seconds".to_owned();
+    names.iter().for_each(|n| text += &format!(",{n}"));
+    for (i, t) in trace.times.iter().enumerate() {
+        text += &format!("\n{t:e}");
+        trace.volts.iter().for_each(|v| text += &format!(",{:.5}", v[i]));
+    }
+    std::fs::write(file, text + "\n")
+}
+
+/// Does one thing after the other.
+fn act(live: &mut Live, names: &Names, steps: &[&str]) -> Result<(), String> {
+    let mut steps = steps;
+    loop {
+        steps = match steps {
+            ["press" | "on" | "plug", name, rest @ ..] => {
+                live.set(names.hand(live, name)?, 1.0);
+                rest
+            }
+            ["release" | "off" | "pull", name, rest @ ..] => {
+                live.set(names.hand(live, name)?, 0.0);
+                rest
+            }
+            ["wait", time, rest @ ..] => {
+                let time = ecad_roles::value::number(time).ok_or("wait for how many seconds?")?;
+                live.run(time)?;
+                rest
+            }
+            ["set", what, rest @ ..] => {
+                let (name, value) = what.split_once('=').ok_or("set needs NAME=VALUE")?;
+                match names.loose(live, name) {
+                    Ok(pin) => live.tell(pin, told(value)?),
+                    Err(no_pin) => {
+                        let hand =
+                            names.hand(live, name).map_err(|e| format!("{no_pin}, and {e}"))?;
+                        let value =
+                            value.parse().map_err(|_| format!("`{value}` is not from 0 to 1"))?;
+                        live.set(hand, value);
+                    }
+                }
+                rest
+            }
+            [] => return Ok(()),
+            [other, ..] => return Err(format!("unknown or incomplete: {other}")),
+        }
+    }
+}
+
+pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
+    let (variant, words) = crate::variants::taken(words)?;
+    let mut steps: Vec<&str> = Vec::new();
+    let (mut watched, mut out, mut only_netlist) = (Vec::new(), None, false);
+    let mut words = &words[..];
+    loop {
+        words = match words {
+            ["--watch", nets, rest @ ..] => {
+                watched.extend(nets.split(','));
+                rest
+            }
+            ["--table", file, rest @ ..] => {
+                out = Some(*file);
+                rest
+            }
+            ["--netlist", rest @ ..] => {
+                only_netlist = true;
+                rest
+            }
+            [step, rest @ ..] => {
+                steps.push(step);
+                rest
+            }
+            [] => break,
+        }
+    }
+    let board = crate::variants::board(Path::new(file), variant)?;
+    let (roles, intent) = known(file, &board);
+    let bench = Bench::new(&board, &roles, &intent, &Settings::default());
+    let (rest, most) = (bench.run(Work::Normal)?, bench.run(Work::Most)?);
+    let story = bench.story(&rest, &most).ok();
+    if only_netlist {
+        print!("{}", bench.live_as_spice(&rest, &most, story.as_ref()));
+        return Ok(ExitCode::SUCCESS);
+    }
+    let names = Names { board: &board, roles: &roles };
+    let mut live = bench.live(&rest, &most, story.as_ref())?;
+    let start = Instant::now();
+    live.run(SETTLES)?;
+    let nets = watched.iter().map(|n| names.net(n)).collect::<Result<Vec<_>, _>>()?;
+    if !nets.is_empty() {
+        live.watch(&nets);
+    }
+    act(&mut live, &names, &steps)?;
+    // What a table holds starts with the first step.
+    let mut seen = live.seen();
+    let all: Vec<NetId> =
+        (0..board.nets.len() as u32).map(NetId).filter(|&n| live.volts(n).is_some()).collect();
+    let shown = if nets.is_empty() { &all } else { &nets };
+    live.watch(shown);
+    live.run(LOOKS)?;
+    let last = live.seen();
+    let took = start.elapsed().as_secs_f64();
+
+    let supplies = bench.supplies(&rest);
+    println!("After {}", seconds(live.time()));
+    let mut rows = Vec::new();
+    for (net, v) in shown.iter().zip(&last.volts) {
+        let (least, most, rate) = moves(&last.times, v);
+        let is_moving = most - least > 0.05;
+        if nets.is_empty() && !is_moving && !supplies.iter().any(|s| s.net == *net) {
+            continue;
+        }
+        let name = board.nets[net.0 as usize].clone();
+        rows.push(match (is_moving, rate) {
+            (false, _) => vec![name, volts(v.last().copied().unwrap_or(0.0))],
+            (true, None) => vec![name, format!("{} to {}", volts(least), volts(most))],
+            (true, Some(rate)) => {
+                let rate = if rate < 1000.0 { format!("{} Hz", three(rate)) } else { hertz(rate) };
+                vec![name, format!("{} to {}", volts(least), volts(most)), rate]
+            }
+        });
+    }
+    table(&rows);
+    if !live.lights().is_empty() {
+        println!("\nLights");
+        let rows = live.lights().iter().map(|l| vec![names.part(l.part), amps(l.amps)]);
+        table(&rows.collect::<Vec<_>>());
+    }
+    println!("\nTo press, switch, turn or plug in");
+    let rows = live.hands().into_iter().map(|h| {
+        let name = match (h.part, h.net) {
+            (Some(p), _) => names.part(p),
+            (None, Some(n)) => board.nets[n.0 as usize].clone(),
+            _ => String::new(),
+        };
+        let place = h.place.map_or(String::new(), |n| format!("number {n}"));
+        let state = match (h.touch, h.value >= 0.5) {
+            (Touch::Button, true) => "pressed".to_owned(),
+            (Touch::Button, false) => "not pressed".to_owned(),
+            (Touch::Switch, true) => "closed".to_owned(),
+            (Touch::Switch, false) => "open".to_owned(),
+            (Touch::Choice, true) => "on the second side".to_owned(),
+            (Touch::Choice, false) => "on the first side".to_owned(),
+            (Touch::Knob, _) => format!("turned to {} %", three(100.0 * h.value)),
+            (Touch::Plug, true) => "plugged in".to_owned(),
+            (Touch::Plug, false) => "pulled out".to_owned(),
+        };
+        vec![name, state, place]
+    });
+    table(&rows.collect::<Vec<_>>());
+    if !live.pins().is_empty() {
+        println!("\nPins that a program would move");
+        let rows = live.pins().into_iter().map(|p| {
+            let (name, function) = names.pin(&p);
+            let state = match p.told {
+                Told::Is(Drive::High) => "high".to_owned(),
+                Told::Is(Drive::Low) => "low".to_owned(),
+                Told::Is(Drive::Off) => "free".to_owned(),
+                Told::Blinks { hertz: h, high } => {
+                    format!("{} Hz, high for {} %", three(h), three(100.0 * high))
+                }
+            };
+            vec![name, function, board.nets[roles.pad(p.pad).net.0 as usize].clone(), state]
+        });
+        table(&rows.collect::<Vec<_>>());
+    }
+    if !live.works.is_empty() {
+        let works: Vec<String> = live.works.iter().map(|&p| names.part(p)).collect();
+        println!("\nThese chips do their work: {}", works.join(", "));
+    }
+    println!(
+        "\n{} of the board took {}, in {} rounds.",
+        seconds(live.time()),
+        seconds(took),
+        live.rounds()
+    );
+    if let Some(file) = out {
+        if nets.is_empty() {
+            return Err("--table needs --watch NET,NET".into());
+        }
+        seen.times.extend(&last.times);
+        seen.volts.iter_mut().zip(&last.volts).for_each(|(a, b)| a.extend(b));
+        write(file, &watched, &seen)?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
