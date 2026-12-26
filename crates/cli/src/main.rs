@@ -8,6 +8,7 @@ mod draw;
 mod drc;
 mod erc;
 mod eye;
+mod vna;
 mod fab;
 mod files;
 mod fill;
@@ -186,6 +187,15 @@ ecad: tools for KiCad boards and schematics
                                 and what would make it better
       --speed GBIT              other than the usual speed of each kind, in Gbit/s
       --all                     each way, not only those that are too bad
+  ecad vna BOARD                what a network analyzer would see of the antennas made of copper, and which
+                                small parts match them to 50 ohms; about 20 seconds for each
+  ecad vna BOARD U1.21 [J3.1]   what comes back from a line and what gets through to the other end
+      --band 2400-2483.5        in MHz; else by the names of the parts
+      --over MEASURED.s1p       lays the file of a real analyzer over it
+      --picture FILE.svg        what comes back, and the Smith chart
+      --to FILE.s1p             as a file that other programs read
+      --case MM                 a plastic lid so far above the board
+      --tolerances              also with insulation that is 5 % off
   ecad update SCHEMATIC BOARD   what the board needs to match its schematic
       --write                   also change the board, or make it if there is none
       --delete-extra  --by-reference  --keep-footprints  --locked-too
@@ -298,6 +308,7 @@ fn main() -> ExitCode {
         ["layers", path, options @ ..] => layers::run(path, options),
         ["signals", board, options @ ..] => signals::run(board, options),
         ["eye", board, options @ ..] => eye::run(board, options),
+        ["vna", board, options @ ..] => vna::run(board, options),
         ["update", schematic, board, options @ ..] => update::run(schematic, board, options),
         ["fill", board, options @ ..] => fill::run(board, options),
         ["drc", board, options @ ..] => drc::run(board, options),

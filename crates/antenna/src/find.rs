@@ -2,7 +2,7 @@
 
 use crate::band::Band;
 use ecad_advice::Advisor;
-use ecad_advice::wiring::Wiring;
+use ecad_advice::wiring::{Spot, Wiring};
 use ecad_board::{Board, NetId};
 use ecad_geom::{MM, Pt};
 use ecad_intent::Bus;
@@ -33,6 +33,22 @@ pub struct Antenna {
     pub(crate) wiring: Wiring,
     /// What it is most likely for, told by the names around it.
     pub band: Option<Band>,
+}
+
+impl Antenna {
+    /// Where it begins.
+    pub fn start(&self) -> Spot {
+        self.wiring.spots[self.feed.spot]
+    }
+
+    /// The tracks that it is made of, if there are some, as their ends.
+    pub fn stretches(&self) -> Vec<[Pt; 2]> {
+        let bare = |s: &&usize| {
+            let p = &self.wiring.stretches[**s].place;
+            self.part.is_none() && p.front.is_none() && p.back.is_none()
+        };
+        self.own.iter().filter(bare).map(|&s| self.wiring.stretches[s].points[0]).collect()
+    }
 }
 
 /// Where a network analyzer would be joined to it: at the line just before it.
@@ -228,7 +244,6 @@ fn from_part(advisor: &Advisor, board: &Board, net: NetId, part: u32) -> Option<
 fn from_tracks(advisor: &Advisor, board: &Board, net: NetId) -> Option<Antenna> {
     let wiring = advisor.wiring(board, &[net]);
     let ways = Ways::new(&wiring);
-    if std::env::var("LOOK").is_ok() { for s in &wiring.stretches { eprintln!("{:?} {:?} {:.2} {:?}", s.points[0], s.place, s.length, s.ends); } eprintln!("{:?}", wiring.joints); }
     let joints: HashSet<usize> = wiring.joints.iter().map(|j| j.spot).collect();
     let mut known: HashSet<usize> = HashSet::new();
     let mut best: Option<(f64, Feed, Vec<usize>)> = None;

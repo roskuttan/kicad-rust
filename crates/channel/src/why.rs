@@ -42,9 +42,9 @@ impl Eyes<'_> {
         if !aside.is_empty() {
             let others = self.others(sight);
             let what = format!("without the way to {} (not fitting {})", list(&others), list(&aside));
-            add(what, again(&Without { parts: aside, stubs: false }));
+            add(what, again(&Without { parts: aside, ..Without::default() }));
         }
-        add("with the unused ends of holes drilled out".into(), again(&Without { parts: Vec::new(), stubs: true }));
+        add("with the unused ends of holes drilled out".into(), again(&Without { stubs: true, ..Without::default() }));
         if let Some(&(loudest, volts)) = sight.noises.first() {
             let what = format!("with {} farther away", board.nets[loudest.0 as usize]);
             add(what, Some(sight.height() + volts));

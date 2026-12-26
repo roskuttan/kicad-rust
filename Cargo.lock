@@ -850,6 +850,7 @@ name = "ecad-cli"
 version = "0.1.0"
 dependencies = [
  "ecad-advice",
+ "ecad-antenna",
  "ecad-arrange",
  "ecad-autoroute",
  "ecad-bench",
@@ -897,6 +898,8 @@ dependencies = [
  "ecad-trace",
  "ecad-tune",
  "ecad-update",
+ "ecad-vna",
+ "ecad-wave",
  "png",
  "rayon",
  "serde_json",
@@ -1659,6 +1662,22 @@ dependencies = [
  "ecad-schematic",
  "ecad-sexpr",
  "ecad-shape",
+]
+
+[[package]]
+name = "ecad-vna"
+version = "0.1.0"
+dependencies = [
+ "ecad-advice",
+ "ecad-antenna",
+ "ecad-board",
+ "ecad-channel",
+ "ecad-geom",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sim",
+ "ecad-wave",
+ "rayon",
 ]
 
 [[package]]

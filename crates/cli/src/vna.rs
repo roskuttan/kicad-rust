@@ -1,0 +1,343 @@
+use ecad_advice::Advisor;
+use ecad_antenna::{Antenna, Band, Case, Found, Model, Options, Seen, find};
+use ecad_board::Board;
+use ecad_roles::PadRef;
+use ecad_rules::Rules;
+use ecad_shape::Places;
+use ecad_sim::Complex;
+use ecad_vna::{Curve, Part, Radio, picture, radio, way};
+use ecad_wave::dense::Square;
+use ecad_wave::touchstone::ports_by_name;
+use ecad_wave::{Touchstone, touchstone};
+use std::error::Error;
+use std::path::Path;
+use std::process::ExitCode;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[derive(Default)]
+struct Wanted<'a> {
+    places: Vec<&'a str>,
+    band: Option<[f64; 2]>,
+    to: Option<&'a str>,
+    over: Option<&'a str>,
+    picture: Option<&'a str>,
+    case: Option<f64>,
+    step: Option<f64>,
+    tolerances: bool,
+}
+
+/// How far the calculated frequency of an antenna was off from published, measured ones.
+const OFF: &str = "0.4 to 5 %, and 12 % on a board only 0.4 mm thick";
+
+/// `ecad vna BOARD [FROM [TO]] ...`
+pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
+    let mut wanted = Wanted::default();
+    let mut options = options.iter();
+    while let Some(&o) = options.next() {
+        let mut next = |what: &str| options.next().copied().ok_or(format!("{o} needs {what}"));
+        let number = |v: &str| v.parse::<f64>().ok().filter(|v| *v > 0.0).ok_or(format!("{o} needs a number"));
+        match o {
+            "--band" => {
+                let text = next("two frequencies in MHz, such as 2400-2483.5")?;
+                let ends = text.split_once('-').and_then(|(a, b)| Some([a.parse::<f64>().ok()?, b.parse::<f64>().ok()?]));
+                let ends = ends.filter(|e| e[0] > 0.0 && e[1] > e[0]).ok_or("--band needs two frequencies in MHz, such as 2400-2483.5")?;
+                wanted.band = Some(ends.map(|v| v * 1e6));
+            }
+            "--to" => wanted.to = Some(next("a file")?),
+            "--over" => wanted.over = Some(next("a file")?),
+            "--picture" => wanted.picture = Some(next("a file")?),
+            "--case" => wanted.case = Some(number(next("a distance in mm")?)?),
+            "--step" => wanted.step = Some(number(next("a length in mm")?)?),
+            "--tolerances" => wanted.tolerances = true,
+            _ if o.starts_with("--") => return Err(format!("unknown option {o}").into()),
+            _ => wanted.places.push(o),
+        }
+    }
+    let board = Board::open(Path::new(path))?;
+    let rules = Rules::load(&board, &Places::new(&board));
+    let advisor = Advisor::new(&board, &rules);
+    let over = wanted.over.map(read).transpose()?;
+    match wanted.places[..] {
+        [] => antennas(&advisor, &board, &wanted, over.as_ref()),
+        [one] if !one.contains('.') => antennas(&advisor, &board, &wanted, over.as_ref()),
+        [from] => between(&advisor, &board, [from, ""], &wanted, over.as_ref()),
+        [from, to] => between(&advisor, &board, [from, to], &wanted, over.as_ref()),
+        _ => Err("an analyzer has two ends: give one or two pads, such as U1.21 J3.1".into()),
+    }
+}
+
+fn read(path: &str) -> Result<Touchstone> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    Ok(Touchstone::read(&text, ports_by_name(path)).map_err(|e| format!("{path}: {e}"))?)
+}
+
+fn pad(board: &Board, name: &str) -> Result<PadRef> {
+    let (part, number) = name.rsplit_once('.').ok_or(format!("{name} is no pad; write it as U1.21"))?;
+    let i = board.footprints.iter().position(|f| f.reference().eq_ignore_ascii_case(part));
+    let i = i.ok_or(format!("there is no part {part}"))?;
+    let k = board.footprints[i].pads.iter().position(|p| p.number.eq_ignore_ascii_case(number));
+    let k = k.ok_or(format!("{part} has no pad {number}"))?;
+    Ok(PadRef { part: i as u32, pad: k as u32 })
+}
+
+fn decibels(v: Complex) -> f64 {
+    20.0 * v.magnitude().max(1e-6).log10()
+}
+
+fn ohms(z: Complex) -> String {
+    let sign = if z.im < 0.0 { '-' } else { '+' };
+    format!("{:.0} {sign} j{:.0} ohms", z.re, z.im.abs())
+}
+
+fn between(
+    advisor: &Advisor,
+    board: &Board,
+    ends: [&str; 2],
+    wanted: &Wanted,
+    over: Option<&Touchstone>,
+) -> crate::Outcome {
+    let from = pad(board, ends[0])?;
+    let to = if ends[1].is_empty() { None } else { Some(pad(board, ends[1])?) };
+    let [low, high] = wanted.band.unwrap_or([10e6, 10e9]);
+    const COUNT: usize = 401;
+    let mut hertz: Vec<f64> = (0..COUNT).map(|i| low + (high - low) * i as f64 / (COUNT - 1) as f64).collect();
+    if wanted.band.is_none() && let Some(m) = over {
+        hertz.clone_from(&m.hertz);
+    }
+    let seen = way(advisor, board, from, to, &hertz)?;
+    let ports = if seen.is_pair { "between the two lines of the pair, 100 ohms" } else { "50 ohms" };
+    let name = if to.is_some() { format!("{} to {}", ends[0], ends[1]) } else { ends[0].to_owned() };
+    println!("{name}, {ports}");
+    println!("  {:>9}  {:>8}  {:>8}", "GHz", "S11 dB", "S21 dB");
+    for i in (0..hertz.len()).step_by((hertz.len() / 10).max(1)) {
+        let s = &seen.seen.values[i];
+        let through = to.map_or(String::new(), |_| format!("{:8.2}", decibels(s.at(1, 0))));
+        println!("  {:9.3}  {:8.1}  {through}", hertz[i] / 1e9, decibels(s.at(0, 0)));
+    }
+    if seen.unknown > 0.0 {
+        println!("  {:.1} mm of it have no plane and are only about right", seen.unknown);
+    }
+    let back: Vec<Complex> = seen.seen.values.iter().map(|s| s.at(0, 0)).collect();
+    if let Some(m) = over {
+        compare(&seen.seen, m);
+    }
+    save(&name, &seen.seen, &back, None, None, wanted, over)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// How far a measurement and the calculation are apart, for all that both have.
+fn compare(seen: &Touchstone, measured: &Touchstone) {
+    let n = seen.ports().min(measured.ports());
+    let (low, high) = (seen.hertz[0], seen.hertz[seen.hertz.len() - 1]);
+    let at: Vec<f64> = measured.hertz.iter().copied().filter(|f| (low..=high).contains(f)).collect();
+    if at.is_empty() {
+        println!("  The measured file has none of these frequencies");
+        return;
+    }
+    for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))).filter(|(i, j)| i == j || i > j) {
+        let mut sum = 0.0;
+        for &f in &at {
+            if let (Some(a), Some(b)) = (seen.at(f), measured.at(f)) {
+                sum += (a.at(i, j) - b.at(i, j)).magnitude().powi(2);
+            }
+        }
+        let off = (sum / at.len() as f64).sqrt();
+        println!("  Measured and calculated S{}{} are {:.1} % of the whole wave apart", i + 1, j + 1, off * 100.0);
+    }
+    let lowest = |t: &Touchstone| {
+        let all = at.iter().filter_map(|&f| Some((f, t.at(f)?.at(0, 0).magnitude())));
+        all.min_by(|a, b| a.1.total_cmp(&b.1))
+    };
+    if let (Some(a), Some(b)) = (lowest(seen), lowest(measured))
+        && b.1 < 0.5
+    {
+        println!("  Best match: calculated at {:.3} GHz, measured at {:.3} GHz ({:+.1} %)", a.0 / 1e9, b.0 / 1e9, (a.0 / b.0 - 1.0) * 100.0);
+    }
+}
+
+#[expect(clippy::too_many_arguments, reason = "all that a file or picture can hold")]
+fn save(
+    title: &str,
+    seen: &Touchstone,
+    back: &[Complex],
+    better: Option<(&[f64], &[Complex])>,
+    band: Option<[f64; 2]>,
+    wanted: &Wanted,
+    over: Option<&Touchstone>,
+) -> Result<()> {
+    if let Some(path) = wanted.to {
+        std::fs::write(path, seen.write(&[title, "Calculated by ecad vna, not measured"]))?;
+        println!("  Wrote {path}");
+    }
+    if let Some(path) = wanted.picture {
+        let mut curves = vec![Curve { name: "calculated", hertz: &seen.hertz, back }];
+        if let Some((hertz, back)) = better {
+            curves.push(Curve { name: "with the parts below", hertz, back });
+        }
+        let measured: Vec<Complex> = over.map(|m| m.values.iter().map(|s| s.at(0, 0)).collect()).unwrap_or_default();
+        if let Some(m) = over {
+            curves.push(Curve { name: "measured", hertz: &m.hertz, back: &measured });
+        }
+        std::fs::write(path, picture(title, &curves, band))?;
+        println!("  Drew {path}");
+    }
+    Ok(())
+}
+
+fn antennas(advisor: &Advisor, board: &Board, wanted: &Wanted, over: Option<&Touchstone>) -> crate::Outcome {
+    let name = |part: u32| board.footprints[part as usize].reference().to_owned();
+    let is_wanted = |n: &str| wanted.places.first().is_none_or(|w| n.eq_ignore_ascii_case(w));
+    let mut any = false;
+    for found in find(advisor, board) {
+        match found {
+            Found::Copper(a) => {
+                let name = a.part.map_or_else(|| "The antenna of tracks".to_owned(), name);
+                if is_wanted(&name) {
+                    any = true;
+                    antenna(advisor, board, &a, &name, wanted, over)?;
+                }
+            }
+            Found::Part { net, part } if is_wanted(&name(part)) => {
+                any = true;
+                println!("{} on {} is an antenna to buy.", name(part), board.nets[net.0 as usize]);
+                println!("  Only its maker knows what is inside. Give its file (.s1p) to see the line and the matching parts:");
+                println!("  not possible in this command yet; `ecad vna BOARD U1.21` shows the line up to it.");
+            }
+            Found::Plug { net, part } if is_wanted(&name(part)) => {
+                any = true;
+                println!("{} on {} is a plug for an antenna outside.", name(part), board.nets[net.0 as usize]);
+                println!("  Give the pad of the chip and that of the plug to see the line between them.");
+            }
+            _ => {}
+        }
+    }
+    if !any {
+        println!("No antenna found on this board. A module with an antenna of its own was measured by its maker;");
+        println!("keep its end free of copper. For any line, give two pads, such as U1.21 J3.1.");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The lowest point of what comes back: hertz, and as a part of the wave.
+fn dip(hertz: &[f64], back: &[Complex]) -> (f64, f64) {
+    let all = hertz.iter().zip(back).map(|(&f, b)| (f, b.magnitude()));
+    all.min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0.0, 1.0))
+}
+
+fn antenna(
+    advisor: &Advisor,
+    board: &Board,
+    a: &Antenna,
+    name: &str,
+    wanted: &Wanted,
+    over: Option<&Touchstone>,
+) -> Result<()> {
+    let band = wanted.band.or(a.band.map(|b| [b.from, b.to]));
+    let is_guess = band.is_none();
+    let band = band.unwrap_or([2400e6, 2483.5e6]);
+    let middle = (band[0] * band[1]).sqrt();
+    let mut from = 0.6 * middle;
+    let mut to = 1.5 * middle;
+    if let Some(m) = over {
+        // Room for what was measured, but not so much that it takes for ever.
+        from = from.min(m.hertz[0].max(0.4 * middle));
+        to = to.max(m.hertz[m.hertz.len() - 1].min(2.2 * middle));
+    }
+    let case = wanted.case.map(|away| Case::plastic(away, 1.5));
+    let options = Options { from, to, step: wanted.step, case: [case, None], surface: ecad_channel::SURFACE };
+    let what = board.nets[a.net.0 as usize].trim_start_matches('/');
+    println!("{name} on {what}, for {:.0} to {:.1} MHz{}", band[0] / 1e6, band[1] / 1e6, if is_guess { " (a guess; --band changes it)" } else { "" });
+    let model = Model::new(advisor, board, a, options)?;
+    model.remarks.iter().for_each(|r| println!("  {r}."));
+    let seen = model.solve(&mut |_| true);
+    let (at, least) = dip(&seen.hertz, &seen.back);
+    let on = radio(advisor, board, a, &seen, band)?;
+    let far = at / middle - 1.0;
+    println!("  Best match at {:.3} GHz, where {:.1} dB come back", at / 1e9, 20.0 * least.log10());
+    let gets = |part: f64| part * 100.0;
+    println!(
+        "  Now {:.0} % of the power gets into it over the whole band ({:.1} dB come back)",
+        gets(on.now.least),
+        20.0 * on.now.back.max(1e-6).log10(),
+    );
+    if far.abs() > 0.02 {
+        let (is, make) = if far < 0.0 { ("long", "shorter") } else { ("short", "longer") };
+        println!("  It is too {is} for this band: make it about {:.0} % {make}, or match it:", far.abs() * 100.0);
+    }
+    advise(board, &on);
+    if wanted.tolerances {
+        tolerances(advisor, board, a, options, at)?;
+    }
+    println!("  How sure: against published antennas that were measured, the frequency was off by {OFF}.");
+    println!("  Measure the first board, and lay the file of the analyzer over this with --over.");
+    let measured = Touchstone {
+        hertz: seen.hertz.clone(),
+        values: seen.back.iter().map(|&v| Square { size: 1, values: vec![v] }).collect(),
+        ohms: vec![50.0],
+    };
+    if let Some(m) = over {
+        compare(&measured, m);
+    }
+    let better: Vec<Complex> = (0..on.fit.hertz.len()).map(|i| on.fit.at(i, &on.spots, &on.best.parts).1).collect();
+    save(&format!("{name} on {what}"), &measured, &seen.back, Some((&on.fit.hertz, &better)), Some(band), wanted, over)
+}
+
+/// Which parts to fit, and what each of them does.
+fn advise(board: &Board, on: &Radio) {
+    let used = on.best.parts.iter().filter(|p| **p != Part::None).count();
+    if used == 0 || on.best.parts == on.now.parts || on.best.least_real < on.now.least_real + 0.03 {
+        println!("  No small part would make that better by more than 3 %");
+        return;
+    }
+    let end = |i: usize| if i == 1 { "at the antenna" } else { "on the side of the chip" };
+    for (k, (spot, part)) in on.spots.iter().zip(&on.best.parts).enumerate() {
+        match on.fitted.get(k) {
+            Some(&f) => {
+                let f = &board.footprints[f as usize];
+                let none = if spot.to.is_some() { "0 ohms".to_owned() } else { "leave it out".to_owned() };
+                let to = if *part == Part::None { none } else { part.to_string() };
+                println!("    {}: {to}{}", f.reference(), if spot.to.is_some() { ", in the line" } else { ", to ground" });
+            }
+            None if *part != Part::None => {
+                let place = if spot.to.is_some() { "in the line, right at the antenna".to_owned() } else { format!("to ground, {}", end(spot.at)) };
+                println!("    {part} {place}");
+            }
+            None => {}
+        }
+    }
+    println!(
+        "  Then {:.0} % get into it, and at least {:.0} % with parts that are 5 % off",
+        on.best.least * 100.0,
+        on.best.least_real * 100.0,
+    );
+    if on.fitted.is_empty() {
+        println!("  There are no places for them yet. Add three beside the antenna: to ground, in the line, to ground.");
+        let steps = on.fit.steps(&on.spots, &on.best.parts);
+        if on.chip.is_none() {
+            let steps: Vec<String> = steps.into_iter().map(ohms).collect();
+            println!("  Why: the antenna is {}, and 50 ohms are wanted", steps.join(", then "));
+        }
+    }
+    let i = on.fit.hertz.len() / 2;
+    let own = Complex::from(1.0) / on.fit.antenna[i];
+    println!("  Why: in the middle of the band the antenna is {}, and the line wants 50", ohms(own));
+    let _ = touchstone::reflection(own, 50.0);
+}
+
+/// The same with the insulation as far off as boards are.
+fn tolerances(advisor: &Advisor, board: &Board, a: &Antenna, options: Options, at: f64) -> Result<()> {
+    let mut found = Vec::new();
+    for by in [0.95, 1.05] {
+        let mut model = Model::new(advisor, board, a, options)?;
+        model.flat.layers.iter_mut().filter(|l| l.permittivity > 3.0).for_each(|l| l.permittivity *= by);
+        let seen: Seen = model.solve(&mut |_| true);
+        found.push(dip(&seen.hertz, &seen.back).0);
+    }
+    println!(
+        "  With insulation that is 5 % off, as makers allow, the best match moves by {:+.0} and {:+.0} MHz",
+        (found[0] - at) / 1e6,
+        (found[1] - at) / 1e6,
+    );
+    Ok(())
+}
