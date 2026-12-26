@@ -18,6 +18,7 @@ mod pins;
 mod pulses;
 mod radio;
 mod serial;
+pub mod sleep;
 mod ticks;
 mod usb;
 mod volts;
@@ -99,6 +100,7 @@ mod base {
 mod source {
     pub const AIR: u8 = 0;
     pub const BEAT: u8 = 2;
+    pub const POWER: u8 = 13;
     pub const LOW_TIMER: u8 = 15;
     pub const LOW_GUARD: u8 = 18;
     pub const PROCESSOR: u8 = 22;
@@ -150,6 +152,7 @@ pub mod reset {
     pub const GUARD0: u32 = 0x07;
     pub const GUARD1: u32 = 0x08;
     pub const LOW_GUARD: u32 = 0x09;
+    pub const DEEP_SLEEP: u32 = 0x05;
     pub const PROCESSOR_GUARD0: u32 = 0x0B;
     pub const PROCESSOR: u32 = 0x0C;
     pub const PROCESSOR_LOW_GUARD: u32 = 0x0D;
@@ -196,6 +199,7 @@ pub struct Parts {
     pub stop: Option<Stop>,
     pub changed: u64,
     pub wants_reset: Option<u32>,
+    pub rest: sleep::Rest,
     /// What the program says, in the order in which it says it.
     pub said: Vec<u8>,
     /// Lines that it said over one way and may say again over the other.
@@ -256,6 +260,7 @@ impl Parts {
             stop: None,
             changed: 0,
             wants_reset: None,
+            rest: Default::default(),
             said: Vec::new(),
             twice: VecDeque::new(),
             line: Vec::new(),
@@ -552,6 +557,7 @@ impl Parts {
     /// Begins again. What stays on in sleep keeps its values unless the power was gone.
     pub fn reset(&mut self, why: u32, now: u64) {
         self.why = why;
+        self.rest.sleep = Default::default();
         let is_all = !matches!(
             why,
             reset::PROCESSOR
@@ -580,7 +586,7 @@ impl Parts {
         if !had_power {
             self.burn_fuses();
             self.analog.clear();
-            self.low_begun = (0, now);
+            self.low_begun = (0, now + self.rest.slept);
             self.low_rang = 0;
         }
         self.due = [u64::MAX; due::COUNT];
@@ -609,6 +615,7 @@ impl Parts {
         self.start_ticks(now);
         self.feed(0, now);
         self.feed_low(now);
+        self.look_at_low_timer(now);
         self.step = QUARTZ as u32;
     }
 

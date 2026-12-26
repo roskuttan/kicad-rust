@@ -17,6 +17,7 @@ use crate::{Firmware, Pin, Stop};
 pub use legs::{Pad, numbered, pad_of};
 use memory::Memory;
 pub use parts::air::Frame;
+use parts::sleep::Sleep;
 use parts::{HZ, Parts, QUARTZ, reset};
 use space::{Map, Space};
 use std::sync::{Arc, OnceLock};
@@ -184,6 +185,14 @@ impl Esp {
         self.cpu = Cpu::new(self.space.map.rom, now, self.parts.step);
     }
 
+    /// Forgets all but what stays on, and begins anew when it wakes.
+    fn reset_for_sleep(&mut self) {
+        self.reset(reset::DEEP_SLEEP);
+        self.parts.rest.sleep = Sleep::Deep;
+        let size = self.space.ram.len();
+        self.space.ram.fill(0, size, 0);
+    }
+
     /// Begins again, after it had no power or was held in reset.
     pub fn restart(&mut self) {
         self.reset(reset::POWER);
@@ -192,9 +201,9 @@ impl Esp {
         self.parts.changed = self.cpu.now;
     }
 
-    /// Ticks at a moment, by its own quartz.
+    /// Ticks of the processor at a moment, by its own quartz and without those that it slept.
     fn ticks(&self, seconds: f64) -> u64 {
-        (seconds * self.speed() + 0.5).max(0.0) as u64
+        ((seconds * self.speed() + 0.5).max(0.0) as u64).saturating_sub(self.parts.rest.slept)
     }
 
     fn speed(&self) -> f64 {
@@ -202,11 +211,11 @@ impl Esp {
     }
 
     pub fn now(&self) -> f64 {
-        self.cpu.now as f64 / self.speed()
+        (self.cpu.now + self.parts.rest.slept) as f64 / self.speed()
     }
 
     pub fn changed(&self) -> f64 {
-        self.parts.changed as f64 / self.speed()
+        (self.parts.changed + self.parts.rest.slept) as f64 / self.speed()
     }
 
     pub fn hz(&self) -> f64 {
@@ -224,14 +233,31 @@ impl Esp {
 
     /// Runs until a moment, or until the world around it has to know something.
     pub fn run(&mut self, until: f64) -> Stop {
-        let last = self.ticks(until);
         loop {
+            let last = self.ticks(until);
             if let Some(stop) = self.parts.stop.take() {
                 return stop;
             }
             self.parts.is_urgent = false;
             if let Some(why) = self.parts.wants_reset.take() {
                 self.reset(why);
+                continue;
+            }
+            if self.parts.rest.sleep == Sleep::Soon {
+                if self.parts.fall_asleep() {
+                    self.reset_for_sleep();
+                }
+                continue;
+            }
+            if self.parts.is_asleep() {
+                if self.parts.wakes_up() {
+                    continue;
+                }
+                let left = self.ticks(until).saturating_sub(self.cpu.now);
+                if left == 0 {
+                    return Stop::Time;
+                }
+                self.parts.pass(left.min(self.parts.until_ring(self.cpu.now)), self.cpu.now);
                 continue;
             }
             if self.cpu.now >= self.parts.next {
@@ -262,6 +288,11 @@ impl Esp {
         }
     }
 
+    /// Whether nearly all of it is off until something wakes it.
+    pub fn is_asleep(&self) -> bool {
+        self.parts.is_asleep()
+    }
+
     pub fn watch(&mut self, pins: u128) {
         self.parts.watch(pins);
     }
@@ -284,6 +315,7 @@ impl Esp {
     }
 
     pub fn hear(&mut self, bytes: &[u8]) {
+        self.parts.stir(0);
         self.parts.hear(bytes, self.cpu.now);
     }
 
@@ -291,14 +323,14 @@ impl Esp {
     pub fn sent(&mut self) -> Vec<Frame> {
         let mut all = self.parts.take_sent();
         for frame in &mut all {
-            frame.at *= HZ as f64 / self.speed();
+            frame.at = frame.at * HZ as f64 / self.speed() + self.parts.rest.slept as f64 / self.speed();
         }
         all
     }
 
     /// A frame is on its way to it.
     pub fn catch(&mut self, mut frame: Frame) {
-        frame.at *= self.speed() / HZ as f64;
+        frame.at = frame.at * self.speed() / HZ as f64 - self.parts.rest.slept as f64 / HZ as f64;
         self.parts.catch(frame, self.cpu.now);
     }
 

@@ -310,6 +310,15 @@ impl Parts {
         }
     }
 
+    /// Whether a pin has the level that shall wake the chip.
+    pub(super) fn pins_wake(&self) -> bool {
+        (0..COUNT).any(|p| {
+            let conf = self.get(base::PINS + EACH + p as u32 * 4);
+            let level = self.pins.levels >> p & 1 != 0;
+            conf >> 10 & 1 != 0 && matches!((conf >> 7 & 7, level), (4, false) | (5, true))
+        })
+    }
+
     /// The pins that the program listens to by their level rather than an edge.
     fn told_now(&self) -> u32 {
         let mut told = self.pins.told;
