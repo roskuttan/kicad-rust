@@ -4,6 +4,7 @@ use crate::cell::LEAST;
 use crate::element::{Curve, Does, End};
 use crate::heat::resistor_watts;
 use crate::module::Takes;
+use crate::view::is_supply_pin;
 use crate::{Bench, Grade, Losses, Mostly, Noise, Quiet, Reached, State, Story, Work, amps, three};
 use ecad_board::{Layer, NetId};
 use ecad_heat::{Body, Warmth};
@@ -51,8 +52,10 @@ const FROM_MAINS: f64 = 5.0;
 
 /// Parts take this much more than they are made for, if it is only for a moment.
 const MOMENT: f64 = 1.1;
-/// A supply may jump to this multiple of its voltage before anybody should look at it.
-const JUMP: f64 = 1.6;
+/// A supply may jump to this multiple of its voltage before anybody should look at it: with chips of which
+/// nobody told what they bear, and with transistors only. Chips for 5 V bear 6 V, those for 3.3 V 4 V.
+const JUMP: f64 = 1.2;
+const JUMP_WITHOUT_CHIPS: f64 = 1.6;
 /// The part of a supply that may be missing for a moment.
 const DIP: f64 = 0.05;
 /// The part of a supply by which steps of a chip may shake it, and that by which a regulator may.
@@ -82,6 +85,15 @@ impl Bench<'_> {
                 out.push((e.part, view.limits(e.part).volts));
             }
         }
+        // Chips that nobody knows live from it too.
+        for &r in self.rails.nets[self.rails.of(net) as usize].iter().flat_map(|n| view.on(*n)) {
+            let is_fed = is_supply_pin(&view.pin(r))
+                || view.roles.pad(r).pin == Some(ecad_schematic::PinKind::PowerIn);
+            let is_new = out.iter().all(|&(part, _)| part != r.part);
+            if is_fed && is_new && !view.is_absent(r.part) && view.part_kind(r.part) == Kind::Chip {
+                out.push((r.part, view.limits(r.part).volts));
+            }
+        }
         out
     }
 
@@ -101,7 +113,10 @@ impl Bench<'_> {
         let mut out: Vec<NetId> = own.flat_map(|m| m.input.map(|r| view.net(r))).collect();
         let passes = |does: &Does| {
             use Does::*;
-            matches!(does, Resistor { .. } | Switch { .. } | Capacitor { .. } | Coil { .. } | Diode(_))
+            matches!(
+                does,
+                Resistor { .. } | Switch { .. } | Capacitor { .. } | Coil { .. } | Diode(_)
+            )
         };
         let is_live = |n: &NetId| *n != NetId::NONE && view.roles.kind(*n) != NetKind::Ground;
         out.retain(is_live);
@@ -219,14 +234,22 @@ impl Bench<'_> {
             let helps = match is_usb {
                 // More than 10 µF is not allowed there.
                 true => {
-                    "A protection diode for 5 V or up to 10 µF at the connector make it smaller."
+                    "0.47 Ω in series right after the connector and 4.7 µF behind it take the jump away. \
+                     USB allows 10 µF in all."
                 }
                 false => {
                     "A capacitor of some 47 µF or more at the connector takes the jump away, if it is \
                      no ceramic one."
                 }
             };
-            let all_known = self.takers(c.net).iter().all(|t| t.1.is_some());
+            let takers = self.takers(c.net);
+            let unknown: Vec<u32> = takers.iter().filter(|t| t.1.is_none()).map(|t| t.0).collect();
+            let is_chip = |p: &&u32| view.part_kind(**p) == Kind::Chip;
+            let chips: Vec<String> =
+                unknown.iter().filter(is_chip).take(3).map(|&p| view.name(p)).collect();
+            // From 6.5 V on transistors and capacitors of small supplies may take harm too.
+            let (bears, least) =
+                if chips.is_empty() { (JUMP_WITHOUT_CHIPS, 6.5) } else { (JUMP, 0.0) };
             match c.weakest.filter(|w| c.peak.abs() > MOMENT * w.1) {
                 // More than it takes at rest is another matter.
                 Some((_, limit)) if c.rest.abs() > limit => {}
@@ -236,13 +259,15 @@ impl Bench<'_> {
                         format!("{jumps}, and {who} is made for {} V. {helps}", three(limit));
                     add(Some(part), During::Start, true, text);
                 }
-                None if !all_known && c.peak.abs() > (JUMP * c.rest.abs()).max(6.5) => {
-                    add(
-                        from,
-                        During::Start,
-                        false,
-                        format!("{jumps}. Not every part can take that. {helps}"),
-                    );
+                None if !unknown.is_empty() && c.peak.abs() > (bears * c.rest.abs()).max(least) => {
+                    let who = match chips.is_empty() {
+                        true => "Not every part can take that".to_owned(),
+                        false => format!(
+                            "Look in the data sheet of {} whether it bears that",
+                            chips.join(", ")
+                        ),
+                    };
+                    add(from, During::Start, false, format!("{jumps}. {who}. {helps}"));
                 }
                 None => {}
             }
