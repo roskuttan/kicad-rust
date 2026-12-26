@@ -108,7 +108,7 @@ impl App {
             Ok(doc) => {
                 self.meet(doc);
                 if let Some(command) = loading.then {
-                    self.run(command);
+                    self.do_next(command);
                 }
             }
             Err(e) => {

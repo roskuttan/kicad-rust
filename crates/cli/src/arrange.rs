@@ -1,5 +1,5 @@
 use crate::route::follow;
-use ecad_arrange::{Options, Proposal, Trial, arrange, old_tracks, place_and_route};
+use ecad_arrange::{Options, Proposal, Trial, arrange, old_tracks, place_and_route_with};
 use ecad_board::Board;
 use ecad_compute::{Choice, Compute};
 use ecad_roles::Roles;
@@ -10,9 +10,12 @@ use std::time::Duration;
 const NOTHING: &str = "nothing to place: all parts are locked, or connectors and holes that have their place";
 
 /// `ecad arrange BOARD [-o FILE] [--route [--seconds N]] [--why] [--count N] [--both-sides] [--all]`
+///
+/// A board that nobody has begun with also gets its layers and areas of ground, as with `ecad make`.
 pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
     let mut wanted = Options::default();
     let (mut out, mut tells, mut routes, mut seconds, mut count) = (None, false, false, None, None);
+    let mut layers = None;
     let mut options = options.iter();
     while let Some(o) = options.next() {
         let mut number = || options.next().and_then(|n| n.parse::<u16>().ok()).ok_or("expected a number");
@@ -25,17 +28,35 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
             "--both-sides" => wanted.both_sides = true,
             "--all" => wanted.move_connectors = true,
             "--why" => tells = true,
+            "--layers" => layers = Some(crate::layers::number(options.next().ok_or("expected a number")?)?),
             "-o" => out = Some(*options.next().ok_or("expected a file after -o")?),
             _ => return Err(format!("unknown option {o}").into()),
         }
     }
     // Without a look at the tracks, the first one is as good a guess as the others.
     wanted.count = count.unwrap_or(if routes { wanted.count } else { 1 });
-    let mut board = Board::open(Path::new(path))?;
-    let roles = Roles::with_hints(&board, &crate::roles::drawn(path, None)?);
+    let board = Board::open(Path::new(path))?;
+    let drawn = crate::roles::drawn(path, None)?;
+    let (mut board, roles, own) = match ecad_finish::is_open(&board) {
+        true => {
+            let own = ecad_finish::ready(ecad_finish::marked(board), &drawn, true, layers)?;
+            own.layers.iter().chain(&own.signals.told()).for_each(|l| println!("  {l}"));
+            (own.board.clone(), own.roles.clone(), Some(own))
+        }
+        false if layers.is_some() => {
+            return Err("--layers is only for a board that nobody has begun with".into());
+        }
+        false => {
+            let roles = Roles::with_hints(&board, &drawn);
+            (board, roles, None)
+        }
+    };
+    let with_ground = |b: &mut Board| own.as_ref().map_or(Ok(()), |o| o.add_ground(b));
     if routes {
         let compute = Compute::new(Choice::default());
-        let (all, is_stopped) = follow(seconds, |watch| place_and_route(&board, &roles, &wanted, &compute, watch));
+        let (all, is_stopped) = follow(seconds, |watch| {
+            place_and_route_with(&board, &roles, &wanted, &compute, watch, &with_ground)
+        });
         return routed(&all?, is_stopped, out, tells);
     }
     let found = arrange(&board, roles, &wanted, &|_| true);
@@ -65,7 +86,10 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
             0 => name.to_path_buf(),
             _ => name.with_file_name(format!("{}-{}.kicad_pcb", name.file_stem().unwrap_or_default().display(), i + 1)),
         };
-        std::fs::write(&name, board.doc.write(Default::default()))?;
+        let mut placed = board.clone();
+        with_ground(&mut placed)?;
+        std::fs::write(&name, placed.doc.write(Default::default()))?;
+        ecad_classes::keep(&mut placed, &name)?;
         println!("wrote {}{}", name.display(), if old.is_empty() { "" } else { ", without the old tracks of these parts" });
         board.undo();
     }
@@ -117,6 +141,7 @@ fn routed(all: &[Trial], is_stopped: bool, out: Option<&str>, tells: bool) -> cr
         let poured = ecad_fill::refill(board.clone());
         board.edit("Fill zones", |e| poured.store(e))?;
         std::fs::write(out, board.doc.write(Default::default()))?;
+        ecad_classes::keep(&mut board, Path::new(out))?;
         println!("wrote layout 1 with its tracks to {out}");
     }
     Ok(if best.routed.open.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })

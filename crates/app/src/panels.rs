@@ -66,7 +66,8 @@ impl App {
             || self.blocks.is_some()
             || self.variants.is_some()
             || self.question.is_some()
-            || self.menu.is_some();
+            || self.menu.is_some()
+            || self.jobs.open.is_some();
         if self.is_at_start() {
             self.start(window);
         } else {
@@ -78,6 +79,7 @@ impl App {
             self.bar(rooms.bar);
             // Its buttons show and hide panels, which then need their room at once.
             let rooms = self.rooms(window);
+            self.jobs_row(rooms.jobs);
             if self.panels {
                 self.side(rooms.side);
                 self.toolbox(rooms.tools);
@@ -90,6 +92,7 @@ impl App {
             self.show_power(rooms.checks);
             self.show_live(rooms.checks);
             self.show_analyzer(rooms.checks);
+            self.show_wanted(rooms.checks);
         }
         if !self.is_at_start() {
             let rooms = self.rooms(window);
@@ -108,6 +111,7 @@ impl App {
         self.ui.blocked = false;
         self.ask_for_words(window);
         self.choose_from_menu(window);
+        self.show_job(window);
         self.show_review(window);
         self.show_chooser(window);
         self.show_prefs(window);
@@ -566,10 +570,8 @@ impl App {
         self.ui.text(row, Side::Left, grid.trim(), text(theme::SMALL, theme::QUIET));
 
         rest.cut_left(6.0);
-        if self.panels && self.guide.path().is_some() {
-            self.way(&mut rest);
-            self.next_button(&mut rest);
-        } else {
+        // The row of the jobs says it already.
+        if !self.panels || self.guide.path().is_none() {
             self.loose_count(&mut rest);
         }
         self.finding_count(&mut rest);

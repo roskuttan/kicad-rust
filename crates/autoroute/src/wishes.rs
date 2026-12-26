@@ -74,6 +74,15 @@ pub const VARIABLES: [&str; 8] = [
     "ROUTE_GAPS_THROUGH",
 ];
 
+/// Whether a name in a wish means a net: by its own name, the last part of it, or its class.
+pub fn means(name: &str, board: &Board, rules: &Rules, net: NetId) -> bool {
+    let full = &board.nets[net.0 as usize];
+    // All nets without a class have the default one, so a pattern does not mean that.
+    let is_class = |c: &str| matches_ignoring_case(name, c) && (c != DEFAULT || !name.contains(['*', '?']));
+    let of_class = || rules.net_class(net).name.split(',').any(is_class);
+    matches_ignoring_case(name, full) || full.rsplit('/').next().is_some_and(|s| matches_ignoring_case(name, s)) || of_class()
+}
+
 fn list(text: &str) -> Vec<String> {
     text.split([',', ';']).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned).collect()
 }
@@ -167,13 +176,7 @@ impl Wishes {
     pub fn plans(&self, board: &Board, rules: &Rules) -> (Vec<Plan>, Vec<String>) {
         let mut notes = Vec::new();
         let mut find = |name: &str| -> HashSet<u32> {
-            let fits = |net: u32| {
-                let full = &board.nets[net as usize];
-                // All nets without a class have the default one, so a pattern does not mean that.
-                let is_class = |c: &str| matches_ignoring_case(name, c) && (c != DEFAULT || !name.contains(['*', '?']));
-                let of_class = || rules.net_class(NetId(net)).name.split(',').any(is_class);
-                matches_ignoring_case(name, full) || full.rsplit('/').next().is_some_and(|s| matches_ignoring_case(name, s)) || of_class()
-            };
+            let fits = |net: u32| means(name, board, rules, NetId(net));
             let mut found: HashSet<u32> = (1..board.nets.len() as u32).filter(|&n| fits(n)).collect();
             let others: Vec<u32> = found.iter().filter_map(|&n| Some(rules.coupled_net(NetId(n))?.0)).collect();
             found.extend(others);

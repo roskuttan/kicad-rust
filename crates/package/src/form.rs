@@ -19,6 +19,7 @@ pub enum Form {
     Header,
     Tab,
     Upright,
+    Joined,
 }
 
 /// One dimension that a footprint needs.
@@ -68,7 +69,7 @@ const WITHOUT: Field = free("without", "Places without a pin, counted like pins"
 const SKIP: Field = free("skip", "Pin numbers skip these places too", "");
 
 impl Form {
-    pub const ALL: [Form; 10] = [
+    pub const ALL: [Form; 11] = [
         Form::TwoSides,
         Form::FourSides,
         Form::NoLeadTwo,
@@ -79,6 +80,7 @@ impl Form {
         Form::Header,
         Form::Tab,
         Form::Upright,
+        Form::Joined,
     ];
 
     /// The word for it in commands. Also what names of such footprints start with, if nothing
@@ -95,6 +97,7 @@ impl Form {
             Form::Header => "Header",
             Form::Tab => "TO-252",
             Form::Upright => "TO-220",
+            Form::Joined => "PDFN",
         }
     }
 
@@ -111,6 +114,7 @@ impl Form {
             Form::Header => "Pins through the board in one or two rows: headers",
             Form::Tab => "Leads and a wide metal tab: TO-252, TO-263, SOT-223",
             Form::Upright => "Upright on a row of leads: TO-220, TO-247, TO-92",
+            Form::Joined => "Metal joined to one row: PowerPAK, TDSON, power MOSFETs of 5 × 6 mm",
         }
     }
 
@@ -122,9 +126,12 @@ impl Form {
         let plain = name.replace('-', "");
         let ends = |all: &[&str]| all.iter().any(|e| name.ends_with(e));
         let starts = |all: &[&str]| all.iter().any(|s| plain.starts_with(s));
-        let with_tab = ["TO252", "TO263", "TO268", "SOT223", "SOT89", "DPAK", "D2PAK", "DDPAK"];
+        let with_tab =
+            ["TO252", "TO263", "TO268", "SOT223", "SOT89", "DPAK", "D2PAK", "DDPAK", "LFPAK"];
         let upright = ["TO220", "TO247", "TO264", "TO3P", "TO92", "TO126", "TO262", "IPAK"];
+        let joined = ["POWERPAK", "SUPERSO8", "TDSON", "TSDSON", "PDFN", "WPAK", "PQFN5X6"];
         Some(match () {
+            _ if starts(&joined) => Form::Joined,
             _ if starts(&with_tab) => Form::Tab,
             _ if starts(&upright) => Form::Upright,
             _ if ends(&["QFP"]) => Form::FourSides,
@@ -275,6 +282,20 @@ impl Form {
                     ]
                 }
             }
+            Form::Joined => {
+                const {
+                    &[
+                        needed("pins", "Pins", "8"),
+                        needed("body", "Body, across × along the pins", "6 x 5"),
+                        needed("lead", "Contact length", "0.5..0.7"),
+                        needed("width", "Contact width", "0.35..0.5"),
+                        needed("pitch", "Pitch", "1.27"),
+                        needed("pad", "Metal without its contacts, across × along", "3.6 x 3.9"),
+                        free("joined", "Number of the whole metal, if not 5, 6, 7, 8", ""),
+                        free("height", "Height of the part", "1"),
+                    ]
+                }
+            }
             Form::Header => {
                 const {
                     &[
@@ -396,6 +417,16 @@ impl Form {
                 pitch: a.number("pitch")?,
                 rows: a.count("pins")?,
                 behind: a.number("behind")?,
+            }),
+            Form::Joined => Ok(Package::Joined {
+                name,
+                body: a.pair("body")?,
+                lead_length: a.size("lead")?,
+                lead_width: a.size("width")?,
+                pitch: a.number("pitch")?,
+                rows: half("pins")?,
+                metal: a.pair("pad")?,
+                joined: a.maybe("joined", |k| a.count(k))?,
             }),
             Form::TwoSides => lead(two()?),
             Form::FourSides => lead(four()?),
