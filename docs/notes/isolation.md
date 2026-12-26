@@ -39,7 +39,7 @@
 
 ## Checked
 
-- New boards from schematics, all connected and without errors in KiCad 11: a supply module with two isolated converters, a relay for a lamp (two and four layers), a triac with two optocouplers, a transformer supply with earth. Smallest gaps: 5.00 mm around the mains, 2.54 mm to earth. KiCad 11 finds 101 errors by the same rules on the board as it was made before, and 2 on the relay board if its slots are taken away.
+- New boards from schematics, all connected and without errors in KiCad 11: a supply module with two isolated converters, a relay for a lamp (two and four layers), a triac with two optocouplers, a transformer supply with earth. Smallest gaps: 5.01 mm around the mains (3.52 mm in a straight line where a slot makes the way along the surface longer), 2.54 mm to earth. KiCad 11 finds 101 errors by the same rules on the board as it was made before, and 2 on the relay board if its slots are taken away.
 - 646 boards of KiCad's demos, professionals and our own runs (`cargo run --release -p ecad-isolation --example look -- BOARD...`): only the 230 V board and radio boards with optocouplers between two grounds 0.5 mm apart get a text.
 
 ## Not done
