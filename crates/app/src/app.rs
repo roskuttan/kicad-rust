@@ -1181,6 +1181,7 @@ impl App {
         }
         self.watch_scripts();
         self.look_at_nets();
+        self.look_aside();
         self.look_for_clashes();
         self.look_for_loose();
         self.hear_router();
@@ -1717,6 +1718,10 @@ impl App {
             return;
         };
         let steady = STEADY * self.ui.scale as f64;
+        if pressed == Some(Button::Left) && free {
+            // What was put down before is not what this click is about.
+            self.settle_move();
+        }
         match pressed {
             Some(Button::Middle | Button::Right) if free => self.drag = Some(Drag::Pan { last: p }),
             Some(Button::Left) if free && self.space => self.drag = Some(Drag::Pan { last: p }),

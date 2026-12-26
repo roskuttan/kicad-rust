@@ -1,6 +1,7 @@
 //! Changing what is selected: moving it with the pointer, turning, flipping and so on.
 
 use crate::app::{App, Changed, Command};
+use crate::aside::Aside;
 use crate::camera::Point;
 use crate::change::{Editable, middle, nearest};
 use crate::clashes::{Clashes, Load, Stand};
@@ -113,6 +114,14 @@ pub(crate) struct Moving {
     pub pulls: Pulls,
     /// On a board, what would be too close. Set once things have left their place.
     pub clashes: Option<Clashes>,
+    /// The router, for parts on a board that take their tracks along.
+    pub aside: Option<Aside>,
+    /// It is put down, and only waits for the router.
+    pub lands: bool,
+    /// The router has said something, so what goes along is not among the shapes any more.
+    is_led: bool,
+    /// What the change is called, if that does not follow from how it moved.
+    label: Option<&'static str>,
     pub title: String,
 }
 
@@ -150,6 +159,10 @@ impl Moving {
                 found,
                 followers: Arc::default(),
                 clashes: None,
+                aside: None,
+                lands: false,
+                is_led: false,
+                label: None,
                 title,
             };
         }
@@ -181,6 +194,10 @@ impl Moving {
             found,
             followers: Arc::new(followers),
             clashes: None,
+            aside: None,
+            lands: false,
+            is_led: false,
+            label: None,
             title,
         }
     }
@@ -252,9 +269,46 @@ impl Moving {
         Ok(())
     }
 
-    /// The tracks that follow, as they run now.
+    /// The tracks that follow, as they run now, and those that make way.
     pub fn following(&self) -> Option<Scene> {
+        if let Some(shown) = self.aside.as_ref().and_then(Aside::shown) {
+            return Some(shown.clone());
+        }
         (!self.followers.is_empty()).then(|| self.followers.shapes(&self.way()))
+    }
+
+    /// What was asked to move, without what goes along.
+    pub fn asked_for(&self) -> &[Target] {
+        &self.found.targets
+    }
+
+    pub fn anchor(&self) -> Pt {
+        self.anchor
+    }
+
+    /// Shows the tracks as the router lays them, instead of what simply follows.
+    pub fn take_answer(&mut self, doc: &Document) {
+        let Some(answer) = self.aside.as_ref().and_then(|a| a.answer.as_ref()) else { return };
+        let mut items = doc.items_of(&self.found.targets);
+        items.extend(answer.changes().hidden().filter_map(|p| doc.item_of(p)));
+        items.sort_unstable();
+        items.dedup();
+        self.items = items;
+        if !self.is_led {
+            self.is_led = true;
+            self.shapes = doc.extract(&self.found.targets);
+            for step in &self.steps {
+                step.show(&mut self.shapes, self.anchor, &doc.board);
+            }
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match (self.copy, self.by == pt(0, 0)) {
+            (true, _) => "Duplicate",
+            (false, true) => self.label.unwrap_or("Rotate or flip"),
+            (false, false) => "Move",
+        }
     }
 }
 
@@ -297,6 +351,7 @@ impl App {
 
     /// Makes the selection, or copies of it, follow the pointer.
     pub(crate) fn pick_up(&mut self, copy: bool, held_at: Option<Point>) {
+        self.settle_move();
         if self.moving.is_some() || self.refuses() {
             return;
         }
@@ -339,6 +394,9 @@ impl App {
         self.select(targets);
         self.hover(None);
         moving.pull();
+        if let Some(doc) = &self.doc {
+            self.make_way(doc, &mut moving);
+        }
         self.moving = Some(moving);
         self.changed = Changed { board: self.changed.board, ..Changed::ALL };
         self.drag = None;
@@ -412,6 +470,7 @@ impl App {
                 new.step(step, doc);
             }
             new.pull();
+            self.make_way(doc, &mut new);
             self.moving = Some(new);
             self.changed.all();
             self.try_out();
@@ -425,7 +484,7 @@ impl App {
     pub(crate) fn follow(&mut self, p: Point) {
         let at = self.board_point(p);
         let (step, mods) = (self.snap_step(), self.ui.input.mods);
-        let Some(m) = &mut self.moving else { return };
+        let Some(m) = self.moving.as_mut().filter(|m| !m.lands) else { return };
         let grab = *m.grab.get_or_insert(m.anchor);
         let mut by = at - grab;
         if mods.shift {
@@ -448,11 +507,14 @@ impl App {
 
     /// Moves the selection by a little, in one go.
     pub(crate) fn nudge(&mut self, by: Pt) {
-        let pointer = self.pointer.take();
-        self.pick_up(false, None);
-        self.pointer = pointer;
+        if self.moving.is_none() {
+            let pointer = self.pointer.take();
+            self.pick_up(false, None);
+            self.pointer = pointer;
+        }
         let Some(m) = &mut self.moving else { return };
-        m.by = by;
+        m.by = m.by + by;
+        m.lands = false;
         m.pull();
         self.try_out();
         self.put_down();
@@ -478,6 +540,10 @@ impl App {
 
     /// Drops what moves where it was. Gives `false` if nothing moves.
     pub(crate) fn cancel_move(&mut self) -> bool {
+        if self.moving.as_ref().is_some_and(|m| m.lands) {
+            self.settle_move();
+            return true;
+        }
         let Some(m) = self.moving.take() else { return false };
         self.changed.selection = true;
         self.changed.hover = true;
@@ -492,21 +558,29 @@ impl App {
             self.cancel_move();
             return;
         }
+        if self.moving.as_ref().is_some_and(|m| m.aside.is_some()) {
+            return self.begin_landing();
+        }
         let Some(m) = self.moving.take() else { return };
-        let label = match (m.copy, m.by == pt(0, 0)) {
-            (true, _) => "Duplicate",
-            (false, true) => "Rotate or flip",
-            (false, false) => "Move",
-        };
-        self.put(label, m);
+        self.put(m);
     }
 
-    fn put(&mut self, label: &str, m: Moving) {
+    pub(crate) fn put(&mut self, m: Moving) {
+        let label = m.label();
         if self.on_schematic() {
             let route = m.route();
             return self.commit(label, &route, |new| route.copy.then_some(new));
         }
         let held = if m.copy { Vec::new() } else { self.held(&m.nodes) };
+        if let Some(answer) = m.aside.as_ref().and_then(|a| a.at(&m.stand())) {
+            self.change(label, |e| {
+                // They are numbered as on the board now, so they come first.
+                answer.changes().apply(e)?;
+                m.way().apply(e, &m.found.nodes)?;
+                Ok(None)
+            });
+            return self.keep_up(label, held);
+        }
         self.change(label, |e| {
             m.followers.apply(e, &m.way())?;
             let copies = if m.copy { Some(e.duplicate(&m.nodes)?) } else { None };
@@ -596,8 +670,10 @@ impl App {
             Step::Turn(n) if self.camera.flipped() => Step::Turn(-n),
             s => s,
         };
-        if self.moving.is_some() {
-            return self.step_moving(step);
+        if let Some(lands) = self.moving.as_ref().map(|m| m.lands) {
+            self.step_moving(step);
+            // Turned again before it was down.
+            return if lands { self.begin_landing() };
         }
         let Some(found) = self.subject(false) else { return };
         let Some(doc) = &self.doc else { return };
@@ -631,8 +707,15 @@ impl App {
         };
         let mut moving = Moving::new(doc, found, false, self.take_tracks);
         moving.anchor = about;
-        moving.steps.push(step);
-        self.put(label, moving);
+        moving.label = Some(label);
+        self.make_way(doc, &mut moving);
+        if moving.aside.is_none() {
+            moving.steps.push(step);
+            return self.put(moving);
+        }
+        moving.step(step, doc);
+        self.moving = Some(moving);
+        self.begin_landing();
     }
 
     /// Puts the names and values of the selected symbols where nothing is in the way.
@@ -771,6 +854,9 @@ impl App {
     /// What is said about the move in the status line.
     pub(crate) fn moving_note(&self) -> Option<String> {
         let m = self.moving.as_ref()?;
+        if m.lands {
+            return Some(format!("{}   Finding room for the tracks… Esc takes them as they are", m.title));
+        }
         let [x, y] = [m.by.x, m.by.y].map(|v| self.unit.place(v as f64));
         let what = if m.copy { "Copy of " } else { "" };
         let on_page = self.on_schematic();

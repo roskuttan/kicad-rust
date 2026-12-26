@@ -37,6 +37,7 @@ mod script;
 mod serve;
 mod bench;
 mod live;
+mod shift;
 mod signals;
 mod simulate;
 mod tidy;
@@ -294,6 +295,12 @@ ecad: tools for KiCad boards and schematics
       --around                  don't push anything
       --far                     as far as there is room, if there is none at the end
       -o FILE  --try            save it there, or nothing
+  ecad move BOARD PART... to X,Y  move a part, or several that keep their distances, with its
+                                tracks, and push others aside; or by X,Y. Says what has no room
+      --turn DEGREES  --flip    turn it too, or take it to the other side; alone also in its place
+      --around                  don't push anything
+      --anyway                  also if a track has no room or something gets too close
+      -o FILE  --try            save it there, or nothing
   ecad tune BOARD [NET...]      make tracks as long as the rules of the board and its fast pairs
                                 need, or only those nets, all as long as the longest of them.
                                 Names may have * and ?, and leave out the sheet and bus, as in \"DQ?\"
@@ -360,6 +367,7 @@ fn main() -> ExitCode {
         ["route", board, options @ ..] => route::run(board, options),
         ["track", board, words @ ..] => track::run(board, words),
         ["drag", board, words @ ..] => drag::run(board, words),
+        ["move", board, words @ ..] => shift::run(board, words),
         ["tune", board, words @ ..] => tune::run(board, words),
         ["intent", board] => intent::run(board),
         ["widths", board, options @ ..] => widths::run(board, options),

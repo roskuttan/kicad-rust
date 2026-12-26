@@ -178,6 +178,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             datasheet: format!("https://www.renesas.com/document/dst/{}", f.sheet),
             // These are in `facts.txt`.
             figures: String::new(),
+            inside: p.inside,
         }
         .make()
         .map_err(|e| format!("{name}: {}", e.0))?;

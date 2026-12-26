@@ -6,7 +6,7 @@ use crate::dir::{CornerMode, Dir, Turn};
 use crate::hull::meet_hull;
 use crate::item::{Item, Kinds, Layers, Net, Origin};
 use crate::seg::{Line as _, box_of, distance, distance_sq, perpendicular, seg};
-use crate::world::ItemId;
+use crate::world::{ItemId, NodeId, World};
 use ecad_geom::{Nm, Pt, Rect};
 use ecad_poly::Segment;
 use ecad_shape::Shape;
@@ -86,6 +86,11 @@ impl Line {
 
     pub fn is_linked(&self) -> bool {
         !self.links.is_empty()
+    }
+
+    /// Whether all of its tracks are still there on a branch.
+    pub fn is_on(&self, world: &World, node: NodeId) -> bool {
+        self.links.iter().all(|&l| world.is_on(node, l))
     }
 
     pub fn link(&mut self, id: ItemId) {

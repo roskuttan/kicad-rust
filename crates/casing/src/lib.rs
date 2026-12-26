@@ -7,12 +7,14 @@
 mod known;
 mod mesh;
 mod package;
+mod power;
 mod radio;
 mod through;
 mod words;
 
 pub use package::footprint;
 pub use known::{Footing, Land, Placed, recognize};
+pub use power::{Back, Tab, Upright};
 pub use radio::{Antenna, Mask, Radio};
 pub use through::{Dual, Header, Strip};
 pub use words::{FIELD, NotABody};
@@ -106,6 +108,8 @@ pub enum Casing {
     Header(Header),
     Strip(Strip),
     Radio(Radio),
+    Tab(Tab),
+    Upright(Upright),
 }
 
 const fn plastic(color: P3, roughness: f32) -> Material {
@@ -186,7 +190,12 @@ impl Casing {
                 along(&p.pins, ends, p.lead_length, p.lead_width, 0.8 * p.lead_thickness)
             }
             // Balls are solder themselves.
-            Casing::Balls(_) | Casing::Dual(_) | Casing::Header(_) | Casing::Strip(_) => Vec::new(),
+            Casing::Balls(_)
+            | Casing::Dual(_)
+            | Casing::Header(_)
+            | Casing::Strip(_)
+            | Casing::Upright(_) => Vec::new(),
+            Casing::Tab(p) => p.contacts(),
             Casing::Radio(p) => p.contacts(pads),
             Casing::Chip(p) => [-1.0, 1.0]
                 .map(|side| {
@@ -214,6 +223,8 @@ impl Casing {
             Casing::Header(p) => p.build(&mut m),
             Casing::Strip(p) => p.build(&mut m),
             Casing::Radio(p) => p.build(&mut m, marking, pads),
+            Casing::Tab(p) => p.build(&mut m, marking),
+            Casing::Upright(p) => p.build(&mut m, marking),
         }
         m
     }
