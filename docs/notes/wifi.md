@@ -14,7 +14,7 @@ Goal: a program that uses Wi-Fi works on the simulated board as at home, without
 ## How it works
 - The radio is in the chip and goes back in time with it. `World` never does: `Live::carry` gives it only frames that are certain, after each half millisecond while a chip is on the air (`until_air`), after 10 ms while none is.
 - `Net` keeps the simulation from running ahead of the world outside only while something outside takes part (`keep_pace`), by 25 ms at most, as a window runs a picture at a time.
-- A browser says `Host: 127.0.0.1:8080`, and set-up pages send everybody away who doesn't call them by their address. So `Names` changes `Host`, `Origin`, `Referer` and `Location` on the way.
+- A browser says `Host: 127.0.0.1:8080`, and set-up pages send everybody away who doesn't call them by their address. So `Names` changes `Host`, `Origin`, `Referer` and `Location` on the way. It also leaves out what Chrome only says to its own computer (`Sec-...`): the server of ESP-IDF refuses questions with more than 512 bytes of such lines, and a real board never gets them.
 - With channels of 40 MHz the register has the middle of both halves, and another one says in which half the frames go (`megahertz` in `parts/air.rs`).
 - The key for frames to all of a network that the chip opens stands under the address of all, not under its own.
 
