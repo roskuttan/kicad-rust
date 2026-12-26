@@ -105,6 +105,8 @@ pub(crate) struct Plan<'a> {
     pub moved: HashSet<NetId>,
     /// The parts whose work is simulated here.
     pub works: Vec<u32>,
+    /// Chips that only take their current.
+    pub idle: Vec<u32>,
 }
 
 /// What an output is joined to: a node, what it resists, and how many diodes are in between.
@@ -133,6 +135,7 @@ impl<'a> Plan<'a> {
             pins: Vec::new(),
             moved: HashSet::new(),
             works: Vec::new(),
+            idle: Vec::new(),
         };
         let present = |part: &u32| !plan.view.is_absent(*part);
         let parts: Vec<u32> = (0..bench.parts.len() as u32).filter(present).collect();
@@ -156,7 +159,28 @@ impl<'a> Plan<'a> {
                 plan.free_pins(part, wakers);
             }
         }
+        plan.idle = parts.into_iter().filter(|p| plan.is_idle(*p)).collect();
+        // What people reach for comes first, and what they solder last.
+        let view = plan.view;
+        plan.handles.sort_by_key(|h| match h.touch {
+            _ if h.part.is_some_and(|p| view.part_kind(p) == Kind::Jumper) => 4,
+            Touch::Button => 0,
+            Touch::Switch | Touch::Choice => 1,
+            Touch::Knob => 2,
+            Touch::Plug => 3,
+        });
         plan
+    }
+
+    /// Whether a chip takes current and does nothing else.
+    fn is_idle(&self, part: u32) -> bool {
+        let v = self.view;
+        let known = known::chip(&v.names(part)).map(|k| k.kind);
+        v.part_kind(part) == Kind::Chip
+            && !self.works.contains(&part)
+            && !self.pins.iter().any(|p| p.pad.part == part)
+            && !matches!(known, Some(ChipKind::Amplifiers(_) | ChipKind::Protector))
+            && self.power(part).is_some()
     }
 
     fn node(&self, end: End) -> String {
@@ -490,13 +514,24 @@ impl<'a> Plan<'a> {
             let output =
                 Output { high: Some((element, ohms)), low: None, now: Drive::High, clock: None };
             self.outputs.push(output);
+            let new = self.outputs.len() - 1;
+            // A plug takes all that comes through it along.
+            let is_same = |h: &&mut Handle| {
+                h.touch == Touch::Plug && h.part.is_some() && h.part == input.part
+            };
+            if let Some(plug) = self.handles.iter_mut().find(is_same)
+                && let Moves::Contacts(all) = &mut plug.moves
+            {
+                all.push(new);
+                continue;
+            }
             self.handles.push(Handle {
                 part: input.part,
                 touch: Touch::Plug,
                 place: None,
                 net: Some(input.net),
                 value: 1.0,
-                moves: Moves::Contacts(vec![self.outputs.len() - 1]),
+                moves: Moves::Contacts(vec![new]),
             });
         }
     }

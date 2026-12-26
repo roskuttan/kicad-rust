@@ -21,7 +21,7 @@ pub(crate) const SEAM: f32 = 1.0;
 pub(crate) struct Rooms {
     pub bar: Area,
     pub tools: Area,
-    /// The list of mistakes, or what the board does under power.
+    /// The list of mistakes, or what the board does under power, or while it runs.
     pub checks: Area,
     pub side: Area,
     /// What to do next, above the foot.
@@ -52,7 +52,7 @@ impl App {
             }
         }
         let mut checks = Area::default();
-        if self.shows_checks() || self.shows_power() {
+        if self.shows_checks() || self.shows_power() || self.shows_live() {
             checks = rest.cut_left(CHECKS.min(rest.w * 0.6));
             rest.cut_left(SEAM);
         }

@@ -99,6 +99,8 @@ pub struct Live {
     trace: Trace,
     /// The parts whose work is simulated.
     pub works: Vec<u32>,
+    /// Chips that only take their current, as nothing is known of what they do.
+    pub idle: Vec<u32>,
 }
 
 impl Bench<'_> {
@@ -191,6 +193,7 @@ impl Live {
             watched: Vec::new(),
             trace: Trace::default(),
             works: plan.works,
+            idle: plan.idle,
         })
     }
 
