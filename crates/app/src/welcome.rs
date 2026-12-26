@@ -105,6 +105,15 @@ impl App {
         let mut click = None;
         let mut rest = area.inset(theme::PADDING, 16.0);
         let small = text(theme::SMALL, theme::INK.fade(0.75));
+        if !is_low {
+            let mut name = rest.cut_top(26.0).inset(2.0, 0.0);
+            if self.ui.button("about", name.cut_right(56.0), "About", false) {
+                click = Some(Click::Run(Command::About));
+            }
+            let style = text(theme::LARGE, theme::TEXT).semibold();
+            self.ui.text(name, Side::Left, crate::NAME, style);
+            rest.cut_top(16.0);
+        }
         let place = rest.cut_top(36.0);
         if self.ui.main_button_wide("New board", place, 0.0) {
             click = Some(Click::Run(Command::New));

@@ -1,6 +1,16 @@
 //! The desktop app: a window that shows a board, with its own interface drawn on the graphics
 //! card.
 
+/// The name of the app, where people see it. The command, crates and folders are called `ecad`.
+pub const NAME: &str = "Falkonda";
+
+/// The date and commit of a download, or the version of the crate.
+pub const VERSION: &str = match option_env!("ECAD_BUILD") {
+    Some(build) => build,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+mod about;
 mod add_parts;
 mod advice;
 mod analyzer;

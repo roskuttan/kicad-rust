@@ -196,7 +196,7 @@ fn the_search_keeps_up_with_what_is_shown() {
 fn the_start_screen_fits_any_window() {
     let mut wrong = Vec::new();
     let file = board_file("tiny-start");
-    for command in [None, Some(Command::New), Some(Command::Search), Some(Command::Preferences)] {
+    for command in [None, Some(Command::New), Some(Command::Search), Some(Command::Preferences), Some(Command::About)] {
         let mut p = at_board(&file);
         p.app.run(Command::Start);
         p.wait(0.1);

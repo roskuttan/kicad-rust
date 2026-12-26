@@ -1,14 +1,14 @@
-ecad for Linux
+Falkonda for Linux
 
-1. Double-click "Install ecad". It asks for no password.
-2. ecad opens, and is in the app menu from now on.
+1. Double-click "Install Falkonda". It asks for no password.
+2. Falkonda opens, and is in the app menu from now on.
 3. This folder can be deleted.
 
-If nothing happens: right-click "Install ecad", choose "Run as a program",
+If nothing happens: right-click "Install Falkonda", choose "Run as a program",
 or drag it into a terminal and press Enter.
 
 For a newer version do the same again. Your designs and settings stay.
-To take it away: right-click ecad in the app menu and choose "Remove ecad".
+To take it away: right-click Falkonda in the app menu and choose "Remove Falkonda".
 
 If it does not start, it says why, and keeps that in
 ~/.local/state/ecad/problem.txt
