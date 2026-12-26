@@ -31,6 +31,8 @@ const FIELD: f32 = 84.0;
 const FEW: usize = 6;
 /// So many shut ways are looked into: each takes a while.
 const LOOKED_INTO: usize = 6;
+/// A pin of a small processor at its strongest setting: ohms and seconds.
+const STRONG: (f64, f64) = (20.0, 1e-9);
 /// How far off the estimate can be, in decibels.
 const UNSURE: f64 = 10.0;
 
@@ -41,6 +43,8 @@ struct Edge {
     to: String,
     shape: Shape,
     is_wild: bool,
+    /// It is calm now, but would ring with the chip's pin at its strongest setting.
+    is_touchy: bool,
     /// Seconds, and the part of the whole step.
     trace: Vec<[f64; 2]>,
     /// The resistor that calms it, how far it still goes too far, and how it looks then.
@@ -184,7 +188,11 @@ fn edges(advisor: &Advisor, board: &Board, stop: &AtomicBool) -> Vec<Edge> {
             let same = all.iter().find(|s| (s.from, s.to) == (step.from, step.to))?;
             Some((ohms, left.over, drawn(same, to)))
         });
+        let strong = Drive { ohms: STRONG.0, edge: STRONG.1, ..drive };
+        let is_touchy = !shape.is_wild()
+            && steps(advisor, board, net, Some(strong)).iter().any(|s| s.shape().is_wild());
         out.push(Edge {
+            is_touchy,
             net: board.nets[net.0 as usize].to_string(),
             from: part(step.from),
             to: part(step.to),
@@ -533,8 +541,22 @@ impl Edge {
             format!("{}: {:.0} %", plot::seconds(t), 100.0 * v)
         });
         if !self.is_wild {
-            let words = format!("It is calm {} after it left {}.", plot::seconds(self.shape.calm), self.from);
-            return says(ui, at, y, &words, theme::QUIET);
+            let words = match self.shape.calm < 1e-12 {
+                true => format!("It gets there from {} without ringing.", self.from),
+                false => {
+                    let calm = plot::seconds(self.shape.calm);
+                    format!("It is calm {calm} after it left {}.", self.from)
+                }
+            };
+            says(ui, at, y, &words, theme::QUIET);
+            if self.is_touchy {
+                let words = format!(
+                    "With the pin of {} at its strongest setting it would ring. Leave it at a lower one.",
+                    self.from
+                );
+                says(ui, at, y, &words, theme::TEXT);
+            }
+            return;
         }
         let mut words = if self.shape.over >= self.shape.back {
             format!("It goes {:.0} % too far.", 100.0 * self.shape.over)
@@ -786,6 +808,10 @@ impl Signals {
             if let Some(all) = &ways {
                 let shut = all.iter().filter(|w| is_shut(w)).count();
                 let shown = if self.whole.contains(&List::Ways) { all.len() } else { shut.min(FEW) };
+                if shown > 0 {
+                    let words = "What arrives, against what the receiver needs. Below 100 % is too little.";
+                    says(ui, at, &mut y, words, theme::QUIET);
+                }
                 for (i, w) in all[..shown].iter().enumerate() {
                     // A pair may lead to several chips.
                     let name = format!("{} at {}", w.net, w.to);
@@ -824,7 +850,7 @@ impl Signals {
             };
             head(ui, at, &mut y, "Radio noise, against FCC and CE", &count);
             match &heard {
-                None => says(ui, at, &mut y, "This takes 10 to 20 seconds.", theme::QUIET),
+                None => says(ui, at, &mut y, "This takes 10 to 30 seconds.", theme::QUIET),
                 Some(Err(e)) => {
                     let words = format!("Not known: {e}.");
                     says(ui, at, &mut y, &words, theme::WARNING);

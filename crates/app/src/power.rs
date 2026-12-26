@@ -249,6 +249,19 @@ impl App {
         self.changed.all();
     }
 
+    /// The panels that are open beside the board.
+    pub fn beside(&self) -> Vec<Command> {
+        let all = [
+            (self.checks.open, Command::Check),
+            (self.wanted.open, Command::Wanted),
+            (self.power.open, Command::Simulate),
+            (self.live.open, Command::Live),
+            (self.analyzer.open, Command::Analyzer),
+            (self.signals.open, Command::Signals),
+        ];
+        all.into_iter().filter(|a| a.0).map(|a| a.1).collect()
+    }
+
     /// There is room for one panel beside the board. Closes all but one.
     pub(crate) fn close_beside(&mut self, keep: Command) {
         self.checks.open &= keep == Command::Check;

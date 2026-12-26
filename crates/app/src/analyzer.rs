@@ -20,7 +20,7 @@ use ecad_roles::PadRef;
 use ecad_rules::Rules;
 use ecad_scene::{Ink, Source, Surface};
 use ecad_shape::Places;
-use ecad_vna::{Advice, Load, Need, OFF, Part, Radio, Tuning, as_measured, radiates, radio, way};
+use ecad_vna::{Advice, Load, Need, OFF, Part, Radio, Tuning, as_measured, overtones, radiates, radio, way};
 use ecad_wave::dense::Square;
 use ecad_wave::touchstone::{impedance, ports_by_name};
 use ecad_wave::{Complex, Touchstone};
@@ -105,6 +105,21 @@ impl Drop for Running {
     }
 }
 
+/// What an antenna sends of its frequency two and three times over. It takes long, so it is asked for.
+struct Overtones {
+    place: Place,
+    since: Instant,
+    stop: Arc<AtomicBool>,
+    result: Receiver<Result<Vec<String>, String>>,
+    said: Option<Result<Vec<String>, String>>,
+}
+
+impl Drop for Overtones {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 struct Seen {
     place: Place,
     /// The board was changed since.
@@ -129,6 +144,7 @@ pub(crate) struct Analyzer {
     picked: Option<Place>,
     seen: Vec<Seen>,
     running: Option<Running>,
+    overtones: Option<Overtones>,
     measured: Option<File>,
     maker: Option<(Place, File)>,
     /// What a person says an antenna is for, by its name.
@@ -147,6 +163,7 @@ enum Pressed {
     Close,
     Pick(Place),
     Again,
+    Overtones,
     Band(String, Band),
     Go(u32),
     File { is_maker: bool },
@@ -433,6 +450,33 @@ impl Known {
         Ok(Answer { is_coil, band, now, better, through: None, head, said, fixes, after, sure })
     }
 
+    fn overtones(
+        &self,
+        place: &Place,
+        band: Option<Band>,
+        stop: &AtomicBool,
+    ) -> Result<Vec<String>, String> {
+        let Place::Antenna(name) = place else { return Ok(Vec::new()) };
+        let a = self.antenna(name).ok_or("it is not on the board any more")?;
+        let What::Radio(Found::Copper(copper)) = &a.what else { return Ok(Vec::new()) };
+        let band = band.or(a.band).map_or(USUAL, |b| [b.from, b.to]);
+        let middle = (band[0] * band[1]).sqrt();
+        let options = Options {
+            from: 1.9 * middle,
+            to: 3.1 * middle,
+            step: None,
+            case: [None, None],
+            surface: SURFACE,
+            listen: vec![2.0 * middle, 3.0 * middle],
+        };
+        let model = Model::new(&self.advisor, &self.board, copper, options)?;
+        let seen = model.solve(&mut |_| !stop.load(Ordering::Relaxed));
+        if stop.load(Ordering::Relaxed) {
+            return Err("it was stopped".to_owned());
+        }
+        Ok(overtones(&seen.far, band).iter().map(|l| l.trim().to_owned()).collect())
+    }
+
     fn advised(&self, on: &Radio) -> (Vec<(Option<u32>, String)>, Vec<String>) {
         match on.advice(&self.board) {
             Advice::Unreached => {
@@ -606,6 +650,7 @@ impl Analyzer {
     fn forget(&mut self, place: &Place) {
         self.seen.retain(|s| s.place != *place);
         self.running.take_if(|r| r.place == *place);
+        self.overtones.take_if(|o| o.place == *place);
     }
 }
 
@@ -617,6 +662,7 @@ impl App {
             self.close_beside(Command::Analyzer);
         } else {
             self.analyzer.running = None;
+            self.analyzer.overtones.take_if(|o| o.said.is_none());
         }
         if was_whole && !self.sees_all() {
             self.run(Command::Fit);
@@ -633,7 +679,9 @@ impl App {
     }
 
     pub(crate) fn time_to_analyze(&self) -> Option<f64> {
-        (self.shows_analyzer() && self.analyzer.running.is_some()).then_some(0.5)
+        let of = &self.analyzer;
+        let is_busy = of.running.is_some() || of.overtones.as_ref().is_some_and(|o| o.said.is_none());
+        (self.shows_analyzer() && is_busy).then_some(0.5)
     }
 
     /// Follows the board and what is selected on it, and measures in the background.
@@ -665,6 +713,7 @@ impl App {
             let (send, learning) = channel();
             let wake = self.wake.clone();
             (of.board, of.running, of.known) = (Arc::downgrade(&board), None, None);
+            of.overtones = None;
             of.learning = Some(learning);
             self.compute.pool.spawn(move || {
                 let own = Board::clone(&board);
@@ -679,6 +728,15 @@ impl App {
         if of.selection != doc.selection {
             of.selection.clone_from(&doc.selection);
             of.picked = known.place(doc).or(of.picked.take());
+        }
+        if let Some(o) = of.overtones.as_mut().filter(|o| o.said.is_none()) {
+            o.said = match o.result.try_recv() {
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err("this program has a fault there".to_owned()))
+                }
+                Ok(said) => Some(said),
+            };
         }
         if let Some(running) = &of.running {
             let answer = match running.result.try_recv() {
@@ -720,6 +778,24 @@ impl App {
             let answer =
                 compute.pool.install(|| known.measure(&place, maker.as_ref(), band, chip, &stop));
             if send.send(answer).is_ok() {
+                wake();
+            }
+        });
+    }
+
+    fn look_at_overtones(&mut self) {
+        let of = &mut self.analyzer;
+        let (Some(known), Some(place)) = (of.known.clone(), of.picked.clone()) else { return };
+        let band = of.band(&place);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (send, result) = channel();
+        let since = Instant::now();
+        let (own, stopped) = (place.clone(), stop.clone());
+        of.overtones = Some(Overtones { place, since, stop, result, said: None });
+        let (compute, wake) = (self.compute.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let said = compute.pool.install(|| known.overtones(&own, band, &stopped));
+            if send.send(said).is_ok() {
                 wake();
             }
         });
@@ -829,6 +905,7 @@ impl App {
                     self.analyzer.forget(&place);
                 }
             }
+            Some(Pressed::Overtones) => self.look_at_overtones(),
             Some(Pressed::Band(name, band)) => {
                 let of = &mut self.analyzer;
                 of.bands.retain(|b| b.0 != name);
@@ -1151,6 +1228,28 @@ impl Analyzer {
             says(ui, &mut y, &words);
             }
 
+            if known.is_slow(picked) && !seen.is_old {
+                ui.text(Area { h: 22.0, ..inner(y) }, Side::Left, "Overtones", body.semibold());
+                y += 24.0;
+                says(ui, &mut y, "A chip makes its frequency two and three times over, too, and the antenna sends that.");
+                match of.overtones.as_ref().filter(|o| o.place == *picked) {
+                    None => {
+                        let place = Area { h: theme::BUTTON, ..inner(y) };
+                        if ui.side_button("overtones", place, "How much of that goes out") {
+                            pressed = Some(Pressed::Overtones);
+                        }
+                        y += theme::BUTTON + GAP;
+                    }
+                    Some(o) => match &o.said {
+                        None => {
+                            let s = o.since.elapsed().as_secs();
+                            says(ui, &mut y, &format!("Following the waves: {s} s. It takes 15 to 60."));
+                        }
+                        Some(Ok(all)) => all.iter().for_each(|w| says(ui, &mut y, &format!("{w}.").replace("..", "."))),
+                        Some(Err(e)) => says(ui, &mut y, &format!("This can't be told: {e}.")),
+                    },
+                }
+            }
             if !answer.sure.is_empty() {
                 ui.text(Area { h: 22.0, ..inner(y) }, Side::Left, "How sure this is", body.semibold());
                 y += 24.0;
