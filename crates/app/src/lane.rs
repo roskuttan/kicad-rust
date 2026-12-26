@@ -1,7 +1,7 @@
-//! The router on a thread of its own. The window sends what the user does and shows what comes
-//! back, so a step that takes long never holds up a frame.
+//! The router on a thread of its own.
 
 use crate::app::Wake;
+use crate::beside;
 use crate::document::track_length;
 use crate::update::BLANK;
 use ecad_board::{Board, Layer, NetId, Track, Via};
@@ -12,10 +12,9 @@ use ecad_route::{Changes, Copper, Place, Pointer, Refusal, Router, Settings, Spo
 use ecad_rules::{Item, Rules};
 use ecad_scene::Scene;
 use ecad_shape::Places;
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::Receiver;
 
 /// Whether the two lines of a differential pair are laid together.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -105,9 +104,8 @@ pub(crate) struct LaidLine {
     pub length: f64,
 }
 
-/// How things are once `count` things that were asked for are done.
+/// How things are now.
 pub(crate) struct Answer {
-    pub count: usize,
     /// Where a click would go now, and whether it is on something.
     pub spot: Option<(Pt, bool)>,
     /// What it would be on, if that is on the board.
@@ -124,66 +122,17 @@ pub(crate) struct Answer {
     pub is_stuck: bool,
 }
 
-#[allow(clippy::large_enum_variant)] // There are only few of them at any time.
-pub(crate) enum News {
-    Now(Answer),
-    /// What to change on the board, after so many things that were asked for. The thread ends with
-    /// this, as it needs the new board.
-    Done(Changes, usize),
-}
-
-/// The thread, seen from the window. It ends when this goes away.
-pub(crate) struct Lane {
-    asks: Sender<Ask>,
-    news: Receiver<News>,
-    /// What it has not done yet, as far as it has said so.
-    waiting: VecDeque<Ask>,
-    /// How many things it has done.
-    done: usize,
-}
+/// The thread, seen from the window.
+pub(crate) type Lane = beside::Lane<Ask, Answer, Changes>;
 
 impl Lane {
-    pub fn new(board: Arc<Board>, how: How, wake: Wake) -> Lane {
-        let (asks, asked) = channel();
-        let (send, news) = channel();
-        std::thread::spawn(move || {
-            let tell = |n: News| {
-                let heard = send.send(n).is_ok();
-                wake();
-                heard
-            };
-            let end = work(&board, how, &asked, |a| tell(News::Now(a)));
+    pub fn route(board: Arc<Board>, how: How, wake: Wake) -> Lane {
+        Lane::new(wake, move |asked, tell| {
+            let end = work(&board, how, asked, tell);
             // First, so that changing the board does not have to copy it.
             drop(board);
-            if let Some((changes, count)) = end {
-                tell(News::Done(changes, count));
-            }
-        });
-        Lane { asks, news, waiting: VecDeque::new(), done: 0 }
-    }
-
-    pub fn ask(&mut self, ask: Ask) {
-        self.waiting.push_back(ask.clone());
-        // Once it has ended, what waits is for the next one.
-        let _ = self.asks.send(ask);
-    }
-
-    /// What it has not done yet, in order.
-    pub fn waiting(&self) -> &VecDeque<Ask> {
-        &self.waiting
-    }
-
-    /// What it has found out, if there is something new by then.
-    pub fn hear(&mut self, until: Instant) -> Result<News, RecvTimeoutError> {
-        let left = match self.waiting.is_empty() {
-            true => Duration::ZERO,
-            false => until.saturating_duration_since(Instant::now()),
-        };
-        let news = self.news.recv_timeout(left)?;
-        let (News::Done(_, count) | News::Now(Answer { count, .. })) = &news;
-        self.waiting.drain(..count - self.done);
-        self.done = *count;
-        Ok(news)
+            end
+        })
     }
 }
 
@@ -193,7 +142,7 @@ fn work(
     board: &Board,
     how: How,
     asked: &Receiver<Ask>,
-    mut tell: impl FnMut(Answer) -> bool,
+    tell: &mut dyn FnMut(Answer, usize) -> bool,
 ) -> Option<(Changes, usize)> {
     let rules = Rules::load(board, &Places::new(board));
     let places = Places::with_rules(board, &rules);
@@ -236,7 +185,7 @@ fn work(
                 },
             }
         }
-        if !tell(hand.answer(count, refusal)) {
+        if !tell(hand.answer(refusal), count) {
             break;
         }
     }
@@ -358,7 +307,8 @@ impl Hand<'_> {
                     self.router.settings = settings;
                     if (before == Lines::One) != (lines == Lines::One) {
                         // Once more from the start.
-                        self.is_stuck = !self.drag(self.at.map_or(self.at_or(Pt::default()), |a| a.1));
+                        self.is_stuck =
+                            !self.drag(self.at.map_or(self.at_or(Pt::default()), |a| a.1));
                     }
                     return Ok(None);
                 }
@@ -444,7 +394,8 @@ impl Hand<'_> {
             Lines::One => false,
             Lines::Both => true,
             Lines::Fitting => {
-                self.is_paired(spot) && self.router.starts_of_pair(spot).is_some_and(|s| s.is_likely)
+                self.is_paired(spot)
+                    && self.router.starts_of_pair(spot).is_some_and(|s| s.is_likely)
             }
         }
     }
@@ -484,14 +435,13 @@ impl Hand<'_> {
         self.at.map_or(any, |a| a.1)
     }
 
-    fn answer(&mut self, count: usize, refusal: Option<Refusal>) -> Answer {
+    fn answer(&mut self, refusal: Option<Refusal>) -> Answer {
         let (spot, layer) = self.at.map_or((Spot::default(), Layer::F_CU), |(s, p)| (s, p.layer));
         let is_new = self.start.is_none() && self.takes_pair(spot);
         let second = self.router.starts_of_pair(spot).filter(|_| is_new).map(|s| s.at[1]);
         let sizes = second.and_then(|_| self.router.pair_sizes(spot, layer));
         let sizes = sizes.unwrap_or_else(|| self.router.sizes(spot, layer));
         Answer {
-            count,
             spot: self.at.map(|(s, _)| (s.at, s.item.is_some())),
             on: spot.item.and_then(|i| self.router.place(i)),
             second,
@@ -561,19 +511,24 @@ impl Hand<'_> {
     }
 
     fn draw(&mut self, all: Vec<Copper>) -> Scene {
-        self.blank.tracks.clear();
-        self.blank.vias.clear();
-        for copper in all {
-            match copper {
-                Copper::Track(t) => self.blank.tracks.push(t),
-                Copper::Via(v) => self.blank.vias.push(*v),
-            }
-        }
-        ecad_scene::build(&self.blank)
+        draw(&mut self.blank, all)
     }
 }
 
-fn copper_net(c: &Copper) -> NetId {
+/// Draws nothing but these.
+pub(crate) fn draw(blank: &mut Board, all: Vec<Copper>) -> Scene {
+    blank.tracks.clear();
+    blank.vias.clear();
+    for copper in all {
+        match copper {
+            Copper::Track(t) => blank.tracks.push(t),
+            Copper::Via(v) => blank.vias.push(*v),
+        }
+    }
+    ecad_scene::build(blank)
+}
+
+pub(crate) fn copper_net(c: &Copper) -> NetId {
     match c {
         Copper::Track(t) => t.net,
         Copper::Via(v) => v.net,
@@ -581,7 +536,7 @@ fn copper_net(c: &Copper) -> NetId {
 }
 
 /// An empty board that draws tracks and vias as this one does.
-fn blank_like(board: &Board) -> Board {
+pub(crate) fn blank_like(board: &Board) -> Board {
     let mut blank = Board::parse(BLANK).expect("the blank board is a board");
     blank.layers.clone_from(&board.layers);
     blank.nets.clone_from(&board.nets);

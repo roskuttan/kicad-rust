@@ -251,23 +251,18 @@ pub struct Measured {
     pub lengths: Vec<Length>,
     /// The nets that are not complete yet.
     pub open: BTreeSet<NetId>,
-}
-
-/// How far the tracks of pairs may run without the other one beside them, and how far they do.
-/// None for pairs without a rule about it. The nets of the board have to be settled.
-pub fn runs_alone(board: &Board, rules: &Rules, pairs: &[[NetId; 2]]) -> Vec<Option<(Nm, i64)>> {
-    match rules.has(ecad_rules::Kind::MaxUncoupled) {
-        true => on_site(board, rules, None, true, |site| pairs::runs_alone(site, pairs)),
-        false => vec![None; pairs.len()],
-    }
+    /// How far the tracks of the pairs that were asked for may run without the other one beside
+    /// them, and how far they do. None for pairs without a rule about it.
+    pub alone: Vec<Option<(Nm, i64)>>,
 }
 
 /// Measures all connections that have a rule about their length, and some other tracks, vias and
 /// pads together. The nets of the board have to be settled.
-pub fn measure(board: &Board, rules: &Rules, others: &[Vec<NodeId>]) -> Measured {
+pub fn measure(board: &Board, rules: &Rules, others: &[Vec<NodeId>], pairs: &[[NetId; 2]]) -> Measured {
     on_site(board, rules, None, true, |site| Measured {
         rules: lengths::rules(site),
         lengths: lengths::measure(site, others),
         open: site.network.gaps().into_iter().map(|g| g.net).collect(),
+        alone: pairs::runs_alone(site, pairs),
     })
 }

@@ -21,6 +21,7 @@ use crate::lay::Layouts;
 use crate::looking::Looking;
 use crate::make::Making;
 use crate::make_part::NewPart;
+use crate::matching::Matching;
 use crate::mini::Minis;
 use crate::moving::{Moving, Step};
 use crate::neat::Tidying;
@@ -159,6 +160,7 @@ commands! {
     Text "Write a text" "T",
     Track "Lay a track" "W",
     Pair "Lay a differential pair" "Alt W",
+    Lengths "Match the lengths of tracks" "L",
     Outline "Draw the board's outline" "O",
     Zone "Fill an area with copper" "P",
     Line "Draw a line" "D",
@@ -237,7 +239,10 @@ impl Command {
         use Command::*;
         matches!(self, Lock | Front | Back | Copper | Default | OnFront | OnBack | Outline)
             || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
-            || matches!(self, Track | Pair | Route | Arrange | NextLoose | Loose | Make | Fill)
+            || matches!(
+                self,
+                Track | Pair | Lengths | Route | Arrange | NextLoose | Loose | Make | Fill
+            )
             || self == Simulate
     }
 
@@ -308,6 +313,7 @@ impl Command {
             Command::Unused => Tool::Unused,
             Command::Text => Tool::Text,
             Command::Track => Tool::Track,
+            Command::Lengths => Tool::Lengths,
             Command::Outline => Tool::Outline,
             Command::Zone => Tool::Zone,
             Command::Line => Tool::Line,
@@ -865,11 +871,14 @@ impl App {
         if self.moving.is_some() && command.edits() && !turns {
             self.cancel_move();
         }
-        if command == Command::Undo && self.track_back() {
+        if command == Command::Undo && (self.track_back() || self.put_back()) {
             return;
         }
         if command.edits() && !matches!(command, Command::Track | Command::Pair) {
             self.settle_track();
+        }
+        if command.edits() && command != Command::Lengths {
+            self.put_back();
         }
         if command == Command::Pair {
             return self.take_track(true);
@@ -923,7 +932,7 @@ impl App {
             Command::Part | Command::Power | Command::Wire | Command::Bus => {}
             Command::Label | Command::Unused | Command::Text => {}
             Command::Outline | Command::Zone | Command::Line | Command::Arc => {}
-            Command::Track | Command::Pair => {}
+            Command::Track | Command::Pair | Command::Lengths => {}
             Command::Rectangle | Command::Circle | Command::Polygon | Command::BoardText => {}
             Command::Fit if self.in_space() => self.fit_space(),
             Command::Fit => {
@@ -1085,6 +1094,7 @@ impl App {
         self.look_for_clashes();
         self.look_for_loose();
         self.hear_router();
+        self.hear_matcher();
         self.look_for_advice();
         self.look_at_copper();
         self.save_at_last();
@@ -1245,6 +1255,7 @@ impl App {
             || self.asks_for_words()
             || self.scripts.has_focus()
             || self.power.is_typing()
+            || self.types_length()
             || self.new_part.open
     }
 
@@ -1327,7 +1338,8 @@ impl App {
             return;
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
-        if self.power.is_typing() && self.palette.is_none() && (!mods.command || clipboard) {
+        let types = self.power.is_typing() || self.types_length();
+        if types && self.palette.is_none() && (!mods.command || clipboard) {
             return self.ui.input.keys.push(key);
         }
         if self.takes_text() && mods.command && clipboard {
@@ -1415,6 +1427,7 @@ impl App {
             (_, Key::Letter('r')) => Command::Turn,
             (_, Key::Letter('l')) if self.on_schematic() => Command::Label,
             (_, Key::Letter('l')) if mods.shift => Command::Lock,
+            (_, Key::Letter('l')) => Command::Lengths,
             (_, Key::Letter('t')) if mods.shift && self.on_schematic() => Command::Tidy,
             (_, Key::Letter('t')) if self.moving.is_some() => Command::Follow,
             (_, Key::Letter('t')) if self.on_schematic() => Command::Text,
@@ -1787,8 +1800,8 @@ impl App {
             }
             if (changed.board || changed.hidden) && trial.is_none() {
                 let moving = self.moving.as_ref().filter(|m| !m.copy).map(|m| &m.items);
-                let hidden = moving.or(self.laying().map(|t| &t.hidden));
-                stage.hide(Part::Board, &doc.scene, hidden.map_or(&[], Vec::as_slice));
+                let hidden = moving.map(Vec::as_slice).or(self.ghost().map(|g| g.hidden));
+                stage.hide(Part::Board, &doc.scene, hidden.unwrap_or(&[]));
             }
         }
         if let Some(doc) = &self.doc {
@@ -1799,9 +1812,9 @@ impl App {
             {
                 stage.set(Part::Selection, sketch.shown.as_ref());
             } else if changed.selection
-                && let Some(t) = self.laying()
+                && let Some(ghost) = self.ghost()
             {
-                stage.set(Part::Selection, t.laid.as_ref().map(|l| &l.head));
+                stage.set(Part::Selection, ghost.head);
             } else if changed.selection {
                 match (self.trial(), &self.moving) {
                     (Some(t), _) => stage.set(Part::Selection, Some(&t.lit)),
@@ -1812,8 +1825,8 @@ impl App {
             if changed.hover {
                 let following = self.moving.as_ref().and_then(Moving::following);
                 let shown = following.or_else(|| shapes(doc.lit().as_slice()));
-                let laid = self.laying().and_then(|t| t.laid.as_ref());
-                stage.set(Part::Hover, laid.map(|l| &l.pushed).or(shown.as_ref()));
+                let pushed = self.ghost().and_then(|g| g.pushed);
+                stage.set(Part::Hover, pushed.or(shown.as_ref()));
             }
             let mut paints = self.paints();
             let has_map = self.shows_map();
@@ -1842,14 +1855,15 @@ impl App {
                 };
                 paints.iter().map(light).collect()
             };
-            let focused = !self.focus().is_empty();
+            let matched = self.matching().is_some_and(Matching::is_focused);
+            let focused = matched || !self.focus().is_empty();
             let mut selected = lit(if focused { 0.12 } else { 0.55 }, 1.0);
-            if self.laying().and_then(|t| t.laid.as_ref()).is_some_and(|l| !l.is_ok) {
+            if self.ghost().is_some_and(|g| !g.is_ok) {
                 // What cannot stay there.
                 let theme::Color(bad) = theme::ERROR;
                 selected.iter_mut().for_each(|p| p.color = bad);
             }
-            let moves = self.moving.is_some() || self.is_laying();
+            let moves = self.moving.is_some() || self.ghost().is_some_and(|g| g.is_on);
             let hovered = if moves { lit(0.4, 0.9) } else { lit(0.7, 0.55) };
             let board = if focused { DIMMED } else { 1.0 };
             parts = [

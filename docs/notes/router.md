@@ -7,7 +7,7 @@
 - As a command: `ecad track BOARD J1.1 U2.5` (`crates/cli/src/track.rs`), with points and vias on the way, and `ecad drag BOARD 120.5,80 by 0,2 --with 122,80` (`drag.rs`).
 - Tracks and pairs that are wider than a pad get narrower there (`neck.rs`).
 - Length tuning has its own note: [length-tuning](length-tuning.md).
-- Next, in this order: length tuning in the window; several tracks side by side; parts that push tracks aside; BGA fanout.
+- Next, in this order: several tracks side by side; parts that push tracks aside; BGA fanout.
 - Most votes in KiCad's tracker: thick tracks that enter pads smartly (#8027, done), several tracks side by side (#2186), dragging pairs (#2005, done), pushing while parts are placed or dragged (#5291, #4214), dragging several tracks (#15766, done), BGA fanout (#9568).
 - Not done: filling areas again after a track in the window; new teardrops after a drag; tracks that get narrower in the middle, such as between two pins; vias that are pushed out of the area of their net; tuning the length of a pair's line again after a drag.
 

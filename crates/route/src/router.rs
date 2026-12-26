@@ -356,6 +356,14 @@ impl<'a> Router<'a> {
         }
     }
 
+    /// Takes back all that was done since the router was made.
+    pub fn start_over(&mut self) {
+        self.cancel();
+        if !self.world.is_untouched() {
+            self.world.start_over();
+        }
+    }
+
     // What is going on
 
     pub fn is_idle(&self) -> bool {

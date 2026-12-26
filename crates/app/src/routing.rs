@@ -2,13 +2,15 @@
 //! `lane.rs`.
 
 use crate::app::{App, DOUBLE_CLICK, STEADY};
+use crate::beside::News;
 use crate::camera::Point;
 use crate::document::{Document, Target};
 use crate::drawing::Drawing;
 use crate::guide_view::color_of;
 use crate::icons::Icon;
 use crate::input::Key;
-use crate::lane::{Answer, Ask, How, Laid, LaidLine, Lane, Lines, News};
+use crate::lane::{Answer, Ask, How, Laid, LaidLine, Lane, Lines};
+use crate::matching::Matching;
 use crate::theme;
 use crate::ui::{Area, Side, text};
 use ecad_advice::Reason;
@@ -16,7 +18,7 @@ use ecad_board::{Layer, LayerSet, NetId};
 use ecad_geom::{Nm, Pt, pt};
 use ecad_route::{Changes, Grid, Mode, Place, Pointer, Refusal, Settings, Wish};
 use ecad_rules::Item;
-use ecad_scene::{Source, Surface};
+use ecad_scene::{Scene, Source, Surface};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -72,6 +74,17 @@ impl Ways {
     fn lines(&self) -> Lines {
         if self.pairs { Lines::Fitting } else { Lines::One }
     }
+}
+
+/// Copper that is not on the board yet.
+pub(crate) struct Ghost<'a> {
+    pub head: Option<&'a Scene>,
+    /// Other things in their new places.
+    pub pushed: Option<&'a Scene>,
+    /// Items of the board that are not in their place now, in order.
+    pub hidden: &'a [u32],
+    pub is_ok: bool,
+    pub is_on: bool,
 }
 
 /// The tool in use.
@@ -157,7 +170,7 @@ impl Laying {
 }
 
 /// The next one up or down.
-fn step<T: Copy + Ord>(all: &[T], now: T, up: bool) -> Option<T> {
+pub(crate) fn step<T: Copy + Ord>(all: &[T], now: T, up: bool) -> Option<T> {
     match up {
         true => all.iter().copied().filter(|&v| v > now).min(),
         false => all.iter().copied().filter(|&v| v < now).max(),
@@ -196,14 +209,26 @@ impl App {
 
     /// Whether the router still works on what was asked for.
     pub fn is_routing(&self) -> bool {
-        self.laying().is_some_and(Laying::is_due)
+        self.laying().is_some_and(Laying::is_due) || self.is_matching()
     }
 
-    /// The track that is being laid or dragged, its other copper that moves aside, and the items
+    /// What is being laid, dragged or made longer, other copper that moves aside, and the items
     /// of the board that are hidden meanwhile.
-    pub fn laid(&self) -> Option<(&ecad_scene::Scene, &ecad_scene::Scene, &[u32])> {
-        let t = self.laying()?;
-        t.laid.as_ref().map(|l| (&l.head, &l.pushed, t.hidden.as_slice()))
+    pub fn laid(&self) -> Option<(&Scene, &Scene, &[u32])> {
+        let ghost = self.ghost()?;
+        Some((ghost.head?, ghost.pushed?, ghost.hidden))
+    }
+
+    /// What a tool for tracks shows instead of the board as it is.
+    pub(crate) fn ghost(&self) -> Option<Ghost<'_>> {
+        let d = self.drawing.as_ref()?;
+        if let Some(t) = &d.laying {
+            let laid = t.laid.as_ref();
+            let is_ok = laid.is_none_or(|l| l.is_ok);
+            let (head, pushed) = (laid.map(|l| &l.head), laid.map(|l| &l.pushed));
+            return Some(Ghost { head, pushed, hidden: &t.hidden, is_ok, is_on: t.is_on });
+        }
+        d.matching.as_ref().map(Matching::ghost)
     }
 
     /// Takes up the tool. If it is in use already, it starts a track where the pointer is, or
@@ -326,13 +351,16 @@ impl App {
         let Some(t) = self.drawing.as_mut().and_then(|d| d.laying.as_mut()) else { return };
         let settings = self.habits.ways.settings();
         let how = How { settings, wish: t.wish, lines: t.lines };
-        let new = || Lane::new(doc.board.clone(), how, self.wake.clone());
+        let new = || Lane::route(doc.board.clone(), how, self.wake.clone());
         t.lane.get_or_insert_with(new).ask(ask);
     }
 
     /// The pointer as the router needs it.
     fn aim(&self, p: Point) -> Option<Pointer> {
-        let layer = self.laying().map_or(Layer::F_CU, |t| t.layer);
+        self.pointer_on(self.laying().map_or(Layer::F_CU, |t| t.layer), p)
+    }
+
+    pub(crate) fn pointer_on(&self, layer: Layer, p: Point) -> Option<Pointer> {
         let doc = self.doc.as_ref()?;
         let mut shown = LayerSet::EMPTY;
         for l in doc.layers.iter().filter(|r| r.visible).filter_map(|r| r.layer()) {
@@ -471,7 +499,7 @@ impl App {
     fn hear_once(&mut self, until: Instant) -> bool {
         let Some(lane) = self.laying_mut().and_then(|t| t.lane.as_mut()) else { return false };
         match lane.hear(until) {
-            Ok(News::Now(a)) => self.take_answer(a),
+            Ok(News::Now(a, _)) => self.take_answer(a),
             Ok(News::Done(changes, _)) => self.put_track(&changes),
             Err(RecvTimeoutError::Timeout) => return false,
             Err(RecvTimeoutError::Disconnected) => {
