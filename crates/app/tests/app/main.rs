@@ -31,6 +31,7 @@ mod noise;
 mod number;
 mod old;
 mod origin;
+mod packs;
 mod parts;
 mod person;
 mod power;

@@ -357,6 +357,7 @@ impl App {
         }
         // Read with the new parts next time.
         self.shelves.forget();
+        self.read_packs();
         self.chooser = None;
         self.finish_new_part(outcome.is_ok());
         match outcome {

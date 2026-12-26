@@ -75,6 +75,8 @@ pub enum Event {
     Create(PathBuf),
     /// The script gets this file.
     SaveScript(PathBuf),
+    /// Where the pack of parts goes.
+    SavePack(PathBuf),
     /// The graphics cards of this computer.
     Cards(Vec<crate::prefs::Card>),
     LostFocus,

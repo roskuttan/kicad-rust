@@ -74,6 +74,7 @@ mod page_change;
 mod page_facts;
 pub mod pages;
 mod panels;
+mod packs;
 mod parts;
 mod plans;
 mod plot;

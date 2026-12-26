@@ -122,6 +122,8 @@ pub enum Request {
     ChooseFolder,
     /// Wants a file for a script, as `Event::SaveScript`. With a folder and a name to start with.
     NameScript(Option<PathBuf>, String),
+    /// Wants a file for a pack of parts, as `Event::SavePack`. With a name to start with.
+    NamePack(String),
     /// `App::scripts` is to be written down.
     KeepScripts,
     /// `App::kept` is another now.
@@ -176,6 +178,7 @@ commands! {
     Pointer "Select and move" "Esc",
     Part "Place a part" "A",
     AddParts "Add downloaded parts…" "",
+    Packs "Your parts and packs" "",
     Bring "Bring over a folder from another program…" "",
     Print "Print or export a PDF" "Ctrl P",
     MakePart "Make a part from its datasheet…" "",
@@ -444,6 +447,7 @@ pub struct App {
     /// The colours of designs, which the preferences name.
     pub(crate) look: Arc<Look>,
     pub(crate) colors: Option<Colors>,
+    pub(crate) packs: Option<crate::packs::Packs>,
     pub color_places: crate::colors::Places,
     /// The graphics cards, once they were looked for.
     pub(crate) cards: Option<Vec<Card>>,
@@ -581,6 +585,7 @@ impl App {
             prefs_open: false,
             look: Arc::new(Look::dark()),
             colors: None,
+            packs: None,
             color_places: Default::default(),
             cards: None,
             compute: Compute::new(Choice::default()),
@@ -1114,6 +1119,7 @@ impl App {
             Command::What => self.ask_what(),
             Command::Guide => self.guide_or_not(),
             Command::AddParts => self.choose_part_files(),
+            Command::Packs => self.open_packs(),
             Command::Bring => self.requests.push(Request::ChooseFolder),
             Command::MakePart => self.make_part(),
             Command::Script => self.script_or_not(),
@@ -1317,6 +1323,7 @@ impl App {
                 self.set_prefs(self.prefs.clone());
             }
             Event::SaveScript(file) => self.save_script(file, true),
+            Event::SavePack(file) => self.save_pack(file),
             Event::Cards(cards) => self.cards = Some(cards),
             Event::FileOver(over) => self.file_over = over,
             Event::File(path) => {
@@ -1382,6 +1389,7 @@ impl App {
             || self.naming.is_some()
             || self.prefs_open
             || self.colors.is_some()
+            || self.packs.is_some()
             || self.followed.is_some()
             || self.blocks.is_some()
             || self.variants.is_some()
@@ -1402,6 +1410,7 @@ impl App {
             || self.analyzer.is_typing()
             || self.wanted.is_typing()
             || self.signals.is_typing()
+            || self.packs.as_ref().is_some_and(|p| p.is_typing())
             || self.live.is_typing()
             || self.types_length()
             || self.types_size()
@@ -1422,6 +1431,7 @@ impl App {
         let query = query.or(self.variants.as_mut().map(|v| v.query_mut()));
         let query = query.or(self.new_part.line());
         let query = query.or(self.naming.as_mut().map(|n| n.line()));
+        let query = query.or(self.packs.as_mut().and_then(|p| p.line()));
         let script = self.scripts.line();
         let Some(line) = query.or(typing).or(words).or(script) else {
             return;
@@ -1449,6 +1459,7 @@ impl App {
             || self.printing.is_some();
         let is_window = self.prefs_open
             || self.colors.is_some()
+            || self.packs.is_some()
             || self.adding.is_open()
             || self.bringing.is_some();
         let is_alone = asks || is_window || self.is_at_start();
@@ -1482,6 +1493,10 @@ impl App {
             || self.review.is_some()
             || self.making.is_some()
             || self.printing.is_some();
+        let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
+        if self.packs.is_some() && self.takes_text() && mods.command && clipboard {
+            return self.use_clipboard(key);
+        }
         if asks
             || self.adding.is_open()
             || self.bringing.is_some()
@@ -1490,11 +1505,11 @@ impl App {
             || self.numbering.is_some()
             || self.prefs_open
             || self.colors.is_some()
+            || self.packs.is_some()
         {
             self.ui.input.keys.push(key);
             return;
         }
-        let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
         let types = self.power.is_typing() || self.live.is_typing();
         let types = types
             || self.types_length()
@@ -2158,6 +2173,7 @@ impl App {
         let own = own.chain(self.time_to_keep_work()).chain(self.time_to_lay());
         let own = own.chain(self.time_to_make()).chain(self.time_to_compare());
         let own = own.chain(self.time_to_film()).chain(self.time_to_analyze());
+        let own = own.chain(self.time_to_read_packs());
         notice.into_iter().chain(own).chain(self.time_to_follow()).reduce(f64::min)
     }
 }
