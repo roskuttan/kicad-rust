@@ -567,7 +567,7 @@ impl App {
             Act::RouteAll => ("Route all", Command::Route),
             Act::Make => ("Make the files", Command::Make),
             Act::PlaceAll => ("Place all parts", Command::Arrange),
-            Act::Check => ("Show the list", Command::Check),
+            Act::Check => ("Check the board", Command::Check),
             Act::Tip(_) => return None,
         })
     }

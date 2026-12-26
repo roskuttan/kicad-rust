@@ -242,6 +242,7 @@ impl App {
         if self.power.open && self.live.open {
             self.plug_in_or_not();
         }
+        self.wanted.open &= !self.power.open;
         if self.power.open && self.analyzer.open {
             self.analyzer_or_not();
         }

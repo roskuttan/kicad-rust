@@ -19,6 +19,7 @@ use crate::film::Watched;
 use crate::gpu::{Frame, Grid, Part, Sample, Stage};
 use crate::guide::Guide;
 use crate::input::{Button, Cursor, Event, Key, Mods};
+use crate::jobs::Jobs;
 use crate::keep::Noted;
 use crate::kept::Kept;
 use crate::lay::Layouts;
@@ -52,6 +53,7 @@ use crate::theme;
 use crate::ui::{Area, Ui};
 use crate::update::Review;
 use crate::variants::Variants;
+use crate::wanted::Wanted;
 use crate::whole::Whole;
 use ecad_board::{Board, Layer, NetId};
 use ecad_compute::{Choice, Compute};
@@ -223,10 +225,11 @@ commands! {
     Blocks "Make or place a block" "Shift B",
     Variants "Choose or make a variant" "Shift V",
     Update "Update the board from the schematic" "F8",
-    Whole "Make the whole board from the schematic" "Shift F8",
+    Whole "Place and route in one go" "Shift F8",
     Compare "Compare with smaller, cheaper and cooler boards" "Alt F8",
     Arrange "Place all parts, or the selected ones" "Shift M",
     Route "Route all connections" "Shift W",
+    Wanted "Say what I want of the tracks" "I",
     Fill "Fill all copper areas again" "B",
     Make "Make the files for the board house" "Ctrl M",
     NextLoose "Go to the next open connection" "J",
@@ -261,11 +264,8 @@ impl Command {
         use Command::*;
         matches!(self, Lock | Keep | Front | Back | Copper | Default | OnFront | OnBack | Outline)
             || matches!(self, Zone | Line | Arc | Rectangle | Circle | Polygon | BoardText)
-            || matches!(
-                self,
-                Track | Pair | Lengths | Route | Arrange | NextLoose | Loose | Make | Fill
-            )
-            || matches!(self, Simulate | Live | Analyzer)
+            || matches!(self, Track | Pair | Lengths | Route | NextLoose | Loose | Make | Fill)
+            || matches!(self, Simulate | Live | Analyzer | Wanted)
     }
 
     pub(crate) fn is_for_schematic(self) -> bool {
@@ -312,7 +312,7 @@ impl Command {
     }
 
     /// Whether it leaves the design as it is, so that it can be used where one only looks.
-    fn only_looks(self) -> bool {
+    pub(crate) fn only_looks(self) -> bool {
         use Command::*;
         let views = matches!(self, Fit | Flip | Front | Back | Copper | Default | Space | Switch)
             || matches!(self, ZoomToSelection | Closer | Further | OnFront | OnBack | Panels)
@@ -457,6 +457,8 @@ pub struct App {
     pub(crate) repairs: Repairs,
     pub power: Power,
     pub(crate) analyzer: Analyzer,
+    pub(crate) wanted: Wanted,
+    pub(crate) jobs: Jobs,
     pub live: Live,
     pub(crate) numbering: Option<Numbering>,
     pub(crate) naming: Option<crate::naming::Naming>,
@@ -579,6 +581,8 @@ impl App {
             repairs: Repairs::default(),
             power: Power::default(),
             analyzer: Analyzer::default(),
+            wanted: Wanted::default(),
+            jobs: Jobs::default(),
             live: Live::default(),
             numbering: None,
             naming: None,
@@ -740,6 +744,7 @@ impl App {
         self.forget_checks();
         self.forget_power();
         self.forget_analyzer();
+        self.forget_wanted();
         self.forget_live();
         self.saving = None;
         self.auto = Auto::default();
@@ -1043,7 +1048,7 @@ impl App {
             Command::Look => self.look_or_not(),
             Command::Switch => self.switch(),
             Command::Update => {
-                self.whole.wanted = false;
+                (self.whole.wanted, self.whole.only_places) = (false, false);
                 self.review_update();
             }
             Command::Whole => self.make_whole(),
@@ -1067,13 +1072,15 @@ impl App {
                 if self.checks.open && self.analyzer.open {
                     self.analyzer_or_not();
                 }
+                self.wanted.open &= !self.checks.open;
             }
             Command::Simulate => self.power_up_or_not(),
             Command::Live => self.plug_in_or_not(),
             Command::Analyzer => self.analyzer_or_not(),
+            Command::Wanted => self.wanted_or_not(),
             Command::Fill => self.fill_copper(),
             Command::Route => self.route_all(),
-            Command::Arrange => self.place_all(),
+            Command::Arrange => self.place_from_anywhere(),
             Command::Panels => self.panels = !self.panels,
             Command::NextLoose => self.next_loose(),
             Command::Loose => self.loose = !self.loose,
@@ -1328,6 +1335,7 @@ impl App {
         self.palette.is_some()
             || self.question.is_some()
             || self.menu.is_some()
+            || self.jobs.open.is_some()
             || self.review.is_some()
             || self.making.is_some()
             || self.printing.is_some()
@@ -1356,6 +1364,7 @@ impl App {
             || self.scripts.has_focus()
             || self.power.is_typing()
             || self.analyzer.is_typing()
+            || self.wanted.is_typing()
             || self.live.is_typing()
             || self.types_length()
             || self.types_size()
@@ -1446,7 +1455,11 @@ impl App {
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
         let types = self.power.is_typing() || self.live.is_typing();
-        let types = types || self.types_length() || self.types_size() || self.analyzer.is_typing();
+        let types = types
+            || self.types_length()
+            || self.types_size()
+            || self.analyzer.is_typing()
+            || self.wanted.is_typing();
         let is_for_words = clipboard || !matches!(key, Key::Letter(l) if l != 'a');
         if types && self.palette.is_none() && (!mods.command || is_for_words) {
             return self.ui.input.keys.push(key);
@@ -1496,6 +1509,13 @@ impl App {
                 self.ui.input.keys.push(key);
             }
             return;
+        }
+        if self.jobs.open.is_some() {
+            use Key::{Down, Enter, Escape, Left, Right, Up};
+            if matches!(key, Up | Down | Left | Right | Enter | Escape) {
+                return self.ui.input.keys.push(key);
+            }
+            self.open_job(None);
         }
         if key == Key::Escape && self.stop_asking() {
             return;
@@ -1551,6 +1571,7 @@ impl App {
             (_, Key::Letter('d')) if mods.shift => Command::Arc,
             (_, Key::Letter('p')) if mods.shift => Command::Footprint,
             (_, Key::Letter('p')) if !self.on_schematic() => Command::Zone,
+            (_, Key::Letter('i')) if !self.on_schematic() => Command::Wanted,
             (_, Key::Letter('o')) if self.on_schematic() => Command::Fields,
             (_, Key::Letter('o')) => Command::Outline,
             (_, Key::Letter('d')) => Command::Line,
