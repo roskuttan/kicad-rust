@@ -5,12 +5,14 @@ use crate::app::{App, Command, Request};
 use crate::document::{Document, Target};
 use crate::guide_view::Marks;
 use crate::icons::Icon;
+use crate::input::Key;
+use crate::line::Line;
 use crate::plot::{self, Plot};
 use crate::smith::{Shown, Trace, smith};
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
 use ecad_advice::Advisor;
-use ecad_antenna::{Band, Found, Model, Options, find};
+use ecad_antenna::{Band, Coil, Found, Model, NFC, Options, coils, find};
 use ecad_board::{Board, NetId};
 use ecad_channel::SURFACE;
 use ecad_geom::Pt;
@@ -19,7 +21,7 @@ use ecad_roles::PadRef;
 use ecad_rules::Rules;
 use ecad_scene::{Ink, Source, Surface};
 use ecad_shape::Places;
-use ecad_vna::{Advice, Load, OFF, Part, Radio, as_measured, radio, way};
+use ecad_vna::{Advice, Load, Need, OFF, Part, Radio, Tuning, as_measured, radio, way};
 use ecad_wave::dense::Square;
 use ecad_wave::touchstone::{impedance, ports_by_name};
 use ecad_wave::{Complex, Touchstone};
@@ -35,9 +37,11 @@ const GAP: f32 = 7.0;
 const FAIR: f64 = 0.75;
 /// The band if nothing tells which one is meant.
 const USUAL: [f64; 2] = [2400e6, 2483.5e6];
-/// Below that an antenna is a coil, which is not calculated.
+/// Below that an antenna is a coil, and its band can't be chosen.
 const LEAST: f64 = 100e6;
 const COUNT: usize = 401;
+/// The room for the capacitor of a chip.
+const FIELD: f32 = 76.0;
 /// Short names of the bands that can be chosen, in the order of [`Band::all`].
 const BANDS: [&str; 6] = ["433", "868", "GPS", "2.4 GHz", "5 GHz", "UWB"];
 
@@ -49,10 +53,15 @@ pub(crate) enum Place {
     Way(PadRef, Option<PadRef>),
 }
 
+enum What {
+    Radio(Found),
+    Coil(Box<Coil>),
+}
+
 struct Antenna {
     name: String,
-    found: Found,
-    net: NetId,
+    what: What,
+    nets: [NetId; 2],
     part: Option<u32>,
     /// Where it is joined, and what it is for.
     at: Pt,
@@ -67,6 +76,8 @@ struct Known {
 }
 
 struct Answer {
+    /// What comes back is read as the ohms between the ends of a coil.
+    is_coil: bool,
     band: Option<[f64; 2]>,
     now: Trace,
     better: Option<Trace>,
@@ -123,6 +134,9 @@ pub(crate) struct Analyzer {
     maker: Option<(Place, File)>,
     /// What a person says an antenna is for, by its name.
     bands: Vec<(String, Band)>,
+    /// What the chip of a coil brings, in farads, by the name of the coil, and while it is typed.
+    chips: Vec<(String, f64)>,
+    typing: Option<(String, Line)>,
     /// The next file is that of the maker.
     asks_maker: bool,
     /// The frequency under the pointer.
@@ -156,6 +170,22 @@ impl Known {
             Some(a) => a.again(&board, &rules),
             None => Advisor::new(&board, &rules),
         };
+        let own_coils = coils(&advisor, &board);
+        let nets: Vec<NetId> = own_coils.iter().flat_map(|c| c.nets).collect();
+        let name_of_net = |net: NetId| board.nets[net.0 as usize].trim_start_matches('/');
+        let wound = own_coils.into_iter().map(|c| {
+            let start = c.ends[0];
+            let f = &board.footprints[start.part as usize];
+            let is_part = c.nets[0] != c.nets[1];
+            Antenna {
+                name: format!("Coil at {} on {}", f.reference(), name_of_net(c.nets[0])),
+                nets: c.nets,
+                part: is_part.then_some(start.part),
+                at: f.pads[start.pad as usize].position,
+                band: Some(NFC),
+                what: What::Coil(Box::new(c)),
+            }
+        });
         let antennas = find(&advisor, &board).into_iter().filter_map(|found| {
             let (net, part, at, band) = match &found {
                 Found::Copper(a) => (a.net, a.part, a.start().at, a.band),
@@ -168,12 +198,16 @@ impl Known {
                     (net, Some(part), at, band.or_else(|| Band::of(&[&f.lib_id, value])))
                 }
             };
+            if nets.contains(&net) {
+                return None;
+            }
             let part_name = part.map(|p| board.footprints[p as usize].reference().to_owned());
-            let on = board.nets[net.0 as usize].trim_start_matches('/');
+            let on = name_of_net(net);
             let name = part_name.unwrap_or_else(|| "Antenna of tracks".to_owned());
-            Some(Antenna { name: format!("{name} on {on}"), found, net, part, at, band })
+            let name = format!("{name} on {on}");
+            Some(Antenna { name, what: What::Radio(found), nets: [net; 2], part, at, band })
         });
-        let antennas = antennas.collect();
+        let antennas = antennas.chain(wound).collect();
         Known { board, advisor, antennas }
     }
 
@@ -222,7 +256,7 @@ impl Known {
             },
         );
         let is_its =
-            |a: &&Antenna| part.is_some() && a.part == part || net != NetId::NONE && a.net == net;
+            |a: &&Antenna| part.is_some() && a.part == part || net != NetId::NONE && a.nets.contains(&net);
         let own = self.antennas.iter().find(is_its).map(|a| Place::Antenna(a.name.clone()));
         own.or_else(|| Some(Place::Way(*pads.first()?, None)))
     }
@@ -230,7 +264,7 @@ impl Known {
     /// Whether it takes many seconds.
     fn is_slow(&self, place: &Place) -> bool {
         let Place::Antenna(name) = place else { return false };
-        self.antenna(name).is_some_and(|a| matches!(a.found, Found::Copper(_)))
+        self.antenna(name).is_some_and(|a| matches!(a.what, What::Radio(Found::Copper(_))))
     }
 
     fn measure(
@@ -238,20 +272,73 @@ impl Known {
         place: &Place,
         maker: Option<&Touchstone>,
         band: Option<Band>,
+        chip: Option<f64>,
         stop: &AtomicBool,
     ) -> Result<Answer, String> {
         match place {
             Place::Antenna(name) => {
                 let a = self.antenna(name).ok_or("it is not on the board any more")?;
-                self.radiates(a, maker, band.or(a.band), stop)
+                match &a.what {
+                    What::Radio(found) => {
+                        self.radiates(found, maker, band.or(a.band), stop)
+                    }
+                    What::Coil(c) => Ok(self.rings(c, chip)),
+                }
             }
             Place::Way(from, to) => self.leads(*from, *to),
         }
     }
 
+    fn rings(&self, coil: &Coil, chip: Option<f64>) -> Answer {
+        let of = Tuning::of(&self.advisor, &self.board, coil, None);
+        let trace = |more: f64| Trace::of(&of.seen(more), 0);
+        let (copper, wanted) = (of.about_copper(), of.about_wanted());
+        let mut said = vec![format!("{}.", of.name), of.about_coil()];
+        let mut after = Vec::new();
+        let (head, better) = match chip {
+            Some(c) => {
+                after.push(wanted);
+                let need = of.need(c);
+                let better = match need {
+                    Need::More(v) => Some(trace(c + v)),
+                    _ => None,
+                };
+                ((of.about_need(c), need == Need::Nothing), better)
+            }
+            None => {
+                let words = "Its chip has a capacitor inside. Type it above, from the data sheet, and the rest is told.";
+                after.push(words.to_owned());
+                ((wanted, true), Some(trace(of.missing())))
+            }
+        };
+        // Nothing else helps as long as copper is in the way.
+        let head = match copper {
+            Some(words) if of.is_spoiled() => {
+                after.insert(0, head.0);
+                (words, false)
+            }
+            words => {
+                said.extend(words);
+                head
+            }
+        };
+        Answer {
+            is_coil: true,
+            band: None,
+            now: trace(chip.unwrap_or(0.0)),
+            better,
+            through: None,
+            head,
+            said,
+            fixes: Vec::new(),
+            after,
+            sure: vec![Tuning::how_sure()],
+        }
+    }
+
     fn radiates(
         &self,
-        a: &Antenna,
+        found: &Found,
         maker: Option<&Touchstone>,
         band: Option<Band>,
         stop: &AtomicBool,
@@ -259,7 +346,7 @@ impl Known {
         let known = band.map(|b| [b.from, b.to]);
         let band = known.unwrap_or(USUAL);
         if band[0] < LEAST {
-            return Err("coils for NFC are not calculated yet".to_owned());
+            return Err("a coil for NFC is joined here. Open the coil's own board to see what it is, and which capacitor tunes it. A line this short does nothing at 13.56 MHz".to_owned());
         }
         let mut said = Vec::new();
         let range = format!("{:.0} to {:.1} MHz", band[0] / 1e6, band[1] / 1e6);
@@ -269,7 +356,7 @@ impl Known {
                 "For {range}, which is a guess: no name says what it is for. Pick another above."
             ),
         });
-        let (load, seen, sure) = match &a.found {
+        let (load, seen, sure) = match found {
             Found::Copper(copper) => {
                 let middle = (band[0] * band[1]).sqrt();
                 let (from, to) = (0.6 * middle, 1.5 * middle);
@@ -322,7 +409,7 @@ impl Known {
             hertz: on.fit.hertz.clone(),
             back: (0..on.fit.hertz.len()).map(|i| on.fit.at(i, &on.spots, parts).1).collect(),
         };
-        let is_copper = matches!(a.found, Found::Copper(_));
+        let is_copper = matches!(found, Found::Copper(_));
         let own = Trace {
             hertz: seen.hertz.clone(),
             back: seen.values.iter().map(|s| s.at(0, 0)).collect(),
@@ -336,7 +423,8 @@ impl Known {
         let (fixes, after) = self.advised(&on);
         let better = (on.best != on.now && !fixes.is_empty()).then(|| with(&on.best.parts));
         let head = (head, on.now.least >= FAIR);
-        Ok(Answer { band: Some(band), now, better, through: None, head, said, fixes, after, sure })
+        let (is_coil, band) = (false, Some(band));
+        Ok(Answer { is_coil, band, now, better, through: None, head, said, fixes, after, sure })
     }
 
     fn advised(&self, on: &Radio) -> (Vec<(Option<u32>, String)>, Vec<String>) {
@@ -399,7 +487,8 @@ impl Known {
         }
         let now = Trace { hertz, back };
         let (fixes, after) = Default::default();
-        Ok(Answer { band: None, now, better: None, through, head, said, fixes, after, sure })
+        let (is_coil, band, better) = (false, None, None);
+        Ok(Answer { is_coil, band, now, better, through, head, said, fixes, after, sure })
     }
 }
 
@@ -407,8 +496,15 @@ pub(crate) fn decibels(v: Complex) -> f64 {
     20.0 * v.magnitude().max(1e-6).log10()
 }
 
+/// A number without zeros that say nothing.
+fn plain(v: f64) -> String {
+    let words = format!("{v:.2}");
+    words.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
 fn giga(hertz: f64) -> String {
     match hertz {
+        f if f < 1e8 => format!("{:.2} MHz", f / 1e6),
         f if f < 1e9 => format!("{:.0} MHz", f / 1e6),
         f => format!("{:.2} GHz", f / 1e9),
     }
@@ -431,6 +527,74 @@ impl Analyzer {
     fn band(&self, place: &Place) -> Option<Band> {
         let Place::Antenna(name) = place else { return None };
         self.bands.iter().find(|b| b.0 == *name).map(|b| b.1)
+    }
+
+    pub(crate) fn is_typing(&self) -> bool {
+        self.open && self.typing.is_some()
+    }
+
+    /// Takes the capacitor of a chip as it was typed. Nothing means that it is not known.
+    fn settle(&mut self) {
+        let Some((name, line)) = self.typing.take() else { return };
+        let words = line.text().trim().replace(',', ".");
+        let bare = words.trim_end_matches(|c: char| !c.is_ascii_digit());
+        self.chips.retain(|c| c.0 != name);
+        if let Some(v) = bare.parse::<f64>().ok().filter(|v| (0.0..1e5).contains(v)) {
+            self.chips.push((name.clone(), v * 1e-12));
+        }
+        self.forget(&Place::Antenna(name));
+    }
+
+    fn hear(&mut self, ui: &mut Ui) {
+        if self.typing.is_none() || ui.blocked {
+            return;
+        }
+        let typed = std::mem::take(&mut ui.input.text);
+        if let Some((_, line)) = self.typing.as_mut().filter(|_| !typed.is_empty()) {
+            line.insert(&typed);
+        }
+        for key in std::mem::take(&mut ui.input.keys) {
+            match (key, &mut self.typing) {
+                (Key::Escape, _) => self.typing = None,
+                (Key::Enter | Key::Tab, _) => self.settle(),
+                (key, Some((_, line))) => {
+                    line.key(key, ui.input.mods);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn chip(&self, name: &str) -> Option<f64> {
+        self.chips.iter().find(|c| c.0 == name).map(|c| c.1)
+    }
+
+    /// The capacitor inside the chip of a coil, which can be typed over.
+    fn chip_field(&mut self, ui: &mut Ui, mut row: Area, name: &str) {
+        let field = row.cut_right(FIELD);
+        let body = text(theme::BODY, theme::TEXT);
+        ui.text(row, Side::Left, "Capacitor inside the chip", body);
+        let r = ui.sense(id("chip field"), field);
+        let is_now = self.typing.is_some();
+        let edge = if is_now { ui.light } else { theme::CONTROL };
+        ui.frame(field, theme::SMALL_RADIUS, theme::FIELD, edge);
+        let inner = field.inset(8.0, 0.0);
+        if let Some((_, line)) = &mut self.typing {
+            ui.typed(id("chip typed"), inner, line, 20.0, body);
+            // A click elsewhere is an answer, too.
+            if ui.input.pressed.is_some() && !r.hovered {
+                self.settle();
+            }
+            return;
+        }
+        let known = self.chip(name).map(|v| plain(v * 1e12));
+        match &known {
+            Some(v) => ui.text(inner, Side::Right, &format!("{v} pF"), body),
+            None => ui.text(inner, Side::Right, "? pF", text(theme::BODY, theme::QUIET)),
+        };
+        if r.clicked {
+            self.typing = Some((name.to_owned(), Line::new(known.unwrap_or_default())));
+        }
     }
 
     fn forget(&mut self, place: &Place) {
@@ -538,6 +702,10 @@ impl App {
         }
         let maker = of.maker.as_ref().filter(|m| m.0 == place).map(|m| m.1.values.clone());
         let band = of.band(&place);
+        let chip = match &place {
+            Place::Antenna(name) => of.chip(name),
+            Place::Way(..) => None,
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let (send, result) = channel();
         of.running = Some(Running {
@@ -550,7 +718,7 @@ impl App {
         let (compute, wake) = (self.compute.clone(), self.wake.clone());
         std::thread::spawn(move || {
             let answer =
-                compute.pool.install(|| known.measure(&place, maker.as_ref(), band, &stop));
+                compute.pool.install(|| known.measure(&place, maker.as_ref(), band, chip, &stop));
             if send.send(answer).is_ok() {
                 wake();
             }
@@ -696,6 +864,41 @@ fn better() -> Color {
     Color([r, g, b, 1.0]).on_panel()
 }
 
+/// The ohms between the ends of a coil over frequency. They are highest where it rings.
+fn ringing(ui: &mut Ui, at: Area, y: &mut f32, shown: &[Shown]) {
+    let line = |s: &Shown| -> Vec<[f64; 2]> {
+        let all = s.trace.hertz.iter().zip(&s.trace.back);
+        all.map(|(&f, &v)| [f, impedance(v, 50.0).magnitude()]).collect()
+    };
+    let Some(first) = shown.first() else { return };
+    let trace = line(first);
+    let (Some(&[from, _]), Some(&[to, _])) = (trace.first(), trace.last()) else { return };
+    let all = shown.iter().flat_map(line).filter(|p| (from..=to).contains(&p[0]));
+    let most = all.map(|p| p[1]).fold(1.0, f64::max);
+    let each = plot::step(most, 4.5);
+    let levels = (0..).map(|i| each * f64::from(i)).take_while(|v| *v <= 1.02 * most);
+    let along = plot::step(to - from, 5.0);
+    let places = (0..).map(|i| ((from / along).ceil() + f64::from(i)) * along);
+    let mut ticks: Vec<(f64, String)> =
+        places.take_while(|f| *f < to).map(|f| (f, plain(f / 1e6))).collect();
+    if let Some((_, words)) = ticks.last_mut() {
+        words.push_str(" MHz");
+    }
+    let plot = Plot {
+        words: "Ohms between its ends",
+        trace,
+        more: shown[1..].iter().map(|s| (line(s), s.color)).collect(),
+        band: Some([NFC.from, NFC.to]),
+        along: [from, to],
+        up: [0.0, 1.08 * most],
+        ticks,
+        levels: levels.map(|v| (v, format!("{v:.0}"), theme::PANEL_EDGE)).collect(),
+        limit: None,
+        dot: None,
+    };
+    plot.show(ui, at, y, |f, v| format!("{}: {v:.0} ohms", giga(f)));
+}
+
 /// A plot of decibels over frequency. Gives the frequency under the pointer.
 fn curve(
     ui: &mut Ui,
@@ -764,14 +967,15 @@ impl Analyzer {
         ui.text(top, Side::Left, "Network analyzer", text(theme::BODY, theme::TEXT).semibold());
         let (body, small) = (text(theme::BODY, theme::TEXT), text(theme::SMALL, theme::QUIET));
         let mut here = None;
-        let of = &*self;
+        self.hear(ui);
+        let of = &mut *self;
         ui.scrolled("analyzer", rest, |ui, at| {
             let mut y = at.y;
             let inner = |y: f32| Area::new(at.x + 14.0, y, at.w - 28.0, 1e4);
             let says = |ui: &mut Ui, y: &mut f32, words: &str| {
                 *y += ui.paragraph(inner(*y), words, STEP, small) + GAP;
             };
-            let Some(known) = &of.known else {
+            let Some(known) = of.known.clone() else {
                 says(ui, &mut y, "Looking for antennas on the board.");
                 return y - at.y;
             };
@@ -799,7 +1003,7 @@ impl Analyzer {
             if others && !known.antennas.is_empty() {
                 y += GAP;
             }
-            let Some(picked) = &of.picked else {
+            let Some(picked) = &of.picked.clone() else {
                 says(ui, &mut y, "There is no antenna on this board. A module that has its own was measured by its maker. Keep its end free of copper.");
                 says(ui, &mut y, "Click a pad to see what comes back there, and a second one with Shift for what gets through.");
                 return y - at.y;
@@ -807,10 +1011,17 @@ impl Analyzer {
             let title = Area { h: 24.0, ..inner(y) };
             ui.text(title, Side::Left, &known.title(picked), text(theme::TITLE, theme::TEXT).semibold());
             y += 28.0;
-            if let Some(a) = match picked {
+            let own = match picked {
                 Place::Antenna(name) => known.antenna(name),
                 Place::Way(..) => None,
-            } {
+            };
+            let coil = own.filter(|a| matches!(a.what, What::Coil(_)));
+            if let Some(a) = coil {
+                of.chip_field(ui, Area { h: theme::BUTTON, ..inner(y) }, &a.name);
+                y += theme::BUTTON + GAP;
+            }
+            let of = &*of;
+            if let Some(a) = own.filter(|_| coil.is_none()) {
                 let now = of.band(picked).or(a.band).map_or(USUAL[0], |b| b.from);
                 let bands = Band::all().into_iter().filter(|b| b.from >= LEAST);
                 let mut row = Area { h: theme::BUTTON, ..inner(y) };
@@ -870,7 +1081,12 @@ impl Analyzer {
             let light = better();
             shown.extend(answer.better.iter().map(|trace| Shown { trace, color: light, is_dots: false }));
             shown.extend(measured.iter().map(|trace| Shown { trace, color: theme::QUIET, is_dots: true }));
-            here = curve(ui, screen, &mut y, ("Comes back", true), &shown, answer.band).or(here);
+            if answer.is_coil {
+                ringing(ui, screen, &mut y, &shown);
+            } else {
+                let words = ("Comes back", true);
+                here = curve(ui, screen, &mut y, words, &shown, answer.band).or(here);
+            }
             let key = |ui: &mut Ui, y: &mut f32, color: Color, words: &str| {
                 let mut row = Area { h: STEP, ..inner(*y) };
                 *y += STEP;
@@ -881,7 +1097,11 @@ impl Analyzer {
             if shown.len() > 1 {
                 key(ui, &mut y, theme::TEXT, "Now");
                 if answer.better.is_some() {
-                    key(ui, &mut y, light, "With the parts below");
+                    let words = match answer.is_coil {
+                        true => "With the right capacitor",
+                        false => "With the parts below",
+                    };
+                    key(ui, &mut y, light, words);
                 }
                 if let Some(m) = &of.measured {
                     key(ui, &mut y, theme::QUIET, &format!("Measured, {}", m.name));
@@ -910,6 +1130,7 @@ impl Analyzer {
             y += if answer.fixes.is_empty() { 0.0 } else { GAP };
             answer.after.iter().for_each(|w| says(ui, &mut y, w));
 
+            if !answer.is_coil {
             let side = (at.w - 60.0).min(230.0);
             let round = Area::new(at.x + (at.w - side) / 2.0, y + 4.0, side, side);
             let place = here.or(of.here).filter(|_| here.is_some());
@@ -924,6 +1145,7 @@ impl Analyzer {
                 None => "Impedance in ohms. The middle is a perfect match.".to_owned(),
             };
             says(ui, &mut y, &words);
+            }
 
             if !answer.sure.is_empty() {
                 ui.text(Area { h: 22.0, ..inner(y) }, Side::Left, "How sure this is", body.semibold());
@@ -946,7 +1168,7 @@ impl Analyzer {
                     });
                 }
             };
-            let is_bought = matches!(picked, Place::Antenna(_)) && !known.is_slow(picked);
+            let is_bought = own.is_some() && coil.is_none() && !known.is_slow(picked);
             if is_bought {
                 file(ui, &mut y, of.maker.as_ref().is_some_and(|m| m.0 == *picked), true);
             }

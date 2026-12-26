@@ -2,7 +2,7 @@
 
 use crate::person::Person;
 use ecad_app::document::Document;
-use ecad_app::input::{Event, Key, Mods};
+use ecad_app::input::{Button, Event, Key, Mods};
 use ecad_board::Board;
 
 #[allow(dead_code)]
@@ -114,4 +114,57 @@ fn a_copper_antenna_is_kept_until_asked_again() {
     assert!(p.app.is_analysis_old());
     assert_eq!(p.app.analyzed().unwrap().1, head);
     assert!(head.contains("% of the power gets into it"), "{head}");
+}
+
+/// Four turns of track between two pads of a chip.
+fn coil() -> Person {
+    let (mut at, mut tracks) = ([10.0, 10.0], String::new());
+    for i in 0..4 {
+        let t = f64::from(i);
+        let around = [
+            [40.0 - t, 10.0 + t],
+            [40.0 - t, 40.0 - t],
+            [10.0 + t, 40.0 - t],
+            [10.0 + t, 11.0 + t],
+        ];
+        for to in around {
+            tracks += &format!(
+                r#"(segment (start {} {}) (end {} {}) (width 0.5) (layer "F.Cu") (net "/NFC"))"#,
+                at[0], at[1], to[0], to[1]
+            );
+            at = to;
+        }
+    }
+    let text = format!(
+        r#"(kicad_pcb (version 20260206) (generator "x") (general (thickness 1.6))
+        (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+        (gr_rect (start 0 0) (end 50 50) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts"))
+        (footprint "x:U1" (layer "F.Cu") (at 0 0) (property "Reference" "U1" (at 0 0) (layer "F.SilkS"))
+            (property "Value" "NT3H2111" (at 0 0) (layer "F.Fab"))
+            (pad "1" thru_hole circle (at 10 10) (size 0.8 0.8) (drill 0.3) (layers "*.Cu") (net "/NFC"))
+            (pad "2" thru_hole circle (at {} {}) (size 0.8 0.8) (drill 0.3) (layers "*.Cu") (net "/NFC")))
+        {tracks})"#,
+        at[0], at[1]
+    );
+    Person::at(Document::new("a.kicad_pcb".into(), Board::parse(text).unwrap()))
+}
+
+#[test]
+fn a_coil_is_tuned_to_its_chip() {
+    let mut p = coil();
+    p.presses(Key::F(12));
+    let (head, _) = p.waits_for("Coil at U1 on NFC");
+    assert!(head.starts_with("To ring at 13.56 MHz it wants 14"), "{head}");
+    // The field for the capacitor of the chip is in the panel, below the title.
+    let at = [380.0, 122.0];
+    for (typed, wanted) in [("50", "With 50 pF in the chip, fit 9"), ("300", "too many turns")] {
+        for e in [Event::Pointer(at), Event::Press(Button::Left), Event::Release(Button::Left)] {
+            p.does(e);
+        }
+        p.wait(0.1);
+        p.types(typed);
+        p.presses(Key::Enter);
+        let is_so = |p: &Person| p.app.analyzed().is_some_and(|a| a.1.contains(wanted));
+        p.waits_until(wanted, is_so);
+    }
 }

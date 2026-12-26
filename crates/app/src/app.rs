@@ -1354,6 +1354,7 @@ impl App {
             || self.asks_for_words()
             || self.scripts.has_focus()
             || self.power.is_typing()
+            || self.analyzer.is_typing()
             || self.live.is_typing()
             || self.types_length()
             || self.types_size()
@@ -1444,7 +1445,7 @@ impl App {
         }
         let clipboard = matches!(key, Key::Letter('c' | 'v' | 'x'));
         let types = self.power.is_typing() || self.live.is_typing();
-        let types = types || self.types_length() || self.types_size();
+        let types = types || self.types_length() || self.types_size() || self.analyzer.is_typing();
         let is_for_words = clipboard || !matches!(key, Key::Letter(l) if l != 'a');
         if types && self.palette.is_none() && (!mods.command || is_for_words) {
             return self.ui.input.keys.push(key);
