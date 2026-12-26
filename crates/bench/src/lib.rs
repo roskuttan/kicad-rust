@@ -50,7 +50,7 @@ pub use element::{Curve, Does, Element, End};
 pub use input::Input;
 pub use ecad_mcu::{Firmware, read as read_firmware};
 pub use live::{
-    Doing, Drive, Edge, Feel, Hand, Light, Likeness, Live, Loose, Mark, Processor, Screen, Told, Touch, Trace,
+    Doing, Drive, Edge, Feel, Hand, Light, Likeness, Live, Loose, Mark, Processor, Screen, Told, Touch, Trace, work_of,
     is_program, programs_near,
 };
 pub use noise::{ABOVE, Hum, Noise, Quiet, Ripple};

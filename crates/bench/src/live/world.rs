@@ -157,6 +157,8 @@ pub(crate) struct World {
     is_fresh: bool,
     /// The nodes that webs hang on.
     rails: Arc<Vec<usize>>,
+    /// Their voltages when all webs were last worked out.
+    then: Arc<Vec<f64>>,
     /// Webs where something was switched just now.
     stirred: Vec<usize>,
     /// For the circuit.
@@ -208,6 +210,7 @@ impl World {
             around: Arc::new(vec![0.0; nodes]),
             is_fresh: true,
             rails: Arc::default(),
+            then: Arc::default(),
             stirred: Vec::new(),
             changes: Vec::new(),
             news: f64::INFINITY,
@@ -256,8 +259,10 @@ impl World {
             Far::Node(node, _) => Some(node),
             Far::Own(_) => None,
         }));
+        rails.extend(self.webs.iter().flat_map(Web::hangs_on));
         rails.sort_unstable();
         rails.dedup();
+        self.then = Arc::new(vec![0.0; rails.len()]);
         (self.seen_by, self.rails) = (Arc::new(seen_by), Arc::new(rails));
     }
 
@@ -525,8 +530,8 @@ impl World {
     }
 
     fn has_moved(&self, now: &[f64]) -> bool {
-        self.rails.iter().any(|&n| {
-            let (old, new) = (self.around[n], now[n]);
+        self.rails.iter().zip(&*self.then).any(|(&n, &old)| {
+            let new = now[n];
             (old - new).abs() > MOVED * old.abs().max(new.abs()).max(0.5)
         })
     }
@@ -535,6 +540,10 @@ impl World {
     fn join(&mut self, volts: &[f64]) {
         if self.has_moved(volts) {
             self.stirred = (0..self.webs.len()).collect();
+            let rails = self.rails.clone();
+            let then = Arc::make_mut(&mut self.then);
+            then.clear();
+            then.extend(rails.iter().map(|&n| volts[n]));
         }
         let around = Arc::make_mut(&mut self.around);
         around.clear();

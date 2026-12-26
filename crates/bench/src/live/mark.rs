@@ -52,6 +52,12 @@ pub(super) fn marks(plan: &Plan) -> Vec<Mark> {
             }
             _ if plan.works.contains(&part) => match kind {
                 Kind::Relay => (Likeness::Near, "switches at a usual voltage and speed".to_owned()),
+                _ if let Some(fit) = plan.wired.get(&part) => {
+                    let like = if fit.lacks.is_empty() { Likeness::Sheet } else { Likeness::Near };
+                    let takes = if has_current && chip.is_none() { "its own current is guessed" } else { "" };
+                    let all = [fit.lacks, takes].into_iter().filter(|s| !s.is_empty());
+                    (like, all.collect::<Vec<_>>().join(", "))
+                }
                 _ => (Likeness::Sheet, String::new()),
             },
             _ if is_out && !kind.is_mechanical() => (Likeness::Not, stand.says.clone()),

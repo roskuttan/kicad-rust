@@ -85,10 +85,29 @@ pub enum Does {
     },
     /// Inhibit, and the number of a way.
     Way,
+    /// Two inputs, one for the speed, and one that wakes it. Gives both sides of a motor.
+    Bridge,
+    /// The same with two inputs only, and one that wakes it. Both high is a brake, both low lets go.
+    Pair,
+    /// Two inputs. Both low is a brake, both high lets go.
+    Low,
+    /// Direction, on, and one that wakes it.
+    Phase,
+    /// Input, one for the speed, enable. High while its input is, else low as the second one says.
+    Chop,
+    /// Light, and whether there is a voltage the one way and the other. Once lit, it conducts until its
+    /// current ends. Two more tell that the voltage is too high to begin.
+    Triac,
+    /// Enable and both sides. Connects them while one of them is low.
+    Meet,
+    /// Enable and both sides, each of which follows the one that changed last.
+    Follow,
+    /// Whether the other side has power, and its input. High if it has none.
+    Across,
 }
 
 impl Does {
-    fn read(name: &str) -> Option<(Does, bool, bool)> {
+    pub(super) fn read(name: &str) -> Option<(Does, bool, bool)> {
         let whole = |name: &str| {
             Some(match name {
                 "and" => Does::And,
@@ -121,6 +140,14 @@ impl Does {
                 "seven" => Does::Seven { is_turned: false },
                 "oseven" => Does::Seven { is_turned: true },
                 "way" => Does::Way,
+                "bridge" => Does::Bridge,
+                "pair" => Does::Pair,
+                "low" => Does::Low,
+                "phase" => Does::Phase,
+                "chop" => Does::Chop,
+                "triac" => Does::Triac,
+                "meet" => Does::Meet,
+                "follow" => Does::Follow,
                 _ => return None,
             })
         };
@@ -291,6 +318,52 @@ impl Unit {
                 };
                 bits(u32::from(if is_turned { !shown } else { shown }))
             }
+            Does::Bridge => match (now[0], now[1]) {
+                _ if !now[3] => vec![Drive::Off; 2],
+                (false, false) => vec![Drive::Off; 2],
+                (a, b) if a == b || !now[2] => vec![Drive::Low; 2],
+                (a, b) => vec![Drive::of(a), Drive::of(b)],
+            },
+            Does::Pair => match (now[0], now[1]) {
+                _ if now.get(2) == Some(&false) => vec![Drive::Off; 2],
+                (false, false) => vec![Drive::Off; 2],
+                (true, true) => vec![Drive::Low; 2],
+                (a, b) => vec![Drive::of(a), Drive::of(b)],
+            },
+            Does::Low => match (now[0], now[1]) {
+                (true, true) => vec![Drive::Off; 2],
+                (a, b) => vec![Drive::of(a), Drive::of(b)],
+            },
+            Does::Phase => match (now[1], now[2]) {
+                (_, false) => vec![Drive::Off; 2],
+                (false, _) => vec![Drive::Low; 2],
+                _ => two(now[0]),
+            },
+            Does::Chop => vec![match (now[0], now[1]) {
+                _ if !now[2] => Drive::Off,
+                (true, _) => Drive::High,
+                (false, true) => Drive::Low,
+                (false, false) => Drive::Off,
+            }],
+            Does::Triac => {
+                let is_far = now[3..].iter().any(|b| *b);
+                let holds = m.inner == 1 && (now[1] || now[2]);
+                m.inner = u32::from(now[0] && !is_far || holds);
+                one(m.inner == 1)
+            }
+            Does::Meet => one(now[0] && !(now[1] && now[2])),
+            Does::Follow => {
+                if is_new {
+                    m.inner = u32::from(now[1] || now[2]);
+                } else if let Some(k) = [1, 2].into_iter().find(|&k| now[k] != last[k]) {
+                    m.inner = u32::from(now[k]);
+                }
+                match now[0] {
+                    true => vec![Drive::of(m.inner == 1); 2],
+                    false => vec![Drive::Off; 2],
+                }
+            }
+            Does::Across => one(!now[0] || now[1]),
             Does::Way => {
                 let at = number(&now[1..]);
                 (0..self.outputs.len()).map(|i| Drive::of(!now[0] && i == at)).collect()

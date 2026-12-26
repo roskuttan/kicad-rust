@@ -13,10 +13,12 @@ mod logic;
 mod mark;
 mod ports;
 mod web;
+mod wired;
 mod world;
 
 pub use find::{is_program, programs_near};
 pub use hands::Touch;
+pub(crate) use wired::is_known as is_wired;
 pub use mark::{Likeness, Mark};
 pub use ecad_chips::{Edge, Feel, Screen};
 pub use ports::Drive;
@@ -24,6 +26,7 @@ pub use ports::Drive;
 pub(crate) use analog::amplifier;
 
 use crate::element::End;
+use crate::known::{self, ChipKind};
 use crate::time::{Made, Waits};
 use crate::{Bench, State, Story};
 use brain::Brain;
@@ -689,4 +692,26 @@ impl Live {
         }
         result
     }
+}
+
+/// How a chip of a library would do its work on a running board, by its names and the numbers and
+/// names of its pins. None if it would only take its current.
+pub fn work_of(names: &str, pins: &[(&str, &str)]) -> Option<&'static str> {
+    let names = names.to_uppercase();
+    let legs = || -> Vec<wired::Leg> {
+        pins.iter().map(|(number, name)| wired::Leg::new(name, number, pins.len())).collect()
+    };
+    let known = known::chip(&names).map(|k| k.kind);
+    Some(match known {
+        _ if ecad_mcu::Chip::of(&names).is_some() => "program",
+        _ if ecad_chips::find(&names).is_some() => "bus",
+        _ if logic::chip(&names).is_some() => "logic",
+        _ if wired::find(&names, &legs()).is_some() => "wired",
+        Some(ChipKind::Amplifiers(_)) => "amplifier",
+        Some(ChipKind::Comparators(_)) => "comparator",
+        Some(ChipKind::Protector) => "protector",
+        _ if known::regulator(&names).is_some() => "regulator",
+        _ if names.contains("555") => "timer",
+        _ => return None,
+    })
 }

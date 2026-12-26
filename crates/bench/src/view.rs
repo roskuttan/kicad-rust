@@ -85,7 +85,12 @@ impl<'a> View<'a> {
         let is_unsure =
             matches!(kind, Kind::Chip | Kind::Resistor | Kind::Transistor | Kind::Connector);
         let is_regulator = || known::regulator(&names).is_some();
-        if is_unsure && count >= 3 && is_regulator() { Kind::Regulator } else { kind }
+        let kind = if is_unsure && count >= 3 && is_regulator() { Kind::Regulator } else { kind };
+        // Drivers of motors and coils give power as well, but not a voltage of their own, and the pins
+        // of an optocoupler look like those of a connector.
+        let is_driver = matches!(kind, Kind::Regulator | Kind::Connector | Kind::Relay)
+            && crate::live::is_wired(&names);
+        if is_driver { Kind::Chip } else { kind }
     }
 
     pub fn footprint(&self, part: u32) -> &'a Footprint {

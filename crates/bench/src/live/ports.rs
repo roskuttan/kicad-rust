@@ -94,10 +94,20 @@ pub(crate) struct Output {
     pub clock: Option<[f64; 2]>,
 }
 
+/// The bits of inputs and outputs that are turned around, and whether outputs pull up and down.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Turns {
+    pub inputs: u32,
+    pub outputs: u32,
+    pub pulls: [bool; 2],
+}
+
 /// What a chip does.
 #[derive(Clone, Debug)]
 pub(crate) enum Acts {
     Logic(&'static Unit, Memory),
+    /// The same with inputs and outputs that are turned around, and which way it pulls.
+    Wired(&'static Unit, Memory, Turns),
     /// Threshold, trigger, reset. Gives the output and the way that discharges.
     Timer(bool),
     /// Whether the minus is above the plus. The output only pulls down.
@@ -147,7 +157,7 @@ impl Chip {
         if self.power.is_some_and(|p| !p.is_high) {
             // It forgets everything.
             match &mut self.acts {
-                Acts::Logic(_, memory) => *memory = Memory::default(),
+                Acts::Logic(_, memory) | Acts::Wired(_, memory, _) => *memory = Memory::default(),
                 Acts::Timer(is_set) => *is_set = false,
                 Acts::Relay | Acts::Compare => {}
             }
@@ -160,6 +170,19 @@ impl Chip {
                 if unit.is_open {
                     let high = out.iter_mut().filter(|d| **d == Drive::High);
                     high.for_each(|d| *d = Drive::Off);
+                }
+                out
+            }
+            Acts::Wired(unit, memory, turns) => {
+                let is = |bits: u32, k: usize| bits >> k & 1 == 1;
+                let now: Vec<bool> = now.iter().enumerate().map(|(k, b)| b ^ is(turns.inputs, k)).collect();
+                let mut out = unit.react(&now, memory);
+                for (k, d) in out.iter_mut().enumerate() {
+                    *d = match (*d, is(turns.outputs, k)) {
+                        (Drive::High, false) | (Drive::Low, true) if turns.pulls[0] => Drive::High,
+                        (Drive::Low, false) | (Drive::High, true) if turns.pulls[1] => Drive::Low,
+                        _ => Drive::Off,
+                    };
                 }
                 out
             }

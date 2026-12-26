@@ -4,8 +4,9 @@ use super::brain::{Brain, Joint};
 use super::hands::{Touch, contacts, joins};
 use super::logic::{self, Family, Memory, Out, Pin as Place};
 use super::mark::{Mark, marks};
-use super::ports::{self, Acts, Chip, Drive, Input, OFF, Output, Scale, Sense};
+use super::ports::{self, Acts, Chip, Drive, Input, OFF, Output, Scale, Sense, Turns};
 use super::web;
+use super::wired::{self, Fit, Leg as Named};
 use super::world::{Device, Giver, Load};
 use crate::Bench;
 use crate::element::{Curve, Does, End};
@@ -17,6 +18,7 @@ use ecad_chips::Model;
 use ecad_geom::Pt;
 use ecad_mcu::{Chip as Processor, Leg};
 use ecad_roles::{Kind, NetKind, PadRef};
+use ecad_schematic::PinKind;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
@@ -45,7 +47,9 @@ const FIXED: [&str; 20] = [
 const DROP: f64 = 0.7;
 /// A diode in the output of a bipolar chip, and the lamp behind a display: about 3 V, and the 100 Ω
 /// that most have on their board.
-const DIODES: &str = ".model mout D(Is=1e-14 N=2)\n.model mback D(Is=1e-18 N=3 Rs=100)\n";
+const DIODES: &str = ".model mout D(Is=1e-14 N=2)\n.model mhalf D(Is=1e-14 N=1)\n\
+    .model mback D(Is=1e-18 N=3 Rs=100)\n.model mlamp D(Is=2e-17 N=1.4 Rs=3)\n\
+    .model mphoto NPN(Is=1e-14 Bf=300 Vaf=80 Rc=3)\n";
 /// Displays of letters are easy to read with this part of their supply at the pin for the contrast.
 const CONTRAST: f64 = 0.12;
 
@@ -126,6 +130,8 @@ pub(crate) struct Plan<'a> {
     pub moved: HashSet<NetId>,
     /// The parts whose work is simulated here.
     pub works: Vec<u32>,
+    /// Those of them whose pins say what they are for.
+    pub wired: HashMap<u32, Fit>,
     /// How near to the real ones its parts are, without those that run a program.
     pub marks: Vec<Mark>,
 }
@@ -160,10 +166,12 @@ impl<'a> Plan<'a> {
             links: Vec::new(),
             moved: HashSet::new(),
             works: Vec::new(),
+            wired: HashMap::new(),
             marks: Vec::new(),
         };
         let present = |part: &u32| !plan.view.is_absent(*part);
         let parts: Vec<u32> = (0..bench.parts.len() as u32).filter(present).collect();
+        plan.wired = parts.iter().filter_map(|&p| Some((p, plan.fit(p)?))).collect();
         plan.find_quiet(&parts, wakers);
         for &part in &parts {
             let kind = plan.view.part_kind(part);
@@ -179,7 +187,9 @@ impl<'a> Plan<'a> {
                 Kind::Resistor => plan.knob(part),
                 Kind::Relay => plan.relay(part),
                 Kind::Led => plan.lamps(part),
-                Kind::Chip if plan.logic(part) || plan.timer(part) => plan.works.push(part),
+                Kind::Chip if plan.logic(part) || plan.timer(part) || plan.wire(part) => {
+                    plan.works.push(part);
+                }
                 _ => {}
             }
         }
@@ -335,6 +345,10 @@ impl<'a> Plan<'a> {
     /// Whether a pin of a known chip gives a voltage of its own, or belongs to the lamp of a display.
     fn is_steady(&self, pad: PadRef) -> bool {
         let v = self.view;
+        if let Some(fit) = self.wired.get(&pad.part) {
+            let place = v.by_number(pad.part).iter().position(|r| *r == pad);
+            return place.is_some_and(|k| fit.is_steady(k));
+        }
         let pin = v.pin(pad);
         let models = ecad_chips::all_of(&v.names(pad.part));
         !models.is_empty() && self.lamp_behind(pad.part).is_some_and(|l| l.contains(&pad))
@@ -383,11 +397,11 @@ impl<'a> Plan<'a> {
         let k = self.outputs.len();
         if self.is_quiet(node) {
             let spot = self.nodes.at(node);
-            let mut side = |side: Side| {
+            let mut side = |side: Side, drop: f64| {
                 let (to, ohms, diodes) = side?;
-                Some((self.nodes.at(to), ohms, DROP * f64::from(diodes)))
+                Some((self.nodes.at(to), ohms, drop * f64::from(diodes)))
             };
-            let place = ports::Place::Web { spot, high: side(high), low: side(low) };
+            let place = ports::Place::Web { spot, high: side(high, DROP), low: side(low, -DROP) };
             self.outputs.push(Output { place, now, clock: None });
             return k;
         }
@@ -398,7 +412,12 @@ impl<'a> Plan<'a> {
                 0 => writeln!(self.text, "Ro{k}{letter} {to} {node} {start:e}"),
                 _ => writeln!(
                     self.text,
-                    "Ro{k}{letter} {to} o{k}{letter} {start:e}\nDo{k}{letter} o{k}{letter} {node} mout"
+                    "Ro{k}{letter} {to} o{k}{letter} {start:e}\nDo{k}{letter} {} {}",
+                    match letter {
+                        'h' => format!("o{k}h {node}"),
+                        _ => format!("{node} o{k}l"),
+                    },
+                    if diodes == 1 { "mhalf" } else { "mout" }
                 ),
             };
             Some((self.elements.at(&format!("ro{k}{letter}")), ohms))
@@ -502,6 +521,143 @@ impl<'a> Plan<'a> {
             let acts = Acts::Logic(unit, Memory::default());
             self.chips.push(Chip { power, inputs, outputs, acts, delay });
         }
+        true
+    }
+
+    /// What a chip does by the names of its pins, if it is of a kind that is known so.
+    fn fit(&self, part: u32) -> Option<Fit> {
+        let v = self.view;
+        let names = v.names(part);
+        let is_other = v.part_kind(part) != Kind::Chip
+            || ecad_chips::find(&names).is_some()
+            || logic::chip(&names).is_some()
+            || Processor::of(&names).is_some();
+        if is_other {
+            return None;
+        }
+        let pads = v.by_number(part);
+        let leg = |r: &PadRef| {
+            let pad = v.roles.pad(*r);
+            let is_used = v.net(*r) != NetId::NONE && v.on(v.net(*r)).iter().any(|o| o.part != part);
+            let mut own = Named::new(&pad.function, &pad.number, pads.len());
+            own.is_used = is_used;
+            own.is_input = pad.pin == Some(PinKind::Input);
+            own.is_output = matches!(pad.pin, Some(PinKind::Output | PinKind::TriState));
+            own
+        };
+        let legs: Vec<Named> = pads.iter().map(leg).collect();
+        wired::find(&names, &legs)
+    }
+
+    /// A chip whose pins say what they are for.
+    fn wire(&mut self, part: u32) -> bool {
+        let Some(fit) = self.wired.remove(&part) else { return false };
+        let v = self.view;
+        let pads = v.by_number(part);
+        let nodes: Vec<String> = pads.iter().map(|r| self.at(*r)).collect();
+        let ground = self.node(v.ground(part));
+        let low = |span: &wired::Span| span.low.map_or(&*ground, |k| &nodes[k]).to_owned();
+        let on = fit.on.map(|(span, least)| (Power { high: nodes[span.high.unwrap_or(0)].clone(), low: low(&span) }, least));
+        for (k, (from, to, ohms)) in fit.ties.iter().enumerate() {
+            let to = to.map_or(&*ground, |k| &nodes[k]).to_owned();
+            self.resistor(&format!("Rw{part}t{k}"), &nodes[*from], &to, *ohms);
+        }
+        for (k, (pin, [times, most, ohms])) in fit.makes.iter().enumerate() {
+            let Some((own, _)) = &on else { continue };
+            let (high, low, node) = (&own.high, &own.low, &nodes[*pin]);
+            let way = times.signum();
+            let _ = writeln!(
+                self.text,
+                "Bw{part}m{k} w{part}m{k} {low} V={way}*min({}*max(v({high},{low}),0),{most:e})\n\
+                 Rw{part}m{k} w{part}m{k} {node} {ohms:e}",
+                times.abs()
+            );
+        }
+        for (k, [plus, minus]) in fit.lamps.iter().enumerate() {
+            let (plus, minus) = (&nodes[*plus], &nodes[*minus]);
+            let _ = writeln!(
+                self.text,
+                "Dw{part}l{k} {plus} x{part}l{k} mlamp\nVw{part}l{k} x{part}l{k} {minus} 0\n\
+                 Hw{part}l{k} l{part}l{k} 0 Vw{part}l{k} 1000\nRw{part}l{k} l{part}l{k} 0 1000"
+            );
+        }
+        for (k, photo) in fit.photos.iter().enumerate() {
+            let [c, e] = [photo.collector, photo.emitter].map(|p| &nodes[p]);
+            let base = photo.base.map_or_else(|| format!("b{part}p{k}"), |p| nodes[p].clone());
+            // Its base is where the light makes a current. Two transistors in a row lose more.
+            let is_double = photo.ratio >= 4.0 && photo.base.is_none();
+            let foot = if is_double { format!("e{part}p{k}") } else { e.clone() };
+            if is_double {
+                let _ = writeln!(self.text, "Dw{part}p{k} {foot} {e} mhalf");
+            }
+            let _ = writeln!(
+                self.text,
+                "Qw{part}p{k} {c} {base} {foot} mphoto\nCw{part}p{k} {c} {base} 10p\n\
+                 Rw{part}p{k} {base} {e} 1e7\nFw{part}p{k} {c} {base} Vw{part}l{} {:e}",
+                photo.lamp,
+                photo.ratio / 300.0
+            );
+        }
+        for piece in &fit.pieces {
+            let f = piece.figures;
+            let mut turns = Turns { inputs: 0, outputs: 0, pulls: f.pulls };
+            let mut inputs = Vec::new();
+            for (k, input) in piece.inputs.iter().enumerate() {
+                let sense = match input {
+                    wired::Input::Always(is_high) => {
+                        inputs.push(Input::Always(*is_high));
+                        continue;
+                    }
+                    wired::Input::Rail(span) => {
+                        let (Some(high), low) = (span.high, low(span)) else { return false };
+                        let (node, ground) = (self.nodes.at(&nodes[high]), self.nodes.at(&low));
+                        Sense { node, ground, scale: Scale::Volts, up: 2.0, down: 1.8, is_high: false }
+                    }
+                    wired::Input::Lamp { lamp, up, is_turned } => {
+                        turns.inputs |= u32::from(*is_turned) << k;
+                        let (node, ground) = (self.nodes.at(&format!("l{part}l{lamp}")), self.nodes.at("0"));
+                        let (up, down) = up.map_or((f.up, f.down), |u| (u, 0.8 * u));
+                        Sense { node, ground, scale: Scale::Volts, up, down, is_high: false }
+                    }
+                    wired::Input::Pin { pin, against, span, is_turned, up } => {
+                        turns.inputs |= u32::from(*is_turned) << k;
+                        let foot = against.map_or_else(|| low(span), |a| nodes[a].clone());
+                        let name = format!("Rw{part}i{}x{k}", self.chips.len());
+                        self.resistor(&name, &nodes[*pin], &low(span), LEAK);
+                        let scale = match span.high {
+                            Some(high) if f.in_parts => Scale::Of(self.nodes.at(&nodes[high])),
+                            _ => Scale::Volts,
+                        };
+                        let (node, ground) = (self.nodes.at(&nodes[*pin]), self.nodes.at(&foot));
+                        let (up, down) = up.map_or((f.up, f.down), |u| (u, 0.8 * u));
+                        Sense { node, ground, scale, up, down, is_high: false }
+                    }
+                };
+                inputs.push(Input::Senses(sense));
+            }
+            let mut outputs = Vec::new();
+            for (k, output) in piece.outputs.iter().enumerate() {
+                outputs.push(match output {
+                    wired::Output::None => None,
+                    wired::Output::Pin { pin, span, is_turned } => {
+                        turns.outputs |= u32::from(*is_turned) << k;
+                        let foot = low(span);
+                        let head = span.high.map(|h| (&*nodes[h], f.ohms[0], f.diodes[0]));
+                        let high = head.filter(|_| f.pulls[0]);
+                        let low = f.pulls[1].then_some((&*foot, f.ohms[1], f.diodes[1]));
+                        Some(self.output(&nodes[*pin], high, low, Drive::Off))
+                    }
+                    wired::Output::Way(a, b) => {
+                        let way = Some((&*nodes[*b], f.ohms[0], 0));
+                        Some(self.output(&nodes[*a], way, None, Drive::Off))
+                    }
+                });
+            }
+            let power = on.as_ref().and_then(|(own, least)| self.wakes(own, *least));
+            let acts = Acts::Wired(piece.unit, Memory::default(), turns);
+            self.chips.push(Chip { power, inputs, outputs, acts, delay: f.delay });
+        }
+        self.wired.insert(part, fit);
         true
     }
 
@@ -691,7 +847,7 @@ impl<'a> Plan<'a> {
                  Rt{k}e {threshold} {low} {LEAK:e}",
                 2.0 * ohms
             );
-            let above = if is_field { (high.as_str(), 150.0, 0) } else { (high.as_str(), 5.0, 1) };
+            let above = if is_field { (high.as_str(), 150.0, 0) } else { (high.as_str(), 5.0, 2) };
             let below = (low.as_str(), if is_field { 25.0 } else { 15.0 }, 0);
             let out = self.output(&output, Some(above), Some(below), Drive::Off);
             let empties = self.output(&discharge, None, Some((low, 15.0, 0)), Drive::Off);
