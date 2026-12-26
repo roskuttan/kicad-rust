@@ -65,7 +65,7 @@ How to get a KiCad 11 to compare with: [build-kicad-11](docs/notes/build-kicad-1
 | Design checks | Teardrops switched on and off by a command and in the window (in work); then refill of only some zones |
 | Autorouter | No fast tracks over gaps in the ground and a faster search (both in work), 12-layer boards, graphics card, blind vias, numbers against other routers |
 | Placement | Smaller new boards, capacitors on the back under large chips (both in work) |
-| Router | Several tracks side by side (in work), parts that push tracks aside, BGA fanout |
+| Router | Several tracks side by side, parts that push tracks aside, BGA fanout |
 | Simulation | Interference (in work: supply noise, tolerances), lost voltage in colours, digital parts |
 | Importers | PADS (in work), then others by use; DXF in, STEP out |
 | Factory files | IPC-2581, ODB++, searchable text on boards |
