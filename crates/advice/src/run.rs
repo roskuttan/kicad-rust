@@ -1,8 +1,8 @@
 //! Tracks put together to paths on one layer.
 
 use crate::mm;
-use ecad_board::{Layer, Track};
-use ecad_geom::{Nm, Pt};
+use ecad_board::{Edit, EditError, Layer, Track};
+use ecad_geom::{Nm, Pt, format_mm};
 use ecad_sexpr::NodeId;
 use std::collections::HashMap;
 
@@ -99,6 +99,23 @@ pub fn part(points: &[Pt], from: f64, to: f64) -> Vec<Pt> {
         done += length;
     }
     out
+}
+
+/// Adds a straight track to a board.
+pub fn lay(
+    e: &mut Edit,
+    ends: [Pt; 2],
+    width: Nm,
+    layer: Layer,
+    net: &str,
+) -> Result<NodeId, EditError> {
+    let [start, end] = ends.map(|p| format!("{} {}", format_mm(p.x), format_mm(p.y)));
+    let (width, layer) = (format_mm(width), e.layer_name(layer));
+    let new = e.add(&format!(
+        "(segment (start {start}) (end {end}) (width {width}) (layer {layer:?}))"
+    ))?;
+    e.set_net(new, net)?;
+    Ok(new)
 }
 
 #[cfg(test)]

@@ -40,11 +40,22 @@ fn height(rows: &[LayerRow]) -> f32 {
 
 impl App {
     pub(crate) fn stack_height(&self) -> f32 {
-        self.doc.as_ref().map_or(0.0, |d| height(&d.layers) + TABS)
+        let numbers = self.layers_height().unwrap_or(0.0);
+        self.doc.as_ref().map_or(0.0, |d| height(&d.layers) + TABS + numbers)
     }
 
     pub(crate) fn stack(&mut self, area: Area) {
         let mut rest = area;
+        // On top, so that they stay where they are when layers come and go.
+        if let Some(h) = self.layers_height() {
+            let numbers = rest.cut_top(h);
+            self.ui.fill(
+                Area { y: numbers.bottom() - 1.0, h: 1.0, ..numbers },
+                0.0,
+                theme::PANEL_EDGE,
+            );
+            self.layer_numbers(numbers);
+        }
         self.presets(rest.cut_top(TABS));
         let Some(doc) = &self.doc else { return };
         let rows = doc.layers.clone();

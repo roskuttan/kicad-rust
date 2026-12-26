@@ -49,6 +49,7 @@ in the middle of the part: light if it is on or pressed, dark if not. Probes are
 and voltage of the net. Pad names are left out, as the pointer tells the net.
 A chip whose work is simpler than that of the real one has a `~` at its corner, one that isn't simulated a `?` in `WARNING`,
 and the list says why. Never leave such a sign out: what isn't real must not look real.
+A display shows its picture on its part, as it is mounted, and larger in the list. What sensors feel are sliders.
 What a processor writes stands in a `FIELD`, in the plain letters, with a line below to type to it.
 
 ## Letters
@@ -117,3 +118,7 @@ Enter clicks there. A new tool that follows `App::pointer` gets this for free.
 `?` says what is under the pointer, or what is selected, or what a button does, and pressed again it
 opens the lesson. The words are in `explain.rs`: first what such a thing is, then what this one does
 here. A new kind of thing needs a sentence there, and a new command its lesson in `asked.rs`.
+
+Reasons have a sign before them: a tick for good, `!` in `WARNING` for what could be better, `?` for
+what the board does not tell, none for a plain fact. What a repair would draw is on the board in
+`ui.light` before one clicks.

@@ -4,7 +4,7 @@ use crate::item::Net;
 use crate::line::Line;
 use crate::settings::Sizes;
 use crate::world::{ItemId, NodeId, World};
-use ecad_geom::{Pt, Rect};
+use ecad_geom::{Nm, Pt, Rect};
 use std::fmt::Debug;
 
 pub trait Lay: Debug + Send {
@@ -41,6 +41,10 @@ pub trait Lay: Debug + Send {
 
     fn set_sizes(&mut self, sizes: Sizes, world: &World);
 
+    /// How far apart the outlines of each two lines are, one row after the other. Only for those
+    /// that lay several nets side by side.
+    fn set_gaps(&mut self, _gaps: Vec<Nm>) {}
+
     fn set_view(&mut self, view: Option<Rect>);
 
     /// As they are now. The width can be that of a track that this goes on with.
@@ -49,6 +53,11 @@ pub trait Lay: Debug + Send {
     fn layer(&self) -> i16;
 
     fn nets(&self) -> Vec<Net>;
+
+    /// Whether it lays both lines of a pair.
+    fn is_pair(&self) -> bool {
+        false
+    }
 
     /// Where the part starts that is not fixed yet, and where it got to.
     fn ends(&self) -> (Pt, Pt);

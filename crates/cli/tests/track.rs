@@ -70,3 +70,30 @@ fn tracks_and_pairs_between_pads_and_points() {
     let (is_done, said) = track(&board, &["J1.3", "U1.3"]);
     assert!(!is_done, "{said}");
 }
+
+#[test]
+fn several_tracks_side_by_side() {
+    let folder = Folder(std::env::temp_dir().join(format!("ecad-cli-group-{}", std::process::id())));
+    std::fs::create_dir_all(&folder.0).unwrap();
+    let board = folder.0.join("board.kicad_pcb");
+    let pads = |part: &str| -> String {
+        let pad = |i: usize| {
+            let y = i as f64 * 0.8;
+            format!(r#"(pad "{i}" smd rect (at 0 {y}) (size 1 0.4) (layers "F.Cu") (net "D{i}") (uuid "{part}{i}"))"#)
+        };
+        (1..=5).map(pad).collect()
+    };
+    let part = |name: &str, x: usize| {
+        let named = format!(r#"(property "Reference" "{name}" (at 0 0) (layer "F.SilkS") (uuid "r{name}"))"#);
+        format!(r#"(footprint "P" (layer "F.Cu") (uuid "{name}") (at {x} 10) {named} {})"#, pads(name))
+    };
+    let head = BOARD.split_once("(footprint").unwrap().0;
+    std::fs::write(&board, format!("{head}{}{})", part("U1", 10), part("U2", 30))).unwrap();
+
+    let (is_done, said) = track(&board, &["U1.1", "U2.1", "--together", "--try"]);
+    assert!(is_done && (1..=5).all(|i| said.contains(&format!("D{i}: 20.00 mm"))), "{said}");
+    let (is_done, said) = track(&board, &["U1.1", "U2.1", "--with", "U1.2,U1.4"]);
+    assert!(is_done && said.contains("D2: ") && said.contains("D4: ") && !said.contains("D3: "), "{said}");
+    let (is_done, said) = track(&board, &["U1.3", "U2.3", "--with", "U1.9"]);
+    assert!(!is_done && said.contains("U1 has no pad 9"), "{said}");
+}

@@ -89,9 +89,9 @@ impl Reason {
 }
 
 /// A place along a path.
-struct Step {
-    length: f64,
-    ohms: f64,
+pub(crate) struct Step {
+    pub length: f64,
+    pub ohms: f64,
     /// To the other line of the pair.
     gap: Option<Nm>,
     /// The path it is on.
@@ -252,7 +252,7 @@ impl Advisor {
     }
 
     /// The impedance along the tracks of a net, one place after the other.
-    fn steps(&self, net: &Net<'_>, paths: &[Path], wanted: f64) -> Option<Vec<Step>> {
+    pub(crate) fn steps(&self, net: &Net<'_>, paths: &[Path], wanted: f64) -> Option<Vec<Step>> {
         let mut along = Vec::new();
         let pieces = net.partner.map_or(&[][..], |p| p.pieces);
         let boxes: Vec<Rect> = pieces.iter().map(|p| Rect::of([p.a, p.b])).collect();

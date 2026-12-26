@@ -437,7 +437,7 @@ fn long_of(v: Pt) -> Long {
 }
 
 /// Whether a way goes on smoothly from the gates, which are left in these directions.
-fn fits(way: &Chain, (start, end): (Dir, Option<Dir>)) -> bool {
+pub fn fits(way: &Chain, (start, end): (Dir, Option<Dir>)) -> bool {
     let is_smooth = |gate: Dir, side: Dir| is_one_of(gate.turn(side), SMOOTH);
     way.sides() > 0
         && is_smooth(start, Dir::along(&way.side(0)))

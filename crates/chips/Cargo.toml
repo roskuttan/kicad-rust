@@ -1,0 +1,12 @@
+[package]
+name = "ecad-chips"
+description = "What displays, sensors, memories and other chips do, by their data sheets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
