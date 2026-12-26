@@ -220,3 +220,19 @@ fn names_go_beside_a_part_on_request_and_when_it_is_turned() {
     p.app.run(Command::Undo);
     assert_eq!(place(&p).1, first);
 }
+
+#[test]
+fn enter_before_the_libraries_are_read_takes_what_they_have() {
+    let (mut p, dir) = Person::with_schematic("hasty");
+    library(&dir);
+    p.presses(Key::Letter('a'));
+    p.types("a");
+    p.types("quizz 4k7");
+    p.presses(Key::Enter);
+    while p.app.is_choosing_part() {
+        std::thread::sleep(Duration::from_millis(2));
+        p.wait(0.01);
+    }
+    p.clicks(63.5, 120.65);
+    assert!(p.parts().contains(&"R4 4k7".to_owned()), "{:?}", p.parts());
+}
