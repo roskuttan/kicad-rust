@@ -27,5 +27,5 @@ pub use layer::{Layer, LayerSet};
 pub use model::*;
 pub use ecad_project::{Setting, Variant, Vary};
 pub use read::{BLANK, ReadError};
-pub use stackup::set_stackup;
+pub use stackup::{has_chosen_stack, set_mask_color, set_stackup};
 pub use variants::{Difference, differences};
