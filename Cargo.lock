@@ -836,6 +836,7 @@ dependencies = [
  "ecad-blocks",
  "ecad-board",
  "ecad-casing",
+ "ecad-channel",
  "ecad-classes",
  "ecad-compute",
  "ecad-connect",

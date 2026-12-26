@@ -8,7 +8,7 @@
 //!
 //! Not in it: jitter and noise of the chips, tracks on the next signal layer, and holes beside holes.
 
-use crate::channel::{Channel, SURFACE};
+use crate::channel::{Channel, SURFACE, Without};
 use crate::traffic::Traffic;
 use ecad_advice::Advisor;
 use ecad_board::{Board, NetId};
@@ -57,6 +57,7 @@ pub struct Sight {
     pub noises: Vec<(NetId, f64)>,
     /// How much of the way could not be worked out, in millimetres.
     pub unknown: f64,
+    signal: usize,
 }
 
 impl Sight {
@@ -84,6 +85,7 @@ struct Signal {
     channel: Channel,
     traffic: Traffic,
     beat: Option<Beat>,
+    is_memory: bool,
     ways: Vec<Way>,
 }
 
@@ -206,20 +208,7 @@ impl<'a> Eyes<'a> {
         let s = &self.signals[signal];
         let w = &s.ways[way];
         let clocking = self.clocking(&s.traffic);
-        let hertz = clocking.hertz();
-        let mut through = s.through(w, &hertz)?;
-        // Where capacitors keep direct current back, codes see to it that there is none.
-        if through[0].magnitude() < 0.5 * through[1].magnitude() {
-            through[0] = Complex::from(through[1].magnitude());
-        }
-        let at_half = (s.traffic.speed / 2.0 * clocking.bit * clocking.bits as f64).round() as usize;
-        let half = through[at_half.min(through.len() - 1)].magnitude();
-        if half.max(through[0].magnitude()) < NOTHING * s.traffic.volts {
-            // A part that is not fitted keeps the two apart.
-            return None;
-        }
-        let loss = 20.0 * (half / through[0].magnitude().max(1e-9)).log10();
-        through.iter_mut().zip(&hertz).for_each(|(t, &f)| *t = *t * s.traffic.shape(f));
+        let (through, loss) = s.arrives(w, &clocking)?;
         let own = clocking.pulse(&through);
 
         let mut by_other: BTreeMap<usize, Vec<&Near>> = BTreeMap::new();
@@ -267,7 +256,7 @@ impl<'a> Eyes<'a> {
         noises.sort_by(|a, b| b.1.total_cmp(&a.1));
         let eye = Eye::of(&clocking, &own, &together, more);
         let (nets, unknown) = (w.nets.clone(), s.channel.unknown);
-        Some(Sight { nets, from: w.from, to: w.to, traffic: s.traffic, eye, loss, noises, unknown })
+        Some(Sight { nets, from: w.from, to: w.to, traffic: s.traffic, eye, loss, noises, unknown, signal })
     }
 
     /// What comes out at the receiver from another signal with such bits.
@@ -292,6 +281,31 @@ impl<'a> Eyes<'a> {
         }
         let new = Arc::new(between(&self.lines[&near.cut], near.tracks[0], near.tracks[1], hertz));
         known().entry(key).or_insert(new).clone()
+    }
+
+    /// The parts that send or receive on the signal of a sight, besides those two.
+    pub(crate) fn others(&self, sight: &Sight) -> Vec<u32> {
+        let s = &self.signals[sight.signal];
+        let mut out: Vec<u32> = s.ways.iter().flat_map(|w| [w.from, w.to]).collect();
+        out.retain(|&p| p != sight.from && p != sight.to);
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    pub(crate) fn channel(&self, sight: &Sight) -> &Channel {
+        &self.signals[sight.signal].channel
+    }
+
+    /// The eye of a sight if something were not there, with the noise that it has now.
+    pub(crate) fn again(&self, board: &Board, sight: &Sight, without: &Without) -> Option<Eye> {
+        let old = &self.signals[sight.signal];
+        let channel = Channel::with(self.advisor, board, &old.channel.nets, SURFACE, without);
+        let new = Signal::from(self.advisor, channel, old.traffic, old.beat, old.is_memory)?;
+        let way = new.ways.iter().find(|w| (w.from, w.to) == (sight.from, sight.to))?;
+        let clocking = self.clocking(&new.traffic);
+        let (through, _) = new.arrives(way, &clocking)?;
+        Some(Eye::of(&clocking, &clocking.pulse(&through), &[], sight.eye.noise))
     }
 
     pub fn advisor(&self) -> &Advisor {
@@ -332,14 +346,24 @@ impl Signal {
         let bus = advisor.intent.line(net).iter().map(|&n| advisor.intent.net(n).bus);
         let traffic = bus.filter_map(|b| Traffic::of(b, duty.map(|d| d.1))).next()?;
         let traffic = speed(net).map_or(traffic, |s| traffic.at(s));
-        let mut channel = Channel::of(advisor, board, net, SURFACE);
-        // The net between the two resistors that end a pair has no partner, but is part of the pair.
-        let is_pair = channel.nets.iter().any(|&n| advisor.intent.net(n).partner.is_some());
+        let channel = Channel::of(advisor, board, net, SURFACE);
         let beat = duty.and_then(|(memory, duty, lane, channel)| match duty {
             Duty::Data | Duty::Strobe => Some(Beat::Lane(memory, lane?)),
             Duty::Command | Duty::Clock => Some(Beat::Commands(memory, channel)),
             Duty::Slow => None,
         });
+        Signal::from(advisor, channel, traffic, beat, duty.is_some())
+    }
+
+    fn from(
+        advisor: &Advisor,
+        mut channel: Channel,
+        traffic: Traffic,
+        beat: Option<Beat>,
+        is_memory: bool,
+    ) -> Option<Signal> {
+        // The net between the two resistors that end a pair has no partner, but is part of the pair.
+        let is_pair = channel.nets.iter().any(|&n| advisor.intent.net(n).partner.is_some());
         let memories: Vec<u32> = advisor.intent.memories.iter().map(|m| m.part).collect();
         let dies = dies(advisor, &mut channel, &traffic);
         let mut parts: Vec<(u32, Vec<(NetId, Node)>)> = Vec::new();
@@ -363,7 +387,6 @@ impl Signal {
         for (from, sends) in &parts {
             for (to, hears) in &parts {
                 let (sends_memory, hears_memory) = (memories.contains(from), memories.contains(to));
-                let is_memory = duty.is_some();
                 // Memories do not talk to each other, and only listen to commands.
                 let is_wrong = is_memory && (sends_memory == hears_memory || (beat_is_command(beat) && sends_memory));
                 // Two plugs of a line with a chip are there to choose from.
@@ -383,7 +406,7 @@ impl Signal {
                 });
             }
         }
-        (!ways.is_empty()).then(|| Signal { channel, traffic, beat, ways })
+        (!ways.is_empty()).then(|| Signal { channel, traffic, beat, is_memory, ways })
     }
 
     /// Whether both are data between the same controller and memories, which all go one way at a time.
@@ -419,6 +442,25 @@ impl Signal {
             ear.iter().map(|&(at, sign)| volts[at] * Complex::from(sign)).fold(Complex::from(0.0), |a, b| a + b)
         };
         loaded.each(hertz, one).ok()
+    }
+
+    /// The same for one bit, and what the quickest change of ones and zeros loses against slow ones, in
+    /// decibels. `None` if there is no way at all, as with a part that is not fitted.
+    fn arrives(&self, way: &Way, clocking: &Clocking) -> Option<(Vec<Complex>, f64)> {
+        let hertz = clocking.hertz();
+        let mut through = self.through(way, &hertz)?;
+        // Where capacitors keep direct current back, codes see to it that there is none.
+        if through[0].magnitude() < 0.5 * through[1].magnitude() {
+            through[0] = Complex::from(through[1].magnitude());
+        }
+        let at_half = (self.traffic.speed / 2.0 * clocking.bit * clocking.bits as f64).round() as usize;
+        let half = through[at_half.min(through.len() - 1)].magnitude();
+        if half.max(through[0].magnitude()) < NOTHING * self.traffic.volts {
+            return None;
+        }
+        let loss = 20.0 * (half / through[0].magnitude().max(1e-9)).log10();
+        through.iter_mut().zip(&hertz).for_each(|(t, &f)| *t = *t * self.traffic.shape(f));
+        Some((through, loss))
     }
 
     fn waves(&self, way: &Way, feed: &[(Node, f64)], needed: &[(usize, usize)], hertz: &[f64]) -> Option<Waves> {
@@ -586,6 +628,12 @@ fn side_by_side(advisor: &Advisor, signals: &[Signal], layer: usize, a: &Strip, 
         return Vec::new();
     }
     let place = Place { beside: None, ..one.place };
+    // Seen from the other side it is the same cut, which has to be worked out only once.
+    let is_turned = sizes.iter().rev().lt(sizes.iter());
+    if is_turned {
+        sizes.reverse();
+    }
+    let turned = |i: usize| if is_turned { tracks.len() - 1 - i } else { i };
     let mut out = Vec::new();
     for (i, own) in tracks.iter().enumerate().filter(|t| t.1.2) {
         for (j, other) in tracks.iter().enumerate().filter(|t| !t.1.2) {
@@ -598,7 +646,7 @@ fn side_by_side(advisor: &Advisor, signals: &[Signal], layer: usize, a: &Strip, 
                 other_track: other.3,
                 beside,
                 cut: (place, sizes.clone()),
-                tracks: [i, j],
+                tracks: [turned(i), turned(j)],
             });
         }
     }

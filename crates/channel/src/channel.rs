@@ -31,6 +31,15 @@ pub struct End {
     pub node: Node,
 }
 
+/// What to take away from a signal, to see what it does.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Without {
+    /// Parts, by their place on the board, as if they were not fitted.
+    pub parts: Vec<u32>,
+    /// What holes have beyond the tracks at them, as if it were drilled out.
+    pub stubs: bool,
+}
+
 /// The circuit of a signal: of one net, of a pair, or of several nets with small parts between them.
 #[derive(Clone, Debug)]
 pub struct Channel {
@@ -62,10 +71,16 @@ impl Channel {
         nets.dedup();
         // The positive line comes first.
         nets.sort_by_key(|&n| !advisor.intent.net(n).is_positive);
-        Channel::with(advisor, board, &nets, surface)
+        Channel::with(advisor, board, &nets, surface, &Without::default())
     }
 
-    pub fn with(advisor: &Advisor, board: &Board, nets: &[NetId], surface: Surface) -> Channel {
+    pub fn with(
+        advisor: &Advisor,
+        board: &Board,
+        nets: &[NetId],
+        surface: Surface,
+        without: &Without,
+    ) -> Channel {
         let wiring = advisor.wiring(board, nets);
         let mut network = Network::default();
         let nodes: Vec<Node> = wiring.spots.iter().map(|_| network.point()).collect();
@@ -100,7 +115,7 @@ impl Channel {
             stretches.push(Some(number));
         }
         for b in &wiring.barrels {
-            add_barrel(advisor, b, &nodes, &mut network);
+            add_barrel(advisor, b, &nodes, without.stubs, &mut network);
         }
         let mut ends = Vec::new();
         let mut small: HashMap<u32, Vec<(Joint, Node)>> = HashMap::new();
@@ -120,7 +135,7 @@ impl Channel {
             ends.push((End { pad: j.pad, net: j.net, node: at }, j.inside));
         }
         for (part, joints) in small {
-            if board.footprints[part as usize].has_attribute("dnp") {
+            if board.footprints[part as usize].has_attribute("dnp") || without.parts.contains(&part) {
                 continue;
             }
             let part = &advisor.roles.parts[part as usize];
@@ -176,7 +191,7 @@ fn branch(kind: Kind, value: Option<f64>) -> Option<Branch> {
 
 /// A hole as short lines between the layers where something is joined to it. What goes on beyond
 /// them is a stub, which shows by itself.
-fn add_barrel(advisor: &Advisor, b: &Barrel, nodes: &[Node], network: &mut Network) {
+fn add_barrel(advisor: &Advisor, b: &Barrel, nodes: &[Node], is_cut: bool, network: &mut Network) {
     let layers = advisor.layers();
     let stack = &advisor.lines.stack;
     let between = |a: usize, c: usize| {
@@ -185,7 +200,7 @@ fn add_barrel(advisor: &Advisor, b: &Barrel, nodes: &[Node], network: &mut Netwo
     };
     let mut stops: Vec<(usize, Node)> = b.taps.iter().map(|&(l, spot)| (l, nodes[spot])).collect();
     stops.sort_unstable();
-    for end in b.layers {
+    for end in b.layers.into_iter().filter(|_| !is_cut) {
         if stops.iter().all(|s| s.0 != end) {
             stops.push((end, network.point()));
         }

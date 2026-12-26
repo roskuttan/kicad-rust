@@ -106,7 +106,8 @@ impl Lines {
         if let Some(known) = self.losses.read().unwrap_or_else(PoisonError::into_inner).get(&cut) {
             return known.clone();
         }
-        let new = section.losses().map(Arc::new);
+        let base = self.per_metre(place, sizes);
+        let new = base.and_then(|b| section.losses_beside(&b)).map(Arc::new);
         self.losses.write().unwrap_or_else(PoisonError::into_inner).insert(cut, new.clone());
         new
     }
