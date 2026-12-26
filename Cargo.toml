@@ -47,6 +47,7 @@ ecad-autoroute = { path = "crates/autoroute" }
 ecad-spice = { path = "crates/spice" }
 ecad-stackup = { path = "crates/stackup" }
 ecad-classes = { path = "crates/classes" }
+ecad-isolation = { path = "crates/isolation" }
 ecad-finding = { path = "crates/finding" }
 ecad-datasheet = { path = "crates/datasheet" }
 ecad-drc = { path = "crates/drc" }
