@@ -65,12 +65,32 @@ fn slow_boards_get_two_layers() {
     let slow = joined(&["GND", "+3V3", "SDA", "SCL", "LED"]);
     let offer = of(&slow);
     assert_eq!(offer.best().layers(), 2);
-    assert_eq!(offer.best().why, "nothing on this board needs more");
+    assert!(offer.best().why.ends_with("connections fit, and nothing on this board needs more"));
+    let four = &offer.choices[1].why;
+    assert!(four.contains("mm below the tracks instead of 1.5, so they radiate"), "{four}");
     assert!(!offer.best().is_controlled);
     // Whoever wants more can have it.
     assert_eq!(offer.with(4).layers(), 4);
     assert_eq!(offer.with(12).layers(), 12);
     assert_eq!(offer.with(99).layers(), 18);
+}
+
+#[test]
+fn a_full_board_gets_more_layers() {
+    let nets: Vec<String> = (0..60).map(|i| format!("S{i}")).collect();
+    let nets: Vec<&str> = nets.iter().map(String::as_str).collect();
+    let on = |side: f64| {
+        let row = |y: f64| nets.iter().enumerate().map(move |(i, n)| (i as f64 * 0.5, y, n.to_string()));
+        let outline = format!("(gr_rect (start 0 0) (end {side} {side}) (stroke (width 0.1) (type solid)) (fill no) (layer \"Edge.Cuts\"))");
+        of(&board(&[part("U1", "MCU", row(0.0)), part("J1", "Plug", row(9.0)), outline]))
+    };
+    let small = on(16.0);
+    assert_eq!(small.best().layers(), 4, "{:?}", small.needs);
+    assert_eq!(small.best().why, "60 connections on 3 cm² are too many for 2 layers");
+    assert!(small.choices[0].loses[0].starts_with("Some connections will stay open, unless"), "{:?}", small.choices[0].loses);
+    // The same on twice the size, and where the size is still open.
+    assert_eq!(on(40.0).best().layers(), 2);
+    assert_eq!(best(&joined(&nets)), 2);
 }
 
 #[test]

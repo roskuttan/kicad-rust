@@ -1,13 +1,12 @@
 //! How many layers the parts of a board ask for, and why.
 
 use crate::fields::{Field, fields};
-use ecad_board::{Board, Layer};
-use ecad_geom::MM;
+use crate::room::Room;
+use ecad_board::Board;
 use ecad_intent::{Bus, Intent, MemoryKind};
 use ecad_roles::{NetKind, Roles};
 use ecad_rules::Rules;
 use ecad_shape::Places;
-use ecad_shape::closed::{board_area, courtyard};
 
 /// Pairs with edges faster than this, in picoseconds, need ground right beside them. On two layers
 /// it is a whole board's thickness away.
@@ -17,14 +16,6 @@ const FAST_PAIR: f64 = 300.0;
 pub(crate) const FAST_LINE: f64 = 800.0;
 /// A chip with a field of so many pins has more supply pins than tracks can feed.
 const MANY: usize = 100;
-/// How much larger than its parts a new board becomes.
-const ROOM: f64 = 1.6;
-/// How far a layer with tracks can be filled, in millimetres of track on each square millimetre.
-/// On finished boards of professionals it is 0.1 to 0.6.
-const FILLED: f64 = 0.6;
-/// The length of a connection between signal pins, as a part of the side of a square board. It is
-/// 0.14 to 0.31 on 14 finished boards.
-const LENGTH: f64 = 0.2;
 /// A supply with fewer pads than this gets along without a layer.
 const PADS: usize = 12;
 
@@ -47,6 +38,7 @@ pub struct Needs {
     /// The impedances that tracks should have.
     pub buses: Vec<Bus>,
     pub fields: Vec<Field>,
+    pub room: Room,
     /// How many supplies are large enough for a layer of their own.
     pub supplies: usize,
     /// A chip has so many supply pins that it cannot do without such a layer.
@@ -87,21 +79,20 @@ impl Needs {
         if let Some(f) = fields.iter().max_by_key(|f| f.pads).filter(|f| f.pads >= MANY) {
             need(4, 2, format!("{} has {} pins that only whole layers can supply", f.reference, f.pads));
         }
-        let (connections, area) = (connections(roles), area(board));
-        let track = LENGTH * area.sqrt() * connections as f64;
-        // A little too much still fits.
-        let full = (track / area / FILLED - 0.2).ceil() as usize;
+        let is_fast = buses.iter().any(|b| b.is_fast());
+        let room = Room::of(board, roles, &rules, is_fast);
+        let full = (1..).map(|n| 2 * n).find(|&n| room.is_enough(n)).unwrap_or(2);
         if full > 2 {
-            let area = area / 100.0;
-            let why = format!("{connections} signals on {area:.0} cm² fill {full} layers with tracks");
-            need(2 * full, full, why);
+            let n = room.signals + room.supplies;
+            let (area, less) = (room.area / 100.0, full - 2);
+            need(full, Room::tracks(full), format!("{n} connections on {area:.0} cm² are too many for {less} layers"));
         }
         all.sort_by_key(|n| std::cmp::Reverse((n.layers, n.tracks)));
 
         let supplies = roles.nets.iter().filter(|n| n.kind == NetKind::Supply && n.pads.len() >= PADS);
-        let (supplies, is_fast) = (supplies.count(), buses.iter().any(|b| b.is_fast()));
+        let supplies = supplies.count();
         let is_hungry = fields.iter().any(|f| f.pads >= MANY);
-        Needs { all, fields, supplies, is_hungry, is_fast, buses }
+        Needs { all, fields, room, supplies, is_hungry, is_fast, buses }
     }
 
     /// The fewest layers that are enough for everything.
@@ -126,28 +117,4 @@ impl Needs {
 /// Memory that sends twice in each clock. The older ones get along with less.
 fn is_ddr(bus: &Bus) -> bool {
     matches!(bus, Bus::Memory(kind) if !matches!(kind, MemoryKind::Sdram | MemoryKind::Octal))
-}
-
-/// Between the pins of signals. Ground and supplies have layers or poured areas.
-fn connections(roles: &Roles) -> usize {
-    let nets = roles.nets.iter().filter(|n| n.kind == NetKind::Signal);
-    nets.map(|n| n.pads.len().saturating_sub(1)).sum()
-}
-
-/// In square millimetres: what is drawn, or what a new board will have.
-fn area(board: &Board) -> f64 {
-    let square = |nm: f64| nm / (f64::from(MM) * f64::from(MM));
-    if board.shapes.iter().any(|s| s.layers.contains(Layer::EDGE)) {
-        let drawn = square(board_area(board, MM / 10).area.area());
-        if drawn > 1.0 {
-            return drawn;
-        }
-    }
-    let parts = board.footprints.iter();
-    let parts = parts.map(|f| square(courtyard(f, side(f)).area.area())).sum::<f64>();
-    (parts * ROOM).max(100.0)
-}
-
-fn side(f: &ecad_board::Footprint) -> Layer {
-    if f.side == Layer::B_CU { Layer::B_COURTYARD } else { Layer::F_COURTYARD }
 }

@@ -127,6 +127,8 @@ pub(crate) fn classes(
         let pads = &advisor.roles.nets[net.0 as usize].pads;
         pads.iter().any(|p| tight.iter().any(|f| f.reference == advisor.roles.part(*p).reference))
     };
+    // Not that of the class of a net, which may be what an earlier plan gave it.
+    let usual = rules.settings.net_classes.default.get(Size::Clearance).unwrap_or(0);
     let mut out = Vec::new();
     for ((bus, is_pair, ohms), nets) in sorted {
         let needs = bus.needs();
@@ -135,7 +137,6 @@ pub(crate) fn classes(
             layer,
             fit: advisor.fit(nets[0], layer, wanted.ohms, [smallest.width, smallest.gap]),
         });
-        let usual = nets.iter().filter_map(|&n| rules.net_class(n).get(Size::Clearance)).max().unwrap_or(0);
         let is_tight = usual > smallest.gap && nets.iter().any(|&n| at_field(n));
         out.push(Class {
             name: format!("{} {ohms} ohm{}", needs.name, if is_pair { " pair" } else { "" }),

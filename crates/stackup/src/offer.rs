@@ -138,11 +138,7 @@ pub fn offer_for(needs: Needs, thickness: f64) -> Offer {
 fn judged(needs: &Needs, mut choice: Choice, ideal: &Choice) -> Choice {
     choice.why = match choice.layers().cmp(&ideal.layers()) {
         Ordering::Equal => reason(needs, choice.layers()),
-        Ordering::Greater if needs.is_fast && ideal.height() > 2.0 * choice.height() => {
-            let times = ideal.height() / choice.height();
-            format!("costs more; radiates about {times:.0} times less, but nothing here needs that")
-        }
-        Ordering::Greater => "costs more, and nothing on this board needs it".to_owned(),
+        Ordering::Greater => brings(needs, &choice, ideal),
         Ordering::Less => {
             choice.loses = loses(needs, &choice, ideal);
             let end = if choice.loses.is_empty() { "and about as good" } else { "but some things get worse" };
@@ -172,11 +168,36 @@ fn choose(needs: &Needs, layers: usize, thickness: f64) -> Option<Choice> {
     found.map(|f| f.0)
 }
 
+/// What gets better with more layers than the best has.
+fn brings(needs: &Needs, choice: &Choice, ideal: &Choice) -> String {
+    let (height, near) = (ideal.height(), choice.height());
+    let first = if height > 2.0 * near {
+        let times = height / near;
+        format!(
+            "it brings ground {near:.2} mm below the tracks instead of {height:.1}, so they radiate \
+             about {times:.0} times less"
+        )
+    } else {
+        "nothing on this board needs it".to_owned()
+    };
+    let full = [ideal, choice].map(|c| 100.0 * needs.room.filled(c.layers()));
+    let room = if full[0] < 1.5 * full[1].max(4.0) {
+        String::new()
+    } else {
+        format!("; tracks fill {:.0} % of their room instead of {:.0} %", full[1], full[0])
+    };
+    format!("costs more; {first}{room}")
+}
+
 fn reason(needs: &Needs, layers: usize) -> String {
     let mut all: Vec<&str> =
         needs.all.iter().filter(|n| n.layers >= layers).map(|n| n.why.as_str()).collect();
     all.truncate(2);
-    if all.is_empty() { "nothing on this board needs more".to_owned() } else { all.join(", and ") }
+    if !all.is_empty() {
+        return all.join(", and ");
+    }
+    let n = needs.room.signals + needs.room.supplies;
+    format!("all {n} connections fit, and nothing on this board needs more")
 }
 
 /// What gets worse with fewer layers than the best has.
@@ -214,7 +235,15 @@ fn loses(needs: &Needs, choice: &Choice, ideal: &Choice) -> Vec<String> {
     out.extend(example);
     let tracks = choice.order.iter().filter(|p| **p == Purpose::Tracks).count();
     let is_open = needs.all.iter().filter(|n| n.tracks > tracks);
-    if let Some(need) = is_open.max_by_key(|n| n.tracks) {
+    let room = &needs.room;
+    if !room.is_enough(choice.layers()) {
+        let [least, now] = [room.least_area(choice.layers()), room.area].map(|a| a / 100.0);
+        out.push(if room.is_drawn {
+            format!("Some connections will stay open, unless the board becomes about {least:.0} instead of {now:.0} cm²")
+        } else {
+            format!("The board has to become about {least:.0} instead of {now:.0} cm²")
+        });
+    } else if let Some(need) = is_open.max_by_key(|n| n.tracks) {
         out.push(format!("Some connections may stay open: {tracks} layers have tracks, but it takes {}", need.tracks));
     }
     if needs.is_fast && choice.is_crowded() && !ideal.is_crowded() {
