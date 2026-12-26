@@ -1,11 +1,11 @@
 use ecad_advice::Advisor;
-use ecad_antenna::{Antenna, Band, Case, Found, Model, Options, Seen, find};
-use ecad_board::Board;
+use ecad_antenna::{Antenna, Band, Case, Found, Model, Options, Seen, coils, find};
+use ecad_board::{Board, NetId};
 use ecad_roles::PadRef;
 use ecad_rules::Rules;
 use ecad_shape::Places;
 use ecad_sim::Complex;
-use ecad_vna::{Curve, Load, Part, Radio, as_measured, picture, radio, way};
+use ecad_vna::{Curve, Load, Part, Radio, as_measured, picture, radio, ringing, way};
 use ecad_wave::dense::Square;
 use ecad_wave::touchstone::ports_by_name;
 use ecad_wave::Touchstone;
@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Wanted<'a> {
     places: Vec<&'a str>,
     band: Option<[f64; 2]>,
@@ -26,6 +26,8 @@ struct Wanted<'a> {
     case: Option<f64>,
     step: Option<f64>,
     tolerances: bool,
+    /// Inside the chip of a coil, in farads.
+    chip: Option<f64>,
 }
 
 /// How far the calculated frequency of an antenna was off from published, measured ones.
@@ -51,6 +53,7 @@ pub fn run(path: &str, options: &[&str]) -> crate::Outcome {
             "--picture" => wanted.picture = Some(next("a file")?),
             "--case" => wanted.case = Some(number(next("a distance in mm")?)?),
             "--step" => wanted.step = Some(number(next("a length in mm")?)?),
+            "--chip" => wanted.chip = Some(number(next("the capacitor inside the chip in pF")?)? * 1e-12),
             "--tolerances" => wanted.tolerances = true,
             _ if o.starts_with("--") => return Err(format!("unknown option {o}").into()),
             _ => wanted.places.push(o),
@@ -191,8 +194,35 @@ fn antennas(advisor: &Advisor, board: &Board, wanted: &Wanted, over: Option<&Tou
     let name = |part: u32| board.footprints[part as usize].reference().to_owned();
     let is_wanted = |n: &str| wanted.places.first().is_none_or(|w| n.eq_ignore_ascii_case(w));
     let mut any = false;
+    let coils = coils(advisor, board);
+    for c in &coils {
+        let ends = c.ends.map(|e| name(e.part));
+        if wanted.places.is_empty() || ends.iter().any(|e| is_wanted(e)) {
+            any = true;
+            let [seen, tuned] = crate::coil::tell(advisor, board, c, wanted.band, wanted.chip);
+            let [back, better] = [&seen, &tuned].map(|t| t.values.iter().map(|s| s.at(0, 0)).collect::<Vec<_>>());
+            if let Some(m) = over {
+                compare(&seen, m);
+            }
+            let band = wanted.band.or(c.band.map(|b| [b.from, b.to]));
+            let title = format!("Coil at {}", ends[0]);
+            save(&title, &seen, &back, None, band, &Wanted { picture: None, ..wanted.clone() }, over)?;
+            if let Some(path) = wanted.picture {
+                let mut curves = vec![
+                    Curve { name: "as it is", hertz: &seen.hertz, back: &back },
+                    Curve { name: "with the capacitor", hertz: &tuned.hertz, back: &better },
+                ];
+                let measured: Vec<Complex> = over.iter().flat_map(|m| &m.values).map(|s| s.at(0, 0)).collect();
+                curves.extend(over.map(|m| Curve { name: "measured", hertz: &m.hertz, back: &measured }));
+                std::fs::write(path, ringing(&title, &curves, band))?;
+                println!("  Drew {path}");
+            }
+        }
+    }
+    let is_coil = |net: NetId| coils.iter().any(|c| c.nets.contains(&net));
     for found in find(advisor, board) {
         match found {
+            Found::Copper(Antenna { net, .. }) | Found::Part { net, .. } | Found::Plug { net, .. } if is_coil(net) => {}
             Found::Copper(a) => {
                 let name = a.part.map_or_else(|| "The antenna of tracks".to_owned(), name);
                 if is_wanted(&name) {
@@ -210,7 +240,8 @@ fn antennas(advisor: &Advisor, board: &Board, wanted: &Wanted, over: Option<&Tou
     }
     if !any {
         println!("No antenna found on this board. A module with an antenna of its own was measured by its maker;");
-        println!("keep its end free of copper. For any line, give two pads, such as U1.21 J3.1.");
+        println!("keep its end free of copper. A coil is found if it is made of tracks, lines or arcs, not of a filled area.");
+        println!("For any line, give two pads, such as U1.21 J3.1.");
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -229,6 +260,11 @@ fn bought(
     let known = known.or_else(|| Band::of(&words.map(|f| [&*f.lib_id, f.field("Value").unwrap_or_default()])?));
     let band = wanted.band.or(known.map(|b| [b.from, b.to])).unwrap_or([2400e6, 2483.5e6]);
     let what = board.nets[load.net.0 as usize].trim_start_matches('/');
+    if band[1] < 30e6 && wanted.antenna.is_none() {
+        println!("{name} on {what}: a coil for NFC is joined here. Its own board tells what it is and which capacitor");
+        println!("  tunes it: ecad vna COIL.kicad_pcb. A line this short does nothing at 13.56 MHz.");
+        return Ok(());
+    }
     println!("{name} on {what}, for {:.0} to {:.1} MHz", band[0] / 1e6, band[1] / 1e6);
     let antenna = match wanted.antenna {
         Some(path) => {

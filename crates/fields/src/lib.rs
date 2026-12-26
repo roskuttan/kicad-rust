@@ -6,6 +6,7 @@
 //! and insulation are in the numbers of each edge, and the loops know nothing of them.
 
 mod area;
+mod coil;
 mod flat;
 pub mod grid;
 mod run;
@@ -13,6 +14,7 @@ mod scene;
 mod slab;
 
 pub use area::Area;
+pub use coil::{Bar, Coil, Near};
 pub use flat::{Copper, Flat, Layer};
 pub use grid::{Axis, Fine};
 pub use run::{Answer, Run};

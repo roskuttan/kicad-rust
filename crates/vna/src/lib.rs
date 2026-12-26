@@ -6,6 +6,6 @@ mod chart;
 mod fit;
 mod setup;
 
-pub use chart::{Curve, picture};
+pub use chart::{Curve, picture, ringing};
 pub use fit::{Fit, Fitted, Part, Spot, fit};
 pub use setup::{Fault, Load, Radio, Way, as_measured, radio, way};
