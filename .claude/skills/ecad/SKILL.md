@@ -77,13 +77,15 @@ overlaps()
 - Pin names differ between symbols. A part alone in a line prints its pins, and `--try` saves nothing:
   `printf 'u=add("Timer:NE555D","U?",50,50)\nu' | ecad script FILE.kicad_sch - --try`
 - Every part needs a footprint, or it doesn't get onto the board. Many chips bring their own: read `u.footprint`.
-- A supply that comes in by a connector needs a `PWR_FLAG` on it and on GND, as above. Pins left open need `nc(pin)`.
+- A supply that comes in by a connector needs a `PWR_FLAG` on it and on GND, as above. Behind a switch or a
+  fuse it is another net: the flag goes there, where the chips are. Pins left open need `nc(pin)`.
 - Ready circuits with calculated values: `ecad block FILE.kicad_sch ready usb-c`, `... ready supply --in 5 --out 3.3 --current 0.5`.
   Each gets a sheet of its own. Join the pins of its box in a script: `box=sheets()[1]`, `box.pins` lists them, `power("+5V",box.pins[0])`.
 - A part that no library has: `ecad parts read SHEET.pdf` makes it from its data sheet. Compare pins and sizes
   with the PDF yourself.
 
-Go on only when these are clean:
+Go on only when `erc` and `mistakes` are clean. `around` counts what is usual: take what fits, and say why
+you leave the rest (it may want feedback on a comparator).
 
 ```sh
 ecad erc FILE.kicad_sch        # electrical mistakes
@@ -108,7 +110,12 @@ ecad draw X.kicad_pcb front.png; ecad draw X.kicad_pcb back.png --back
 What the person wants goes in **before** `arrange`:
 
 - Shape: `ecad shape X.kicad_pcb "40x30 r3"`, also `circle 50` or a DXF drawing of the case.
-- A part at a certain place: `ecad fix X.kicad_sch J1 left edge`, then `update` again.
+- Parts at certain places: `ecad fix X.kicad_sch J1 left edge`, or `at X Y turned 0`, then `update` and `arrange`
+  again. X Y are millimetres from the upper left corner of the board (of the square around a round one),
+  **y down**, to the origin of the footprint, often pin 1. In scripts y goes up. On round boards an edge may
+  end some millimetres inside: use `at` for what has to reach the rim, and look at the picture.
+- `arrange` thinks of tracks, heat and noise only. Light, sound, the hand and the case are yours: keep a light
+  sensor away from the lamp, and put knobs, switches and displays where people need them.
 - Copper layers: `ecad layers X.kicad_sch` says what is best and why; `arrange --layers 4` decides it.
 
 After a change of the schematic: `update --write`, then `arrange` and `route` again. `arrange` leaves
@@ -128,9 +135,12 @@ ecad advice X.kicad_pcb        # signals, power, noise
 ecad why X.kicad_pcb U1        # why a part, net or track is as it is
 ```
 
-`ecad repair X.kicad_pcb` mends what tracks and vias can mend. Connections still open: `route` again with
+`ecad repair X.kicad_pcb` mends what tracks and vias can mend. Before `route`, `drc` lists all connections as missing; that is normal. Connections still open: `route` again with
 more room (a larger `shape`, or more layers). Fast signals (USB, Ethernet, memory): `ecad signals X.kicad_pcb`
 and `ecad eye X.kicad_pcb`. Antennas: `ecad vna X.kicad_pcb`.
+
+Ground on both sides hangs together only where a part or a via joins it. If the picture shows few such
+places, add vias with a script for boards, `via([x,y],net="GND")`, then `ecad fill` and `drc`.
 
 If a KiCad is there, ask it too: `kicad-cli pcb drc --severity-error X.kicad_pcb`.
 
@@ -145,11 +155,23 @@ ecad live X.kicad_pcb --watch OUT --table out.csv wait 3
 `live` shows the lights at the **last** moment only, so for something that blinks look at the table. An
 ATmega328P or STM32F103 runs its real program: `--program FILE.hex` (or `.elf`).
 
+Read what `simulate` left out or guessed. A light or heat dependent resistor has no value to read, so its
+circuit looks wrong: give it one on a copy, for light and for dark, and compare.
+
+```sh
+echo 'part("R1").value("1M")' | ecad script X.kicad_pcb - -o dark.kicad_pcb
+ecad live dark.kicad_pcb wait 1
+```
+
+Currents of chips are typical guesses, and batteries give as much as is asked. Work out how long a battery
+lasts from the data sheets.
+
 ## 5. Factory files
 
 `ecad fab X.kicad_pcb fabrication` writes Gerbers, drill files, positions and the parts list. It writes them
 also if something is unfinished: then it says `Not finished` and ends with an error. Don't hand those over
-as done.
+as done. It doesn't tell when order numbers are missing: set them in the schematic with
+`part("U1").set("MPN","...")`, then `update`, and name the parts that have none.
 
 ## Hand over
 
