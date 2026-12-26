@@ -1418,6 +1418,20 @@ name = "ecad-spice"
 version = "0.1.0"
 
 [[package]]
+name = "ecad-stackup"
+version = "0.1.0"
+dependencies = [
+ "ecad-board",
+ "ecad-geom",
+ "ecad-intent",
+ "ecad-roles",
+ "ecad-rules",
+ "ecad-sexpr",
+ "ecad-shape",
+ "ecad-signal",
+]
+
+[[package]]
 name = "ecad-teardrop"
 version = "0.1.0"
 dependencies = [
