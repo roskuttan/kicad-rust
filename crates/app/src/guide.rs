@@ -6,7 +6,7 @@ use ecad_advice::Advisor;
 use ecad_board::Board;
 use ecad_geom::{Pt, Rect};
 use ecad_guide::{
-    Act, Change, Course, Do, Gap, Goal as Aim, Lesson, Next, Path, Shape, Stage, State, Task, Tip,
+    Act, Ask, Change, Course, Do, Goal as Aim, Lesson, Next, Path, Shape, Stage, State, Task, Tip,
 };
 use ecad_rules::Rules;
 use ecad_scene::Source;
@@ -106,10 +106,10 @@ impl Guide {
         step.tips.iter().position(same).or(first)
     }
 
-    fn take(&mut self, Found { path, done, gap, advice, .. }: Found) {
+    fn take(&mut self, Found { path, done, ask, advice, .. }: Found) {
         self.advice = advice;
         if let Some(run) = &mut self.run {
-            (run.done, run.gap) = (done, gap);
+            (run.done, run.ask, run.gap_way) = (done, ask, None);
         }
         // Once a step is done, the card goes on to the next one.
         if let (Some(stage), Some(old)) = (self.stage, &self.path) {
@@ -128,8 +128,10 @@ pub struct Run {
     pub course: &'static Course,
     /// For each task whether the design shows that it is done.
     pub done: Vec<bool>,
-    /// The wire that is missing next.
-    pub gap: Option<Gap>,
+    /// What the task that is next asks for.
+    pub ask: Option<Ask>,
+    /// The way that a wire would take there, once it is known.
+    pub(crate) gap_way: Option<Vec<Pt>>,
 }
 
 impl Run {
@@ -137,6 +139,12 @@ impl Run {
     pub fn task(&self) -> Option<(usize, &'static Task)> {
         let i = self.done.iter().position(|d| !d)?;
         Some((i, self.course.tasks.get(i)?))
+    }
+
+    /// What the button of that task starts.
+    pub(crate) fn act(&self) -> &Do {
+        let first = || self.task().map(|(_, t)| t.act(0));
+        self.ask.as_ref().map(|a| &a.act).or_else(first).unwrap_or(&Do::Next)
     }
 
     /// The tasks that this path leads to.
@@ -149,7 +157,7 @@ impl Run {
     /// The step of the path that the task is about, if it is one that the path leads through.
     fn stage(&self) -> Option<Stage> {
         let task = self.task()?.1;
-        let mut aims = task.goals.iter().flatten().filter(|_| task.act == Do::Next);
+        let mut aims = task.goals.iter().flatten().filter(|_| *self.act() == Do::Next);
         aims.find_map(|g| if let Aim::Stage(s) = g { Some(*s) } else { None })
     }
 }
@@ -158,7 +166,7 @@ impl Run {
 struct Found {
     path: Path,
     done: Vec<bool>,
-    gap: Option<Gap>,
+    ask: Option<Ask>,
     advice: Advice,
     /// The advice is about an older state, and more is to come.
     is_early: bool,
@@ -251,8 +259,8 @@ fn look(
     let path = path.advised(Stage::Tracks, advice.tracks.clone());
     let path = if made { path.made() } else { path };
     let done = course.map_or(Vec::new(), |c| c.done(schematic, &path));
-    let gap = course.zip(schematic).and_then(|(c, (design, nets))| c.gap(design, nets, &path));
-    Found { path, done, gap, advice, is_early }
+    let ask = course.zip(schematic).and_then(|(c, (design, nets))| c.ask(design, nets, &path));
+    Found { path, done, ask, advice, is_early }
 }
 
 impl App {
@@ -467,7 +475,15 @@ impl App {
     /// Selects what a tip is about, and starts a command with it.
     pub(crate) fn settle_tip(&mut self, i: usize, command: Command) {
         self.show_tip(i);
-        self.run(command);
+        self.take_or_keep(command);
+    }
+
+    /// Runs a command, but a tool that is in use already stays, where its key would put it away.
+    fn take_or_keep(&mut self, command: Command) {
+        let used = self.drawing.as_ref().filter(|d| !d.once).map(|d| d.tool);
+        if used.is_none() || command.tool() != used {
+            self.run(command);
+        }
     }
 
     /// Leaves the course for good. What was drawn stays.
@@ -479,7 +495,14 @@ impl App {
     }
 
     /// Starts what a task of a course is about.
-    pub(crate) fn act(&mut self, act: &Do) {
+    /// Presses the button of the task that is next.
+    pub fn do_task(&mut self) {
+        if let Some(act) = self.guide.run().map(|r| r.act().clone()) {
+            self.act(&act);
+        }
+    }
+
+    fn act(&mut self, act: &Do) {
         let on_page = matches!(act, Do::Place(_) | Do::Power(_) | Do::Wire | Do::Value);
         if on_page || matches!(act, Do::Footprint) {
             self.go_to_half(true);
@@ -490,9 +513,11 @@ impl App {
             tips.iter().find(|t| t.key == key).cloned()
         };
         match act {
-            Do::Place(name) => self.choose_named(false, name),
-            Do::Power(name) => self.choose_named(true, name),
-            Do::Wire => self.run(Command::Wire),
+            Do::Place(name) | Do::Power(name) => {
+                self.choose_named(matches!(act, Do::Power(_)), name);
+                self.choose_only_one();
+            }
+            Do::Wire => self.take_or_keep(Command::Wire),
             Do::Value => {
                 if let Some(tip) = lacking(self, Stage::Schematic, "no-value") {
                     self.go_to_tip(&tip);
@@ -509,7 +534,7 @@ impl App {
             Do::Outline | Do::Zone => {
                 self.go_to_half(false);
                 let is_edge = *act == Do::Outline;
-                self.run(if is_edge { Command::Outline } else { Command::Zone });
+                self.take_or_keep(if is_edge { Command::Outline } else { Command::Zone });
             }
             Do::Next => {}
         }

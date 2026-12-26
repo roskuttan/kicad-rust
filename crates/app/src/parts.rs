@@ -43,6 +43,8 @@ enum Kind {
 /// The window to choose something from the libraries.
 pub(crate) struct Chooser {
     kind: Kind,
+    /// Only one is wanted.
+    once: bool,
     query: Line,
     used: Vec<Known>,
     found: Vec<Hit>,
@@ -518,6 +520,13 @@ impl App {
         c.search(&self.shelves.shelf(&c.kind), self.doc.as_ref());
     }
 
+    /// The part that is chosen now is put down once, and the pointer is free again.
+    pub(crate) fn choose_only_one(&mut self) {
+        if let Some(c) = &mut self.chooser {
+            c.once = true;
+        }
+    }
+
     /// Opens the window to choose a footprint for the selected parts.
     pub(crate) fn choose_footprint(&mut self) {
         self.cancel_move();
@@ -568,6 +577,7 @@ impl App {
         let near = self.pointer.filter(|_| !self.over_ui()).map(|p| self.board_point(p));
         let mut chooser = Chooser {
             kind,
+            once: false,
             query: Line::default(),
             used,
             found: Vec::new(),
@@ -635,6 +645,9 @@ impl App {
                     held.fields = fields_of(p);
                 }
                 self.take_up(tool, held);
+                if let Some(d) = &mut self.drawing {
+                    d.once = chooser.once;
+                }
             }
         }
     }
@@ -665,6 +678,9 @@ impl App {
             Some(Vec::new())
         });
         self.has_put(new);
+        if self.drawing.as_ref().is_some_and(|d| d.once) {
+            self.drop_tool();
+        }
         let pages = self.doc.as_ref().and_then(|d| d.pages.as_ref());
         if let (Some(d), Some(pages)) = (&mut self.drawing, pages) {
             // The next one is shown once the pointer goes on.

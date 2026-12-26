@@ -27,7 +27,7 @@ text center silk 64,54 LED
 goal: part Device:LED*
 do: place LED
 lesson: schematic
-Press {Part}, or the button here, and search for LED. Click on the page to put it down, then press Esc.
+Press {Part}, or the button here, and search for LED. Click on the page to put it down. Esc puts a tool away.
 
 ## Add a resistor
 goal: part Device:R|Device:R_US|Device:R_Small*
@@ -57,6 +57,7 @@ Connect the other end of the resistor to the LED. Current flows the way the tria
 ## Close the loop
 goal: joined Connector*:*|Device:Battery*.* Device:LED*.K or joined Connector*:*|Device:Battery*.* Device:R*.*
 goal: joined Connector*:*|Device:Battery*.* Device:LED*.K or joined Connector*:*|Device:Battery*.* Device:LED*.A
+goal: apart Device:LED*.A Device:LED*.K
 do: wire
 lesson: ground
 Current only flows in a loop. Wire the last free pin of the LED back to the other pin of the connector.

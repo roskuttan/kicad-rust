@@ -7,6 +7,7 @@
 mod area;
 mod bends;
 mod classes;
+mod clear;
 mod clip;
 mod components;
 mod connection;
@@ -33,6 +34,7 @@ mod variants;
 mod wiring;
 
 pub use classes::Classes;
+pub use clear::Others;
 pub use components::{Audience, Component, ComponentVariant, Simulated, Terminal};
 pub use design::{Design, is_old, LoadError, Part, PlacedPin, Sheet};
 pub use ecad_edit::EditError;
