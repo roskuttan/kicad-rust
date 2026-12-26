@@ -76,5 +76,21 @@ All from the schematic alone. °C above the air, by the heat simulation of the b
 - Printed lines beside the courtyard take room for parts with up to 10 pads. For all parts, the CM5 carrier became 40 % larger.
 - The two faults of the CM5 carrier: a track 0.15 mm beside a via of a pair that needs 0.2 mm. Passed on to the autorouter.
 
+## Equal circuits alike, without repeated sheets (2026-12-26)
+All from the schematic alone, before / now:
+
+| Board | Found | mm² | Tracks mm | Vias |
+| --- | --- | --- | --- | --- |
+| complex_hierarchy | 2 × 29 parts (repeated sheet) | 5040 / 4368 | 699 / 676 | 2 / 0 |
+| multichannel_mixer | 4 × 26 (repeated sheet) | 12408 / 10736 | 1136 / 1359 | 37 / 27 |
+| StickHub | 6 × 5 and 7 × 2 | 1064 / 1064 | 534 / 553 | 64 / 52 |
+| pic_programmer | 3 × 4 and 2 × 3 | 10912 / 10912 | 870 / 908 | 6 / 3 |
+| One-Air-Max | 6 × 3 and two of 2 × 3 | 13328 / 13328 | 2676 / 2649 | 206 / 177 |
+| CM5 carrier | none large enough | 4368 / 4368 | 1686 / 1681 | 162 / 164 |
+
+- Everything is connected on all of them. The repeated sheets gain because a channel may now be turned on its own.
+- Rule faults as before, but for one more on One-Air-Max: a pin with a hole hangs on two spokes of a piece of ground that leads nowhere else. `spokes.rs` cannot leave such a pad out on one side only.
+- One run each. Other layouts of the same board differ by several percent.
+
 ## Next
 - vme-wren again when the router is faster, and fast signals on the Thor board when ground vias and gaps are on main.

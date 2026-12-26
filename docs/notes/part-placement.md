@@ -19,11 +19,13 @@ Goal: very accurate, no LLM, one click without setup. Report numbers honestly, a
 - With the newer router (after PR 126) the mixer has 38 % less track than the human's, but 42 vias against 30. The other boards were not measured again.
 - Alike channels cost 3 % more track on the mixer and 19 % on complex_hierarchy than free ones.
 - Warmth (`heat.rs`): `ecad-bench` says how much heat each part makes at most, in 2 to 70 ms and without tracks. How much that warms another part comes from a thin sheet that loses heat to the air (K0), so it costs next to nothing in the search. Parts that mind it (`minds`): temperature, humidity and pressure sensors, voltage references, batteries, crystals, capacitors with a liquid. Hot parts also keep a little apart from each other. Parts with a bond stay together, however warm that is.
-- Ideas, not started: equal circuits on flat schematics, names placed alike in channels, room in a drawn outline for a connector's notch, more parallel work in the last steps on large boards, the holes that hold an M.2 card.
+- Circuits that repeat without a repeated sheet (`circuits.rs`): starts at equal parts and follows signal nets of up to 6 pads and the bonds in all copies at the same time, as far as they are the same. What hangs on two copies belongs to none. It needs 3 parts, or 2 if there are 4 copies. Example `circuits` lists them for finished boards, and whether people laid them out alike: often they did not (vme-wren 4 × 120 parts: 12 of 357), so this is for looks, repair and equal behaviour, and costs next to no track.
+- Each channel may be turned on its own, such as sockets at two edges. How far is read from the first part of the channel (`mates`, `along` in `alike.rs`).
+- Ideas, not started: names placed alike in channels, room in a drawn outline for a connector's notch, more parallel work in the last steps on large boards, the holes that hold an M.2 card.
 
 ## Design
 - `Problem` (parts as boxes and pins in 8 poses, raster of the board, bonds as weighted pulls) -> `State` (moves tried and undone) -> `anneal::search` -> `spot::make_legal` -> `tidy` -> `Proposal`; `labels` places the names when it is applied.
-- Channels come from the footprints' `(path "/sheet/symbol")`: same last id, same footprint. Only the first channel is moved, the others follow.
+- Channels come from the footprints' `(path "/sheet/symbol")`: same last id, same footprint, and then from `circuits.rs`. Only the first channel is moved, the others follow.
 - Wires are judged by `ecad-congest`. `Net.extra` makes fast, switching and antenna nets count more; the kind comes from `ecad-intent`. A move takes 5 to 10 µs.
 - What helped most in tuning: a temperature that falls by a fixed curve (not the Lam schedule), overlap cheap at first and dear at the end, worst lines continuing from better ones, and more tries on small boards (nothing gained on large ones). The mix of move kinds hardly matters.
 - Courtyards may touch. Parts are compared as upright boxes, so round outlines take up to 6% more room.
