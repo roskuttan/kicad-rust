@@ -77,6 +77,7 @@ ecad-trace = { path = "crates/trace" }
 ecad-tune = { path = "crates/tune" }
 ecad-helper = { path = "crates/helper" }
 ecad-blocks = { path = "crates/blocks" }
+ecad-wave = { path = "crates/wave" }
 # The language of the scripts, without its modelling kernel.
 kern-script = { git = "https://github.com/roskuttan/PartScript", rev = "313e1607e4995c9f13b70fe4b592a983b02d83c7" }
 memchr = "2"

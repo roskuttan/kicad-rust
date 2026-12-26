@@ -1617,6 +1617,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ecad-wave"
+version = "0.1.0"
+dependencies = [
+ "ecad-geom",
+ "ecad-signal",
+ "ecad-sim",
+ "rayon",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
