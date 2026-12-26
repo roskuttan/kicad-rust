@@ -11,6 +11,7 @@ mod lesson;
 mod on_board;
 mod on_page;
 mod path;
+mod room;
 mod tip;
 
 pub use course::{Ask, Course, Do, Gap, Goal, Task, course, courses};
@@ -18,4 +19,5 @@ pub use figure::{Figure, Mark as Drawn, Pencil, Side};
 pub use lesson::{Block, Lesson, lesson, lessons};
 pub use on_page::is_open_pin;
 pub use path::{Act, Next, Path, Stage, State, Step};
+pub use room::{TooSmall, common_size, too_small};
 pub use tip::{Basis, Change, Fix, Level, Mark, Shape, Tip};

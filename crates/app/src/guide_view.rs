@@ -132,6 +132,9 @@ fn buttons(tip: &Tip, i: usize) -> Vec<(String, Click)> {
         all.insert(0, ("Take the usual ones".to_owned(), Click::Run(Command::Usual)));
     }
     all.extend(tip.fix.as_ref().map(|f| (f.label.clone(), Click::Fix(i))));
+    if tip.key == "too-small" {
+        all.push(("Choose another".to_owned(), Click::Settle(i, Command::Footprint)));
+    }
     let is_somewhere = !tip.nodes.is_empty() || tip.at.is_some() || !tip.marks.is_empty();
     if all.is_empty() && is_somewhere {
         all.push(("Show".to_owned(), Click::Show(i)));

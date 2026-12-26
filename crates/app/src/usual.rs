@@ -114,6 +114,9 @@ impl App {
                 open.push(c.reference.clone());
                 continue;
             };
+            // The usual size may be too small for this value.
+            let larger = ecad_guide::common_size(&c.value, &c.fields, footprint);
+            let footprint = larger.as_ref().filter(|l| shelf.has(l)).unwrap_or(footprint);
             count += 1;
             for &p in &c.parts {
                 let part = &design.parts[p];
