@@ -1467,6 +1467,7 @@ version = "0.1.0"
 dependencies = [
  "earcut",
  "ecad-board",
+ "ecad-connect",
  "ecad-drc",
  "ecad-edit",
  "ecad-fill",

@@ -5,6 +5,7 @@ mod add_parts;
 mod advice;
 mod analyzer;
 pub mod app;
+mod aside;
 mod around;
 mod arrival;
 mod asked;

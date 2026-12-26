@@ -102,6 +102,19 @@ pub trait Rules {
         false
     }
 
+    /// Finds the pieces of poured copper of a net that something touches. Each has its own number.
+    fn islands(&self, _net: Net, _shape: &Shape, _layer: i16, _out: &mut Vec<u32>) {}
+
+    /// Whether a point is in an area of another net.
+    fn is_plane(&self, _net: Net, _at: Pt, _layer: i16) -> bool {
+        false
+    }
+
+    /// The diameter and the drill of a new via. None if there can be none.
+    fn via_size(&self, _net: Net) -> Option<(Nm, Nm)> {
+        None
+    }
+
     /// Whether rules ask for distances that also count within a net.
     fn has_physical(&self) -> bool {
         false
@@ -183,6 +196,13 @@ pub struct Obstacle {
     pub distance: Nm,
 }
 
+impl Obstacle {
+    /// Whether it is in the way of the hole of what was searched for.
+    pub fn is_of_hole(&self) -> bool {
+        self.part == HOLE
+    }
+}
+
 struct Found<'a> {
     search: &'a Search<'a>,
     /// Added to the part numbers. Temporary things come after placed ones.
@@ -196,6 +216,14 @@ const HOLE: u8 = 1;
 const TEMPORARY: u8 = 2;
 
 type HullKey = (ItemId, Nm, Nm, i16);
+
+/// What was nearer than the rules want before any branch changed the board.
+#[derive(Default)]
+struct Start {
+    ids: FastMap<u64, ItemId>,
+    /// By the number of a thing and by nets that are near it.
+    gaps: FastMap<(u64, Net), Option<Nm>>,
+}
 
 pub struct World<'a> {
     slots: Vec<Option<Slot>>,
@@ -217,6 +245,7 @@ pub struct World<'a> {
     /// Outlines follow the box around an item, for tracks that only turn by 90 degrees.
     pub square_hulls: bool,
     hulls: RefCell<FastMap<HullKey, Arc<Chain>>>,
+    start: RefCell<Start>,
     pub neighbours: RefCell<Neighbours>,
 }
 
@@ -236,6 +265,7 @@ impl<'a> World<'a> {
             edge_gaps: Vec::new(),
             square_hulls: false,
             hulls: RefCell::default(),
+            start: RefCell::default(),
             neighbours: RefCell::default(),
         }
     }
@@ -259,6 +289,24 @@ impl<'a> World<'a> {
 
     pub fn exists(&self, id: ItemId) -> bool {
         self.slot(id).is_some()
+    }
+
+    /// Whether a branch shows something.
+    pub fn shows(&self, node: NodeId, id: ItemId) -> bool {
+        match self.owner(id) {
+            None => false,
+            Some(ROOT) => !self.is_hidden(node, id),
+            Some(_) => {
+                let item = self.item(id);
+                let near = item.shape_on(item.layers.start).bounds();
+                let mut is_there = false;
+                self.node(node).index.visit(&near, item.layers, |found| {
+                    is_there |= found == id;
+                    !is_there
+                });
+                is_there
+            }
+        }
     }
 
     /// The item, also if the number stands for its hole.
@@ -715,6 +763,7 @@ impl<'a> World<'a> {
             }
         }
         self.hulls.get_mut().clear();
+        *self.start.get_mut() = Start::default();
         self.tidy();
     }
 
@@ -759,7 +808,6 @@ impl<'a> World<'a> {
     }
 
     /// The items on the board that belong to one thing.
-    #[cfg(test)]
     pub fn of_origin(&self, origin: Origin) -> Vec<ItemId> {
         let is_it = |id: &ItemId| self.item(*id).parent == Some(origin);
         let mut ids: Vec<ItemId> = self.placed().filter(is_it).collect();
@@ -805,6 +853,28 @@ impl<'a> World<'a> {
 
     pub fn has_locked(&self, line: &Line) -> bool {
         line.links.iter().any(|&l| self.item(l).marker & LOCKED != 0)
+    }
+
+    /// Whether a track or via is there on a branch, and was neither taken away nor changed.
+    pub fn is_on(&self, node: NodeId, id: ItemId) -> bool {
+        self.exists(id) && {
+            let item = self.item(id);
+            let joint = self.joint_of(node, item.anchor(0), item);
+            joint.is_some_and(|j| j.links.contains(&id))
+        }
+    }
+
+    /// A line with nothing but one track.
+    pub fn item_line(&self, track: ItemId) -> Line {
+        let item = self.item(track);
+        let mut line = Line { width: item.width(), layers: item.layers, net: item.net, ..Line::default() };
+        let ends = item.ends();
+        if let Shape::Arc(arc) = &item.shape {
+            line.chain.push_arc(arc);
+        } else {
+            line.chain = Chain::from([ends.a, ends.b]);
+        }
+        line
     }
 
     /// The line that a track is part of: all tracks up to the next pad, via or branching.
@@ -1090,6 +1160,54 @@ impl<'a> World<'a> {
         found
     }
 
+    /// How near something was to a net on the board, before any branch changed it. None if it was
+    /// as far away as the rules want. What touched may still come as near as it can without that.
+    pub fn gap_at_start(&self, uid: u64, net: Net) -> Option<Nm> {
+        if let Some(gap) = self.start.borrow().gaps.get(&(uid, net)) {
+            return *gap;
+        }
+        if self.start.borrow().ids.is_empty() {
+            let ids = self.placed().filter(|id| !id.is_hole());
+            let ids = ids.map(|id| (self.item(id).uid, id)).collect();
+            self.start.borrow_mut().ids = ids;
+        }
+        let id = self.start.borrow().ids.get(&uid).copied();
+        let gap = id.and_then(|id| {
+            let own = [Some(self.thing(id)), Thing::hole_of(self.item(id))];
+            let is_of_net = |_: ItemId, t: &Thing| t.item.net == net;
+            let near = |gap: &dyn Fn(&Thing, &Thing) -> Option<Nm>| {
+                let search = Search {
+                    filter: Some(&is_of_net),
+                    clearance: Some(gap),
+                    ..Search::any(Kinds::ANY)
+                };
+                let hits = own.iter().flatten().flat_map(|t| self.hits(ROOT, t, &search));
+                hits.map(|h| h.clearance).max()
+            };
+            let mut far = near(&|_, _| None)?;
+            let mut good = 1;
+            while far - good > 1 {
+                let middle = (good + far) / 2;
+                if near(&|_, _| Some(middle)).is_some() { far = middle } else { good = middle }
+            }
+            Some(good)
+        });
+        self.start.borrow_mut().gaps.insert((uid, net), gap);
+        gap
+    }
+
+    /// How far two things may be from each other instead of what the rules want, because one of
+    /// them was as near as that to the net of the other one from the start.
+    pub fn old_gap(&self, a: &Thing, b: &Thing, is_known: impl Fn(u64) -> bool) -> Option<Nm> {
+        let gap = |a: &Thing, b: &Thing| {
+            is_known(a.item.uid).then(|| self.gap_at_start(a.item.uid, b.item.net)).flatten()
+        };
+        match (gap(a, b), gap(b, a)) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// How far a track of another net has to stay away from something. None if it may touch.
     pub fn distance_for(&self, id: ItemId, track: &Thing) -> Option<Nm> {
         let thing = self.thing(id);
@@ -1248,6 +1366,34 @@ impl<'a> World<'a> {
             self.node(from).index.visit(&near, Layers::ALL, |id| {
                 let is_there = !is_root || self.owner(id) == Some(ROOT);
                 if is_there && !own.hidden.contains(&id) && self.thing(id).shape(0).contains(p) {
+                    found.push(id);
+                }
+                true
+            });
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// The things of the same net with copper that touches something.
+    pub fn touching(&self, node: NodeId, item: &Item) -> Vec<ItemId> {
+        let near = item.layers.iter().fold(Rect::EMPTY, |r, l| r.union(item.shape_on(l).bounds()));
+        let mut found = Vec::new();
+        let own = self.node(node);
+        for (from, is_root) in [(node, node == ROOT), (ROOT, true)] {
+
+            self.node(from).index.visit(&near, item.layers, |id| {
+                let is_there = !is_root || self.owner(id) == Some(ROOT);
+                if id.is_hole() || !is_there || own.hidden.contains(&id) {
+                    return true;
+                }
+                let other = self.item(id);
+                let mut shared = item.layers.shared(other.layers).iter();
+                if other.net == item.net
+                    && !std::ptr::eq(other, item)
+                    && shared.any(|l| item.shape_on(l).touches(other.shape_on(l), 0))
+                {
                     found.push(id);
                 }
                 true

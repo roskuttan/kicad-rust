@@ -47,7 +47,6 @@ PLQP0144KA-B 11 body=19.9~20~20.1x19.9~20~20.1 gap=0.05~0.1~0.15 height=1.7 lead
 PLQP0176KB-A 6 body=23.9~24~24.1x23.9~24~24.1 gap=0.05~0.1~0.15 height=1.7 lead=0.35~0.5~0.65 pitch=0.5 span=25.8~26~26.2x25.8~26~26.2 thick=0.09~0.145~0.2 width=0.15~0.2~0.25
 PLQP0176KB-C 1 body=23.8~24~24.2x23.8~24~24.2 gap=0.05~0.1~0.15 height=1.7 lead=0.45~0.6~0.75 pitch=0.5 span=25.8~26~26.2x25.8~26~26.2 thick=0.09~0.145~0.2 width=0.15~0.2~0.27
 PLQP0176KJ-A 2 body=24x24 gap=0.05~0.1~0.15 height=1.6 lead=0.45~0.6~0.75 pitch=0.5 span=26x26 thick=0.09~0.145~0.2 width=0.17~0.22~0.27
-PLSP0004ZA-A 1 body=1.35~1.5~1.65x2.7~2.9~3.1 gap=0~0.05~0.1 height=1~1.15~1.3 lead=0.35~0.55~0.75 pitch=0.95 span=2.2~2.8~3 thick=0.1~0.16~0.26 width=0.35~0.4~0.5
 PLSP0020JB-A 4 body=4.4x6.5 gap=0.1 height=1.45 lead=0.5 pitch=0.65 span=6.4 thick=0.15 width=0.22
 PLSP0020JC-A 3 body=5.9~6.1~6.3x6.5~6.65~6.8 gap=0.05~0.1~0.15 height=1.2~1.3~1.4 lead=0.45~0.6~0.75 pitch=0.65 span=7.9~8.1~8.3 thick=0.14~0.17~0.2 width=0.17~0.24~0.32
 PLSP0030JB-B 3 body=5.9~6.1~6.3x9.7~9.85~10 gap=0.05~0.1~0.15 height=1.2~1.3~1.4 lead=0.45~0.6~0.75 pitch=0.65 span=7.9~8.1~8.3 thick=0.14~0.17~0.2 width=0.17~0.24~0.32

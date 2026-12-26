@@ -3,10 +3,12 @@
 
 use crate::chain::Chain;
 use crate::hull::{hull, round_hull};
+use crate::carry::Pose;
 use ecad_board::ViaKind;
 use ecad_geom::{Nm, Pt, Rect, pt};
 use ecad_poly::Segment;
 use ecad_shape::{ArcLine, Shape};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Kinds of items, one bit each, so that they can be searched for together.
@@ -228,6 +230,8 @@ pub struct Item {
     pub via: Option<Box<Via>>,
     /// The shorter side of a pad without a hole. Tracks should not be wider there.
     pub side: Option<Nm>,
+    /// Where it is now, seen from its place on the board, if its part was moved.
+    pub pose: Option<Arc<Pose>>,
 }
 
 fn next_uid() -> u64 {
@@ -264,6 +268,7 @@ impl Item {
             hole: None,
             via: None,
             side: None,
+            pose: None,
         }
     }
 
