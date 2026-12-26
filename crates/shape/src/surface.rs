@@ -30,7 +30,7 @@ pub struct Corner {
 #[derive(Default)]
 pub struct Surface {
     pub area: Area,
-    walls: Vec<Segment>,
+    pub walls: Vec<Segment>,
     tree: Tree,
     pub corners: Vec<Corner>,
 }
@@ -92,16 +92,6 @@ impl Surface {
         let walls: Vec<Segment> = wider.rings().flat_map(|r| edges(r)).collect();
         let boxes: Vec<Rect> = walls.iter().map(|w| Rect::of([w.a, w.b])).collect();
         Surface { corners: corners(&area), area: area.into(), tree: Tree::new(&boxes), walls }
-    }
-
-    /// Whether the edge of the board, a slot or a hole is in or near a box.
-    pub fn has_wall(&self, near: &Rect) -> bool {
-        let mut has_wall = false;
-        self.tree.visit(near, |_| {
-            has_wall = true;
-            false
-        });
-        has_wall
     }
 
     /// Whether the straight way between two points stays on the board.
@@ -190,7 +180,8 @@ fn some_point(shape: &Shape) -> Option<Pt> {
     }
 }
 
-fn filled(shape: &Shape) -> PolySet {
+/// The area that a shape covers.
+pub fn filled(shape: &Shape) -> PolySet {
     match shape {
         Shape::Circle { center, radius } => FINE.circle(*center, *radius),
         Shape::Track { line, width } => FINE.track(line.a, line.b, *width),

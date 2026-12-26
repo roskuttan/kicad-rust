@@ -18,7 +18,7 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 - `current`: how much current flows where, from `ecad-intent`; it sets the width of supplies (a width per net) and how many vias stand next to each other.
 - `layers`: which layers are planes, from what fills them. Tracks cost 4 times as much there, so fast ones do not cut the ground. A via costs as much as 3 mm of track.
 - A class has a width for each layer (rules of KiCad with a layer, such as those that `ecad-stackup` and the memory groups write), and so do pairs. The grid's step is the one that wastes least over all layers.
-- Rules that forbid tracks on a layer or vias (`disallow`) are looked up with a track far away (`Net.barred`, `Net.no_vias`). Not yet: those that only hold inside of an area (`insideArea`); keepout areas do work.
+- Rules that forbid tracks on a layer or vias (`disallow`) are looked up with a track far away (`Net.barred`, `Net.no_vias`). Areas with a name are asked one by one: where a rule forbids something inside of them only, or everywhere but there, it becomes a wall (`Class.kept_out`, `kept_in`).
 - Memory: a map is 4 bytes for each point, layer and combination of class and widths. Maps of planes only have the layers of their planes, and the nodes of a search are zeroed by the system when they are first touched. vme-wren: 3.1 GB of maps, 5 to 8 GB in all.
 - Large openings in the solder mask with one net or none under them keep the tracks of others out.
 - Copper of a part that has no net but lies on its pad (printed antennas) belongs to that pad. KiCad reports the tracks there, as it does the pad itself, unless the part is marked as a net tie.
@@ -37,10 +37,12 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 - They also lead off a layer that is forbidden for the net.
 
 ## Wide gaps (mains, isolation)
-- Gaps come from clearance, creepage and physical clearance, whichever is largest. Creepage counts as a straight line; slots do not bring anything closer.
-- No gap is ever made smaller: what cannot be laid with it stays open with `Why::Apart(gap)`. To know that the gap is the reason, the open nets are tried alone without the wide gaps (`find_wide_gaps`).
+- Gaps come from clearance, creepage and physical clearance, whichever is largest.
+- A slot does not help clearance (`Gap.air`), but it makes the way along the surface longer. `cuts` knows the corners of slots, holes and notches and the ways between them; `Thing::is_behind_slot` and `World::are_behind_slot` ask it when something is closer than its gap. It uses the surface of the design check for creepage (`ecad_shape::surface`), and is never less strict: slots less wide than 1 mm count as closed, as in IEC 60664-1 for usual dirt, unless the project says something else (`min_groove_width`).
+- KiCad lets creepage be not even a nanometre short, unlike clearance, so it gets `SLACK` on top.
+- No gap is ever made smaller: what cannot be laid with it stays open with `Why::Apart(gap)`. To know that the gap is the reason, the open nets are tried alone without the wide gaps (`find_reasons`).
 - KiCad's clearance only holds on the same layer, so a mains track could lie 0.2 mm above one that people touch. From 4 mm on (`wishes::THROUGH`, with the reason there) gaps hold through all layers: things get a copy on the other layers (`Gap::NONE` for the classes that are near anyway), and `Task::is_apart` does the same for tracks. Fills do not know that; they need areas without copper.
-- `tests/mains.rs` measures the least gap over all layers. KiCad 11 was asked about the same board: nothing with 6.5 mm, and 13 violations when the rule is changed to 12 mm, so it does look.
+- `tests/mains.rs` measures the least gap over all layers. KiCad 11 was asked about the same boards. Mains: nothing with 6.5 mm, 13 violations when the rule is changed to 12 mm. Slot: nothing, 4 violations when the slot is taken out. So it does look.
 
 ## Every connection
 - `make_room` (for `rescue` and for pairs without a way): one net after the other takes the way it wants at a price for each net it crosses, and those lose the wires in its way and look for another one. Places that were fought for get dearer. Nothing ever crosses in between, so it does not go around in circles like rounds do when only a few nets are left that want the same place. It tries four prices, since no single one is best.

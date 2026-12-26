@@ -32,6 +32,7 @@ pub mod polish;
 pub mod real;
 pub mod route;
 pub mod search;
+pub mod shadow;
 pub mod solid;
 pub mod split;
 pub mod task;
@@ -164,12 +165,19 @@ pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         }
     }
     let mut best = best.unwrap_or_default();
-    find_wide_gaps(&task, &mut best.open, watch);
+    find_reasons(&task, &mut best.open, watch);
     best
 }
 
-/// Finds out which connections cannot be made only because of wide gaps.
-fn find_wide_gaps(task: &Task, open: &mut [Open], watch: &Watch) {
+/// Finds out which connections cannot be made only because of rules for areas or wide gaps.
+fn find_reasons(task: &Task, open: &mut [Open], watch: &Watch) {
+    let is_ruled = |o: &Open| o.why == Why::NoRoom && task.has_rules_for_areas(o.net.0);
+    let ruled: BTreeSet<u32> = open.iter().filter(|o| is_ruled(o)).map(|o| o.net.0).collect();
+    if !ruled.is_empty() && !watch.is_stopped() {
+        let free = task.without_rules_for_areas();
+        let found = Router::new(&free, free.grid_step(), watch).can_connect(&ruled.into_iter().collect::<Vec<_>>());
+        open.iter_mut().filter(|o| is_ruled(o) && found.contains(&o.net.0)).for_each(|o| o.why = Why::Forbidden);
+    }
     let is_near = |o: &Open| o.why == Why::NoRoom && task.widest_gap(o.net.0) >= task.plan.through();
     let nets: BTreeSet<u32> = open.iter().filter(|o| is_near(o)).map(|o| o.net.0).collect();
     if nets.is_empty() || watch.is_stopped() {

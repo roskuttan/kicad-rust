@@ -10,12 +10,14 @@
 //! so that tracks can leave all of them side by side.
 
 use crate::cuts::Cuts;
+use crate::shadow::{Is, Shadow, Shadows};
 use crate::solid::point_to_side;
 use crate::task::{SLACK, Task, Thing, ViaSize};
 use ecad_geom::{Nm, Rect, Vec2};
 use ecad_shape::Tree;
 use rayon::prelude::*;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The lower bits of a cell: the net that can be there, or one of these.
 pub const FREE: u32 = 0;
@@ -417,6 +419,7 @@ impl Maps {
 
     fn find_shifts(&mut self, task: &Task, old: Option<&Maps>) {
         let grid = &self.grid;
+        let shadows = &Shadows::new(grid);
         if let Some((class, half)) = &self.usual {
             let all = (0..grid.layers).flat_map(|layer| {
                 let (class, half) = (*class, half[layer]);
@@ -432,10 +435,10 @@ impl Maps {
                 // Some pins are so close to each other that only thinner tracks fit in front of them.
                 match thinnest.filter(|t| t.1 < half) {
                     Some(thinnest) => {
-                        let all = find_shifts(grid, walls((class, half)), TRACK_SHIFT, old, &HashMap::new());
-                        find_shifts(grid, walls(thinnest), TRACK_SHIFT, Some(&all), &wishes)
+                        let all = find_shifts(shadows, walls((class, half)), TRACK_SHIFT, old, &HashMap::new());
+                        find_shifts(shadows, walls(thinnest), TRACK_SHIFT, Some(&all), &wishes)
                     }
-                    None => find_shifts(grid, walls((class, half)), TRACK_SHIFT, old, &wishes),
+                    None => find_shifts(shadows, walls((class, half)), TRACK_SHIFT, old, &wishes),
                 }
             });
             self.shift = all.collect();
@@ -445,12 +448,13 @@ impl Maps {
             let walls = walls.map(|t| (t, task.via_reach(t, via.class, via.size), task.via_air(t, via.class, via.size)));
             let before = old.and_then(|o| o.vias.iter().find(|v| (v.class, v.size) == (via.class, via.size)));
             let wishes = middles_of_pads(task, grid, via);
-            via.shift = find_shifts(grid, walls.collect(), VIA_SHIFT, before.map(|v| &v.shift[..]), &wishes);
+            via.shift = find_shifts(shadows, walls.collect(), VIA_SHIFT, before.map(|v| &v.shift[..]), &wishes);
         }
     }
 
     fn find_walls(&mut self, task: &Task) {
         let grid = &self.grid;
+        let shadows = Shadows::new(grid);
         let inside: Vec<bool> = (0..grid.sheet).into_par_iter().map(|i| task.area.contains(grid.point(i))).collect();
         let start: Vec<u32> = inside.iter().map(|&i| if i { FREE } else { BLOCKED }).collect();
         for t in &mut self.tracks {
@@ -481,14 +485,14 @@ impl Maps {
                 &mut t.cells[sheet]
             });
             let cells = cells.collect();
-            draw_walls(grid, shift, &walls, cells, true);
+            draw_walls(&shadows, shift, &walls, cells, true);
         }
         for via in &mut self.vias {
             let things = walls_of(task).filter(|t| t.stops_vias);
             let reach = |t| vec![task.via_reach(t, via.class, via.size) - SLACK];
             let air = |t| vec![task.via_air(t, via.class, via.size)];
             let walls: Vec<Wall> = things.map(|thing| Wall { thing, reach: reach(thing), air: air(thing) }).collect();
-            draw_walls(grid, &via.shift, &walls, vec![&mut via.cells], false);
+            draw_walls(&shadows, &via.shift, &walls, vec![&mut via.cells], false);
             // Holes keep a distance even on the same net.
             for h in &task.holes {
                 let reach = h.radius + via.size.drill / 2.0 + h.gap.max(task.hole_gap) - SLACK;
@@ -685,34 +689,19 @@ impl Grid {
     /// The points closer than `reach` to a line, row by row.
     /// Of these spans, the cells that are nearer to a line than `reach` along the surface.
     fn keep_near(&self, cuts: &Cuts, shift: &[[i16; 2]], line: [Vec2; 2], reach: f64, wide: &[Span], out: &mut Vec<Span>) {
-        /// Cells are looked at in squares first.
-        const SQUARE: usize = 4;
-        #[derive(Clone, Copy, PartialEq)]
-        enum Is {
-            Near,
-            Far,
-            Mixed,
-        }
-        let around = cuts.around_line(line, reach + 3.0 * self.step);
+        let around = cuts.around_line(line, reach + self.step);
         let is_near = |p: Vec2, need: f64| cuts.is_near_line(p, line, &around, need);
-        let mut squares: HashMap<(usize, usize), Is> = HashMap::new();
+        let shadow = Shadow::new(self, cuts, &Rect::of(line.map(|p| p.round())), reach, is_near);
         for s in wide {
             let row = s.row as usize;
             let mut start: Option<usize> = None;
             for x in s.from as usize..s.to as usize {
-                let square = squares.entry((row / SQUARE, x / SQUARE)).or_insert_with(|| {
-                    let middle = |i: usize| (i / SQUARE * SQUARE) as f64 + (SQUARE - 1) as f64 / 2.0;
-                    let at = self.corner + Vec2::new(middle(x), middle(row)).scaled(self.step);
-                    // No cell of it is further from its middle than this.
-                    let round = 3.0 * self.step;
-                    match (is_near(at, reach + round), is_near(at, reach - round)) {
-                        (_, true) => Is::Near,
-                        (false, _) if cuts.is_on_board(at) => Is::Far,
-                        _ => Is::Mixed,
-                    }
-                });
                 let i = row * self.columns + x;
-                let is_in = *square == Is::Near || *square == Is::Mixed && is_near(shifted(self.point(i), shift[i]), reach);
+                let is_in = match shadow.at(x, row) {
+                    Is::Near => true,
+                    Is::Behind => false,
+                    Is::Unsure => is_near(shifted(self.point(i), shift[i]), reach),
+                };
                 if is_in {
                     start = start.or(Some(x));
                 } else if let Some(from) = start.take() {
@@ -847,7 +836,8 @@ fn middles_of_pads(task: &Task, grid: &Grid, via: &ViaMap) -> Wishes {
     out.into_iter().map(|(i, (_, net, q))| (i, (net, q))).collect()
 }
 
-fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64, f64)>, limit: f64, old: Option<&[[i16; 2]]>, wishes: &Wishes) -> Vec<[i16; 2]> {
+fn find_shifts(shadows: &Shadows<'_>, walls: Vec<(&crate::task::Thing, f64, f64)>, limit: f64, old: Option<&[[i16; 2]]>, wishes: &Wishes) -> Vec<[i16; 2]> {
+    let grid = shadows.grid;
     let boxes: Vec<Rect> = walls.iter().map(|w| w.0.solid.bounds).collect();
     let widest = walls.iter().map(|w| w.1).fold(0.0, f64::max);
     let mut near = vec![false; grid.sheet];
@@ -858,6 +848,7 @@ fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64, f64)>, limit: 
     wishes.keys().for_each(|&i| near[i] = true);
     let tree = Tree::new(&boxes);
     let limit = limit * grid.step;
+    let behind: Vec<_> = walls.par_iter().map(|&(t, reach, air)| shadows.of(t, reach + limit, air + limit)).collect();
     let find = |i: usize| -> [i16; 2] {
         let before = old.map(|o| o[i]).filter(|&s| s != [0; 2]);
         if !near[i] && before.is_none() {
@@ -868,7 +859,8 @@ fn find_shifts(grid: &Grid, walls: Vec<(&crate::task::Thing, f64, f64)>, limit: 
         tree.visit(&Rect::of([p.round()]).grown((widest + limit) as Nm + 1), |w| {
             let (thing, reach, air) = walls[w];
             let d = thing.solid.distance(p, reach + limit);
-            if d < reach + limit && !thing.is_behind_slot(p, p, d, reach + limit, air + limit) {
+            let is_hidden = || d >= air + limit && behind[w].as_ref().is_some_and(|s| s.hides(thing, [i % grid.columns, i / grid.columns], p, reach + limit));
+            if d < reach + limit && !is_hidden() {
                 close.push((thing, reach, reach - d));
             }
             true
@@ -940,9 +932,12 @@ fn squeeze(p: Vec2, close: &[(&crate::task::Thing, f64, f64)], but: u32, limit: 
 }
 
 /// Marks where things are in the way. `maps` are the cells of one layer for each reach of the walls.
-fn draw_walls(grid: &Grid, shift: &[[i16; 2]], walls: &[Wall<'_>], maps: Vec<&mut [u32]>, with_steps: bool) {
+fn draw_walls(shadows: &Shadows<'_>, shift: &[[i16; 2]], walls: &[Wall<'_>], maps: Vec<&mut [u32]>, with_steps: bool) {
+    let grid = shadows.grid;
     let boxes: Vec<Rect> = walls.iter().map(|w| w.thing.solid.bounds).collect();
     let tree = Tree::new(&boxes);
+    let behind = |w: &Wall<'_>| -> Vec<_> { w.reach.iter().zip(&w.air).map(|(&reach, &air)| shadows.of(w.thing, reach, air)).collect() };
+    let behind: Vec<Vec<_>> = walls.par_iter().map(behind).collect();
     let widest = walls.iter().flat_map(|w| &w.reach).copied().fold(0.0, f64::max) + 2.0 * grid.step;
     let mut bands: Vec<Vec<&mut [u32]>> = (0..grid.rows.div_ceil(BAND)).map(|_| Vec::new()).collect();
     for map in maps {
@@ -968,8 +963,9 @@ fn draw_walls(grid: &Grid, shift: &[[i16; 2]], walls: &[Wall<'_>], maps: Vec<&mu
                     if d >= far + grid.step {
                         continue;
                     }
-                    for (cells, (&reach, &air)) in maps.iter_mut().zip(wall.reach.iter().zip(&wall.air)) {
-                        if d < reach + grid.step && wall.thing.is_behind_slot(p, p, d, reach, air) {
+                    for (k, (cells, &reach)) in maps.iter_mut().zip(&wall.reach).enumerate() {
+                        let is_hidden = |s: &Arc<Shadow>| d >= wall.air[k] - SLACK && s.hides(wall.thing, [x, y], p, reach);
+                        if d < reach + grid.step && behind[w][k].as_ref().is_some_and(is_hidden) {
                             continue;
                         }
                         let cell = &mut cells[i - first * grid.columns];

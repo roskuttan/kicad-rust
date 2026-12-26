@@ -175,6 +175,26 @@ fn rules_for_an_area_are_kept() {
     assert!(!count("(version 1)").0.is_empty());
 }
 
+#[test]
+fn nets_that_belong_into_an_area_stay_there() {
+    let area = r#"(zone (name "mains side") (layers "*.Cu") (uuid "k") (hatch edge 0.5)
+        (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+        (polygon (pts (xy 1 1) (xy 25 1) (xy 25 9) (xy 16 9) (xy 16 22) (xy 25 22) (xy 25 39) (xy 1 39))))"#;
+    let rules = r#"(version 1) (rule "side" (condition "A.hasNetclass('Mains') && !A.enclosedByArea('mains side')") (constraint disallow track via))"#;
+    // The straight way would be through the notch of the area.
+    let mut pads = PADS.to_vec();
+    pads.retain(|p| p != &(20.0, 14.0, "L_FUSED"));
+    pads.extend([(23.0, 6.0, "N"), (55.0, 14.0, "L_FUSED")]);
+    let b = board(&pads, area);
+    let found = routed(&b, rules, &Wishes::default());
+    let open: Vec<_> = found.open.iter().map(|o| (b.nets[o.net.0 as usize].as_str(), o.why)).collect();
+    assert_eq!(open, [("L_FUSED", Why::Forbidden)]);
+    let is_out = |p: Pt| p.x > 25_000_000 || p.x > 16_000_000 && (9_000_000..22_000_000).contains(&p.y);
+    let tracks: Vec<_> = found.copper.tracks.iter().filter(|t| b.nets[t.net.0 as usize] == "N").collect();
+    let middle = |a: Pt, b: Pt| Pt { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    assert!(!tracks.is_empty() && !tracks.iter().any(|t| [t.a, t.b, middle(t.a, t.b)].into_iter().any(is_out)));
+}
+
 /// Pads of an optocoupler that are 5.6 mm apart, with something milled between them, and what they lead to.
 fn over_slot(cut: &str) -> Board {
     let pads = [

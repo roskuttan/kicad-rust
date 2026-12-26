@@ -14,13 +14,13 @@ use ecad_poly::{Fit, PolySet};
 use ecad_roles::{NetKind, Roles};
 use ecad_rules::{Checker, Disallow, Item, Kind, Limit, Rules, Severity, Size, ZoneConnection};
 use ecad_shape::item::{Outlines, hole, pad_center};
-use ecad_shape::surface::Surface;
+use ecad_shape::surface::{Surface, filled};
 use ecad_shape::{Shape, closed};
 use ecad_sexpr::NodeId;
 use ecad_signal::Stack;
 use ecad_signal::current::Bar;
 use rayon::prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// KiCad lets things be this much closer than the rules say, so rounding does not matter.
@@ -51,6 +51,8 @@ pub struct Class {
     pub small_via: Option<ViaSize>,
     /// For each area of the rules, the layers where it must have no tracks, and whether no vias.
     pub kept_out: Vec<(u32, bool)>,
+    /// The layers where its tracks must stay in those areas, and whether its vias must.
+    pub kept_in: (u32, bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -407,7 +409,7 @@ impl<'a> Reader<'a> {
         let with_air = self.gaps.iter().chain(between).flatten().filter(|g| g.air < f64::INFINITY);
         let widest = with_air.map(|g| g.track.max(g.via)).fold(0.0, f64::max);
         let half = self.classes.iter().flat_map(|c| c.width.iter().copied().chain([c.via.width])).fold(MOST_WIDTH, f64::max) / 2.0;
-        Cuts::new(surface, if widest > 0.0 { widest + half + 500_000.0 } else { 0.0 }).map(Arc::new)
+        Cuts::new(surface, if widest > 0.0 { widest + half + 2_000_000.0 } else { 0.0 }).map(Arc::new)
     }
 
     fn class_of(&self, net: NetId) -> Class {
@@ -437,8 +439,11 @@ impl<'a> Reader<'a> {
         let drill = of(Kind::HoleSize, wish.drill);
         let via = ViaSize { width: of(Kind::ViaDiameter, wish.width).max(drill + 2.0 * ring), drill };
         let small_via = self.small_via(net, via);
-        let kept_out = self.areas.iter().map(|a| self.barred_at(net, a.1)).collect();
-        Class { name: class.name.clone(), width, thinnest, widest, via, small_via, kept_out }
+        let kept_out: Vec<(u32, bool)> = self.areas.iter().map(|a| self.barred_at(net, a.1)).collect();
+        // Forbidden in general, but not in some area.
+        let outside = if kept_out.is_empty() { (0, false) } else { self.barred(net) };
+        let kept_in = (outside.0 & kept_out.iter().fold(0, |m, k| m | !k.0), outside.1 && kept_out.iter().any(|k| !k.1));
+        Class { name: class.name.clone(), width, thinnest, widest, via, small_via, kept_out, kept_in }
     }
 
     /// A clearly smaller via that the rules allow: one of the board's own list, or else the smallest
@@ -672,7 +677,9 @@ impl Task {
         merge_classes(&mut r, &mut nets);
         if rules.has_custom(Kind::Disallow) {
             for (i, net) in nets.iter_mut().enumerate().filter(|(_, n)| !n.pins.is_empty()) {
-                (net.barred, net.no_vias) = r.barred(NetId(i as u32));
+                let (layers, no_vias) = r.barred(NetId(i as u32));
+                let (inside, vias_inside) = r.classes[net.class].kept_in;
+                (net.barred, net.no_vias) = (layers & !inside, no_vias && !vias_inside);
             }
         }
 
@@ -843,7 +850,7 @@ impl Task {
 
     /// Whether two classes have to stay away from the same things.
     pub fn is_alike(&self, a: usize, b: usize) -> bool {
-        self.between[a] == self.between[b] && self.classes[a].kept_out == self.classes[b].kept_out
+        self.between[a] == self.between[b] && self.classes[a].kept_out == self.classes[b].kept_out && self.classes[a].kept_in == self.classes[b].kept_in
     }
 
     /// The widest gap that a net has to keep to any other.
@@ -862,6 +869,19 @@ impl Task {
             let small = |gap: f64| if gap >= through { SMALL } else { gap };
             *g = Gap::of(small(g.track), small(g.via));
         }
+        out
+    }
+
+    pub fn has_rules_for_areas(&self, net: u32) -> bool {
+        let class = &self.classes[self.nets[net as usize].class];
+        class.kept_in != (0, false) || class.kept_out.iter().any(|k| *k != (0, false))
+    }
+
+    /// The same task without the rules that hold in areas only.
+    pub fn without_rules_for_areas(&self) -> Task {
+        let mut out = self.clone();
+        // Nothing else that has no net is only in the way of some classes.
+        out.things.retain(|t| t.net != 0 || !self.gaps[t.gaps as usize].contains(&Gap::NONE));
         out
     }
 
@@ -1061,24 +1081,47 @@ fn obstacles(r: &mut Reader<'_>, every: u32, nets: &[Net], through: f64) -> (Vec
             things.push(Thing { solid, layers: every, net: 0, gaps, stops_tracks: true, stops_vias: true, is_copper: false, is_area: false, around: None });
         }
     }
-    for (i, (zone, _)) in r.areas.clone().into_iter().enumerate() {
-        let solid = Arc::new(Solid::of(&r.outlines.shape(Item::Zone(None, zone), front)));
-        let count = r.layers.len();
-        let mut add = |layers: u32, is_barred: &dyn Fn((u32, bool)) -> bool, stops_tracks: bool| {
-            let gap = |c: &Class| if is_barred(c.kept_out[i]) { Gap::of(LEAST_GAP, LEAST_GAP) } else { Gap::NONE };
-            let gaps: Vec<Gap> = r.classes.iter().map(gap).collect();
-            if gaps.iter().any(|g| *g != Gap::NONE) {
-                let gaps = r.known_gaps(gaps);
-                things.push(Thing { solid: solid.clone(), layers, net: 0, gaps, stops_tracks, stops_vias: !stops_tracks, is_copper: false, is_area: true, around: None });
-            }
-        };
-        for l in 0..count {
-            add(1 << l, &|b| b.0 >> l & 1 == 1, true);
-        }
-        add(every, &|b| b.1, false);
-    }
+    ruled_out(r, every, &mut things);
     things.extend(mask_openings(r));
     (things.into_iter().flat_map(split).collect(), holes)
+}
+
+/// Where rules for areas forbid tracks or vias of a class.
+fn ruled_out(r: &mut Reader<'_>, every: u32, things: &mut Vec<Thing>) {
+    let front = r.layers[0];
+    let areas: Vec<PolySet> = r.areas.iter().map(|a| filled(&r.outlines.shape(Item::Zone(None, a.0), front))).collect();
+    let (count, classes) = (r.layers.len(), r.classes.clone());
+    // The layers, or all of them for vias.
+    for layer in (0..count).map(Some).chain([None]) {
+        let is_in = |of: (u32, bool)| layer.map_or(of.1, |l| of.0 >> l & 1 == 1);
+        let mut add = |set: &PolySet, gaps: Vec<Gap>| {
+            let solid = Arc::new(Solid::new(vec![Part::Filled(Outline::new(set))]));
+            let (layers, gaps) = (layer.map_or(every, |l| 1 << l), r.known_gaps(gaps));
+            things.push(Thing { solid, layers, net: 0, gaps, stops_tracks: layer.is_some(), stops_vias: layer.is_none(), is_copper: false, is_area: true, around: None });
+        };
+        let of = |is_barred: &dyn Fn(&Class) -> bool| -> Option<Vec<Gap>> {
+            let gap = |c: &Class| if is_barred(c) { Gap::of(LEAST_GAP, LEAST_GAP) } else { Gap::NONE };
+            let gaps: Vec<Gap> = classes.iter().map(gap).collect();
+            gaps.iter().any(|g| *g != Gap::NONE).then_some(gaps)
+        };
+        for (i, set) in areas.iter().enumerate() {
+            if let Some(gaps) = of(&|c| is_in(c.kept_out[i])) {
+                add(set, gaps);
+            }
+        }
+        // All around the areas that a class has to stay in. Most often that is the same for many.
+        let home = |c: &Class| -> Vec<bool> { if is_in(c.kept_in) { c.kept_out.iter().map(|&k| !is_in(k)).collect() } else { Vec::new() } };
+        let homes: BTreeSet<Vec<bool>> = classes.iter().map(home).filter(|h| !h.is_empty()).collect();
+        for inside in homes {
+            const FAR: Nm = 1_000_000_000;
+            let corners = [(-FAR, -FAR), (FAR, -FAR), (FAR, FAR), (-FAR, FAR)].map(|(x, y)| Pt { x, y });
+            let mut rest = PolySet::from(corners.to_vec());
+            inside.iter().zip(&areas).filter(|h| *h.0).for_each(|h| rest.subtract(h.1));
+            if let Some(gaps) = of(&|c| home(c) == inside) {
+                add(&rest, gaps);
+            }
+        }
+    }
 }
 
 /// Openings of the solder mask that reach further than the usual distance: solder there would join
