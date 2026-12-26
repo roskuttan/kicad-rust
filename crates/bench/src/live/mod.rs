@@ -521,7 +521,11 @@ impl Live {
         for device in &mut self.host.world.devices {
             let own = device.act.feels();
             match own.get(left) {
-                Some(f) => return device.act.feel(left, value.clamp(f.least, f.most)),
+                Some(f) => {
+                    device.act.feel(left, value.clamp(f.least, f.most));
+                    device.due = device.act.due();
+                    return;
+                }
                 None => left -= own.len(),
             }
         }

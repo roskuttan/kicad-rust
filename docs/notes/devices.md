@@ -22,7 +22,7 @@ Goal: chips at I²C and SPI answer the program of a board as the real ones do, s
 - `cargo test -p ecad-chips`; `crates/bench/tests/live.rs` with a program of 138 bytes that reads an LM75 and fills a display.
 - Unchanged Arduino libraries, not in the repository. On an STM32F103: Adafruit SSD1306, BME280, MPU6050, MCP23X17, RTClib, an EEPROM and a W25Q32 by hand. On an ATmega328P: U8g2 by SPI, RTClib with a DS1307 and its battery, AHTX0, PCF8574. All read what was set, within the noise of the chip, and draw the right picture.
 - That found three mistakes in our I²C of the STM32: the flag for the address went too early, reads of two bytes, data that fell together with the clock.
-- Speed: the STM32 board, which speaks at 400 kHz all the time, 1.5 times real time by the command and about 0.8 in the window; the ATmega328P board 5.5 times.
+- Speed (example `pace` of `ecad-bench`, without probes): the STM32 board, which speaks at 400 kHz all the time, 3.5 times real time, the ATmega328P board 7 times. Both keep real time in the window, also with software drawing on 4 cores.
 
 ## Known gaps
 - Current of a display doesn't follow its lit dots. Clock stretching of the SHT3x is answered at once. Flash commands with two or four lines. The motion processor of the MPU-6050. SPI of BME280 modules on a row of pins without names.

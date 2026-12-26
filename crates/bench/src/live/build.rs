@@ -543,7 +543,7 @@ impl<'a> Plan<'a> {
         }
         let power = self.wakes(&own, model.least);
         let lacks = model.lacks;
-        self.devices.push(Device { part, act, power, pins, outputs, pulls, lacks, is_board });
+        self.devices.push(Device { part, act, power, pins, outputs, pulls, lacks, is_board, due: f64::INFINITY });
         true
     }
 

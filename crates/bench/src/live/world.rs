@@ -55,6 +55,8 @@ pub(super) struct Device {
     pub lacks: &'static str,
     /// A small board, which brings the resistors of its bus along.
     pub is_board: bool,
+    /// When it does something by itself.
+    pub due: f64,
 }
 
 /// An output that will change.
@@ -280,7 +282,7 @@ impl World {
             let mut next = limit;
             next = next.min(self.events.last().map_or(f64::INFINITY, |e| e.at));
             next = self.watchers.iter().fold(next, |n, w| n.min(w.at));
-            next = self.devices.iter().fold(next, |n, d| n.min(d.act.due()));
+            next = self.devices.iter().fold(next, |n, d| n.min(d.due));
             let now = self.time;
             for b in &mut self.brains {
                 next = next.min(b.next(now, next));
@@ -338,7 +340,7 @@ impl World {
         }
         let mut out = Vec::new();
         for i in 0..self.devices.len() {
-            if self.devices[i].act.due() <= self.time {
+            if self.devices[i].due <= self.time {
                 self.devices[i].act.wake(self.time, &mut out);
                 self.answer(i, &mut out);
             }
@@ -384,6 +386,7 @@ impl World {
 
     /// The pins of a chip at a bus do what it says.
     fn answer(&mut self, device: usize, out: &mut Vec<Change>) {
+        self.devices[device].due = self.devices[device].act.due();
         for c in out.drain(..) {
             let own = &self.devices[device];
             let (drive, pull) = match c.to {

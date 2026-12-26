@@ -630,7 +630,7 @@ impl Parts {
             other &= other - 1;
         }
         if is_other {
-            self.see_levels(now);
+            self.see_port(p, now);
         }
     }
 
@@ -809,12 +809,16 @@ impl Parts {
     }
 
     fn see_routed(&mut self, now: u64) {
-        let mut is_other = false;
+        let mut others = 0u8;
         for pin in 0..PORTS * 16 {
-            is_other |= self.routes[pin].is_some() && self.see_pin(pin, now);
+            if self.routes[pin].is_some() && self.see_pin(pin, now) {
+                others |= 1 << (pin / 16);
+            }
         }
-        if is_other {
-            self.see_levels(now);
+        for p in 0..PORTS {
+            if others >> p & 1 != 0 {
+                self.see_port(p, now);
+            }
         }
     }
 
@@ -831,37 +835,44 @@ impl Parts {
         let bit = 1u16 << (pin % 16);
         let around = &mut self.around[pin / 16];
         *around = if level { *around | bit } else { *around & !bit };
-        self.see_levels(now);
+        let (p, k) = (pin / 16, pin % 16);
+        let new = self.level_at(p, k);
+        if new != (self.levels[p] >> k & 1 != 0) {
+            self.levels[p] ^= bit;
+            self.see_edge(p, k, new, now);
+        }
     }
 
     /// Works out which level each pin has, and tells those who listen.
     fn see_levels(&mut self, now: u64) {
         // A pin that lets go of a line can change what is seen at once, so this goes round.
-        for p in 0..PORTS {
-            let mut levels = 0;
-            for k in 0..16 {
-                let pin = p * 16 + k;
-                let is_watched = self.watched >> pin & 1 != 0;
-                let is_analog = self.ports[p].modes >> (4 * k) & 15 == 0;
-                let level = match self.pins[pin] {
-                    Pin::High => true,
-                    Pin::Low => false,
-                    _ if is_analog => false,
-                    _ if is_watched => self.around[p] >> k & 1 != 0,
-                    Pin::Up => true,
-                    Pin::Down => false,
-                    // Nothing is there, so it stays.
-                    Pin::Free => self.levels[p] >> k & 1 != 0,
-                };
-                levels |= u16::from(level) << k;
-            }
-            let mut other = levels ^ self.levels[p];
-            self.levels[p] = levels;
-            while other != 0 {
-                let k = other.trailing_zeros() as usize;
-                other &= other - 1;
-                self.see_edge(p, k, levels >> k & 1 != 0, now);
-            }
+        (0..PORTS).for_each(|p| self.see_port(p, now));
+    }
+
+    fn see_port(&mut self, p: usize, now: u64) {
+        let levels = (0..16).fold(0, |all, k| all | u16::from(self.level_at(p, k)) << k);
+        let mut other = levels ^ self.levels[p];
+        self.levels[p] = levels;
+        while other != 0 {
+            let k = other.trailing_zeros() as usize;
+            other &= other - 1;
+            self.see_edge(p, k, levels >> k & 1 != 0, now);
+        }
+    }
+
+    fn level_at(&self, p: usize, k: usize) -> bool {
+        let pin = p * 16 + k;
+        let is_watched = self.watched >> pin & 1 != 0;
+        let is_analog = self.ports[p].modes >> (4 * k) & 15 == 0;
+        match self.pins[pin] {
+            Pin::High => true,
+            Pin::Low => false,
+            _ if is_analog => false,
+            _ if is_watched => self.around[p] >> k & 1 != 0,
+            Pin::Up => true,
+            Pin::Down => false,
+            // Nothing is there, so it stays.
+            Pin::Free => self.levels[p] >> k & 1 != 0,
         }
     }
 
