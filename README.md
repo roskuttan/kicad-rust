@@ -98,6 +98,7 @@ cargo run --release -p ecad-cli -- tune board.kicad_pcb -o tuned.kicad_pcb
 cargo run --release -p ecad-cli -- fill board.kicad_pcb
 cargo run --release -p ecad-cli -- drc board.kicad_pcb
 cargo run --release -p ecad-cli -- names board.kicad_pcb --fix   # printed names and marks that mislead
+cargo run --release -p ecad-cli -- new work/blink   # an empty project; the skill in .claude/skills/ecad says how to go on
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
 cargo run --release -p ecad-cli -- script main.kicad_sch add-sensor.kern
 cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language model (MCP), also main.kicad_sch

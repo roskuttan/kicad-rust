@@ -107,7 +107,8 @@ r[1]
 net(\"SDA\")
 net(\"+3V3\")
 unconnected()
-overlaps()",
+overlaps()
+[p.name for p in u.pins]",
     );
     assert_eq!(said, "\
 u: U1 SENSOR at 60,80, rot 0, box [52,72]..[68,88], My:Chip; pins: 1 VDD +3V3, 2 GND GND, 3 RST -, 4 SDA /SDA, 5 SCL /SCL
@@ -116,6 +117,7 @@ net(\"SDA\"): /SDA, 2 pins: R1.2 U1.4
 net(\"+3V3\"): +3V3, 3 pins: R1.1 R2.1 U1.1
 unconnected() = []
 overlaps() = []
+[p.name for p in u.pins] = [VDD,GND,RST,SDA,SCL]
 ");
     assert_eq!(p.design.undo().unwrap().1, "Bus with pull-ups");
     assert_eq!(p.texts(), start);
