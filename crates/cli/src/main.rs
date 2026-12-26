@@ -27,6 +27,7 @@ mod layers;
 mod layouts;
 mod mistakes;
 mod netlist;
+mod new;
 mod number;
 mod parts;
 mod place;
@@ -55,6 +56,7 @@ const HELP: &str = "\
 ecad: tools for KiCad boards and schematics
 
   ecad roundtrip [-v] PATH...   read and write files, and check that nothing changes
+  ecad new FOLDER/NAME          a new project: an empty schematic, and an empty board beside it
   ecad info PATH...             what is on a board, or what we cannot read on many
   ecad import FILE [FOLDER]     make a project of a design from another program: Altium, Eagle,
                                 Allegro, OrCAD, PADS (.asc), or EasyEDA (.epro, .epro2, or
@@ -245,6 +247,7 @@ ecad: tools for KiCad boards and schematics
       --why                     say for each part why it goes there
       --all                     also move connectors and holes that are on the board
       --both-sides  --count LAYOUTS  --effort TIMES  --seed NUMBER
+      --layers NUMBER           so many copper layers for a new board, whatever would be best
   ecad mask BOARD COLOR [-o FILE]
                                 the colour of the solder mask: green, red, yellow, blue, white,
                                 black, purple, or your own as #RRGGBB
@@ -327,6 +330,7 @@ fn main() -> ExitCode {
         ["info", paths @ ..] if !paths.is_empty() => info::run(paths),
         ["import", words @ ..] if !words.is_empty() => import::run(words),
         ["convert", files @ ..] if !files.is_empty() => convert::run(files),
+        ["new", path] => new::run(path),
         ["netlist", schematic] => netlist::run(schematic),
         ["simulate", board, options @ ..] if board.ends_with(".kicad_pcb") => bench::run(board, options),
         ["simulate", schematic, options @ ..] => simulate::run(schematic, options),
