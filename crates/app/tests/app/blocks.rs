@@ -96,3 +96,29 @@ fn a_supply_is_worked_out_while_one_types() {
     assert_eq!(p.app.offered_blocks(), ["3.3 V supply"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn blocks_are_found_among_the_parts() {
+    let (mut p, dir) = Person::with_schematic("blocks-chooser");
+    p.points(150.0, 150.0);
+    let before = p.sheets().len();
+    p.presses(Key::Letter('a'));
+    p.wait(0.05);
+    assert!(p.app.is_choosing_part());
+    p.types("12v to 3.3v 1a");
+    p.wait(0.05);
+    assert_eq!(p.app.offered_parts()[0], "3.3 V supply");
+    p.presses(Key::Enter);
+    p.wait(0.05);
+    assert!(!p.app.is_choosing_part() && p.app.offered_blocks().is_empty());
+    assert_eq!(p.sheets().len(), before + 1);
+    // Whoever looks for a part still gets it, though a block has such a name too.
+    p.presses(Key::Escape);
+    p.presses(Key::Letter('a'));
+    p.wait(0.05);
+    p.types("r");
+    p.wait(0.05);
+    assert!(!p.app.offered_parts().iter().any(|n| n.contains("supply")));
+    p.command('z');
+    std::fs::remove_dir_all(dir).unwrap();
+}
