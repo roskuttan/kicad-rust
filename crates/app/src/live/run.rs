@@ -5,8 +5,8 @@ use super::glass::Felt;
 use super::scope::{SPAN, Seen, Track};
 use crate::app::Wake;
 use ecad_bench::{
-    Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Work, all_pins,
-    filled, programs_near, read_firmware,
+    Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Turning, Work,
+    all_pins, filled, programs_near, read_firmware,
 };
 use ecad_board::{Board, NetId};
 use ecad_compute::Compute;
@@ -123,6 +123,8 @@ pub struct Shown {
     /// What displays show and sensors feel, by their parts.
     pub screens: Vec<(u32, Screen)>,
     pub feels: Vec<(u32, Feel)>,
+    /// Motors, and how far they have turned.
+    pub motors: Vec<Turning>,
     /// Chips that answer to the same address on a bus.
     pub clashes: Vec<(Vec<u32>, u8)>,
     /// What programs do wrong with chips, by their parts, as the ends of sentences.
@@ -147,6 +149,7 @@ impl Shown {
             && self.marks == other.marks
             && self.screens == other.screens
             && self.feels == other.feels
+            && self.motors == other.motors
             && self.warnings == other.warnings
             && self.workers == other.workers
             && self.trouble == other.trouble
@@ -551,6 +554,7 @@ impl Runner {
             marks: live.marks(),
             screens: live.screens(),
             feels: live.feels(),
+            motors: live.motors(),
             clashes: live.clashes(),
             warnings: live.warnings(),
             trouble: None,

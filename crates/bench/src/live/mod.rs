@@ -233,9 +233,9 @@ pub struct Live {
     /// The place of the voltage of each net.
     nets: Vec<Option<usize>>,
     watched: Vec<Option<usize>>,
-    /// Whether a net is a supply, and the coils of the cables.
+    /// Whether a net is a supply, and the coils of the cables and the capacitors at supplies.
     supplies: Vec<bool>,
-    coils: Vec<usize>,
+    calm: Vec<usize>,
     trace: Trace,
     /// How near to the real ones its parts are, without the processors.
     marks: Vec<Mark>,
@@ -349,10 +349,21 @@ impl Live {
                 *node = nodes[*node];
             }
         }
-        let nets = (0..bench.board.nets.len()).map(node).collect();
+        let nets: Vec<Option<usize>> = (0..bench.board.nets.len()).map(node).collect();
         let light = |l: &Lamp| Light { part: l.part, colour: l.colour, amps: 0.0, peak: 0.0 };
         let inputs = bench.inputs.iter();
-        let coils = inputs.filter_map(|i| circuit.element(&format!("l{}", i.element))).collect();
+        let coils = inputs.filter_map(|i| circuit.element(&format!("l{}", i.element)));
+        let supplies: Vec<bool> =
+            bench.roles.nets.iter().map(|n| n.kind == NetKind::Supply).collect();
+        let rails: Vec<usize> =
+            nets.iter().zip(&supplies).filter(|n| *n.1).filter_map(|n| *n.0).chain([0]).collect();
+        let is_rail = |node: usize| rails.contains(&node);
+        let banks = (0..).map_while(|i| {
+            Some([circuit.element(&format!("cb{i}"))?, circuit.element(&format!("rb{i}"))?])
+        });
+        let banks = banks
+            .filter(|[c, r]| is_rail(circuit.ends(*c)[0]) && is_rail(circuit.ends(*r)[1]));
+        let calm: Vec<usize> = Iterator::chain(coils, banks.map(|b| b[0])).collect();
         let told = plan.pins.iter().map(|p| Told::Is(plan.outputs[p.output].now)).collect();
         for device in &mut plan.devices {
             device.pins.iter_mut().flatten().chain(&mut device.power).for_each(place);
@@ -379,7 +390,7 @@ impl Live {
         let mut circuit = circuit;
         spins.iter().for_each(|s: &Spin| s.calm(&mut circuit));
         for s in &plan.steppers {
-            let own = [0, 1].map(|k| circuit.element(&format!("cst{}e{k}", s.part)));
+            let own = ["e0", "e1", "g"].map(|k| circuit.element(&format!("cst{}{k}", s.part)));
             own.into_iter().flatten().for_each(|e| circuit.bear(e, UNSEEN));
         }
         let mut live = Live {
@@ -392,8 +403,8 @@ impl Live {
             free: plan.pins,
             nets,
             watched: Vec::new(),
-            supplies: bench.roles.nets.iter().map(|n| n.kind == NetKind::Supply).collect(),
-            coils,
+            supplies,
+            calm,
             trace: Trace::default(),
             marks: plan.marks,
             spins,
@@ -694,8 +705,8 @@ impl Live {
         let own = own.filter(|n| self.host.world.is_own(*n)).collect();
         self.host.world.probe(own);
         let is_seen = nets.iter().any(|n| self.supplies.get(n.0 as usize) == Some(&true));
-        for &coil in &self.coils {
-            self.host.circuit.bear(coil, if is_seen { 1.0 } else { UNSEEN });
+        for &element in &self.calm {
+            self.host.circuit.bear(element, if is_seen { 1.0 } else { UNSEEN });
         }
     }
 

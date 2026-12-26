@@ -2,8 +2,8 @@
 
 use crate::bench::{hertz, known, seconds, table, volts};
 use ecad_bench::{
-    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Screen, Settings, Told, Touch, Trace,
-    Work, amps, programs_near, read_firmware, three,
+    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Screen, Settings, Sort, Told, Touch, Trace,
+    Turning, Work, amps, programs_near, read_firmware, three,
 };
 use ecad_board::{Board, NetId};
 use ecad_roles::Roles;
@@ -408,7 +408,7 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
         println!("\nWhat sensors feel and motors are made for, to change with set PART.NAME=VALUE");
         let rows = live.feels().into_iter().map(|(part, f)| {
             let range = format!("from {} to {}", f.least, f.most);
-            vec![names.part(part), f.name.to_owned(), format!("{} {}", f.value, f.unit), range]
+            vec![names.part(part), f.name.to_owned(), format!("{} {}", three(f.value), f.unit), range]
         });
         table(&rows.collect::<Vec<_>>());
     }

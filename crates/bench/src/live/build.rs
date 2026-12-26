@@ -776,7 +776,7 @@ impl<'a> Plan<'a> {
             self.works.push(part);
             self.devices.push(Device {
                 part,
-                act: s.is.act(used, s.is_set()),
+                act: s.is.act(used, s.is_set(), s.is_joined),
                 power: Some(sees(self.nodes.at(&supply), s.is.least, 0.9 * s.is.least)),
                 supply: Some(self.nodes.at(&supply)),
                 ground: Some(low),

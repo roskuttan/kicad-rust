@@ -8,7 +8,7 @@ use ecad_spice::Circuit;
 /// The shortest step as a part of the longest.
 const SHORTEST: f64 = 1e-12;
 /// After a change, the first step has so many seconds. That is far less than anything on a board takes.
-const BLIND: f64 = 1e-11;
+const BLIND: f64 = 1e-10;
 /// How much longer a step may be than the one before it. The first ones after a change are very short.
 const GROWTH: f64 = 10.0;
 /// How often the moment is looked for in which something crosses.
@@ -72,6 +72,11 @@ impl Live {
     pub fn element(&self, name: &str) -> Option<usize> {
         let name = name.to_ascii_lowercase();
         self.circuit.elements.iter().position(|e| e.name == name)
+    }
+
+    /// The nodes that an element is between.
+    pub fn ends(&self, element: usize) -> &[usize] {
+        &self.circuit.elements[element].nodes
     }
 
     /// The voltage at a node now.
@@ -159,9 +164,7 @@ impl Live {
             sim.order = 1;
             sim.delta = BLIND;
         }
-        if std::mem::take(&mut self.has_changed) {
-            engine.forget();
-        }
+        self.has_changed = false;
         let sim = &mut engine.sim;
         while sim.breaks.times.len() > 1 && sim.breaks.times[0] <= before + sim.breaks.near {
             sim.breaks.next();

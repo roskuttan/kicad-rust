@@ -10,8 +10,8 @@ use crate::{Act, Change, Drive, Feel};
 pub const PULSE: usize = 0;
 const WAY: usize = 1;
 const ON: usize = 2;
-const RESET: usize = 3;
-const SLEEP: usize = 4;
+pub const RESET: usize = 3;
+pub const SLEEP: usize = 4;
 const MODE: usize = 5;
 pub const INPUTS: usize = 8;
 pub const COILS: [usize; 2] = [8, 9];
@@ -169,13 +169,19 @@ pub fn stepping(names: &str) -> Option<&'static Stepping> {
 
 impl Stepping {
     /// What it does. `used` tells which of its pins lead anywhere. Without a reference and resistors
-    /// that tell its current, as on small boards, a person sets it.
-    pub fn act(&'static self, used: [bool; INPUTS], is_set: bool) -> Box<dyn Act> {
+    /// that tell its current, as on small boards, a person sets it. Those boards hold the pins for reset
+    /// and sleep up, if these are joined to each other.
+    pub fn act(&'static self, used: [bool; INPUTS], is_set: bool, is_joined: bool) -> Box<dyn Act> {
         let mut levels = [Level::Open; INPUTS];
         for (k, level) in levels.iter_mut().enumerate().take(MODE) {
             *level = if self.lows[k] { Level::Low } else { Level::High };
         }
+        let is_up = is_joined && (!is_set || !self.lows[SLEEP]);
+        if is_up {
+            (levels[RESET], levels[SLEEP]) = (Level::High, Level::High);
+        }
         Box::new(Steps {
+            is_up,
             is: self,
             used,
             levels,
@@ -193,6 +199,8 @@ impl Stepping {
 struct Steps {
     is: &'static Stepping,
     used: [bool; INPUTS],
+    /// Whether reset and sleep are held up without a wire from elsewhere.
+    is_up: bool,
     levels: [Level; INPUTS],
     /// What a person has set, in amperes.
     limit: Option<f64>,
@@ -302,7 +310,7 @@ impl Act for Steps {
     }
 
     fn warns(&self) -> Option<&'static str> {
-        let is_open = |pin: usize| !self.is.pins[pin].is_empty() && !self.used[pin] && self.is.lows[pin];
+        let is_open = |pin: usize| !self.is.pins[pin].is_empty() && !self.used[pin] && self.is.lows[pin] && !self.is_up;
         if self.has_power && is_open(RESET) {
             return Some("is held in reset, as nothing is joined to its pin for that. Join it to the one for sleep, or to its logic supply");
         }
@@ -329,7 +337,7 @@ mod tests {
     #[test]
     fn an_a4988_goes_through_its_table() {
         let mut out = Vec::new();
-        let mut chip = stepping("A4988SETTR-T").unwrap().act([true; INPUTS], true);
+        let mut chip = stepping("A4988SETTR-T").unwrap().act([true; INPUTS], true, false);
         chip.power(0.0, true, &mut out);
         for (pin, is_high) in [(2, false), (3, true), (4, true), (5, true), (6, true), (7, true), (1, true)] {
             chip.edge(0.0, pin, is_high, &mut out);
@@ -356,10 +364,15 @@ mod tests {
     fn an_open_reset_holds_it() {
         let mut used = [true; INPUTS];
         used[RESET] = false;
-        let mut chip = stepping("POLOLU_BREAKOUT_A4988").unwrap().act(used, false);
+        let mut chip = stepping("POLOLU_BREAKOUT_A4988").unwrap().act(used, false, false);
         chip.power(0.0, true, &mut Vec::new());
         assert!(chip.warns().unwrap().contains("held in reset"));
         assert_eq!(chip.feels()[0].value, 1.0);
+        // Joined to the pin for sleep, which the small board holds up, it runs.
+        used[SLEEP] = false;
+        let mut chip = stepping("POLOLU_BREAKOUT_A4988").unwrap().act(used, false, true);
+        chip.power(0.0, true, &mut Vec::new());
+        assert_eq!(chip.warns(), None);
         assert!(stepping("TMC2130-LA").is_none());
     }
 }

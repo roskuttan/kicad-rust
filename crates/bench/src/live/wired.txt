@@ -50,10 +50,10 @@ in 1.9 1.6
 out 1.1 0.8 1 1
 coils in
 late 8e-7
-passhigh EN12|12EN=1,1A|IN1>1Y|OUT1
-passhigh EN12|12EN=1,2A|IN2>2Y|OUT2
-passhigh EN34|34EN=1,3A|IN3>3Y|OUT3
-passhigh EN34|34EN=1,4A|IN4>4Y|OUT4
+passhigh EN12|12EN=1,1A|IN1>1Y@m|OUT1@m
+passhigh EN12|12EN=1,2A|IN2>2Y@m|OUT2@m
+passhigh EN34|34EN=1,3A|IN3>3Y@m|OUT3@m
+passhigh EN34|34EN=1,4A|IN4>4Y@m|OUT4@m
 
 = L293
 on VCC1|VSS 4.4

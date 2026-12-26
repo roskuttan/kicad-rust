@@ -122,7 +122,7 @@ fn power_goes_through_a_current_sensor() {
         plug("12V"),
         part("Package_TO_SOT_SMD:SOT-223-3", "U2", "AMS1117-5.0", &regulator),
         part("Package_SO:SOIC-8", "U1", "ACS712xLCTR-05B", &sensor),
-        two("Connector_JST:JST_XH", "J2", "Motor", "/VMOT", "GND"),
+        two("Connector_JST:JST_XH", "J2", "Heater", "/VMOT", "GND"),
         resistor("R1", "12", "/VMOT", "GND"),
         resistor("R2", "10k", "/OUT", "GND"),
     ]);

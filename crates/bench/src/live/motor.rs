@@ -8,10 +8,10 @@
 
 use super::Feel;
 use super::wired::{Catch, Fit, Output};
-use ecad_chips::steps::Stepping;
+use ecad_chips::steps::{RESET, SLEEP, Stepping};
 use crate::element::{Curve, Does, End};
 use crate::view::View;
-use crate::{Element, State};
+use crate::{Element, State, three};
 use ecad_board::NetId;
 use ecad_roles::{Kind, NetKind, PadRef};
 use std::collections::HashMap;
@@ -177,12 +177,19 @@ fn number(words: &str, units: &[(&str, f64)]) -> Option<f64> {
     None
 }
 
+/// The volts and amperes that the name of a motor tells.
+fn told(words: &str) -> (Option<f64>, Option<f64>) {
+    let volts = number(words, &[("V", 1.0), ("VDC", 1.0), ("VAC", 1.0)]);
+    (volts, number(words, &[("A", 1.0), ("AMP", 1.0), ("MA", 1e-3)]))
+}
+
 /// What the name of a motor tells, and a usual one for that voltage for the rest.
 fn made(sort: Sort, words: &str, rail: f64, is_single: bool) -> Made {
     // The best known one is 28BYJ-48, with 64 turns inside for one outside.
     let is_small = has(words, &["28BYJ"]) || sort == Sort::Stepper && is_single;
-    let volts = number(words, &[("V", 1.0), ("VDC", 1.0), ("VAC", 1.0)]);
-    let volts = volts.unwrap_or(if rail > 0.5 { rail } else { 6.0 }).clamp(1.0, 60.0);
+    let (volts, told) = told(words);
+    // A tenth of a volt is nothing to a motor.
+    let volts = volts.unwrap_or(if rail > 0.5 { (10.0 * rail).round() / 10.0 } else { 6.0 }).clamp(1.0, 60.0);
     let (amps, speed) = match sort {
         Sort::Plain => ((0.15 * volts).clamp(0.4, 3.0), 200.0),
         Sort::Fan => ((1.8 / volts).min(0.3) / BLOWS, 2500.0),
@@ -191,7 +198,6 @@ fn made(sort: Sort, words: &str, rail: f64, is_single: bool) -> Made {
         Sort::Phases => ((0.5 * volts).clamp(1.0, 10.0), 4000.0),
         Sort::Servo => (0.0, 0.0),
     };
-    let told = number(words, &[("A", 1.0), ("AMP", 1.0), ("MA", 1e-3)]);
     let units: &[_] = if sort == Sort::Stepper {
         &[("STEPS", 1.0), ("STEP", 1.0)]
     } else {
@@ -285,6 +291,8 @@ pub(crate) struct Stepper {
     pub reference: Option<PadRef>,
     /// What the resistors at its senses resist, in ohms.
     pub senses: Option<f64>,
+    /// Whether its pins for reset and sleep are joined to each other and to nothing else.
+    pub is_joined: bool,
 }
 
 impl Stepper {
@@ -314,7 +322,13 @@ impl Stepper {
             })
         };
         let senses = is.senses.iter().find_map(|s| named(s)).and_then(resistor);
+        let at = |k: usize| {
+            let own = pads.iter().find(|r| is.pins[k].split('|').any(|n| n == bare(r)))?;
+            Some(view.net(*own)).filter(|n| *n != NetId::NONE)
+        };
+        let (reset, sleep) = (at(RESET), at(SLEEP));
         Some(Stepper {
+            is_joined: reset.is_some() && reset == sleep && named(is.pins[RESET]).is_none(),
             part,
             is,
             inputs: is.pins.iter().map(|p| named(p)).collect(),
@@ -481,8 +495,10 @@ pub(crate) fn find(
         let rail = own.iter().map(|o| volts(o.1.ends[0]) - volts(o.1.ends[1])).fold(0.0, f64::max);
         let at_supply = supply.map_or(0.0, |s| volts(End::Pad(s)));
         let mut made = made(sort, &words, rail.max(at_supply), is_single);
-        if sort == Sort::Stepper && own.iter().any(|o| o.1.holds) && !words.contains('V') {
-            (made.volts, made.amps) = HELD;
+        if sort == Sort::Stepper && own.iter().any(|o| o.1.holds) {
+            let own = told(&words);
+            made.volts = own.0.unwrap_or(HELD.0);
+            made.amps = own.1.unwrap_or(HELD.1);
         }
         let mut motor = Motor {
             part, sort, made, coils, tacho, pace,
@@ -545,14 +561,14 @@ impl Motor {
 
     fn told(&self, is_named: bool) -> String {
         let Made { volts, amps, speed, .. } = self.made;
+        let (volts, amps, running) = (three(volts), three(amps), three(amps * BLOWS));
         let what = match self.sort {
-            Sort::Plain => format!("a motor for {volts:.3} V with {amps:.2} A when it stands and {speed:.0} turns a minute"),
-            Sort::Fan => format!("a fan for {volts:.3} V with {:.2} A and {speed:.0} turns a minute", amps * BLOWS),
-            Sort::Stepper => format!("a stepper for {volts:.3} V with {amps:.2} A in each coil and {speed:.0} steps for a turn"),
-            Sort::Phases => format!("a motor with three phases for {volts:.3} V with {amps:.2} A when it stands and {speed:.0} turns a minute"),
+            Sort::Plain => format!("a motor for {volts} V with {amps} A when it stands and {speed:.0} turns a minute"),
+            Sort::Fan => format!("a fan for {volts} V with {running} A and {speed:.0} turns a minute"),
+            Sort::Stepper => format!("a stepper for {volts} V with {amps} A in each coil and {speed:.0} steps for a turn"),
+            Sort::Phases => format!("a motor with three phases for {volts} V with {amps} A when it stands and {speed:.0} turns a minute"),
             Sort::Servo => String::new(),
         };
-        // `12.0` reads worse than `12`.
         let start = if is_named { "as usual" } else { "nothing tells what is plugged in here, so" };
         format!("{start} {what}, all of which can be changed")
     }
@@ -710,7 +726,7 @@ impl Motor {
         [
             feel("load", "%", 0.0, 120.0, load),
             feel("made for", "V", 1.0, 60.0, volts),
-            feel(if is_step { "coil current" } else { "current when it stands" }, "A", 0.02, 30.0, amps),
+            feel(if is_step { "coil current" } else { "stall current" }, "A", 0.02, 30.0, amps),
             match is_step {
                 true => feel("steps a turn", "", 4.0, 4096.0, speed),
                 false => feel("top speed", "/min", 1.0, 20000.0, speed),
