@@ -5,7 +5,8 @@ use crate::world::{ItemId, NodeId, ROOT, World};
 use ecad_geom::{Nm, Pt};
 use ecad_shape::Shape;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use crate::seg::distance;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// One piece of poured copper.
@@ -29,11 +30,12 @@ pub struct Joints {
     pub layers: i16,
     /// What is on poured copper on the board as it was, for each net.
     known: RefCell<HashMap<Net, Arc<OnCopper>>>,
+    widths: RefCell<HashMap<Net, Option<Nm>>>,
 }
 
 impl Joints {
     pub fn new(layers: i16) -> Joints {
-        Joints { layers, known: RefCell::default() }
+        Joints { layers, ..Joints::default() }
     }
 
     /// The poured copper that something is on.
@@ -170,12 +172,37 @@ impl Joints {
         tracks.map(Item::width).min()
     }
 
+    /// The width most of a net's tracks have on the board, by length.
+    pub fn usual_width(&self, world: &World, net: Net) -> Option<Nm> {
+        *self.widths.borrow_mut().entry(net).or_insert_with(|| {
+            let mut long: BTreeMap<Nm, i64> = BTreeMap::new();
+            for id in world.in_net(ROOT, net, Kinds::ANY) {
+                let item = world.item(id);
+                if !id.is_hole() && item.is_track() && !item.traits.is_virtual {
+                    let ends = item.ends();
+                    *long.entry(item.width()).or_default() += distance(ends.a, ends.b) as i64;
+                }
+            }
+            long.into_iter().max_by_key(|(_, long)| *long).map(|(width, _)| width)
+        })
+    }
+
     /// The poured copper of a net at a point.
     pub fn at_point(&self, world: &World, p: Pt, layer: i16, net: Net) -> Vec<Island> {
         let mut out = Vec::new();
         world.rules.islands(net, &Shape::Circle { center: p, radius: 0 }, layer, &mut out);
         out
     }
+}
+
+/// What stays where it is: pads, and tracks that are locked or part of a length pattern.
+pub fn is_fixed(item: &Item) -> bool {
+    item.kind == Kinds::SOLID || item.is_track() && item.is_locked()
+}
+
+/// Where something is, for a track its first end.
+pub fn place_of(item: &Item) -> Pt {
+    if item.is_track() { item.ends().a } else { item.pos }
 }
 
 /// Whether a track can be joined to something.

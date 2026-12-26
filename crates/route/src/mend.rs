@@ -12,7 +12,7 @@ use crate::carry::taps;
 use crate::chain::Chain;
 use crate::dir::{CornerMode, Dir};
 use crate::item::{Item, Kinds, Layers, Net, Thing};
-use crate::joints::{Cluster, Island, Joints, here};
+use crate::joints::{Cluster, Island, Joints, here, is_fixed, place_of};
 use crate::line::Line;
 use crate::optimize::{Effort, Optimizer};
 use crate::seg::{between, box_of, distance, dot, seg};
@@ -395,14 +395,14 @@ impl Mend {
         while let Some(&id) = left.first() {
             let joined = self.joints.cluster(world, node, &[id], usize::MAX);
             left.retain(|id| !joined.items.contains(id));
-            let pads = joined.items.iter().filter(|&&id| world.item(id).kind == Kinds::SOLID);
+            let pads = joined.items.iter().filter(|&&id| is_fixed(world.item(id)));
             let mut anchors: Vec<Anchor> = pads.copied().map(Anchor::Thing).collect();
             anchors.extend(joined.islands.iter().map(|&i| Anchor::Pour(i)));
             let item = world.item(id);
             *self.taken.entry(item.net).or_default() += 1;
             let least = self.joints.thinnest(world, node, &[id]);
             let width = least.or_else(|| self.usual_width(world, item.net)).unwrap_or(0);
-            let (least, near, too_close) = (width, item.pos, Vec::new());
+            let (least, near, too_close) = (width, place_of(item), Vec::new());
             out.groups.push(Group { net: item.net, width, least, anchors, near, too_close });
         }
         for mut line in lines {
@@ -627,9 +627,10 @@ impl Mend {
         world.rules.via_size(net)
     }
 
-    /// For what had no track before.
+    /// For what has no track any more.
     fn usual_width(&self, world: &World, net: Net) -> Option<Nm> {
-        self.via_size(world, net).map(|(diameter, _)| diameter / 2)
+        let from_via = || self.via_size(world, net).map(|(diameter, _)| diameter / 2);
+        self.joints.usual_width(world, net).or_else(from_via)
     }
 }
 

@@ -12,7 +12,7 @@ use crate::chain::Chain;
 use crate::dir::CornerMode;
 use crate::drag::Moved;
 use crate::item::{Item, Kinds, LOCKED, Layers, Net, Origin, Thing};
-use crate::joints::Joints;
+use crate::joints::{Joints, is_fixed, place_of};
 use crate::line::Line;
 use crate::mend::{Anchor, Mend};
 use crate::places::Place;
@@ -632,8 +632,8 @@ impl Carry {
         let nets = gone.iter().chain(&new).map(|id| world.item(*id).net).filter(|n| n.is_some());
         let nets: BTreeSet<Net> = nets.collect();
         let pads = |world: &World, node: NodeId, net: Net| {
-            let all = world.in_net(node, net, Kinds::SOLID).into_iter();
-            all.filter(|id| !id.is_hole()).collect::<Vec<ItemId>>()
+            let all = world.in_net(node, net, Kinds::ANY).into_iter();
+            all.filter(|&id| !id.is_hole() && is_fixed(world.item(id))).collect::<Vec<ItemId>>()
         };
         let mut open = 0;
         for net in nets {
@@ -660,7 +660,7 @@ impl Carry {
                     let joined: HashSet<ItemId> = joined.into_iter().collect();
                     left.retain(|id| !joined.contains(id) && *id != first);
                     let Some(&lost) = left.first() else { break };
-                    let near = world.item(lost).pos;
+                    let near = place_of(world.item(lost));
                     let ends = [Anchor::Thing(lost), Anchor::Thing(first)];
                     let is_joined = shove.try_out(world, |shove, world| {
                         mend.join(world, shove.current(), net, near, ends)
@@ -686,7 +686,7 @@ impl Carry {
         let loose = |node: NodeId| {
             let all = world.in_net(node, net, Kinds::ANY).into_iter().filter(|id| !id.is_hole());
             let (pads, mut rest): (Vec<ItemId>, Vec<ItemId>) =
-                all.partition(|&id| world.item(id).kind == Kinds::SOLID);
+                all.partition(|&id| is_fixed(world.item(id)));
             let joined = mend.joints.whole(world, node, net, &pads, &[]).items;
             let joined: HashSet<ItemId> = joined.into_iter().collect();
             rest.retain(|&id| !joined.contains(&id) && !world.item(id).traits.is_virtual);
