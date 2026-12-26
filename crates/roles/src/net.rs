@@ -1,6 +1,6 @@
 //! What kind of net a name stands for.
 
-use ecad_sexpr::markup::unescape;
+use ecad_sexpr::markup::{level, unescape};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum NetKind {
@@ -26,7 +26,7 @@ impl NetKind {
 /// The name without the sheets it is on, in capitals. Names that KiCad made up from a pin, such as
 /// `Net-(U1-FB)`, say nothing.
 fn own_name(name: &str) -> Option<String> {
-    let name = unescape(name);
+    let name = unescape(&level(name));
     let made_up = ["Net-(", "unconnected-(", "/Net-("].iter().any(|p| name.starts_with(p));
     (!made_up).then(|| name.rsplit('/').next().unwrap_or("").to_uppercase())
 }
@@ -38,9 +38,10 @@ const ABOUT: [&str; 31] = [
     "BOOT", "BST", "SCL", "SDA",
 ];
 
-const SUPPLIES: [&str; 26] = [
+const SUPPLIES: [&str; 28] = [
     "VCC", "VDD", "VBUS", "VBAT", "VIN", "VOUT", "VSYS", "VEE", "VPP", "VDDA", "VDDIO", "VCCIO", "VCORE",
-    "AVDD", "DVDD", "AVCC", "DVCC", "VMOT", "VREG", "VLDO", "PWR", "POWER", "VAA", "VS", "VM", "VUSB",
+    "AVDD", "DVDD", "AVCC", "DVCC", "VMOT", "VREG", "VLDO", "PWR", "POWER", "VAA", "VS", "VM", "VUSB", "VDDQ",
+    "VTT",
 ];
 
 fn words(name: &str) -> impl Iterator<Item = &str> {
@@ -98,7 +99,7 @@ mod tests {
 
     #[test]
     fn tells_supplies_from_signals() {
-        for name in ["+3V3", "+5V_PI", "VBUS", "/Power/VCC", "3V3", "+1.8V", "VDD_IO", "HDMI_+5V", "+BATT", "VCC5", "-12V", "M2_3V3", "/RP2040/DVDD"] {
+        for name in ["+3V3", "+5V_PI", "VBUS", "/Power/VCC", "3V3", "+1.8V", "VDD_IO", "HDMI_+5V", "+BATT", "VCC5", "-12V", "M2_3V3", "/RP2040/DVDD", "V_{DD}", "DDR_VTT"] {
             assert!(is_supply(name) && !is_ground(name), "{name}");
         }
         for name in ["0", "GND", "/AGND", "PGND_1", "GNDA", "VSS"] {

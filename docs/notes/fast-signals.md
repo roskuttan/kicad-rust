@@ -8,9 +8,26 @@ Crate `ecad-classes`. It finds the fast signals of a board, works out how wide t
 - Command: `ecad signals BOARD [--set] [--all]`. `ecad make` and the window use it by themselves for each new board (`ready.rs` in `ecad-finish`).
 
 ## Memories (`memory.rs` in `ecad-intent`)
-- A chip is a memory by its pins, with the names of JEDEC, or by the start of its value. SDRAM, octal memory (HyperRAM), DDR1 to DDR5, LPDDR3 to LPDDR5. Both chips and modules; half bytes of server modules too.
+- A chip is a memory by its pins, with the names of JEDEC. If its own name is that of a memory (`MT41`), strange pins beside them do not matter. Lowered letters, as in `V_{DD}` of KiCad's own symbols, are put back in the line when `ecad-roles` reads a pin (`markup::level`); 795 of KiCad's 24,908 symbols have such pins. SDRAM, octal memory (HyperRAM), DDR1 to DDR5, LPDDR3 to LPDDR5. Both chips and modules; half bytes of server modules too.
 - `Intent::memories` lists for each: bytes (data, mask, strobe), commands with their clock, channels. A processor or FPGA beside it is not taken for one.
 - Right on vme-wren (DDR4), and on antmicro's `lpddr4-testbed`, `ddr5-testbed` and `ddr5-tester` on GitHub.
+- `Intent::doubts` tells what looks like a memory but was not taken for one. `ecad signals` says it, with what to do. None on the 23 boards that we have here. Pins of an FPGA that start with `IO_` say nothing about what is on them.
+
+## Commands from chip to chip (`chain.rs` in `ecad-intent`)
+- From DDR3 on, `Intent::chains` has for each command line the order from the controller past all chips to the resistor behind the last one, the same for all lines. `ecad signals` prints it. Tip `memory-branch` with the lesson `fly-by` tells of lines that branch off so far that it does harm.
+- The numbers come from the example `commands` of `ecad-channel`: seven lines past four chips 12 mm apart, planes 0.1 and 0.2 mm away, all bits as bad as they can be. Lowest eye in mV:
+
+| | DDR3-1600 (300 needed) | DDR4-2666 (180 needed) |
+| --- | --- | --- |
+| 0.75 heights between the lines | 443 to 528 | 61 to 366 |
+| 2 heights | 676 to 745 | 425 to 539 |
+| 5 heights | 771 to 817 | 562 to 577 |
+| 2 heights, branch of 12 mm | 690 to 750 | 456 to 588 |
+| 2 heights, branch of 25 mm | 549 to 779 | 361 to 512 |
+| 2 heights, branch of 50 mm | 322 to 549 | shut to 47 |
+
+- So lines of memories want room of twice the height above the plane (`Bus::room`, `Line::room`). It is a wish and no rule of KiCad, as it can't be kept between the pins of a chip.
+- A branch gets a tip when the signal needs more than half of an edge to its end: 17 mm with DDR3, 12 with DDR4, 6 with DDR5. Makers ask for 2 mm (TI, SPRABI1D), which is what to aim for.
 
 ## Targets (`bus.rs`)
 | | Lines | Pairs | Byte to its strobe | Commands to the clock |

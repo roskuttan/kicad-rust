@@ -72,6 +72,7 @@ fn width(board: &Board, rules: &Rules, net: &str) -> Option<i32> {
 #[test]
 fn sorts_fast_signals_by_their_impedance() {
     let board = new(Path::new(""));
+    let heights = ecad_advice::Advisor::new(&board, &Rules::load(&board, &NoShapes)).lines.stack.clone();
     let plan = plan(&board, Scope::Open);
     let all = names(&plan);
     for name in ["DDR3 50 ohm", "DDR3 100 ohm pair", "USB 2.0 90 ohm pair"] {
@@ -87,6 +88,11 @@ fn sorts_fast_signals_by_their_impedance() {
         for fit in class.lines.iter().filter_map(|l| l.fit.as_ref()) {
             assert!((fit.ohms / class.wanted.ohms - 1.0).abs() < 0.1, "{}: {fit:?}", class.name);
         }
+        // Memories need room to their neighbours, twice the height above the plane.
+        let room = front.room.map(|r| f64::from(r) / f64::from(ecad_geom::MM));
+        let height = front.fit.as_ref().and_then(|f| heights.distance(front.layer, f.over?));
+        assert_eq!(room.is_some(), class.name.starts_with("DDR3"), "{}", class.name);
+        assert!(room.zip(height).is_none_or(|(r, h)| (r - 2.0 * h).abs() < 1e-5), "{room:?} {height:?}");
     }
 }
 

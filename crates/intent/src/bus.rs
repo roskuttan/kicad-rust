@@ -141,6 +141,16 @@ impl Bus {
         )
     }
 
+    /// How much room to leave to other lines outside of the chips, in heights above the nearest plane.
+    ///
+    /// Worked out with the example `commands` of `ecad-channel`, seven lines to four chips: with three
+    /// quarters of a height, eyes of DDR4 commands shut, and with twice the height they are three quarters
+    /// as high as without neighbours. More room gives little, and costs much of the board.
+    pub fn room(self) -> Option<f64> {
+        use MemoryKind::*;
+        matches!(self, Bus::Memory(Ddr3 | Lpddr3 | Ddr4 | Lpddr4 | Ddr5 | Lpddr5)).then_some(2.0)
+    }
+
     /// Whether its tracks need care because of how fast it is.
     pub fn is_fast(self) -> bool {
         self.needs().edge <= 1500.0

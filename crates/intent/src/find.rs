@@ -182,11 +182,16 @@ const MEMORIES: [(&str, MemoryKind); 24] = [
     ("MT62", MemoryKind::Lpddr5),
 ];
 
+/// The kind of a memory chip by how makers call it.
+pub fn memory_chip(w: &Words) -> Option<MemoryKind> {
+    MEMORIES.iter().find(|(start, _)| w.iter().any(|w| w.starts_with(start))).map(|m| m.1)
+}
+
 /// The kind of a memory chip by its name or that of its library.
 fn memory_part(w: &Words) -> Option<MemoryKind> {
-    let by_start = MEMORIES.iter().find(|(start, _)| w.iter().any(|w| w.starts_with(start)));
+    let by_start = memory_chip(w);
     let is_some = || w.is_ddr().then_some(MemoryKind::Unknown);
-    by_start.map(|m| m.1).or_else(|| MemoryKind::in_name(&w.whole)).or_else(is_some)
+    by_start.or_else(|| MemoryKind::in_name(&w.whole)).or_else(is_some)
 }
 
 fn named(w: &Words, memory: Option<MemoryKind>) -> Option<Bus> {

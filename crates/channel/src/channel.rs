@@ -41,6 +41,8 @@ pub struct Without {
     pub parts: Vec<u32>,
     /// What holes have beyond the tracks at them, as if it were drilled out.
     pub stubs: bool,
+    /// Gaps in the planes that the current of the signal has to go around.
+    pub gaps: bool,
     /// Stretches from one of these points to the other, as if they were not there. For copper that is no
     /// line, such as an antenna.
     pub tracks: Vec<[Pt; 2]>,
@@ -115,7 +117,7 @@ impl Channel {
             };
             let metres = s.length * 1e-3;
             let number;
-            if s.detour > 0.0 {
+            if s.detour > 0.0 && !without.gaps {
                 let points = [network.point(), network.point()];
                 number = network.stretch(kind, metres / 2.0, &near, &points[..1]);
                 network.branch(Branch::coil(s.detour * 1e-9), points[0], points[1]);
@@ -129,13 +131,19 @@ impl Channel {
             add_barrel(advisor, b, &nodes, without.stubs, &mut network);
         }
         let mut ends = Vec::new();
-        let mut small: HashMap<u32, Vec<(Joint, Node)>> = HashMap::new();
+        // By the pads that belong together, as several resistors can be in one case.
+        let mut small: HashMap<[PadRef; 2], Vec<(Joint, Node)>> = HashMap::new();
         for &j in &wiring.joints {
             let node = nodes[j.spot];
             network.branch(Branch::capacitor(pad_farads(advisor, &wiring, &j)), node, GROUND);
             let part = &advisor.roles.parts[j.pad.part as usize];
-            if is_small(part.kind) && part.pads.len() == 2 {
-                small.entry(j.pad.part).or_default().push((j, node));
+            let other = || match part.pads.len() {
+                2 => Some(PadRef { pad: 1 - j.pad.pad, ..j.pad }),
+                _ => advisor.roles.other_side(j.pad),
+            };
+            if let Some(other) = is_small(part.kind).then(other).flatten() {
+                let first = if j.pad.pad < other.pad { [j.pad, other] } else { [other, j.pad] };
+                small.entry(first).or_default().push((j, node));
                 continue;
             }
             let mut at = node;
@@ -145,7 +153,8 @@ impl Channel {
             }
             ends.push((End { pad: j.pad, net: j.net, node: at }, j.inside));
         }
-        for (part, joints) in small {
+        for (pads, joints) in small {
+            let part = pads[0].part;
             if board.footprints[part as usize].has_attribute("dnp") || without.parts.contains(&part) {
                 continue;
             }
@@ -155,7 +164,7 @@ impl Channel {
                 [(_, a), (_, b)] => network.branch(branch, *a, *b),
                 [(j, a)] => {
                     // Its other side, if that holds its voltage.
-                    let other = part.pads.iter().find(|p| p.net != j.net).map(|p| p.net);
+                    let other = pads.iter().find(|p| **p != j.pad).map(|p| part.pads[p.pad as usize].net);
                     let holds = |n: NetId| matches!(advisor.roles.kind(n), NetKind::Ground | NetKind::Supply);
                     if other.is_some_and(holds) {
                         network.branch(branch, *a, GROUND);

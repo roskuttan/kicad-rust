@@ -249,6 +249,11 @@ fn read_one(name: &str, is_all_inverted: bool) -> Option<Name> {
             Some('C' | 'N') if what.is_pair() && sign.is_none() => sign = Some(false),
             Some(c @ 'A'..='D') => channel = channel.or(Some(c)),
             Some(c) if c.is_ascii_digit() => number = number.or(word.parse().ok()),
+            // `DQS_L`, `DM_U`: which half of 16 lines.
+            Some(c @ ('L' | 'U')) if matches!(what, What::Strobe | What::Mask) => {
+                let half = if c == 'L' { Half::Lower } else { Half::Upper };
+                what = if what == What::Mask { What::MaskOf(half) } else { What::StrobeOf(half) };
+            }
             // `CA_ODT`, which is no line of the commands.
             _ if word == "ODT" => what = What::Termination,
             _ => {}
@@ -322,8 +327,9 @@ fn is_nothing(pin: &str) -> bool {
 /// How much of a chip's signals have to be those of a memory. Its controller has many others.
 const MOST: f64 = 0.7;
 
-/// Looks at the pins of a part, each with its place among its pads, its name and its net.
-pub(crate) fn find(part: u32, pins: &[(u32, &str, NetId)]) -> Option<Memory> {
+/// Looks at the pins of a part, each with its place among its pads, its name and its net. `is_known` says
+/// that its own name is that of a memory, so that strange pins do not matter.
+pub(crate) fn find(part: u32, pins: &[(u32, &str, NetId)], is_known: bool) -> Option<Memory> {
     let mut names: Vec<(usize, Name)> = Vec::new();
     let mut others = 0;
     for (i, (_, pin, _)) in pins.iter().enumerate() {
@@ -336,7 +342,7 @@ pub(crate) fn find(part: u32, pins: &[(u32, &str, NetId)]) -> Option<Memory> {
     let has = |what: What| names.iter().any(|(_, n)| n.what == what);
     let data = count(&|w| matches!(w, What::Data | What::DataOf(_)));
     let quick = count(&|w| w != What::Slow);
-    if !has(What::Clock) || (quick as f64) < MOST * (quick + others) as f64 {
+    if !has(What::Clock) || !is_known && (quick as f64) < MOST * (quick + others) as f64 {
         return None;
     }
     let has_strobe = count(&|w| matches!(w, What::Strobe | What::StrobeOf(_))) > 0;
@@ -437,7 +443,7 @@ mod tests {
     fn memory(pins: &str) -> Option<Memory> {
         let pins: Vec<(u32, &str, NetId)> =
             pins.split_whitespace().zip(1..).map(|(p, i)| (i, p, NetId(i))).collect();
-        find(0, &pins)
+        find(0, &pins, false)
     }
 
     fn names<'a>(all: &'a str, pins: impl Iterator<Item = &'a MemoryPin>) -> Vec<&'a str> {
@@ -519,6 +525,14 @@ mod tests {
     }
 
     #[test]
+    fn a_known_name_makes_up_for_strange_pins() {
+        let strange = ddr3() + &numbered("X#", 40);
+        let pins: Vec<(u32, &str, NetId)> = strange.split_whitespace().zip(1..).map(|(p, i)| (i, p, NetId(i))).collect();
+        assert_eq!(find(0, &pins, false), None);
+        assert_eq!(find(0, &pins, true).map(|m| m.kind), Some(MemoryKind::Ddr3));
+    }
+
+    #[test]
     fn sorts_the_lines_of_a_chip() {
         let all = ddr4();
         let m = memory(&all).unwrap();
@@ -572,6 +586,16 @@ mod tests {
         let last = names(&all, m.of_lane(m.lanes()[19]));
         assert_eq!(last, ["CB4_B", "CB5_B", "CB6_B", "CB7_B", "DQS9_B_C", "DQS9_B_T"]);
         assert_eq!(names(&all, m.commands(Some('A'))).len(), 12);
+    }
+
+    #[test]
+    fn a_half_can_stand_behind_the_name() {
+        let what = |pin| read(pin).map(|n| (n.what, n.sign));
+        for one in ["DQS_L", "DQSL", "LDQS"] {
+            assert_eq!(what(one), Some((What::StrobeOf(Half::Lower), None)), "{one}");
+        }
+        assert_eq!(what("~{DQS_U}"), Some((What::StrobeOf(Half::Upper), Some(false))));
+        assert_eq!(what("DM_U"), Some((What::MaskOf(Half::Upper), None)));
     }
 
     #[test]
