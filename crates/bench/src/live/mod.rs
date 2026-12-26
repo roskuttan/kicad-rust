@@ -18,7 +18,7 @@ mod world;
 pub use find::{is_program, programs_near};
 pub use hands::Touch;
 pub use mark::{Likeness, Mark};
-pub use ecad_chips::{Feel, Screen};
+pub use ecad_chips::{Edge, Feel, Screen};
 pub use ports::Drive;
 
 pub(crate) use analog::amplifier;

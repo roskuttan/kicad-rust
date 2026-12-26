@@ -70,13 +70,53 @@ pub struct Feel {
     pub value: f64,
 }
 
-/// What a display shows.
+/// An edge of a display as it is mounted.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Edge {
+    #[default]
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+/// What a display shows, as it is mounted.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Screen {
     pub width: usize,
     pub height: usize,
+    /// Where the program has the top of its picture.
+    pub top: Edge,
     /// Red, green and blue of each dot, row by row.
     pub dots: Vec<[u8; 3]>,
+}
+
+impl Screen {
+    /// The same picture, turned so that its upper edge gets there.
+    pub fn turned(&self, to: Edge) -> Screen {
+        let (w, h) = (self.width, self.height);
+        let (width, height) = if matches!(to, Edge::Top | Edge::Bottom) { (w, h) } else { (h, w) };
+        let from = |x: usize, y: usize| match to {
+            Edge::Top => (x, y),
+            Edge::Bottom => (w - 1 - x, h - 1 - y),
+            Edge::Right => (y, h - 1 - x),
+            Edge::Left => (w - 1 - y, x),
+        };
+        let dot = |i: usize| {
+            let (x, y) = from(i % width, i / width);
+            self.dots[y * w + x]
+        };
+        Screen { width, height, top: Edge::Top, dots: (0..width * height).map(dot).collect() }
+    }
+
+    /// The picture as somebody reads it who turns the display the way the program means it.
+    pub fn upright(&self) -> Screen {
+        self.turned(match self.top {
+            Edge::Right => Edge::Left,
+            Edge::Left => Edge::Right,
+            same => same,
+        })
+    }
 }
 
 /// What a chip does. Moments are in seconds, pins by their places in [`Model::pins`].
@@ -311,6 +351,19 @@ mod tests {
         assert_eq!(pins("DS3231", "INT/SQW"), Some(2));
         assert_eq!(pins("SSD1306", "VCC"), None);
         assert_eq!(number_behind("AT24C512C", &["24C"]), Some(512));
+    }
+
+    #[test]
+    fn turns_a_picture() {
+        // 1 2 3
+        // 4 5 6
+        let dots = (1..=6).map(|n| [n, 0, 0]).collect();
+        let screen = Screen { width: 3, height: 2, top: Edge::Top, dots };
+        let read = |to| screen.turned(to).dots.iter().map(|d| d[0]).collect::<Vec<_>>();
+        assert_eq!(read(Edge::Top), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(read(Edge::Bottom), [6, 5, 4, 3, 2, 1]);
+        assert_eq!(read(Edge::Right), [4, 1, 5, 2, 6, 3]);
+        assert_eq!(read(Edge::Left), [3, 6, 2, 5, 1, 4]);
     }
 
     #[test]

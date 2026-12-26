@@ -1,6 +1,6 @@
 //! Small displays that glow by themselves (OLED): SSD1306 and SH1106, on I²C or SPI.
 
-use crate::{Act, Bus, Change, Drive, Model, PLAIN, Screen, Swaps, Talks, Wire};
+use crate::{Act, Bus, Change, Drive, Edge, Model, PLAIN, Screen, Swaps, Talks, Wire};
 use crate::slave::all_addresses;
 use std::sync::Arc;
 
@@ -344,7 +344,8 @@ impl Glow {
                 }
             }
         }
-        Screen { width, height, dots }
+        let top = if !self.mirrors && !self.turns { Edge::Bottom } else { Edge::Top };
+        Screen { width, height, top, dots }
     }
 }
 

@@ -2,8 +2,8 @@
 
 use crate::bench::{hertz, known, seconds, table, volts};
 use ecad_bench::{
-    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Screen, Settings, Told, Touch, Trace, Work, amps,
-    programs_near, read_firmware, three,
+    Bench, Doing, Drive, Likeness, Live, Loose, Processor, Screen, Settings, Told, Touch, Trace,
+    Work, amps, programs_near, read_firmware, three,
 };
 use ecad_board::{Board, NetId};
 use ecad_roles::Roles;
@@ -137,7 +137,8 @@ fn show(screen: &Screen) {
     // What differs from most of it is what it says, also dark letters on a lit ground.
     let mut counts: HashMap<[u8; 3], usize> = HashMap::new();
     screen.dots.iter().for_each(|d| *counts.entry(*d).or_default() += 1);
-    let ground = counts.into_iter().max_by_key(|(dot, count)| (*count, *dot)).map_or([0; 3], |c| c.0);
+    let ground =
+        counts.into_iter().max_by_key(|(dot, count)| (*count, *dot)).map_or([0; 3], |c| c.0);
     // Large ones are drawn smaller.
     let step = screen.width.div_ceil(160).max(1);
     let is_lit = |x: usize, y: usize| {
@@ -382,14 +383,17 @@ pub fn run(file: &str, words: &[&str]) -> crate::Outcome {
     }
     for (parts, address) in live.clashes() {
         let parts: Vec<_> = parts.iter().map(|p| names.part(*p)).collect();
-        println!("\nMistake: {} all answer to address {address:#04x} on the same bus", parts.join(", "));
+        println!(
+            "\nMistake: {} all answer to address {address:#04x} on the same bus",
+            parts.join(", ")
+        );
     }
     for (part, says) in live.warnings() {
         println!("\nMistake: {} {says}", names.part(part));
     }
     for (part, screen) in live.screens() {
         println!("\n{} shows", names.part(part));
-        show(&screen);
+        show(&screen.upright());
     }
     for p in live.processors() {
         let does = match p.does {

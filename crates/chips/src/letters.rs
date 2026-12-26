@@ -3,7 +3,7 @@
 
 use crate::glow::Glow;
 use crate::slave::{Slave, on};
-use crate::{Act, Change, Drive, Model, PLAIN, Screen, Talks};
+use crate::{Act, Change, Drive, Edge, Model, PLAIN, Screen, Talks};
 
 const NAMES: &[&str] = &[
     "HD44780", "ST7066", "KS0066", "SPLC780", "AIP31066", "LCD1602", "LCD-1602", "1602A", "WC1602", "RC1602",
@@ -396,7 +396,7 @@ impl Glass {
                 }
             }
         }
-        Screen { width, height, dots }
+        Screen { width, height, top: Edge::Top, dots }
     }
 
     fn warns(&self) -> Option<&'static str> {

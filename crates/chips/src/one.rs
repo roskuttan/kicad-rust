@@ -253,7 +253,13 @@ impl Act for Probe {
 
     fn power(&mut self, _now: f64, is_on: bool, out: &mut Vec<Change>) {
         let old = self.clone();
-        *self = Probe { number: old.number, kept: old.kept, warm: old.warm, noise: old.noise, ..Probe::new() };
+        *self = Probe {
+            number: old.number,
+            kept: old.kept,
+            warm: old.warm,
+            noise: old.noise,
+            ..Probe::new()
+        };
         (self.has_power, self.is_high) = (is_on, old.is_high);
         self.set = self.kept;
         // 85 °C until the first measurement, by which programs know that one is missing.

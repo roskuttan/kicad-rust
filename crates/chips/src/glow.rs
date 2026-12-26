@@ -40,7 +40,8 @@ impl Glow {
 
     /// How bright it looks, from 0 to 1.
     pub fn light(&self, now: f64) -> f64 {
-        let part = if now - self.changed > RESTS { f64::from(u8::from(self.is_on())) } else { self.part };
+        let part =
+            if now - self.changed > RESTS { f64::from(u8::from(self.is_on())) } else { self.part };
         // Eyes see half the light as three quarters.
         part.clamp(0.0, 1.0).powf(0.45)
     }

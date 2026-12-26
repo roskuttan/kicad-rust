@@ -1,7 +1,7 @@
 //! Lamps with a chip of their own: the WS2812 and its like, one after the other on a wire, and the
 //! MAX7219, which lights eight times eight dots.
 
-use crate::{Act, Change, Drive, Model, PLAIN, Screen};
+use crate::{Act, Change, Drive, Edge, Model, PLAIN, Screen};
 use std::collections::VecDeque;
 
 pub const MODELS: &[Model] = &[
@@ -271,7 +271,7 @@ impl Act for Dots {
                 }
             }
         }
-        Some(Screen { width, height: 8, dots })
+        Some(Screen { width, height: 8, top: Edge::Top, dots })
     }
 }
 

@@ -1,6 +1,6 @@
 //! Displays in colour on SPI: ILI9341, ST7789, ST7735, GC9A01 and larger ones of their kind.
 
-use crate::{Act, Bus, Change, Drive, Model, PLAIN, Screen, Swaps};
+use crate::{Act, Bus, Change, Drive, Edge, Model, PLAIN, Screen, Swaps};
 use crate::glow::Glow;
 use std::sync::Arc;
 
@@ -313,12 +313,23 @@ impl Glass {
         self.at.1 = if self.at.1 == self.rows.1 { self.rows.0 } else { self.at.1.wrapping_add(1) };
     }
 
+    /// The edge from which the program counts its rows.
+    fn top(&self) -> Edge {
+        let is = |bit: u8| self.way & bit != 0;
+        match (is(0x20), is(0x40), is(0x80) == self.kind.is_turned) {
+            (false, _, true) => Edge::Top,
+            (false, _, false) => Edge::Bottom,
+            (true, false, _) => Edge::Right,
+            (true, true, _) => Edge::Left,
+        }
+    }
+
     fn screen(&self, now: f64) -> Screen {
         let ((width, height), (left, first)) = (self.kind.seen, self.kind.from);
         let mut dots = vec![[0; 3]; width * height];
         let glow = self.lamp.map_or(1.0, |l| l.light(now));
         if !self.has_power || glow == 0.0 {
-            return Screen { width, height, dots };
+            return Screen { width, height, top: Edge::Top, dots };
         }
         // Behind glass that isn't driven the lamp shines through a bit, or much of it.
         let is_shown = self.works() && self.is_on && self.is_awake;
@@ -347,7 +358,7 @@ impl Glass {
                 dots[y * width + x] = dot.map(|c| (f64::from(c) * glow).round() as u8);
             }
         }
-        Screen { width, height, dots }
+        Screen { width, height, top: self.top(), dots }
     }
 }
 
@@ -481,9 +492,16 @@ mod tests {
         // Upright, 3 to the right and 5 down.
         let (_, s) = red("ILI9341", 0x48, false, (3, 5));
         assert_eq!((s.width, s.height, dot(&s, 3, 5)), (240, 320, red_dot));
+        assert_eq!(s.top, Edge::Top);
         // On its side: its left edge is at the top.
         let (_, s) = red("ILI9341", 0x28, false, (3, 5));
-        assert_eq!(dot(&s, 239 - 5, 3), red_dot);
+        assert_eq!((s.top, dot(&s, 239 - 5, 3)), (Edge::Right, red_dot));
+        let upright = s.upright();
+        assert_eq!((upright.width, upright.height, dot(&upright, 3, 5)), (320, 240, red_dot));
+        let (_, s) = red("ILI9341", 0xE8, false, (3, 5));
+        assert_eq!(dot(&s.upright(), 3, 5), red_dot);
+        let (_, s) = red("ILI9341", 0x88, false, (3, 5));
+        assert_eq!(dot(&s.upright(), 3, 5), red_dot);
         let (_, s) = red("ST7789 240x240", 0xC0, true, (3, 80 + 5));
         assert_eq!((s.width, s.height, dot(&s, 3, 5)), (240, 240, red_dot));
         let (_, s) = red("ST7789 135x240", 0xC0, true, (53 + 3, 40 + 5));

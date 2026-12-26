@@ -5,8 +5,8 @@ use super::glass::Felt;
 use super::scope::{SPAN, Seen, Track};
 use crate::app::Wake;
 use ecad_bench::{
-    Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Work, all_pins, filled,
-    programs_near, read_firmware,
+    Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Work, all_pins,
+    filled, programs_near, read_firmware,
 };
 use ecad_board::{Board, NetId};
 use ecad_compute::Compute;
@@ -150,7 +150,11 @@ impl Shown {
             && self.warnings == other.warnings
             && self.workers == other.workers
             && self.trouble == other.trouble
-            && self.lights.iter().zip(&other.lights).all(|(a, b)| a.colour == b.colour && near(a.amps, b.amps))
+            && self
+                .lights
+                .iter()
+                .zip(&other.lights)
+                .all(|(a, b)| a.colour == b.colour && near(a.amps, b.amps))
             && self.volts.iter().zip(&other.volts).all(is_steady)
     }
 }
