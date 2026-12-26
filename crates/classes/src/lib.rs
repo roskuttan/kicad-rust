@@ -84,7 +84,7 @@ impl Plan {
             sizes.dedup();
             sizes.join(" or ")
         };
-        let classes = self.classes.iter().map(|c| format!("{}. Tracks {} wide", c.why(), sizes(c)));
+        let classes = self.classes.iter().map(|c| format!("{}. Tracks: {}", c.why(), sizes(c)));
         let groups = self.groups.iter().map(|g| format!("{}: equally long within {} ps, as {}", g.name, g.most, g.why));
         classes.chain(groups).collect()
     }

@@ -16,6 +16,11 @@ const END: &str = "# End of fast signals.";
 const NET_SETTINGS: i64 = 5;
 const TUNING_PROFILES: i64 = 2;
 const PROFILES: &str = "tuning_profiles_impedance_geometric";
+/// How much wider than its best size a track may be. The impedance is 3 % lower then.
+const WIDER: f64 = 1.1;
+/// The largest gap of a pair, in millimetres: any. Its lines come from pins that are further apart,
+/// and without a number of ours, KiCad takes that of the profile, which is the best gap itself.
+const WIDEST_GAP: f64 = 100.0;
 /// In a project file, times are in attoseconds.
 const PICOSECOND: f64 = 1e6;
 
@@ -251,14 +256,16 @@ impl Plan {
                 sizes.entry((fit.width, fit.gap)).or_default().push(format!("A.Layer == '{}'", layer.name()));
             }
             for ((width, gap), layers) in sizes {
-                let size = |kind: &str, least: Nm, best: Nm| {
-                    format!("(constraint {kind} (min {}mm) (opt {}mm))", mm(least.min(best)), mm(best))
+                let size = |kind: &str, least: Nm, best: Nm, most: f64| {
+                    let least = mm(least.min(best));
+                    format!("(constraint {kind} (min {least}mm) (opt {}mm) (max {most}mm))", mm(best))
                 };
-                let gap = gap.map(|g| format!("\n  {}", size("diff_pair_gap", self.least.gap, g)));
+                let widest = (mm(width) * WIDER * 1e3).round() / 1e3;
+                let gap = gap.map(|g| format!("\n  {}", size("diff_pair_gap", self.least.gap, g, WIDEST_GAP)));
                 rule(
                     &format!("{} {} mm", class.name, mm(width)),
                     &format!("{is} && ({})", layers.join(" || ")),
-                    &(size("track_width", self.least.width, width) + &gap.unwrap_or_default()),
+                    &(size("track_width", self.least.width, width, widest) + &gap.unwrap_or_default()),
                 );
             }
             let is_grouped = |n: &NetId| self.groups.iter().any(|g| g.nets.contains(n));
