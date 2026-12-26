@@ -17,6 +17,8 @@ pub enum Form {
     Chip,
     Through,
     Header,
+    Tab,
+    Upright,
 }
 
 /// One dimension that a footprint needs.
@@ -66,7 +68,7 @@ const WITHOUT: Field = free("without", "Places without a pin, counted like pins"
 const SKIP: Field = free("skip", "Pin numbers skip these places too", "");
 
 impl Form {
-    pub const ALL: [Form; 8] = [
+    pub const ALL: [Form; 10] = [
         Form::TwoSides,
         Form::FourSides,
         Form::NoLeadTwo,
@@ -75,6 +77,8 @@ impl Form {
         Form::Chip,
         Form::Through,
         Form::Header,
+        Form::Tab,
+        Form::Upright,
     ];
 
     /// The word for it in commands. Also what names of such footprints start with, if nothing
@@ -89,6 +93,8 @@ impl Form {
             Form::Chip => "Chip",
             Form::Through => "DIP",
             Form::Header => "Header",
+            Form::Tab => "TO-252",
+            Form::Upright => "TO-220",
         }
     }
 
@@ -103,6 +109,8 @@ impl Form {
             Form::Chip => "Two contacts at the ends: resistors, capacitors",
             Form::Through => "Leads through the board in two rows: DIP",
             Form::Header => "Pins through the board in one or two rows: headers",
+            Form::Tab => "Leads and a wide metal tab: TO-252, TO-263, SOT-223",
+            Form::Upright => "Upright on a row of leads: TO-220, TO-247, TO-92",
         }
     }
 
@@ -113,7 +121,12 @@ impl Form {
         let small = ["SOT23", "SOT323", "SOT353", "SOT363", "TSOT", "SC70", "SC74", "SC88"];
         let plain = name.replace('-', "");
         let ends = |all: &[&str]| all.iter().any(|e| name.ends_with(e));
+        let starts = |all: &[&str]| all.iter().any(|s| plain.starts_with(s));
+        let with_tab = ["TO252", "TO263", "TO268", "SOT223", "SOT89", "DPAK", "D2PAK", "DDPAK"];
+        let upright = ["TO220", "TO247", "TO264", "TO3P", "TO92", "TO126", "TO262", "IPAK"];
         Some(match () {
+            _ if starts(&with_tab) => Form::Tab,
+            _ if starts(&upright) => Form::Upright,
             _ if ends(&["QFP"]) => Form::FourSides,
             _ if ends(&["QFN", "MLF", "LCC"]) => Form::NoLeadFour,
             _ if ends(&["DFN", "SON"]) => Form::NoLeadTwo,
@@ -230,6 +243,38 @@ impl Form {
                     ]
                 }
             }
+            Form::Tab => {
+                const {
+                    &[
+                        needed("pins", "Leads, with one that is cut short", "3"),
+                        free("without", "Leads that are cut short", "2"),
+                        free("joined", "Pin that the tab is joined to", ""),
+                        needed("body", "Body, away from × along the leads", "6.1 x 6.6"),
+                        needed("span", "From the lead tips to the end of the tab", "9.4..10.4"),
+                        needed("out", "How far the tab stands out", "0.9..1.27"),
+                        needed("tab", "Tab on the board, away from × along the leads", "5.4 x 5"),
+                        needed("lead", "Lead length on the board", "1.4..1.78"),
+                        needed("width", "Lead width", "0.64..0.89"),
+                        needed("pitch", "Pitch", "2.286"),
+                        free("height", "Height of the part", "2.3"),
+                        GAP,
+                        free("thick", "Thickness of the leads", "0.46..0.61"),
+                    ]
+                }
+            }
+            Form::Upright => {
+                const {
+                    &[
+                        needed("pins", "Leads", "3"),
+                        needed("body", "Body, along the leads × thickness", "10.2 x 4.5"),
+                        needed("behind", "From the middle of the leads to the back", "2.6"),
+                        needed("lead", "Thickest lead, corner to corner", "0.95"),
+                        needed("pitch", "Pitch", "2.54"),
+                        free("height", "Height above the board", "19"),
+                        free("thick", "Thickness of the leads", "0.5"),
+                    ]
+                }
+            }
             Form::Header => {
                 const {
                     &[
@@ -262,13 +307,14 @@ impl Form {
             Ok(n / 2)
         };
         // Places without a pin, and whether they have a number all the same.
-        let gaps = || -> Result<(Vec<u32>, bool), Mistake> {
-            let gaps = a.places("without").map(|p| match p.parse() {
+        let empty = || -> Result<Vec<u32>, Mistake> {
+            let all = a.places("without").map(|p| match p.parse() {
                 Ok(n) => Ok(n),
                 Err(_) => a.wrong("without", format!("'{p}' is not a number. Write such as 5, 7")),
             });
-            Ok((gaps.collect::<Result<_, _>>()?, a.yes("skip")?))
+            all.collect()
         };
+        let gaps = || -> Result<(Vec<u32>, bool), Mistake> { Ok((empty()?, a.yes("skip")?)) };
         // `48` or `8 x 16`
         let four = || {
             let ((n, other), (gaps, keeps_numbers)) = (a.counts("pins")?, gaps()?);
@@ -327,6 +373,30 @@ impl Form {
             })
         };
         match self {
+            Form::Tab => {
+                let gaps = empty()?;
+                let joined = a.maybe("joined", |k| a.count(k))?;
+                Ok(Package::Tab {
+                    name,
+                    body: a.pair("body")?,
+                    span: a.size("span")?,
+                    out: a.size("out")?,
+                    lead_length: a.size("lead")?,
+                    lead_width: a.size("width")?,
+                    pitch: a.number("pitch")?,
+                    pins: Pins { rows: a.count("pins")?, columns: 0, gaps, keeps_numbers: true },
+                    tab: a.pair("tab")?,
+                    tab_pin: joined,
+                })
+            }
+            Form::Upright => Ok(Package::Upright {
+                name,
+                body: a.pair("body")?,
+                lead: a.number("lead")?,
+                pitch: a.number("pitch")?,
+                rows: a.count("pins")?,
+                behind: a.number("behind")?,
+            }),
             Form::TwoSides => lead(two()?),
             Form::FourSides => lead(four()?),
             Form::NoLeadTwo => no_lead(two()?),

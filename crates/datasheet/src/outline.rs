@@ -46,6 +46,10 @@ impl Outline {
                 _ => self.pins.to_string(),
             };
         }
+        if key == "without" || key == "joined" {
+            let all = self.sizes.get(key).into_iter().flatten();
+            return all.map(|s| format!("{}", s.nominal)).collect::<Vec<_>>().join(" ");
+        }
         let write = |s: &Size| format!("{:.4}..{:.4}..{:.4}", s.min, s.nominal, s.max);
         let all: Vec<String> = self
             .sizes
@@ -194,7 +198,18 @@ pub(crate) fn letters(t: &Table) -> Option<BTreeMap<String, Size>> {
 }
 
 /// Names of families, longer ones first, and words that mean them.
-const FAMILIES: [(&str, Form); 41] = [
+const FAMILIES: [(&str, Form); 52] = [
+    ("TO-220F", Form::Upright),
+    ("TO-220", Form::Upright),
+    ("TO-247", Form::Upright),
+    ("TO-251", Form::Upright),
+    ("TO-262", Form::Upright),
+    ("TO-3P", Form::Upright),
+    ("TO-252", Form::Tab),
+    ("TO-263", Form::Tab),
+    ("SOT-223", Form::Tab),
+    ("SC-59", Form::TwoSides),
+    ("SOD-323", Form::TwoSides),
     ("TVSOP", Form::TwoSides),
     ("BGA", Form::Balls),
     ("LGA", Form::Balls),

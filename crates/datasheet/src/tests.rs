@@ -476,3 +476,31 @@ fn sizes_in_joined_cells() {
     ]);
     assert_eq!(sizes[1], ("D".to_owned(), [5.9, 6.0, 6.1]));
 }
+
+/// The metal of a transistor is the same as its middle lead, which is cut short.
+#[test]
+fn a_transistor_gets_its_package() {
+    let mut p = page();
+    write(&mut p, 60.0, 60.0, 14.0, "NP60N03");
+    write(&mut p, 60.0, 90.0, 12.0, "N-CHANNEL POWER MOS FET");
+    write(&mut p, 60.0, 300.0, 9.0, "TO-252 (MP-3ZK)");
+    let sizes = ["6.5±0.2", "6.1±0.2", "2.3", "0.76±0.12", "1.0", "4.0", "5.1", "9.8"];
+    for (i, size) in sizes.iter().enumerate() {
+        write(&mut p, 60.0 + 60.0 * i as f64, 340.0, 9.0, size);
+    }
+    for (i, line) in ["1. Gate", "2. Drain", "3. Source", "4. Fin (Drain)"].iter().enumerate() {
+        write(&mut p, 300.0, 400.0 + 12.0 * i as f64, 9.0, line);
+    }
+    let made = ready(&[p], Density::default());
+    assert_eq!(made.len(), 1, "{made:?}");
+    let part = &made[0];
+    assert_eq!(part.inside, Some(ecad_package::Inside::Mosfet { is_p: false }));
+    let pins: Vec<String> = part.pins.iter().map(|p| format!("{} {}", p.number, p.name)).collect();
+    assert_eq!(pins, ["1 G", "2 D", "3 S"]);
+    let foot = part.footprint.as_ref().unwrap();
+    assert_eq!(foot.name, "TO-252-2_6.1x6.5mm_P2.3mm");
+    assert_eq!(foot.pads.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["1", "3", "2"]);
+    // What the drawing lacks is said, and nothing else is open.
+    assert_eq!(part.open.len(), 1, "{:?}", part.open);
+    assert!(part.open[0].contains("the length of the leads"));
+}

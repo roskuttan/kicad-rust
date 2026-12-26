@@ -33,6 +33,10 @@ fn main() {
                 count(|s| matches!(s, Sure::Differ(_))),
                 p.pages,
             );
+            if let Some(inside) = p.inside {
+                let pins: Vec<&str> = p.pins.iter().map(|p| p.0.name.as_str()).collect();
+                println!("   {inside:?}: {}", pins.join(" "));
+            }
             for (pin, sure) in p.pins.iter().filter(|p| all || matches!(p.1, Sure::Differ(_))) {
                 let others = pin.alternates.join(" ");
                 println!(

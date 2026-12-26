@@ -97,6 +97,63 @@ fn modules_stand_on_their_pads() {
     }
 }
 
+fn dpak() -> Tab {
+    Tab {
+        body: [6.1, 6.6],
+        span: 9.9,
+        out: 1.1,
+        height: 2.3,
+        standoff: 0.05,
+        lead: [0.76, 1.5, 0.5],
+        pitch: 2.29,
+        rows: 3,
+        cut: vec![2],
+        tab: [5.4, 5.2],
+    }
+}
+
+/// From TO-252 and SOT-223 to all kinds that stand upright.
+fn power() -> Vec<Casing> {
+    let bent = Tab {
+        body: [3.5, 6.5],
+        span: 7.0,
+        out: 1.75,
+        height: 1.7,
+        lead: [0.7, 0.9, 0.28],
+        cut: vec![],
+        tab: [0.9, 3.0],
+        ..dpak()
+    };
+    let upright = |back, body, height, pitch, behind| {
+        let lead = [0.8, 0.5];
+        Casing::Upright(Upright { back, body, height, lead, pitch, rows: 3, behind })
+    };
+    vec![
+        Casing::Tab(dpak()),
+        Casing::Tab(bent),
+        upright(Back::Tab, [10.2, 4.5], 19.0, 2.54, 2.6),
+        upright(Back::Plastic, [10.0, 4.5], 17.0, 2.54, 2.6),
+        upright(Back::Plate, [15.9, 5.0], 25.0, 5.45, 2.4),
+        upright(Back::Round, [4.8, 3.7], 8.0, 1.27, 1.4),
+    ]
+}
+
+/// The leads of a transistor end on their pads, the tab too, and nothing stands out further.
+#[test]
+fn transistors_have_their_size() {
+    let [low, high] = Casing::Tab(dpak()).solid(&["X"]).bounds().unwrap();
+    assert!((high[0] - low[0] - 9.9).abs() < 0.02, "{low:?} {high:?}");
+    assert!((high[0] - 4.15).abs() < 0.02 && (high[2] - 2.3).abs() < 0.02, "{high:?}");
+    for casing in &power()[2..] {
+        let Casing::Upright(u) = casing else { unreachable!() };
+        let [low, high] = casing.solid(&["X"]).bounds().unwrap();
+        assert!((high[2] - u.height).abs() < 0.02, "{:?}: {high:?}", u.back);
+        assert!((high[0] - low[0] - u.body[0]).abs() < 0.02, "{:?}: {low:?} {high:?}", u.back);
+        assert!((high[1] - u.behind).abs() < 0.02, "{:?}: {high:?}", u.back);
+        assert!(low[2] < -2.0, "its leads go through the board");
+    }
+}
+
 /// A body has exactly the size that the datasheet gives.
 #[test]
 fn sizes_are_exact() {
@@ -115,7 +172,7 @@ fn sizes_are_exact() {
 /// What is written down says the same when it is read.
 #[test]
 fn words_keep_all() {
-    for casing in all() {
+    for casing in all().into_iter().chain(power()) {
         assert_eq!(casing.to_string().parse(), Ok(casing));
     }
     for wrong in
@@ -128,7 +185,7 @@ fn words_keep_all() {
 /// All triangles face the way that their normals say.
 #[test]
 fn faces_look_outwards() {
-    for casing in all() {
+    for casing in all().into_iter().chain(power()) {
         for p in casing.soldered(&["A1"], &around()).pieces {
             for t in &p.triangles {
                 let [a, b, c] = t.map(|i| p.points[i as usize]);
