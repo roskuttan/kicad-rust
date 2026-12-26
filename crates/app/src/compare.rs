@@ -15,9 +15,9 @@ use ecad_library::Libraries;
 use ecad_outline::Kind;
 use ecad_schematic::{Audience, Design};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::sync::Arc;
 use std::time::Instant;
 
 /// What the change is called.
@@ -340,9 +340,8 @@ impl App {
                     wake();
                 }
             };
-            let all = layouts(
-                &design, &project, &folder, &libraries, ask, &compute, &watch, &mut made,
-            );
+            let all =
+                layouts(&design, &project, &folder, &libraries, ask, &compute, &watch, &mut made);
             let _ = std::fs::remove_dir_all(&folder);
             if send.send(Err(all.err().map(|e| e.to_string()))).is_ok() {
                 wake();
@@ -721,7 +720,8 @@ fn foot_height(_: &Compared) -> f32 {
 
 /// A length that all boards can be measured by.
 fn scale(ui: &mut Ui, area: Area, k: f32) {
-    let Some(mm) = [100.0, 50.0, 20.0, 10.0, 5.0, 2.0].into_iter().find(|mm| mm * k <= 120.0) else {
+    let Some(mm) = [100.0, 50.0, 20.0, 10.0, 5.0, 2.0].into_iter().find(|mm| mm * k <= 120.0)
+    else {
         return;
     };
     let y = area.y + area.h / 2.0;
@@ -772,7 +772,9 @@ fn said(ui: &mut Ui, at: &mut Area, one: &One, own: &One, notes: &[String], is_o
     let mut lines: Vec<(bool, String)> = Vec::new();
     let upper = |s: &str| {
         let mut letters = s.chars();
-        letters.next().map_or(String::new(), |c| c.to_uppercase().chain(letters).collect::<String>())
+        letters
+            .next()
+            .map_or(String::new(), |c| c.to_uppercase().chain(letters).collect::<String>())
     };
     lines.extend(one.why.iter().map(|w| (false, format!("{}.", upper(w)))));
     if !one.swaps.is_empty() {
@@ -823,5 +825,6 @@ fn lost(own: &Board, other: &Board) -> Option<String> {
         1 => names.push("a text".to_owned()),
         n => names.push(format!("{n} texts")),
     }
-    (!names.is_empty()).then(|| format!("Not on it, as the schematic lacks it: {}.", names.join(", ")))
+    (!names.is_empty())
+        .then(|| format!("Not on it, as the schematic lacks it: {}.", names.join(", ")))
 }
