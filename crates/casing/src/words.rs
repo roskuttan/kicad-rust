@@ -65,12 +65,13 @@ impl fmt::Display for Casing {
             ),
             Casing::NoLead(p) => write!(
                 f,
-                "flat body={} height={} lead={} {}{}",
+                "flat body={} height={} lead={} {}{}{}",
                 list(&p.body),
                 short(p.height),
                 list(&[p.lead_width, p.lead_length, p.lead_thickness]),
                 p.pins,
-                middle(&p.middle)
+                middle(&p.middle),
+                if p.is_joined { " joined=1" } else { "" }
             ),
             Casing::Balls(p) => {
                 write!(
@@ -244,6 +245,7 @@ impl FromStr for Casing {
                     lead_thickness,
                     pins: w.pins()?,
                     middle: w.middle()?,
+                    is_joined: w.0.get("joined").is_some_and(|j| *j == "1"),
                 })
             }
             "balls" => {
