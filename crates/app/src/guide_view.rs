@@ -163,7 +163,13 @@ impl App {
                 None => ("Show what is open", Err(n.stage)),
             },
         };
-        if does == Ok(Command::Check) && self.checks.open {
+        // The same button stands in the panel that is open.
+        let is_there = match does {
+            Ok(Command::Check) => self.checks.open,
+            Ok(Command::Route) => self.shows_wanted(),
+            _ => false,
+        };
+        if is_there {
             return;
         }
         let style = text(theme::SMALL, theme::TEXT).semibold();

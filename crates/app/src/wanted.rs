@@ -337,7 +337,7 @@ impl Wanted {
         if busy {
             ui.text(main, Side::Left, "Laying the tracks", small);
         } else {
-            if ui.main_button("Lay all tracks", main) {
+            if ui.main_button("Route all", main) {
                 pressed = Some(Pressed::Route { again: false });
             }
             foot.cut_top(GAP);
@@ -413,7 +413,7 @@ impl Wanted {
                     }
                 }
                 y += GAP;
-                ui.text(Area { h: STEP, ..inner(y) }, Side::Left, "On these layers", small);
+                ui.text(Area { h: STEP, ..inner(y) }, Side::Left, "Rather on these layers than others", small);
                 y += STEP + 2.0;
                 let own = now.layers.iter().find(|l| is_on(&l.0)).map_or(&[][..], |l| &l.1);
                 let whole = inner(y).inset(-6.0, 0.0);

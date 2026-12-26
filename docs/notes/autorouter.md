@@ -29,6 +29,7 @@ How it is measured, and the numbers: `autorouter-tests.md`.
 - They become a `Plan` with all names looked up, which each `Task` carries (`Task::planned`). `first` works in stages: those nets are routed alone, their copper is added, the rest goes around it.
 - Wished layers are 8 times cheaper than others and not forbidden, or pads on other layers could not be left. A rule is what forbids.
 - `Outcome.notes` says which names do not exist, `Open.why` why something is open. The command routes a second time without the wishes that shape tracks and says what they cost (`Sum::costs`).
+- In the window: "What I want", see [app-window](app-window.md). `wishes::means` tells whether a name means a net, for all who show wishes.
 - These worked before: locked tracks stay, others stay unless asked, keepout areas, stopping with what is good so far and going on by hand or again.
 
 ## Vias in pads

@@ -60,6 +60,19 @@ What a processor writes stands in a `FIELD`, in the plain letters, with a line b
 A part that a person gave a place has a pin on its upper edge: a small disc of `PANEL` with the pin in `TEXT`.
 Only parts on the side one looks at, and none that are too small to see.
 
+## The jobs
+Below the bar stand the main jobs in the order one does them, in plain words: Schematic, Place, Route,
+Check, Simulate, Make, and More for the rest (`jobs.rs`). They are the steps of the way, too: pads that fill as
+the board comes along. A click opens a list of all that belongs to the job, each with a name, one line that says
+what it does, and its key. What can't be done yet stays in the list and says what is missing.
+
+- **Nothing is only behind a key.** A new command goes into one of these lists, or has a button with its name;
+  the test `nothing_is_only_behind_a_key` fails otherwise.
+- **One thing does one thing.** "Place" moves parts and lays no tracks, "Route" lays tracks and moves no part.
+  What does both says so in its name: "Place and route".
+- The next step is the main button at the right end of the row. It goes away while the line above the foot, or a
+  panel that is open, has the same button.
+
 ## Letters
 
 DINish, after the lettering of technical drawings. JetBrains Mono for scripts only.
@@ -70,7 +83,7 @@ aligned; only short words on buttons and in tabs are centred.
 
 ## Room and shape
 
-Rows are 26 high, buttons and fields 28, tools 30, the bar 40, the foot 30. Text starts 12 or 14
+Rows are 26 high, buttons and fields 28, tools 30, the bar 40, the row of jobs 36, the foot 30. Text starts 12 or 14
 from the edge of a panel. In docked panels rows are lit over the full width without round corners.
 Windows have corners of 5, buttons and fields 3. Only windows over the design have a shadow.
 Lists are dense, and scroll. No cards in cards, no boxes around what a line or a gap can order.
