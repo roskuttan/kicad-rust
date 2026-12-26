@@ -103,8 +103,8 @@ ecad: tools for KiCad boards and schematics
       pull J1  plug J1          a cable or battery
       say \"text\\n\"           type something to the serial port of the processor
       wait 0.2                  so many seconds between the steps
-      --program [U1=]FILE.hex   the program of an ATmega328P, or .elf. Without it, the newest one
-                                near the board is taken
+      --program [U1=]FILE.hex   the program of a processor (ATmega328P, STM32F103, ESP32-C6), also
+                                .elf or .bin. Without it, the newest one near the board is taken
       --watch A,B               only these nets; --table FILE.csv: save what they do
       --netlist                 write the netlist for SPICE
   ecad erc SCHEMATIC            find electrical mistakes
@@ -185,6 +185,7 @@ ecad: tools for KiCad boards and schematics
   ecad fix FILE [PART WHERE...]  where you want a part, on every board made from this schematic, or on a BOARD:
                                 left, right, top or bottom edge, with the millimetres from its end if
                                 you like; middle; at X Y; front, back; turned ANGLE; or free
+                                (X Y from the upper left corner, y down, to the origin of the footprint)
   ecad heights FILE [front MM] [back MM]
                                 how tall parts may be on a side, and how tall they are. A rule area
                                 named \"max 5 mm\" says it for a place
@@ -329,7 +330,20 @@ ecad: tools for KiCad boards and schematics
 
 type Outcome = Result<ExitCode, Box<dyn std::error::Error>>;
 
+/// Who reads what we print may stop early, such as `head`. That is no fault of ours.
+fn end_with_the_reader() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |what| {
+        let text = what.payload_as_str().unwrap_or_default();
+        if text.starts_with("failed printing to std") && text.contains("Broken pipe") {
+            std::process::exit(0);
+        }
+        usual(what);
+    }));
+}
+
 fn main() -> ExitCode {
+    end_with_the_reader();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let outcome: Outcome = match args.as_slice() {

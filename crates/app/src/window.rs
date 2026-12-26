@@ -231,7 +231,7 @@ impl Open {
                 Request::ChooseProgram(folder) => {
                     let dialog = rfd::AsyncFileDialog::new()
                         .set_title("The program of the processor")
-                        .add_filter("Programs", &["hex", "elf", "ihex", "HEX", "ELF"]);
+                        .add_filter("Programs", &["hex", "elf", "bin", "ihex", "HEX", "ELF", "BIN"]);
                     let dialog = match folder {
                         Some(folder) => dialog.set_directory(folder),
                         None => dialog,
