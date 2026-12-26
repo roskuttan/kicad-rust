@@ -2,7 +2,8 @@
 //!
 //! `gull body=3.9x4.9 span=6x6 height=1.75 standoff=0.15 lead=0.42x0.7x0.21 pitch=1.27 pins=4x0`
 
-use crate::{Balls, Casing, Chip, ChipKind, Dual, GullWing, Header, NoLead, Pins};
+use crate::{Antenna, Balls, Casing, Chip, ChipKind, Dual, GullWing, Header, Mask, NoLead, Pins};
+use crate::{Radio, Strip};
 use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
@@ -14,6 +15,16 @@ fn short(v: f32) -> String {
     let text = format!("{v:.3}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
+
+const ANTENNAS: [(&str, Antenna); 5] = [
+    ("pin", Antenna::Pin),
+    ("printed", Antenna::Printed),
+    ("chip", Antenna::Chip),
+    ("patch", Antenna::Patch),
+    ("socket", Antenna::Socket),
+];
+const MASKS: [(&str, Mask); 3] =
+    [("black", Mask::Black), ("blue", Mask::Blue), ("green", Mask::Green)];
 
 fn list(values: &[f32]) -> String {
     values.iter().map(|v| short(*v)).collect::<Vec<_>>().join("x")
@@ -100,6 +111,26 @@ impl fmt::Display for Casing {
                 short(p.pitch),
                 p.pins[0],
                 p.pins[1]
+            ),
+            Casing::Strip(p) => write!(
+                f,
+                "socket height={} pin={} pitch={} pins={}x{}",
+                short(p.height),
+                short(p.pin),
+                short(p.pitch),
+                p.pins[0],
+                p.pins[1]
+            ),
+            Casing::Radio(p) => write!(
+                f,
+                "radio body={} height={} board={} antenna={} reach={} mask={}{}",
+                list(&p.body),
+                short(p.height),
+                short(p.board),
+                ANTENNAS.iter().find(|a| a.1 == p.antenna).map_or("pin", |a| a.0),
+                short(p.reach),
+                MASKS.iter().find(|m| m.1 == p.mask).map_or("black", |m| m.0),
+                if p.is_open { " open=1" } else { "" },
             ),
         }
     }
@@ -221,6 +252,29 @@ impl FromStr for Casing {
                 let pins = w.numbers("pins")?.map(|n: f32| n as u32);
                 Casing::Header(Header { height, pin, pitch, pins })
             }
+            "socket" => {
+                let ([height], [pin], [pitch]) =
+                    (w.numbers("height")?, w.numbers("pin")?, w.numbers("pitch")?);
+                let pins = w.numbers("pins")?.map(|n: f32| n as u32);
+                Casing::Strip(Strip { height, pin, pitch, pins })
+            }
+            "radio" => {
+                let ([height], [board], [reach]) =
+                    (w.numbers("height")?, w.numbers("board")?, w.numbers("reach")?);
+                let word = |key: &str| w.0.get(key).copied().unwrap_or("");
+                let antenna = ANTENNAS.iter().find(|a| a.0 == word("antenna"));
+                let mask = MASKS.iter().find(|m| m.0 == word("mask"));
+                let unknown = || NotABody("antenna or mask is not known".into());
+                Casing::Radio(Radio {
+                    body: w.numbers("body")?,
+                    height,
+                    board,
+                    antenna: antenna.ok_or_else(unknown)?.1,
+                    reach,
+                    mask: mask.ok_or_else(unknown)?.1,
+                    is_open: word("open") == "1",
+                })
+            }
             _ => return Err(NotABody(format!("{kind:?} is not known"))),
         };
         casing.check()?;
@@ -229,6 +283,23 @@ impl FromStr for Casing {
 }
 
 impl Casing {
+    /// The same part, as high as a person says. `None` if that cannot be.
+    pub fn with_height(mut self, to: f32) -> Option<Casing> {
+        let height = match &mut self {
+            Casing::GullWing(p) => &mut p.height,
+            Casing::NoLead(p) => &mut p.height,
+            Casing::Balls(p) => &mut p.height,
+            Casing::Chip(p) => &mut p.height,
+            Casing::Dual(p) => &mut p.height,
+            Casing::Header(p) => &mut p.height,
+            Casing::Strip(p) => &mut p.height,
+            Casing::Radio(p) => &mut p.height,
+        };
+        *height = to;
+        self.check().ok()?;
+        Some(self)
+    }
+
     /// Whether the dimensions go together.
     pub fn check(&self) -> Result<(), NotABody> {
         const MOST: u32 = 10_000;
@@ -285,6 +356,18 @@ impl Casing {
                 need(p.height > 1.2 * p.pitch, "it is too low")?;
                 need((1..=8).contains(&p.pins[0]), "the number of rows is wrong")?;
                 need((1..=200).contains(&p.pins[1]), "the number of pins is wrong")
+            }
+            Casing::Strip(p) => {
+                need(p.pin > 0.1 && p.pin < 0.55 * p.pitch, "the pins are too thick")?;
+                need(p.height > 1.3 * p.pitch, "it is too low")?;
+                need((1..=8).contains(&p.pins[0]), "the number of rows is wrong")?;
+                need((1..=200).contains(&p.pins[1]), "the number of pins is wrong")
+            }
+            Casing::Radio(p) => {
+                need(p.body.iter().all(|b| *b > 3.0), "the module is too small")?;
+                need(p.board > 0.1, "its board is too thin")?;
+                need(p.height > p.board + 0.5, "it is not higher than its board")?;
+                need(p.reach < 0.8 * p.body[1], "the antenna is too long")
             }
         }
     }

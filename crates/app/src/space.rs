@@ -142,14 +142,14 @@ impl InSpace {
         self.shelf.as_ref().map_or(0, Shelf::waiting)
     }
 
-    /// Footprints of which no model could be found or read. Most have an estimated body.
+    /// Footprints whose body is only an estimate, or whose model could not be read.
     fn without_model(&self) -> Vec<u32> {
         let (Some(space), Some(shelf)) = (&self.space, &self.shelf) else { return Vec::new() };
         let mut out: Vec<u32> = Vec::new();
         let mut found: Vec<u32> = Vec::new();
         for p in &space.parts {
             let is_missing = p.source.as_ref().is_none_or(|s| {
-                matches!(s, Source::Made(..)) || matches!(shelf.get(s), Some(None))
+                p.is_guess || matches!(shelf.get(s), Some(None))
             });
             let list = if is_missing { &mut out } else { &mut found };
             if list.last() != Some(&p.footprint) {
