@@ -239,7 +239,7 @@ fn chip(f: &Footing) -> Option<Placed> {
     let [low, high] = f.body;
     let body = [high[0] - low[0], high[1] - low[1]];
     let middle = [0, 1].map(|i| (low[i] + high[i]) / 2.0);
-    if family == "SOIC" && body[0].min(body[1]) > 7.0 {
+    if ["SOIC", "SSOP"].contains(&family) && body[0].min(body[1]) > 7.0 {
         // The wide ones are higher.
         height = 2.65;
     }
@@ -320,7 +320,15 @@ fn chip(f: &Footing) -> Option<Placed> {
         let inner = all.iter().map(|p| p[1] - p[2]).fold(f32::INFINITY, f32::min);
         let i = if sides[0].is_empty() { 1 } else { 0 };
         let lead_length = (body[i] / 2.0 - inner - 0.02).clamp(0.6 * lead_width, 1.2);
-        Casing::NoLead(NoLead { body, height, lead_width, lead_length, lead_thickness: 0.2, pins, middle: below })
+        Casing::NoLead(NoLead {
+            body,
+            height,
+            lead_width,
+            lead_length,
+            lead_thickness: 0.2,
+            pins,
+            middle: below,
+        })
     } else {
         // The pad goes on by about 0.4 mm beyond the tip and behind the heel.
         let toe = if pitch > 1.0 { 0.45 } else { 0.40 };
@@ -329,17 +337,30 @@ fn chip(f: &Footing) -> Option<Placed> {
         let lead_length = (long - 2.0 * toe).clamp(0.3, 0.8).min(0.42 * (span[i] - body[i]));
         let lead_thickness = if pitch > 1.0 { 0.21 } else { 0.15 };
         Casing::GullWing(GullWing {
-            body, span, height, standoff, lead_width, lead_length, lead_thickness, pins, middle: below,
+            body,
+            span,
+            height,
+            standoff,
+            lead_width,
+            lead_length,
+            lead_thickness,
+            pins,
+            middle: below,
         })
     };
     casing.check().ok()?;
     // Bodies have their mark at the upper left, so the first pin has to be there.
     let turns = f.first.map_or(0, |p| {
         let at = [p[0] - middle[0], p[1] - middle[1]];
-        (0..4u8).max_by(|a, b| {
-            let score = |t: u8| { let [x, y] = turned(at, 4 - t); y - x };
-            score(*a).total_cmp(&score(*b))
-        }).unwrap_or(0)
+        (0..4u8)
+            .max_by(|a, b| {
+                let score = |t: u8| {
+                    let [x, y] = turned(at, 4 - t);
+                    y - x
+                };
+                score(*a).total_cmp(&score(*b))
+            })
+            .unwrap_or(0)
     });
     if turns % 4 != 0 {
         return None;
@@ -426,8 +447,7 @@ fn radio(f: &Footing) -> Option<Placed> {
     let turns = (side + 3) % 4;
     let upright = if turns % 2 == 0 { body } else { [body[1], body[0]] };
     let body = if known.body.is_some() { body } else { upright };
-    let own: Vec<[P2; 2]> =
-        lying.iter().map(|p| inside(middle, turns, [p.at, p.half])).collect();
+    let own: Vec<[P2; 2]> = lying.iter().map(|p| inside(middle, turns, [p.at, p.half])).collect();
     let is_cut = own.iter().any(|[at, half]| at[0].abs() + half[0] > body[0] / 2.0 + 0.15);
     let reach = if has_end {
         let top = own.iter().map(|[at, half]| at[1] + half[1]).fold(f32::NEG_INFINITY, f32::max);
@@ -468,7 +488,8 @@ fn strip(f: &Footing) -> Option<Placed> {
     }
     let name = plain(&f.names.join(" "));
     let is_socket = ["SOCKET", "FEMALE", "RECEPTACLE"].iter().any(|w| name.contains(w));
-    let is_known = is_socket || ["HEADER", "PINHDR", "PINHD", "STRIP"].iter().any(|w| name.contains(w));
+    let is_known =
+        is_socket || ["HEADER", "PINHDR", "PINHD", "STRIP"].iter().any(|w| name.contains(w));
     let is_other = ["SHROUD", "BOX", "IDC", "JST", "MOLEX", "HORIZONTAL", "ANGLE"];
     if is_other.iter().any(|w| name.contains(w)) {
         return None;
@@ -494,7 +515,11 @@ fn strip(f: &Footing) -> Option<Placed> {
     let own = pins.map(|n| n as f32 * pitch);
     let own = if is_lying { [own[1], own[0]] } else { own };
     let fits = (0..2).all(|i| (drawn[i] - own[i]).abs() < 0.26 * pitch);
-    if !is_even || !is_usual || !fits && !is_known || drawn[0].max(drawn[1]) > own[0].max(own[1]) + 1.5 * pitch {
+    if !is_even
+        || !is_usual
+        || !fits && !is_known
+        || drawn[0].max(drawn[1]) > own[0].max(own[1]) + 1.5 * pitch
+    {
         return None;
     }
     let pins = pins.map(|n| n as u32);
@@ -504,14 +529,32 @@ fn strip(f: &Footing) -> Option<Placed> {
     let corner = [across[0], y];
     let hole = f.pads[0].hole.unwrap_or(1.0);
     // The usual ones: 0.64 mm pins at 2.54 mm, 0.5 mm at 2 mm, 0.4 mm below.
-    let pin: f32 = if pitch > 2.3 { 0.64 } else if pitch > 1.6 { 0.50 } else { 0.40 };
+    let pin: f32 = if pitch > 2.3 {
+        0.64
+    } else if pitch > 1.6 {
+        0.50
+    } else {
+        0.40
+    };
     let pin = pin.min(hole * 0.75);
     let casing = if is_socket {
-        let height = if pitch > 2.3 { 8.5 } else { 4.3 };
+        // As high as the usual ones with this pitch.
+        let height = match pins[0] {
+            _ if pitch > 2.3 => 8.5,
+            2 if pitch > 1.6 => 5.6,
+            _ if pitch > 1.1 => 4.3,
+            _ => 2.1,
+        };
         Casing::Strip(Strip { height, pin, pitch, pins })
     } else {
         // 6 mm above the plastic, which is as high as the pitch.
-        let height = pitch + if pitch > 2.3 { 6.0 } else if pitch > 1.6 { 4.0 } else { 3.0 };
+        let height = pitch
+            + match () {
+                _ if pitch > 2.3 => 6.0,
+                _ if pitch > 1.6 => 4.0,
+                _ if pitch > 1.1 => 3.0,
+                _ => 3.8,
+            };
         Casing::Header(Header { height, pin, pitch, pins })
     };
     casing.check().ok()?;
@@ -538,7 +581,8 @@ mod tests {
         }
         let first = pads[0].at;
         let half = turned([6.6, 8.3], turns).map(f32::abs);
-        let body = [[shift[0] - half[0], shift[1] - half[1]], [shift[0] + half[0], shift[1] + half[1]]];
+        let body =
+            [[shift[0] - half[0], shift[1] - half[1]], [shift[0] + half[0], shift[1] + half[1]]];
         (pads, body, first)
     }
 
@@ -598,7 +642,10 @@ mod tests {
                 let gold = solid.pieces.iter().find(|p| p.material == crate::GOLD).unwrap();
                 for land in &pads {
                     let near = |p: &[f32; 3]| (0..2).all(|i| (p[i] - land.at[i]).abs() < 0.33);
-                    assert!(gold.points.iter().any(|p| p[2] < -3.0 && near(p)), "{turns}: {land:?}");
+                    assert!(
+                        gold.points.iter().any(|p| p[2] < -3.0 && near(p)),
+                        "{turns}: {land:?}"
+                    );
                 }
                 let Casing::Header(h) = &found.casing else { panic!() };
                 assert_eq!(h.pins, [rows, 6]);
@@ -606,7 +653,8 @@ mod tests {
                 let f = Footing { names: &["PinSocket_1x06"], ..f };
                 assert!(matches!(recognize(&f).unwrap().casing, Casing::Strip(_)));
                 // A box around the pins is another kind.
-                let wide = [[body[0][0] - 2.0, body[0][1] - 2.0], [body[1][0] + 2.0, body[1][1] + 2.0]];
+                let wide =
+                    [[body[0][0] - 2.0, body[0][1] - 2.0], [body[1][0] + 2.0, body[1][1] + 2.0]];
                 assert_eq!(recognize(&Footing { names: &["J6"], body: wide, ..f }), None);
             }
         }
@@ -616,8 +664,14 @@ mod tests {
     fn others_stay_what_they_are() {
         let (pads, body, first) = mini(0, [0.0; 2]);
         let body = [body[0], [body[1][0] + 2.0, body[1][1]]];
-        assert_eq!(recognize(&Footing { names: &["QFN"], body, pads: &pads, first: Some(first) }), None);
+        assert_eq!(
+            recognize(&Footing { names: &["QFN"], body, pads: &pads, first: Some(first) }),
+            None
+        );
         let few = &pads[..4];
-        assert_eq!(recognize(&Footing { names: &["ESP32-C3-MINI-1"], body, pads: few, first: None }), None);
+        assert_eq!(
+            recognize(&Footing { names: &["ESP32-C3-MINI-1"], body, pads: few, first: None }),
+            None
+        );
     }
 }

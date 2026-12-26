@@ -127,7 +127,11 @@ impl Radio {
             if let Some(t) = edge {
                 // On the module itself they are never long.
                 let (i, is_far) = (usize::from(t % 2), t < 2);
-                if is_far { low[i] = low[i].max(high[i] - 0.95) } else { high[i] = high[i].min(low[i] + 0.95) }
+                if is_far {
+                    low[i] = low[i].max(high[i] - 0.95)
+                } else {
+                    high[i] = high[i].min(low[i] + 0.95)
+                }
             }
             Some(Contact {
                 at: [0, 1].map(|i| (low[i] + high[i]) / 2.0),
@@ -256,7 +260,8 @@ impl Radio {
             middle: None,
         };
         put(Casing::NoLead(radio), &[], on(0.42, 0.55), false);
-        let small = |kind| Casing::Chip(Chip { kind, length: 1.0, width: 0.5, height: 0.5, contact: 0.25 });
+        let small =
+            |kind| Casing::Chip(Chip { kind, length: 1.0, width: 0.5, height: 0.5, contact: 0.25 });
         for i in 0..6 {
             let x = 0.10 + 0.16 * i as f32;
             let kind = if i % 3 == 1 { ChipKind::Resistor } else { ChipKind::Capacitor };
@@ -323,8 +328,14 @@ impl Radio {
         if self.antenna == Antenna::Socket {
             let c = self.corner();
             let inner = [self.body[0] / 2.0 - c[0], self.body[1] / 2.0 - c[1]];
-            let shape =
-                [from, [to[0], from[1]], [to[0], inner[1]], inner, [inner[0], to[1]], [from[0], to[1]]];
+            let shape = [
+                from,
+                [to[0], from[1]],
+                [to[0], inner[1]],
+                inner,
+                [inner[0], to[1]],
+                [from[0], to[1]],
+            ];
             m.block(&Outline::polygon(&shape), &steps, SHIELD);
         } else {
             m.block(&Outline::rounded(middle, half, 0.35), &steps, SHIELD);
@@ -416,7 +427,8 @@ impl Radio {
             let cell = size / code.width as f32;
             let corner = [to[0] - edge_room - size, from[1] + edge_room + size];
             for b in code.blocks() {
-                let at = |x: usize, y: usize| [corner[0] + x as f32 * cell, corner[1] - y as f32 * cell];
+                let at =
+                    |x: usize, y: usize| [corner[0] + x as f32 * cell, corner[1] - y as f32 * cell];
                 let (a, b) = (at(b.x.0, b.y.1), at(b.x.1, b.y.0));
                 let shape = Outline::polygon(&[a, [b[0], a[1]], b, [a[0], b[1]]]);
                 m.face(&shape, 0.0, &[], z + ABOVE, true, BURNT);
@@ -472,7 +484,13 @@ fn socket(m: &mut Mesh, at: P2, low: f32) {
     let (outer, inner) = (Outline::circle(at, 1.0, 40), Outline::circle(at, 0.80, 40));
     m.wall(
         &outer,
-        &[edge(0.0, base), edge(0.0, base + 0.35), edge(0.06, base + 0.45), edge(0.0, base + 0.55), edge(0.0, high)],
+        &[
+            edge(0.0, base),
+            edge(0.0, base + 0.35),
+            edge(0.06, base + 0.45),
+            edge(0.0, base + 0.55),
+            edge(0.0, high),
+        ],
         GOLD,
     );
     m.face(&outer, 0.0, &[&inner], high, true, GOLD);
