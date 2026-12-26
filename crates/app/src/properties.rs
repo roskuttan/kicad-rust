@@ -380,6 +380,10 @@ impl App {
         if !card.links.is_empty() {
             wanted += 34.0 + card.links.len() as f32 * theme::ROW;
         }
+        let fans = !looks_only && self.is_worth_fanning();
+        if fans {
+            wanted += theme::BUTTON + 8.0;
+        }
         let area = Area { h: wanted.min(area.h), ..area };
         let mut rest = area;
         let head = rest.cut_top(head_height + extra).inset(theme::PADDING, 0.0);
@@ -425,6 +429,11 @@ impl App {
         let row = rest.cut_top(actions);
         if !looks_only {
             self.actions(row);
+        }
+        if fans {
+            let row = rest.cut_top(theme::BUTTON).inset(theme::PADDING, 0.0);
+            rest.cut_top(8.0);
+            self.offer_fanout(row);
         }
         // Names stand in one column, and what they say in another.
         let quiet = text(theme::BODY, theme::QUIET);

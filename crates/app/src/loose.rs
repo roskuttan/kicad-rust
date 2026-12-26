@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::document::{Document, Target, footprint_of};
+use crate::fanout::Fanout;
 use crate::follow::Followers;
 use crate::theme;
 use ecad_board::{Board, NetId, PadKind};
@@ -296,8 +297,14 @@ impl App {
         if let Some(loose) = doc.loose.as_ref().filter(|_| self.loose) {
             let marked = self.marked(doc);
             let nets = self.focus();
-            let quiet =
-                theme::QUIET.fade(if marked.is_empty() && nets.is_empty() { 0.75 } else { 0.4 });
+            let fans = self.fanout().is_some_and(Fanout::is_focused);
+            let quiet = theme::QUIET.fade(if fans {
+                0.15
+            } else if marked.is_empty() && nets.is_empty() {
+                0.75
+            } else {
+                0.4
+            });
             // A track that is being laid takes the lines from its start along.
             let goals = self.track_goals();
             let is_there = |l: &Line| {

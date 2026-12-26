@@ -43,6 +43,7 @@ impl Tool {
             self,
             Track
                 | Lengths
+                | Fanout
                 | Line
                 | Arc
                 | Rectangle

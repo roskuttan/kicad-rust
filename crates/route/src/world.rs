@@ -991,6 +991,12 @@ impl<'a> World<'a> {
         Some(self.clearance(item, head, search)).filter(|&c| c >= 0)
     }
 
+    /// The distance that rules ask for between something on the board and what is to be laid. None
+    /// if the two may touch.
+    pub fn gap_to(&self, item: &Thing, head: &Thing, search: &Search) -> Option<Nm> {
+        self.effective_clearance(item, head, search)
+    }
+
     /// Adds `item` to the obstacles if it is closer to `head` than allowed, also if only their
     /// holes are.
     fn collide(

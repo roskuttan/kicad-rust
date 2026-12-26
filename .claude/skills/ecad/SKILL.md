@@ -124,7 +124,7 @@ What the person wants goes in **before** `arrange`:
 
 After a change of the schematic: `update --write`, then `arrange` and `route` again. `arrange` leaves
 connectors on the board where they are, unless `--all`. To lay all tracks anew: `route --again`.
-Single things by hand: `ecad track`, `ecad drag`, or a script for boards (`ecad script --guide`).
+Single things by hand: `ecad track`, `ecad drag`, `ecad fanout X.kicad_pcb U1` (leads all pads of a chip out), or a script for boards (`ecad script --guide`).
 
 **All in one go:** `ecad make X.kicad_sch` does all of this and writes the factory files, if nothing is
 left to do. `ecad layouts X.kicad_sch` makes several finished boards: smallest, cheapest, coolest. Large

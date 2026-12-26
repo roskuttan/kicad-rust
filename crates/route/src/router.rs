@@ -745,7 +745,7 @@ impl<'a> Router<'a> {
         }
     }
 
-    fn commit(&mut self, node: NodeId) {
+    pub(crate) fn commit(&mut self, node: NodeId) {
         let (lost, new) = self.world.since_start(node);
         let is_locked = |&id: &ItemId| {
             let item = self.world.item(id);
