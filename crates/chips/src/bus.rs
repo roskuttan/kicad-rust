@@ -39,6 +39,11 @@ impl Bus {
         self.data = is_high;
     }
 
+    /// Forgets the part of a byte that it had.
+    pub fn restart(&mut self) {
+        (self.bits, self.byte) = (0, 0);
+    }
+
     /// `pin` is that of the data that it gives, if it has one.
     pub fn select(
         &mut self,

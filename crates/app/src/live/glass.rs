@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::document::{Document, Target};
 use crate::theme::{self, Color};
 use crate::ui::{Area, Side, Ui, id, text};
-use ecad_bench::{Feel, Screen};
+use ecad_bench::{Edge, Feel, Screen};
 use ecad_board::Layer;
 
 /// Glass without light.
@@ -25,32 +25,6 @@ const TALLEST: f32 = 0.75;
 /// What stands at the right of a sensor's row, and the letters in it.
 const RIGHT: f32 = 158.0;
 const VALUE: f32 = 66.0;
-
-/// The way to the upper edge of a display, on the screen.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Up {
-    Top,
-    Right,
-    Bottom,
-    Left,
-}
-
-/// The same picture, turned so that its upper edge is there.
-fn turned(screen: &Screen, up: Up) -> Screen {
-    let (w, h) = (screen.width, screen.height);
-    let (width, height) = if matches!(up, Up::Top | Up::Bottom) { (w, h) } else { (h, w) };
-    let from = |x: usize, y: usize| match up {
-        Up::Top => (x, y),
-        Up::Bottom => (w - 1 - x, h - 1 - y),
-        Up::Right => (y, h - 1 - x),
-        Up::Left => (w - 1 - y, x),
-    };
-    let dot = |i: usize| {
-        let (x, y) = from(i % width, i / width);
-        screen.dots[y * w + x]
-    };
-    Screen { width, height, dots: (0..width * height).map(dot).collect() }
-}
 
 /// The largest box of that shape in the middle of an area.
 fn fitted(area: Area, width: usize, height: usize) -> Area {
@@ -168,17 +142,20 @@ fn together(feels: &[(u32, Feel)]) -> Vec<Vec<usize>> {
 }
 
 impl Live {
-    /// Chips at one address, which a person has to know before anything else.
+    /// Chips at one address and what programs do wrong, which a person has to know before anything else.
     pub(super) fn clashes(&mut self, ui: &mut Ui, doc: &Document, at: Area, y: &mut f32) {
-        for (parts, address) in &self.shown.clashes {
-            let names: Vec<&str> =
-                parts.iter().map(|p| doc.board.footprints[*p as usize].reference()).collect();
-            *y += GAP;
-            let words = format!(
+        let name = |p: &u32| doc.board.footprints[*p as usize].reference();
+        let clashes = self.shown.clashes.iter().map(|(parts, address)| {
+            format!(
                 "{} answer to the same address, 0x{address:02X}, on the same bus. A program hears \
                  them at once, so give each its own.",
-                names.join(" and ")
-            );
+                parts.iter().map(name).collect::<Vec<_>>().join(" and ")
+            )
+        });
+        let others =
+            self.shown.warnings.iter().map(|(part, says)| format!("{} {says}.", name(part)));
+        for words in clashes.chain(others).collect::<Vec<_>>() {
+            *y += GAP;
             let place = Area::new(at.x + 14.0, *y, at.w - 28.0, 1e4);
             *y += ui.paragraph(place, &words, STEP, text(theme::SMALL, theme::WARNING)) + GAP;
         }
@@ -186,6 +163,7 @@ impl Live {
 
     pub(super) fn screens(&mut self, ui: &mut Ui, doc: &Document, at: Area, y: &mut f32) {
         for (part, screen) in &self.shown.screens {
+            let screen = &screen.upright();
             let own = &doc.board.footprints[*part as usize];
             head(ui, at, y, &format!("{} shows", own.reference()));
             let room = at.inset(20.0, 0.0);
@@ -295,7 +273,7 @@ impl App {
             }
             let body = self.on_screen(own);
             let room = body.inset(body.w * (1.0 - COVERS) / 2.0, body.h * (1.0 - COVERS) / 2.0);
-            let screen = turned(screen, self.up(doc, *part, body, screen));
+            let screen = screen.turned(self.up(doc, *part, body, screen));
             let area = fitted(room, screen.width, screen.height);
             self.ui.clipped(design, |ui| draw(ui, area, &screen));
         }
@@ -303,7 +281,7 @@ impl App {
 
     /// Where the upper edge of a display is: small boards have their pins there, and the foil of
     /// bare glass is at the lower one. Pins on all sides say nothing, so the part's own turn does.
-    fn up(&self, doc: &Document, part: u32, body: Area, screen: &Screen) -> Up {
+    fn up(&self, doc: &Document, part: u32, body: Area, screen: &Screen) -> Edge {
         let footprint = &doc.board.footprints[part as usize];
         let mut sum = [0.0; 2];
         for pad in 0..footprint.pads.len() as u32 {
@@ -319,13 +297,13 @@ impl App {
         let way = if is_glass { -1.0 } else { 1.0 };
         if x.abs().max(y.abs()) < 0.15 {
             let is_wide = (body.w >= body.h) == (screen.width >= screen.height);
-            return if is_wide { Up::Top } else { Up::Right };
+            return if is_wide { Edge::Top } else { Edge::Right };
         }
         match (x.abs() > y.abs(), x * way > 0.0, y * way > 0.0) {
-            (true, true, _) => Up::Right,
-            (true, false, _) => Up::Left,
-            (false, _, true) => Up::Bottom,
-            (false, _, false) => Up::Top,
+            (true, true, _) => Edge::Right,
+            (true, false, _) => Edge::Left,
+            (false, _, true) => Edge::Bottom,
+            (false, _, false) => Edge::Top,
         }
     }
 }
@@ -336,19 +314,6 @@ pub(super) type Felt = (String, &'static str, f64);
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn turns_a_picture() {
-        // 1 2 3
-        // 4 5 6
-        let dots = (1..=6).map(|n| [n, 0, 0]).collect();
-        let screen = Screen { width: 3, height: 2, dots };
-        let read = |up| turned(&screen, up).dots.iter().map(|d| d[0]).collect::<Vec<_>>();
-        assert_eq!(read(Up::Top), [1, 2, 3, 4, 5, 6]);
-        assert_eq!(read(Up::Bottom), [6, 5, 4, 3, 2, 1]);
-        assert_eq!(read(Up::Right), [4, 1, 5, 2, 6, 3]);
-        assert_eq!(read(Up::Left), [3, 6, 2, 5, 1, 4]);
-    }
 
     #[test]
     fn pixels_share_all_the_light() {
