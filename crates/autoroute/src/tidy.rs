@@ -241,7 +241,7 @@ fn guard<'a>(router: &mut Router<'a>, tidy: &mut Tidy<'a>) -> Vec<u32> {
             What::Side(i, _) => Some(i),
             What::Via(_) => tidy.strands.iter().position(at_via),
         };
-        let neck = router.task.nets[net as usize].neck / 2.0;
+        let neck = strand.map_or(0.0, |i| router.task.nets[net as usize].neck[tidy.strands[i].layer] / 2.0);
         match strand {
             Some(i) if matches!(worst.what, What::Side(..)) && tidy.strands[i].half > neck => {
                 tidy.lift(i);
@@ -373,28 +373,35 @@ impl<'a> Tidy<'a> {
             vias.get(&(at as u32)).map_or_else(|| router.maps.place(i as usize / sheet, at), |v| v.1)
         };
         let is_joint = |i: u32| count[&i] > 1 || vias.contains_key(&(i % sheet as u32));
-        let half = |thin: bool| if thin { n.neck } else { n.width } / 2.0;
+        let half = |layer: usize, thin: bool| if thin { n.neck[layer] } else { n.width[layer] } / 2.0;
         for (wire, w) in wires.iter().enumerate() {
             let layer_of = |i: usize| w.nodes[i] as usize / sheet;
             let last = w.nodes.len() - 1;
             // Pieces with a layer and a width, from one end to the other.
             let mut sides: Vec<(usize, f64, Vec2, Vec2, bool)> = Vec::new();
-            if let Some((_, l)) = w.pins[0] {
+            // A via that stands in the pad needs no track there.
+            let has_via = |pin: u32, node: u32, next: u32| {
+                node as usize / sheet != next as usize / sheet && task.pins[pin as usize].takes_vias && {
+                    let on = task.pins[pin as usize].on(node as usize / sheet);
+                    on.is_some_and(|s| s.distance(place(node), 1.0) == 0.0)
+                }
+            };
+            if let Some((p, l)) = w.pins[0] && !has_via(p, w.nodes[0], w.nodes[1]) {
                 let thin = w.thin[0] && layer_of(0) == layer_of(1) || l.is_thin;
-                sides.push((layer_of(0), half(thin), l.at, place(w.nodes[0]), is_joint(w.nodes[0])));
+                sides.push((layer_of(0), half(layer_of(0), thin), l.at, place(w.nodes[0]), is_joint(w.nodes[0])));
             }
             for (k, &thin) in w.thin.iter().enumerate() {
                 if layer_of(k) == layer_of(k + 1) {
                     let (a, b) = (w.nodes[k], w.nodes[k + 1]);
-                    sides.push((layer_of(k), half(thin), place(a), place(b), is_joint(b)));
+                    sides.push((layer_of(k), half(layer_of(k), thin), place(a), place(b), is_joint(b)));
                 }
             }
-            if let Some((_, l)) = w.pins[1] {
+            if let Some((p, l)) = w.pins[1] && !has_via(p, w.nodes[last], w.nodes[last - 1]) {
                 let thin = w.thin[last - 1] && layer_of(last) == layer_of(last - 1) || l.is_thin;
                 if is_joint(w.nodes[last]) && let Some(s) = sides.last_mut() {
                     s.4 = true;
                 }
-                sides.push((layer_of(last), half(thin), place(w.nodes[last]), l.at, true));
+                sides.push((layer_of(last), half(layer_of(last), thin), place(w.nodes[last]), l.at, true));
             }
             let mut points: Vec<Vec2> = Vec::new();
             for (i, &(layer, half, a, b, ends)) in sides.iter().enumerate() {
@@ -646,11 +653,15 @@ impl<'a> Tidy<'a> {
             self.vias[i].handle.take().into_iter().for_each(|h| self.world.remove(h));
         }
         let old: Vec<Strand> = strands.iter().map(|&i| self.strands[i].clone()).collect();
+        let pads = if vias.is_empty() { Vec::new() } else { self.pads_with_via(net, at) };
         let mut done = false;
         'found: for more in [1.05, 1.5, 2.5] {
             for turn in 0..16 {
                 let way = Vec2::new(1.0, 0.0).rotated(Angle(22.5 * turn as f64));
                 let to = at + way.scaled(missing * more + 100.0);
+                if pads.iter().any(|&(l, p)| self.task.pins[p as usize].on(l).is_some_and(|s| s.distance(to, 1.0) > 0.0)) {
+                    continue;
+                }
                 for (&i, old) in strands.iter().zip(&old) {
                     let [first, last] = ends(old);
                     let points = &mut self.strands[i].points;

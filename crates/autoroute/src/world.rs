@@ -1,6 +1,6 @@
 //! Exact distances between everything on the board, for the last word on what fits.
 
-use crate::task::{SLACK, Task};
+use crate::task::{SLACK, Task, ViaSize};
 use ecad_geom::{Nm, Rect, Vec2};
 use ecad_shape::Tree;
 use crate::solid::{closest, side_to_side};
@@ -209,10 +209,8 @@ impl<'a> World<'a> {
             });
             self.pads.visit(&near.grown(p.half as Nm + 1), |i| {
                 let pin = &task.pins[self.pad_pins[i] as usize];
-                if pin.net == p.net && pin.width < 5.0 * p.half {
-                    for (_, solid) in &pin.copper {
-                        worst = worst.max(p.half - solid.distance(p.a, p.half));
-                    }
+                if pin.net == p.net {
+                    worst = worst.max(pin.misses(p.a, ViaSize { width: 2.0 * p.half, drill: p.drill }));
                 }
                 all || worst <= SLACK
             });

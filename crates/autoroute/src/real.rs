@@ -50,7 +50,9 @@ pub fn look<'a>(router: &mut Router<'a>, tidy: &Tidy<'a>, board: &Board, rules: 
     if crate::copper(tidy, router.task).add_to(&mut board).is_err() {
         return Seen { gaps: Vec::new(), bridges: Vec::new() };
     }
-    let (board, gaps) = filled(&board, rules);
+    let (board, mut gaps) = filled(&board, rules);
+    let task = router.task;
+    gaps.retain(|g| !task.nets[g.net.0 as usize].pins.is_empty());
     for g in &gaps {
         router.say(|| format!("open: {} from {:?} to {:?}", board.nets[g.net.0 as usize], g.ends[0], g.ends[1]));
     }
@@ -63,5 +65,6 @@ pub fn look<'a>(router: &mut Router<'a>, tidy: &Tidy<'a>, board: &Board, rules: 
         };
         router.correct(net.0, outline);
     }
+    gaps.retain(|g| task.plan.counts(g.ends[0].at, g.ends[1].at));
     Seen { gaps, bridges: bridges(router.task, &board, tidy) }
 }

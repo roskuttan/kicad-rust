@@ -220,6 +220,16 @@ impl Solid {
         self.nearest(Rect::of([a.round(), b.round()]), reach, |s, reach| s.distance_to_line(a, b, reach))
     }
 
+    /// How far a point inside is from the edge, or 0 outside.
+    pub fn depth(&self, p: Vec2) -> f64 {
+        let depth = |part: &Part| match part {
+            Part::Bar { a, b, radius } => (radius - point_to_side(p, *a, *b)).max(0.0),
+            Part::Filled(outline) if outline.contains(p) => outline.distance_to_sides(p, f64::INFINITY),
+            Part::Filled(_) => 0.0,
+        };
+        self.parts.iter().map(depth).fold(0.0, f64::max)
+    }
+
     /// A direction in which the distance grows, and the distance.
     pub fn away(&self, p: Vec2, reach: f64) -> (Vec2, f64) {
         const STEP: f64 = 500.0;

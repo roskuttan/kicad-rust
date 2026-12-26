@@ -697,6 +697,7 @@ dependencies = [
  "ecad-guide",
  "ecad-intent",
  "ecad-poly",
+ "ecad-project",
  "ecad-roles",
  "ecad-rules",
  "ecad-sexpr",

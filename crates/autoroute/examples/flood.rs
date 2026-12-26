@@ -27,7 +27,7 @@ fn main() {
     let pin = task.nets[net as usize].pins.iter().copied().min_by(|&a, &b| far(a).total_cmp(&far(b))).unwrap();
     let mut seen = vec![false; grid.sheet * grid.layers];
     let mut todo: Vec<usize> = router.entries[pin as usize].ports.iter().map(|p| p.node as usize).collect();
-    println!("half {} neck {}, {} ports: {:?}", maps.tracks[maps.of_net[net as usize].0 as usize].half, neck.half, todo.len(), router.entries[pin as usize].landings);
+    println!("half {:?} neck {:?}, {} ports: {:?}", maps.tracks[maps.of_net[net as usize].0 as usize].half, neck.half, todo.len(), router.entries[pin as usize].landings);
     todo.iter().for_each(|&i| seen[i] = true);
     let mut via_count = 0;
     while let Some(here) = todo.pop() {

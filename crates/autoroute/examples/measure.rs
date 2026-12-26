@@ -100,7 +100,7 @@ fn main() {
         let Outcome { copper: new, open: left, .. } = route_task(task, &board, &rules, &watch, log);
         if log {
             for o in left.iter().take(10) {
-                eprintln!("open: {} from {} {} to {} {}{}", board.nets[o.net.0 as usize], o.from.x as f64 / 1e6, o.from.y as f64 / 1e6, o.to.x as f64 / 1e6, o.to.y as f64 / 1e6, if o.is_impossible { ", impossible" } else { "" });
+                eprintln!("open: {} from {} {} to {} {}{}", board.nets[o.net.0 as usize], o.from.x as f64 / 1e6, o.from.y as f64 / 1e6, o.to.x as f64 / 1e6, o.to.y as f64 / 1e6, if o.is_impossible() { ", impossible" } else { "" });
             }
         }
         let missing = left.len();

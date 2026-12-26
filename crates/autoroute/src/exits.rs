@@ -67,13 +67,14 @@ impl Task {
             let net = &self.nets[pin.net as usize];
             let Some((way, half)) = along(pin).filter(|_| net.pins.len() > 1) else { continue };
             let layers = pin.layers();
+            let neck = net.neck_on(layers);
             let center = pin.middle.map_or(pin.center, |m| m.center);
             let mut is_tight = false;
             tree.visit(&Rect::of([center.round()]).grown(1_000_000), |i| {
                 let t = &self.things[i];
                 if t.net != pin.net && t.layers & layers != 0 {
                     // With less than a step to spare, tracks next to each other cannot be on the grid.
-                    let need = net.neck / 2.0 + self.gap(t, net.class).track;
+                    let need = neck / 2.0 + self.gap(t, net.class).track;
                     let room = t.solid.distance(center, need + step) - need;
                     is_tight |= (-SLACK..step).contains(&room);
                 }
@@ -95,12 +96,13 @@ impl Task {
         // Tracks have to turn aside at once if there is something in front of the pad.
         let is_free = |e: &Exit| {
             let net = &self.nets[e.net as usize];
-            let end = e.beyond(long + 2.0 * (net.neck + self.between[net.class][net.class].track));
+            let neck = net.neck_on(e.layers);
+            let end = e.beyond(long + 2.0 * (neck + self.between[net.class][net.class].track));
             let mut is_free = true;
             tree.visit(&Rect::of([e.to.round(), end.round()]).grown(1_000_000), |i| {
                 let t = &self.things[i];
                 if t.net != e.net && t.layers & e.layers != 0 {
-                    let need = net.neck / 2.0 + self.gap(t, net.class).track - SLACK;
+                    let need = neck / 2.0 + self.gap(t, net.class).track - SLACK;
                     is_free = t.solid.distance_to_line(e.to, end, need) >= need;
                 }
                 is_free
@@ -116,7 +118,7 @@ impl Task {
             let (mut has_neighbour, mut are_free) = (false, free[i]);
             near.visit(&ends[i].grown(1_000_000), |j| {
                 let o = &self.exits[j];
-                let need = net.neck + self.between[net.class][self.nets[o.net as usize].class].track + step;
+                let need = net.neck_on(e.layers) + self.between[net.class][self.nets[o.net as usize].class].track + step;
                 if o.is_kept && o.net != e.net && o.layers & e.layers != 0 && (o.to - e.to).length() < need {
                     has_neighbour = true;
                     are_free &= free[j];
@@ -137,7 +139,7 @@ impl Task {
                 self.gaps.push(gaps);
                 self.gaps.len() - 1
             }) as u32;
-            let solid = Arc::new(Solid::new(vec![Part::Bar { a: e.to, b: e.beyond(long), radius: net.neck / 2.0 }]));
+            let solid = Arc::new(Solid::new(vec![Part::Bar { a: e.to, b: e.beyond(long), radius: net.neck_on(e.layers) / 2.0 }]));
             // Planes need not stay away from it, like from areas.
             self.kept.push(Thing { solid, layers: e.layers, net: e.net, gaps, stops_tracks: true, stops_vias: true, is_copper: true, is_area: true });
         }

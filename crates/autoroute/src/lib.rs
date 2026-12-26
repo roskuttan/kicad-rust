@@ -36,19 +36,22 @@ pub mod split;
 pub mod task;
 pub mod tidy;
 pub mod widen;
+pub mod wishes;
 pub mod world;
 
 use ecad_board::{Board, Edit, EditError, Layer, NetId};
 use ecad_compute::{Compute, Watch};
-use ecad_geom::{Nm, Pt, format_mm};
+use ecad_geom::{Nm, Pt, Vec2, format_mm};
 use ecad_rules::Rules;
 use ecad_sexpr::NodeId;
 use ecad_shape::Places;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use crate::pairs::Link;
 use crate::route::{Effort, Router};
-use crate::task::Task;
+use crate::task::{Task, ViaSize};
+use crate::wishes::Wishes;
 
 /// What came out of routing a board.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,6 +61,8 @@ pub struct Outcome {
     pub open: Vec<Open>,
     /// How many connections there were to make.
     pub wanted: u32,
+    /// What a person should know about the wishes, such as names that do not exist.
+    pub notes: Vec<String>,
 }
 
 /// A connection that could not be made: the two places that are closest to each other.
@@ -66,23 +71,65 @@ pub struct Open {
     pub net: NetId,
     pub from: Pt,
     pub to: Pt,
-    /// Parts, holes, edges or tracks that were there before leave no room. Otherwise it is only that
-    /// no way was found next to the other nets.
-    pub is_impossible: bool,
+    pub why: Why,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Parts, holes, edges or tracks that were there before leave no room.
+    NoRoom,
+    /// A rule or a wish allows no tracks or vias where they would have to be.
+    Forbidden,
+    /// No way was found next to the other nets.
+    Crowded,
+}
+
+impl Open {
+    /// Whether it cannot be made whatever happens to the other nets.
+    pub fn is_impossible(&self) -> bool {
+        self.why != Why::Crowded
+    }
 }
 
 /// Makes the connections that a board still needs. Tracks that are there already stay as they are,
 /// so take them off with [`strip`] to route a board from the start.
 ///
-/// `watch` counts connections. If it is stopped, this gives what is good so far.
+/// `watch` counts connections. If it is stopped, this gives what is good so far. Wishes that the board's
+/// project holds are kept.
 pub fn route(board: &Board, rules: &Rules, compute: &Compute, watch: &Watch) -> Outcome {
+    let (wishes, wrong) = Wishes::of(board);
+    let mut out = route_as_wished(board, rules, &wishes, compute, watch);
+    out.notes.splice(0..0, wrong);
+    out
+}
+
+/// The same with these wishes only. To see what they cost, compare with what comes out
+/// [without them](Wishes::without_shapes).
+pub fn route_as_wished(board: &Board, rules: &Rules, wishes: &Wishes, compute: &Compute, watch: &Watch) -> Outcome {
     compute.pool.install(|| {
-        let places = Places::new(board);
-        let task = Task::new(board, rules, &places);
-        if task.layers.is_empty() || task.pins.is_empty() {
-            return Outcome::default();
+        let (plans, notes) = wishes.plans(board, rules);
+        let mut out = Outcome { notes, ..Outcome::default() };
+        let mut board = Cow::Borrowed(board);
+        let count = plans.len();
+        for (i, plan) in plans.into_iter().enumerate() {
+            let task = Task::planned(&board, rules, &Places::new(&board), Arc::new(plan));
+            if task.layers.is_empty() || task.pins.is_empty() {
+                break;
+            }
+            let found = route_task(task, &board, rules, watch, false);
+            out.wanted += found.wanted;
+            if i + 1 < count {
+                // What is still open is tried again with all others.
+                out.wanted -= found.open.len() as u32;
+                if found.copper.add_to(board.to_mut()).is_err() {
+                    break;
+                }
+            }
+            out.copper.tracks.extend(found.copper.tracks);
+            out.copper.vias.extend(found.copper.vias);
+            out.open = found.open;
         }
-        route_task(task, board, rules, watch, false)
+        out
     })
 }
 
@@ -92,6 +139,8 @@ pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
     let effort = Arc::new(Effort::default());
     for (i, via_price) in task::VIA_PRICES.into_iter().enumerate() {
         // On full boards much depends on what goes first. Another price leads to another order.
+        // A wished price is changed by as much.
+        let via_price = task.plan.via_price.map_or(via_price, |p| p * via_price / task::VIA_PRICES[0]);
         let task = Task { via_price, ..task.clone() };
         let is_last = i + 1 == task::VIA_PRICES.len() || effort.is_over();
         let (out, hopeless) = with_pairs(task, board, rules, watch, log, &effort, is_last).unwrap_or_else(|task| {
@@ -99,7 +148,7 @@ pub fn route_task(task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
             (router.log, router.effort) = (log, effort.clone());
             router.run();
             let out = outcome(&mut router, board, rules);
-            let hopeless = out.open.iter().filter(|o| o.is_impossible).count();
+            let hopeless = out.open.iter().filter(|o| o.is_impossible()).count();
             (out, hopeless)
         });
         let is_done = out.open.len() <= hopeless || watch.is_stopped();
@@ -123,8 +172,8 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
         return Err(Box::new(task));
     }
     let mut links = task.join_pairs();
-    let via_price = task.via_price;
-    let again = || Task { via_price, ..Task::new(board, rules, &Places::new(board)) };
+    let (via_price, plan) = (task.via_price, task.plan.clone());
+    let again = || Task { via_price, ..Task::planned(board, rules, &Places::new(board), plan.clone()) };
     let (mut slim, whole) = (again(), again());
     if links.is_empty() {
         // Thinner lines may fit where these do not.
@@ -189,7 +238,7 @@ fn with_pairs(mut task: Task, board: &Board, rules: &Rules, watch: &Watch, log: 
             return Ok((best.unwrap(), hopeless));
         }
         for o in &open {
-            router.say(|| format!("open: net {} {} from {:?} to {:?} impossible {}", o.net.0, board.nets[o.net.0 as usize], o.from, o.to, o.is_impossible));
+            router.say(|| format!("open: net {} {} from {:?} to {:?} {:?}", o.net.0, board.nets[o.net.0 as usize], o.from, o.to, o.why));
         }
         // Without the pairs that are closest, there may be room. Slow ones are never worth an open
         // connection.
@@ -225,7 +274,7 @@ fn around(router: &Router<'_>, made: &[(Link, split::Lines)], board: &Board, rul
     made.iter().flat_map(|m| m.1.iter().flatten()).for_each(|p| lines.add(p, router.task));
     let mut paired = board.clone();
     lines.add_to(&mut paired).ok()?;
-    let task = Task { via_price: router.task.via_price, ..Task::new(&paired, rules, &Places::new(&paired)) };
+    let task = Task { via_price: router.task.via_price, ..Task::planned(&paired, rules, &Places::new(&paired), router.task.plan.clone()) };
     let mut own = Router::after(router, &task, router.watch);
     own.run_from(router);
     let mut out = outcome(&mut own, &paired, rules);
@@ -242,16 +291,19 @@ fn outcome(router: &mut Router<'_>, board: &Board, rules: &Rules) -> Outcome {
     let mut open = Vec::new();
     for net in router.nets() {
         let of_router = router.open(net).into_iter();
-        let of_router = of_router.map(|o| Open { net: NetId(net), from: o.from.round(), to: o.to.round(), is_impossible: o.is_impossible });
+        let of_router = of_router.map(|o| {
+            let why = if o.is_forbidden { Why::Forbidden } else if o.is_impossible { Why::NoRoom } else { Why::Crowded };
+            Open { net: NetId(net), from: o.from.round(), to: o.to.round(), why }
+        });
         let of_router: Vec<Open> = of_router.collect();
         // The router knows why something is open, but only has an estimate of the planes.
-        let real = gaps.as_ref().map(|gaps| {
+        let real = gaps.as_ref().filter(|_| !router.task.plan.is_for_parts()).map(|gaps| {
             let own = gaps.iter().filter(|g| g.net == NetId(net));
-            own.map(|g| Open { net: g.net, from: g.ends[0].at, to: g.ends[1].at, is_impossible: false }).collect::<Vec<_>>()
+            own.map(|g| Open { net: g.net, from: g.ends[0].at, to: g.ends[1].at, why: Why::Crowded }).collect::<Vec<_>>()
         });
         open.extend(real.filter(|r| r.len() != of_router.len()).unwrap_or(of_router));
     }
-    Outcome { copper: copper(&tidy, router.task), open, wanted: router.wanted }
+    Outcome { copper: copper(&tidy, router.task), open, wanted: router.wanted, notes: Vec::new() }
 }
 
 /// Tracks and vias to add to a board.
@@ -276,6 +328,8 @@ pub struct NewVia {
     pub width: Nm,
     pub drill: Nm,
     pub net: NetId,
+    /// The small pad that it stands in. Then its hole has to be filled and capped, or it takes the solder.
+    pub in_pad: Option<NodeId>,
 }
 
 /// Takes all tracks and vias off a board that are not locked.
@@ -309,7 +363,10 @@ impl Copper {
         }
         for v in &self.vias {
             let (x, y, size, drill) = (format_mm(v.at.x), format_mm(v.at.y), format_mm(v.width), format_mm(v.drill));
-            let text = format!("(via (at {x} {y}) (size {size}) (drill {drill}) (layers \"F.Cu\" \"B.Cu\"))");
+            // Older files cannot say it.
+            const KNOWS_FILLED: u32 = 20250228;
+            let filled = if v.in_pad.is_some() && e.board().version >= KNOWS_FILLED { " (capping yes) (filling yes)" } else { "" };
+            let text = format!("(via (at {x} {y}) (size {size}) (drill {drill}) (layers \"F.Cu\" \"B.Cu\"){filled})");
             let node = e.add(&text)?;
             e.set_net(node, &names[v.net.0 as usize])?;
         }
@@ -319,7 +376,7 @@ impl Copper {
     fn add(&mut self, p: &world::Piece, task: &Task) {
         let (a, b, width) = (p.a.round(), p.b.round(), (2.0 * p.half).round() as Nm);
         if p.drill > 0.0 {
-            self.vias.push(NewVia { at: a, width, drill: p.drill.round() as Nm, net: NetId(p.net) });
+            self.vias.push(NewVia { at: a, width, drill: p.drill.round() as Nm, net: NetId(p.net), in_pad: pad_around(task, p.net, p.a, 2.0 * p.half, p.drill) });
         } else if a != b {
             self.tracks.push(NewTrack { a, b, width, layer: task.layers[p.layers.trailing_zeros() as usize], net: NetId(p.net) });
         }
@@ -329,6 +386,12 @@ impl Copper {
     pub fn length(&self) -> f64 {
         self.tracks.iter().map(|t| t.a.distance(t.b)).sum::<f64>() / 1e6
     }
+}
+
+/// The small pad that a via stands in.
+fn pad_around(task: &Task, net: u32, at: Vec2, width: f64, drill: f64) -> Option<NodeId> {
+    let pins = task.nets[net as usize].pins.iter().map(|&p| &task.pins[p as usize]);
+    pins.filter(|p| p.has_inside(at, ViaSize { width, drill })).find_map(|p| p.node)
 }
 
 /// The copper of a routed board.
@@ -344,7 +407,8 @@ pub(crate) fn copper(tidy: &tidy::Tidy<'_>, task: &task::Task) -> Copper {
         }
     }
     let vias = tidy.vias.iter().map(|v| {
-        NewVia { at: v.at.round(), width: (2.0 * v.half).round() as Nm, drill: v.drill.round() as Nm, net: NetId(v.net) }
+        let in_pad = pad_around(task, v.net, v.at, 2.0 * v.half, v.drill);
+        NewVia { at: v.at.round(), width: (2.0 * v.half).round() as Nm, drill: v.drill.round() as Nm, net: NetId(v.net), in_pad }
     });
     out.vias.extend(vias);
     out

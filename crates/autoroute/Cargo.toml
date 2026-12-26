@@ -14,17 +14,18 @@ ecad-fill.workspace = true
 ecad-geom.workspace = true
 ecad-intent.workspace = true
 ecad-poly.workspace = true
+ecad-project.workspace = true
 ecad-roles.workspace = true
 ecad-rules.workspace = true
 ecad-sexpr.workspace = true
 ecad-shape.workspace = true
 ecad-signal.workspace = true
 rayon.workspace = true
+serde_json = "1"
 
 [dev-dependencies]
 ecad-advice.workspace = true
 ecad-guide.workspace = true
-serde_json = "1"
 
 [lints]
 workspace = true

@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::theme;
 use crate::ui::{Area, Side, id, text};
-use ecad_autoroute::{Open, loose_copper, route, strip};
+use ecad_autoroute::{Open, Why, loose_copper, route, strip};
 use ecad_board::{Board, EditError};
 use ecad_compute::Watch;
 use ecad_geom::Rect;
@@ -270,10 +270,11 @@ impl App {
                     let mut inner = area.inset(theme::PADDING, 5.0);
                     let name = doc.map_or("", |d| d.net_name(open.net));
                     ui.text(inner.cut_top(STEP), Side::Left, name, body);
-                    let why = match open.is_impossible {
-                        true => "No room between parts and edges",
-                        false if o.stopped => "Not reached before the stop",
-                        false => "No way found past the other tracks",
+                    let why = match open.why {
+                        Why::NoRoom => "No room between parts and edges",
+                        Why::Forbidden => "A rule forbids tracks or vias there",
+                        Why::Crowded if o.stopped => "Not reached before the stop",
+                        Why::Crowded => "No way found past the other tracks",
                     };
                     ui.text(inner, Side::Left, why, quiet);
                 }

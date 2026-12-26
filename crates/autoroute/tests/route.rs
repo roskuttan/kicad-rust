@@ -1,6 +1,6 @@
 //! Routing small boards from the start.
 
-use ecad_autoroute::{Outcome, real::gaps, route, route::Router, solid::point_to_side, strip};
+use ecad_autoroute::{Outcome, Why, real::gaps, route, route::Router, solid::point_to_side, strip};
 use ecad_board::{Board, Layer};
 use ecad_compute::{Choice, Compute, Watch};
 use ecad_geom::Vec2;
@@ -118,7 +118,7 @@ fn what_cannot_be_reached_is_said_with_its_place() {
     let found = routed(&mut b, 1);
     assert_eq!((found.wanted, found.open.len()), (2, 1), "{found:?}");
     let o = found.open[0];
-    assert!(o.is_impossible);
+    assert_eq!(o.why, Why::NoRoom);
     assert_eq!((b.nets[o.net.0 as usize].as_str(), o.from.distance(o.to)), ("A", 10e6));
     assert_eq!((open(&b), too_close(&b)), (1, 0));
 }
