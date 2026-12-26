@@ -8,7 +8,7 @@ use crate::theme;
 use ecad_board::Board;
 use ecad_compute::Watch;
 use ecad_geom::Pt;
-use ecad_mend::{Mender, Refusal, can_help};
+use ecad_mend::{Done, Mender, Refusal, can_help};
 use ecad_scene::Scene;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Weak};
@@ -45,7 +45,7 @@ struct Preview {
 struct All {
     board: Weak<Board>,
     watch: Arc<Watch>,
-    work: Receiver<(Mender, usize)>,
+    work: Receiver<(Mender, Vec<Done>)>,
 }
 
 /// What is known about the repair of the mistake that is shown.
@@ -181,7 +181,7 @@ impl App {
         if self.has_hands_full() {
             return;
         }
-        let (mender, settled) = match all.work.try_recv() {
+        let (mender, done) = match all.work.try_recv() {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {
                 self.repairs.all = None;
@@ -191,6 +191,7 @@ impl App {
             Ok(found) => found,
         };
         self.repairs.all = None;
+        let settled: usize = done.iter().map(|d| d.settled).sum();
         if settled == 0 {
             return self.tell("No repair was found. Each mistake says why".to_owned(), false);
         }
@@ -199,6 +200,11 @@ impl App {
             n => format!("{n} mistakes are repaired"),
         };
         self.take_repaired(mender.board().clone(), words);
+        let nodes = |all: &[ecad_finding::Involved]| all.iter().map(|i| i.node).collect::<Vec<_>>();
+        self.checks.settle(|_, f| {
+            let is_it = |d: &Done| f.kind == Kind::Board(d.finding.kind);
+            done.iter().any(|d| is_it(d) && nodes(&d.finding.items) == nodes(&f.items))
+        });
     }
 
     fn take_repaired(&mut self, board: Board, words: String) {
@@ -223,6 +229,7 @@ impl App {
         let Some(mut t) = self.repairs.try_out.take() else { return };
         if let Some(Ok(preview)) = t.found.take() {
             self.take_repaired(preview.board, preview.words);
+            self.checks.settle(|i, _| i == t.finding);
         }
     }
 
@@ -249,7 +256,7 @@ impl App {
             drop(board);
             // Tracks that are still missing are for the autorouter.
             let (mender, done, _) = mender.mend_all(false, &compute, &own);
-            if send.send((mender, done.iter().map(|d| d.settled).sum())).is_ok() {
+            if send.send((mender, done)).is_ok() {
                 wake();
             }
         });

@@ -439,6 +439,19 @@ impl Checks {
         Some((i, list.found.as_ref()?.get(i)?))
     }
 
+    /// Takes findings off the list at once that a repair has settled. The next look finds the rest.
+    pub(crate) fn settle(&mut self, mut is_settled: impl FnMut(usize, &Finding) -> bool) {
+        let list = self.list_mut();
+        list.shown = None;
+        let mut at = 0;
+        list.found.iter_mut().for_each(|all| {
+            all.retain(|f| {
+                at += 1;
+                !is_settled(at - 1, f)
+            })
+        });
+    }
+
     fn list(&self) -> &List {
         if self.is_page { &self.page } else { &self.board }
     }
