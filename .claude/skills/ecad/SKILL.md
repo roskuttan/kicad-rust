@@ -170,8 +170,8 @@ lasts from the data sheets.
 
 `ecad fab X.kicad_pcb fabrication` writes Gerbers, drill files, positions and the parts list. It writes them
 also if something is unfinished: then it says `Not finished` and ends with an error. Don't hand those over
-as done. It doesn't tell when order numbers are missing: set them in the schematic with
-`part("U1").set("MPN","...")`, then `update`, and name the parts that have none.
+as done. It also names parts without an order number: set them in the schematic with
+`part("U1").set("MPN","...")`, then `update --write`. Only numbers that you know, never made up ones; name the rest.
 
 ## Hand over
 
