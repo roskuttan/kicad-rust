@@ -53,9 +53,8 @@ impl Together<'_> {
             run: width / 2,
         };
         let search = Search { filter: Some(self.filter), ..Search::any(Kinds::ANY) };
-        let maze = |line| {
-            Maze::new(self.world, self.node, search, line, all.iter().copied(), fineness)
-        };
+        let maze =
+            |line| Maze::new(self.world, self.node, search, line, all.iter().copied(), fineness);
         let mut mazes: Vec<Maze> = self.lines.iter().map(maze).collect();
         let links: Option<Vec<Links>> =
             mazes.iter().zip(ports).map(|(m, [from, into])| m.prepare(from, into)).collect();
@@ -80,9 +79,8 @@ impl Together<'_> {
             for i in 0..ports.len() {
                 near[i].iter().for_each(|&c| taken[c] -= 1);
                 let old = ways[i].as_ref();
-                let is_fine = old.is_some_and(|w| {
-                    mazes[i].along(&w.chain).into_iter().all(|c| taken[c] == 0)
-                });
+                let is_fine = old
+                    .is_some_and(|w| mazes[i].along(&w.chain).into_iter().all(|c| taken[c] == 0));
                 if !is_fine || is_last {
                     if Instant::now() > self.until {
                         return None;
@@ -107,7 +105,8 @@ impl Together<'_> {
             let mut is_sound = true;
             for (way, near) in ways.iter().zip(&near) {
                 near.iter().for_each(|&c| taken[c] -= 1);
-                for c in mazes[0].along(&way.as_ref()?.chain).into_iter().filter(|&c| taken[c] > 0) {
+                for c in mazes[0].along(&way.as_ref()?.chain).into_iter().filter(|&c| taken[c] > 0)
+                {
                     is_sound = false;
                     history[c] += (step / 2) as u32;
                 }

@@ -20,7 +20,9 @@ fn too_close(board: &Board) -> Vec<String> {
         Kind::TrackWidth,
     ];
     let found = ecad_drc::check(board.clone(), true).findings;
-    let is_fill = |f: &ecad_drc::Finding<Kind>| f.items.iter().any(|i| i.name.contains("one") || i.name.contains("eardrop"));
+    let is_fill = |f: &ecad_drc::Finding<Kind>| {
+        f.items.iter().any(|i| i.name.contains("one") || i.name.contains("eardrop"))
+    };
     let bad = found.iter().filter(|f| close.contains(&f.kind) && !is_fill(f));
     bad.map(|f| format!("{} at {:?}: {:?}", f.message, f.at, f.items)).collect()
 }
@@ -170,7 +172,8 @@ fn lays_groups_where_some_were() {
                 let name = std::path::Path::new(file).file_stem().unwrap().to_string_lossy();
                 for (when, board) in [("before", &board), ("after", &after)] {
                     let text = board.doc.write(Default::default());
-                    std::fs::write(format!("{dir}/{name}-{number}-{when}.kicad_pcb"), text).unwrap();
+                    std::fs::write(format!("{dir}/{name}-{number}-{when}.kicad_pcb"), text)
+                        .unwrap();
                 }
             }
             if checks {
@@ -186,7 +189,9 @@ fn lays_groups_where_some_were() {
             if with_vias {
                 continue;
             }
-            let is_new = |net| changes.added.iter().any(|a| matches!(&a.copper, Copper::Track(t) if t.net == net));
+            let is_new = |net| {
+                changes.added.iter().any(|a| matches!(&a.copper, Copper::Track(t) if t.net == net))
+            };
             assert!(starts.iter().all(|s| is_new(net_of(router.place(s.item.unwrap()).unwrap()))));
         }
         println!("{file}: {} groups, {} begun, {} ended", here[0], here[1], here[2]);

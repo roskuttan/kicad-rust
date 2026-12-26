@@ -1,10 +1,11 @@
 //! The running board on a thread of its own: it keeps up with the clock at the wall, takes what
 //! hands do, and tells what is seen some sixty times a second.
 
+use super::glass::Felt;
 use super::scope::{SPAN, Seen, Track};
 use crate::app::Wake;
 use ecad_bench::{
-    Bench, Hand, Live, Loose, Processor, Settings, Told, Touch, Work, all_pins, filled,
+    Bench, Feel, Hand, Live, Loose, Mark, Processor, Screen, Settings, Told, Touch, Work, all_pins, filled,
     programs_near, read_firmware,
 };
 use ecad_board::{Board, NetId};
@@ -40,6 +41,8 @@ const SAID: usize = 4000;
 pub(crate) enum Order {
     Set(usize, f64),
     Tell(usize, Told),
+    /// Makes a sensor feel something.
+    Feel(usize, f64),
     /// Puts probes on these nets, and on no others.
     Watch(Vec<NetId>),
     /// Gives a processor a program. Without a part, the first one gets it.
@@ -64,6 +67,7 @@ pub(crate) struct Start {
     pub hands: Vec<Kept>,
     /// Pins by part and number.
     pub pins: Vec<(String, String, Told)>,
+    pub felt: Vec<Felt>,
     /// Where programs are looked for, and those that were chosen by hand.
     pub folder: Option<PathBuf>,
     pub programs: Vec<(Option<String>, PathBuf)>,
@@ -114,8 +118,13 @@ pub struct Shown {
     /// Of each net. Not a number where nothing is known.
     pub volts: Vec<f32>,
     pub probes: Vec<(NetId, Seen)>,
-    /// Chips that take current and do nothing else.
-    pub idle: Vec<u32>,
+    /// How near to the real ones its chips are.
+    pub marks: Vec<Mark>,
+    /// What displays show and sensors feel, by their parts.
+    pub screens: Vec<(u32, Screen)>,
+    pub feels: Vec<(u32, Feel)>,
+    /// Chips that answer to the same address on a bus.
+    pub clashes: Vec<(Vec<u32>, u8)>,
     /// Why it stopped.
     pub trouble: Option<String>,
 }
@@ -133,6 +142,9 @@ impl Shown {
             && other.probes.is_empty()
             && self.hands == other.hands
             && self.pins == other.pins
+            && self.marks == other.marks
+            && self.screens == other.screens
+            && self.feels == other.feels
             && self.workers == other.workers
             && self.trouble == other.trouble
             && self.lights.iter().zip(&other.lights).all(|(a, b)| near(a.amps, b.amps))
@@ -225,7 +237,6 @@ struct Runner {
     nets: usize,
     probes: Vec<(NetId, Track)>,
     lights: Vec<Shine>,
-    idle: Vec<u32>,
     /// When buttons were pressed, and which are let go again since.
     pressed: Vec<(usize, Instant, bool)>,
     /// The part of a frame that is simulated at once, in seconds on the board.
@@ -266,7 +277,14 @@ impl Runner {
                 live.tell(pin, *told);
             }
         }
-        let idle = live.idle.clone();
+        for (part, name, value) in &start.felt {
+            let is_it = |(p, f): &(u32, Feel)| {
+                board.footprints[*p as usize].reference() == part && f.name == *name
+            };
+            if let Some(which) = live.feels().iter().position(is_it) {
+                live.feel(which, *value);
+            }
+        }
         let shine = |l: &ecad_bench::Light| Shine { part: l.part, colour: l.colour, amps: 0.0 };
         let worker = |is| Worker { is, file: None, trouble: None, said: String::new() };
         let mut runner = Runner {
@@ -280,7 +298,6 @@ impl Runner {
             live,
             nets: board.nets.len(),
             probes: Vec::new(),
-            idle,
             pressed: Vec::new(),
             piece: FRAME / 16.0,
         };
@@ -372,6 +389,7 @@ impl Runner {
                 self.live.set(hand, value);
             }
             Order::Tell(pin, told) => self.live.tell(pin, told),
+            Order::Feel(which, value) => self.live.feel(which, value),
             Order::Watch(nets) => self.watch(nets),
             Order::Load(part, path) => self.load(part.as_deref(), &path),
             Order::Restart(part) => {
@@ -520,7 +538,10 @@ impl Runner {
                     (*net, track.look(time, span))
                 })
                 .collect(),
-            idle: self.idle.clone(),
+            marks: live.marks(),
+            screens: live.screens(),
+            feels: live.feels(),
+            clashes: live.clashes(),
             trouble: None,
         }
     }

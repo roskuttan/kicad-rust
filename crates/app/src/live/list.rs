@@ -38,6 +38,8 @@ pub(super) enum List {
     Hands,
     Pins,
     Lights,
+    Chips,
+    Feels,
 }
 
 pub(super) fn hertz(hertz: f64) -> String {
@@ -105,11 +107,11 @@ impl App {
 
 impl Live {
     /// How many of a list are shown.
-    fn few(&self, list: List, all: usize) -> usize {
+    pub(super) fn few(&self, list: List, all: usize) -> usize {
         if all <= FEW + 1 || self.whole.contains(&list) { all } else { FEW }
     }
 
-    fn rest(&mut self, ui: &mut Ui, at: Area, y: &mut f32, list: List, all: usize) {
+    pub(super) fn rest(&mut self, ui: &mut Ui, at: Area, y: &mut f32, list: List, all: usize) {
         let few = self.few(list, all);
         if few == all {
             return;
@@ -161,12 +163,15 @@ impl Live {
                 return y - at.y;
             }
             self.pace(ui, at, &mut y);
+            self.clashes(ui, doc, at, &mut y);
+            self.screens(ui, doc, at, &mut y);
             self.hands(ui, doc, at, &mut y);
+            self.feels(ui, doc, at, &mut y);
             self.workers(ui, doc, at, &mut y);
             self.scopes(ui, doc, at, &mut y);
             self.pins(ui, doc, at, &mut y);
             self.lights(ui, doc, at, &mut y);
-            self.left_out(ui, doc, at, &mut y);
+            self.chips(ui, doc, at, &mut y);
             y - at.y
         });
     }
@@ -400,26 +405,6 @@ impl Live {
             ui.text(row, Side::Left, part.value(), small);
         }
         self.rest(ui, at, y, List::Lights, lights.len());
-    }
-
-    /// Says which chips only take current.
-    fn left_out(&mut self, ui: &mut Ui, doc: &Document, at: Area, y: &mut f32) {
-        let idle = &self.shown.idle;
-        if idle.is_empty() {
-            return;
-        }
-        head(ui, at, y, "Not at work");
-        let name = |p: &u32| doc.board.footprints[*p as usize].reference();
-        let mut names: Vec<&str> = idle.iter().take(8).map(name).collect();
-        let more = format!("{} more", idle.len().saturating_sub(8));
-        if idle.len() > 8 {
-            names.push(&more);
-        }
-        let words = format!(
-            "{}: they take their current, but what they do isn't simulated yet.",
-            names.join(", ")
-        );
-        note(ui, at, y, &words);
     }
 }
 

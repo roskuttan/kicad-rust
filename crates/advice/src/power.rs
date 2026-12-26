@@ -7,11 +7,11 @@
 
 use crate::copper::{Copper, Stretch};
 use crate::impedance::WARMING;
-use crate::run::part;
+use crate::run::{lay, part};
 use crate::text::{number, size};
 use crate::{Advisor, mm};
 use ecad_board::{Board, Layer, NetId, Track};
-use ecad_geom::{MM, Nm, Pt, format_mm};
+use ecad_geom::{MM, Nm, Pt};
 use ecad_guide::{Basis, Fix, Level, Mark, Tip};
 use ecad_intent::{AmpsFrom, Feed};
 use ecad_roles::{Kind, NetKind, PadRef};
@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 /// So many degrees warmer than the rest of the board is too warm for a track. Usual tables are made
 /// for 10 to 20.
-const HOT: f64 = 20.0;
+pub(crate) const HOT: f64 = 20.0;
 /// The part of a supply that may be lost on the way to all that it feeds.
 const LOSS: f64 = 0.05;
 /// A track that is made wider may stay as it is this close to its ends, in millimetres, where
@@ -30,9 +30,9 @@ const LOSS: f64 = 0.05;
 const NECK: f64 = 8.0;
 
 /// A current in the copper that it has to go through.
-struct Load {
+pub(crate) struct Load {
     /// In each stretch of [`Copper::stretches`], in amperes.
-    amps: Vec<f64>,
+    pub amps: Vec<f64>,
     /// What is lost on the way to the part that gets least, and its pad there, in volts.
     loss: (f64, PadRef),
 }
@@ -57,22 +57,25 @@ impl Advisor {
     /// Tips about supplies. `board` is the one that this was made for.
     pub(crate) fn supplies(&self, board: &Board) -> Vec<Tip> {
         let mut tips: Vec<(f64, Tip)> = Vec::new();
-        for (i, it) in self.intent.nets.iter().enumerate() {
-            let net = NetId(i as u32);
-            let most = it.feeds.iter().map(|f| f.amps).fold(0.0, f64::max);
-            if most == 0.0 || !self.may_be_thin(net, most) {
-                continue;
-            }
-            let Some(mut copper) = self.copper(board, net) else { continue };
-            let all = it.feeds.iter().filter_map(|feed| self.thin(&mut copper, net, feed));
-            // One tip for each supply, about the worst of it.
-            tips.extend(all.max_by(|a, b| a.0.total_cmp(&b.0)));
-        }
+        let nets = (0..self.intent.nets.len() as u32).map(NetId);
+        tips.extend(nets.filter_map(|net| self.supply(board, net)));
         tips.sort_by(|a, b| b.0.total_cmp(&a.0));
         tips.into_iter().map(|t| t.1).collect()
     }
 
-    fn bar(&self, track: &Track) -> Bar {
+    /// One tip for a supply, about the worst of it, and how bad that is.
+    pub(crate) fn supply(&self, board: &Board, net: NetId) -> Option<(f64, Tip)> {
+        let feeds = &self.intent.net(net).feeds;
+        let most = feeds.iter().map(|f| f.amps).fold(0.0, f64::max);
+        if most == 0.0 || !self.may_be_thin(net, most) {
+            return None;
+        }
+        let mut copper = self.copper(board, net)?;
+        let all = feeds.iter().filter_map(|feed| self.thin(&mut copper, net, feed));
+        all.max_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    pub(crate) fn bar(&self, track: &Track) -> Bar {
         Bar {
             width: f64::from(track.width) / f64::from(MM),
             thickness: self.lines.stack.thickness(track.layer),
@@ -92,7 +95,7 @@ impl Advisor {
     /// How bad the way of a current is, compared with what is bearable, and a tip about it.
     fn thin(&self, copper: &mut Copper, net: NetId, feed: &Feed) -> Option<(f64, Tip)> {
         let volts = self.intent.net(net).volts;
-        let load = self.load(copper, net, feed)?;
+        let load = self.load(copper, net, feed, true)?;
         let hot = hottest(copper, &load.amps);
         let warm = hot.as_ref().map_or(0.0, |h| h.warming / HOT);
         let lost = volts.map_or(0.0, |v| load.loss.0 / (v * LOSS));
@@ -154,7 +157,7 @@ impl Advisor {
         Some((warm.max(lost), Tip { fix: wide.map(|w| w.1), ..tip.marks(marks.collect()) }))
     }
 
-    fn part(&self, part: u32) -> &str {
+    pub(crate) fn part(&self, part: u32) -> &str {
         &self.roles.parts[part as usize].reference
     }
 
@@ -208,15 +211,7 @@ impl Advisor {
                         continue;
                     }
                     for (a, b, width) in &t.pieces {
-                        let point = |p: &Pt| format!("{} {}", format_mm(p.x), format_mm(p.y));
-                        let layer = e.layer_name(t.layer);
-                        let new = e.add(&format!(
-                            "(segment (start {}) (end {}) (width {}) (layer {layer:?}))",
-                            point(a),
-                            point(b),
-                            format_mm(*width)
-                        ))?;
-                        e.set_net(new, &net)?;
+                        let new = lay(e, [*a, *b], *width, t.layer, &net)?;
                         e.join_group(new, t.node)?;
                     }
                     if !t.pieces.is_empty() {
@@ -264,8 +259,14 @@ impl Advisor {
     }
 
     /// What the current of a feed does to the copper on its way. `None` if nothing is joined to
-    /// it, and as soon as it is clear that nothing gets too warm and little is lost.
-    fn load(&self, copper: &mut Copper, net: NetId, feed: &Feed) -> Option<Load> {
+    /// it, and with `only_bad` as soon as it is clear that nothing gets too warm and little is lost.
+    pub(crate) fn load(
+        &self,
+        copper: &mut Copper,
+        net: NetId,
+        feed: &Feed,
+        only_bad: bool,
+    ) -> Option<Load> {
         // The pads of the part share the current as they like.
         let own: Vec<u32> = feed.pads.iter().filter_map(|p| copper.pads.get(p)).copied().collect();
         let (&first, rest) = own.split_first()?;
@@ -314,7 +315,7 @@ impl Advisor {
             let most = losses.iter().zip(&takers).max_by(|a, b| a.0.total_cmp(b.0))?;
             let loss = (most.0 * feed.amps, most.1.1);
             let is_hot = |(s, amps): (&Stretch, &f64)| s.bar.warming(*amps) > HOT;
-            if loss.0 <= bearable && !copper.stretches.iter().zip(&amps).any(is_hot) {
+            if only_bad && loss.0 <= bearable && !copper.stretches.iter().zip(&amps).any(is_hot) {
                 return None;
             }
             load = Some(Load { amps, loss });

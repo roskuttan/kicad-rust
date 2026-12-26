@@ -6,7 +6,9 @@ Goal: warnings and fixes while drawing, no setup, full ambition.
 - 2026-12-25: on main: `ecad-signal` (PR 40: field solver, crosstalk, IPC-2152 currents), `ecad-intent` (PR 49: what each net carries; PR 92: amps of regulators, `Net::feeds`), `ecad-advice` (PR 63, 77, 82, 86, 92, 96, 102). Tips show in the window at the Placement and Tracks steps.
 - `Advisor::new(&board, &rules)`, `.tracks(&board)`, `.places(&board)` (parts), `.drawn(&tracks, &vias)` while drawing, `.sizes(net, layer)`, `.again(..)` after a change. Commands: `ecad advice|intent|widths BOARD`.
 - Tips: plane-gap, no-ground, return-via, impedance, pair-skew, layer-stack, noise, thin-supply (tracks); far-capacitor, no-capacitor, far-crystal (parts).
-- One-click fixes: ground via, width and gap, capacitor, crystal with its capacitors, supply width, ground area.
+- One-click fixes: layer stack of a maker, ground via, width and gap, capacitor, crystal with its capacitors, supply width, ground area.
+- `why.rs`: `Advisor::reasons` says why a track or via is as it is (what it joins, why this way, this wide, this layer), `judge` looks at a whole board. Each reason is a `Verdict`: fact, good, flaw, or unknown. What the board does not tell is said, never guessed. Currents come from `ecad_bench::Bench::at_pads`. Commands: `ecad why BOARD [PLACE...]`.
+- Repairs of `why.rs`: take loose copper away with all that leads only there, lay the short way, move a run to the other layer without its vias. Not offered for locked copper, pairs, lines with an impedance, or where an area of another net would be cut. Check them with `cargo run --release -p ecad-app --example fixes -- BOARD...`: no kind of error may get more. This found seven faults that the tests did not.
 - Lessons: return-path, ground-plane, impedance, pairs, decoupling, current, crystal, noise.
 - Ideas left: feedback parts far from their regulator (`BondKind::Sensitive`; newer boards at most 4 mm), noise between neighbouring layers, antenna lines.
 

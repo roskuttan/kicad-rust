@@ -179,7 +179,8 @@ impl Plan {
     /// goes, and where the middle is.
     fn straight(&self, more: f64) -> (Vec<Vec<Vec2>>, f64, f64) {
         let last = self.ends.len() - 1;
-        let middle = (self.ends[0].y - self.offsets[0] + self.ends[last].y - self.offsets[last]) / 2.0;
+        let middle =
+            (self.ends[0].y - self.offsets[0] + self.ends[last].y - self.offsets[last]) / 2.0;
         let shift: Vec<f64> =
             self.ends.iter().zip(&self.offsets).map(|(e, o)| middle + o - e.y).collect();
         // Where each line starts to go sideways. It must stay away from the one that it goes

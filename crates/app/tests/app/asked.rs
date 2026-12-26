@@ -135,3 +135,79 @@ fn pages_are_explained_without_a_board() {
         assert!(!told.starts_with(" |"), "{told}");
     }
 }
+
+/// Asks about what is at a place, and waits for the reasons.
+fn asks(p: &mut Person, x: f64, y: f64) {
+    p.points(x, y);
+    p.presses(Key::Letter('?'));
+    while p.app.is_reasoning() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        p.wait(0.01);
+    }
+    p.wait(0.01);
+}
+
+/// Two pins with a way between them, and a track that ends in the open.
+fn with_detour() -> Document {
+    let pad = |name: &str, x: i32| {
+        format!(
+            r#"(footprint "TestPoint:Pad" (layer "F.Cu") (at {x} 20)
+            (property "Reference" "{name}" (at 0 0) (layer "F.SilkS"))
+            (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "/SIG")))"#
+        )
+    };
+    let track = |net: &str, a: (i32, i32), b: (i32, i32)| {
+        format!(
+            r#"(segment (start {} {}) (end {} {}) (width 0.25) (layer "F.Cu") (net "{net}"))"#,
+            a.0, a.1, b.0, b.1
+        )
+    };
+    let items = [
+        pad("TP1", 10),
+        pad("TP2", 30),
+        track("/SIG", (10, 20), (10, 10)),
+        track("/SIG", (10, 10), (30, 10)),
+        track("/SIG", (30, 10), (30, 20)),
+        track("/LOOSE", (40, 10), (40, 20)),
+    ];
+    let layers = r#"(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))"#;
+    let text =
+        format!(r#"(kicad_pcb (version 20260206) (generator "x") {layers} {})"#, items.concat());
+    Document::new("test.kicad_pcb".into(), Board::parse(text).unwrap())
+}
+
+#[test]
+fn a_track_says_why_and_can_be_put_right() {
+    let mut p = Person::at(with_detour());
+    asks(&mut p, 20.0, 10.0);
+    let says: Vec<&str> = p.app.why().iter().map(|b| b.says.as_str()).collect();
+    assert_eq!(says[0], "It joins TP1 with TP2.");
+    assert!(says[1].ends_with("longer than the shortest way, which is free on F.Cu."), "{says:?}");
+    p.app.settle_why(1);
+    p.wait(0.1);
+    assert!(p.app.asked().is_none());
+    let count = |p: &Person| p.doc().board.tracks.len();
+    assert_eq!(count(&p), 2);
+    p.command('z');
+    assert_eq!(count(&p), 4);
+    // Once the board is another, what was said about it may be wrong.
+    asks(&mut p, 20.0, 10.0);
+    assert!(p.app.asked().is_some());
+    p.command('y');
+    p.wait(0.1);
+    assert!(p.app.asked().is_none());
+}
+
+#[test]
+fn an_empty_place_asks_about_the_whole_board() {
+    let mut p = Person::at(with_detour());
+    asks(&mut p, 20.0, 30.0);
+    let judged = p.app.judgement().unwrap();
+    assert_eq!((judged.fine, judged.flawed), (0, 4));
+    assert_eq!(judged.flaws.len(), 2);
+    let loose = judged.flaws.iter().find(|f| f.because.says.starts_with("It leads nowhere"));
+    p.app.ask_about(loose.unwrap().node);
+    p.wait(1.0);
+    assert_eq!(p.app.asked().unwrap().title, "Track, 0.25 mm wide");
+    assert_eq!(p.doc().selection.len(), 1);
+}

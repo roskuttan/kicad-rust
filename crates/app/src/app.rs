@@ -310,7 +310,7 @@ impl Command {
             || matches!(self, Move | Duplicate | Paste | SelectNet | NextLoose | Loose | Pair)
     }
 
-    fn tool(self) -> Option<Tool> {
+    pub(crate) fn tool(self) -> Option<Tool> {
         Some(match self {
             Command::Part => Tool::Part,
             Command::Power => Tool::Power,
@@ -476,6 +476,8 @@ pub struct App {
     /// The same in the frame before.
     pub(crate) tipped: Option<(Area, Command)>,
     pub(crate) asked: Option<Asked>,
+    /// What the reasons of the last answer were worked out from.
+    pub(crate) explained: crate::why::Before,
     pub(crate) space: bool,
     pub(crate) last_click: Option<(f64, Point)>,
     pub(crate) changed: Changed,
@@ -571,6 +573,7 @@ impl App {
             tip: None,
             tipped: None,
             asked: None,
+            explained: Default::default(),
             space: false,
             last_click: None,
             changed: Changed::default(),
@@ -1116,6 +1119,7 @@ impl App {
         self.hear_router();
         self.hear_matcher();
         self.look_for_advice();
+        self.hear_why();
         self.look_at_copper();
         self.save_at_last();
         self.look_at_layouts();
@@ -1587,6 +1591,7 @@ impl App {
         self.draw_mark();
         self.draw_hand();
         self.guide_marks();
+        self.why_marks();
         self.selection_box();
         self.interface(window);
         self.canvas();

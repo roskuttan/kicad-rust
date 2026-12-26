@@ -88,6 +88,34 @@ fn a_wire_ends_where_it_can_be_joined() {
 }
 
 #[test]
+fn a_wire_joins_only_what_it_ends_at() {
+    let mut p = below("past");
+    // A short wire in the simple way from pin 2 of R3 to a place on the right and below.
+    p.points(63.5, 101.6);
+    p.letter('w');
+    p.clicks(63.5, 101.6);
+    p.clicks(68.58, 101.6);
+    p.clicks(68.58, 101.6);
+    let before = p.wire_ends();
+    p.clicks(55.88, 101.6);
+    p.clicks(76.2, 106.68);
+    p.clicks(76.2, 106.68);
+    let lines = p.wire_ends();
+    let new = &lines[before.len()..];
+    let (y, from, to) = (80.0, 50.0, 54.0);
+    assert_eq!(new.first().map(|l| (l[0], l[1])), Some((44.0, y)), "{lines:?}");
+    assert!(new.iter().any(|l| (l[2], l[3]) == (60.0, 84.0)), "{new:?}");
+    // Along the short wire or over one of its ends.
+    let meets = |l: &&[f64; 4]| {
+        let (left, right) = (l[0].min(l[2]), l[0].max(l[2]));
+        let (top, bottom) = (l[1].min(l[3]), l[1].max(l[3]));
+        let ends = [from, to].iter().any(|x| left <= *x && *x <= right);
+        top <= y && y <= bottom && ends
+    };
+    assert_eq!(new.iter().find(meets), None, "{new:?}");
+}
+
+#[test]
 fn a_wire_is_pulled_out_of_a_pin() {
     let mut p = below("pull");
     p.app.run(Command::ZoomToSelection);

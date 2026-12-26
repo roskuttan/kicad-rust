@@ -189,6 +189,23 @@ const BAR_HEIGHT: f32 = 0.84;
 /// Height of a capital letter, times the letter size.
 const CAPITALS: f32 = 0.712;
 
+/// The words of a text. A number and its unit are one, so they stay on one line.
+fn words(text: &str) -> Vec<String> {
+    const UNITS: [&str; 10] = ["mm", "µm", "A", "mA", "V", "W", "Ω", "°C", "ms", "s"];
+    let mut all: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let is_unit = UNITS.contains(&word.trim_end_matches(['.', ',', ':', ';', ')']));
+        match all.last_mut() {
+            Some(last) if is_unit && last.ends_with(|c: char| c.is_ascii_digit()) => {
+                last.push(' ');
+                last.push_str(word);
+            }
+            _ => all.push(word.to_owned()),
+        }
+    }
+    all
+}
+
 impl Ui {
     pub fn new(letters: Letters) -> Ui {
         Ui {
@@ -493,7 +510,7 @@ impl Ui {
     /// long.
     pub fn wrapped(&mut self, text: &str, w: f32, most: usize, style: TextStyle) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
-        for word in text.split_whitespace() {
+        for word in words(text) {
             let n = lines.len();
             if let Some(line) = lines.last_mut() {
                 let longer = format!("{line} {word}");
@@ -502,7 +519,7 @@ impl Ui {
                     continue;
                 }
             }
-            lines.push(word.to_owned());
+            lines.push(word);
         }
         lines
     }

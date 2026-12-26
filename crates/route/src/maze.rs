@@ -514,7 +514,11 @@ impl<'a> Flood<'a> {
             let step = maze.step as i64;
             let long = steps as i64 * if is_diagonal { step * 1415 / 1000 } else { step };
             let more = long + if turn == 0 { 0 } else { maze.turn_cost() };
-            self.offer(there * DIRS + next, cost.saturating_add(more as u32).saturating_add(extra), state as u32);
+            self.offer(
+                there * DIRS + next,
+                cost.saturating_add(more as u32).saturating_add(extra),
+                state as u32,
+            );
         }
     }
 

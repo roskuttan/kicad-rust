@@ -886,7 +886,8 @@ impl App {
                         "{count} tracks   Click lays them side by side, Shift click takes one more or less   On {layer}"
                     ),
                     (false, false) if t.alike > 1 => format!(
-                        "Track   Click starts it, G takes all {} that go the same way   On {layer}", t.alike
+                        "Track   Click starts it, G takes all {} that go the same way   On {layer}",
+                        t.alike
                     ),
                     (true, true) => format!("Pair   Click lays both lines   On {layer}"),
                     (true, false) => {
@@ -1046,7 +1047,9 @@ impl App {
             let mut row = rest.cut_top(theme::BUTTON).inset(theme::PADDING - 2.0, 0.0);
             let w = row.w / 2.0;
             let is_all = kind == Kind::Several;
-            for (all, label) in [(true, format!("Lay all {alike}")), (false, "Lay only one".to_owned())] {
+            for (all, label) in
+                [(true, format!("Lay all {alike}")), (false, "Lay only one".to_owned())]
+            {
                 let place = row.cut_left(w).inset(2.0, 0.0);
                 if self.ui.button(&label, place, &label, is_all == all) && is_all != all {
                     self.take_alike(all);

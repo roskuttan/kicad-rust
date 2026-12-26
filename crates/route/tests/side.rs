@@ -2,9 +2,7 @@
 
 use ecad_board::{Board, Layer, LayerSet, NetId};
 use ecad_geom::{Pt, pt};
-use ecad_route::{
-    Changes, Mode, Pointer, Refusal, Router, Settings, Spot, Wish,
-};
+use ecad_route::{Changes, Mode, Pointer, Refusal, Router, Settings, Spot, Wish};
 use ecad_rules::Rules;
 use ecad_shape::Places;
 
@@ -59,7 +57,12 @@ fn starts(r: &mut Router) {
 /// Whether tracks of each net go all the way, and no two nets are closer than the rules say.
 fn is_complete(board: &Board) {
     for net in 1..=LINES {
-        let ends: Vec<Pt> = board.tracks.iter().filter(|t| t.net == NetId(net)).flat_map(|t| [t.start, t.end]).collect();
+        let ends: Vec<Pt> = board
+            .tracks
+            .iter()
+            .filter(|t| t.net == NetId(net))
+            .flat_map(|t| [t.start, t.end])
+            .collect();
         let pads = board.footprints.iter().flat_map(|f| &f.pads).filter(|p| p.net == NetId(net));
         for pad in pads {
             assert!(ends.contains(&pad.position), "{net}: {ends:?}");
@@ -70,9 +73,14 @@ fn is_complete(board: &Board) {
 
 fn is_free_of_errors(board: &Board) {
     let found = ecad_drc::check(board.clone(), true).findings;
-    let is_bad = |m: &&String| m.contains("learance") || m.contains("horting") || m.contains("rossing");
+    let is_bad =
+        |m: &&String| m.contains("learance") || m.contains("horting") || m.contains("rossing");
     let bad: Vec<&String> = found.iter().map(|f| &f.message).filter(is_bad).collect();
-    assert!(bad.is_empty(), "{bad:?} {:?}", board.tracks.iter().map(|t| (t.net.0, t.layer, t.start, t.end)).collect::<Vec<_>>());
+    assert!(
+        bad.is_empty(),
+        "{bad:?} {:?}",
+        board.tracks.iter().map(|t| (t.net.0, t.layer, t.start, t.end)).collect::<Vec<_>>()
+    );
 }
 
 #[test]

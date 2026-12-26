@@ -835,11 +835,7 @@ impl<'a> Router<'a> {
     }
 
     /// The sizes that are enough for each of several tracks.
-    fn widest(
-        &self,
-        starts: impl Iterator<Item = (Pt, Option<ItemId>, Net)>,
-        layer: i16,
-    ) -> Sizes {
+    fn widest(&self, starts: impl Iterator<Item = (Pt, Option<ItemId>, Net)>, layer: i16) -> Sizes {
         let all = starts.map(|(at, item, net)| self.sizes_for(at, item, net, layer));
         let widest = |a: Sizes, b: Sizes| Sizes {
             width: a.width.max(b.width),

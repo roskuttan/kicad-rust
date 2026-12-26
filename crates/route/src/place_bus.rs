@@ -281,9 +281,7 @@ impl BusPlacer {
             // The pads of the same part come first, however far they are.
             let is_same = |id: ItemId| own_part.is_some() && part(id) == own_part;
             let ends = ends.filter(|e| is_same(e.1) || distance_sq(e.0, to) <= FAR * FAR);
-            ends.min_by_key(|e| {
-                (!is_same(e.1), world.kind(e.1) != own.kind, distance_sq(e.0, to))
-            })
+            ends.min_by_key(|e| (!is_same(e.1), world.kind(e.1) != own.kind, distance_sq(e.0, to)))
         };
         let found: Option<Vec<(Pt, ItemId)>> = self.nets.iter().enumerate().map(find).collect();
         let end = |(at, id)| (end_at(world, self.node, at, id, self.layer), id);
@@ -291,14 +289,7 @@ impl BusPlacer {
     }
 
     /// Looks for a way around things of these kinds.
-    fn find(
-        &self,
-        world: &World,
-        kinds: Kinds,
-        to: Pt,
-        goal: &Goal,
-        until: Instant,
-    ) -> Found {
+    fn find(&self, world: &World, kinds: Kinds, to: Pt, goal: &Goal, until: Instant) -> Found {
         let counts = |_: ItemId, t: &Thing| self.counts(t, kinds);
         let samples: Vec<Item> =
             (0..self.nets.len()).map(|i| self.line(i, Chain::default()).as_item()).collect();
@@ -308,7 +299,8 @@ impl BusPlacer {
             samples.iter().map(|s| world.clearance(thing, &s.into(), &search)).max()
         };
         let kinds = (kinds.bits(), self.keeps_off_own);
-        Way { bus: self, world, kinds, until, counts: &counts, clearance: &clearance }.route(to, goal)
+        Way { bus: self, world, kinds, until, counts: &counts, clearance: &clearance }
+            .route(to, goal)
     }
 
     /// Whether one of the lines is too close to a track or via of another one, after loops are
@@ -525,8 +517,10 @@ impl Way<'_> {
             let chains: Vec<Chain> = bus.from.iter().zip(all).map(way).collect();
             // A track goes on from its end without a sharp corner.
             let goes_on = |(a, c): (&End, &Chain)| {
-                let first = c.points().first().zip(c.points().get(1)).map(|(&p, &q)| Dir::between(p, q));
-                a.dir == Dir::NONE || [a.dir, a.dir.left(), a.dir.right()].map(Some).contains(&first)
+                let first =
+                    c.points().first().zip(c.points().get(1)).map(|(&p, &q)| Dir::between(p, q));
+                a.dir == Dir::NONE
+                    || [a.dir, a.dir.left(), a.dir.right()].map(Some).contains(&first)
             };
             let is_good = bus.from.iter().zip(&chains).all(goes_on) && self.is_sound(&chains);
             let target = Some(all.iter().map(|e| e.1).collect());
@@ -555,11 +549,18 @@ impl Way<'_> {
 
     fn together(&self, ports: &[[Vec<Port>; 2]]) -> Option<Vec<Tie>> {
         let bus = self.bus;
-        let lines: Vec<Line> =
-            (0..bus.nets.len()).map(|i| bus.line(i, Chain::default())).collect();
+        let lines: Vec<Line> = (0..bus.nets.len()).map(|i| bus.line(i, Chain::default())).collect();
         let pitch = bus.apart.all.iter().copied().max()?;
         let node = bus.node;
-        Together { world: self.world, node, filter: self.counts, lines: &lines, pitch, until: self.until }.find(ports)
+        Together {
+            world: self.world,
+            node,
+            filter: self.counts,
+            lines: &lines,
+            pitch,
+            until: self.until,
+        }
+        .find(ports)
     }
 
     /// A way into lanes in this direction for ends that lie in no order, such as the pins of a
@@ -639,15 +640,15 @@ impl Way<'_> {
                 let mut all = fans(ends, first, dir, &self.bus.apart);
                 let is_clear = |fan: &Fan| {
                     let chain = |way: &Vec<Pt>| way.iter().copied().collect();
-                    vias.is_empty() || self.pass(&fan.ways.iter().map(chain).collect::<Vec<_>>(), vias)
+                    vias.is_empty()
+                        || self.pass(&fan.ways.iter().map(chain).collect::<Vec<_>>(), vias)
                 };
                 let found = all.find_map(|fan| self.exit(Some(fan).filter(is_clear)?));
                 let Some(found) = found else { continue };
                 for exit in found.into_iter().flatten() {
                     let kind = |e: &Exit| (e.fan.dir, e.can_turn);
-                    let is_same = |e: &&mut Exit| {
-                        kind(e) == kind(&exit) && e.fan.order == exit.fan.order
-                    };
+                    let is_same =
+                        |e: &&mut Exit| kind(e) == kind(&exit) && e.fan.order == exit.fan.order;
                     match out.iter_mut().find(is_same) {
                         Some(old) if old.cost <= exit.cost => {}
                         Some(old) => *old = exit,
@@ -668,9 +669,8 @@ impl Way<'_> {
         /// In steps of an eighth of the width.
         const TURN: Nm = 2;
         let bus = self.bus;
-        let is_open = |(i, way): (usize, &Vec<Pt>)| {
-            self.is_free(&bus.line(i, way.iter().copied().collect()))
-        };
+        let is_open =
+            |(i, way): (usize, &Vec<Pt>)| self.is_free(&bus.line(i, way.iter().copied().collect()));
         if !fan.ways.iter().enumerate().all(is_open) {
             return None;
         }
@@ -839,8 +839,10 @@ impl Way<'_> {
         if out.whole.is_none() && out.part.is_none() {
             // At least out of where they start.
             let left = |e: &&Exit| distance(e.fan.middle, to) as i64 + e.cost;
-            let nearest = starts.iter().filter(|e| e.fan.ways.iter().all(|w| w.len() > 1)).min_by_key(left);
-            let chains = |e: &Exit| e.fan.ways.iter().map(|w| w.iter().copied().collect()).collect();
+            let nearest =
+                starts.iter().filter(|e| e.fan.ways.iter().all(|w| w.len() > 1)).min_by_key(left);
+            let chains =
+                |e: &Exit| e.fan.ways.iter().map(|w| w.iter().copied().collect()).collect();
             out.part = nearest.map(|e| Trace { chains: chains(e), ..Trace::default() });
         }
     }
@@ -996,11 +998,8 @@ fn end_at(world: &World, node: NodeId, at: Pt, id: ItemId, layer: i16) -> End {
         let far = [item.anchor(0), item.anchor(1)];
         let is_loose = world.loose_end(node, item) == Some(at);
         let far = if far[0] == at { far[1] } else { far[0] };
-        let dir = if is_loose && item.kind == Kinds::SEGMENT {
-            Dir::between(far, at)
-        } else {
-            Dir::NONE
-        };
+        let dir =
+            if is_loose && item.kind == Kinds::SEGMENT { Dir::between(far, at) } else { Dir::NONE };
         return End { dir, ..End::free(at, 0) };
     }
     let bounds = item.shape_on(layer).bounds();

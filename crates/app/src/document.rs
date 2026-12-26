@@ -10,7 +10,7 @@ use ecad_board::{Board, Layer, NetId, PadKind};
 use ecad_geom::{Pt, Rect};
 use ecad_render::{Paint, look};
 use ecad_scene::{Item, Memory, Scene, Sheet, Source, Surface};
-use ecad_schematic::Design;
+use ecad_schematic::{Design, Others};
 use ecad_sexpr::markup::unescape;
 use rayon::prelude::*;
 use std::collections::HashSet;
@@ -426,6 +426,22 @@ impl Document {
         let middle = crate::change::middle(all);
         let half = ecad_geom::pt(42_000_000, 29_000_000);
         Rect::of([middle - half, middle + half])
+    }
+
+    /// What a new wire on this page could run into.
+    pub(crate) fn others(&self) -> Option<Others> {
+        let pages = self.pages.as_ref()?;
+        let page = pages.page();
+        let lines = page.lines.iter().map(|l| [l.from, l.to]).collect();
+        let places = crate::spots::ends(pages).iter().map(|s| s.at).collect();
+        let symbols = page.symbols.iter().map(|s| s.node).chain(page.sheets.iter().map(|s| s.node));
+        let bodies = symbols.filter_map(|n| {
+            let b = self.body(pages.part_of(Source::Node(n))?);
+            // The pins end on the edge.
+            let rim = ecad_geom::pt(400_000, 400_000);
+            Some(Rect { min: b.min + rim, max: b.max - rim })
+        });
+        Some(Others::new(lines, places, bodies.collect()))
     }
 
     /// Box around a part without its texts.

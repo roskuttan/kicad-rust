@@ -1,14 +1,11 @@
 //! Processors on a running board that run their real program.
 //!
-//! A processor runs ahead of the circuit until one of its pins changes or it wants to know a voltage.
-//! The circuit follows up to there. If an input changes before that, the processor goes back to where
-//! both were together, and comes again with the new input.
+//! A processor runs until one of its pins changes or it wants to know a voltage, but never past the next
+//! thing that is known to happen. With several of them on a board, one may change a pin that another
+//! one sees. Then that one goes back to where both were together, and comes again with the new input.
 
 use super::ports::{Drive, Sense};
 use ecad_mcu::{Chip, Core, Firmware, Pin, Reference, Source, Stop};
-
-/// How far it runs at once if nothing happens, in seconds.
-const AHEAD: f64 = 1.0 / 60.0;
 
 /// A pin where something is simulated.
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +34,7 @@ impl Joint {
 }
 
 /// A processor, with its program or without.
+#[derive(Clone, Debug)]
 pub(crate) struct Brain {
     pub part: u32,
     pub chip: Chip,
@@ -52,17 +50,20 @@ pub(crate) struct Brain {
     pub reference: Option<usize>,
     pub supply: usize,
     pub run: Option<Run>,
+    /// No other processor is on the board, so nothing comes as a surprise.
+    pub is_alone: bool,
 }
 
 /// A program that runs.
+#[derive(Clone, Debug)]
 pub(crate) struct Run {
-    /// It may be ahead of the circuit.
+    /// It may be ahead of the others.
     core: Core,
-    /// As it was when both were together.
-    kept: Core,
+    /// As it was when all were together, if there are others.
+    kept: Option<Core>,
     /// The moment at which its own time began.
     begun: f64,
-    /// When it has to meet the circuit, and why.
+    /// When it has to meet the others, and why.
     next: Option<(f64, Stop)>,
     /// When it begins, once it has power and isn't held in reset. None if it runs.
     waits: Option<f64>,
@@ -72,13 +73,11 @@ pub(crate) struct Run {
 }
 
 impl Run {
-    /// Brings the processor to where the circuit is.
+    /// Brings the processor to where the others are.
     fn go_back(&mut self, now: f64) {
-        if self.waits.is_some() {
-            return;
-        }
-        if self.next.take().is_some() {
-            self.core.clone_from(&self.kept);
+        let Some(kept) = &self.kept else { return };
+        if self.waits.is_none() && self.next.take().is_some() {
+            self.core.clone_from(kept);
             let stop = self.core.run(now - self.begun);
             // The instruction in which the input changes may have changed a pin as well.
             if stop != Stop::Time {
@@ -102,11 +101,10 @@ impl Brain {
         }
         core.watch(watched);
         let waits = if self.is_awake() { now + self.wait(true) } else { f64::INFINITY };
-        let kept = core.clone();
         let waits = Some(waits);
         self.run = Some(Run {
             core,
-            kept,
+            kept: None,
             begun: 0.0,
             next: None,
             waits,
@@ -124,7 +122,7 @@ impl Brain {
     /// itself is known.
     fn is_open(&self, joint: &Joint) -> bool {
         let Some(run) = &self.run else { return false };
-        run.waits.is_none() && !matches!(run.kept.pin(joint.pin), Pin::High | Pin::Low)
+        run.waits.is_none() && !matches!(run.core.pin(joint.pin), Pin::High | Pin::Low)
     }
 
     pub fn senses(&self) -> impl Iterator<Item = &Sense> {
@@ -133,23 +131,50 @@ impl Brain {
         open.chain(is_run.then_some(&self.power)).chain(self.reset.iter().filter(move |_| is_run))
     }
 
-    /// Lets it run ahead, and gives the moment at which it has to meet the circuit.
-    pub fn next(&mut self, now: f64) -> f64 {
+    /// Lets it run up to a moment at most, and gives the one at which it has to meet the others.
+    pub fn next(&mut self, now: f64, until: f64) -> f64 {
+        let is_alone = self.is_alone;
         let Some(run) = &mut self.run else { return f64::INFINITY };
         if let Some(at) = run.waits {
             return at;
         }
         if run.next.is_none() {
-            run.kept.clone_from(&run.core);
-            let stop = run.core.run(now + AHEAD - run.begun);
+            if !is_alone {
+                run.kept = Some(run.core.clone());
+            }
+            let stop = run.core.run(until - run.begun);
             let own = if stop == Stop::Pins { run.core.changed() } else { run.core.now() };
-            run.next = Some(((run.begun + own).max(now), stop));
+            let at = if stop == Stop::Time { until } else { (run.begun + own).max(now) };
+            run.next = Some((at, stop));
         }
         run.next.map_or(f64::INFINITY, |n| n.0)
     }
 
-    /// Looks at its inputs. Gives what its pins do now if that has changed.
-    pub fn look(&mut self, now: f64, volts: &[f64]) -> Vec<(usize, Drive)> {
+    /// Whether it waits for a voltage at this moment.
+    pub fn wants_volts(&self, now: f64) -> bool {
+        self.run.as_ref().is_some_and(|r| {
+            r.waits.is_none() && matches!(r.next, Some((at, Stop::Sample(..))) if at <= now)
+                || r.waits.is_some_and(|at| at <= now) && self.boot.is_some()
+        })
+    }
+
+    /// The level at one of its pins is another from now on.
+    pub fn see(&mut self, now: f64, joint: usize, is_high: bool) {
+        let j = &mut self.joints[joint];
+        j.sense.is_high = is_high;
+        let Some(run) = &mut self.run else { return };
+        let is_driven = matches!(run.core.pin(j.pin), Pin::High | Pin::Low);
+        if !is_driven {
+            run.go_back(now);
+        } else if let Some(kept) = &mut run.kept {
+            kept.set_level(j.pin, is_high);
+        }
+        run.core.set_level(j.pin, is_high);
+    }
+
+    /// Looks at its inputs that are among the first so many nodes. Gives what its pins do
+    /// now if that has changed.
+    pub fn look(&mut self, now: f64, volts: &[f64], nodes: usize) -> Vec<(usize, Drive)> {
         let was_awake = self.is_awake();
         let had_power = self.power.is_high;
         for s in [Some(&mut self.power), self.reset.as_mut()].into_iter().flatten() {
@@ -167,29 +192,24 @@ impl Brain {
             let off = |j: &Joint| j.does(Pin::Free);
             return self.joints.iter().flat_map(off).collect();
         }
-        for j in &mut self.joints {
-            if !j.sense.look(volts) {
-                continue;
+        for k in 0..self.joints.len() {
+            let sense = &mut self.joints[k].sense;
+            if sense.node < nodes && sense.look(volts) {
+                let is_high = sense.is_high;
+                self.see(now, k, is_high);
             }
-            let is_driven = matches!(run.kept.pin(j.pin), Pin::High | Pin::Low);
-            if run.waits.is_none() && !is_driven {
-                run.go_back(now);
-            } else {
-                run.kept.set_level(j.pin, j.sense.is_high);
-            }
-            run.core.set_level(j.pin, j.sense.is_high);
         }
         Vec::new()
     }
 
-    /// Does what was due when it meets the circuit. Gives what its pins do now.
-    pub fn meet(&mut self, now: f64, near: f64, volts: &[f64]) -> Vec<(usize, Drive)> {
+    /// Does what was due when it meets the others. Gives what its pins do now.
+    pub fn meet(&mut self, now: f64, volts: &dyn Fn(usize) -> f64) -> Vec<(usize, Drive)> {
         if let Some(boot) = &mut self.boot {
-            boot.look(volts);
+            boot.look_at(volts);
         }
         let is_boot = self.boot.is_some_and(|b| b.is_high);
         let Some(run) = &mut self.run else { return Vec::new() };
-        if run.waits.is_some_and(|at| at <= now + near) {
+        if run.waits.is_some_and(|at| at <= now) {
             run.is_other = is_boot;
             if is_boot {
                 run.waits = Some(f64::INFINITY);
@@ -202,7 +222,7 @@ impl Brain {
             run.next = None;
             return Vec::new();
         }
-        let Some((_, stop)) = run.next.filter(|n| run.waits.is_none() && n.0 <= now + near) else {
+        let Some((_, stop)) = run.next.filter(|n| run.waits.is_none() && n.0 <= now) else {
             return Vec::new();
         };
         run.next = None;
@@ -210,10 +230,10 @@ impl Brain {
             Stop::Time => Vec::new(),
             Stop::Sample(source, reference) => {
                 let (band, warmth) = (self.chip.facts().band, self.chip.facts().warmth);
-                let ground = volts[self.power.ground];
-                let at = |node: Option<usize>| node.map_or(0.0, |n| volts[n] - ground);
+                let ground = volts(self.power.ground);
+                let at = |node: Option<usize>| node.map_or(0.0, |n| volts(n) - ground);
                 let full = match reference {
-                    Reference::Supply if self.reference.is_none() => volts[self.supply] - ground,
+                    Reference::Supply if self.reference.is_none() => volts(self.supply) - ground,
                     Reference::Outside | Reference::Supply => at(self.reference),
                     Reference::Band => band,
                 };
@@ -235,9 +255,9 @@ impl Brain {
     /// Takes what it said over its serial port.
     pub fn said(&mut self, now: f64) -> Vec<u8> {
         let Some(run) = &mut self.run else { return Vec::new() };
-        // What it says ahead of the circuit it may not say in the end.
+        // What it says ahead of others it may not say in the end.
         run.go_back(now);
-        if run.next.is_none() { run.core.said() } else { Vec::new() }
+        if self.is_alone || run.next.is_none() { run.core.said() } else { Vec::new() }
     }
 
     /// Types something to its serial port.
@@ -260,6 +280,11 @@ impl Brain {
     /// What went wrong in its program.
     pub fn trouble(&self) -> Option<String> {
         self.run.as_ref().and_then(|r| r.core.trouble())
+    }
+
+    /// What its program uses that isn't simulated.
+    pub fn misses(&self) -> Vec<&'static str> {
+        self.run.as_ref().map_or(Vec::new(), |r| r.core.misses())
     }
 
     /// Whether it runs what its maker put in, because a pin says so.

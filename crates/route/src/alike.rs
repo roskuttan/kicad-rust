@@ -44,7 +44,9 @@ impl Router<'_> {
             let ((w, h), (x, y)) = (half(own), half(i));
             let is_same_kind = i.kind == own.kind || i.is_track() && own.is_track();
             // The pads of the next side of a chip are turned.
-            is_same_kind && i.layers.has(layer) && (own.is_track() || !is_far(w, x) && !is_far(h, y))
+            is_same_kind
+                && i.layers.has(layer)
+                && (own.is_track() || !is_far(w, x) && !is_far(h, y))
         };
         let has_track = |id: ItemId, at: Pt| {
             let joint = self.world.joint_of(ROOT, at, self.world.item(id));
@@ -59,7 +61,8 @@ impl Router<'_> {
             if item.traits.is_virtual || !item.routable || self.part_of(other) != part {
                 continue;
             }
-            let Some(end) = is_like(item).then(|| self.world.loose_end(ROOT, item)).flatten() else {
+            let Some(end) = is_like(item).then(|| self.world.loose_end(ROOT, item)).flatten()
+            else {
                 continue;
             };
             if part.is_some() {

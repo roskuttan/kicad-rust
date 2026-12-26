@@ -40,16 +40,21 @@ static AMPLIFIERS: LazyLock<Vec<(&'static str, Amplifier)>> = LazyLock::new(|| {
     lines.filter_map(read).collect()
 });
 
-fn find(names: &str) -> Amplifier {
+fn find(names: &str) -> Option<Amplifier> {
     // `MCP6002` fits `MCP600` better than `MCP60`.
     let fits = AMPLIFIERS.iter().filter(|a| names.contains(a.0));
-    fits.max_by_key(|a| a.0.len()).map_or(USUAL, |a| a.1)
+    fits.max_by_key(|a| a.0.len()).map(|a| a.1)
+}
+
+/// Whether figures of its data sheet are here.
+pub(super) fn is_known(names: &str) -> bool {
+    find(names).is_some()
 }
 
 /// Writes one between plus, minus, output, upper and lower supply.
 pub(crate) fn amplifier(i: usize, names: &str, n: &[String], out: &mut String) {
     let [plus, minus, output, high, low] = n else { return };
-    let Amplifier { speed, slew, above, below, most } = find(names);
+    let Amplifier { speed, slew, above, below, most } = find(names).unwrap_or(USUAL);
     // Inside, a current charges 1 µF. It is in proportion to the inputs until it is at its most.
     let gain = TAU * speed;
     let leak = GAIN / gain * 1e6;
@@ -73,8 +78,8 @@ mod tests {
     fn the_name_that_fits_best_counts() {
         let lines = include_str!("amps.txt").lines().filter(|l| !l.starts_with('#')).count();
         assert_eq!(AMPLIFIERS.len(), lines);
-        assert_eq!(find("MCP6002-I/SN").speed, 1e6);
-        assert_eq!(find("MCP602").speed, 2.8e6);
-        assert_eq!(find("SOMETHING"), USUAL);
+        assert_eq!(find("MCP6002-I/SN").unwrap().speed, 1e6);
+        assert_eq!(find("MCP602").unwrap().speed, 2.8e6);
+        assert_eq!(find("SOMETHING"), None);
     }
 }
