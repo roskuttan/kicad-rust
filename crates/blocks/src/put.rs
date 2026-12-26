@@ -44,7 +44,8 @@ pub fn put(
     title: &str,
     near: Option<Pt>,
 ) -> Result<Put, Refusal> {
-    let path = design.pages[page].0.clone();
+    let gone = Refusal::No("that page is no longer there");
+    let path = design.pages.get(page).ok_or(gone)?.0.clone();
     add(design, sheet, &path, Vec::new(), title, near)
 }
 

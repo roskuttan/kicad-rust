@@ -92,6 +92,7 @@ impl App {
     pub(crate) fn show_live(&mut self, area: Area) {
         if area.w > 0.0 && self.shows_live() {
             self.dock(area);
+            self.drop_old_live();
             let mut live = std::mem::take(&mut self.live);
             if let Some(doc) = &self.doc {
                 live.show(&mut self.ui, doc, area);
@@ -99,6 +100,7 @@ impl App {
             self.live = live;
             self.ask_for_program();
         }
+        self.drop_old_live();
         if let Some(doc) = &self.doc {
             self.live.press(doc);
         }

@@ -319,6 +319,11 @@ const WORDS: &[(Command, &[Origin], &[&str])] = &[
     (Command::Switch, &[KiCad], &["PCB Editor", "Schematic Editor"]),
     (Command::Switch, &[Eagle], &["Switch to board"]),
     (Command::Whole, &[], &["One click board", "Place and route", "Autoplace and autoroute"]),
+    (
+        Command::Compare,
+        &[],
+        &["Smallest board", "Cheapest board", "Shrink the board", "Side by side"],
+    ),
     (Command::Update, &[], &["Convert schematic to PCB", "Send to board"]),
     (Command::Update, &[KiCad], &["Update PCB from Schematic"]),
     (Command::Update, &[Altium], &["Update PCB Document", "Import Changes", "ECO"]),
