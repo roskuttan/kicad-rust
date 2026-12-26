@@ -15,7 +15,7 @@ use std::fs;
 use std::io::{Error, ErrorKind, Read, Result, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 /// Read at first. It is enough for all but large packs.
 const FIRST: usize = 1 << 16;
@@ -49,7 +49,28 @@ impl std::fmt::Debug for Far {
     }
 }
 
+/// So long, an address that could not be reached is not asked again by itself.
+const LET_BE: Duration = Duration::from_secs(60);
+
+/// The addresses that could not be reached, when and why. Otherwise each of many parts would take
+/// the time that it needs to give up.
+fn failures<T>(what: impl FnOnce(&mut HashMap<String, (Instant, String)>) -> T) -> T {
+    static ALL: Mutex<Option<HashMap<String, (Instant, String)>>> = Mutex::new(None);
+    let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+    what(all.get_or_insert_default())
+}
+
+/// Asks all addresses again, as somebody wants a part now.
+pub fn try_again() {
+    failures(HashMap::clear);
+}
+
 impl Far {
+    /// Whether a piece is on this computer.
+    pub(crate) fn has(&self, i: usize) -> bool {
+        self.folder.join(i.to_string()).is_file()
+    }
+
     /// A piece, from this computer or from where the pack is.
     pub(crate) fn piece(&self, i: usize) -> Result<Vec<u8>> {
         let own = self.folder.join(i.to_string());
@@ -59,7 +80,16 @@ impl Far {
             return Ok(bytes);
         }
         let (from, to) = self.head.place(i);
-        let bytes = read(&self.address, from, to - from)?;
+        let is_new = |f: &&(Instant, String)| f.0.elapsed() < LET_BE;
+        let known =
+            |all: &mut HashMap<_, _>| Some(all.get(&self.address).filter(is_new)?.1.clone());
+        if let Some(why) = failures(known) {
+            return Err(Error::other(why));
+        }
+        let bytes = read(&self.address, from, to - from).inspect_err(|e| {
+            let failed = (Instant::now(), e.to_string());
+            failures(|all| all.insert(self.address.clone(), failed));
+        })?;
         if !self.head.fits(i + 1, &bytes) {
             let why = format!("{} is not the same any more, please load it again", self.address);
             return Err(Error::new(ErrorKind::InvalidData, why));
@@ -74,13 +104,21 @@ impl Added {
     /// How many bytes all of it has, and how many of them are on this computer.
     pub fn size(&self) -> (usize, usize) {
         let head = &self.far.head;
-        let is_here = |i: &usize| self.far.folder.join(i.to_string()).is_file();
+        let is_here = |i: &usize| self.far.has(*i);
         let here = (0..head.count()).filter(is_here).map(|i| head.place(i)).map(|(a, b)| b - a);
         (head.length(), head.end() + here.sum::<usize>())
     }
 
+    /// Which pack it is, the same on every computer that has it from the same address. It names no
+    /// file of this computer.
+    pub(crate) fn origin(&self) -> String {
+        let folder = self.far.folder.file_name().unwrap_or_default();
+        format!("pack {}", folder.to_string_lossy())
+    }
+
     /// Loads all that is not here yet, to work without a network.
     pub fn load_all(&self) -> Result<()> {
+        try_again();
         (0..self.far.head.count()).try_for_each(|i| self.far.piece(i).map(|_| ()))
     }
 }
@@ -228,7 +266,6 @@ fn web(address: &str, _: usize, _: usize) -> Result<Vec<u8>> {
 #[cfg(feature = "net")]
 fn web(address: &str, from: usize, length: usize) -> Result<Vec<u8>> {
     use std::sync::LazyLock;
-    use std::time::Duration;
     use ureq::tls::{RootCerts, TlsConfig};
     static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build();

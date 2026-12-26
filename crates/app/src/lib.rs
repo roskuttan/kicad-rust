@@ -14,6 +14,7 @@ mod beside;
 mod blocks;
 mod book;
 mod bring;
+mod carry;
 pub mod camera;
 pub mod change;
 pub mod checks;

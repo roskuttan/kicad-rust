@@ -17,6 +17,8 @@ enum Shelf<'l> {
     /// Something of another program that cannot be read here. That is no fault of the design.
     Foreign,
     Read(SymbolLibrary),
+    /// Read one by one, as a pack may be large and somewhere else.
+    Pack(&'l Library),
 }
 
 pub fn check(r: &mut Report, libraries: &Libraries) {
@@ -110,6 +112,9 @@ fn open<'l>(libraries: &'l Libraries, name: &str) -> Shelf<'l> {
     let Some(library) = libraries.symbols.iter().find(|l| l.name == name && !l.disabled) else {
         return Shelf::Unknown;
     };
+    if library.pack.is_some() {
+        return Shelf::Pack(library);
+    }
     match library.read_symbols() {
         Ok(symbols) => Shelf::Read(symbols),
         Err(LibraryError::Unsupported { .. }) => Shelf::Foreign,
@@ -138,10 +143,16 @@ fn judge(
             let path = l.path.as_ref().map_or(l.uri.clone(), |p| p.display().to_string());
             return issue(format!("The symbol library '{library}' was not found at '{path}'"));
         }
-        Shelf::Read(symbols) => symbols,
+        Shelf::Read(symbols) => symbols.symbol(name),
+        Shelf::Pack(library) => library.symbol(name),
     };
-    let Ok(symbol) = symbols.symbol(name) else {
-        return issue(format!("Symbol '{shown}' not found in symbol library '{library}'"));
+    let symbol = match symbols {
+        Ok(symbol) => symbol,
+        // Without a network, nobody knows whether the design has a fault.
+        Err(LibraryError::File(..)) => return None,
+        Err(_) => {
+            return issue(format!("Symbol '{shown}' not found in symbol library '{library}'"));
+        }
     };
     if !r.wants(Kind::LibSymbolMismatch) || (!own.same_number_joined && has_number_twice(own)) {
         return None;

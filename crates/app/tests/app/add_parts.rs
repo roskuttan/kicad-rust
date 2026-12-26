@@ -2,8 +2,11 @@
 
 use crate::person::Person;
 use ecad_app::app::Request;
+use ecad_app::facts::Unit;
 use ecad_app::input::{Event, Key};
+use ecad_app::settings::Setting;
 use ecad_library::SymbolLibrary;
+use ecad_library::outside::Outside;
 use ecad_library::pack::{About, Packer, compress};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -314,4 +317,64 @@ fn a_part_is_loaded_from_an_address_when_it_is_taken() {
     let design = &p.doc().pages.as_ref().unwrap().design;
     assert_eq!(design.parts.len(), before + 1);
     assert!(design.parts.iter().any(|p| p.value == "Gauge"));
+}
+
+#[test]
+fn what_a_design_uses_is_saved_with_it() {
+    let (mut p, dir) = Person::with_schematic("carry");
+    p.app.own_parts = Some(dir.join("own"));
+    drops(
+        &mut p,
+        &[file(&dir, "Gauge.kicad_sym", &symbol("Gauge")), file(&dir, "Two.kicad_mod", FOOTPRINT)],
+    );
+    p.clicks(101.6, 101.6);
+    p.presses(Key::Escape);
+    let saves = |p: &mut Person| {
+        p.command('s');
+        while p.app.is_keeping_parts() {
+            std::thread::sleep(Duration::from_millis(2));
+            p.wait(0.01);
+        }
+    };
+    p.app.prefs.keep_parts = false;
+    saves(&mut p);
+    assert!(!dir.join("parts").exists());
+    p.app.prefs.keep_parts = true;
+    saves(&mut p);
+    assert_eq!(notice(&p), "Saved, with its parts in the project");
+    assert!(dir.join("parts/My_Parts.pretty/Two.kicad_mod").exists());
+    assert!(dir.join("parts/My_Parts.kicad_symdir/Gauge.kicad_sym").exists());
+    let table = std::fs::read_to_string(dir.join("fp-lib-table")).unwrap();
+    assert!(table.contains("${KIPRJMOD}/parts/My_Parts.pretty"), "{table}");
+}
+
+#[test]
+fn the_board_waits_for_footprints_from_elsewhere() {
+    let (mut p, dir) = Person::with_schematic("fetch");
+    p.app.own_parts = Some(dir.join("own"));
+    let (address, is_off) = server(pack());
+    Outside::in_own(&dir.join("own")).add(&address).unwrap();
+    p.clicks(50.8, 50.8);
+    let doc = p.app.doc.as_mut().unwrap();
+    let (all, footprint) = (doc.selection.clone(), Setting::Field("Footprint".into()));
+    doc.set(&all, &footprint, "Gauges:Two", Unit::default()).unwrap();
+    let updates = |p: &mut Person| {
+        p.presses(Key::F8);
+        assert_eq!(notice(p), "Loading a footprint from its pack");
+        while p.app.review.is_none() {
+            std::thread::sleep(Duration::from_millis(2));
+            p.wait(0.01);
+        }
+        let said = p.app.review.as_ref().unwrap().report.notes.iter().map(|n| n.to_string());
+        let said = said.collect::<Vec<_>>().join("\n");
+        p.presses(Key::Escape);
+        said
+    };
+    // Without a network, the review tells which part is concerned.
+    is_off.store(true, Relaxed);
+    let said = updates(&mut p);
+    assert!(said.contains("refuses it (code 503)"), "{said}");
+    is_off.store(false, Relaxed);
+    let said = updates(&mut p);
+    assert!(!said.contains("503"), "{said}");
 }

@@ -59,6 +59,7 @@ pub fn run(schematic: &str, options: &[&str]) -> crate::Outcome {
     std::fs::write(&path, built.board.doc.write(Default::default()))?;
     ecad_finish::keep(&mut built.board, &path)?;
     let board = &built.board;
+    crate::parts::keep_with(&design, schematic)?;
     println!(
         "{} {}: {} parts, {} tracks and {} vias",
         if is_new { "made" } else { "changed" },
