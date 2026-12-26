@@ -1,6 +1,7 @@
 //! From a data sheet to parts that can be placed: symbol, footprint and body.
 
 use crate::book;
+use crate::facts;
 use crate::outline::{self, Outline};
 use crate::page::Page;
 use crate::part::{self, Part, Sure};
@@ -248,6 +249,7 @@ fn ready(
     part: &Part,
     sizes: Option<&Outline>,
     density: Density,
+    figures: &str,
 ) -> Option<Ready> {
     let mut pins: Vec<Pin> = part.pins.iter().map(|(p, _)| p.clone()).collect();
     let mut open = doubts(part);
@@ -262,6 +264,20 @@ fn ready(
         package = format!("{}-{}", o.family, o.pins);
         pages.extend((o.page > 0).then_some(o.page));
         open.extend(o.doubts.iter().map(|d| format!("{package}: {d}")));
+        // Parts with leads seldom have a metal area below, but their names say it.
+        let all = format!("{} {} {}", part.package, o.family, o.title).to_uppercase();
+        let is_said =
+            ["HTSSOP", "HVSSOP", "HTQFP", "EPSOIC", "EPTSSOP", "EP-", "-EP", "EPAD", "HSOP"]
+                .iter()
+                .any(|w| all.contains(w))
+                || all.contains("EXPOSED")
+                || all.contains("HEAT");
+        if is_said
+            && matches!(o.form, Form::TwoSides | Form::FourSides)
+            && !o.sizes.contains_key("pad")
+        {
+            open.push(format!("{package}: no size of a metal area below"));
+        }
         let answers: Vec<(&str, String)> =
             o.form.fields().iter().map(|f| (f.key, o.answer(f.key))).collect();
         // Which places of a grid have a ball follows from the pins.
@@ -302,6 +318,7 @@ fn ready(
         name: symbol.to_owned(),
         pins,
         footprint: footprint.as_ref().map(|f| f.name.clone()).unwrap_or_default(),
+        figures: figures.to_owned(),
         ..Symbol::default()
     };
     let pins = symbol.pins.clone();
@@ -346,6 +363,7 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
     sizes.retain(|o| !more.iter().any(|m| m.code == o.code));
     sizes.extend(more);
     let mut out: Vec<Ready> = Vec::new();
+    let figures = facts::lines(pages, &names);
     let read = part::read(pages);
     // Drawings of one number of pins, each for another package, none with a name of a part above.
     let is_alike = read.iter().filter(|p| p.sides.is_some()).all(|p| {
@@ -426,7 +444,8 @@ pub fn parts_sold(pages: &[Page], density: Density, list: &[Sold]) -> Vec<Ready>
                         symbol = format!("{symbol}_{}mm", (wide * 100.0).round() / 100.0);
                     }
                 }
-                let Some(mut r) = ready(name, &symbol, &part, o, density) else { return };
+                let own = figures.get(name).map_or("", String::as_str);
+                let Some(mut r) = ready(name, &symbol, &part, o, density, own) else { return };
                 if !is_named && names.len() > 1 && sold.is_empty() && !is_for_all {
                     r.open.push(format!(
                         "the drawing does not say which of {} it is",
@@ -469,7 +488,9 @@ fn look_up(r: &mut Ready, o: &Outline, sold: &[&Sold]) {
     if same.iter().any(|s| s.length > 0.0 && s.pitch > 0.0) {
         // Two sources agree now.
         r.open.retain(|d| {
-            !d.contains("other data sheet") && !d.contains("the pitch was found only once")
+            !d.contains("other data sheet")
+                && !d.contains("the pitch was found only once")
+                && !d.contains("so those of the standard")
         });
         r.is_listed = true;
     } else if let Some(s) = sold.first()

@@ -280,6 +280,20 @@ pub fn parts(lists: &[PinList], told: &[Told], drawings: &[Pinout]) -> Vec<Part>
         pins.sort_by_key(|p| p.0.number.parse::<u32>().unwrap_or(u32::MAX));
         let package = package_of(&l.heading);
         let title = l.heading.clone();
+        // Newer sheets have the pins once more at their end.
+        let has_all = |p: &Part| {
+            let same = |a: &Pin, b: &Pin| a.number == b.number && plain(&a.name) == plain(&b.name);
+            p.sides.is_some()
+                && p.pins
+                    .iter()
+                    .filter(|a| a.0.number != "EP")
+                    .all(|a| pins.iter().any(|b| same(&a.0, &b.0)))
+                && pins.iter().filter(|p| p.0.number != "EP").count()
+                    == p.pins.iter().filter(|p| p.0.number != "EP").count()
+        };
+        if out.iter().any(has_all) {
+            continue;
+        }
         out.push(Part { package, title, pins, sides: None, pages: l.pages.clone(), metal: None });
     }
     out
