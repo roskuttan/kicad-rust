@@ -7,6 +7,7 @@
 
 ## Guide
 - Crate `ecad-guide`: steps, tips, lessons (`lessons/en/`), courses. No LLM. Keys in lessons are written `{Wire}` = name of a command in braces.
+- Whether a value exists in the size chosen for it (`room.rs`): capacitors and resistors, by the largest that makers list, so what can be bought is never called too small. Shift U counts on common parts only and takes a larger size at once (`common_size`). Without a voltage it says little, inductors are not looked at. The fix changes the page; the board follows with F8.
 - Courses (`courses/en/*.md`): a task is done when its `goal:` lines are met. `do:` is what the button beside it does, one line per goal, the last one serves the rest. `Course::ask` works out which pin or gap to show next. Goals name pins by number, since names differ between libraries: with the names of KiCad 11's NE555P the blinker could never be finished.
 - Tests `a_beginner_can_light_an_led` and `a_beginner_can_make_a_lamp_blink` play both courses by mouse and buttons from the empty page to the factory files, and check the nets of the finished circuit. A change of a course has to pass them. KiCad 11 finds no open connection, no rule error and no difference to the schematic on both boards; its ERC only misses power flags on the blinker.
 - Tip `bridged`: both pins of a resistor, capacitor, coil or diode are on one net. No false alarm on 38 schematics (KiCad's demos and test files).
