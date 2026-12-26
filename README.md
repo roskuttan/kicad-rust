@@ -47,7 +47,7 @@ real KiCad. The name is not decided yet, so the crates are called `ecad-*` for n
 | `sim` | Circuit simulation: the state at rest, sweeps, small signals and behaviour over time |
 | `chips` | What chips around a processor do, from their data sheets: displays (dots, letters and colour), lamps with a chip, sensors, memories, clocks, converters, meters, port expanders |
 | `mcu` | Processors that run their real program cycle by cycle: the ATmega328P and its smaller relatives, and the STM32F103 |
-| `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, the right widths, and why each track and via is as it is |
+| `advice` | Tips about signals, power and noise, for a board and for a track that is being drawn, the right widths, and why each part, track and via is as it is |
 | `intent` | What each net carries, and what that asks of its tracks: impedance, speed, current |
 | `stackup` | Which copper layers a board needs, why, what each is for, and how makers build them |
 | `signal` | Impedance, delay, crosstalk, current and voltage drop of copper, with a field solver |
@@ -85,6 +85,7 @@ cargo run --release -p ecad-cli -- names board.kicad_pcb --fix   # printed names
 cargo run --release -p ecad-cli -- script board.kicad_pcb place-leds.kern
 cargo run --release -p ecad-cli -- script main.kicad_sch add-sensor.kern
 cargo run --release -p ecad-cli -- serve board.kicad_pcb   # for a language model (MCP), also main.kicad_sch
+cargo run -p xtask -- linux-download   # one file for people without Rust: it puts itself into the app menu
 cargo run --release -p ecad-compare -- --nets path/to/projects
 cargo run --release -p ecad-compare -- --spice path/to/projects
 cargo run --release -p ecad-compare -- --rules path/to/boards

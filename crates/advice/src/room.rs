@@ -178,16 +178,19 @@ impl Room {
         self.inside.contains(p)
     }
 
-    /// Whether a track or via of a net is joined to a pad there.
-    pub fn has_track(&self, p: Pt, net: NetId) -> bool {
-        let mut found = false;
-        self.tree.visit(&Rect::of([p]), |i| {
-            let t = &self.things[i];
-            let here = Shape::Circle { center: p, radius: MM / 20 };
-            found = net != NetId::NONE && t.net == net && !t.is_pad && t.shape.touches(&here, 0);
-            !found
-        });
-        found
+    /// Whether a track or via is joined to a pad of a part.
+    pub fn is_tied(&self, part: u32) -> bool {
+        let own = self.things.iter().filter(|t| t.part == Some(part) && t.net != NetId::NONE);
+        own.into_iter().any(|pad| {
+            let mut found = false;
+            self.tree.visit(&pad.shape.bounds(), |i| {
+                let t = &self.things[i];
+                let is_there = !t.is_pad && t.net == pad.net && !(t.layers & pad.layers).is_empty();
+                found = is_there && t.shape.touches(&pad.shape, 0);
+                !found
+            });
+            found
+        })
     }
 
     /// Whether new copper stays clear of all that is there and not of one of `nets`.

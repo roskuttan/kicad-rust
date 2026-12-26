@@ -14,9 +14,9 @@ use ecad_roles::{BondKind, Kind, PadRef};
 
 /// From here on it is worth a word, in millimetres. On finished boards of the last years they are
 /// at most 8 mm away.
-const FAR: f64 = 15.0;
+pub(crate) const FAR: f64 = 15.0;
 /// Where it should be, in millimetres.
-const NEAR: f64 = 10.0;
+pub(crate) const NEAR: f64 = 10.0;
 
 impl Advisor {
     pub(crate) fn crystals(&self, board: &Board) -> Vec<Tip> {
@@ -25,7 +25,7 @@ impl Advisor {
         crystals.filter_map(|i| self.crystal(board, i)).collect()
     }
 
-    fn crystal(&self, board: &Board, crystal: u32) -> Option<Tip> {
+    pub(crate) fn crystal(&self, board: &Board, crystal: u32) -> Option<Tip> {
         let at = |r: PadRef| board.footprints[r.part as usize].pads[r.pad as usize].position;
         let pads = self.roles.parts[crystal as usize].pads.iter().enumerate();
         let own = pads.filter(|(_, p)| {

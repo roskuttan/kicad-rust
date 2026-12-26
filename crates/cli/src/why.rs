@@ -8,7 +8,7 @@ use ecad_shape::{Places, Shape};
 use std::path::Path;
 use std::process::ExitCode;
 
-/// Says why tracks and vias are as they are: all of them at some places or of some nets, or what
+/// Says why parts, tracks and vias are as they are: all at some places or of some nets, or what
 /// could be better on the whole board.
 pub fn run(board: &str, places: &[&str]) -> crate::Outcome {
     let board = Board::open(Path::new(board))?;
@@ -16,13 +16,21 @@ pub fn run(board: &str, places: &[&str]) -> crate::Outcome {
     let advisor = Advisor::new(&board, &rules);
     // What flows with all chips at their most.
     let bench = Bench::new(&board, &advisor.roles, &advisor.intent, &Settings::default());
-    let currents = bench.run(Work::Most).ok().map(|s| bench.at_pads(&s));
+    let state = bench.run(Work::Most).ok();
+    let currents = state.as_ref().map(|s| bench.at_pads(s));
+    let watts = state.as_ref().map(|s| &s.watts[..]);
     if places.is_empty() {
-        all(&board, &advisor, currents.as_ref());
+        all(&board, &advisor, currents.as_ref(), watts);
         return Ok(ExitCode::SUCCESS);
     }
     let name = |l: Layer| layer(&board, l);
     for place in places {
+        let mut parts = board.footprints.iter().zip(0..);
+        if let Some((_, i)) = parts.find(|(f, _)| f.reference() == *place) {
+            println!("{place}");
+            advisor.parts(&board, watts).why(i).iter().for_each(tell);
+            continue;
+        }
         let found = find(&board, place)?;
         for (copper, because) in advisor.reasons(&board, currents.as_ref(), &found, &name) {
             println!("{}", title(&board, copper));
@@ -83,7 +91,7 @@ fn find<'a>(board: &'a Board, place: &str) -> Result<Vec<Laid<'a>>, String> {
             all.filter(|c| is_it(c.net())).collect()
         }
     };
-    if found.is_empty() { Err(format!("there is no track or via at {place}")) } else { Ok(found) }
+    if found.is_empty() { Err(format!("there is no part, track or via at {place}")) } else { Ok(found) }
 }
 
 fn shape(copper: &Laid) -> Shape {
@@ -97,13 +105,16 @@ fn shape(copper: &Laid) -> Shape {
 }
 
 /// What could be better anywhere, and how much is fine.
-fn all(board: &Board, advisor: &Advisor, currents: Option<&Currents>) {
-    let judged = advisor.judge(board, currents, &|l| layer(board, l));
+fn all(board: &Board, advisor: &Advisor, currents: Option<&Currents>, watts: Option<&[f64]>) {
+    let judged = advisor.judge(board, currents, watts, &|l| layer(board, l));
     let tracks = board.tracks.iter().map(Laid::Track);
     let every: Vec<Laid> = tracks.chain(board.vias.iter().map(Laid::Via)).collect();
     let mut last = None;
     for flaw in &judged.flaws {
         if last != Some(flaw.node) {
+            if let Some(part) = flaw.part {
+                println!("{}", board.footprints[part as usize].reference());
+            }
             let piece = every.iter().find(|p| p.node() == flaw.node);
             piece.iter().for_each(|p| println!("{}", title(board, **p)));
         }
@@ -111,6 +122,6 @@ fn all(board: &Board, advisor: &Advisor, currents: Option<&Currents>) {
         tell(&flaw.because);
     }
     let (fine, flawed, open) = (judged.fine, judged.flawed, judged.open);
-    print!("{fine} tracks and vias are fine, {flawed} could be better, ");
+    print!("{fine} parts, tracks and vias are fine, {flawed} could be better, ");
     println!("{open} can't be judged from the board alone");
 }
