@@ -2,6 +2,27 @@
 //!
 //! A chip sees the edges at its pins, each at its moment, and answers with what its own pins do. It
 //! knows nothing of the circuit around it. [`find`] gives the one that a name stands for.
+//!
+//! ```
+//! let model = ecad_chips::find("24LC256-I/SN").unwrap();
+//! assert_eq!(model.pins[..2], ["SDA|SDA/SCL", "SCL"]);
+//! let mut chip = (model.make)("24LC256-I/SN");
+//! chip.power(0.0, true, &mut Vec::new());
+//! ```
+
+mod air;
+mod bus;
+mod clock;
+mod memory;
+mod motion;
+mod noise;
+mod port;
+mod screen;
+mod slave;
+mod wire;
+
+pub use bus::{Bus, Swaps};
+pub use wire::{Talks, Wire};
 
 use std::fmt::Debug;
 
@@ -10,6 +31,8 @@ use std::fmt::Debug;
 pub enum Drive {
     High,
     Low,
+    /// Pulled up by a resistor in the chip.
+    Weak,
     #[default]
     Off,
 }
@@ -28,27 +51,198 @@ pub struct Change {
     pub after: f64,
 }
 
+/// Something of the world around that a chip feels, and that a person can set.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Feel {
+    pub name: &'static str,
+    pub unit: &'static str,
+    pub least: f64,
+    pub most: f64,
+    pub value: f64,
+}
+
+/// What a display shows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Screen {
+    pub width: usize,
+    pub height: usize,
+    /// Red, green and blue of each dot, row by row.
+    pub dots: Vec<[u8; 3]>,
+}
+
 /// What a chip does. Moments are in seconds, pins by their places in [`Model::pins`].
 pub trait Act: Debug + Send + Sync {
     /// The same chip in the same state.
     fn copy(&self) -> Box<dyn Act>;
 
     /// It gets power, or loses it. Without power it does nothing and forgets what it can.
-    fn power(&mut self, now: f64, is_on: bool);
+    fn power(&mut self, now: f64, is_on: bool, out: &mut Vec<Change>);
 
-    /// The level at one of its pins has changed.
+    /// The level at one of its pins has changed, or is told for the first time.
     fn edge(&mut self, now: f64, pin: usize, is_high: bool, out: &mut Vec<Change>);
 
-    /// When it does something by itself.
+    /// Which of its pins lead anywhere, so that it needn't bother with the others. Told once.
+    fn wires(&mut self, _used: &[bool]) {}
+
+    /// When it does something at its pins by itself.
     fn due(&self) -> f64 {
         f64::INFINITY
     }
 
     fn wake(&mut self, _now: f64, _out: &mut Vec<Change>) {}
+
+    /// What it feels.
+    fn feels(&self) -> Vec<Feel> {
+        Vec::new()
+    }
+
+    /// Changes what it feels, by its place in [`Act::feels`].
+    fn feel(&mut self, _which: usize, _value: f64) {}
+
+    /// What it shows. The panel of a display that isn't lit is black.
+    fn screen(&self, _now: f64) -> Option<Screen> {
+        None
+    }
+
+    /// What of its data sheet the program uses that isn't simulated here.
+    fn misses(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 impl Clone for Box<dyn Act> {
     fn clone(&self) -> Self {
-        self.copy()
+        // Not that of the box itself, which would go on for ever.
+        (**self).copy()
+    }
+}
+
+/// A chip or a small board that is known.
+pub struct Model {
+    /// How names of it begin. `#` stands for a digit.
+    pub names: &'static [&'static str],
+    /// What its pins are called. `SDO|MISO` has either name.
+    pub pins: &'static [&'static str],
+    /// The numbers of these pins in packages with so many pins, for boards without names of pins. 0
+    /// where a package has none.
+    pub numbers: &'static [(usize, &'static [u32])],
+    /// Those of its pins that never drive.
+    pub listens: &'static [usize],
+    /// Those at which it has a resistor to its supply that it can switch.
+    pub weak: &'static [usize],
+    /// The supply from which on it works, in volts.
+    pub least: f64,
+    /// Where it sees high and low, as parts of the supply.
+    pub sees: (f64, f64),
+    /// What a pin resists that drives, in ohms.
+    pub ohms: f64,
+    /// What its pull-ups resist, in ohms.
+    pub pull: f64,
+    /// What is simulated of it and what isn't. Empty if it is all that a program can see.
+    pub lacks: &'static str,
+    pub make: fn(&str) -> Box<dyn Act>,
+}
+
+/// The usual of those that are spoken to over I²C.
+const PLAIN: Model = Model {
+    names: &[],
+    pins: &["SDA", "SCL"],
+    numbers: &[],
+    listens: &[1],
+    weak: &[],
+    least: 1.8,
+    // Between the 0.3 and 0.7 that the standard promises, with the hysteresis that it asks for.
+    sees: (0.55, 0.45),
+    ohms: 60.0,
+    pull: 100_000.0,
+    lacks: "",
+    make: |_| unreachable!("every model makes its own"),
+};
+
+impl Model {
+    /// The pin that a pad is, by what it is called and by its number in a package with so many pins.
+    pub fn pin(&self, name: &str) -> Option<usize> {
+        let name = name.to_uppercase();
+        let is = |own: &&str, word: &str| own.split('|').any(|o| o == word);
+        // The whole name comes first, then the parts of one like `DO/IO1`.
+        let whole = self.pins.iter().position(|p| is(p, &name));
+        let mut words = name.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+        whole.or_else(|| words.find_map(|w| self.pins.iter().position(|p| is(p, w))))
+    }
+
+    /// The number of a pin in a package with so many of them.
+    pub fn number(&self, pin: usize, count: usize) -> Option<u32> {
+        let own = self.numbers.iter().find(|n| n.0 == count)?;
+        Some(own.1[pin]).filter(|n| *n > 0)
+    }
+}
+
+/// How much of the start of a word fits a name, with `#` for a digit.
+fn fits(word: &str, name: &str) -> bool {
+    word.len() >= name.len()
+        && word.bytes().zip(name.bytes()).all(|(w, n)| n == w || n == b'#' && w.is_ascii_digit())
+}
+
+/// The chip that a value or type stands for. The longest name counts. All in capitals.
+pub fn find(names: &str) -> Option<&'static Model> {
+    let names = names.to_uppercase();
+    let is_edge = |c: char| c.is_whitespace() || matches!(c, '_' | '/' | '(' | ')' | ',');
+    let all = [air::MODELS, clock::MODELS, memory::MODELS, motion::MODELS, port::MODELS, screen::MODELS];
+    for word in names.split(is_edge) {
+        let bare = word.strip_prefix("SN").unwrap_or(word);
+        let own = all.iter().copied().flatten().flat_map(|m| m.names.iter().map(move |n| (m, *n)));
+        let best = own.filter(|(_, n)| fits(word, n) || fits(bare, n)).max_by_key(|(_, n)| n.len());
+        if let Some((model, _)) = best {
+            return Some(model);
+        }
+    }
+    None
+}
+
+/// The first number behind a text in a name, as the 256 of `24LC256`.
+fn number_behind(name: &str, starts: &[&str]) -> Option<u32> {
+    let name = name.to_uppercase();
+    let rest = starts.iter().find_map(|s| name.find(s).map(|i| &name[i + s.len()..]))?;
+    let from = rest.find(|c: char| c.is_ascii_digit())?;
+    let digits: String = rest[from..].chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_what_names_stand_for() {
+        let first = |name: &str| find(name).map(|m| m.names[0]);
+        assert_eq!(first("BME280 LGA-8"), Some("BME280"));
+        assert_eq!(first("AT24CS02-SSHM"), Some("24C##"));
+        assert_eq!(first("24LC256-I/SN"), Some("24C##"));
+        assert_eq!(first("W25Q32JVSS SOIC-8"), Some("W25Q"));
+        assert_eq!(first("DS3231M"), Some("DS3231"));
+        assert_eq!(first("SSD1306 OLED 0.96"), Some("SSD1306"));
+        assert_eq!(first("LM7805"), None);
+        assert_eq!(first("LM75BD"), Some("LM75"));
+        assert_eq!(first("74HC595"), None);
+        let pins = |name: &str, pin: &str| find(name).unwrap().pin(pin);
+        assert_eq!(pins("W25Q32", "DO/IO1"), Some(3));
+        assert_eq!(pins("W25Q32", "HOLD/RESET/IO3"), Some(5));
+        assert_eq!(pins("BME280", "SDA"), Some(0));
+        assert_eq!(pins("DS3231", "INT/SQW"), Some(2));
+        assert_eq!(pins("SSD1306", "VCC"), None);
+        assert_eq!(number_behind("AT24C512C", &["24C"]), Some(512));
+    }
+
+    #[test]
+    fn every_model_can_be_made() {
+        let all = [air::MODELS, clock::MODELS, memory::MODELS, motion::MODELS, port::MODELS, screen::MODELS];
+        for model in all.iter().copied().flatten() {
+            let mut chip = (model.make)(model.names[0]);
+            let mut out = Vec::new();
+            chip.power(0.0, true, &mut out);
+            (0..model.pins.len()).for_each(|k| chip.edge(0.0, k, true, &mut out));
+            assert!(out.iter().all(|c| c.pin < model.pins.len()));
+            assert!(model.numbers.iter().all(|n| n.1.len() == model.pins.len()), "{:?}", model.names);
+        }
     }
 }
